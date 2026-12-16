@@ -37,6 +37,9 @@ requirements and never relaxes a plan.
   `tools/bootstrap --gc` removes the ones no current checkout's lock uses.
 - Remote machines need it too: `tools/on mini tools/bootstrap`, `tools/on l4 tools/bootstrap`.
   Run it as its own `tools/on` call: the environment of one call is fixed when the call starts.
+  A fresh Linux machine whose system Python is older than 3.11 (Ubuntu 22.04) cannot take a
+  `tools/on` sync yet, since the sync's last step runs Python there: clone the repository on it
+  and run `tools/bootstrap` from that clone once.
 
 ## Environment, build, test
 
@@ -147,6 +150,17 @@ requirements and never relaxes a plan.
     checkouts of landed or dropped heads, by name. The rule
     against stopping processes or deleting files by a pattern holds here as on every machine
     (`CLAUDE.md`, Traps).
+  - The engineering machines `palladion-eng1`, `palladion-eng2` and `palladion-eng3` (16 vCPUs and
+    64 GB each, no GPU, lavapipe installed) each belong to a named group of
+    sessions, listed in `~/OWNERS` on the machine (`ssh palladion-eng1 cat OWNERS`), so that two
+    lanes' cold builds do not meet on one machine. A session assigned one sends its Linux hand
+    builds and test runs there instead of to `palladion-cpu`; gate runs stay on `palladion-cpu`.
+    `tools/on palladion-eng1 '<cmd>'` reaches one. A stopped one (Spot, powered off after 30 idle
+    minutes) starts on the first ssh in about two minutes, and a preemption ends a running build:
+    rerun it. Each one's `machine.env` sets ninja's load limit and pytest's workers, and
+    `palladion-cpu`'s rules above hold there too: one build or test run per checkout at a time, and
+    your own landed or dropped checkouts removed by name. The managing session named in `OWNERS`
+    assigns the machines, makes room on them, and stops one whose idle power-off fails: ask it.
 - `tools/gate sweep <machine|host|all>... [--remove [--fresh]]` lists, per machine, the checkouts
   in `~/c1` that `tools/on` made (they hold `.pld-sync-manifest`) whose worktree is gone, with
   sizes. It is a dry run by default. With `--remove` it deletes them, except:

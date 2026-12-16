@@ -1,0 +1,90 @@
+"""Exercise launch checks without invoking a scene, a GPU or a remote host."""
+import pytest
+
+from perf.c11 import executor
+
+
+def test_synced_checkout_requires_a_commit_not_a_worktree_or_parent_git(tmp_path):
+    marker = tmp_path / ".pld-sync-commit"
+    for unknown in ["worktree", "syncing", "a"*39]:
+        marker.write_text(unknown)
+        with pytest.raises(ValueError, match="commit"):
+            executor.pin(tmp_path)
+    marker.write_text("a"*40 + "\n")
+    for name in ("palladion", "palladiond"):
+        path = tmp_path / "build/release/bin" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"image")
+    first = executor.pin(tmp_path)
+    assert first["commit"] == "a"*40 and first["dirty"] is False
+    path.write_bytes(b"changed")
+    assert first["binary"] != executor.pin(tmp_path)["binary"]
+
+
+def test_gate_binding_and_actual_layer_policy():
+    env = dict(PALLADION_GATE_MACHINE="palladion-l4", PALLADION_GATE_RUN_ID="window",
+               PALLADION_MEASURE_LOCK_FILE="lock", PALLADION_GATE_JOB="c11-revision-time",
+               VK_INSTANCE_LAYERS="bad", VK_LOADER_LAYERS_ALLOW="*", VK_LOADER_LAYERS_ENABLE="*",
+               VK_ADD_IMPLICIT_LAYER_PATH="bad", MTL_SHADER_VALIDATION="1")
+    with pytest.raises(ValueError):
+        executor.launch(env, "mini", "window")
+    with pytest.raises(ValueError):
+        executor.launch(env, "palladion-l4", "arbitrary")
+    for k in (k for k in env if k.startswith("PALLADION_")):
+        with pytest.raises(ValueError):
+            executor.launch(dict(env, **{k: ""}), "palladion-l4", "window")
+    actual = executor.launch(env, "palladion-l4", "window")
+    assert not any(k in actual for k in env if k.startswith(("VK_", "MTL_")))
+    assert actual["VK_LOADER_LAYERS_DISABLE"] == "~implicit~"
+
+
+def test_evidence_does_not_infer_quiet_from_low_load():
+    gate = dict(hosts=["mac"], dirty=False, changed_during_run=False, gate_errors=[], run_id="run1",
+                commit="a"*40, nodes=[dict(host="mac", machine="mini", status="pass", job="c11-revision-time")])
+    rows = [dict(hold="run1", host="mini", commit="a"*40)]
+    for changed in [dict(gate, dirty=True), dict(gate, run_id="run2"), dict(gate, nodes=[])]:
+        with pytest.raises(ValueError):
+            executor.attest(rows, changed, "run1")
+    with pytest.raises(ValueError):
+        executor.attest(rows, gate, "other")
+    assert "alone" not in rows[0]
+    executor.attest(rows, gate, "run1")
+    assert rows[0]["alone"] is True
+
+
+def test_validation_job_without_numbers_and_foreign_activity(tmp_path, monkeypatch):
+    from perf.c11 import revision, evidence
+    import os
+    env = dict(PALLADION_GATE_MACHINE="mini", PALLADION_GATE_RUN_ID="window",
+               PALLADION_GATE_JOB="c11-revision-check")
+    clean = executor.launch(env, "mini", "window", validate=True)
+    assert clean["MTL_DEBUG_LAYER"] == clean["MTL_SHADER_VALIDATION"] == "1"
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(executor, "pin", lambda root: dict(commit="a"*40, binary="b"*64, dirty=False))
+    monkeypatch.setattr(executor, "warm_python", lambda *args: None)
+    monkeypatch.setattr(executor, "marker", lambda *args: "quiet")
+    monkeypatch.setattr(revision.sys, "platform", "darwin")
+    monkeypatch.setattr(revision.subprocess, "check_output", lambda *a, **kw: b"boot")
+    from types import SimpleNamespace
+    monkeypatch.setattr(revision.shutil, "disk_usage", lambda p: SimpleNamespace(free=50*2**30))
+    monkeypatch.setattr(os, "getloadavg", lambda: (0, 0, 0))
+    actions = []
+    monkeypatch.setattr(revision, "_take", lambda folder, job, env, validate:
+                        actions.append((job["arm"], validate)) or {})
+    plan = evidence.make_plan(revision.spec("mini", "vertex_form", "preview"))
+    revision.run(plan, tmp_path/"caps", "window", 4, validate=True)
+    assert actions == [("redraw", True), ("write-cache", True)]
+    assert "wall_ns" not in (tmp_path/"caps/1/take.json").read_text()
+    with pytest.raises(ValueError):
+        revision.run(plan, tmp_path/"wrong", "window", 4)
+    assert len(actions) == 2
+
+
+def test_foreign_process_stops_the_run(monkeypatch):
+    monkeypatch.setattr(executor.subprocess, "check_output", lambda *a, **kw: "Runner.Worker\n")
+    with pytest.raises(ValueError, match="busy"):
+        executor.marker("mini")
+    monkeypatch.setattr(executor.subprocess, "check_output", lambda *a, **kw: "gpu 0,0 apps 122:process:42\n")
+    with pytest.raises(ValueError, match="busy"):
+        executor.marker("palladion-l4")

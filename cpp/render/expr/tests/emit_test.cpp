@@ -18,6 +18,7 @@ extern char** environ;
 #include "palladion/eval/testing/reference_exprs.h"
 #include "palladion/render/expr/abi.h"
 #include "palladion/render/expr/emit.h"
+#include "palladion/render/expr/kernel_bindings.h"
 #include "palladion/render/expr/tape.h"
 
 namespace pe = palladion::eval;

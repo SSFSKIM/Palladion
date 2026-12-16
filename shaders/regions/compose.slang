@@ -20,12 +20,10 @@ struct CompositePush {
     uint4* overlay;
     uint* ids;
     uint2 extent;
-    uint step;
     uint count;
     uint flags;
-    uint view;
-    uint firstTile;
-    uint active;
+    uint2 lo;
+    uint2 hi;
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
@@ -36,6 +34,7 @@ struct CompositePush {
 [[vk::push_constant]] ConstantBuffer<CompositePush> g;
 
 static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u, IDS = 4u, LOCAL = 8u;
+static const uint FIRST = 16u, LAST = 32u, EMPTY = 64u, COMPACT = 128u;
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
 float srgbEncode1(float x) {
     float a = abs(x);
@@ -52,8 +51,8 @@ float3 srgbDecode(float3 v) { return float3(srgbDecode1(v.x), srgbDecode1(v.y), 
 
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 float3 toneMap(float3 x) {
-    if (g.view == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
-    return srgbDecode(ocioViewTransform(g.view, x));
+    if ((g.flags >> 8) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
+    return srgbDecode(ocioViewTransform(g.flags >> 8, x));
 }
 
 struct OverlayRec {
@@ -120,23 +119,29 @@ void storeRun<let single : bool>(uint slot, Run run) {
 }
 
 void compose<let single : bool>(uint3 tid, uint3 gid) {
-    bool first = g.step == 0u, last = g.step + 1u == g.count;
+    bool first = (g.flags & FIRST) != 0u, last = (g.flags & LAST) != 0u;
     bool sparse = (g.flags & LOCAL) != 0u;
-    uint2 xy = tid.xy;
-    uint2 groups = (g.extent + 7u) / 8u;
-    if (sparse && !first && !last) {
-        uint index = g.tiles[groups.x * groups.y + g.firstTile + gid.x];
-        xy = uint2(index % groups.x, index / groups.x) * 8u + tid.xy % 8u;
+    bool compact = (g.flags & COMPACT) != 0u;
+    uint2 xy = (g.lo / 8u) * 8u + tid.xy;
+    uint cols = (g.extent.x + 7u) / 8u;
+    if (compact) {
+        // Both pointers are advanced to the first group of this batch.
+        uint index = g.tiles[gid.x];
+        xy = uint2(index % cols, index / cols) * 8u + tid.xy % 8u;
     }
+    // Assign padding to the rectangle of the nearest in-frame pixel. Even a
+    // one-row band initializes exactly its share of a ragged run tile.
+    uint2 owner = min(xy, g.extent - 1u);
+    if (any(owner < g.lo) || any(owner >= g.hi)) return;
     uint i = xy.y * g.extent.x + xy.x;
     uint slot = i;
     bool held = false;
     if (sparse) {
-        uint block = g.tiles[(xy.y / 8u) * groups.x + xy.x / 8u];
+        uint block = gid.x + 1u;
+        if (!compact) block = g.tiles[(xy.y / 8u) * cols + xy.x / 8u];
         held = block == 0u;
         slot = held ? 0u : (block - 1u) * 64u + (xy.y % 8u) * 8u + xy.x % 8u;
-        // The first use is a whole-slot Write, including partial groups at the frame edge.
-        if (first && ((!held && any(xy >= g.extent)) || (g.active == 0u && all(xy == 0u))))
+        if (first && ((!held && any(xy >= g.extent)) || ((g.flags & EMPTY) != 0u && all(xy == 0u))))
             storeRun<single>(slot, (Run)0);
     }
     if (any(xy >= g.extent)) return;

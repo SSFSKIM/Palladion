@@ -456,6 +456,13 @@ FramePool framePool(Device& d) {
 std::span<std::byte> slotBytes(Device& d, Recording& r, uint32_t slot) { return detail::coreOf(d).slotBytes(r, slot); }
 
 void raise(Device& d, const std::string& what) { detail::coreOf(d).raise(what); }
+void raiseUnscoped(Device& d, const std::string& what) {
+    Incident e;
+    e.source = IncidentSource::Injected, e.domain = IncidentDomain::Layer;
+    e.code = int64_t(LayerRule::Injected), e.codeName = layerRuleName(LayerRule::Injected);
+    e.text = what;
+    detail::coreOf(d).raiseUnscoped(std::move(e));
+}
 
 std::vector<std::shared_ptr<Surface>> surfaces(Device& d, Format format, uint32_t width, uint32_t height, uint32_t count) {
     std::vector<std::shared_ptr<Surface>> out;

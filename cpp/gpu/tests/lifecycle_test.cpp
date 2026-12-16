@@ -955,6 +955,19 @@ private:
                 reasons.push_back({"a producer of a product being produced or complete", ""});
             if (p.st == PS::Unknown) why = "record of a producer of a product whose state gpu.h leaves unstated";
         }
+        // gpu.h, ProductState: "A reader of a product that is Empty or Failed when it is recorded is refused at record,
+        // by the product's name ...: a Failed product's reader with no error counted ...; an Empty product's with one
+        // counted". A caller's mistake beside a Failed product's reader is refused and counted by the mistake.
+        std::string failedReader;
+        for (size_t s = 0; s < t.segs; ++s)
+            for (int p : t.readsProd[s]) {
+                const PS st = mp_[p].st;
+                if (st == PS::Empty) reasons.push_back({"a reader of an Empty product", "prod" + std::to_string(p)});
+                else if (st == PS::Failed && failedReader.empty()) failedReader = "prod" + std::to_string(p);
+                else if (st == PS::Unknown) why = "record of a reader of a product whose state gpu.h leaves unstated";
+            }
+        const bool uncounted = reasons.empty() && !failedReader.empty();
+        if (uncounted) reasons.push_back({"a reader of a Failed product", failedReader});
         if (!why.empty()) {
             unstated(why + (refused ? " [the core refuses: " + generic(refusal) + "]" : " [the core accepts]"));
         } else if (refused != !reasons.empty()) {
@@ -975,8 +988,9 @@ private:
             // gpu.h, Recording::lists: "A recording refused at record has none: lists() is 0, and list() is null."
             if (rec->lists() != 0 || rec->list(0) != nullptr)
                 disagree("a recording refused at record has lists (" + std::to_string(rec->lists()) + ")");
-            if (d.errorCount() != errs + 1)
-                disagree("a refusal at record counted " + std::to_string(d.errorCount() - errs) + " errors, not one");
+            if (d.errorCount() != errs + (uncounted ? 0 : 1))
+                disagree("a refusal at record counted " + std::to_string(d.errorCount() - errs) + " errors, not " +
+                         (uncounted ? "none (a reader of a Failed product)" : "one"));
             m.atRecord = true, m.stop = Stop::Refused;
             // gpu.h, Bindings: "a recording refused at record is not the frame's previous recording": the frame's
             // kept slots are as they were.
@@ -1191,16 +1205,9 @@ private:
                 const auto [bst, x, gen] = m.bound[p];
                 const std::string label = "prod" + std::to_string(p);
                 if (bst == PS::Complete) continue;
-                // ProductState: "A reader recorded while the product is Empty names no producer ...: its segment is
-                // refused at submit by the product's name".
-                if (bst == PS::Empty) {
-                    refuse(ref.rec, label);
-                    pr.notNamed = "before its producer";
-                    continue;
-                }
-                // "A reader recorded while the product is Failed names no producer, so its segment is refused at
-                // submit, by the product's name".
-                if (bst == PS::Failed) {
+                // ProductState: a reader of an Empty or Failed product is refused at record, so none is bound so here;
+                // the model refuses it by name should one ever reach a submit.
+                if (bst == PS::Empty || bst == PS::Failed) {
                     refuse(ref.rec, label);
                     continue;
                 }
@@ -2003,12 +2010,12 @@ namespace pressure {
 
 enum class P : uint8_t {
     Admit, AdmitHeld, Resume, Grow, Submit, Release, Complete, Reclaim, Cap, Uncap, Range, RangeHeld, ReleaseRange,
-    Product, ReleaseProduct, MakeSurface, ReleaseSurface, RangeMade, ProductMade, SurfaceMade, AdmitMade
+    Product, ReleaseProduct, MakeSurface, ReleaseSurface, RangeMade, ProductMade, SurfaceMade, AdmitMade, DropHold
 };
 const char* kPName[] = {"admit", "admit-held", "resume", "grow", "submit", "release", "complete", "reclaim", "cap",
                         "uncap", "range", "range-held", "release-range", "product",
                         "release-product", "make-surface", "release-surface", "range-made", "product-made",
-                        "make-surface-made", "admit-made"};
+                        "make-surface-made", "admit-made", "drop-hold"};
 
 struct AgentSpec {
     std::string name;
@@ -2022,6 +2029,8 @@ struct AgentSpec {
     uint64_t product = 0;   // a product of two byte components of this size each, on the derived budget
     uint64_t planes = 0;    // a surface of two byte planes of this size each, on the surface budget
     bool bare = false;      // a range's owner waits with the epoch it read before the attempt, not the refusal's ticket
+    bool hold = false;      // its frame writes a readback slot, which its hook holds (Recording::holdReadback) until a
+                            // drop-hold: the chunk stays charged to its budget past the frame's finish
 };
 
 struct PWorld {
@@ -2079,6 +2088,9 @@ public:
         Builder b;
         b.fill(b.scratch(256));
         graph_ = b.build();
+        Builder h;  // a frame that holds its readback writes it
+        h.fill(h.readback(256));
+        holdGraph_ = h.build();
         Builder e;  // a frame with no memory of its own (surfaces only) submits a pass that names nothing
         e.compute({});
         emptyGraph_ = e.build();
@@ -2097,6 +2109,7 @@ public:
                 st_[i].th.join();
             }
         t_->completeAll();
+        for (auto& s : st_) s.hold.reset();  // a hold is dropped while its device is open
         for (auto& s : st_) {
             if (s.frame) s.frame->release();
             s.frame.reset();
@@ -2189,6 +2202,7 @@ public:
                 returns_.push_back({op_, Root::Surface});
                 deviceFreed();
                 break;
+            case P::DropHold: dropHold(o.a); break;
         }
         liveFell();
         settle();
@@ -2224,6 +2238,7 @@ public:
                         returns_.push_back({op_, Root::Surface});
                         deviceFreed();
                         break;
+                    case P::DropHold: dropHold(o.a); break;
                     default: break;
                 }
                 liveFell();
@@ -2238,6 +2253,7 @@ public:
                 if (st_[i].range) step({P::ReleaseRange, i});
                 if (st_[i].product) step({P::ReleaseProduct, i});
                 if (st_[i].surface) step({P::ReleaseSurface, i});
+                if (st_[i].hold) step({P::DropHold, i});
             }
             ++op_;
             if (reclaim()) progress = true, names_.push_back("[drain] reclaim");
@@ -2352,6 +2368,7 @@ private:
         Admission heldAnswer;
         std::shared_ptr<std::atomic<bool>> heldDone = std::make_shared<std::atomic<bool>>(false);
         std::shared_ptr<ResidentRange> range;
+        std::unique_ptr<ReadbackHold> hold;  // its readback chunk, held by its last submission's hook
     };
     bool admits(int i) const {
         const AgentSpec& a = w_.agents[i];
@@ -2375,7 +2392,7 @@ private:
     bool enabled(P k, int i, bool anyHeld) const {
         const AgentSpec& a = w_.agents[i];
         const St& s = st_[i];
-        const bool idle = !s.frame && !s.held && s.wait == Wait::None;
+        const bool idle = !s.frame && !s.held && s.wait == Wait::None && !s.hold;  // a hold's drop comes first
         switch (k) {
             case P::Admit: return admits(i) && idle;
             case P::AdmitHeld: return admits(i) && idle && !anyHeld && a.surface < 0;
@@ -2394,6 +2411,7 @@ private:
             case P::Release: return s.frame && !s.released;
             case P::Range: return a.range && !s.range && !s.held && s.wait == Wait::None;
             case P::ReleaseRange: return bool(s.range);
+            case P::DropHold: return bool(s.hold);
             default: return false;
         }
     }
@@ -2512,9 +2530,18 @@ private:
 
     void submit(int i) {
         St& s = st_[i];
-        const bool memory = w_.agents[i].scratch >= 256;
-        auto rec = d().record(s.frame, memory ? graph_ : emptyGraph_);
+        const bool hold = w_.agents[i].hold;
+        const bool memory = w_.agents[i].scratch >= 256 || hold;
+        auto rec = d().record(s.frame, hold ? holdGraph_ : memory ? graph_ : emptyGraph_);
+        // Its own held chunk is out of reuse and charged to its reservation: a second readback needs room beyond it.
+        if (rec->state() != RecordingState::Recording && s.hold)
+            return reached("a frame's next recording refused while its own readback chunk is held");
         if (rec->state() != RecordingState::Recording) return fail("record refused: " + rec->refusal(), "record refused");
+        if (hold)  // delivered on the thread that completes it (this one): a hold made before an earlier one's drop
+            rec->onSegment([this, i, r = rec.get()](SegmentEvent&) {
+                st_[i].hold = r->holdReadback(0);
+                if (!st_[i].hold) fail(w_.agents[i].name + "'s readback was not held", "a readback hold refused");
+            });
         List* l = rec->list(0);
         if (memory) l->fill(0, 0, 16, 0);
         else l->compute(0)->end();
@@ -2530,12 +2557,29 @@ private:
         if (!s.released || s.finished || s.pending) return;
         s.finished = true;
         s.frame.reset();
-        // Its bytes to its own root; a surface it held, to whoever waits for it, on any root.
+        // Its bytes to its own root; a surface it held, to whoever waits for it, on any root. A chunk it holds stays
+        // charged to its budget: the finish returns what it reserved beyond it, if anything.
+        if (s.hold) {
+            reached("a readback chunk held past its frame's finish");
+            if (budgetOf(i).used() >= usedBefore_) return;
+        }
         returns_.push_back({op_, w_.agents[i].surface >= 0 ? Root::All : rootOf(i)});
+    }
+
+    // The last hold's drop: after its frame's finish, the chunk to its pool and its charge to the budget, a real
+    // return; before it, the chunk is the frame's again (no return).
+    void dropHold(int i) {
+        St& s = st_[i];
+        s.hold.reset();
+        if (!s.finished) return;
+        reached("a held chunk dropped after its frame's finish");
+        returns_.push_back({op_, rootOf(i)});
+        dropOp_ = op_;
     }
 
     void release(int i) {
         St& s = st_[i];
+        usedBefore_ = budgetOf(i).used();
         s.frame->release();
         s.released = true;
         if (s.pending) reached("a frame released with its submission in flight");
@@ -2545,6 +2589,7 @@ private:
     void complete() {
         const int i = pending_.front();
         pending_.pop_front();
+        usedBefore_ = budgetOf(i).used();
         t_->complete();
         --st_[i].pending;
         if (st_[i].released && !st_[i].pending) reached("a frame finished by its submission's delivery");
@@ -2745,6 +2790,7 @@ private:
                 }
             }
             if (c == Call::Refused) reached("a waiting growth refused");
+            else if (op_ == dropOp_) reached("a waiter answered by a held chunk's drop");
             s.wait = Wait::None;
         }
         circles();
@@ -2767,9 +2813,11 @@ private:
                 bool all = true, any = false;
                 for (int j = 0; j < int(st_.size()); ++j) {
                     const AgentSpec& a = w_.agents[j];
-                    if (!st_[j].frame || st_[j].finished || a.scratch + a.readback == 0) continue;
                     if (b >= 0 && a.budget != b) continue;  // not on this child budget
                     if (b < 0 && a.root != 0) continue;     // not under the frame root
+                    // A finished frame's held chunk is memory held on the budget that its drop brings back: no circle.
+                    if (st_[j].finished && st_[j].hold) any = true, all = false;
+                    if (!st_[j].frame || st_[j].finished || a.scratch + a.readback == 0) continue;
                     any = true;
                     all &= st_[j].wait == Wait::Growth && !st_[j].released;
                 }
@@ -2786,7 +2834,9 @@ private:
     std::vector<St> st_;
     std::vector<std::shared_ptr<Surface>> surfaces_;
     std::vector<Budget*> children_;
-    PassGraph graph_, emptyGraph_;
+    PassGraph graph_, emptyGraph_, holdGraph_;
+    uint64_t usedBefore_ = 0;
+    int dropOp_ = -1;  // the operation that last dropped a hold after its frame's finish  // the finishing frame's budget's used bytes before its release or its delivery
     std::deque<int> pending_;
     std::vector<Return> returns_;
     std::map<int, uint64_t> liveAt_;  // the device's live bytes as each operation began
@@ -2984,7 +3034,24 @@ PWorld childWorld() {
     return w;
 }
 
+// A readback chunk held past its frame's finish (Recording::holdReadback): H's frame holds its readback in its hook,
+// and its chunk stays charged to the frame root until drop-hold; A and B ask for the root's rest and more, and grow.
+PWorld heldReadbackWorld() {
+    PWorld w;
+    w.name = "pressure-held-readback";
+    AgentSpec h{"H", 0, 32 * KiB}, a{"A", 40 * KiB}, b{"B", 16 * KiB};
+    h.hold = true, b.grow = 24 * KiB;
+    w.agents = {h, a, b};
+    w.alphabet = {P::Admit, P::Grow, P::Submit, P::Complete, P::Release, P::DropHold, P::Reclaim};
+    w.depth = 6;
+    w.mustReach = {"a readback chunk held past its frame's finish", "a held chunk dropped after its frame's finish",
+                   "a waiter answered by a held chunk's drop",
+                   "an admission told to wait (budget, surface or a waiting growth)", "a growth told to wait"};
+    return w;
+}
+
 TEST(Pressure, ThePoolAtItsBound) { explore(poolWorld()); }
+TEST(Pressure, AReadbackChunkHeldPastItsFramesFinish) { explore(heldReadbackWorld()); }
 TEST(Pressure, GrowthsOnOneRoot) { explore(growthWorld()); }
 TEST(Pressure, SurfacesAlone) { explore(surfaceWorld()); }
 TEST(Pressure, ResidentRangesTheDeviceRefuses) { explore(residentWorld()); }

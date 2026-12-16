@@ -334,16 +334,4 @@ std::vector<std::uint32_t> emit_spirv(const Lowered& lowered, const EmitOptions&
   return t.module(options);
 }
 
-std::span<const rhi::ShaderBindingUse> kernel_bindings() {
-  using rhi::BindingType;
-  static const rhi::ShaderBindingUse uses[abi::kBindingCount] = {
-      {abi::kGroup, abi::kBindingJob, BindingType::StorageBufferReadOnly, false},
-      {abi::kGroup, abi::kBindingLeaves, BindingType::StorageBufferReadOnly, false},
-      {abi::kGroup, abi::kBindingAux, BindingType::StorageBufferReadOnly, false},
-      {abi::kGroup, abi::kBindingUv, BindingType::StorageBufferReadOnly, false},
-      {abi::kGroup, abi::kBindingOut, BindingType::StorageBuffer, false},
-  };
-  return uses;
-}
-
 }  // namespace palladion::render::expr

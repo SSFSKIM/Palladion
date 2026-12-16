@@ -1,0 +1,2 @@
+{"sdk":"compiled","clock":"exact","label":{"writer":"tree (the head has no model arm)","stop":null,"fact":null},"build":"built","frames":40,"children":[[0,10],[10,30],[30,40]],"drawn":[[0,"x,y"],[10,"y"]],"shown":[[0,"x,y"],[10,"y"]],"id":"s15q-seq-in-parallel","seconds":0.0232}
+{"sdk":"compiled","clock":"exact","label":{"writer":"tree (the head has no model arm)","stop":null,"fact":null},"build":"built","frames":40,"children":[[0,10],[10,30],[30,40]],"drawn":[[0,"x,y"],[10,"y"]],"shown":[[0,"x,y"],[10,"y"]],"id":"s15q-seq-in-parallel-later","seconds":0.0232}

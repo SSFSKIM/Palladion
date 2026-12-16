@@ -1,0 +1,178 @@
+# O12: P2's twelve visible oracle controls, by shape, at main and thirteen pending heads
+
+C3 V10, 2026-12-16. P2's control pass (`../p2/`, its README's "readers are checked" section,
+`../p2/control/oracle_control.jsonl`) found 12 generated oracle cases. They build at b60c79f4b but differ visibly from
+the pinned Manim CE 0.20.1. Here "visible" is P2's `case_verdict`: a box error above 1 px, or a presence or paint-order
+difference on some aligned frame. Three more cases differ only in frame count. The bar is root `I1`'s: 1 px at 1080p,
+135 px per unit.
+
+**Result.** None of the 15 cases is fixed or refused at any head: all are still silent everywhere, and every head's
+per-frame reading is byte-identical to main's. Each difference has one or more shapes, each confirmed by a
+hand-reduced case. No case is an oracle spelling defect.
+
+Three of the findings belong to the oracle, not the SDK:
+
+- v1-6 and v1-35 are reader-visible only. No pixel differs.
+- The frame-count difference of the three timing-only cases is a reader artefact. The evaluated package has the
+  release's frame count.
+- A real SDK difference hides inside those plays. Under `frame_clock='manim'` the SDK's progress finishes on the last
+  whole frame below R·fps, where Manim's runs on t/R. This shape (T) reaches 31 [42] owner scenes, a shape match.
+
+## Method
+
+- **Spellings.** Each case's `grammar.release_lines` and `grammar.sdk_text` were read side by side, as the oracle's
+  triage rule asks (`tests/parity/oracle/README.md`, "Triage: rows are candidates"). Every case spells the same
+  objects, times and operands on both sides. The differences reproduce in hand-written cases spelled the same way on
+  both sides (`hand/cases.jsonl`, `shrink/`).
+- **Readers.**
+  - `harness/detail.py` is P2's oracle reader (`../p2/harness/admit.py` `measure_oracle`), unswitched. It prints, per
+    run of aligned frames, the presence, paint-order and box differences by object. For an object only the SDK
+    shows, it also says whether the package draws it, and with what box.
+  - The per-case figures (max px, frames over 1 px, presence and order frames) are P2's `admit.py` itself, run with
+    no switch (`results/out/<head>.jsonl`; verdicts by P2's `summarize.case_verdict`, `results/matrix.json`).
+  - `harness/framecount.py` and `harness/rawpair.py` compare the release with the evaluated package (`pld-ir
+    evaluate`) frame by frame, without the adapter's alignment.
+- **Release records.** The control's records with boxes (`~/c1/c3-v10-admit/control/release/`, P2's, read-only).
+  Hand and shrink cases were recorded fresh under the pinned Manim with P2's `release_geo.py` (`ADMIT_NO_WATCH`).
+- **Shrinking.** By hand, plus one-removal delta rounds for v1-55 (`harness/variants.py`, `shrink/v55r1..3`). The
+  signature is on the box and presence reading, not `shrink.py`'s (row, message) signature. Each shape below names
+  its minimal case.
+- **Heads.** For each head, `git archive` of `python`, `tests/parity` and `tools` was unpacked on the host, with
+  b60c79f4b's `deps.lock` and `deps.d` added (identical blobs on every head). The head's own `cpp/ir/schema`,
+  `cpp/ir/diagnostics`, `cpp/daemon/ipc/schema` and `cpp/daemon/jobs/schema` were added too. Each head ran from its
+  own tree (`ADMIT_ROOT`; `palladion.__file__` checked on `v5-silent-c`) with b60c79f4b's `pld-ir`.
+- **Owner shapes.** `harness/owner_shapes.py` is a conservative static AST match (not a run) over P1's population of
+  432 distinct scenes [557 with copies]. Distinct scenes are counted by P1's `copies.json` `kept`. It walks the scene
+  class's methods and the module helpers they call, as `../redraw/redraw.py` does. The fps is 30, the owner's render
+  setting (`--fps 30` in 453 of the reference set's render lines). Every owner scene is refused at b60c79f4b in P1's
+  census (556 refused, 1 release-error). So each count is what a lift or a later admission would expose.
+
+## Shapes
+
+Each shape is confirmed by a hand case (`hand/cases.jsonl`, read in `results/detail-main/h*.txt`) that is identical at
+all 14 heads.
+
+| shape | what differs | minimal case | measured |
+|---|---|---|---|
+| **A** reuse after replacement | `ReplacementTransform(s, t)` leaves s morphed (t's shape at t's place). A later use of s (as a morph operand, `self.add(s)`, `FadeOut(s)`) draws that in the release; the SDK draws s as it was made | hA-target: `RT(a,b)`; `RT(z,a)` | 810 px (hA-source 810, hA-readd 675, hG~3 810) |
+| **B** sub-frame morph | an `RT` shorter than one frame gets Manim's one frame and then retires its source. The SDK (whose adapter counts no frame for the play) leaves the source drawn, in the target's shape, for the rest of the scene: a stray copy that shows once the target moves (v1-8) | hB-10fps: `RT(c,z,0.05)` at 10 fps | the source drawn on 20 of 20 frames after it |
+| **D** member pulled out of a shown group | `LaggedStartMap(Indicate, g)` with g on screen: the release's `Scene.add` of the group's Group lifts g's members to the top of the paint order; the SDK keeps g's slot. A plain `AnimationGroup` of top-level objects matches (hD-animationgroup), and so does `group=` (shrink/hD) | hD-laggedstartmap | paint order on every frame; pixels only where members overlap later objects |
+| **E** morph shorter than its play (oracle reader artefact) | after a morph ends inside a longer play, the release keeps the morph's mobject (the source morphed into the target; FadeTransform's target copy `b'`) until the play's end, co-located with the identical target. The reader counts it as an extra name | hE-rt, hE-fadetransform | presence by name only; no pixel differs |
+| **F** off-screen object, later introduced | `Rotate(x)` of an x never added puts x on screen in the release. If x's later `Write` sits in a play holding a zero- or sub-frame member (`Wait(0.05)` at 10 fps, a `Wait(run_time=0)` in a Succession), the SDK hides x until that play. Without that member, or with `Wait(1.0)`, it matches (hF-*, shrink/v55r3~2, ~3) | shrink/v55r3~0: `play(Rotate(x,1.0,0.35))`; `play(Write(x,0.5), Wait(0.05))` at 10 fps | x missing for the whole earlier play |
+| **S** one object, two animations in one play | Manim's later animation interpolates from the copy it took at its own begin, after the earlier one's `interpolate(0)`. `g.animate.scale(1.5)` with `FadeOut(g)`: the release drops the scale. `Write(z)` with `FadeIn(z)`: the release leaves z degenerate (drawn as nothing) for the rest of the scene | hS-animate-fadeout; hS-write-fadein | 67.5 px; 21.6 px |
+| **T** run time not whole frames | both sides have the same frame count (results/framecount.txt). The SDK's progress reaches 1 on the last whole frame below R·fps, Manim's at t/R, so mid-motion the SDK is ahead (results/rawpair.txt) | hT-shift (0.35 s at 30 fps); hT-write (0.35 s at 10 fps) | 8.17 px mid-move; 66.8 px on one frame where a partial outline passes a vertex |
+
+**The reader's frame count.** The oracle adapter's list reading (`adapter._list_reading` → listdiff `read.end()`) counts
+one frame fewer per play whose R·fps is not whole. Examples: 0.77 s at 30 fps gives 23, where Manim and the evaluated
+package give 24 (v1-40: adapter 53, package 54, release 54). The reader then aligns by those segments, so each such
+play's last frame goes unread. The px figures for T are therefore lower bounds.
+
+## Cases (max px and frames over 1 px are the same at all 14 heads)
+
+| case | fps | shapes (the visible one first) | max px | frames > 1 px | presence / order frames | at every head |
+|---|---:|---|---:|---:|---|---|
+| v1-6 | 60 | D (`LaggedStartMap(Indicate, g)`: g0, g1 on top), E (`RT(a,y,1.0)` in a 2.05 s play) | 0.0 | 0 | 63 / 180 | still silent; reader-visible only, since nothing overlaps g0, g1 and E is co-located |
+| v1-8 | 10 | A (an RT chain reusing replaced sources), B (`RT(c,z,0.05)`: c stays drawn at (2,2) for the rest of the scene) | 810.0 | 40 | 41 / 0 | still silent |
+| v1-13 | 30 | S (`g.animate.scale(1.5)` with `FadeOut(g)`); T (Create, Write in `LaggedStart(run_time=0.77)`: up to 4.3 px) | 67.5 | 38 | 0 / 0 | still silent. Not refused by `FOLLOW_ON_COPY_GEOMETRY` on `c3/v5-silent-c`: that diagnostic needs an updater reading its object's shape, and the oracle's SDK spelling carries no updater |
+| v1-15 | 10 | T (`ChangeSpeed(RT(a,b,2.05))`) | 29.8 | 15 | 0 / 0 | still silent |
+| v1-19 | 60 | A; T (1.2 px) | 810.0 | 221 | 0 / 0 | still silent |
+| v1-25 | 30 | A; paint order around replaced sources; presence of a, g0, g1 during `FadeOut(a, g)`, shown by the release only (not isolated: a bare `FadeOut` of an absent g matches, shrink/hG~1) | 810.0 | 171 | 101 / 225 | still silent |
+| v1-30 | 60 | A; B (`RT(b,c,0.0083)`); paint order | 810.0 | 368 | 401 / 77 | still silent |
+| v1-35 | 60 | E (`FadeTransform(z,b,1.0)` in a 2.05 s play: `b'` co-located with b) | 0.0 | 0 | 63 / 0 | still silent; reader-visible only: no pixel differs |
+| v1-55 | 10 | F (x missing for 45 frames); T (5.5 px); paint order in the third play (not isolated; nothing there overlaps) | 5.5 | 15 | 45 / 40 | still silent |
+| v1-57 | 10 | S (`Write(z)` with `FadeIn(z)`: z drawn by the SDK only, 21.6 px for 62 frames); T (1.3 px) | 21.6 | 62 | 0 / 0 | still silent |
+| v1-59 | 10 | T (`Write(c,0.35)`: 66.8 px at frame 1; Create z 19.4 px; Write g 6.3 px); E (`RT(c,a,0.5)` in a 2.05 s play) | 66.8 | 2 | 15 / 0 | still silent |
+| v1-60 | 30 | A (c re-added after `RT(c,z)`: release z-shaped at (2,2), SDK the triangle at (0,2)); T (7.7 px) | 270.0 | 84 | 0 / 0 | still silent |
+
+Timing-only (P2's "within tolerance" with a frame-count difference):
+
+| case | fps | construct | frames (release, adapter) | reading |
+|---|---:|---|---|---|
+| v1-12 | 30 | `FadeIn(g, 0.0167)` with `FadeOut(x, 2.05)`: 61.5 frames | 92, 91 | reader artefact (package 92). T's opacity error sits inside the play; the reader measures no style |
+| v1-40 | 30 | `FadeOut(c, x, 0.77)`: 23.1 frames | 54, 53 | the same (package 54) |
+| v1-41 | 30 | `g.animate(0.77).set_color(RED)`: 23.1 frames | 54, 53 | the same (package 54); the colour is not measured |
+
+## Heads
+
+Every head below holds the same 15 verdicts and figures (`results/matrix.json`), and the same per-frame reading
+(`results/detail-main/`; the other 13 heads' `detail-<head>` directories are byte-identical to it, checked with
+`diff -r` on the host):
+
+| head | sha | status of all 15 |
+|---|---|---|
+| main | f0c7676b3 (its `python/` and `tests/parity/oracle` are byte-identical to b60c79f4b and to 1009188f2) | still silent |
+| c3/v5-silent-c | 1f8b2432d | still silent |
+| c3/v5-m1b | 69c3d1b3e | still silent |
+| c3/v5-morph-after-write | 4bd716085 | still silent |
+| c3/v5-remove-head | d24f22746 | still silent |
+| c3/v11-silent | 16c3462c2 | still silent |
+| c3/v11-forms | 4ffdfb298 | still silent |
+| c3/v11-errors | 6f5a81d4c | still silent |
+| c3/v11-diagnostics | a0a0da468 | still silent |
+| c3/v11-3d | 5742ce98f | still silent |
+| c3/v12-transform | ddd330d16 | still silent |
+| c3/v12-transform-gate | 74b14c7aa | still silent |
+| c3/v3-release-spans | 5bb9f1c9a | still silent |
+| c3/v3-scenelist-seam | 23013cf2a | still silent |
+
+## Lane map (proposed; owners are C3's to confirm)
+
+| shape | cases | owner shape (distinct [with copies]) | proposed owner | proposed fix or named refusal |
+|---|---|---|---|---|
+| T | v1-13, 15, 19, 55, 57, 59, 60 (plus the opacity inside v1-12, 40, 41) | T30: 31 [42] scenes, 65 sites (T60: 7 [8]) | the frame clock (C3's frame-clock plan, `Clock.alpha`/`scale` in `timeline/compile.py`) | Fix, not refuse. Run the progress at Manim's alpha t/R on Manim's frames, as the `Clock` docstring's `scale` states; as built, it reaches 1 at the last whole frame below R·fps. The largest exposure here |
+| S | v1-13, v1-57 | S-animate 2 [3], S-introducers 0 [0], S-other 4 [4] | the frame clock's admitted shapes (`_admitted_shapes`, which already refuses Blink's two writers of one object) | Refuse by name: two animations of one object in one play, naming both. Reproducing Manim's begin-order copies is the alternative, but `Write` with `FadeIn` leaves a degenerate object, which no author means |
+| A | v1-8, 19, 25, 30, 60 | 0 [0] (A-morph, A-play, A-add); `ReplacementTransform` appears in 109 [126] | V5 (morph; the mirror of morph after Write: a source's state carried out of a morph) | Refuse by name: "the source of a ReplacementTransform is used again after it was replaced, where Manim draws it as the target". Carrying the morphed geometry is the fuller fix, but no owner scene needs it now |
+| B | v1-8, v1-30 | B-morph 0 [0]; any sub-frame play or member 1 [1] | the frame clock | Retire a sub-frame morph's source at its end, as Manim does after its one frame (`_count_at` already counts that frame); else refuse a sub-frame morph by name |
+| F | v1-55 | at most 1 [1] (it needs a zero or sub-frame member, and only one owner scene has one; the off-screen part is not matched) | V3 (the scene-list model's presence) | Fix: a zero- or sub-frame member in the introducing play must not move the object's first appearance. Probably shares a cause with B |
+| D | v1-6 (and the order part of v1-55, not isolated) | D-strict (`LaggedStartMap`) 0 [0], since `LaggedStartMap` appears in no owner scene; D-broad (a `LaggedStart`/`AnimationGroup` over `g[i]` or `for m in g`, g shown) 6 [6] | V3 (scene lists) | Fix: model `Scene.add` of an animation group's Group restructuring a shown group (its members painted on top) |
+| E | v1-6, 35, 59 | 1 [1] | V10 (oracle reader) | Reader fix: pair a finished morph's mobject (and FadeTransform's target copy) with its target until the play's end. No SDK change |
+| reader frame count | v1-12, 40, 41 and every T case | — | V10 (oracle adapter) | Count a play's frames as `np.arange` does (`len(np.arange(0, R, 1/fps))`), so the box reader stops dropping each play's last frame |
+
+Oracle spelling defects: none.
+
+## Other silent-miss entries (V10's, filed here)
+
+| entry | owner | owner shape | status | files |
+|---|---|---|---|---|
+| AD14 live dot | V12 | strict 1 [1]; with a live reader 0 [0]; broad candidates 24 [28] (a shape match) | fixed by the AD14 lift | `ad14/` (run on palladion-cpu 13:54:39–13:55:29Z, start load 40.52, exit 0) |
+| C3's suspension miss (`calls.py` returns at a suspended parent, so the children are never called) | V5 | 0 [0] (a shape match) | not reached by any owner shape | `ad14/` (the same run, `ad14_extra.json` `nest`) |
+| V11's two unheld shapes: an always_redraw plotted curve, and an always_redraw surface, each animated by its own play while a tracker moves in that play | V11 | 0 [0] for both (a shape match). Curve sites: 30 [44] scenes, 39 [64] sites; 5 [13] scenes are animated by their own play with no tracker moving in it; no surface sites | item 28 holds expression paths; curves and surfaces are not held; no owner shape | `curves/` (13:59:08–13:59:37Z, start load 44.56, exit 0) |
+| AD15 S08 outline difference (glyph-to-glyph morphs) | V12 | 84 [106] scenes: whole morphs 80 [102], indexed 7 [7]; all refused today (a shape match) | AD15 S08 gate; reach once the lifts land | `glyphs/` (14:08:58–14:10:46Z, start load 26.96, exit 0) |
+
+## Runs (palladion-cpu, nice 10, each started below a one-minute load of 48 in the same command, own runtime directory)
+
+Start and done markers are in `run/`: UTC time and load, and `rc` where the step exits.
+
+| run | start (load) | end (load) | rc |
+|---|---|---|---|
+| detail at the b60c79f4b tree, 12 + 3 cases (`detail-main2`) | 13:54:05Z (36.29) | 13:54:13Z (35.87) | 0 |
+| hand cases, pinned release (`hand-release2`: 17 cases) | 14:04:14Z (34.91) | 14:04:14Z (38.68) | 0 |
+| the heads: admit + detail + hand detail (`admit-<head>`, three drivers `heads-*`) | 14:08:20Z (33.91) | 14:10:37Z (35.36) | 0 for all 14 |
+| owner shapes (`owner-shapes3`, the committed output) | 14:11:50Z (22.83) | 14:12:22Z (17.04) | 0 |
+| v1-55 shrink rounds and D, O, G probes (`shrink-*`) | 14:13:40Z (11.92) | 14:15:59Z (7.72) | 0 |
+| the head import check (`importcheck`) | 14:14:59Z (8.69) | 14:14:59Z (13.92) | 0 |
+| frame counts and raw pairs (`framecount`, `rawpair`; outputs in `results/`) | 14:22:20Z (8.90) | 14:22:49Z (18.21) | 0 |
+| leak check of the staged files (`leak1`) | 14:17:55Z (11.80) | 14:17:56Z (11.80) | 0 (212 files, no leak) |
+| leak check of every committed file (`leak2`; the MacBook's literals passed in the environment) | 15:01:22Z (31.77) | 15:01:24Z (31.77) | 0 (226 files; the only hits are the allowed alias palladion-cpu in this README and `raw.sha256`) |
+
+Earlier attempts are kept on the host under `~/c1/c3-v10-o12/run/{failed-nodeps,failed-noschema,stopped-1}`, with no
+results. The head trees lacked `deps.lock`, `deps.d`, then `cpp/ir/schema`, so every case failed at import. Those
+results were discarded and the runs were repeated above. The `detail-main`, `hand-detail-main`, `hand-release` and
+`owner-shapes`/`owner-shapes2` markers belong to superseded runs of the same scripts. The host was idle (booked) from
+14:30Z to END at 14:57Z.
+
+## Raw outputs not committed (on the host under `~/c1/c3-v10-o12/`)
+
+Listed by sha256 in `raw.sha256`: the hand and shrink release records (`hand/release.jsonl`,
+`shrink/*/release.jsonl`). The control's release records are P2's (`../p2/raw.sha256`).
+
+## Files
+
+- `harness/`: `detail.py`, `framecount.py`, `rawpair.py`, `matrix.py` (readers); `mkhand.py`, `variants.py` (cases);
+  `owner_shapes.py` (shape match); `fg.sh`, `heads.sh`, `all.sh`, `shrinkrun.sh` (runs); `leakcheck.py` (the oracle's
+  `host_literals`/`exact_leak` over the staged files, plus the MacBook's literals). They import P2's harness
+  (`../p2/harness/`) unchanged.
+- `hand/cases.jsonl`: the 17 hand cases. `shrink/`: the v1-55 rounds and the D, O, G probes, with their readings.
+- `results/`: `matrix.json`, `out/<head>.jsonl`, `detail-main/`, `framecount.txt`, `rawpair.txt`.
+- `owner/`: `owner_shapes.md` and `owner_shapes.jsonl`.
+- `ad14/`, `curves/`, `glyphs/`: V10's shape matches, filed here.

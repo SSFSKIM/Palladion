@@ -119,7 +119,8 @@ Per author call, the symbolic algebra runs `fold` 188 times on numbers and makes
   | Form | Same across runs under (d) |
   |---|---|
   | `random.seed()`, captured `seed`, `Random()`, `Random(None)`, `SystemRandom()` | yes |
-  | `secrets.randbits`, `token_hex`, `os.urandom`, `uuid4`, `tempfile` names | yes |
+  | `secrets.randbits`, `os.urandom` | yes |
+  | `token_hex`, `uuid4`, `tempfile` names | yes in the probe; left to the system as built (condition 3) |
   | `default_rng()`, `RandomState()`, `np.random.seed()`, `SeedSequence()`, `PCG64()`, `Philox()`, `MT19937()` | yes |
   | `from os import urandom` captured before the patch | **no** |
   | `hash()` of a str | **no** |
@@ -152,8 +153,51 @@ Per author call, the symbolic algebra runs `fold` 188 times on numbers and makes
   4. *The gaps are named in this page and in the refusal docs:* an `os.urandom` captured with `from os import` before the patch, a C library's own OS seeding, and clock seeds. None is caught today either, so they ship as known limits. Clock seeds get one line telling authors to seed from the scene, not the clock.
   5. *The per-call figure after (d) is measured as a real implementation in a quiet window,* not projected.
 - `bake.seed_generators` has no production caller until the stage-2 runner lands, and that row names its caller.
-- **The key's scene part: ruled by main 2026-12-14, replacing `_stem(scene)`, which keyed every timeline.Scene as "scene:Scene".** The scene part is the stem the scene's lock directory uses: the scene script, else the file that constructed the scene. `seed=` still injects it. It is the name the runner and the materializer give the scene, and the string the stage-2 runner hands `seed_generators`. *Why:* the high read found that timeline.Scene has no `name` and production scenes construct `Scene(...)`, so `_stem` gave every real scene one stream and voided the scene seed. `[binding]` Whatever distinguishes two scenes' lock directories distinguishes their streams, and nothing less.
-  - *Named gap:* two scenes constructed in one script share its lock directory, so they draw one stream at the same frame and place. They do not draw independently.
+- **The key's scene part: the lock directory's path relative to the project root (the nearest `.git` or `.pld-sync-commit`), ruled by main 2026-12-14, replacing `_stem(scene)`, which keyed every timeline.Scene as 'scene:Scene', and the stem, which keyed every examples/<dir>/scene.py as 'scene'.** `seed=` still injects it, and it is the string the stage-2 runner hands `seed_generators`. *Why:* the high read found that timeline.Scene has no `name` and production scenes construct `Scene(...)`, so `_stem` gave every real scene one stream; the stem alone would still give every example one. `[binding]` Whatever distinguishes two scenes' lock directories distinguishes their streams, and nothing less. `.pld-sync-commit` is named at its one use: synced checkouts on the gate hosts have no `.git`, and if `tools/on` writes a different marker, that line moves with it.
+  - *Named gaps* (main, 2026-12-14 and 2026-12-15):
+    1. two scenes constructed in one script share its lock directory, so they draw one stream at the same frame and place;
+    2. moving or renaming a scene's directory moves its stream, so a moved scene's draws change;
+    3. outside any project the key is the lock directory's own directory name and its name, so two scripts with one directory name and file name in different places share a stream;
+    4. a set `lock_dir` written with `..` through a symbolic link: the key collapses the `..` as written while the lock reader follows the link, so the scene can share a stream with another lock directory's.
+
+**(d) as built,** landed as #423 in the thirty-first landing (main `b60c79f4b`): `python/palladion/animation/entropy.py`, its `bake.py` changes, and the tests below.
+- **The key.** `(scene, frame part, place, occurrence, callout)`, plus the draw's ordinal within the call.
+  - *frame part*: for a run's call, its frame less the run's first frame. Both are whole frames the solve placed on the frame grid (`timeline/solve.py`, `Compiler.solved_frame`), so the bake does no rounding of its own. A `Do` has none, because its place names it. The stream is SHAKE-256 over the parts as UTF-8, separated by 0x1F, with the ordinal as 8 little-endian bytes.
+  - *scene* is `bake.scene_seed`: `"scene:"` plus the scene's lock directory (a relative one anchored under the working directory, as the scene's lock reader anchors it, or as a narration fixed it), as a POSIX path relative to the checkout that holds it. The checkout's root is the nearest directory above with a `.git` (a directory, or a worktree's file) or a host sync's `.pld-sync-commit`. With neither, the key is the lock directory's own directory name and its name. It is never absolute, so a scene draws the same in every checkout and on every host. This is also the string the stage-2 runner hands `seed_generators`, as main ruled it above. It is coarser than the lock directory's absolute path in two cases: scenes at the same relative path in two checkouts share a stream, and so, outside any checkout, do two scripts with one directory name and file name. The absolute path would close both, but it would also make a scene's draws differ by checkout and by host.
+  - *place* is either a run's or a `Do`'s:
+    - a run's is its handle, the run's position among that handle's own runs, its calls' updater keys and their side. The handle is named by its node's key where the author gave one (`key:<key>#<n>`, with n counting earlier nodes that share the key), else by its node's index. The run's slot in the schedule is not used: an updater added to another handle moves it, and would move this handle's draws.
+    - a `Do`'s is its callable's qualified name and its position among the `Do`s with that name. For a partial, the name is the innermost function's; for a callable instance, its class's. No repr reaches the key, because a repr holds a process address.
+    - a call an item makes at the instant (`AddUpdater(..., call_updater=True)`, `ResumeUpdating`) has the side `"body"` alone. The item's root child index still orders such calls, but it is not part of the key. Its place on the timeline is not used, because a play or a wait inserted before it would move it.
+  - *occurrence* counts the calls at that place earlier in the frame. A non-static wait's first frame calls a handle twice on one side, and the occurrence keeps those two calls' draws apart.
+  - *callout* is 0 until a frame makes more than one (Y).
+- **Patches.** Four, each in force only while some thread has a call open: `random._urandom`, `os.urandom`, `os.getrandom` (where the system has it), and `Random.seed`'s code. They are counted under a lock across threads, with the key kept per thread. On every exit they are given back exactly what they replaced. A thread with no call open passes through to what was there.
+- **Stability contract** (stated in `entropy.py`; every later change to the key is judged against it):
+  - *Stable under:* adding or removing updaters on other objects, and inserting or removing plays and waits. This holds in full on `frame_clock="exact"`. On `frame_clock="manim"` it holds except for the boundary passes' draws (limit below). The cost: a run lengthened or shortened at its start, or by an item inserted inside its span, shifts its own draws after that point.
+  - *Moves under:*
+    - inserting an object earlier in the tree when handles have no node key. Remedy: set a node key;
+    - inserting earlier a `Do` whose callable has the same qualified name. Lambdas share one, so name the `Do`'s function to keep its draws apart;
+    - moving or renaming the scene's script or its directory.
+  - *Always:* the same scene source, at the same checkout-relative place, draws the same bytes on every host.
+- **Condition 1.** Tests show the patched globals are the same objects after a call that raised and after a refused `Do`. A wrapper installed after import is neither bypassed nor removed. Two threads with calls open at once each draw their own key's values. That last test runs in a subprocess with a 180 s timeout the parent enforces.
+- **Condition 2.** Tests pin the exact bytes for one key and show that each of its five parts changes them. A test also pins the keys the loop itself composes when it records a scene with one run and one `Do`.
+- **Condition 3, the choice: identity values stay the system's.** `uuid.uuid4()`, `secrets.token_*` and `tempfile`'s names are recognised by their code within four frames of the draw, and are drawn from the operating system, inside a call too. *Why:* a name moves no frame, and names drawn from the stream would collide when two builds of one scene run at once (two agents, one temp directory). A test shows they differ draw to draw inside a call.
+- **Condition 4, the named limits** (in `entropy.py`'s doc; none was caught before either):
+  - an `os.urandom` captured before the call (`from os import urandom` at import);
+  - a C library that seeds itself from the operating system;
+  - a seed taken from the clock (`default_rng(int(time.time()))`). It is a seed, so it is used as given. *Seed from the scene instead: a fixed number, or one derived from the frame.*
+  - `_random.Random()` made directly, and a `Random` subclass whose `seed` never reaches `Random.seed`;
+  - a thread the step starts, which has no call open;
+  - outside a checkout, two scripts with one directory name and file name in different places share a stream;
+  - scenes that share a lock directory share a stream. Every scene one script constructs has that script's, so two of them whose steps draw alike draw the same values;
+  - moving or renaming a scene's script or its directory moves its stream, so a moved scene's draws change, as a seed keyed by the scene does;
+  - on Manim's frame clock, the boundary passes: on a non-static wait's first frame and at a play's end, a handle updating alone has its adjacent passes' calls (both at dt 0) made as one call. An updater added on another object interleaves them, so the handle's draws on those frames can move. Keeping each pass's call apart would change the grouping that a call's binding holds;
+  - a set `lock_dir` written with `..` through a symbolic link: the key collapses the `..` as written, while the lock reader follows the link, so the scene can share a stream with another lock directory's;
+  - handles without a node key are keyed by their node's index, which moves when an object is inserted earlier in the tree. Remedy: set a node key;
+  - adding, removing or reordering updaters on the same handle can move that handle's draws: its runs are keyed by their order among the handle's runs, so an updater attached and removed before a later run moves that run's draws, and an updater appended to a running group changes the group's key;
+  - numpy's legacy `seed()` with no seed takes its key from the stream but keeps the generator's position. A draw after it also follows the module generator's earlier draws, which number the same on every run of the script.
+- **Condition 5.** Measured as a real implementation: on palladion-cpu, timed (spin20_10s_60, 12,020 author calls, 5 interleaved rounds), (d) costs 451 µs per warm call against 1,499 with B alone and 1,940 on main before B, 4.30x below main, with the same samples on all three. The harness (`matrix.sh`, which times each tree's `measure_w.py` over the scene `spin20_10s_60.py` in interleaved rounds under `tools/measure`) and the run's log are in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-m1-runs/window-2026-12-15/`. Pinned Manim's own cost on the same class of scenes is 30 to 80 µs a call (`window-2026-12-14/manim-percall/`), so (d) is still about 6 to 15 times the release's cost; the rest of the sequence below is for that gap.
+- **`bake.seed_generators`.** (d) does not need it for the draws it serves. Draws from the module generators with no reseed (`random.random()`) still depend on it, as before.
+- **What changed.** `BAKE_UNSEEDED_GENERATOR` is gone from `c3.toml`. `BAKE_MAKES_MOBJECT` now names a reorder of a group's members, and its fix names a remedy that builds: a hidden copy, drawn in front of the other members, that the step shows. A test pins that text against the remedy built. Every test that expected the refusal now asserts that the scene builds and draws the same each build. The watch's warm-site and library-configuration cases now run in two fresh processes (`entropy_cases.py`).
 
 **A: arm the guards and read hooks once per frame or loop. Waits.**
 - **`[binding]` A hoists only plumbing that is inactive between calls and resolves the call's context per invocation.** It never hoists the concrete reads or anything that holds a call's values. *Why:* read finding 3. A hoisted `running.concrete` would serve a later call the earlier call's memoised reads.
@@ -206,7 +250,7 @@ Per author call, the symbolic algebra runs `fold` 188 times on numbers and makes
 ## Sequence
 
 1. **Call-local B alone** (`c3/v5-bake-speed`), after #330. W was withdrawn (see the ablation table).
-2. **(d), deterministic entropy,** by main's ruling and its conditions above. The generator watch and `BAKE_UNSEEDED_GENERATOR` go.
+2. **(d), deterministic entropy,** by main's ruling and its conditions above; landed as #423 (as built, above). The generator watch and `BAKE_UNSEEDED_GENERATOR` are gone.
 3. **A,** once context isolation is written out.
 4. **The vertical slice,** measured as planned above.
 5. **D and E,** sized from the slice. E also needs main's ruling on numeric parity before anything relies on a relaxed form.

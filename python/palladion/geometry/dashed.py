@@ -44,12 +44,17 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VMobject
 from palladion.mobject import manim_math as mm
+from palladion.mobject import stepping as _stepping
+from palladion.mobject.stepping import CALL
 from palladion.mobject.frame import linear_of
 from palladion.mobject.values import constant, split_constant
 from palladion.mobject.vmobject import _identity
 from palladion.theme.colors import WHITE
 
 from ._params import classified
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 
 
 def _partial(points: np.ndarray, a: float, b: float) -> np.ndarray:
@@ -324,7 +329,9 @@ class _Dashed:
             raise ValueError(f"this {type(self).__name__}'s node.dash is a pattern of on and off lengths "
                              f"({dash.pattern}), which Manim's dash reads do not describe: they read a count "
                              "and ratio")
-        offset = constant(node.dash_offset, "a dash read")
+        # in a baked call, the frame's offset (`Node.current`); else the property as it reads
+        in_call = _IN_CALL and CALL.get() is not None
+        offset = constant(node.current("dash_offset") if in_call else node.dash_offset, "a dash read")
         pts = self._pts
         try:  # the path where it stands, if that is one answer
             if len(pts) and pts.dtype == object:
@@ -356,13 +363,17 @@ class _Dashed:
 
     def _manim_dash_pieces(self) -> list[np.ndarray]:
         """Manim's dashes placed as the engine places them: on the path's own points, then
-        through the node's constant transform (not the translation an expression gives)."""
+        through the node's constant transform (not the translation an expression gives); in a
+        baked call, in the coordinates `Call.points` gives."""
         placement = self._dash_placement()
         if placement is None:
             return []
         node = self.node
         pieces = manim_dash_pieces(*placement)
-        c = np.array([split_constant(v)[1] for v in node.translation])
+        if _IN_CALL and (call := CALL.get()) is not None:  # in a baked call, as the call has the path
+            return [call.rows(self, p)[0] for p in pieces]
+        T = node.translation
+        c = np.array([split_constant(v)[1] for v in T])
         L = None if _identity(node) else linear_of(node).T
         return [(p if L is None else p @ L) + c for p in pieces]
 

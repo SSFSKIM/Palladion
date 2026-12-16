@@ -140,20 +140,32 @@ def _num(v):
     return float(v) if isinstance(v, (int, float)) else float.fromhex(v)
 
 
-def run(rp, case, pld_ir):
+def run(rp, case, pld_ir, baked: bool = False):
     """('match', the largest gap within TOL) | ('admission', "clause N") | ('refused',
-    reason) | ('differs', text) | ('error', text)."""
+    reason) | ('differs', text) | ('error', text). With `baked`, a scene the Python stepped
+    bake takes is built as a bake scene is, from two compiles (`bake.record`, then
+    `bake.provide`), and a refusal of the bake's by its code is a refusal by name."""
+    from palladion.animation import bake
     from palladion.animation.updaters import Inadmissible, UpdaterRefused
+    from palladion.ir.diagnostics import DiagnosticError
     from palladion.mobject import STROKE_WIDTH_UNIT
 
     try:
         s, objs = build_scene(rp, case)
         off = {k: h.get_x() - float(h.node.base("translation")[0]) for k, h in objs.items()}
+        if baked:
+            bake.provide(s, bake.record(s))
         wire = s.to_wire()
     except Inadmissible as e:
         return "admission", f"clause {e.clause}"
     except UpdaterRefused as e:
         return "refused", f"UpdaterRefused at {_where(e)}"
+    except DiagnosticError as e:
+        if not baked:
+            if e.code == "BAKE_NEEDS_RUNNER" and isinstance(e.__cause__, Inadmissible):  # a scene head 1's
+                return "admission", f"clause {e.__cause__.clause}"  # admission refuses: counted as head 1 did
+            return "error", f"DiagnosticError at {_where(e)}: {e}"
+        return "refused", f"{e.code} at {_where(e)}"
     except (NotImplementedError, ValueError) as e:  # the compiler's named refusals (a ValueError at its check)
         return "refused", f"{type(e).__name__} at {_where(e)}"
     except Exception as e:  # noqa: BLE001  any other exception is not a refusal
