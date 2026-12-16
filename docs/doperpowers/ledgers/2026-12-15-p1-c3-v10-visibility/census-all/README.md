@@ -13,10 +13,38 @@ The mirror decides admission predicates. It does not decide:
 - engine rejections other than PROPERTY_CONFLICT;
 - typeset errors.
 
-K1's estimate of how many of the scenes that pass would those refusals take: **K1_PLACEHOLDER**.
+K1's estimate of how many of the passing scenes those refusals would take, by a static shape match over the 792
+[1,031] scenes that pass on exact: **at least 5 [7], probably about 9 [11], and at most about 362 [459]** under a
+trigger-based bound. The sources it matched are the MacBook reference copy, where 778 [1,017] of the 792 were found;
+the other 14 are uncounted. 745 [983] reach a lowering check at all.
+- Both low tiers are morph-opacity refusals (morphing `_check_as`).
+- Most of the upper bound is the one trigger a static match cannot read: the opacity-ratio check across morph ends
+  whose node opacities differ.
+- Strict hits: amc10-u3c02 S16_SystemsRules, amc10-u4c02 S03_WhyMultiply, apchem-u1c02 S06_CountTheAtoms,
+  apchem-u4c05 S03_ElectronsMove, calcab-u6c03 S06_FTC1.
+- The medium tier adds four ReplacementTransform plays with a FadeOut beside them: pilot-holdb-u3c01 S03_Derive,
+  pilot-spot55f-u3c01-k2 S03_Derivation, pilot-spot55g-u3c01 S03_KineticEnergyEmerges, pilot-walkc-u9c01
+  S08_IdealGasLaw.
 
-The closest owner-derived evidence so far is P2's `owners_manim` scene-list golden (`../p2/README.md`, "Census at
-b60c79f4b"; `../p2/results/tally.json`). It holds 528 cases from owner scenes, run on exact through the real SDK:
+K1's matches by trigger family (shape match, scenes [files]):
+
+| family | strict | strict or medium | loose |
+|---|---|---|---|
+| morph | 5 [7] | 9 [11] | 354 [449] |
+| fadexf | 0 | 0 | 18 [26] |
+| group | 0 | 0 | 383 [519] |
+| succession | 0 | 0 | 5 [6] |
+| reveal | 0 | 0 | 710 [934] |
+| stretch | 0 | 0 | 3 [3] |
+| any | 5 [7] | 9 [11] | 745 [983] |
+
+A static match cannot see membership that exists only at run time (groups built by helpers, Text submobjects), so
+the strict and medium tiers can undercount.
+
+The nearest SDK-run evidence, from owner idioms and generated timelines, is P2's `owners_manim` scene-list golden
+(`../p2/README.md`, "Census at b60c79f4b"; `../p2/results/tally.json`). It holds 528 cases: the unported Manim forms
+of the cases `test_owners.py` refuses, plus generated scene-list timelines. They are not owner scenes. Run on exact
+through the real SDK:
 - 246 build, 245 are refused and 37 are engine-rejected;
 - its lowering refusals are morphing `_check_as` 106, fade 17, composition 6, succession TypeError 3, presence 2 and
   compile.py 1.
