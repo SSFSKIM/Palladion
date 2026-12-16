@@ -1065,9 +1065,13 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
     // production-chain (a) check did not exist at its sitting and is owed at the quiet re-sit. Taken under post-boot
     // load (mediaanalysisd running, launch load 3.86; the after-read logged 68% device utilization). It prices the
     // awake device: the cold arm (2.495x after 5 s idle) and any wake cost are reported and never fitted. A quiet
-    // re-sit is owed and replaces this row if it passes. Every other class (vulkan_core, on hardware or the trace
-    // device) keeps the Taps placeholder, Provisional, and has no B; on every class the raised arms and the chunk runs
-    // (an explicit texel_ps), the Sweep form and the Reference fixture are never the row.
+    // re-sit is owed and replaces this row if it passes. Planned over measured at the six tight points (the lowered
+    // plan's estimate over the corrected target at the larger pass) is 1.100 to 1.135, past the 10% headroom from two
+    // sources: the coefficients ceiled to whole picoseconds (taps 21.374 to 22 ps, +2.93%; texels 128.09 to 129 ps,
+    // +0.71%), and at split.2560x1440.r4 K=4 and split.3840x2160.r4 K=12 the fit standing 0.3% to 0.4% above target,
+    // inside its tight band. Every other class (vulkan_core, on hardware or the trace device) keeps the Taps
+    // placeholder, Provisional, and has no B; on every class the raised arms and the chunk runs (an explicit texel_ps),
+    // the Sweep form and the Reference fixture are never the row.
     const bool row = declared && costs == RunCosts::Taps;
     i.exec.plan = [texel_ps, costs, row](std::span<const NodeShape> s, const PlanContext& ctx) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
