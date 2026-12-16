@@ -11,7 +11,7 @@ from . import cadence
 
 
 def compare(planes, keys):
-    """Bin adjacent luma changes separately for held and changing render keys."""
+    """Bin adjacent luma changes separately for held and changing frame keys."""
     held, changed = [0]*4, [0]*4
     largest = None
     longest = dict(longest_held_motion=None, longest_quiet_change=None)

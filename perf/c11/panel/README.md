@@ -157,7 +157,7 @@ tools/env python3 -I -B perf/c11/panel/cadence.py "$REF" | diff -u perf/c11/pane
 
 [Hold audit](holds.jsonl), SDK inputs at `82ab68e85`, release tools
 from `353c4da2c` on arm64. Compare adjacent **positions**, never across
-shot boundaries. The port side is a one-step CPU render key. The other
+shot boundaries. The port side is a one-step CPU-evaluated frame key. The other
 side is decoded native luma from the matching source movie, including
 compression. Count pixels moving by at least 16 codes in either direction.
 `held` and `changed` classify the **key**. Each histogram splits the
