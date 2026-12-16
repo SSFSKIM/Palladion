@@ -188,7 +188,9 @@ class Morphing(ManimAnimation):
         return source
 
     def _progress(self, p, index: int, count: int):
-        """Pair `index` of `count`'s morph progress at linear progress `p`."""
+        """Pair `index` of `count`'s morph progress at linear progress `p`: its rate function
+        of an argument the lag gives it. `_progress_bound` bounds what this returns, so a class
+        that changes one changes the other."""
         return self.alpha(p, index, count)
 
     def _path_arc(self) -> float:
@@ -764,112 +766,85 @@ class Morphing(ManimAnimation):
         """The morph node's opacity is drawn clamped to 0..1; where the pair's progress
         leaves 0..1 (a rate function past its end, `ease_out_back`) its factor can need more
         than 1 (or less than 0), or a pole of its own, to draw Manim's alpha, which the
-        renderer cannot: refused, naming the rate. A renderer samples anywhere inside a
-        frame (a preset's shutter steps, chosen after the build), so the check holds over
-        each drawn frame's whole span: the pair's progress there is bounded
-        (`enclose.bounded`, sound for every rate function written in expressions) and the
-        factor proved drawable over that bound, to within `_SAMPLE_SLACK` of 0..1 (a progress
-        within `_ROUNDING`, 1e-12, of 0..1 counts as inside it: rounding past an end reached
-        exactly). Where the bound cannot prove it, the morph is refused, which may refuse a
-        rate whose real values pass."""
+        renderer cannot. Across ends of different opacity the rate function must be one of
+        the library's whose computed values a test proves within a bound for every argument
+        a pair's clock can give it (`LIBRARY_RATES`, `morph/tests/rate_proof.py`): any other
+        is refused by name. Where that bound, through this morph's progress
+        (`_progress_bound`), passes 0 or 1 (by rounding: within 2^-30), the factor must stay
+        drawable over the whole excursion, pole included: its range over each, within
+        `_SAMPLE_SLACK` of 0..1 (a node opacity read live has no range: refused)."""
         if factor is None:
             return
-        from palladion import expr as X
-
-        from .enclose import bounded
-
-        i, n = self._ready().index(pr), len(self._ready())
-        clock = compiler.clock(item)
-        try:
-            e = X.lift(self._progress(clock.progress(X.param(0)), i, n))
-        except (TypeError, ValueError):
-            return  # a progress that is not an expression of the play's: the rate function's own check refuses it
-
-        def accept(lo, hi):
-            if -_ROUNDING <= lo and hi <= 1.0 + _ROUNDING:
-                return True  # inside 0..1 the factor is a weighted mean of the two node opacities
-            got = factor.range(lo, hi)
-            return got is not None and -_SAMPLE_SLACK <= got[0] and got[1] <= 1.0 + _SAMPLE_SLACK
-
-        frames = _drawn_frames(compiler, item, clock)
-        spans = [(0.0, 1.0)] if frames is None else [(k / frames, (k + 1) / frames) for k in range(frames)]
-        for k, (p0, p1) in enumerate(spans):
-            bad = bounded(e, p0, p1, accept)
-            if bad is not None:
-                self._refuse_overshoot(pr, item, e, factor, k, frames, p0, p1, bad[2], bad[3])
-
-    def _refuse_overshoot(self, pr: _Pair, item, e, factor, k: int, frames, p0: float, p1: float, bound,
-                          why) -> None:
-        """`_check_overshoot`'s refusal for the span [p0, p1] (frame `k` of `frames`, or the
-        whole play where the frames are not known): where the progress at one of the span's
-        points is outside 0 to 1 and its factor not drawable, that it leaves 0 to 1 there;
-        where the bound refused the rate function (`why`, an `enclose.Unbounded`), what it
-        does; else that it may leave 0 to 1 there, which the build cannot rule out (a
-        conservative refusal). Each names the rate functions that build (`LIBRARY_RATES`)
-        and ends of one opacity, under which any does. The points are sampled only where the
-        progress is a function of the play's progress alone (no time, read, runtime input or
-        loop), and a point the evaluation cannot answer is passed over."""
-        from palladion import expr as X
-
         what, site = type(item).__name__, item.site
-        span = (f"its frame {k} of {frames} (counted from 0)" if frames is not None
-                else f"its play, between its progress {p0:.6g} and {p1:.6g}")
         morph = f"the morph of {pr.source.handle!r} into {pr.target.handle!r}"
         across = ("across ends of different opacity (Manim's faded copy of a repeated member, or a fade), where "
-                  "Manim's alpha needs the morph node's opacity outside 0 to 1, which the renderer clamps, and a "
-                  "renderer samples anywhere inside a frame")
-        without = "" if why is None else f" and {why.without}"
-        remedy = (f"give the morph a rate function that stays between 0 and 1{without}, as the library's "
-                  f"{', '.join(LIBRARY_RATES)} do, or ends of one opacity, under which any rate function builds "
-                  "(families of the same number of members, at one node opacity when it plays)")
-        sampled = not (e.has_time or e.has_runtime_input or getattr(e, "has_loop", False))
-        for p in np.linspace(p0, p1, 257) if sampled else ():
-            try:
-                a = float(X._evaluate(X.substitute([e], {0: float(p)})[0]))
-            except Exception:  # noqa: BLE001 - a diagnostic: a point it cannot answer is the bound's to name
-                continue
-            if not np.isfinite(a) or 0.0 <= a <= 1.0:
-                continue
-            got = factor.range(a, a)
-            if got is None or not -_SAMPLE_SLACK <= got[0] <= 1.0 + _SAMPLE_SLACK:
-                raise NotImplementedError(
-                    f"{what} at {site[0]}:{site[1]}: its rate function takes {morph} outside 0 to 1 inside {span} "
-                    f"(to {a:.6g} at its progress {p:.6g}) {across}: {remedy}")
-        if why is not None:
+                  "Manim's alpha needs the morph node's opacity outside 0 to 1 wherever the progress leaves 0 to 1, "
+                  "which the renderer clamps")
+        ends = ("or ends of one opacity, under which any rate function builds (families of the same number of "
+                "members, at one node opacity when it plays)")
+        name = _library_name(self.rate_func)
+        if name is None:
             raise NotImplementedError(
-                f"{what} at {site[0]}:{site[1]}: its rate function {why.words}, so the build cannot bound the "
-                f"progress of {morph} inside {span}, which may leave 0 to 1 there (a conservative refusal) {across}: "
-                f"{remedy}")
-        reach = ("which the build cannot bound there" if bound is None
-                 else f"which the build bounds there only to {bound[0]:.4g} to {bound[1]:.4g}")
-        raise NotImplementedError(
-            f"{what} at {site[0]}:{site[1]}: the progress of {morph} may leave 0 to 1 somewhere inside {span}, "
-            f"{reach}: a conservative refusal, as the build cannot prove it stays inside, {across}: {remedy}")
+                f"{what} at {site[0]}:{site[1]}: its rate function {_rate_named(self.rate_func)} is not one of the "
+                f"library's rate functions the build proves within 0 to 1 for every pair, as the renderer computes "
+                f"them, and {morph} reads it {across}: give the morph one of the library's "
+                f"{', '.join(LIBRARY_RATES)}, {ends}")
+        lo, hi = self._progress_bound(*LIBRARY_RATES[name])
+        for a, b in ((lo, 0.0), (1.0, hi)):
+            if a >= b:
+                continue
+            got = factor.range(a, b)
+            if got is None or not (-_SAMPLE_SLACK <= got[0] and got[1] <= 1.0 + _SAMPLE_SLACK):
+                exact = [n for n, bound in LIBRARY_RATES.items() if bound == (0.0, 1.0)]
+                reach = ("a node opacity of its ends read as the scene renders" if got is None and
+                         not factor.numbers() else "the pole or the range of its opacity there")
+                raise NotImplementedError(
+                    f"{what} at {site[0]}:{site[1]}: its rate function {name} computes the progress of {morph} "
+                    f"from {lo!r} to {hi!r} as the renderer rounds it, and between {a!r} and {b!r} {reach} takes "
+                    f"the morph node's opacity outside 0 to 1, {across}: give the morph one of the library's rate "
+                    f"functions the build proves within 0 and 1 exactly, {', '.join(exact)}, {ends}")
+
+    def _progress_bound(self, lo: float, hi: float) -> tuple[float, float]:
+        """The pair's progress (`_progress`) bounded, its rate function's computed values
+        bounded by [lo, hi] for every argument: the rate's value itself."""
+        return lo, hi
 
 
-# The library's rate functions (`palladion.rate`) the overshoot check builds under any opacity
-# of the ends (each built in a test): a refusal names them as the remedy. Not here: those
-# whose progress leaves 0..1 (the `back` and `elastic` eases, `running_start`, `wiggle`), the
-# `expo` eases (a power whose exponent varies) and `ease_in_out_circ` (a square root its
-# other branch's argument leaves the domain of, where its `where` switches).
-LIBRARY_RATES = ("linear", "smooth", "smoothstep", "smootherstep", "smoothererstep", "rush_into", "rush_from",
-                 "slow_into", "double_smooth", "there_and_back", "there_and_back_with_pause", "lingering",
-                 "exponential_decay", "ease_in_sine", "ease_out_sine", "ease_in_out_sine", "ease_in_quad",
-                 "ease_out_quad", "ease_in_out_quad", "ease_in_cubic", "ease_out_cubic", "ease_in_out_cubic",
-                 "ease_in_quart", "ease_out_quart", "ease_in_out_quart", "ease_in_quint", "ease_out_quint",
-                 "ease_in_out_quint", "ease_in_circ", "ease_out_circ", "ease_in_bounce", "ease_out_bounce",
-                 "ease_in_out_bounce")
+# The library's rate functions (`palladion.rate`) a test proves, as the renderer computes them,
+# within a bound for every argument a pair's clock can give them (`morph/tests/rate_proof.py`):
+# exactly 0..1, or that widened by 2^-30 where rounding may take them past an end. A morph
+# across ends of different opacity takes one of these; a refusal names them. Not here: those
+# whose values leave 0..1 (the `back` and `elastic` eases, `running_start`, `wiggle`) and the
+# `expo` eases (a power whose exponent varies, which the proof does not take).
+_D = 2.0 ** -30
+LIBRARY_RATES = {
+    **{name: (0.0, 1.0) for name in (
+        "linear", "smooth", "slow_into", "double_smooth", "there_and_back", "there_and_back_with_pause",
+        "lingering", "ease_in_sine", "ease_in_out_sine", "ease_in_quad", "ease_out_quad", "ease_in_out_quad",
+        "ease_in_cubic", "ease_out_cubic", "ease_in_out_cubic", "ease_in_quart", "ease_out_quart",
+        "ease_in_out_quart", "ease_in_quint", "ease_out_quint", "ease_in_out_quint", "ease_in_circ",
+        "ease_out_circ", "ease_in_out_circ", "ease_in_bounce", "ease_out_bounce", "ease_in_out_bounce")},
+    **{name: (-_D, 1.0 + _D) for name in (
+        "smoothstep", "smootherstep", "smoothererstep", "rush_into", "rush_from", "exponential_decay",
+        "ease_out_sine")},
+}
+
+
+def _library_name(rate) -> str | None:
+    """The name `rate` has in `LIBRARY_RATES`, where it is that library function itself."""
+    from palladion import rate as R
+
+    return next((n for n in LIBRARY_RATES if getattr(R, n) is rate), None)
+
+
+def _rate_named(rate) -> str:
+    name = getattr(rate, "__name__", None)
+    return repr(rate) if not name or name == "<lambda>" else name
 
 
 # How far outside 0..1 a drawn opacity is let go: its clamp then moves the alpha by no more,
-# below a 16-bit output's step (1.5e-5). A bound reaching an end exactly needs some: a rate
-# flat at its end (`smoothererstep`) is proved within 1 + 1e-6 in a few hundred enclosures
-# per frame, and within 1 + 1e-9 in thousands.
+# below a 16-bit output's step (1.5e-5).
 _SAMPLE_SLACK = 1e-6
-# A progress this close to 0..1 is inside it: the enclosure's outward rounding of a rate that
-# ends at exactly 1 (and the renderer's own float arithmetic) reaches past 1 by this much at
-# most, where a factor read live (no range to check) must still pass.
-_ROUNDING = 1e-12
 
 
 class _Factor:
@@ -885,11 +860,16 @@ class _Factor:
     def __call__(self, a):
         return self.fn(a)
 
+    def numbers(self) -> bool:
+        """Whether both node opacities are numbers here (not read live)."""
+        return all(isinstance(v, (int, float)) for v in (self.o_s, self.o_t))
+
     def range(self, lo: float, hi: float):
         """`(min, max)` of `f` over [lo, hi]; None where a node opacity is not a number here
         (read live) or the interval holds a pole. `f` is a ratio of two straight lines, so
-        monotone on each side of its pole: its range is its values at the ends."""
-        if not all(isinstance(v, (int, float)) for v in (self.o_s, self.o_t)):
+        monotone on each side of its pole: its range is its values at the ends (a pole a
+        rounding away outside the interval leaves them huge and of either sign)."""
+        if not self.numbers():
             return None
         if self.xs != self.xt:
             pole = self.xs / (self.xs - self.xt)
@@ -900,24 +880,6 @@ class _Factor:
         except (ZeroDivisionError, TypeError, ValueError, OverflowError):
             return None
         return min(ends), max(ends)
-
-
-def _drawn_frames(compiler, item, clock) -> int | None:
-    """The number of frames the morph of `item` is drawn on (its clock's interval,
-    half-open): the clock's whole count where it has one, else the solve's; None where no
-    solver answers outside a build (the check then bounds the whole play as one span)."""
-    if clock.frames is not None:
-        return clock.frames
-    from palladion.animation.bake import _frames
-    from palladion.timeline.solve import NoSolverAnswered, SolverMissing
-
-    try:
-        first, last = _frames(compiler, clock.interval, f"{type(item).__name__} at {item.site[0]}:{item.site[1]}")
-    except SolverMissing as e:
-        if isinstance(e, NoSolverAnswered):  # a build: refused for want of a solver
-            raise
-        return None
-    return last - first
 
 
 def _blame(earlier: list, updater: bool) -> tuple[str, str]:

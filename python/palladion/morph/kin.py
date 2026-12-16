@@ -61,6 +61,10 @@ class TransformFromCopy(Morphing):
         # read from the source, that is the pair's progress 1 - alpha(1 - p)
         return 1 - self.alpha(1 - p, index, count)
 
+    def _progress_bound(self, lo: float, hi: float) -> tuple[float, float]:
+        # 1 - r for r in [lo, hi], rounded as the renderer rounds it (monotone)
+        return 1.0 - hi, 1.0 - lo
+
     def _path_arc(self) -> float:
         return -self._arc  # the same arc, travelled from the other end
 
