@@ -19,6 +19,10 @@ for the same reuse:
 
 ## Follow-ups, with distinct numerical domains
 
+* [Tile phase](phase.md) — G2 spike semantics can change the classifier
+  after an integer translation. Straight and eight-edge witnesses;
+  do not use global sample-mask identity as a hybrid reuse proof.
+
 * [Strict winding compiler](winding.md) — an end-to-end alternative using
   [the sample lattice](lattice.md) to emit a sparse derivative instead of
   sorting sample intersections. Both packed palettes verified. The
