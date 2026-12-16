@@ -58,6 +58,12 @@
 //       Per frame, the generator runs N1 makes (reruns_cmd, below).
 #include <algorithm>
 #include <atomic>
+#include <climits>
+#include <cstdlib>
+#include <string_view>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -2012,6 +2018,15 @@ int view_forms(const Args& a) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(__GLIBC__)
+  // PLD_SCENE_MALLOPT=1: the allocator arm of C12's writer (2026-12-16), set by the process itself before
+  // anything allocates much: no mmap for a large block and no trim, so a frame's big scratch is reused from the
+  // heap rather than mapped and zeroed again (what GLIBC_TUNABLES' three settings do, mallopt taking an int).
+  if (const char* m = std::getenv("PLD_SCENE_MALLOPT"); m && std::string_view(m) == "1") {
+    const int ok = mallopt(M_MMAP_THRESHOLD, INT_MAX) + mallopt(M_TRIM_THRESHOLD, INT_MAX) + mallopt(M_TOP_PAD, 1 << 30);
+    std::fprintf(stderr, "pld-scene: mallopt arm, %d of 3 set\n", ok);
+  }
+#endif
   if (argc < 2) {
     std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|reruns|record-form|leaf-table|view-forms ...\n");
     return 2;
@@ -2036,5 +2051,15 @@ int main(int argc, char** argv) {
   else if (cmd == "leaf-table") rc = leaf_table_cmd(a);
   else if (cmd == "view-forms") rc = view_forms(a);
   if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|reruns|record-form|leaf-table|view-forms <package> ...\n");
+#if defined(__linux__)
+  // PLD_SCENE_RSS=1: the resident set at the end, beside its peak (what an allocator that never trims keeps).
+  if (const char* r = std::getenv("PLD_SCENE_RSS"); r && std::string_view(r) == "1")
+    if (std::FILE* f = std::fopen("/proc/self/status", "r")) {
+      char line[256];
+      while (std::fgets(line, sizeof line, f))
+        if (std::strncmp(line, "VmRSS:", 6) == 0 || std::strncmp(line, "VmHWM:", 6) == 0) std::fprintf(stderr, "pld-scene: %s", line);
+      std::fclose(f);
+    }
+#endif
   return rc;
 }
