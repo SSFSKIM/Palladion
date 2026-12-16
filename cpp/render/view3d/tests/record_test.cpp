@@ -358,7 +358,18 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
   }
 }
 
-TEST(View3dRecord, ColourTargetSupportAloneCannotAuthorizeAView) {
+TEST(View3dRecord, EachViewNeedsTheExactSampledTargetsAndStandardPositions) {
+  using M = gpu::MsaaFacts;
+  struct Target {
+    U M::*mask;
+    const char* name;
+  };
+  constexpr Target targets[] = {
+      {&M::targetDepth32Float, "depth-only Depth32Float"},
+      {&M::sampledTargetRGBA16Float, "sampled RGBA16Float"},
+      {&M::sampledTargetR32Uint, "sampled R32Uint"},
+      {&M::sampledTargetDepth32Float, "sampled Depth32Float"},
+  };
   for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
     Registry r;
     register_today_kinds(r);
@@ -373,13 +384,27 @@ TEST(View3dRecord, ColourTargetSupportAloneCannotAuthorizeAView) {
       const auto full = gpu::trace::factsFor(cls);
       std::string why;
       ASSERT_TRUE(resolve_preset(*preset, *registry, cls, full, &why)) << why;
-      gpu::DeviceFacts colour_only;
-      colour_only.backend = full.backend;
-      colour_only.limits = full.limits;
-      colour_only.sampleCounts = full.sampleCounts;
-      ASSERT_NE(colour_only.sampleCounts & 4, 0u);
-      EXPECT_FALSE(resolve_preset(*preset, *registry, cls, colour_only, &why));
-      EXPECT_NE(why.find("engine.view3d"), std::string::npos) << why;
+      const auto refused = [&](const M& msaa, const char* need) {
+        SCOPED_TRACE(need);
+        auto facts = full;
+        facts.msaa = msaa;
+        ASSERT_NE(facts.sampleCounts & 4, 0u);
+        std::string error;
+        EXPECT_FALSE(resolve_preset(*preset, *registry, cls, facts, &error));
+        EXPECT_NE(error.find("engine.view3d"), std::string::npos) << error;
+        EXPECT_NE(error.find(need), std::string::npos) << error;
+      };
+      for (const auto& target : targets) {
+        auto msaa = full.msaa;
+        msaa.*target.mask &= ~4u;  // keep the other sample counts
+        refused(msaa, target.name);
+      }
+      auto nonstandard = full.msaa;
+      nonstandard.standardSampleLocations = false;
+      refused(nonstandard, "standard sample locations");
+      M colour_only{};
+      colour_only.standardSampleLocations = true;
+      refused(colour_only, "sampled R32Uint");
     }
   }
 }
