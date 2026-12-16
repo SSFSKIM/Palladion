@@ -789,8 +789,8 @@ TEST_F(Check, WarmCostPerStructure) {
 //   fit:   least squares over the medians of both sweeps, raised until it is at or above every median of every point in
 //          either sweep, then by 10% (the headroom): the row printed, with per point, sweep and pass the largest median
 //          over its fitted and envelope values and the largest single sample over the envelope. Diagnostic only: the
-//          rows come from tools/expr_refit.py over the raw record (sweep_raw lines, each tagged with its form), which
-//          charges N3's form with that form's dispatches.
+//          raw record's sweep_raw lines carry their form; tools/expr_refit.py fits only a fused log, so this sweep's
+//          (the separate form's rectangles) is refused there: the rows come from the stamp-free calibration.
 //   judge: N3's judgement per sweep and point (medians judge, single samples print): (b), graph::check::
 //          judge_dispatches over the per-dispatch brackets, any median over the bound in force; (a), graph::check::
 //          judge_runs over an execution of its own with one bracket a pass template (stamp-free), a Calibrated run's
@@ -1197,9 +1197,8 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
                   points[pi].coverage.c_str(), covered[pi] ? "true" : "false");
   }
   std::printf("{\"sweep_manifest_keys\": %zu, \"points\": %zu}\n", expected_keys, points.size());
-  // The raw record, for a refit offline: one line per (sweep, point, pass, chunk) with every judged sample, tagged with
-  // the form it was recorded in (tools/expr_refit.py fits a log with its form's dispatches, and only a fused log's rows
-  // are the table's).
+  // The raw record: one line per (sweep, point, pass, chunk) with every judged sample, tagged with the form it was
+  // recorded in (tools/expr_refit.py fits only a fused log and refuses this separate one by name).
   std::size_t raw = 0;
   for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
     for (std::size_t pi = 0; pi < points.size(); ++pi)

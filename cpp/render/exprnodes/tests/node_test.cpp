@@ -3,6 +3,7 @@
 // block and declared uses, the cut (D21), reuse across frames, the counts, and the refusals by name.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <set>
 
@@ -342,8 +343,19 @@ TEST(ExprNode, EachChunkIsOneDispatchCoveringItsUnitsOnce) {
           if (it != pending.end()) pending.erase(it);
         };
         std::uint64_t chunks = 0;
+        // Per pass, as (begin, end, index, count): the chunks the plan placed (every expression site, counted or not)
+        // and the ranges the encoder was handed.
+        using Range = std::tuple<std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t>;
+        std::map<int, std::vector<Range>> planned, dispatched;
         const Products got = run_frame(f, [&](const graph::Instance& in, std::uint32_t ui, const gpu::Recording&) {
           std::lock_guard<std::mutex> g(lock);
+          for (std::uint32_t q = 0; q < in.units[ui].passes.size(); ++q) {
+            if (q >= in.units[ui].labels.passes.size() ||
+                !in.units[ui].labels.passes[q].starts_with("engine.expr_surface#"))
+              continue;
+            const PassSite& s = in.units[ui].passes[q];
+            planned[int(s.tmpl)].emplace_back(s.chunk.begin, s.chunk.end, s.chunk.index, s.chunk.count);
+          }
           for (const Site& site : sites) {
             if (site.unit != ui) continue;
             const PassSite& s = in.units[ui].passes[site.pass];
@@ -361,10 +373,25 @@ TEST(ExprNode, EachChunkIsOneDispatchCoveringItsUnitsOnce) {
             const std::uint64_t begin = s.chunk.end ? s.chunk.begin : 0, end = s.chunk.end ? s.chunk.end : extent(p, l);
             EXPECT_EQ(d.push.unit_base, begin) << where;
             EXPECT_EQ(d.push.unit_end, end) << where;
+            dispatched[int(p)].emplace_back(d.push.unit_base, d.push.unit_end, s.chunk.index, s.chunk.count);
           }
         });
         ASSERT_TRUE(got.error.empty()) << got.error;
         for (const auto& [t, calls] : pending) EXPECT_TRUE(calls.empty()) << "a dispatch outside a counted record call";
+        // The cut asked for happened: per pass, the chunks of `k.chunk` units over its extent, the last one short (N3's
+        // lowering: the fewest chunks within the bound, each `most` units but the last), uncut one chunk of it all. The
+        // plan's sites and the encoder's dispatches are those chunks one to one.
+        for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+          const std::uint64_t e = extent(p, l), c = k.chunk ? k.chunk : e, n = (e + c - 1) / c;
+          std::vector<Range> want;
+          for (std::uint64_t i = 0; i < n; ++i)
+            want.emplace_back(i * c, std::min(e, (i + 1) * c), std::uint32_t(i), std::uint32_t(n));
+          std::sort(planned[int(p)].begin(), planned[int(p)].end());
+          std::sort(dispatched[int(p)].begin(), dispatched[int(p)].end());
+          EXPECT_EQ(planned[int(p)], want) << "pass " << int(p) << ": the plan's chunks are not the cut asked for";
+          EXPECT_EQ(dispatched[int(p)], want) << "pass " << int(p) << ": the dispatches are not the plan's chunks";
+          if (k.chunk) EXPECT_GT(n, 1u) << "pass " << int(p) << ": a cut case that cuts nothing";
+        }
         std::uint64_t whole = 0;
         for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
           whole += extent(p, l);

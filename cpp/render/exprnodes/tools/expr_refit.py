@@ -8,8 +8,7 @@ grid, steps, seam words, operations, chunk units k and the 7 judged samples' med
 tightest upper envelope on N3's charged columns by linear programming (minimise the summed estimate over every key of
 every sweep, subject to the estimate at or above each key's median, every coefficient at or above 0), then adds 10% to
 every term. Columns, as N3's lowering charges a chunk of k units (min(total, k x worst) for a count):
-  every pass:   fixed x the declared dispatches of the log's form (kDispatches 1, 1, 1 fused; kSeparateDispatches
-                1, 6, 6 separate), unit x k;
+  every pass:   fixed x the declared dispatches (kDispatches: 1, 1, 1, fused), unit x k;
   evaluate:     kEvaluations, min(samples x steps x ops, k x 64 x ops); kDepth, 1 x ops (total = worst, per dispatch);
   flags:        kSeamScan, min(seam words x steps x 64 x seam words, k x 64 x seam words).
 A loop term (operations, depth, scan) that comes out at 0 leaves its pass Provisional. Every positive term is rounded up
@@ -17,9 +16,10 @@ after the headroom; a term under a thousandth of a picosecond is dropped only wh
 The integer row is then checked, through estimate() (cost.cpp's estimate_ps, the totals, mirrored with single_ps;
 estimate_cases.txt pins both,
 checked by cost_test.cpp and test_expr_refit.py), against every key's median; a row that misses one is refused.
-Every line names its form (`form`: fused, production's, or separate, the comparison arm); one log fits one form, and
-its rows are that form's (`form` in each printed row): only a fused log's rows are the table's.
-Refuses: a line of no form or of another, lines of two forms; an ineligible line (a trace device's or a validated run's timings); a key on other than 7 samples, or whose
+Every line names its form (`form`), and only a fused log is fitted: the separate form's rows price nothing (the table
+is the fused form's; the re-sit compares the forms by its interleaved pair), and its chunks record anything from one
+rectangle to kSeparateDispatches, which no declared count matches.
+Refuses: a line of no form, or of a form other than fused; an ineligible line (a trace device's or a validated run's timings); a key on other than 7 samples, or whose
 logged median is not its samples' (the middle of the 7); fewer than two sweeps, sweeps whose (evaluator, point, pass,
 chunk) keys differ or repeat, or a key count other than the producer's sweep_manifest_keys. Prints one JSON row per
 evaluator, in cost.h's Coefficients fields, and per pass the keys that bind the envelope.
@@ -33,9 +33,7 @@ import sys
 import numpy as np
 from scipy.optimize import linprog
 
-# cost.h, per Form: kDispatches (fused, production: one dispatch a chunk) and kSeparateDispatches (the comparison arm).
-FORMS = {"fused": {0: 1, 1: 1, 2: 1}, "separate": {0: 1, 1: 6, 2: 6}}
-DISPATCHES = FORMS["fused"]
+DISPATCHES = {0: 1, 1: 1, 2: 1}  # cost.h, kDispatches (the fused form: one dispatch a chunk)
 GROUP = 64                       # abi.h, kGroupSize
 HEADROOM = 1.10
 PASSES = {0: "evaluate", 1: "fixup", 2: "flags"}
@@ -61,9 +59,11 @@ def read(lines):
             continue
         r = json.loads(line)
         where = f"{r['sweep_raw']} sweep {r['sweep']} pass {r['pass']} chunk {r['chunk']}"
-        if r.get("form") not in FORMS:
-            raise Refused(f"a line of form {r.get('form')!r}, not one of {sorted(FORMS)} (an untagged line's form, so "
-                          f"its dispatches a chunk, is unknown): {where}")
+        if r.get("form") is None:
+            raise Refused(f"a line of no form (its dispatches a chunk are unknown): {where}")
+        if r["form"] != "fused":
+            raise Refused(f"a line of the {r['form']} form: only a fused log is fitted (the separate form's rows price "
+                          f"nothing; the re-sit compares the forms by its interleaved pair): {where}")
         if not r.get("eligible"):
             raise Refused(f"an ineligible line (a trace or validated run's timings): {where}")
         if r["n"] != 7 or len(r["samples_ps"]) != 7:
@@ -75,9 +75,6 @@ def read(lines):
         rows.append(r)
     if not rows:
         raise Refused("no sweep_raw lines")
-    forms = {r["form"] for r in rows}
-    if len(forms) != 1:
-        raise Refused(f"lines of forms {sorted(forms)}: one log fits one form's rows")
     sweeps = {}
     for r in rows:
         key = (r["evaluator"], r["sweep_raw"], r["pass"], r["chunk"])
@@ -99,17 +96,11 @@ def read(lines):
     return rows
 
 
-def dispatches(r):
-    """The declared dispatches a chunk of the key's pass in the key's form (fused where none is named: cost.h's
-    default, which estimate_cases.txt pins)."""
-    return FORMS[r.get("form", "fused")][r["pass"]]
-
-
 def columns(r):
     """N3's charged columns of one key, in TERMS[pass] order."""
     p, k, ops, s, st = r["pass"], r["k"], r["operations"], r["seam_words"], r["steps"]
     samples = r["u"] * r["v"]
-    d = dispatches(r)
+    d = DISPATCHES[p]
     cols = [d, k]
     if p == 0:
         cols += [min(samples * st * ops, k * GROUP * ops), d * max(1, ops)]  # depth: per dispatch
@@ -133,7 +124,7 @@ def charged(row, r, times):
 
 def estimate(row, r):
     """cost.cpp's estimate_ps (PassCut::at, PassSite::estimate_ps): every dispatch of the chunk's record call."""
-    return charged(row, r, dispatches(r))
+    return charged(row, r, DISPATCHES[r["pass"]])
 
 
 def single(row, r):
@@ -168,7 +159,7 @@ def covers(row, R):
 def refit(rows):
     out = {}
     for ev in sorted({r["evaluator"] for r in rows}):
-        row = {"evaluator": ev, "form": rows[0]["form"], "dispatch_ps": [0, 0, 0], "group_ps": [0, 0, 0], "operation_ps": 0, "latency_ps": 0,
+        row = {"evaluator": ev, "dispatch_ps": [0, 0, 0], "group_ps": [0, 0, 0], "operation_ps": 0, "latency_ps": 0,
                "scan_ps": 0, "provenance": ["", "", ""], "headroom": HEADROOM, "keys": [0, 0, 0], "binding": [[], [], []]}
         for p in (0, 1, 2):
             R = [r for r in rows if r["evaluator"] == ev and r["pass"] == p]

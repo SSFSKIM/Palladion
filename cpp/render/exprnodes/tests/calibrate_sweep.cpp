@@ -36,8 +36,10 @@ bool ours(const std::string& implementation) {
 
 constexpr const char* kRowsSurfaces[] = {"sqrt edge", "S5 E09", "S5 E15", "epicycles 200 (a loop)"};
 // The re-sit's grids (the coordinator's design A, widened, 2026-12-16): the units axis to 16,416 a step (1024 x 1024: 16,384
-// main groups and 32 seam words) and the seam scan to 2 x 65,536 (1,025 seam words, about 67 million scanned words a
-// step), both inside the cap at the design's apple_tile scan price.
+// main groups and 32 seam words) and the seam scan to 2 x 32,768 (513 seam words), the top inside the cap at the
+// design's apple_tile scan price. 2 x 65,536 (1,025 seam words) is a candidate today's pricing rejects: the worst-unit
+// charge prices its K = 2 flags chunk at 13.48 ms, so chunks_fit drops it at every K. It enters with N3's per-unit
+// prefix count.
 constexpr std::pair<std::uint32_t, std::uint32_t> kStepsGrids[] = {
     {64, 2},   {64, 8},     {64, 32},     {128, 128},   {256, 256},  {512, 512},
     {1024, 1024}, {2, 1024}, {2, 4096}, {2, 8192}, {2, 16384}, {2, 32768}, {2, 65536}};

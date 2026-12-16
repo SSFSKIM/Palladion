@@ -43,8 +43,7 @@ def log(slack=lambda i: 0.0, true=None, points=None, **kw):
     out, i, keys = [], 0, 0
     for ev, p, pt, sweep in itertools.product(true, (0, 1, 2), points, (0, 1)):
         for chunk, k in enumerate(pt[5]):
-            r = {"pass": p, "k": k, "operations": pt[3], "seam_words": pt[4], "steps": pt[2], "u": pt[0], "v": pt[1],
-                 "form": kw.get("form", "fused")}
+            r = {"pass": p, "k": k, "operations": pt[3], "seam_words": pt[4], "steps": pt[2], "u": pt[0], "v": pt[1]}
             exact = sum(c * x for c, x in zip(true[ev][p], refit_mod.columns(r)))
             out.append(line(ev, p, pt, k, sweep, chunk, exact * (1 - slack(i)), **kw))
             keys += sweep == 0
@@ -210,19 +209,9 @@ def test_a_line_of_no_form_is_refused():
         refit_mod.read(lines)
 
 
-def test_lines_of_two_forms_are_refused():
+def test_a_separate_log_is_refused():
     lines = log()
     i = next(i for i, x in enumerate(lines) if x.startswith('{"sweep_raw"'))
     lines[i] = json.dumps(dict(json.loads(lines[i]), form="separate"))
-    with pytest.raises(refit_mod.Refused, match="forms"):
+    with pytest.raises(refit_mod.Refused, match="only a fused log is fitted"):
         refit_mod.read(lines)
-
-
-def test_a_separate_log_fits_the_separate_forms_rows():
-    # Generated with the separate form's six fixed dispatches on fix-up and flags: its rows recover the same truth,
-    # named separate; read as fused, the same medians would price the fixed term six times over.
-    rows = refit_mod.refit(refit_mod.read(log(form="separate")))
-    for ev, row in rows.items():
-        assert row["form"] == "separate"
-        for p in (1, 2):
-            assert row["dispatch_ps"][p] == pytest.approx(math.ceil(TRUE[ev][p][0] * refit_mod.HEADROOM), rel=1e-3)
