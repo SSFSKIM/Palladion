@@ -377,6 +377,11 @@ class _Loop:
         self.susp: dict = {}  # id(object) -> Manim's `updating_suspended`
         self.keep: dict = {}
         self.handles = {id(r.handle): r.handle for r in schedule.runs()}
+        from .updaters import _events
+
+        for h in compiler.__dict__.get("_reached") or ():  # and every handle with updater events, run or none:
+            if _events(h):  # a call at a body item (`ResumeUpdating`) of one with none is still Manim's
+                self.handles.setdefault(id(h), h)
         self.sl = self.model.lists(compiler.s)
         self.lists_stopped = False
         self.ever_on: set = set(self.sl.get_mobject_family_members())  # every object listed so far, by id
@@ -712,7 +717,8 @@ class _Loop:
         fact = getattr(stop, "fact", None) or "it plays a class or a step it does not port"
         raise clock_only(UpdaterRefused(
             f"{_updater_name(fn)}, attached to {h!r} at {_where(site)}, runs while {h!r} is on Manim's scene list, "
-            f"and the scene-list model stops before {h!r} is first listed ({fact}), so under Manim's frame clock "
+            f"and this build cannot tell when {h!r} first comes onto Manim's scene list ({fact}), so under Manim's "
+            "frame clock "
             f"(frame_clock='manim') this build cannot place Manim's calls of it. {exact_remedy(self.c)}"))
 
     # -- the scene ---------------------------------------------------------------------------

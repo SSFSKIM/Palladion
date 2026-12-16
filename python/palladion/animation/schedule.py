@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import functools
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -558,7 +558,9 @@ class Run:
     """One run of a handle's updaters: the set in force from `start` to `end` (a segment,
     `_segments`), `entries` `(key, fn, the attachment's site)` in Manim's list order, at
     `place` in the frame's update order (`Schedule.place`); `lists`, the handle's windows as
-    they are cut to Manim's scene lists (`_Lists`), shared by the handle's runs."""
+    they are cut to Manim's scene lists (`_Lists`), shared by the handle's runs; `dropped`, the
+    traced writes the plan cut away whole (`lists.cut`: the object on no list over the segment),
+    whose calls Manim still makes at a body item (`manimsteps` refuses them by name)."""
 
     handle: object
     start: _Pt
@@ -566,6 +568,7 @@ class Run:
     entries: list
     place: int
     lists: _Lists
+    dropped: list = field(default_factory=list)
 
 
 class Schedule:

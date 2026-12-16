@@ -3461,7 +3461,7 @@ except ImportError:  # until V3's module is on this branch: its one effect, `exc
         return exc
 
 
-def exact_remedy(compiler) -> str:
+def exact_remedy(compiler, schedule=None) -> str:
     """The remedy of a refusal Manim's frame clock alone makes (`clock_only`): the scene on the
     default clock, with each change that clock needs besides, as its own refusals of what
     Manim's accepts: an explicit `Wait(frozen_frame=...)` (`Compiler`'s clock check), an
@@ -3485,15 +3485,34 @@ def exact_remedy(compiler) -> str:
         elif isinstance(it, _UpdaterItem) and it.kind == "add" and getattr(it, "call_updater", False):
             changes.append(f"drop call_updater=True from the {ITEMS['add']} of {_updater_name(it.update_function)} "
                            f"at {_where(it.site)}, as that clock makes no call when an updater is attached")
-    handles = compiler.__dict__.get("_reached") or ()
-    carried = {id(h) for h in handles if any(e.kind == "add" for e in _events(h))}
-    carried |= {id(it.mobject) for it in items if isinstance(it, _UpdaterItem) and it.kind == "add"}
+    # The morph's rule as `_plan_segment` runs it: an updater's object among what a morph
+    # suspends (`suspenders`: the family as the play holds it, a copy's target included).
+    from .schedule import suspenders
+
+    carried = {id(h): h for h in compiler.__dict__.get("_reached") or () if any(e.kind == "add" for e in _events(h))}
     for it in items:
-        h = getattr(it, "mobject", None)
-        if _is_transform(it) and id(h) in carried:
-            changes.append(f"attach {h!r}'s updaters to {getattr(it, 'target_mobject', None)!r} after the "
-                           f"{type(it).__name__} at {_where(it.site)}, as that clock steps no morph's result")
-    text = "Build the scene with Scene(frame_clock=\"exact\")"
+        if isinstance(it, _UpdaterItem) and it.kind == "add":
+            carried.setdefault(id(it.mobject), it.mobject)
+    seen: set = set()
+    for h in carried.values():
+        node = getattr(h, "node", None)
+        if node is None:
+            continue
+        fns = [e.fn for e in _events(h) if e.kind == "add"] + [
+            it.update_function for it in items if isinstance(it, _UpdaterItem) and it.kind == "add" and it.mobject is h]
+        plan = schedule if schedule is not None else _PLANS.get(compiler)
+        runs = [r for r in plan.runs() if r.handle is h] if plan is not None and plan.clock is not None else None
+        for it, iv in suspenders(compiler, node):
+            if not _is_transform(it) or (id(it), id(h)) in seen:
+                continue
+            if runs is not None and all(plan.clock.disjoint(it, iv, r.start, r.end) for r in runs):
+                continue  # no run of its updaters meets the morph (`_plan_segment`'s test)
+            seen.add((id(it), id(h)))
+            target = getattr(it, "target_mobject", None)
+            puts = _and([f"{ITEMS['add']}({target!r}, {_code_name(fn)})" for fn in dict.fromkeys(fns)])
+            changes.append(f"put {puts} after the {type(it).__name__} at {_where(it.site)} in place of "
+                           f"{h!r}'s updaters, as that clock draws no updater on what a morph turns {h!r} into")
+    text = "Build the scene on the exact clock: Scene(frame_clock=\"exact\")"
     if changes:
         text += ", and " + "; and ".join(changes)
     return (text + ". That clock steps each updater once a frame, not with Manim's repeated calls where a play "
@@ -3811,6 +3830,8 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         if stateful or _replaced_before(compiler, clock, h, s1):
             got = lists.cut(fn, s0, s1)
             if got is None:
+                if run is not None:
+                    run.dropped.append(w)  # a call Manim makes off the lists still writes: `manimsteps`
                 continue
             p0, p1 = got
         else:
@@ -3935,7 +3956,8 @@ def _refuse_transform(it, h, upd: str, site, fn) -> None:
     cls = type(it).__name__
     raise UpdaterRefused(
         f"{upd}, attached to {h!r} at {_where(site)}, steps {h!r}, which {cls}({h!r}, {target!r}) at "
-        f"{_where(it.site)} morphs into its result: the emitter steps no morph's result. Put "
+        f"{_where(it.site)} morphs into its result, and this build draws no updater on what a morph turns "
+        f"{h!r} into. Put "
         f"{ITEMS['add']}({target!r}, {_code_name(fn)}) after the {cls} at {_where(it.site)}.")
 
 

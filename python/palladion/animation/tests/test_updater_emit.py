@@ -1847,8 +1847,8 @@ def test_an_animation_of_the_stepped_property_is_refused_by_clause_5(suspending)
 
 
 REPLACED = (r"the updater move, attached to .* at test_updater_emit\.py:\d+, steps .*, which "
-            r"ReplacementTransform\(.*\) at test_updater_emit\.py:\d+ morphs into its result: the emitter steps no "
-            r"morph's result\. Put AddUpdater\(.*, move\) after the ReplacementTransform at "
+            r"ReplacementTransform\(.*\) at test_updater_emit\.py:\d+ morphs into its result, and this build draws "
+            r"no updater on what a morph turns .* into\. Put AddUpdater\(.*, move\) after the ReplacementTransform at "
             r"test_updater_emit\.py:\d+\.$")
 
 

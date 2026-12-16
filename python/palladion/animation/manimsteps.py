@@ -26,11 +26,12 @@ Each record is consumed once, keyed to its own attachment (`calls.Record.occ`), 
 (`_check_ledger`, binding) holds the planned clips to the producer's calls, frame for frame,
 before any clip is written. Refused here by name, each `clock_only` with `updaters.exact_remedy`:
 a call on a copy of the handle (an updater Manim runs on a play's copies), a call no run holds
-(`_refuse_uncovered`), a frame whose calls the clips would not make as recorded (calls that
-change partway through a child), a write that reads another property its updaters write where
-Manim calls them more than once at a frame, and a read between two runs' calls of one frame
-that the engine's order does not give as Manim's (`_refuse_reads_between`). Not clock-only: a
-call of some of a handle's updaters only (`call_updater=True` beside others)."""
+(`_refuse_uncovered`) or whose write the plan cut away (`_refuse_dropped`), a frame whose calls
+the clips would not make as recorded (calls that change partway through a child), a write that
+reads another property its updaters write where Manim calls them more than once at a frame, and
+a call at an instant whose reads are not proved untouched by that instant's writes
+(`_refuse_at_instants`). Not clock-only: a call of some of a handle's updaters only
+(`call_updater=True` beside others)."""
 
 from __future__ import annotations
 
@@ -165,6 +166,12 @@ def _passes(records: list, made_at_line, frame: int, remedy: str) -> list:
             fn = next(f for k, f, _ in run.entries if k == c.key)
             site = next(s for k, _, s in run.entries if k == c.key)
             others = _and([_updater_name(f) for k, f, _ in run.entries if k != c.key])
+            if c.phase == "body_resume":  # a resume's call, made before another attachment at its instant
+                raise clock_only(UpdaterRefused(
+                    f"Manim calls {_updater_name(fn)}, attached to {run.handle!r} at {where_(site)}, alone at frame "
+                    f"{frame}: the ResumeUpdating of {run.handle!r} there calls the updaters in force at that moment, "
+                    f"before {others} is attached at the same instant, and on Manim's frame clock "
+                    f"(frame_clock='manim') this build calls a handle's updaters together. {remedy}"))
             raise UpdaterRefused(
                 f"Manim calls {_updater_name(fn)}, attached to {run.handle!r} at {where_(site)}, alone at frame "
                 f"{frame}, without {others} in force with it on {run.handle!r}, and on Manim's frame clock "
@@ -182,8 +189,8 @@ def emit(compiler, schedule, planned: list) -> None:
     """Writes the step clips of every planned write (`schedule._Planned`, each with its run),
     from the producer's calls one to one: each frame's calls (`_passes`), each property's clips
     planned from them (`_Writer.plan`), the ledger checked (`_check_ledger`: every call the
-    producer records is one the clips make, at its frame, in its order), the reads between
-    objects at one frame checked (`_refuse_reads_between`), and only then the clips written."""
+    producer records is one the clips make, at its frame, in its order), the reads at each
+    instant checked (`_refuse_at_instants`), and only then the clips written."""
     from palladion.core import Updater
 
     from . import calls
@@ -192,14 +199,15 @@ def emit(compiler, schedule, planned: list) -> None:
     if not planned and not schedule.timed:
         return  # no updater anywhere: Manim calls none
     t = calls._trace(schedule)
-    remedy = exact_remedy(compiler)
+    remedy = exact_remedy(compiler, schedule)
     _refuse_uncovered(compiler, t, remedy)  # whether or not any run writes: a lost call is one
+    made = _made_at_line()
+    _refuse_dropped(compiler, t, made, remedy)
     if not planned:
         return
     by_run: dict = {}
     for pw in planned:
         by_run.setdefault(id(pw.run), []).append(pw)
-    made = _made_at_line()
     ops: dict = {}  # (id(node), prop) -> {frame: [_Op]}
     keys: dict = {}  # (id(node), prop) -> (node, prop)
     for pw in planned:
@@ -240,7 +248,7 @@ def emit(compiler, schedule, planned: list) -> None:
         w.plan()
         writers[k] = w
     _check_ledger(compiler, ops, writers, remedy)
-    _refuse_reads_between(seqs, ops, writers, by_run, remedy)
+    _refuse_at_instants(compiler, t, seqs, ops, by_run, remedy)
     for w in writers.values():
         w.write()
 
@@ -335,6 +343,24 @@ def _refuse_uncovered(compiler, t, remedy: str) -> None:
             f"updater's calls only over such a span. {remedy}"))
 
 
+def _refuse_dropped(compiler, t, made, remedy: str) -> None:
+    """A call the producer records of a run whose write the plan cut away whole (`Run.dropped`:
+    its object on no scene list over the run): Manim makes it there (at a body item), and no clip
+    of this build would draw what it writes."""
+    from .updaters import UpdaterRefused, _updater_name, clock_only
+
+    for frame in sorted(t.frames):
+        for run, c in t.frames[frame]:
+            if not getattr(run, "dropped", None) or made(run, c):
+                continue
+            fn = next(f for k, f, _ in run.entries if k == c.key)
+            raise clock_only(UpdaterRefused(
+                f"this build cannot reproduce Manim's updater calls at {_when(compiler, frame)}: Manim calls "
+                f"{_updater_name(fn)} on {run.handle!r} there while {run.handle!r} is not on the scene, and what that "
+                f"call changes stays with {run.handle!r} when it comes on, where this build, on Manim's frame clock "
+                f"(frame_clock='manim'), draws {run.handle!r} as if the call had not been made. {remedy}"))
+
+
 def _check_ledger(compiler, ops: dict, writers: dict, remedy: str) -> None:
     """Binding: at every frame, each property's calls the clips make (`_Writer.applied`) are the
     producer's (`ops`: its records, keyed to runs, in its order), call for call; any other frame
@@ -362,93 +388,206 @@ def _times(n: int) -> str:
     return {0: "not at all", 1: "once", 2: "twice"}.get(n, f"{n} times")
 
 
-# -- reads between objects at one frame --------------------------------------------------------
+# -- reads at an instant -------------------------------------------------------------------------
 
-def _refuse_reads_between(seqs: dict, ops: dict, writers: dict, by_run: dict, remedy: str) -> None:
-    """A run's write that reads what another run writes (another object's, or the same object's
-    before or after it), both called at one frame, where the engine's order is not Manim's.
+def _at_progress_0(compiler, it, node, prop):
+    """`(start, end, alpha)` of a play Manim interpolates at progress 0 where it starts, for
+    `node.prop`, where each is known exactly, else None. Manim CE begins a play with
+    `interpolate(0)` (animation.py:214) and on its first frame interpolates each animation before
+    it calls the scene's updaters (`Scene.update_to_time`, scene.py:1691-1695), each family
+    member at `rate_func` of its sub-progress (`get_sub_alpha`, animation.py:384-392). A `.animate`
+    change is `_MethodAnimation(MoveToTarget)`: `Transform.interpolate_submobject` calls
+    `Mobject.interpolate` (transform.py:248) along `straight_path`, which is `interpolate`
+    (paths.py:76), `(1 - alpha) * start + alpha * end` (bezier.py:1064) on the points
+    (mobject.py:3075; a tracker's, value_tracker.py:203). Proved only for a lag-free `.animate`
+    change (`AnimationBuilder`, a tween of each node from its value when the play starts) whose
+    rate function is exactly 0 at 0 and 1 at 1 (so the clip's recorded end is the target), with
+    `start` the value the tree proves `node.prop` holds when it starts (`Compiler.held`) and
+    `end` its one clip's end on it, each numbers."""
+    from palladion.mobject.animate import AnimationBuilder
+    from palladion.timeline.compile import _numbers
 
-    Manim calls the objects in its order once in each pass of a frame (two or three passes where
-    a play ends and the next begins, and at the scene's start), each object's runs in time, so a
-    reader's call reads what the writer's calls before it in the frame left. The engine gives a
-    step what it reads at a frame either after all of the writer's calls there or before any:
-    after, where the writer's step stands earlier in the step order (step_bake.h), where the
-    reader is a clip of no length (captures.h, state 2), or where the writer's calls went into
-    the base (frame 0); before, where the writer's step does not stand earlier. It is Manim's
-    frame where that is so of each of the reader's calls whose result shows (its last, where its
-    write reads nothing its own run writes; else each). Refused by name otherwise, and where a
-    step's end reads a clip of no length at its own instant, which is not verified here."""
-    from .updaters import UpdaterRefused, _node_name, _reads, _updater_name, _where as where_, clock_only
+    if type(it) is not AnimationBuilder or getattr(it, "lag_ratio", 0) != 0:
+        return None
+    try:
+        r0, r1 = it.rate_func(0.0), it.rate_func(1.0)
+    except Exception:  # noqa: BLE001  a rate function that takes no number: not proved
+        return None
+    if any(isinstance(r, bool) or not isinstance(r, (int, float)) for r in (r0, r1)) or r0 != 0 or r1 != 1:
+        return None
+    start = compiler.held(node, prop, at=it)
+    recs = [end for leaf, by, end, _ in compiler.written.get((id(node), prop), ()) if leaf is it or by == (it,)]
+    if start is None or len(recs) != 1 or recs[0] is None:
+        return None
+    try:
+        end = _numbers(recs[0](start), len(start))
+    except (TypeError, ValueError, AttributeError, ArithmeticError):
+        return None
+    return None if end is None else (start, end, float(r0))
 
-    def up(n) -> set:
-        out = set()
+
+def _refuse_at_instants(compiler, t, seqs: dict, ops: dict, by_run: dict, remedy: str) -> None:
+    """Binding: a call at an instant is admitted only where what it reads is proved untouched by
+    every write at that instant, its own property's aside (the fold composes every call of a
+    property in Manim's order, a translation's read of where its own node is moved with it:
+    `apply`). An instant is the scene's first frame, a frame where one child ends and the next
+    begins, and a frame where any object is called more than once. There Manim's calls run in
+    turn, each reading what the calls before it left (another object's, or another property of
+    the same call), and a play starting there is interpolated at progress 0 before them
+    (`Scene.update_to_time`: `animation.interpolate(alpha)` for each animation, then
+    `update_mobjects(dt)`; scene.py, `play_internal`); the engine takes an instant's steps
+    together, so the state a call reads there is Manim's only where the read is invariant across
+    that instant's writes (`invariance.check`, which the stepped bake shares): over the whole
+    closure of what it reads (where a node is follows its holders' geometry and its members'),
+    each play starting there, the calls before it, its call's other writes, and the frame's state
+    after them all hold it at one value. An updater write's value is not known here, nor a play's
+    but a `.animate` change's at progress 0 (`_at_progress_0`), so that is a read no write at the
+    instant reaches but such a play that leaves it where it stands. Refused by name otherwise. Between instants each object is
+    called once a frame, and the step order gives the read Manim's (`Updater`, step_bake.h)."""
+    from palladion.timeline.animation import played
+
+    from .invariance import Group, Served, Write as IWrite, check
+    from .updaters import UpdaterRefused, _and, _node_name, _play, _reads, _updater_name, _where as where_, \
+        clock_only
+
+    def up(n) -> list:
+        out = []
         while n is not None:
-            out.add(id(n))
+            out.append(n)
             n = getattr(n, "parent", None)
         return out
 
+    def below(n) -> list:
+        out, stack = [], [n]
+        while stack:
+            x = stack.pop()
+            out.append(x)
+            stack.extend(getattr(x, "children", ()) or ())
+        return out
+
+    starts = {i: f for i, f in t.child_frames.items()}
+    bounds = set(starts.values()) | {t.total}
+    first_of = {id(played(k)): starts[i] for i, k in enumerate(t.kids) if i in starts}
+
+    def starting(node, prop, f):
+        """A play that writes `node.prop` and starts at frame `f`, or None."""
+        for it in compiler.writers(node, prop):
+            try:
+                child = compiler.root_child(it)
+            except ValueError:
+                return it
+            if first_of.get(id(played(child))) == f:
+                return it
+        return None
+
     reads: dict = {}
 
-    def reaches(reader, k) -> bool:
-        if id(reader) not in reads:
-            reads[id(reader)] = _reads(reader.write)
-        wn, wp = writers[k].node, writers[k].prop
-        for node, channel, prop in reads[id(reader)]:
-            if channel == "property":
-                if node is wn and prop == wp:
-                    return True
-            elif wp in GEOMETRY and (id(wn) in up(node) or (channel != "world" and id(node) in up(wn))):
-                return True
-        return False
-
-    runs_of = {k: {id(o.pw.run) for f in by_frame.values() for o in f} for k, by_frame in ops.items()}
-
-    def alone(r) -> bool:  # the run's last call of a frame decides what it leaves
-        return not any(reaches(r, (id(x.write.node), x.write.prop)) for x in by_run.get(id(r.run), ()))
-
-    for kr in ops:
-        readers = {id(o.pw): o.pw for by in ops[kr].values() for o in by}.values()
-        for r in readers:
-            for k in ops:
-                # its own property, the fold composes every run's calls in Manim's order (`apply`)
-                if k == kr or not (runs_of[k] - {id(r.run)}) or not reaches(r, k):
+    def targets(pw) -> list:
+        """What `pw`'s write reads, each as `(what, [(node, prop)], own)`: the properties a read
+        reaches, and whether it is the write's own (served by the fold)."""
+        if id(pw) not in reads:
+            w = pw.write
+            out = []
+            for node, channel, prop in _reads(w):
+                if channel == "property":
+                    out.append((f"{_node_name(node)}'s {prop}", [(node, prop)], node is w.node and prop == w.prop))
                     continue
-                wr, wk = writers[kr], writers[k]
-                for f in sorted(set(ops[kr]) & set(ops[k])):
-                    seq = seqs.get(f, ())
-                    mine = [i for i, (run, _) in enumerate(seq) if run is r.run]
-                    theirs = [i for i, (run, _) in enumerate(seq)
-                              if run is not r.run and id(run) in runs_of[k] and any(
-                                  (id(x.write.node), x.write.prop) == k for x in by_run.get(id(run), ()))]
-                    if not mine or not theirs:
-                        continue
-                    if id(r.run) in runs_of[k] and any(o.pw.run is r.run for o in ops[k].get(f, ())):
-                        engine = None  # the reader's own run writes it there too
-                    elif f in wr.entries:
-                        engine = None if f in wk.entries and any(
-                            reaches(o.pw, kr) for o in ops[k].get(f, ())) else "all"
-                    elif f in wk.entries:
-                        engine = None
-                    elif f in wk.based:
-                        engine = "all"
-                    elif f in wr.order_at and f in wk.order_at:
-                        engine = "all" if wk.order_at[f] < wr.order_at[f] else "none"
+                near = up(node) + ([] if channel == "world" else below(node)[1:])
+                keys = [(n, g) for n in near for g in GEOMETRY]
+                own = node is w.node and w.prop == "translation"
+                out.append((f"where {_node_name(node)} is ({channel.replace('_', ' ')})", keys, own))
+            reads[id(pw)] = out
+        return reads[id(pw)]
+
+    def who(x) -> str:
+        return f"{_updater_name(x.write.origin or x.fns[0])} on {x.h!r}"
+
+    for f in sorted(seqs):
+        seq = seqs[f]
+        many = {id(r) for r, _ in seq if sum(1 for x, _ in seq if x is r) > 1}
+        if f != 0 and f not in bounds and not many:
+            continue
+        written: dict = {}  # (id(node), prop) -> the planned writes that write it at f
+        for run, _ in seq:
+            for x in by_run.get(id(run), ()):
+                written.setdefault((id(x.write.node), x.write.prop), []).append(x)
+        runs = list(dict.fromkeys(r for r, _ in seq))
+        for i, run in enumerate(runs):
+            for r in by_run.get(id(run), ()):
+                deps, said = [], {}
+                for what, keys, own in targets(r):
+                    for node, prop in keys:
+                        k = (id(node), prop)
+                        if own and k == (id(r.write.node), r.write.prop):
+                            continue  # the fold's own property, or its own translation moved
+                        if k not in said:
+                            deps.append(k)
+                            said[k] = (what, node, prop)
+                if not deps:
+                    continue
+                # Manim's writers before this call, in its order (`Scene.update_to_time`): each play
+                # starting at the frame, interpolated at progress 0 before the scene's updaters are
+                # called (scene.py, `play_internal`: `animation.interpolate(alpha)`, then
+                # `update_mobjects(dt)`); then the calls before this one, in update order; then the
+                # other properties of this call, in an order this build does not know. An updater
+                # write's value is not known here (`apply` None), nor is a play's but a `.animate`
+                # change's at progress 0 (`_at_progress_0`), computed as Manim computes it; so a
+                # read is served where no other write before the call reaches it, and nothing after
+                # it does (`after`).
+                plays, known = {}, {}
+                for k in deps:
+                    it = starting(said[k][1], said[k][2], f)
+                    if it is not None:
+                        plays.setdefault(id(it), (it, set()))[1].add(k)
+                        known[k] = _at_progress_0(compiler, it, said[k][1], said[k][2])
+
+                def interpolated(ks):
+                    """Manim's write of a play at progress 0 on `ks` (`_at_progress_0`), each
+                    component `(1 - alpha) * start + alpha * end` as bezier.py:1064 computes it."""
+                    if any(known[k] is None for k in ks):
+                        return None
+                    return lambda state: {k: tuple((1.0 - known[k][2]) * s0 + known[k][2] * e
+                                                   for s0, e in zip(state[k], known[k][1])) for k in ks}
+
+                clips = [IWrite(frozenset(ks), interpolated(ks),
+                                f"{_play(it)} at {where_(it.site)} starts there, and Manim interpolates it at "
+                                "progress 0 before it calls the updaters of that frame") for it, ks in plays.values()]
+                earlier = [IWrite(frozenset({(id(x.write.node), x.write.prop)}), None,
+                                  f"Manim calls {who(x)} before it at that frame, which changes it")
+                           for q in runs[:i] for x in by_run.get(id(q), ())]
+                mine = [IWrite(frozenset({(id(x.write.node), x.write.prop)}), None,
+                               "the same call of its updaters writes it too, and this build does not order that "
+                               "write against the read") for x in by_run.get(id(run), ()) if x is not r]
+                before = {k: known[k][0] if known.get(k) is not None else ("before", *k) for k in deps}
+                after = {k: ("after", *k) if any(x is not r for x in written.get(k, ())) else before[k]
+                         for k in deps}
+                got = check([Group(tuple(clips)), Group(tuple(earlier)), Group(tuple(mine), ordered=False)],
+                            deps, before, after, lambda state: None)
+                if isinstance(got, Served):
+                    continue
+                if got.reason == "too-many":
+                    what, hit = _and(sorted({said[k][0] for k in deps})), (
+                        f"{got.count} writes at that frame change what it reads, more than this build orders")
+                else:
+                    what, k = said[got.key][0], got.key
+                    first = [x for q in runs[:i] for x in by_run.get(id(q), ()) if (id(x.write.node), x.write.prop) == k]
+                    same = [x for x in by_run.get(id(run), ()) if x is not r and (id(x.write.node), x.write.prop) == k]
+                    if got.write is not None:
+                        hit = got.write.label
+                    elif first:
+                        hit = "Manim calls " + _and(sorted({who(x) for x in first})) + " before it at that frame, which changes it"
+                    elif same:
+                        hit = ("the same call of its updaters writes it too, and this build does not order that "
+                               "write against the read")
                     else:
-                        engine = None
-                    matter = mine[-1:] if alone(r) else mine
-                    want = len(theirs) if engine == "all" else 0
-                    if engine is not None and all(sum(1 for q in theirs if q < p) == want for p in matter):
-                        continue
-                    w = next(o.pw for o in ops[k][f] if o.pw.run is not r.run)
-                    fn = r.write.origin or r.fns[0]
-                    many = len(mine) > 1 or len(theirs) > 1
-                    raise clock_only(UpdaterRefused(
-                        f"{_updater_name(fn)}, attached to {r.h!r} at {where_(r.site)}, reads "
-                        f"{_node_name(wk.node)}'s {wk.prop}, which {_updater_name(w.write.origin or w.fns[0])}, "
-                        f"attached to {w.h!r} at {where_(w.site)}, writes, and Manim calls both at "
-                        f"{_when(wr.c, f)}{' more than once' if many else ''}, each in its turn: on Manim's frame "
-                        f"clock (frame_clock='manim') this build cannot give the read what {wk.prop} is between "
-                        f"those calls as Manim does. {remedy}"))
+                        hit = ("Manim calls " + _and(sorted({who(x) for x in written.get(k, ()) if x is not r}))
+                               + " after it at that frame, which changes it")
+                fn = r.write.origin or r.fns[0]
+                raise clock_only(UpdaterRefused(
+                    f"{_updater_name(fn)}, attached to {r.h!r} at {where_(r.site)}, reads {what} at "
+                    f"{_when(compiler, f)}, where {hit}: on Manim's frame clock (frame_clock='manim') this build "
+                    f"does not prove that the read sees what Manim's does there, so {r.h!r} can be drawn otherwise "
+                    f"than in Manim at that frame. {remedy}"))
 
 
 class _Writer:
