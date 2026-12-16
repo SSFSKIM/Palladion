@@ -28,8 +28,10 @@ with open(args.log) as f:
         r = row["route"]
         t = totals[arm]
         t[r] += 1
+        if r == "rebase":
+            t["miss_"+row["reason"]] += 1
         t["frames"] += 1
-        v = {k: int(val) for k, val in row.items() if k not in ("key", "route", "arm")}
+        v = {k: int(val) for k, val in row.items() if k not in ("key", "route", "arm", "reason")}
         for k in ("recipe", "retained", "temp", "age", "input"):
             t["max_"+k] = max(t["max_"+k], v[k])
         t["max_host_pinned"] = max(t["max_host_pinned"], v["recipe"]+v["retained"])

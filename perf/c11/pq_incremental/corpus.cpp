@@ -6,7 +6,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
 #include "palladion/render/tier0/overlay.h"
-#include "oracle.h"
+#include "controls.h"
 
 namespace palladion::pq {
 constexpr size_t max_recipe = 64 << 20;  // host variable payload per pinned base
@@ -115,6 +115,7 @@ struct Study {
     auto draws = list.draws.size();
     auto input = memory(*current);
     Work candidate, dense;
+    Change change;
     std::string route;
     long long proof = 0, build = 0;
     size_t cleared = 0, local_temp = 0;
@@ -126,7 +127,7 @@ struct Study {
       auto start = now();
       rank.reset();
       patch = {};
-      auto plan = pinned ? decide(pinned->frame, base, current->frame, max_strip) : std::nullopt;
+      auto plan = pinned ? decide(pinned->frame, base, current->frame, max_strip, false, &change) : std::nullopt;
       auto decision = now();
       proof = decision-start;
       if (!plan) {
@@ -187,6 +188,8 @@ struct Study {
               << ',' << input << ',' << recipe << ',' << retained << ',' << local_temp << ',' << cleared;
     dense.print();
     candidate.print();
+    std::cout << ',' << change.reason << ',' << change.old_dirty << ',' << change.new_dirty
+              << ',' << change.geom << ',' << change.probes;
     std::cout << '\n';
     if (!valid) {
       pinned.reset();
@@ -201,6 +204,10 @@ struct Study {
 
 int main(int argc, char** argv) try {
   using namespace palladion::pq;
+  if (argc == 2 && !std::strcmp(argv[1], "--controls")) {
+    controls();
+    return 0;
+  }
   require(argc == 6 || argc == 7, "pq-corpus 1080|2160 commands|pixels START COUNT PACKAGE [REVISION]");
   int h = std::stoi(argv[1]), first = std::stoi(argv[3]), n = std::stoi(argv[4]);
   std::string mode = argv[2];
@@ -214,7 +221,7 @@ int main(int argc, char** argv) try {
           (!edit || first+int64_t(n) <= edit->scene->duration()), "range");
   Study trial(h, mode == "pixels");
   std::cout << "arm,pos,key,route,age,draws,eval_ns,expand_ns,proof_ns,plan_ns,dense_ns,input,recipe,retained,temp,clear"
-               ",dseg,dgrid,dtiles,docc,dcmd,dwire,dcomplex,seg,grid,tiles,occ,cmd,wire,complex\n";
+               ",dseg,dgrid,dtiles,docc,dcmd,dwire,dcomplex,seg,grid,tiles,occ,cmd,wire,complex,reason,old_dirty,new_dirty,geom,probes\n";
   for (int i = first; i < first+n; ++i) try {
     if (edit) trial.reset();
     trial.step(original, i, edit ? "seed" : "sequence");

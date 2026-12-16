@@ -1,4 +1,29 @@
-# Private C11 package replay — policy A
+# Private C11 package replay
+
+## Policy B (follow-on, not the original unseen test)
+
+Use the same protocol as policy A below. Replace pairwise overlap tests with
+one bit per wide tile in a 64-bit word per row (30/60 columns). Mark old and new
+support before admitting; deduplicate before applying the strip limit. Refuse
+after 8 × grid + old and new draw counts worth of row probes. A scene with every
+slot changing geometry refuses before marking. On equal count, slot changes include
+activity, entity, fill rule and geometry. For unequal count, match exact common
+prefix and suffix only; dirty both unmatched middles. Outside damage the active
+ordered subsequence and edge participation are therefore identical. Inside damage
+all current contributing draws are rebuilt in current order. On pure paint/ID
+changes with stable active geometry, rebind paints. Picks still refuse. Keep a
+single bounded base as in A, including the same extent and no adaptive threshold.
+
+Run `pq-corpus --controls` for insertion, removal, returning to the original base,
+reorder, activity, distributed subpixel motion, global movement and ID refusal.
+To stage additional shots with the same SDK, put the three C11 release tools
+(palladion, palladiond, pld-ir) in RUNTIME/cli and original C11 key streams under
+RUNTIME/streams. Under tools/env, `python3 -B -m perf.c11.pq_incremental.stage RUNTIME NAME`
+checks original keys and writes to RUNTIME/input. Add --revision for suite.edit.
+These are trusted repository inputs, not arbitrary Python. Keep the challenge as a
+post-disclosure regression only for all follow-ons.
+
+## Original policy A (1502e65c8)
 
 Base af966fac2. Opt-in offline CPU study; not part of a build, gate or cache contract.
 Production preparation, Hybrid64, standard four samples, tolerance .05, one step, transparent
