@@ -1,0 +1,293 @@
+// graph-check's recycle arm (C12 N3, Fragment::recyclable; arms.h): the recycling row's GPU cells (recycle_cells.h) on
+// real kernels (shaders/graph/recycle.slang, kinds.cpp's register_recycle), recycled against staged, byte for byte,
+// through every retry an overflow asks for.
+#include "arms.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <deque>
+#include <mutex>
+#include <set>
+
+#include "palladion/graph/graph.h"
+#include "palladion/graph/instance.h"
+#include "palladion/graph/plan.h"
+#include "palladion/graph/preset.h"
+
+namespace palladion::graph::check {
+
+namespace {
+
+constexpr std::uint32_t kRecycleW = 64, kRecycleH = 64;
+constexpr std::uint32_t kMaxAttempts = 4;
+
+/// The cell's frame: `steps` views (g.rview, or g.rview.cut for a cut cell; the view of step `overflow` asking for
+/// `demand` store records), folded (g.rfold, or g.rfold.acc), then g.rsep and two g.rpost, encoded.
+BuildResult recycle_graph(const RegistrySnapshot& r, const recycle::Cell& c, int overflow, std::uint32_t demand) {
+  GraphBuilder b(r);
+  std::vector<Input> views;
+  for (std::uint32_t k = 0; k < c.steps; ++k)
+    views.push_back(Input::of(b.add(c.cut ? "g.rview.cut" : "g.rview",
+                                     {Value::u32(k), Value::u32(int(k) == overflow ? demand : 0)})));
+  NodeRef last = b.add(c.accumulate ? "g.rfold.acc" : "g.rfold", {}, {views});
+  last = b.add("g.rsep", {Value::f32(0.5f)}, {{Input::of(last)}});
+  for (std::uint32_t k = 0; k < 2; ++k) last = b.add("g.rpost", {Value::f32(1.0f + float(k))}, {{Input::of(last)}});
+  b.picture(last);
+  b.root(RootKind::Output, b.add("g.encode", {}, {{Input::of(last)}}));
+  return b.build();
+}
+
+std::optional<ResolvedPreset> recycle_preset(const RegistrySnapshot& r, const gpu::Device& d, const recycle::Cell& c,
+                                             std::string* error) {
+  std::optional<schema::PresetT> p = builtin_preset("preview", r);
+  if (!p) {
+    *error = "no built-in preset 'preview'";
+    return std::nullopt;
+  }
+  p->settings->output_width = kRecycleW;
+  p->settings->output_height = kRecycleH;
+  p->settings->shutter_steps = c.steps;
+  std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", c.lists}, {"stream_steps", c.stream}};
+  tuning.push_back({"band_bytes", recycle::band_bytes(c.banded)});
+  if (c.dispatch_ns) tuning.push_back({"dispatch_ns", c.dispatch_ns});
+  for (const auto& [name, value] : tuning) {
+    auto e = std::make_unique<schema::TuningEntryT>();
+    e->name = name;
+    e->value = value;
+    p->tuning->entries.push_back(std::move(e));
+  }
+  return resolve_preset(*p, r, d.deviceClass(), d.facts(), error);
+}
+
+}  // namespace
+
+Exec recycle_exec(const Exec& base, bool declare, std::string* error) {
+  Registry reg(*(base.registry ? base.registry : world()));
+  register_recycle(reg, declare);
+  Exec ex = base;
+  ex.registry = reg.freeze();
+  ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), error);
+  return ex;
+}
+
+Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, const RecycleHook& hook,
+                     const std::function<void(std::vector<UnitOutcome>&)>& before_retry) {
+  Recycled out;
+  gpu::Device& dev = *ex.device;
+  const std::shared_ptr<const RegistrySnapshot> snapshot = ex.registry ? ex.registry : world();
+  const RegistrySnapshot& r = *snapshot;
+  const auto fail = [&](std::string m) {
+    out.error = cell.name() + ": " + std::move(m);
+    return out;
+  };
+  const std::uint32_t demand = kRecycleW * kRecycleH / 16 + 100;  // past the store's first size, kRecycleW * kRecycleH / 16
+  BuildResult b = recycle_graph(r, cell, overflow, demand);
+  if (!b.graph) return fail("the graph did not build: " + (b.errors.empty() ? std::string() : b.errors[0].to_string()));
+  const Graph& graph = *b.graph;
+  std::string e;
+  std::optional<ResolvedPreset> pr = recycle_preset(r, dev, cell, &e);
+  if (!pr) return fail("the preset did not resolve: " + e);
+  const Canonical canon = canonical(graph);
+  const Lowered lowered = lower(canon.shape, *pr, r);
+  if (!lowered.plan) return fail("not lowered: " + lowered.error);
+  const Plan& plan = *lowered.plan;
+  LocalResolver resolver(dev, dev.derivedBudget());
+  CheckFrame frame_data{kRecycleW, kRecycleH};
+  InstanceContext ctx;
+  ctx.graph = &graph;
+  ctx.canonical = &canon;
+  ctx.plan = &plan;
+  ctx.registry = snapshot;
+  ctx.pipelines = ex.pipelines;
+  ctx.device = &dev;
+  ctx.preset = &*pr;
+  ctx.resolver = &resolver;
+  ctx.frame = &frame_data;
+  ctx.reuse_scratch = ex.reuse_scratch;
+  ctx.lifetime_fill = ex.lifetime_fill;
+
+  // Every frame admitted is let go once the run is over, after its last submission completed (each is waited on).
+  std::vector<std::shared_ptr<gpu::Frame>> admitted;
+  struct Release {
+    std::vector<std::shared_ptr<gpu::Frame>>& frames;
+    ~Release() {
+      std::set<gpu::Frame*> done;
+      for (const auto& f : frames)
+        if (f && done.insert(f.get()).second) f->release();
+    }
+  } release{admitted};
+
+  std::deque<Instantiated> made;  // every attempt's instance, kept while a later one continues its frames
+  made.push_back(instantiate(ctx));
+  std::vector<std::shared_ptr<gpu::Frame>> frames;  // per unit of the last attempt
+  for (std::uint32_t attempt = 0;; ++attempt) {
+    if (!made.back().instance) return fail("attempt " + std::to_string(attempt) + " not instantiated: " + made.back().error);
+    const Instance& I = *made.back().instance;
+    std::vector<UnitOutcome> outcomes(I.units.size());
+    std::vector<std::shared_ptr<gpu::Frame>> next(I.units.size());
+    bool again = false;
+    for (std::uint32_t ui = 0; ui < I.units.size(); ++ui) {
+      const Unit& u = I.units[ui];
+      const std::string where = "attempt " + std::to_string(attempt) + " unit " + std::to_string(ui) + ": ";
+      std::shared_ptr<gpu::Frame> frame;
+      if (u.continues && *u.continues < frames.size()) frame = frames[*u.continues];
+      if (frame) {
+        // A retry's graph binds while the frame still holds what the previous recording kept: grow first.
+        if (const std::uint64_t more = growth(u, *frame); more && frame->grow(0, more, nullptr) != gpu::Grow::Granted)
+          return fail(where + "the frame did not grow by " + std::to_string(more) + " bytes");
+      } else {
+        gpu::Admission adm = dev.admit(dev.frameBudget(), u.reservation);
+        if (!adm.frame) return fail(where + "not admitted: " + adm.what);
+        frame = adm.frame;
+        admitted.push_back(frame);
+      }
+      next[ui] = frame;
+      if (!prepare(I, ui, *frame, ctx, &e)) return fail(where + e);
+      // The output root's pieces, in part order, where the frame unit holds them.
+      std::vector<std::uint32_t> root;
+      if (u.kind == Unit::Kind::Frame)
+        for (const Root& rt : plan.roots) {
+          if (rt.kind != RootKind::Output) continue;
+          std::vector<std::pair<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t>> found;
+          for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+            if (u.slots[s].role == SlotSite::Role::Product && !u.slots[s].shadow && u.slots[s].index == *plan.nodes[rt.node].main)
+              found.push_back({{u.slots[s].component, u.slots[s].part}, s});
+          std::sort(found.begin(), found.end());
+          for (const auto& f : found) root.push_back(f.second);
+        }
+      std::shared_ptr<gpu::Recording> rec = dev.record(frame, u.graph, u.bindings, u.labels);
+      if (rec->state() != gpu::RecordingState::Recording) return fail(where + "refused: " + rec->refusal());
+      UnitOutcome& o = outcomes[ui];
+      o.assign(u.graph.segments.size(), SegmentOutcome{false, gpu::Outcome::Completed, {}});
+      struct Taken {
+        std::mutex m;
+        std::vector<std::vector<std::uint8_t>> bytes;
+      };
+      auto taken = std::make_shared<Taken>();
+      taken->bytes.resize(root.size());
+      gpu::Recording* raw = rec.get();
+      // Each segment: the test's hook (the trace device's kernels' writes), the judge, a rejection where it overflowed,
+      // and the root's bytes once readable.
+      rec->onSegment([&I, &o, &hook, taken, raw, root, ui, attempt](gpu::SegmentEvent& ev) {
+        std::lock_guard<std::mutex> l(taken->m);
+        SegmentOutcome& so = o[ev.segment()];
+        so.outcome = ev.completion().outcome;
+        if (so.outcome != gpu::Outcome::Completed) return;
+        if (hook) hook(I, ui, ev.segment(), *raw, attempt);
+        so.verdict = judge(I, ui, ev.segment(), *raw);
+        if (so.verdict.reject) {
+          ev.reject("overflowed");
+          return;
+        }
+        for (std::size_t k = 0; k < root.size(); ++k) {
+          if (!taken->bytes[k].empty()) continue;
+          std::span<const std::byte> b = raw->readback(root[k]);
+          taken->bytes[k].assign(reinterpret_cast<const std::uint8_t*>(b.data()),
+                                 reinterpret_cast<const std::uint8_t*>(b.data()) + b.size());
+        }
+      });
+      if (!record(I, ui, *rec, dev, ctx, &e)) {
+        rec->drop();
+        return fail(where + e);
+      }
+      // Segment by segment, each completed before the next is submitted; a segment that failed or overflowed ends the
+      // unit's submissions (the recording dropped), as N4 ends them, and the attempt's outcomes go to the same retry()
+      // the frame loop uses (below).
+      for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
+        const gpu::SegmentRef ref{rec, s};
+        const gpu::Serial serial = dev.submit({&ref, 1});
+        if (!serial) return fail(where + "segment " + std::to_string(s) + " was not submitted: " + rec->refusal());
+        o[s].submitted = true;
+        if (ex.settle) {
+          ex.settle();
+        } else {
+          try {
+            dev.wait(serial);
+          } catch (const gpu::SubmissionFailed&) {  // a rejected segment: its verdict says so
+          }
+        }
+        bool stop = false;
+        {
+          std::lock_guard<std::mutex> l(taken->m);
+          stop = o[s].outcome != gpu::Outcome::Completed || o[s].verdict.retry;
+        }
+        if (stop) {
+          if (s + 1 < u.graph.segments.size()) rec->drop();
+          break;
+        }
+      }
+      const std::optional<std::uint32_t> cut = cutoff(o);
+      again |= bool(cut);
+      if (u.kind == Unit::Kind::Frame) {
+        out.recycling.push_back(u.recycling);
+        out.cutoffs.push_back(cut);
+        std::uint32_t joined = 0;
+        for (const RunSite& x : u.runs) joined += x.works.size() > 1;
+        out.joined.push_back(joined);
+        if (!cut) {
+          std::lock_guard<std::mutex> l(taken->m);
+          out.picture.clear();
+          for (const auto& part : taken->bytes) {
+            if (part.empty()) return fail(where + "the output root's bytes were never readable");
+            out.picture.insert(out.picture.end(), part.begin(), part.end());
+          }
+        }
+      }
+      rec.reset();
+    }
+    frames = std::move(next);
+    if (!again) break;
+    if (attempt + 1 >= kMaxAttempts) return fail("still overflowing after " + std::to_string(kMaxAttempts) + " attempts");
+    if (before_retry) before_retry(outcomes);
+    // The frame loop's own retry() (instance.h): the next instance from these outcomes, its cut units continuing their
+    // frames with every demand as the new capacity.
+    made.push_back(retry(I, outcomes, ctx));
+  }
+  return out;
+}
+
+void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
+  std::string error;
+  const Exec recycled = recycle_exec(base, !force_off, &error);
+  ASSERT_TRUE(recycled.pipelines) << error;
+  const Exec staged = recycle_exec(base, false, &error);
+  ASSERT_TRUE(staged.pipelines) << error;
+  std::uint32_t ran = 0;
+  for (const recycle::GpuCase& g : recycle::gpu_subset()) {
+    if (g.cell.cls != base.device->deviceClass()) continue;
+    ++ran;
+    const std::string where = g.cell.name() + " overflow " + std::to_string(g.overflow);
+    const Recycled a = recycle_run(recycled, g.cell, g.overflow, hook), b = recycle_run(staged, g.cell, g.overflow, hook);
+    ASSERT_EQ(a.error, "") << where << ", recycled";
+    ASSERT_EQ(b.error, "") << where << ", staged";
+    // An overflow is retried once: the first attempt cut off at the view's judged segment, the second complete.
+    const std::size_t attempts = g.overflow < 0 ? 1 : 2;
+    EXPECT_EQ(a.recycling.size(), attempts) << where << ": the recycled run's attempts";
+    EXPECT_EQ(b.recycling.size(), attempts) << where << ": the staged run's attempts";
+    for (std::size_t k = 0; k < a.recycling.size(); ++k) {
+      EXPECT_EQ(a.recycling[k].views, g.cell.steps) << where << ", attempt " << k << ": recycling did not apply";
+      EXPECT_EQ(a.recycling[k].groups, 1u) << where << ", attempt " << k << ": recycling's groups";
+      EXPECT_EQ(a.recycling[k].declined, "") << where << ", attempt " << k << ": recycling declined";
+    }
+    for (std::size_t k = 0; k < b.recycling.size(); ++k)
+      EXPECT_EQ(b.recycling[k].views, 0u) << where << ", attempt " << k << ": the staged run recycled";
+    // Banded, the two g.rpost nodes are one run; whole (band_bytes 0), no run joins two stages (the time rule may still
+    // cut a regional stage into a run of one, RunSite::kAlone).
+    for (const Recycled* x : {&a, &b})
+      for (std::size_t k = 0; k < x->joined.size(); ++k) {
+        if (g.cell.banded) EXPECT_GT(x->joined[k], 0u) << where << ", attempt " << k << ": the posts are not one run";
+        else EXPECT_EQ(x->joined[k], 0u) << where << ", attempt " << k << ": a whole cell joins stages into a run";
+      }
+    ASSERT_EQ(a.picture.size(), std::size_t(kRecycleW) * kRecycleH * 16) << where;
+    ASSERT_EQ(b.picture.size(), a.picture.size()) << where;
+    if (!base.kernels) continue;  // the trace device runs no kernel: its bytes are whatever its memory held
+    const auto at = std::mismatch(a.picture.begin(), a.picture.end(), b.picture.begin()).first;
+    EXPECT_TRUE(at == a.picture.end()) << where << ": the recycled picture differs from the staged one at byte "
+                                       << (at - a.picture.begin()) << " (" << differing(a.picture, b.picture)
+                                       << " words)";
+  }
+  EXPECT_GT(ran, 0u) << "no cell of class " << gpu::className(base.device->deviceClass());
+}
+
+}  // namespace palladion::graph::check
