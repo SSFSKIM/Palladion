@@ -158,20 +158,24 @@ def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> Non
     entry[1].append(Read(next(SEQ), (caller.f_code.co_filename, caller.f_lineno), name, args, kwargs, number))
 
 
-def _there(handle, name: str):
+def _there(handle, name: str, depth: int):
     """In the play form, the handle a read of `handle` answers from at the script's line (its
     script state's shadow, `script_state.ScriptState.answer`), else None: outside a compile,
-    the hand-over, a stepped bake's call and a view."""
+    the hand-over, a stepped bake's call and a view. The frame `depth` above this call is the
+    read's caller: a read the package makes for the author's call (`SurroundingRectangle(a)`,
+    `next_to(a)`) answers the state too, as Manim's reads where `a` stands; one inside an
+    edit of the handle's own members (a number's `set_value` placing its new parts) reads
+    the handle itself (`answer`'s `inside_edit`)."""
     state = HOOK[0]
     if state is None or _OFF or _IN_CALL or "_real" in handle.__dict__:
         return None
-    return state.answer(handle, name)
+    return state.answer(handle, name, inside_edit=_internal(sys._getframe(depth).f_code.co_filename))
 
 
 def _recorded(name: str, fn, *, record: bool = True):
     @functools.wraps(fn)
     def read(self, *args, **kwargs):
-        there = _there(self, name)
+        there = _there(self, name, 2)
         if there is not None:
             return fn(there, *args, **kwargs)
         out = fn(self, *args, **kwargs)

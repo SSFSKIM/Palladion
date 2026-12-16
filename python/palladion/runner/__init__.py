@@ -870,13 +870,11 @@ def _measure_failed(runner: Runner, e: Exception) -> int:
 
 def _construct(scene) -> bool:
     """Runs the body of a scene class (Manim's `construct`, with `setup` and `tear_down`)
-    where it has not run (`Scene._run_construct`), before anything of the run reads what
-    the scene declares: True when it ran."""
-    run_construct = getattr(scene, "_run_construct", None)
-    if run_construct is None or scene.__dict__.get("_constructed"):
-        return False
-    run_construct()
-    return bool(scene.__dict__.get("_constructed"))
+    where it has not run (`timeline.scene.run_construct`), before anything of the run reads
+    what the scene declares: True when it ran."""
+    from palladion.timeline.scene import run_construct
+
+    return run_construct(scene)
 
 
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:

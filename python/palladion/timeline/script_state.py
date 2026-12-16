@@ -328,11 +328,16 @@ class ScriptState:
             self.mark_unknown(h, item, why)
 
     # -- a read ------------------------------------------------------------------------
-    def answer(self, h, name: str):
+    def answer(self, h, name: str, *, inside_edit: bool = False):
         """The handle a read of `h` reads from at the script's line: its shadow, a copy made
         for this read over the shadows its family holds, or None (`h` itself). Raises
-        `PLAY_READ_UNKNOWN` where the state is not known here."""
-        if not self.plays:
+        `PLAY_READ_UNKNOWN` where the state is not known here. None where this state's scene
+        is gone (a scene that played and was dropped answers no other scene's reads).
+        `inside_edit` (a read the package makes): where `h`'s members cannot be walked as they
+        stand, an edit of them is under way (a number's `set_value` reads its own style while
+        its old parts give way to new ones), and `h` reads itself: an edit of a handle a play
+        took is refused before it starts, so such a handle's state is its base."""
+        if not self.plays or self._scene() is None:
             return None
         for scope in reversed(self._frozen):  # a port inside a parallel scope: as the scope began
             got = scope.get(id(h))
@@ -351,7 +356,12 @@ class ScriptState:
                 return None
             if kept[2] == "shadow":
                 return self.memo[id(h)]
-        family = reachable([h])
+        try:
+            family = reachable([h])
+        except ValueError:
+            if inside_edit:
+                return None
+            raise
         above = _owners_above(h)
         for x in family + above:
             mark = self.unknown.get(id(x))

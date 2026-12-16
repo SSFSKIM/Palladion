@@ -18,6 +18,7 @@ from palladion.mobject import plain_reads
 from palladion.timeline import Scene
 from palladion.timeline.clock_fallback import CODE as FALLBACK
 from palladion.timeline.clock_fallback import FrameClockWarning
+from palladion.tex.tests.conftest import fake  # noqa: F401 (fixture)
 
 
 @pytest.fixture(autouse=True)
@@ -239,3 +240,49 @@ def test_a_frozen_wait_beside_a_play_manims_clock_cannot_place_is_named_and_drop
     assert s.frame_clock == "manim"
     with pytest.warns(FrameClockWarning):
         _built(pld_ir, _nested())
+
+
+# -- the script state answers its own scene's reads, and the package's reads for the author's call
+def test_a_number_set_after_a_play_builds(fake):
+    """After a play, a number not yet played settles its new parts on `set_value`, reading its
+    own style while its old parts give way: that read is the number itself, and the scene
+    builds (it raised the parts' taken-when-it-showed refusal through the script state)."""
+    from palladion.tex import DecimalNumber
+
+    s = Scene(fps=10)
+    s.play(FadeIn(Square()))
+    n = DecimalNumber(0, num_decimal_places=0)
+    n.set_value(3)
+    n.increment_value(1)
+    s.play(FadeIn(n))
+    s.to_wire()
+
+
+def test_a_scene_that_played_and_was_dropped_answers_no_later_scenes_reads(fake):
+    """A scene that played and was never handed over leaves no script state behind: the next
+    scene's reads, the package's own included, are its own."""
+    from palladion.tex import DecimalNumber
+
+    first = Scene(fps=10)
+    sq = Square()
+    first.play(sq.animate.shift(RIGHT))
+    second = Scene(fps=10)
+    assert plain_reads.HOOK[0] is None
+    assert np.allclose(sq.get_center(), (0.0, 0.0, 0.0))  # the first scene's state answers nothing now
+    n = DecimalNumber(0, num_decimal_places=0)
+    n.set_value(3)
+    second.add(n)
+    second.timeline = Sequential(FadeIn(n))
+    second.to_wire()
+
+
+def test_a_read_the_package_makes_for_the_authors_call_answers_where_the_plays_leave_it():
+    """`SurroundingRectangle(a)` reads `a` inside the package, for the author's call: after a
+    play that moves `a`, it surrounds `a` where the play leaves it, as Manim's does."""
+    from palladion import SurroundingRectangle
+
+    s = Scene(fps=10)
+    a = Square()
+    s.play(a.animate.shift(2 * RIGHT))
+    r = SurroundingRectangle(a)
+    assert np.allclose(r.base.get_center(), (2.0, 0.0, 0.0))

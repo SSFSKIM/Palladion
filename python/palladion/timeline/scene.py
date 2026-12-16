@@ -88,6 +88,9 @@ class Scene:
         self._plays: list = []
         self._play_root = None
         self._script = None
+        from palladion.mobject import plain_reads
+
+        plain_reads.HOOK[0] = None  # a new scene is a new script: another scene's script state answers none of it
         theme = current_theme()
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
         if frame_height is not None and float(frame_height) != theme.frame_height:
@@ -905,6 +908,16 @@ class Scene:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+
+
+def run_construct(scene) -> bool:
+    """Runs the body of a scene class (Manim's `construct`, with `setup` and `tear_down`)
+    where it has not run, as the hand-over does: True when it ran. The runner's, before
+    anything of its run reads what the scene declares; not the author's (not exported)."""
+    if not isinstance(scene, Scene) or scene.__dict__.get("_constructed"):
+        return False
+    scene._run_construct()
+    return bool(scene.__dict__.get("_constructed"))
 
 
 def _solved(plays) -> bool:
