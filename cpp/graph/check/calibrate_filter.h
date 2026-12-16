@@ -22,7 +22,7 @@
 //            a pixel, a chunk), about 120 us (9.7 us a chunk) and about 38 us (2.8).
 //   and at radius 1, 2 and 4 (10, 26 and 82 taps a pixel)
 //   growing  K equal chunks of 1920 x 16 and 2560 x 8 (30,720 and 20,480 pixels), K = 1, 4, 12, 36, 128: ordinary points
-//            whose slope across K carries every term (their intercepts spread too wide to read B); K = 1 is the
+//            whose slope carries every term (K=128 only extends the fit, never the intercept); K = 1 is the
 //            one-dispatch run the single check needs (seventeen a pass with the tiny and whole shapes)
 //   split    the sizes graph-cost renders, 2560 x 1440 and 3840 x 2160, each whole and split K = 4, 12, 36 ways (360/120/40 and
 //            540/180/60 rows a chunk): the fixed term against the volume terms at a fixed total

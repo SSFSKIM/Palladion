@@ -580,26 +580,52 @@ TEST_P(Trace, ProductionChainBracketsOnlyFiltersAndReportsHandoverSeparately) {
   std::string e;
   const Exec rx = runs_exec(ex_, &e);
   ASSERT_TRUE(rx.pipelines) << e;
-  const RunChain& chain = run_chains()[2];  // two filters, two other stages
   RunJudgeOptions options;
   options.calibrated_bracket_ns = 3;
-  std::optional<KeepAwake> awake;
-  if (GetParam() == gpu::DeviceClass::AppleTile) awake.emplace(td_->device(), ex_.settle);
-  ChainMeasurement timing;
-  if (awake) timing.awake = &*awake;
-  const auto judged = judge_chain(rx, chain, "chain", 200, 120, options, &timing);
-  ASSERT_EQ(judged.error, "");
-  EXPECT_EQ(judged.runs.size(), 2u);
-  for (const auto& v : judged.runs) EXPECT_EQ(v.run.implementation, "g.run.filter");
-  EXPECT_GT(timing.max_commits, 0u);
-  EXPECT_LE(timing.max_commits, kCalibrationMaxCommits);
-  EXPECT_EQ(timing.handovers_ns.size(), awake ? kTimingWarmups + kTimingRepeats : 0u);
-  std::printf("%s\n", chain_handover_line("chain", timing).c_str());
-  EXPECT_EQ(judge_chain(rx, chain, "ordinary", 200, 120, options).runs.size(), 4u);
-  timing.handovers_ns = {20, 50, 10, 31};
-  const std::string line = chain_handover_line("chain", timing);
-  EXPECT_NE(line.find("median_ns=25.5 min_ns=10 max_ns=50"), std::string::npos) << line;
-  EXPECT_NE(line.find("reported, not judged"), std::string::npos) << line;
+  const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
+  for (const RunChain& chain : run_chains()) {
+    SCOPED_TRACE(chain.name);
+    const auto filters = std::count_if(chain.stages.begin(), chain.stages.end(),
+                                       [](const RunStage& s) { return s.kind == "g.run.filter"; });
+    std::size_t submissions = 0;
+    std::optional<KeepAwake> awake;
+    if (apple) awake.emplace(td_->device(), [&] {
+      const auto pending = td_->pending();
+      EXPECT_EQ(pending.size(), 2u);
+      if (pending.size() == 2) {
+        ++submissions;
+        const auto f = td_->submission(pending[0]), m = td_->submission(pending[1]);
+        EXPECT_EQ(pending[1], pending[0] + 1);
+        EXPECT_EQ(f->queue, m->queue);
+        const auto& filler = f->segments.at(0).graph->passes;
+        EXPECT_EQ(filler.size(), 1u);
+        EXPECT_EQ(filler.at(0).kind, gpu::PassKind::Compute);
+        const auto& measured = m->segments.at(0).graph->passes;
+        // Two separate controls before any work; the published chain has one filter in each unit.
+        for (int i = 0; i != 4; ++i) EXPECT_EQ(measured.at(i).kind, gpu::PassKind::Timestamp);
+        const auto stamps = std::count_if(measured.begin(), measured.end(),
+                                          [](const auto& p) { return p.kind == gpu::PassKind::Timestamp; });
+        EXPECT_EQ(stamps, 4 + 2 * (chain.published ? 1 : filters));
+        EXPECT_LE(stamps + (measured.back().kind != gpu::PassKind::Timestamp), kCalibrationMaxCommits);
+      }
+      td_->completeAll();
+    });
+    ChainMeasurement timing;
+    if (awake) timing.awake = &*awake;
+    const auto judged = judge_chain(rx, chain, chain.name, 200, 120, options, &timing);
+    ASSERT_EQ(judged.error, "");
+    EXPECT_EQ(judged.runs.size(), filters);
+    for (const auto& v : judged.runs) EXPECT_EQ(v.run.implementation, "g.run.filter");
+    EXPECT_GT(timing.max_commits, 0u);
+    EXPECT_LE(timing.max_commits, kCalibrationMaxCommits);
+    if (apple) EXPECT_EQ(submissions, (kTimingWarmups + kTimingRepeats) * (chain.published ? 2 : 1));
+    EXPECT_EQ(timing.handovers_ns.size(), submissions);
+    const auto line = chain_handover_line(chain.name, timing);
+    if (apple) EXPECT_NE(line.find("median_ns=1.0 min_ns=1 max_ns=1"), std::string::npos) << line;
+    EXPECT_NE(line.find("reported, not judged"), std::string::npos);
+    std::printf("%s\n", line.c_str());
+  }
+  EXPECT_EQ(judge_chain(rx, run_chains()[2], "ordinary", 200, 120, options).runs.size(), 4u);
 }
 
 // The trace supplies only the sweep's shapes. Price them synthetically, then lower the candidate on that
@@ -751,6 +777,69 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   EXPECT_NE(said.find("does not open for writing"), std::string::npos) << said;
   EXPECT_TRUE(r.points.empty()) << r.points.size() << " points measured with no artifact to hold them";
   EXPECT_TRUE(r.fits.empty());
+}
+
+// A custom plan with no K=1 point must bracket the largest chunk once, not test the multi-chunk total.
+TEST_P(Trace, FilterCeilingCoversEveryShapeEvenWithoutASinglePoint) {
+  CalibrateFilterConfig cfg;
+  cfg.radii = {1};
+  cfg.tiny.reset();
+  cfg.growing = {{160, 8}};
+  cfg.growing_k = {4, 12};
+  cfg.split = {{200, 120}};
+  cfg.split_k = {12, 4};  // largest chunk is the 30-row one, not the first
+  ::testing::internal::CaptureStdout();
+  const auto result = calibrate_filter_arm(ex_, cfg);
+  const auto log = ::testing::internal::GetCapturedStdout();
+  EXPECT_EQ(result.points.size(), planned_points(cfg)) << "diagnostics never enter the fit";
+  for (const char* expected : {"ceiling diagnostic shape=grow.160x8.r1 rows=8", "ceiling diagnostic shape=split.200x120.r1 rows=30"}) {
+    const auto at = log.find(expected);
+    EXPECT_NE(at, std::string::npos) << expected;
+    if (at != std::string::npos) EXPECT_EQ(log.find(expected, at + 1), std::string::npos) << expected;
+  }
+}
+
+// A slow endpoint has high leverage on the intercept even when its relative error is tiny.
+// Replay exactly the same points through the artifact to check that the exclusion survives a CPU refit.
+TEST_P(Trace, LongFilterEndpointsExtendThePriceRangeWithoutMovingB) {
+  CalibrateFilterConfig cfg;
+  cfg.growing = {{160, 8}, {320, 8}};
+  cfg.split.clear();
+  ::testing::internal::CaptureStdout();
+  auto points = calibrate_filter_arm(ex_, cfg).points;
+  const auto log = ::testing::internal::GetCapturedStdout();
+  EXPECT_EQ(log.find("ceiling diagnostic"), std::string::npos) << "each shape already has K=1";
+  for (auto& p : points) {
+    ASSERT_TRUE(p.refusal.empty()) << p.refusal;
+    p.eligible = true;
+    p.executor = "hardware";
+    p.validated = false;
+    const auto ns = 6000 + 4000 * p.chunks + p.columns.at(2).second / 20 + p.columns.at(3).second / 5 +
+                    140 * p.columns.at(4).second + (p.chunks == 128 ? 4000 : 0);
+    p.samples_ns.assign(kTimingRepeats, ns);
+    p.empty_samples_ns.assign(kTimingRepeats, 6000);
+    p.median_ps = ns * 1000;
+    p.empty_median_ps = 6'000'000;
+  }
+  auto shorter = points;
+  std::erase_if(shorter, [](const auto& p) { return p.chunks == 128; });
+  const auto specs = calibrate_filter_specs(cfg.run_id, GetParam());
+  const auto before = calibrate_cost(shorter, specs.front().spec);
+  ASSERT_EQ(before.bracket_ns, 6000u);
+  std::string e;
+  const auto artifact = parse_calibration_artifact(format_calibration_artifact(specs, points), &e);
+  ASSERT_TRUE(artifact) << e;
+  ::testing::internal::CaptureStdout();
+  const auto replay = refit_filter_artifact(*artifact);
+  ::testing::internal::GetCapturedStdout();
+  for (const auto& fit : {calibrate_cost(points, specs.front().spec), replay.front().second}) {
+    ASSERT_FALSE(fit.refused) << fit.refusal;
+    EXPECT_EQ(fit.bracket_ns, before.bracket_ns);
+    ASSERT_EQ(fit.intercepts.size(), before.intercepts.size());
+    for (std::size_t i = 0; i < fit.intercepts.size(); ++i)
+      EXPECT_EQ(fit.intercepts[i].ks, before.intercepts[i].ks) << fit.intercepts[i].shape;
+    EXPECT_EQ(fit.fit.front().run_max, 128u);
+  }
 }
 
 TEST(CalibrateFilter, DispatchCeilingIsNotARunCeiling) {

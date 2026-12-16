@@ -189,7 +189,8 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
             x.error = name + ": expected the hand-over and seven commits in one measured submission";
           else if (t.handover_ns) handovers.push_back(*t.handover_ns);
           else if (arm != Arm::Preflight) x.error = name + ": unanswered hand-over pair";
-          if (!out.measured) return;
+        }
+        if (out.measured && arm != Arm::Cold) {
           for (const auto& interval : t.runs) {
             if (!select(interval)) continue;
             if (const auto why = filter_dispatch_refusal(interval); !why.empty()) {
@@ -408,6 +409,42 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   std::sort(every.begin(), every.end());
   every.erase(std::unique(every.begin(), every.end()), every.end());
   const auto has = [](const std::vector<std::uint32_t>& v, std::uint32_t r) { return std::find(v.begin(), v.end(), r) != v.end(); };
+  // Every growing chunk is the same size, and every split chunk is a subset of the raster at the
+  // smallest K. Check that largest chunk alone against the single-dispatch ceiling, never a multi-chunk
+  // total. Each default shape already measures K=1. A custom sweep missing it gets one diagnostic
+  // (same stamp/commit cap as a point), outside the fit and before its first multi-chunk run.
+  const auto guard = [&](const std::string& shape, std::uint32_t radius, std::uint32_t width,
+                         std::uint32_t rows, const std::vector<std::uint32_t>& ks) {
+    if (ks.empty() || has(ks, 1)) return true;
+    const auto* k = kernels_for(radius, 1);
+    if (!k) return false;
+    const auto x = once_for(k, {1, width, rows}, name_of(shape, 1, "ceiling"))();
+    if (x.error.empty() && x.units.size() == 1)
+      for (const auto& t : x.units.front().runs)
+        if (select(t) && t.dispatches == 1 && t.measured_ns) {
+          note(fmt_line("calibrate-filter ceiling diagnostic shape=%s rows=%u K=1 measured_ns=%.0f (not fitted)",
+                        shape.c_str(), rows, double(*t.measured_ns)));
+          return true;
+        }
+    ADD_FAILURE() << "calibrate-filter: " << shape << ": single-dispatch ceiling diagnostic failed: "
+                  << (x.error.empty() ? "no answered single bracket" : x.error);
+    return false;
+  };
+  for (std::uint32_t radius : every) {
+    if (cfg.tiny && has(cfg.tiny_radii, radius)) {
+      const auto [w, rows] = *cfg.tiny;
+      if (!guard(grow_name(w, rows, radius), radius, w, rows, cfg.tiny_k)) return out;
+    }
+    if (!has(cfg.radii, radius)) continue;
+    for (const auto [w, rows] : cfg.growing)
+      if (!guard(grow_name(w, rows, radius), radius, w, rows, cfg.growing_k)) return out;
+    for (const auto [w, h] : cfg.split) {
+      std::uint32_t largest = 0;
+      for (const auto k : cfg.split_k)
+        if (k && h % k == 0) largest = std::max(largest, h / k);
+      if (largest && !guard(split_name(w, h, radius), radius, w, largest, cfg.split_k)) return out;
+    }
+  }
   for (std::uint32_t pass = 0; pass < cfg.passes; ++pass)
     for (std::uint32_t radius : every) {
       if (cfg.tiny && has(cfg.tiny_radii, radius))
@@ -416,7 +453,10 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
                   pass);
       if (!has(cfg.radii, radius)) continue;
       for (const auto [width, rows] : cfg.growing)
-        for (std::uint32_t k : cfg.growing_k) measure(grow_name(width, rows, radius), true, radius, ChunkRun{k, width, rows}, pass);
+        // The K=128 endpoint extends the run range, not the intercept regression. Persist growing=false
+        // there so the CPU refit, too, reads (ii) on the original K={1,4,12,36} and the tiny shapes alone.
+        for (std::uint32_t k : cfg.growing_k)
+          measure(grow_name(width, rows, radius), k != 128, radius, ChunkRun{k, width, rows}, pass);
       for (const auto [width, height] : cfg.split)
         for (std::uint32_t k : cfg.split_k) {
           if (height % k) {
