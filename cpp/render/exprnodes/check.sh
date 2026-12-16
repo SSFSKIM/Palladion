@@ -23,7 +23,8 @@
 #       PLD_EXPRNODES_SWEEP=calibrate; calibrate_sweep.h): growing shapes of every pass bracketed once a template, two
 #       passes over the sweep, every point, fit and row printed for the coordinator's read (it writes no row). Every
 #       point goes to six artifacts (calibrate-artifacts/, N3's calibrate_io.h), which pld-exprnodes-refit reads back
-#       (n4-expr-refit.log); a Calibrated row comes only from that refit, offline. The run id is the gate's
+#       (n4-expr-refit.log; its exit the rows' state, 6 "fitted, chain verdict owed" for a sitting whose over-charge
+#       verdict passed); a Calibrated row comes only from that refit, offline, once a chain verdict is in. The run id is the gate's
 #       ($PALLADION_GATE_RUN_ID, else runs/<id>/ in the output path), else "local".
 #   The timed modes (sweep, judge, calibrate) run whole under the measure lock (tools/measure) and the GPU-quiet guard
 #       (N3's cpp/graph/check/gpu_quiet.sh, sourced; below): refused by name before the measurement and after it while
@@ -270,8 +271,18 @@ for executor in ${executors//,/ }; do
       # Refused before: nothing was measured, so there is nothing to refit.
       [[ -n $(ls "$artifacts") ]] || continue
     fi
-    "$bin/pld-exprnodes-refit" "$artifacts" > "$out/n4-expr-refit.log" 2>&1 ||
-      { echo "n4-expr: the sitting's artifacts do not refit (exit $?; $out/n4-expr-refit.log)"; rc=1; }
+    # The refit's exit is the rows' state (artifact version 3): 6, fitted with the chain verdict owed (a later guarded
+    # job's), is what a sitting that passed its over-charge verdict reads as; 0 once a chain verdict is in. Anything
+    # else (refused 3, pending 4, a spec mismatch 1, unreadable 2) fails the run by name.
+    set +e
+    "$bin/pld-exprnodes-refit" "$artifacts" > "$out/n4-expr-refit.log" 2>&1
+    s=$?
+    set -e
+    if [[ $s == 6 ]]; then
+      echo "n4-expr: the sitting's rows are fitted, chain verdict owed (n4-expr-refit.log)"
+    elif [[ $s != 0 ]]; then
+      echo "n4-expr: the sitting's artifacts do not refit to a fitted row (exit $s; $out/n4-expr-refit.log)"; rc=1
+    fi
     continue
   fi
   if [[ $mode == sweep || $mode == judge ]]; then

@@ -7,6 +7,7 @@
 #include <tuple>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 
 namespace palladion::render::exprnodes {
 
@@ -185,7 +186,7 @@ FixedDetermination fixed_determination(const std::string& name, std::span<const 
   return out;
 }
 
-std::vector<SittingFit> refit_sitting(const std::vector<std::string>& paths, std::string* error) {
+std::vector<SittingFit> refit_sitting(const std::vector<std::string>& paths, std::string* error, bool before_verdict) {
   std::vector<SittingFit> fits;
   std::vector<check::CalibrationSpec> specs;
   std::vector<std::uint64_t> bs;
@@ -225,7 +226,8 @@ std::vector<SittingFit> refit_sitting(const std::vector<std::string>& paths, std
   const check::SittingVerdict v = check::judge_sitting(pooled);
   for (std::size_t i = 0; i < fits.size(); ++i) {
     specs[i].sitting = v;
-    fits[i].c = check::refit_calibration(fits[i].art, fits[i].name, specs[i]);
+    fits[i].c = before_verdict ? check::calibrate_cost(fits[i].art.points, specs[i])
+                               : check::refit_calibration(fits[i].art, fits[i].name, specs[i]);
   }
   return fits;
 }
@@ -274,6 +276,56 @@ std::string largest_single_line(const std::optional<LargestSingle>& l) {
                 "(reported, never refused)",
                 l->shape.c_str(), l->pass, double(l->median_ps) / 1000, (unsigned long long)l->max_ns, l->singles);
   return line;
+}
+
+std::vector<std::string> calibration_artifact_paths(const std::string& dir) {
+  std::vector<std::string> out;
+  for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel})
+    for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags})
+      out.push_back((std::filesystem::path(dir) / calibration_artifact_file(calibration_fit_name(ev, p))).string());
+  return out;
+}
+
+const char* calibration_state_phrase(check::CalibrationState s) {
+  switch (s) {
+    case check::CalibrationState::Calibrated: return "calibrated";
+    case check::CalibrationState::ChainOwed: return "fitted, chain verdict owed";
+    case check::CalibrationState::Pending: return "sweep verdict pending";
+    case check::CalibrationState::Refused: return "refused";
+    case check::CalibrationState::Legacy: return "legacy record, no verdict";
+    case check::CalibrationState::Unreadable: return "unreadable";
+  }
+  return "unreadable";
+}
+
+SittingStatus sitting_status(const std::vector<std::string>& paths) {
+  SittingStatus out;
+  // Least first: the sitting is no further along than its least gating artifact.
+  constexpr check::CalibrationState order[] = {check::CalibrationState::Unreadable, check::CalibrationState::Refused,
+                                               check::CalibrationState::Pending, check::CalibrationState::Legacy,
+                                               check::CalibrationState::ChainOwed, check::CalibrationState::Calibrated};
+  const auto rank = [&](check::CalibrationState s) {
+    for (std::size_t i = 0; i < std::size(order); ++i)
+      if (order[i] == s) return i;
+    return std::size_t(0);
+  };
+  std::size_t least = std::size(order) - 1;
+  bool gating = false;
+  for (const std::string& path : paths) {
+    const check::CalibrationStatus st = check::calibration_status(path);
+    const std::string file = std::filesystem::path(path).filename().string();
+    const bool evaluate = file.find(".evaluate.") != std::string::npos;
+    out.lines.push_back("calibrate-expr status " + file + " " + st.line() + " state=\"" +
+                        calibration_state_phrase(st.state) + "\"" + (evaluate ? " (evaluate: reported, never gating)" : ""));
+    if (evaluate) continue;
+    gating = true;
+    least = std::min(least, rank(st.state));
+  }
+  out.state = gating ? order[least] : check::CalibrationState::Unreadable;
+  out.lines.push_back(std::string("calibrate-expr status sitting state=\"") + calibration_state_phrase(out.state) +
+                      "\" exit=" + std::to_string(out.exit()) +
+                      (out.state == check::CalibrationState::Calibrated ? "" : ": no row of it is Calibrated"));
+  return out;
 }
 
 }  // namespace palladion::render::exprnodes

@@ -6,7 +6,8 @@
 #   - a BEFORE refusal skips CalibrateStampFree and the refit, and fails the run by name;
 #   - an AFTER refusal writes REFUSED, the refit exits 3, and the run fails by name; the battery's log ends with the
 #     refusal after a newline, or is quarantined (.refused.log) where it will not take it;
-#   - a quiet run runs CalibrateStampFree, then the refit, and exits 0;
+#   - a quiet run runs CalibrateStampFree, then the refit, and exits 0 where the refit reads its rows as fitted with
+#     the chain verdict owed (its 6); a refit reading them pending (4) fails the run by name;
 #   - a palladiond lingering in the job's own runtime directory (its --socket's) is the job's own, never refused;
 #   - a failed validated cover skips everything after it;
 #   - the artifacts' run id is the gate's (its env, else runs/<id>/ in the path), else local;
@@ -37,7 +38,8 @@ stub "$root/build/release/cpp/ir/pld-ir" ':'
 stub "$root/build/release/bin/pld-exprnodes-refit" '
 echo "refit $*" >> "$T/calls"
 [[ -e $1/REFUSED ]] && { echo "pld-exprnodes-refit: $1: the sitting is refused" >&2; exit 3; }
-exit 0'
+[[ -e $T/refit_pending ]] && exit 4
+exit 6'
 cat > "$root/examples/expr_surface/scene.py" <<'PY'
 import os, sys
 out = sys.argv[sys.argv.index("--out") + 1]
@@ -94,7 +96,7 @@ check() {
   cp "$t/calls" "$t/calls.$name" 2> /dev/null || true
   [[ -n ${CHECK_TEST_SHOW-} ]] && printf "== %s\n%s\n-- calls\n%s\n" "$name" "$out" "$calls"; true
 }
-reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/own_lingers" "$t/lock_busy" "$t/log_readonly"; echo 1 > "$t/util"; }
+reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/own_lingers" "$t/lock_busy" "$t/log_readonly" "$t/refit_pending"; echo 1 > "$t/util"; }
 
 # Quiet: the cover, then CalibrateStampFree, then the refit; exit 0.
 reset
@@ -105,6 +107,13 @@ grep -q "^gpu-quiet before: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail 
 grep -q "^gpu-quiet after: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: no after read logged"
 [[ ! -e $t/out-quiet/calibrate-artifacts/REFUSED ]] || fail "quiet: REFUSED written"
 grep -q "^gpu-quiet before: mediaanalysisd cpu 0.0 %" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: mediaanalysisd not logged"
+[[ $out == *"n4-expr: the sitting's rows are fitted, chain verdict owed"* ]] || fail "quiet: the rows' state: $out"
+
+# The refit reads the rows pending (its 4): the run fails by name.
+reset
+: > "$t/refit_pending"
+check pending 1
+[[ $out == *"the sitting's artifacts do not refit to a fitted row (exit 4"* ]] || fail "pending: $out"
 
 # The job's own palladiond lingering in its runtime directory: the job's own, quiet.
 reset
@@ -130,7 +139,7 @@ check after 1
 grep -q "^refused: gpu-quiet after: R1: palladiond pid 900 (/elsewhere/build/release/bin/palladiond" \
   "$t/out-after/calibrate-artifacts/REFUSED" || fail "after: REFUSED: $(cat "$t/out-after/calibrate-artifacts/REFUSED" 2>&1)"
 [[ $out == *"refused: gpu-quiet after (exit 1"*"its artifacts marked REFUSED"* ]] || fail "after: the run's line: $out"
-[[ $out == *"the sitting's artifacts do not refit (exit 3"* ]] || fail "after: the refit's exit: $out"
+[[ $out == *"the sitting's artifacts do not refit to a fitted row (exit 3"* ]] || fail "after: the refit's exit: $out"
 
 # The battery's log (the measurement) ends with the refusal, after a newline.
 log=$t/out-after/n4-expr-metal-calibrate.log

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <cstdio>
 #include <map>
 #include <mutex>
@@ -12,6 +13,7 @@
 #include <set>
 
 #include "fixtures.h"
+#include "palladion/gpu/trace.h"
 #include "palladion/render/exprnodes/package.h"
 
 namespace palladion::render::exprnodes::test {
@@ -514,6 +516,163 @@ std::string handover_line(std::vector<std::uint64_t> samples_ns) {
                 (double(samples_ns[(n - 1) / 2]) + double(samples_ns[n / 2])) / 2, (unsigned long long)samples_ns.front(),
                 (unsigned long long)samples_ns.back());
   return line;
+}
+
+bool CalArtifacts::verdict(const std::string& fit_name, const graph::Cost& row, const std::string& failure,
+                           std::string* error) {
+  for (auto& [n, w] : writers_)
+    if (n == fit_name) return w->verdict(fit_name, row, failure, std::nullopt, error);
+  if (error) *error = "no artifact for the fit " + fit_name;
+  return false;
+}
+
+namespace {
+std::string u128_text(unsigned __int128 v) {
+  if (!v) return "0";
+  std::string s;
+  for (; v; v /= 10) s.insert(s.begin(), char('0' + int(v % 10)));
+  return s;
+}
+}  // namespace
+
+Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p, const check::CostCalibration& c,
+                                      std::span<const check::SweepPoint> points) {
+  Overcharge out;
+  const std::string fit = calibration_fit_name(ev, p);
+  const auto fail = [&](const std::string& why) {
+    if (out.failure.empty()) out.failure = why;
+  };
+  if (c.charges.size() != c.tight.size()) {
+    fail("the fit's tight points and their charges differ in number");
+    return out;
+  }
+  if (c.charges.empty()) {
+    fail("no tight point to charge");
+    return out;
+  }
+  // The fit's row as the pass's coefficients, priced as the row (Provisional: no swept ranges, no provisional maximum).
+  Coefficients row = provisional_coefficients(ev);
+  row.name = "the sitting's fitted row";
+  row.dispatch_fs[int(p)] = c.envelope.fixed, row.group_fs[int(p)] = c.envelope.unit;
+  for (const graph::Cost::CountPrice& q : c.envelope.counts) {
+    if (q.name == kEvaluations) row.operation_fs = q.price;
+    else if (q.name == kDepth) row.latency_fs = q.price;
+    else if (q.name == kSeamScan) row.scan_fs = q.price;
+    else fail("the row prices a count the pass does not declare: " + q.name);
+  }
+  for (auto& pr : row.provenance) pr = graph::Cost::Provenance::Provisional;
+  Options o;
+  o.form = Form::Fused;
+  o.coefficients = row;
+  auto dev = gpu::trace::TraceDevice::running(cls);
+  const CalDesign d = calibration_design(*dev, {ev});
+  if (!d.error.empty()) {
+    fail("the design: " + d.error);
+    return out;
+  }
+  const auto reg = ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(d.sets.front().pkg, o);
+  for (std::size_t i = 0; i < c.charges.size(); ++i) {
+    const check::TightCharge& q = c.charges[i];
+    if (q.input >= points.size()) {
+      fail(c.tight[i] + ": no such point");
+      continue;
+    }
+    const check::SweepPoint& pt = points[q.input];
+    const std::string run = pt.shape.substr(0, pt.shape.rfind('.')) + ".K" + std::to_string(pt.chunks);
+    const CalRun* r = nullptr;
+    for (const CalRun& x : d.runs)
+      if (x.name == run) r = &x;
+    if (!r) {
+      fail(c.tight[i] + ": the design holds no run " + run);
+      continue;
+    }
+    const CalSet& set = d.sets[r->set];
+    FrameSetup fs(*dev, reg, r->frame, set.pkg, *set.res, r->steps);
+    if (!fs.error.empty()) {
+      fail(c.tight[i] + ": " + fs.error);
+      continue;
+    }
+    const graph::Instantiated in = graph::instantiate(fs.ic);
+    if (!in.instance) {
+      fail(c.tight[i] + ": not instantiated: " + in.error);
+      continue;
+    }
+    const graph::PassCut* cut = nullptr;
+    for (const graph::Work& w : in.instance->works)
+      if (ours(w.implementation) && int(p) < int(w.cuts.size())) cut = &w.cuts[int(p)];
+    std::size_t unit_at = 0;
+    while (unit_at < pt.columns.size() && pt.columns[unit_at].first != "unit") ++unit_at;
+    if (!cut || unit_at == pt.columns.size()) {
+      fail(c.tight[i] + ": no cut of the pass or no unit column");
+      continue;
+    }
+    unsigned __int128 plan = 0;
+    for (const std::vector<std::uint64_t>& chunk : pt.chunk_columns)
+      if (unit_at < chunk.size()) plan += cut->at_fs(chunk[unit_at]);
+    ++out.judged;
+    const long double headroom = 1 + q.headroom, tight = 1 + check::kTightWithin;
+    const long double ratio = q.target_ps ? (long double)plan / (1000.L * q.target_ps) : 0;
+    const long double rounding = q.fitted_ps > 0 ? (long double)q.envelope_fs / (1000 * q.fitted_ps * headroom) : 0;
+    std::string why;
+    if (plan != q.envelope_fs) why = "the lowered plan's charge is not the fit's";
+    // ratio over headroom x rounding x tight, cross-multiplied after cancelling the headroom (N3's form: the band edge
+    // inclusive without a floating-point tolerance).
+    if (q.target_ps && q.fitted_ps > 0 && plan * q.fitted_ps > q.envelope_fs * (q.target_ps * tight))
+      why += std::string(why.empty() ? "" : "; ") + "above the over-charge bound";
+    if (!q.target_ps && plan) why += std::string(why.empty() ? "" : "; ") + "a charge against no work";
+    char line[768];
+    std::snprintf(line, sizeof line,
+                  "calibrate-expr overcharge %s point=\"%s\" K=%u plan_fs=%s row_fs=%s target_ns=%.3f "
+                  "estimate_over_target=%.6Lf bound=%.6Lf rounding=%.6Lf%s%s",
+                  fit.c_str(), pt.shape.c_str(), pt.chunks, u128_text(plan).c_str(), u128_text(q.envelope_fs).c_str(),
+                  double(q.target_ps) / 1000, ratio, headroom * rounding * tight, rounding, why.empty() ? "" : " FAILS: ",
+                  why.c_str());
+    out.lines.push_back(line);
+    if (!why.empty()) fail(c.tight[i] + ": " + why);
+  }
+  return out;
+}
+
+SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir, gpu::DeviceClass cls, bool measured) {
+  SittingVerdicts out;
+  const std::vector<std::string> paths = calibration_artifact_paths(dir);
+  std::string e;
+  const std::vector<SittingFit> fits = refit_sitting(paths, &e, /*before_verdict=*/true);
+  if (!e.empty()) {
+    out.error = e;
+    return out;
+  }
+  for (const SittingFit& f : fits) {
+    std::string failure;
+    if (!measured) {
+      failure = "not measured";
+    } else if (f.c.refused) {
+      failure = "the fit is refused: " + f.c.refusal;
+    } else if (f.c.provenance != graph::Cost::Provenance::Calibrated) {
+      failure = "the fit is not Calibrated" + (f.c.refusal.empty() ? std::string() : ": " + f.c.refusal);
+    } else {
+      const FixedDetermination fixed = fixed_determination(f.name, f.art.points, f.c);
+      if (f.pass != Pass::Evaluate && !fixed.accepted)
+        failure = "its fixed term is accepted by no determining point";
+      const Overcharge oc = overcharge_at_tight_points(cls, f.ev, f.pass, f.c, f.art.points);
+      out.lines.insert(out.lines.end(), oc.lines.begin(), oc.lines.end());
+      if (!oc.failure.empty()) failure += std::string(failure.empty() ? "" : "; ") + "over-charge: " + oc.failure;
+    }
+    std::string we;
+    if (!artifacts.verdict(f.name, f.c.envelope, failure, &we)) {
+      out.error += f.name + ": " + we + "; ";
+      continue;
+    }
+    ++(failure.empty() ? out.passed : out.refused);
+    out.lines.push_back("calibrate-expr verdict " + f.name + " covers=overcharge chain=owed status=" +
+                        (failure.empty() ? "passed" : "refused reason=\"" + failure + "\""));
+  }
+  for (const std::string& path : paths) {
+    const check::CalibrationStatus st = check::calibration_status(path);
+    out.lines.push_back("calibrate-expr status " + std::filesystem::path(path).filename().string() + " " + st.line() +
+                        " state=\"" + calibration_state_phrase(st.state) + "\"");
+  }
+  return out;
 }
 
 std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d, std::uint32_t passes,

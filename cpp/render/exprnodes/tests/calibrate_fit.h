@@ -93,7 +93,31 @@ struct SittingFit {
   graph::check::CalibrationArtifact art;
   graph::check::CostCalibration c;
 };
-std::vector<SittingFit> refit_sitting(const std::vector<std::string>& artifact_paths, std::string* error);
+/// With `before_verdict`, each fit is calibrate_cost's own (the rebuilt spec with the pooled verdict) and not the
+/// reader's: refit_calibration withholds Calibrated from a version-3 artifact whose verdict is not Calibrated, and the
+/// sitting decides that verdict from the numerical fit (record_verdicts, calibrate_sweep.h).
+std::vector<SittingFit> refit_sitting(const std::vector<std::string>& artifact_paths, std::string* error,
+                                      bool before_verdict = false);
+
+/// The six artifacts' paths in a sitting's directory, in (evaluator, pass) order.
+std::vector<std::string> calibration_artifact_paths(const std::string& dir);
+
+/// What a sitting's state means for its rows (N3's CalibrationState, artifact version 3): "calibrated", "fitted, chain
+/// verdict owed" (the sweep's over-charge verdict passed; the chain verdict, a later guarded job's, is owed), "sweep
+/// verdict pending", "refused", "legacy record, no verdict" (version 1 or 2: never Calibrated) or "unreadable".
+const char* calibration_state_phrase(graph::check::CalibrationState s);
+
+/// The state a sitting's rows are consumed by (pld-exprnodes-refit's exit): N3's calibration_status per artifact, a line
+/// each; the sitting's state is the least of its fix-up and flags artifacts' (unreadable, refused, pending, legacy,
+/// chain owed, calibrated, in that order), its evaluate artifacts printed alike and never gating (their rows stay off
+/// any Calibrated list). Exit: the state's code (0 calibrated, 2 unreadable, 3 refused, 4 pending, 5 legacy, 6 chain
+/// owed). A row counts as Calibrated only at 0.
+struct SittingStatus {
+  graph::check::CalibrationState state = graph::check::CalibrationState::Unreadable;
+  std::vector<std::string> lines;
+  int exit() const { return int(state); }
+};
+SittingStatus sitting_status(const std::vector<std::string>& artifact_paths);
 
 /// The sitting's between-pass verdict (N3's judge_sitting over every point of its artifacts): its counts, each bound's
 /// verdict, and each disagreeing point with both passes and the pass it enters at.

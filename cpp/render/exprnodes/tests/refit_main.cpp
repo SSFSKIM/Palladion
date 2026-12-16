@@ -6,14 +6,16 @@
 // cost.cpp. Eligibility is N3's: the reader refuses a point that claims eligibility without hardware, no validation and
 // timestamps, and calibrate_cost refuses an ineligible point or one of another class by name, so a validated, trace or
 // non-apple_tile sitting never refits Calibrated.
-// Exit 0 when every fit ran (a fit the solver refuses is a result, printed), 1 when a rebuilt spec is not the recorded
-// one, 2 when an artifact does not read (or a directory lacks one of the six), 3 when the sitting was refused after its
-// measurement (a REFUSED beside the artifacts, check.sh's GPU-quiet guard, or an artifact's version-2 `refused` line):
-// nothing of it is fitted, 4 when the sitting's between-pass verdict (N3's judge_sitting, once over every point of the
-// artifacts given, pooled: the sitting is the run, and each fit takes it as CalibrationSpec::sitting) refuses it.
-// Artifacts of more than one run id are refused (2): one sitting a refit. 6 when a fix-up or flags fit's fixed term is
-// accepted by none of its determining points (fixed_determination: none at 80% fixed share or more): it is not
-// accepted as Calibrated from the sitting. The evaluate fits are reported alike and never gate.
+// The rows' state (artifact version 3): each artifact's N3 calibration_status printed, and the sitting's
+// (sitting_status, calibrate_fit.h: the least of its fix-up and flags artifacts'; evaluate's reported, never gating) is
+// the exit: 0 calibrated, 2 unreadable, 3 refused, 4 sweep verdict pending, 5 legacy (version 1 or 2: no verdict, never
+// Calibrated; still refitted below as a record), 6 fitted, chain verdict owed (the sitting's over-charge verdict
+// passed; the chain verdict, a later guarded job's, is owed). A row counts as Calibrated only at 0. 1 when a rebuilt
+// spec is not the recorded one (the numerical refit's). 2 also when an artifact does not read for the refit (or a
+// directory lacks one of the six), or artifacts of more than one run id are given (one sitting a refit); 3 also where
+// the sitting was refused after its measurement (a REFUSED beside the artifacts, or a `refused` line): nothing of it is
+// fitted. The between-pass verdict (N3's judge_sitting, pooled over the artifacts given) and each fix-up and flags fit's
+// fixed determination are printed; in version 3 the sitting's own verdict already carries them.
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -53,8 +55,9 @@ int main(int argc, char** argv) {
       paths.push_back(f.string());
     }
   }
+  const SittingStatus status = sitting_status(paths);
+  for (const std::string& l : status.lines) std::printf("%s\n", l.c_str());
   int rc = 0;
-  bool unaccepted = false;
   // First every artifact read and its spec rebuilt, with its fit's B (which the between-pass stage does not change);
   // then the sitting's verdict once, pooled; then each fit with that verdict (CalibrationSpec::sitting).
   struct Fit {
@@ -133,11 +136,11 @@ int main(int argc, char** argv) {
     for (const std::string& l : d.lines) std::printf("%s\n", l.c_str());
     // The evaluate rows stay off any Calibrated list (their terms carry the wake, cost.cpp): reported, not gated.
     const bool evaluate = f.name.substr(f.name.rfind('.') + 1) == "evaluate";
-    if (!d.accepted && !evaluate) unaccepted = true;
+    if (!d.accepted && !evaluate)
+      std::printf("calibrate-expr refit %s fixed term accepted by no determining point\n", f.name.c_str());
   }
-  if (v.refused()) rc = rc ? rc : 4;
-  // A fix-up or flags fixed term no determining point's share accepts is not accepted from the sitting
-  // (fixed_determination): exit 6.
-  if (unaccepted) rc = rc ? rc : 6;
-  return rc;
+  if (v.refused()) std::printf("calibrate-expr refit the sitting's between-pass verdict refuses it\n");
+  std::printf("calibrate-expr refit rows state=\"%s\"\n", calibration_state_phrase(status.state));
+  std::fflush(stdout);
+  return rc ? rc : status.exit();
 }

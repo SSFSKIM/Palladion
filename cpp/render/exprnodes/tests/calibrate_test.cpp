@@ -16,6 +16,7 @@
 #include <iterator>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -220,17 +221,40 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       ASSERT_TRUE(artifacts.open(dir.string(), run_id, gpu::DeviceClass::AppleTile, &e)) << e;
       for (const CalPoint& p : points) ASSERT_TRUE(artifacts.add(p, &e)) << e;
       ASSERT_TRUE(artifacts.close(&e)) << e;
+      // Sealed, version 3: every artifact's verdict pending, so no row of it is Calibrated.
+      const std::vector<std::string> paths = calibration_artifact_paths(dir.string());
+      for (const std::string& path : paths)
+        EXPECT_EQ(check::calibration_status(path).state, check::CalibrationState::Pending) << path;
+      EXPECT_EQ(sitting_status(paths).exit(), 4);
+      // The sitting's verdicts: covers=overcharge at each fit's tight points, the chain owed. Without noise every fit
+      // is Calibrated, its fixed term accepted and its lowered plan charges each tight point exactly as the fit does:
+      // all six pass and read ChainOwed. Under noise each verdict is printed (a fixed term may go unaccepted).
+      const SittingVerdicts verdicts = record_verdicts(artifacts, dir.string(), gpu::DeviceClass::AppleTile, true);
+      for (const std::string& l : verdicts.lines) std::printf("%s\n", l.c_str());
+      ASSERT_EQ(verdicts.error, "");
+      if (truth.noise_free) EXPECT_EQ(verdicts.passed, 6u);
+      for (const std::string& path : paths) {
+        const check::CalibrationState st = check::calibration_status(path).state;
+        EXPECT_TRUE(st == check::CalibrationState::ChainOwed || (truth.noise && st == check::CalibrationState::Refused))
+            << path << " " << check::calibration_status(path).line();
+      }
+      if (truth.noise_free) {
+        const SittingStatus status = sitting_status(paths);
+        EXPECT_EQ(status.exit(), 6);
+        EXPECT_NE(status.lines.back().find("fitted, chain verdict owed"), std::string::npos) << status.lines.back();
+      }
       for (const CalFit& f : fits) {
         const std::string name = calibration_fit_name(f.ev, f.pass);
         const auto art = check::read_calibration_artifact((dir / calibration_artifact_file(name)).string(), &e);
         ASSERT_TRUE(art) << name << ": " << e;
         const check::CostCalibration again =
             check::refit_calibration(*art, name, calibration_spec(f.ev, f.pass, art->run_id, art->device_class).spec);
-        ASSERT_EQ(again.refusal, f.c.refusal) << name;
         ASSERT_EQ(again.fit.size(), f.c.fit.size()) << name;
         for (std::size_t i = 0; i < again.fit.size(); ++i)
           EXPECT_EQ(again.fit[i].envelope_fs, f.c.fit[i].envelope_fs) << name << " " << again.fit[i].name;
-        EXPECT_EQ(again.provenance, f.c.provenance) << name;
+        // The numbers are the sitting's; the claim is withheld until the chain verdict (or refused with the sweep's).
+        EXPECT_EQ(again.provenance, graph::Cost::Provenance::Provisional) << name;
+        if (truth.noise_free) EXPECT_NE(again.refusal.find("chain verdict owed"), std::string::npos) << again.refusal;
         EXPECT_EQ(again.bracket_ns, f.c.bracket_ns) << name;
         // A spec rebuilt otherwise is refused by name.
         check::CalibrationSpec other = calibration_spec(f.ev, f.pass, art->run_id, art->device_class).spec;
@@ -293,6 +317,67 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       }
     }
   }
+}
+
+// The rows' states (artifact version 3, N3's calibration_status), as pld-exprnodes-refit reads them (sitting_status): a
+// sealed sweep whose verdict is pending (4), a refused sweep verdict (3), a sitting refused after its preflight (3) and
+// a version-2 record (5, legacy) each read as not Calibrated, and the sitting's exit is that state's code. ChainOwed (6,
+// "fitted, chain verdict owed") is what a passing over-charge verdict reads as (ThePlanRecoversKnownRowsWithin...).
+TEST(ExprCalibrate, APendingRefusedOrLegacySittingIsNotCalibrated) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::path(::testing::TempDir()) / "exprnodes-states";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  const check::NamedSpec spec = calibration_spec(Evaluator::Tape, Pass::Fixup, "states", gpu::DeviceClass::AppleTile);
+  const auto path_of = [&](const std::string& c) { return (dir / (c + "-" + calibration_artifact_file(spec.name))).string(); };
+  std::string e;
+  {
+    check::CalibrationArtifactWriter w;
+    ASSERT_TRUE(w.open(path_of("pending"), std::span<const check::NamedSpec>(&spec, 1), &e)) << e;
+    ASSERT_TRUE(w.close(&e)) << e;
+  }
+  {
+    check::CalibrationArtifactWriter w;
+    ASSERT_TRUE(w.open(path_of("refused"), std::span<const check::NamedSpec>(&spec, 1), &e)) << e;
+    ASSERT_TRUE(w.close(&e)) << e;
+    ASSERT_TRUE(w.verdict(spec.name, graph::Cost{}, "over-charge: a tight point above its bound", std::nullopt, &e)) << e;
+  }
+  {
+    check::CalibrationArtifactWriter w;
+    ASSERT_TRUE(w.open(path_of("preflight"), std::span<const check::NamedSpec>(&spec, 1), &e)) << e;
+    ASSERT_TRUE(w.close(&e, check::ArtifactRefusal{"after", "preflight", "work-spread"})) << e;
+  }
+  {
+    std::ifstream in(path_of("pending"));
+    std::string text, line;
+    for (bool first = true; std::getline(in, line); first = false) {
+      if (first) line = "palladion-calibration-artifact 2";
+      if (line.rfind("pending ", 0) == 0) continue;
+      text += line + "\n";
+    }
+    std::ofstream(path_of("legacy")) << text;
+  }
+  const std::pair<const char*, check::CalibrationState> cases[] = {{"pending", check::CalibrationState::Pending},
+                                                                   {"refused", check::CalibrationState::Refused},
+                                                                   {"preflight", check::CalibrationState::Refused},
+                                                                   {"legacy", check::CalibrationState::Legacy}};
+  for (const auto& [c, want] : cases) {
+    SCOPED_TRACE(c);
+    const check::CalibrationStatus st = check::calibration_status(path_of(c));
+    EXPECT_EQ(st.state, want) << st.line();
+    const SittingStatus sitting = sitting_status({path_of(c)});
+    EXPECT_EQ(sitting.state, want);
+    EXPECT_EQ(sitting.exit(), int(want));
+    EXPECT_NE(sitting.exit(), 0) << "not Calibrated";
+    EXPECT_NE(sitting.lines.back().find("no row of it is Calibrated"), std::string::npos) << sitting.lines.back();
+  }
+  EXPECT_STREQ(calibration_state_phrase(check::CalibrationState::ChainOwed), "fitted, chain verdict owed");
+  EXPECT_EQ(int(check::CalibrationState::ChainOwed), 6);
+  // An evaluate artifact never gates: beside a refused fix-up, a pending evaluate leaves the sitting refused.
+  fs::copy_file(path_of("pending"), dir / calibration_artifact_file("tape.evaluate"));
+  EXPECT_EQ(sitting_status({(dir / calibration_artifact_file("tape.evaluate")).string(), path_of("refused")}).state,
+            check::CalibrationState::Refused);
+  fs::remove_all(dir);
 }
 
 // The sitting's largest measured single dispatch: only K = 1 points whose chunk recorded one dispatch count; the one

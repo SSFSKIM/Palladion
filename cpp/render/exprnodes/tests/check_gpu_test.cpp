@@ -1436,9 +1436,11 @@ TEST_F(Check, CalibrateStampFree) {
     for (const CalPoint& p : points) all.push_back(p.point);
     say(largest_single_line(largest_single_dispatch(all)));
   }
+  bool sealed = false;
   if (writing) {
     EXPECT_EQ(unwritten, 0u) << artifact_error;
-    EXPECT_TRUE(artifacts.close(&artifact_error)) << artifact_error;
+    sealed = artifacts.close(&artifact_error);  // version 3: sealed, its verdict pending
+    EXPECT_TRUE(sealed) << artifact_error;
   }
   std::size_t refused = 0;
   for (const CalPoint& p : points) refused += !p.point.refusal.empty();
@@ -1460,6 +1462,15 @@ TEST_F(Check, CalibrateStampFree) {
                   (unsigned long long)a.sums.work_ns);
     }
   const std::vector<CalFit> fits = fit_design(points, cls, run_id);
+  // The verdicts (calibrate_sweep.h, record_verdicts): per fit covers=overcharge, the chain owed; a trace sitting's are
+  // refused as not measured. Each artifact's state follows.
+  if (sealed) {
+    const SittingVerdicts v = record_verdicts(artifacts, dir, cls, eligible);
+    for (const std::string& l : v.lines) std::printf("%s\n", l.c_str());
+    std::printf("calibrate-expr verdicts passed=%zu refused=%zu\n", v.passed, v.refused);
+    std::fflush(stdout);
+    EXPECT_EQ(v.error, "");
+  }
   EXPECT_EQ(fits.size(), 3 * evaluators().size());
   for (const CalFit& f : fits) {
     if (!eligible) continue;  // a trace device's points are ineligible: calibrate_cost refuses them by name

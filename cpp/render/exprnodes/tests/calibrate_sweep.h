@@ -31,6 +31,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -247,10 +248,42 @@ class CalArtifacts {
   bool note(const std::string& text, std::string* error);
   /// The end line, or with `refusal` the refused line after it (N3's version-2 record: no refit fits it).
   bool close(std::string* error, const std::optional<graph::check::ArtifactRefusal>& refusal = std::nullopt);
+  /// After close: the fit's sweep verdict (version 3's typed record, N3's CalibrationArtifactWriter::verdict) in its
+  /// artifact, covers=overcharge, the chain owed. An empty `failure` passes, and only a Calibrated row may pass.
+  bool verdict(const std::string& fit_name, const graph::Cost& row, const std::string& failure, std::string* error);
 
  private:
   std::vector<std::pair<std::string, std::unique_ptr<graph::check::CalibrationArtifactWriter>>> writers_;
 };
+
+/// The sitting's over-charge at a fit's tight points (the coordinator's covers=overcharge verdict, 2026-12-16; the CPU
+/// plan-charge, consumer_test.cpp, on the fit's own row): the row lowered as the planner lowers it, in the fused form
+/// (the fit's terms as the pass's Coefficients, priced as the row: no swept ranges), and each tight point
+/// (CostCalibration::charges, against `points`, the fit's points in its order) priced through its own run's PassCut on a
+/// trace device of the class, its chunks' at_fs summed exactly. A point fails where that charge is not the fit's own
+/// charge of it (TightCharge::envelope_fs) or exceeds its target times the headroom, the rounding and 1 +
+/// kTightWithin (N3's bound, its band edge inclusive). `failure` names the first; "" where every tight point holds.
+struct Overcharge {
+  std::vector<std::string> lines;  // "calibrate-expr overcharge <fit> ..." a tight point
+  std::size_t judged = 0;
+  std::string failure;
+};
+Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p, const graph::check::CostCalibration& c,
+                                      std::span<const graph::check::SweepPoint> points);
+
+/// The sitting's verdicts, once its six artifacts are closed (sealed, pending): the fits as the refit makes them
+/// (refit_sitting before its verdict: the pooled between-pass verdict in each), and per fit a sweep verdict of
+/// covers=overcharge, the chain owed: refused with its reason where the sitting is not a measurement (`measured`
+/// false: "not measured", as N3's filter writes it), the fit is refused or not Calibrated, a fix-up or flags fixed term
+/// is accepted by no determining point, or the over-charge fails; passed otherwise, so the artifact reads ChainOwed.
+/// Then each artifact's state (calibration_status). Returns the lines; `error` where an artifact does not refit or a
+/// verdict does not append.
+struct SittingVerdicts {
+  std::vector<std::string> lines;
+  std::size_t passed = 0, refused = 0;
+  std::string error;
+};
+SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir, gpu::DeviceClass cls, bool measured);
 
 struct CalFit {
   Evaluator ev = Evaluator::Tape;
