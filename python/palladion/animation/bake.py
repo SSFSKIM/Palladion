@@ -414,7 +414,7 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     samples = None if recording else _SAMPLES.pop(scene, None)
     if not recording and samples is None:
         raise _diagnostic("BAKE_NEEDS_RUNNER", f"the scene {_stem(scene)} has a Python stepped bake ({_why(cause, dos)}), "
-                          f"which needs two builder runs, and this compile was given no samples.{_camera_form(handles, items)}"
+                          f"which needs two builder runs, and this compile was given no samples.{_camera_form(sched, runs, dos)}"
                           ) from cause
     if not manim:  # the solver's frames, whatever the order route; never a windows answer (none is read
         compiler.require_solve()  # under Manim's clock, whose frames are its arithmetic: `_frames`)
@@ -611,37 +611,136 @@ def _reads_camera(fn) -> bool:
     return False
 
 
-def _camera_form(handles, items=()) -> str:
-    """For a scene whose updater reads the camera's frame (Manim's stroke or size held on screen
-    as the camera zooms, `base * camera.frame.width / config.frame_width`), the form that needs
-    no updater and builds in one process, naming the updater: else nothing."""
+# What an updater that only sizes what it draws from the camera's frame may name (`_sized_from_camera`):
+# the frame's reads, the edit it makes (a stroke's width, a dot's width), and the numeric builtins
+# it may call; a keyword other than `width` is another edit.
+_CAMERA_NAMES = frozenset({"camera", "frame", "frame_width", "frame_height", "live", "width", "height", "renderer"})
+_SIZE_EDITS = {"set_stroke": "stroke", "set": "dot", "set_width": "dot", "scale_to_fit_width": "dot"}
+_NUMERIC_CALLS = frozenset({"min", "max", "abs", "float"})
+# The opcodes that call what the code does not name (a local's or a closure's function, `f(*a)`),
+# or keep Python state (a global's, a closure's, an import).
+_OPAQUE = frozenset({"PUSH_NULL", "CALL_FUNCTION_EX", "STORE_GLOBAL", "STORE_DEREF", "DELETE_ATTR", "DELETE_GLOBAL",
+                     "DELETE_DEREF", "IMPORT_NAME"})
+
+
+def _sized_from_camera(fn, handle) -> str | None:
+    """What updater `fn` on `handle` sizes from the camera's frame, and nothing else: "stroke"
+    (a stroke's width, `m.set_stroke(width=...)`), "dot" (a Dot's width, `m.set(width=...)`,
+    `m.set_width(...)`, `m.width = ...`); None for any other updater: one that does not read the
+    frame (`_reads_camera`), takes a step, edits anything else (`move_to`, a colour), calls a
+    function the code does not name, or keeps Python state. Read from the bytecode only: nothing
+    is called."""
+    import dis
+    import functools
+
+    from palladion.geometry.arc import Dot
+
+    from .updaters import _takes_dt
+
+    if not _reads_camera(fn):
+        return None
+    try:
+        if _takes_dt(fn):
+            return None
+    except (TypeError, ValueError):
+        return None
+    f = fn
+    while isinstance(f, functools.partial):
+        f = f.func
+    code = getattr(getattr(f, "__func__", f), "__code__", None)
+    if not isinstance(code, types.CodeType):
+        return None
+    kinds, codes = set(), [code]
+    while codes:
+        c = codes.pop()
+        for k in c.co_consts:
+            if isinstance(k, types.CodeType):
+                codes.append(k)
+            elif isinstance(k, tuple) and k and all(isinstance(n, str) for n in k) and set(k) != {"width"}:
+                return None  # a call's keywords other than a width
+        for ins in dis.get_instructions(c):
+            if ins.opname in _OPAQUE:
+                return None
+            if ins.opname in ("LOAD_ATTR", "LOAD_METHOD"):
+                if ins.argval in _SIZE_EDITS:
+                    kinds.add(_SIZE_EDITS[ins.argval])
+                elif ins.argval not in _CAMERA_NAMES:
+                    return None
+            elif ins.opname == "STORE_ATTR":
+                if ins.argval != "width":
+                    return None
+                kinds.add("dot")
+            elif ins.opname == "LOAD_GLOBAL" and "NULL" in ins.argrepr and ins.argval not in _NUMERIC_CALLS:
+                return None
+    if len(kinds) != 1 or kinds == {"dot"} and not isinstance(handle, Dot):
+        return None
+    return kinds.pop()
+
+
+def _whole_life(sched, handle, fn) -> bool:
+    """Whether updater `fn` runs over `handle`'s whole time in the scene: attached where the
+    object is made, and never taken off after (no removal, clear or suspension of the object's
+    updaters, at the line or on the timeline, no updater item on it, and no animation that
+    suspends its updating while it plays, Manim's `suspend_mobject_updating`). Manim runs an
+    object's updaters while it is in the scene, so such a one runs whenever it is drawn. Where
+    the timeline cannot be read for that, not proved: False."""
+    from palladion.timeline.animation import Sequential
+
+    from . import calls
     from .updaters import _events
 
-    seen: set = set()
-    for h in handles:
-        for x in h.get_family():
-            if id(x) in seen:
-                continue
-            seen.add(id(x))
-            for e in _events(x):
-                if e.kind == "add" and _reads_camera(e.fn):
-                    at = f", attached at {_where(e.site)}," if e.site is not None else ""
-                    return (f" {_named(e.fn)[0].upper()}{_named(e.fn)[1:]} on {x!r}{at} reads the camera's frame: what it sets "
-                            "follows the zoom with no updater when it is written where the object is made, from the "
-                            "frame's live width, and that builds in one process. For a stroke of width `base`, "
-                            "`m.set_stroke(width=base * scene.camera.frame.live.width / config.frame_width)`; for a "
-                            "dot of radius `r`, `Dot(point, radius=r * scene.camera.frame.live.width / "
-                            "config.frame_width)`; and drop the updater.")
-    for it in items:  # an AddUpdater during the scene
-        if getattr(it, "kind", "") == "add" and _reads_camera(getattr(it, "update_function", None)):
-            at = f" at {_where(it.site)}" if it.site is not None else ""
-            return (f" {it._text()}{at} attaches an updater that reads the camera's frame: what it "
-                    "sets follows the zoom with no updater when it is written where the object is made, from the "
-                    "frame's live width, and that builds in one process. For a stroke of width `base`, "
-                    "`m.set_stroke(width=base * scene.camera.frame.live.width / config.frame_width)`; for a dot of "
-                    "radius `r`, `Dot(point, radius=r * scene.camera.frame.live.width / config.frame_width)`; and drop "
-                    "the AddUpdater.")
-    return ""
+    events = _events(handle)
+    if not (any(e.kind == "add" and not e.item and e.fn == fn for e in events)
+            and not any(e.kind in ("remove", "clear", "suspend") for e in events)
+            and not any(e.item for e, _at in sched.timed.get(id(handle), ()))):
+        return False
+    clock = sched.clock
+    kids = clock._children(clock.root) if isinstance(clock.root, Sequential) else [clock.root]
+    try:
+        return not any(f is handle for k in kids for f in calls.finish_resumed(k))
+    except Exception:  # a hint only: a timeline the model does not read names no form
+        return False
+
+
+_SIZE_FORMS = {"stroke": "for a stroke of width `base`, `m.set_stroke(width=base * scene.camera.frame.live.width / "
+                         "config.frame_width)`",
+               "dot": "for a dot of radius `r`, `Dot(point, radius=r * scene.camera.frame.live.width / "
+                      "config.frame_width)`"}
+
+
+def _camera_form(sched, runs, dos) -> str:
+    """For a scene whose every updater that runs only sizes what it draws from the camera's
+    frame (Manim's stroke or dot held on screen as the camera zooms, `base *
+    camera.frame.width / config.frame_width`: `_sized_from_camera`) over its object's whole time
+    in the scene (`_whole_life`), and no `Do` runs: the form that needs no updater and builds
+    in one process, naming the first. Else nothing, as for an updater attached, taken off or
+    suspended on the timeline (written where the object is made, the size would follow the
+    zoom outside the updater's runs too) or beside another cause of the bake. `runs` are
+    `sched`'s, so an updater removed before it runs is not one."""
+    if dos:
+        return ""
+    first, kinds, fns = None, set(), []
+    for run in runs:
+        for _key, fn, site in run.entries:
+            kind = _sized_from_camera(fn, run.handle)
+            if kind is None or not _whole_life(sched, run.handle, fn):
+                return ""
+            kinds.add(kind)
+            if not any(fn == f for f in fns):
+                fns.append(fn)
+            if first is None:
+                first = (fn, run.handle, site)
+    if first is None:
+        return ""
+    fn, handle, site = first
+    at = f", attached at {_where(site)}," if site is not None else ""
+    others = " (as does each other updater here)" if len(fns) > 1 else ""
+    forms = "; ".join(_SIZE_FORMS[k] for k in ("stroke", "dot") if k in kinds)
+    named = _named(fn)
+    return (f" {named[0].upper()}{named[1:]} on {handle!r}{at} sets only a size from the camera's frame, over the "
+            f"object's whole time in the scene{others}: written where the object is made, from the frame's live "
+            f"width, the size follows the zoom with no updater, and with no updater left the scene builds in one "
+            f"process. {forms[0].upper()}{forms[1:]}; and drop the updater{'s' if len(fns) > 1 else ''}.")
 
 
 def _why(cause, dos) -> str:
