@@ -9,6 +9,39 @@ from . import golden
 from .morph_golden import compare_paint
 
 
+@pytest.mark.parametrize("flag, value, extra", [
+    ("introducer", True, {}),
+    ("path_func", lambda start, end, alpha: start, {}),
+    ("path_arc_centers", [P.ORIGIN], {"path_arc": 1}),
+    ("path_arc_axis", P.RIGHT, {"path_arc": 1}),
+    ("_on_finish", lambda _: None, {}),
+    ("use_override", False, {}),
+])
+def test_unavailable_transform_options_name_the_difference_and_a_plain_play(flag, value, extra):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    a, b = P.Square(), P.Circle()
+    with pytest.raises(DiagnosticError, match="MANIM_FORM_UNSUPPORTED") as error:
+        P.Transform(a, b, **{flag: value}, **extra)
+    assert flag in str(error.value) and "Transform(a, b)" in str(error.value)
+    scene = P.Scene(fps=10)
+    scene.add(a)
+    scene.timeline = P.Sequential(P.Transform(a, b))
+    assert scene.to_wire()
+
+
+@pytest.mark.parametrize("positional", [False, True])
+def test_transform_with_replacement_takes_the_targets_slot_as_replacement_transform_does(positional):
+    a, b = P.Square(), P.Circle()
+    scene = P.Scene(fps=10)
+    scene.add(a)
+    play = (P.Transform(a, b, None, 0.7, P.OUT, None, True) if positional else
+            P.Transform(a, b, replace_mobject_with_target_in_scene=True, path_arc=0.7))
+    assert isinstance(play, P.ReplacementTransform) and play.path_arc == 0.7
+    scene.timeline = P.Sequential(play, P.FadeOut(b))
+    assert scene.to_wire()
+
+
 def _check(ev, key, frame, points, paint):
     assert ev.visible(key, frame)
     np.testing.assert_allclose(ev.points(key, frame), points, rtol=0, atol=golden.TOL, err_msg=f"frame {frame}")
