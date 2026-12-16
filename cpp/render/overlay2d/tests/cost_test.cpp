@@ -54,10 +54,14 @@ TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestG
   w.tiles_per_group = 2;
   w.simple = {5, 3, 40, 900, 20, 500};
   w.complex = {0, 0, 0, 0, 0, 0};
+  w.simple.worst_tile_commands = 9;
+  w.simple.worst_thread_data_words = 300;
+  w.complex.worst_tile_commands = 12;
+  w.complex.worst_thread_data_words = 600;
   w.thread_commands = 12;
   w.thread_data_words = 600;
   const std::vector<graph::Count> c = counts(w);
-  ASSERT_EQ(c.size(), 11u);
+  ASSERT_EQ(c.size(), 15u);
   EXPECT_EQ(c[0], (graph::Count{kGroups, 3, std::nullopt}));
   EXPECT_EQ(c[1], (graph::Count{kSimpleGroups, 3, 1}));
   EXPECT_EQ(c[2], (graph::Count{kComplexGroups, 0, 0}));
@@ -70,6 +74,78 @@ TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestG
   EXPECT_EQ(c[9], (graph::Count{kDepthThreadCommands, 12, 12, true}))
       << "the frame's depth, total and worst, once a dispatch";
   EXPECT_EQ(c[10], (graph::Count{kDepthThreadDataWords, 600, 600, true}));
+  // Each list's own depth (the boundary cut's rows): never the other list's.
+  EXPECT_EQ(c[11], (graph::Count{kSimpleDepthThreadCommands, 9, 9, true}));
+  EXPECT_EQ(c[12], (graph::Count{kSimpleDepthThreadDataWords, 300, 300, true}));
+  EXPECT_EQ(c[13], (graph::Count{kComplexDepthThreadCommands, 12, 12, true}));
+  EXPECT_EQ(c[14], (graph::Count{kComplexDepthThreadDataWords, 600, 600, true}));
+}
+
+// The boundary cut's chunk (node.h's ResolveForm::Boundary): groups of one list's own axis as that list's tiles, the
+// last group partial, and nothing for a range past the list or an empty list.
+TEST(Overlay2dCost, AListChunkIsItsListsTilesAlone) {
+  Work w;
+  w.tiles_per_group = 4;
+  w.simple.tiles = 37;  // 10 groups, the last partial
+  w.simple.groups = 10;
+  w.complex.tiles = 9;  // 3 groups
+  w.complex.groups = 3;
+  for (const bool complex : {false, true}) {
+    const ListWork& l = complex ? w.complex : w.simple;
+    for (std::uint64_t most : {1u, 2u, 3u, 7u, 10u}) {
+      std::uint32_t next = 0;
+      for (std::uint64_t b = 0; b < l.groups; b += most) {
+        const auto r = list_chunk(w, complex, b, std::min<std::uint64_t>(l.groups, b + most));
+        ASSERT_TRUE(r);
+        EXPECT_EQ(r->complex, complex);
+        EXPECT_EQ(r->first, next);
+        next += r->count;
+      }
+      EXPECT_EQ(next, l.tiles) << complex << " " << most;
+    }
+  }
+  EXPECT_EQ(list_chunk(w, false, 9, 10), (ListRange{false, 36, 1}));
+  EXPECT_EQ(list_chunk(w, true, 0, 1), (ListRange{true, 0, 4}));
+  EXPECT_FALSE(list_chunk(w, true, 3, 5)) << "past the list";
+  EXPECT_FALSE(list_chunk(Work{}, false, 0, 0)) << "an empty list's chunk [0, 0)";
+}
+
+// The node's partition check (sizes refuses a section whose lists fail it): every wide tile of the raster in exactly
+// one list. Real strips pass at every width, an empty section included; a tile missing, listed twice or past the raster
+// is refused by name; a raster of no tile partitions trivially.
+TEST(Overlay2dCost, TheListsPartitionTheRastersTilesOrTheSectionIsRefused) {
+  PathStore store;
+  tier0::ThreadPool pool(1);
+  tier0::StripBuilder builder(pool);
+  for (const Fixture& f : fixtures(store))
+    for (int wide_w : {8, 16, 32, 64}) {
+      if (f.d->overlay.empty() || !f.d->overlay[0]) continue;
+      StepList list;
+      PathCache cache;
+      display_list(*f.d->overlay[0], 0, f.d->view->frame_size, 160, 90, [&](const ir::Hash& h) { return store(h); },
+                   cache, tier0::kFlattenTolerance, list);
+      tier0::Config cfg;
+      cfg.wide_w = wide_w;
+      tier0::StripBuffer s;
+      builder.build(list.list, cfg, s);
+      EXPECT_EQ(partition_error(s), "") << f.name << " at " << wide_w;
+    }
+  tier0::StripBuffer s;
+  s.tiles_x = 3;
+  s.tiles_y = 2;
+  s.simple = {0, 2, 3, 5};
+  s.complex = {1, 4};
+  EXPECT_EQ(partition_error(s), "");
+  tier0::StripBuffer missing = s;
+  missing.complex = {1};
+  EXPECT_NE(partition_error(missing).find("their sizes differ"), std::string::npos);
+  tier0::StripBuffer twice = s;
+  twice.complex = {1, 3};
+  EXPECT_NE(partition_error(twice).find("tile 3 is listed twice"), std::string::npos);
+  tier0::StripBuffer past = s;
+  past.complex = {1, 6};
+  EXPECT_NE(partition_error(past).find("tile 6 is outside the raster"), std::string::npos);
+  EXPECT_EQ(partition_error(tier0::StripBuffer{}), "") << "no tile: both lists empty";
 }
 
 TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsTheClassDefault) {
@@ -90,6 +166,23 @@ TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsThe
   EXPECT_EQ(named, (std::vector<std::string>{kCommands, kDataWords, kDepthThreadCommands, kDepthThreadDataWords}))
       << "a group's commands and data words, and the deepest thread's";
   EXPECT_FALSE(declared_cost(cost_rows(), gpu::DeviceClass::VulkanCore)) << "vulkan_core holds no bound by default";
+  // The boundary cut's two rows: Provisional, one dispatch, each on its own list's counts, no commands term (the
+  // coordinator's ruling: dropped from the published row; the provisional figures keep the group term's ceiling).
+  for (const bool complex : {false, true}) {
+    const auto row = declared_list_cost(cost_rows(), gpu::DeviceClass::AppleTile, complex);
+    ASSERT_TRUE(row) << complex;
+    EXPECT_EQ(row->provenance, graph::Cost::Provenance::Provisional);
+    EXPECT_EQ(row->dispatches, 1u);
+    EXPECT_EQ(row->fixed, apple->fixed);
+    EXPECT_EQ(row->unit, apple->unit);
+    std::vector<std::string> list_named;
+    for (const auto& [name, price] : row->counts) list_named.push_back(name);
+    EXPECT_EQ(list_named, complex ? (std::vector<std::string>{kComplexDataWords, kComplexDepthThreadCommands,
+                                                              kComplexDepthThreadDataWords})
+                                  : (std::vector<std::string>{kSimpleDataWords, kSimpleDepthThreadCommands,
+                                                              kSimpleDepthThreadDataWords}));
+    EXPECT_FALSE(declared_list_cost(cost_rows(), gpu::DeviceClass::VulkanCore, complex));
+  }
 }
 
 TEST(Overlay2dCost, TodaysGridSplitsAbove65535Groups) {

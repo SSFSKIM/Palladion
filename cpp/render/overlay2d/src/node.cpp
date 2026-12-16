@@ -1,6 +1,8 @@
 #include "palladion/render/overlay2d/node.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -25,27 +27,46 @@ static_assert(layout::gR::offset::u == offsetof(ResolvePush, u) && layout::gR::o
 static_assert(layout_ids::gR::offset::ids == offsetof(ResolvePush, ids));
 
 enum Use : std::uint32_t { kWords, kPaints, kMain, kIds };
-// The pipelines a form registers, in order: Fused its two entries (plain, ids), Separate today's four; the test-only
-// prefill after them.
+// Within each set of pipelines: Fused's two entries (plain, ids); Separate's and Boundary's today's four.
 enum Pipe : std::uint32_t { kFused = 0, kFusedIds = 1, kSimple = 0, kComplex = 1, kSimpleIds = 2, kComplexIds = 3 };
-constexpr std::uint32_t prefill_pipe(ResolveForm form) { return form == ResolveForm::Fused ? 2 : 4; }
+
+/// Where each set of pipelines starts in the implementation's list: the fused pair where any class's form is Fused,
+/// then today's four where any is Separate or Boundary, then the test-only prefill.
+struct PipeLayout {
+  std::uint32_t fused = 0, four = 0, prefill = 0;
+  bool has_fused = false, has_four = false;
+};
+PipeLayout pipe_layout(const Options& o, std::span<const gpu::DeviceClass> classes) {
+  PipeLayout l;
+  for (const gpu::DeviceClass c : classes) {
+    const ResolveForm f = form_on(o, c);
+    (f == ResolveForm::Fused ? l.has_fused : l.has_four) = true;
+  }
+  std::uint32_t at = 0;
+  if (l.has_fused) l.fused = at, at += 2;
+  if (l.has_four) l.four = at, at += 4;
+  l.prefill = at;
+  return l;
+}
+constexpr gpu::DeviceClass kClasses[] = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
 constexpr std::uint64_t kRecordBytes = 16;
 
 constexpr char kPrefillPass[] = "overlay2d.prefill";
 
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Options& o) {
   using enum gpu::Access;
+  const ResolveForm form = form_on(o, pc.device_class);
   Fragment f;
   f.cpu = true;
   f.slots = {{"words", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"paints", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   std::optional<Cost> cost =
       declared_cost(o.costs.empty() ? cost_rows() : std::span<const CostRow>(o.costs), pc.device_class);
   // The form decides what a chunk records, whatever row prices it: Fused one dispatch, Separate up to two.
-  if (cost) cost->dispatches = form_dispatches(o.form);
+  if (cost) cost->dispatches = form_dispatches(form);
   // The Separate arm (a comparison, never swept at its two dispatches) prices Provisionally: a Calibrated row's figures
   // and ranges were measured on the fused form, so it takes the row's provisional terms (its own bound outside the
   // swept ranges) and drops the swept ranges, never declaring a Calibrated two.
-  if (cost && o.form == ResolveForm::Separate && cost->provenance == Cost::Provenance::Calibrated) {
+  if (cost && form == ResolveForm::Separate && cost->provenance == Cost::Provenance::Calibrated) {
     if (cost->provisional) {
       cost->fixed = cost->provisional->fixed;
       cost->unit = cost->provisional->unit;
@@ -65,6 +86,27 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
     if (cost) q.cost = Cost{cost->fixed, {}, {{std::string(kTexels), Cost::Fs::fs(200'000)}}, 1};
     q.uses.push_back({SlotRef::output(Port::Ids), Write, gpu::kStageCompute});
     f.passes.push_back(std::move(q));
+  }
+  if (form == ResolveForm::Boundary) {
+    // The boundary cut: a pass a list, the simple list's first. Together they write every pixel once (each wide tile is
+    // in exactly one list, which sizes checks); the complex pass's outputs are ReadWrite, the graph's convention for a
+    // writer after the first (it keeps the simple pass's pixels live), though its kernel reads neither.
+    const std::span<const CostRow> rows = o.costs.empty() ? cost_rows() : std::span<const CostRow>(o.costs);
+    for (const bool complex : {false, true}) {
+      PassTemplate p;
+      p.name = complex ? kResolveComplexPass : kResolveSimplePass;
+      p.kind = gpu::PassKind::Compute;
+      p.cut = CutAxis{complex ? kComplexGroups : kSimpleGroups, 1, std::nullopt};  // one workgroup's tiles of its list
+      p.cost = declared_list_cost(rows, pc.device_class, complex);
+      if (p.cost) p.cost->dispatches = form_dispatches(form);
+      const gpu::Access out = complex ? ReadWrite : Write;
+      p.uses.push_back({SlotRef::own(0), Read, gpu::kStageCompute});
+      p.uses.push_back({SlotRef::own(1), Read, gpu::kStageCompute});
+      p.uses.push_back({SlotRef::output(Port::Main), out, gpu::kStageCompute});
+      if (shapes.front().ids) p.uses.push_back({SlotRef::output(Port::Ids), out, gpu::kStageCompute});
+      f.passes.push_back(std::move(p));
+    }
+    return f;
   }
   PassTemplate p;
   p.name = kResolvePass;
@@ -114,6 +156,9 @@ Sizes sizes(const SizeContext& c) {
       s.error = "the overlay's strips are not at the node's raster";
       return s;
     }
+    // Every wide tile in exactly one list (strips.cpp): the lists together write every pixel once, which the boundary
+    // cut's two passes rely on (neither clears what the other leaves).
+    if (s.error = partition_error(sec->strips); !s.error.empty()) return s;
     if (sec->words > UINT32_MAX) {
       s.error = "tier0: a frame's strips exceed 2^32 words";
       return s;
@@ -145,12 +190,13 @@ void cpu(const CpuContext& c) {
   pack(*sec, {words, c.stream[0].size() / sizeof(std::uint32_t)}, {paints, c.stream[1].size() / sizeof(tier0::Paint)});
 }
 
-void record(RecordContext& c, const Options& o) {
+void record(RecordContext& c, const Options& o, const PipeLayout& l) {
+  const ResolveForm form = form_on(o, c.device.deviceClass());
   if (c.tmpl.name == kPrefillPass) {
     gpu::PassEncoder* e = c.open();
     if (!e) return;
     PrefillPush q{c.width, c.height, o.prefill_pattern, 0, e->handle(c.uses[0][0])};
-    e->dispatch(c.pipelines[prefill_pipe(o.form)], &q, sizeof q, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->dispatch(c.pipelines[l.prefill], &q, sizeof q, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
     return;
   }
@@ -170,9 +216,9 @@ void record(RecordContext& c, const Options& o) {
   // The chunk the lowering handed this pass, in groups of both lists (uncut: all of them), as each list's tiles in it.
   const std::vector<ListRange> ranges = chunk_ranges(sec->work, c.chunk.begin, c.chunk.end);
   const auto said = [&](bool complex, const ResolvePush& q, const Grid& g) {
-    if (o.observe) o.observe(Options::Dispatched{o.form, complex, c.pass, c.chunk, q, g.x, g.y});
+    if (o.observe) o.observe(Options::Dispatched{form, complex, c.pass, c.chunk, q, g.x, g.y});
   };
-  if (o.form == ResolveForm::Fused) {
+  if (form == ResolveForm::Fused) {
     // One dispatch: the chunk's simple groups, then its complex groups, on the compact grid (fused_grid); the fused entry
     // takes a workgroup's body by its flattened index against the simple groups and hands it its group on today's grid
     // (bind.py's FUSED), so each list's push fields are exactly what its own dispatch would push, and a list the chunk
@@ -191,13 +237,27 @@ void record(RecordContext& c, const Options& o) {
     if (groups) {
       const Grid g = fused_grid(groups);
       said(false, q, g);
-      e->dispatch(c.pipelines[ids ? kFusedIds : kFused], &q, sizeof q, g.x, g.y);
+      e->dispatch(c.pipelines[l.fused + (ids ? kFusedIds : kFused)], &q, sizeof q, g.x, g.y);
+    }
+  } else if (form == ResolveForm::Boundary) {
+    // The boundary cut: this pass's list alone, the chunk's groups of it as its tiles, one dispatch on today's grid. An
+    // empty list's one chunk under today's lowering, [0, 0), records nothing (N3's zero-cut lowering gives it none).
+    const bool complex = c.tmpl.name == kResolveComplexPass;
+    if (const std::optional<ListRange> r = list_chunk(sec->work, complex, c.chunk.begin, c.chunk.end)) {
+      gpu::Pipeline* pipe = c.pipelines[l.four + (ids ? (complex ? kComplexIds : kSimpleIds) : (complex ? kComplex : kSimple))];
+      // As Separate pushes it: the other list's fields as the step's (the entry reads its own list's alone).
+      ResolvePush q = p;
+      (complex ? q.u.complex_base : q.u.simple_base) = (complex ? p.u.complex_base : p.u.simple_base) + r->first;
+      (complex ? q.u.complex_n : q.u.simple_n) = r->count;
+      const Grid g = grid(r->count, sec->work.tiles_per_group);
+      said(complex, q, g);
+      e->dispatch(pipe, &q, sizeof q, g.x, g.y);
     }
   } else {
     // Today's form: a dispatch per list the chunk reaches, over that list's tiles in it, each on today's grid (a list past
     // 65,535 groups is one dispatch's second grid row), so a chunk records one or two dispatches.
     for (const ListRange& r : ranges) {
-      gpu::Pipeline* pipe = c.pipelines[ids ? (r.complex ? kComplexIds : kSimpleIds) : (r.complex ? kComplex : kSimple)];
+      gpu::Pipeline* pipe = c.pipelines[l.four + (ids ? (r.complex ? kComplexIds : kSimpleIds) : (r.complex ? kComplex : kSimple))];
       ResolvePush q = p;
       if (r.complex) {
         q.u.complex_base = p.u.complex_base + r.first;
@@ -236,19 +296,24 @@ void register_overlay2d(Registry& r, const Options& o) {
   i.kind = kKind;
   i.id = o.id;
   i.group = kGroup;
-  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.classes = {std::begin(kClasses), std::end(kClasses)};
   i.forms = {regions::kOverlay, graph::kIds, {}};
   const auto plain = o.plain ? o.plain : shaders::overlay2d_resolve();
   const auto with_ids = o.ids ? o.ids : shaders::overlay2d_resolve_ids();
   i.exec.modules = {plain, with_ids};
-  if (o.form == ResolveForm::Fused)
-    i.exec.pipelines = {gpu::ComputePipelineDesc{plain, "resolve_fused", "overlay2d.resolve_fused"},
-                        gpu::ComputePipelineDesc{with_ids, "resolve_fused_entity", "overlay2d.resolve_fused_ids"}};
-  else
-    i.exec.pipelines = {gpu::ComputePipelineDesc{plain, "resolve_simple", "overlay2d.resolve_simple"},
-                        gpu::ComputePipelineDesc{plain, "resolve_complex", "overlay2d.resolve_complex"},
-                        gpu::ComputePipelineDesc{with_ids, "resolve_simple_entity", "overlay2d.resolve_simple_ids"},
-                        gpu::ComputePipelineDesc{with_ids, "resolve_complex_entity", "overlay2d.resolve_complex_ids"}};
+  // Every class's form's pipelines, once each (pipe_layout's order): today, with Fused on both, the fused pair alone.
+  const PipeLayout l = pipe_layout(o, kClasses);
+  if (l.has_fused) {
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{plain, "resolve_fused", "overlay2d.resolve_fused"});
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{with_ids, "resolve_fused_entity", "overlay2d.resolve_fused_ids"});
+  }
+  if (l.has_four)
+    for (const gpu::ComputePipelineDesc& d :
+         {gpu::ComputePipelineDesc{plain, "resolve_simple", "overlay2d.resolve_simple"},
+          gpu::ComputePipelineDesc{plain, "resolve_complex", "overlay2d.resolve_complex"},
+          gpu::ComputePipelineDesc{with_ids, "resolve_simple_entity", "overlay2d.resolve_simple_ids"},
+          gpu::ComputePipelineDesc{with_ids, "resolve_complex_entity", "overlay2d.resolve_complex_ids"}})
+      i.exec.pipelines.push_back(d);
   if (o.prefill) {
     i.exec.modules.push_back(o.prefill);
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{o.prefill, "prefill_ids", "overlay2d.prefill_ids"});
@@ -256,7 +321,7 @@ void register_overlay2d(Registry& r, const Options& o) {
   i.exec.plan = [o](std::span<const NodeShape> shapes, const PlanContext& pc) { return plan(shapes, pc, o); };
   i.exec.sizes = sizes;
   i.exec.cpu = cpu;
-  i.exec.record = [o](RecordContext& c) { record(c, o); };
+  i.exec.record = [o, l](RecordContext& c) { record(c, o, l); };
   std::string error;
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);
   if (o.line)

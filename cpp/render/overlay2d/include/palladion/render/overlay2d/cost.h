@@ -2,11 +2,12 @@
 // declared through N3's types (graph/exec.h: Cost, CutAxis, Sizes::counts). Nothing here estimates or cuts: the
 // lowering does both from the declaration.
 //
-// The resolve is one pass over one axis of its own, `overlay2d.groups`: the simple list's workgroups, then the complex
-// list's, laid end to end. A unit is one workgroup's tiles (64 / wide_w of a list, the kernel's tpw), so the finest
-// chunk is one workgroup whatever D11's width is, and a chunk is a range of each list's groups. A chunk that crosses
-// from the simple list into the complex one records a dispatch on each, so uncut the pass records today's two
-// dispatches with no ordering between them. Each tile is resolved alone into its own pixels, so no cut changes a byte.
+// The fused form's resolve is one pass over one axis of its own, `overlay2d.groups`: the simple list's workgroups, then
+// the complex list's, laid end to end. A unit is one workgroup's tiles (64 / wide_w of a list, the kernel's tpw), so the
+// finest chunk is one workgroup whatever D11's width is, and a chunk is a range of each list's groups. The boundary cut
+// (node.h's ResolveForm::Boundary) is two passes instead, one per list, each over that list's own groups
+// (kSimpleGroups, kComplexGroups), so no chunk crosses the boundary. Each tile is resolved alone into its own pixels,
+// so no cut changes a byte.
 //
 // The work counts the estimate reads (per list, each with its worst unit, the heaviest group): its groups, its strip
 // commands, and the mask and alpha data words its commands read. A chunk of e units is estimated (exec.h, Cost) as if
@@ -49,6 +50,13 @@ inline constexpr char kDataWords[] = "overlay2d.data_words";
 /// whatever its size, and totals once each of the chunk's declared dispatches.
 inline constexpr char kDepthThreadCommands[] = "overlay2d.depth_thread_commands";
 inline constexpr char kDepthThreadDataWords[] = "overlay2d.depth_thread_data_words";
+/// Each list's own deepest thread (the boundary cut's rows, ResolveForm::Boundary): the same two figures over that list's
+/// tiles alone (ListWork::worst_tile_commands, worst_thread_data_words), per dispatch. A dispatch of one list is charged
+/// its own list's depth, never the other list's.
+inline constexpr char kSimpleDepthThreadCommands[] = "overlay2d.simple_depth_thread_commands";
+inline constexpr char kSimpleDepthThreadDataWords[] = "overlay2d.simple_depth_thread_data_words";
+inline constexpr char kComplexDepthThreadCommands[] = "overlay2d.complex_depth_thread_commands";
+inline constexpr char kComplexDepthThreadDataWords[] = "overlay2d.complex_depth_thread_data_words";
 
 /// One list's work, in the strip buffer's own counts: its tiles and groups, and its commands and data words in all and
 /// in its heaviest group; and its deepest thread's (kDepthThread*), with its heaviest tile's words.
@@ -70,6 +78,12 @@ struct Work {
 };
 Work work_of(const tier0::StripBuffer& strips);
 
+/// Why `strips`' two lists do not partition its raster's wide tiles ("" where they do): each of the tiles_x x tiles_y
+/// tiles in exactly one of `simple` and `complex`, each index in range and listed once. The node refuses a section
+/// whose lists do not (sizes), since its two lists' passes together write every pixel exactly once and nothing else
+/// writes them. A raster of no tile partitions trivially (both lists empty).
+std::string partition_error(const tier0::StripBuffer& strips);
+
 /// The work counts the node's sizes give (the axis's extent first).
 std::vector<graph::Count> counts(const Work& w);
 
@@ -81,6 +95,9 @@ struct ListRange {
   bool operator==(const ListRange&) const = default;
 };
 std::vector<ListRange> chunk_ranges(const Work& w, std::uint64_t begin, std::uint64_t end);
+/// The boundary cut's chunk (ResolveForm::Boundary): groups [begin, end) of one list's own axis (kSimpleGroups or
+/// kComplexGroups) as that list's tiles; none where the range holds no tile of it (an empty list's chunk).
+std::optional<ListRange> list_chunk(const Work& w, bool complex, std::uint64_t begin, std::uint64_t end);
 
 /// The work of one list range (a chunk's dispatch on that list), counted as work_of counts a list: the timed sweep's
 /// per-chunk counts (tests/sweep_gpu_test.cpp). Nothing where the range is outside the list.
@@ -98,7 +115,10 @@ Grid fused_grid(std::uint64_t groups);
 /// The resolve's estimate on one device class: a Cost, or none where the class declares no estimate.
 struct CostRow {
   gpu::DeviceClass device_class = gpu::DeviceClass::VulkanCore;
-  std::optional<graph::Cost> cost;
+  std::optional<graph::Cost> cost;  // the one-template forms' (Fused, and Separate's comparison arm)
+  /// The boundary cut's two rows, keyed by list (ResolveForm::Boundary): the simple template's over kSimpleGroups and
+  /// the simple list's counts, the complex template's over kComplexGroups and the complex list's.
+  std::optional<graph::Cost> simple, complex;
 };
 
 /// The node's table, one row per class it registers on (D21; cost.cpp says where each figure comes from).
@@ -111,5 +131,7 @@ inline constexpr std::optional<std::uint64_t> kOverlay2dBracketNs = std::nullopt
 
 /// What the pass declares from `rows` on `device_class`: the row's Cost (none where the row has none).
 std::optional<graph::Cost> declared_cost(std::span<const CostRow> rows, gpu::DeviceClass device_class);
+/// What the boundary cut's template for one list declares from `rows` on `device_class` (CostRow::simple or complex).
+std::optional<graph::Cost> declared_list_cost(std::span<const CostRow> rows, gpu::DeviceClass device_class, bool complex);
 
 }  // namespace palladion::render::overlay2d

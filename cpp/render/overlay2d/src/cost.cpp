@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <string>
 
 namespace palladion::render::overlay2d {
 
@@ -88,6 +89,24 @@ ListWork range_work(const tier0::StripBuffer& s, const ListRange& r, std::uint32
   return list_work(s, std::span<const std::uint32_t>(list).subspan(r.first, r.count), tpg);
 }
 
+std::string partition_error(const tier0::StripBuffer& s) {
+  const std::uint64_t tiles = std::uint64_t(std::max(s.tiles_x, 0)) * std::uint64_t(std::max(s.tiles_y, 0));
+  const std::uint64_t listed = std::uint64_t(s.simple.size()) + s.complex.size();
+  const auto refuse = [&](const std::string& why) {
+    return "overlay2d: the strips' simple and complex lists (" + std::to_string(s.simple.size()) + " + " +
+           std::to_string(s.complex.size()) + " wide tiles) do not partition the raster's " + std::to_string(s.tiles_x) +
+           " x " + std::to_string(s.tiles_y) + " = " + std::to_string(tiles) + ": " + why;
+  };
+  if (listed != tiles) return refuse("their sizes differ");
+  std::vector<std::uint8_t> seen(tiles, 0);
+  for (const std::vector<std::uint32_t>* list : {&s.simple, &s.complex})
+    for (const std::uint32_t t : *list) {
+      if (t >= tiles) return refuse("tile " + std::to_string(t) + " is outside the raster");
+      if (seen[t]++) return refuse("tile " + std::to_string(t) + " is listed twice");
+    }
+  return {};
+}
+
 std::vector<graph::Count> counts(const Work& w) {
   const auto worst_one = [](std::uint32_t groups) { return std::optional<std::uint64_t>(groups ? 1 : 0); };
   return {
@@ -104,6 +123,10 @@ std::vector<graph::Count> counts(const Work& w) {
        std::max(w.simple.worst_data_words, w.complex.worst_data_words)},
       {kDepthThreadCommands, w.thread_commands, w.thread_commands, true},
       {kDepthThreadDataWords, w.thread_data_words, w.thread_data_words, true},
+      {kSimpleDepthThreadCommands, w.simple.worst_tile_commands, w.simple.worst_tile_commands, true},
+      {kSimpleDepthThreadDataWords, w.simple.worst_thread_data_words, w.simple.worst_thread_data_words, true},
+      {kComplexDepthThreadCommands, w.complex.worst_tile_commands, w.complex.worst_tile_commands, true},
+      {kComplexDepthThreadDataWords, w.complex.worst_thread_data_words, w.complex.worst_thread_data_words, true},
   };
 }
 
@@ -118,6 +141,14 @@ std::vector<ListRange> chunk_ranges(const Work& w, std::uint64_t begin, std::uin
   add(false, begin, std::min(end, simple), w.simple.tiles);
   add(true, std::max(begin, simple) - simple, end > simple ? end - simple : 0, w.complex.tiles);
   return out;
+}
+
+std::optional<ListRange> list_chunk(const Work& w, bool complex, std::uint64_t begin, std::uint64_t end) {
+  const std::uint64_t tpg = std::max<std::uint32_t>(w.tiles_per_group, 1);
+  const std::uint32_t tiles = (complex ? w.complex : w.simple).tiles;
+  const std::uint64_t first = sat_mul(begin, tpg), last = std::min<std::uint64_t>(sat_mul(end, tpg), tiles);
+  if (first >= last) return std::nullopt;
+  return ListRange{complex, std::uint32_t(first), std::uint32_t(last - first)};
 }
 
 Grid grid(std::uint32_t tiles, std::uint32_t tpg) {
@@ -182,14 +213,38 @@ std::span<const CostRow> cost_rows() {
                                   {kDepthThreadDataWords, graph::Cost::Fs::fs(5'000'000'000)}},
                                  1,
                                  graph::Cost::Provenance::Provisional};
+  // The boundary cut's two rows (ResolveForm::Boundary), PROVISIONAL: the figures above on each list's own counts, a
+  // dispatch of one list charged its own list's depth. No commands term (the coordinator's ruling of 2026-12-16: with
+  // the depth terms present the rehearsal's sweep priced total commands at zero, and time follows per-thread depth; the
+  // 2D plan holds the w8/w64 pairs). They stay a ceiling without it: each term above was derived alone from the whole
+  // 75 ms, so the group term alone charges a 4K W-math frame (32,400 groups) 162 ms, twice that.
+  const auto list_row = [](const char* data_words, const char* depth_commands, const char* depth_words) {
+    return graph::Cost{graph::Cost::Fs::fs(100'000'000'000),
+                       graph::Cost::Fs::fs(5'000'000'000),
+                       {{data_words, graph::Cost::Fs::fs(1'700'000'000)},
+                        {depth_commands, graph::Cost::Fs::fs(700'000'000)},
+                        {depth_words, graph::Cost::Fs::fs(5'000'000'000)}},
+                       1,
+                       graph::Cost::Provenance::Provisional};
+  };
+  static const graph::Cost apple_simple = list_row(kSimpleDataWords, kSimpleDepthThreadCommands, kSimpleDepthThreadDataWords);
+  static const graph::Cost apple_complex =
+      list_row(kComplexDataWords, kComplexDepthThreadCommands, kComplexDepthThreadDataWords);
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.
-  static const CostRow rows[] = {{gpu::DeviceClass::AppleTile, apple}, {gpu::DeviceClass::VulkanCore, std::nullopt}};
+  static const CostRow rows[] = {{gpu::DeviceClass::AppleTile, apple, apple_simple, apple_complex},
+                                 {gpu::DeviceClass::VulkanCore, std::nullopt, std::nullopt, std::nullopt}};
   return rows;
 }
 
 std::optional<graph::Cost> declared_cost(std::span<const CostRow> rows, gpu::DeviceClass device_class) {
   for (const CostRow& r : rows)
     if (r.device_class == device_class) return r.cost;
+  return std::nullopt;
+}
+
+std::optional<graph::Cost> declared_list_cost(std::span<const CostRow> rows, gpu::DeviceClass device_class, bool complex) {
+  for (const CostRow& r : rows)
+    if (r.device_class == device_class) return complex ? r.complex : r.simple;
   return std::nullopt;
 }
 

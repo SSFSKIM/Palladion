@@ -5,15 +5,18 @@
 //   kind engine.overlay2d (N3's declaration), implementation overlay2d.tier0, identity group tier0 (one member),
 //   classes apple_tile and vulkan_core, forms main motion.overlay.v1 and ids ids.v1, no inputs.
 //
-// Fragment (D6): two own Stream slots, `words` and `paints`; one compute pass that reads both and writes the main
-// product whole and, when demanded, the ids whole. The simple and complex groups share the pass (they write disjoint
-// pixels) along one cut axis, simple groups then complex; the pass declares its estimate and its cut axis through N3's
-// types (cost.h), and the lowering cuts it into chunks within dispatch_ns, each chunk one pass recording one dispatch
-// (ResolveForm::Fused: the generated fused entry, which runs each workgroup through today's simple or complex body; the
-// comparison arm, ResolveForm::Separate, records a dispatch per list the chunk reaches). Sizes builds the section's strips once per
-// section per context (FrameData, D3) and sizes the streams exactly; the CPU work packs the strips straight into the
-// two stream regions in today's order; record pushes the 96-byte block (the step's 64 bytes of uniforms, then the
-// addresses of the words, the paints and the records, then the ids texture's handle).
+// Fragment (D6): two own Stream slots, `words` and `paints`, and the resolve, which reads both and writes the main
+// product whole and, when demanded, the ids whole. Every wide tile of the raster is in exactly one of the strips' two
+// lists (simple or complex: strips.cpp), and each tile is resolved alone into its own pixels, so the lists write
+// disjoint pixels that together are every pixel. The resolve declares its estimate and its cut axis through N3's types
+// (cost.h), and the lowering cuts it into chunks within dispatch_ns, each chunk one pass. How a chunk dispatches is the
+// form (ResolveForm): Fused, one pass over both lists' groups, each chunk one dispatch of the generated fused entry;
+// Boundary, two passes, one a list, each chunk one dispatch of that list's own entry; Separate (the comparison arm),
+// Fused's one pass with a dispatch per list the chunk reaches. Sizes builds the section's strips once per section per
+// context (FrameData, D3), refuses strips whose lists do not partition the raster's tiles, and sizes the streams
+// exactly; the CPU work packs the strips straight into the two stream regions in today's order; record pushes the
+// 96-byte block (the step's 64 bytes of uniforms, then the addresses of the words, the paints and the records, then the
+// ids texture's handle).
 //
 // It reads its frame through the shared frame context (regions::FrameContext::from(frame)): `description`, `settings`
 // (output size, tier0_mode) and `resources` (PathData bytes by hash); and `producers.overlay`, the FrameData the
@@ -23,7 +26,9 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -50,19 +55,44 @@ struct PrefillPush {
 };
 static_assert(sizeof(PrefillPush) == 24);
 
-/// How a chunk is dispatched. Fused (production): one dispatch a chunk over its simple groups then its complex groups on
-/// one grid, through the generated fused entries (shaders/overlay2d/bind.py), so a chunk records exactly the declared
-/// 1. Separate (test-only, the comparison arm for speed, as M3's Form::Separate): today's two entries, a dispatch per
-/// list the chunk reaches, declared 2; it records 1 or 2, so its row stays Provisional (N3's rule binds a Calibrated row
-/// to record exactly its declared dispatches).
-enum class ResolveForm : std::uint8_t { Fused, Separate };
+/// How a chunk is dispatched.
+/// - Fused: one pass over both lists' groups (kGroups); a chunk is one dispatch over its simple groups then its complex
+///   groups on one grid, through the generated fused entries (shaders/overlay2d/bind.py), so it records exactly the
+///   declared 1. Production's default today.
+/// - Boundary (the boundary cut, the 2D plan's ruling of 2026-12-16): two passes, kResolveSimplePass over the simple
+///   list's groups (kSimpleGroups) and then kResolveComplexPass over the complex list's (kComplexGroups), each chunk one
+///   dispatch of today's entry for its list on today's grid, so no chunk crosses the boundary and each declares 1,
+///   priced by its own list's row (CostRow::simple, complex). The complex pass declares the main and ids outputs
+///   ReadWrite (the graph's convention for a later writer); it reads neither. Under today's lowering an empty list's
+///   pass still has one chunk, [0, 0), which records nothing (N3's zero-cut lowering gives it none).
+/// - Separate (test-only, the comparison arm for speed, kept in the pair as the barrier-free reference): Fused's one
+///   pass with today's two entries, a dispatch per list the chunk reaches, declared 2; it records 1 or 2, so its row
+///   stays Provisional (N3's rule binds a Calibrated row to record exactly its declared dispatches).
+enum class ResolveForm : std::uint8_t { Fused, Separate, Boundary };
 
-/// The resolve's declared dispatches a chunk under `form`: what the pass's Cost declares whatever row prices it.
-constexpr std::uint32_t form_dispatches(ResolveForm form) { return form == ResolveForm::Fused ? 1 : 2; }
+/// The resolve's declared dispatches a chunk under `form`: what each resolve pass's Cost declares whatever row prices it.
+constexpr std::uint32_t form_dispatches(ResolveForm form) { return form == ResolveForm::Separate ? 2 : 1; }
+
+/// Each class's production form, where Options::form is unset: one entry a class, which the coordinator's ruling after
+/// each class's measured pair flips with no other change (2026-12-16: the default follows the pair; neither class has
+/// a pair of the boundary cut yet, so both stay Fused). Registration takes the pipelines of every class's form.
+constexpr ResolveForm default_form(gpu::DeviceClass device_class) {
+  switch (device_class) {
+    case gpu::DeviceClass::AppleTile: return ResolveForm::Fused;
+    case gpu::DeviceClass::VulkanCore: return ResolveForm::Fused;
+  }
+  return ResolveForm::Fused;
+}
+
+/// The form's name as the sitting and the pair print it.
+constexpr const char* form_name(ResolveForm form) {
+  return form == ResolveForm::Fused ? "fused" : form == ResolveForm::Separate ? "separate" : "boundary";
+}
 
 /// How the implementation is registered. Production takes the defaults.
 struct Options {
-  ResolveForm form = ResolveForm::Fused;
+  /// The form on every class; unset, each class's default_form (production).
+  std::optional<ResolveForm> form;
   /// Test-only: cost rows in place of the node's table (cost_rows()), for a fixture's estimate (a forced cut, the
   /// lowering's tests, the timed sweep). Empty: the table. A row standing in for a figure is named a stand-in where it
   /// is made; production never takes one.
@@ -83,7 +113,7 @@ struct Options {
   /// call's pass (its index in the graph) and chunk, the pushed block and the grid.
   struct Dispatched {
     ResolveForm form = ResolveForm::Fused;
-    bool complex = false;  // Separate only
+    bool complex = false;  // Separate and Boundary: the list dispatched
     std::uint32_t pass = 0;
     graph::Chunk chunk;
     ResolvePush push;
@@ -94,8 +124,20 @@ struct Options {
   std::function<void(const Dispatched&)> observe;
 };
 
-/// The resolve's pass template, by name (one per work; a cut gives it one pass per chunk).
+/// The form `options` resolves on `device_class`: Options::form where set, else the class's default_form.
+inline ResolveForm form_on(const Options& options, gpu::DeviceClass device_class) {
+  return options.form ? *options.form : default_form(device_class);
+}
+
+/// The resolve's pass template under Fused and Separate, by name (one per work; a cut gives it one pass per chunk).
 inline constexpr char kResolvePass[] = "overlay2d.resolve";
+/// The boundary cut's two pass templates, in their order (ResolveForm::Boundary).
+inline constexpr char kResolveSimplePass[] = "overlay2d.resolve.simple";
+inline constexpr char kResolveComplexPass[] = "overlay2d.resolve.complex";
+/// Whether a pass template is one of the resolve's, under any form.
+inline bool is_resolve_pass(std::string_view name) {
+  return name == kResolvePass || name == kResolveSimplePass || name == kResolveComplexPass;
+}
 
 /// The form motion.overlay.v1 exactly as engine.composite registers it (regions::register_composite), registered when
 /// the registry has none; refused, by a throw, when it has another form under that id.

@@ -34,37 +34,6 @@ std::shared_ptr<const scene::FrameDescription> one_step(PathStore& res, std::uin
   return b.finish();
 }
 
-// Admits, prepares and records unit `u`, and submits its segments. Returns the recording, or null with the error.
-struct Recorded {
-  std::shared_ptr<gpu::Frame> frame;
-  std::shared_ptr<gpu::Recording> rec;
-  std::string error;
-};
-Recorded record_unit(FrameSetup& f, const Instance& in, std::uint32_t u, bool submit = true) {
-  Recorded r;
-  const Unit& unit = in.units[u];
-  auto a = f.device.admit(f.device.frameBudget(), unit.reservation);
-  if (!a.frame) {
-    r.error = "not admitted: " + a.what;
-    return r;
-  }
-  r.frame = a.frame;
-  if (!prepare(in, u, *a.frame, f.ic, &r.error)) return r;
-  r.rec = f.device.record(a.frame, unit.graph, unit.bindings, unit.labels);
-  if (r.rec->state() != gpu::RecordingState::Recording) {
-    r.error = "refused: " + r.rec->refusal();
-    return r;
-  }
-  if (!record(in, u, *r.rec, f.device, f.ic, &r.error)) return r;
-  for (const std::string& why : recorded_against_declared(f, in, u)) ADD_FAILURE() << why;
-  if (submit)
-    for (std::uint32_t s = 0; s < unit.graph.segments.size(); ++s) {
-      const gpu::SegmentRef seg{r.rec, s};
-      if (f.device.submit({&seg, 1}) == 0) r.error = "submit refused: " + r.rec->refusal();
-    }
-  return r;
-}
-
 TEST(Overlay2dNode, OneImplementationInGroupTier0WithTheLineOnEachClass) {
   const auto reg = registry();
   const Implementation* i = reg->implementation(kKind, kImplementation);
@@ -218,7 +187,7 @@ struct Covered {
 };
 std::vector<Covered> covered(const Options::Dispatched& d) {
   std::vector<Covered> out;
-  if (d.form == ResolveForm::Separate) {
+  if (d.form != ResolveForm::Fused) {  // a separate or boundary call: its one list (the other's fields are the step's)
     out.push_back({d.complex, d.complex ? d.push.u.complex_base : d.push.u.simple_base,
                    d.complex ? d.push.u.complex_n : d.push.u.simple_n});
     return out;
@@ -252,9 +221,9 @@ TEST(Overlay2dNode, TheCutReachesTheDispatchCalls) {
   // holds one list's tiles).
   PathStore res;
   const auto d = one_step(res);
-  for (ResolveForm form : {ResolveForm::Fused, ResolveForm::Separate})
+  for (ResolveForm form : {ResolveForm::Fused, ResolveForm::Separate, ResolveForm::Boundary})
     for (bool finest : {false, true}) {
-      SCOPED_TRACE(std::string(form == ResolveForm::Fused ? "fused" : "separate") + (finest ? ", finest" : ", uncut"));
+      SCOPED_TRACE(std::string(form_name(form)) + (finest ? ", finest" : ", uncut"));
       std::vector<Options::Dispatched> calls;
       Options o = finest ? finest_stand_in() : Options{};
       o.form = form;
@@ -454,6 +423,16 @@ TEST(Overlay2dNode, ThePlansGuardListsTheResolvesProvisionalRowWhereTheBoundIsHe
     ASSERT_TRUE(f.error.empty()) << f.error;
     EXPECT_EQ(names(*f.plan), (Names{"overlay2d.prefill", kResolvePass})) << "the prefill too";
     EXPECT_TRUE(names(*f.plan, true).empty()) << "the prefill has a Cost of its own";
+  }
+  {
+    // The boundary cut: its two list rows, Provisional on apple_tile, listed by their passes' names.
+    Options o;
+    o.form = ResolveForm::Boundary;
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+    FrameSetup f(*dev, registry(o), d, std::cref(res));
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    EXPECT_EQ(names(*f.plan), (Names{kResolveSimplePass, kResolveComplexPass})) << "the boundary cut's two rows";
+    EXPECT_TRUE(names(*f.plan, true).empty());
   }
 }
 
