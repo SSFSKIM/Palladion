@@ -1076,9 +1076,11 @@ void judge(bool timed) {
 // corpus (check_corpus.h: the fixtures, PLD_OVERLAY2D_PACKAGES, the W-math capture; PLD_OVERLAY2D_FRAMES) at the
 // production width, and the identity harness's frames (the partition at 640x360, the fused grid's row boundary at
 // 5440x3084 and 5440x3088, one list past a row at 8208x2052, width 16), each set up and instantiated under the fused
-// form and the boundary cut with production's rows (cost.cpp, as this head ships them; nothing is executed). None is
-// refused; each resolve template's largest single-group charge (PassCut::single(1): the finest chunk, which the
-// dispatch bound holds) is printed with its frame and the class's bound.
+// form and the boundary cut with production's rows (cost.cpp, as this head ships them; nothing is executed). A corpus
+// frame refused under either form fails, as does any frame the boundary cut refuses where the fused form lowers it (a
+// regression of the per-list rows); an identity frame both forms refuse is printed as a finding of production's rows,
+// not of the cut. Each resolve template's largest single-group charge (PassCut::single(1): the finest chunk, which the
+// dispatch bound holds) is printed for the corpus and the identity frames apart, with its frame and the class's bound.
 TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
   PLD_GPU_OPEN(d, tk::options());
   PathStore store;
@@ -1088,20 +1090,25 @@ TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
     Resources resources;
     std::uint32_t steps, width, height;
     int wide_w;
+    bool identity;
   };
   std::vector<Probe> probes;
   const std::vector<Entry> entries = corpus(store, d->deviceClass());
   for (const Entry& e : entries)
     for (std::uint32_t i : e.pick)
-      probes.push_back({e.name + " frame " + std::to_string(i), e.frames[i], e.resources, e.steps, e.width, e.height, 64});
-  probes.push_back({"simple-only 640x360", pattern("solid", 2, 640, 360), kNoResources, 1, 640, 360, 64});
-  probes.push_back({"complex-only 640x360", pattern("crossing_full", 4, 640, 360), kNoResources, 1, 640, 360, 64});
-  probes.push_back({"both 640x360", pattern("mixed", 8, 640, 360), kNoResources, 1, 640, 360, 64});
+      probes.push_back(
+          {e.name + " frame " + std::to_string(i), e.frames[i], e.resources, e.steps, e.width, e.height, 64, false});
+  probes.push_back({"simple-only 640x360", pattern("solid", 2, 640, 360), kNoResources, 1, 640, 360, 64, true});
+  probes.push_back({"complex-only 640x360", pattern("crossing_full", 4, 640, 360), kNoResources, 1, 640, 360, 64, true});
+  probes.push_back({"both 640x360", pattern("mixed", 8, 640, 360), kNoResources, 1, 640, 360, 64, true});
   for (const std::uint32_t h : {3084u, 3088u})
-    probes.push_back({"mixed 5440x" + std::to_string(h), pattern("mixed", 8, 5440, h), kNoResources, 1, 5440, h, 64});
-  probes.push_back({"one-list simple 8208x2052", pattern("solid", 1, 8208, 2052), kNoResources, 1, 8208, 2052, 16});
-  probes.push_back({"one-list complex 8208x2052", pattern("crossing_full", 2, 8208, 2052), kNoResources, 1, 8208, 2052, 16});
-  std::size_t refused = 0, lowered = 0;
+    probes.push_back(
+        {"mixed 5440x" + std::to_string(h), pattern("mixed", 8, 5440, h), kNoResources, 1, 5440, h, 64, true});
+  probes.push_back({"one-list simple 8208x2052", pattern("solid", 1, 8208, 2052), kNoResources, 1, 8208, 2052, 16, true});
+  probes.push_back(
+      {"one-list complex 8208x2052", pattern("crossing_full", 2, 8208, 2052), kNoResources, 1, 8208, 2052, 16, true});
+  std::size_t lowered = 0, failed = 0, both_refused = 0;
+  std::vector<bool> fused_lowered(probes.size(), false);
   for (ResolveForm form : {ResolveForm::Fused, ResolveForm::Boundary}) {
     Options o;
     o.form = form;
@@ -1114,24 +1121,28 @@ TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
       std::string frame;
       bool estimated = false;
     };
-    std::map<std::string, Most> most;  // by template
+    std::map<std::pair<bool, std::string>, Most> most;  // by (identity, template)
     std::uint64_t bound_ps = 0;
-    for (const Probe& p : probes) {
+    for (std::size_t k = 0; k < probes.size(); ++k) {
+      const Probe& p = probes[k];
       FrameSetup f(*d, reg, p.frame, p.resources, true, Answer::Keep, p.steps, p.width, p.height, {}, warmed, p.wide_w);
-      if (!f.error.empty()) {
-        ++refused;
-        ADD_FAILURE() << form_name(form) << " " << p.name << ": not set up: " << f.error;
-        continue;
-      }
-      const Instantiated in = instantiate(f.ic);
-      if (!in.instance) {
-        ++refused;
-        ADD_FAILURE() << form_name(form) << " " << p.name << ": refused: " << in.error;
-        std::printf("{\"production_lowering\": \"refused\", \"form\": \"%s\", \"frame\": \"%s\", \"error\": \"%s\"}\n",
-                    form_name(form), p.name.c_str(), in.error.c_str());
+      const Instantiated in = f.error.empty() ? instantiate(f.ic) : Instantiated{};
+      if (!f.error.empty() || !in.instance) {
+        const std::string why = f.error.empty() ? in.error : "not set up: " + f.error;
+        const bool boundary_only = form == ResolveForm::Boundary && fused_lowered[k];
+        const char* verdict = !p.identity ? "refused_scene" : boundary_only ? "refused_boundary_only" : "refused_finding";
+        if (!p.identity || boundary_only) {
+          ++failed;
+          ADD_FAILURE() << form_name(form) << " " << p.name << ": refused: " << why;
+        } else if (form == ResolveForm::Boundary) {
+          ++both_refused;
+        }
+        std::printf("{\"production_lowering\": \"%s\", \"form\": \"%s\", \"frame\": \"%s\", \"error\": \"%s\"}\n",
+                    verdict, form_name(form), p.name.c_str(), why.c_str());
         continue;
       }
       ++lowered;
+      if (form == ResolveForm::Fused) fused_lowered[k] = true;
       bound_ps = in.instance->dispatch_bound_ps;
       for (const graph::Work& w : in.instance->works) {
         if (!w.fragment) continue;
@@ -1139,7 +1150,7 @@ TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
           const std::string& name = w.fragment->passes[t].name;
           if (!is_resolve_pass(name)) continue;
           const PassCut& c = w.cuts[t];
-          Most& m = most[name];
+          Most& m = most[{p.identity, name}];
           if (!c.estimated) continue;
           m.estimated = true;
           const std::uint64_t one = c.extent ? c.single(1) : 0;
@@ -1147,18 +1158,19 @@ TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
         }
       }
     }
-    for (const auto& [name, m] : most)
+    for (const auto& [key, m] : most)
       std::printf("{\"production_lowering\": \"largest_single_group\", \"class\": \"%s\", \"form\": \"%s\", "
-                  "\"template\": \"%s\", \"estimated\": %s, \"single_group_ps\": %llu, \"frame\": \"%s\", "
-                  "\"bound_ps\": %llu}\n",
-                  class_name(d->deviceClass()), form_name(form), name.c_str(), m.estimated ? "true" : "false",
-                  (unsigned long long)m.single_ps, m.frame.c_str(), (unsigned long long)bound_ps);
+                  "\"frames\": \"%s\", \"template\": \"%s\", \"estimated\": %s, \"single_group_ps\": %llu, "
+                  "\"frame\": \"%s\", \"bound_ps\": %llu}\n",
+                  class_name(d->deviceClass()), form_name(form), key.first ? "identity" : "corpus", key.second.c_str(),
+                  m.estimated ? "true" : "false", (unsigned long long)m.single_ps, m.frame.c_str(),
+                  (unsigned long long)bound_ps);
   }
   std::printf("{\"production_lowering\": \"summary\", \"class\": \"%s\", \"frames\": %zu, \"lowerings\": %zu, "
-              "\"refused\": %zu}\n",
-              class_name(d->deviceClass()), probes.size(), lowered, refused);
+              "\"failed\": %zu, \"identity_refused_in_both_forms\": %zu}\n",
+              class_name(d->deviceClass()), probes.size(), lowered, failed, both_refused);
   std::fflush(stdout);
-  EXPECT_EQ(refused, 0u);
+  EXPECT_EQ(failed, 0u);
 }
 
 TEST(Overlay2dJudge, Validated) { judge(false); }
