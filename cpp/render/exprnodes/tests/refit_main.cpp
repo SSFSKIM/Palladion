@@ -11,8 +11,9 @@
 // measurement (a REFUSED beside the artifacts, check.sh's GPU-quiet guard, or an artifact's version-2 `refused` line):
 // nothing of it is fitted, 4 when the sitting's between-pass verdict (N3's judge_sitting, once over every point of the
 // artifacts given, pooled: the sitting is the run, and each fit takes it as CalibrationSpec::sitting) refuses it.
-// Artifacts of more than one run id are refused (2): one sitting a refit. 6 when a flags fit's fixed term is determined
-// by no small grid (fixed_determination): it is not accepted as Calibrated from the sitting.
+// Artifacts of more than one run id are refused (2): one sitting a refit. 6 when a fix-up or flags fit's fixed term is
+// accepted by none of its determining points (fixed_determination: none at 80% fixed share or more): it is not
+// accepted as Calibrated from the sitting. The evaluate fits are reported alike and never gate.
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -123,14 +124,15 @@ int main(int argc, char** argv) {
     const check::CostCalibration c = check::refit_calibration(f.art, f.name, f.rebuilt);
     print_calibration_fit(f.name, f.art.points.size(), c);
     if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;
-    const std::string suffix = f.name.substr(f.name.rfind('.') + 1);
-    const Pass pass = suffix == "flags" ? Pass::Flags : suffix == "fixup" ? Pass::Fixup : Pass::Evaluate;
-    const FixedDetermination d = fixed_determination(f.name, pass, f.art.points, c);
+    const FixedDetermination d = fixed_determination(f.name, f.art.points, c);
     for (const std::string& l : d.lines) std::printf("%s\n", l.c_str());
-    if (!d.accepted) unaccepted = true;
+    // The evaluate rows stay off any Calibrated list (their terms carry the wake, cost.cpp): reported, not gated.
+    const bool evaluate = f.name.substr(f.name.rfind('.') + 1) == "evaluate";
+    if (!d.accepted && !evaluate) unaccepted = true;
   }
   if (v.refused()) rc = rc ? rc : 4;
-  // A flags fixed term no small grid determines is not accepted from the sitting (fixed_determination): exit 6.
+  // A fix-up or flags fixed term no determining point's share accepts is not accepted from the sitting
+  // (fixed_determination): exit 6.
   if (unaccepted) rc = rc ? rc : 6;
   return rc;
 }

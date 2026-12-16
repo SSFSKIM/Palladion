@@ -90,7 +90,7 @@ void print_calibration_fit(const std::string& name, std::size_t points, const ch
   std::fflush(stdout);
 }
 
-FixedDetermination fixed_determination(const std::string& name, Pass p, std::span<const check::SweepPoint> points,
+FixedDetermination fixed_determination(const std::string& name, std::span<const check::SweepPoint> points,
                                        const check::CostCalibration& c) {
   FixedDetermination out;
   const auto line = [&](const std::string& l) { out.lines.push_back(l); };
@@ -100,7 +100,7 @@ FixedDetermination fixed_determination(const std::string& name, Pass p, std::spa
   if (c.refused || fixed == c.fit.size() || !c.fit[fixed].fitted) {
     line("calibrate-expr fixed " + name + " determined by nothing: the term was not fitted (" +
          (c.refusal.empty() ? std::string("unfitted") : c.refusal) + ")");
-    out.accepted = p != Pass::Flags || c.provenance != graph::Cost::Provenance::Calibrated;
+    out.accepted = c.provenance != graph::Cost::Provenance::Calibrated;
     return out;
   }
   // Each point once, at its larger pass's target (as N3's fit enters it).
@@ -151,22 +151,33 @@ FixedDetermination fixed_determination(const std::string& name, Pass p, std::spa
         how = "single check tight", row = r2, fixed_part = f2;
     if (!how) continue;
     const std::uint64_t units = units_of(q);
-    const bool small = units <= kSmallGridMaxUnits;
-    ++out.determining, out.small += small;
-    char b[160];
-    std::snprintf(b, sizeof b, " K=%u (sweep pass %u) grid=%s units_a_chunk=%llu %s: target %.0f ns, row %.0f ns, fixed %.0f%%%s",
+    const double share = row > 0 ? double(fixed_part / row) : 0.0;
+    const bool accepting = share >= kFixedShareToAccept;
+    ++out.determining, out.accepting += accepting;
+    out.best_share = std::max(out.best_share, share);
+    char b[240];
+    std::snprintf(b, sizeof b, " K=%u (sweep pass %u) grid=%s units_a_chunk=%llu %s: target %.0f ns, estimate %.0f ns, fixed share %.1f%%",
                   q.chunks, q.pass, grid_of(q.shape).c_str(), (unsigned long long)units, how, double(e.target / 1000),
-                  double(row / 1000), row > 0 ? double(100 * fixed_part / row) : 0.0, small ? " small-grid" : "");
-    line("calibrate-expr fixed " + name + " determined by " + q.shape + b);
+                  double(row / 1000), 100 * share);
+    std::string l = "calibrate-expr fixed " + name + " determined by " + q.shape + b;
+    if (accepting) {
+      std::snprintf(b, sizeof b, " accepting (non-fixed part %.0f ns)", double((row - fixed_part) / 1000));
+      l += b;
+    }
+    line(l);
   }
-  if (p == Pass::Flags && c.provenance == graph::Cost::Provenance::Calibrated && out.small == 0) {
+  if (c.provenance == graph::Cost::Provenance::Calibrated && out.accepting == 0) {
     out.accepted = false;
-    line("calibrate-expr unaccepted " + name + " term=fixed: no tight point among the small grids (64 x 2, 64 x 8, 64 x "
-         "32; at most " + std::to_string(kSmallGridMaxUnits) + " units a chunk) determines it (" +
-         std::to_string(out.determining) + " determining points): not accepted as Calibrated from this sitting");
+    char b[64];
+    std::snprintf(b, sizeof b, "%.1f%%", 100 * out.best_share);
+    line("calibrate-expr unaccepted " + name + " term=fixed: no determining point's fixed share reaches " +
+         std::to_string(int(kFixedShareToAccept * 100)) + "% (best " + b + " over " + std::to_string(out.determining) +
+         " points): not accepted as Calibrated from this sitting");
   }
+  char b[64];
+  std::snprintf(b, sizeof b, "%.1f%%", 100 * out.best_share);
   line("calibrate-expr fixed " + name + " summary determining=" + std::to_string(out.determining) +
-       " small_grid=" + std::to_string(out.small) + " raised=" + (raised ? "yes" : "no") +
+       " accepting=" + std::to_string(out.accepting) + " best_share=" + b + " raised=" + (raised ? "yes" : "no") +
        " accepted=" + (out.accepted ? "yes" : "no"));
   return out;
 }

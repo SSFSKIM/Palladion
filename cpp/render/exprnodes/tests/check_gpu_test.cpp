@@ -1265,9 +1265,11 @@ TEST_F(Check, CalibrateStampFree) {
     EXPECT_FALSE(f.c.refused) << evaluator_name(f.ev) << " " << pass_name(f.pass) << ": " << f.c.refusal;
     for (const auto& t : f.c.fit)
       EXPECT_TRUE(t.fitted) << evaluator_name(f.ev) << " " << pass_name(f.pass) << ": term " << t.name << " " << t.note;
-    // Flags' fixed term is accepted only where a small grid determines it (fixed_determination's lines name the rest).
-    EXPECT_TRUE(f.fixed.accepted) << evaluator_name(f.ev) << " " << pass_name(f.pass)
-                                  << ": its fixed term is determined by no small grid";
+    // A fixed term is accepted where a determining point is 80% fixed or more (fixed_determination's lines name each);
+    // the evaluate rows stay off any Calibrated list, reported alike.
+    if (f.pass != Pass::Evaluate)
+      EXPECT_TRUE(f.fixed.accepted) << evaluator_name(f.ev) << " " << pass_name(f.pass)
+                                    << ": no determining point accepts its fixed term";
   }
   std::printf("calibrate-expr done points=%zu refused=%zu eligible=%d\n", points.size(), refused, eligible ? 1 : 0);
 }

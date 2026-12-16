@@ -256,14 +256,10 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       if (truth.empty_extra_ns) EXPECT_NE(f.c.bracket_source.find("intercept"), std::string::npos) << f.c.bracket_source;
       for (const check::TermFit& t : f.c.fit) EXPECT_TRUE(t.fitted) << t.name << ": " << t.note;
       EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Calibrated) << f.c.refusal;
-      // What fixes the fixed term is named (fixed_determination). Without noise a small grid is among it for fix-up and
-      // flags, so flags' is accepted; under noise which points the LP's row meets moves, and the rule's verdict is
-      // printed, not asserted (the 125436 sitting's flags fits had none: their fixed terms are unaccepted).
+      // What fixes the fixed term is named (fixed_determination). Without noise a determining point accepts it on
+      // fix-up and flags; under noise which points the LP's row meets moves, and the verdict is printed, not asserted.
       EXPECT_GT(f.fixed.determining, 0u);
-      if (!truth.noise && f.pass != Pass::Evaluate) {
-        EXPECT_GT(f.fixed.small, 0u) << "no small grid determines the fixed term";
-        EXPECT_TRUE(f.fixed.accepted);
-      }
+      if (!truth.noise && f.pass != Pass::Evaluate) EXPECT_TRUE(f.fixed.accepted) << "best share " << f.fixed.best_share;
       // Evaluate's K = 1 runs record one dispatch; fix-up's and flags' record two (grid and seam), proved by N3's
       // whole-chunk bound.
       const check::SingleForm form =
@@ -375,9 +371,10 @@ TEST(ExprCalibrate, TheDesignWarmsOnItsHeaviestRunAndSeparatesDepthFromFixed) {
   }
 }
 
-// fixed_determination: a flags fit whose fixed term only a large grid's point meets is not accepted from the sitting;
-// with a small grid's point tight beside it, it is.
-TEST(ExprCalibrate, AFlagsFixedTermNoSmallGridDeterminesIsNotAccepted) {
+// fixed_determination: a fit whose only determining point is mostly scan and units (the fixed term 31.6% of its
+// estimate) is not accepted from the sitting; with a point 99.9% fixed tight beside it, it is, and that point's line
+// carries its non-fixed part in ns.
+TEST(ExprCalibrate, AFixedTermNoPointHoldsAt80PercentIsNotAccepted) {
   check::CostCalibration c;
   c.provenance = graph::Cost::Provenance::Calibrated;
   c.bracket_ns = 0;
@@ -394,23 +391,27 @@ TEST(ExprCalibrate, AFlagsFixedTermNoSmallGridDeterminesIsNotAccepted) {
     q.median_ps = median_ps, q.empty_median_ps = 0;
     return q;
   };
-  // 2 x 8,192: met exactly (31.685 us); 64 x 2: its row (10.009 us) far over its target (5 us).
-  std::vector<check::SweepPoint> pts = {point("2x8192", 385, 1'065'024, 0), point("64x2", 4, 256, 5'000'000)};
-  pts[0].median_ps = 2 * 5'000'000ull + 385 * 1000ull + 1'065'024ull * 20;
-  FixedDetermination d = fixed_determination("tape.flags", Pass::Flags, pts, c);
+  // 2 x 8,192 met exactly (31.685 us, 10 us of it fixed); 64 x 2's estimate (10.009 us) far over its target (5 us).
+  std::vector<check::SweepPoint> pts = {point("2x8192", 385, 1'065'024, 2 * 5'000'000ull + 385 * 1000ull + 1'065'024ull * 20),
+                                        point("64x2", 4, 256, 5'000'000)};
+  FixedDetermination d = fixed_determination("tape.flags", pts, c);
   for (const auto& l : d.lines) std::printf("%s\n", l.c_str());
   EXPECT_EQ(d.determining, 1u);
-  EXPECT_EQ(d.small, 0u);
+  EXPECT_EQ(d.accepting, 0u);
+  EXPECT_NEAR(d.best_share, 10.0 / 31.685, 1e-3);
   EXPECT_FALSE(d.accepted);
   EXPECT_NE(d.lines.front().find("grid=2x8192"), std::string::npos) << d.lines.front();
-  // The same fit for fix-up is named but not judged by the rule.
-  EXPECT_TRUE(fixed_determination("tape.fixup", Pass::Fixup, pts, c).accepted);
-  // 64 x 2 met too: accepted.
+  EXPECT_EQ(d.lines.front().find("accepting"), std::string::npos) << d.lines.front();
+  // 64 x 2 met too: 99.9% fixed, accepted, its non-fixed part (9 ns) printed.
   pts[1].median_ps = 2 * 5'000'000ull + 4 * 1000ull + 256ull * 20;
-  d = fixed_determination("tape.flags", Pass::Flags, pts, c);
+  d = fixed_determination("tape.flags", pts, c);
+  for (const auto& l : d.lines) std::printf("%s\n", l.c_str());
   EXPECT_EQ(d.determining, 2u);
-  EXPECT_EQ(d.small, 1u);
+  EXPECT_EQ(d.accepting, 1u);
   EXPECT_TRUE(d.accepted);
+  bool named = false;
+  for (const auto& l : d.lines) named = named || (l.find("grid=64x2") != std::string::npos && l.find("accepting (non-fixed part 9 ns)") != std::string::npos);
+  EXPECT_TRUE(named);
 }
 
 }  // namespace

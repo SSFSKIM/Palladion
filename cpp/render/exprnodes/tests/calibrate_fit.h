@@ -46,24 +46,27 @@ inline constexpr char kNoOneDispatch[] = "no one-dispatch chunk exists for this 
 /// lines, the row with each term (its raise where the single check raised it), single_forms, provenance, B with its
 /// source, and each intercept with its standard error.
 void print_calibration_fit(const std::string& fit_name, std::size_t points, const graph::check::CostCalibration& c);
-/// The small grids (64 x 2, 64 x 8, 64 x 32 in the steps design: 4, 10 and 34 units a step), whose runs are mostly fixed
-/// term: the points that keep it priced (calibrate_sweep.h).
-inline constexpr std::uint64_t kSmallGridMaxUnits = 34;
+/// The least share of a point's estimate its fixed term must hold for the point to accept it (the coordinator's ruling,
+/// 2026-12-16).
+inline constexpr double kFixedShareToAccept = 0.80;
 
-/// What fixes a fit's `fixed` term (the coordinator's ruling, 2026-12-16): the tight points that determine it, each with
-/// its grid. Stage 1: the points the LP's row (before any raise and the headroom) meets within N3's kTightWithin.
-/// Where the single check raised the term: the K = 1 points whose single row (chunk_columns, as N3's single check
-/// prices it) the raised row meets within the same. Each point enters at its larger pass's target, as N3's fit enters
-/// it: median less min(its empty median, B) a bracket. Flags' fixed term is accepted as Calibrated from the sitting only
-/// where one of its determining points is a small grid (its chunk at most kSmallGridMaxUnits units); otherwise
-/// `accepted` is false and a line says so by name.
+/// What fixes a fit's `fixed` term, and whether the sitting may accept it (the coordinator's rule, 2026-12-16). The
+/// determining points are the tight ones: stage 1, the points the LP's row (before any raise and the headroom) meets
+/// within N3's kTightWithin; and where the single check raised the term, the K = 1 points whose single row
+/// (chunk_columns, as N3's single check prices it) the raised row meets within the same. Each point enters at its
+/// larger pass's target, as N3's fit enters it: median less min(its empty median, B) a bracket. A point's fixed share is
+/// its fixed part over its estimate, the estimate computed with the fitted non-fixed terms (each at its fitted figure)
+/// beside the fixed term the point is tight at. The term is accepted where at least one determining point's share is
+/// kFixedShareToAccept or more: there the point is mostly fixed term, so the term is measured, not inferred from what
+/// the other terms leave. Every fit is judged alike; a fit that is not Calibrated has nothing to accept.
 struct FixedDetermination {
   std::vector<std::string> lines;  // "calibrate-expr fixed <fit> ...", and "calibrate-expr unaccepted <fit> ..." where not
   std::size_t determining = 0;     // the points named
-  std::size_t small = 0;           // of those, small grids
+  std::size_t accepting = 0;       // of those, with a share of kFixedShareToAccept or more
+  double best_share = 0;           // the largest share among them
   bool accepted = true;
 };
-FixedDetermination fixed_determination(const std::string& fit_name, Pass p, std::span<const graph::check::SweepPoint> points,
+FixedDetermination fixed_determination(const std::string& fit_name, std::span<const graph::check::SweepPoint> points,
                                        const graph::check::CostCalibration& c);
 
 /// The sitting's between-pass verdict (N3's judge_sitting over every point of its artifacts): its counts, each bound's
