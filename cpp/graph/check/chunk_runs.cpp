@@ -18,7 +18,7 @@ ChunkKernels chunk_kernels(const Exec& base, const RunStage& stage, std::uint32_
   k.taps = stage.kind == "g.run.filter" ? filter_taps(stage.radius) : 1;
   // A chunk's variable estimate (rows x width x taps x texel_ps) is twice the whole passes' (width x chunks x rows x
   // 500 ps) at max_chunks, so the bound that holds one chunk holds g.source and g.encode whole.
-  const std::uint64_t whole_ps = placeholder_cost().counts.at(0).second;
+  const std::uint64_t whole_ps = placeholder_cost().counts.at(0).price.value / 1000;
   k.texel_ps = (2 * std::uint64_t(k.max_chunks) * whole_ps + k.taps - 1) / k.taps;
   k.exec = runs_exec(base, error, k.texel_ps, costs);
   return k;
@@ -26,14 +26,14 @@ ChunkKernels chunk_kernels(const Exec& base, const RunStage& stage, std::uint32_
 
 std::uint64_t chunk_bound_ns(const ChunkKernels& k, std::uint32_t width, std::uint32_t rows) {
   const unsigned __int128 ps =
-      (unsigned __int128)placeholder_cost().fixed_ps + (unsigned __int128)rows * width * k.taps * k.texel_ps;
+      (unsigned __int128)placeholder_cost().fixed.value / 1000 + (unsigned __int128)rows * width * k.taps * k.texel_ps;
   const unsigned __int128 ns = (ps + 999) / 1000;  // at(rows) within it; at(rows + 1) is a whole row above it
   return ns > kDispatchNsCeiling ? 0 : std::uint64_t(ns);
 }
 
 std::uint32_t chunk_rows_ceiling(const ChunkKernels& k, std::uint32_t width) {
   const std::uint64_t per_row = std::uint64_t(width) * k.taps * k.texel_ps;
-  const std::uint64_t room = kDispatchNsCeiling * 1000 - placeholder_cost().fixed_ps;
+  const std::uint64_t room = kDispatchNsCeiling * 1000 - placeholder_cost().fixed.value / 1000;
   return per_row ? std::uint32_t(std::min<std::uint64_t>(room / per_row, 1u << 20)) : 0;
 }
 

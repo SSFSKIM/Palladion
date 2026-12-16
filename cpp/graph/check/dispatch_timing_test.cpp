@@ -659,11 +659,11 @@ TEST(RunTiming, AClampedRunIsCalibratedAndJudged) {
       f.passes = {pass("tint", gpu::PassKind::Compute,
                        {use(SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute),
                         use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
-      Cost c{1'000'000, 1'000, {}};
+      Cost c{Cost::Fs{1'000'000'000}, Cost::Fs{1'000'000}, {}};
       c.provenance = Cost::Provenance::Calibrated;
       c.swept = {{"fixed", 1, 1}, {"unit", 100, 200}};
       c.swept_run = Cost::RunRange{1, 36};
-      c.provisional = Cost::Terms{1'000'000, 1'000'000, {}};
+      c.provisional = Cost::Terms{Cost::Fs{1'000'000'000}, Cost::Fs{1'000'000'000}, {}};
       f.passes[0].cost = c;
       return f;
     });

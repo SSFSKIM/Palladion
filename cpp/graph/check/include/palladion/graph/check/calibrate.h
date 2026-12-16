@@ -65,8 +65,8 @@
 //    check from X to Y") and `single_forms` names the form proving each pass. A pass with neither form keeps the
 //    per-dispatch terms Provisional, named. The cost: in a pass with no one-dispatch chunk the raise over-charges every
 //    total by the raise times its dispatches.
-//  - The final row: every term +headroom (10%, read to a millionth), rounded up to a whole picosecond (a positive term
-//    under a thousandth of a picosecond dropped only where every row still covers), then checked exactly, in integers, against every run
+//  - The final row: every term +headroom (10%, read to a millionth), rounded up to a whole femtosecond (a positive term
+//    under one femtosecond dropped only where every row still covers), then checked exactly, in integers, against every run
 //    point's and every single row's target: the only thing the solver's output is trusted for. A miss is refused by
 //    name. Every fit prints its slack, the final row's summed estimate over the summed targets ("loose" above 1.5: fit
 //    quality, not safety).
@@ -112,7 +112,7 @@ inline constexpr std::uint64_t kMaxDisagreeingPercent = 5;
 inline constexpr std::uint64_t kDisagreeingMedianCeilingPs = 1'000'000'000;
 /// A point is printed as tight where the fitted row (before the headroom) is within this of its target.
 inline constexpr double kTightWithin = 0.005;
-/// A term whose rounding up to a whole picosecond (TermFit::rounding) adds more than this to its fit times the headroom
+/// A term whose rounding up to a whole femtosecond (TermFit::rounding) adds more than this to its fit times the headroom
 /// is a finding, printed by name for the coordinator before the row is offered; printed, never refused.
 inline constexpr double kRoundingFindingAbove = 0.05;
 
@@ -248,9 +248,9 @@ struct CalibrationSpec {
 /// One term of the fit.
 struct TermFit {
   std::string name;
-  double fitted_ps = 0;        // the envelope's optimum, before the headroom
-  std::uint64_t envelope_ps = 0;  // with the headroom, rounded up
-  /// The rounding factor: envelope_ps over fitted_ps x (1 + headroom), what the rounding up to a whole picosecond adds
+  double fitted_ps = 0;           // the envelope's optimum, before the headroom
+  std::uint64_t envelope_fs = 0;  // with the headroom, rounded up
+  /// The rounding factor: envelope_fs over 1000 x fitted_ps x (1 + headroom), what the rounding up to a whole femtosecond adds
   /// on top of the headroom, from the final row (0 for a term dropped as negligible); none where the term is unfitted or
   /// fits at 0. Printed on its term line, and above 1 + kRoundingFindingAbove as a finding.
   std::optional<double> rounding;
@@ -370,7 +370,7 @@ struct SyntheticSitting {
 struct TermRecovery {
   std::string name;
   double truth_ps = 0;
-  std::uint64_t final_ps = 0;
+  std::uint64_t final_fs = 0;
   double ratio = 0;   // final / truth (0 where the truth is 0)
   bool ok = false;    // final >= truth and final <= factor x truth (a 0 truth: final 0 too)
 };

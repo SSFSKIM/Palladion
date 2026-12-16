@@ -155,8 +155,8 @@ long double envelope_at(const CostCalibration& c, const SweepPoint& p) {
   long double e = 0;
   for (const TermFit& f : c.fit)
     for (const auto& [name, v] : p.columns)
-      if (name == f.name) e += (long double)f.envelope_ps * (long double)v;
-  return e;
+      if (name == f.name) e += (long double)f.envelope_fs * (long double)v;
+  return e / 1000;
 }
 long double target_of(const CostCalibration& c, const SweepPoint& p) {
   return (long double)*p.median_ps - (long double)c.bracket_ns * 1000 * p.brackets;
@@ -173,22 +173,22 @@ TEST(Calibrate, ExactPointsRecoverTheTermsPlusHeadroomInBothSweepDesigns) {
     EXPECT_EQ(c.provenance, Cost::Provenance::Calibrated) << design << ": " << c.refusal << "\n" << all_lines(c);
     EXPECT_NEAR(double(c.bracket_ns), double(kB), 1.0) << design;
     for (const auto& [name, v] : kTruth) {
-      const double want = std::ceil(v * 1.1);
-      EXPECT_NEAR(double(term(c, name).envelope_ps), want, want * 1e-3 + 1) << design << " " << name;
+      const double want = v * 1100;
+      EXPECT_NEAR(double(term(c, name).envelope_fs), want, want * 1e-3 + 1) << design << " " << name;
       EXPECT_TRUE(term(c, name).calibrated) << design << " " << name;
     }
     EXPECT_EQ(c.envelope.provenance, Cost::Provenance::Calibrated);
-    EXPECT_EQ(c.envelope.fixed_ps, term(c, "fixed").envelope_ps);
+    EXPECT_EQ(c.envelope.fixed.value, term(c, "fixed").envelope_fs);
     ASSERT_EQ(c.envelope.counts.size(), 2u);
-    EXPECT_EQ(c.envelope.counts[0].first, "taps");
-    EXPECT_EQ(c.envelope.counts[1].first, "texels");
+    EXPECT_EQ(c.envelope.counts[0].name, "taps");
+    EXPECT_EQ(c.envelope.counts[1].name, "texels");
     EXPECT_EQ(c.passes, (std::vector<std::uint32_t>{0, 1}));
     EXPECT_NE(all_lines(c).find("from run test-run, passes 0 and 1"), std::string::npos) << all_lines(c);
   }
 }
 
-// Rounding is up, to a whole picosecond, after the headroom: with medians off the nanosecond grid (a fixed term of
-// 1,234,567 ps), every term is the least whole picosecond at or above its fit plus 10%.
+// Rounding is up, to a whole femtosecond, after the headroom: with medians off the nanosecond grid (a fixed term of
+// 1,234,567 ps), every term is the least whole femtosecond at or above its fit plus 10%.
 TEST(Calibrate, EveryTermIsRoundedUpAfterTheHeadroom) {
   Truth t = kTruth;
   t["fixed"] = 1'234'567;
@@ -196,26 +196,31 @@ TEST(Calibrate, EveryTermIsRoundedUpAfterTheHeadroom) {
   const CostCalibration c = calibrate_cost(growing_sweep(2, t), spec());
   ASSERT_FALSE(c.refused) << c.refusal;
   for (const TermFit& f : c.fit) {
-    EXPECT_GE(double(f.envelope_ps), f.fitted_ps * 1.1 * (1 - 1e-12)) << f.name;
-    EXPECT_LT(double(f.envelope_ps), f.fitted_ps * 1.1 + 1) << f.name;
+    EXPECT_GE(double(f.envelope_fs), f.fitted_ps * 1100 * (1 - 1e-12)) << f.name;
+    EXPECT_LT(double(f.envelope_fs), f.fitted_ps * 1100 + 1) << f.name;
   }
-  EXPECT_NEAR(double(term(c, "fixed").envelope_ps), 1'358'024.0, 1'358'024.0 * 2e-3);
+  EXPECT_NEAR(double(term(c, "fixed").envelope_fs), 1'358'024'000.0, 1'358'024'000.0 * 2e-3);
 }
 
-// The rounding factor (TermFit::rounding): each term's whole-picosecond ceiling over its fit times the headroom, on its
-// term line; a term raised more than 5% (taps at 2.5 ps: 2.75 to 3, x1.09) is a finding by name, one under it (texels
-// at 19.45 ps: 21.395 to 22, x1.03) is not, and neither refuses.
+// The rounding factor (TermFit::rounding): each term's whole-femtosecond ceiling over its fit times the headroom, on its
+// term line; a term raised more than 5% (taps at 2.5 fs: 2.75 to 3, x1.09) is a finding by name, one under it (texels
+// at 19.45 fs: 21.395 to 22, x1.03) is not, and neither refuses.
 TEST(Calibrate, ARoundingAbove5PercentIsAFindingByName) {
   Truth t = kTruth;
-  t["taps"] = 2.5;
-  t["texels"] = 19.45;
-  const CostCalibration c = calibrate_cost(split_sweep(2, t), spec());
+  t["taps"] = 0.0025;
+  t["texels"] = 0.01945;
+  std::vector<SweepPoint> points;
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (std::uint32_t r : kRadii)
+      for (std::uint32_t k : kGrowK)
+        for (std::uint32_t w : {2000u, 4000u}) points.push_back(growing(w, 10000, r, k, pass, t));
+  const CostCalibration c = calibrate_cost(points, spec());
   ASSERT_FALSE(c.refused) << c.refusal;
   EXPECT_EQ(c.provenance, Cost::Provenance::Calibrated) << c.refusal;
   const std::string lines = all_lines(c);
   for (const TermFit& f : c.fit) {
     ASSERT_TRUE(f.rounding) << f.name;
-    EXPECT_DOUBLE_EQ(*f.rounding, double(f.envelope_ps) / (f.fitted_ps * 1.1)) << f.name;
+    EXPECT_DOUBLE_EQ(*f.rounding, double(f.envelope_fs) / (f.fitted_ps * 1100)) << f.name;
     EXPECT_NE(lines.find("term " + f.name + ": "), std::string::npos) << lines;
   }
   EXPECT_GT(*term(c, "taps").rounding, 1.05);
@@ -227,8 +232,8 @@ TEST(Calibrate, ARoundingAbove5PercentIsAFindingByName) {
   EXPECT_EQ(lines.find("finding: term fixed"), std::string::npos) << lines;
 }
 
-// The rounding factor is the final row's: a term under a thousandth of a picosecond after the headroom (texels at
-// 0.0005 ps, its 1 ps ceiling x1818) is dropped to 0 where every target stays covered, so its factor is 0 and it is
+// The rounding factor is the final row's: a term under one femtosecond after the headroom (texels at
+// 0.0005 ps, its 1 fs ceiling x1.818) is dropped to 0 where every target stays covered, so its factor is 0 and it is
 // no finding. Chunks of 2,000,000 and 4,000,000 pixels keep every median a whole nanosecond, so the fit is exact.
 TEST(Calibrate, ADroppedTermIsNoRoundingFinding) {
   Truth t = kTruth;
@@ -244,7 +249,7 @@ TEST(Calibrate, ADroppedTermIsNoRoundingFinding) {
   ASSERT_FALSE(c.refused) << c.refusal;
   const TermFit& x = term(c, "texels");
   EXPECT_GT(x.fitted_ps, 0.0) << all_lines(c);
-  EXPECT_EQ(x.envelope_ps, 0u) << all_lines(c);
+  EXPECT_EQ(x.envelope_fs, 0u) << all_lines(c);
   ASSERT_TRUE(x.rounding);
   EXPECT_EQ(*x.rounding, 0.0);
   EXPECT_EQ(all_lines(c).find("finding: term texels"), std::string::npos) << all_lines(c);
@@ -294,8 +299,8 @@ TEST(Calibrate, AnOutlierRaisesOnlyTheTermsThatBindIt) {
   for (const SweepPoint& p : points) total += envelope_at(c, p), uniform += envelope_at(exact, p) * 1.5L;
   std::string terms;
   for (const TermFit& f : c.fit) {
-    raised += f.envelope_ps > term(exact, f.name).envelope_ps;
-    terms += f.name + " " + std::to_string(f.envelope_ps) + " (exact " + std::to_string(term(exact, f.name).envelope_ps) + "); ";
+    raised += f.envelope_fs > term(exact, f.name).envelope_fs;
+    terms += f.name + " " + std::to_string(f.envelope_fs) + " (exact " + std::to_string(term(exact, f.name).envelope_fs) + "); ";
   }
   EXPECT_GE(raised, 1u) << terms << ": the outlier binds a term";
   EXPECT_LT(raised, c.fit.size()) << terms << ": not every term is raised";
@@ -337,14 +342,14 @@ TEST(Calibrate, ATermAtZeroLeavesTheCostProvisional) {
   Truth t = kTruth;
   t["texels"] = 0;
   const CostCalibration c = calibrate_cost(growing_sweep(2, t), spec());
-  EXPECT_EQ(term(c, "texels").envelope_ps, 0u);
+  EXPECT_EQ(term(c, "texels").envelope_fs, 0u);
   EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
   EXPECT_NE(c.refusal.find("term 'texels' zero-priced"), std::string::npos) << c.refusal;
   // Fitted without it, the rest is Calibrated.
   EXPECT_EQ(calibrate_cost(growing_sweep(2, t), spec({"fixed", "taps"})).provenance, Cost::Provenance::Calibrated);
 }
 
-// A small price on a large count is kept: 0.000743 ps a tap over 1e10 taps is 7.4 us, so rounding keeps it as 1 ps
+// A small price on a large count is kept: 0.000743 ps a tap over 1e10 taps is 7.4 us, so rounding keeps it as 1 fs
 // rather than dropping a term every target needs.
 TEST(Calibrate, ASmallPriceOnALargeCountIsKept) {
   std::vector<SweepPoint> points;
@@ -356,7 +361,7 @@ TEST(Calibrate, ASmallPriceOnALargeCountIsKept) {
                                     std::vector<std::vector<std::uint64_t>>(k, {1, 16, scale * 10'000'000'000ull, 30'720}), t));
   const CostCalibration c = calibrate_cost(points, spec({"fixed", "taps"}));
   ASSERT_FALSE(c.refused) << c.refusal;
-  EXPECT_EQ(term(c, "taps").envelope_ps, 1u) << all_lines(c);
+  EXPECT_EQ(term(c, "taps").envelope_fs, 1u) << all_lines(c);
   EXPECT_EQ(c.provenance, Cost::Provenance::Calibrated) << c.refusal;
 }
 
@@ -607,8 +612,8 @@ long double single_at(const CostCalibration& c, const SweepPoint& p) {
   long double e = 0;
   for (const TermFit& f : c.fit)
     for (std::size_t k = 0; k < p.columns.size(); ++k)
-      if (p.columns[k].first == f.name) e += (long double)f.envelope_ps * (long double)p.chunk_columns[0][k];
-  return e;
+      if (p.columns[k].first == f.name) e += (long double)f.envelope_fs * (long double)p.chunk_columns[0][k];
+  return e / 1000;
 }
 
 // A template whose every chunk records 2 dispatches (grid and seam on each record call, no split in production) has
@@ -709,7 +714,7 @@ TEST(Calibrate, EachPointEntersTheFitOnceAtItsLargerPass) {
   EXPECT_TRUE(c.disagreeing.empty());
   EXPECT_EQ(c.bracket_ns, 5'000u);
   EXPECT_EQ(one.bracket_ns, 5'000u);
-  for (const TermFit& f : one.fit) EXPECT_EQ(term(c, f.name).envelope_ps, f.envelope_ps) << f.name;
+  for (const TermFit& f : one.fit) EXPECT_EQ(term(c, f.name).envelope_fs, f.envelope_fs) << f.name;
   EXPECT_DOUBLE_EQ(c.slack, one.slack) << "the slack sums one row a point";
   EXPECT_EQ(point_lines(c), points.size() / 2) << all_lines(c);
   const std::string lines = all_lines(c);
@@ -1229,10 +1234,10 @@ TEST(Calibrate, EachTargetSubtractsWhatTheJudgeSubtracts) {
   EXPECT_EQ(c.bracket_ns, 6'000u) << c.bracket_source;
   for (const SweepPoint& p : points) {
     const std::uint64_t subtracted = std::min(*p.empty_median_ps, c.bracket_ns * 1000);
-    EXPECT_FALSE(run_over_estimate(*p.median_ps, subtracted, c.envelope.fixed_ps * p.chunks))
-        << p.shape << " K=" << p.chunks << ": the judge would fail it at " << c.envelope.fixed_ps << " ps a dispatch";
+    EXPECT_FALSE(run_over_estimate(*p.median_ps, subtracted, c.envelope.fixed.value / 1000 * p.chunks))
+        << p.shape << " K=" << p.chunks << ": the judge would fail it at " << c.envelope.fixed.value << " fs a dispatch";
   }
-  EXPECT_EQ(c.envelope.fixed_ps, 5'500'000u) << "5 us, the K = 1 run's corrected median, +10%";
+  EXPECT_EQ(c.envelope.fixed.value, 5'500'000'000u) << "5 us, the K = 1 run's corrected median, +10%";
 }
 
 // A near-collinear sweep, M = 2e6 and 1e5, targets 1, 2, 1, 1, 1 ns, whose ratio test meets a tiny entry at a ratio of
@@ -1285,10 +1290,10 @@ TEST(Calibrate, ProportionalColumnsAreFitted) {
   const CostCalibration fit = calibrate_cost(points, spec({"fixed", "count"}));
   ASSERT_FALSE(fit.refused) << fit.refusal;
   EXPECT_EQ(fit.bracket_ns, 6'000u) << fit.bracket_source;
-  // No single row short (the K = 1 row is tight), so the final row is the optimum + 10%, rounded up: 146,758.33 and
-  // 69,941.67 ps.
-  EXPECT_EQ(term(fit, "fixed").envelope_ps, 146'759u);
-  EXPECT_EQ(term(fit, "count").envelope_ps, 69'942u);
+  // No single row short (the K = 1 row is tight), so the final row is the optimum + 10%, rounded up: 146,758,334 and
+  // 69,941,667 fs.
+  EXPECT_EQ(term(fit, "fixed").envelope_fs, 146'758'334u);
+  EXPECT_EQ(term(fit, "count").envelope_fs, 69'941'667u);
   for (const SweepPoint& p : points) EXPECT_GE(envelope_at(fit, p), target_of(fit, p)) << p.shape << " K=" << p.chunks;
 }
 
@@ -1370,7 +1375,7 @@ TEST(Calibrate, AOneDispatchPassUsesNoWholeChunkRow) {
   EXPECT_EQ(c.provenance, Cost::Provenance::Calibrated) << c.refusal;
   EXPECT_EQ(c.single_forms, (std::map<std::uint32_t, SingleForm>{{0, SingleForm::OneDispatchRun}, {1, SingleForm::OneDispatchRun}}));
   for (const TermFit& f : c.fit)
-    EXPECT_EQ(f.envelope_ps, std::uint64_t(std::ceil(kOv.at(f.name) * 1.10 - 1e-9))) << f.name << ": fitted " << f.fitted_ps;
+    EXPECT_EQ(f.envelope_fs, std::uint64_t(kOv.at(f.name) * 1100)) << f.name << ": fitted " << f.fitted_ps;
 }
 
 // Where every call records 2 dispatches (no one-dispatch run in either pass), the envelope is fitted on the runs
@@ -1385,7 +1390,7 @@ TEST(Calibrate, TheWholeChunkBoundRaisesOnlyThePerDispatchTerms) {
   EXPECT_NEAR(term(c, "fixed").fitted_ps, 2 * kOv.at("fixed"), 1.0);
   EXPECT_NEAR(term(c, "depth").fitted_ps, 2 * kOv.at("depth"), 1e-3);
   EXPECT_NEAR(term(c, "px").fitted_ps, kOv.at("px"), 1e-6) << "not per dispatch: never raised";
-  for (const TermFit& f : c.fit) EXPECT_GE(double(f.envelope_ps), kOv.at(f.name) * 1.10) << f.name;
+  for (const TermFit& f : c.fit) EXPECT_GE(double(f.envelope_fs), kOv.at(f.name) * 1100) << f.name;
   const std::string lines = all_lines(c);
   EXPECT_NE(lines.find("term fixed raised by the single check from 4e+06 to 8e+06 ps"), std::string::npos) << lines;
   EXPECT_NE(lines.find("term depth raised by the single check from 20000 to 40000 ps"), std::string::npos) << lines;
@@ -1535,7 +1540,7 @@ TEST(Calibrate, TheOverlayPlansMixedFramesWholeAreOrdinaryRunPoints) {
     EXPECT_EQ(r.fit.single_forms,
               (std::map<std::uint32_t, SingleForm>{{0, SingleForm::OneDispatchRun}, {1, SingleForm::OneDispatchRun}}));
     for (const TermRecovery& t : r.terms) {
-      EXPECT_EQ(t.final_ps, std::uint64_t(std::ceil(t.truth_ps * 1.10 - 1e-9))) << t.name << ", mixed " << (mixed ? "in" : "out");
+      EXPECT_EQ(t.final_fs, std::uint64_t(t.truth_ps * 1100)) << t.name << ", mixed " << (mixed ? "in" : "out");
       std::printf("overlay plan, mixed %s: %s ratio %.6f\n", mixed ? "in" : "out", t.name.c_str(), t.ratio);
     }
   }
@@ -1899,10 +1904,10 @@ void register_calibration_kinds(Registry& r) {
                 pass("c", gpu::PassKind::Compute, {use(SlotRef::own(1), R, kC), use(SlotRef::own(2), W, kC)}),
                 pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(2), R, kC), use(SlotRef::output(), W, kC)})};
     for (std::size_t t = 0; t < 3; ++t) {
-      f.passes[t].cost = Cost{1'000'000, 10'000'000, {}};
+      f.passes[t].cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{10'000'000'000}, {}};
       f.passes[t].cut = CutAxis{"items", 8, std::nullopt};
     }
-    f.passes[3].cost = Cost{1'000'000, 0, {}};
+    f.passes[3].cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
     return f;
   });
   three.exec.record = [](RecordContext& c) {
@@ -1924,7 +1929,7 @@ void register_calibration_kinds(Registry& r) {
   Implementation deep = impl("t.deep", "t.deep", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
     f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
-    f.passes[0].cost = Cost{1'000'000, 0, {}};
+    f.passes[0].cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
     f.passes[0].cost->dispatches = 3;
     return f;
   });

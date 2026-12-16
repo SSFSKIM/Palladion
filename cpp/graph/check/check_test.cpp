@@ -565,7 +565,7 @@ TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
     ASSERT_TRUE(e.ok) << name << ": " << (e.lines.empty() ? "" : e.lines[0]);
     EXPECT_EQ(e.fit.provenance, Cost::Provenance::Calibrated) << name << ": " << e.fit.refusal;
     for (const TermRecovery& t : e.terms) {
-      EXPECT_EQ(t.final_ps, std::uint64_t(std::ceil(t.truth_ps * 1.10 - 1e-9))) << name << " " << t.name;
+      EXPECT_EQ(t.final_fs, std::uint64_t(t.truth_ps * 1100)) << name << " " << t.name;
       std::printf("calibrate-filter plan %s noise-free %s: ratio %.6f (asserted: exactly ceil(truth x 1.10))\n", name.c_str(),
                   t.name.c_str(), t.ratio);
     }

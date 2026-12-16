@@ -153,8 +153,8 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
       if (u.accumulate) o += "/acc";
     }
     if (p.cost) {
-      o += " cost " + std::to_string(p.cost->fixed_ps) + "+" + std::to_string(p.cost->unit_ps) + "/unit";
-      for (const auto& [count, ps] : p.cost->counts) o += "+" + std::to_string(ps) + "/" + count;
+      o += " cost fs " + std::to_string(p.cost->fixed.value) + "+" + std::to_string(p.cost->unit.value) + "/unit";
+      for (const auto& [count, price] : p.cost->counts) o += "+" + std::to_string(price.value) + "/" + count;
       if (p.cost->dispatches != 1) o += " x" + std::to_string(p.cost->dispatches) + " dispatches";  // only where not 1
       // A Calibrated Cost's swept ranges, its run range and its provisional figure (none on a Provisional one).
       for (const Cost::Range& r : p.cost->swept)
@@ -162,9 +162,9 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
       if (p.cost->swept_run)
         o += " swept run[" + std::to_string(p.cost->swept_run->min) + "," + std::to_string(p.cost->swept_run->max) + "]";
       if (p.cost->provisional) {
-        o += " provisional " + std::to_string(p.cost->provisional->fixed_ps) + "+" +
-             std::to_string(p.cost->provisional->unit_ps) + "/unit";
-        for (const auto& [count, ps] : p.cost->provisional->counts) o += "+" + std::to_string(ps) + "/" + count;
+        o += " provisional fs " + std::to_string(p.cost->provisional->fixed.value) + "+" +
+             std::to_string(p.cost->provisional->unit.value) + "/unit";
+        for (const auto& [count, price] : p.cost->provisional->counts) o += "+" + std::to_string(price.value) + "/" + count;
       }
     }
     if (p.cut) {
@@ -299,7 +299,7 @@ std::string check_swept(const Cost& c) {
   if (c.swept_run->min > c.swept_run->max) return " has a swept run range whose minimum is above its maximum";
   if (!c.provisional) return " is Calibrated with no provisional figure (Cost::provisional)";
   std::set<std::string> terms{"fixed", "unit"};
-  for (const auto& [count, ps] : c.counts) terms.insert(count);
+  for (const auto& [count, price] : c.counts) terms.insert(count);
   std::set<std::string> ranged;
   for (const Cost::Range& r : c.swept) {
     if (!terms.count(r.term)) return " has a swept range for term '" + r.term + "', which its Cost does not have";
@@ -307,20 +307,20 @@ std::string check_swept(const Cost& c) {
     if (r.min > r.max) return " has a swept range for term '" + r.term + "' whose minimum is above its maximum";
   }
   if (!ranged.count("fixed")) return " is Calibrated and charges term 'fixed', which has no swept range";
-  if (c.unit_ps && !ranged.count("unit")) return " is Calibrated and charges term 'unit', which has no swept range";
-  for (const auto& [count, ps] : c.counts)
-    if (ps && !ranged.count(count))
+  if (c.unit.value && !ranged.count("unit")) return " is Calibrated and charges term 'unit', which has no swept range";
+  for (const auto& [count, price] : c.counts)
+    if (price.value && !ranged.count(count))
       return " is Calibrated and charges term '" + count + "', which has no swept range";
   // The provisional figure is the row's own bound for its class (plain data: nothing ties it to another form's figures);
   // only its terms are checked, against the Cost's: the same counts, each once.
   std::set<std::string> named;
-  for (const auto& [count, ps] : c.provisional->counts) {
+  for (const auto& [count, price] : c.provisional->counts) {
     if (count.empty() || !named.insert(count).second)
       return " names work count '" + count + "' in its provisional figure twice or empty";
     if (!terms.count(count) || count == "fixed" || count == "unit")
       return " names work count '" + count + "' in its provisional figure, which its Cost does not count";
   }
-  for (const auto& [count, ps] : c.counts)
+  for (const auto& [count, price] : c.counts)
     if (!named.count(count)) return " leaves work count '" + count + "' out of its provisional figure";
   return {};
 }
@@ -337,7 +337,7 @@ std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
     const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "'";
     if (pt.cost) {
       std::set<std::string> named;
-      for (const auto& [count, ps] : pt.cost->counts)
+      for (const auto& [count, price] : pt.cost->counts)
         if (count.empty() || !named.insert(count).second)
           return where + " names work count '" + count + "' in its estimate twice or empty";
       if (pt.cost->dispatches == 0)

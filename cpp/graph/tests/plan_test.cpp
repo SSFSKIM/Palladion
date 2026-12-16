@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <type_traits>
 
 #include "support.h"
 
@@ -1496,15 +1497,23 @@ struct Costed {
   }
 };
 
+// Old positional rows in picoseconds must fail to compile, not silently charge a thousandth of their price.
+template <class Row>
+concept TakesUntaggedPrices =
+    requires { Row{1, 2, {}}; } || requires { Row{.fixed = 1}; } || requires { Row{.unit = 1}; } ||
+    requires { Row{.counts = {{"px", 1}}}; } || requires { Row{{1}, {2}, {}}; } ||
+    std::is_constructible_v<typename decltype(Row::counts)::value_type, std::string, std::uint64_t>;
+static_assert(!TakesUntaggedPrices<Cost> && !TakesUntaggedPrices<Cost::Terms>);
+
 Cost tint_cost(Cost::Provenance prov) {
-  Cost c{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+  Cost c{Cost::Fs{1'000'000'000}, Cost::Fs{1'000'000'000}, {}};  // 1 us and 1 us a row
   c.provenance = prov;
   // A Calibrated Cost carries its swept ranges, run range and provisional figure (check_swept): here every chunk of
   // the 64 rows is inside them, and the provisional figure is the row's own.
   if (prov == Cost::Provenance::Calibrated) {
     c.swept = {{"fixed", 1, 1}, {"unit", 1, 64}};
     c.swept_run = Cost::RunRange{1, 64};
-    c.provisional = Cost::Terms{1'000'000, 1'000'000, {}};
+    c.provisional = Cost::Terms{Cost::Fs{1'000'000'000}, Cost::Fs{1'000'000'000}, {}};
   }
   return c;
 }
@@ -1512,11 +1521,11 @@ Cost tint_cost(Cost::Provenance prov) {
 /// t.tint's Calibrated row at 1 us and 1 ns a row, swept over `unit` rows a chunk, its provisional figure 1 us and
 /// 1 us a row.
 Cost ranged_tint(std::uint64_t unit_min, std::uint64_t unit_max) {
-  Cost c{1'000'000, 1'000, {}};
+  Cost c{Cost::Fs{1'000'000'000}, Cost::Fs{1'000'000}, {}};
   c.provenance = Cost::Provenance::Calibrated;
   c.swept = {{"fixed", 1, 1}, {"unit", unit_min, unit_max}};
   c.swept_run = Cost::RunRange{1, 36};
-  c.provisional = Cost::Terms{1'000'000, 1'000'000, {}};
+  c.provisional = Cost::Terms{Cost::Fs{1'000'000'000}, Cost::Fs{1'000'000'000}, {}};
   return c;
 }
 
@@ -1561,10 +1570,10 @@ TEST(CostProvenance, ProvenanceMovesNoPrintHashOrCut) {
   const Costed calibrated(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated), {{"dispatch_ns", 20'000}});
   ASSERT_TRUE(provisional.p.plan && calibrated.p.plan) << provisional.p.error << calibrated.p.error;
   std::string want = provisional.p.plan->print();
-  const std::string cost = " cost 1000000+1000000/unit";
+  const std::string cost = " cost fs 1000000000+1000000000/unit";
   const std::size_t at = want.find(cost);
   ASSERT_NE(at, std::string::npos) << want;
-  want.insert(at + cost.size(), " swept fixed[1,1] swept unit[1,64] swept run[1,64] provisional 1000000+1000000/unit");
+  want.insert(at + cost.size(), " swept fixed[1,1] swept unit[1,64] swept run[1,64] provisional fs 1000000000+1000000000/unit");
   EXPECT_EQ(calibrated.p.plan->print(), want);
   EXPECT_NE(provisional.p.plan->hash(), calibrated.p.plan->hash()) << "the ranges and the provisional figure enter it";
   ASSERT_TRUE(provisional.in.instance && calibrated.in.instance) << provisional.in.error << calibrated.in.error;
@@ -1665,16 +1674,16 @@ TEST(CostRanges, AFixedMinimumAboveOneClampsTheChunkNotTheDispatch) {
   PassCut c;
   c.axis = PassCut::Axis::Rows;
   c.extent = 64;
-  c.fixed_ps = 5'000'000'000;
-  c.unit_ps = 1'000;
+  c.fixed = Cost::Fs{5'000'000'000'000};
+  c.unit = Cost::Fs{1'000'000};
   c.dispatches = 2;
   c.swept = {{true, 2, 2}, {true, 1, 64}};
-  c.provisional = PassCut::Provisional{5'000'000'000, 1'000, {}};
+  c.provisional = PassCut::Provisional{Cost::Fs{5'000'000'000'000}, Cost::Fs{1'000'000}, {}};
   EXPECT_EQ(c.at(64), 10'000'064'000u);
   EXPECT_EQ(c.single(64), 5'000'064'000u);
   EXPECT_EQ(c.single(1), 5'000'001'000u);
   Cost x = ranged_tint(1, 64);
-  x.fixed_ps = 5'000'000'000;
+  x.fixed = Cost::Fs{5'000'000'000'000};
   x.dispatches = 2;
   x.swept = {{"fixed", 2, 2}, {"unit", 1, 64}};
   const Costed costed(DeviceClass::AppleTile, x);
@@ -1717,14 +1726,15 @@ TEST(CostRanges, TheEstimateNeverDecreasesAcrossARangesEdges) {
   PassCut c;
   c.axis = PassCut::Axis::Rows;
   c.extent = 1'000;
-  c.fixed_ps = 100;
-  c.unit_ps = 10;
-  c.terms = {{7, 1'000'000, 50, false}, {3, 40, 40, true}};
+  c.fixed = Cost::Fs{100'000};
+  c.unit = Cost::Fs{10'000};
+  c.terms = {{Cost::Fs{7'000}, 1'000'000, 50, false}, {Cost::Fs{3'000}, 40, 40, true}};
   c.swept = {{true, 1, 2}, {true, 5, 20}, {true, 300, 600}, {true, 10, 30}};
-  c.provisional = PassCut::Provisional{1'000, 100, {{50, 1'000'000, 50, false}, {0, 40, 40, true}}};
+  c.provisional = PassCut::Provisional{Cost::Fs{1'000'000}, Cost::Fs{100'000},
+                                       {{Cost::Fs{50'000}, 1'000'000, 50, false}, {{}, 40, 40, true}}};
   // Inside (depth at 20): the row, each term below its minimum taken at it.
   PassCut in = c;
-  in.terms[1] = {3, 20, 20, true};
+  in.terms[1] = {Cost::Fs{3'000}, 20, 20, true};
   EXPECT_FALSE(in.fit(6).outside);
   EXPECT_EQ(in.at(6), 100 + 10 * 6 + 7 * 300 + 3 * 20);
   EXPECT_EQ(in.at(1), 100 + 10 * 5 + 7 * 300 + 3 * 20) << "unit 1 and the count's 50 taken at 5 and 300";
@@ -1785,10 +1795,10 @@ TEST(CostRanges, EachRegistrationDefectIsRefusedByName) {
   x.swept = {{"unit", 1, 16}};
   refused(x, "is Calibrated and charges term 'fixed', which has no swept range");
   x = ranged_tint(1, 16);
-  x.provisional->counts = {{"taps", 1}};
+  x.provisional->counts = {{"taps", Cost::Fs{1000}}};
   refused(x, "names work count 'taps' in its provisional figure, which its Cost does not count");
   x = ranged_tint(1, 16);
-  x.counts = {{"texels", 1}};
+  x.counts = {{"texels", Cost::Fs{1000}}};
   x.swept.push_back({"texels", 1, 1'000'000});
   refused(x, "leaves work count 'texels' out of its provisional figure");
   Cost p = tint_cost(Cost::Provenance::Provisional);
@@ -1798,7 +1808,7 @@ TEST(CostRanges, EachRegistrationDefectIsRefusedByName) {
   p.swept_run = Cost::RunRange{1, 36};
   refused(p, "is Provisional and carries a swept run range (Cost::swept_run)");
   p = tint_cost(Cost::Provenance::Provisional);
-  p.provisional = Cost::Terms{1, 1, {}};
+  p.provisional = Cost::Terms{Cost::Fs{1'000}, Cost::Fs{1'000}, {}};
   refused(p, "is Provisional and carries a provisional figure (Cost::provisional)");
 }
 
