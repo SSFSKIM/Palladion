@@ -72,7 +72,9 @@ struct Sequence {
     ASSERT_FALSE(want.read_base || want.published || want.gathers);
     if (kernels) {
       ASSERT_EQ(want.y5.size(), size_t(all.width)*all.height*4);
+      ASSERT_EQ(got.y5.size(), want.y5.size());
       if (!p) baseline = want.y5;
+      ASSERT_EQ(baseline.size(), want.y5.size());
       for (size_t i = 0; i < want.y5.size(); ++i) {
         if (baseline[i] == want.y5[i]) continue;
         if (i % 4 < 2) different_colour = true;
@@ -122,38 +124,38 @@ void exercise(gpu::Device* dev) {
     auto evicted = runner->run(nullptr, nullptr, nullptr);
     ASSERT_TRUE(evicted.published && !evicted.read_base);
   }
-  s.step(a, Route::Fresh);
+  ASSERT_NO_FATAL_FAILURE(s.step(a, Route::Fresh));
   auto color = a;
   color.list.draws.back().color = {.2f,.2f,0,.25f};
-  s.step(color, Route::Repaint);
+  ASSERT_NO_FATAL_FAILURE(s.step(color, Route::Repaint));
   auto b = a;
   b.list.draws.back().transform = Affine::translate(160.125f, 8.5f);
-  s.step(b, Route::Local);
+  ASSERT_NO_FATAL_FAILURE(s.step(b, Route::Local));
   auto c = a;
   c.list.draws.back().transform = Affine::translate(-.125f, 3.999f);
-  s.step(c, Route::Local);
+  ASSERT_NO_FATAL_FAILURE(s.step(c, Route::Local));
   auto edge = a;
   edge.list.draws.back().transform = Affine::translate(385.5f, -.25f);
-  s.step(edge, Route::Local);  // bit 31, cropped right edge
+  ASSERT_NO_FATAL_FAILURE(s.step(edge, Route::Local));  // bit 31, cropped right edge
   edge.list.draws.back().transform.f = 32.375f;
-  s.step(edge, Route::Local);  // last pixel row and overlap with far
-  s.step(b, Route::Local);
-  s.step(a, Route::Same);
+  ASSERT_NO_FATAL_FAILURE(s.step(edge, Route::Local));  // last pixel row and overlap with far
+  ASSERT_NO_FATAL_FAILURE(s.step(b, Route::Local));
+  ASSERT_NO_FATAL_FAILURE(s.step(a, Route::Same));
   auto off = a;
   off.list.draws.back().transform.e = 500;
-  s.step(off, Route::Local);
+  ASSERT_NO_FATAL_FAILURE(s.step(off, Route::Local));
   ASSERT_GT(s.clears, 0u);
   ASSERT_EQ(s.overrides, 7u);
   EXPECT_FALSE(decide(a, s.pinned, b, 3));
-  s.step(a, Route::Fresh, true);
+  ASSERT_NO_FATAL_FAILURE(s.step(a, Route::Fresh, true));
   auto zero = a;
   zero.list.draws.back().color = {};
-  s.step(zero, Route::Fresh);
-  s.step(a, Route::Fresh);
+  ASSERT_NO_FATAL_FAILURE(s.step(zero, Route::Fresh));
+  ASSERT_NO_FATAL_FAILURE(s.step(a, Route::Fresh));
   auto pan = a;
   pan.camera = Affine::translate(.125f, 1);
   for (auto& draw : pan.list.draws) draw.transform = pan.camera * draw.transform;
-  s.step(pan, Route::Fresh);
+  ASSERT_NO_FATAL_FAILURE(s.step(pan, Route::Fresh));
   if (s.kernels) {
     EXPECT_TRUE(s.different_colour && s.different_points) << "vacuous Y5 oracle";
     std::printf("checked %zu raw Y5 words, %zu patches, %zu clears\n", s.compared, s.overrides, s.clears);
