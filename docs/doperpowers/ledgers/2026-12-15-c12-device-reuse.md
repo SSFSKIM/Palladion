@@ -449,3 +449,52 @@ tail tickets count against the saved work. A new shading rule that
 depends on the visible lanes after opaque rejection would also need
 to account for those lanes changing between steps. A fresh fallback
 must use the same shading semantics as a successful attempt.
+
+### From immutable frame description to both decoded files
+
+Private `24e70bcb4`, using incremental
+producer `6bf4d6202`. Same physics-order input packages and settings
+as above. Every position in 612–629 changes. Each run delivers its
+own original and revision as three closed six-frame parts per file,
+one encoder per span. The seed captures digests of its actual tight
+encoder inputs. Its opened scene expires before the revision. The
+revision opens only the edited scene, verifies all six old pictures
+in each part before using any of them and uses the current Worker
+description, not two full snapshots. Its book checks the original
+description key, view and 3D content; a changed background therefore
+cannot inherit the previous one. The fixture requires every proof to
+succeed, not a fallback. There is no pick reuse. After both files close,
+reopen each original or edited package independently through the legacy
+evaluator and densely redraw every frame. Match each decoded frame
+SHA-256 in order, count, PTS, tags and remuxed packet hashes.
+
+Validated software Vulkan (Mesa 25.3.6); two trace classes also passed
+the RGBA graph and accounting checks without pixels. Same per-frame
+dirty counts as the independent CPU replay. Total 10,016 headers
+directly, down from 145,800 **before** packing in the previous
+full-grid builder (not a further reduction in final readback).
+299,543 segments and 150,044 bytes of gathered subsets remain. Seed
+book uses 63,720 bytes of 4 MiB, plus 288 bytes of backgrounds and
+576 bytes each of keys and staged hashes. No new claim on total memory.
+
+| Layout | Seed readback | Edit readback | Edit decoded | Pipe per file | Old parts on disk |
+|---|---:|---:|---:|---:|---:|
+| RGBA8 | 149,299,200 | 10,256,384 | 149,299,200 | 149,299,200 | 2,508,582 |
+| NV12 | 55,987,200 | 3,846,144 | 55,987,200 | 55,987,200 | 2,082,725 |
+
+New readback fell 93.1% on the revision compared with dense, but
+every cut was decoded and re-encoded. The scene proof alone cannot
+save that work. Keep the cold cost and both file closes in any
+matched time comparison. No production latency or device bandwidth
+inference. The raw decoded SHA-256 differed from the explicit
+staging-layout digest in both formats, so keep both.
+
+The first import at `81b121ca5` inadvertently changed the existing
+planner's decision for transparent draws with a pinned recipe and
+for paint-only changes without a recipe. Keep those controls intact;
+`24e70bcb4` isolates the new sources by namespace, behind a private
+build option. The CPU and both trace checks for the first case and
+the sparse plan suite including the second pass again. Both layout
+pairs still matched the earlier full decoded staging hashes. See
+`cpp/media/tests/sparse/{SCREEN,RECEIPT}.md` at the new pin for
+reproduction and the distinction from C11's proposed native job.
