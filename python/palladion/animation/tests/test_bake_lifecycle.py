@@ -99,6 +99,17 @@ def _actors(p, c, name):
     return actors, {"a": a, "b": b, "d": d}, change, push
 
 
+def _counter(right):
+    hits = 0
+
+    def tick(m, dt):
+        nonlocal hits
+        hits += 1
+        m.shift(right * (hits / 32 + dt))
+
+    return tick
+
+
 def _record():
     sys.path.insert(0, str(HERE.parents[4] / "tests/parity/generators"))
     import updater_calls as u
@@ -124,14 +135,14 @@ def _record():
         cases[name] = {key: [[round(float(v), 12) for v in row] if row[-1] else None
                              for phase, row in zip(u.R["phase"], rows, strict=True) if phase == "frame"]
                        for key, rows in u.R["rows"].items()}
-    for name in ("line", "item", "line_resume", "item_resume"):
+    for name in ("line", "item", "line_resume", "item_resume", "stateful"):
         def family(scene):
             child = u.Dot()
             parent = u.VGroup(child)
-            child.add_updater(lambda m, dt: m.shift(u.RIGHT * dt))
+            child.add_updater(_counter(u.RIGHT) if name == "stateful" else lambda m, dt: m.shift(u.RIGHT * dt))
             u.watch({"c": child})
             scene.add(parent)
-            if name == "line":
+            if name in ("line", "stateful"):
                 parent.suspend_updating(recursive=False)
                 u.item(scene, "wait", 0.3)
             elif name == "item":
@@ -182,6 +193,18 @@ else:
         assert len(ev.frames) == len(want) + 1
         np.testing.assert_allclose([ev.prop("c", "translation", k)[0] for k in range(len(want))],
                                    want, rtol=0, atol=1e-9)
+
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    def test_a_suspended_parent_still_steps_a_members_counter(pld_ir, tmp_path, clock):
+        child = p.Dot()
+        child.node.key = "c"
+        parent = p.VGroup(child)
+        child.add_updater(_counter(c.RIGHT))
+        parent.suspend_updating(recursive=False)
+        sc = Scene(fps=FPS, frame_clock=clock)
+        sc.add(parent)
+        sc.timeline = Sequential(Wait(0.3))
+        compare_child(sc, "stateful", pld_ir, tmp_path)
 
     def test_scratch_stays_out_of_the_package(pld_ir):
         """A detached Dot helps find x; no node or resource from it crosses compiles."""
