@@ -212,6 +212,9 @@ void file_pair(Device& d,U height) {
             ASSERT_NO_FATAL_FAILURE(read_picture(d,pq::fresh(builder,sequence[i]->list),dense));
             const auto src = dense->bytes();
             ASSERT_EQ(src.size(),bytes);
+            if (i!=0)
+                ASSERT_EQ(std::equal(src.begin(),src.end(),expected.begin()),i==4)
+                    << "expected a visible edit except on the final return, position " << i;
             if (i==2) {
                 if (revised) EXPECT_FALSE(std::equal(src.begin(),src.end(),previousMiddle.begin()));
                 else previousMiddle.assign(src.begin(),src.end());
