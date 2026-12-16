@@ -100,3 +100,42 @@ def test_morph_groups_skip_the_roots_parent_when_the_last_node_is_a_single_morph
 def test_morph_groups_find_a_pair_group_beside_a_final_single_morph() -> None:
     nodes = [(None, -1), ("m1.morph", 0), ("m1.morph.0", 1), ("m1.morph.1", 1), ("x", 0), ("m0.morph", 0)]
     assert adapter.morph_groups(_model(nodes)) == {1: [2, 3]}
+
+
+def _cases_by_pin():
+    """A generated case with no pinned item and one with a pin (the grammar's own samples)."""
+    import grammar
+    plain = pinned = None
+    for seed in range(1, 2000):
+        c = grammar.sample(seed)
+        if grammar.has_pin(c):
+            pinned = pinned or c
+        else:
+            plain = plain or c
+        if plain and pinned:
+            return plain, pinned
+    raise AssertionError("no pinned and unpinned pair in seeds 1-1999")
+
+
+def test_the_adapter_spells_on_the_translation_clock_unless_asked(monkeypatch) -> None:
+    import grammar
+    monkeypatch.setattr(adapter, "ST", {})  # no caller has set a clock: the adapter's default holds
+    plain, pinned = _cases_by_pin()
+    assert adapter.resolve_clock(plain) == "manim"  # a translated owner scene's clock
+    assert adapter.resolve_clock(pinned) == "exact"  # only the exact clock places a pin
+    assert "frame_clock='manim'" in grammar.sdk_text(plain, adapter.resolve_clock(plain))
+    adapter.set_clock("exact")
+    assert adapter.resolve_clock(plain) == "exact"
+    with pytest.raises(ValueError):
+        adapter.set_clock("Manim")
+
+
+def test_every_adapter_record_states_its_clock(monkeypatch) -> None:
+    monkeypatch.setattr(adapter, "ST", {})
+    plain, pinned = _cases_by_pin()
+    monkeypatch.setattr(adapter, "list_side", lambda case: adapter.classify(NotImplementedError("no"), "compile"))
+    assert [adapter._child((c, "list"))["clock"] for c in (plain, pinned)] == ["manim", "exact"]
+    monkeypatch.setattr(adapter, "list_side", lambda case: time.sleep(5))
+    monkeypatch.setattr(adapter, "TIMEOUT", 0.2)
+    r = adapter._child((plain, "list"))
+    assert (r["sdk"], r["clock"]) == ("harness", "manim")

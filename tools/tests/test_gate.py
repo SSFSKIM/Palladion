@@ -458,13 +458,15 @@ def test_a_gate_run_niced_sends_its_compiles_to_a_niced_server_and_fails_a_timed
     assert (seen[0] != seen[10]) == (levels[0] != levels[10])
 
 
-def test_the_preflight_finds_the_install_for_the_runs_lock(tmp_path):
+def test_the_preflight_finds_the_install_for_the_runs_lock(tmp_path, monkeypatch):
     """The remote half of the check before a machine's first job, run here in a shell."""
     import sys
     sys.path.insert(0, str(REPO / "tools/lib"))
     import gate as gate_mod
     home = tmp_path / "home"
     (home / ".local/share/palladion-deps/linux-x86_64/abc123").mkdir(parents=True)
+    # The fake machine's own boot id, so the answer does not depend on whether this host has one.
+    monkeypatch.setattr(gate_mod, "BOOT_ID", "$HOME/boot_id")
     cmd = gate_mod.preflight_command("abc123")
 
     def probe(**env):
@@ -474,9 +476,11 @@ def test_the_preflight_finds_the_install_for_the_runs_lock(tmp_path):
 
     lines = probe()
     assert len(lines[0].split()) >= 4 and lines[1:] == []  # the directory, but no published install
+    (home / "boot_id").write_text("b-1\n")
+    assert probe()[1:] == ["boot b-1"]
     (home / ".local/share/palladion-deps/linux-x86_64/abc123/env.sh").write_text("")
-    assert probe()[1:] == ["install-ok"]
-    assert probe(PALLADION_DEPS=str(tmp_path / "elsewhere"))[1:] == []
+    assert probe()[1:] == ["install-ok", "boot b-1"]
+    assert probe(PALLADION_DEPS=str(tmp_path / "elsewhere"))[1:] == ["boot b-1"]
     with pytest.raises(SystemExit):
         gate_mod.preflight_command("abc; rm -rf ~")
 

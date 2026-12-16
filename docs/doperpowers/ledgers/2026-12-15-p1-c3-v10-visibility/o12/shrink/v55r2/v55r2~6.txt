@@ -1,0 +1,2 @@
+case v55r2~6 row unknown:frame-count frames rel 24 sdk 23 segs [((0, 4), (0, 3)), ((4, 9), (3, 8)), ((9, 14), (8, 13)), ((14, 24), (13, 23))]
+steps [['add', 0, 0], ['play', 0, 4], ['wait', 4, 9], ['play', 9, 14], ['wait', 14, 24]]

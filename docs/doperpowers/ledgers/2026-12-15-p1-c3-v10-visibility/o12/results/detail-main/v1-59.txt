@@ -1,0 +1,10 @@
+case v1-59 row differs:presence frames rel 35 sdk 33 segs [((0, 4), (0, 3)), ((4, 25), (3, 23)), ((25, 35), (23, 33))]
+steps [['add', 0, 0], ['play', 0, 4], ['play', 4, 25], ['wait', 25, 35]]
+rel 1-1 sdk 1-1 (1 fr):
+   first BOX c 66.8px rel=[-0.247,+2.000,+1.237,+1.500] sdk=[+0.000,+2.000,+1.732,+1.500]
+   first BOX z 19.4px rel=[+2.072,+2.024,+0.016,+0.048] sdk=[+2.000,+2.040,+0.160,+0.080]
+rel 5-5 sdk 4-4 (1 fr):
+   first BOX g1 6.3px rel=[+1.031,-0.960,+0.098,+0.080] sdk=[+1.008,-0.960,+0.145,+0.080]
+rel 9-23 sdk 8-22 (15 fr):
+   first PRES rel-only=c sdk-only=
+   last  PRES rel-only=c sdk-only=

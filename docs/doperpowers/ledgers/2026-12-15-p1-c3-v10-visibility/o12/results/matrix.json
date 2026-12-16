@@ -1,0 +1,4426 @@
+{
+ "main": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v5-silent-c": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v5-m1b": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v5-morph-after-write": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v5-remove-head": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v11-silent": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v11-forms": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v11-errors": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v11-diagnostics": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v11-3d": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v12-transform": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v12-transform-gate": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v3-release-spans": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ },
+ "v3-scenelist-seam": {
+  "v1-6": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames; paint order on 180",
+   "max_px": 5.995204332975845e-14,
+   "over": 0,
+   "frames": [
+    243,
+    243
+   ],
+   "pres": 63,
+   "order": 180,
+   "stands": null
+  },
+  "v1-8": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 41 frames; frame count [63, 61]",
+   "max_px": 810.0,
+   "over": 40,
+   "frames": [
+    63,
+    61
+   ],
+   "pres": 41,
+   "order": 0,
+   "stands": null
+  },
+  "v1-13": {
+   "verdict": "visibly different",
+   "why": "67.50 px",
+   "max_px": 67.5,
+   "over": 38,
+   "frames": [
+    69,
+    69
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-15": {
+   "verdict": "visibly different",
+   "why": "29.75 px; frame count [31, 30]",
+   "max_px": 29.751068958412482,
+   "over": 15,
+   "frames": [
+    31,
+    30
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-19": {
+   "verdict": "visibly different",
+   "why": "810.00 px; frame count [295, 293]",
+   "max_px": 810.0,
+   "over": 221,
+   "frames": [
+    295,
+    293
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-25": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 101 frames; paint order on 225; frame count [328, 326]",
+   "max_px": 810.0,
+   "over": 171,
+   "frames": [
+    328,
+    326
+   ],
+   "pres": 101,
+   "order": 225,
+   "stands": null
+  },
+  "v1-30": {
+   "verdict": "visibly different",
+   "why": "810.00 px; presence on 401 frames; paint order on 77; frame count [480, 478]",
+   "max_px": 810.0,
+   "over": 368,
+   "frames": [
+    480,
+    478
+   ],
+   "pres": 401,
+   "order": 77,
+   "stands": null
+  },
+  "v1-35": {
+   "verdict": "visibly different",
+   "why": "presence on 63 frames",
+   "max_px": 4.796163466380676e-13,
+   "over": 0,
+   "frames": [
+    306,
+    306
+   ],
+   "pres": 63,
+   "order": 0,
+   "stands": null
+  },
+  "v1-55": {
+   "verdict": "visibly different",
+   "why": "5.46 px; presence on 45 frames; paint order on 40; frame count [88, 85]",
+   "max_px": 5.459737102702986,
+   "over": 15,
+   "frames": [
+    88,
+    85
+   ],
+   "pres": 45,
+   "order": 40,
+   "stands": null
+  },
+  "v1-57": {
+   "verdict": "visibly different",
+   "why": "21.60 px; frame count [78, 76]",
+   "max_px": 21.60000000000002,
+   "over": 62,
+   "frames": [
+    78,
+    76
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-59": {
+   "verdict": "visibly different",
+   "why": "66.81 px; presence on 15 frames; frame count [35, 33]",
+   "max_px": 66.80767400622808,
+   "over": 2,
+   "frames": [
+    35,
+    33
+   ],
+   "pres": 15,
+   "order": 0,
+   "stands": null
+  },
+  "v1-60": {
+   "verdict": "visibly different",
+   "why": "270.00 px; frame count [124, 121]",
+   "max_px": 270.0,
+   "over": 84,
+   "frames": [
+    124,
+    121
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-12": {
+   "verdict": "within tolerance",
+   "why": "frame count [92, 91]",
+   "max_px": 3.747002708109903e-15,
+   "over": 0,
+   "frames": [
+    92,
+    91
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-40": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 2.9976021664879227e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "v1-41": {
+   "verdict": "within tolerance",
+   "why": "frame count [54, 53]",
+   "max_px": 1.4988010832439613e-14,
+   "over": 0,
+   "frames": [
+    54,
+    53
+   ],
+   "pres": 0,
+   "order": 0,
+   "stands": null
+  },
+  "hA-readd": {
+   "detail": "case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]",
+   "lines": 5,
+   "px": 675.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-source": {
+   "detail": "case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hA-target": {
+   "detail": "case hA-target row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 8,
+   "px": 810.0,
+   "pres": false,
+   "order": false
+  },
+  "hB-10fps": {
+   "detail": "case hB-10fps row differs:presence frames rel 21 sdk 20 segs [((0, 1), (0, 0)), ((1, 11), (0, 10)), ((11, 21), (10, 20))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hB-60fps": {
+   "detail": "case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hD-animationgroup": {
+   "detail": "case hD-animationgroup row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hD-laggedstartmap": {
+   "detail": "case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": false,
+   "order": true
+  },
+  "hE-fadetransform": {
+   "detail": "case hE-fadetransform row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hE-rt": {
+   "detail": "case hE-rt row differs:presence frames rel 30 sdk 30 segs [((0, 30), (0, 30))]",
+   "lines": 5,
+   "px": 0.0,
+   "pres": true,
+   "order": false
+  },
+  "hF-bare": {
+   "detail": "case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-changespeed": {
+   "detail": "case hF-changespeed row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later-cs": {
+   "detail": "case hF-written-later-cs row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hF-written-later": {
+   "detail": "case hF-written-later row equal frames rel 28 sdk 28 segs [((0, 28), (0, 28))]",
+   "lines": 2,
+   "px": 0.0,
+   "pres": false,
+   "order": false
+  },
+  "hS-animate-fadeout": {
+   "detail": "case hS-animate-fadeout row equal frames rel 69 sdk 69 segs [((0, 69), (0, 69))]",
+   "lines": 7,
+   "px": 67.5,
+   "pres": false,
+   "order": false
+  },
+  "hS-write-fadein": {
+   "detail": "case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]",
+   "lines": 5,
+   "px": 21.6,
+   "pres": false,
+   "order": false
+  },
+  "hT-shift": {
+   "detail": "case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]",
+   "lines": 5,
+   "px": 1.9,
+   "pres": false,
+   "order": false
+  },
+  "hT-write": {
+   "detail": "case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]",
+   "lines": 4,
+   "px": 66.8,
+   "pres": false,
+   "order": false
+  }
+ }
+}

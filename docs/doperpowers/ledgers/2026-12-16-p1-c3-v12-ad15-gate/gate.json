@@ -1,0 +1,111 @@
+{
+  "date_utc": "2026-12-16",
+  "decision": "Pass: persistent display, timing and end states. The S08 result binds 74b14c7aa only; this is not a result for a later V5 fix or a later integration.",
+  "gate": "74b14c7aa74707251cd392b237aab2001e7d277e",
+  "morph_after_write": "4bd7160852e2d909cd978aea4e390c43b118b94e",
+  "render": {
+    "host": "palladion-l4",
+    "device": "NVIDIA L4",
+    "driver": "615.71.10",
+    "cold_release_utc": [
+      "13:46:02",
+      "13:54:01"
+    ],
+    "render_utc": [
+      "13:55:49",
+      "13:56:06"
+    ],
+    "order": [
+      "display",
+      "elastic"
+    ],
+    "arguments": "--encode --sink readback --preset preview --size 1920x1080 --no-cache",
+    "codec": "FFV1"
+  },
+  "encode": {
+    "format": "1920x1080, 30/1 fps, start 0, H.264 yuv420p",
+    "tool": "PyAV 19.0.2, libavcodec 63.1.102, libx264",
+    "options": "preset medium, crf 23, threads 6, sliced-threads=1:slices=6",
+    "inputs": "The owner MP4 was already encoded. Encoded the two FFV1 outputs and the Cairo display RGB reference."
+  },
+  "residual_test": "Before encoding: in either direction count a pixel if any RGB channel lies more than 48 codes beyond the other image's min/max at that pixel and its four axial neighbours. A displacement canary is clean at 1 px and detected at 2 px; this is not a proof of point correspondence.",
+  "display": {
+    "frames": 120,
+    "reference": "Manim CE 0.20.1, Cairo RGB",
+    "sha256": {
+      "display.mkv": "7e2eba58ffe049fedd77089bd2ccfa1da680efdc66e60169c9f6461d45594de3",
+      "display-reference.mp4": "29fa961857406daea389fef6281a599c2f8ec761e00be7c96d032084f2cd5a54",
+      "display.mp4": "2821391f30ccaea3c86d06383632f6e51ce1a570e31b0731370f58826f0bb28a"
+    },
+    "frames_flagged": 0,
+    "worst_pixels": 0,
+    "post_write_points": {
+      "frames": 90,
+      "max_abs": 4.440892098500626e-16
+    },
+    "finediff2": "No time-local difference."
+  },
+  "elastic": {
+    "scene": "S08_ElasticInelastic",
+    "frames": 1274,
+    "reference": "Owner H.264 MP4 decoded to RGB",
+    "sha256": {
+      "elastic.mkv": "a3df6c713ce9f5d43465e23dfd1bd0e017a569b5b5719fb32c8731c919dc5b96",
+      "owner.mp4": "f229b8a29746cbccfbd7654526747bb6ff0a2bb92d07779f981e2a89e5f0bc7d",
+      "elastic.mp4": "b97387a30fd7d555365af6a8fe9bb9927b4ea1637eff74e548b4aa52570dc630"
+    },
+    "frames_flagged": 1274,
+    "range_inclusive": [
+      0,
+      1273
+    ],
+    "worst": {
+      "frame": 12,
+      "pixels": 50640,
+      "xyxy": [
+        200,
+        28,
+        1662,
+        1004
+      ]
+    },
+    "transform_windows_inclusive": [
+      {
+        "play": "k1",
+        "frames": [
+          502,
+          556
+        ],
+        "worst_frame": 524,
+        "pixels": 33915
+      },
+      {
+        "play": "k2",
+        "frames": [
+          649,
+          709
+        ],
+        "worst_frame": 680,
+        "pixels": 33959
+      },
+      {
+        "play": "k3",
+        "frames": [
+          967,
+          1033
+        ],
+        "worst_frame": 1006,
+        "pixels": 34059
+      }
+    ],
+    "finediff2": "Owner session: matching timing, easing, transform starts and ends. Static Text face (Latin Modern vs Noto Serif, #444) and colon spacing (#453); different intermediate digit contours."
+  },
+  "glyph_split": {
+    "sdk": "7719690c99d36fe0ef4f685560f83b642e5655e7",
+    "pld_ir": "23013cf2a5a1bfe9dec6c82669b7e592342f5256",
+    "scope": "The S08 package under test was built at the gate SHA. The controlled same-outline experiment uses the SDK SHA above. cpp and rust are identical at all three revisions.",
+    "points": "Given the same dvisvgm cubics, all 18,976 interpolated points match to 8.881784197001252e-16 across three transforms at three quarter steps, frame 524, frame 680 and frames 1000–1008. No V5 alignment change indicated.",
+    "fill": "All 51 package morph paths use NonZero, as does the release Camera (Cairo WINDING, 0). Switching to even-odd instead would change 16 pixels above threshold in the 9→1 at frame 524 and none at 1006–1008.",
+    "outline": "S08 digit 9 begins at a different point despite an aligned bounding-box difference under 0.003 px. In controlled A8 mask comparisons, replacing glyph inputs by the release outlines reduces 157 mismatched pixels to 0 at frame 524 for 9→1, and 4,474 to 0 over the three changing digits at 1000–1008. Matched masks are byte-identical. This isolates C1 K3 (Computer Modern Type 1 outlines); not a GPU result for that change."
+  }
+}
