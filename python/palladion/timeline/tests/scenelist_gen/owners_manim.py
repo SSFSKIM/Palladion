@@ -747,7 +747,7 @@ def same_line(s):
 def decided(s):
     """`a` replaced by `h = VGroup(q, w)`, then `q` by `u` in a play of its own, then a dot
     placed next to `g`, which holds `h` holding `u` by then."""
-    a, b, q, w = M.Square(), M.Circle(), M.Star(), M.Dot()
+    a, b, q, w = M.Square(), M.Circle(), M.Star(), M.Triangle()
     u = M.Square().shift(4 * M.RIGHT)
     dot = M.Dot().shift(3 * M.DOWN)
     h = M.VGroup(q, w)

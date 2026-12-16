@@ -767,7 +767,7 @@ def _replaced_by_a_group(call=None, decided: bool = False):
     a = Square()
     b = Circle()
     q = Star()
-    w = Dot()
+    w = Triangle()  # unfilled, as `a` is: a morph keeps one fill-to-stroke ratio
     u = Square().shift(4 * RIGHT)
     dot = Dot().shift(3 * DOWN)
     h = VGroup(q, w)
