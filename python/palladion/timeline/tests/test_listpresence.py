@@ -851,7 +851,7 @@ def test_a_layout_call_is_a_stop() -> None:
     assert "makes a layout call, which the model does not follow" in (LP._unported(anim) or "")
 
 
-@pytest.mark.parametrize("name, stop", [("own0483", "the model stops: "), ("own0789", "two edits with no proven order")])
+@pytest.mark.parametrize("name, stop", [("own0013", "the model stops: "), ("own0789", "two edits with no proven order")])
 def test_where_manim_raises_or_two_edits_have_no_proven_order_the_model_stops(name, stop, request) -> None:
     if name == "own0789":  # the windows route's: the solve orders it (`test_solved_twins`)
         request.getfixturevalue("windows_route")

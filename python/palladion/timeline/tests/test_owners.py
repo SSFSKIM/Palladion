@@ -2211,9 +2211,9 @@ _UNDER_PARALLEL = pytest.mark.xfail(strict=True, raises=O.ModelStopped, reason=(
     "padding guard: an alignment under a Parallel records at family level (PARALLEL_PRICE)"))
 
 
-@pytest.mark.parametrize("name", [pytest.param("gen0183", marks=_UNDER_PARALLEL), "own0311", "gen0362"])
+@pytest.mark.parametrize("name", [pytest.param("gen0183", marks=_UNDER_PARALLEL), "own0311", "own0549"])
 def test_a_recorded_animation_group_with_its_defaults_is_timed(name, tmp_path):
-    """A Succession (gen0183), a LaggedStart (own0311) and an AnimationGroup (gen0362),
+    """A Succession (gen0183), a LaggedStart (own0311) and an AnimationGroup (own0549),
     each with its defaults, inside a Parallel as recorded: the windows order them (the
     allow-list covers them, as the check against the solve did), and the scene builds,
     as it did before the narrowing."""
@@ -3504,17 +3504,16 @@ def test_p1_2_a_replacement_inside_a_group_the_matching_plays_builds_and_draws_m
 
 
 # A remedied generated scene that a named limit of the SDK elsewhere refuses, with that
-# refusal's words: every other remedy builds as worded.
+# refusal's words: every other remedy builds as worded. own0081, own0173 and own0844 left it with
+# C3 V3's clean-up refusal (a later member of a Succession's play playing what a remover took off),
+# which refuses them before any remedy.
 _MET = "and Manim's alignment in that play can change the members of"
 BLOCKED: dict[str, str] = {
-    # V5's morph of a star into a dot whose fill and stroke opacities keep no one ratio
-    "own0081": "whose node opacities differ when it starts, or are not proved equal",
     # an alignment met in its play by another animation of either side's family (`scenelist._never_edits`
     # aside) records its held side's family, and a matching its parts' (`scenelist._guard`); a later step
     # through one stops the model
     "gen0158": _MET,
     "gen0372": _MET,
-    "own0173": _MET,
     "own0223": _MET,
     "own0446": _MET,
     "own0457": _MET,
@@ -3522,7 +3521,6 @@ BLOCKED: dict[str, str] = {
     "own0644": _MET,
     "own0687": _MET,
     "own0827": _MET,
-    "own0844": _MET,
     "own0868": _MET,
     "own0893": _MET,
 }

@@ -268,8 +268,9 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 
 # The recorded cases the solve decides where the tree's windows did not (the census's six); a
 # change shows here as a diff. gen0204 left the set with trunk's 544194cd0 (Scene.remove before
-# the timeline takes off by identity at the top level), which decides it on the windows route too.
-NEWLY_DECIDED = {"gen0079", "own0120", "own0348", "own0577", "own0863", "own0890"}
+# the timeline takes off by identity at the top level), which decides it on the windows route too;
+# own0863 left it with C3 V3's clean-up refusal, which refuses it on both routes.
+NEWLY_DECIDED = {"gen0079", "own0120", "own0348", "own0577", "own0890"}
 # Decided cases whose model's-arm wire the engine rejects on the solved route (as
 # `PROVISIONAL`): none since stage B' writes one rank step per solved frame (own0120's two rank
 # steps of one node solve to one frame: `test_rank_steps_of_one_node_on_one_solved_frame_are_one_step`).
@@ -410,11 +411,11 @@ def test_under_manims_frame_clock_a_rank_reads_no_solve(monkeypatch, needs_solve
 
 
 def test_a_rank_step_the_tree_leaves_unsettled_reads_the_solve_as_step_three_does(monkeypatch, needs_solver) -> None:
-    """gen0124 asks no order (its route is "none"), and a node's two rank steps fall at
+    """gen0036 asks no order (its route is "none"), and a node's two rank steps fall at
     instants the tree does not settle: the rank's frame reads the solve, through the step-3
     read's entry (`_read_solve`), and the end check re-solves the table and holds what was
     read (B3), the rank being the compile's first reader."""
-    case = LD.cases()["gen0124"]
+    case = LD.cases()["gen0036"]
     c, asks = _compiled_with(monkeypatch, LD.scene_of(case))
     assert c.order_route == "none" and c.model_frames() is None
     assert c.__dict__.get("_solved") is not None and asks == 2  # the rank's read, then the end check's

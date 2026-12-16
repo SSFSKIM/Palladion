@@ -28,9 +28,6 @@
  "own0581": {
   "refused": "ModelStopped"
  },
- "own0768": {
-  "refused": "ValueError"
- },
  "own0833": {
   "refused": "OrderRefused"
  },
