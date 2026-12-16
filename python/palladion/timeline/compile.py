@@ -1257,7 +1257,9 @@ class Compiler(PresenceMixin):
                 if any(id(w) in mine for w in ws) and nid in self.touched:
                     nodes.setdefault(nid, self.touched[nid][0])
             for n in list(nodes.values()):
-                if any(p != "z_index" for p in _followed(n)):
+                # a path's held points are left out: before the warp held them they followed the
+                # whole play, so holding them over the item alone parts from Manim less than that
+                if any(p not in ("z_index", "geometry") for p in _followed(n)):
                     self._refuse_short(
                         a, child, f"what {_name(n)} follows and {type(a).__name__} does not write would follow "
                                   f"again from {type(a).__name__}'s end, while what it writes holds",
@@ -2479,8 +2481,11 @@ class Compiler(PresenceMixin):
             for items, during in self._gaps(n, prop, holds):
                 self.current = items[0]
                 self._enroll(target)  # a hold is not an authored change (`_wrote`), but its node is restored
-                self._exprs(target.progress(tprop, lambda p, *cur: cur, during=during, release=True,
-                                            site=items[0].site))
+                if prop == "geometry":  # a path's following points: the identity warp holds those captured at its start
+                    self._exprs(target.warp(_held_point, during=during, release=True, site=items[0].site))
+                else:
+                    self._exprs(target.progress(tprop, lambda p, *cur: cur, during=during, release=True,
+                                                site=items[0].site))
         self.current = None
 
     def suspension_spans(self, node: Node, prop: str | None = None) -> list[tuple[tuple[Item, ...], T.Interval]]:
@@ -2567,6 +2572,10 @@ class Compiler(PresenceMixin):
                 for prop in _followed(n):
                     if prop == "z_index" or (live and self._is_live(n, prop, item)):
                         continue
+                    if prop == "geometry" and self._vanishes(n, item):
+                        if self._moves_during(n, item):
+                            _refuse_grown_points(n, item)
+                        continue  # what it reads stands still while the item plays: following is holding
                     writers = self.leaf_writers.get((id(n), prop), ())
                     if any(w is item for w in writers) or any(not self._ordered(w, item) for w in writers):
                         continue
@@ -2640,6 +2649,12 @@ class Compiler(PresenceMixin):
             interval = clock.interval
         self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
                     planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
+        alpha = clock.alpha if clock is not None else (lambda p: p)
+        if c.prop == "scale":
+            cur = node.current("scale")
+            start = c.tween[0] if c.tween is not None and not isinstance(c.tween[0], FromCurrent) else \
+                (cur if c.tween is not None or isinstance(cur, FromCurrent) else c.value(alpha(0.0), tuple(cur)))
+            self._note_scale_start(node, start)
         site = self.current.site if self.current is not None else None
         if c.tween is not None:
             start, end, rate = c.tween
@@ -2655,8 +2670,6 @@ class Compiler(PresenceMixin):
 
         finish = c.finish
 
-        alpha = clock.alpha if clock is not None else (lambda p: p)
-
         def fn(p, *cur):
             out = tuple(c.value(alpha(p), cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
@@ -2668,6 +2681,72 @@ class Compiler(PresenceMixin):
 
         self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
+
+    def _note_scale_start(self, node: Node, start) -> None:
+        """Records that the animation being compiled starts `node`'s scale at 0 along an axis
+        (a grow from nothing, Manim's `scale(0)`): there its transform cannot be inverted, so a
+        warp holding its points, or a member's, would draw nothing (`_vanishes`)."""
+        from palladion.mobject.values import fold
+
+        comps = start if isinstance(start, (tuple, list)) or hasattr(start, "__len__") else (start,)
+        if any(not isinstance(fold(v), X.Expr) and float(fold(v)) == 0.0 for v in comps):
+            self.__dict__.setdefault("_from_nothing", {}).setdefault(id(node), []).append(self.current)
+
+    def _vanishes(self, node: Node, item: Item) -> bool:
+        """Whether `item`, or an animation the tree does not order against it, starts the
+        scale of `node` or of a node above it at 0 (`_note_scale_start`): a warp's hold of the
+        node's points there would draw nothing for its whole length (package.fbs WarpClip: a
+        transform that cannot be inverted at the clip's start leaves the geometry empty)."""
+        marks = self.__dict__.get("_from_nothing")
+        m = node
+        while marks and m is not None:
+            if any(w is item or not self._ordered(w, item) for w in marks.get(id(m), ())):
+                return True
+            m = m.parent
+        return False
+
+    def _moves_during(self, node: Node, item: Item) -> bool:
+        """Whether what `node`'s following points read may change while `item` plays: the
+        scene's time or a runtime input, or a read of a property that an animation the tree
+        does not order against `item` writes, that an updater steps, or that follows an
+        expression itself (a read of another node's place or box: any of its own or its
+        owners' properties written so, or followed)."""
+        from palladion.core.nodes import Prop
+        from palladion.expr import Expr, Op
+
+        stepped = self.__dict__.get("_stepped", set())
+
+        def moved(n, prop) -> bool:
+            if (id(n), prop) in stepped or _follows(n, prop):
+                return True
+            return any(w is item or not self._ordered(w, item) for w in self.leaf_writers.get((id(n), prop), ()))
+
+        def prop_names(n) -> list:
+            return list(dict.fromkeys(k for cls in type(n).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)))
+
+        stack, seen = [e for e in node.points if isinstance(e, Expr)], set()
+        while stack:
+            x = stack.pop()
+            if id(x) in seen:
+                continue
+            seen.add(id(x))
+            if x.args:
+                stack.extend(x.args)
+            elif x.op in (Op.Time, Op.RuntimeInput):
+                return True
+            elif x.op == Op.Read:
+                t = x.owner
+                if t.channel == "property":
+                    names = [k for k in prop_names(t.node) if getattr(type(t.node), k).pid == t.property]
+                    if any(moved(t.node, k) for k in names):
+                        return True
+                    continue
+                m = t.node
+                while m is not None:
+                    if any(moved(m, k) for k in prop_names(m)):
+                        return True
+                    m = m.parent
+        return False
 
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line.
@@ -2684,6 +2763,8 @@ class Compiler(PresenceMixin):
             return None
         self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")),
                     additive=bool(kw.get("additive")))
+        if prop == "scale" and not kw.get("additive") and not isinstance(kw.get("start", FROM_CURRENT), FromCurrent):
+            self._note_scale_start(node, kw["start"])
         clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
         if clock is not None:
             self._on_clock(clock, node, prop, clip, additive=bool(kw.get("additive")))
@@ -3650,13 +3731,36 @@ def _follows(node: Node, prop: str) -> bool:
 
 
 def _followed(node: Node) -> list[str]:
-    """The animatable properties of `node` that follow an expression, by name. A path's
-    points that follow one are not among them (a named difference: they would need their
-    geometry held)."""
+    """The animatable properties of `node` that follow an expression, by name; a path's
+    points that follow one among them, as `geometry` (an expression path's), which the
+    freeze holds by an identity warp (`_held_point`), so a frozen object is held whole."""
     from palladion.core.nodes import Prop
 
     names = [k for cls in type(node).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)]
-    return [k for k in dict.fromkeys(names) if k != "geometry" and _follows(node, k)]
+    return [k for k in dict.fromkeys(names) if _follows(node, k)]
+
+
+def _refuse_grown_points(node: Node, item: Item) -> None:
+    """MANIM_FORM_UNSUPPORTED at `item`'s line: it grows `node` from nothing while the
+    value its points follow moves, where Manim draws the object held as the play starts."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    a = type(item).__name__
+    raise DiagnosticError(
+        "MANIM_FORM_UNSUPPORTED",
+        f"{a} grows {_name(node)} from nothing while a value its points follow moves. Manim holds an "
+        f"always_redraw object as it stands when the play starts until the play ends, and a hold of points "
+        f"cannot start from a size of 0 here. Grow a copy built from the values as the play starts, and put the "
+        f"following object in its place where the play ends: `still = <the same construction from tracker.base>`, "
+        f"then `Sequential(Parallel({a}(still), <the value's animation>), FadeOut(still, run_time=0), "
+        f"Add(<the object>))`.",
+        *item.site)
+
+
+def _held_point(p, x, y):
+    """A warp's identity map: each point as the warp captured it at its start (package.fbs
+    WarpClip), so the path is held there while the clip lasts."""
+    return (x, y)
 
 
 def _select_end(p, at_end, inside):
