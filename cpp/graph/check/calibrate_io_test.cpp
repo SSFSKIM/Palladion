@@ -555,6 +555,26 @@ TEST(CalibrateIo, FailedJobCanClearOnlyARecordedRefusal) {
       const auto output = run_refit(file.path).second;
       EXPECT_NE(output.find(failure == "overcharge" ? "excess charge" : "underestimate"), std::string::npos);
       EXPECT_EQ(output.find("role=row provenance=calibrated"), std::string::npos);
+      const auto written = contents(file);
+      EXPECT_EQ(written.find("\nguard-clear "), std::string::npos);
+      const bool failed_chain = failure == "chain";
+      const auto receipt = written.substr(before.size());
+      EXPECT_NE(receipt.find(failed_chain ? "guard-refusal scope=chain attempt=" : "guard-refusal scope=sweep digest="),
+                std::string::npos);
+      EXPECT_NE(run_refit(file.path, "--guard-clear").first, 0);
+      if (!failed_chain) {
+        // Retaining the passing chain and any clearance it has must not release another sweep of the same bytes.
+        const TempFile other("other");
+        checked_sweep(other, specs, points, std::nullopt);
+        const auto chain = written.find("\nchain-verdict ");
+        ASSERT_NE(chain, std::string::npos);
+        std::ofstream append(other.path, std::ios::app);
+        append << written.substr(chain, written.find('\n', chain + 1) - chain + 1);
+        if (const auto clear = written.find("\nguard-clear scope=chain "); clear != std::string::npos)
+          append << written.substr(clear);
+        append.close();
+        expect_status(other, CalibrationState::Pending, 4, "pending");
+      }
     }
   }
 }
