@@ -108,11 +108,11 @@ temporal summaries. The extracts preserve run IDs and hashes, not the
 original videos or the full gate records; they cannot recertify isolation
 or rerun the decoder.
 
-Across this and the [prior campaign](../confidence.md), four distinct
-originals cover 99.7 of 770.4 development seconds (12.9%), four origin
-groups, still just math and illustration. Neither native 3D nor mixed
-delivery has been measured in this screen. There is still no independent
-production test here.
+The first two shots plus the [prior campaign](../confidence.md) covered
+99.7 of 770.4 development seconds (12.9%) from four math and illustration
+originals. The [native 3D follow-up](#native-3d-follow-up-cube_shell)
+extends that coverage. Mixed delivery remains unmeasured here, as does
+independent production performance.
 
 ## Native 3D follow-up: cube_shell
 
