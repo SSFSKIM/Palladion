@@ -74,6 +74,21 @@ case "${PALLADION_GATE_HOST-}" in
   linux) executors=lavapipe ;;
   *) [[ $mode == cpu ]] || { echo 'n4-2d: the GPU part runs on the mac, l4 or linux host' >&2; exit 2; } ;;
 esac
+# PLD_N4_2D_EXECUTORS: a subset of the host's executors (the re-sit job's cover battery: metal alone); any other refused.
+if [[ -n ${PLD_N4_2D_EXECUTORS-} ]]; then
+  for x in ${PLD_N4_2D_EXECUTORS//,/ }; do
+    [[ ,$executors, == *",$x,"* ]] || { echo "n4-2d: PLD_N4_2D_EXECUTORS names $x, not one of this host's ($executors)" >&2; exit 2; }
+  done
+  executors=$PLD_N4_2D_EXECUTORS
+fi
+# PLD_N4_2D_NO_BLOBS=1: a host that carries no blob store (a hand run on another L4): every scene whose speech is not in
+# the local store is skipped by name with its reason, as on linux, and the summary counts scenes run against skipped;
+# W-math (a blob) is refused. Not for a gate host that carries the blobs: its run must require every scene.
+if [[ ${PLD_N4_2D_NO_BLOBS-} == 1 ]]; then
+  [[ $scope != wmath ]] || { echo 'n4-2d: W-math reads a blob; not with PLD_N4_2D_NO_BLOBS' >&2; exit 2; }
+  blobs=0
+  echo "n4-2d: no blob store (PLD_N4_2D_NO_BLOBS): a scene without its speech is skipped by name"
+fi
 if [[ $harness == sweep || $harness == judge ]]; then  # timed on the mini's Metal alone
   [[ ${PALLADION_GATE_HOST-} == mac ]] || { echo "n4-2d: $harness runs on the mac host (Metal) alone" >&2; exit 2; }
   executors=metal
@@ -117,6 +132,7 @@ set -e
   skipped+="${skipped:+;}$1:$reason"
 done < examples/SUPPORTED
 [[ $scope == wmath || -n $packages ]] || { echo 'n4-2d: no package to run' >&2; exit 1; }
+[[ $scope == wmath ]] || echo "n4-2d: scenes run $(awk -F, '{print NF}' <<<"$packages"), skipped $(awk -F';' '{print NF}' <<<"$skipped")${skipped:+ ($skipped)}"
 fi
 if [[ $executors == lavapipe ]]; then
   [[ -f ${PALLADION_LAVAPIPE_ICD-} ]] || { echo 'n4-2d: missing lavapipe manifest' >&2; exit 1; }

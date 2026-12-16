@@ -134,6 +134,19 @@ needs = ["build"]
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep'
 timeout = 30
 
+# The re-sit (the coordinator's order of 2026-12-16, after the resolve was fused to one dispatch a chunk): the node
+# harness's covering battery on Metal alone under validation first (identity over the covering subset, every channel and
+# ids exact, the forced cut, the straddling cut, the widths, the zeros, the poison and the negative controls; reads the
+# narrated scenes' blobs, k9), and only if it passed, the calibration sitting as n4-2d-sweep runs it (validated, then
+# timed behind N3's keep-awake filler with its preflight). Stops at the first failure.
+[[job]]
+name = "n4-2d-resit"
+hosts = ["mac"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'PLD_N4_2D_EXECUTORS=metal cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover && cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep'
+timeout = 40
+
 # The judge of a row (Metal on the mini alone): production's rows over the corpus, validated over the covering subset,
 # then every frame timed unvalidated, each frame's resolve chunks bracketed once as a run and judged by N3's judge_runs
 # ((a), on a Calibrated row) and the bound at run level.

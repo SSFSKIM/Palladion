@@ -13,6 +13,8 @@
 
 #include "calibrate_plan.h"
 #include "palladion/graph/check/calibrate.h"
+#include "palladion/gpu/trace.h"
+#include "plan_charge.h"
 
 namespace palladion::render::overlay2d::test {
 namespace {
@@ -520,6 +522,41 @@ TEST(Overlay2dCalibratePlan, TheWarmUpStopsWhenTwoRoundsAgree) {
   w = replay({7e9, std::nullopt, 7e9, 7e9});
   EXPECT_TRUE(w.settled);
   EXPECT_EQ(w.medians_ps.size(), 4u);
+}
+
+// The plan-charge check (plan_charge.h; the coordinator's over-charge check at the sitting's tight points, judged here
+// until N3 exports its generic row check): a synthetic sitting's Calibrated row, lowered on the trace device at each of
+// its tight points, charges exactly the fit's own charge (TightCharge::envelope_fs) when each chunk is priced at the
+// dispatches it recorded, and under the fused form that is its declared one, so the charge at the declared count is the
+// same; the row a femtosecond cheaper a dispatch lowers to another charge at every tight point.
+TEST(Overlay2dCalibratePlan, TheLoweredPlanChargesEachTightPointExactlyTheFitsCharge) {
+  namespace check = graph::check;
+  const check::PlanRecovery r = recover(sitting());
+  ASSERT_EQ(r.fit.provenance, graph::Cost::Provenance::Calibrated) << r.fit.refusal;
+  ASSERT_FALSE(r.fit.charges.empty());
+  const std::vector<check::SweepPoint> points = plan_points();
+  std::vector<CalPoint> plan;
+  std::vector<CpuPoint> cpu;
+  for (const Planned& p : planned()) plan.push_back(p.point), cpu.push_back(p.cpu);
+  auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  const std::vector<PlanCharge> exact = plan_charges(*dev, r.fit, points, plan, cpu);
+  ASSERT_EQ(exact.size(), r.fit.charges.size());
+  for (const PlanCharge& c : exact) {
+    EXPECT_EQ(c.error, "") << c.point;
+    EXPECT_TRUE(c.at_recorded_fs == c.row_fs) << c.point << ": plan " << u128(c.at_recorded_fs) << " fs, row "
+                                              << u128(c.row_fs) << " fs";
+    EXPECT_TRUE(c.at_declared_fs == c.at_recorded_fs) << c.point << ": a fused chunk records its declared one";
+  }
+  print_plan_charges("recovery", *dev, r.fit, points, plan, cpu);
+  check::CostCalibration cheaper = r.fit;
+  cheaper.envelope.fixed = graph::Cost::Fs::fs(cheaper.envelope.fixed.value() - 1);
+  const std::vector<PlanCharge> moved = plan_charges(*dev, cheaper, points, plan, cpu);
+  ASSERT_EQ(moved.size(), exact.size());
+  for (std::size_t i = 0; i < moved.size(); ++i) {
+    EXPECT_EQ(moved[i].error, "") << moved[i].point;
+    EXPECT_TRUE(moved[i].at_recorded_fs < exact[i].row_fs) << moved[i].point << ": a femtosecond off the fixed term moves no charge";
+  }
+  std::printf("{\"plan_charges\": %zu}\n", exact.size());
 }
 
 }  // namespace
