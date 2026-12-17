@@ -185,11 +185,6 @@ def _current(cur):
     return cur
 
 
-# Whether Manim's frame clock admits a restoring remover the structure ends with the play
-# (`Compiler._ends_the_play`): only where recorded rows of the release show no frame
-# between its end and the play's clean-up on that clock (`tests/parity/goldens/clean_up_single.json`).
-_CLEAN_UP_ADMITS_ON_MANIM_CLOCK = False
-
 
 class Compiler(PresenceMixin):
     def __init__(self, scene, arm=None, *, for_build: bool = False):
@@ -2776,8 +2771,8 @@ class Compiler(PresenceMixin):
         picture between may differ.
         Refused where (a) the remover's class restores at clean-up (`restores.restores`: a
         closed list by class identity, a class on none taken as restoring) and the structure
-        does not put its end on the play's (`_ends_the_play`), on the default clock
-        (`_CLEAN_UP_ADMITS_ON_MANIM_CLOCK` says whether Manim's clock admits it too). No
+        does not put its end on the play's (`_ends_the_play`; on Manim's frame clock with every
+        group of the path under `linear` or `smooth`, as the release's rows show it). No
         frame, clock span or time decides it. Nothing is evaluated and nothing is matched by
         subject, so a scene whose two draws agree anyway (a remover beside a sibling that
         ends with it, a restore equal to the end state, an object never listed) is refused
@@ -2788,7 +2783,6 @@ class Compiler(PresenceMixin):
 
         found: dict = {}  # id(outermost group) -> (group, [(leaf, path)])
         movers: dict = {}  # id(outermost group) -> [(leaf, path)], every restoring remover in it
-        admits = not self._manim_clock() or _CLEAN_UP_ADMITS_ON_MANIM_CLOCK
         for leaf in self.items:
             if not isinstance(leaf, Animation) or isinstance(leaf, AnimationGroup):
                 continue
@@ -2806,7 +2800,7 @@ class Compiler(PresenceMixin):
             movers.setdefault(id(top), []).append((leaf, path))  # the remedy moves each, Succession or not
             if not any(isinstance(g, Succession) for g, _ in path):
                 continue  # no hand-off between the remover and the play's clean-up
-            if admits and self._ends_the_play(path):
+            if self._ends_the_play(path):
                 continue  # the structure puts its end on the play's
             found.setdefault(id(top), (top, []))[1].append((leaf, path))
         for key, (top, offenders) in found.items():
@@ -2826,10 +2820,17 @@ class Compiler(PresenceMixin):
         root child `Parallel` whose members all have fixed lengths, its run time at least
         each of theirs as the release computes them in float64 (`_manim_run_time`; Manim's
         play runs `max(run_time)`, `Scene.get_run_time`, and cleans up at its end). A length
-        the solve sets (elastic, `.until`) or a placement (`.at`) anywhere in the play refuses."""
+        the solve sets (elastic, `.until`) or a placement (`.at`) anywhere in the play refuses.
+        On Manim's frame clock every group of the path, one-member groups included, is under
+        `linear` or `smooth` itself as well: there a rate that reaches 1 early, even on a
+        one-member group, hands the remover off before the play's end (a squished Circumscribe
+        draws its frame restored from half-way, where the release draws the ended flash:
+        `tests/parity/goldens/clean_up_single.json`)."""
         from palladion.animation.indication import Circumscribe
         from palladion.rate import linear, smooth
 
+        if self._manim_clock() and not all(g.rate_func is linear or g.rate_func is smooth for g, _ in path):
+            return False
         for g, k in path:
             n = len(g.animations)
             if k != n - 1:

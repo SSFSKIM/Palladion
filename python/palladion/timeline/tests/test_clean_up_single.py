@@ -7,10 +7,10 @@ frame of the play and after its clean-up: the remover's object drawn while Manim
 gone after (a gap would show the restored object drawn where Manim draws the ended one). A
 play whose sibling outlasts the remover's group, where Manim shows the gap, is refused.
 
-Manim's frame clock admits none (`_CLEAN_UP_ADMITS_ON_MANIM_CLOCK` is False): with admission
-forced on, its rows of linear and smooth chains show no gap, but the one-member Circumscribe
-under `squish_rate_func`, which the rule admits on the default clock, shows one (the build
-draws the frame restored from the flash's end to the play's, where Manim draws it ended)."""
+Manim's frame clock admits a chain only where every group of it is under `linear` or `smooth`:
+those chains draw what Manim draws there, while the one-member Circumscribe under
+`squish_rate_func`, which the default clock admits and draws right, would draw the frame
+restored from the flash's end to the play's on Manim's clock, where Manim draws it ended."""
 
 from __future__ import annotations
 
@@ -158,20 +158,28 @@ def test_the_play_top_compares_run_times_as_the_release_computes_them() -> None:
         s.to_wire()
 
 
-@pytest.mark.parametrize("case", ADMITTED + _named("parallel longer"), ids=lambda c: c["name"].split(":")[0])
-def test_manims_clock_admits_none(case) -> None:
-    assert not CO._CLEAN_UP_ADMITS_ON_MANIM_CLOCK
-    with pytest.raises(NotImplementedError):  # the nested Circumscribe meets Manim's clock's own refusal first
+MANIM_ADMITTED = [c for c in WIRED if not c["name"].startswith("circumscribe squish")] \
+    + _named("inexact, remover's group the longer")
+
+
+@pytest.mark.parametrize("case", MANIM_ADMITTED, ids=lambda c: c["name"].split(":")[0])
+def test_manims_clock_admits_a_chain_under_linear_or_smooth_and_draws_what_manim_draws(case, pld_ir) -> None:
+    assert _differences(case, _ours(case, "manim", pld_ir)) == []
+
+
+@pytest.mark.parametrize("case", _named("parallel longer") + _named("inexact, remover's group the shorter"),
+                         ids=lambda c: c["name"].split(":")[0])
+def test_manims_clock_refuses_a_sibling_outlasting_the_removers_group(case) -> None:
+    with pytest.raises(NotImplementedError, match=GAP):
         _scene(case, "manim").to_wire()
 
 
-@pytest.mark.parametrize("case", WIRED, ids=lambda c: c["name"].split(":")[0])
-def test_why_manims_clock_admits_none(case, pld_ir, monkeypatch) -> None:
-    """Admission forced on: the linear and smooth chains draw what Manim draws, the squished
-    Circumscribe does not (the frame drawn restored after the flash's end)."""
-    monkeypatch.setattr(CO, "_CLEAN_UP_ADMITS_ON_MANIM_CLOCK", True)
-    diffs = _differences(case, _ours(case, "manim", pld_ir))
-    if case["name"].startswith("circumscribe squish"):
-        assert diffs and all(w is False and g is True for _, what, w, g in diffs if what == "drawn"), diffs
-    else:
-        assert diffs == []
+def test_a_squished_one_member_circumscribe_builds_on_the_default_clock_and_is_refused_on_manims() -> None:
+    """Its row: the flash ends half-way and Manim draws it ended (nothing) until the clean-up.
+    The default clock draws that (`test_the_default_clock_admits_it_and_draws_what_manim_draws`);
+    Manim's clock hands the flash off half-way and would draw the frame restored from there,
+    so it is refused by name: its rate is not linear or smooth."""
+    (case,) = _named("circumscribe squish")
+    _scene(case, "default").to_wire()
+    with pytest.raises(NotImplementedError, match=r"ShowPassingFlash at .* inside the Circumscribe at .*" + GAP):
+        _scene(case, "manim").to_wire()

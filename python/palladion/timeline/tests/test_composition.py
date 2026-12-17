@@ -516,12 +516,20 @@ def test_a_successions_clean_up_comes_in_member_order_within_its_groups() -> Non
     assert (bs[-1] if bs else b0) > (as_[-1] if as_ else a0)
 
 
-def test_a_replacement_in_a_succession_of_what_its_group_brings_on_at_its_end_is_refused() -> None:
+def test_a_replacement_in_a_succession_of_what_its_group_brings_on_at_its_end_is_refused(monkeypatch) -> None:
+    """The double is on neither list of `restores.py`, so the clean-up cut refuses it first
+    (taken as restoring, beside a sibling); with the double taken as restoring nothing, the
+    replacement's own refusal."""
+    from palladion.timeline import restores
+
     a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
     s = TL.Scene(fps=30)
     s.add(a)
     s.timeline = TL.AnimationGroup(ReplacementTransformish(a, b, m1),
                                    TL.Succession(ReplacementTransformish(b, c, m2)))
+    with pytest.raises(NotImplementedError, match="ReplacementTransformish is not among the animations"):
+        s.to_wire()
+    monkeypatch.setattr(restores, "restores", lambda leaf: not isinstance(leaf, ReplacementTransformish))
     with pytest.raises(NotImplementedError, match="Sequential"):
         s.to_wire()
 
@@ -1344,12 +1352,20 @@ def test_a_sequence_held_past_its_last_child_ends_later_than_the_child(pld_ir) -
     assert [len(pld_ir.entities(f)) for f in (15, 45, 75, 100)] == [1, 0, 0, 1]
 
 
-def test_a_replacement_after_a_succession_held_to_a_point_builds(pld_ir) -> None:
+def test_a_replacement_after_a_succession_held_to_a_point_builds(pld_ir, monkeypatch) -> None:
+    """The double is on neither list of `restores.py` and its Succession's length is the
+    solve's (`.until`), so the clean-up cut refuses it first; with the double taken as
+    restoring nothing, it builds."""
+    from palladion.timeline import restores
+
     a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
     s = TL.Scene(fps=30)
     s.add(a)
     s.timeline = TL.Sequential(TL.Succession(ReplacementTransformish(a, b, m1)).until(1),
                                ReplacementTransformish(b, c, m2))
+    with pytest.raises(NotImplementedError, match="ReplacementTransformish is not among the animations"):
+        s.to_wire()
+    monkeypatch.setattr(restores, "restores", lambda leaf: not isinstance(leaf, ReplacementTransformish))
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
 
@@ -1869,13 +1885,16 @@ def test_a_folded_finish_that_reads_its_own_object_is_refused_whatever_the_other
         s.to_wire()
 
 
-def test_a_cleanup_at_a_folded_frame_comes_after_the_members_introductions(pld_ir) -> None:
+def test_a_cleanup_at_a_folded_frame_comes_after_the_members_introductions(pld_ir, monkeypatch) -> None:
     """Manim's Succession cleans its members up when the play ends, after every finish:
     a FadeIn then a remover at one frame leave the object off screen (pinned with FadeOut,
     Manim 0.20.1). The play's group holds the remover's subject, so Manim's play adds it at
     the play's start and draws it from there (C3 AD17's release fact L4, run `succession` in
-    docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-lift/)."""
+    docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-lift/). `Hide` is this file's double, on
+    neither list of `restores.py`, so the clean-up cut refuses it first (taken as restoring,
+    in a Succession of lag 0); taken as restoring nothing, it builds."""
     from palladion.animation import FadeIn
+    from palladion.timeline import restores
 
     from .test_animate import square
 
@@ -1884,6 +1903,9 @@ def test_a_cleanup_at_a_folded_frame_comes_after_the_members_introductions(pld_i
     s = TL.Scene(fps=10)
     ms = [TL.Wait(1, key="w"), FadeIn(a, key="in"), Hide(a, key="out")]
     s.timeline = TL.Succession(*ms, lag_ratio=0)
+    with pytest.raises(NotImplementedError, match="Hide is not among the animations"):
+        s.to_wire()
+    monkeypatch.setattr(restores, "restores", lambda leaf: not isinstance(leaf, Hide))
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
     model = Model(s.to_wire())

@@ -534,20 +534,16 @@ def test_a_remover_the_structure_does_not_end_with_the_play_is_refused_by_name(n
 
 
 @pytest.mark.parametrize("clock", ["default", "manim"])
-def test_a_remover_ending_a_succession_that_is_the_play_builds_on_the_default_clock(pld_ir, clock) -> None:
+def test_a_remover_ending_a_succession_that_is_the_play_builds(pld_ir, clock) -> None:
     """`Succession(Indicate(a), FadeOut(b))` under linear and smooth: Manim's Succession hands
     off only when the group's time reaches the member's end, so its last member ends at the
-    play's end (`clean_up_single.json`'s rows). Manim's frame clock admits none
-    (`_CLEAN_UP_ADMITS_ON_MANIM_CLOCK`, `test_clean_up_single.py`)."""
+    play's end, on either clock (`clean_up_single.json`'s rows, `test_clean_up_single.py`)."""
     for rate in (P.linear, P.smooth):
         s, a, b, c = _three()
         if clock == "manim":
             s.frame_clock = "manim"
         s.timeline = TL.Sequential(P.Succession(P.Indicate(a), P.FadeOut(b), rate_func=rate))
-        if clock == "default":
-            assert pld_ir.build(s).returncode == 0
-        else:
-            _refused_at_clean_up(s, "Circle")
+        assert pld_ir.build(s).returncode == 0
 
 
 def test_an_authors_subclass_of_succession_is_refused_by_name() -> None:

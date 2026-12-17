@@ -2282,14 +2282,16 @@ def _sq_at(colour, x, y):
     return _sq05(colour).move_to([float(x), float(y), 0.0])
 
 
-def _short_lagged_scene(form: str, lag, rate):
+def _short_lagged_scene(form: str, lag, rate, cls: str = "FadeOut"):
     """short_lagged.py's scene: squares a (red, (0, 0)) and b (blue, (0, 1)) on the scene,
     FadeOut(a, b, 0.5 s) under `lag` and `rate`, in the form named, beside Wait(1) at 10 fps,
-    then a 0.1 s play of another object."""
+    then a 0.1 s play of another object. `cls="Uncreate"` plays `Uncreate(VGroup(a, b))` in
+    its place: a remover of the same two parts whose clean-up restores nothing."""
     s = TL.Scene(fps=10, frame_clock="manim")
     a, b, z = _sq_at(R, 0, 0), _sq_at(B, 0, 1), _sq05(G).move_to([0.0, 3.0, 0.0])
     s.add(z, a, b)
-    x = P.FadeOut(a, b, run_time=0.5, lag_ratio=lag, rate_func=rate)
+    x = (P.FadeOut(a, b, run_time=0.5, lag_ratio=lag, rate_func=rate) if cls == "FadeOut" else
+         P.Uncreate(P.VGroup(a, b), run_time=0.5, lag_ratio=lag, rate_func=rate))
     item = {"AnimationGroup": lambda: P.AnimationGroup(x), "Succession": lambda: P.Succession(x),
             "leaf": lambda: x}[form]()
     s.timeline = TL.Sequential(TL.Parallel(item, TL.Wait(1.0)), z.animate(run_time=0.1).shift(P.UP))
@@ -2302,11 +2304,18 @@ def test_a_short_group_whose_member_lags_its_parts_backwards_is_refused(form, la
     """short_lagged.out (the fourth read's finding 4; G4): a short group holding FadeOut(a, b, 0.5 s)
     under lag -0.5 or -1 and t(2-t), beside Wait(1); the release holds a at 0.25 (lag -0.5) or 1
     (lag -1) on frames 5-9, where this build would take it off at the group's end. The group gives
-    the member no exemption, and its ending invisible at progress 1 does not admit it."""
-    _refused(_short_lagged_scene(form, lag, _tt), re.escape(f"{form} at ") + ".*" + re.escape(
-        f" under {CLOCK}: FadeOut at ") + ".*" + re.escape(
+    the member no exemption, and its ending invisible at progress 1 does not admit it. In the
+    Succession the FadeOut meets the clean-up cut first (its group is shorter than its play's
+    Wait), so that form's own refusal is held with Uncreate, a remover of the same two parts
+    whose clean-up restores nothing."""
+    cls = "Uncreate" if form == "Succession" else "FadeOut"
+    if form == "Succession":
+        with pytest.raises(NotImplementedError, match="FadeOut at .* removes the .* inside the Succession at "):
+            _short_lagged_scene(form, lag, _tt).to_wire()
+    _refused(_short_lagged_scene(form, lag, _tt, cls), re.escape(f"{form} at ") + ".*" + re.escape(
+        f" under {CLOCK}: {cls} at ") + ".*" + re.escape(
         f" lags its 2 parts (lag_ratio {lag!r}) under the rate function _tt, and each part would hold from "
-        f"{form}'s end what it shows there. {form} lasts 0.5 s and its play 1.0 s (10 frames); Manim applies FadeOut "
+        f"{form}'s end what it shows there. {form} lasts 0.5 s and its play 1.0 s (10 frames); Manim applies {cls} "
         "past its end on each frame to the play's end, each part at its own progress, and only a positive lag under "
         "a rate function that holds its ends keeps every part at its end. ") + ".*")
 
