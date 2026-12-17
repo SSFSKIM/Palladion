@@ -213,3 +213,90 @@ logical state traffic. A 64 KiB margin below 256 MiB for that slot,
 not the frame. Other scratch can erase the allocation saving and
 the separate worst-case Y10 input guard still requires 530,841,600 B.
 See `8e1760acd`, ledger `2026-12-17-composite-slots.md`.
+
+## Mixed layout implemented privately, not enabled
+
+`c91604284` packs the exception rows first (64 B per pixel), then
+all other rows in screen order (32 B). The producer can supply one
+conservative half-open interval. Packed endpoints use the otherwise
+dummy four-byte tile stream in this nonlocal form. No new address or
+larger push block. The full-extent pass still reads the same input at
+each step. Only the accumulator changes outside the interval; a fixed
+overlay does **not** imply a fixed view. Opening picks stay full.
+An unproved interval is never required: the ordinary varying-overlay
+route remains dense. No production caller supplies the evidence today.
+
+- `7e40a8bec` failed both the eight-row and final-one-row sizing
+  checks at 137,280 B. `c91604284`: release Composite.* 5/5 and the
+  4K f17 CPU sizing check passed. The latter checks the real
+  CompositeFrame size against the independent interval calculation.
+- **One** validated compute-only `pld-motion-check` test,
+  [RegionsGpu.MixedOverlayRows](../../../cpp/render/regions/tests/composite_gpu_test.cpp#L352),
+  passed at `c91604284`: llvmpipe Mesa 25.3.6, LLVM 20.1.8, Vulkan
+  1.4.328. Not the legacy RHI or a four-sample raster. Synthetic
+  65×33, eight steps, AgX, varying overlay confined to rows [8,16).
+  137,280 → 85,280 B. Unbanded and one- and seven-row bands matched
+  every RGBA32F word and every opening ID against the general path.
+  A wrong but in-bounds certificate changed the picture as required.
+  The independent stale-binary harness failed without that witness
+  at `22644027a`, passed at `511290a92`; those are shell tests with
+  fake executors, not more device runs.
+- The extra pipeline is warmed at registration in this experiment.
+  Measure that cost, the prefix scan and real shader execution on
+  both devices before considering adoption. The proof is test-side,
+  not a new general promise on filters or nonlocal overlay producers.
+
+### Does the smaller slot survive graph placement?
+
+[TraceCharge](../../../cpp/render/frame/tests/shutter_trace.h) at
+`22911f804`, release CPU, `pld_render_frame_test --gtest_also_run_disabled_tests
+--gtest_filter=ShutterSeam.DISABLED_TraceCharge`. Cold W-3d f17, 4K,
+eight steps, AgX, picking root, Keep, no output writer. The actual
+view and composite implementations on both trace classes, with a
+**sizing fixture** for the eight overlay producers: width-64 strip
+words and paints from the real builder, two Stream slots, dense Y5 and
+opening IDs. Not a complete 2D node or a file. Count the unit's placed
+works, not superseded drafts. Before forwarding the proof through the
+frame context (`799883ed5`) every pair had equal scratch. With the
+proof, each pair saves 262,471,680 B scratch and changes no other part.
+One unit in each case. Values below in bytes.
+
+| Trace | Views | Reservation, dense → mixed | frameCharge, dense → mixed | Charge saved |
+|---|---|---:|---:|---:|
+| Vulkan | stored | 4,684,865,024 → 4,422,393,344 | 5,140,119,552 → 4,737,466,368 | 384 MiB |
+| Vulkan | recycled | 3,059,162,624 → 2,796,690,944 | 3,126,853,632 → 2,858,418,176 | 256 MiB |
+| Apple | stored | 4,551,537,920 → 4,289,066,240 | 4,871,684,096 → 4,469,030,912 | 384 MiB |
+| Apple | recycled | 2,925,835,520 → 2,663,363,840 | 2,992,635,904 → 2,724,200,448 | 256 MiB |
+
+Even if an 8 GiB budget were wholly available, three recycled Vulkan
+charges leave only 14 MiB. This test never admits a frame; producer
+growth on replay, resident resources, other units and the real sink
+can change fit. Retain both schedules. There is no throughput result.
+
+## Further checks on the visual decision
+
+- **The 31-code plateau is specific to the two-step case.** At
+  `22644027a`, ShutterSeam.AShortPulseDoesNotShareTheTwoStepSaturationLevel
+  passed: same overlay, seven dark steps then one L=96 with the red
+  edit. Reinhard W4 saturates at both the mean and the pulse.
+  The joined green is round(255 × 7/16) = 112. Split is
+  round(255 × encode(decode(7/16)/8)) = 39.
+- At `355f466a8` the two-step AgX L=12 output pair was RGB
+  (113,105,105) → (84,78,78). The delivery study (`172aa2d1d`,
+  ledger `2026-12-17-shutter-delivery.md`) placed it synthetically,
+  including at one pixel for one frame. All 12 FFV1 files × 56
+  positions decoded to the native inputs. The 4:2:0 luma change was
+  24 codes; both tested chroma reconstructions retained 27 green
+  codes there. This is not a naturally occurring delivered seam.
+- Recolouring a filtered alpha is not free either. In an isolated
+  atmosphere from the historical layered illustration (`5a5b67b80`,
+  `perf/pq_shot/atmosphere.md`), a double dot with float stores
+  changed 262 half records in 4,285,440 pose-sites, erasing 79 and
+  adding 81 adjacent boundaries. A **constructed** background under
+  two such poses moved blue 222 → 206 on a red-only difference.
+- A local continuous partition (`fd1307ae6`,
+  `cpp/render/view3d/tests/placement/exposure_flow/README.md`) keeps
+  pooling for static ink and suppresses the red witness, but changes
+  a soft fade by up to 10.2 codes and reaches 304 B/pixel of streamed
+  state in its worst eight-step case. No change to I4 warranted by
+  these diagnostics; revisit only with a real affected shot.
