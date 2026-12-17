@@ -1,4 +1,5 @@
 // Private standalone inverse ownership model. No native shader or job.
+#include <bit>
 #define SHEET_OWNER
 #include "../2026-12-17-sheet-cells/cells.cpp"
 namespace review {
