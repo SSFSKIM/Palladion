@@ -97,9 +97,37 @@ struct Counts {
   return ::testing::AssertionSuccess();
 }
 
+// Preserve every input's owner and the screen order, but let the first
+// composite band consume the view before its final tail correction.
+void early_view(Instance copy, const Plan& plan, bool scene_cycle) {
+  auto& u = copy.units.at(0);
+  const auto first = plan.nodes.at(plan.picture).wiring.at(0).at(0).node;
+  Id tail = UINT32_MAX;
+  for (Id p = 0; p < u.passes.size(); ++p) {
+    const auto& site = u.passes[p];
+    if (site.kind != PassSite::Kind::Work) continue;
+    const auto& work = copy.works.at(site.work);
+    if (work.node == first && work.fragment->passes.at(site.tmpl).name == "tail") tail = p;
+    if (work.node != plan.picture || site.tmpl != 0) continue;
+    ASSERT_LT(tail, p);
+    auto delay = [&](auto& passes) {
+      std::rotate(passes.begin() + tail, passes.begin() + tail + 1, passes.begin() + p + 1);
+    };
+    delay(u.passes);
+    delay(u.graph.passes);
+    Counts bad;
+    const auto result = verify(copy, plan, true, scene_cycle, bad);
+    ASSERT_FALSE(result) << "fold before final Y10 update";
+    EXPECT_NE(std::string(result.message()).find("incomplete Y10"), std::string::npos) << result.message();
+    return;
+  }
+  FAIL() << "no first view read";
+}
+
 // Negative control: the second overlay writes before the last consumer of
 // the first. Only rearrange the diagnostic copy, never run it.
 void poison(Instance copy, const Plan& plan, bool scene_cycle) {
+  early_view(copy, plan, scene_cycle);
   auto& unit = copy.units.at(0);
   const auto second = plan.nodes.at(plan.picture).wiring.at(1).at(1).node;
   Id last = UINT32_MAX;
@@ -119,6 +147,59 @@ void poison(Instance copy, const Plan& plan, bool scene_cycle) {
     return;
   }
   FAIL() << "no second screen write";
+}
+
+// A middle cutoff with stored products has both kept and reissued views.
+// Corrupt one fact at a time, leaving all producer and carry counts intact.
+void poison_replay(Instance copy, const Plan& plan, Unit prior, Id cut, Id source) {
+  auto& u = copy.units.at(0);
+  auto& slots = u.graph.slots;
+  Id carried = UINT32_MAX, other = UINT32_MAX, fresh = UINT32_MAX;
+  for (Id i = 0; i < slots.size(); ++i) {
+    const auto& s = u.slots.at(i);
+    if (s.role != SlotSite::Role::Product || plan.products.at(s.index).form != kY10 || s.component != 4) continue;
+    if (slots[i].carried) {
+      other = carried;
+      carried = i;
+    } else if (s.node != source) {
+      fresh = i;
+    }
+  }
+  ASSERT_LT(fresh, slots.size());
+  ASSERT_LT(other, slots.size());
+  auto reject = [&](const char* defect) {
+    Counts bad;
+    EXPECT_FALSE(verify(copy, plan, false, false, bad, &prior, cut)) << defect;
+  };
+  auto& bytes = slots[fresh].bytes;
+  const auto grown = bytes;
+  bytes = 3840ull * 2160 / 16 * 64;
+  reject("fresh sibling retained cold edge capacity");
+  bytes = grown;
+  std::swap(slots[carried].key, slots[other].key);
+  reject("carried another view's edge store");
+  std::swap(slots[carried].key, slots[other].key);
+  slots[carried].bytes += 64;
+  reject("changed the extent of a carried store");
+  slots[carried].bytes -= 64;
+
+  // Redirect a later write onto the carried allocation without changing
+  // the apparent last segment recorded by the allocator.
+  auto& g = prior.graph;
+  const auto old = std::ranges::find(g.slots, slots[carried].key, &gpu::SlotDecl::key);
+  ASSERT_NE(old, g.slots.end());
+  const auto start = g.lists.at(g.segments.at(cut).firstList).firstPass;
+  for (Id p = start; p < g.passes.size(); ++p) {
+    const auto& pass = g.passes[p];
+    for (Id j = 0; j < pass.useCount; ++j) {
+      auto& use = g.uses.at(pass.firstUse + j);
+      if (use.access == gpu::Access::Read || g.slots.at(use.slot).key != slots[fresh].key) continue;
+      use.slot = Id(old - g.slots.begin());
+      reject("prior write at or beyond cutoff");
+      return;
+    }
+  }
+  FAIL() << "no later edge write";
 }
 
 void replay(const Instance& in, const InstanceContext& ctx, bool screen_cycle, bool scene_cycle) {
@@ -145,6 +226,8 @@ void replay(const Instance& in, const InstanceContext& ctx, bool screen_cycle, b
     EXPECT_EQ(u.recycling.groups, unsigned(screen_cycle) + unsigned(scene_cycle)) << u.recycling.declined;
     Counts c;
     ASSERT_TRUE(verify(*again.instance, plan, screen_cycle, scene_cycle, c, &unit, j->segment));
+    if (!screen_cycle && !scene_cycle && k == 3)
+      poison_replay(*again.instance, plan, unit, j->segment, source);
     EXPECT_EQ(c.screen, screen_cycle ? 1u : 8u);
     EXPECT_EQ(c.scene, scene_cycle ? 5u : 40u);
     EXPECT_EQ(c.carried_scene + 5 * u.judged.size(), 40u);
