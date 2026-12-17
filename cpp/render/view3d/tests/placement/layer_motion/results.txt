@@ -1,0 +1,30 @@
+x=8 exposureGap=0.65625 peakPose=0 records=96
+x=0 exposureGap=0.875 peakPose=0 records=48
+rigid mode=-1 pose=0 exposure=0 rms=0 records=0 max=0 moves=0 blends=0
+rigid mode=0 pose=0 exposure=0 rms=0 records=96 max=2 moves=768 blends=768
+rigid mode=1 pose=0 exposure=0 rms=0 records=136 max=3 moves=1088 blends=768
+rigid mode=2 pose=0 exposure=0 rms=0 records=136 max=3 moves=1088 blends=768
+rigid mode=3 pose=0 exposure=0 rms=0 records=136 max=3 moves=1088 blends=768
+transmit mode=-1 pose=0.75 exposure=0.65625 rms=0.392184 records=0 max=0 moves=0 blends=0
+transmit mode=0 pose=0 exposure=0 rms=0 records=96 max=2 moves=768 blends=768
+transmit mode=1 pose=0 exposure=0 rms=0 records=96 max=2 moves=768 blends=768
+transmit mode=2 pose=0 exposure=0 rms=0 records=96 max=2 moves=768 blends=768
+transmit mode=3 pose=0 exposure=0 rms=0 records=96 max=2 moves=768 blends=768
+reveal mode=-1 pose=1 exposure=0.875 rms=0.184877 records=0 max=0 moves=0 blends=0
+reveal mode=0 pose=1 exposure=0.875 rms=0.184877 records=16 max=1 moves=128 blends=128
+reveal mode=1 pose=1 exposure=0.875 rms=0.184877 records=32 max=2 moves=256 blends=156
+reveal mode=2 pose=0 exposure=0 rms=0 records=48 max=3 moves=384 blends=184
+reveal mode=3 pose=0 exposure=0 rms=0 records=48 max=3 moves=384 blends=184
+cross mode=-1 pose=0.46875 exposure=0.328125 rms=0.147404 records=0 max=0 moves=0 blends=0
+cross mode=0 pose=0 exposure=0 rms=0 records=144 max=3 moves=1152 blends=1152
+cross mode=1 pose=0 exposure=0 rms=0 records=144 max=3 moves=1152 blends=1152
+cross mode=2 pose=0 exposure=0 rms=0 records=144 max=3 moves=1152 blends=1152
+cross mode=3 pose=0.375 exposure=0.1875 rms=0.143046 records=144 max=3 moves=1152 blends=1152
+mesh f=17 rays=4032 candidates=143567 allHits=5353 visible=5172 multi=1054 separated=453 diam=5.43089 frontRMS=0.58878 bestRMS=0.441278 sourceCandidates=565832 hidden=16 need=3 off=0 back=0 missingWeight=0.00187483
+base f=17 front 87,0.7665,0.287437,0.0125615 k0..3 13,0.405,0.151875,0.00663999 9,0.1925,0.09625,0.00344749 2,0.13475,0.0336875,0.00107361 0,0,0,0
+mesh f=51 rays=4032 candidates=126062 allHits=5480 visible=5424 multi=996 separated=465 diam=6.58193 frontRMS=0.59765 bestRMS=0.441739 sourceCandidates=619624 hidden=0 need=0 off=0 back=0 missingWeight=0
+base f=51 front 75,0.341,0.25575,0.00862902 k0..3 0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0
+mesh f=31 rays=4032 candidates=139067 allHits=5612 visible=5505 multi=1088 separated=502 diam=5.61864 frontRMS=0.568937 bestRMS=0.431835 sourceCandidates=635365 hidden=12 need=3 off=0 back=0 missingWeight=0.0013747
+base f=31 front 35,0.429,0.195,0.0080428 k0..3 7,0.28875,0.168438,0.00547219 5,0.121,0.048125,0.00161311 1,0.02475,0.00309375,0.000128906 0,0,0,0
+mesh f=83 rays=4032 candidates=150473 allHits=5697 visible=5664 multi=1031 separated=467 diam=6.22477 frontRMS=0.687142 bestRMS=0.504366 sourceCandidates=855687 hidden=0 need=0 off=0 back=0 missingWeight=0
+base f=83 front 97,0.528882,0.30643,0.012436 k0..3 0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0
