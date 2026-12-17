@@ -28,7 +28,12 @@ def drawn_keys(case: dict, key: str = "play") -> list[str]:
 
 
 def compare_paint(got: np.ndarray, want: np.ndarray, at: str, tol: float = golden.TOL) -> None:
-    np.testing.assert_allclose(got[[3, 7]], want[[3, 7]], rtol=0, atol=tol, err_msg=f"{at}: opacity")
+    """Fill and stroke as drawn; a stroke whose width is 0 to within `tol` on both sides
+    draws nothing, so its alpha is not compared (the morph may leave it out of its opacity:
+    `Morphing._opacity_plan`'s `dropped`); one drawn with a width where the release's has
+    none is compared, alpha and width."""
+    seen = [3] if want[8] <= tol and got[8] <= tol else [3, 7]
+    np.testing.assert_allclose(got[seen], want[seen], rtol=0, atol=tol, err_msg=f"{at}: opacity")
     if want[3] > 0:
         np.testing.assert_allclose(got[:3], want[:3], rtol=0, atol=tol, err_msg=f"{at}: fill colour")
     if want[7] > 0 and want[8] > 0:
