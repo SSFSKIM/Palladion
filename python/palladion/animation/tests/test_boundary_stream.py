@@ -21,12 +21,13 @@ the number):
   for the served witnesses (their calls, reads and bindings pinned, `SERVED_CALLS`), is the
   release's producer there (kind, path and occurrence, a base and a set at once included) and
   names the value the release read. A read whose bindings are not what the served frame shows is a finding,
-  recorded here (`FINDINGS`) and reported to C3, not served differently: M1 serves nothing new;
+  recorded here (`FINDINGS`) and reported to C3, not served differently: M1 serves nothing new; a read
+  through an unmapped version is recorded with its cause and counted (`UNMAPPED_CASES`, none), not refused;
 - a dropped, duplicated or reordered event or receipt, a stream cut at its tail, a step run with
   another updater, receiver or `dt`, or skipped, a visit split over builder calls, a write no
-  step's journal made, a changed write, a frame call receipted at the line, a served read through
-  an unmapped version, a sample no receipt settled, and a stream that drifts between the
-  recording and playback (another receiver or callback included, or no digest) stop publication.
+  step's journal made, a changed write, a frame call receipted at the line, a sample no receipt
+  settled, and a stream that drifts between the recording and playback (another receiver or
+  callback included, or no digest) stop publication.
 
 The faults the ledger stops are catalogued in `ledger`'s module docstring, each with the test here
 that pins it. The M1 reviews' findings are pinned at the end, each by its own scene, rounds 1 to 3;
@@ -505,6 +506,9 @@ def test_the_bake_executes_the_stream_with_the_releases_private_values(pld_ir, e
 # Reads the bake serves whose bindings are not what the served frame shows, by case: reported to C3 as
 # findings (M1 serves nothing new; never fixed silently).
 FINDINGS: dict = {}
+# Reads the bake serves through a version no executed event is known to write (`Receipts.unmapped`), by case, each
+# with its cause: recorded and counted in M1, refused by M3's consumer. Every known case maps: none listed.
+UNMAPPED_CASES: dict = {}
 # The cases whose bake serves engine reads (a tracker an animation moves: a leaf's samples and finish; one set
 # at once: a body item; a group's rate mapped onto its member), by the calls (their indices among the stream's
 # calls) that read t: each is served t's value once, bound once, and its private value is left out as served; no
@@ -623,6 +627,8 @@ def test_each_served_read_is_bound_to_the_releases_last_write(pld_ir, executed, 
                     bad.append(f"{b.text()}: names {v!r}, and the release read {read!r} (call {i})")
     assert not bad, "\n".join(bad)
     assert found == FINDINGS.get(name, []), "\n".join(found)
+    unmapped = [(b.text(), causes) for b, causes in receipts.unmapped]
+    assert unmapped == UNMAPPED_CASES.get(name, []), unmapped
     _served_coverage(name, receipts, trace)
 
 
@@ -683,9 +689,11 @@ def test_a_served_read_in_a_step_whose_receipt_was_never_installed_publishes_not
                                 r"bindings, and its receipt holds 0 and 0")
 
 
-def test_an_unmapped_binding_left_off_its_receipt_still_stops_publication(pld_ir, monkeypatch):
-    """`test_an_unmapped_binding_on_a_served_read_stops_publication`'s doubled writer record, with every step's
-    bindings kept off its receipt: the unmapped read is found in the serving path's log, and refused by name."""
+def test_an_unmapped_binding_left_off_its_receipt_is_recorded_and_the_receipt_refused(pld_ir, executed, monkeypatch):
+    """`test_an_unmapped_binding_on_a_served_read_is_recorded_with_its_cause_and_publishes`' doubled writer record,
+    with every step's bindings kept off its receipt: the unmapped read is recorded from the serving path's own log, with
+    its cause, and the receipt that does not hold the binding the serving path logged is refused by name (round 5: an
+    unmapped binding is counted, never refused, in M1)."""
     real = CM.Compiler._clip_written
 
     def written(self, node, prop, by, end, *a, **k):
@@ -703,7 +711,10 @@ def test_an_unmapped_binding_left_off_its_receipt_still_stops_publication(pld_ir
     monkeypatch.setattr(CM.Compiler, "_clip_written", written)
     monkeypatch.setattr(bake._Loop, "_in_step", in_step)
     s, _, _ = _stretched_group()
-    _refused_and_unpublished(s, r"no executed event is known to write")
+    _refused_and_unpublished(s, r"the serving path served the call of event \d+ at frame \d+ \d+ reads and [1-9]\d* "
+                                r"bindings, and its receipt holds \d+ and 0")
+    causes = [c for _, cs in executed["receipts"].unmapped for c in cs]
+    assert causes and all("names no one leaf writing it" in c for c in causes if c is not None), causes
 
 
 # -- faults stop publication ------------------------------------------------------------------------
@@ -1553,9 +1564,10 @@ def test_a_stretched_groups_member_clip_is_its_writer_by_the_compiles_record(pld
     assert not bad, "\n".join(bad)
 
 
-def test_an_unmapped_binding_on_a_served_read_stops_publication(pld_ir, monkeypatch):
-    """Where the compile's record names two writers of the group's clip, the version is unmapped, and a served read
-    through it is refused by name: an unmapped binding never counts as agreeing."""
+def test_an_unmapped_binding_on_a_served_read_is_recorded_with_its_cause_and_publishes(pld_ir, executed, monkeypatch):
+    """Where the compile's record names two writers of the group's clip, the version is unmapped: every served read
+    through it is recorded (`Receipts.unmapped`) with its cause, it never counts as agreeing, and the build publishes,
+    the samples playing (round 5: in M1 an unmapped binding is counted, never refused; M3's consumer refuses it)."""
     real = CM.Compiler._clip_written
 
     def written(self, node, prop, by, end, *a, **k):
@@ -1565,7 +1577,16 @@ def test_an_unmapped_binding_on_a_served_read_stops_publication(pld_ir, monkeypa
 
     monkeypatch.setattr(CM.Compiler, "_clip_written", written)
     s, _, _ = _stretched_group()
-    _refused_and_unpublished(s, r"no executed event is known to write")
+    samples = _forced_record(s)
+    receipts = executed["receipts"]
+    reads = [b for r in receipts.out for b in r.bindings if b.unmapped]
+    assert reads and [b for b, _ in receipts.unmapped] == reads
+    assert not any(b.agrees for b in reads)
+    causes = [c for _, cs in receipts.unmapped for c in cs]
+    assert causes and all(c == "the compile's record names no one leaf writing it" for c in causes), causes
+    bake.provide(s, samples)
+    with bake.forced(s):
+        s.to_wire()
 
 
 # -- the M1 review's third round, each pinned ----------------------------------------------------------------
@@ -1613,10 +1634,10 @@ def test_a_stretched_group_branch_of_a_parallel_is_its_members_write(pld_ir, exe
     assert not bad, "\n".join(bad)
 
 
-def test_a_group_members_clip_with_no_writer_record_is_unmapped_not_its_sole_member(pld_ir, monkeypatch):
+def test_a_group_members_clip_with_no_writer_record_is_unmapped_not_its_sole_member(pld_ir, executed, monkeypatch):
     """`group rate` (one member) with the compile's record of the tracker's change suppressed: the clip over the
-    group's interval names no writer, so it is unmapped and the served read is refused, never bound to the group's
-    sole member in its place."""
+    group's interval names no writer, so every served read through it is recorded unmapped with that cause, never
+    bound to the group's sole member in its place; the build publishes (round 5)."""
     real = CM.Compiler._clip_written
 
     def written(self, node, prop, by, end, *a, **k):
@@ -1625,7 +1646,17 @@ def test_a_group_members_clip_with_no_writer_record_is_unmapped_not_its_sole_mem
         real(self, node, prop, by, end, *a, **k)
 
     monkeypatch.setattr(CM.Compiler, "_clip_written", written)
-    _refused_and_unpublished(_group_rate(frame_clock="manim"), r"no executed event is known to write")
+    s = _group_rate(frame_clock="manim")
+    samples = _forced_record(s)
+    receipts = executed["receipts"]
+    assert receipts.unmapped
+    assert all(cs == ("the compile's record names no one leaf writing it",) * len(cs) and cs
+               for _, cs in receipts.unmapped), receipts.unmapped
+    assert all(b.bound.absolute.kind in (ledger.UNMAPPED, ledger.BASE) for r in receipts.out for b in r.bindings
+               if b.prop == "value")
+    bake.provide(s, samples)
+    with bake.forced(s):
+        s.to_wire()
 
 
 def _readded_moving_reads():

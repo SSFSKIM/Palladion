@@ -53,8 +53,7 @@ turns it on), so the faults below stop publication only there
 - a sample no receipt settled: `test_a_sample_no_receipt_settled_publishes_nothing`
 - a served read and its binding kept off their receipt: `test_a_served_read_and_its_binding_left_off_a_receipt_publish_nothing`
 - a served read in a step whose receipt was never installed: `test_a_served_read_in_a_step_whose_receipt_was_never_installed_publishes_nothing`
-- a served read through an unmapped version: `test_an_unmapped_binding_on_a_served_read_stops_publication`
-- the same, its binding kept off its receipt: `test_an_unmapped_binding_left_off_its_receipt_still_stops_publication`
+- a binding kept off its receipt, unmapped or not: `test_an_unmapped_binding_left_off_its_receipt_is_recorded_and_the_receipt_refused`
 - a binding or substitution inferred where a record is missing: `test_a_group_members_clip_with_no_writer_record_is_unmapped_not_its_sole_member`
 - a wrong producer binding of equal value (the differential): `test_an_equal_valued_wrong_version_is_caught_by_the_releases_producer`
 - a stream digest that drifts before playback: `test_a_stream_that_drifts_before_playback_publishes_nothing`
@@ -64,8 +63,17 @@ turns it on), so the faults below stop publication only there
 - samples without a digest played on Manim's clock: `test_samples_without_a_stream_digest_publish_nothing_on_manims_clock`
 - samples recorded on one clock played on the other: `test_a_recording_on_one_clock_given_to_the_other_publishes_nothing`
 
-Every mismatch but the unmapped read is a defect of the producer or the loop, never an author's:
-it names the event and what is missing.
+Every mismatch is a defect of the producer or the loop, never an author's: it names the event and
+what is missing.
+
+**Unmapped bindings.** A served read through a version no executed event is known to write is
+recorded with its cause and counted (`Receipts.unmapped`), never refused: M1 serves nothing
+through a binding, and the differential asserts which known cases map
+(`test_an_unmapped_binding_on_a_served_read_is_recorded_with_its_cause_and_publishes`). **M3's
+gate:** a consumer that serves through a binding refuses an unmapped one, so M3 needs the bindings
+to cover everything it serves; the rows known open are a presence on a generated tracker (`visible`
+an expression of a tracker's value) and an edit of `foreground_mobjects` alone, which the scene
+list's edit log does not record.
 
 **A limit.** `COPY` events are recorded for classes with a `live_copies` row; other classes' copies
 are P2's, by CE rows."""
@@ -157,6 +165,9 @@ class Receipts:
 
     def __init__(self, trace=None):
         self.out: list = []
+        # (`Bound`, its unmapped layers' causes) of each served read through a version no executed event is known to
+        # write, recorded by `check`: counted, never refused in M1 (the module's "M3's gate")
+        self.unmapped: list = []
         # the stream's calls by serial (`calls._Trace.records`): what each step's invocation is compared with
         self._records = {rec.serial: rec for rec in trace.records} if trace is not None else {}
         self._open: list = []  # the receipts of the visit dispatched and not returned yet
@@ -378,11 +389,9 @@ class Receipts:
                                  "receipt at the line consumed it: the loop made the call again, or never receipted it")
         logged = [b for bs in bound.values() for b in bs] if bound is not None else \
             [b for r in self.out for b in r.bindings]
-        for b in logged:  # a read through a version no executed event names is never served
-            if b.unmapped:
-                raise LedgerMismatch(f"the call of event {b.serial} at frame {b.frame} reads {b.text()}: a version "
-                                     "the execution does not name agrees with nothing, so the read is not served and "
-                                     "nothing is published")
+        # a read through a version no executed event names: recorded and counted, with its cause (M1 serves nothing
+        # through a binding; M3's consumer refuses one, the module's "M3's gate")
+        self.unmapped = [(b, b.causes) for b in logged if b.unmapped]
         if served is not None:
             _reads_receipted(self.out, served, bound or {})
         if self._extra:
@@ -558,7 +567,8 @@ class Binding:
     """One layer's executed version: `kind`; `clip`, the clip whose write it is (None for `BASE`);
     for an executed write, `item` (the SDK item, the stream's `Event.anim`), `play` and `path` (its
     play's release item number and its place there), `alpha` (a leaf's progress: 0 at its begin,
-    each interpolate's, 1 at its finish), `frame`, `serial` and `event` (the producing event's)."""
+    each interpolate's, 1 at its finish), `frame`, `serial` and `event` (the producing event's); for
+    an unmapped one, `cause`, why no executed event is known to write it."""
 
     kind: str
     clip: object = None
@@ -569,6 +579,7 @@ class Binding:
     frame: int | None = None
     serial: int = -1
     event: str | None = None
+    cause: str | None = None
 
     def value(self):
         """What names the value it holds: once begun a leaf's state is a function of the progress it
@@ -589,7 +600,7 @@ class Binding:
         if self.kind == BASE:
             return "its base"
         if self.kind == UNMAPPED:
-            return f"{_clip_name(self.clip)}, which no executed event is known to write"
+            return f"{_clip_name(self.clip)}, which no executed event is known to write ({self.cause})"
         at = f" (event {self.serial}, frame {self.frame})" if self.serial >= 0 else ""
         if self.kind == LEAF:
             return f"{_clip_name(self.clip)} at progress {self.alpha!r}{at}"
@@ -762,18 +773,18 @@ class Bindings:
         """`clip`'s executed version before stream position `serial`: a `Binding`; None where the
         clip has not executed by then."""
         if isinstance(frames, Exception):
-            return Binding(UNMAPPED, clip)
+            return Binding(UNMAPPED, clip, cause="the build places it on no frame")
         folded = getattr(clip, "folded", None)
         if folded is not None:
             return self._folded(clip, folded, serial, node)
         f0, f1 = frames
         item = self.producer(clip, node, f0 == f1)
         if item is None:
-            return Binding(UNMAPPED, clip)
+            return Binding(UNMAPPED, clip, cause="the compile's record names no one leaf writing it")
         if f0 < f1:
             evs = self.leaf.get(id(item))
             if not evs:
-                return Binding(UNMAPPED, clip)
+                return Binding(UNMAPPED, clip, cause="its leaf executes no event")
             done = bisect.bisect_left(self._serials[id(item)], serial)  # its events before `serial`
             if not done:
                 return None
@@ -785,9 +796,11 @@ class Bindings:
             return Binding(END if end else LEAF, clip, item, e.item, e.path,
                            1.0 if e.kind == "finish" else 0.0 if e.kind == "begin" else e.alpha,
                            e.frame, e.serial, e.kind)
-        e, item = self._zero_event(item, origin, node, self.puts_on(clip))
+        on = self.puts_on(clip)
+        e, item = self._zero_event(item, origin, node, on)
         if e is None:
-            return Binding(UNMAPPED, clip)
+            return Binding(UNMAPPED, clip, cause=f"no event of the stream executes its write at the {origin}" + (
+                "" if on is not None else " (a write whose direction the compile did not record)"))
         if e.serial >= serial:
             return None
         return Binding(ZERO, clip, item, e.item, e.path, None, e.frame, e.serial, e.kind)
@@ -803,15 +816,18 @@ class Bindings:
             e, item = self._zero_event(item, origin, node, on) if origin is not None and item is not None else \
                 (None, item)
             if e is None:
-                return Binding(UNMAPPED, clip)
+                return Binding(UNMAPPED, clip, cause=f"no event of the stream executes one of its merged writes "
+                                                     f"(at the {origin})")
             evs.append((e, item, kept))
         done = sum(e.serial < serial for e, _, _ in evs)
         if not done:
             return None
         last = max(e.serial for e, _, _ in evs)
         top = [(e, item) for e, item, kept in evs if e.serial == last and kept]
-        if done < len(evs) or not top:
-            return Binding(UNMAPPED, clip)
+        if done < len(evs):
+            return Binding(UNMAPPED, clip, cause="read between its merged writes")
+        if not top:
+            return Binding(UNMAPPED, clip, cause="the last of its merged writes to execute is not the one kept")
         e, item = top[0]
         return Binding(ZERO, clip, item, e.item, e.path, None, e.frame, e.serial, e.kind)
 
@@ -850,14 +866,15 @@ class Bindings:
         interpolation it holds, or its finish; a write of no length's event), unmapped where no
         executed write is known by then."""
         if isinstance(frames, Exception):
-            return ("active", Binding(UNMAPPED, clip))
+            return ("active", Binding(UNMAPPED, clip, cause="the build places it on no frame"))
         f0, f1 = frames
         if at < f0:
             return None
         state = "active" if at < f1 else "ended"
         cut = self.cut(at)
         b = self.version(frames, clip, origin, cut, node) if cut is not None else None
-        return (state, b if b is not None else Binding(UNMAPPED, clip))
+        return (state, b if b is not None else Binding(
+            UNMAPPED, clip, cause=f"the frame shows it, and no executed write of it is known before frame {at}'s picture"))
 
     def shown(self, clips, at: int, node=None) -> TrackBinding:
         """What the state of frame `at` selects on one track (`eval/captures.h`'s `ClipIndex::select`:
@@ -906,6 +923,12 @@ class Bound:
     def unmapped(self) -> bool:
         """Whether a layer of the call's bindings or of the served frame's is `UNMAPPED`."""
         return any(b.kind == UNMAPPED for t in (self.bound, self.shown) for b in (t.absolute, *(x for _, x in t.added)))
+
+    @property
+    def causes(self) -> tuple:
+        """Each `UNMAPPED` layer's cause, the call's bindings' then the served frame's."""
+        return tuple(b.cause for t in (self.bound, self.shown) for b in (t.absolute, *(x for _, x in t.added))
+                     if b.kind == UNMAPPED)
 
     def text(self) -> str:
         return (f"{self.prop} at frame {self.frame} ({self.phase}, event {self.serial}): the execution holds "
