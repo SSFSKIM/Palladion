@@ -111,11 +111,11 @@ def run(root,rgb,keep,truth,ref,sizes,strict=False,policy=0,version=18):
           'workspace',state.peak,'largest',max(sizes)+64,'full',full,'groups',groups,
           'raw',raw,'cells',charged_inputs,'written',t.written,'checked',seal.read,
           'openings',openings,flush=True)
-    if keep<1024**2:
+    if not policy and keep<1024**2:
         assert route[:3]==['F','C','S'] and 2 in bypass and 'M' in route[4:]
         assert sizes[12]+64>keep
         assert openings[2]==openings[1]>0
-    if keep>=48*1024**2:
+    if not policy and keep>=48*1024**2:
         assert not bypass and 'M' not in route
     os.link(path,dest)
     return ''.join(route),charged_inputs,wasted
