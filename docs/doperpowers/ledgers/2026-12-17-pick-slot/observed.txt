@@ -1,0 +1,11 @@
+2777b62cf4e946d1694f5c77c510aade2c0b0f7f
+free_KiB=190145232 available_KiB=63433908 load=1.12
+free_KiB=190145076 available_KiB=63274120 load=1.12
+controls sizes 9 schedules 256 cardCode 8 shiftedWrong 82 current 691
+width 320 frame 51 positions 57600 directB 230400 packedB 28800 tail 8335 ORs 8335 contendedWords 1119 tableB 52 lookups 33923
+stale 33923 maskedWinners 3084 staleAfterMask 30839 staleNextPose 739 missRaw 186720
+freshRaw 186355 nodeB 5963360 edges 21401 edgeB 1369664 compares 304047 folds 197269 queues 8039 296 0 0
+width 1920 frame 51 positions 2073600 directB 8294400 packedB 1036800 tail 163309 ORs 163309 contendedWords 25464 tableB 52 lookups 1224485
+stale 1224485 maskedWinners 111325 staleAfterMask 1113160 staleNextPose 27549 missRaw 3758534
+freshRaw 3751179 nodeB 120037728 edges 558496 edgeB 35743744 compares 10934281 folds 7099638 queues 163309 0 0 0
+OK
