@@ -3,6 +3,7 @@
 #define IMPACT_STUDY
 #include "cut.cpp"
 #include "observe.h"
+#include "late.h"
 namespace impact {
 using Color=pq_shot::obs::C;
 constexpr U one24=1u<<24;
@@ -139,6 +140,7 @@ static int kind(const Case& t,U flags,int mode,int dx,int dy) {
 static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,int h,const char* name) {
   Census c(w,h);
   c.build(art);
+  late::test(c,art,name);
   vector<pair<int,int>> shifts={{0,0},{1,0},{4,0},{0,1},{7,9},{16,16}};
   vector<Census::State> states;
   for(auto [x,y]:shifts) states.push_back(c.phase(art,x,y));
