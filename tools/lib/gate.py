@@ -3937,11 +3937,12 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         "      - if: always()",
         "        uses: actions/upload-artifact@v7",
         "        with:",
-        f"          name: gate-{h}-{name}" + ("-${{ matrix.shard }}" if n > 1 else ""),
+        # one record per attempt: a rerun keeps the earlier attempt's logs beside its own, and the
+        # judge reads each lane's latest attempt (ci_verify)
+        f"          name: gate-{h}-{name}" + ("-${{ matrix.shard }}" if n > 1 else "") + "-a${{ github.run_attempt }}",
         "          path: ${{ runner.temp }}/gate",
         "          if-no-files-found: ignore",
         "          retention-days: 7",
-        "          overwrite: true  # a rerun of the job replaces its record, which the judge then reads",
     ]
     if builder:
         out += [
@@ -4096,17 +4097,31 @@ def ci_verify(cfg: Config, host: str, lanes_dir: Path, head: str, needs: dict) -
                 consumers.add(k)
                 changed = True
     expected = {k for k in nodes if k not in consumers}
+    # A job's record is named for its attempt (`-a<N>`, lane_job): a rerun leaves the earlier
+    # attempts' records beside its own. Only each job's latest record is read, so an earlier
+    # attempt's pass never stands in for a later record that holds no summary or a broken one.
+    def attempt(d: Path) -> int:
+        m = re.search(r"-a(\d+)$", d.name)
+        return int(m.group(1)) if m else 0
+
+    latest: dict[str, Path] = {}
+    for d in sorted((d for d in (lanes_dir.iterdir() if lanes_dir.is_dir() else ()) if d.is_dir()),
+                    key=lambda d: (attempt(d), d.name)):
+        latest[re.sub(r"-a\d+$", "", d.name)] = d
     runs: dict[tuple[str, int], tuple[Path, dict]] = {}
-    for p in sorted(lanes_dir.glob("*/summary.json")):
+    for d in sorted(latest.values()):
+        p = d / "summary.json"
+        if not p.is_file():
+            continue  # its lane is named below, with no record of its gate run
         try:
             s = json.loads(p.read_text())
         except (OSError, ValueError) as e:
-            problems.append(f"{p.parent.name}: an unreadable summary ({e})")
+            problems.append(f"{d.name}: an unreadable summary ({e})")
             continue
         key = (s.get("lane") or "", (s.get("shard") or [1, 1])[0])
         if key in runs:
-            problems.append(f"lane {key[0]} shard {key[1]}: two runs ({runs[key][0].name}, {p.parent.name})")
-        runs[key] = (p.parent, s)
+            problems.append(f"lane {key[0]} shard {key[1]}: two runs ({runs[key][0].name}, {d.name})")
+        runs[key] = (d, s)
     known = {(lane["name"], k) for lane in lanes for k in range(1, lane.get("shards", 1) + 1)}
     for key in sorted(set(runs) - known):
         problems.append(f"{runs[key][0].name}: a run of no lane of {host} ({key[0] or 'none'} shard {key[1]})")
