@@ -21,6 +21,12 @@ typedef struct {
 // failed creation). status is the failing C source line.
 int pq_bank_new(PQBank **out, int grid, int rgb, int capacity, int positions);
 
+// Optional research arms. Lazy opens only groups used by this or an
+// earlier part. PAD81 adds one lazy 9x9 packet for widths 70..79 on
+// grid 225 (no extra caller input). A failed late open poisons the job.
+enum { PQ_BANK_EAGER, PQ_BANK_LAZY, PQ_BANK_PAD81 };
+int pq_bank_new_mode(PQBank **out, int grid, int rgb, int capacity, int positions, int mode);
+
 // One call per position in order, including clean positions. ids[active]
 // are ascending ordinals fixed through a part. source[source_count] is a
 // permutation from slot-major, then row-major 64x4 cells to tile offsets

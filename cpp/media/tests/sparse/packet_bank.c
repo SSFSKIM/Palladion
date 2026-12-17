@@ -53,7 +53,7 @@ typedef struct {
 struct PQBank {
     Group groups[BANK_CONTEXTS];
     int grid, cols, tw, th, rgb, cap, positions, count, resident;
-    int next, active, blocked;
+    int next, active, blocked, planned;
     uint32_t ids[BANK_MAX];
     const char *lengths;
     const AVCRC *crc;
@@ -63,7 +63,7 @@ struct PQBank {
 
 void pq_bank_drop(PQBank *b) {
     if (!b) return;
-    for (int i = 0; i < b->count; ++i) {
+    for (int i = 0; i < b->planned; ++i) {
         Group *g = &b->groups[i];
         av_packet_free(&g->pkt);
         av_frame_free(&g->frame);
@@ -73,11 +73,8 @@ void pq_bank_drop(PQBank *b) {
     free(b);
 }
 
-static int bank_group(PQBank *b, int side) {
-    REQUIRE_BANK(b->count < BANK_CONTEXTS);
-    Group *g = &b->groups[b->count++];
-    b->resident += side*side;
-    g->side = side;
+static int bank_group(PQBank *b, Group *g) {
+    int side = g->side;
     const AVCodec *enc = avcodec_find_encoder(AV_CODEC_ID_FFV1);
     REQUIRE_BANK(enc);
     AVCodecContext *c = g->codec = avcodec_alloc_context3(enc);
@@ -97,13 +94,21 @@ static int bank_group(PQBank *b, int side) {
     REQUIRE_BANK(!av_opt_set_int(c->priv_data,"slicecrc",1,0));
     REQUIRE_BANK(!avcodec_open2(c,enc,NULL));
     REQUIRE_BANK(!av_frame_get_buffer(f,32));
+    ++b->count;
+    b->resident += side*side;
     return 0;
 }
 
 int pq_bank_new(PQBank **out, int grid, int rgb, int capacity, int positions) {
+    return pq_bank_new_mode(out,grid,rgb,capacity,positions,PQ_BANK_EAGER);
+}
+
+int pq_bank_new_mode(PQBank **out, int grid, int rgb, int capacity, int positions, int mode) {
     REQUIRE_BANK(out);
     *out = NULL;
     REQUIRE_BANK(grid == 100 || grid == 225 || grid == 450);
+    REQUIRE_BANK(mode >= PQ_BANK_EAGER && mode <= PQ_BANK_PAD81);
+    REQUIRE_BANK(mode != PQ_BANK_PAD81 || (grid==225 && capacity<=79));
     REQUIRE_BANK((rgb == 0 || rgb == 1) && capacity > 0 && capacity <= grid && positions > 0);
     PQBank *b = *out = calloc(1,sizeof(*b));
     REQUIRE_BANK(b);
@@ -118,12 +123,18 @@ int pq_bank_new(PQBank **out, int grid, int rgb, int capacity, int positions) {
     b->lengths = bank_lengths[(grid == 100 ? 0 : grid == 225 ? 2 : 4)+rgb];
     b->crc = av_crc_get_table(AV_CRC_32_IEEE);
     REQUIRE_BANK(b->crc && (int)strlen(b->lengths) == grid);
+    if (mode==PQ_BANK_PAD81 && capacity>=70) b->groups[b->planned++].side = 9;
     for (int side = 4; side >= 1; side /= 2) {
         int n = capacity/(side*side);
         if (side < 4 && n > 3) n = 3;
         for (int k = 0; k < n; ++k) {
-            int rc = bank_group(b,side);
-            if (rc) return rc;
+            REQUIRE_BANK(b->planned < BANK_CONTEXTS);
+            Group *g = &b->groups[b->planned++];
+            g->side = side;
+            if (mode==PQ_BANK_EAGER) {
+                int rc = bank_group(b,g);
+                if (rc) return rc;
+            }
         }
     }
     b->blocked = 0;
@@ -153,6 +164,18 @@ static void bank_tile(const PQBank *b, AVFrame *f, int x, int y, int tile,
 }
 
 typedef struct { const uint8_t *data; int bytes; } Fragment;
+
+// Only unused right/bottom slots on the 225-grid 9x9 arm. Local
+// scratch, black with alpha zero or limited-range black and neutral UV.
+static void bank_fill(const PQBank *b, AVFrame *f, int k) {
+    for (int p=0; p<(b->rgb ? 1 : 3); ++p) {
+        int bytes = b->rgb ? 512 : 128 >> !!p;
+        int rows = 72 >> !!p;
+        for (int y=0; y<rows; ++y)
+            memset(f->data[p]+(k/9*rows+y)*f->linesize[p]+(k%9)*bytes,
+                   b->rgb ? 0 : p ? 128 : 16,bytes);
+    }
+}
 
 static int bank_split(const uint8_t *p, int end, int n, Fragment *parts) {
     while (n) {
@@ -193,20 +216,27 @@ static int bank_join(PQBank *b, int position, const uint8_t *seed, int size,
         if (active) memcpy(b->ids,ids,active*sizeof(*ids));
     } else REQUIRE_BANK(active == b->active && (!active || !memcmp(b->ids,ids,active*sizeof(*ids))));
 
-    Fragment old[BANK_MAX], parts[16], residual[BANK_MAX] = {{0}};
+    Fragment old[BANK_MAX], parts[81], residual[BANK_MAX] = {{0}};
     REQUIRE_BANK(!bank_split(seed,size,b->grid,old));
     for (int i = 0; i < b->grid; ++i)
         REQUIRE_BANK(old[i].bytes > 8+b->lengths[i]-'0');
     // The group packets stay alive only until this position is assembled.
     int assigned = 0;
-    for (int i = 0; i < b->count; ++i) {
+    for (int i = 0; i < b->planned; ++i) {
         Group *g = &b->groups[i];
         int side = g->side, n = side*side;
-        if (assigned+n > active) continue;
+        if (side==9 ? active<70 : assigned+n>active) continue;
+        int used = side==9 ? active : n;
+        if (!g->codec) {
+            REQUIRE_BANK(position%6 == 0);
+            int rc = bank_group(b,g);
+            if (rc) return rc;
+        }
         REQUIRE_BANK(g->next%6 == position%6);
         AVFrame *f = g->frame;
         REQUIRE_BANK(!av_frame_make_writable(f));
-        for (int k = 0; k < n; ++k)
+        for (int k = used; k < n; ++k) bank_fill(b,f,k);
+        for (int k = 0; k < used; ++k)
             for (int t = 0; t < cells; ++t) {
                 int x = ((k%side)*b->tw+t%b->tw)*64;
                 int y = ((k/side)*b->th+t/b->tw)*4;
@@ -228,10 +258,13 @@ static int bank_join(PQBank *b, int position, const uint8_t *seed, int size,
             REQUIRE_BANK(parts[k].bytes > prefix+8);
             REQUIRE_BANK(!memcmp(old[at].data,parts[k].data,prefix));
             REQUIRE_BANK(!av_crc(b->crc,0,parts[k].data,parts[k].bytes));
-            residual[ids[assigned+k]] = (Fragment){parts[k].data+prefix,parts[k].bytes-prefix-8};
+            if (k<used)
+                residual[ids[assigned+k]] = (Fragment){parts[k].data+prefix,parts[k].bytes-prefix-8};
         }
-        assigned += n;
+        assigned += used;
     }
+    row->contexts = b->count;
+    row->resident_slices = b->resident;
     REQUIRE_BANK(assigned == active);
     for (int i = 0; i < b->grid; ++i) {
         if (!residual[i].data) row->copied += old[i].bytes;
@@ -271,9 +304,9 @@ static int bank_join(PQBank *b, int position, const uint8_t *seed, int size,
         dst += len+8;
     }
     REQUIRE_BANK(dst-start == need);
-    for (int i = 0; i < b->count; ++i) {
+    for (int i = 0; i < b->planned; ++i) {
         Group *g = &b->groups[i];
-        if (!g->pkt->data) continue;
+        if (!g->pkt || !g->pkt->data) continue;
         av_packet_unref(g->pkt);
         REQUIRE_BANK(avcodec_receive_packet(g->codec,g->pkt) == AVERROR(EAGAIN));
     }
@@ -310,8 +343,9 @@ int pq_bank_skip_part(PQBank *b, int first) {
 int pq_bank_finish(PQBank *b) {
     REQUIRE_BANK(b && !b->blocked && b->next == b->positions);
     b->blocked = 1;
-    for (int i = 0; i < b->count; ++i) {
+    for (int i = 0; i < b->planned; ++i) {
         Group *g = &b->groups[i];
+        if (!g->codec) continue;
         REQUIRE_BANK(!avcodec_send_frame(g->codec,NULL));
         REQUIRE_BANK(avcodec_receive_packet(g->codec,g->pkt) == AVERROR_EOF);
     }
