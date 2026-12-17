@@ -161,6 +161,38 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
           EXPECT_EQ(q.stream, original.stream);
           EXPECT_LE(d.frameCharge(q), d.frameCharge(original));
           ASSERT_NO_FATAL_FAILURE(shutter_order::replay(*made.instance, ctx, cycle_ink, recycle));
+          if (!cycle_ink || !recycle) continue;
+          // A repeated screen element is two reads of one product, not
+          // a second private lifetime. Y10 is independent of that proof.
+          auto repeated = std::make_shared<sc::FrameDescription>(*desc);
+          repeated->overlay.at(7) = repeated->overlay.at(3);
+          std::vector<ir::Hash> hashes;
+          for (const auto& step : repeated->overlay) hashes.push_back(step->hash);
+          repeated->digest = sc::sections_digest(repeated->view->hash, repeated->scene3->hash, hashes);
+          const auto other = build_today(*repeated, *reg, {.outputs = {}, .cache_write = false, .ids = true});
+          ASSERT_TRUE(other.graph);
+          const auto canonical_other = canonical(*other.graph);
+          const auto lower_other = graph::lower(canonical_other.shape, *resolved, *reg);
+          ASSERT_TRUE(lower_other.plan) << lower_other.error;
+          rg::Producers altered;
+          altered.view = std::make_shared<const v3::FrameData>(repeated, s, lookup, store);
+          const rg::FrameContext control(repeated, s, lookup, altered, {}, true, band);
+          auto other_ctx = ctx;
+          other_ctx.graph = &*other.graph;
+          other_ctx.canonical = &canonical_other;
+          other_ctx.plan = lower_other.plan.get();
+          other_ctx.frame = control.context();
+          const auto refused = instantiate(other_ctx);
+          ASSERT_TRUE(refused.instance) << refused.error;
+          const auto& placed = refused.instance->units.at(0);
+          EXPECT_EQ(placed.recycling.groups, 1u);
+          EXPECT_EQ(placed.recycling.views, 8u);
+          EXPECT_NE(placed.recycling.declined.find("2 readers"), std::string::npos) << placed.recycling.declined;
+          shutter_order::Counts check;
+          ASSERT_TRUE(shutter_order::verify(*refused.instance, *other_ctx.plan, false, true, check));
+          EXPECT_EQ(check.screen, 7u);
+          EXPECT_EQ(check.scene, 5u);
+          EXPECT_EQ(placed.reservation.scratch, q.scratch + 6ull * w * h * 16);
         }
       }
     }
