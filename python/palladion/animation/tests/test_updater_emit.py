@@ -2148,7 +2148,14 @@ def test_a_member_the_pair_share_is_refused_during_the_play_and_reading_the_targ
     the target's box reads the shared member. A stateful read of the shared member during
     the play is refused in either slot, comparing nothing (Manim's stays at x = 0 in its
     own slot and moves to 2 in another, `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/shared_swapped.out`),
-    and its remedy builds; after the play a read of it is admitted."""
+    and its remedy builds; after the play a read of it is admitted. Where the target holds
+    the shared member in another slot, the remedy gets past the updater's refusal and meets
+    REPLACED_SOURCE_REUSED next, as does the read after the play: Manim moves that member into
+    the other slot's shape, and this build would draw it as made
+    (test_a_replaced_sources_read_after_its_play_is_refused_and_the_remedy_builds proves the
+    remedy on a pair that shares nothing)."""
+    from palladion.ir.diagnostics import DiagnosticError
+
     src, tgt, common = _sharing(swapped)
     e = dot("e")
     f = _follower(src) if after else _chaser(src)
@@ -2158,8 +2165,13 @@ def test_a_member_the_pair_share_is_refused_during_the_play_and_reading_the_targ
     src, tgt, common = _sharing(swapped)
     e = dot("e")
     f = _follower(tgt) if after else _chaser(tgt)
-    scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), AddUpdater(e, f), Wait(0.5))).to_wire()
-    assert {id(common.node), id(tgt[1 - swapped].node)} <= drawn_reads[id(e.node)]
+    remedied = scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), AddUpdater(e, f), Wait(0.5)))
+    if swapped:
+        with pytest.raises(DiagnosticError, match="REPLACED_SOURCE_REUSED"):
+            remedied.to_wire()
+    else:
+        remedied.to_wire()
+        assert {id(common.node), id(tgt[1].node)} <= drawn_reads[id(e.node)]
     src, tgt, common = _sharing(swapped)
     e = dot("e")
     if not after:
@@ -2168,8 +2180,13 @@ def test_a_member_the_pair_share_is_refused_during_the_play_and_reading_the_targ
             scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt), RemoveUpdater(e, f),
                                               Wait(0.5))).to_wire()
         return
-    scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), AddUpdater(e, _follower(common)),
-                                      Wait(0.5))).to_wire()
+    read = scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), AddUpdater(e, _follower(common)),
+                                             Wait(0.5)))
+    if swapped:
+        with pytest.raises(DiagnosticError, match="REPLACED_SOURCE_REUSED"):
+            read.to_wire()
+        return
+    read.to_wire()
     assert id(common.node) in drawn_reads[id(e.node)]
 
 
@@ -2412,14 +2429,18 @@ def test_a_fade_retimed_by_its_succession_ends_where_the_compile_ends_it(suspend
 
 
 def test_stateless_followers_during_a_play_stay_named_differences(suspending):
-    """A follower is right again once the play ends: a morph's source read through the play,
-    a copy's target, paint opacity under a fade, each builds."""
+    """A follower is right again once the play ends: a copy's target and paint opacity under a
+    fade each build. A morph's source read through the play is refused (REPLACED_SOURCE_REUSED):
+    the follower's last read leaves the dot where the source as made puts it, and Manim's source
+    ends the play in the target's shape, so every frame after the play differs."""
+    from palladion.ir.diagnostics import DiagnosticError
     from palladion.morph import TransformFromCopy
 
     src, tgt = _ends()
     e, f = dot("e"), _follower(src)
-    scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt), RemoveUpdater(e, f),
-                                      Wait(0.5))).to_wire()
+    with pytest.raises(DiagnosticError, match="REPLACED_SOURCE_REUSED"):
+        scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt), RemoveUpdater(e, f),
+                                          Wait(0.5))).to_wire()
     src, tgt = _ends()
     e = dot("e")
     e.add_updater(_follower(tgt))
