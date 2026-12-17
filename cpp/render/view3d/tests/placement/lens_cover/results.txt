@@ -1,0 +1,11 @@
+pinhole=1 open=0 directGap=0.30499939
+inner=0.2996789029 outer=0.3000000124
+witness frame=17 quarter=0 R=0.1 draw=6 face=422588 nearVertex=0 pupil=0.2978199128,0.9021104697 pixel=144.0838634,108.756835 clearance=0.009172033893
+witness frame=17 quarter=0 R=0.025 draw=6 face=422589 nearVertex=0 pupil=0.3219023292,0.893800252 pixel=144.6644989,108.1710915 clearance=0.0027252298
+frame=17 f=247.2729756 focus=7.762087348 tested=982336 pin=27236 safe025=26251 exposed025=703 safe100=23188 exposed100=3561 aimed=461450 triangleTests=83837265
+witness frame=51 quarter=0 R=0.1 draw=9 face=88 nearVertex=2 pupil=0.1896026723,0.9308871181 pixel=232.8401432,120.7779315 clearance=0.001769825889
+frame=51 f=247.2729756 focus=7.762087348 tested=982336 pin=2364 safe025=2348 exposed025=0 safe100=2321 exposed100=23 aimed=42429 triangleTests=465222
+witness frame=31 quarter=2 R=0.025 draw=7 face=20350 nearVertex=1 pupil=0.5966092667,0.7392951934 pixel=193.6697713,124.8588586 clearance=0.0004524017962
+witness frame=31 quarter=2 R=0.1 draw=7 face=20350 nearVertex=0 pupil=0.5849418368,0.7485606506 pixel=192.9685549,125.3966178 clearance=0.003315531164
+frame=31 f=247.2729756 focus=7.762087348 tested=982336 pin=3016 safe025=2910 exposed025=52 safe100=2614 exposed100=339 aimed=52108 triangleTests=7794725
+frame=83 f=247.2729756 focus=7.762087348 tested=982336 pin=0 safe025=0 exposed025=0 safe100=0 exposed100=0 aimed=0 triangleTests=0
