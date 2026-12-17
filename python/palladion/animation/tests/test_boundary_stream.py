@@ -729,3 +729,29 @@ def test_each_step_carries_its_own_reads_bindings_and_writes(pld_ir, executed):
             assert r.reads and all(b.serial == r.serial for b in r.bindings), r
     served = {f: {r.frame for r in d if fn[r.serial] is f and r.reads} for f in (add, also)}
     assert served[add] and served[add] == served[also], served
+
+
+def test_a_reads_place_is_its_run_of_calls_at_one_place_not_its_visit(pld_ir):
+    """One builder call per visit (`calls.VISIT`) leaves what a read is served as it was: a wait's entry and its first
+    frame are two visits of one object at one place, judged at the first one's (the entry's), so an updater that reads
+    whether a dot shows on the wait's first frame alone (its 13th call), where Manim makes two writes in turn to it (the
+    fade's clean-up and the add), stays refused as the integrated baseline refuses it (test_bake_served's re-added
+    scene, its read moved to that call)."""
+    from palladion import Add, FadeOut
+    from palladion.rate import linear
+
+    dot, m = P.Dot(), P.Dot()
+    dot.node.key, m.node.key = "dot", "m"
+    n = [0]
+
+    def look(mob, dt):
+        n[0] += 1
+        on = bool(dot.visible) if n[0] == 13 else True
+        mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    s = _manim_scene(dot, m, timeline=Sequential(FadeOut(dot, run_time=1.0, rate_func=linear), Add(dot), Wait(1.0)),
+                     fps=10)
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert "BAKE_ANIMATED_READ" in str(e.value) and "Manim makes 2 writes in turn" in str(e.value), str(e.value)

@@ -3355,23 +3355,32 @@ class _Loop:
                 return side
             return ("body", (c.maker,) if c.maker is not None else self._body_items(k))
 
-        j = 0
+        j, base = 0, None
         while j < len(calls):
             run, c = calls[j]
+            if base is None or base[1] <= j:  # a run of calls on one handle at one place among the instants
+                n = 1
+                while j + n < len(calls) and calls[j + n][0] is run and calls[j + n][1].bound is c.bound \
+                        and at(calls[j + n][1]) == at(c):
+                    n += 1
+                base = (c, j + n)
             group = [c]
             # one call of the builder per visit under Manim's clock (`calls.VISIT`: one `Mobject.update`
             # of one object, its updaters in list order), never across an event between two visits; on
-            # the default clock per run of calls on one handle at one place among the instants
-            while j + len(group) < len(calls) and calls[j + len(group)][0] is run \
-                    and calls[j + len(group)][1].bound is c.bound and at(calls[j + len(group)][1]) == at(c) \
-                    and calls[j + len(group)][1].visit == c.visit:
+            # the default clock, whose calls name no visit, per run of calls (`base`)
+            while j + len(group) < base[1] and calls[j + len(group)][1].visit == c.visit:
                 group.append(calls[j + len(group)][1])
             j += len(group)
             fns = {key: fn for key, fn, _ in run.entries}
             steps = [(fns[g.key], g.dt) for g in group]
+            # what a step is served is judged where its run of calls stands, at the run's first call (its
+            # phase and updater), as when one builder call made the whole run: the visits split the
+            # builder's calls, never what they are served; the stream and the receipts keep each call's
+            # own phase (`ledger`)
+            first = base[0]
             self.working.side = at(c)
-            self.working.reader = _updater_name(steps[0][0])
-            self.working.phase = c.phase
+            self.working.reader = _updater_name(fns[first.key])
+            self.working.phase = first.phase
             if c.bound is not run.handle:  # refused before the call runs: nothing is read or served on a copy
                 from .updaters import _play
 
