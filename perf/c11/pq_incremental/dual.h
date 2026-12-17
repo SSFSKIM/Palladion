@@ -291,8 +291,10 @@ void test() {
   f.add(rect(9.2265625f,-2,20,20),3);
   f.add(rect(11.5f,-2,1,20),7,.5f);
   m.frame(f.list,{0,1},true,flips,c);
+  for(auto v:flips) c.union4+=std::popcount(v);
   c.print("witness");
   check(c.flips && c.rgb,"missing RGB8 witness");
+  check(c.union4==c.flips,"witness union");
 }
 N changes(const Bits& a,const Bits& b) {
   N n=0;
