@@ -13,7 +13,6 @@
 #include <numbers>
 
 #include "corpus.h"
-#include "palladion/scene/bridge.h"
 #include "program.h"
 
 namespace palladion::scene::test {
@@ -93,61 +92,6 @@ E bend(Package& s, std::uint32_t t) { return read(s, t, C::Property, 0, P::Value
 void expect_tracker_moves_over_tween(const OpenedScene& o, std::uint32_t t) {
   for (std::int64_t f = 0; f < o.duration(); ++f)
     EXPECT_EQ(in_frame(o, f, 8, {t, Kind::Property, P::Value}), f >= kFrom && f < kFrom + kLength) << "frame " << f;
-}
-
-// Private quality probe, not a new exposure rule. A closed package moves
-// the same square out and back in frames 1, 2 and 3. All three tents have
-// equal area; only their phase changes. Frame 0 is a genuine hold.
-TEST(SceneReads, SampleAgreementCannotCertifyAContinuousHold) {
-  Package s(30);
-  const auto square = s.path(0, unit_square());
-  styled(s, square, 0);
-  const auto tick = s.b.time() * (30.0 * 256);
-  const auto zero = s.b.constant(0);
-  auto tent = [&](double center) { return max(zero, 1.0 - abs(tick - center) * (1.0 / 3)); };
-  const auto x = tent(256 + 72) + tent(512 + 76) + tent(768 + 64);
-  s.base(square, P::Translation, expr({x.id, zero.id, zero.id}));
-  s.t().root = s.frames(4);
-  const auto built = build(s);
-  ASSERT_TRUE(built);
-  const auto o = open(*built);
-  ASSERT_TRUE(o);
-  Worker warm(o);
-  for (unsigned n : {8u, 32u, 64u, 256u}) {
-    ir::Diagnostics d;
-    const auto hold = o->evaluator().snapshot(0, n, d);
-    ASSERT_TRUE(hold) << messages(d);
-    const auto still = describe_snapshot(*hold, d);
-    ASSERT_TRUE(still);
-    for (int f : {2, 0, 3, 1}) {
-      SCOPED_TRACE(n);
-      SCOPED_TRACE(f);
-      // Expected intersections of the authored open intervals with
-      // the grid. No request for a new preset or a 256-step renderer.
-      const bool seen = f == 3 || (f == 1 && n >= 32) || (f == 2 && n >= 64);
-      const auto reference = o->evaluator().snapshot(f, n, d);
-      ASSERT_TRUE(reference) << messages(d);
-      EXPECT_EQ(*reference == *hold, !seen);
-      const auto frame = warm.describe(f, n, d);
-      ASSERT_TRUE(frame) << messages(d);
-      const auto cold = Worker(o).describe(f, n, d);
-      ASSERT_TRUE(cold) << messages(d);
-      ASSERT_TRUE(to_snapshot(*frame) == *reference);
-      ASSERT_TRUE(to_snapshot(*cold) == *reference);
-      EXPECT_EQ(frame->digest == still->digest, !seen);
-      ASSERT_EQ(frame->overlay.size(), seen ? n : 1u);
-      double sum = 0;
-      for (const auto& step : frame->overlay) {
-        ASSERT_FALSE(step->draws.empty());
-        const auto& draw = *step->draws.front();
-        ASSERT_EQ(draw.place, Place::Direct);
-        sum += draw.transform[4];
-      }
-      EXPECT_NEAR(sum, !seen ? 0.0 : n == 256 ? 3.0 : 1.0, 1e-6);
-      std::printf("shutter n=%u f=%d same_bytes=%d steps=%zu mean_x=%.9f\n",
-                  n, f, *reference == *hold, frame->overlay.size(), sum / n);
-    }
-  }
 }
 
 // (a) A property whose base value reads a tracker tweened only over [40, 50).

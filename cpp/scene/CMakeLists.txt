@@ -78,3 +78,8 @@ add_dependencies(pld_scene_tool_test pld-scene)
 pld_test(pld_scene_math_census_test SOURCES tests/math_census_test.cpp DEPS pld_scene)
 target_compile_definitions(pld_scene_math_census_test PRIVATE PLD_SCENE_TOOL="$<TARGET_FILE:pld-scene>")
 add_dependencies(pld_scene_math_census_test pld-scene)
+
+# Private closed-package exposure diagnostic; no renderer or preset change.
+add_executable(pld-shutter-probe EXCLUDE_FROM_ALL tests/shutter_probe.cpp)
+pld_scene_kit(pld-shutter-probe)
+target_link_libraries(pld-shutter-probe PRIVATE pld_scene pld_ir_build pld_render_tier0_overlay GTest::gtest_main)
