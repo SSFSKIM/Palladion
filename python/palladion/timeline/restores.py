@@ -47,7 +47,9 @@ RESTORING = (
 
 DELEGATING = (
     Entry("palladion.animation.speedmodifier:ChangeSpeed", "ChangeSpeed, speedmodifier.py:23",
-          "speedmodifier.py:292-293: `self.anim.clean_up_from_scene(scene)`, the held animation's"),
+          "speedmodifier.py:292-293: `self.anim.clean_up_from_scene(scene)`, the held animation's (recorded: "
+          "the row CS_succession_gap, where the held FadeOut's object is taken off and left whole at the "
+          "play's clean-up though ChangeSpeed's own `is_remover()` is False)"),
 )
 
 RESTORE_FREE = (

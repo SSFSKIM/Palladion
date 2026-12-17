@@ -1982,8 +1982,9 @@ def test_a_remover_at_a_succession_hand_off_is_refused_on_the_default_clock() ->
     s.add(z, a)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(a, run_time=0.5), TL.Wait(0.5)),
                                z.animate(run_time=0.1).shift(P.UP))
-    with pytest.raises(NotImplementedError, match=r"FadeOut at .* takes the Square off, .* on frames 5 to 9 Manim "
-                       r"draws the Square as FadeOut leaves it at its end"):
+    with pytest.raises(NotImplementedError, match=r"FadeOut at .* takes the Square off inside Succession at .*This "
+                       r"build writes that restore at FadeOut's own end \(frame 5\); Manim writes it only at the "
+                       r"Succession's clean-up, when the play ends \(frame 10\)"):
         s.to_wire()
 
 
@@ -3064,7 +3065,7 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     assert here == {k: v for k, v in base.items() if k != refused}
     for name, s in runpy.run_path(str(RUNS / "refused_default.py"))["shapes"]():
         if name == refused:
-            with pytest.raises(NotImplementedError, match="Manim cleans it up only when the play ends"):
+            with pytest.raises(NotImplementedError, match="Between the two, the picture may differ"):
                 s.to_wire()
             continue
         s.to_wire()  # builds on the default clock, on the default arm

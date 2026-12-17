@@ -83,7 +83,7 @@ def test_a_groups_remover_member_goes_off_at_the_groups_end_as_manim_cleans_memb
     s.timeline = TL.Sequential(succession, lagged)
     # the FadeOut of `a` ends before the Succession's clean-up, drawn otherwise than Manim between (refused
     # after the lists are read, `Compiler._check_clean_ups`)
-    on_a, on_c = _lists(monkeypatch, s, a, c, refused="Manim cleans it up only when the play ends")
+    on_a, on_c = _lists(monkeypatch, s, a, c, refused="Between the two, the picture may differ")
     assert on_a.spans[0].off == Edge(succession, succession, "end")
     assert on_c.spans[0].off == Edge(lagged, lagged, "end")
 

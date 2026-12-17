@@ -85,3 +85,28 @@ def test_a_class_on_no_list_is_taken_as_restoring_and_change_speed_as_its_held_a
     assert R.restores(P.FadeOut(a)) and not R.restores(P.Rotate(a, angle=1.0, remover=True))
     assert R.restores(ChangeSpeed(P.FadeOut(a), {0.5: 2}))
     assert not R.restores(ChangeSpeed(P.FadeIn(a), {0.5: 2}))
+
+
+# The pinned release's row for ChangeSpeed (palladion-cpu, the pinned environment, 30 fps, recorded
+# 2026-12-17): `Succession(ChangeSpeed(FadeOut(a), speedinfo={0.5: 2}), Wait(1))`, then a static wait,
+# or `Add(a)` first. ChangeSpeed's own `is_remover()` is False, yet its clean-up, the held FadeOut's,
+# takes `a` off at the play's end and leaves it whole: an Add after the play shows it at opacity 1.
+CE_CHANGESPEED_ROW = {
+    "CS_succession_gap": {"frames": 48, "a drawn after the play": False, "a's stroke opacity after": 1.0},
+    "CS_succession_gap_add": {"frames": 48, "a drawn after the play": True, "a's stroke opacity after": 1.0},
+}
+
+
+def test_change_speed_takes_its_held_animations_clean_up_as_the_recorded_row_shows() -> None:
+    """The row above: the release removes and restores through the held FadeOut, so
+    ChangeSpeed delegates (its held animation's class decides), and a ChangeSpeed over a
+    FadeOut is restoring while one over a FadeIn is not."""
+    import palladion as P
+    from palladion.animation import ChangeSpeed
+
+    assert not CE_CHANGESPEED_ROW["CS_succession_gap"]["a drawn after the play"]
+    assert CE_CHANGESPEED_ROW["CS_succession_gap_add"]["a's stroke opacity after"] == 1.0
+    a = P.Square()
+    assert R.entry_of(ChangeSpeed(P.FadeOut(a), {0.5: 2}))[0] == "delegating"
+    assert R.restores(ChangeSpeed(P.FadeOut(a), {0.5: 2}))
+    assert not R.restores(ChangeSpeed(P.FadeIn(a), {0.5: 2}))
