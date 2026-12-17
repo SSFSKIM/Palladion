@@ -476,7 +476,7 @@ void check_pressure(U draws, U sheets, bool learned, bool sparse = false) {
 // A transparent shot's high-water marks must not displace an opaque shot.
 // Both card glyphs and translucent meshes can write lists; keep each as
 // the sole writer in turn. Opaque MSAA boundaries still need edge records.
-TEST(View3dRecord, OpaqueViewsDropOnlyUnwritablePools) {
+void opaque_pools(ViewStorage storage, bool project) {
   const perf::w3d::Workload workload;
   ir::Diagnostics diagnostics;
   const auto source = scene::describe_snapshot(workload.snapshot(17), diagnostics);
@@ -492,7 +492,7 @@ TEST(View3dRecord, OpaqueViewsDropOnlyUnwritablePools) {
     register_today_kinds(r);
     register_engine_forms(r);
     register_graph_tuning(r);
-    register_view3d(r, ViewStorage::Stored, CountLinks::Requested);
+    register_view3d(r, storage, CountLinks::Requested);
     regions::register_composite(r);
     const auto registry = r.freeze();
     const auto impl = view_implementation(cls, CountLinks::Requested);
@@ -510,7 +510,8 @@ TEST(View3dRecord, OpaqueViewsDropOnlyUnwritablePools) {
       ASSERT_TRUE(resolved) << why;
       const CapacityId nodes{"engine.view3d", impl, "nodes", resolved->key};
       LocalCapacityTable history;
-      history.learn(nodes, 2 * pixels);
+      const U previous = (project ? 4 : 2) * pixels;
+      history.learn(nodes, previous);
       history.learn({"engine.view3d", impl, "tail32", resolved->key}, pixels / 8);
       for (int writers : {0, 1, 2}) {
         SCOPED_TRACE(writers);
@@ -549,30 +550,49 @@ TEST(View3dRecord, OpaqueViewsDropOnlyUnwritablePools) {
         ctx.frame = frame.context();
         ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
         ASSERT_TRUE(ctx.pipelines) << why;
+        const CapacityId edges{"engine.view3d", impl, "edges", resolved->key};
+        const PoolLimits limits{pixels, resolved->tuning("slot_bytes_limit").value_or(0),
+                                resolved->tuning("dispatch_ns").value_or(0) * 1000,
+                                resolved->tuning("dispatch_limit").value_or(0), cls == gpu::DeviceClass::AppleTile};
+        std::uint64_t fresh_charge = 0;
         for (bool learned : {false, true}) {
           ctx.capacities = learned ? &history : nullptr;
-          ctx.demands[{"engine.view3d", impl, "edges", resolved->key}] = pixels / 8;
+          LocalCapacityTable table = history;
+          if (project && learned) {
+            // The stream is new but the device already saw a deep stack.
+            // The loop must not turn it into an edge request on this shot.
+            const auto hint = testing::edge_hint(limits, {}, {previous, 0, pixels / 8});
+            if (hint) table.learn(edges, hint);
+            ctx.capacities = &table;
+          }
+          if (!project) ctx.demands[edges] = pixels / 8;
           auto made = instantiate(ctx);
           ASSERT_TRUE(made.instance) << made.error;
           const auto& unit = made.instance->units.at(0);
           ASSERT_EQ(unit.judged.size(), 8u);
+          ASSERT_EQ(unit.recycling.views, storage == ViewStorage::Recyclable ? 8u : 0u) << unit.recycling.declined;
+          const auto charge = d.frameCharge(unit.reservation);
+          if (!learned) fresh_charge = charge;
+          if (!writers) EXPECT_EQ(charge, fresh_charge);
+          if (project) EXPECT_TRUE(made.instance->demands.empty());
           for (const auto& j : unit.judged) {
             const auto& w = made.instance->works.at(j.work);
             const auto& slots = w.fragment->slots;
             const auto it = std::ranges::find_if(slots, [](const auto& slot) { return slot.role == "nodes"; });
             ASSERT_NE(it, slots.end());
             const auto bytes = w.sizes.slots.at(it - slots.begin());
-            EXPECT_EQ(w.sizes.output_bytes.at(0).at(4), pixels / 8 * 64ull);
+            EXPECT_EQ(w.sizes.output_bytes.at(0).at(4), pixels / (project ? 16 : 8) * 64ull);
             if (!writers) {
               EXPECT_LE(bytes, 32u);
               for (U q = 0; q < 4; ++q) EXPECT_EQ(w.sizes.counts.at(q).total, 0u);
               EXPECT_EQ(w.sizes.bands, 1u);
             } else {
-              EXPECT_EQ(bytes, (learned ? 64ull : 32ull) * pixels);
+              EXPECT_EQ(bytes, 32ull * (learned ? previous : pixels));
               if (learned) EXPECT_EQ(w.sizes.counts.at(0).total, pixels / 8);
             }
           }
           std::cout << "pool-test " << gpu::className(cls) << " width=" << width << " writers=" << writers
+                    << " recycle=" << (storage == ViewStorage::Recyclable) << " charge=" << charge
                     << " learned=" << learned << " scratch=" << unit.reservation.scratch
                     << " total=" << unit.reservation.total() << "\n";
           if (width == 320 && !writers) {
@@ -585,11 +605,35 @@ TEST(View3dRecord, OpaqueViewsDropOnlyUnwritablePools) {
             a.frame->release();
           }
         }
+        ctx.capacities = &history;
         ctx.demands[nodes] = UINT64_MAX;
         EXPECT_FALSE(instantiate(ctx).instance);  // terminal verdict, not history
       }
     }
   }
+}
+
+TEST(View3dRecord, OpaqueViewsDropOnlyUnwritablePools) {
+  opaque_pools(ViewStorage::Stored, false);
+}
+
+TEST(CapacityForecast, ListHistoryCannotExpandTheFirstEdgeStore) {
+  for (auto storage : {ViewStorage::Stored, ViewStorage::Recyclable})
+    ASSERT_NO_FATAL_FAILURE(opaque_pools(storage, true));
+}
+
+TEST(CapacityForecast, ProjectOnlyTheCurrentMissAndKeepStrongerEvidence) {
+  // Frame 317: a real miss, not numbers from the capacity table.
+  PoolLimits limits{57600, 0, 0, 65535, false};
+  const PoolLimits::Records miss{195664, 0, 7798, 148};
+  const auto hint = testing::edge_hint(limits, miss, {});
+  EXPECT_GE(hint, 13251u);
+  EXPECT_EQ(testing::edge_hint(limits, miss, {0, 0, 0, 0, 57600}), hint);
+  EXPECT_EQ(testing::edge_hint(limits, miss, {0, 57000}), 0u);
+  EXPECT_EQ(testing::edge_hint(limits, {195664, 3601}, {}), 0u);
+  EXPECT_EQ(testing::edge_hint(limits, {UINT64_MAX}, {}), 0u);
+  limits.slot_bytes = 1u << 20;
+  EXPECT_EQ(testing::edge_hint(limits, miss, {}), 0u);
 }
 
 TEST(View3dRecord, OnlyRealDemandForAnUnaffordableGroupRefusesTheStep) {

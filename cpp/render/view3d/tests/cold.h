@@ -15,3 +15,23 @@ inline Count cold_edges(Count pixels, Count nodes, Count deferred) {
   return std::max(pixels / 16, testing::forecast_records(allowance, 0, 1, pixels));
 }
 }  // namespace palladion::render::view3d::testing
+
+#include "../src/pool_bounds.h"
+
+namespace palladion::render::view3d::testing {
+// Control: apply the cold rule to the same merged values that a size
+// callback sees. A zero result omits the hint.
+inline Count edge_hint(PoolLimits limits, PoolLimits::Records observed, PoolLimits::Records history) {
+  auto effective = history;
+  for (unsigned i = 0; i < observed.size(); ++i)
+    if (observed[i]) effective[i] = observed[i];
+  if (effective[0] <= limits.pixels || effective[0] > UINT32_MAX / 8) return 0;
+  Count deferred = 0;
+  for (unsigned i = 2; i < effective.size(); ++i)
+    deferred = std::min(limits.pixels, deferred + std::min(limits.pixels, effective[i]));
+  const Count hint = cold_edges(limits.pixels, effective[0], deferred);
+  if (effective[1] >= hint) return 0;
+  effective[1] = hint;
+  return limits.fit(effective) ? hint : 0;
+}
+}  // namespace palladion::render::view3d::testing
