@@ -640,7 +640,9 @@ def test_a_nodes_deadline_ends_it_on_its_machine_while_the_driver_cannot_reach_i
                                     for f in pid_files(machines, "main", "g", "build")), 90)
         pid_file, = pid_files(machines, "main", "g", "build")
         assert (machines / "main.down").exists()  # it ended while the driver could not reach it
-        assert not g.detached_running(pid_file) and not line.exists()  # and withdrew its line as it went
+        # and withdrew its line as it went; `=== exit` is the node's last word, written just before the
+        # process ends, so its lock (what detached_running reads) is released a moment after it
+        assert wait_for(lambda: not g.detached_running(pid_file) and not line.exists(), 10)
         assert "=== deadline: " in pid_file.with_suffix(".out").read_text()
         (machines / "main.down").unlink()
         out, _ = p.communicate(timeout=120)

@@ -1,0 +1,7 @@
+2026-12-16T21:48:00Z item 3b start, load 2.94
+admit-fp.py 2471190211e4136447ec63d189fe7997d1b611711fbd94def76111879a413d17
+2026-12-16T21:48:01Z dry: fingerprint, synthetic scenes, exit 0
+2026-12-16T21:48:02Z dry: the same scenes under admit-census.py, exit 0
+dry: admit lines with and without the fingerprint hooks 11 11 identical (ids normalised): True differing top-level fields: [] fp lines: 10
+2026-12-16T21:48:02Z dry: the repo's palladion (ir.container, ir.schema_fb) into the pinned env, exit 1
+2026-12-16T21:48:02Z item 3b end

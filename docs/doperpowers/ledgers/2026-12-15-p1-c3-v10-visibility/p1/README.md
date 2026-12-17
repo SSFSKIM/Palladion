@@ -21,8 +21,11 @@ scenes first, then files with their copies in brackets. The reference set itself
 
 ## Results (`sum/summary.md`; per scene, `sum/scenes.json`)
 
-- On both clocks, 0 [0] scenes build, 431 [556] are refused, and 1 [1] is a release error (apchem-u5c01
-  S07_TempCatalyst). With every shape-match class switched off, 1 [1] builds.
+- On both clocks, 0 [0] scenes build, 431 [556] are refused, and 1 [1] is a rider crash, the bare release completes
+  (apchem-u5c01 S07_TempCatalyst). The rider's run raises `ValueError: zip() argument 2 is shorter than argument 1`.
+  The same scene run through `../census-all/plain.py` completes with no error: same guards, config and raster stub,
+  none of the rider's hooks. Its verdict under the SDK predicates is therefore unknown (see `../census-all/`). It was
+  counted here as a release error until 2026-12-16. With every shape-match class switched off, 1 [1] builds.
 - Updater path: bake 199 [247], clause 2 231 [307], traced 1 [2].
 - Blocking is multi-causal: switching off any single class frees at most 12 [13] scenes (always_redraw).
 
