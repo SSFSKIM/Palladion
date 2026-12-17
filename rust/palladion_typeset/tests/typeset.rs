@@ -1,7 +1,8 @@
 //! K3.a's acceptance through the Rust API: provenance on S2's 20 amsmath equations,
 //! determinism across processes, the closed list of TeX rules (FD13) against numbers
 //! measured with LaTeX, hardening on the malformed corpus, and S2 section 8's layouts.
-//! Every string here was written for Palladion (none comes from the public corpus).
+//! Every string here was written for Palladion (none comes from the public corpus), but for
+//! the two bodies `radicals_are_set_by_rule_11_on_tex_boxes` names.
 mod common;
 use common::{corpus_tool, crate_dir};
 use std::process::Command;
@@ -396,8 +397,8 @@ fn a_decorated_nucleus_is_a_box() {
     // TeX's overline and underline are boxes (rules 9 and 10) with θ of clearance beyond the
     // rule, so a superscript sits sup_drop (cmsy7's, 0.247220 em) below the rule's top plus
     // θ, a subscript sub_drop (0.05 em) below its bottom less θ. latex: \overline{A}^2
-    // puts the 2 at 0.636101, \underline{y}_1 the 1 at -0.444432. Read from the rules this
-    // layout draws, which rules 9, 10 and 11 place apart from TeX's (the placement census).
+    // puts the 2 at 0.636101, \underline{y}_1 the 1 at -0.444432, and \sqrt{2}^2 the 2 at
+    // 0.708817; each is read against the rule this layout draws too.
     let rule = |tex: &str| {
         let b = typeset_batch(&[Request::Math(tex)]);
         let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}") };
@@ -406,16 +407,338 @@ fn a_decorated_nucleus_is_a_box() {
     };
     let y = |tex: &str, src: &str| baselines(tex).into_iter().find(|(s, _)| s == src).unwrap().1;
     let u = y(r"\overline{A}^2", "2");
+    assert!(near(u, 0.636101, 5e-5), "{u}");
     let top = rule(r"\overline{A}^2")[3];
     assert!(near(u, top + 0.04 - 0.247220, 5e-5), "{u} {top}");
     let v = y(r"\underline{y}_1", "1");
+    assert!(near(v, -0.444432, 5e-5), "{v}");
     let bottom = rule(r"\underline{y}_1")[1];
     assert!(near(v, bottom - 0.04 - 0.05, 5e-5), "{v} {bottom}");
-    // a radical's box holds θ of clearance over its rule too (rule 11): latex puts the 2
-    // of \sqrt{2}^2 at 0.708817
+    // a radical's box holds θ of clearance over its rule too (rule 11)
     let u = baselines(r"\sqrt{2}^2").into_iter().filter(|(s, _)| s == "2").map(|(_, y)| y).fold(f64::MIN, f64::max);
+    assert!(near(u, 0.708817, 5e-5), "{u}");
     let top = rule(r"\sqrt{2}^2")[3];
     assert!(near(u, top + 0.04 - 0.247220, 5e-5), "{u} {top}");
+}
+
+/// Each drawn mark: its source text, whether it is a rule, and its exact ink box (em, y up).
+fn marks(tex: &str) -> Vec<(String, bool, [f64; 4])> {
+    let b = typeset_batch(&[Request::Math(tex)]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}: {:?}", b.results[0]) };
+    c.items
+        .iter()
+        .filter_map(|it| {
+            let ink = b.outlines[it.outline as usize].path.bounds_through(it.transform.map(f64::from))?;
+            let (s, e) = it.source;
+            Some((tex.get(s as usize..e as usize).unwrap_or("").to_string(), it.rule, ink))
+        })
+        .collect()
+}
+
+/// LaTeX's marks, case by case (the case, its tolerance across, and per mark its source text
+/// here, whether it is a rule, whether its left edge is pinned, and LaTeX's ink box): each
+/// is met by the nearest mark of that source text and kind, its bottom and top within
+/// 5e-5 em and, where pinned, its left edge within the case's tolerance.
+type MarkCase<'a> = (&'a str, f64, &'a [(&'a str, bool, bool, [f64; 4])]);
+
+fn assert_marks(cases: &[MarkCase]) {
+    let mut bad = Vec::new();
+    for (tex, xtol, want) in cases {
+        let mut got = marks(tex);
+        for (src, rule, pin, w) in *want {
+            let best = got
+                .iter()
+                .enumerate()
+                .filter(|(_, (s, r, _))| s == src && r == rule)
+                .min_by(|(_, a), (_, b)| {
+                    let d = |g: &[f64; 4]| g.iter().zip(w).map(|(p, q)| (p - q).abs()).fold(0.0, f64::max);
+                    d(&a.2).total_cmp(&d(&b.2))
+                })
+                .map(|(i, _)| i);
+            let Some(i) = best else {
+                bad.push(format!("{tex}: no mark {src}"));
+                continue;
+            };
+            let (_, _, g) = got.remove(i);
+            let ok = near(g[1], w[1], 5e-5) && near(g[3], w[3], 5e-5) && (!pin || near(g[0], w[0], *xtol));
+            if !ok {
+                bad.push(format!("{tex} {src}{}: latex {w:?}, here {g:?}", if *rule { " (rule)" } else { "" }));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn radicals_are_set_by_rule_11_on_tex_boxes() {
+    // Rule 11 on TeX's boxes (tex.web §737): the radicand's TFM box x, the clearance φ (θ +
+    // σ5/4 in display style, θ + θ/4 otherwise), the first sign of TeX's chain whose TFM
+    // height plus depth covers h + d + φ + θ, φ widened by half of what the sign's depth
+    // exceeds, the rule the sign's TFM height thick on its reference point; an index after
+    // amsmath's \root. Each size of the chain: cmsy10's surd (1 em), cmex10's 1.2, 1.8 (where
+    // the face's ink chose its own 1.4 em size), 2.4 and 3 em, the recipe above it (one
+    // mark, its pieces' union); in text style; in scripts, cmsy7's, then cmsy10's before
+    // cmex's (var_delimiter, tex.web §708), and cmsy5's; with an index. Then the two bodies
+    // of the public corpus whose radical the placement census found 0.6 px off once the
+    // radicand's script sat by TeX's boxes (the sign was sized by the radicand's ink): their
+    // radical's marks, the fraction inside being rule 15's (its own row).
+    // Marks from LaTeX's \showbox (Manim's preamble, TeX Live 2026) and the characters'
+    // Type 1 ink. A left edge is pinned within 5e-5 em where the face advances before it
+    // are TFM-exact, else 1e-3 (they are TFM widths rounded to 1/1000 em); in the cases
+    // with \Bigg and \left the delimiters' own widths differ (rule 19's row), so only the
+    // radical's marks are pinned across.
+    assert_marks(&[
+        (r"\sqrt{2}", 5e-5, &[
+            (r"\sqrt{2}", false, true, [0.073000, -0.083960, 0.853000, 0.916040]),
+            (r"2", false, true, [0.883336, 0.000000, 1.282336, 0.666000]),
+            (r"\sqrt{2}", true, true, [0.833336, 0.876040, 1.333338, 0.916038]),
+        ]),
+        (r"\textstyle\sqrt{2}", 5e-5, &[
+            (r"\sqrt{2}", false, true, [0.073000, -0.132778, 0.853000, 0.867222]),
+            (r"2", false, true, [0.883336, 0.000000, 1.282336, 0.666000]),
+            (r"\sqrt{2}", true, true, [0.833336, 0.827221, 1.333338, 0.867219]),
+        ]),
+        (r"\sqrt{(x)}", 1e-3, &[
+            (r"\sqrt{(x)}", false, true, [0.110000, -0.256175, 1.020000, 0.943825]),
+            (r"(", false, true, [1.099002, -0.250000, 1.331002, 0.750000]),
+            (r"x", false, true, [1.417892, -0.011000, 1.915892, 0.442000]),
+            (r")", false, true, [2.017420, -0.250000, 2.249420, 0.750000]),
+            (r"\sqrt{(x)}", true, true, [1.000002, 0.903825, 2.349309, 0.943823]),
+        ]),
+        (r"\sqrt{\big(x\big)}", 1e-3, &[
+            (r"\sqrt{\big(x\big)}", false, true, [0.110000, -0.556173, 1.020000, 1.243827]),
+            (r"(", false, true, [1.152002, -0.348993, 1.413002, 0.850007]),
+            (r"x", false, true, [1.487338, -0.011000, 1.985338, 0.442000]),
+            (r")", false, true, [2.073866, -0.348993, 2.334866, 0.850007]),
+            (r"\sqrt{\big(x\big)}", true, true, [1.000002, 1.203827, 2.488201, 1.243825]),
+        ]),
+        (r"\sqrt{\Big(x\Big)}", 1e-3, &[
+            (r"\sqrt{\Big(x\Big)}", false, true, [0.111000, -0.856170, 1.020000, 1.543830]),
+            (r"(", false, true, [1.180002, -0.648990, 1.560002, 1.150010]),
+            (r"x", false, true, [1.626225, -0.011000, 2.124225, 0.442000]),
+            (r")", false, true, [2.204753, -0.648990, 2.584753, 1.150010]),
+            (r"\sqrt{\Big(x\Big)}", true, true, [1.000002, 1.503830, 2.765975, 1.543828]),
+        ]),
+        (r"\sqrt{\bigg(x\bigg)}", 1e-3, &[
+            (r"\sqrt{\bigg(x\bigg)}", false, true, [0.111000, -1.156167, 1.020000, 1.843833]),
+            (r"(", false, true, [1.208002, -0.948986, 1.700002, 1.450014]),
+            (r"x", false, true, [1.765117, -0.010999, 2.263117, 0.442001]),
+            (r")", false, true, [2.342645, -0.948986, 2.834645, 1.450014]),
+            (r"\sqrt{\bigg(x\bigg)}", true, true, [1.000002, 1.803833, 3.043758, 1.843831]),
+        ]),
+        (r"\sqrt{\Bigg(x\Bigg)}", 5e-5, &[
+            (r"(", false, false, [1.291559, -1.248984, 1.812559, 1.750016]),
+            (r"x", false, false, [1.876228, -0.011000, 2.374228, 0.442000]),
+            (r")", false, false, [2.452756, -1.248984, 2.973756, 1.750016]),
+            (r"\sqrt{\Bigg(x\Bigg)}", false, true, [0.111000, -1.456183, 1.076000, 2.143836]),
+            (r"\sqrt{\Bigg(x\Bigg)}", true, true, [1.055559, 2.103836, 3.210424, 2.143834]),
+        ]),
+        (r"x^{\sqrt{2}}", 1e-3, &[
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"\sqrt{2}", false, true, [0.637328, 0.326997, 1.244928, 1.026997]),
+            (r"2", false, true, [1.272575, 0.412892, 1.581975, 0.877692]),
+            (r"\sqrt{2}", true, true, [1.228475, 0.992697, 1.627088, 1.026695]),
+        ]),
+        (r"x^{\sqrt{(x)}}", 1e-3, &[
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"\sqrt{(x)}", false, true, [0.644528, 0.129142, 1.424528, 1.129142]),
+            (r"(", false, true, [1.485364, 0.238591, 1.667364, 0.937891]),
+            (r"x", false, true, [1.750966, 0.405891, 2.125466, 0.721591]),
+            (r")", false, true, [2.220540, 0.238591, 2.401840, 0.937891]),
+            (r"\sqrt{(x)}", true, true, [1.404864, 1.089141, 2.483340, 1.129139]),
+        ]),
+        (r"x^{y^{\sqrt{2}}}", 1e-3, &[
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"y", false, true, [0.604428, 0.270092, 0.963528, 0.721592]),
+            (r"\sqrt{2}", false, true, [1.074204, 0.654959, 1.565204, 1.154959]),
+            (r"2", false, true, [1.596324, 0.714671, 1.845324, 1.047671]),
+            (r"\sqrt{2}", true, true, [1.550824, 1.126959, 1.891107, 1.154959]),
+        ]),
+        (r"\sqrt[3]{x}", 1e-3, &[
+            (r"3", false, true, [0.317771, 0.383916, 0.577771, 0.727916]),
+            (r"\sqrt[3]{x}", false, true, [0.135512, -0.190904, 0.915512, 0.809096]),
+            (r"x", false, true, [0.924848, -0.011000, 1.422848, 0.442000]),
+            (r"\sqrt[3]{x}", true, true, [0.895848, 0.769096, 1.467375, 0.809094]),
+        ]),
+        (r"\sqrt[n]{a+b}", 1e-3, &[
+            (r"n", false, true, [0.323271, 0.497752, 0.673271, 0.724252]),
+            (r"\sqrt[n]{a+b}", false, true, [0.235628, -0.100625, 1.015628, 0.899375]),
+            (r"a", false, true, [1.035964, -0.011000, 1.493964, 0.442000]),
+            (r"+", false, true, [1.802771, -0.083000, 2.467771, 0.583000]),
+            (r"b", false, true, [2.793769, -0.011000, 3.161769, 0.694000]),
+            (r"\sqrt[n]{a+b}", true, true, [0.995964, 0.859374, 3.175932, 0.899372]),
+        ]),
+        (r"\sqrt[10]{2}", 1e-3, &[
+            (r"1", false, true, [0.349271, 0.523250, 0.554771, 0.856250]),
+            (r"0", false, true, [0.657555, 0.512250, 0.918555, 0.856250]),
+            (r"\sqrt[10]{2}", false, true, [0.475795, -0.083960, 1.255795, 0.916040]),
+            (r"2", false, true, [1.286131, 0.000000, 1.685131, 0.666000]),
+            (r"\sqrt[10]{2}", true, true, [1.236131, 0.876040, 1.736133, 0.916038]),
+        ]),
+        (r"\sqrt{1+\left(\frac{-1}{x^2}\right)^2}", 1e-3, &[
+            (r"\sqrt{1+\left(\frac{-1}{x^2}\right)^2}", false, true, [0.111000, -1.054221, 1.020000, 1.945779]),
+            (r"\sqrt{1+\left(\frac{-1}{x^2}\right)^2}", true, true, [1.000002, 1.905778, 6.160840, 1.945776]),
+        ]),
+        (r"\int_{1}^{\infty} 2\pi\frac{1}{x} \sqrt{1+\left ( \frac{-1}{x^2} \right )^2} dx", 1e-3, &[
+            (r"\sqrt{1+\left ( \frac{-1}{x^2} \right )^2}", false, true, [4.042322, -1.054221, 4.951322, 1.945779]),
+            (r"\sqrt{1+\left ( \frac{-1}{x^2} \right )^2}", true, true, [4.931324, 1.905778, 10.092162, 1.945776]),
+        ]),
+    ]);
+}
+
+#[test]
+fn accents_are_set_by_rule_12_on_tex_boxes() {
+    // Rule 12 (tex.web §738): the accent's box (its character's width plus italic
+    // correction) centred on the base's (a character's holds its italic correction), moved
+    // right by the base character's skew, its kern with its font's skew character (cmmi's
+    // '177, cmsy's '060; none for cmr, cmbx or a box); and set on the base's TeX height h
+    // less min(h, x-height). Short and tall bases, a base with depth, cmmi's \vec (its box
+    // 0.65 em with its italic correction), calligraphic skew, an upright Greek letter (no
+    // skew), a bold letter (no skew, its box holding its italic correction), two letters or
+    // a letter and a space (boxes, no skew), the wide accents (cmex10's, and msbm10's over
+    // a base wider than 2 em, set by msbm's own x-height, 0.462964 em), and an accented
+    // letter with a prime or a subscript. Marks as in radicals_are_set_by_rule_11_on_tex_boxes.
+    assert_marks(&[
+        (r"\hat{x}", 1e-3, &[
+            (r"\hat{x}", false, true, [0.179542, 0.540000, 0.446542, 0.694000]),
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+        ]),
+        (r"\hat{A}", 5e-5, &[
+            (r"\hat{A}", false, true, [0.379893, 0.792777, 0.646893, 0.946777]),
+            (r"A", false, true, [0.035000, 0.000000, 0.721000, 0.716000]),
+        ]),
+        (r"\hat{f}", 1e-3, &[
+            (r"\hat{f}", false, true, [0.331285, 0.803890, 0.598285, 0.957890]),
+            (r"f", false, true, [0.053000, -0.205000, 0.552000, 0.705000]),
+        ]),
+        (r"\vec{v}", 1e-3, &[
+            (r"\vec{v}", false, true, [0.143170, 0.516000, 0.586170, 0.714000]),
+            (r"v", false, true, [0.029000, -0.011000, 0.468000, 0.442000]),
+        ]),
+        (r"\vec{E}", 1e-3, &[
+            (r"\vec{E}", false, true, [0.336343, 0.768777, 0.779343, 0.966777]),
+            (r"E", false, true, [0.038000, 0.000000, 0.763778, 0.680000]),
+        ]),
+        (r"\vec{F}", 5e-5, &[
+            (r"\vec{F}", false, true, [0.329400, 0.768777, 0.772400, 0.966777]),
+            (r"F", false, true, [0.038000, 0.000000, 0.748778, 0.680000]),
+        ]),
+        (r"\dot{R}", 5e-5, &[
+            (r"\dot{R}", false, true, [0.412954, 0.815777, 0.519954, 0.921777]),
+            (r"R", false, true, [0.041000, -0.022000, 0.755000, 0.683000]),
+        ]),
+        (r"\bar{\mathcal{A}}", 1e-3, &[
+            (r"\bar{\mathcal{A}}", false, true, [0.412686, 0.811778, 0.773686, 0.842778]),
+            (r"A", false, true, [0.027000, -0.049999, 0.798000, 0.722001]),
+        ]),
+        (r"\hat{\Gamma}", 5e-5, &[
+            (r"\hat{\Gamma}", false, true, [0.178500, 0.792777, 0.445500, 0.946777]),
+            (r"\Gamma", false, true, [0.033000, 0.000000, 0.582000, 0.680000]),
+        ]),
+        (r"\hat{\mathbf{v}}", 5e-5, &[
+            (r"\hat{\mathbf{v}}", false, true, [0.177456, 0.553890, 0.444456, 0.707890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+        ]),
+        (r"\hat{xy}", 1e-3, &[
+            (r"\hat{xy}", false, true, [0.414843, 0.540000, 0.681843, 0.694000]),
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"y", false, true, [0.600528, -0.205000, 1.061528, 0.442000]),
+        ]),
+        (r"\tilde{f}", 1e-3, &[
+            (r"\tilde{f}", false, true, [0.298285, 0.838890, 0.631285, 0.931890]),
+            (r"f", false, true, [0.053000, -0.205000, 0.552000, 0.705000]),
+        ]),
+        (r"\ddot{y}", 5e-5, &[
+            (r"\ddot{y}", false, true, [0.171637, 0.569000, 0.464637, 0.669000]),
+            (r"y", false, true, [0.029000, -0.205000, 0.490000, 0.442000]),
+        ]),
+        (r"\check{c}", 1e-3, &[
+            (r"\check{c}", false, true, [0.139935, 0.516000, 0.402935, 0.638000]),
+            (r"c", false, true, [0.041000, -0.011000, 0.430000, 0.442000]),
+        ]),
+        (r"\widehat{a}", 1e-3, &[
+            (r"\widehat{a}", false, true, [-0.018484, 0.562000, 0.547516, 0.744000]),
+            (r"a", false, true, [0.040000, -0.011000, 0.498000, 0.442000]),
+        ]),
+        (r"\widehat{AB}", 1e-3, &[
+            (r"\widehat{AB}", false, true, [0.054118, 0.827777, 1.503118, 1.024777]),
+            (r"A", false, true, [0.035000, 0.000000, 0.721000, 0.716000]),
+            (r"B", false, true, [0.792002, 0.000000, 1.506002, 0.683000]),
+        ]),
+        (r"\widetilde{xyz}", 1e-3, &[
+            (r"\widetilde{xyz}", false, true, [0.081136, 0.623000, 1.524136, 0.750000]),
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"y", false, true, [0.600528, -0.205000, 1.061528, 0.442000]),
+            (r"z", false, true, [1.140688, -0.011000, 1.564688, 0.442000]),
+        ]),
+        (r"\widehat{AFB}", 1e-3, &[
+            (r"\widehat{AFB}", false, true, [-0.007356, 0.809367, 2.346644, 1.067367]),
+            (r"A", false, true, [0.035000, 0.000000, 0.721000, 0.716000]),
+            (r"F", false, true, [0.788002, 0.000000, 1.498780, 0.680000]),
+            (r"B", false, true, [1.573949, 0.000000, 2.287949, 0.683000]),
+        ]),
+        (r"\widetilde{AFB}", 1e-3, &[
+            (r"\widetilde{AFB}", false, true, [0.003644, 0.899368, 2.335644, 1.120368]),
+            (r"A", false, true, [0.035000, 0.000001, 0.721000, 0.716001]),
+            (r"F", false, true, [0.788002, 0.000001, 1.498780, 0.680001]),
+            (r"B", false, true, [1.573949, 0.000001, 2.287949, 0.683001]),
+        ]),
+        (r"\vec{p\,}", 1e-3, &[
+            (r"\vec{p\,}", false, true, [0.189985, 0.516000, 0.632985, 0.714000]),
+            (r"p", false, true, [-0.032000, -0.194000, 0.490000, 0.442000]),
+        ]),
+        (r"\hat{x}'", 1e-3, &[
+            (r"\hat{x}", false, true, [0.179542, 0.540000, 0.446542, 0.694000]),
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"'", false, true, [0.605128, 0.441592, 0.780828, 0.804192]),
+        ]),
+        (r"\tilde{x}_0", 1e-3, &[
+            (r"\tilde{x}", false, true, [0.146542, 0.575000, 0.479542, 0.668000]),
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"0", false, true, [0.607928, -0.163998, 0.932728, 0.314802]),
+        ]),
+    ]);
+}
+
+#[test]
+fn overlines_and_underlines_are_set_by_rules_9_and_10_on_tex_boxes() {
+    // Rules 9 and 10 (tex.web §734-735): the rule θ thick, 3θ above the base's TeX height or
+    // below its TeX depth, across the base's box (an underline under a slanted letter
+    // included, which Typst cut short by its italic correction); nested, and in text style.
+    // Marks as in radicals_are_set_by_rule_11_on_tex_boxes.
+    assert_marks(&[
+        (r"\overline{Q}", 5e-5, &[
+            (r"Q", false, true, [0.049000, -0.194001, 0.740000, 0.704999]),
+            (r"\overline{Q}", true, true, [0.000000, 0.803324, 0.790555, 0.843322]),
+        ]),
+        (r"\overline{x}", 5e-5, &[
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"\overline{x}", true, true, [0.000000, 0.550548, 0.571527, 0.590546]),
+        ]),
+        (r"\overline{AB}", 5e-5, &[
+            (r"A", false, true, [0.035000, -0.000001, 0.721000, 0.715999]),
+            (r"B", false, true, [0.792002, -0.000001, 1.506002, 0.682999]),
+            (r"\overline{AB}", true, true, [0.000000, 0.803324, 1.558682, 0.843322]),
+        ]),
+        (r"\underline{y}", 5e-5, &[
+            (r"y", false, true, [0.029000, -0.205000, 0.490000, 0.442000]),
+            (r"\underline{y}", true, true, [0.000000, -0.354436, 0.526160, -0.314438]),
+        ]),
+        (r"\underline{AB}", 5e-5, &[
+            (r"A", false, true, [0.035000, 0.000000, 0.721000, 0.716000]),
+            (r"B", false, true, [0.792002, 0.000000, 1.506002, 0.683000]),
+            (r"\underline{AB}", true, true, [0.000000, -0.159992, 1.558682, -0.119994]),
+        ]),
+        (r"\overline{\overline{x}}", 5e-5, &[
+            (r"x", false, true, [0.029000, -0.011001, 0.527000, 0.441999]),
+            (r"\overline{\overline{x}}", true, true, [0.000000, 0.750537, 0.571527, 0.790535]),
+            (r"\overline{x}", true, true, [0.000000, 0.550547, 0.571527, 0.590545]),
+        ]),
+        (r"\textstyle\overline{x}", 5e-5, &[
+            (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
+            (r"\overline{x}", true, true, [0.000000, 0.550548, 0.571527, 0.590546]),
+        ]),
+    ]);
 }
 
 #[test]

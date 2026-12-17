@@ -20,8 +20,8 @@ use crate::modifiers::{FrameModifiers, FrameModify};
 
 /// Palladion: a glyph's Computer Modern character as TeX sets it (`crate::TexChar`), in
 /// absolute lengths: its TFM width, italic correction, height and depth, its reference
-/// point in the fragment's frame (`x` from the left, `y` down from the top), its skew and
-/// its font's x-height.
+/// point in the fragment's frame (`x` from the left, `y` down from the top) and its font's
+/// x-height.
 #[derive(Debug, Clone, Copy)]
 pub struct TexCharAt {
     pub width: Abs,
@@ -30,7 +30,6 @@ pub struct TexCharAt {
     pub depth: Abs,
     pub x: Abs,
     pub y: Abs,
-    pub skew: Abs,
     pub x_height: Option<Abs>,
 }
 
@@ -158,6 +157,16 @@ impl MathFragment {
     /// fragment's width lacks (a styled letter's face has no MATH table to add it). Zero
     /// for any other fragment, as TeX skews no accent over a box.
     pub fn tex_accent_base(&self) -> (Abs, Abs) {
+        /// The text items of a frame, its groups' included.
+        fn frame_texts(frame: &Frame) -> Box<dyn Iterator<Item = &TextItem> + '_> {
+            Box::new(frame.items().flat_map(|(_, item)| -> Box<dyn Iterator<Item = &TextItem> + '_> {
+                match item {
+                    FrameItem::Text(text) => Box::new(std::iter::once(text)),
+                    FrameItem::Group(group) => frame_texts(&group.frame),
+                    _ => Box::new(std::iter::empty()),
+                }
+            }))
+        }
         /// The skew and the lacking italic correction of a text item's first glyph.
         fn of(text: &TextItem) -> Option<(Abs, Abs)> {
             let g = text.glyphs.first()?;
@@ -182,8 +191,12 @@ impl MathFragment {
             Self::Glyph(glyph) if glyph.item.glyphs.len() == 1 => of(&glyph.item),
             // an accented letter is an accent noad's box in TeX, and a number's digits
             // are several characters
+            // a glyph with space beside it (`{p\,}`) is a list of two items, a box in TeX
             Self::Frame(fragment) if fragment.is_tex_char() && !fragment.number && !fragment.is_accented() => {
-                find(&fragment.frame)
+                find(&fragment.frame).filter(|_| {
+                    let advance: Abs = frame_texts(&fragment.frame).map(|t| t.width()).sum();
+                    (fragment.frame.width() - advance).abs() < Em::new(0.01).at(fragment.font_size)
+                })
             }
             _ => None,
         }

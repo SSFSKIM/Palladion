@@ -409,7 +409,6 @@ impl GlyphFragment {
             depth: at(c.depth),
             x: at(c.dx),
             y: self.ascent() + self.shift + self.align - at(c.dy),
-            skew: at(c.skew),
             x_height: c.x_height.map(at),
         })
     }
