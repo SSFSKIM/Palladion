@@ -1,0 +1,35 @@
+early 2 ulp lead opening owners mask=3 certified=-1
+check passed
+order variants=195
+clear scale=0.125 gap=-64 rate=0 independentPadUlps=33.9843 binade=1
+ rule=0 openingMask=1 ambiguous=0 naiveUnsafe=0 wrong=0 tests=1 leaves=1 replay=0 tests8=1 replay8=0
+ rule=1 openingMask=1 ambiguous=0 naiveUnsafe=0 wrong=0 tests=1 leaves=1 replay=0 tests8=1 replay8=0 laterRange=0:0
+ rule=2 openingMask=1 ambiguous=0 naiveUnsafe=0 wrong=0 tests=1 leaves=1 replay=0 tests8=1 replay8=0 laterRange=0:0
+close scale=0.125 gap=-2 rate=0 independentPadUlps=33.9844 binade=1
+ rule=0 openingMask=1 ambiguous=0 naiveUnsafe=0 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8
+ rule=1 openingMask=1 ambiguous=0 naiveUnsafe=0 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8 laterRange=0:0
+ rule=2 openingMask=1 ambiguous=0 naiveUnsafe=0 wrong=0 tests=1 leaves=1 replay=0 tests8=1 replay8=0 laterRange=0:0
+tie scale=65537.2 gap=0 rate=0 independentPadUlps=4.19441e+06 binade=1
+ rule=0 openingMask=3 ambiguous=256 naiveUnsafe=256 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8
+ rule=1 openingMask=2 ambiguous=0 naiveUnsafe=0 wrong=0 tests=1 leaves=1 replay=0 tests8=1 replay8=0 laterRange=256:256
+ rule=2 openingMask=2 ambiguous=0 naiveUnsafe=0 wrong=0 tests=1 leaves=1 replay=0 tests8=1 replay8=0 laterRange=256:256
+later scale=65537.2 gap=2 rate=0 independentPadUlps=4.19441e+06 binade=1
+ rule=0 openingMask=3 ambiguous=256 naiveUnsafe=256 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8
+ rule=1 openingMask=2 ambiguous=0 naiveUnsafe=0 wrong=0 tests=1 leaves=1 replay=0 tests8=1 replay8=0 laterRange=256:256
+ rule=2 openingMask=2 ambiguous=0 naiveUnsafe=0 wrong=0 tests=1 leaves=1 replay=0 tests8=1 replay8=0 laterRange=256:256
+earlier scale=65537.2 gap=-2 rate=0 independentPadUlps=4.19441e+06 binade=1
+ rule=0 openingMask=3 ambiguous=256 naiveUnsafe=256 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8
+ rule=1 openingMask=3 ambiguous=256 naiveUnsafe=256 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8 laterRange=0:256
+ rule=2 openingMask=1 ambiguous=0 naiveUnsafe=0 wrong=0 tests=1 leaves=1 replay=0 tests8=1 replay8=0 laterRange=0:0
+one scale=65537.2 gap=-1 rate=0 independentPadUlps=4.19441e+06 binade=1
+ rule=0 openingMask=3 ambiguous=256 naiveUnsafe=256 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8
+ rule=1 openingMask=3 ambiguous=256 naiveUnsafe=256 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8 laterRange=0:256
+ rule=2 openingMask=3 ambiguous=256 naiveUnsafe=256 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8 laterRange=0:256
+cross scale=65537.2 gap=-128 rate=1 independentPadUlps=4.19441e+06 binade=1
+ rule=0 openingMask=3 ambiguous=256 naiveUnsafe=256 wrong=0 tests=31 leaves=16 replay=256 tests8=15 replay8=8
+ rule=1 openingMask=3 ambiguous=128 naiveUnsafe=128 wrong=0 tests=17 leaves=9 replay=128 tests8=9 replay8=4 laterRange=128:256
+ rule=2 openingMask=1 ambiguous=1 naiveUnsafe=1 wrong=0 tests=9 leaves=5 replay=16 tests8=3 replay8=0 laterRange=128:129
+rebase scale=65537.2 gap=0 rate=0 independentPadUlps=4.19644e+06 binade=1
+ rule=0 openingMask=3 ambiguous=256 naiveUnsafe=256 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8
+ rule=1 openingMask=3 ambiguous=256 naiveUnsafe=256 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8 laterRange=0:256
+ rule=2 openingMask=3 ambiguous=256 naiveUnsafe=256 wrong=0 tests=1 leaves=1 replay=256 tests8=1 replay8=8 laterRange=0:256
