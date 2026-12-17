@@ -132,7 +132,9 @@ original for both workloads. These results do **not** lower-bound the
 frequency of final image errors: the opaque cut can hide the difference
 or cause another, and a changed classifier needn't change a code.
 
-Preserving the existing result requires both the contact rule and
+The [post-cut study](cut.md) found that the rare pre-cut changes here
+**understate** the number of affected class decisions in parallax by
+orders of magnitude. Preserving the existing result requires both the contact rule and
 the original opaque-cut semantics. A different policy should make
 the picture independent of scheduling boundaries, not merely allow
 one or two codes. Consider contacts with the pixel interior rather
