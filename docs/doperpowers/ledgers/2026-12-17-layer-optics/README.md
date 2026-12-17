@@ -328,3 +328,48 @@ visits; eight take 386,106. One call vs several knot evaluations is not
 one common unit of work. None of these counts measures wall time or
 GPU divergence. The 16-piece fit is a convergence control, not a
 proof. The independent dense comparison should be read alongside it.
+
+### What caused the 7.16-code miss?
+
+**Intersect the fitted trajectory, not a separately fitted distance.**
+At ca7286ce6, [disk solver](disk.h), [controlled comparison](compare.h),
+[observations](disk.txt), jobs `build`, `mismatch` (expected exit 1),
+`circle`. For a quadratic trajectory x(t), squared distance to a disk
+centre is quartic. Three sampled distances followed by a quadratic fit
+can report no intersection despite two visits: x=t²−.25, y=0, unit
+half-interval, radius .1. The fitted scalar misses 0.408619 of time;
+using the actual quartic recovered that measure. Bound the restricted
+trajectory using its quadratic Bézier hull, reject wholly inside/outside
+boxes, split the remaining polynomial at derivative roots and bisect
+sign changes. This numerical solver is not an exact predicate for nearly
+multiple roots. Number of motion knots held fixed within each pair.
+
+| .15 rad yaw, 54 exposures | Original RMS / peak | Consistent RMS / peak | Corrected adjacent RMS |
+|---|---:|---:|---:|
+| Two pieces | 1.667 / 7.165 | .136 / .577 | .198 |
+| Four | 1.003 / 7.165 | .111 / .577 | .162 |
+| Eight | .157 / .577 | .111 / .577 | .162 |
+
+Here the reference is **also** corrected, sixteen uncut pieces. At the
+worst original four-piece position (frame index 12, site 7), the old
+fit missed by 7.165 codes against **65,537 independent world samples**.
+Corrected four and sixteen pieces matched those packed values, as did
+16,381 world samples. Both high-rate point checks used the same 1e−7
+throughput cutoff as before. No general sub-code guarantee.
+
+The held-out track uses different sites (2,5,15), original marking and
+negative yaw sweep −.127 rad. Four-piece RMS .157→.136, peak .577 in
+both. At its worst original position the 16,381- and 65,537-point checks
+themselves differed by .577. Corrected four differed by the same amount;
+corrected sixteen matched. Increasing the number of pieces does not
+monotonically improve the rounded peak: corrected eight peaked at .816.
+
+For the original four-piece track charge 680,442 knot visits, 461,688
+other boundary tests and 41,076 disk box checks. 1,049 needed the full
+root search with 62,170 polynomial evaluations. Two pieces reduced knot
+visits to 466,236 but took 66,592 polynomial evaluations over 951 solves.
+These calls have very different costs, including nested recursion and
+temporary arrays. The experiment measures **work and visibility error**,
+not a speedup. Repeated equivalent directions are not required for this
+arm. Fixed interface order, specular transport, planar surfaces, simple
+mask boundaries and piecewise constant radiance are.
