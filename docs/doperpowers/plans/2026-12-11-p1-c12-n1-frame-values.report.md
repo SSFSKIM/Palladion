@@ -1240,3 +1240,607 @@ The branch head (code `f0c89802b`, report `c1a61e26f`) synced by commit; release
   - The first launch gated only once and was stopped by its pid (no step ran past a gate).
   - The sanitize build (18 GB) took the disk below 40 GB before TSan. That build was deleted from this checkout after its tests, and TSan ran in the second launch.
   - The last two examples' 11-second build and verify ran without `nice` (the third script was run in the foreground by mistake).
+
+## M3c (local branch `c12/n1-m3c` from `c12/n1-m3b` at `c1a61e26f`, M3b's report head `573035658` merged at `fa874a47a`)
+
+`D19`: on a camera frame, the nodes under the view group `G` stay resident. Built on `c1a61e26f` as five commits, then a fix wave of eight after the review at high (its section below):
+
+| commit | what |
+|---|---|
+| `135e91351` | The readers' accessors and their census, with no change in behaviour. |
+| `165c48160` | D19 itself: the carried steps, the plain form, the per-step switch, exact on demand, and the fall-back. |
+| `36dc89cfd` | The fixtures, and `pld-scene open` and `cost` print D19's state. |
+| `f95556a51` | The switch's regimes as tilings, and a second worker's first frame in `cost`. |
+| `ef758ad1c` | The record-range row made out of range through its record alone (found by mutation). |
+| `43412cc47`..`2a66672ae` | The review's seven findings and one from my self-review. |
+
+The description's bytes do not change: every fixture and package compares against the oracle in every mode (below). Nothing under `cpp/eval/`, `cpp/curve/` or `cpp/render/` changed.
+
+### What was built
+
+- **The readers (`readers.h`, `readers.cpp`).**
+  - A `NodeRef` carries a node, its index, and whether its world is exact. One accessor per field reads through it: `world`, `world_bounds`, `stroke_scale`, `stroke_width`, `stroke_reach`, `drawn_half_extents`, `drawn_path`.
+  - Each accessor takes the reader's row of the list (`Reader::E3`, `E4`, `W1`–`W10`, `Direct`). Asked for an inexact node, it aborts in every build, naming the field, the node and the reader: "palladion: N1 asked for the world transform of node 3, which is under the moving view group and is no read node (D19: it is not evaluated on a camera frame), by reader W1 (…)".
+  - `drawn_path` aborts only for a clipped curve. It is the one form that reads the world; any other path's drawn form reads only the local geometry.
+  - Every read of the three fields in `writer.cpp` and `worker.cpp` goes through them: `Writer::at`, `worker.cpp`'s `at`, `curve_exponent` as E3, `apply`'s bounds as E4, and `scene_difference`'s exemption as W10.
+- **The census** (`tests/readers_census_test.cpp`, data in `tests/data/readers_census.txt`).
+  - The tokens are `.world`, `.bounds`, `stroke_scale`, `stroke_width(`, `drawn_path(`, `stroke_reach(` and `drawn_half_extents(`, counted per file of `cpp/eval/src` and `cpp/scene/src` with comments stripped.
+  - A file whose count changed fails, naming the file and D19. A test feeds it a changed count and a new file.
+  - Base `c1a61e26f` against head: `writer.cpp` 45 → 36 and `worker.cpp` 12 → 11 (reads moved into the accessors); `readers.h` new, at 12; `carry.cpp` and `readers.cpp` new, at 0.
+  - Every `cpp/eval/src` file is unchanged, as are `varies.cpp` 11, `view_forms.cpp` 14 (W11, which evaluates in full itself) and `compare.cpp` 4.
+- **What is carried (`carry.cpp`, `varies.cpp`).**
+  - `detail::carry_of` decides at open whether D19 applies, and if not, the first reason it finds: `NoViewGroup`, `EveryStep` (D5's oracle mode), `Switched` (the test-only `OpenOptions::carry_off`), `KindUnderGroup`, `UnknownChannel`, `BoxAboveGroup` or `ReadNotFramed`.
+  - The last three restate `check_view_group` over the live reads, as the traps ask. It also closes the read nodes upward below `G` (`p.curve`, `p.clipped_curve`, `p.lattice`).
+  - `Varies` carries two flags per node where it carried one: real and carried.
+    - Transform: a child of `G` is carried where `G`'s transform varies. Deeper, a node is real where its own local or a real ancestor's varies, and carried where its parent is carried and it is not real.
+    - Paint: `G`'s and its ancestors' Visible and Opacity reach a child of `G` as real (`paint_vo`) and their StrokeScale as carried.
+    - A carried step counts as varying only for a read node. A curve's geometry step follows its transform step, real or carried.
+  - `OpenOptions::unknown_read` is the test-only switch that classes a valid read as unknown.
+- **The inexact nodes (`open.cpp`).** A node is inexact when D19 is on, the camera moves (G's transform or paint step can vary), the node is under `G`, and it is no read node. `OpenCounts` prints `carry`, `carry_why`, `camera_moves`, `under_group`, `read_nodes`, `inexact_nodes`, `owned_under_group` and `group_opacity_varies`.
+- **The plain form (`writer.cpp`, `program.h`).** An inexact node's resident record is made in plain mode, reading no world. Its `PlainForm` holds:
+  - `switches`: whether K5.d's switch applies;
+  - `q`: the four numbers of the bound;
+  - `per_step`: set where the record cannot stand for every frame (W3, W6, or the form decided outside the switch), so the node is decided at every step from its exact world.
+- **The per-step decision.** Each kept run of inexact nodes holds its `inexact` places, its `per_step` places, and its stretches. A stretch is at most `kStretch` = 512 places, with the entry-wise maximum of `q`, NaN carried through. At each overlay step (`exceptions_of`):
+  - a header out of its range makes every inexact draw an exception, own by range;
+  - else the `per_step` places are exceptions;
+  - else each stretch is tested on its bound (`certifies_plain`);
+  - a stretch that does not certify is tested node by node: its own bound first, then the exact world and production's `keeps_plain`.
+  
+  Exceptions are written from the exact node by the full `draws`, and `run_span` splits the run around them. A varying node that is inexact takes the same path in its own block.
+- **Exact on demand (`exact_node`).**
+  - The world: `G`'s evaluated world folded down the chain with the evaluator's own `eval::below`, in the transform steps' order. The stroke scale: the same left product of the StrokeScale values.
+  - The bounds: by the transform step's rule.
+  - Under the self-check, each is compared bit for bit with the full evaluation's node, and a difference aborts naming the node. `describe` keeps the full evaluations under the self-check for this (`FrameContext::full`).
+- **The bound (`compare.h`, `certifies_plain`).** `(1 + 2^-40) · Σj |H_ij| q_j + 2^-1000 ≤ 2^10` for i = 0, 1, with `q = |L1|(|L2|(…(|Ln| v)))` and `v = (px, py, 0, 1)`. The derivation is beside it. NaN and infinity never certify: the test is written as `!(x <= 2^10)`.
+- **`pld-scene`.**
+  - `open` and `cost` print `"d19": {"carry", "why", "camera_moves", "under_group", "read_nodes", "inexact_nodes", "owned_under_group", "group_opacity_varies"}`.
+  - `cost` also prints `"n1_switch_per_frame"` after the first frame: stretches certified and not, node bounds tested and certified, exact tests, and draws written from them. It also prints the second worker's first frame and its state.
+  - `--no-stretch` turns the stretch bound off (`WorkerOptions::stretch_bound`), so every kept record is tested on its own bound.
+
+### Decisions made
+
+- **`overlay_resident` is off for a package with any inexact node.**
+  - The walk runs over the kept runs instead, so a step can take exceptions out of a run.
+  - On a camera frame the whole-overlay fast path (one shared list for every step) would need its own exception splice. Building it is left as headroom: it matters only if the list's build shows in the measured split.
+- **Where a plain record cannot be made, the node is decided per step** (`per_step`): a record out of its own range (W3), a path that is not complete (W6), and a form fixed to Rebased.
+  - The advisory text decides W3 and W6 per step without saying how the record is kept. Here none is kept, and every step writes from the exact world.
+- **A node with empty bounds has `switches` false.** Production's magnitude over empty bounds is NaN, and NaN keeps the plain form.
+- **The plain mode skips the header range test.** It reads no header; the header's range is taken per step in `exceptions_of`.
+- **Stretches are 512 places**, over nodes, not records. A node with no record still has its `q`, as the adversarial read asked.
+- **The read nodes are the readers' list only:** E3, W4 and W5, and their ancestors below `G`. A node whose geometry merely varies is not one (the plan's line at `eb3ad1828`).
+- **Owned nodes that are not exact have kept stretches too** (fix 5).
+  - A stretch is consecutive walk items, fixed at open.
+  - Its maximum is a superset over its members' current plain forms, which stays sound because a node's own `q` is always in it.
+  - It is tested once per advance of the step's scene.
+- **The scene cache does not key the test-only switches; it bypasses them** (fix 7). No hash moves, and the cache's own key is unchanged for every real open.
+- No spec rule was relaxed.
+
+### Proves: what was run, and how each fixture was seen failing first
+
+All MacBook runs below: inside `tools/env`, 4 jobs, behind the load gate, untimed.
+
+**Property 1, by counts.**
+- The ctest case is `SceneSparse.ACameraMoveLeavesTheNodesUnderTheViewGroupResident`. It runs `vpan` and `vzoom` at 715 copies, at 1 and 8 steps, with D19 on and with it off, then verifies the bytes.
+  - With D19 on, after the first frame: steps run under the group 0, owned nodes under the group 0, records made 0, every stretch certified.
+  - Worker state: 69,707 B (1 step) and 85,842 B (8 steps) on vpan; 69,721 and 85,856 B on vzoom.
+  - Passed under the self-check (51.2 s at `ef758ad1c`).
+- Seen failing: under the mutation that turns D19 off for every package (`E_carry_always_off`, `carry.cpp`), this case fails, with ten of the fourteen `SceneCarry` fixtures.
+- `pld-scene cost` at 715 and 7,143 copies, 1 and 8 steps: untimed counts from palladion-cpu at `c04a9a8c0` (chain4, a loaded host, so the ms figures are indicative only), per frame after the first:
+
+| tiling | steps run under `G` | owned under `G` | records made | stretches certified | worker state | N1 after the first frame / production's snapshot | N1's first frame | a second worker's first frame |
+|---|---|---|---|---|---|---|---|---|
+| vpan 715, 1 / 8 steps | 0 / 0 | 0 | 0 / 0 | 21 / 168 | 69,862 / 86,277 B | 0.0037 / 10.7 ms; 0.0184 / 94.3 ms | 4.6 / 6.2 ms | 0.27 / 1.69 ms |
+| vpan 7,143, 1 / 8 | 0 / 0 | 0 | 0 / 0 | 210 / 1,680 | 72,326 / 105,989 B | 0.0199 / 147.5 ms; 0.158 / 1,315 ms | 44.7 / 67.9 ms | 3.06 / 21.7 ms |
+| vzoom 715, 1 / 8 | 0 / 0 | 0 | 0 / 0 | 21 / 168 | 69,876 / 86,291 B | 0.0036 / 10.2 ms; 0.0188 / 89.5 ms | 4.7 / 5.9 ms | 0.23 / 1.70 ms |
+| vzoom 7,143, 1 / 8 | 0 / 0 | 0 | 0 / 0 | 210 / 1,680 | 72,340 / 106,003 B | 0.0198 / 151.9 ms; 0.154 / 1,222 ms | 46.7 / 66.4 ms | 3.02 / 21.9 ms |
+
+M3b's figures for the same packages were 215.9 MB of state at 7,143 and 1 step, and 1.71 GB at 8 steps.
+
+**Property 3, by bytes.**
+- Every fixture runs `expect_same` (corpus.h) in every mode of `--all-modes` under the self-check. The mode with every step varying is D19 off (`EveryStep`).
+- `--all-modes` on the package set on palladion-cpu: chain4 at `c04a9a8c0`, 10 modes on each of 44 packages: M3b's 40, plus vzoom_cross and vzoom_deep at 715 and 7,143.
+  - Every run rc 0, with differing 0, refused_one_side 0, split 0 and merged 0 (111,850 frames over all runs).
+  - No `split_view` and no frame beyond the oracle. The largest composed ratio was 0 (bit-equal) in all 160 runs that composed values.
+  - W-math ran frames 0–239 with the self-check on, and every frame with it off.
+
+**Fixtures, and the mutation each fails under.** Each mutation was applied to a committed source, the corpus test rebuilt, and each `SceneCarry` test run alone under the self-check; the file was then restored with `git checkout`.
+- "ABORT" is the self-check's own comparison aborting the run, against the snapshot or against the oracle's digest.
+- The fixtures were written after the code, so mutation is the evidence that each can fail. The record-range row first passed under its mutation (H, below), because its group's stroke scale also put the header out of range. It was fixed in `ef758ad1c`. The mutation table was run at `ef758ad1c`, before the review's wave. The wave's own fixtures are listed with what they failed on.
+
+| fixture (the plan's item) | fails under |
+|---|---|
+| `TheSwitchsEdgeAtTwoToTheTenAndOneUnitAbove`: production magnitude exactly 2^10 and one ulp above, at depth 1 and at depth 3, where header × placement differs in bits from the world (asserted) | A (always certify): ABORT, 2 draws against the snapshot's 1. C (the exact test never rebases): same. |
+| `ADrawCrossesTheSwitchBetweenFramesAndBetweenShutterSteps`, both directions, a frame with mixed forms at 8 steps | A, C: ABORT at frame 7 |
+| `ARotatedChainWhereTheBoundOverstatesAndTheExactTestDecides` (60° and −15°) | A: FAIL (its counts: no exact test) |
+| `AKeptStretchInWhichExactlyOneRecordIsPastTheSwitch` (600 nodes, one past) | A, C: ABORT, 601 draws against 600 |
+| `ANaNOrAnInfinityNeverCertifies` (in the header and in a record's `q`) | A, C: ABORT. B (NaN certifies): FAIL. |
+| `WhereTheBoundCertifiesProductionKeepsThePlainForm` (property test over random chains) | A: FAIL |
+| `TheReadersUnderTheSDKsCamera`: curves, a warp, a morph, glyphs, a box read, a colour animated while the camera moves, an own-animated group with children, squares the zoom takes past the switch (W2), with and without G's Opacity animated | A, C: ABORT at frame 4. D (a real ancestor's transform not inherited below the group): ABORT at frame 1. |
+| `TheListsOtherRowsUnderAPanningViewGroup`: a clipped plot and a lattice; a record out of range under an in-range header (W3); a header out of range; Opacity animated above `G` | H (a record out of range not decided per step): ABORT, digest differs from the oracle's |
+| `APathWithNoPlainRecordIsDrawnReBasedPastTheSwitch` (the adversarial read's first case: 0, 1, 0 draws, alone and beside a varying node; with nodes not exact the overlay is never wholly resident, see Decisions) | A, C: ABORT at frame 3 |
+| `ADashThatOverflowsIsRefusedWhereTheGroupsStrokeScaleShowsIt` (the second case, StrokeScale 0 → 1) | G (an incomplete path not decided per step): the accessor's abort names node 2 and reader W6 |
+| `AnAncestorMovesThenTheCameraThenThePathAloneInOrderAndInReverse` (the third case) | A, C: ABORT at frame 7. D: ABORT at frame 1. |
+| `AStrokePastTheSwitchIsDrawnWhereOnlyItsReachMeetsTheView` (W2's `stroke_reach` decides its cull; finding 4) | a mutation that drops the group's stroke scale from the exact fold: differing in every mode |
+| `AMoverInsideARunLeavesTheRunsExceptionsAsTheyWere` (finding 1) | the code before `43412cc47`: ABORT, 10 draws against 9 at frame 6 |
+| `ASettledOwnedSubtreeIsDecidedByItsStretchUnderAPan` (property 4 for owned nodes; finding 5) | the code before `a588ca8c2`: FAIL, 200 node tests a step |
+| `SceneCarryDeathTest.AReadOfAnInexactWorldAbortsNamingTheNodeAndTheReader` | F (the accessor silent): FAIL |
+| `AnUnknownReadTurnsTheDecisionOffAndThePackageRunsAsBefore` | E (D19 always off): FAIL. Its assertion is that the decision is off for the unknown read and on otherwise. |
+| `WorkersTakeTheirFirstFrameAtOnceAndASharedRecordIsNeverWritten` | E: FAIL (its counts) |
+| `SceneSparse.ACameraMoveLeavesTheNodesUnderTheViewGroupResident` | E: FAIL |
+| `SceneTool.CostAndOpenPrintWhetherACameraFrameLeavesTheGroupResident` | written with the prints; asserts the exact JSON at fixed counts |
+| `SceneReaders*` (the census: a changed count, and a new file) | written test-first at `135e91351` |
+| `SceneOpening.AnOpenWithATestOnlySwitchIsNeverCachedNorServedFromTheCache` (finding 7) | the code before `829e15fae`: FAIL |
+
+Under A, B, C, D, F, G and H, every fixture not listed for that mutation passes. E (D19 off) fails the ten fixtures whose counts assume D19 is on, plus the sparse case. The four that pass under it are the death test, the property test, the no-plain-record case and the ancestor case: with D19 off, their bytes stay right.
+
+- **Condition (a).**
+  - W2 fires in `TheReadersUnderTheSDKsCamera`, the edge, the crossing, the stretch and the stroke-reach fixtures (`exact_written` > 0 past the switch).
+  - W3 fires in `TheListsOtherRows…`'s record-range row (`own_by_range` = `exact_written` > 0).
+  - W6 fires in the dash fixture (the refusal follows the group's StrokeScale).
+  - An ancestor below `G` really varies in `AnAncestorMoves…` and in the readers fixture's `mover`.
+- **Condition (b):** untimed counts on the 7,143 tiling at 1 step, per frame after the first (chain4; the measured rows come in the line):
+  - vzoom: 210 stretches certified, 0 node tests, 0 exact tests.
+  - vzoom_cross (crossing 2^10 during the run): 141 stretches certified and 69 not; 32,871 node tests, 15,716 of them certified; 17,155 exact tests; 16,731 draws written from the exact world. N1 13.8 ms against production's 137.8 ms.
+  - vzoom_deep (most draws past the switch): 0 certified and 210 not; 100,002 node tests, 364 certified; 99,638 exact tests; 99,560 written. N1 after the first frame 75.1 ms against production's 85.5 ms. N1's first frame is 118.5 ms, slower than production's frame (Concerns).
+- **Condition (c).**
+  - `WorkersTakeTheirFirstFrameAtOnceAndASharedRecordIsNeverWritten`: six workers on threads take their first frame at once at 8 steps. Then each takes all twelve frames, in an order of its own. The shared records are the same addresses and the same encodings before and after.
+  - ThreadSanitizer on palladion-cpu: `SceneGenerators.*` and `SceneCarry.WorkersTakeTheirFirstFrameAtOnce…`, self-check on, `halt_on_error=1`, under taskset 0-15: 26 of 26, rc 0, no report (chain4).
+  - The second worker's first frame is in `cost` (`n1_second_worker_first_frame`).
+- **Condition (e).** `pld-scene open` over the package set: 44 packages: the five examples of `examples/SUPPORTED`, the perf workloads (the glyph tilings, `static_paths`, both `read_leaf`, W-math), C3's cut-plot packages and `create_plot_sampled`, the trails, and the camera tilings.
+  - D19 is on for 17: `camera_pixels`, the four cut-plot packages (all 20 nodes read nodes), the camera tilings, and two trails.
+  - The other 27 are off as `no_view_group`. None is off for any other reason.
+  - Packages animating Opacity or Visible at `G` or above: 0.
+  - `perf/workloads/step_clip` has no package in this set, as at M3b.
+  - **The rest of the scenes** (MacBook, at `ce06d6f57`, the same `pld-scene open … --frames 0:1 --steps 1` printout, packages built inside `tools/env` under the load check into the untracked `.m3c/e/`):
+
+    | package | how it was built | D19 | Opacity or Visible at `G` or above |
+    |---|---|---|---|
+    | `walking_skeleton` (in `examples/`, not in `SUPPORTED`) | `scene.py --build` | off, `no_view_group` | no (no group) |
+    | `step_clip`, default arm (1 clip, 300 frames, plan 1) | `step_clip.py`, then `pld-ir build` | off, `no_view_group` | no (no group) |
+    | `step_clip`, 16 clips, 3,000 frames, plan 32 | the same | off, `no_view_group` | no (no group) |
+    | `step_clip`, 1 clip among 10^4 unrelated trackers | the same | off, `no_view_group` | no (no group) |
+    | `step_clip`, `--no-steps` | the same | off, `no_view_group` | no (no group) |
+
+    - The five `SUPPORTED` examples are already among the 44.
+    - `perf/tools/w3d`'s W-3d is built inside `pld-w3d`, a GPU program, and writes no package, so it is not counted. `perf/tools/pdl` reads display lists, not scenes.
+    - No scene failed to build, and none needed the materializer or paid assets. The first `walking_skeleton` build was refused only because the socket path under the checkout was longer than the platform allows; it was rebuilt with a shorter runtime directory.
+    - **Over all 49 packages:** D19 is on for 17 and off for 32, all as `no_view_group`. 0 animate Opacity or Visible at `G` or above.
+- **The traps.**
+  - The death test above.
+  - The census tests.
+  - The fall-back, by the test-only switch: `AnUnknownRead…`. With `OpenOptions::unknown_read` naming a live read, `carry` is `UnknownChannel`, its reason names the read, every node under `G` is owned, and none is inexact. Every frame is then described at 1 and 8 steps, under ctest's self-check.
+  - Exact on demand compared bit for bit under the self-check in every ctest and `--all-modes` run (`exact_node`).
+- **Property 4:** `cost --no-stretch`, untimed counts: with every record tested on its own bound: vpan 7,143 is 1.36 ms against 0.020 ms with stretches at 1 step, and 9.70 against 0.158 ms at 8 steps; 100,002 and 800,016 node tests a frame, all certified. The measured rows come in the line.
+
+### Checks
+
+- MacBook at `36dc89cfd`: `ctest -R "pld_scene|pld_graph" -LE gpu`.
+  - Self-check off: 13 of 13 (58.6 s).
+  - Self-check on (`PALLADION_SELF_CHECK=1`): 13 of 13 (205.7 s).
+  - The build prints only trunk's linker note (duplicate `libblake3.a`).
+- MacBook at `ef758ad1c`: the changed tests, `pld_scene_tool_test` 4 of 4 and the property-1 sparse case under the self-check; the record-range row under the self-check.
+- MacBook at the wave's head `2a66672ae`: `ctest -R "pld_scene|pld_graph" -LE gpu`.
+  - Self-check off: 13 of 13 (62.7 s).
+  - Self-check on: 13 of 13 (180.4 s; corpus 89.8 s, sparse 180.4 s).
+  - The build prints only trunk's linker note.
+- palladion-cpu: chain4 at `c04a9a8c0` (2026-12-13, 11:30–16:33Z; untimed, nice 10, taskset 0-15, own runtime directory, the load and disk gate before every step, launched detached through `tools/on --no-sync`).
+  - Release build: 0 warnings in `cpp/scene`. `ctest -R "pld_eval|pld_scene|graph" -LE gpu`: 28 of 28 (188.5 s).
+  - Sanitize: 28 of 28 (1,292.6 s).
+  - TSan: as above.
+  - All modes: as above.
+  - Earlier chains at `ef758ad1c` and `2a66672ae` were stopped by pid and group, each before all-modes, when a newer head came. Their release ctests passed (28 of 28).
+
+### Discoveries
+
+- **The edge fixture cannot hit 2^10 by one parameter.** Production's magnitude steps over 2^10 as the holder's scale moves by one ulp (1023.9999999999999 to 1024.0000000000002). So the search moves the holder's translation by 2^-46 steps as well, until a scale lands on it exactly.
+- **The first depth-3 edge package had header × placement equal to the world in bits**, and culled its square. The inner offsets were made small (so the square covers the origin), and the search requires the difference.
+- **`ctest -R "pld_scene|graph"` also matches GPU tests** (`pld_gpu_*graph*`). The MacBook runs use `-R "pld_scene|pld_graph" -LE gpu`.
+
+### Concerns and residue
+
+- `overlay_resident` is off under a camera move with inexact nodes (Decisions).
+- **The deep zoom regime likely misses property 5's floor** (untimed). N1's first frame is slower than production's frame:
+  - vzoom_deep 7,143: 118.5 against 85.5 ms (1 step), and 631.7 against 546.3 ms (8 steps);
+  - vzoom_deep 715 at 1 step: 11.4 against 5.3 ms.
+
+  Every other row clears it widely. My reading of the cause, not measured:
+  - production's frame is cheap there, because its re-based draws are mostly culled;
+  - N1's first frame narrows every node's plain record, about 45 ms at 7,143, though 99.6% of nodes are then decided by the exact test and written re-based.
+
+  The proposed lever, not built: make `q` and `switches` without narrowing the draws, and narrow a node's records the first time it is drawn plain. The measured row beside M3b decides; this goes to `C12`'s writer.
+- Rotations that cancel exactly (±45°) trip the existing composed-against-production comparison's bound in a chain under a large group scale. This is the known residue of M3b's composed values, not D19's. The rotated fixture uses 60° and −15°.
+
+### The review at high (573035658..36dc89cfd) and its fix wave
+
+The review's verdict was "incorrect", from a static trace: seven findings. Each is fixed in its own commit, with a test seen failing first where one can be. The regime and second-worker commits were reviewed by me for faults of finding 2's kind.
+
+| finding | commit | test | seen failing first |
+|---|---|---|---|
+| 1 (critical): one exception list for every invocation of the walk; a mover's segment inside a run replaced the outer run's | `43412cc47` | `SceneCarry.AMoverInsideARunLeavesTheRunsExceptionsAsTheyWere` | yes: the self-check, 10 draws after composing against the snapshot's 9 at frame 6 |
+| 2: `cost`'s switch counters took in the extra describe and refused frames | `30e404fb2` | `SceneTool.CostAndOpenPrintWhetherACameraFrameLeavesTheGroupResident`, now comparing decimals | yes: 1.1 and 8.7 where 1 and 8 |
+| 3: the absent-record fixture's path was a resource, written by its hash, so a record existed | `5d6f1cd5c` | `APathWithNoPlainRecordIsDrawnReBasedPastTheSwitch` with a constant `ExprPath`; the target's draws 0, 1, 0 and the header asserted | the code needed no change; the new fixture fails under a mutation that leaves record-less nodes out of the kept runs (bytes differ from the snapshot at frame 3) |
+| 4: the stroke-reach fixture never crossed the switch | `424991558` | `AStrokePastTheSwitchIsDrawnWhereOnlyItsReachMeetsTheView` | the code needed no change; it fails under a mutation that drops the group's stroke scale from the exact fold (differing in every mode, self-check off) |
+| 5: owned inexact nodes were tested node by node on every camera frame | `a588ca8c2` | `ASettledOwnedSubtreeIsDecidedByItsStretchUnderAPan` | yes: 200 node tests and 0 stretches a step where 0 and 1 |
+| 6 (nit): `state_parts()` left out the carry scratch | `ff529a5d7` | none (accounting only; the arrays are private) | no |
+| 7 (nit): the scene cache ignored the test-only switches | `829e15fae` | `SceneOpening.AnOpenWithATestOnlySwitchIsNeverCachedNorServedFromTheCache` | yes: carry On where Switched was asked, and Switched handed to a normal open |
+| self-review of `f95556a51` | `2a66672ae` | the tool test asserts the second worker's row and its `refused` flag | no (a missing field) |
+
+- **Fix 5's mechanism.**
+  - At open, the walk's owned inexact nodes are cut into stretches: Node and Check items, consecutive in the walk, at most `kStretch`.
+  - Each worker scene keeps each stretch's maximum `q` over the plain forms it holds. A member's plain form being written again makes the maximum stale, so a node's own `q` is always in it. Members not yet written are left out.
+  - The bound is taken once per advance of the step's scene. The header changes only when the group's step runs, which is an advance.
+  - The opacity-above row of `TheListsOtherRows…` now shows the stretches certifying, with no node test.
+
+### The re-review at high (36dc89cfd..2a66672ae) and its two fixes
+
+The re-review found no stale certification, no shared exceptions, and a complete cache bypass. It found two faults of the wave's own, both fixed test-first; review stopped after them.
+
+| finding | commit | test | seen failing first |
+|---|---|---|---|
+| 1: quadratic work on an owned stretch. Each rewrite made the maximum stale, and the same node made it again at once: n members read n times, and n bound tests, per step, on a first frame or under a moving ancestor. | `d993f243b` | `ASettledOwnedSubtreeIsDecidedByItsStretchUnderAPan`, now asserting on the moving frames 0 to 2: at most 200 member reads (`WorkerCounts::stretch_members_read`, new) and one stretch test a step | yes: 40,000 reads and 200 tests a step |
+| 2 (nit): the second worker's first frame could differ from the describing worker's first, and was timed even when refused or over an empty range | `c04a9a8c0` | the tool test: `"frame": 0` on the camera package, and `null` over frames N1 refuses every one of | yes, on the old tool |
+
+- **Fix 1's rule.** A node written again at the step is decided on its own bound. A stale maximum is made again at most once an advance; a later node of that step whose stretch is stale again is also decided on its own bound.
+- The opacity-above row's nodes, written again while the opacity moves, are decided by their own bounds. Their kept records, on the other frames, are decided by the stretch.
+
+### The deep-regime levers (branch `c12/n1-m3c-levers-b`, code at `d6c619ecb`, folded into M3c before it lands)
+
+`C12`'s writer took M3c's concern (the deep zoom's first frame slower than production's) as three levers. Binding targets: on every deep and cross row (715 and 7,143 nodes, 1 and 8 shutter steps), the first frame under production's frame and the later frames under M3b's. The M3b targets are judged only on palladion-cpu's retake.
+
+| commit | what |
+|---|---|
+| `fcfb021a0`, `074222cf9` | **Lever 2: one fold per exception, no node copy.** `exact_values` folds the exact world and stroke scale once per exception, reusing a scratch, and `exceptional()` hands that fold to `exact_draws`. The exact draw reads its three fields through `NodeRef::x` (`ExactValues`) from the scene's own node; `with_exact` copies only for a clipped curve. The draw takes its record-range verdict and its width below the group from the plain form (`known`), and under the self-check each reuse is made again and compared (`known_differs`). A run's exceptions are decided node by node as the run is appended, with nothing stored per exception. Exact pieces take their own id (`Kept::kExactPiece`). The walk's dead resident branch is an abort. |
+| `0851ba084` | **Lever 1: forms apart from the records.** A run's form is made without narrowing any record (`form_only_`). A node's records are realized only when a step first draws it plain: a short span among exceptions (under `kStretch`, not the whole run) node by node, a long span or the whole run as the run's list. Adds `pld-scene cost --production-only` (production alone, in a process that opens nothing of N1) and the counters `WorkerCounts::plain_forms_made` and `run_nodes_appended`. |
+| `a1a0ec038` | The fixture of a run node going from its exact draw to its plain record among exceptions. |
+| `487b3821f` | **Lever 3: the forms.** See below. |
+| `fd6be6d67` | **The range-cost lever.** See below. |
+| `10596d42f`, `49a7e446d` | C3's stroke view merged (`c3/v1-stroke-view` at `b7a578a14`), and the exact stroke readers build it by hand. See below. |
+| `d6c619ecb` | C3 V7's A2 (`a7fc66f5f`, code at `6b156815e`: the clip weld after trim) merged, through D19's readers. See below. |
+| `41fc6c6b2`, `bb7de95c1`, `da9e4c2b2`, `d8cb93b9e`, `7c6daad21` | Chain steps (`scene-build`, `scene-test`, `retake-prep`), the retake line (`cpu-retake`, `mini-retake`, production alone per row), job and load settings. |
+| `5d3df6911`, `deda8bb78`, `8279add3e`, `2f391226f` | The chain's `packages` step (N1's set rebuilt at the head) and `c3-packages` (C3's five, by C3's generator, read only, its sha256 checked); all-modes several packages at a time, narrowed or widened while it runs through `.m3c/allmodes-par`; the retake's baseline at `b7a578a14`, its head checked and its `pld-scene` built by `retake-prep`. |
+
+**Lever 3's form follows a profile, not the outline.** The outline was to share ancestor work across a run (record-range sums, the stroke-scale product). A first-frame profile of the levers build (MacBook `sample`, vzoom_deep, untimed) showed that the deep zoom's chains are one or two nodes deep below `G`, so there is little ancestor work to share. The time went elsewhere:
+
+- **7,143 at 8 steps:**
+  - 36%: the exact path copied the whole `EvaluatedNode` (about 3 KB) two or three times per exception per step, for `stroke_width`, `stroke_reach` and `drawn_half_extents` (`with_exact`).
+  - 15%: the per-step reads of each node's form through its own slot, into a separately allocated `PlainForm`.
+- **7,143 at 1 step:** 22% making the run forms. Within that, `exponent_cost`'s libm `frexp` per matrix entry was 9%, plus a heap vector per `width_below_group` call and an allocation and slot publish per node form.
+
+C12's writer accepted that form before it was written. It reaches the higher ceiling: the copies and the pointer chase cost per exception per step at any depth, and ancestor sharing would pay only on chains the corpus does not have (its deepest is 2).
+
+- **The exact stroke reads, without the copy.** cpp/eval's `stroke_width`, `stroke_reach` and `drawn_half_extents` take C3's `eval::StrokeValues` (scene.h): a node's StrokeWidth and its inherited stroke scale, which is all they read of a node. A node converts to it whole. The exact readers build one by hand from the node's StrokeWidth and the exact stroke scale (`readers.cpp` `stroke_values`), with no copy. The view has no partial form and C3 adds to it whatever the functions come to read, so such a change fails this build until the readers supply the value.
+  - `SceneCarry.TheExactStrokeReadersGiveWhatTheStrokeFunctionsGiveOnAWholeCopy` holds the readers, on every node of the deep-zoom fixture and with a stroke scale other than the node's own, to the functions on a whole copy, bit for bit.
+  - Under the self-check (`ExactValues::check`), each read is compared with the whole copy's, and a difference aborts by name.
+- **A run's forms inline.** `RunForm` holds its nodes' `PlainForm`s parallel to `inexact`, made in place order. `per_step` and each stretch (`first`, `last`) index into them, so a step's decisions read them contiguously. No node has a form slot of its own (`Resident::forms` is gone), and the resident records' self-check makes the form again rather than reading it. `RealizedSlots::forms` counts the forms published.
+- **`exponent_cost` from the bits.** The exponent field (or the leading bit of a subnormal) and whether the fraction is zero replace `frexp`. `SceneCompare.TheExponentCostIsFrexpsOnEveryKindOfDouble` holds it to `frexp`'s result over zeros, infinities, NaN, every power of two with its neighbours and both signs, and 400,000 bit patterns.
+- `width_below_group` walks its chain in a scratch vector.
+
+**The range-cost lever (`fd6be6d67`).** `RangeCost::add_largest` costed each entry of a matrix's linear part (nine) and of its translation (three). An entry's up cost never falls as |x| grows and its down cost never rises, so the largest up is the largest finite magnitude's and the largest down the smallest nonzero finite one's. Both are found by integer comparison of the bits with the sign cleared, and only those two are costed. A non-finite entry marks the sum not finite and is left out, as before, so `up`, `down` and `finite` are those of costing every entry. `SceneCompare.TheLargestCostsAreTheFormThatCostsEveryEntry` holds it to that form:
+  - every ordered pair of about 6,300 magnitude classes: each binary exponent 1–2046 with fraction zero, one and all ones; each subnormal leading bit 0–51 alone, with the lowest bit, and with all below; zero, infinity, NaN; signs alternating;
+  - 400,000 spans of nine drawn from the classes with either sign, half added to a sum already holding costs; and the empty span.
+
+**Seen failing first:**
+
+| lever | how | result |
+|---|---|---|
+| 1 | `lazy-off`: a short span among exceptions realizes the run whole | `ADeepZoomRealizesOnlyTheRecordsItDrawsPlain` fails, realized draws 600 against 98 |
+| 1 | `no-publish`: a realization draws from its own copy and never publishes it | the workers' deep-run test fails (realized 0) |
+| 2 | `shared-piece`: exact pieces share the node's id | `ARunNodeGoesFromItsExactDrawToItsPlainRecordAmongExceptions` aborts: "N1 frame 5 at 1 shutter steps: overlay step 0's list hash differs…" |
+| 3 | the one-form-per-run assertion on the code before lever 3 | `ADeepZoomRealizesOnlyTheRecordsItDrawsPlain`: `realized().forms` 301 against 1 |
+| 3 | `stroke-proxy`: the proxy keeps the node's own stroke scale (the L4, self-check on, at `487b3821f`) | the readers' test and the deep zoom abort: "node 2's stroke width from its stroke values alone (D19) differs from the one read from a copy of the whole node" |
+| 3 | the hand-built view takes the node's own stroke scale (`49a7e446d`, MacBook, self-check on) | `AStrokedDeepZoomDrawsEveryStrokeKindFromItsExactValues` aborts: "node 2's stroke width from its stroke values alone (D19) differs from the one read from a copy of the whole node" |
+| 3 | `exp-bits`: the cost up taken as e + 1 at a power of two (the L4) | `TheExponentCostIsFrexpsOnEveryKindOfDouble` fails |
+| 3 | `stretch-last`: a stretch's last node dropped from its index range (the L4, self-check on) | aborts: "N1 frame 0 at 1 shutter steps: shutter step 0: 132 draws after composing …" |
+| range cost | zeros not skipped for the smallest magnitude (MacBook) | `TheLargestCostsAreTheFormThatCostsEveryEntry` fails on 0 and the smallest normal: down 0 against 1022 |
+| range cost | a non-finite entry not skipped | fails on infinity and −1.0000000000000002: up 0 against 1 |
+| range cost | the sign bit not cleared | fails on 0 and the smallest negative normal: finite false against true |
+
+**The stroke reads before C3's view (`13b2a8f52` to `8279add3e`, superseded).** Lever 3 first handed cpp/eval a per-thread node holding only the two values, and C12's writer bound three traps on it, as a release build has no self-check and a cpp/eval change reading a third value would give a wrong extent silently: a structured binding of `EvaluatedNode`'s fields that failed the build on a change of its shape; a census of the three functions' bodies and of `EvaluatedNode`'s definition by hash, against what the proxy copied; and the behavioural fixture `SceneCarry.AStrokedDeepZoomDrawsEveryStrokeKindFromItsExactValues` (300 squares under the zooming group with every stroke property away from its default: width, the node's own StrokeScale, opacity, colour, every join with miter limits 1.5 and 20, every cap, a dash with an offset on every fifth; every mode against the oracle with the self-check on). C12's writer asked C3 for a narrow view of what the three functions read. C3's `StrokeValues` (`c3/v1-stroke-view`) is that view, so the proxy, the shape trap and the three census cases are removed (`49a7e446d`); the census test is again as it was before them. The hash of `EvaluatedNode`'s definition guarded only the proxy (it pinned the field order and the accessor the proxy wrote through) and went with it. The fixture and the self-check's comparison stay.
+
+**The review at high (`ce06d6f57..487b3821f`) and its fixes.** It found no frame-output discrepancy in the engine under static tracing. C12's writer sorted its four findings as all to fix, one commit each, on `c12/n1-m3c-levers-b`:
+
+| finding | commit | case | seen failing first |
+|---|---|---|---|
+| 1 (important): chain.sh and line.sh lost failures. A failed build did not stop the steps reading its binaries, ctest's status was lost in summary pipelines, `retake-prep` returned `echo`'s status, and the retake always exited 0. | `3c8e44a2e` | test-side | Demonstrated runs on the MacBook. With a forced build failure, the old chain ran the next step and exited 0, and the new one stops with exit 2. A step failing without a build exits 1 after the rest. The retake with a missing base stops with exit 2. Every step now builds what it runs and prints the head (commit or sync stamp, and a cpp/ digest) and each binary's build time. |
+| 2 (important): the watcher was killed by its stored pid at the end, unconditionally, and a gate's `exit 3` skipped that | `585c090c1` | test-side | `bash -x` with a one-second watcher: the old chain ran `kill <pid>` after the watcher had exited, and the new one does not. With the watcher still running, the new one kills it and waits. |
+| 3 (nit): `retake-prep` hashed the sibling M3c checkout's packages while the retake read its own | `8125758d3` | test-side | none (a default) |
+| 4 (nit): `exceptional()` labelled the inexact node exact for `keeps_plain`, which turned off the inexact-read trap at that call | `7efe4a87e` | D19-on engine | `keeps_plain` mutated to read its node's own world through W1. With the old line the deep zoom passed silently; with the fix it aborts by reader W1. |
+
+The re-review's five findings, each fixed in its own commit: the proxy's census pinning `EvaluatedNode`'s definition (`765d7d88f`, since removed with the proxy); all-modes failing on a missing or empty package directory, and on an `M3C_PK` naming none (`ecd11475e`: old exit 0 with no packages, new exit 1; old 0, new 2); open's and all-modes' D19 state keeping `pld-scene open`'s status (`17ff6b91b`: old exit 0, new 1); `retake-prep` checking every package the retake reads in its own directory (`4a69bf2c6`); `scene-build` stamping only what it built (`0e1eba19f`: a target not built, old exit 1, new 0).
+
+`main` (`e88fc4d1e`: the twenty-eighth, with #350's sanitize bounds `74555c2fc`) is merged at `4552242f1`, automatically; C3's `c3/v1-stroke-view` at `b7a578a14` at `10596d42f`, cleanly (it changes scene.h by the view and `stroke_width`'s parameter, and `stroke_reach` and `drawn_half_extents` in frame_snapshot.cpp and scene_impl.h to take it).
+
+**A2 merged (`d6c619ecb`).** C12's writer had C3 V7's A2 merged before the chain, as M3c's head will hold it when it lands. C3's eval, curve and test files and `view_forms.cpp` merged automatically. `writer.{h,cpp}` conflicted where the levers had moved the writer's node functions to `NodeRef` (D19's readers) and A2 adds the draw's scene map and the cut's seams to the same signatures. The resolution keeps both:
+- `drawn_once`, `geometry`, `narrowed`, `rebased_draws` (no longer taking the scene) and the readers' `drawn_path` take a `NodeRef` with A2's `map` and `seams`; the readers' W4 trap stays on the cut.
+- A2 makes the draw's view map once at the top of `draws()`. The merge makes it past the plain form's own exit (`make_form`), so the run forms of a first frame compose nothing more, and takes a draw in view's scene map from the view map, never its world. Exact draws already made the view map for their placement and inside `rebased_draws`; they now make it once.
+- A2's weld test (`weld_placed_apart`: an in-view clipped plot whose composed transform differs in bits from production's narrowed world and whose cut holds a seam is written own) reads the plot's world through W4 (a clipped curve under the group is a read node, so it is exact), the header through W8, and an own write's width through W3. D19's readers' table gains no row; it notes the weld test under those three.
+- The cut and narrowing memos key on `map`, the narrowed view map below the group, which holds no camera motion: no new misses across camera frames.
+
+C12 read the merge's resolution with no objection, and the dispatcher's medium read went to C3. At `d6c619ecb`'s tree: `pld_scene_test` 33/33, `pld_scene_corpus_test` 119/119 with the self-check off and on, A2's `AWeldInViewIsPlacedWhereTheGuardTestedItsChord` among them (4 ms and 7 ms).
+
+**Hand runs (C12's writer's rule, binding).** A hand run reports a result only from a binary shown to be built at the reported head in that same run. Earlier L4 splits:
+
+- Run 1 used a levers binary and M3b's built in that run, but from the levers working tree at about 06:39Z, a head not recorded.
+- Run 2 used run 1's levers and M3b binaries.
+
+Neither is reported as a figure here. The split below replaces both.
+
+**Lever 3's effect (the forms lever alone; pre-merge, untimed).** Run on a second NVIDIA L4 (Spot), with both binaries built in that run:
+
+- pre: `7c6daad21`, cpp digest `022871222e6557f3`;
+- post: `13b2a8f52`, cpp digest `58592b63b1e15595`.
+
+The packages are the schema-29 set, and the self-check is off. Columns:
+
+- **prod alone** and **prod interleaved**: production in its own process of the post binary (`cost --production-only`), and production inside the post binary's cost run.
+- **first**: each binary's whole cost run, then in parentheses three first-frame-only runs (`--frames 0:1`), pre and post alternating.
+- **later**: each binary's mean after the first frame.
+
+All figures are ms per frame:
+
+| row | prod alone | prod interleaved | first pre | first post | later pre | later post |
+|---|---|---|---|---|---|---|
+| deep 715, 1 step | 13.6 | 13.5 | 15.6 (16.3/16.3/15.5) | 14.2 (14.2/14.4/14.3) | 5.4 | 4.8 |
+| deep 715, 8 steps | 168.2 | 169.2 | 65.2 (60.2/56.0/55.0) | 54.5 (49.8/51.2/47.5) | 45.8 | 36.6 |
+| deep 7,143, 1 step | 240.7 | 232.3 | 160.1 (157.8/161.9/155.5) | 142.4 (144.9/141.7/143.1) | 79.7 | 82.4 |
+| deep 7,143, 8 steps | 1,753.4 | 1,674.7 | 704.5 (704.9/714.3/712.6) | 717.3 (715.3/701.9/709.7) | 620.0 | 654.7 |
+| cross 715, 1 step | 24.1 | 23.8 | 17.3 (18.0/17.5/17.7) | 14.1 (14.3/14.4/14.0) | 1.1 | 1.1 |
+| cross 715, 8 steps | 257.5 | 253.7 | 21.0 (21.3/21.0/21.3) | 17.6 (17.6/17.4/17.1) | 9.0 | 8.4 |
+| cross 7,143, 1 step | 354.6 | 347.9 | 179.7 (177.0/180.2/181.1) | 145.4 (144.2/143.5/142.2) | 15.7 | 16.5 |
+| cross 7,143, 8 steps | not fetched | not fetched | 224.8 (218.2/223.7/215.3) | first frame only: 184.3/186.2/186.0 | 141.1 | not fetched |
+
+Cross 7,143 at 8 steps is given first-frame only: its post cost run and production alone finished on the L4 after the files were fetched, and the L4 was not contacted again for them (the retake measures the row).
+
+These figures show the forms lever's effect alone. The binding targets are judged at the merged head on palladion-cpu's retake, against a baseline that differs from the head by the levers alone: `main` as it stands once the twenty-ninth lands (M3b as it landed, C3's stroke view `b7a578a14`, A2 and the landing's other rows), or, if it has not landed by the retake, a local merge of `b7a578a14` and A2's `a7fc66f5f` in the base checkout. The retake's baseline is `main` at `700b824ff` (the twenty-ninth landed at 13:45:24Z); between the local merge `a8019fb94` and it, pld-scene's sources (`cpp/ir`, `eval`, `curve`, `scene`) differ only in three test files, and it reads the same schema-31 packages (its pld-scene opens the retake's deep-zoom and cut-plot packages). The baseline before C3's view and A2, `main` `e88fc4d1e`, and the earlier baseline binary at `09983751b` are retired, and their figures are not compared with the retake's.
+
+- **deep 715 at 1 step** is the one row whose first frame stays over production (14.2–14.4 against 13.6 alone, about 5%); the lever took it from 15.5–16.3, and its later frames beat production. Under C12's writer's ruling, a first frame over production alone by less than 10% on this row, whose later frames beat production, does not block M3c: the retake reports it as a named row with both figures and its parts. Every other row keeps the floor. A diagnostic profile of this row on the L4 was lost (the host did not answer), so no part of the 5% is attributed here; the range-cost lever was the profile's one candidate on the first frame's path.
+- **Every other deep and cross row's first frame** is under production by a wide margin.
+- **At deep 7,143 with 8 steps** the lever leaves the first frame unchanged (704 against 717, within noise). Its later frames read 620 before and 655 after, untimed: a watch, which the retake's paired figure decides; a real later-frame regression there would block.
+
+**Decisions:**
+
+- The census (`tests/data/readers_census.txt`) is edited for the plan's D19:
+  - `readers.h` 12 → 18 (lever 2's `NodeRef::x` and `with_exact`) → 21 (lever 3's exact stroke readers);
+  - `readers.cpp` 0 → 4 (`with_exact`) → 15 (the exact stroke readers and their self-check comparisons) → 17 (the proxy's shape trap, `13b2a8f52`) → 14 (the proxy and its trap gone, one read of the exact stroke scale into the view, `49a7e446d`);
+  - `frame_snapshot.cpp` (cpp/eval, not N1's) 39 → 41 (main's merge: C3 V7's Realizer reads) → 40 (C3's view: `stroke_width` reads the view, not `n.stroke_scale`);
+  - `writer.cpp` 47 → 49 at A2's merge (the weld test's read of the header's stroke scale, W8, and its own write's width, W3);
+  - `view_forms.cpp` 14 → 15 at A2's merge (A2's scene map from `n.world` in the counting tool, which runs the full evaluation and is no D19 reader);
+  - `writer.cpp` 36 → 47 (lever 2's exact fold and its self-check).
+
+  D19's table gains no new reader row: the reads are the same rows' (W2, W7, W10), made from values made on demand.
+- `RunForm` now owns its nodes' plain forms, so a run node has no form of its own. `forms_made` counts run forms.
+
+**Checks at the head (MacBook, release, untimed; binaries built from the tree they report).** At `49a7e446d`: `pld_scene_test` 32/32, `SceneCarry` 21/21 with the self-check off and on, `pld_eval_test`'s stroke cases (C3's) 2/2. At `fd6be6d67`: `pld_scene_test` 33/33, `SceneCarry` 21/21 both ways. `cpp/scene`'s build is warning-free; the `-Wmissing-field-initializers` warnings on `reads` in `cpp/eval/tests/interval_test.cpp` and `evaluator_test.cpp` are `main`'s, as is the linker's duplicate-library line. The chain's sanitize and TSan steps, and all-modes over every package, run on palladion-cpu (below).
+
+**The untimed chain on palladion-cpu (`d6c619ecb`, synced by `tools/on --commit`, cpp digest `bc7f416cec9fb20f`; 16 CPUs by taskset, nice 10, each step's gate a one-minute load below 48 and 40 GB free).** Launched at 10:27:14Z (pid 2040588); ended at 12:36:16Z with exit 1, from one recorded step failure.
+
+| step | span (Z) | result |
+|---|---|---|
+| release build | 10:27:14–10:40:53 | rc 0 (the whole tree; 101 warning lines, none under cpp/scene: the tree's own `-Wmissing-field-initializers`, most in cpp/eval/tests, tests/gpu and cpp/graph/tests, and four in cpp/daemon and cpp/render) |
+| release ctest (self-check on) | 10:40:53–10:44:07 | 32/32, 194 s |
+| packages | 10:44:07–10:44:50 | 39 packages rebuilt at the head (schema 31) into `.m3c/pk-head`, their sha256 in the log |
+| c3-packages | 10:44:50–10:44:51 | C3's generator (sha256 `12af28459eef3c43…`, read only): the four cut plots built; **create_plot_sampled failed** |
+| all-modes (self-check on; w_math also every frame with it off) | 10:44:52–12:07:15 | 43/43 rc 0, four at a time |
+| sanitize build | 12:07:15–12:15:34 | rc 0 |
+| sanitize ctest | 12:15:34–12:26:50 | 32/32, 676 s |
+| tsan | 12:26:50–12:36:16 | rc 0, 27 tests passed, no ThreadSanitizer report |
+
+**The failed step and its cause.** `create_plot_sampled` is built by the tree's `path_reveal` workload through palladion's Runner, whose project directory is the package directory: with the launch line's relative `M3C_PK=.m3c/pk-head`, the package was written at `.m3c/pk-head/.m3c/pk-head/create_plot_sampled.pldn` and the script then found nothing at the path it read. The stray file (25,640 bytes, never read: all-modes reads only the directory's own packages) was removed by exact path. The chain now makes `$PK` absolute (`21aa5445f`).
+
+**The closing run (12:40:21–12:40:24Z, exit 0).** At the same synced commit, without a sync: `c3-packages` with an absolute `M3C_PK` into its own directory (the four cut plots' sha256 identical to the chain's; create_plot_sampled `232fa8b51260162d…`), then all-modes over create_plot_sampled alone: rc 0.
+
+**All 44 packages are covered across the two runs:** the chain's all-modes verified 43 (camera_pixels, circle_area, expr_surface, foundation_seams, vertex_form, w_math; C3's cost_plotscut_still, cost_plotscut_pan, cost_plotsxcut_still, cost_plotsxcut_pan; glyph_tiling at 715 and 7,143 nodes for glyph, whole, pan, rank, rank_window, ranks, root_rank, sparse, vpan, vzoom, vzoom_cross, vzoom_deep and zoom; leaf-read, leaf-time, static_paths; step_trail_keep0, step_trail_keep3, step_trail_pan, step_trail_past_switch), the closing run the 44th, create_plot_sampled.
+
+**The retake's scripts (`21aa5445f`, `348239258`; test-side).** The package directory is absolute in chain.sh, and retake-prep reads that directory. The retake refuses an unset `M3C_PK` (exit 2), so a checkout's older-schema `.m3c/pk` is never read. Production alone mirrors its pair by round (before it in odd rounds, after it in even), in the same sitting: design 17 (`250c9ca90`) binds a before-and-after figure to an interleaved pair of one sitting. Production alone runs on the lever binary only. The baseline's pld-scene (main) has no production-only mode, and production's source is the same in both binaries: every `cpp/` file they differ in is under `cpp/scene/`. C12's writer ruled that the lever's same-sitting production alone is the floor's reference, and the lever-only floor rows stay lever-only. `M3C_RETAKE_ONLY_ROUNDS` runs the lever-only rows in the first N rounds, the pairs every round. `M3C_RETAKE_END` starts no row at or after a time, and the line stops with exit 4. `BASE_HEAD` defaults to `a8019fb94`, main's head given as `M3C_BASE_HEAD`. Shown with the measurements stubbed out: 231 rows by default, 77/77/51 with two rounds for the lever-only rows, rc 4 at a past end, rc 2 with no `M3C_PK` or a malformed end.
+
+**The retake on palladion-cpu (timed, 15:45:23–16:42:09Z, the host quiet by booking).**
+- **Baseline:** main `700b824ff` (the twenty-ninth landing). Between `a8019fb94` (`b7a578a14` with A2) and `700b824ff`, pld-scene's closure differs only in `cpp/scene/tests`, so the baseline differs from the lever head by the levers alone.
+- **Packages:** the 44 in `.m3c/pk-head`, built at the lever head, with `create_plot_sampled` from the closing run. retake-prep hashed them and exited 0, and the baseline opened two of them.
+- **Binaries, stamped before and after the rows in the run:** lever `348239258`, cpp digest `644a80a4138cf132`, built 10:28:03Z (ninja: no work; the digest differs from the chain's only by the two script commits under `cpp/scene/tools/d19/`). Base `700b824ff537`, digest `6c75fa0b13395fec`, built 14:04:55Z.
+- **Form:** pairs 3 rounds, lever-only rows 2. 205 of 205 rows rc 0; the load held at 1.00, with no other process; the end time never fired.
+
+Medians over the rounds, ms per frame (every round's value is in the run's table):
+
+| row | prod alone | first lev | first base | later lev | later base |
+|---|---|---|---|---|---|
+| deep 715 s1 | 6.56 | 6.77 | 6.50 | 1.46 | 3.20 |
+| deep 715 s8 | 57.9 | 17.2 | 79.7 | 11.2 | 39.5 |
+| deep 7,143 s1 | 98.9 | 71.4 | 107.7 | 32.9 | 59.1 |
+| deep 7,143 s8 | 628.7 | 308.7 | 966.4 | 262.1 | 500.9 |
+| cross 715 s1 | 9.03 | 7.23 | 7.18 | 0.36 | 1.81 |
+| cross 715 s8 | 76.3 | 8.83 | 91.0 | 2.84 | 18.3 |
+| cross 7,143 s1 | 128.6 | 77.1 | 120.2 | 6.14 | 28.7 |
+| cross 7,143 s8 | 982.6 | 93.0 | 863.2 | 43.7 | 229.6 |
+| vpan 715 s1 / s8 | 9.61 / 80.3 | 7.41 / 8.93 | 7.12 / 91.4 | 0.00 / 0.02 | 1.09 / 9.52 |
+| vpan 7,143 s1 / s8 | 140.3 / 982.8 | 79.1 / 94.3 | 119.6 / 820.3 | 0.02 / 0.16 | 14.7 / 116.1 |
+| vzoom 715 s1 / s8 | 9.38 / 80.9 | 7.83 / 8.74 | 7.19 / 92.5 | 0.00 / 0.02 | 1.28 / 11.5 |
+| vzoom 7,143 s1 / s8 | 141.4 / 1,026.7 | 78.9 / 94.8 | 121.0 / 870.2 | 0.02 / 0.16 | 19.7 / 155.5 |
+| cost_plotscut_pan s8 | 19.4 | 18.6 | 18.7 | 17.5 | 17.6 |
+| root_rank 715 s1 / s8 | 7.68 / 15.8 | 1.14 / 2.46 | — | 0.02 / 0.12 | — |
+| root_rank 7,143 s1 / s8 | 111.5 / 231.5 | 11.4 / 26.5 | — | 0.12 / 0.99 | — |
+| cost_plotscut_pan s1 | 2.40 | 1.70 | — | 2.21 | — |
+| cost_plotsxcut_pan s1 / s8 | 1.89 / 14.7 | 1.99 / 14.2 | — | 1.82 / 13.1 | — |
+| create_plot_sampled s1 / s8 | 0.02 / 0.09 | 0.05 / 0.09 | — | 0.02 / 0.12 | — |
+| W-math s1 / s8 | 1.12 / 3.43 | 0.71 / 9.10 | — | 0.15 / 1.39 | — |
+
+- **The binding targets hold on every deep and cross row.** Later frames are under the baseline's by 44–84%, and first frames are under production alone, except deep 715 at 1 step.
+- **Deep 715 at 1 step** (named, C12's writer's ruling): first frame 6.77 against production alone's 6.56, 3.1% over (rounds 6.77/6.71/7.40 against 6.35/6.56/6.77), under the 10% bound. Its later frames beat production.
+- **The watch on deep 7,143 at 8 steps is resolved:** later frames 262 against the baseline's 501, and the first frame half of production alone.
+- **At 715 nodes and 1 step** the lever's first frame is slightly above the baseline's on deep, vpan and vzoom, and level on cross. Each is under production alone, deep 715 aside.
+- **W-math at 8 steps:** first frame 9.10 against production alone's 3.43. Before the levers, M3c's first frame was 9.4–9.9 against a production of 12.3–12.5 (this morning's line, another sitting, so not compared as a figure). Production at merged main is faster there, and the first frame is not. Its cause is in the run's JSON: `n1_scene_copies` 8, the worker copying the whole scene once per shutter step, as main's does (`worker.cpp` at the base), which entry 15's work removes. Later frames 1.39 against 3.43; over the scene's 2,820 frames, about 3.9 s against 9.7 s. Ruling: see below.
+- **`cost_plotsxcut_pan` at 1 step** (rounds 2.17/1.82 against 1.90/1.89) and **`create_plot_sampled`** (hundredths of a millisecond) sit at parity, as they did before the levers.
+
+**W-math at 8 steps: a regression found by its pair, and fixed (`b2c031681`).** C12's writer ruled W-math at 8 steps a named row on condition that a timed lever-against-base pair closed it. The pair (palladion-cpu, 17:05:35–17:09:03Z, 3 rounds, interleaved and mirrored; lever `348239258`, base `700b824ff`, both stamped before and after) gave first frames 9.40 against 8.77 (+7.2%) and later frames **1.381 against 1.178 (+17%, over in every round)**: a lever regression on a scene with no camera group.
+- **Cause, from the run's own counters and a source read:** both binaries did identical work per frame (steps 4,139.9, records 2,242.8, draws 18,695.2), and the lever was slower in every part (walk +22%, list hash +15%, advance +11%). Worker state was 1,346,112 B larger: exactly 72 B × 2,337 draw slots × 8 shutter-step `Kept`s. `Kept::Node`, strided by every walk and advance, had grown from the base's 176 B to 248 B: D19 (`165c48160`) embedded an `optional<PlainForm>` with padding (232 B), and lever 2 (`074222cf9`) widened `PlainForm` (248 B). So 56 of the 72 B were M3c's own, from before the levers.
+- **The fix (`b2c031681`):** the node keeps two packed flags, and D19's plain forms live apart in `Kept::plains` by draw slot, sized at the first one written, so a package without a moving view group never allocates it. `static_assert(sizeof(Kept::Node) <= 176)` holds the stride; `state_parts` counts the plains. An independent read at the low rung found nothing. At `b2c031681` on palladion-cpu: N1's targets built without warnings, and the `pld_scene` tests passed 6 of 6 with the self-check off and on (the readers' census in `pld_scene_test`).
+- **Acceptance** (C12's writer): a scene with no camera group pays nothing for the levers. That is measured by the re-pair at the merged head (below).
+
+**Main merged at the fix (`ab0cbb5dd`; main `aba038f61`, the thirtieth landing, schema 32).** The merge was automatic. Main's new `Writer::refusal()` reads a diagnosed curve's `geometry.path` from the step's scene. That is not a world, bounds or stroke-scale read, so the census is unchanged. At D19's resident paths the node is named unresolved from its kept record, and the read can choose only the diagnostic's code and text, never a frame. By C12's writer's ruling it needs no reader now; carrying the refusal in the records is residue. On palladion-cpu at `ab0cbb5dd`: N1's targets built (the `static_assert` holding), the `pld_scene` tests passed 6 of 6 both ways, and the package set was rebuilt at schema 32 by the head's own tools into `.m3c/pk32`: N1's 39, plus C3's five from the generator main now carries in-tree (`perf/workloads/cut_plots/cost_plots_scene.py`, sha256 `2f25aa15…`; the shared copy the chain had read is gone). retake-prep hashed the 44, and the base at `aba038f61` opened three of them.
+
+**The re-pair at the merged head (palladion-cpu, 18:37–19:01Z; `ab0cbb5dd` against main `aba038f61`, both on the schema-32 set, 3 rounds interleaved and mirrored).** 78 of 78 rows rc 0. Every deep and cross target held but one, and two rows failed the bar:
+- **Deep 7,143 at 8 steps:** later frames 348.1 against main's 527.1, a margin of 34% where the retake had 48%.
+- **W-math:** later frames +3.6% at 8 steps and +5.5% at 1 step, over in every round. Worker state was now identical; the remainder sat in the walk (+6.8% / +7.5%) and in varies (+4.4% / +9.4%).
+- Production differed between the two binaries although its source is the same (deep: 768 against 678), which the next runs took apart.
+
+### Production's speed is placement, not source
+
+**The isolating slice (palladion-cpu, 19:34–19:58Z, 36 rows, one sitting).** In the same sitting the fix (`b2c031681`) ran deep's later frames 19.6% over the commit before it (`348239258`). Its production, alone in a process that opens nothing of N1, was 13% slower too: 738 against 652 ms. New main against old main was level (production +0.6%, N1's later frames −4.8%), so the thirtieth landing was cleared. The fix itself took W-math's later frames at 8 steps down 12.6%.
+
+**Object identity.** Between the pre and fix trees, every object production links is byte-identical (`libpld_eval.a`, `libpld_ir.a`, `libpld_curve.a`, the tool's object); only `libpld_scene.a` differs. The fix's larger library shifts eval's and ir's code by 432 B, which moves 1,697 of production's 1,862 functions to another offset modulo 64 (curve's moved by 384 B and kept its offsets). Static data moved by exactly 4 KiB, so data placement is ruled out. The same identity holds between the merged head and main: M3c changes no instruction production runs, and the coordinator withdrew production's clause from the bar.
+
+**Pinned alignment (a diagnostic, not a figure).** With `-falign-functions=64 -falign-loops=32` in measurement-only build directories, production alone on deep at 8 steps (7 rounds, interleaved, beside the host's gates):
+
+| binary | production, median of 7 (ms) |
+|---|---|
+| pre | 675.5 |
+| fix | 764.5 (+13.2%, slower in 7 of 7 rounds) |
+| pre, pinned | 699.6 |
+| fix, pinned | 660.5 (−5.6% against pinned pre, slower in 0 of 7) |
+
+Pinning removes the gap and reverses it. The two pinned binaries sit a whole number of 64-B lines apart and still differ by about 6%, so production is sensitive to placement coarser than 64 B.
+
+**Randomised links.** Measurement-only builds compile with `-ffunction-sections` and link with `-fuse-ld=lld -Wl,--shuffle-sections=.text*=<seed>` (seeds from 1; the release link goes through clang's default GNU ld, which has no shuffle). Over 12 links of new main, production on deep at 8 steps (in `cost`, since main's tool predates `--production-only`) ranged **646.5–844.1 ms, a 30.6% spread** with the same source; N1's later frames ranged 23.4%. Main's own release link ranked 8th of 13 at 711.1. Six named hot functions showed no order, adjacency or offset that sorts fast links from slow, so an ordering file would have to come from a profile. The comparisons below are therefore made over link distributions: a head's figure is the median of its seed-medians.
+
+### The W-math hoist (`74b8437b5`, now side branch `c12/n1-m3c-hoist`)
+
+D19's choice was made once per frame (`Writer::carry_`), once per advance and once per query (Varies), with the bodies with and without D19's tests as template instantiations over `NodeRefOf<C>` (`NodeRef`, `ExactRef`). A test-only tally (`src/d19_tally.h`, compiled into a twin library `pld_scene_tallied` that only the tally test links) went red first on `ab0cbb5dd`: a no-camera package took 10.16 D19 tests per draw per step at 1 step and 10.27 at 8. At `74b8437b5` it took 0, and the camera scene's counts (8,303 and 66,409) were unchanged; 7 of 7 tests passed with the self-check off and on, and the census did not move. The existing test-only counters are live in release, so the twin library was new. `d67e9251d` added a configure-time guard: a deferred walk of every target's link closure stops the configure if one reaches both `pld_scene` and its twin (CMake's compatible-interface check misses a static library's private dependency). `pld-scene` is byte-identical with and without the guard.
+
+**The quiet slice at the hoist (22:23–22:52Z, 60 rows, 12 links a head for W-math and 6 for deep, the host alone):** deep passed by a wide margin (later 300.1 against 493.8; the lever's worst seed 353.1 under main's best 449.7), and W-math failed at both step counts: 1.253 against 1.185 at 8 steps (+5.8%), 0.149 against 0.142 at 1 step (+4.8%), with none of the lever's 12 seeds under main's median. W-math barely moves with placement (about 6–7% across links), so that gap was code.
+
+**What the hoist bought (24 rows, 22:55–23:09Z, the hoist's 12 links against `ab0cbb5dd`'s):** later frames 1.262 against 1.252, **nothing** (+0.8%, 5 of 12 seeds under `ab0cbb5dd`'s median); first frames 8.90 against 9.38, −5.1%.
+
+**Why.** Disassembly of one link per head (llvm-objdump, shape, not time) and a count:
+- **Main** keeps the whole walk in `overlay_step` (12,565 B): the recursion, the per-node emit, `still_holds`/`keeps_plain` and the list hash (`Encoder::raw` and blake3 called directly) are inline.
+- **`ab0cbb5dd`** keeps main's inline walk and adds D19's work per node (`still_holds` calls `Writer::at` and `inexact_read`; `draws(NodeRef)` calls `inexact_read`, `known_differs` and six out-of-line helpers), plus per-run-item layers (run form, plan, `run_span`, `plain_part`).
+- **The hoist** removed D19's calls, and its no-camera `draws` matched main's, but the template moved the walk out of line: a recursive generic walk lambda, a per-node emit function, a `still_holds` thunk, and the list hash out of line. The two effects cancelled.
+- **The count** (the tally twin on a side commit): W-math walks **0 run items and 2,384 node items per overlay step**, so its whole cost is the per-node path; the run-item layers never run there.
+
+### The no-camera walk written as main's (`d385638e4`, branch `c12/n1-m3c-levers-c` from `ab0cbb5dd`)
+
+- **Two walks, chosen once per frame** on whether any node is inexact (`OpenedScene::Impl::any_inexact`, set at open when a bit of the mask is set; a group holding only curves allocates an all-zero mask and takes the exact walk). The camera walk, `overlay_step`, is byte-for-byte `ab0cbb5dd`'s.
+- **`Writer::overlay_step_exact`** is written from main's `overlay_step`: recursion, emit, `piece`, mover placement, the run lambda and the list hash in one body. Per node it calls `still_holds_exact` (`keeps_plain` only) and `draws<ExactRef>`; a run item is `resident_run` then `run_part`, with no form or plan. It builds no run form or plan, so the hoist's first-frame gain is kept by construction.
+- **Varies' no-camera query** is main's plain loop over `step_varies<false>`, chosen once per query on whether any bit of `under_` is set; no lambda, no allocation.
+- **The inlining it relies on:** the emit and the recursion in one body, `still_holds_exact`, `keeps_plain<ExactRef>`, `piece`, the list hash (`common()`, `leaf_group_hash` with `Encoder::raw` and blake3), and the readers inside `draws<ExactRef>`.
+- **Identity, one package per walk in each suite** (all compared against the present evaluator with the self-check on): corpus `fill-and-stroke` (now asserting no inexact node) and the zooming and panning view groups (asserting some); carry, a new test `WithNoInexactNodeTheOverlayIsWalkedWithoutDNineteen` (`exact-walk-no-group`, and `exact-walk-lattice-pan`, the all-zero mask) and `sdk-camera` with the D19 fixtures; sparse, the rank packages and `camera-715` pan and zoom.
+- **Checks on palladion-cpu:** the `pld_scene` suite passed 6 of 6 with the self-check off and on; the census is unchanged. A medium read found nothing.
+- **Disassembly against main** (one link each):
+
+| function | main | `d385638e4` |
+|---|---|---|
+| the no-camera `overlay_step` | 12,565 B, 203 stack stores, 418 loads | 12,538 B, 197, 414; main's call list |
+| `still_holds` | 302 B | 313 B; `keeps_plain` only, no `at` or `inexact_read` |
+| `draws` | 4,692 B | 4,651 B (`ExactRef`); main's eval calls, no D19 helper |
+| the run lambda, `paint` | 1,074 B, 1,001 B | identical |
+| `step_varies` | 579 B | 582 B (`<false>`) |
+
+- Not quite main's: `header_of` reads the view group through `at()`, one cold `inexact_read` per step (not per node), shared with the camera walk; and a resident record in a node item keeps `ab0cbb5dd`'s abort, which is cold.
+
+### The bar at `d385638e4` (palladion-cpu, 03:56–04:25Z, 60 rows, the host alone)
+
+12 shuffled links a head (6 for deep), one row per seed per head, W-math at 8 steps first, then at 1 step, then deep; 60 of 60 rows rc 0, the load at most 1.26.
+
+| row | lever | main | bar | result |
+|---|---|---|---|---|
+| deep 7,143 at 8 steps, later frames | 285.9 (worst seed 327.7) | 490.6 (best seed 458.8) | every lever seed under main's best | **pass** (−41.7%; first frames −62.7%) |
+| W-math at 1 step, later frames | 0.144 | 0.144 | median at most main × 1.02, or inside main's IQR with 5 of 12 seeds under main's median | **pass** (+0.3%) |
+| W-math at 8 steps, later frames | 1.201 | 1.172 (IQR 1.167–1.189) | as above | **fails narrowly** (+2.5%; 3 of 12 seeds under main's median) |
+
+- **The 8-step gap fell** from +5.8% at the hoist to +2.5%, and the 1-step gap closed. First frames were level with main at both step counts (+0.1%, +0.9%).
+- **The remainder splits by link.** Six of the lever's links ran at main's level (median about 1.175) and six at 1.21–1.25; main had two high links. The walk (+2.8%) and the list hash (+2.4%, whose code is main's exactly) paid alike, and no single function's offset sorts the slow links from the fast. The split alone is weak evidence (one-sided Fisher p ≈ 0.10), and the lever's hot code is larger than main's, which is a real property of the lever.
+- **Ruling (C12's writer):** M3c is accepted with W-math at 8 steps as a named, unresolved row. Two follow-ups are on tracker #2: a retiming under the profile-ordered build, and the hot-code check that rides on it.
+
+## M3d (branch `c12/n1-m3d` from #421's head `45aa06eca`)
+
+### What was built
+
+- **One scene across a frame's shutter steps.** A worker holds one evaluated scene: its owned nodes over the resident scene, copied once. It moves that scene through each frame's shutter instants in order (t_0 … t_{m-1}, then on to the next frame's t_0). Per shutter step it keeps only a `Kept`: the records written at that step and the list over them (`worker.cpp`, `writer.h`).
+- **The scene's `Clock`.** State that describes the scene's instant moves out of the per-step `Kept` into one scene-level `Clock`. That state is the advance counter, `local_at`, `above_at`, the geometry identities and the movers' places. A step that runs stamps its draw slot with the advance number: `Stamp::changed`, or `Stamp::moved` for a step that only moves the draw (`moves_only`).
+- **The keep test.** A kept record holds while `changed <= made_at`. When `moved` is set, it also needs `moved <= seen_at` or `still_holds`. This is the same list as before, read over any run of hops. A record is kept only if none of the steps it reads ran in any advance since it was written, whatever instants the scene passed through on the way.
+  - `seen_at` is per step and per slot, and is written only for a slot that moved. A walk over slots that never move adds no store.
+  - `Kept::Node` stays 176 B.
+- **The writer drives the steps** (`Stepper`). At each step it takes what the frame's sections read: Tier 1's transforms per step, a kernel's parameters, the camera step, and the refusal of each unresolved curve. It then writes that step's overlay. Tier 1, the cards and the lights are read at step 0, and `run()` assembles the sections once the last step is done.
+- **Two fixes to state that assumed every step's scene was alive at once.** Both hold the scene to its current step:
+  - `header_range_` is cleared at each step.
+  - The clip cut now holds its source path as a `shared_ptr`, so the address of a freed path cannot match a later one.
+- **Adoption** (`Writer::adopt`, out of line). When a step's own kept record does not hold, the step takes the step before's record if that record passes the same keep test at this step. For a moved slot this includes `still_holds` at this step's scene. D19's plain form travels with the record, and its stretch's maximum is invalidated. This is what removes a first frame's repeated writes: its later steps write only what moved since the step before.
+- **The inline set.** A resource under path operations goes out by hash only when every step draws it so. The writer guesses the set from the previous frame plus the first step. When a frame finds a different set, in either direction, the frame is written again from its first step with the set it found (`frames_written_again`). The second writing must find the same set or it aborts.
+  - The guess decides only whether the frame is written again, never what it says.
+  - The oracle has no guess, and keeps its own between its two writings.
+
+### Proves (each test red first, or red on the base by the base's own assertion)
+
+- **One scene** (`SceneReads.AWorkerCopiesTheSceneOnceWhateverItsShutterSteps`, which replaces the base's `…OncePerShutterStep`). At 1, 2 and 8 steps the worker makes 1 scene copy, `state_parts().step_scenes` is 1, and `kept_steps` equals the step count. The base's test asserted copies == steps. The stepped-clip test now asserts 1 copy, with `kept_steps` at 1 or 8.
+- **Adoption** (`SceneReads.AStepTakesTheRecordsOfTheStepBeforeWhereItsNodeHeld`, self-check on).
+  - On a first frame at 8 steps: records made + records adopted = 8 × the 1-step frame's records. Adopted = 7 × the held nodes' records. The moving node is written at all eight steps.
+  - On the next frame nothing is adopted, and only the moving node is written.
+- **Adoption refused where the step before's record is valid at its own instant but not at this one** (`SceneCarry.AStepTakesTheStepBeforesRecordOnlyWhereItHoldsAtItsInstant`). The setup is D19 off, a zooming view group, and the square crossing the switch, with each frame described first by a fresh worker under the self-check.
+  - Adoption happens only between two steps that are both below the switch: adopted ≤ the records of such pairs.
+  - A frame wholly below the switch adopts at every later step.
+  - A mixed frame (seven steps past the switch, then one below) adopts nothing.
+- **The inline set** (`SceneCorpus.TrimAndDashIdentityAtOneShutterStepOnly`).
+  - Played in order at 8 steps, frame 10 alone is written again, once. At 1 step no frame is.
+  - Frame 5 described cold, and again after frame 15 (whose larger set comes in as the guess), gives the same digest, view, Tier 1 and every overlay step's hash. The second description is written again.
+  - The first failure here was the oracle's own: with no guess, its second writing took the first's set. That is fixed by keeping the guess inside `run()`.
+- **The state's lists with no varying draw slot** (`SceneCarry.AStepWithNoVaryingDrawSlotStillCountsTheListItKeeps`, from the medium read). The test was shown failing on the old count: kept_steps 0, lists 0.
+
+### Checks (palladion-cpu, untimed, nice 10, own runtime directory)
+
+- At `dfe4dc994`, `eef7b81eb` and `50d683cc5`: release, `ctest -R pld_scene`, 6 of 6 with the self-check off and 6 of 6 with it on (the readers' census in `pld_scene_test`).
+- At `50d683cc5`: the sanitize preset's `pld_scene` tests, 6 of 6 (550 s).
+- At `dcae33086` (the code of `ab530b5a2`, which moves adoption to the exact walk's one write site, plus this report): on palladion-cpu, release `ctest -R pld_scene` passed 6 of 6 with the self-check off (11:54Z) and on (11:57Z), and the sanitize preset's tests passed 6 of 6 (12:11Z). The same suite passed 6 of 6 both ways on the MacBook. Its twelve shuffled links are stamped 11:57:33Z (s1 sha256 `39cd4c1829a3`), and the counts below are unchanged from `50d683cc5`.
+
+### The state, by the counters (`pld-scene cost`, seed 1's link of each head, untimed: counts only)
+
+| package, steps | | M3d (`50d683cc5`) | #421's head (`d385638e4` code) |
+|---|---|---|---|
+| W-math, 8 | scene copies | 1 | 8 |
+| | worker state after the run | 9,017,482 B | 38,476,194 B |
+| | of which evaluated nodes | 3,700,160 (one scene) | 29,601,280 (8 × 3,700,160) |
+| | of which records (blocks) | 1,063,920 | 4,636,608 |
+| | first frame: steps run, records made, adopted | 6,285, 4,247, 14,399 | about 8 × 2,666 steps and 8 × 2,287 records (the 1-step first frame times eight: one scene per step) |
+| | later frames, per frame: steps run, records made | 4,135.3, 2,238.4 (adopted 14,406 over 2,819 frames) | 4,146.0, 2,248.6 |
+| W-math, 1 | state; steps and records per frame | 4,931,218 B; 518.2, 280.4 | 4,879,876 B; 518.2, 280.4 |
+| deep 7,143, 8 (frames 0-30) | copies; state; steps run per frame | 1; 104,076 B; 25.7 | 8; 117,371 B; 25.7 |
+
+- **Later frames.** The one scene makes m hops a frame, as the m scenes made one each, so the Varies queries per frame are the same in number: 8 at 8 steps. One of M3d's hops (t_{m-1} to t_0') spans about a frame, and the other seven span within the shutter. Steps run per frame are equal within 0.3% on W-math and equal on deep.
+- **W-math at 1 step** adds 51 KB of slots: the clock's interleaved u64 stamps replace two byte arrays.
+
+### Disassembly against #421's head (seed 1's links, x86-64, `disasm.py`; shape, not time)
+
+- The exact walk's top body `overlay_step_exact` is 12,567 B against 12,538 B, with 165 calls each and the same call list. The list hash (`Encoder::raw`, blake3) and the per-run lambda are inline, as in main.
+- The walk's recursive lambda (`$_3`, which inlines the per-node emit and `still_holds_exact`) is 5,285 B and 1,194 instructions at `dcae33086`, against 4,966 B and 1,141. Stack stores are 61 against 62 and stack loads 165 against 139. Its call list is main's apart from one call to `Writer::adopt` (and one fewer length-error throw site). The growth is the clock's u64 stamps, read where a byte array was, `seen_at`'s guarded store, and the adoption branch. At `50d683cc5` it was 5,452 B with a second leaf-marking site, which `ab530b5a2` folded into the one. The camera walk's lambda (`$_5`) is 9,075 B against 9,035 B, with main's calls apart from `adopt`.
+- `leaf_group_hash`, `Leaf4Hasher::hash`, `keeps_plain` and `still_holds(_exact)` are byte-identical in size and calls.
+- `Worker::State::advance` is 820 B against 1,532 B: it no longer makes a step scene. `State::run` is 553 B against 540 B.
+
+### The timed comparison: prepared, not run
+
+`cpp/scene/tools/d19/m3d/qslice3.sh`, modelled on M3c's `qslice2.sh`:
+- **The heads.** M3d's 12 shuffled lld links (`shuffle.sh`, M3c's with its logs under `.m3d/`) against #421's head's 12 links of the final comparison. `BASE` names another checkout once #421 merges main.
+- **The rows.** 84 rows, interleaved by seed and mirrored, the host to ourselves, a per-row load gate below 16, and `SLICE_END`. The blocks:
+  - W-math at 8 steps: first and later frames, the row M3d exists for.
+  - W-math at 8 steps `--production-only`: production alone, the first frame's floor.
+  - Deep 7,143 at 8 steps: later frames.
+  - W-math at 1 step: later frames.
+- **Reading.** `table3.py` reads the rows back. A head's figure is the median of its per-seed rows.
+- **Before booking.** The links must be rebuilt at the head that is booked.
+
+### The peer's retime and where its +1.3% went (side branch `c12/n1-m3d-lean`, from `75c226c18`)
+
+The peer's retime of W-math at 8 steps (steady frames, median of 12 plain-lld links per head) put M3d `ab530b5a2` at 1.1848 against the base `aba038f61`'s 1.1698 (+1.3%, p 0.157), and M3c `d385638e4` at 1.2001; first frames 2.14 against 8.61 ms. Its per-phase split (`n1_frame_split_ms`, medians over seeds) put the gap in `varies`: 0.1982 against 0.1720 (#421 0.1658), while list_hash fell 0.018 and the walk 0.004.
+
+- **The lean visit store (`f89c2b9d2`).** A kept step's last walk (`Kept::walked_at`) in place of a stamp per slot it saw: a slot a walk does not visit is hidden, and showing it again runs its paint step (inherited visibility), which stamps it after that walk. The moved stamps are a separate array, sized and read only where the package can move a draw (`Clock::moves`). On W-math the per-slot store never ran (no moves_only draw), so it is a simplification, not the gap.
+- **The varies cut (`eb0fac0e0`).** Counting-only binaries (never committed; MacBook, W-math at 8 steps, 5,642 frames, self-check off) show the query work level: per frame 8.0 `Varies::steps` calls on each head, 21,327 slots scanned against M3c's 21,313, 377 tracks searched (`clips_vary`) on both, 4,134 steps answered against 4,137, no read evaluated; only the spans differ (8 shutter-step hops summing to a frame against 8 frame-long hops), which changes clips_vary's exit for under one track per frame. The difference is order: a worker with a scene per step asked its 8 queries together; the one scene asked each after the walk and hash of the step before, which evict Varies' tables. `Worker::State::plan()` asks every hop of the frame back to back before the writer runs, and `advance()` takes the answer whose (from, to) is its own (a replay's hop to t_0 asks afresh). The counts after the cut equal M3d's by construction; whether `varies` returns to the base's level is the 24-seed retime's to show.
+- **Review.** Medium read of `75c226c18..eb0fac0e0`: no keep-test or hop-selection fault (the equivalence argument, `Clock::moves`, and the planned answers' endpoints all checked); one Important, the worker's state omitted the kept hop answers, fixed in `f3f1f4a73` (its diff-only read: correct).
+- **Checks at `86b0f386a` (the code of `f3f1f4a73` and `lean.sh`), palladion-cpu, untimed:** release `ctest -R pld_scene` 6 of 6 self-check off (12:51Z) and on (12:54Z); the sanitize preset 6 of 6 (13:04Z); twelve shuffled links (13:04Z). MacBook: 6 of 6 both ways at `eb0fac0e0`; at `f3f1f4a73` 6 of 6 off, and on 5 of 6 with `pld_scene_sparse_test` at its own 600 s timeout under a one-minute load of 225 (the x86 run above is the record).
+- **Disassembly (seed 1's links, x86-64; shape, not time):** size B / instructions / stack stores / stack loads.
+
+| function | base `aba038f61` | #421 `d385638e4` | M3d `dcae33086` | lean `86b0f386a` |
+|---|---|---|---|---|
+| the exact walk's per-node lambda (`overlay_step_exact`'s `$_3`) | (no exact walk; the walk's `$_3` 5,794 / 1,377 / 66 / 174) | 4,966 / 1,141 / 62 / 139 | 5,285 / 1,194 / 61 / 165 | 5,227 / 1,176 / 59 / 153 |
+| `overlay_step_exact` | — | 12,538 B | 12,567 / 2,642 / 202 / 416 | 12,554 / 2,640 / 199 / 417 |
+| the camera walk's lambda (`$_5`) | — | 9,035 B | 9,075 / 1,993 / 120 / 226 | 9,056 / 2,001 / 105 / 202 |
+| `Worker::State::advance` | 1,518 / 371 / 27 / 25 | 1,532 B | 820 / 187 / 10 / 12 | 1,136 / 270 / 11 / 17 |
+| `Varies::steps`, `still_holds_exact`, `keeps_plain`, `Leaf4Hasher::hash`, `leaf_group_hash` | | | identical to lean | |
+
+#421's column is from its links of the earlier record (they are gone from palladion-cpu since); `advance` grew by the planned hops' lookup, which runs once per step.

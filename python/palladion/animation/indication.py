@@ -238,6 +238,7 @@ class ShowPassingFlashWithThinningStrokeWidth(AnimationGroup):
     def __init__(self, vmobject, n_segments: int = 10, time_width: float = 0.1, remover: bool = True, *,
                  key: str | None = None, **kwargs):
         _handles_only([vmobject], type(self).__name__)
+        self._copied_source = vmobject
         self.n_segments, self.time_width, self.remover = n_segments, time_width, remover
         max_stroke_width = vmobject.get_stroke_width()
         flashes = []
@@ -306,7 +307,9 @@ class Wiggle(ManimAnimation):
     Named difference: under a collection, Manim reads a centre not given from the whole
     collection while it moves each member in turn, so a member's pivot depends on where
     the others were left in the frame before; here it is the collection's centre at the
-    start, scaled with the rest. A single shape, and points given, are Manim's exactly."""
+    start, scaled with the rest. The gap is about 0.012 units at the peak, about 1.6 px at
+    1080p (`read-census/toys4/toys4.jsonl`, the Wiggle runs). A single shape, and points
+    given, are Manim's exactly."""
 
     def __init__(self, mobject, scale_value: float = 1.1, rotation_angle: float = 0.01 * C.TAU, n_wiggles: int = 6,
                  scale_about_point=None, rotate_about_point=None, run_time=2, **kwargs):

@@ -241,6 +241,710 @@ TEST(ShutterStorage, BumpHeadersWithDifferentCapacitiesRecordSeparately) {
   run.release();
 }
 
+// ---- Lifetime-local slots (SlotTemplate::lifetime_local) -----------------------------------------------------------
+
+ir::Hash hashed(const std::string& s) { return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}); }
+
+/// Today's 3D frame at `steps` steps with an overlay of its own per step: as many engine.overlay2d nodes in the frame's
+/// unit, whose "tiles" slots have equal descriptors.
+Graph overlay_per_step(const RegistrySnapshot& r, std::uint32_t steps) {
+  GraphBuilder b(r);
+  const std::array<float, 2> size{64, 64};
+  std::vector<Input> views, overlays;
+  for (std::uint32_t k = 0; k < steps; ++k) {
+    views.push_back(Input::of(b.add("engine.view3d", {Value::of(hashed("view")), Value::of(hashed("scene3")), Value::u32(k)})));
+    overlays.push_back(Input::of(
+        b.add("engine.overlay2d", {Value::of(hashed("overlay step " + std::to_string(k))), Value::f32s(size)})));
+  }
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+                             {std::move(views), std::move(overlays)});
+  b.picture(comp);
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
+  return built(b.build());
+}
+
+/// The frame unit's scratch reservation on apple_tile at an extent: with reuse off; on, nothing declared; on, with own
+/// slot `slot` of implementation `id` declared lifetime-local.
+struct Reserved {
+  std::uint64_t off = 0, undeclared = 0, declared = 0;
+};
+Reserved reserved(const std::string& id, std::uint32_t slot, std::uint32_t width, std::uint32_t height,
+                  std::uint32_t steps, const std::function<Graph(const RegistrySnapshot&)>& make) {
+  Reserved out;
+  for (const bool declare : {false, true}) {
+    ExecOptions o;
+    if (declare) o.wrap = lifetime_local(id, slot);
+    World w(true, DeviceClass::AppleTile, o);
+    w.width = width;
+    w.height = height;
+    const Graph g = make(*w.snapshot());
+    const ResolvedPreset pr = w.preset({{"lists_per_frame", 4}, {"stream_steps", 1}}, steps);
+    const Planned p = plan_of(g, pr, w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    if (!p.plan) return out;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    for (const bool reuse : {false, true}) {
+      ctx.reuse_scratch = reuse;
+      const Instantiated in = instantiate(ctx);
+      EXPECT_TRUE(in.instance) << in.error;
+      if (!in.instance) return out;
+      const std::uint64_t scratch = in.instance->units.back().reservation.scratch;
+      (reuse ? (declare ? out.declared : out.undeclared) : out.off) = scratch;
+    }
+  }
+  return out;
+}
+
+// A byte slot with ReadWrite uses is kept to itself in case it holds a bump pool's header; declared lifetime-local, it
+// serves the later lifetimes of its descriptor. The stand-in view's "heads" (cleared, then ReadWrite in every band's
+// build) across eight views saves seven of its eight; the stand-in overlay's "tiles" (written by "bin", ReadWrite in
+// "coarse") across two overlays saves one. On apple_tile, where #343's copy-read exclusion does not apply.
+TEST(LifetimeLocal, ADeclaredReadWriteSlotIsReusedAndSavesItsLaterLifetimes) {
+  const auto at = [](std::uint64_t b) { return (b + 255) / 256 * 256; };
+  for (const auto [width, height] : {std::pair{320u, 180u}, std::pair{3840u, 2160u}}) {
+    const std::uint64_t pixels = std::uint64_t(width) * height;
+    const std::string where = std::to_string(width) + "x" + std::to_string(height);
+    const Reserved heads = reserved("standin.abuf", 5, width, height, 8,
+                                    [](const RegistrySnapshot& r) { return built(today_3d(r, 8)); });
+    EXPECT_LE(heads.undeclared, heads.off) << where;
+    ASSERT_GE(heads.undeclared, heads.declared) << where;
+    EXPECT_GE(heads.undeclared - heads.declared, 7 * pixels * 4) << where << ": heads, 8 views";
+    EXPECT_LE(heads.undeclared - heads.declared, 7 * at(pixels * 4)) << where << ": heads, 8 views";
+    const Reserved tiles = reserved("standin.tier0", 1, width, height, 2,
+                                    [](const RegistrySnapshot& r) { return overlay_per_step(r, 2); });
+    const std::uint64_t tile_bytes = std::max<std::uint64_t>(pixels / 16, 256);
+    ASSERT_GE(tiles.undeclared, tiles.declared) << where;
+    EXPECT_GE(tiles.undeclared - tiles.declared, tile_bytes) << where << ": tiles, 2 overlays";
+    EXPECT_LE(tiles.undeclared - tiles.declared, at(tile_bytes)) << where << ": tiles, 2 overlays";
+    std::printf("lifetime-local scratch on apple_tile at %s: heads over 8 views %llu bytes undeclared, %llu declared "
+                "(%llu with reuse off); tiles over 2 overlays %llu undeclared, %llu declared (%llu with reuse off)\n",
+                where.c_str(), (unsigned long long)heads.undeclared, (unsigned long long)heads.declared,
+                (unsigned long long)heads.off, (unsigned long long)tiles.undeclared,
+                (unsigned long long)tiles.declared, (unsigned long long)tiles.off);
+  }
+}
+
+/// A world whose t.pool is replaced by an implementation of `slots` and `passes`, own slot 0 declared lifetime-local.
+ExecOptions pool_replaced(std::vector<SlotTemplate> slots, std::vector<PassTemplate> passes) {
+  ExecOptions opts;
+  opts.replace = [slots, passes](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    return impl(kind, kind, "", {"t.rgba16", "", {}}, [slots, passes](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = slots;
+      f.slots[0].lifetime_local = true;
+      f.passes = passes;
+      return f;
+    });
+  };
+  return opts;
+}
+
+// Each lifetime of a declared slot begins with a whole Write: one whose first use is a ReadWrite, a Read or a Write of
+// a part is refused at instantiation by name (the slot and the pass), typed Defect, with reuse on or off; one that
+// begins with a whole Write (a Fill) instantiates.
+TEST(LifetimeLocal, ADeclaredSlotWhoseFirstUseIsNotAWholeWriteIsRefusedByName) {
+  const gpu::Access R = gpu::Access::Read, W = gpu::Access::Write, RW = gpu::Access::ReadWrite;
+  const UseTemplate in = use(SlotRef::input(0), R, kC), out = use(SlotRef::output(), W, kC);
+  struct Case {
+    const char* name;
+    std::vector<PassTemplate> passes;
+    const char* pass;  // the refused pass's template name; null: instantiates
+    const char* what;
+  };
+  const std::vector<Case> cases = {
+      {"a ReadWrite first", {pass("update", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})}, "update",
+       "a ReadWrite"},
+      {"a Read first",
+       {pass("peek", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), in, out}),
+        pass("fill", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC), in, out})},
+       "peek", "a Read"},
+      {"a part first",
+       {pass("half", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC, 2, false, 0), in}),
+        pass("other", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC, 2, false, 1), in}),
+        pass("use", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
+       "half", "a Write of part 0 of 2"},
+      // One pass naming the slot twice, parts 0 and 1 of 3: coalesced into one use recording both (UsePart::more),
+      // still no whole Write.
+      {"two parts of three in one pass",
+       {pass("halves", gpu::PassKind::Compute,
+             {use(SlotRef::own(0), W, kC, 3, false, 0), use(SlotRef::own(0), W, kC, 3, false, 1), in}),
+        pass("use", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
+       "halves", "a Write of part 0 of 3 and part 1 of 3"},
+      // One pass naming every part of three: coalesced into a cover of the slot, which is a whole Write (96f457b61).
+      {"every part of three in one pass",
+       {pass("thirds", gpu::PassKind::Compute,
+             {use(SlotRef::own(0), W, kC, 3, false, 0), use(SlotRef::own(0), W, kC, 3, false, 1),
+              use(SlotRef::own(0), W, kC, 3, false, 2), in}),
+        pass("use", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
+       nullptr, ""},
+      {"a whole Write first",
+       {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), W, gpu::kStageCopy)}),
+        pass("update", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
+       nullptr, ""},
+  };
+  for (const Case& c : cases)
+    for (const bool reuse : {false, true}) {
+      const std::string where = std::string(c.name) + (reuse ? ", reuse on" : ", reuse off");
+      World w(false, DeviceClass::AppleTile, pool_replaced({bytes("scratch")}, c.passes));
+      const auto pr = w.preset();
+      const auto g = chain(*w.snapshot(), {{"t.pool", seed(1)}, {"t.pool", seed(2)}});
+      const auto p = plan_of(g, pr, w.r);
+      ASSERT_TRUE(p.plan) << where << ": " << p.error;
+      FixedResolver res(w.td->device(), Answer::Keep);
+      auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      ctx.reuse_scratch = reuse;
+      const auto inst = instantiate(ctx);
+      if (!c.pass) {
+        EXPECT_TRUE(inst.instance) << where << ": " << inst.error;
+        continue;
+      }
+      ASSERT_FALSE(inst.instance) << where;
+      ASSERT_TRUE(inst.refusal) << where << ": " << inst.error;
+      EXPECT_EQ(inst.refusal->kind, Refusal::Kind::Defect) << where;
+      EXPECT_NE(inst.error.find("lifetime-local"), std::string::npos) << where << ": " << inst.error;
+      EXPECT_NE(inst.error.find(".scratch'"), std::string::npos) << where << ": " << inst.error;
+      EXPECT_NE(inst.error.find("." + std::string(c.pass) + "'"), std::string::npos) << where << ": " << inst.error;
+      EXPECT_NE(inst.error.find(std::string("is ") + c.what + ", not a whole Write"), std::string::npos)
+          << where << ": " << inst.error;
+    }
+}
+
+/// t.pool as BumpHeadersWithDifferentCapacitiesRecordSeparately has it (a Fill clears the header, a compute pass bumps
+/// it), its header declared lifetime-local when `declare`: the only record callback that calls bump. With `direct` it
+/// opens its compute pass on RecordContext::list itself rather than through open().
+ExecOptions bumping_pool(bool declare, bool direct = false) {
+  ExecOptions opts;
+  opts.replace = [declare, direct](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    auto i = impl(kind, kind, "", {"t.rgba16", "", {}}, [declare](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("header")};
+      f.slots[0].lifetime_local = declare;
+      f.passes = {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("bump", gpu::PassKind::Compute,
+                       {use(SlotRef::own(0), gpu::Access::ReadWrite, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC)})};
+      return f;
+    });
+    i.exec.record = [direct](RecordContext& c) {
+      if (c.tmpl.kind == gpu::PassKind::Fill) {
+        c.list.fill(c.pass, 0, sizeof(gpu::BumpCounterWords), 0);
+      } else if (auto* enc = direct ? c.list.compute(c.pass) : c.open()) {
+        enc->bump({.use = 0, .capacity = c.nodes[0]->params[0].u, .maxRequest = 1});
+        enc->dispatch(c.pipelines[0], nullptr, 0, 1);
+        enc->end();
+      }
+    };
+    return i;
+  };
+  return opts;
+}
+
+// A bump pool's header is identified by (slot, offset) for the whole recording, so a slot declared lifetime-local holds
+// none: a record callback's bump that names one is refused, typed Defect, naming the slot and the pass, through the
+// context's refusal (the recording fails). With reuse on (the two headers share a slot) and off alike: the declaration,
+// not the merge, is what it contradicts. Whether the callback opens its pass through open() or on RecordContext::list
+// itself: the list it is handed is the checking one.
+TEST(LifetimeLocal, ABumpNamingADeclaredSlotIsRefusedByName) {
+  for (const bool direct : {false, true})
+  for (const bool reuse : {false, true}) {
+    SCOPED_TRACE(std::string(direct ? "opened on the list" : "opened through open()") + (reuse ? ", reuse on" : ", reuse off"));
+    World w(false, DeviceClass::AppleTile, bumping_pool(true, direct));
+    const auto pr = w.preset();
+    const auto g = chain(*w.snapshot(), {{"t.pool", seed(256)}, {"t.pool", seed(512)}});
+    const auto p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.reuse_scratch = reuse;
+    const auto in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units.back();
+    std::size_t headers = 0;
+    for (const std::string& l : u.labels.slots) headers += l.find(".header") != std::string::npos;
+    EXPECT_EQ(headers, reuse ? 1u : 2u) << "reuse " << reuse << ": the declared headers share one slot";
+    gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+    ASSERT_TRUE(adm.frame) << adm.what;
+    std::string e;
+    const std::uint32_t ui = std::uint32_t(in.instance->units.size() - 1);
+    ASSERT_TRUE(prepare(*in.instance, ui, *adm.frame, ctx, &e)) << e;
+    auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+    std::optional<Refusal> refusal;
+    EXPECT_FALSE(record(*in.instance, ui, *rec, w.td->device(), ctx, &e, &refusal)) << "reuse " << reuse;
+    ASSERT_TRUE(refusal) << "reuse " << reuse << ": " << e;
+    EXPECT_EQ(refusal->kind, Refusal::Kind::Defect);
+    EXPECT_NE(e.find(".bump'"), std::string::npos) << e;
+    EXPECT_NE(e.find(".header"), std::string::npos) << e;
+    EXPECT_NE(e.find("lifetime-local"), std::string::npos) << e;
+    rec->drop();
+    adm.frame->release();
+  }
+}
+
+/// t.pool with a lifetime-local header (a no-header slot) whose compute pass declares a Cost of `declared` dispatches
+/// (Calibrated where `calibrated`, with its swept fixed and run ranges at that count and a provisional figure): its record
+/// callback bumps the header when `bump`, then makes `dispatches` dispatches.
+ExecOptions counted_pool(bool bump, std::uint32_t dispatches, std::uint32_t declared = 1, bool calibrated = false) {
+  ExecOptions opts;
+  opts.replace = [bump, dispatches, declared, calibrated](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    auto i = impl(kind, kind, "", {"t.rgba16", "", {}}, [declared, calibrated](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("header")};
+      f.slots[0].lifetime_local = true;
+      f.passes = {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("bump", gpu::PassKind::Compute,
+                       {use(SlotRef::own(0), gpu::Access::ReadWrite, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC)})};
+      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      f.passes[1].cost->dispatches = declared;
+      if (calibrated) {
+        f.passes[1].cost->provenance = Cost::Provenance::Calibrated;
+        f.passes[1].cost->swept = {{"fixed", declared, declared}};
+        f.passes[1].cost->swept_run = Cost::RunRange{declared, declared};
+        f.passes[1].cost->provisional = Cost::Terms{1'000'000, 0, {}};
+      }
+      return f;
+    });
+    i.exec.record = [bump, dispatches](RecordContext& c) {
+      if (c.tmpl.kind == gpu::PassKind::Fill) {
+        c.list.fill(c.pass, 0, sizeof(gpu::BumpCounterWords), 0);
+      } else if (auto* enc = c.open()) {
+        if (bump) enc->bump({.use = 0, .capacity = 256, .maxRequest = 1});
+        for (std::uint32_t k = 0; k < dispatches; ++k) enc->dispatch(c.pipelines[0], nullptr, 0, 1);
+        enc->end();
+      }
+    };
+    return i;
+  };
+  return opts;
+}
+
+// A Calibrated Cost's chunk records exactly its declared count (Cost::dispatches): under count_dispatches a Calibrated
+// pass declaring 2 that records 1 is refused by name, typed Defect; recording 2 records; a Provisional pass declaring 2
+// that records 1 still records (its count may vary by chunk).
+TEST(DispatchCount, ACalibratedChunkRecordsExactlyItsDeclaredCount) {
+  struct Case {
+    const char* name;
+    bool calibrated;
+    std::uint32_t dispatches;
+    bool refused;
+  };
+  for (const Case& c : {Case{"Calibrated, 1 of 2", true, 1, true}, Case{"Calibrated, 2 of 2", true, 2, false},
+                        Case{"Provisional, 1 of 2", false, 1, false}}) {
+    SCOPED_TRACE(c.name);
+    World w(false, DeviceClass::AppleTile, counted_pool(false, c.dispatches, 2, c.calibrated));
+    const auto pr = w.preset();
+    const auto g = chain(*w.snapshot(), {{"t.pool", seed(256)}});
+    const auto p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.count_dispatches = true;
+    const auto in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const std::uint32_t ui = std::uint32_t(in.instance->units.size() - 1);
+    const Unit& u = in.instance->units[ui];
+    gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+    ASSERT_TRUE(adm.frame) << adm.what;
+    std::string e;
+    ASSERT_TRUE(prepare(*in.instance, ui, *adm.frame, ctx, &e)) << e;
+    auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+    std::optional<Refusal> refusal;
+    const bool recorded = record(*in.instance, ui, *rec, w.td->device(), ctx, &e, &refusal);
+    if (!c.refused) {
+      EXPECT_TRUE(recorded) << e;
+    } else {
+      EXPECT_FALSE(recorded);
+      EXPECT_NE(e.find(".bump'"), std::string::npos) << e;
+      EXPECT_NE(e.find("made 1 dispatches, and its Calibrated Cost declares exactly 2"), std::string::npos) << e;
+      ASSERT_TRUE(refusal) << e;
+      EXPECT_EQ(refusal->kind, Refusal::Kind::Defect);
+    }
+    rec->drop();
+    adm.frame->release();
+  }
+}
+
+// Both recording checks on one unit at once: a unit with a no-header slot (the checking list) recorded under
+// count_dispatches (the counting list stacked over it). A bump of the declared slot is refused by name, as without
+// counting; a record call making more dispatches than its Cost declares is refused by name, as without a no-header slot;
+// one that does neither records. Each refusal is typed Defect.
+TEST(LifetimeLocal, ANoHeaderUnitUnderTheDispatchCountKeepsBothChecks) {
+  struct Case {
+    const char* name;
+    bool bump;
+    std::uint32_t dispatches;
+    const char* refused;  // a fragment of the refusal; null: records
+  };
+  for (const Case& c : {Case{"a bump of the declared slot", true, 1, "lifetime-local"},
+                        Case{"two dispatches of a Cost of one", false, 2, "made 2 dispatches, and its Cost declares at most 1"},
+                        Case{"neither", false, 1, nullptr}}) {
+    SCOPED_TRACE(c.name);
+    World w(false, DeviceClass::AppleTile, counted_pool(c.bump, c.dispatches));
+    const auto pr = w.preset();
+    const auto g = chain(*w.snapshot(), {{"t.pool", seed(256)}});
+    const auto p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.count_dispatches = true;
+    const auto in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const std::uint32_t ui = std::uint32_t(in.instance->units.size() - 1);
+    const Unit& u = in.instance->units[ui];
+    ASSERT_FALSE(u.no_header.empty()) << "the declared header holds no bump pool's header";
+    gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+    ASSERT_TRUE(adm.frame) << adm.what;
+    std::string e;
+    ASSERT_TRUE(prepare(*in.instance, ui, *adm.frame, ctx, &e)) << e;
+    auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+    std::optional<Refusal> refusal;
+    const bool recorded = record(*in.instance, ui, *rec, w.td->device(), ctx, &e, &refusal);
+    if (!c.refused) {
+      EXPECT_TRUE(recorded) << e;
+    } else {
+      EXPECT_FALSE(recorded);
+      EXPECT_NE(e.find(".bump'"), std::string::npos) << e;
+      EXPECT_NE(e.find(c.refused), std::string::npos) << e;
+      ASSERT_TRUE(refusal) << e;
+      EXPECT_EQ(refusal->kind, Refusal::Kind::Defect);
+    }
+    rec->drop();
+    adm.frame->release();
+  }
+}
+
+/// t.pool with engine.view3d's Build call shape: its render pass is opened on RecordContext::list with an attachment
+/// span the callback builds (a transient extent: discard, no store), never through open(), and bumps a guarded pool
+/// at own slot `bumped` (0 "counters", undeclared; 1 "scratch", declared lifetime-local). Both are cleared whole first.
+ExecOptions view_build_shape(std::uint32_t bumped) {
+  ExecOptions opts;
+  opts.replace = [bumped](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    auto i = impl(kind, kind, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      const std::uint32_t fr = gpu::kStageFragment;
+      Fragment f;
+      f.slots = {bytes("counters"), bytes("scratch"),
+                 texture("extent", gpu::Format::R32Uint, gpu::kTexColorTarget | gpu::kTexTransient)};
+      f.slots[1].lifetime_local = true;
+      f.passes = {pass("clear_counters", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("clear_scratch", gpu::PassKind::Fill, {use(SlotRef::own(1), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("build", gpu::PassKind::Render,
+                       {use(SlotRef::own(2), gpu::Access::Write, gpu::kStageColorTarget),
+                        use(SlotRef::own(0), gpu::Access::ReadWrite, fr), use(SlotRef::own(1), gpu::Access::ReadWrite, fr)}),
+                  pass("resolve", gpu::PassKind::Compute,
+                       {use(SlotRef::own(1), gpu::Access::Read, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC)})};
+      return f;
+    });
+    i.exec.record = [bumped](RecordContext& c) {
+      if (c.tmpl.kind == gpu::PassKind::Fill) {
+        c.list.fill(c.pass, 0, sizeof(gpu::BumpCounterWords), 0);
+      } else if (c.tmpl.kind == gpu::PassKind::Render) {
+        gpu::Attachment extent;
+        extent.use = c.uses[0][0];
+        extent.discard = true;
+        extent.store = false;
+        if (auto* enc = c.list.render(c.pass, {&extent, 1})) {
+          enc->bump({.use = c.uses[1 + bumped][0], .capacity = 256, .maxRequest = 1, .form = gpu::BumpForm::Guarded});
+          enc->end();
+        }
+      } else if (auto* enc = c.open()) {
+        enc->dispatch(c.pipelines[0], nullptr, 0, 1);
+        enc->end();
+      }
+    };
+    return i;
+  };
+  return opts;
+}
+
+/// What a record hands the layer, call by call, as text: every List and PassEncoder call with its arguments (a
+/// pipeline by its address: the instance and its warmed set are the same), forwarded to the recording's own.
+struct Tap {
+  std::string log;
+  struct Encoder final : gpu::PassEncoder {
+    gpu::PassEncoder* in;
+    std::string* log;
+    void put(std::string s) { *log += s + "\n"; }
+    static std::string bytes(const void* p, std::uint32_t n) {
+      std::string o;
+      for (std::uint32_t k = 0; k < n; ++k) o += std::to_string(int(static_cast<const std::uint8_t*>(p)[k])) + ",";
+      return o;
+    }
+    std::uint64_t address(std::uint32_t use) const override { return in->address(use); }
+    std::uint64_t handle(std::uint32_t use) const override { return in->handle(use); }
+    gpu::Location location(std::uint32_t use) const override { return in->location(use); }
+    void dispatch(gpu::Pipeline* p, const void* push, std::uint32_t n, std::uint32_t x, std::uint32_t y, std::uint32_t z) override {
+      put("dispatch " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(x) + " " +
+          std::to_string(y) + " " + std::to_string(z));
+      in->dispatch(p, push, n, x, y, z);
+    }
+    void dispatchIndirect(gpu::Pipeline* p, const void* push, std::uint32_t n, std::uint32_t use, std::uint64_t at) override {
+      put("dispatchIndirect " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(use) +
+          " " + std::to_string(at));
+      in->dispatchIndirect(p, push, n, use, at);
+    }
+    void draw(gpu::Pipeline* p, const void* push, std::uint32_t n, std::uint32_t v, std::uint32_t i) override {
+      put("draw " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(v) + " " + std::to_string(i));
+      in->draw(p, push, n, v, i);
+    }
+    void drawIndirect(gpu::Pipeline* p, const void* push, std::uint32_t n, std::uint32_t use, std::uint64_t at) override {
+      put("drawIndirect " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(use) + " " +
+          std::to_string(at));
+      in->drawIndirect(p, push, n, use, at);
+    }
+    void bump(const gpu::BumpPool& b) override {
+      put("bump " + std::to_string(b.use) + " " + std::to_string(b.offset) + " " + std::to_string(b.capacity));
+      in->bump(b);
+    }
+    void* native() override { return in->native(); }
+    void end() override {
+      put("end");
+      in->end();
+    }
+  };
+  struct List final : gpu::List {
+    gpu::List* in;
+    std::string* log;
+    std::optional<Encoder> enc;
+    gpu::PassEncoder* wrap(gpu::PassEncoder* e) {
+      if (!e) return nullptr;
+      enc.emplace();
+      enc->in = e;
+      enc->log = log;
+      return &*enc;
+    }
+    gpu::PassEncoder* compute(std::uint32_t p) override {
+      *log += "compute " + std::to_string(p) + "\n";
+      return wrap(in->compute(p));
+    }
+    gpu::PassEncoder* render(std::uint32_t p, std::span<const gpu::Attachment> a, gpu::RenderArea r) override {
+      *log += "render " + std::to_string(p) + " " + std::to_string(a.size()) + "\n";
+      return wrap(in->render(p, a, r));
+    }
+    gpu::PassEncoder* native(std::uint32_t p, gpu::NativeSafety s) override {
+      *log += "native " + std::to_string(p) + "\n";
+      return wrap(in->native(p, s));
+    }
+    bool copy(std::uint32_t p, std::uint64_t a, std::uint64_t b, std::uint64_t n, std::uint32_t l, std::uint32_t r) override {
+      *log += "copy " + std::to_string(p) + " " + std::to_string(a) + " " + std::to_string(b) + " " + std::to_string(n) + "\n";
+      return in->copy(p, a, b, n, l, r);
+    }
+    bool fill(std::uint32_t p, std::uint64_t at, std::uint64_t n, std::uint32_t v) override {
+      *log += "fill " + std::to_string(p) + " " + std::to_string(at) + " " + std::to_string(n) + " " + std::to_string(v) + "\n";
+      return in->fill(p, at, n, v);
+    }
+    bool handOff(std::uint32_t p) override { return in->handOff(p); }
+    bool timestamp(std::uint32_t p) override { return in->timestamp(p); }
+    bool end() override {
+      *log += "list end\n";
+      return in->end();
+    }
+  };
+  struct Recording final : gpu::Recording {
+    gpu::Recording* in;
+    std::vector<std::unique_ptr<List>> lists_;
+    gpu::RecordingState state() const override { return in->state(); }
+    std::uint64_t id() const override { return in->id(); }
+    bool settled(std::uint32_t s) const override { return in->settled(s); }
+    std::string refusal() const override { return in->refusal(); }
+    gpu::RefusalKind refusalKind() const override { return in->refusalKind(); }
+    std::uint64_t refusalShortfall() const override { return in->refusalShortfall(); }
+    std::uint32_t lists() const override { return in->lists(); }
+    std::uint32_t segments() const override { return in->segments(); }
+    gpu::List* list(std::uint32_t i) override {
+      if (lists_.size() <= i) lists_.resize(i + 1);
+      gpu::List* l = in->list(i);
+      if (!l) return nullptr;
+      if (!lists_[i]) lists_[i] = std::make_unique<List>();
+      lists_[i]->in = l;
+      lists_[i]->log = log;
+      return lists_[i].get();
+    }
+    gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& r) override { return in->pin(r); }
+    void onSegment(std::function<void(gpu::SegmentEvent&)> fn) override { in->onSegment(std::move(fn)); }
+    void onDone(std::function<void(const gpu::Completion&)> fn) override { in->onDone(std::move(fn)); }
+    std::span<const std::byte> readback(std::uint32_t s) const override { return in->readback(s); }
+    std::unique_ptr<gpu::ReadbackHold> holdReadback(std::uint32_t s) override { return in->holdReadback(s); }
+    std::optional<std::uint64_t> timestamp(std::uint32_t p) const override { return in->timestamp(p); }
+    void drop() override { in->drop(); }
+    std::string* log = nullptr;
+  };
+};
+
+/// Every unit of `inst` recorded on the trace device through a Tap, in order: the calls it handed the layer.
+std::string tapped(World& w, const Instance& inst, const InstanceContext& ctx) {
+  Tap tap;
+  for (std::uint32_t ui = 0; ui < inst.units.size(); ++ui) {
+    const Unit& u = inst.units[ui];
+    gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+    EXPECT_TRUE(adm.frame) << adm.what;
+    if (!adm.frame) return {};
+    std::string e;
+    EXPECT_TRUE(prepare(inst, ui, *adm.frame, ctx, &e)) << e;
+    auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+    Tap::Recording r;
+    r.in = rec.get();
+    r.log = &tap.log;
+    tap.log += "unit " + std::to_string(ui) + "\n";
+    EXPECT_TRUE(record(inst, ui, r, w.td->device(), ctx, &e)) << e;
+    rec->drop();
+    adm.frame->release();
+  }
+  return tap.log;
+}
+
+// A unit with a declared slot records through the checking encoder; one that declares no pool hands the layer the
+// same calls through it as the same unit, undeclared, records directly: today's 3D frame at 8 steps with the view's
+// "heads" declared, against the same instance with its no_header cleared.
+TEST(LifetimeLocal, TheCheckingEncoderHandsTheLayerTheSameCallsAsTheLayersOwn) {
+  ExecOptions o;
+  o.wrap = lifetime_local("standin.abuf", 5);
+  World w(true, DeviceClass::AppleTile, o);
+  const Graph g = built(today_3d(*w.snapshot(), 8));
+  const ResolvedPreset pr = w.preset({{"lists_per_frame", 4}, {"stream_steps", 1}}, 8);
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_FALSE(in.instance->units.back().no_header.empty()) << "the frame unit declares its views' heads";
+  Instance direct = *in.instance;
+  for (Unit& u : direct.units) u.no_header.clear();
+  const std::string through = tapped(w, *in.instance, ctx), straight = tapped(w, direct, ctx);
+  EXPECT_NE(through.find("dispatch "), std::string::npos);
+  EXPECT_NE(through.find("render "), std::string::npos);
+  EXPECT_EQ(through, straight);
+}
+
+// engine.view3d's Build shape (view_build_shape): a render pass opened on RecordContext::list with the callback's own
+// attachment span, in a unit with a declared slot. Its bump of the undeclared "counters" is accepted and hands the
+// layer the same calls through the checking list as the same instance recorded directly; its bump of the declared
+// "scratch" is refused by name, typed Defect.
+TEST(LifetimeLocal, ARenderPassOpenedOnTheListIsCheckedToo) {
+  for (const std::uint32_t bumped : {0u, 1u}) {
+    SCOPED_TRACE(bumped ? "bumps the declared scratch" : "bumps the undeclared counters");
+    World w(false, DeviceClass::AppleTile, view_build_shape(bumped));
+    const auto pr = w.preset();
+    const auto g = chain(*w.snapshot(), {{"t.pool", seed(1)}, {"t.pool", seed(2)}});
+    const auto p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    const auto in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const std::uint32_t ui = std::uint32_t(in.instance->units.size() - 1);
+    const Unit& u = in.instance->units[ui];
+    ASSERT_FALSE(u.no_header.empty());
+    if (!bumped) {
+      Instance direct = *in.instance;
+      for (Unit& x : direct.units) x.no_header.clear();
+      const std::string through = tapped(w, *in.instance, ctx), straight = tapped(w, direct, ctx);
+      EXPECT_NE(through.find("render "), std::string::npos) << through;
+      EXPECT_NE(through.find("bump "), std::string::npos) << through;
+      EXPECT_EQ(through, straight);
+      continue;
+    }
+    gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+    ASSERT_TRUE(adm.frame) << adm.what;
+    std::string e;
+    ASSERT_TRUE(prepare(*in.instance, ui, *adm.frame, ctx, &e)) << e;
+    auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+    std::optional<Refusal> refusal;
+    EXPECT_FALSE(record(*in.instance, ui, *rec, w.td->device(), ctx, &e, &refusal));
+    ASSERT_TRUE(refusal) << e;
+    EXPECT_EQ(refusal->kind, Refusal::Kind::Defect);
+    EXPECT_NE(e.find(".build'"), std::string::npos) << e;
+    EXPECT_NE(e.find(".scratch"), std::string::npos) << e;
+    EXPECT_NE(e.find("lifetime-local"), std::string::npos) << e;
+    rec->drop();
+    adm.frame->release();
+  }
+}
+
+// The per-lifetime fill (InstanceContext::lifetime_fill), structurally on the trace device, which runs no kernel:
+// today's 3D frame at 8 steps with the view's "heads" declared. Every Scratch byte slot reuse made hold several
+// lifetimes gets a Fill before the first use of each, that use a whole Write of the same slot; the patterns differ per
+// lifetime and per fill; off, or with reuse off, there is none; and the instance records and completes.
+TEST(LifetimeLocal, TheLifetimeFillGoesBeforeEachLifetimesFirstWrite) {
+  ExecOptions o;
+  o.wrap = lifetime_local("standin.abuf", 5);
+  World w(true, DeviceClass::AppleTile, o);
+  w.width = 320;
+  w.height = 180;
+  const Graph g = built(today_3d(*w.snapshot(), 8));
+  const ResolvedPreset pr = w.preset({{"lists_per_frame", 4}, {"stream_steps", 1}}, 8);
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  for (const std::uint32_t fill : {0u, 1u, 2u})
+    for (const bool reuse : {false, true}) {
+      SCOPED_TRACE("fill " + std::to_string(fill) + (reuse ? ", reuse on" : ", reuse off"));
+      InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      ctx.reuse_scratch = reuse;
+      ctx.lifetime_fill = fill;
+      const Instantiated in = instantiate(ctx);
+      ASSERT_TRUE(in.instance) << in.error;
+      const Unit& u = in.instance->units.back();
+      EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+      EXPECT_EQ(check_unit(u, DeviceClass::AppleTile), "");
+      std::map<std::uint32_t, std::uint32_t> fills;  // per slot
+      for (std::uint32_t q = 0; q < u.passes.size(); ++q) {
+        if (u.passes[q].kind != PassSite::Kind::LifetimeFill) continue;
+        const gpu::PassDecl& f = u.graph.passes[q];
+        ASSERT_EQ(f.kind, gpu::PassKind::Fill);
+        ASSERT_EQ(f.useCount, 1u);
+        const std::uint32_t s = u.graph.uses[f.firstUse].slot;
+        EXPECT_EQ(u.graph.slots[s].memory, gpu::Memory::Scratch);
+        EXPECT_EQ(u.graph.slots[s].kind, gpu::SlotKind::Bytes);
+        EXPECT_EQ(u.passes[q].pattern, lifetime_fill_pattern(fill, fills[s]));
+        ++fills[s];
+        // The next pass that is no fill uses the slot first in its lifetime, by a whole Write.
+        std::uint32_t n = q + 1;
+        while (n < u.passes.size() && u.passes[n].kind == PassSite::Kind::LifetimeFill) ++n;
+        ASSERT_LT(n, u.passes.size());
+        bool written = false;
+        for (std::uint32_t i = u.graph.passes[n].firstUse; i < u.graph.passes[n].firstUse + u.graph.passes[n].useCount; ++i)
+          written |= u.graph.uses[i].slot == s && u.graph.uses[i].access == gpu::Access::Write && !u.parts[i].parts &&
+                     !u.parts[i].rows;
+        EXPECT_TRUE(written) << u.labels.passes[q] << " before " << u.labels.passes[n];
+      }
+      if (!fill || !reuse) {
+        EXPECT_TRUE(fills.empty());
+        continue;
+      }
+      // The heads: one slot holding all eight views' lifetimes, filled eight times with eight patterns.
+      std::size_t heads = 0;
+      for (const auto& [s, n] : fills)
+        if (u.labels.slots[s].find(".heads") != std::string::npos) {
+          ++heads;
+          EXPECT_EQ(n, 8u) << u.labels.slots[s];
+        }
+      EXPECT_EQ(heads, 1u);
+      std::set<std::uint32_t> mine;
+      for (const auto& [s, n] : fills)
+        for (std::uint32_t k = 0; k < n; ++k) mine.insert(lifetime_fill_pattern(fill, k));
+      EXPECT_EQ(mine.size(), std::max_element(fills.begin(), fills.end(), [](auto& a, auto& b) { return a.second < b.second; })->second);
+      Runner run(*w.td);
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+      ASSERT_FALSE(out.empty()) << e;
+      EXPECT_EQ(all_completed(out), "");
+      run.release();
+    }
+  // Two fills share no pattern, so each lifetime's unwritten words differ between them.
+  for (std::uint32_t k = 0; k < 8; ++k)
+    for (std::uint32_t j = 0; j < 8; ++j) EXPECT_NE(lifetime_fill_pattern(1, k), lifetime_fill_pattern(2, j));
+  std::set<std::uint32_t> eight;
+  for (std::uint32_t k = 0; k < 8; ++k) eight.insert(lifetime_fill_pattern(1, k));
+  EXPECT_EQ(eight.size(), 8u);
+}
+
 TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
   ExecOptions opts;
   opts.replace = [](const std::string& kind) -> std::optional<Implementation> {
@@ -269,8 +973,9 @@ TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
 
 // ---- L5's checks refuse ---------------------------------------------------------------------------------------
 
-/// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced by `replacement`.
-std::string with_tint(const Implementation& replacement) {
+/// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced by `replacement`,
+/// and the refusal's type.
+std::pair<std::string, std::optional<Refusal>> refused_with_tint(const Implementation& replacement) {
   ExecOptions o;
   o.replace = [&](const std::string& kind) -> std::optional<Implementation> {
     if (kind != "t.tint") return std::nullopt;
@@ -280,11 +985,12 @@ std::string with_tint(const Implementation& replacement) {
   const ResolvedPreset pr = w.preset();
   const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}});
   const Planned p = plan_of(g, pr, w.r);
-  if (!p.plan) return "lowering: " + p.error;
+  if (!p.plan) return {"lowering: " + p.error, std::nullopt};
   FixedResolver res(w.td->device(), Answer::Keep);
   const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
-  return in.instance ? std::string() : in.error;
+  return {in.instance ? std::string() : in.error, in.refusal};
 }
+std::string with_tint(const Implementation& replacement) { return refused_with_tint(replacement).first; }
 
 /// The same, t.tint's implementation planned by `plan` and sized by `sizes`.
 std::string with_tint(std::function<Fragment(std::span<const NodeShape>, const PlanContext&)> plan,
@@ -390,6 +1096,9 @@ struct Coalesced {
   std::string error;
   std::vector<std::string> scratch;  // the labels of the unit's slots that hold a scratch
   bool whole = false;                // the first t.pool's "halves" use of its scratch is a whole Write
+  std::optional<Refusal> refusal;    // Instantiated::refusal
+  std::string refused_kind;          // the kind of the refusal's node, where it names one
+  std::uint32_t first_pool = Refusal::kUnknown;  // the first t.pool's canonical node (inputs precede their consumers)
 };
 
 using Parts = std::vector<std::pair<std::uint16_t, std::uint16_t>>;
@@ -419,13 +1128,23 @@ Coalesced coalesced(bool reuse, Parts first, Parts later = {}) {
   const ResolvedPreset pr = w.preset();
   const Graph g = chain(*w.snapshot(), {{"t.pool", seed(1)}, {"t.pool", seed(2)}});
   const Planned p = plan_of(g, pr, w.r);
-  if (!p.plan) return {"lowering: " + p.error, {}};
+  Coalesced c;
+  if (!p.plan) {
+    c.error = "lowering: " + p.error;
+    return c;
+  }
   FixedResolver res(w.td->device(), Answer::Keep);
   InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
   ctx.reuse_scratch = reuse;
   const Instantiated in = instantiate(ctx);
-  if (!in.instance) return {in.error, {}};
-  Coalesced c;
+  for (std::uint32_t v = 0; v < p.canonical.shape.nodes.size() && c.first_pool == Refusal::kUnknown; ++v)
+    if (p.canonical.shape.nodes[v].kind == "t.pool") c.first_pool = v;
+  if (!in.instance) {
+    c.error = in.error;
+    c.refusal = in.refusal;
+    if (in.refusal && in.refusal->node < p.plan->nodes.size()) c.refused_kind = p.plan->nodes[in.refusal->node].shape.kind;
+    return c;
+  }
   for (const Unit& u : in.instance->units) {
     for (const std::string& l : u.labels.slots)
       if (l.find(".scratch") != std::string::npos) c.scratch.push_back(l);
@@ -452,6 +1171,40 @@ TEST(L5, CoalescedPartsThatLeaveOneUnwrittenAreNoWholeWrite) {
     EXPECT_NE(c.error.find(".scratch'"), std::string::npos) << c.error;
     EXPECT_NE(c.error.find("parts {0, 1} of 3 were written"), std::string::npos) << c.error;
   }
+}
+
+// The refusal of a read of a part never written is a Defect naming the node and the pass template that read it: the
+// first t.pool's "use", template 1 of its fragment (after "halves").
+TEST(L5, AReadOfAnUnwrittenPartIsADefectNamingItsNodeAndPass) {
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{0, 3}, {1, 3}});
+    ASSERT_NE(c.error.find("parts {0, 1} of 3 were written"), std::string::npos) << c.error;
+    ASSERT_TRUE(c.refusal) << "reuse " << reuse;
+    EXPECT_EQ(c.refusal->kind, Refusal::Kind::Defect);
+    ASSERT_NE(c.first_pool, Refusal::kUnknown);
+    EXPECT_EQ(c.refusal->node, c.first_pool) << "reuse " << reuse << ": the first t.pool, whose \"use\" reads";
+    EXPECT_EQ(c.refused_kind, "t.pool");
+    EXPECT_EQ(c.refusal->pass, 1u) << "reuse " << reuse << ": the pass template that read it, \"use\"";
+  }
+}
+
+TEST(L5, ASinglePartCoverIsWholeInEitherDeclarationOrder) {
+  // Part 0 of 1 covers the slot whichever use names it: written beside part 0 of 2, before or after it, the coalesced
+  // use is one whole Write, so the later read is accepted and reuse gives node 1's scratch to node 2 in both orders.
+  for (const Parts& order : {Parts{{0, 1}, {0, 2}}, Parts{{0, 2}, {0, 1}}})
+    for (bool reuse : {false, true}) {
+      const std::string where = "part " + std::to_string(order[0].first) + " of " + std::to_string(order[0].second) +
+                                " first, reuse " + std::to_string(reuse);
+      const Coalesced c = coalesced(reuse, order);
+      ASSERT_EQ(c.error, "") << where;
+      EXPECT_TRUE(c.whole) << where;
+      if (reuse) {
+        ASSERT_EQ(c.scratch.size(), 1u) << where;
+        EXPECT_EQ(c.scratch[0], "t.pool#1.scratch | t.pool#2.scratch") << where;
+      } else {
+        EXPECT_EQ(c.scratch.size(), 2u) << where;
+      }
+    }
 }
 
 TEST(L5, CoalescedPartsCompletedByALaterPassStayOutOfReuse) {
@@ -1161,6 +1914,33 @@ TEST(Verdict, AFailureInEachSegmentOfAThreeSegmentRecording) {
 
 // ---- Stage 7, in structure --------------------------------------------------------------------------------------
 
+// With time_each_dispatch (test-only), the surface's hand-off follows the closing stamp of its last writer's bracket, so
+// that interval holds the dispatch alone; the hand-off is still after the surface's last write.
+TEST(Stage7, UnderTimeEachDispatchTheHandOffFollowsTheLastWritersBracket) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = surface_graph(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.surfaces = w.td->surfaces(gpu::Format::RGBA8Unorm, w.width, w.height, 1);
+  ctx.time_each_dispatch = true;
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  std::size_t handoffs = 0;
+  for (std::size_t k = 0; k < u.passes.size(); ++k) {
+    if (u.passes[k].kind != PassSite::Kind::HandOff) continue;
+    ++handoffs;
+    ASSERT_GE(k, 2u);
+    EXPECT_EQ(u.passes[k - 1].kind, PassSite::Kind::Timestamp) << in.instance->print();
+    EXPECT_EQ(u.passes[k - 2].kind, PassSite::Kind::Work) << in.instance->print();
+  }
+  EXPECT_EQ(handoffs, 1u);
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
 TEST(Stage7, AnOverflowedFrameIsNotGivenAndItsRetryWritesTheSameSurface) {
   World w;
   const ResolvedPreset pr = w.preset();
@@ -1739,6 +2519,65 @@ TEST(Verdict, AnOverflowThatAddsPartsToAPublishedProductPublishesANewOne) {
   run.release();
 }
 
+// A malformed resolver reply (a product to publish into whose components are not the request's, a Read whose split
+// does not describe the product it returns) is the resolver's, outside its contract: untyped. A stored product whose
+// form differs from this frame's (a texture's format or extent, a component's kind) is a Defect.
+TEST(Refusals, AMalformedResolverReplyIsUntypedAndAStoredFormMismatchIsADefect) {
+  World w;  // 64x64
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  const std::uint32_t usage = w.r.form("t.rgba16")->components[0].usage;
+  struct Stored final : Resolver {
+    gpu::Device* d = nullptr;
+    Answer a = Answer::Read;
+    gpu::ComponentDesc c;
+    std::vector<std::uint32_t> split;
+    Resolution resolve(const ProductRequest& r) override {
+      return {a, d->product(d->derivedBudget(), {c}, r.label), split};
+    }
+  };
+  const auto tex = [&](gpu::Format f, std::uint32_t wd, std::uint32_t ht) {
+    gpu::ComponentDesc c;
+    c.kind = gpu::SlotKind::Texture;
+    c.texture = {f, wd, ht, 1, 1, 1, usage};
+    c.label = "t.rgba16.rgba";
+    return c;
+  };
+  gpu::ComponentDesc bytes;
+  bytes.kind = gpu::SlotKind::Bytes;
+  bytes.bytes = 64 * 64 * 8;
+  bytes.label = "t.rgba16.rgba";
+  const gpu::ComponentDesc right = tex(gpu::Format::RGBA16Float, 64, 64);
+  struct Case {
+    const char* what;
+    Answer a;
+    gpu::ComponentDesc c;
+    std::vector<std::uint32_t> split;
+    std::optional<Refusal::Kind> kind;
+  };
+  const std::vector<Case> cases = {
+      {"read at another extent", Answer::Read, tex(gpu::Format::RGBA16Float, 32, 32), {}, Refusal::Kind::Defect},
+      {"read in another format", Answer::Read, tex(gpu::Format::R32Float, 64, 64), {}, Refusal::Kind::Defect},
+      {"read as bytes", Answer::Read, bytes, {}, Refusal::Kind::Defect},
+      {"read, a split of two slots for its one", Answer::Read, right, {2}, std::nullopt},
+      {"read, a split of two components for its form's one", Answer::Read, right, {1, 1}, std::nullopt},
+      {"published into at another extent", Answer::Publish, tex(gpu::Format::RGBA16Float, 32, 32), {}, std::nullopt},
+  };
+  for (const Case& c : cases) {
+    Stored res;
+    res.d = &w.td->device();
+    res.a = c.a;
+    res.c = c.c;
+    res.split = c.split;
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_FALSE(in.instance) << c.what;
+    ASSERT_EQ(in.refusal.has_value(), c.kind.has_value()) << c.what;
+    if (c.kind) EXPECT_EQ(in.refusal->kind, *c.kind) << c.what;
+  }
+}
+
 TEST(Reads, AStoredProductOfAnotherDescriptionIsRefusedByName) {
   // Every frame's extent is the preset's output size, which the preset key holds, so a product of one key is at this
   // frame's extent. One the store gives at another extent, format or kind is refused by name before recording,
@@ -2020,6 +2859,74 @@ TEST(Records, ARecordsSizeOfPartRecordsIsRefusedByName) {
   EXPECT_NE(in.error.find("51 bytes, which is no whole number of 16-byte records"), std::string::npos) << in.error;
 }
 
+// A defect found at instantiation (here an implementation sizing its Records output at part of a record) is typed
+// Defect and names its node; it carries no figures.
+TEST(Refusals, ADefectFoundAtInstantiationIsTypedDefectAndNamesItsNode) {
+  RecordsWorld rw("t.records", {}, false, 0, 17);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph(3);
+  ASSERT_TRUE(b.graph);
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::optional<std::uint32_t> node;
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
+    if (p.plan->nodes[v].shape.kind == "t.rec.make") node = v;
+  ASSERT_TRUE(node);
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal);
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_EQ(in.refusal->node, *node);
+  EXPECT_EQ(in.refusal->pass, Refusal::kUnknown);
+  EXPECT_EQ(in.refusal->estimate_ps, 0u);
+  EXPECT_EQ(in.refusal->bound_ps, 0u);
+}
+
+// So is an L5 check's refusal (here a read of a part never written, which names the reader: L5's other checks name no
+// node); and a refusal of none of the kinds (a context that lacks a resolver, the loop's own wiring) carries none.
+TEST(Refusals, AnL5RefusalIsADefectAndTheCallersOwnWiringIsUntyped) {
+  // L5.parts: the output written in one part of two.
+  const auto [e, l5] = refused_with_tint(impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>,
+                                                                                              const PlanContext&) {
+    Fragment f;
+    f.passes = {pass("half", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::output(), gpu::Access::Write, kC, 2, false, 0)})};
+    return f;
+  }));
+  ASSERT_NE(e, "");
+  ASSERT_TRUE(l5);
+  EXPECT_EQ(l5->kind, Refusal::Kind::Defect);
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.resolver = nullptr;
+  const Instantiated wiring = instantiate(ctx);
+  ASSERT_FALSE(wiring.instance);
+  EXPECT_FALSE(wiring.refusal);
+  ctx.resolver = &res;
+  const Instantiated fine = instantiate(ctx);
+  ASSERT_TRUE(fine.instance) << fine.error;
+  EXPECT_FALSE(fine.refusal);
+}
+
+// A lowering refusal is typed Defect and names its node: a Records node stored in a form that is not bytes only.
+TEST(LoweringRefusals, ARecordsFormRefusalIsADefectNamingItsNode) {
+  for (const char* form : {"t.rgba16", "t.surface8"}) {
+    RecordsWorld rw(form);
+    ASSERT_EQ(rw.error, "") << form;
+    const BuildResult b = rw.graph();
+    ASSERT_TRUE(b.graph) << form;
+    const Planned p = plan_of(*b.graph, rw.w.preset(), rw.w.r);
+    defect_at(p, node_of(p, "t.rec.make"), form);
+  }
+}
+
 // A node that reads Records and writes a raster may have reach (with its entity rule): it bounds what the node does to
 // its raster inputs, and the table is read whole. Such a node builds, lowers and instantiates.
 TEST(Records, ANodeThatReadsRecordsMayHaveReach) {
@@ -2117,6 +3024,9 @@ class CountingDevice final : public gpu::Device {
   gpu::Budget& frameBudget() override { return d_->frameBudget(); }
   gpu::Budget& surfaceBudget() override { return d_->surfaceBudget(); }
   gpu::Admission admit(gpu::Budget& b, const gpu::Reservation& r) override { return d_->admit(b, r); }
+  std::uint64_t frameCharge(const gpu::Reservation& r) const override { return d_->frameCharge(r); }
+  std::uint64_t growCharge(std::uint64_t n) const override { return d_->growCharge(n); }
+  std::uint64_t stagingCharge(std::uint64_t n) const override { return d_->stagingCharge(n); }
   gpu::Reservation need(const gpu::PassGraph& g) override {
     gpu::Reservation r = d_->need(g);
     for (const gpu::SlotDecl& s : g.slots)
@@ -2377,6 +3287,36 @@ Implementation many_capacities(std::uint32_t caps, std::uint32_t readbacks, std:
   return i;
 }
 
+TEST(Judge, TimedReportCopyKeepsTheClosingStampButNeverTheNextOpeningStamp) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    return many_capacities(1, 1);
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const auto pr = w.preset({{"timed", 1}});
+  const auto g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const auto p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  for (bool include : {true, false}) {
+    ctx.bracket_only = [=](const Work& work) { return include || work.nodes.front()->kind->id != "t.tint"; };
+    const auto in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units.back();
+    ASSERT_EQ(u.judged.size(), 1u);
+    const auto& segment = u.graph.segments.at(u.judged.front().segment);
+    const auto& last = u.graph.lists.at(segment.firstList + segment.listCount - 1);
+    const auto next = last.firstPass + last.passCount;
+    ASSERT_LT(next, u.passes.size());
+    EXPECT_EQ(u.graph.passes.at(next - 1 - include).kind, gpu::PassKind::Copy);
+    if (include) EXPECT_EQ(u.passes.at(next - 1).kind, PassSite::Kind::Timestamp);
+    EXPECT_EQ(u.passes.at(next).kind, PassSite::Kind::Timestamp);
+    EXPECT_NE(u.passes.at(next).work, u.judged.front().work);
+  }
+}
+
 TEST(Judge, EveryCapacityAJudgeReportsReachesTheVerdict) {
   // Five capacities overflow at one point: M2's Judgement held four and dropped the fifth, whose retry would then be
   // sized at the capacity that overflowed, and overflow again.
@@ -2422,6 +3362,74 @@ TEST(Judge, AJudgedReadbackNoPassWritesIsRefusedNamingThePointAndTheSlot) {
   }
   // Every readback written, it instantiates.
   EXPECT_EQ(with_tint(many_capacities(1, 3)), "");
+}
+
+// Under time_each_dispatch a dispatch's two stamps lie in one submission: a judged segment that ends at a dispatch's
+// write of its readback ends after that dispatch's closing stamp, so the interval never spans two submissions (nor
+// loses its closing stamp when the verdict stops the next one).
+TEST(Judge, UnderTimeEachDispatchASegmentEndsAfterTheReadbackWritersClosingStamp) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("counter"), bytes("rb", gpu::Memory::Readback)};
+      f.passes = {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("work", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::ReadWrite, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC)}),
+                  pass("report", gpu::PassKind::Compute,  // a dispatch writes the readback
+                       {use(SlotRef::own(0), gpu::Access::Read, kC), use(SlotRef::own(1), gpu::Access::Write, kC)})};
+      f.judged = {{"point", {1}}};
+      f.capacities = {"c0"};
+      return f;
+    });
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.time_each_dispatch = true;
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  ASSERT_EQ(u.judged.size(), 1u);
+  ASSERT_GE(u.graph.segments.size(), 2u) << in.instance->print();
+  std::vector<std::uint32_t> seg(u.passes.size(), 0);
+  for (std::uint32_t sg = 0; sg < u.graph.segments.size(); ++sg)
+    for (std::uint32_t l = u.graph.segments[sg].firstList; l < u.graph.segments[sg].firstList + u.graph.segments[sg].listCount; ++l)
+      for (std::uint32_t q = u.graph.lists[l].firstPass; q < u.graph.lists[l].firstPass + u.graph.lists[l].passCount; ++q)
+        seg[q] = sg;
+  std::size_t bracketed = 0;
+  bool report = false;
+  for (std::size_t q = 1; q + 1 < u.passes.size(); ++q) {
+    if (u.passes[q].kind != PassSite::Kind::Work || u.passes[q - 1].kind != PassSite::Kind::Timestamp ||
+        u.passes[q + 1].kind != PassSite::Kind::Timestamp)
+      continue;
+    ++bracketed;
+    report |= u.labels.passes[q].find(".report") != std::string::npos;
+    EXPECT_EQ(seg[q - 1], seg[q + 1]) << u.labels.passes[q] << ": its stamps in two segments\n" << in.instance->print();
+  }
+  EXPECT_TRUE(report) << "the readback's writer is bracketed";
+  EXPECT_GE(bracketed, 4u);
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
+// So is a fragment check's refusal when lowered: a fragment past the judge's fixed storage.
+TEST(LoweringRefusals, AFragmentCheckRefusalIsADefectNamingItsNode) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    return many_capacities(std::uint32_t(kMaxCapacitiesPerFragment + 1), 1);
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), w.preset(), w.r);
+  defect_at(p, node_of(p, "t.tint"), "past the judge's storage");
 }
 
 TEST(Judge, AFragmentPastTheJudgesFixedStorageIsRefusedWhenLowered) {
@@ -3524,6 +4532,43 @@ TEST(Sizing, ANodeThatCannotBeSizedFailsTheFrameOnlyWhereItIsProduced) {
               std::string::npos)
         << name(a) << ": " << in.error;
   }
+}
+
+// The frame loop routes a refusal by its type, never by its text: a node whose `sizes` gives an error, on a work the
+// instance records, is Unsizable and names the node.
+TEST(Refusals, AnUnsizableWorkIsTypedUnsizableAndNamesItsNode) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint_shared") return std::nullopt;
+    Implementation i = impl("t.tint_shared", "t.tint_shared", "", {"t.rgba16", "", {}}, generic);
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.error = "its pool is past every slot";
+      return s;
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::optional<std::uint32_t> node;
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
+    if (p.plan->nodes[v].shape.kind == "t.tint_shared") node = v;
+  ASSERT_TRUE(node);
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal);
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::Unsizable);
+  EXPECT_EQ(in.refusal->node, *node);
+  EXPECT_EQ(in.refusal->pass, Refusal::kUnknown);
+  // Under a hit the node is never sized: no refusal at all.
+  FixedResolver read(w.td->device(), Answer::Read);
+  const Instantiated hit = instantiate(w.context(g, p.canonical, *p.plan, pr, read));
+  ASSERT_TRUE(hit.instance) << hit.error;
+  EXPECT_FALSE(hit.refusal);
 }
 
 TEST(Sizing, AHitIsNeverSizedWhereItsImplementationLaysItsOutputsOut) {

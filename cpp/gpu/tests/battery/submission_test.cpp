@@ -3,6 +3,7 @@
 // lost completion signal, which the watchdog ends by aborting its own process, in a child); timestamps bracket the work
 // between them; the pipeline cache reloads across processes.
 #include "flow.h"
+#include "verdicts.h"
 
 #include <chrono>
 #include <csignal>
@@ -469,8 +470,11 @@ TEST(Timestamps, ACommandBufferNeverCommittedIsNotReused) {
 }
 
 // The pipeline cache across processes: a child makes the battery's pipelines with a cache directory and reports its
-// hits and misses and what making them cost (testkit::CacheStats); the second child finds them all, and the third as
-// many as the second (a hit survives the second's rewrite of the cache). A fourth, run after the first, makes the same
+// hits and misses, what making them cost and the cache it opened with (testkit::CacheStats); the second child finds
+// them all, and the third as many as the second (a hit survives the second's rewrite of the cache). Where the backend
+// reports the cache it opened with (Vulkan), the file must be there after the first child and taken by the second and
+// third, and a driver that sets no application-cache hit bit while taking it is a reported skip with its driver times
+// (battery/verdicts.h, cacheVerdict: the plan's L40S row). A fourth, run after the first, makes the same
 // pipelines with the cache off (PALLADION_GPU_CACHE_DIR empty): beside the first, what the cache costs a process that
 // misses, in its creations and in its close (where the cache is written). On Metal only under API validation (shader
 // validation instruments pipelines, and an archive of instrumented ones does not load again: the script runs this
@@ -497,6 +501,8 @@ TEST(Child, MakePipelines) {
                     s.frontEndNs / 1e6, (unsigned long long)s.hitBuilds, s.hitBuildNs / 1e6,
                     (unsigned long long)s.missBuilds, s.missBuildNs / 1e6, (unsigned long long)s.archiveLookups,
                     s.archiveLookupNs / 1e6, s.driverNs / 1e6);
+        std::printf("pipeline-cache initial reported %d accepted %d loaded %llu held %llu\n", int(s.initialReported),
+                    int(s.initialAccepted), (unsigned long long)s.initialBytes, (unsigned long long)s.initialHeldBytes);
         EXPECT_EQ(s.hitBuilds + s.missBuilds, 5u) << "one pipeline-state creation per pipeline";
         EXPECT_TRUE(testkit::noErrors(*d));
         closing = std::chrono::steady_clock::now();
@@ -519,8 +525,8 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     // Runs 0 to 2 with the cache, in order; run 3, the cache off, comes after run 0 (so it finds what run 0 left in
-    // the system's own caches, as runs 1 and 2 do).
-    uint64_t hits[4] = {}, misses[4] = {};
+    // the system's own caches, as runs 1 and 2 do). After each, the cache directory's files and their bytes.
+    std::array<CacheProcess, 4> p;
     std::string lines[4];
     for (int run : {0, 3, 1, 2}) {
         const std::string log = scratchDir() + "/pipeline-cache-" + std::to_string(run) + ".log";
@@ -528,14 +534,35 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
                                     {"PALLADION_GPU_CACHE_DIR=" + (run == 3 ? std::string() : dir)});
         const std::string out = slurp(log);
         ASSERT_TRUE(status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) << out;
-        unsigned long long h = 0, m = 0;
+        CacheProcess& c = p[size_t(run)];
+        unsigned long long h = 0, m = 0, loaded = 0, held = 0;
         const size_t at = out.find("pipeline-cache hits");
         ASSERT_NE(at, std::string::npos) << out;
         ASSERT_EQ(std::sscanf(out.c_str() + at, "pipeline-cache hits %llu misses %llu", &h, &m), 2) << out;
-        hits[run] = h, misses[run] = m;
+        c.hits = h, c.misses = m;
         lines[run] = out.substr(at, out.find('\n', at) - at);
-        if (const size_t c = out.find("pipeline-cache close"); c != std::string::npos)
-            lines[run] += "; " + out.substr(c + 15, out.find('\n', c) - c - 15);
+        if (const size_t d = lines[run].rfind("; driver "); d != std::string::npos)
+            c.driverMs = std::atof(lines[run].c_str() + d + 9);
+        const size_t init = out.find("pipeline-cache initial");
+        ASSERT_NE(init, std::string::npos) << out;
+        int reported = 0, accepted = 0;
+        ASSERT_EQ(std::sscanf(out.c_str() + init, "pipeline-cache initial reported %d accepted %d loaded %llu held %llu",
+                              &reported, &accepted, &loaded, &held),
+                  4)
+            << out;
+        c.initialReported = reported, c.initialAccepted = accepted, c.initialBytes = loaded, c.initialHeldBytes = held;
+        if (const size_t cl = out.find("pipeline-cache close"); cl != std::string::npos)
+            lines[run] += "; " + out.substr(cl + 15, out.find('\n', cl) - cl - 15);
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+            if (e.is_regular_file()) c.dirFiles++, c.dirBytes += e.file_size();
+        lines[run] += c.initialReported
+                          ? "; initial data: loaded " + std::to_string(c.initialBytes) + " bytes, " +
+                                (c.initialAccepted ? "accepted" : c.initialBytes ? "refused" : "none") + ", held " +
+                                std::to_string(c.initialHeldBytes) + " bytes"
+                          : std::string("; initial data not reported");
+        lines[run] += "; the cache file after it: " + std::to_string(c.dirBytes) + " bytes in " +
+                      std::to_string(c.dirFiles) + " file(s)";
     }
     for (int run = 0; run < 3; ++run) {
         std::printf("[gpu-battery] %s: pipeline cache, process %d: %s\n", testkit::executor().c_str(), run + 1,
@@ -544,14 +571,16 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
             std::printf("[gpu-battery] %s: pipeline cache off, beside process 1 (run after it): %s\n",
                         testkit::executor().c_str(), lines[3].c_str());
     }
-    EXPECT_EQ(hits[3], 0u) << "a process with the cache off found pipelines in it";
-    if (hits[0] + misses[0] + hits[1] + misses[1] == 0)
-        GTEST_SKIP() << "the driver reports no pipeline creation feedback (VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT)";
-    EXPECT_GT(misses[0], 0u);
-    EXPECT_GT(hits[1], 0u) << "the second process found nothing the first one cached";
-    EXPECT_EQ(misses[1], 0u);
-    EXPECT_EQ(hits[2], hits[1]) << "the third process found fewer than the second: a hit did not survive the rewrite";
-    EXPECT_EQ(misses[2], 0u);
+    if (p[1].initialReported) {
+        RecordProperty("pipeline_cache_loaded_bytes", std::to_string(p[1].initialBytes));
+        RecordProperty("pipeline_cache_accepted", int(p[1].initialAccepted && p[2].initialAccepted));
+    }
+    const CacheVerdict v = cacheVerdict(p);
+    for (const std::string& f : v.failures) ADD_FAILURE() << f;
+    if (!v.skip.empty()) {
+        std::filesystem::remove_all(dir);
+        GTEST_SKIP() << v.skip;
+    }
     std::filesystem::remove_all(dir);
 }
 

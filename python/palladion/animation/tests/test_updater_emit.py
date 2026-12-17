@@ -3892,3 +3892,20 @@ def test_a_no_dt_recurrence_over_a_lone_wait_steps_every_frame(emitting, pld_ir,
     ev = golden.Evaluated(pld_ir, scene(d, timeline=Sequential(Wait(1))), tmp_path)
     for k in range(FPS + 1):
         assert x(ev, "d", k) == pytest.approx(0.1 * k, abs=1e-12)
+
+
+@pytest.mark.parametrize("when", ["during", "later_move", "reverse"])
+@pytest.mark.usefixtures("suspending")
+def test_persistent_transform_updater_does_not_direct_the_read_to_its_target(when):
+    from palladion.morph import Transform
+
+    src, tgt = _ends()
+    e = dot("e")
+    e.add_updater(_chaser(src) if when == "during" else _follower(src))
+    play = Transform(src, tgt, reverse_rate_function=when == "reverse")
+    later = {"during": [], "later_move": [src.animate.shift(C.RIGHT)], "reverse": [Wait(0.5)]}
+    with pytest.raises(UpdaterRefused) as error:
+        scene(src, e, timeline=Sequential(play, *later[when])).to_wire()
+    message = str(error.value)
+    assert "Transform(" in message and "morphed shape" in message and "cannot represent" in message
+    assert "instead" not in message and "Attach " not in message
