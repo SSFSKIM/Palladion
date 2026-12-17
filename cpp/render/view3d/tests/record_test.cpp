@@ -473,17 +473,62 @@ void check_pressure(U draws, U sheets, bool learned, bool sparse = false) {
   }, sparse);
 }
 
-TEST(View3dRecord, OnlyRealDemandForAnUnaffordableGroupRefusesTheStep) {
+TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
+  auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile);
+  testing::with_pressure(trace->device(), 320, 180, 1, 1, false, 100'000, [&](InstanceContext& ctx) {
+    ctx.time_each_dispatch = false;
+    const CapacityId id{"engine.view3d", "abuf_px_cs.metal", "tail4096", ctx.preset->key};
+    ctx.capacities->learn(id, 97);
+    const auto check = [](const Instance& instance, U tickets) {
+      const auto& unit = instance.units.at(0);
+      const auto target = unit.judged.at(0).work;
+      const auto& work = instance.works.at(target);
+      ASSERT_EQ(work.sizes.counts.at(3).total, tickets);
+      EXPECT_EQ(work.sizes.counts.at(3).worst, 1u);
+      U pages = 0;
+      for (const auto& site : unit.passes) {
+        if (site.kind != PassSite::Kind::Work || site.work != target ||
+            work.fragment->passes.at(site.tmpl).name != "tail") continue;
+        // The current pass charges its peak page to every repetition.
+        ASSERT_TRUE(work.cuts.at(site.tmpl).over);
+        ASSERT_EQ(site.estimate_ps, 989'540'000u);
+        ++pages;
+      }
+      EXPECT_EQ(pages, 3 + tickets);  // one page for each smaller class
+      EXPECT_GE(instance.over_bound_chunks, pages);
+    };
+    const auto cold = instantiate(ctx);
+    ASSERT_TRUE(cold.instance) << cold.error;
+    check(*cold.instance, 1);  // stale history is not a request for 97 over-target pages
+
+    // The same number as a current overflow must make progress, both
+    // in-place and if the loop has to start over without any carry.
+    const auto& old = cold.instance->units.at(0);
+    const auto& point = old.judged.at(0);
+    const auto& work = cold.instance->works.at(point.work);
+    UnitOutcome outcomes(old.graph.segments.size());
+    auto& v = outcomes.at(point.segment).verdict;
+    v.retry = true;
+    v.demands[v.count++] = {work.capacities.at(5), 97};
+    const auto grown = retry(*cold.instance, std::span(&outcomes, 1), ctx);
+    ASSERT_TRUE(grown.instance) << grown.error;
+    check(*grown.instance, 97);
+    ctx.demands = grown.instance->demands;
+    ASSERT_EQ(ctx.demands.at(id), 97u);
+    const auto fresh = instantiate(ctx);
+    ASSERT_TRUE(fresh.instance) << fresh.error;
+    check(*fresh.instance, 97);
+    EXPECT_TRUE(trace->submitted().empty());
+  });
+}
+
+TEST(View3dRecord, AnInjectedUnmeetableTailDemandIsATerminalMarkerOnApple) {
   auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile);
   testing::with_pressure(trace->device(), 320, 180, 1, 1, false, 100'000, [&](InstanceContext& ctx) {
     const CapacityId id{"engine.view3d", "abuf_px_cs.metal", "tail4096", ctx.preset->key};
-    ctx.capacities->learn(id, 97);  // an unrelated high-water mark
     auto cold = instantiate(ctx);
     ASSERT_TRUE(cold.instance) << cold.error;
     const auto& work = cold.instance->works.at(cold.instance->units.at(0).judged.at(0).work);
-    EXPECT_EQ(work.sizes.counts.at(3).total, 0u);
-    // The zero-capacity queue actually overflowed: no size can meet that demand, so the retry is a terminal sizing
-    // refusal (graph::kUnmeetableDemand), never another replay of identical work.
     ctx.demands[id] = graph::kUnmeetableDemand;
     const auto again = instantiate(ctx);
     ASSERT_FALSE(again.instance);
