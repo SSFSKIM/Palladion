@@ -1659,6 +1659,70 @@ def test_a_group_members_clip_with_no_writer_record_is_unmapped_not_its_sole_mem
         s.to_wire()
 
 
+# -- M3's gate: the rows left open in M1, each pinned as it records today (C3's ruling of round 5) -------------------
+
+def _published(s):
+    """`s` recorded, then its samples played: the wire."""
+    samples = _forced_record(s)
+    bake.provide(s, samples)
+    with bake.forced(s):
+        return s.to_wire()
+
+
+@pytest.mark.parametrize("on", [False, True], ids=["switch off", "switch on"])
+def test_m3s_gate_a_presence_on_a_generated_tracker_is_recorded_unmapped_and_publishes(pld_ir, executed, monkeypatch,
+                                                                                    on):
+    """A dot whose `visible` is an expression of a tracker (`dot.visible = k.get_value() > 0.5`), faded in beside an
+    unrelated shift in a Parallel, read from another dot's updater: presence is written on the tracker the compile
+    generates for it (`presence_target`), whose node is no object's, so no edit of the scene's list names the write on
+    the Parallel's edge. Under the capture every read of it is recorded unmapped (`Receipts.unmapped`) with that
+    cause; the build publishes, the switch on as off (M3's gate row: a presence on a generated tracker)."""
+    from palladion.rate import linear
+    from palladion.timeline import Parallel
+
+    monkeypatch.setattr(ledger, "_SELF_CHECK", on)
+    k, dot, sq = P.ValueTracker(1.0, key="k"), P.Dot(), P.Square()
+    dot.node.key, sq.node.key = "dot", "sq"
+    dot.visible = k.get_value() > 0.5
+    body = Parallel(P.FadeIn(dot, run_time=1.0, rate_func=linear),
+                    sq.animate(run_time=1.0, rate_func=linear).shift(np.array([1.0, 0.0, 0.0])))
+    s, seen = _reading(dot, body, k, sq)
+    assert _published(s)
+    assert seen and all(seen), seen
+    if not on:
+        assert executed["receipts"] is None
+        return
+    unmapped = executed["receipts"].unmapped
+    assert unmapped and all(b.prop == "value" and b.node is not dot.node for b, _ in unmapped), unmapped
+    assert {c for _, cs in unmapped for c in cs} == {"no event of the stream executes its write at the begin"}, \
+        [(b.text(), cs) for b, cs in unmapped]
+
+
+@pytest.mark.parametrize("on", [False, True], ids=["switch off", "switch on"])
+def test_m3s_gate_a_foreground_only_edit_makes_no_binding_and_publishes(pld_ir, executed, monkeypatch, on):
+    """A dot put in the foreground and taken out of it (`add_foreground_mobject`, `remove_foreground_mobjects`: an edit
+    of the foreground list alone), then a fade-in of another dot, whose add re-appends the foreground, read from a third
+    dot's updater. No step of the stream edits the foreground alone (the SDK makes such an edit only on the scene, before
+    its timeline), and the dot is listed throughout, so its presence has no write and its reads are no served read:
+    none carries a binding, nothing is recorded unmapped, the edit log holds no entry of it, and the build publishes,
+    the switch on as off (M3's gate row: a foreground-only edit, which reaches no binding)."""
+    monkeypatch.setattr(ledger, "_SELF_CHECK", on)
+    dot, other = P.Dot(), P.Dot()
+    dot.node.key, other.node.key = "dot", "other"
+    s, seen = _reading(dot, P.FadeIn(other, run_time=1.0), dot)
+    s.add_foreground_mobject(dot)
+    s.remove_foreground_mobjects(dot)
+    assert _published(s)
+    assert seen and all(seen), seen
+    if not on:
+        assert executed["receipts"] is None
+        return
+    assert executed["receipts"].unmapped == []
+    assert not [b.text() for r in executed["receipts"].out for b in r.bindings if b.node is dot.node]
+    logged = [m for log in (executed["trace"].edits or {}).values() for _, m, _, _ in log]
+    assert not any(m is dot for m in logged), logged
+
+
 def _readded_moving_reads():
     """`test_bake_served._readded(apart=False)` with its reader reading the dot's `visible` only where `dt` is
     positive: a dot faded out (linear, one second), so removed in the fade's clean-up, added back at that frame, then
