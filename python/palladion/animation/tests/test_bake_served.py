@@ -706,7 +706,7 @@ def test_a_read_that_follows_what_a_step_writes_is_refused_and_its_remedy_builds
     # (the cause's own refusal and remedy: test_each_cause_is_refused_with_its_own_facts_and_remedy_and_..._builds)
     with bake.forced(s := make(True)), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .*value of "
                                                                             r"Tracker\['u'\], Tracker\['u'\] holds or "
-                                                                            r"is in what AnimationBuilder"):
+                                                                            r"is in what " + _animate("u", "set_value")):
         bake.record(s)
     _built(pld_ir, make(False), tmp_path)
 
@@ -984,6 +984,12 @@ _PLAYED = (r" holds or is in what {cls} at test_bake_served\.py:\d+ plays, a pla
            r"through\. No form of this read builds yet\.")
 
 
+def _animate(key: str, *methods: str) -> str:
+    """The refusals' name of an `.animate` play of the object keyed `key`: its chain as written, on the object as the
+    messages name it."""
+    return rf"\w+\['{key}'\]\.animate" + "".join(rf"\.{m}\(\.\.\.\)" for m in methods)
+
+
 def _played_message(what: str, receiver: str, cls: str) -> str:
     """The refusal of a read `what` of an object (`receiver` holds or is in what `cls` plays): the call, the read,
     the play that puts it outside the allow-list, and that no form builds."""
@@ -1110,8 +1116,8 @@ _SERVES_NO = "is a remover in a form this build serves no updater beside"
 def _morphing_message(updater: str, cls: str) -> str:
     """The per-scene refusal naming `updater` and the play `cls`: a morph, or a removal off the allow-list."""
     what = _SERVES_NO if cls in ("Uncreate", "FadeOut", "FadeIn", "_MyFadeOut") else "morphs an object"
-    return (r".*test_bake_served\.py:\d+: BAKE_UPDATER_BESIDE_MORPH: the updater " + updater +
-            r" at test_bake_served\.py:\d+ runs each frame in a scene where " + cls + r" at test_bake_served\.py:\d+ "
+    return (r".*test_bake_served\.py:\d+: BAKE_UPDATER_BESIDE_MORPH: the scene attaches the updater " + updater +
+            r" at test_bake_served\.py:\d+ and plays " + cls + r" at test_bake_served\.py:\d+, which "
             + what + r"\. Fix: No form of this updater builds yet in a scene that morphs an object or plays a remover "
             r"in a form this build serves no updater beside\.")
 
@@ -1151,7 +1157,7 @@ def _off_the_list(name):
         t = ValueTracker(0.0, key="t")
         s, _ = _reading(t, lambda x: float(x.get_value()), [Wait(1.0), t.animate(**lin).increment_value(1.0),
                                                             Wait(1.0)])
-        return s, r"value of Tracker\['t'\]", r"Tracker\['t'\]", "AnimationBuilder"
+        return s, r"value of Tracker\['t'\]", r"Tracker\['t'\]", _animate("t", "increment_value")
     if name == "a fade in with a shift":
         (a,) = _dots(0.0)
         s, _ = _reading(a, lambda x: bool(x.visible), [Wait(1.0), FadeIn(a, shift=[1.0, 0.0, 0.0], **lin), Wait(1.0)],
@@ -1260,12 +1266,13 @@ def test_a_read_through_a_fade_in_is_served_and_matches_the_release(pld_ir, tmp_
         assert ours == pytest.approx((c["present"], c["fill"], c["stroke"]), abs=1e-12), (k, ours, c)
 
 
-def _fade_default(fade_in: bool):
+def _fade_default(fade_in: bool, cls=None):
     """tests/parity/goldens/m1b_served_release_fade_smooth.jsonl's scenes: the fade_in scene, or the square on the
-    scene from the start faded out, each at the fade's default rate (smooth)."""
+    scene from the start faded out, each at the fade's default rate (smooth); `cls`: another class in the square's
+    place (m1b_served_release_edges.jsonl's dot rows)."""
     from palladion import FadeIn, FadeOut, Square
 
-    a, m = Square().set_fill(opacity=0.5), Dot()
+    a, m = (cls or Square)().set_fill(opacity=0.5), Dot()
     a.node.key, m.node.key = "a", "m"
     seen = []
 
@@ -1287,6 +1294,19 @@ def test_a_read_through_a_fade_at_its_default_rate_is_served_and_matches_the_rel
     _built(pld_ir, s, tmp_path)
     rows = {r["scene"]: r["calls"] for r in _release_rows("m1b_served_release_fade_smooth.jsonl")}
     row = rows["fade_in_smooth" if fade_in else "fade_out_smooth"]
+    assert len(seen) == len(row)
+    for k, (ours, c) in enumerate(zip(seen, row, strict=True)):
+        assert ours == pytest.approx((c["present"], c["fill"], c["stroke"]), abs=1e-12), (k, ours, c)
+
+
+@pytest.mark.parametrize("fade_in", [True, False], ids=["fade_in_dot_smooth", "fade_out_dot_smooth"])
+def test_a_read_through_a_fade_of_a_dot_at_its_default_rate_is_served_and_matches_the_release(pld_ir, tmp_path,
+                                                                                              fade_in):
+    """The rows of a dot faded at the default rate (m1b_served_release_edges.jsonl): whether it shows, and its paint,
+    read at every call, as the release reads them."""
+    s, seen = _fade_default(fade_in, Dot)
+    _built(pld_ir, s, tmp_path)
+    row = _edge_row("fade_in_dot_smooth" if fade_in else "fade_out_dot_smooth")["calls"]
     assert len(seen) == len(row)
     for k, (ours, c) in enumerate(zip(seen, row, strict=True)):
         assert ours == pytest.approx((c["present"], c["fill"], c["stroke"]), abs=1e-12), (k, ours, c)
@@ -1535,16 +1555,14 @@ def _fade(group: bool, apart: bool = False, stroke: bool = False):
     """A square whose fill is set to 0.5 and which then fades out (alone, or as the member of an object that holds
     it and that the fade takes; `apart`: a one-frame wait between the two), while another object's updater reads its
     fill and stroke opacity (`stroke`: its stroke opacity alone)."""
-    from palladion import FadeOut, Square, VMobject
+    from palladion import FadeOut, Square, VGroup
     from palladion.rate import linear
 
     a = Square().set_fill(opacity=1.0)
     a.node.key = "a"
     subject = a
-    if group:
-        subject = VMobject()
-        subject.add(a)
-        subject.node.key = "holder"
+    if group:  # as the release's row plays it (fade_group_apart): a VGroup of the square, a grouping with no node
+        subject = VGroup(a)
     m = Dot()
     m.node.key = "m"
     seen = []
@@ -1631,8 +1649,9 @@ def test_a_read_whose_value_follows_what_a_play_outside_the_allow_list_plays_is_
     s = _scene(t, u, m, timeline=Sequential(Wait(0.5), t.animate(run_time=0.5).increment_value(1.0), Wait(0.5)))
     with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
-    assert re.fullmatch(_played_message(r"value of Tracker\['u'\]", r"its value follows value of Tracker\['t'\], "
-                                        r"and Tracker\['t'\]", "AnimationBuilder"), str(e.value), re.S), str(e.value)
+    want = _played_message(r"value of Tracker\['u'\]", r"its value follows value of Tracker\['t'\], and Tracker\['t'\]",
+                           _animate("t", "increment_value"))
+    assert re.fullmatch(want, str(e.value), re.S), str(e.value)
 
 
 def test_an_entry_of_the_allow_list_with_another_classs_presence_is_off_it():
@@ -1663,11 +1682,13 @@ def _departures():
     lin = {"run_time": 1.0, "rate_func": linear}
     fade_in, removal, cloud = "m1b_served_release_fade_in.jsonl (linear)", "removal (linear)", "m1b_cloud.jsonl"
     fill, shift = "m1b_served_release_fade_apart.jsonl's set_fill (linear)", "m1b_v13_shift_separated.jsonl (smooth)"
-    served = [Add(a), FadeIn(sq, **lin), FadeOut(a, **lin), FadeIn(sq, run_time=1.0), FadeOut(a, run_time=1.0),
-              FadeOut(sq, **lin), FadeOut(holder, **lin),
+    served = [Add(a), FadeIn(sq, **lin), FadeOut(a, **lin), FadeIn(sq, run_time=1.0), FadeOut(sq, run_time=1.0),
+              FadeOut(sq, **lin), FadeOut(VGroup(Square()), **lin),
               t.animate(run_time=1.0).set_value(1.0),
               t.animate(**lin).set_value(2.0), sq.animate(**lin).set_fill(opacity=0.5),
-              a.animate(run_time=0.3).shift(C.RIGHT)]
+              a.animate(run_time=0.3).shift(C.RIGHT), Dot().animate(**lin).set_fill(opacity=0.2),
+              Dot().animate(run_time=1.0).set_fill(opacity=0.2), FadeOut(Dot(), run_time=1.0), FadeIn(Dot(), run_time=1.0),
+              Square().animate(run_time=0.3).shift(C.RIGHT)]
     refused = [
         (FadeIn(sq, run_time=1.0, rate_func=there_and_back), fade_in),
         (FadeIn(sq, reverse_rate_function=True, **lin), fade_in),
@@ -1688,15 +1709,15 @@ def _departures():
         (sq.animate(**lin).set_fill("#ff0000", opacity=0.5), fill),
         (a.animate(run_time=0.3, rate_func=linear).shift(C.RIGHT), shift),
         (a.animate(run_time=0.3, suspend_mobject_updating=False).shift(C.RIGHT), shift),
-        # subjects no record exercises (each record's are in `bake._PROVED`)
+        # forms no single record has (its subject, or its subject with its rate)
         (Add(sq), "presence: a Dot"),
-        (FadeOut(Circle(), **lin), removal + ": a Dot, a Square, a VMobject holding a Square"),
-        (FadeOut(VGroup(Square()), **lin), "fade_group_apart: a VMobject holding a Square, not a VGroup"),
-        (FadeOut(holder_circle, **lin), "fade_group_apart: its member a Square"),
+        (FadeOut(Circle(), **lin), removal + ": a Dot, a Square, a VGroup holding a Square"),
+        (FadeOut(holder, **lin), "fade_group_apart: a VGroup holding a Square, not a VMobject"),
+        (FadeOut(holder_circle, **lin), "fade_group_apart: a VGroup holding a Square"),
         (FadeOut(a, sq, **lin), removal + ": one subject"),
         (FadeIn(a, **lin), fade_in + ": a Square"),
         (t.animate(run_time=1.0).shift(C.RIGHT), shift + ": a Dot, not a tracker (Manim keeps its value in its point)"),
-        (sq.animate(run_time=0.3).shift(C.RIGHT), shift + ": a Dot"),
+        (Circle().animate(run_time=0.3).shift(C.RIGHT), shift + ": a Dot or a Square"),
         (Circle().animate(**lin).set_fill(opacity=0.5), fill + ": a Square"),
     ]
     return served, refused
@@ -1722,13 +1743,181 @@ def test_a_shift_of_a_tracker_is_off_the_allow_list_and_a_read_of_it_is_refused(
                     [t.animate.set_value(1.0), Wait(0.5), t.animate(run_time=0.3).shift(C.RIGHT), Wait(0.5)])
     with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
-    assert re.fullmatch(_played_message(r"value of Tracker\['t'\]", r"Tracker\['t'\]", "AnimationBuilder"),
+    assert re.fullmatch(_played_message(r"value of Tracker\['t'\]", r"Tracker\['t'\]", _animate("t", "shift")),
                         str(e.value), re.S), str(e.value)
 
 
+def test_a_shift_of_a_tracker_never_set_is_refused_though_the_package_holds_no_clip_of_its_value(pld_ir):
+    """Manim moves a tracker's value with its point, so a tracker at 1 shifted right reads 2 at the shift's end;
+    this build's shift writes the tracker's translation, and its value has no clip, so the read would be the
+    constant 1. Every read of an object a play off the allow-list touches is refused by name, a constant one
+    included, not only a served one (C3's ruling)."""
+    from palladion.theme import constants as C
+
+    t = ValueTracker(1.0, key="t")
+    s, _ = _reading(t, lambda x: float(x.get_value()), [t.animate(run_time=0.3).shift(C.RIGHT), Wait(0.5)])
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(_played_message(r"value of Tracker\['t'\]", r"Tracker\['t'\]", _animate("t", "shift")),
+                        str(e.value), re.S), str(e.value)
+
+
+def test_every_admission_traces_to_a_record_a_golden_row_ran():
+    """Each play the list admits is admitted by one record: a `plays` entry of a row of one of the goldens
+    (`bake._RECORD_FILES`), as the release ran that row (tests/parity/generators/_ce_plays.py)."""
+    served, _ = _departures()
+    for play in served:
+        f, row, rec = bake._admitting(play)
+        assert f in bake._RECORD_FILES
+        assert any(r.get("scene", "counts") == row and rec in r.get("plays", ()) for r in _release_rows(f)), \
+            (play, f, row)
+
+
+def test_a_fade_out_of_a_group_is_admitted_as_its_row_ran_it_and_a_pairing_no_row_ran_is_not():
+    """fade_group's row plays FadeOut(VGroup(a)), a VGroup of a square: that form is admitted. A FadeOut of a dot at
+    the default rate (smooth) is admitted only by fade_out_dot_smooth's row: without it, the rows that run a dot
+    (linear) and those that run the default rate (a square) admit no such pairing."""
+    from palladion import FadeOut, Square, VGroup
+    from palladion.rate import linear
+
+    _, row, rec = bake._admitting(FadeOut(VGroup(Square()), run_time=1.0, rate_func=linear))
+    assert row in ("fade_group", "fade_group_apart") and rec["subjects"] == [["VGroup", [["Square", []]]]]
+    play = FadeOut(Dot(), run_time=1.0)
+    assert bake._admitting(play)[1] == "fade_out_dot_smooth"
+    others = [r for r in bake._records() if r[1] != "fade_out_dot_smooth"]
+    assert bake._admitting(play, others) is None
+    assert bake._admitting(FadeOut(Dot(), run_time=1.0, rate_func=linear), others) is not None
+    assert bake._admitting(FadeOut(Square(), run_time=1.0), others) is not None
+
+
+def test_a_record_whose_row_is_deleted_stops_admitting():
+    from palladion import FadeOut, Square
+
+    play = FadeOut(Square(), run_time=1.0)  # fade_out_smooth's form, and only its row's
+    records = bake._records()
+    assert bake._admitting(play, records)[1] == "fade_out_smooth"
+    assert bake._admitting(play, [r for r in records if r[1] != "fade_out_smooth"]) is None
+
+
+def test_each_name_of_the_table_is_one_the_release_ran_and_resolves_one_to_one():
+    """Each CE name of `bake._names()` is one a record uses (the release ran it, so it resolves on its side), each
+    resolves to an object here, and no two names of a kind share one."""
+    used = {k: set() for k in ("play", "call", "class", "rate", "method")}
+
+    def classes(shape):
+        used["class"].add(shape[0])
+        for m in shape[1]:
+            classes(m)
+
+    for _, _, rec in bake._records():
+        if "play" in rec:
+            used["play"].add(rec["play"])
+            used["rate"].add(rec["rate_func"])
+        else:
+            used["call"].add(rec["call"])
+        for shape in rec["subjects"]:
+            classes(shape)
+        used["method"].update(m[0] for m in rec.get("methods", ()))
+    for kind, table in bake._names().items():
+        assert set(table) <= used[kind], (kind, set(table) - used[kind])
+        assert all(o is not None for o in table.values()) and len({id(o) for o in table.values()}) == len(table)
+    assert all(fn.__name__ == name for name, fn in bake._names()["method"].items())
+
+
+def test_the_reference_forms_of_the_two_calls_are_pinned():
+    """The parameters a record's call outside any play stands for here (`bake._references`): a change to `Add`'s
+    own or to `.animate(run_time=0)`'s fails here, and does not widen what is admitted unseen."""
+    from palladion.rate import smooth
+
+    common = {"run_time": ("fixed", 0.0), "rate_func": smooth, "lag_ratio": 0.0, "reverse_rate_function": False}
+    assert bake._references() == {
+        "Scene.add": {**common, "suspend_mobject_updating": False, "flags": (True, False)},
+        "ValueTracker.set_value": {**common, "suspend_mobject_updating": True, "flags": (False, False)}}
+
+
+def _edge_row(scene: str) -> dict:
+    return next(r for r in _release_rows("m1b_served_release_edges.jsonl") if r["scene"] == scene)
+
+
+@pytest.mark.parametrize("scene", ["set_fill_zero", "set_fill_one", "set_fill_dot_linear", "set_fill_dot_smooth",
+                                   "set_fill_dot_zero", "set_fill_dot_one"])
+def test_a_set_fill_at_an_edge_of_its_range_reads_what_the_release_reads(pld_ir, tmp_path, scene):
+    """`bake._GENERALISED`'s opacity range at its edges, and set_fill of a dot as the suite plays it: a square's or a
+    dot's fill and stroke opacity at each call through a set_fill from 0.5 (to 0, to 1, or to 0.2 at either rate)
+    are the release's."""
+    from palladion import Square
+    from palladion.rate import linear
+
+    row = _edge_row(scene)
+    play = next(p for p in row["plays"] if p.get("methods"))
+    opacity, cls = play["methods"][0][2]["opacity"], {"Square": Square, "Dot": Dot}[play["subjects"][0][0]]
+    rate = {"rate_func": linear} if play["rate_func"] == "linear" else {}
+    a = cls().set_fill(opacity=0.5)
+    a.node.key = "a"
+    m = Dot()
+    m.node.key = "m"
+    seen = []
+
+    def look(mob, dt):
+        seen.append((float(a.get_fill_opacity()), float(a.get_stroke_opacity())))
+        mob.set_x(0.0)
+
+    m.add_updater(look)
+    play = a.animate(run_time=1.0, **rate).set_fill(opacity=opacity)
+    assert bake._served_play(play)
+    _built(pld_ir, _scene(a, m, timeline=Sequential(play, Wait(0.5))), tmp_path)
+    assert len(seen) == len(row["calls"])
+    for k, (ours, c) in enumerate(zip(seen, row["calls"], strict=True)):
+        assert ours == pytest.approx((c["fill"], c["stroke"]), abs=1e-12), (k, ours, c)
+
+
+@pytest.mark.parametrize("scene", ["set_value_zero", "set_value_negative", "set_value_large"])
+def test_a_set_value_at_an_edge_of_its_range_reads_what_the_release_reads(pld_ir, tmp_path, scene):
+    """`bake._GENERALISED`'s target range at its edges: a tracker's value at each call through a set_value (the
+    default rate) to 0, to -3 and to 1e6 is the release's."""
+    row = _edge_row(scene)
+    target = row["plays"][1]["methods"][0][1][0]
+    t = ValueTracker(row["calls"][0]["value"], key="t")
+    m = Dot()
+    m.node.key = "m"
+    seen = []
+
+    def look(mob, dt):
+        seen.append(float(t.get_value()))
+        mob.set_x(0.0)
+
+    m.add_updater(look)
+    play = t.animate(run_time=1.0).set_value(target)
+    assert bake._served_play(play)
+    _built(pld_ir, _scene(t, m, timeline=Sequential(play, Wait(0.5))), tmp_path)
+    assert len(seen) == len(row["calls"])
+    for k, (ours, c) in enumerate(zip(seen, row["calls"], strict=True)):
+        assert ours == pytest.approx(c["value"], rel=1e-12, abs=1e-12), (k, ours, c)
+
+
+def test_the_shift_record_runs_the_scene_of_v13s_golden_and_reads_the_same():
+    """The shift's record is m1b_served_release_edges.jsonl's shift_separated row, the scene of
+    m1b_v13_shift_separated.jsonl (which the shift tests compare with): the two runs read the same x at each call."""
+    mine = _edge_row("shift_separated")
+    assert [c["x"] for c in mine["calls"]] == _release_rows("m1b_v13_shift_separated.jsonl")[0]["calls"]
+
+
+def test_the_release_values_held_here_are_the_rows_goldens():
+    """The RELEASE_ values this file holds are m1b_served_release_rows.jsonl's, whose rows' plays are records."""
+    rows = {r["scene"]: r["calls"] for r in _release_rows("m1b_served_release_rows.jsonl")}
+    assert [c["present"] for c in rows["presence"]] == RELEASE_PRESENCE
+    assert [c["present"] for c in rows["removal"]] == RELEASE_REMOVAL
+    assert [c["present"] for c in rows["readded_apart"]] == RELEASE_READDED_APART
+    assert [c["u"] for c in rows["between_frozen"]] == RELEASE_BETWEEN_FROZEN
+    assert [c["u"] for c in rows["time_left"] if c["in"] != "do"] == RELEASE_TIME_LEFT_U
+    assert [c["u"] for c in rows["time_left"] if c["in"] == "do"] == [RELEASE_TIME_LEFT_DO]
+    assert [c["u"] for c in rows["time_left_mul"] if c["in"] != "do"] == RELEASE_TIME_LEFT_MUL
+    assert [(c["fill"], c["stroke"]) for c in rows["fade"]] == RELEASE_FADE
+
+
 def test_a_play_is_on_the_allow_list_only_with_every_parameter_its_record_pins():
-    """One check for the whole list (`bake._PROVED`): an entry admits a play only where its class, by identity, and
-    every parameter it takes are within what the release record behind the entry pins. Each record's own form is
+    """One check for the whole list (`bake._admitting`): a play is admitted only where one release record has its
+    whole form, each value generalised only as `bake._GENERALISED` declares. Each record's own form is
     served; each departure, from the record named beside it, is off the list (a fade in at there_and_back ends
     transparent in Manim's paint, where this build would leave the opacity it multiplies by at 0)."""
     served, refused = _departures()
@@ -1804,15 +1993,13 @@ def _two_plays_one_line(parallel: bool):
     """A square whose fill animates to 0.5 while the object holding it fades out, both linear over one second: one
     after the other on one line (the fill ending at frame 10 as the fade begins), or as two branches of a `Parallel`
     that is a root child (both beginning at frame 5); another object's updater reads the square's stroke opacity."""
-    from palladion import FadeOut, Square, VMobject
+    from palladion import FadeOut, Square, VGroup
     from palladion.rate import linear
     from palladion.timeline import Parallel
 
     a = Square().set_fill(opacity=1.0)
     a.node.key = "a"
-    holder = VMobject()
-    holder.add(a)
-    holder.node.key = "holder"
+    holder = VGroup(a)
     lin = {"run_time": 1.0, "rate_func": linear}
     if parallel:  # Manim's clock draws no object two animations of one play write: the default clock, after a wait
         tl = Sequential(Wait(0.5), Parallel(a.animate(**lin).set_fill(opacity=0.5), FadeOut(holder, **lin)), Wait(0.5))
@@ -1963,7 +2150,7 @@ def test_each_cause_is_refused_with_its_own_facts_and_remedy_and_the_remedy_buil
 
 _FIX = re.escape(" Fix: Apply the one remedy the message gives: it is chosen by what the value read depends on (an "
                  "animated box or position, time, a value an updater writes, a runtime input, or where the call stands "
-                 "against a change of the value).")
+                 "against a change of the value). Where the message says no form of this builds yet, none does.")
 _CAUSE_TEXT = {
     "runtime": (r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: .*reads value of Tracker\['u'\], its value follows "
                 r"a runtime input, which a step is not given as a number\. Give "

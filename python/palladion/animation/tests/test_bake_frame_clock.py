@@ -41,6 +41,11 @@ MERGED = (r"BAKE_LIVE_OBJECT_WRITE: the updater \w+ writes translation of (Dot|S
 BUILDERS = r"are two \.animate builders of Square in the play"
 NESTING = r"holds the Succession at .*: this build does not yet draw this nesting under Manim's frame clock"
 
+# A read of an object a play no release row runs touches (here a shift of a square that holds another), refused
+# before anything else (C3's ruling on the allow-list's reach).
+PLAYED = (r"holds or is in what \w+(\['\w+'\])?\.animate\.shift\(\.\.\.\) at test_schedule_golden\.py:\d+ plays, a play "
+          r"this build serves no read through")
+
 # What stops each case the bake does not build yet, by the stage that lifts it.
 REFUSED = {
     # updater_calls.json rows 1 (dt-faded-out) and 3 (static after FadeOut)
@@ -51,7 +56,7 @@ REFUSED = {
        for k in ("without", "with") for n in ("wait", "FadeIn")},
     "attach set_x where the ending play shifts x: dt": READ.replace(r"\w+", "set_x"),
     "attach set_x where the ending play shifts x: no dt": READ.replace(r"\w+", "set_x"),
-    # Rows 7 (animated while suspended) and 10 (single .animate, two or three levels).
+    "suspend and resume a two-level holder between plays: the holder animated while suspended": PLAYED,
     "resume_counts: AnimationGroup(P.animate.shift, C.animate.shift), P the parent of C": GROUP,
     "resume_counts: Succession(P.animate.shift(RIGHT), P.animate.shift(UP)), each 0.1 s": BUILDERS,
     # Row 10 also covers non-suspending and plain-before-dt shifts.
@@ -61,9 +66,9 @@ REFUSED = {
 }
 
 
-def test_the_table_names_13_golden_cases():
+def test_the_table_names_14_golden_cases():
     names = [n for n, _, _ in BUILDS]
-    assert len(names) == 47 and set(REFUSED) <= set(names) and len(REFUSED) == 13
+    assert len(names) == 47 and set(REFUSED) <= set(names) and len(REFUSED) == 14
 
 
 @pytest.fixture

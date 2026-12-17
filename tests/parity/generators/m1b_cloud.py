@@ -6,7 +6,9 @@ test: <venv>/bin/python -I tests/parity/generators/m1b_cloud.py [OUT.jsonl [EXTR
 tests/parity/goldens/m1b_cloud.jsonl (whose first line, its provenance, is added by hand: the release, this path
 and the run's sha256). With EXTRA_WAIT (seconds; m1b_cloud_wait065.jsonl is 0.65), one more wait of that length
 closes the timeline: a length that is not a whole number of frames, whose count tells a played wait
-(len(arange(0, d, 1/fps))) from a frozen one (int(d*fps))."""
+(len(arange(0, d, 1/fps))) from a frozen one (int(d*fps)). The last line, the counts, also holds `plays`: what the
+release played and called as it ran the scene, read off its own objects (tests/parity/generators/_ce_plays.py),
+records the served-read admission is derived from."""
 
 import json
 import sys
@@ -16,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "python" / "palladion" / "animation" / "tests" / "m1b"))
 
 import cloud_common as K  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _ce_plays import recording  # noqa: E402
 from manim import Dot, Scene, ValueTracker, VGroup, config  # noqa: E402
 
 OUT = open(sys.argv[1] if len(sys.argv) > 1 else ROOT / "tests" / "parity" / "goldens" / "m1b_cloud.jsonl", "w")
@@ -58,7 +62,7 @@ class Cloud(Scene):
             k0 = k[0]
             fn()
             marks.append({"item": what, "frames": k[0] - k0})
-        OUT.write(json.dumps({"counts": marks}) + "\n")
+        OUT.write(json.dumps({"counts": marks, "plays": self.plays}) + "\n")
 
 
 if __name__ == "__main__":
@@ -67,5 +71,7 @@ if __name__ == "__main__":
     config.verbosity = "ERROR"
     config.progress_bar = "none"
     config.frame_rate = K.FPS
-    Cloud().render()
+    scene = Cloud()
+    with recording(scene) as scene.plays:
+        scene.render()
     OUT.close()
