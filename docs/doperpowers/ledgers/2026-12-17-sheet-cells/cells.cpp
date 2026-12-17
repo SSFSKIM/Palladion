@@ -305,6 +305,7 @@ void sheet(Size a,U frames,U n,U cols,Route policy){
         <<" restoreRGBA "<<restored<<" writerInput "<<stores<<" gpuOnlyConsumerRGBA "<<fullOnGPU
         <<" gpuLoads "<<gpuReads<<" cpuBoxTaps "<<cpuTaps<<" lateDeclineExtra "<<late<<endl;
 }
+#ifndef SHEET_OWNER
 int main(){
     failures();limits();
     for(U w=1;w<=37;w++)for(U h=1;h<=19;h++)for(U cw=8;cw<=41;cw++){
@@ -330,3 +331,4 @@ int main(){
     sheet({160,90,480},1,12,4,Cells);
     cout<<"OK"<<endl;
 }
+#endif
