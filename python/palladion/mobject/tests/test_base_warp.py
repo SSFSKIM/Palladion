@@ -17,7 +17,7 @@ from palladion.mobject import InWorld, RecordedBoxes, VGroup, VMobject, using_me
 from palladion.mobject.frame import frame_of
 from palladion.tex import MathTex
 from palladion.theme import ORIGIN, OUT, RED, RIGHT, UP
-from palladion.timeline import Scene
+from palladion.timeline import Scene, Sequential
 
 BOXES = RecordedBoxes({"a+b": (0.0, -0.25, 2.0, 0.75)})
 
@@ -244,11 +244,20 @@ def test_a_view_refuses_the_edit_naming_its_base_form(boxes) -> None:
     eq = MathTex("a+b")
     with pytest.raises(NotImplementedError, match=r"under `\.animate`.*make_smooth\(\) before the timeline"):
         eq.animate.shift(RIGHT).make_smooth()
-    with pytest.raises(NotImplementedError, match=r"under `\.animate`.*apply_function\(\.\.\.\) before the timeline"):
+    # Manim's `.animate.apply_function(f)` is ApplyPointwiseFunction's animation, named with the
+    # builder's arguments, before the outline's own refusal; the form named builds.
+    with pytest.raises(NotImplementedError, match=r"MANIM_FORM_UNSUPPORTED: `\.animate\.apply_function\(f\)` of "
+                                                  r"<MathTex>.*Write `ApplyPointwiseFunction\(f, mob, run_time=1\)`"):
         eq.animate.apply_function(bend)
     with pytest.raises(TypeError, match=r"`\.live`.*make_smooth\(\) before the timeline"):
         eq.live.make_smooth()
     assert "_base_warp" not in eq.__dict__
+    from palladion.animation import ApplyPointwiseFunction
+
+    scene = Scene(fps=30)
+    scene.add(eq)
+    scene.timeline = Sequential(ApplyPointwiseFunction(bend, eq, run_time=1))
+    scene.to_wire()
 
 
 # -- reads after the edit -------------------------------------------------------------------

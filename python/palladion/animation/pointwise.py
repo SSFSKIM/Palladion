@@ -61,8 +61,8 @@ from palladion.rate import smooth
 
 from ._base import ManimAnimation
 from ._complex import Traced, traced_complex
-from ._warp import (Z, bind, captured, check_depth, keeps_z, live_reads, point_map, reads, receiver_smooths, warped,
-                    zero)
+from ._warp import (WarpRefused, Z, affine_map, bind, captured, check_depth, keeps_z, live_reads, point_map, reads,
+                    receiver_smooths, smoothing_keeps, warped, zero)
 from .recorded import Recorded
 from .reveal import refuse_lagged_glyphs
 
@@ -173,6 +173,23 @@ def path_map(image, path_arc, sign) -> tuple:
     return X.where(near, straight[0], arc[0]), X.where(near, straight[1], arc[1])
 
 
+def number_text(x) -> str:
+    """`x` as a remedy writes it, exactly: an integer bare, else the float's repr (which
+    reads back to the same float)."""
+    f = float(x)
+    return str(int(f)) if f.is_integer() else repr(f)
+
+
+def rate_name(rate) -> str | None:
+    """The name an author writes for `rate`: one of `palladion.rate`'s functions by its
+    name, else None (a lambda, or a function made by another: the remedy says to pass the
+    same function)."""
+    import palladion.rate as R
+
+    name = getattr(rate, "__name__", None)
+    return name if isinstance(name, str) and name.isidentifier() and getattr(R, name, None) is rate else None
+
+
 class _PointwiseWarp(ManimAnimation):
     """A `Transform` to the subject's image under a function, as a warp of each drawn
     member: its map is the subclass's `_image` (two expressions of params 0 and 1) on
@@ -206,15 +223,47 @@ class _PointwiseWarp(ManimAnimation):
         # Manim's drawn members, in its order: the units a lag staggers. A member that
         # smooths its handles after a function is refused (the module's docstring).
         what = type(self).__name__
-        if receiver_smooths(self.mobject, what, affine=self._affine):
-            raise NotImplementedError(
+        if receiver_smooths(self.mobject, what, affine=self._affine, site=self.site) and not (
+                self._affine and smoothing_keeps(self.mobject.family_members_with_points())):
+            args, note = self._remedy_args()
+            raise WarpRefused(
+                "MANIM_FORM_UNSUPPORTED",
                 f"{what}: {self.mobject!r} smooths its handles after applying a function "
-                "(make_smooth_after_applying_functions), so Manim moves its family's handles toward the smoothed "
-                "target's, which no map of each point gives; the same frames come from ReplacementTransform(subject, "
-                "subject.copy().apply_function(f))")
+                "(make_smooth_after_applying_functions), and smoothing changes them (a corner, a curve, a glyph), so "
+                "Manim moves its family's handles toward the smoothed target's, which no map of each point gives. "
+                "The same frames come from a morph to a copy mapped and smoothed as Manim's target is: "
+                f"`target = mob.copy()`, then `VGroup(*target.family_members_with_points()).{self._remedy_map()}"
+                f".make_smooth()`, then `ReplacementTransform(mob, target, {args})` in its place (mob being "
+                f"{self.mobject!r}; later reads read `target`{note}). The copy is of mob as authored, where Manim "
+                "copies it when the animation begins: where the timeline changed mob before this animation, make "
+                "the same changes on the copy before mapping it (after `mob.animate.shift(v)`, "
+                "`target = mob.copy().shift(v)`)", *self.site)
         members = warped(self, self.mobject.family_members_with_points())
         self.__dict__["_staggered"] = members
         return members
+
+    def _remedy_map(self) -> str:
+        """The map, as the call that applies it to a copy's members (the smoothing refusal)."""
+        return "apply_function(f)"
+
+    def _remedy_args(self) -> tuple[str, str]:
+        """This animation's arguments as `ReplacementTransform` takes them, and a note for
+        what the text cannot spell: its run time (exactly: `2/3` stays 20 frames on Manim's
+        clock), and its rate function, lag, reversal and arc (signed about OUT) where they
+        are not the defaults."""
+        given, note = [f"run_time={number_text(self.run_time)}"], ""
+        if self.rate_func is not smooth:
+            name = rate_name(self.rate_func)
+            given.append(f"rate_func={name or 'rate_func'}")
+            if name is None:
+                note = f", rate_func being the rate function given to {type(self).__name__}"
+        if self.lag_ratio:
+            given.append(f"lag_ratio={number_text(self.lag_ratio)}")
+        if self.reverse_rate_function:
+            given.append("reverse_rate_function=True")
+        if not isinstance(self.path_arc, X.Expr) and abs(self.path_arc) >= STRAIGHT_PATH_THRESHOLD:
+            given.append(f"path_arc={float(self.path_arc) * float(self._sign)!r}")
+        return ", ".join(given), note
 
     _affine = False  # whether every map of the class is affine (`receiver_smooths`)
     _plane_only = False  # whether the map keeps z only on z = 0 (`_warp.keeps_z`)
@@ -248,6 +297,8 @@ class ApplyPointwiseFunction(_PointwiseWarp):
         super().__init__(mobject, run_time=run_time, **kwargs)
         self.function = function
         self._image, self._plane_only = traced_point_map(function, type(self).__name__)
+        # An affine map (a matrix written as a function): Manim's handles agree carried or as points.
+        self._affine = affine_map(self._image)
 
 
 class ApplyComplexFunction(_PointwiseWarp):
@@ -265,6 +316,10 @@ class ApplyComplexFunction(_PointwiseWarp):
             self._image = traced_complex(function, Traced(_X, _Y))
         except Exception as e:
             raise _refused(what, e) from e
+        self._affine = affine_map(self._image)  # `a * z + b`
+
+    def _remedy_map(self) -> str:
+        return "apply_complex_function(f)"
 
 
 class ApplyMatrix(ApplyPointwiseFunction):
@@ -291,6 +346,16 @@ class ApplyMatrix(ApplyPointwiseFunction):
             return [sum(_terms(v, m[r])) + a[r] for r in (0, 1)] + [z]
 
         super().__init__(func, mobject, **kwargs)
+        self._affine = True
+
+    def _remedy_map(self) -> str:
+        # Manim's ApplyMatrix is ApplyPointwiseFunction of the matrix's map, so its target is
+        # `apply_function`'s of that map, smoothed: written with the matrix's numbers
+        if self.matrix.dtype == object or self.about_point.dtype == object:
+            return "apply_function(lambda p: np.dot(p - about_point, matrix3x3.T) + about_point)"
+        m = "[" + ", ".join("[" + ", ".join(number_text(v) for v in row) + "]" for row in self.matrix) + "]"
+        a = "[" + ", ".join(number_text(v) for v in self.about_point) + "]"
+        return f"apply_function(lambda p: np.dot(p - np.array({a}), np.array({m}).T) + np.array({a}))"
 
     @staticmethod
     def initialize_matrix(matrix) -> np.ndarray:

@@ -7,6 +7,10 @@ short original timelines. Both are 60 Hz and both edits change about
 a quarter of their positions. Repetition on those inputs can resolve a
 local decision but cannot estimate variation between productions.
 
+The [next day's 30 Hz results](screen30/README.md#results-2026-12-16)
+extend that evidence to four original timelines and test two forecasts.
+The counts below describe the initial campaign only.
+
 ## Count the inputs, not the outputs
 
 On a second NVIDIA L4, [vertex_form](delivery.md) contributed 8

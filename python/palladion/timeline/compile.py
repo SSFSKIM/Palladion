@@ -41,17 +41,24 @@ from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
 from palladion.core.nodes import FromCurrent
 from palladion.core import timing as T
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
-from .composition import AnimationGroup, Succession, _finish_of
+from .composition import AnimationGroup, Succession, _finish_of, _written
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import owners
 from . import solve
 from .presence import PresenceMixin, _Event, _name
+from .presence import _site as _item_site
 
 INT64_MAX = T.INT64_MAX
+
+
+class SuccessionClockRefused(DiagnosticError, TypeError):
+    """A member that is not a value of its progress in a Succession whose clock maps its
+    members' time (MANIM_FORM_UNSUPPORTED), at the group's line."""
 
 
 class _Rollback(BaseException):
@@ -551,6 +558,14 @@ class Compiler(PresenceMixin):
 
     # -- the compile ---------------------------------------------------------------------
     def compile(self) -> None:
+        from palladion.mobject import plain_reads
+
+        with plain_reads.Off():  # the compile's own reads, and the author's code it runs, are not the author's script
+            self._compile()
+
+    def _compile(self) -> None:
+        from palladion.mobject import plain_reads
+
         root = self.root_item
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.turners: dict[int, list] = {}  # node id -> the animations that turn it
@@ -635,6 +650,7 @@ class Compiler(PresenceMixin):
         self._hooks("_check")
         if "lens" in self.__dict__:
             self.lens.restore_operands()
+        plain_reads.check(self)  # every clip written: the plain reads an animation made before them moves
         self._check_following()
         from palladion.mobject import constant_points
 
@@ -1269,7 +1285,8 @@ class Compiler(PresenceMixin):
                 if any(id(w) in mine for w in ws) and nid in self.touched:
                     nodes.setdefault(nid, self.touched[nid][0])
             for n in list(nodes.values()):
-                if any(p != "z_index" for p in _followed(n)):
+                # a path's points count where what they read may move during the item (else no warp holds them)
+                if any(p != "z_index" and (p != "geometry" or self._moves_during(n, a)) for p in _followed(n)):
                     self._refuse_short(
                         a, child, f"what {_name(n)} follows and {type(a).__name__} does not write would follow "
                                   f"again from {type(a).__name__}'s end, while what it writes holds",
@@ -1819,11 +1836,15 @@ class Compiler(PresenceMixin):
                 if manim:
                     raise TypeError(f"{type(a).__name__} in {name}: {window(k, a)}, and its motion is not a value of "
                                     f"its progress, so the group's clock cannot be applied to it. {default_clock}.")
-                raise TypeError(f"{type(a).__name__} in a Succession that maps its members' time (a rate function "
-                                "other than linear, a run time of its own, a lag_ratio below 1, or members that are "
-                                "not whole frames): "
-                                "its motion is not a value of its progress, so the group's clock cannot be applied: "
-                                "write the members in a Sequential")
+                members_text = ", ".join(_written(m) for m in members)
+                raise SuccessionClockRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{type(a).__name__} in a Succession that maps its members' time (a rate function other than "
+                    "linear, a run time of its own, a lag_ratio below 1, or members that are not whole frames): its "
+                    "motion is not a value of its progress, so the group's clock cannot be applied. Write the members "
+                    f"in a Sequential: `Sequential({members_text})` in place of `Succession({members_text})`, each "
+                    "member as written, which plays each for its own run time one after another",
+                    *_item_site(g))
             ivk = self.beat(a, length=("fixed", T.Flicks(frames * f)))
             self.intervals[id(a)] = ivk
             self.item_of[id(ivk)] = a
@@ -2489,10 +2510,15 @@ class Compiler(PresenceMixin):
             target, tprop = (self.predicates[nid], "value") if prop == "visible" and nid in self.predicates \
                 else (n, prop)
             for items, during in self._gaps(n, prop, holds):
+                if prop == "geometry" and self._frame_unproved(n, items):
+                    continue  # no hold where it could hold nothing (`_frame_unproved` names the difference)
                 self.current = items[0]
                 self._enroll(target)  # a hold is not an authored change (`_wrote`), but its node is restored
-                self._exprs(target.progress(tprop, lambda p, *cur: cur, during=during, release=True,
-                                            site=items[0].site))
+                if prop == "geometry":  # a path's following points: the identity warp holds those captured at its start
+                    self._exprs(target.warp(_held_point, during=during, release=True, site=items[0].site))
+                else:
+                    self._exprs(target.progress(tprop, lambda p, *cur: cur, during=during, release=True,
+                                                site=items[0].site))
         self.current = None
 
     def suspension_spans(self, node: Node, prop: str | None = None) -> list[tuple[tuple[Item, ...], T.Interval]]:
@@ -2637,11 +2663,81 @@ class Compiler(PresenceMixin):
                 for prop in _followed(n):
                     if prop == "z_index" or (live and self._is_live(n, prop, item)):
                         continue
+                    if prop == "geometry" and not self._moves_during(n, item):
+                        continue  # what its points read stands still while the item plays: following is holding
                     writers = self.leaf_writers.get((id(n), prop), ())
                     if any(w is item for w in writers) or any(not self._ordered(w, item) for w in writers):
                         continue
                     plan.setdefault((id(n), prop), (n, []))[1].append((item, iv))
         return plan
+
+    def _frame_unproved(self, node: Node, items: tuple) -> bool:
+        """Whether the build cannot prove, for each of `items` (one gap's leaves, which start
+        together), that the frame the identity warp captures `node`'s points in as it starts
+        can be inverted. The warp carries the points into that frame and back (path_ops.cpp
+        `apply_warp`), and where its x-y part has no inverse it holds nothing. So such a path
+        is not held: it follows what it reads during the play, as before the hold, and a
+        warning names that difference at each item's line, once.
+
+        The frame is the one the engine takes (captures.cpp `embedding_frame`): under the
+        view group the nodes below it, on an in-world card those below the card's root, else
+        the world. Its nodes' rotation, angle and scale are read as the gap starts (`held`:
+        each clip the tree orders before it, in order; the clips of the gap's leaves start
+        with the warp, and the engine leaves them out of its capture; a clip still running,
+        or a released one, is not proved). Proved: each is numbers, and the x-y part of their
+        product is not singular, nor near enough to it that carrying points there and back
+        loses them."""
+        chain = self._warp_frame(node)
+        unproved = []
+        for item in items:
+            m = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+            for k in chain:  # bottom up: the frame is the top node's local times ... times node's
+                vals = [self.held(k, prop, at=item, alongside=items) for prop in _LINEAR_PROPS]
+                local = None if None in vals else _linear(*vals)
+                if local is None:
+                    m = None
+                    break
+                m = tuple(tuple(sum(local[r][j] * m[j][c] for j in range(3)) for c in range(3)) for r in range(3))
+            if m is None or not _invertible_xy(m):
+                unproved.append(item)
+        warned = self.__dict__.setdefault("_frame_warned", set())
+        for item in unproved:
+            if (id(node), id(item)) in warned:
+                continue
+            warned.add((id(node), id(item)))
+            import warnings
+
+            warnings.warn(PointsNotHeldWarning(
+                f"{type(item).__name__} at {_line(item)}: {_name(node)} follows what it reads while "
+                f"{type(item).__name__} plays, where Manim keeps it frozen until the play ends: as the play starts, "
+                "its transform or one above it is not one the build can prove keeps its plane (a scale of zero or "
+                "near it, a rotation that turns it edge-on, a value that is not a number, or an animation of them "
+                "still running), so its points cannot be held. To have it held, give it and each group above it, "
+                "settled before the play starts, a scale and a rotation that are numbers and keep it flat in x and y: "
+                "scales well away from zero and turns about z only (scale 1 and no rotation, set as numbers and not "
+                "animated before the play, always do)."),
+                stacklevel=2)
+        return bool(unproved)
+
+    def _warp_frame(self, node: Node) -> list:
+        """The nodes, `node` first, whose local transforms make the frame a warp of `node`
+        captures its points in (captures.cpp `embedding_frame`): those below the view group
+        when it is above `node`; else, where `node`'s embedding resolves to PlanarInWorld,
+        those below its card's root (the nearest that sets it); else all, the world."""
+        up = []
+        m = node
+        while m is not None:
+            up.append(m)
+            m = m.parent
+        view = getattr(self.core, "view_group", None)
+        for k, a in enumerate(up[1:], 1):
+            if a is view:
+                return up[:k]
+        planar = Node.EMBEDDINGS["planar_in_world"]
+        own = next((a.embedding for a in up if a.embedding != Node.EMBEDDINGS["inherit"]), None)
+        if own == planar:
+            return up[:next(k for k, a in enumerate(up) if a.embedding == planar)]
+        return up
 
     def _gap(self, cluster: list) -> list:
         """The spans one group of unordered suspending leaves freezes over (`_clustered`), each
@@ -2738,6 +2834,111 @@ class Compiler(PresenceMixin):
 
         self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
+
+    def _moves_during(self, node: Node, item: Item) -> bool:
+        """Whether what `node`'s following points read may change while `item` plays. Each
+        read is taken to what the evaluator computes it from (`each_source`,
+        cpp/eval/src/reads.cpp): a property's value; a world transform's nodes below its
+        frame, each where the layout may move it; a box's nodes, each with its path operations,
+        its own geometry's expressions and its transform below the frame (a warp's up to the
+        world, a curve's linear part above the frame too). A value moves where an updater
+        steps it, an animation or a presence step the tree does not order against `item` (or
+        `item` itself) writes it, or what its own expressions read moves, read by read; the
+        scene's time and a runtime input always move, and so do a trail's drawn window and an
+        item of a flex or grid (its flow's lengths and poses), an avoiding node where a pose
+        re-chooses it.
+        Where nothing moves, following is holding (`_freeze_plan` writes no warp, G1 counts
+        nothing)."""
+        from palladion.core import nodes as N
+        from palladion.expr import Expr, Op
+
+        from .presence import _subtree
+
+        stepped = self.__dict__.get("_stepped", set())
+        presence = self.__dict__.get("_presence_writers", {})
+        poses = getattr(self.core, "_layout_poses", ())
+        stack: list = []
+        values: set = set()
+
+        def has(n, prop) -> bool:
+            return isinstance(getattr(type(n), prop, None), N.Prop)
+
+        def push(v) -> None:
+            stack.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+
+        def value(n, prop) -> bool:
+            if prop is None or not has(n, prop) or (id(n), prop) in values:
+                return False
+            values.add((id(n), prop))
+            if (id(n), prop) in stepped:
+                return True
+            leaves, steps = self.leaf_writers.get((id(n), prop), ()), presence.get((id(n), prop), ())
+            if any(w is item or id(w) not in self.places or not self._ordered(w, item) for w in (*leaves, *steps)):
+                return True
+            if prop == "visible" and not leaves and len(n.clips(prop)) > len(steps):
+                return True  # a visibility clip neither an animation nor presence wrote (a core tween)
+            if prop != "geometry":
+                push(n.base(prop))
+                return isinstance(n, N.Morph) and prop in _MORPH_STYLE_PROPS and value(n, "morph_progress")
+            return False
+
+        def geometry(n) -> bool:
+            for k in ("points", "components"):
+                push(getattr(n, k, ()))
+            return isinstance(n, N.StepTrail)
+
+        def placed(n) -> bool:  # the evaluator's own rule: a flow's lengths and poses move its items
+            if n.avoid is not None:
+                return any(q.container is n and not q.sets for q in poses)
+            return isinstance(n.parent, N._Container)
+
+        def world(n, frame) -> bool:
+            while n is not None and n is not frame:
+                if any(value(n, k) for k in _TRANSFORM_PROPS) or (isinstance(n, N.Glyph) and value(n, "choice")):
+                    return True
+                if placed(n):
+                    return True
+                n = n.parent
+            return False
+
+        def box(t) -> bool:
+            curve = False
+            for m in _subtree(t.node):
+                if any(value(m, k) for k in _GEOMETRY_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):
+                    return True
+                if geometry(m) or world(m, t.frame):
+                    return True
+                if has(m, "geometry") and any(c.kind == "warp" for c in m.clips("geometry")) and world(m, None):
+                    return True
+                curve = curve or isinstance(m, N.ParametricCurve)
+            m = t.frame if curve else None
+            while m is not None:
+                if any(value(m, k) for k in _LINEAR_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):
+                    return True
+                m = m.parent
+            return False
+
+        def prop_of(n, pid):
+            return next((k for cls in type(n).__mro__ for k, v in vars(cls).items()
+                         if isinstance(v, N.Prop) and v.pid == pid), None)
+
+        push(node.points)
+        seen: set = set()
+        while stack:
+            x = stack.pop()
+            if id(x) in seen:
+                continue
+            seen.add(id(x))
+            if x.args:
+                stack.extend(x.args)
+            elif x.op in (Op.Time, Op.RuntimeInput):
+                return True
+            elif x.op == Op.Read:
+                t = x.owner
+                if (value(t.node, prop_of(t.node, t.property)) if t.channel == "property" else
+                        world(t.node, t.frame) if t.channel == "world" else box(t)):
+                    return True
+        return False
 
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line.
@@ -3008,26 +3209,35 @@ class Compiler(PresenceMixin):
         including clips written inside a group but not a raw core tween."""
         return len(node.clips(prop)) == len(self.written.get((id(node), prop), ()))
 
-    def held(self, node: Node, prop: str, *, at: Item, base=_current) -> tuple[float, ...] | None:
+    def held(self, node: Node, prop: str, *, at: Item, base=_current,
+             alongside: tuple = ()) -> tuple[float, ...] | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
         (in `Animation._check`): the base, then the end of each clip the tree proves to end
         before `at` starts, in that order. None when that is not a number known at compile:
         an expression, a clip the tree does not order against `at` or against another one
         before it, a clip whose end is not a number (a spring, an additive tween, a value
         reading the engine's state), or a clip on the property this compile did not write.
-        `at`'s own clips (and a group's clip `at` alone writes) are not before it.
+        `at`'s own clips (and a group's clip `at` alone writes) are not before it, nor are
+        those of the leaves `alongside`, which the tree proves start with `at`, when they
+        last (a warp's capture leaves those out; one of no length it takes).
         A morph's terminal paint, not its node's authoring default, is the
         starting value of a later paint clip. Its caller passes that base."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
+        clips = node.clips(prop)
         if not self.recorded(node, prop):  # a clip this compile did not write
             return None
         value = _numbers(node.base(prop) if base is _current else base, p.components)
         if value is None:
             return None
         before = []
+        own = (at, *alongside)
         for k, (leaf, by, end, _) in enumerate(recs):
-            if leaf is at or by == (at,):
+            if alongside and clips[k].interval.max == 0 and (any(leaf is x for x in own) or
+                                                             all(any(b is x for x in own) for b in by)):
+                return None  # in force at the instant the capture is taken: not proved
+            if leaf is at or by == (at,) or (alongside and (any(leaf is x for x in own) or
+                                                            all(any(b is x for x in own) for b in by))):
                 continue
             if self._before(leaf, at):
                 before.append((k, leaf, end))
@@ -3729,13 +3939,62 @@ def _follows(node: Node, prop: str) -> bool:
 
 
 def _followed(node: Node) -> list[str]:
-    """The animatable properties of `node` that follow an expression, by name. A path's
-    points that follow one are not among them (a named difference: they would need their
-    geometry held)."""
+    """The animatable properties of `node` that follow an expression, by name; a path's
+    points that follow one among them, as `geometry` (an expression path's), which the
+    freeze holds by an identity warp (`_held_point`), so a frozen object is held whole."""
     from palladion.core.nodes import Prop
 
     names = [k for cls in type(node).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)]
-    return [k for k in dict.fromkeys(names) if k != "geometry" and _follows(node, k)]
+    return [k for k in dict.fromkeys(names) if _follows(node, k)]
+
+
+class PointsNotHeldWarning(UserWarning):
+    """A path whose points follow an expression, left following under a play that animates
+    it, where Manim keeps it frozen (`Compiler._frame_unproved` names why)."""
+
+
+def _linear(rotation, angle, scale):
+    """A node's local linear part, rows, as the engine makes it (scene.cpp `local_transform`):
+    R(rotation, at unit length; the identity where it has none) Rz(angle) diag(scale)."""
+    import math
+
+    x, y, z, w = rotation
+    n = math.sqrt(x * x + y * y + z * z + w * w)
+    x, y, z, w = (x / n, y / n, z / n, w / n) if n > 0 and math.isfinite(n) else (0.0, 0.0, 0.0, 1.0)
+    r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
+         (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
+         (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
+    c, s = math.cos(angle[0]), math.sin(angle[0])
+    rz = ((c, -s, 0.0), (s, c, 0.0), (0.0, 0.0, 1.0))
+    return tuple(tuple(sum(r[i][k] * rz[k][j] for k in range(3)) * scale[j] for j in range(3)) for i in range(3))
+
+
+def _invertible_xy(m) -> bool:
+    """Whether the x-y part of the linear part `m` (rows) can carry points there and back
+    (path_ops.cpp `apply_warp` refuses a determinant of zero) without losing them: its smaller
+    stretch, which |det| / its norm gives within a factor of √2, at least 1e-6. The trip
+    through a translation loses a point's part along a smaller stretch to rounding (about
+    2e-16 of the translation over the stretch), which shows once the frame opens again."""
+    import math
+
+    a, c, b, d = m[0][0], m[0][1], m[1][0], m[1][1]
+    det, norm = a * d - b * c, math.sqrt(a * a + b * b + c * c + d * d)
+    return math.isfinite(det) and math.isfinite(norm) and norm > 0 and abs(det) >= 1e-6 * norm
+
+
+# What a read is computed from (cpp/eval/src/reads.cpp): a world transform its nodes' transform
+# properties, a curve's sampling their linear part, a box also each node's path operations
+# (`_moves_during`), and a morph's style its progress.
+_TRANSFORM_PROPS = ("translation", "rotation", "angle", "scale")
+_LINEAR_PROPS = ("rotation", "angle", "scale")
+_GEOMETRY_PROPS = ("trim_start", "trim_end", "dash_offset", "morph_progress", "geometry")
+_MORPH_STYLE_PROPS = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
+
+
+def _held_point(p, x, y):
+    """A warp's identity map: each point as the warp captured it at its start (package.fbs
+    WarpClip), so the path is held there while the clip lasts."""
+    return (x, y)
 
 
 def _select_end(p, at_end, inside):
