@@ -3025,7 +3025,13 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     writer of what it reads) is refused under the option and builds on the default clock a wire equal, schema
     version aside, to the base's (refused_default.out: the branch's merge base with main, 1a07ae137), drawn by
     the tree's presence (`listpresence.TREE`: the base's default; since C3 AD17's stage C the default is the
-    scene-list model's arm, under which each builds too)."""
+    scene-list model's arm, under which each builds too).
+
+    One shape changed on 2026-12-17 (C3's route 2): "a Succession with a remover before its last member" is
+    refused on the default clock too. Its refusal was the option's alone while the default clock was to hold the
+    remover's end state to the play's clean-up; with that hold gone (`Compiler._check_clean_ups`), this build
+    draws the remover's restore where the release draws its end state on either clock, and the condition (a
+    frame between the remover's end and the clean-up) is evaluated on the clock in use."""
     import runpy
     import subprocess
     import sys
