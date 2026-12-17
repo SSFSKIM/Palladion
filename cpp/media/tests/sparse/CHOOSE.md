@@ -68,7 +68,7 @@ shot that never uses the oldest. No timing or encoded files here.
 Neither intermediate distance was selected. Exclude the first, unseeded
 part per input from the choice columns only. All 2,909 ordered frame
 keys matched. Of these positions 774 ran dense, 1,494 sparse, 641 with
-no new cells. Readback is in 16×16 cells after immediate repeats,
+no new cells. Readback is in 64×4 cells after immediate repeats,
 including 33,768 cells of recovery on 16 holds with incompatible staging.
 Codec input is before holds, against 23,562,900 dense cells. Staged
 segment count fell much less, from 78,585,730 to 58,953,566; never
