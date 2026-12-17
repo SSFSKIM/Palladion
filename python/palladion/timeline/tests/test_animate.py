@@ -890,8 +890,12 @@ def test_an_introduction_of_the_container_includes_an_adopted_member_only_when_p
     if later:  # after the pose in a Sequential: the fade brings it back
         s.add(box)
         s.timeline = TL.Sequential(box.animate.add(new), FadeOut(box), FadeIn(box))
-    else:  # earlier in the tree, later in time: the fade at 0 does not bring it on
+    else:  # earlier in the tree, later in time: the tree leaves the fade unordered against the pose's
+        # begin, where Manim's play would add the box back were the pose first (C3's fail-closed cut)
         s.timeline = TL.Parallel(box.animate.add(new).at(2.0), FadeIn(box).at(0.0))
+        with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+            s.to_wire()
+        return
     model = Model(s.to_wire())
     i = model.node("new")
     assert model.base[(i, P.Visible)] == (0.0,)

@@ -248,16 +248,20 @@ class PresenceMixin:
         joined_by: dict[int, list] = {}  # node id -> the poses that add it to a container
         released_by: dict[int, list] = {}  # node id -> the poses that take it out of one
         posed_tops: set[int] = set()
+        adopted: dict[int, set] = {}  # id(pose) -> the nodes it adds to a container (`_readds`)
         for item, *_ in self.presence_items:
             for n in family_nodes(getattr(item, "_structural", list)(), type(item).__name__):
                 posed_tops.add(id(n))
                 for x in _subtree(n):
                     posed_by.setdefault(id(x), []).append(item)
+                    adopted.setdefault(id(item), set()).add(id(x))
             if getattr(item, "_layout_calls", None):
                 joins, leaves = item._presence()
                 for hs, into in ((joins, joined_by), (leaves, released_by)):
                     for n in family_nodes(hs, type(item).__name__):  # the membership edge: the top node
                         into.setdefault(id(n), []).append(item)
+                for n in family_nodes(joins, type(item).__name__):
+                    adopted.setdefault(id(item), set()).update(id(x) for x in _subtree(n))
 
         def released_before(nid: int, item: Item, strict: bool = True) -> bool:
             """Whether a pose the tree orders before `item` took the node out of its
@@ -400,7 +404,7 @@ class PresenceMixin:
         if arm is listpresence.MODEL and model is not None and model.stop is not None:
             # the default compile falls back to the tree: Manim's play adds back what its lists lost (the
             # tree's own arms stay main's reference, which the harnesses compare against)
-            self._readds(readds, changes_at, of, brings_on, model)
+            self._readds(readds, changes_at, of, brings_on, model, adopted)
         changes_of: dict[int, list] = {}
         frames_of: dict[int, list] = {}  # top node id -> its members' introductions (for `on_screen_at` alone)
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
@@ -541,7 +545,7 @@ class PresenceMixin:
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
 
-    def _readds(self, readds: dict, changes_at, of, brings_on, model) -> None:
+    def _readds(self, readds: dict, changes_at, of, brings_on, model, adopted: dict) -> None:
         """Manim's `Scene.add_mobjects_from_animations` (scene.py:523-533 of the pinned 0.20.1),
         on the tree's presence, where the tree draws the scene (C3's fail-closed cut): at a
         play's begin Manim adds back, with its family, each of the play's top-level animations'
@@ -566,7 +570,8 @@ class PresenceMixin:
         (`scenelist._no_play`); an item of the timeline's own vocabulary (no Manim keywords and
         not `.animate`: its presence is what it declares), and such members of an animation
         group; an introducer, or an animation that introduces, and a node the animation itself
-        brings on at its begin (its declaration draws it); a morph whose stand-in draws its
+        brings on at its begin (its declaration draws it), and a member its own pose adds (no
+        part of its subject's family at the begin, which is all Manim checks); a morph whose stand-in draws its
         source (`replaces`, a morph's `introduces_at_end`); a `Sequential` or `Parallel` nested
         in a play and an animation group whose `group` holds nothing, whose Manim subject adds
         nothing (test_release_adds' s15 rows); a value tracker; a subject never on screen at
@@ -783,10 +788,11 @@ class PresenceMixin:
             return None
 
         for a, play, probe, plain, hs in asks:
+            joins = adopted.get(id(a), ())  # what the play's own pose adds: not its subject's at the begin
             for h in hs:
                 tops = self._nodes_at(a, h)
                 nodes = [n for top in tops for n in _subtree(top) if not isinstance(n, Tracker)
-                         and brings_on(top, n, a, strict=False)]
+                         and id(n) not in joins and brings_on(top, n, a, strict=False)]
                 off = [n for n in nodes if not proved_on(n, probe) and not brought(n, a)]
                 if not off:
                     continue  # on screen (a tracker has no presence)
