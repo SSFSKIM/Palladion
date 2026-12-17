@@ -1,0 +1,3 @@
+never_added_create {'mid play': {'px to a=1': 101.25, 'px to a=2': 0.56}, 'last play frame': {'px to a=1': 101.25, 'px to a=2': 0.56}, 'a frame after': {'px to a=1': 101.25, 'px to a=2': 0.56}}
+never_added_fadein {'mid play': {'px to a=1': 101.25, 'px to a=2': 0.56}, 'last play frame': {'px to a=1': 101.25, 'px to a=2': 0.56}, 'a frame after': {'px to a=1': 101.25, 'px to a=2': 0.56}}
+faded_out_fadein {'mid play': {'px to a=1': 101.25, 'px to a=2': 0.56}, 'last play frame': {'px to a=1': 101.25, 'px to a=2': 0.56}, 'a frame after': {'px to a=1': 101.25, 'px to a=2': 0.56}}

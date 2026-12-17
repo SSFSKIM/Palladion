@@ -1,0 +1,8 @@
+{"case": "decimal_mathtex", "place": "next_to_dot", "tex": true, "becomes": 61, "max_px": {"center": 0.0, "width": 0.0, "height": 0.0, "follower": 0.0}, "worst_center_at_value": null}
+{"case": "decimal_mathtex", "place": "move_to", "tex": true, "becomes": 61, "max_px": {"center": 0.0, "width": 0.0, "height": 0.0, "follower": 0.0}, "worst_center_at_value": null}
+{"case": "decimal_text", "place": "next_to_dot", "tex": false, "becomes": 61, "max_px": {"center": 0.0, "width": 0.0, "height": 0.0, "follower": 0.0}, "worst_center_at_value": 0.41}
+{"case": "decimal_text", "place": "move_to", "tex": false, "becomes": 61, "max_px": {"center": 0.0, "width": 0.0, "height": 0.0, "follower": 0.0}, "worst_center_at_value": 0.41}
+{"case": "name_text", "place": "next_to_dot", "tex": false, "becomes": 61, "max_px": {"center": 0.0, "width": 0.0, "height": 0.0, "follower": 0.0}, "worst_center_at_value": 6.0}
+{"case": "name_text", "place": "move_to", "tex": false, "becomes": 61, "max_px": {"center": 0.0, "width": 0.0, "height": 0.0, "follower": 0.0}, "worst_center_at_value": 6.0}
+{"case": "subscript_mathtex", "place": "next_to_dot", "tex": true, "becomes": 61, "max_px": {"center": 0.0, "width": 0.0, "height": 0.0, "follower": 0.0}, "worst_center_at_value": 4.045}
+{"case": "subscript_mathtex", "place": "move_to", "tex": true, "becomes": 61, "max_px": {"center": 0.0, "width": 0.0, "height": 0.0, "follower": 0.0}, "worst_center_at_value": 4.045}

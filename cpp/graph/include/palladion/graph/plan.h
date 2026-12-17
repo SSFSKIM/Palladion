@@ -62,6 +62,8 @@
 
 namespace palladion::graph {
 
+struct Instance;  // instance.h
+
 // ---- The graph's shape ----------------------------------------------------------------------------------------
 
 struct ShapeInput {
@@ -172,6 +174,9 @@ struct ProvisionalCost {
   std::uint32_t pass = 0;      // the pass template, in that fragment
   std::string name;            // its name
   bool no_cost = false;        // a compute pass with no Cost at all (lowered where the class does not refuse it)
+  /// Listed from an instance: a Calibrated Cost an instance priced outside its swept ranges (PassSite::cost_note, its
+  /// first such site's); empty otherwise.
+  std::string outside;
   bool operator==(const ProvisionalCost&) const = default;
 };
 
@@ -197,8 +202,24 @@ struct Plan {
   /// those: the frame loop runs it over the plans of its composed registry's supported scenes, against an explicit
   /// list that may only shrink, and a node is accepted into production only when it is off that list in those plans.
   std::vector<ProvisionalCost> provisional_costs() const;
+  /// The same, and after them each (node, implementation, pass) whose Calibrated Cost `instance` (instantiated from this
+  /// plan) priced some chunk of outside its swept ranges (Cost::swept), once, with its reason (`outside`), on every
+  /// class, one that holds no bound included. The plan alone cannot list those: a chunk's extent is the instance's.
+  std::vector<ProvisionalCost> provisional_costs(const Instance& instance) const;
   std::optional<std::uint32_t> product(std::uint32_t node, Port port) const;
 };
+
+/// The lowering's check of every declaration in `registry` on `cls`, without a graph: each implementation and fused
+/// form that runs on `cls`, its fragment made for a shape synthesized from its kinds' declarations (every input port
+/// present with one element of the port's declared type in the first form it reads, each parameter at its first
+/// value: an enumeration's first listed value, else zero) and checked as lowering checks a fragment's Costs and cut
+/// axes (a Calibrated Cost lacking its swept ranges or provisional figure, say). One line per refusal, naming the
+/// implementation; a fragment callback that throws is one too. It is the check a suite that owns a registry runs over
+/// that registry on both trace classes, so a declaration lowering would refuse fails a test before any production
+/// lowering meets it. The known cases are the graph plan suite (plan_test: the test kinds) and graph-check (the check
+/// world, runs and shutter); a registry neither runs is uncovered until the suite that composes it runs the check. A
+/// fragment that varies its Costs with parameter values other than the first is checked at the first alone.
+std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, gpu::DeviceClass cls);
 
 /// H over the resolved tuning's names and values (outside the preset key, and an input of the plan).
 ir::Hash tuning_hash(const ResolvedPreset& preset);
