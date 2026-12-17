@@ -272,9 +272,9 @@ def executed(monkeypatch):
             got["private"].setdefault(self.serial, set()).add((id(node), prop))
         return real_read(self, node, prop)
 
-    def check(self, trace, history):
+    def check(self, trace, history, *logs):
         got["receipts"], got["trace"] = self, trace
-        return real_check(self, trace, history)
+        return real_check(self, trace, history, *logs)
 
     def init(self, source, *a, **k):
         real_init(self, source, *a, **k)
@@ -601,9 +601,10 @@ def _served_coverage(name, receipts, trace):
         assert _bits(base) == _bits(WITNESS[case]["base"]), (i, base)  # t, not the counter x
 
 
-def test_a_served_read_and_its_binding_left_off_a_receipt_fail_the_coverage(pld_ir, executed, monkeypatch):
-    """One step of a served witness whose read and binding the bake does not record: the pinned coverage
-    (`SERVED_CALLS`) names the call."""
+def test_a_served_read_and_its_binding_left_off_a_receipt_publish_nothing(pld_ir, monkeypatch):
+    """One step of a served witness whose read and binding the bake does not put on its receipt: the serving path's
+    own log of what it served that call is reconciled with the receipt before samples leave, so the recording is
+    refused; the pinned coverage (`SERVED_CALLS`) is the differential's own check of the same."""
     name = next(n for n in _baked_names() if n.startswith("rate_inc"))
     real = bake._Loop._in_step
     seen = [0]
@@ -616,9 +617,32 @@ def test_a_served_read_and_its_binding_left_off_a_receipt_fail_the_coverage(pld_
                 self.working.call_reads, self.working.call_bound = [], []
 
     monkeypatch.setattr(bake._Loop, "_in_step", in_step)
-    _run_bake(name, next(v for n, _, v in CASES if n == name) or _make(name))
-    with pytest.raises(AssertionError, match=r"\[0, 1, 3, 4"):
-        _served_coverage(name, executed["receipts"], executed["trace"])
+    s = (next(v for n, _, v in CASES if n == name) or _make(name))()
+    _refused_and_unpublished(s, r"the serving path served the call of event \d+ at frame \d+ 1 reads and 1 "
+                                r"bindings, and its receipt holds 0 and 0")
+
+
+def test_an_unmapped_binding_left_off_its_receipt_still_stops_publication(pld_ir, monkeypatch):
+    """`test_an_unmapped_binding_on_a_served_read_stops_publication`'s doubled writer record, with every step's
+    bindings kept off its receipt: the unmapped read is found in the serving path's log, and refused by name."""
+    real = CM.Compiler._clip_written
+
+    def written(self, node, prop, by, end, *a, **k):
+        real(self, node, prop, by, end, *a, **k)
+        if prop == "value" and isinstance(self.current, P.AnimationGroup):
+            real(self, node, prop, by, end, *a, **k)
+
+    real_in_step = bake._Loop._in_step
+
+    def in_step(self, r):
+        real_in_step(self, r)
+        if r is not None:
+            self.working.call_bound = []
+
+    monkeypatch.setattr(CM.Compiler, "_clip_written", written)
+    monkeypatch.setattr(bake._Loop, "_in_step", in_step)
+    s, _, _ = _stretched_group()
+    _refused_and_unpublished(s, r"no executed event is known to write")
 
 
 # -- faults stop publication ------------------------------------------------------------------------
@@ -659,7 +683,7 @@ def test_a_faulty_stream_publishes_nothing(pld_ir, monkeypatch, fault, mutate, m
 def _receipt_fault(monkeypatch, fault):
     real = ledger.Receipts.check
 
-    def check(self, trace, history):
+    def check(self, trace, history, *logs):
         d = [r for r in self.out if r.kind == ledger.DISPATCHED]
         if fault == "dropped":
             self.out.remove(d[len(d) // 2])
@@ -671,7 +695,7 @@ def _receipt_fault(monkeypatch, fault):
         elif fault == "dt":
             r = next(r for r in d[len(d) // 2:] if r.dt)
             r.dt = -r.dt
-        return real(self, trace, history)
+        return real(self, trace, history, *logs)
 
     monkeypatch.setattr(ledger.Receipts, "check", check)
 
@@ -952,12 +976,12 @@ def test_the_receipts_of_calls_at_the_line_take_the_streams_order(pld_ir, monkey
     _forced_record(_two_at_the_line())  # it builds
     real = ledger.Receipts.check
 
-    def check(self, trace, history):
+    def check(self, trace, history, *logs):
         line = [i for i, r in enumerate(self.out) if r.kind == ledger.LINE]
         assert len(line) == 2, line
         i, j = line
         self.out[i], self.out[j] = self.out[j], self.out[i]
-        return real(self, trace, history)
+        return real(self, trace, history, *logs)
 
     monkeypatch.setattr(ledger.Receipts, "check", check)
     _refused_and_unpublished(_two_at_the_line(), r"out of the stream's order")
@@ -1086,10 +1110,10 @@ def test_a_frame_call_receipted_at_the_line_publishes_nothing(pld_ir, monkeypatc
 def test_a_receipt_of_an_unknown_kind_publishes_nothing(pld_ir, monkeypatch):
     real = ledger.Receipts.check
 
-    def check(self, trace, history):
+    def check(self, trace, history, *logs):
         self._flush()
         self.out[len(self.out) // 2].kind = "elsewhere"
-        return real(self, trace, history)
+        return real(self, trace, history, *logs)
 
     monkeypatch.setattr(ledger.Receipts, "check", check)
     _refused_and_unpublished(_make(FAULT_CASE)(), r"of no kind the ledger knows")

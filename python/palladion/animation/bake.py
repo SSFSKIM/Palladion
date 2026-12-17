@@ -2809,11 +2809,14 @@ class _Working:
         self._asked = None
         self._sized = False
         # under Manim's clock (`ledger`): the execution's bindings, the running call's event in the
-        # stream, and each served read's bindings beside the frame served (`ledger.Bound`)
+        # stream, and each served read's bindings beside the frame served (`ledger.Bound`); the serving
+        # path's own log of what it served each call, by its event (`served_by`: serial -> [`Served`]),
+        # kept apart from the receipts the reads join
         self.bindings = None
         self.serial = None
         self.bound: list = []
         self._bound_at: set = set()
+        self.served_by: dict = {}
         # the running step's own (`ledger.Receipt`: its phase, its served reads, its reads' bindings), set
         # per step by the loop's step hook (`_Loop._step`); None outside a step
         self.call_phase = None
@@ -2981,6 +2984,10 @@ class _Working:
         served = self.log.get(place)
         if served is None:
             served = self.log[place] = Served(pos, _node_text(node), prop, self.frame, self.phase, side, at, got)
+        if self.bindings is not None and self.serial is not None:
+            mine = self.served_by.setdefault(self.serial, [])
+            if not any(x is served for x in mine):
+                mine.append(served)
         if self.call_reads is not None and not any(x is served for x in self.call_reads):
             self.call_reads.append(served)  # the step's own, though another step's read logged the value once
         self.reads.setdefault(key, (node, prop, self.frame, self.reader, reach.keys))
@@ -3416,7 +3423,7 @@ class _Loop:
         if self.receipts is not None:  # before any sample leaves: a mismatch publishes nothing
             from . import calls as producer
 
-            self.receipts.check(producer._trace(sched), self.history)
+            self.receipts.check(producer._trace(sched), self.history, self.working.served_by, self.working.bound)
         samples = self._samples()
         if self.receipts is not None:  # every sample a write the receipts settled, every emitted write sampled
             self.receipts.reconcile(samples.tracks, self.p.nodes, self.fills)

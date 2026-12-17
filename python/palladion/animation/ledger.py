@@ -238,8 +238,10 @@ class Receipts:
                                      f"{r.serial} recorded is {tuple(value)!r}: a later read would not read the write "
                                      "it is bound to")
 
-    def check(self, trace, history: dict) -> None:
-        """Matches the receipts to the stream (the module's docstring); raises `LedgerMismatch`."""
+    def check(self, trace, history: dict, served=None, bound=None) -> None:
+        """Matches the receipts to the stream (the module's docstring), and to the serving path's own
+        log of what it served (`served`: serial -> [`bake.Served`], `bake._Working.served_by`) and
+        bound (`bound`: every `Bound`, `bake._Working.bound`); raises `LedgerMismatch`."""
         self._flush()
         events, records = trace.events, trace.records
         for r in self.out:
@@ -324,12 +326,14 @@ class Receipts:
             n, h, f = completed[0]
             raise LedgerMismatch(f"internal: the script's line made {_name(f)} on {h!r} (script event {n}), and no "
                                  "receipt at the line consumed it: the loop made the call again, or never receipted it")
-        for r in self.out:  # a read through a version no executed event names is never served
-            for b in r.bindings:
-                if b.unmapped:
-                    raise LedgerMismatch(f"the call of event {r.serial} at frame {r.frame} reads {b.text()}: a version "
-                                         "the execution does not name agrees with nothing, so the read is not served "
-                                         "and nothing is published")
+        logged = list(bound) if bound is not None else [b for r in self.out for b in r.bindings]
+        for b in logged:  # a read through a version no executed event names is never served
+            if b.unmapped:
+                raise LedgerMismatch(f"the call of event {b.serial} at frame {b.frame} reads {b.text()}: a version "
+                                     "the execution does not name agrees with nothing, so the read is not served and "
+                                     "nothing is published")
+        if served is not None:
+            _reads_receipted(self.out, served, logged)
         if self._extra:
             frame, fn = self._extra[0]
             raise LedgerMismatch(f"internal: the builder ran a step of {_name(fn)} at frame {frame} that no dispatched "
@@ -401,6 +405,29 @@ class Receipts:
                                              f"frame's value is {got!r}: a write no sample accounts for")
                     r.disposition[key] = "emitted"
                 later[(r.frame, key)] = r.serial
+
+
+def _reads_receipted(out: list, served: dict, bound: list) -> None:
+    """Refuses a receipt whose reads or bindings are not what the serving path logged serving its
+    call (`Receipts.check`), and a call served that no receipt holds."""
+    by = {r.serial: r for r in out}
+    logged: dict = {}
+    for b in bound:
+        logged.setdefault(b.serial, []).append(b)
+    for s in sorted(set(served) | set(logged)):
+        r = by.get(s)
+        reads, binds = served.get(s, []), logged.get(s, [])
+        if r is None:
+            raise LedgerMismatch(f"internal: the serving path served the call of event {s} {len(reads)} reads and "
+                                 f"{len(binds)} bindings, and no receipt holds that call: nothing is published")
+        if sorted(map(id, r.reads)) != sorted(map(id, reads)) or sorted(map(id, r.bindings)) != sorted(map(id, binds)):
+            raise LedgerMismatch(f"internal: the serving path served the call of event {s} at frame {r.frame} "
+                                 f"{len(reads)} reads and {len(binds)} bindings, and its receipt holds {len(r.reads)} "
+                                 f"and {len(r.bindings)}, not the same: nothing is published")
+    for r in out:
+        if (r.reads or r.bindings) and r.serial not in served and r.serial not in logged:
+            raise LedgerMismatch(f"internal: the receipt of the call of event {r.serial} at frame {r.frame} holds "
+                                 f"reads the serving path never served it: nothing is published")
 
 
 def _returned_is_journal(r: Receipt, writes: dict, final) -> None:
