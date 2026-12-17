@@ -1,0 +1,29 @@
+6c3d74d7b199c1d495020c4c5f822ce8d402f07d
+free_KiB=195282224 available_KiB=39338512 load=4.19
+free_KiB=195282128 available_KiB=38828400 load=4.19
+perspective hits 7540 alteredHalf4 6102
+beat 0 renders 1 holds 29 builds 1 cells 57600 active 13398 covered 53006 picks 13289 classPickErrors 6123 sideTests 62940
+scan events 71186 compare 785596 orderedEntries 245900 probes 55581 spansBuilt 11038 peakRowEvents 956 peakB 165716 maxStack 15
+rayBox 453484 hits 267107 localFolds 163295 warmFolds 29620 tone 6311 spansRead 11038 peakLaneKeys 3275 peakPixelKeys 6311 revisedChanged 0
+beat 1 renders 29 holds 1 builds 0 cells 1670400 active 388542 covered 1537174 picks 385381 classPickErrors 177567 sideTests 0
+scan events 0 compare 0 orderedEntries 0 probes 0 spansBuilt 0 peakRowEvents 0 peakB 165716 maxStack 0
+rayBox 13151036 hits 7746103 localFolds 4735555 warmFolds 858980 tone 183019 spansRead 320102 peakLaneKeys 3275 peakPixelKeys 6311 revisedChanged 0
+beat 2 renders 30 holds 0 builds 0 cells 1728000 active 401940 covered 1590180 picks 398670 classPickErrors 183690 sideTests 0
+scan events 0 compare 0 orderedEntries 0 probes 0 spansBuilt 0 peakRowEvents 0 peakB 165716 maxStack 0
+rayBox 13604520 hits 8013210 localFolds 4898850 warmFolds 888600 tone 189330 spansRead 331140 peakLaneKeys 3275 peakPixelKeys 6311 revisedChanged 0
+beat 3 renders 30 holds 0 builds 29 cells 1728000 active 401940 covered 1590180 picks 398670 classPickErrors 186248 sideTests 1825356
+scan events 2064354 compare 22787807 orderedEntries 7128645 probes 1610375 spansBuilt 319972 peakRowEvents 956 peakB 166036 maxStack 15
+rayBox 13603760 hits 8013165 localFolds 4903104 warmFolds 901124 tone 187437 spansRead 331010 peakLaneKeys 3356 peakPixelKeys 6311 revisedChanged 0
+beat 4 renders 30 holds 0 builds 30 cells 1728000 active 398582 covered 1574766 picks 393599 classPickErrors 193036 sideTests 1876560
+scan events 2111764 compare 23447920 orderedEntries 7209734 probes 1635908 spansBuilt 324989 peakRowEvents 1002 peakB 166860 maxStack 16
+rayBox 13327784 hits 7925468 localFolds 4734692 warmFolds 743727 tone 173800 spansRead 324989 peakLaneKeys 3447 peakPixelKeys 6391 revisedChanged 0
+beat 5 renders 1 holds 29 builds 1 cells 57600 active 12646 covered 50130 picks 12533 classPickErrors 5643 sideTests 60912
+scan events 67460 compare 750295 orderedEntries 224942 probes 51775 spansBuilt 10291 peakRowEvents 904 peakB 143884 maxStack 12
+rayBox 409448 hits 251640 localFolds 144354 warmFolds 11948 tone 6050 spansRead 10291 peakLaneKeys 1554 peakPixelKeys 6050 revisedChanged 0
+beat 75 renders 1 holds 0 builds 0 cells 57600 active 13398 covered 53006 picks 13289 classPickErrors 6123 sideTests 0
+scan events 0 compare 0 orderedEntries 0 probes 0 spansBuilt 0 peakRowEvents 0 peakB 165716 maxStack 0
+rayBox 453484 hits 267107 localFolds 163295 warmFolds 29620 tone 6311 spansRead 11038 peakLaneKeys 3275 peakPixelKeys 6311 revisedChanged 13398
+beat 1080 renders 1 holds 0 builds 1 cells 2073600 active 478078 covered 1909732 picks 477424 classPickErrors 352880 sideTests 338904
+scan events 439154 compare 4867700 orderedEntries 3664114 probes 704908 spansBuilt 137961 peakRowEvents 988 peakB 1327860 maxStack 15
+rayBox 12935372 hits 9614500 localFolds 3009893 warmFolds 36162 tone 23542 spansRead 137961 peakLaneKeys 3939 peakPixelKeys 23542 revisedChanged 0
+OK

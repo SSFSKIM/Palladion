@@ -1,12 +1,48 @@
 # One fold per distinct ordered stack, not one per covered sample
 
 Private [CPU experiment](cube.cpp), [representation and shading](classes.h),
-6c3d74d7b, authored. Run in an assigned Linux checkout:
+6c3d74d7b, [CPU result](observed.txt). Run in an assigned Linux checkout:
 `bash docs/doperpowers/ledgers/2026-12-17-stack-classes/run.sh`.
 This is a favorable mechanism test, not a C11 measurement or production
 render. The experiment reads the pinned [Cube Shell source](../../../../perf/c11/library/cube_shell/scene.py)
 as a specification and checks its blob. It does not execute the SDK,
 build a package or change the fixture.
+
+## Result: favour fixed-view relighting, not a cold replacement
+
+The slab and face-event routes agreed on every checked ordered sample
+sequence, sample word, opening draw and resolved RGB8. Width 320, all
+six beats (zero-based, excluding the two separate controls):
+
+| beat | renders / holds | builds | fresh hits | local folds | class folds | tuple evaluations |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 | 1 / 29 | 1 | 267,107 | 163,295 | 29,620 | 6,311 |
+| 1 | 29 / 1 | 0 | 7,746,103 | 4,735,555 | 858,980 | 183,019 |
+| 2 | 30 / 0 | 0 | 8,013,210 | 4,898,850 | 888,600 | 189,330 |
+| 3 | 30 / 0 | 29 | 8,013,165 | 4,903,104 | 901,124 | 187,437 |
+| 4 | 30 / 0 | 30 | 7,925,468 | 4,734,692 | 743,727 | 173,800 |
+| 5 | 1 / 29 | 1 | 251,640 | 144,354 | 11,948 | 6,050 |
+| total | 121 / 59 | 61 | 32,216,693 | 19,579,850 | 3,433,999 | 745,947 |
+
+The 61 builds enumerate 14,809,221 active entries, with 47,771,618
+sort comparisons on 4,314,764 events and 3,353,639 dictionary probes.
+The peak book is 166,860 B before working storage. Replay reads
+1,328,570 spans; expansion still writes all 6,969,600 pixels.
+The orbit reaches **16** layers, the last representable slot. This
+fixture cannot justify a universal cap. At the independent position
+75 light revision, the opening book serves all 13,398 changed pixels
+with no visibility work. Replacing the pick with one representative
+draw per tuple gets 6,123 positions wrong there.
+
+The **1920 opening** has 9,614,500 hits, 3,009,893 pixel-local folds
+versus 36,162 class folds, 23,542 tuple evaluations, 137,961 spans
+and a 1,327,860 B book. But a single build already enumerates 3,664,114
+entries and compares 4,867,700 event pairs. For a one-off view, even
+the same scan could fold spans directly without interning. These are
+different operations, not additive time units. The strongest case is
+many light versions on the **same** placement. Discarding draw identity
+loses 352,880 opening picks at 1920. In the pinhole control, 6,102 of
+7,540 hits change half4 under the actual view vector; reject that reuse.
 
 ## Eligibility
 
