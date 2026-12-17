@@ -17,6 +17,9 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
+* **RGBA plus NV12.** [Sharing the CPU source](../../../../docs/doperpowers/ledgers/2026-12-17-dual-readback.md)
+  requires matching the conversion's normalization and summation order.
+  Reusing GPU-bound hardware surfaces is a different problem.
 * **Local shutter discontinuity.** [Measured codes on synthetic edges](../../../../docs/doperpowers/ledgers/2026-12-17-shutter-delivery.md)
   separate stock NV12 quantization, exact FFV1 delivery and possible
   RGB reconstruction. The CPU adapter is not a native player test.

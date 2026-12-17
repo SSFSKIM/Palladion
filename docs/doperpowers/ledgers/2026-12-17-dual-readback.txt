@@ -1,0 +1,14 @@
+Q23 1531641 5152540 520153 offset=134217728
+Q23 -211065 -710037 921102 offset=1073741824
+Q23 921102 -836642 -84460 offset=1073741824
+Y total=16777216 guard=16381 rawMiss=128 reciprocal=73 regroup=30
+sum triples=1064332261 guardCb=1038572 guardCr=1040398
+transpose k=1 original=109 transposed=108 fast=108 at=0 (45,116,103) (166,147,28) (165,180,171) (19,220,122)
+12 stopped-prefix + 5 admission controls pass
+flat 1920x1080 pitch=7680 rgba=8294400 whole=3110400/1 band=1040640/541 uncertain=0/518400 prescan_B=8294400 guard=0/0/0 Q23vsDiv=0/0/0 Q23vsMul=0/0/0 divVsMul=0/0/0 bufferVsPlanes=0/0/0
+noise 1920x1080 pitch=7680 rgba=8294400 whole=3110400/1 band=1040640/541 uncertain=3138/518400 prescan_B=1328 guard=2087/547/512 Q23vsDiv=13/7/6 Q23vsMul=21/8/6 divVsMul=8/1/2 bufferVsPlanes=0/4/2
+everyY 1920x1080 pitch=7680 rgba=8294400 whole=3110400/1 band=1040640/541 uncertain=518400/518400 prescan_B=16 guard=2073600/518400/0 Q23vsDiv=0/0/0 Q23vsMul=2073600/0/0 divVsMul=2073600/0/0 bufferVsPlanes=0/0/0
+everyUV 1920x1080 pitch=7680 rgba=8294400 whole=3110400/1 band=1040640/541 uncertain=518400/518400 prescan_B=16 guard=0/518400/0 Q23vsDiv=0/259200/0 Q23vsMul=0/518400/0 divVsMul=0/259200/0 bufferVsPlanes=0/259200/0
+ramp 1916x1078 pitch=7680 rgba=8261792 whole=3098172/1 band=1036556/540 uncertain=3057/516362 prescan_B=304 guard=1974/538/545 Q23vsDiv=8/0/20 Q23vsMul=8/0/20 divVsMul=0/0/0 bufferVsPlanes=0/0/0
+4k 3840x2160 pitch=15360 rgba=33177600 whole=12441600/1 band=4154880/1081 uncertain=12015/2073600 prescan_B=4288 guard=8116/1899/2033 Q23vsDiv=58/17/9 Q23vsMul=88/19/9 divVsMul=34/4/6 bufferVsPlanes=0/3/2
+dual checks pass
