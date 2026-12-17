@@ -17,6 +17,13 @@ PALLADION_RUNTIME_DIR="$(mktemp -d "$PWD/runtime.XXXXXXXX")"
 trap 'rm -rf -- "$PALLADION_RUNTIME_DIR"' EXIT
 export TMPDIR="$PALLADION_RUNTIME_DIR"
 p=cpp/media/tests/delivery
+if [[ ${1-} == --pick ]]; then
+    guard
+    c++ -std=c++20 -O1 -Wall -Wextra -Werror "$p/pick.cpp" -o "$PALLADION_RUNTIME_DIR/pick"
+    guard
+    "$PALLADION_RUNTIME_DIR/pick"
+    exit
+fi
 prefix="$(dirname "$(dirname "$(readlink -f "$PALLADION_INSTALL/bin/ffmpeg")")")"
 test -f "$prefix/include/libavformat/avformat.h"
 if [[ ${1-} == --sheet ]]; then
