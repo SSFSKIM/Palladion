@@ -1,5 +1,6 @@
 #include "field.h"
 #include "study.h"
+#include "sampling.h"
 void check(){
     // A 1/8-width emitter traverses a pixel and returns within a
     // shutter. Only x<1/2 is exposed in front of a dark occluder.
@@ -17,6 +18,7 @@ int main(int argc,char** argv) {
     cout<<setprecision(8);
     try {
         if(mode=="check") check();
+        else if(mode=="upstream") upstream();
         else if(mode=="track" || mode=="held") study(mode=="held");
         else return 2;
     } catch(const exception& e) {cerr<<e.what()<<endl;return 1;}

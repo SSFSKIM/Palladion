@@ -1,0 +1,85 @@
+held=1
+paired f=38 xy=40,15 extent=7.375 trueGap=68.528132 direct=1.3315042e-06
+U8 observed=0 abs=68.528132 delta=68.528132
+always observed=0 abs=68.528132 delta=68.528132
+gate4 observed=0 abs=68.528132 delta=68.528132
+gate32 observed=0 abs=68.528132 delta=68.528132
+support observed=0 abs=68.528132 delta=68.528132
+local observed=0 abs=68.528132 delta=68.528132
+smooth observed=0 abs=68.528132 delta=68.528132
+factor observed=69.961549 abs=1.4334169 delta=1.4334169
+dwell observed=67.788996 abs=0.73913617 delta=0.73913617
+paired f=40 xy=40,15 extent=6.75 trueGap=173.93402 direct=8.5264503e-08
+U8 observed=183.6621 abs=9.7280793 delta=9.7280793
+always observed=170.3211 abs=3.9548617 delta=3.9548617
+gate4 observed=0 abs=173.93402 delta=173.93402
+gate32 observed=0 abs=173.93402 delta=173.93402
+support observed=170.3211 abs=3.9548617 delta=3.9548617
+local observed=0 abs=173.93402 delta=173.93402
+smooth observed=170.3211 abs=3.9548617 delta=3.9548617
+factor observed=174.87875 abs=1.0715422 delta=1.0715422
+dwell observed=173.1426 abs=0.79141886 delta=0.79141886
+exchange=0 lost=137.95567 kept=89.098808
+exchange=1 lost=136.47786 kept=82.175436
+reversal true=160.78283 pooled=0 split=160.6777 lowerBound=80.391415
+13 peak controls direct=0.00056605942 refinement=0.001193962
+all U8 rms=7.425789 peak=178.63621 adj=5.8083439 jump=193.79541 over4=7310 ghost=0 ghostPeak=0 seek=0 poses=476 cold4x=476 warm4x=434 maxPose=8 max4x=8
+same32 U8 rms=6.6786756 peak=175.8773 adj=5.2451961 jump=183.75125 over4=6779 ghost=0 ghostPeak=0
+chatter U8 rms=4.7579534 peak=121.60332 adj=6.6763627 jump=139.00774 over4=1064 ghost=0 ghostPeak=0
+still U8 rms=9.732841 peak=178.63621 adj=0 jump=0 over4=2177 ghost=0 ghostPeak=0
+stop U8 rms=9.5078763 peak=178.63621 adj=8.3102133 jump=171.48225 over4=533 ghost=0 ghostPeak=0
+camera U8 rms=5.1487244 peak=169.99886 adj=6.4599069 jump=171.48225 over4=539 ghost=0 ghostPeak=0
+all always rms=3.6539523 peak=152.38233 adj=4.3738693 jump=166.35212 over4=4498 ghost=0 ghostPeak=0 seek=0 poses=474 cold4x=768 warm4x=491 maxPose=8 max4x=8
+same32 always rms=2.8753802 peak=150.69009 adj=3.982432 jump=162.74255 over4=2184 ghost=0 ghostPeak=0
+chatter always rms=4.2552616 peak=121.60332 adj=5.7879428 jump=123.08671 over4=622 ghost=0 ghostPeak=0
+still always rms=3.0556936 peak=102.43113 adj=0 jump=0 over4=1210 ghost=0 ghostPeak=0
+stop always rms=2.8542956 peak=102.43113 adj=5.7862525 jump=141.45428 over4=282 ghost=0 ghostPeak=0
+camera always rms=3.5865245 peak=131.41956 adj=4.5918441 jump=140.11506 over4=389 ghost=0 ghostPeak=0
+all gate4 rms=8.8495225 peak=207.60085 adj=8.8241686 jump=210.00121 over4=6618 ghost=0 ghostPeak=0 seek=0 poses=356 cold4x=362 warm4x=328 maxPose=8 max4x=8
+same32 gate4 rms=8.2180674 peak=207.26658 adj=8.4602053 jump=209.73927 over4=5920 ghost=0 ghostPeak=0
+chatter gate4 rms=6.9889313 peak=178.5355 adj=9.9013554 jump=186.05254 over4=872 ghost=0 ghostPeak=0
+still gate4 rms=9.732841 peak=178.63621 adj=0 jump=0 over4=2177 ghost=0 ghostPeak=0
+stop gate4 rms=9.5078763 peak=178.63621 adj=15.768871 jump=210.00121 over4=533 ghost=0 ghostPeak=0
+camera gate4 rms=4.5383136 peak=169.99886 adj=5.9405016 jump=180.58921 over4=422 ghost=0 ghostPeak=0
+all gate32 rms=5.2187116 peak=207.60085 adj=6.8860682 jump=207.52853 over4=4679 ghost=0 ghostPeak=0 seek=0 poses=356 cold4x=768 warm4x=485 maxPose=8 max4x=8
+same32 gate32 rms=4.6571778 peak=207.26658 adj=6.6049759 jump=207.26658 over4=2333 ghost=0 ghostPeak=0
+chatter gate32 rms=4.202428 peak=121.60332 adj=6.0116942 jump=130.88238 over4=631 ghost=0 ghostPeak=0
+still gate32 rms=3.0556936 peak=102.43113 adj=0 jump=0 over4=1210 ghost=0 ghostPeak=0
+stop gate32 rms=2.8542956 peak=102.43113 adj=14.551973 jump=207.52853 over4=282 ghost=0 ghostPeak=0
+camera gate32 rms=3.5865245 peak=131.41956 adj=4.5918441 jump=140.11506 over4=389 ghost=0 ghostPeak=0
+all support rms=3.7399478 peak=152.38233 adj=4.5983922 jump=166.35212 over4=4551 ghost=0 ghostPeak=0 seek=0 poses=360 cold4x=768 warm4x=489 maxPose=8 max4x=8
+same32 support rms=2.906125 peak=150.69009 adj=4.1060207 jump=162.74255 over4=2202 ghost=0 ghostPeak=0
+chatter support rms=4.202428 peak=121.60332 adj=6.0116942 jump=130.88238 over4=631 ghost=0 ghostPeak=0
+still support rms=3.0556936 peak=102.43113 adj=0 jump=0 over4=1210 ghost=0 ghostPeak=0
+stop support rms=2.8542956 peak=102.43113 adj=5.7862525 jump=141.45428 over4=282 ghost=0 ghostPeak=0
+camera support rms=3.5865245 peak=131.41956 adj=4.5918441 jump=140.11506 over4=389 ghost=0 ghostPeak=0
+all local rms=5.2573943 peak=207.60085 adj=6.9402306 jump=207.52853 over4=4684 ghost=0 ghostPeak=0 seek=0 poses=302 cold4x=768 warm4x=489 maxPose=8 max4x=8
+same32 local rms=4.695848 peak=207.26658 adj=6.6520694 jump=207.26658 over4=2324 ghost=0 ghostPeak=0
+chatter local rms=4.202428 peak=121.60332 adj=6.0116942 jump=130.88238 over4=631 ghost=0 ghostPeak=0
+still local rms=3.0556936 peak=102.43113 adj=0 jump=0 over4=1210 ghost=0 ghostPeak=0
+stop local rms=2.8542956 peak=102.43113 adj=14.551554 jump=207.52853 over4=282 ghost=0 ghostPeak=0
+camera local rms=4.1455711 peak=126.03059 adj=5.3842103 jump=131.74057 over4=394 ghost=0 ghostPeak=0
+all smooth rms=3.3313475 peak=130.18574 adj=3.9007281 jump=134.94659 over4=4388 ghost=0 ghostPeak=0 seek=0 poses=326 cold4x=768 warm4x=536 maxPose=8 max4x=8
+same32 smooth rms=2.3743149 peak=126.89755 adj=3.3307832 jump=128.15692 over4=1994 ghost=0 ghostPeak=0
+chatter smooth rms=2.9863852 peak=113.81053 adj=4.2806347 jump=124.24458 over4=563 ghost=0 ghostPeak=0
+still smooth rms=3.0556936 peak=102.43113 adj=0 jump=0 over4=1210 ghost=0 ghostPeak=0
+stop smooth rms=2.8542956 peak=102.43113 adj=5.5488689 jump=131.41501 over4=282 ghost=0 ghostPeak=0
+camera smooth rms=2.9691489 peak=116.41362 adj=3.8174616 jump=116.41362 over4=364 ghost=0 ghostPeak=0
+all factor rms=2.9687917 peak=125.66753 adj=3.2745994 jump=141.86296 over4=4150 ghost=0 ghostPeak=0 seek=0 poses=351 cold4x=832 warm4x=520 maxPose=9 max4x=16
+same32 factor rms=1.8925036 peak=119.64316 adj=2.6821619 jump=140.79989 over4=1755 ghost=0 ghostPeak=0
+chatter factor rms=2.7107571 peak=99.394314 adj=3.7400738 jump=104.01802 over4=579 ghost=0 ghostPeak=0
+still factor rms=3.0556936 peak=102.43113 adj=0 jump=0 over4=1210 ghost=0 ghostPeak=0
+stop factor rms=2.8542956 peak=102.43113 adj=3.2197173 jump=99.394314 over4=282 ghost=0 ghostPeak=0
+camera factor rms=2.5191919 peak=102.43113 adj=3.0952834 jump=94.061485 over4=340 ghost=0 ghostPeak=0
+all carry rms=7.5062853 peak=170.91682 adj=8.091654 jump=171.63265 over4=9179 ghost=3703 ghostPeak=170.91682 seek=170.91682 poses=474 cold4x=768 warm4x=491 maxPose=8 max4x=8
+same32 carry rms=7.4233133 peak=170.91682 adj=8.2438234 jump=170.91622 over4=7711 ghost=3703 ghostPeak=170.91682
+chatter carry rms=5.7727887 peak=116.65414 adj=6.6956929 jump=123.98183 over4=1223 ghost=356 ghostPeak=79.806069
+still carry rms=4.2232719 peak=110.69002 adj=3.6222856 jump=62.460935 over4=1619 ghost=574 ghostPeak=110.69002
+stop carry rms=7.5554983 peak=144.81002 adj=9.4581988 jump=152.43211 over4=764 ghost=469 ghostPeak=144.81002
+camera carry rms=7.001201 peak=133.54537 adj=7.6242108 jump=147.27763 over4=931 ghost=534 ghostPeak=106.3494
+all dwell rms=2.2322373 peak=102.43113 adj=1.8183708 jump=96.687714 over4=2991 ghost=0 ghostPeak=0 seek=0
+same32 dwell rms=0 peak=0 adj=0 jump=0 over4=0 ghost=0 ghostPeak=0
+chatter dwell rms=1.5793201 peak=87.563769 adj=2.3820978 jump=94.067734 over4=346 ghost=0 ghostPeak=0
+still dwell rms=3.0556936 peak=102.43113 adj=0 jump=0 over4=1210 ghost=0 ghostPeak=0
+stop dwell rms=2.8542956 peak=102.43113 adj=2.3059376 jump=96.687714 over4=282 ghost=0 ghostPeak=0
+camera dwell rms=1.9366787 peak=102.43113 adj=2.3433709 jump=96.687714 over4=225 ghost=0 ghostPeak=0
