@@ -37,6 +37,9 @@ for the same reuse:
   A [fractional colour coordinate](fraction.md) gets closer to joint
   area, but constructing it also needs marginal area and can invent
   overlaps. Keep the joint integral as the quality reference.
+  [Serialized replay](replay.md) prices random access and fixed-alpha
+  recolouring of those interacting sites: many fewer blends after
+  construction, but continuous weights dominate the payload.
 
 * [Strict winding compiler](winding.md) — an end-to-end alternative using
   [the sample lattice](lattice.md) to emit a sparse derivative instead of
