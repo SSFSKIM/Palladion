@@ -53,7 +53,7 @@ class Receipt:
     (its run's entry), `dt`, `visit` (its visit's serial); `entries`, its run's (`Run.entries`);
     `ran`, the updater object the builder's step for it invoked (None: no step ran for it),
     `ran_on`, `ran_frame` and `ran_dt` the handle, frame and `dt` (None: none passed) it invoked
-    it with;
+    it with, `ran_in` the builder call (one visit's) the step ran in;
     `returned`, whether that step returned (a call at the line: made there); `reads`, the
     values served to its step (`bake.Served`), `bindings`, each served read's (`Bound`), and
     `writes`, what its step changed (`(id(node), prop) -> (node, components)`: the value the
@@ -75,6 +75,7 @@ class Receipt:
     ran_on: object = None
     ran_frame: int | None = None
     ran_dt: float | None = None
+    ran_in: int | None = None
     reads: list = field(default_factory=list)
     bindings: list = field(default_factory=list)  # its step's served reads' bindings (`Bound`)
     writes: dict = field(default_factory=dict)
@@ -148,17 +149,18 @@ class Receipts:
             r.entries = tuple(entries)
         self._ran = 0
 
-    def step(self, fn, handle=None, frame=None, dt=None):
+    def step(self, fn, handle=None, frame=None, dt=None, within=None):
         """The builder starts its next step, which invokes `fn` (the updater object itself) on
-        `handle` at `frame` with `dt` (None: no `dt` passed): the visit's next dispatched call's
-        receipt, which records the invocation; None past the visit's last (a step no dispatched
-        call holds: `check`'s mismatch)."""
+        `handle` at `frame` with `dt` (None: no `dt` passed) inside its call `within` (the
+        builder's count of its calls): the visit's next dispatched call's receipt, which records
+        the invocation; None past the visit's last (a step no dispatched call holds: `check`'s
+        mismatch)."""
         if self._ran >= len(self._open):
             self._extra.append((self._open[0].frame if self._open else None, fn))
             return None
         r = self._open[self._ran]
         self._ran += 1
-        r.ran, r.ran_on, r.ran_frame, r.ran_dt = fn, handle, frame, dt
+        r.ran, r.ran_on, r.ran_frame, r.ran_dt, r.ran_in = fn, handle, frame, dt, within
         return r
 
     def step_returned(self) -> None:
@@ -257,6 +259,16 @@ class Receipts:
                     raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} is attachment "
                                          f"{rec.occ} of {_name(rec.fn)} among its run's entries, and its receipt names "
                                          f"its run's entry {r.key!r}")
+        visits, calls = {}, {}  # the stream's visit -> the builder call its steps ran in, and back
+        for r in self.out:
+            if r.kind != DISPATCHED or r.ran_in is None:
+                continue
+            rec = self._records.get(r.serial)
+            v = rec.visit if rec is not None else r.visit
+            if visits.setdefault(v, r.ran_in) != r.ran_in or calls.setdefault(r.ran_in, v) != v:
+                raise LedgerMismatch(f"internal: the step for the call of event {r.serial} at frame {r.frame} ran in "
+                                     f"the builder's call {r.ran_in}, and the stream's visit {v} is one "
+                                     "`Mobject.update`: its calls run in one builder call, and no other visit's do")
         completed = list(self._completed)
         for r in self.out:
             if r.kind != LINE:

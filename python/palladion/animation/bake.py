@@ -1513,9 +1513,11 @@ class Builder:
         # step actually invokes: the updater object, the handle, the call's frame and the `dt` it passes
         # (None where it passes none); None elsewhere. With it, `step_changes`, after the call: per step run,
         # `(id(node), prop) -> what it then gave` (`_signatures`) for each property its journal's operations
-        # wrote (`callform.Call.log`), an equal value included
+        # wrote (`callform.Call.log`), an equal value included; `calls_made`, how many calls it has entered,
+        # so a step names the call (one `Mobject.update`) it runs in
         self.step_hook = None
         self.step_changes = None
+        self.calls_made = 0
 
     def call(self, handle, steps, frame: int, place=None, at=None) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
@@ -1539,6 +1541,7 @@ class Builder:
         self._reasons()
         hook = self.step_hook
         touched = self.step_changes = [] if hook is not None else None
+        self.calls_made += 1
         with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
             if hook is not None:
                 call.log = []
@@ -3530,11 +3533,12 @@ class _Loop:
 
     def _step(self, edge: str, fn, handle, frame: int, dt) -> None:
         """The builder's step hook under Manim's clock: each step the builder actually runs (what it
-        invokes: the updater, the handle, the frame, the `dt` or none), and its return, receipted
+        invokes: the updater, the handle, the frame, the `dt` or none; the builder call it runs in),
+        and its return, receipted
         against the visit's next dispatched call (`ledger.Receipts.step`); what the step reads is
         its receipt's (`_in_step`)."""
         if edge == "start":
-            self._in_step(self.receipts.step(fn, handle, frame, dt))
+            self._in_step(self.receipts.step(fn, handle, frame, dt, self.builder.calls_made))
         else:
             self.receipts.step_returned()
 

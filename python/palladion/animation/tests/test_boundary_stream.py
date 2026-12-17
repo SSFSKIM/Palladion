@@ -1157,6 +1157,31 @@ def test_each_write_is_the_step_whose_journal_made_it(pld_ir, executed, values):
     assert any(fn[r.serial] is two and r.disposition[key] == "emitted" for r in d)
 
 
+def test_a_visit_split_over_two_builder_calls_publishes_nothing(pld_ir, monkeypatch):
+    """One visit (one `Mobject.update` of x: its two updaters) run as two builder calls, each step's writes
+    returned and attributed as they were: the steps name the builder call they ran in, and the stream's one
+    visit ran in two."""
+    x = P.ValueTracker(5.0)
+    x.add_updater(lambda m, dt: m.set_value(1.0))
+    x.add_updater(lambda m, dt: m.set_value(2.0))
+    real, done = bake.Builder.call, [False]
+
+    def split(self, handle, steps, frame, place=None, at=None):
+        if len(steps) < 2 or done[0]:
+            return real(self, handle, steps, frame, place, at)
+        done[0] = True
+        writes, changes = {}, []
+        for st in steps:
+            writes.update(real(self, handle, [st], frame, place, at))
+            changes.extend(self.step_changes or [])
+        self.step_changes = changes
+        return writes
+
+    monkeypatch.setattr(bake.Builder, "call", split)
+    _refused_and_unpublished(_manim_scene(x, timeline=Sequential(Wait(0.2))),
+                             r"ran in the builder's call \d+, and the stream's visit \d+ is one `Mobject.update`")
+
+
 def test_the_ledgers_hooks_change_no_value_and_no_package_byte(pld_ir, monkeypatch):
     """With the ledger's hooks exercised (a step's fresh read memo, the journal's operation log) and without them
     (both inert, and the ledger's checks off), a served scene's samples and its package's bytes are the same."""
