@@ -17,7 +17,13 @@ ulimit -c 0
 if [[ $1 = build ]]; then
     w=perf/tools/w3d/src/w3d.cpp
     test "$(git hash-object "$w")" = 55da1ea0c2c92259df459bdbf7563c612a9e3ca3
+    if [[ ${2:-} = shot ]]; then
+        sed -n '22,76p;92,180p;374s/\[&\]/[]/;374,386p' "$w" > "$TMPDIR/geometry.inc"
+        sed -n '239,294p' "$w" > "$TMPDIR/draws.inc"
+        exec nice -n 18 c++ -std=c++20 -O3 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic -I"$TMPDIR" "$d/shot.cpp" -o "$TMPDIR/shot"
+    fi
     sed -n '22,32p' "$w" > "$TMPDIR/geometry.inc"
     exec nice -n 18 c++ -std=c++20 -O3 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic -I"$TMPDIR" "$d/focus.cpp" -o "$TMPDIR/focus"
 fi
+if [[ $1 = shot ]]; then exec nice -n 18 "$TMPDIR/shot" "$@"; fi
 exec nice -n 18 "$TMPDIR/focus" "$@"
