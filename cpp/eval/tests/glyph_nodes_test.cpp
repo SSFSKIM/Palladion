@@ -189,6 +189,8 @@ std::vector<std::array<int, 2>> differing(const Forms& f, render::tier0::Mode mo
 // Tier 0's modes (strips.h). Mask64 is left out: it differs on a few edge pixels (5 here).
 constexpr render::tier0::Mode kModes[] = {render::tier0::Mode::Hybrid64, render::tier0::Mode::Analytic};
 
+std::size_t fewest_items_at_a_difference(const Forms& f, render::tier0::Mode mode);
+
 TEST(GlyphNodes, DrawPixelEqualToTheWholeNodeWithSubElementsPerGlyph) {
   Typeset ts(kTex);
   ASSERT_GT(ts.content().item_count, 10u);
@@ -206,10 +208,20 @@ TEST(GlyphNodes, DrawPixelEqualToTheWholeNodeWithSubElementsPerGlyph) {
   // The typeset node draws nothing itself; each glyph is a draw.
   const auto snap = snapshot_of(*f.es, 0);
   EXPECT_EQ(root(snap).overlay()->steps()->Get(0)->draws()->size(), ts.content().item_count);
-  // Pixel-equal through the CPU mirror, in every mode.
+  // Pixel-equal through the CPU mirror: everywhere in analytic mode; in hybrid64, everywhere
+  // but the 4 x 4 tiles where two glyphs' edges meet, which resolve as per-sample masks when
+  // the glyphs are two draws and as one draw's analytic coverage when they are one
+  // (OverlappingItemsDifferOnlyWhereTheyOverlap). LaTeX sets glyphs here closer than a tile
+  // (the lower limit's = and 1 are 0.168 em, 3.8 px, apart), so whether two share a tile
+  // depends on where the equation falls on the pixel grid: with the limits at LaTeX's height
+  // that = and 1 meet in one tile, 4 pixels.
   for (auto mode : kModes) {
     std::size_t inked = 0;
-    EXPECT_EQ(differing(f, mode, &inked).size(), 0u) << render::tier0::mode_name(mode);
+    const auto diff = differing(f, mode, &inked);
+    if (mode == render::tier0::Mode::Analytic)
+      EXPECT_EQ(diff.size(), 0u) << render::tier0::mode_name(mode);
+    else
+      EXPECT_GE(fewest_items_at_a_difference(f, mode), 2u) << render::tier0::mode_name(mode) << ": a pixel inside one item differs";
     EXPECT_GT(inked, 500u);
   }
 }
