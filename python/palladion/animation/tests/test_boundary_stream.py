@@ -1247,10 +1247,10 @@ def test_a_visit_split_over_two_builder_calls_publishes_nothing(pld_ir, monkeypa
                              r"ran in the builder's call \d+, and the stream's visit \d+ is one `Mobject.update`")
 
 
-def test_the_capture_runs_only_under_its_switch_and_changes_no_value_or_package_byte(pld_ir, monkeypatch):
-    """`ledger.self_check` off, as a build runs: no receipt, no step hook, no fresh read memo, no journal log, no
-    serving log; on, as the suite runs: all of them. A served scene's samples (its stream digest included), served
-    values and package bytes are the same either way."""
+def _capture(monkeypatch):
+    """A runner of `_two_readers()`'s scene, recorded and played, under a switch setting (`("setter", bool)`, or
+    `("env", "0" or "1")` with the setter left to the environment): its samples, its package's bytes, and how often
+    the capture ran (receipts made, step hooks, fresh read memos, journal log writes, calls in the serving log)."""
     from palladion.animation import callform, running
 
     seen = {"receipts": 0, "steps": 0, "fresh": 0, "logged": 0}
@@ -1278,8 +1278,12 @@ def test_the_capture_runs_only_under_its_switch_and_changes_no_value_or_package_
     monkeypatch.setattr(running.ConcreteReads, "fresh", fresh)
     monkeypatch.setattr(callform.Call, "log_write", log_write)
 
-    def run(on):
-        monkeypatch.setattr(ledger, "_SELF_CHECK", on)
+    def run(how, value):
+        if how == "setter":
+            monkeypatch.setattr(ledger, "_SELF_CHECK", value)
+        else:
+            monkeypatch.setattr(ledger, "_SELF_CHECK", None)
+            monkeypatch.setenv("PALLADION_SELF_CHECK", value)
         for k in seen:
             seen[k] = 0
         s, w = _two_readers()[0], []
@@ -1295,13 +1299,29 @@ def test_the_capture_runs_only_under_its_switch_and_changes_no_value_or_package_
                 samples = bake.record(s)
         bake.provide(s, samples)
         with bake.forced(s):
-            return samples, s.to_wire(), dict(seen), sum(len(x.served_by) for x in w)
+            return samples, s.to_wire(), {**seen, "served": sum(len(x.served_by) for x in w)}
 
-    off, on = run(False), run(True)
-    assert off[2] == {"receipts": 0, "steps": 0, "fresh": 0, "logged": 0} and off[3] == 0, off[2:]
-    assert all(on[2].values()) and on[3], on[2:]
+    return run
+
+
+def test_the_capture_runs_only_under_its_switch_and_changes_no_value_or_package_byte(pld_ir, monkeypatch):
+    """`ledger.self_check` off, as a build runs: no receipt, no step hook, no fresh read memo, no journal log, no
+    serving log; on, as the suite runs: all of them. A served scene's samples (its stream digest included), served
+    values and package bytes are the same either way."""
+    run = _capture(monkeypatch)
+    off, on = run("setter", False), run("setter", True)
+    assert not any(off[2].values()), off[2]
+    assert all(on[2].values()), on[2]
     assert off[0] == on[0] and off[0].stream is not None
     assert off[1] == on[1]
+
+
+@pytest.mark.parametrize("env", ["0", "1"])
+def test_an_explicit_self_check_in_the_environment_decides_the_capture(pld_ir, monkeypatch, env):
+    """PALLADION_SELF_CHECK set explicitly, the setter left to the environment: "0", the production configuration,
+    captures nothing; "1" captures every step."""
+    got = _capture(monkeypatch)("env", env)[2]
+    assert (any(got.values()) if env == "1" else not any(got.values())) and (env == "0" or all(got.values())), got
 
 
 @pytest.mark.parametrize("on", [False, True])
