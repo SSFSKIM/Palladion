@@ -224,8 +224,8 @@ class _Facts:
 
         clips = tuple((c.interval.frames, self.merged.get(id(c), c),
                        self.origins.get(id(c), bake._origin(c.interval.frames))) for c in node.clips(prop))
-        pid = node._prop(prop).pid
-        return bake._fact_of(node._props.get(pid, UNSET[pid]), clips)
+        stored = node.stored(prop)
+        return bake._fact_of(UNSET[node._prop(prop).pid] if stored is None else stored, clips)
 
     def parent(self, node):
         return node.parent
@@ -642,6 +642,33 @@ def test_the_remedy_for_a_do_at_a_set_builds_and_reads_the_set_value(pld_ir, tmp
     assert any(v.phase == bake.DO and v.value[0] == 5.0 for v in got.served)
 
 
+def test_a_set_at_once_is_served_and_matches_the_release(pld_ir, tmp_path):
+    """A tracker set at once (`.animate(run_time=0).set_value`) between a one-second wait and a 0.1 s wait, read by an
+    updater at every call and by a `Do` after the short wait, reads what the release reads
+    (tests/parity/goldens/m1b_served_release_set_at_once.jsonl): the set's form is on the allow-list by that row."""
+    row = _release_rows("m1b_served_release_set_at_once.jsonl")[0]["calls"]
+    for clock in ("manim", "exact"):  # the updater's calls on Manim's clock; the Do on the default clock (Manim's
+        t = ValueTracker(0.0, key="t")  # places no Do among a frame's calls yet), where the updater reads nothing
+        d = Dot()
+        d.node.key = "d"
+        calls, at_do = [], []
+
+        def look(m, dt, t=t, calls=calls, reads=clock == "manim"):
+            if reads:
+                calls.append(float(t.get_value()))
+            m.set_x(0.0)
+
+        d.add_updater(look)
+        do = [Do(lambda t=t, at_do=at_do: at_do.append(float(t.get_value())))] if clock == "exact" else []
+        s = _scene(d, timeline=Sequential(Wait(1.0), t.animate(run_time=0).set_value(5.0), Wait(0.1), *do, Wait(0.5)),
+                   clock=clock)
+        _built(pld_ir, s, tmp_path, name=clock)
+        if clock == "manim":
+            assert calls == [c["value"] for c in row if c["in"] != "do"]
+        else:
+            assert at_do == [c["value"] for c in row if c["in"] == "do"]
+
+
 def test_a_box_of_an_animated_object_stays_refused_and_its_remedy_builds(pld_ir, tmp_path):
     """Its remedy: read a tracker that moves with it instead of the object's position."""
     t = ValueTracker(0.0, key="t")
@@ -675,9 +702,11 @@ def test_a_read_that_follows_what_a_step_writes_is_refused_and_its_remedy_builds
         return _scene(a, b, w, u, timeline=Sequential(Wait(0.3), u.animate(run_time=1.0).set_value(target),
                                                        Wait(0.3)), clock="exact")
 
+    # a target that reads a value is no number its record pins: the play is off the allow-list, which is met first
+    # (the cause's own refusal and remedy: test_each_cause_is_refused_with_its_own_facts_and_remedy_and_..._builds)
     with bake.forced(s := make(True)), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .*value of "
-                                                                            r"Tracker\['w'\], which an updater's step "
-                                                                            r"writes"):
+                                                                            r"Tracker\['u'\], Tracker\['u'\] holds or "
+                                                                            r"is in what AnimationBuilder"):
         bake.record(s)
     _built(pld_ir, make(False), tmp_path)
 
@@ -1075,9 +1104,42 @@ def test_a_scene_with_a_play_that_morphs_or_removes_an_object_is_refused_whateve
     s, cls = _case(name)
     with bake.forced(s), pytest.raises(UpdaterRefused) as e:
         bake.record(s)
-    assert re.fullmatch(r"the updater look at test_bake_served\.py:\d+ runs each frame in a scene where " + cls +
-                        r" at test_bake_served\.py:\d+ morphs or removes an object\. No form of this updater builds "
-                        r"yet in a scene that morphs or removes an object\.", str(e.value)), str(e.value)
+    assert re.fullmatch(_morphing_message("look", cls), str(e.value)), str(e.value)
+
+
+_SERVES_NO = "removes an object in a form this build serves no updater beside"
+
+
+def _morphing_message(updater: str, cls: str) -> str:
+    """The per-scene refusal naming `updater` and the play `cls`: a morph, or a removal off the allow-list."""
+    what = _SERVES_NO if cls in ("Uncreate", "FadeOut", "FadeIn", "_MyFadeOut") else "morphs an object"
+    return (r"the updater " + updater + r" at test_bake_served\.py:\d+ runs each frame in a scene where " + cls +
+            r" at test_bake_served\.py:\d+ " + what + r"\. No form of this updater builds yet in a scene that morphs "
+            r"an object or removes one in a form this build serves no updater beside\.")
+
+
+def test_the_per_scene_refusal_names_an_updater_the_scene_attaches(pld_ir):
+    """The refusal names an updater that is attached, with its line: not one added and removed again before the
+    timeline, and one the timeline adds (an `AddUpdater`) where no handle's calls leave one attached."""
+    from palladion import AddUpdater
+    from palladion.morph import Transform
+
+    a, b = _dots(-2.0, 2.0)
+    m = Dot()
+    m.node.key = "m"
+
+    def gone(mob, dt):
+        mob.set_x(1.0)
+
+    def late(mob, dt):
+        mob.set_x(0.0)
+
+    m.add_updater(gone)
+    m.remove_updater(gone)
+    s = _scene(a, m, timeline=Sequential(Wait(0.5), AddUpdater(m, late), Transform(a, b, run_time=1.0), Wait(0.5)))
+    with bake.forced(s), pytest.raises(UpdaterRefused) as e:
+        bake.record(s)
+    assert re.fullmatch(_morphing_message("late", "Transform"), str(e.value)), str(e.value)
 
 
 def _off_the_list(name):
@@ -1181,6 +1243,38 @@ def test_a_read_through_a_fade_in_is_served_and_matches_the_release(pld_ir, tmp_
     s, seen = _fade_in()
     _built(pld_ir, s, tmp_path)
     row = _release_rows("m1b_served_release_fade_in.jsonl")[0]["calls"]
+    assert len(seen) == len(row)
+    for k, (ours, c) in enumerate(zip(seen, row, strict=True)):
+        assert ours == pytest.approx((c["present"], c["fill"], c["stroke"]), abs=1e-12), (k, ours, c)
+
+
+def _fade_default(fade_in: bool):
+    """tests/parity/goldens/m1b_served_release_fade_smooth.jsonl's scenes: the fade_in scene, or the square on the
+    scene from the start faded out, each at the fade's default rate (smooth)."""
+    from palladion import FadeIn, FadeOut, Square
+
+    a, m = Square().set_fill(opacity=0.5), Dot()
+    a.node.key, m.node.key = "a", "m"
+    seen = []
+
+    def look(mob, dt):
+        seen.append((bool(a.visible), float(a.get_fill_opacity()), float(a.get_stroke_opacity())))
+        mob.set_x(0.0)
+
+    m.add_updater(look)
+    fade = FadeIn(a, run_time=1.0) if fade_in else FadeOut(a, run_time=1.0)
+    return _scene(*([] if fade_in else [a]), m, timeline=Sequential(Wait(1.0), fade, Wait(1.0))), seen
+
+
+@pytest.mark.parametrize("fade_in", [True, False], ids=["fade_in_smooth", "fade_out_smooth"])
+def test_a_read_through_a_fade_at_its_default_rate_is_served_and_matches_the_release(pld_ir, tmp_path, fade_in):
+    """The fades are on the allow-list at the linear rate and at their default (smooth) by the release's rows
+    (tests/parity/goldens/m1b_served_release_fade_smooth.jsonl): whether the square shows, and its paint, read at
+    every call, as the release reads them."""
+    s, seen = _fade_default(fade_in)
+    _built(pld_ir, s, tmp_path)
+    rows = {r["scene"]: r["calls"] for r in _release_rows("m1b_served_release_fade_smooth.jsonl")}
+    row = rows["fade_in_smooth" if fade_in else "fade_out_smooth"]
     assert len(seen) == len(row)
     for k, (ours, c) in enumerate(zip(seen, row, strict=True)):
         assert ours == pytest.approx((c["present"], c["fill"], c["stroke"]), abs=1e-12), (k, ours, c)
@@ -1533,12 +1627,84 @@ def test_an_entry_of_the_allow_list_with_another_classs_presence_is_off_it():
     """An entry is its class with that class's own presence (Manim's introducer and remover flags): a fade or an Add
     made a remover, or a fade out made an introducer, is not the play its release record proves."""
     from palladion import Add, FadeIn, FadeOut
+    from palladion.rate import linear
 
     a = Dot()
-    assert bake._served_play(FadeIn(a)) and bake._served_play(FadeOut(a)) and bake._served_play(Add(a))
-    assert not bake._served_play(FadeIn(a, remover=True))
-    assert not bake._served_play(FadeOut(a, introducer=True))
+    assert bake._served_play(FadeIn(a, rate_func=linear)) and bake._served_play(FadeOut(a, rate_func=linear)) and \
+        bake._served_play(Add(a))
+    assert not bake._served_play(FadeIn(a, remover=True, rate_func=linear))
+    assert not bake._served_play(FadeOut(a, introducer=True, rate_func=linear))
     assert not bake._served_play(Add(a, remover=True))
+
+
+def _departures():
+    """`(play, the record its form departs from)` for each parameter no record pins, beside each record's own form,
+    which is served."""
+    from palladion import Add, FadeIn, FadeOut, Square
+    from palladion.rate import linear, smooth, there_and_back
+    from palladion.theme import constants as C
+
+    a, sq, t, u = Dot(), Square(), ValueTracker(0.0), ValueTracker(1.0)
+    lin = {"run_time": 1.0, "rate_func": linear}
+    fade_in, removal, cloud = "m1b_served_release_fade_in.jsonl (linear)", "removal (linear)", "m1b_cloud.jsonl"
+    fill, shift = "m1b_served_release_fade_apart.jsonl's set_fill (linear)", "m1b_v13_shift_separated.jsonl (smooth)"
+    served = [Add(a), FadeIn(a, **lin), FadeOut(a, **lin), FadeIn(a, run_time=1.0), FadeOut(a, run_time=1.0),
+              t.animate(run_time=1.0).set_value(1.0),
+              t.animate(**lin).set_value(2.0), sq.animate(**lin).set_fill(opacity=0.5),
+              a.animate(run_time=0.3).shift(C.RIGHT)]
+    refused = [
+        (FadeIn(a, run_time=1.0, rate_func=there_and_back), fade_in),
+        (FadeIn(a, reverse_rate_function=True, **lin), fade_in),
+        (FadeIn(a, lag_ratio=0.5, **lin), fade_in),
+        (FadeIn(a, suspend_mobject_updating=False, **lin), fade_in),
+        (FadeIn(a, run_time=(0.5, 2.0), rate_func=linear), fade_in + ": an elastic run time"),
+        (FadeIn(a, scale=0.5, **lin), fade_in),
+        (FadeOut(a, run_time=1.0, rate_func=there_and_back), removal),
+        (FadeOut(a, target_position=[1.0, 0.0, 0.0], **lin), removal),
+        (FadeOut(a, lag_ratio=0.2, **lin), removal),
+        (Add(a, run_time=1.0), "presence: an Add held for a second"),
+        (Add(a, rate_func=linear), "presence"),
+        (t.animate(run_time=1.0, rate_func=there_and_back).set_value(1.0), cloud),
+        (t.animate(run_time=1.0, lag_ratio=0.5).set_value(1.0), cloud),
+        (t.animate(run_time=1.0).set_value(u.get_value()), cloud + ": a value that is no number"),
+        (sq.animate(run_time=1.0, rate_func=smooth).set_fill(opacity=0.5), fill),
+        (sq.animate(**lin).set_fill(opacity=0.5, family=False), fill),
+        (sq.animate(**lin).set_fill("#ff0000", opacity=0.5), fill),
+        (a.animate(run_time=0.3, rate_func=linear).shift(C.RIGHT), shift),
+        (a.animate(run_time=0.3, suspend_mobject_updating=False).shift(C.RIGHT), shift),
+    ]
+    return served, refused
+
+
+def test_a_play_is_on_the_allow_list_only_with_every_parameter_its_record_pins():
+    """One check for the whole list (`bake._PROVED`): an entry admits a play only where its class, by identity, and
+    every parameter it takes are within what the release record behind the entry pins. Each record's own form is
+    served; each departure, from the record named beside it, is off the list (a fade in at there_and_back ends
+    transparent in Manim's paint, where this build would leave the opacity it multiplies by at 0)."""
+    served, refused = _departures()
+    for play in served:
+        assert bake._served_play(play), play
+    for play, record in refused:
+        assert not bake._served_play(play), (play, record)
+
+
+def test_every_keyword_of_a_listed_class_is_a_parameter_the_check_reads():
+    """A keyword added to a listed class later cannot pass the check unread: each keyword of Add's, the fades' and
+    `.animate`'s constructors (and of Manim's base keywords) is one `bake._parameters` reads, or is listed here as
+    one that changes nothing drawn."""
+    import inspect
+
+    from palladion import Add, FadeIn, FadeOut
+    from palladion.animation._base import ManimAnimation
+    from palladion.mobject.animate import ANIMATION_ARGS
+
+    read = set(bake._parameters(FadeIn(Dot()))) | {"remover", "introducer"}  # the two flags, as `flags`
+    read |= {"shift_vector", "shift", "scale", "target_position", "run_time"}
+    inert = {"self", "mobjects", "mobject", "kwargs", "name", "key", "fade_in"}
+    names = set(ANIMATION_ARGS)
+    for cls in (Add, FadeIn, FadeOut, ManimAnimation):
+        names |= set(inspect.signature(cls.__init__).parameters)
+    assert names - inert <= read, names - inert - read
 
 
 def _shift_by_a_value():
@@ -1563,6 +1729,99 @@ def test_a_shift_by_a_value_is_off_the_allow_list_and_its_bake_builds(pld_ir, tm
     assert not bake._served_play(shift)
     got, _ = _built(pld_ir, s, tmp_path)
     assert got.served
+
+
+def test_a_read_through_a_fade_in_at_a_rate_no_record_pins_is_refused(pld_ir):
+    """A fade in at there_and_back, then a fill animated back to 1, read by another object's updater: Manim ends the
+    fade transparent in the square's paint, and its fill animates back to 1; this build would leave the opacity the
+    paint is multiplied by at 0 and serve 0. The fade is off the allow-list (fade_in's record is linear), so the read
+    is refused by name."""
+    from palladion import FadeIn, Square
+    from palladion.rate import there_and_back
+
+    a = Square().set_fill(opacity=0.5)
+    a.node.key = "a"
+    s, _ = _reading(a, lambda x: float(x.get_fill_opacity()),
+                    [FadeIn(a, run_time=1.0, rate_func=there_and_back), Wait(0.5),
+                     a.animate(run_time=1.0).set_fill(opacity=1.0), Wait(0.5)], added=False)
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(_played_message(r"fill_opacity of Square\['a'\]", r"Square\['a'\]", "FadeIn"), str(e.value),
+                        re.S), str(e.value)
+
+
+def _two_plays_one_line(parallel: bool):
+    """A square whose fill animates to 0.5 while the object holding it fades out, both linear over one second: one
+    after the other on one line (the fill ending at frame 10 as the fade begins), or as two branches of a `Parallel`
+    that is a root child (both beginning at frame 5); another object's updater reads the square's stroke opacity."""
+    from palladion import FadeOut, Square, VMobject
+    from palladion.rate import linear
+    from palladion.timeline import Parallel
+
+    a = Square().set_fill(opacity=1.0)
+    a.node.key = "a"
+    holder = VMobject()
+    holder.add(a)
+    holder.node.key = "holder"
+    lin = {"run_time": 1.0, "rate_func": linear}
+    if parallel:  # Manim's clock draws no object two animations of one play write: the default clock, after a wait
+        tl = Sequential(Wait(0.5), Parallel(a.animate(**lin).set_fill(opacity=0.5), FadeOut(holder, **lin)), Wait(0.5))
+    else:
+        tl = Sequential(a.animate(**lin).set_fill(opacity=0.5), FadeOut(holder, **lin), Wait(0.5))
+    m = Dot()
+    m.node.key = "m"
+
+    def look(mob, dt):
+        float(a.get_stroke_opacity())
+        mob.set_x(0.0)
+
+    m.add_updater(look)
+    s = _scene(holder, m, timeline=Sequential(Wait(0.5)), clock="exact" if parallel else "manim")
+    s.timeline = tl
+    return s
+
+
+@pytest.mark.parametrize("parallel", [False, True], ids=["one line", "two branches of a Parallel"])
+def test_two_plays_on_one_line_or_in_two_branches_are_two_writes(pld_ir, parallel):
+    """Each play is counted once by its own identity, never by its line (two plays written on one line are two), and
+    a clip resolved to a group (a branch of a root child `Parallel` under the frame clock) counts as its own write:
+    the stroke read where the fill ends and the fade begins or ends is two writes, refused by name."""
+    s = _two_plays_one_line(parallel)
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*reads stroke_opacity of "
+                        r"Square\['a'\], at frame %d Manim makes 2 writes in turn to what it follows .*"
+                        % (5 if parallel else 10), str(e.value), re.S), str(e.value)
+
+
+def test_a_write_resolved_to_a_group_is_its_own_and_never_stands_for_a_play_on_the_object(frames, monkeypatch):
+    """A clip whose item resolves to a group (a branch of a root `Parallel` under the frame clock resolves to the
+    `Parallel`) counts as a write of its own: a play that ends on the object read there is not taken for it, so the
+    two are two writes (refused); resolved to that very play, they are one (served beside a play's end)."""
+    t = tracker("t", (0, 10))
+    leaf, other = SimpleNamespace(site=("author.py", 3)), SimpleNamespace(site=("author.py", 4))
+    group = SimpleNamespace(items=[leaf, other], site=("author.py", 2))
+    for resolved, refused in ((group, True), (leaf, False)):
+        w = working(t, frame=10, phase=AFTER_LOOP)
+        w.compiler = SimpleNamespace(items=[])
+        w._leaf_edges = {10: [(leaf, {id(t)}, 0, 10)]}
+        monkeypatch.setattr(w, "item_of", lambda c, resolved=resolved: resolved)
+        got = w.serve(t, "value")
+        assert (got is None) == refused, (resolved, got)
+        if refused:
+            assert w.why[(id(t), "value")].cause in ("merged", "merged-wait", "merged-frozen")
+
+
+def test_the_per_scene_rule_refuses_a_group_length_main_reads_as_the_release_does(pld_ir):
+    """The rule's measured cost (an AD14 loss): the length of a group through a TransformMatchingShapes of it is 2 at
+    every one of the release's 35 calls (tests/parity/goldens/m1b_served_release_tms_length.jsonl), and main
+    (dbe15449a) builds the scene and reads 2 at each; here the scene is refused, whatever its updater reads."""
+    rows = _release_rows("m1b_served_release_tms_length.jsonl")[0]["calls"]
+    assert len(rows) == 35 and {c["length"] for c in rows} == {2}
+    s, cls = _case("TransformMatchingShapes")
+    with bake.forced(s), pytest.raises(UpdaterRefused) as e:
+        bake.record(s)
+    assert re.fullmatch(_morphing_message("look", cls), str(e.value)), str(e.value)
 
 
 def test_a_paint_a_bake_writes_under_a_fade_is_not_given(frames):
