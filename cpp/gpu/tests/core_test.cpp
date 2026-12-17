@@ -7391,6 +7391,43 @@ TEST(IndexedDraw, AKeptRangeIsTakenOnlyByARangeOfItsOwnKind) {
     frame->release();
 }
 
+// A retired range's buffer comes back to the next Index range of its size, so a Pin another recording took of the
+// retired range names a buffer this recording pinned: it is refused all the same, by the recording it names.
+TEST(IndexedDraw, AnOldPinOfAKeptBufferIsNotThisRecordingsPin) {
+    Fixture f;
+    auto pipe = indexedPipeline(f);
+    ASSERT_TRUE(pipe);
+    auto frame = f.admit();  // a frame in flight: a retired range is kept, not freed
+    Pin old;
+    uint64_t buffer = 0;
+    {
+        auto first = mappedRange(f, 256, ResidentUsage::Index, "first");
+        IndexedPass a = openIndexedPass(f);
+        ASSERT_TRUE(a.e);
+        old = a.r->pin(first);
+        ASSERT_TRUE(old.ok());
+        EXPECT_EQ(old.recording, a.r->id());
+        buffer = first->location().buffer;
+        a.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(old), 3);
+        a.e->end();
+        ASSERT_TRUE(a.r->list(0)->end()) << a.r->refusal();
+        EXPECT_NE(f.submitAll(a.r), 0u);
+        f.t->completeAll();
+    }
+    auto second = mappedRange(f, 256, ResidentUsage::Index, "second");
+    ASSERT_EQ(second->location().buffer, buffer) << "the kept buffer did not come back";
+    IndexedPass b = openIndexedPass(f);
+    ASSERT_TRUE(b.e);
+    ASSERT_TRUE(b.r->pin(second).ok());
+    const uint64_t errors = f.d().errorCount();
+    b.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(old), 3);
+    EXPECT_EQ(b.r->state(), RecordingState::Refused);
+    EXPECT_NE(b.r->refusal().find("not one this recording took"), std::string::npos) << b.r->refusal();
+    EXPECT_EQ(f.d().errorCount(), errors + 1);
+    EXPECT_EQ(f.t->indexedDraws().size(), 1u) << "the old pin drew the kept buffer's new range";
+    frame->release();
+}
+
 // The draw reaches the backend with the range the recording pinned, found by the Pin's buffer: its address and extent
 // are the range's own, whatever the Pin's other fields say. Zero indices or instances record nothing and refuse nothing.
 TEST(IndexedDraw, TheBackendGetsThePinnedRangesBufferAddressAndExtent) {
