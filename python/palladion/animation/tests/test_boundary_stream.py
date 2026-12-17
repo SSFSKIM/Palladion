@@ -810,3 +810,21 @@ def test_a_read_after_a_fade_outs_restore_is_bound_to_its_end(pld_ir, executed, 
     assert bound
     bad = [b.text() for b in bound if not b.agrees]
     assert not bad, "\n".join(bad)
+
+
+def test_a_sample_no_receipt_settled_publishes_nothing(pld_ir, monkeypatch):
+    """A track whose value at a frame is not the latest emitted write at or before it (one changed between the
+    receipts and the samples)."""
+    real = bake._Loop._samples
+
+    def samples(self):
+        got = real(self)
+        t = got.tracks[0]
+        k = len(t.values) // 2
+        v = t.values[k]
+        changed = dataclasses.replace(t, values=(*t.values[:k], (v[0] + 1.0, *v[1:]), *t.values[k + 1:]))
+        return dataclasses.replace(got, tracks=(changed, *got.tracks[1:]))
+
+    monkeypatch.setattr(bake._Loop, "_samples", samples)
+    _refused_and_unpublished(_make(FAULT_CASE)(), r"no receipt settled")
+

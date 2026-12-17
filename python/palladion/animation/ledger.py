@@ -21,18 +21,21 @@ the later receipt of that frame that writes the key again.
 
 `Receipts.check` stops the recording (an internal error: no samples, so nothing is published)
 on a stream whose serials are not its order or that is not sealed (one `calls.END`, last), a
-call with no receipt or two, a receipt for no
-event of the stream, receipts out of the stream's order (a call's at the line among them), a dispatched call whose step never ran
-or never returned, a step that ran another updater than its call's (the stream's updater object,
-by identity, and its occurrence among its run's entries), a step no dispatched call holds, or a
-write that is neither emitted nor superseded. A mismatch is a defect of the producer or the loop,
-never an author's: it names the event and what is missing.
+call with no receipt or two, a receipt for no event of the stream, receipts out of the stream's
+order (a call's at the line among them), a dispatched call whose step never ran or never
+returned, a step that ran another updater than its call's (the stream's updater object, by
+identity, and its occurrence among its run's entries), a step no dispatched call holds, or a
+write that is neither emitted nor superseded; `Receipts.reconcile` then stops it on samples
+that are not the emitted writes (a sample no receipt settled, an emitted write no sample
+holds). A mismatch is a defect of the producer or the loop, never an author's: it names the
+event and what is missing.
 
 The playback compile checks that it executes what the recording executed (`calls._Trace.digest`
 against `bake.Samples.stream`, in `bake._begin`)."""
 
 from __future__ import annotations
 
+import bisect
 import struct
 from dataclasses import dataclass, field
 
@@ -240,6 +243,47 @@ class Receipts:
             last = r
         self._settle(history)
 
+    def reconcile(self, tracks, index: dict, fills=None) -> None:
+        """The samples against the writes `check` settled: each write emitted at a frame is in its
+        key's track at that frame, and each track's value at each frame is the latest write emitted
+        at or before it, bit for bit (signed zeros as the samples hold them, `bake._canon`); before
+        the key's first write, the value it holds there (`fills`: `(id(node), prop) -> {frame:
+        value}`, `bake._Loop._first_write`'s, read where the window opens before the first call),
+        which no call writes; raises `LedgerMismatch`, so nothing is published. `index`: `id(node)`
+        -> the node's index among the scene's nodes (`bake.Track.node`). The finished package's
+        values are `verify`'s and M3's."""
+        emitted: dict = {}  # (node index, prop) -> [(frame, value, serial)] of the emitted writes, in frame order
+        for r in self.out:
+            for key, how in r.disposition.items():
+                if how == "emitted":
+                    emitted.setdefault((index.get(key[0]), key[1]), []).append((r.frame, r.writes[key][1], r.serial))
+        for ws in emitted.values():
+            ws.sort(key=lambda w: w[0])
+        before = {(index.get(key[0]), key[1]): got for key, got in (fills or {}).items()}
+        sampled = set()
+        for t in tracks:
+            ws = emitted.get((t.node, t.prop), [])
+            frames = [w[0] for w in ws]
+            f0, f1 = t.frames
+            for k in range(f0, f1 + 1):
+                i = bisect.bisect_right(frames, k) - 1
+                v = t.values[k - f0]
+                held = before.get((t.node, t.prop), {}).get(k) if i < 0 else None
+                if i >= 0 and _same(v, ws[i][1]) or held is not None and _same(v, held):
+                    if i >= 0 and frames[i] == k:
+                        sampled.add((t.node, t.prop, k))
+                    continue
+                latest = (f"event {ws[i][2]}'s {tuple(ws[i][1])!r} at frame {ws[i][0]}" if i >= 0 else
+                          f"none, and the value before its first write is {held!r}")
+                raise LedgerMismatch(f"internal: the samples hold {t.prop} of node {t.node} at frame {k} as "
+                                     f"{tuple(v)!r}, a value no receipt settled (the latest write emitted at or "
+                                     f"before it: {latest}): nothing is published")
+        for (n, prop), ws in emitted.items():
+            for f, _, serial in ws:
+                if (n, prop, f) not in sampled:
+                    raise LedgerMismatch(f"internal: the call of event {serial} wrote {prop} of node {n} at frame {f}, "
+                                         "the frame's emitted value, which no sample holds there: nothing is published")
+
     def _settle(self, history: dict) -> None:
         """Each write's disposition (the module's docstring)."""
         later: dict = {}  # (frame, key) -> the serial of the receipt that writes it next, as the walk goes back
@@ -257,6 +301,12 @@ class Receipts:
                                              f"frame's value is {got!r}: a write no sample accounts for")
                     r.disposition[key] = "emitted"
                 later[(r.frame, key)] = r.serial
+
+
+def _same(a, b) -> bool:
+    """Two values equal bit for bit, a signed zero as either zero (the samples hold +0.0)."""
+    return len(a) == len(b) and all(_bits(0.0 if x == 0 else x) == _bits(0.0 if y == 0 else y)
+                                    for x, y in zip(a, b, strict=True))
 
 
 def _same_receiver(a, b) -> bool:

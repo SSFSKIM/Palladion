@@ -3255,6 +3255,7 @@ class _Loop:
         self.overlaps: dict = {}  # (id(node), prop) -> (frame, refusal): another clip writes it there
         self.window_of: dict = {}  # (id(node), prop) -> the window of the run that last wrote it
         self.receipts = None  # under Manim's clock, every call's receipt (`ledger.Receipts`)
+        self.fills: dict = {}  # (id(node), prop) -> {frame: the value it holds before its first write} (`_first_write`)
         w = self.working
         w.written = self.writers
         w.evaluation = getattr(_RECORDING, "evaluation", None)
@@ -3319,7 +3320,10 @@ class _Loop:
             from . import calls as producer
 
             self.receipts.check(producer._trace(sched), self.history)
-        return self._samples()
+        samples = self._samples()
+        if self.receipts is not None:  # every sample a write the receipts settled, every emitted write sampled
+            self.receipts.reconcile(samples.tracks, self.p.nodes, self.fills)
+        return samples
 
     def _refuse_served_cycle(self) -> None:
         """A value served to a step (`_Working.serve`) whose reach holds a key a bake wrote at
@@ -3524,9 +3528,10 @@ class _Loop:
                                  f"its window opens at frame {f0}, and a clip other than the bake writes the property "
                                  "before then, so the value it holds in between is not known when the scene is "
                                  "built. Write the property from the updater's first call.")
-        hist = self.history.setdefault(key, {})
+        hist, fill = self.history.setdefault(key, {}), self.fills.setdefault(key, {})
         for j in range(f0, k):
-            hist.setdefault(j, before)
+            if j not in hist:
+                hist[j] = fill[j] = before
 
     def _check_finite(self, fn_of, node, prop, value, k) -> None:
         prev = self.working.values.get((id(node), prop))
