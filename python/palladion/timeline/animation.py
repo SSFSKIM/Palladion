@@ -477,6 +477,12 @@ class Animation(Item):
         each lagged group and each of its members, in authored order. Does nothing by
         default."""
 
+    def _check_placed(self, compiler) -> None:
+        """Asked by the compile once presence has placed every node, on the tree the wire
+        writes (after `never_on_screen`): what this animation refuses about where its
+        nodes are it refuses here, raising at its own line. Asked as `_check` is. Does
+        nothing by default."""
+
     def _write_clips(self, compiler, interval) -> None:
         """Writes this animation's clips that are not changes of a property (a warp:
         `compiler.warp(node, fn, during=interval)`) over `interval`, its own, on which its
