@@ -51,6 +51,9 @@ elif [[ ${1-} == --retire ]]; then
 elif [[ ${1-} == --rates ]]; then
     source=("$p/rates.c")
     driver=rates
+elif [[ ${1-} == --seek ]]; then
+    source=("$p/seek.c")
+    driver=seek
 elif [[ ${1-} == --verify ]]; then
     source=("$p/verify.c")
     driver=verify
