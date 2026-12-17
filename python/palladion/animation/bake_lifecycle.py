@@ -351,6 +351,9 @@ class _External(bake._Loop):
                         continue
             remaining[key] = node
         super()._targets(remaining, origin)
+        # Restoring a snapshot does not execute the play's boundary.
+        if self.snapshots:
+            self._refuse_merged_write({key: n for key, n in targets.items() if key in self.snapshots}, origin, k)
 
     def _samples(self):
         samples = super()._samples()
@@ -470,6 +473,15 @@ class _Loop(bake._Loop):
                                                for a, b, it, ids in self.plays):
                 remaining[nid, prop] = node
         self._refuse_live_object(remaining, run, origin, k)
+        # At a join, exempt only subjects whose touching plays are in
+        # this frame's value-event stream. Another, identical shift can
+        # be left to ordinary playback by a later play on its family.
+        if targets and len(edges := self._edges().get(k, ())) > 1:
+            executed = {id(e.item) for e in self.events.order.get(k, ())
+                        if isinstance(e, _Event) and e.phase in ("begin", "finish")}
+            unchecked = {key: n for key, n in targets.items()
+                         if any(key[0] in ids and id(it) not in executed for it, ids in edges)}
+            self._refuse_merged_write(unchecked, origin, k)
 
     def claim(self, node, prop, fn, frame):
         run, _ = self.current
