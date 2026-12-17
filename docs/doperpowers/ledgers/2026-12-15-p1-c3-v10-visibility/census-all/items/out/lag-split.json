@@ -1,0 +1,934 @@
+[
+{
+"key": "linalg-u1c02-elimination|repair/scenes.py|S10_Inverse",
+"line": "repair/scenes.py:1227",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+3
+],
+[
+"Text",
+4
+],
+[
+"MathTex",
+1
+],
+[
+"Text",
+4
+]
+],
+"lag_ratio": 0.3,
+"why": "a typeset walked whole, 3 inked glyphs",
+"how": "a literal VGroup(...) of call (.arrange())",
+"k1": true,
+"hidden_by": null
+},
+{
+"key": "linalg-u1c02-elimination|repair/scenes.py|S10_Inverse",
+"line": "repair/scenes.py:1229",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+3
+],
+[
+"Text",
+4
+],
+[
+"MathTex",
+1
+],
+[
+"Text",
+4
+]
+],
+"lag_ratio": 0.3,
+"why": "a typeset walked whole, 3 inked glyphs",
+"how": "a literal VGroup(...) of call (.arrange())",
+"k1": true,
+"hidden_by": null
+},
+{
+"key": "amc10-u1c01-answer-choices|scenes.py|S04_PiPose",
+"line": "style.py:62",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"MathTex",
+3
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+3
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+3
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+3
+],
+[
+"MathTex",
+2
+]
+],
+"lag_ratio": 0.1,
+"why": "a typeset walked whole, 3 inked glyphs",
+"how": "no FadeIn(...) call at the site",
+"k1": false,
+"hidden_by": "the form is not called at the site's statement"
+},
+{
+"key": "amc10-u1c01-answer-choices|scenes.py|S08_TwentyPose",
+"line": "style.py:62",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"MathTex",
+3
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+3
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+3
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+3
+],
+[
+"MathTex",
+2
+]
+],
+"lag_ratio": 0.1,
+"why": "a typeset walked whole, 3 inked glyphs",
+"how": "no FadeIn(...) call at the site",
+"k1": false,
+"hidden_by": "the form is not called at the site's statement"
+},
+{
+"key": "amc10-u1c02-make-it-smaller|scenes.py|S01_Hook",
+"line": "scenes.py:73",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"Tex",
+5
+],
+[
+"Tex",
+5
+],
+[
+"Tex",
+5
+],
+[
+"Tex",
+6
+],
+[
+"Tex",
+6
+]
+],
+"lag_ratio": 0.15,
+"why": "a typeset walked whole, 5 inked glyphs",
+"how": "tuple unpacking",
+"k1": false,
+"hidden_by": "tuple unpacking"
+},
+{
+"key": "amc10-u1c02-make-it-smaller|scenes.py|S12_Recap",
+"line": "scenes.py:1235",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"Tex",
+14
+],
+[
+"Tex",
+17
+]
+],
+"lag_ratio": 0.4,
+"why": "a typeset walked whole, 14 inked glyphs",
+"how": "a literal VGroup(...) of call (.arrange())",
+"k1": true,
+"hidden_by": null
+},
+{
+"key": "amc10-u1c02-make-it-smaller|scenes.py|S09_BigSet",
+"line": "scenes.py:947",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"Tex",
+6
+],
+[
+"Tex",
+6
+],
+[
+"Tex",
+6
+],
+[
+"Tex",
+6
+],
+[
+"Tex",
+6
+]
+],
+"lag_ratio": 0.15,
+"why": "a typeset walked whole, 6 inked glyphs",
+"how": "tuple unpacking",
+"k1": false,
+"hidden_by": "tuple unpacking"
+},
+{
+"key": "amc10-u3c05-counting-two-ways|scenes.py|S05_DodecaPose",
+"line": "style.py:44",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"Tex",
+4
+],
+[
+"Tex",
+4
+],
+[
+"Tex",
+4
+],
+[
+"Tex",
+4
+],
+[
+"Tex",
+4
+]
+],
+"lag_ratio": 0.15,
+"why": "a typeset walked whole, 4 inked glyphs",
+"how": "no FadeIn(...) call at the site",
+"k1": false,
+"hidden_by": "the form is not called at the site's statement"
+},
+{
+"key": "amc10-u3c05-counting-two-ways|scenes.py|S09_TowerPose",
+"line": "style.py:44",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"MathTex",
+5
+],
+[
+"MathTex",
+8
+]
+],
+"lag_ratio": 0.3,
+"why": "a typeset walked whole, 5 inked glyphs",
+"how": "no FadeIn(...) call at the site",
+"k1": false,
+"hidden_by": "the form is not called at the site's statement"
+},
+{
+"key": "amc10-u3c05-counting-two-ways|scenes.py|S09_TowerPose",
+"line": "style.py:44",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"Tex",
+5
+],
+[
+"Tex",
+6
+],
+[
+"Tex",
+6
+],
+[
+"Tex",
+8
+],
+[
+"Tex",
+9
+]
+],
+"lag_ratio": 0.15,
+"why": "a typeset walked whole, 5 inked glyphs",
+"how": "no FadeIn(...) call at the site",
+"k1": false,
+"hidden_by": "the form is not called at the site's statement"
+},
+{
+"key": "amc10-u3c05-counting-two-ways|scenes.py|S01_MagicPose",
+"line": "style.py:44",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"MathTex",
+3
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+2
+],
+[
+"MathTex",
+2
+]
+],
+"lag_ratio": 0.12,
+"why": "a typeset walked whole, 3 inked glyphs",
+"how": "no FadeIn(...) call at the site",
+"k1": false,
+"hidden_by": "the form is not called at the site's statement"
+},
+{
+"key": "amc10-u3c05-counting-two-ways|scenes.py|S01_MagicPose",
+"line": "style.py:44",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"Tex",
+4
+],
+[
+"Tex",
+4
+],
+[
+"Tex",
+5
+],
+[
+"Tex",
+5
+],
+[
+"Tex",
+5
+]
+],
+"lag_ratio": 0.15,
+"why": "a typeset walked whole, 4 inked glyphs",
+"how": "no FadeIn(...) call at the site",
+"k1": false,
+"hidden_by": "the form is not called at the site's statement"
+},
+{
+"key": "amc10-u3c05-counting-two-ways|scenes.py|S12_UpnoPose",
+"line": "style.py:44",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"Tex",
+6
+],
+[
+"Tex",
+5
+],
+[
+"Tex",
+4
+],
+[
+"Tex",
+4
+],
+[
+"Tex",
+6
+]
+],
+"lag_ratio": 0.15,
+"why": "a typeset walked whole, 6 inked glyphs",
+"how": "no FadeIn(...) call at the site",
+"k1": false,
+"hidden_by": "the form is not called at the site's statement"
+},
+{
+"key": "amc10-u5c03-parity|repair/scenes.py|S06_LucasSolve",
+"line": "repair/scenes.py:571",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+1
+],
+[
+"Tex",
+3
+],
+[
+"Text",
+1
+],
+[
+"Tex",
+4
+]
+],
+"lag_ratio": 0.2,
+"why": "a typeset walked whole, 3 inked glyphs",
+"how": "a literal VGroup(...) of call",
+"k1": true,
+"hidden_by": null
+},
+{
+"key": "amc10-u5c04-remainders-cycles|scenes.py|S08_ProcessPose",
+"line": "scenes.py:766",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex",
+"kind": "Tex",
+"typesets": [
+[
+"Tex",
+311
+]
+],
+"lag_ratio": 0.25,
+"why": "a typeset walked whole, 311 inked glyphs",
+"how": "a slice or index",
+"k1": false,
+"hidden_by": "a slice or index of a typeset"
+},
+{
+"key": "amc10-u5c04-remainders-cycles|scenes.py|S12_BasePose",
+"line": "scenes.py:1087",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex",
+"kind": "Tex",
+"typesets": [
+[
+"Tex",
+137
+]
+],
+"lag_ratio": 0.3,
+"why": "a typeset walked whole, 137 inked glyphs",
+"how": "a slice or index",
+"k1": false,
+"hidden_by": "a slice or index of a typeset"
+},
+{
+"key": "amc10-u5c04-remainders-cycles|scenes.py|S10_BinsPose",
+"line": "scenes.py:940",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex",
+"kind": "Tex",
+"typesets": [
+[
+"Tex",
+352
+]
+],
+"lag_ratio": 0.25,
+"why": "a typeset walked whole, 352 inked glyphs",
+"how": "a slice or index",
+"k1": false,
+"hidden_by": "a slice or index of a typeset"
+},
+{
+"key": "apchem-u8c03-acid-base-reactions-titrations|scenes.py|S04_ReactFirst",
+"line": "scenes.py:563",
+"form": "FadeIn",
+"family": "fading",
+"subject": "MathTex/Tex inside a group",
+"kind": "group",
+"typesets": [
+[
+"Tex",
+6
+],
+[
+"Tex",
+6
+],
+[
+"Tex",
+5
+]
+],
+"lag_ratio": 0.3,
+"why": "a typeset walked whole, 6 inked glyphs",
+"how": "tuple unpacking",
+"k1": false,
+"hidden_by": "tuple unpacking"
+},
+{
+"key": "c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1|S27_IndiaCase.py|S27_IndiaCase",
+"line": "S27_IndiaCase.py:182",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+9
+],
+[
+"Text",
+19
+],
+[
+"Text",
+14
+]
+],
+"lag_ratio": 0.3,
+"why": "a typeset walked whole, 9 inked glyphs",
+"how": "a literal VGroup(...) of call",
+"k1": true,
+"hidden_by": null
+},
+{
+"key": "c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1|S27_IndiaCase.py|S27_IndiaCase",
+"line": "S27_IndiaCase.py:207",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+7
+],
+[
+"Text",
+9
+],
+[
+"Text",
+13
+],
+[
+"Text",
+19
+]
+],
+"lag_ratio": 0.3,
+"why": "a typeset walked whole, 7 inked glyphs",
+"how": "a literal VGroup(...) of call",
+"k1": true,
+"hidden_by": null
+},
+{
+"key": "c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd|S32_YourIdea.py|S32_YourIdea",
+"line": "S32_YourIdea.py:78",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+17
+],
+[
+"Text",
+17
+]
+],
+"lag_ratio": 0.6,
+"why": "a typeset walked whole, 17 inked glyphs",
+"how": "a helper's return value",
+"k1": false,
+"hidden_by": "a helper's return value (cell)"
+},
+{
+"key": "c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd|S32_YourIdea.py|S32_YourIdea",
+"line": "S32_YourIdea.py:81",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+15
+],
+[
+"Text",
+12
+]
+],
+"lag_ratio": 0.6,
+"why": "a typeset walked whole, 15 inked glyphs",
+"how": "a helper's return value",
+"k1": false,
+"hidden_by": "a helper's return value (cell)"
+},
+{
+"key": "c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd|S32_YourIdea.py|S32_YourIdea",
+"line": "S32_YourIdea.py:84",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+17
+],
+[
+"Text",
+15
+]
+],
+"lag_ratio": 0.6,
+"why": "a typeset walked whole, 17 inked glyphs",
+"how": "a helper's return value",
+"k1": false,
+"hidden_by": "a helper's return value (cell)"
+},
+{
+"key": "c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd|S32_YourIdea.py|S32_YourIdea",
+"line": "S32_YourIdea.py:88",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+20
+],
+[
+"Text",
+15
+]
+],
+"lag_ratio": 0.85,
+"why": "a typeset walked whole, 20 inked glyphs",
+"how": "a helper's return value",
+"k1": false,
+"hidden_by": "a helper's return value (cell)"
+},
+{
+"key": "c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd|S32_YourIdea.py|S32_YourIdea",
+"line": "S32_YourIdea.py:115",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+13
+],
+[
+"Text",
+14
+]
+],
+"lag_ratio": 0.6,
+"why": "a typeset walked whole, 13 inked glyphs",
+"how": "a helper's return value",
+"k1": false,
+"hidden_by": "a helper's return value (cell)"
+},
+{
+"key": "c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd|S32_YourIdea.py|S32_YourIdea",
+"line": "S32_YourIdea.py:116",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+23
+],
+[
+"Text",
+19
+]
+],
+"lag_ratio": 0.6,
+"why": "a typeset walked whole, 23 inked glyphs",
+"how": "a helper's return value",
+"k1": false,
+"hidden_by": "a helper's return value (cell)"
+},
+{
+"key": "c2-2-proof-rlay-interest-rates-d0-2dffbb86-20261111-193719-0c32|S11_RatesFollow.py|S11_RatesFollow",
+"line": "S11_RatesFollow.py:88",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+9
+],
+[
+"Text",
+10
+],
+[
+"Text",
+14
+]
+],
+"lag_ratio": 0.2,
+"why": "a typeset walked whole, 9 inked glyphs",
+"how": "a literal VGroup(...) of Subscript",
+"k1": false,
+"hidden_by": "a slice or index of a typeset"
+},
+{
+"key": "scratch-kube23-assembled|S08_AskByName.py|S08_AskByName",
+"line": "S08_AskByName.py:48",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+14
+],
+[
+"Text",
+13
+]
+],
+"lag_ratio": 0.5,
+"why": "a typeset walked whole, 14 inked glyphs",
+"how": "a literal VGroup(...) of call (.arrange())",
+"k1": false,
+"hidden_by": "a helper's return value (T)"
+},
+{
+"key": "scratch-kube23-assembled|S08_AskByName.py|S08_AskByName",
+"line": "S08_AskByName.py:78",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+8
+],
+[
+"Text",
+8
+],
+[
+"Text",
+8
+]
+],
+"lag_ratio": 0.4,
+"why": "a typeset walked whole, 8 inked glyphs",
+"how": "a comprehension or *list (.arrange()) (.move_to())",
+"k1": false,
+"hidden_by": "a group built from *list"
+},
+{
+"key": "scratch-kube23-assembled|S25_BeyondOnePod.py|S25_BeyondOnePod",
+"line": "S25_BeyondOnePod.py:78",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+5
+],
+[
+"Text",
+5
+],
+[
+"Text",
+5
+],
+[
+"Text",
+5
+]
+],
+"lag_ratio": 0.2,
+"why": "a typeset walked whole, 5 inked glyphs",
+"how": "a comprehension or *list",
+"k1": false,
+"hidden_by": "a group built from *list"
+},
+{
+"key": "scratch-kube23-assembled|S25_BeyondOnePod.py|S25_BeyondOnePod",
+"line": "S25_BeyondOnePod.py:78",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+3
+],
+[
+"Text",
+3
+],
+[
+"Text",
+3
+],
+[
+"Text",
+4
+]
+],
+"lag_ratio": 0.2,
+"why": "a typeset walked whole, 3 inked glyphs",
+"how": "a comprehension or *list",
+"k1": false,
+"hidden_by": "a group built from *list"
+},
+{
+"key": "scratch-kube23-assembled|S25_BeyondOnePod.py|S25_BeyondOnePod",
+"line": "S25_BeyondOnePod.py:131",
+"form": "FadeIn",
+"family": "fading",
+"subject": "a Text inside a group",
+"kind": "group",
+"typesets": [
+[
+"Text",
+24
+],
+[
+"Text",
+25
+]
+],
+"lag_ratio": 0.4,
+"why": "a typeset walked whole, 24 inked glyphs",
+"how": "a helper's return value (.move_to())",
+"k1": false,
+"hidden_by": "a helper's return value (panel)"
+}
+]

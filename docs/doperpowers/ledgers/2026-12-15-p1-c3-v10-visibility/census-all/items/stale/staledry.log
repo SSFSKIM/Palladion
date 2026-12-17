@@ -1,0 +1,50 @@
+2026-12-16T23:09:36Z stale-dry start, load 0.91
+admit-stale.py ed892f337b7fd123f4ba74e37385ffe96b674f8b19662c7406357caee666baed
+2026-12-16T23:09:37Z dry: stale_dry.py under admit-stale.py, exit 0
+2026-12-16T23:09:38Z dry: stale_dry.py under admit-census.py, exit 0
+dry: stale_dry.py admit lines with and without the probe: 6 6 identical (ids normalised): True differing fields: []
+dry: NeverAdded error None plays 2 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:11 GrowArrow Arrow never added stale px 155.25 paint True
+dry: Removed error None plays 3 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:22 FadeIn Dot removed stale px 405.0 paint False
+dry: OnList error None plays 2 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:31 Indicate Dot on fresh px 0.0 paint False
+dry: SmallMove error None plays 1 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:39 FadeIn Dot never added fresh px 0.2 paint False
+dry: PaintOnly error None plays 1 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:47 FadeIn Square never added fresh px 0.0 paint True
+dry: WritesOutside error None plays 1 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:56 FadeIn Square never added unmeasured: writes outside its object px 0.0 paint False
+2026-12-16T23:09:39Z dry: v11_offscreen_classes.py under admit-stale.py, exit 0
+2026-12-16T23:09:40Z dry: v11_offscreen_classes.py under admit-census.py, exit 0
+dry: v11_offscreen_classes.py admit lines with and without the probe: 2 2 identical (ids normalised): True differing fields: []
+dry: Row error None plays 3 probed 1 rows 1 begin_new 0 errors {}
+    v11_offscreen_classes.py:45 Create ParametricFunction never added stale px 1240.31 paint False
+dry: Grow error None plays 3 probed 1 rows 1 begin_new 0 errors {}
+    v11_offscreen_classes.py:63 GrowArrow Arrow never added stale px 155.25 paint True
+2026-12-16T23:09:40Z stale-dry end
+2026-12-17T01:01:59Z stale-dry start, load 4.57
+admit-stale.py e793900e9dc6f4ed704c758f9a92ef58090951d30eb98dcd90ca46036498faf8
+2026-12-17T01:02:00Z dry: stale_dry.py under admit-stale.py, exit 0
+2026-12-17T01:02:00Z dry: stale_dry.py under admit-census.py, exit 0
+dry: stale_dry.py admit lines with and without the probe: 6 6 identical (ids normalised): True differing fields: []
+dry: NeverAdded error None plays 2 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:11 GrowArrow Arrow never added stale px 155.25 paint True
+dry: Removed error None plays 3 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:22 FadeIn Dot removed stale px 405.0 paint False
+dry: OnList error None plays 2 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:31 Indicate Dot on fresh px 0.0 paint False
+dry: SmallMove error None plays 1 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:39 FadeIn Dot never added fresh px 0.2 paint False
+dry: PaintOnly error None plays 1 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:47 FadeIn Square never added fresh px 0.0 paint True
+dry: WritesOutside error None plays 1 probed 1 rows 1 begin_new 0 errors {}
+    stale_dry.py:56 FadeIn Square never added unmeasured: writes outside its object px 0.0 paint False
+2026-12-17T01:02:01Z dry: v11_offscreen_classes.py under admit-stale.py, exit 0
+2026-12-17T01:02:02Z dry: v11_offscreen_classes.py under admit-census.py, exit 0
+dry: v11_offscreen_classes.py admit lines with and without the probe: 2 2 identical (ids normalised): True differing fields: []
+dry: Row error None plays 3 probed 1 rows 1 begin_new 0 errors {}
+    v11_offscreen_classes.py:45 Create ParametricFunction never added stale px 1240.31 paint False
+dry: Grow error None plays 3 probed 1 rows 1 begin_new 0 errors {}
+    v11_offscreen_classes.py:63 GrowArrow Arrow never added stale px 155.25 paint False
+2026-12-17T01:02:02Z stale-dry end
