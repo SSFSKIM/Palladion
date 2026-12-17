@@ -3,9 +3,34 @@
 The [polygon study](../2026-12-17-card-joint/README.md) moved as much
 as twelve codes on refinement. Before ranking estimators, remove that
 source of uncertainty. Private [CPU control](curves.cpp) at 55a974fbc,
-authored. From a permitted Linux checkout:
+[Linux observations](observed.txt). From a permitted Linux checkout:
 `bash docs/doperpowers/ledgers/2026-12-17-card-curves/run.sh`.
 This is a numerical reference, not a proposed per-pixel device path.
+
+**Keep the conservative blocker boundary.** The effect survived
+integrating the original rational cubics. At fixed placement the
+36-chord approximation missed by at most 1 code at width 320 and 2
+at 1920 (six of 288,000 pixels over one code). That is small compared
+to the 83 and 70 missed by multiplying continuous marginal areas.
+In the 320 stress, 8,784 cases had no open point but positive visible
+ink. At 1920, 97 had all points open with some hidden ink. These
+counts use 10⁻⁶ area for significance and agree with the polygons.
+
+| target vs rational joint | 320 peak / RMS / adjacent RMS | 1920 peak / RMS / adjacent RMS |
+|---|---:|---:|
+| whole × open samples | 109 / 8.277 / 9.801 | 70 / 2.994 / 4.833 |
+| continuous product | 83 / 6.298 / 8.340 | 70 / 3.035 / 4.842 |
+| joint on mixed masks only | 92 / 7.023 / 7.207 | 9 / .054 / .061 |
+| 36 chords, joint | 1 / .037 / .052 | 2 / .075 / .108 |
+
+At 1920 there were 37,688 partial-blocker windows beyond the
+2,304,000 ordinary pixel windows. The reference made 63,511,298
+cap tests, 7,291,957 splits and 2,387,024 full-cap integrations.
+At 320 the corresponding counts were 17,136 extra windows, 11,152,653
+tests, 1,544,598 splits and 715,068 full integrals. Largest omitted
+area charge per window across either run <5.1×10⁻¹⁰; the larger
+summed four-vs-six-point quadrature gap was 2.86×10⁻⁸. The known
+arch cases passed. No estimate of a native coverage speedup follows.
 
 ## Test independent of fixed flattening
 

@@ -44,7 +44,10 @@ was 6,986,148 visits vs 579,560 tests and 5,397,428 extra visits.
 All 1,920 glyph poses at a size used six hull vertices. No claim
 that the extra branch wins. 12 → 36 chords moved reference codes by
 as much as 3 (320) and 12 (1920): exact agreement on the same
-polygons is not an error bar for the original cubics.
+polygons is not an error bar for the original cubics. The subsequent
+[rational cubic check](../2026-12-17-card-curves/README.md) holds
+placement fixed and finds at most 1 and 2 codes of error respectively
+for 36 chords against the curved reference.
 
 ## Experiment
 

@@ -1,0 +1,17 @@
+55a974fbca3278db03b7197a3b66b7cd1d4429a1
+free_KiB=195615812 available_KiB=56164200 load=7.06
+free_KiB=195615728 available_KiB=55339856 load=7.06
+archOK
+width 320 occupied 32974 jointClips 17136 visibleNoLane 8784 clearMiss 0
+arm 0 codes 46080 rms 8.27681 peak 109 over1 1512 adjacentRms 9.80061 jump 175
+arm 1 codes 46080 rms 6.29797 peak 83 over1 2076 adjacentRms 8.33967 jump 120
+arm 2 codes 46080 rms 7.02283 peak 92 over1 1243 adjacentRms 7.20663 jump 92
+arm 3 codes 46080 rms 0.0372678 peak 1 over1 0 adjacentRms 0.0520833 jump 2
+boxes 385776 caps 11152653 splits 1544598 full 715068 cutoff 132330 bound 5.00776e-10 gaussSum 2.85521e-08 range 4.63518e-15 maxCodes36 1 maxLinear36 0.000682014
+width 1920 occupied 383288 jointClips 37688 visibleNoLane 0 clearMiss 97
+arm 0 codes 288000 rms 2.99431 peak 70 over1 5363 adjacentRms 4.83333 jump 93
+arm 1 codes 288000 rms 3.03533 peak 70 over1 4715 adjacentRms 4.84188 jump 93
+arm 2 codes 288000 rms 0.0544544 peak 9 over1 36 adjacentRms 0.0608818 jump 9
+arm 3 codes 288000 rms 0.075208 peak 2 over1 6 adjacentRms 0.107851 jump 2
+boxes 2341688 caps 63511298 splits 7291957 full 2387024 cutoff 493609 bound 3.97398e-10 gaussSum 1.4615e-09 range 7.17204e-14 maxCodes36 2 maxLinear36 0.00629503
+OK
