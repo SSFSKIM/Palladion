@@ -59,3 +59,23 @@ pub type TexGlyphChar = fn(&typst_library::text::Font, u16) -> Option<TexChar>;
 /// Palladion: the source of `TexChar`s, set with `TEX_GLYPH_BOX` by the library that draws
 /// Computer Modern. Unset, rules 9 to 12 read the faces' metrics and ink.
 pub static TEX_GLYPH_CHAR: std::sync::OnceLock<TexGlyphChar> = std::sync::OnceLock::new();
+
+/// Palladion: what TeX's `make_ord` (The TeXbook, Appendix G, rule 14; tex.web §752–§755)
+/// does between an ordinary character and the character after it, when both are
+/// characters of one TFM font.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TexPair {
+    /// The left character loses its italic correction: the font is a text font (its
+    /// `\fontdimen2`, the interword space, is not zero).
+    pub drop_italic: bool,
+    /// The kern the font's lig/kern program puts between them, in the left glyph's em.
+    pub kern: f64,
+}
+
+/// Palladion: [`TexPair`] for the glyph `left` of a font followed by the glyph `right` of
+/// a font; None where they are not characters of one TFM font that the library knows.
+pub type TexLigKern = fn(&typst_library::text::Font, u16, &typst_library::text::Font, u16) -> Option<TexPair>;
+
+/// Palladion: the source of [`TexPair`]s, which the library that draws Computer Modern
+/// sets before it lays out. Unset, adjacent characters keep the face's advances.
+pub static TEX_LIG_KERN: std::sync::OnceLock<TexLigKern> = std::sync::OnceLock::new();

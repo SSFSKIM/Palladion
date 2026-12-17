@@ -7,11 +7,12 @@ cmbxsl10; cmcsc10; cmtt8-10, 12. The library reads their widths, heights, depths
 corrections, ligature and kern programs and parameters, scaled as TeX scales them
 (src/tfm.rs), and draws each character with its own Type 1 outline.
 
-The bundle also holds the TFM files of the math fonts LaTeX loads at 5, 7 and 10 pt
-(cmmi, cmmib, cmsy, cmbsy, and msbm for its wide accents) and cmex7 and cmex10, without
-outlines (cm-outlines.bin draws their characters): the math layout reads metrics from them
-that the faces lack, such as the kern with a font's skew character by which TeX skews an
-accent, and an accent font's x-height (src/cm.rs).
+The bundle also holds, without outlines (their characters are drawn from cm-outlines.bin),
+the TFM files of the math fonts the math layout reads metrics from: cmss10 and cmmib10,
+cmmib7 and cmmib5, whose kerns and italic corrections TeX's rule 14 reads between adjacent
+characters of one font (src/cm.rs, `tex_pair`); and cmmi, cmsy and cmbsy at 5, 7 and 10 pt,
+cmex7, cmex10 and msbm at 5, 7 and 10 pt, for the kern with a font's skew character by
+which TeX skews an accent and an accent font's x-height (src/cm.rs, `tex_char`).
 
 Files
   make_cm_text.py        writes both files from TeX Live 2026 (kpsewhich); --check runs

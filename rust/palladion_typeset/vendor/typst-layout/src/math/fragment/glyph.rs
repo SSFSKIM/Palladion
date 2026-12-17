@@ -283,6 +283,26 @@ impl GlyphFragment {
         self.ascent()
     }
 
+    /// Palladion: the font, glyph id and size of a fragment that sets one glyph.
+    pub(crate) fn single_glyph(&self) -> Option<(&FontInstance, u16, Abs)> {
+        match self.item.glyphs.as_slice() {
+            [g] => Some((&self.item.font, g.id, self.item.size)),
+            _ => None,
+        }
+    }
+
+    /// Palladion: TeX's `make_ord` drops the italic correction of a text font's character
+    /// that a character of its font follows (tex.web §755); `update_glyph` added it to the
+    /// advance, unless the glyph is an extended shape.
+    pub(crate) fn drop_italics_correction(&mut self) {
+        if !self.extended_shape {
+            let ic = Em::from_abs(self.italics_correction, self.item.size);
+            self.item.glyphs[0].x_advance -= ic;
+            self.size.x -= self.italics_correction;
+        }
+        self.italics_correction = Abs::zero();
+    }
+
     /// The distance from the baseline to the top of the frame.
     pub fn ascent(&self) -> Abs {
         self.baseline.unwrap_or(self.size.y)

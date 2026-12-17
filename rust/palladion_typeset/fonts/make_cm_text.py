@@ -1,9 +1,9 @@
 """Write the text fonts a Tex paragraph is set in (src/tfm.rs): cm-tfm.bin, the TFM files of
-the Computer Modern fonts LaTeX's OT1 encoding loads for text, byte for byte as TeX Live
-ships them, and cm-text-outlines.bin, every character of those fonts as dvisvgm draws it.
-cm-tfm.bin also holds the TFM files of the math fonts whose metrics the math layout reads
-(MATH_FONTS: an accent's skew, from a character's kern with the font's skew character, and
-the x-height of an accent's font).
+the Computer Modern fonts LaTeX's OT1 encoding loads for text (and of the math fonts whose
+metrics the math layout reads, MATH_FONTS: rule 14's kerns, an accent's skew, from a
+character's kern with the font's skew character, and the x-height of an accent's font),
+byte for byte as TeX Live ships them, and cm-text-outlines.bin, every character of the text
+fonts as dvisvgm draws it.
 
 usage: make_cm_text.py [--check]
 
@@ -45,7 +45,11 @@ FONTS = (
     "cmcsc10",
     "cmtt8", "cmtt9", "cmtt10", "cmtt12",
 )
-MATH_FONTS = ("cmmi5", "cmmi7", "cmmi10", "cmmib5", "cmmib7", "cmmib10", "cmsy5", "cmsy7", "cmsy10",
+# The math fonts whose TFM files the math layout reads, their characters being drawn from
+# cm-outlines.bin (so they have no outlines here): \mathsf's cmss10 and \boldsymbol's cmmib
+# for TeX's rule 14 (src/cm.rs, `tex_pair`), and the letters, symbol and extension fonts and
+# msbm for an accent's skew and its font's x-height (`tex_char`).
+MATH_FONTS = ("cmss10", "cmmi5", "cmmi7", "cmmi10", "cmmib5", "cmmib7", "cmmib10", "cmsy5", "cmsy7", "cmsy10",
               "cmbsy5", "cmbsy7", "cmbsy10", "cmex7", "cmex10", "msbm5", "msbm7", "msbm10")
 TFM_MAGIC = b"PLDTFM\x00\x01"
 OUTLINE_MAGIC = b"PLDCMT\x00\x01"

@@ -8,8 +8,8 @@
 //! outline and its offset in the glyph's em, and the pieces of TeX's extensible delimiters.
 //! The faces' metrics and ink still place every glyph, except that script and limit
 //! placement (TeX's rules 18 and 13a) reads each character's TFM box (`tex_box`), and
-//! overlines, underlines, radicals and accents (rules 9 to 12) the character itself
-//! (`tex_char`).
+//! adjacent characters of one font join by its TFM's rule 14 (`tex_pair`), and overlines,
+//! underlines, radicals and accents (rules 9 to 12) read the character itself (`tex_char`).
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -169,7 +169,7 @@ pub(crate) fn tex_box(font: &typst::text::Font, gid: u16) -> Option<(f64, f64)> 
     })
 }
 
-/// The index in `FACES` of a font, None for a face the table does not cover.
+/// The index in `FACES` of a font, None for a font the table does not cover.
 fn face_of(font: &typst::text::Font) -> Option<u8> {
     static FACE: OnceLock<Mutex<HashMap<(usize, u32), Option<u8>>>> = OnceLock::new();
     let key = (font.data().as_ptr() as usize, font.index());
@@ -213,6 +213,47 @@ pub(crate) fn tex_char(font: &typst::text::Font, gid: u16) -> Option<typst_layou
         skew,
         x_height: tfm.map(|t| em(t.param(5))),
     })
+}
+
+/// The Computer Modern character (TFM font name, position) a glyph is drawn as, when it is
+/// drawn as one character at its own origin.
+fn character(font: &typst::text::Font, gid: u16) -> Option<(&'static str, u8)> {
+    let t = table();
+    match t.glyphs.get(&(face_of(font)?, gid))?.as_slice() {
+        &[(i, dx, _)] if dx == 0.0 => {
+            let (f, code) = t.outlines[i].character;
+            Some((t.fonts[usize::from(f)].as_str(), code))
+        }
+        _ => None,
+    }
+}
+
+/// TeX's rule 14 between the glyph `lg` of `lf` and the glyph `rg` of `rf` in a math list
+/// (`typst_layout::TEX_LIG_KERN`): when both are drawn as characters of one TFM font that
+/// `tfm` holds, whether the left one loses its italic correction and the kern between
+/// them (`tfm::Font::math_pair`). The math alphabets' fonts and the roman font are held
+/// (cmr, cmbx, cmti, cmtt, cmss and cmmib at their math sizes); the math italic and the
+/// symbol fonts are not, so their characters keep the face's advances.
+pub(crate) fn tex_pair(
+    lf: &typst::text::Font,
+    lg: u16,
+    rf: &typst::text::Font,
+    rg: u16,
+) -> Option<typst_layout::TexPair> {
+    let (lname, lcode) = character(lf, lg)?;
+    let (rname, rcode) = character(rf, rg)?;
+    if lname != rname {
+        return None;
+    }
+    // cmmi, cmsy, cmbsy, cmex and msbm are bundled for rule 12 (`tex_char`), not for this
+    if ["cmsy", "cmbsy", "cmex", "msbm"].iter().any(|f| lname.starts_with(f))
+        || lname.starts_with("cmmi") && !lname.starts_with("cmmib")
+    {
+        return None;
+    }
+    let font = crate::tfm::font(lname)?;
+    let (drop_italic, kern) = font.math_pair(lcode, rcode);
+    Some(typst_layout::TexPair { drop_italic, kern })
 }
 
 /// cmex10's large operators that the faces draw with their own outline (the table pairs
