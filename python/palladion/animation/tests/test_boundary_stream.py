@@ -1045,3 +1045,36 @@ def test_a_receipt_of_an_unknown_kind_publishes_nothing(pld_ir, monkeypatch):
 
     monkeypatch.setattr(ledger.Receipts, "check", check)
     _refused_and_unpublished(_make(FAULT_CASE)(), r"of no kind the ledger knows")
+
+
+def _two_readers():
+    from palladion.rate import linear
+
+    x, t = P.ValueTracker(0.0), P.ValueTracker(1.0)
+
+    def first(m, dt):
+        m.increment_value(t.get_value())
+
+    def second(m, dt):
+        m.increment_value(t.get_value())
+
+    x.add_updater(first)
+    x.add_updater(second)
+    s = _manim_scene(x, t, timeline=Sequential(Wait(0.2), t.animate(run_time=0.2, rate_func=linear).set_value(2.0),
+                                               Wait(0.2)))
+    return s, first, second
+
+
+def test_two_readers_of_one_tracker_on_one_handle_each_receipt_their_reads(pld_ir, executed):
+    """Two updaters of x read t, which an animation moves, in one visit: the second step's read, a hit on its call's
+    read memo before, is its own receipt's, with its bindings under its own serial."""
+    s, first, second = _two_readers()
+    _forced_record(s)
+    receipts, trace = executed["receipts"], executed["trace"]
+    fn = {rec.serial: rec.fn for rec in trace.records}
+    d = [r for r in receipts.out if r.kind == ledger.DISPATCHED]
+    served = {f: [r.frame for r in d if fn[r.serial] is f and r.reads] for f in (first, second)}
+    assert served[first] and served[first] == served[second], served
+    for r in d:
+        if r.reads:
+            assert r.bindings and all(b.serial == r.serial for b in r.bindings), r

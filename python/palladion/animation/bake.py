@@ -1514,7 +1514,8 @@ class Builder:
             for fn, dt in steps:
                 who[0] = fn
                 _STEP.fn = fn
-                if hook is not None:
+                if hook is not None:  # each step's reads reach the source, a value an earlier step read too
+                    call.reads.fresh()
                     hook("start", fn, handle, frame, dt)
                 _CALL.base = sys._getframe()
                 try:
