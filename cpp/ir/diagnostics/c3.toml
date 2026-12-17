@@ -203,7 +203,7 @@ fix = "Put SuspendUpdating(obj) on the timeline where the follow should stop, in
 
 [PLAY_COPIES_UNMODELLED]
 severity = "error"
-summary = "A play of a class whose copies this build has no row for (FadeTransform, FadeTransformPieces, or a class of the vocabulary no row places) draws an object or target whose family carries an updater (attached with add_updater or .always, or a number that follows a value), suspended or not. Manim draws the play from copies of them it makes and updates each frame; this build has no record of those copies. The message names the play and its line, the object, and the updater and its line."
+summary = "A play draws an object or target whose family carries an updater (attached with add_updater, .always or an AddUpdater item, or a number that follows a value), suspended or not, and this build has no CE record of that play's copies: its class (the nearest of this build's own classes it derives from) has no CE row, as FadeTransform and FadeTransformPieces have none; or the play lasts one frame and plays a rate function other than its class's own, or reversed, or inside a group that does. Manim draws the play from copies of them it makes and updates each frame; this build has no record of those copies. The message names the play and its line, the object, and the updater and its line."
 fix = "No form of this play on an object or target that carries an updater builds yet."
 
 [FOLLOW_HELD_INTO_PLAY]
