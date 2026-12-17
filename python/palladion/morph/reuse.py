@@ -692,8 +692,8 @@ def _touched_before(compiler, r, h):
 def _listed_after(compiler, r, play) -> list:
     """`(handle, entry)` of `r`'s source and of every member of it on Manim's lists after
     `play`'s clean-up (`entry` the words naming how), as the scene-list model plays the
-    timeline; `(handle, None)` where the model cannot say (it stopped first, or runs only with
-    the solve) and something put that handle on the lists apart from the source before."""
+    timeline; `(handle, None)` where the model cannot say (it stopped before the clean-up) and
+    something put that handle on the lists apart from the source before."""
     from palladion.timeline import listpresence as LP
 
     s = r.mobject
@@ -913,11 +913,15 @@ def _listed_error(compiler, r, h, why: _Why | None, entry: str | None):
     s, t = r.mobject, r.target_mobject
     S, T, R = _handle(s), _handle(t), _item(r)
     if entry is None:
+        # `_listed_after` gives no entry only where the model stopped before the play's clean-up, asked from
+        # the declaration pass on (a model that stops names its stop): a stop to name is an invariant here
         stop = getattr(compiler.on_lists(h).stop, "fact", None) if compiler.__dict__.get("_declaration_begun") else None
-        at = _stop_point(compiler, stop) if stop else None
+        if not stop:
+            raise RuntimeError(f"internal: a listed refusal with no model stop, for {_used(s, h)} after {R} (the "
+                               "listing is refused unnamed only where the scene-list model stopped first)")
+        at = _stop_point(compiler, stop)
         holds = "This build cannot follow which objects Manim's scene holds"
-        follow = (f"{holds} past {_item(at)}" if at is not None else f"{holds} through that play" if stop else
-                  f"{holds} without the build's solve (set PALLADION_PLD_IR to a pld-ir)")
+        follow = f"{holds} past {_item(at)}" if at is not None else f"{holds} through that play"
         put = (f"{S} is added to Manim's scene on its own" if h is s else
                f"{_used(s, h)} is added to Manim's scene apart from {S}")
         return DiagnosticError(CODE, f"{R} replaces {S} with {T}, and {put} before then. {follow}, so it cannot tell "
@@ -948,8 +952,12 @@ def _read_error(compiler, r, h, node, read, x, why: _Why | None):
     by = f"an expression {_name(node)} holds" if x is None else f"{_item(x)}'s clip on {_name(node)}"
     kind = "a value captured from it" if read.captured else f"a live read of its {read.channel}"
     site = x.site if x is not None else r.site
-    return DiagnosticError(CODE, f"{R} replaces {S} with {T}, and {by} reads {_used(s, h)} ({kind}) at frames after "
-                           f"that play. {_manim(r)}{_cannot(why)} {_NO_FORM}", *site)
+    # a stated live read (an updater's follower among them) reads through the play, and the frames after
+    # it show what it read, whether it reads on or an updater's span ends at the play's end
+    when = ("while that play runs, and the frames after it show what it read" if x is None and not read.captured
+            else "at frames after that play")
+    return DiagnosticError(CODE, f"{R} replaces {S} with {T}, and {by} reads {_used(s, h)} ({kind}) {when}. "
+                           f"{_manim(r)}{_cannot(why)} {_NO_FORM}", *site)
 
 
 __all__ = ["CODE", "check", "refuse"]

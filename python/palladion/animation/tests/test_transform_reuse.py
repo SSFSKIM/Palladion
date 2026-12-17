@@ -597,7 +597,7 @@ def test_a_follower_of_the_source_after_the_play_is_refused(clock) -> None:
     it in the target's shape."""
     e = _refused(_follower(clock))
     assert re.search(rf"an expression Dot holds reads the Square made at {FILE}:\d+ \(a live read of its anchor_box\) "
-                     r"at frames after that play", str(e)), str(e)
+                     r"while that play runs, and the frames after it show what it read\.", str(e)), str(e)
 
 
 @pytest.mark.parametrize("clock", CLOCKS)
@@ -967,6 +967,21 @@ def test_a_wait_stretched_past_the_play_is_a_frame_after_its_clean_up() -> None:
             assert re.search(r"is still drawn after that play|is added to Manim's scene apart from", e), e
         else:
             s.to_wire()
+
+
+def test_a_listing_refused_with_no_model_stop_is_an_internal_error() -> None:
+    """The listing is refused without naming how only where the scene-list model stopped
+    first, and a model that stops names its stop; the model answers from the declaration
+    pass on, which runs before any check on both routes. A refusal asked with no stop to
+    name (here, of a compiler before its declaration pass) fails loudly as an internal
+    error, not as an author-facing refusal."""
+    from types import SimpleNamespace
+
+    from palladion.morph import reuse
+
+    p, t = Square(), Circle()
+    with pytest.raises(RuntimeError, match="internal: a listed refusal with no model stop"):
+        reuse._listed_error(SimpleNamespace(), ReplacementTransform(p, t), p, None, None)
 
 
 def test_a_use_before_manims_raise_is_refused_and_one_past_it_is_not_judged() -> None:

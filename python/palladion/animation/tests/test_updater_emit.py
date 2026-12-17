@@ -2438,7 +2438,8 @@ def test_stateless_followers_during_a_play_stay_named_differences(suspending):
 
     src, tgt = _ends()
     e, f = dot("e"), _follower(src)
-    with pytest.raises(DiagnosticError, match="REPLACED_SOURCE_REUSED"):
+    with pytest.raises(DiagnosticError, match=r"REPLACED_SOURCE_REUSED: .* while that play runs, and the frames after "
+                                            r"it show what it read\."):
         scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt), RemoveUpdater(e, f),
                                           Wait(0.5))).to_wire()
     src, tgt = _ends()
