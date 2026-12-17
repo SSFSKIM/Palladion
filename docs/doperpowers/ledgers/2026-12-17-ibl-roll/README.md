@@ -103,3 +103,70 @@ geometry and environment under roll. Changing view generally changes
 both incidence and reflection axis. Rebuilding for that does not scale.
 A general solution must retain orientation information without
 precomputing this response at every possible shading point.
+
+## Changing the reflection axis
+
+[shared.h](shared.h) drops the roll restriction. Approximate the
+**nonconstant** part of each same panorama with one fixed set of
+directional lights, shared across views. The .025 pedestal is removed
+in all arms, including the reference, not approximated for free.
+Here even the reflection axis moves, nutating ±.165 rad while the local
+basis turns twice per track. Incidence cosine varies .22–.70 or
+.03–.14. Each of 96 poses is evaluated independently, without temporal
+reuse, shutter integration, shadows or visibility changes.
+
+Build a tree from all 256×1024 radiance texels with solid-angle weights,
+without giving it the positions of the patches. Each node carries the
+flux-weighted mean direction renormalized to unit length, total flux,
+squared chord distortion and maximum chord radius. Split the largest
+distortion cell at its representative along the Cartesian axis of
+largest weighted spread. Stop at 4,096 leaves. All prefix cuts use the
+same tree. Use full discrete integration over the input texels as the
+target, also comparing to 512×2048 at twelve evenly spaced poses.
+The latter is a quadrature check on a subset, not the max on the track.
+
+- `equalFlux`: stratify the cumulative energy in final tree order at
+  equal mass, take the middle texel of each stratum. `centres`: take
+  a fixed prefix cut instead. Both can be baked to just N directions
+  and weights, no per-site discovery. The comparison grants equalFlux
+  the same ordering even at low N.
+- `local` and `bound`: start at the eight-cell cut, evaluate two
+  children for each refinement and subtract their parent. The heap
+  holds priority, node index and cached contribution. Charge all visited
+  nodes, including parents, against the same GGX call budget. Rank by
+  estimated contribution times a footprint factor and a small geometric
+  priority. Local uses the centroid's light; bound instead computes a
+  ceiling to discover narrow peaks between tested directions.
+- For a cell centred at L of chord radius d and fixed V, the transverse
+  length of L+V projected onto the normal's tangent plane can shrink by
+  at most d. Its squared full length is at most 2(1+min(1,L·V+d)).
+  Their ratio bounds sin² of the half-vector angle from below and thus
+  GGX D from above. Use N·L+d for the maximum of cosine times correlated
+  Smith, and L·V−d for maximum Schlick Fresnel. Below-horizon support
+  contributes zero. The product is a loose ceiling, **not** a guarantee
+  on integration error or on the refinement heuristic. The implementation
+  checks each visited bound against its representative. The extra bound
+  math, heap traffic and divergent traversal matter even at equal calls.
+
+[Shared results](shared.txt), private `1139d4052`, mode `shared`.
+The twelve rate checks per track changed less than .00005 codes.
+At 32 calls, following a physically valid upper bound can be disastrous:
+on the grazing room track the peak errors are 7.80 equalFlux, 14.29
+centres, 85.31 local and 86.97 bound. An upper bound on light is not
+a bound on the **gain** from splitting that node. At 512 calls the
+same peaks are 5.19, 5.03, 6.99 and 5.01. The bound reduces RMS
+(.677 vs .880 centres), but pays 37,809 extra cap evaluations and
+24,192 heap removals over the 96 sites. The strip map reverses the
+choice: local at 512 peaks at .247 vs .976 centres, .626 bound and
+2.015 equalFlux. On its less oblique track fixed centres peak at .076
+vs 2.476 local. No stable universal adaptive winner.
+
+Building the room tree visits 10,253,972 texel records plus 3,243,228
+partition tests, before heap maintenance. Stored tree 524,224 bytes
+with this ABI, scratch input 262,144 × 32 bytes not retained by a
+packed implementation. A baked 512-centre set needs 16,384 bytes
+as doubles. At 512 evaluations the bound queue peaks at 224 live
+entries on strip; memory and scheduling are additional to call counts.
+This is evidence against this particular online priority policy, not
+against representation of directional detail. More lobes alone did not
+make the shared angular tree reliably accurate at grazing incidence.
