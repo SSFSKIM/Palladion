@@ -10,11 +10,11 @@ until K9's `measure` returns it.
 from .mathtex import MathTex, SingleStringMathTex, Tex
 from .parts import TexGlyph, TexSelection
 from .structure import Item, RecordedStructure, Structure, SyntaxNode, TypesetToolProvider, typeset_tool
-from .titles import BulletedList, Title
+from .titles import BulletedItem, BulletedList, Title
 
 # What `from palladion import *` gives authors (vocabulary.py); the providers and the
 # part classes are imported by name, as `palladion.tex.<name>`.
-__all__ = ["MathTex", "Tex", "SingleStringMathTex", "Title", "BulletedList"]
+__all__ = ["MathTex", "Tex", "SingleStringMathTex", "Title", "BulletedList", "BulletedItem"]
 
 # M2: numbers (`numbers.py`; their digits `digits.py`, arrangement `arrangement.py`, following form `following.py`).
 from .numbers import DecimalNumber, Integer, Variable  # noqa: E402

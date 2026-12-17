@@ -83,6 +83,9 @@ Result run(const WorldConfig& w) {
 
 // A mutant of a case's world: it must turn the named check red.
 void expectRed(WorldConfig w, Mutation m, const std::string& check) {
+#ifdef PLD_LOOP_MODEL_SKIP_MUTANTS  // the sanitize build's (CMakeLists.txt)
+  GTEST_SKIP() << "mutants are the release run's: they check the checker, not memory";
+#endif
   w.core.mutation = m;
   w.name += std::string("/") + name(m);
   const Result r = explore(w);

@@ -1,0 +1,200 @@
+{
+ "before300": {
+  "cases": 299,
+  "classes": {
+   "shared successes": 227,
+   "shared failures": 38,
+   "new successes": 34
+  },
+  "after": {
+   "ok": 261,
+   "refused": 35,
+   "width": 3
+  },
+  "before": {
+   "ok": 227,
+   "width": 34,
+   "lines": 6,
+   "refused": 32
+  },
+  "new_failures": [],
+  "width_after": {
+   "n": 264,
+   "median": 6.908264161609168e-06,
+   "p95": 0.008764647216793264,
+   "max": 5.557711543579103
+  },
+  "width_before_one_line": {
+   "n": 261,
+   "p95": 5.547657708740232,
+   "max": 25.505266569824215
+  },
+  "baseline_gap_after": {
+   "n": 6,
+   "max": 1.7629394534424137e-05
+  },
+  "lines_equal_after": 264,
+  "latex_multiline": 6,
+  "lone_relation": {
+   "cases": 16,
+   "over_0.1pt_after": [
+    [
+     "f0163",
+     null,
+     null
+    ]
+   ],
+   "over_0.1pt_before": 16
+  },
+  "display_style": {
+   "cases": 3,
+   "over_0.1pt_after": [],
+   "over_0.1pt_before": 3
+  }
+ },
+ "boxes53": {
+  "cases": 53,
+  "classes": {
+   "new successes": 41,
+   "shared failures": 9,
+   "shared successes": 3
+  },
+  "after": {
+   "ok": 44,
+   "baselines": 7,
+   "wrap": 2
+  },
+  "before": {
+   "wrap": 30,
+   "lines": 20,
+   "ok": 3
+  },
+  "new_failures": [],
+  "width_after": {
+   "n": 51,
+   "median": 6.716308575960284e-06,
+   "p95": 0.00040999999998803105,
+   "max": 0.0004999999999881766
+  },
+  "width_before_one_line": {
+   "n": 5,
+   "p95": 8.018798826014972e-05,
+   "max": 8.018798826014972e-05
+  },
+  "baseline_gap_after": {
+   "n": 48,
+   "max": 1.2000000000000028
+  },
+  "lines_equal_after": 53,
+  "latex_multiline": 48,
+  "lone_relation": {
+   "cases": 1,
+   "over_0.1pt_after": [],
+   "over_0.1pt_before": 0
+  },
+  "display_style": {
+   "cases": 4,
+   "over_0.1pt_after": [],
+   "over_0.1pt_before": 0
+  }
+ },
+ "marker": {
+  "cases": 24,
+  "classes": {
+   "new successes": 8,
+   "shared successes": 16
+  },
+  "after": {
+   "ok": 24
+  },
+  "before": {
+   "lines": 6,
+   "width": 2,
+   "ok": 16
+  },
+  "new_failures": [],
+  "width_after": {
+   "n": 24,
+   "median": 1.2901916520036139e-05,
+   "p95": 0.00992663696288787,
+   "max": 0.015458123779296784
+  },
+  "width_before_one_line": {
+   "n": 18,
+   "p95": 10.000879389648432,
+   "max": 11.12172489257813
+  },
+  "baseline_gap_after": {
+   "n": 6,
+   "max": 1.2861022952392887e-05
+  },
+  "lines_equal_after": 24,
+  "latex_multiline": 6,
+  "lone_relation": {
+   "cases": 2,
+   "over_0.1pt_after": [],
+   "over_0.1pt_before": 2
+  },
+  "display_style": {
+   "cases": 0,
+   "over_0.1pt_after": [],
+   "over_0.1pt_before": 0
+  }
+ },
+ "all": {
+  "cases": 375,
+  "classes": {
+   "shared successes": 246,
+   "shared failures": 47,
+   "new successes": 82
+  },
+  "after": {
+   "ok": 328,
+   "refused": 35,
+   "width": 3,
+   "baselines": 7,
+   "wrap": 2
+  },
+  "before": {
+   "ok": 246,
+   "width": 36,
+   "lines": 31,
+   "refused": 32,
+   "wrap": 30
+  },
+  "new_failures": [],
+  "width_after": {
+   "n": 338,
+   "median": 6.723175040690421e-06,
+   "p95": 0.008764647216793264,
+   "max": 5.557711543579103
+  },
+  "width_before_one_line": {
+   "n": 284,
+   "p95": 5.547657708740232,
+   "max": 25.505266569824215
+  },
+  "baseline_gap_after": {
+   "n": 59,
+   "max": 1.2000000000000028
+  },
+  "lines_equal_after": 340,
+  "latex_multiline": 59,
+  "lone_relation": {
+   "cases": 19,
+   "over_0.1pt_after": [
+    [
+     "f0163",
+     null,
+     null
+    ]
+   ],
+   "over_0.1pt_before": 18
+  },
+  "display_style": {
+   "cases": 7,
+   "over_0.1pt_after": [],
+   "over_0.1pt_before": 3
+  }
+ }
+}

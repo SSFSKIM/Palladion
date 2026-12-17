@@ -1,6 +1,6 @@
 # palladion_typeset (K3)
 
-The typesetting library of C1's `FD13`: LaTeX equations, text and layout trees in; glyph
+The typesetting library of C1's `FD13`: LaTeX equations, `Tex` paragraphs, text and layout trees in; glyph
 outlines with provenance and solved boxes out, through one C call
 (`include/palladion_typeset.h`, contract `Y6`). `palladiond` links it; nothing else
 typesets.
@@ -11,6 +11,10 @@ typesets.
   a source map, and TeX's spacing model (below). Ported from `S2`'s spike.
 - `src/math.rs`, `src/text.rs`, `src/frame.rs`, `src/outline.rs`, `src/syntax.rs` — compile,
   read the frame into items, attribute each item to a node of the LaTeX syntax tree.
+- `src/texpar.rs`, `src/tfm.rs` — a `Tex` (`PLD_TS_TEX`) as LaTeX's paragraph in Manim's
+  environment: text set from cmr's TFM files as TeX sets it, each `$…$` a math list in text
+  style, lines broken by `src/paragraph.rs`; Manim's group markers end control words,
+  ligatures and kerns.
 - `src/layout.rs`, `src/css.rs` — taffy layout trees, styles as CSS declarations in em.
 - `src/ffi.rs` — the C interface; `src/bin/pld-typeset-corpus.rs` — the `typeset-corpus`
   job, latency measurement and diagnostics.
@@ -26,7 +30,12 @@ typesets.
   Latin Modern Roman 10 with Computer Modern's kerns (`fonts/README-PalladionText.txt`),
   generated from GUST's archive pinned in `deps.d/k3.lock`. Every linked face is in one
   allowlist, `FACES` in `src/world.rs` (GUST or OFL only; no GPL face is linked, ledger
-  rule 028f9cb).
+  rule 028f9cb). The faces lay glyphs out; in LaTeX content (Tex and MathTex, not Text,
+  whose outlines Manim takes from Pango) a glyph LaTeX sets as a Computer Modern character
+  is drawn with that character's own Type 1 outline, as dvisvgm traces it (`src/cm.rs`,
+  `fonts/cm-outlines.bin`, `fonts/README-CM.txt`).
+- `layout/outlines_manim.py` — every drawn glyph's outline against Manim's (its points as
+  Manim's SVG import builds them, from Manim CE 0.20.1's own latex and dvisvgm).
 - `layout/score_manim.py` — equation layout against Manim's own output (`S2`'s
   second-registration measure), over a drawn sample of the owner's Tex cache read in
   place; `layout/draw_manim.py` rebuilds `S2`'s population and draws `FD15`'s holdout;
@@ -85,6 +94,15 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   measured as `\text` sets it; LaTeX's own breaks for the owner's boxes are the fixture
   `corpus/paragraph_lines.jsonl`. Not modelled: hyphenation, a box's height and inner
   position (refused), and cmr's metrics (a glyph's ink, not its TFM height, bounds a line).
+- A `Tex` is LaTeX's paragraph in Manim's environment (`src/texpar.rs`; parameters read
+  with `\showthe` in standalone's preview box: `\hsize` 345pt, `\tolerance` 9999,
+  `\emergencystretch` 30pt): `center` sets `\leftskip` and `\rightskip` to 0pt plus 1fil and
+  `\parfillskip` to 0pt, none is justified. Its text is cmr's TFM metrics, ligatures and
+  kerns (`A\hfil B` 124.72225pt from A to B, `Hi` 10.27781pt, `f` marker `i` 5.83336pt, as
+  `\showbox` gives them), its accents TeX's `\accent`, its spaces the font's under the
+  space factor; each `$…$` is set in text style (`\frac{1}{2}` 8.59pt high, LaTeX's 8.45).
+  A natural paragraph reports the union of its boxes; a `minipage` TeX's box. Not built:
+  hyphenation, breaks inside a formula (`\relpenalty`, `\binoppenalty`), display math.
 - Ellipses are three punctuation dots in an Inner atom (`\cdotp` or `\ldotp`), amsmath's
   `\dots` choosing by the next token and adding `\,` or `\!` where amsmath does.
 - An operator followed by `\left…\right` or a delimited matrix takes TeX's thin Op–Inner
@@ -113,6 +131,13 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   sizes are not used.
 - amsmath's matrices are arrays: every row carries the array strut (8.4 pt up, 3.6 pt
   down) and rows abut, so a one-row `bmatrix` takes the 1.2 em bracket and six rows 7.2 em.
+- Glyph outlines are Computer Modern's (cmr, cmmi, cmsy, cmex at 10, 7 and 5 pt, msam,
+  msbm, eufm, cmbx, cmmib, cmss, cmtt, cmti and the text fonts): each glyph's contours,
+  their order, starts, directions and points, are the ones Manim reads from dvisvgm. A
+  stretched delimiter TeX builds from cmex10's recipe is TeX's pieces, top first; a rule
+  runs as Manim's rectangle. A character that does not fit its glyph's box keeps the
+  face's outline (`fonts/README-CM.txt`, Fit). What still differs from LaTeX's glyphs is
+  issue #467.
 - Not built: `\binom`'s delimiters keep Typst's fixed size (Typst 0.15 gives them no size
   parameter).
 
@@ -130,6 +155,14 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   layout figure against Manim, printed as aggregates; `--rows` also writes per-string
   results into a fresh private directory under `~/.local/share/palladion-k3/`. Exits 77
   (skipped) without the sample or the owner's Tex cache it names.
+- `fonts/cm_glyphs.py PLD_TYPESET_CORPUS fonts/cm-glyphs.tsv` then
+  `fonts/make_cm_outlines.py [--check]` — pair each drawn glyph with LaTeX's character, then
+  write the outline table; `--check` compares every outline with dvisvgm's (Manim's
+  options). Need TeX Live, fontTools and freetype-py.
+- `outlines_manim.py strings fonts/cm-glyphs.tsv S.json`, then under Manim CE 0.20.1's
+  Python `outlines_manim.py extract S.json M.json`, then `outlines_manim.py compare S.json
+  M.json --bin .../pld-typeset-corpus [--rows]` (in `layout/`) — the outlines against
+  Manim's, as counts.
 - `python3 layout/score_lualatex.py SAMPLE_JSONL --bin .../pld-typeset-corpus [--rows]` —
   the same against LuaLaTeX with `unicode-math` (needs TeX Live), over a sample file
   `S2` drew; exits 77 (skipped) without `lualatex`.
@@ -137,6 +170,8 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   population and check it reproduces `S2`'s count and draw; `holdout` draws `FD15`'s holdout
   once into `~/.local/share/palladion-k3/holdout-20261209/sample.json` and prints its
   identity. Both exit 77 (skipped) without the owner's data.
+- `fonts/make_cm_text.py [--check]` — the text fonts' TFM bundle and outlines a `Tex` is set
+  in (`fonts/README-CM-text.txt`); `--check` compares every outline with dvisvgm's.
 - `python3 mitex-specs/regen_spec.py` after editing the Typst scope (needs `typst` 0.15.1);
   `fonts/make_palladion_math.py`, `fonts/make_palladion_text.py` (needs fontTools and TeX
   Live's `tftopl`; reads `$PALLADION_LATIN_MODERN`), `gen/gen_texclass.py` and `gen/gen_dots.py` regenerate

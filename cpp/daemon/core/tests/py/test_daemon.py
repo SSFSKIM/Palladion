@@ -281,9 +281,9 @@ def test_measure_returns_a_results_structure_when_asked_and_nothing_else_changes
 
 def test_a_measure_reply_too_large_for_a_frame_names_the_item(rt):
     c = rt.client(rt.roots("large"))
-    text = "a" * 60000  # a structure of about 4.3 MB
+    text = "a" * 60000  # a structure of about 4.6 MB (76-byte items)
     assert c.measure([Text(text, structure=True)])[0].ok
-    with pytest.raises(JobFailed, match="at request item 15 "):
+    with pytest.raises(JobFailed, match="at request item 14 "):
         c.measure([Text(text, structure=True)] * 20)
     assert c.measure([Math("x")])[0].ok  # and the daemon serves on
 
