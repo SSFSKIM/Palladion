@@ -118,3 +118,65 @@ different condition from an oversize optional donor. Every successful
 NV12 / RGBA arm wrote 27,319,251 / 103,632,052 B and read the entire
 27,318,710 / 103,631,527 B result. Independent dense checks read
 27,318,506 / 103,631,222 B. Process peak including controls 418,816 KiB.
+
+## Can a complete replacement earn the eviction?
+
+At `ff73efa35` (`probe.sh --defer`, same serial guest class), compare
+the earlier speculative rule with a deferred arm. In both, never
+retain the last cut for future use. This uses the known film length,
+not a future hint. Deferred retention uses only spare capacity after
+natural expiry through the first five writes. On the sixth, and only
+if the prefix survived, replace older sets as needed now that the
+exact cost is known. There is still an additional in-flight packet.
+
+All ten candidates passed against fresh dense controls. On the
+59-position sequence, at 4 MiB NV12 and 16 MiB RGBA:
+
+| Layout / rule | Carry peak B | Incl. overlap B | Abandoned prefix B | Raw input B |
+|---|---:|---:|---:|---:|
+| NV12 speculative | 3,800,274 | 5,306,349 | 5,903,627 | 150,004,224 |
+| NV12 deferred | 4,182,548 | 4,908,540 | 4,382,532 | 68,442,624 |
+| RGBA speculative | 16,749,916 | 22,411,813 | 33,357,920 | 400,011,264 |
+| RGBA deferred | 16,476,673 | 18,290,007 | 17,978,059 | 182,513,664 |
+
+Abandoned prefix bytes sum the **previously retained** new backing
+discarded on a failed admission, once per such prefix. Exclude the
+current write and shared clean aliases. This isn't bytes transferred
+or a peak. Deferred admission preserved the 1,755,777 / 6,728,511
+bytes of prior history at opening 24. Both layouts went from
+FCSFMMMMMM to FCSFSSSMSS: six capacity misses down to one, 390,636
+to 178,236 input cells and 47 to 18 full packets. Group submissions
+**rose** from 42 to 148. Same output write, closed read and fresh
+reference byte counts as above.
+
+### One-byte converse
+
+Another 17 positions: two independent full cuts A and B with identical
+pictures but distinct backing, then C, a five-position update of 25
+histories from B only. No alternate source search. The first five B
+packets must all be available even if one permits retaining just the
+prefix needed by the short tail. Choose a pressure point T from the
+fresh control for this test: all of A plus B's first five backing
+sizes. The runtime policy sees just the configured cap.
+
+| Layout | T in bytes | Speculative at T−1 | Deferred at T−1 | Deferred at T |
+|---|---:|---|---|---|
+| NV12 | 11,782,541 | FFS | FFM | FFS |
+| RGBA | 51,432,432 | FFS | FFM | FFS |
+
+At T−1 the speculative arm evicted A and retained B. The deferred arm
+protected A and abandoned B at its fifth packet, discarding 4,271,276 /
+18,426,453 prefix bytes. Both saw exactly T bytes of overlap. At T the
+deferred arm carried the fifth packet and could replace A on the sixth;
+peak overlap reached 12,888,952 / 56,349,892 bytes. There is no fourth
+measured arm. FFS charges 101,700 input cells (12 full and 20 group
+packets); FFM 137,700 (17 full, no groups). All wrote 18,388,480 /
+79,995,159 B and checked 18,387,939 / 79,994,634 B. Fresh references
+checked 18,387,767 / 79,994,471 B. Whole process peak 389,876 KiB.
+
+**Decision:** retire proven-unselectable generations first. When new
+sizes are uncertain, deferred replacement is a useful control, not a
+universal rule. A known miss costs a dense cut, not the loss of a file.
+For an actual choice between policies, retain per-position backing
+sizes, alias identity, pressure decisions, shape recovery and elapsed
+time on the intended producer. Don't derive them from final file size.
