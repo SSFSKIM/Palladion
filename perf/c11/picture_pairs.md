@@ -128,6 +128,19 @@ tools/env python3 -B -m perf.c11.footprint
 tools/env python3 -B -m perf.c11.footprint camera_pixels linearity zoom
 ```
 
+To feed the same verified CPU pairs to a separate consumer without
+rendering overlays, use `tools/env python3 -B -m perf.c11.footprint
+--export "$NEW_DIR" physics linearity zoom`. Omit names for the 16
+base edits. Use a new directory; never join data from a partial export.
+Each shot supplies `input/NAME.pldn`, `edits/NAME-edit.pldn`,
+`edits/NAME-edit.json` and `edits/NAME.keys.gz` (JSON original/edit key
+arrays). The optional zoom variant keeps the label `zoom` in filenames,
+metadata and manifest, distinct from `linearity`. Check the final
+`manifest.json`: a false
+`matches_archive` means these are new inputs, not a reproduction of
+the frozen join. The command needs the CPU package tools, the SDK and
+any locked assets, not a GPU or the picture comparison executable.
+
 Compare original and edit at the **same position**, not neighbors.
 Exclude equal IR keys without rendering them. For every different key,
 render both independent CPU Tier 0 overlays at one step. Of 11,326 such
