@@ -257,7 +257,9 @@ class Record:
     the script makes before the first play, its event's place in the script (`_Event.n`, the
     `n` of `updaters.made_at_the_line` and `Pending`), None for every other call; `serial`, the
     call's event in the stream (`Event.serial`); `visit`, the serial of its visit (`VISIT`: the one
-    `Mobject.update` of one object or copy that makes it, with the visit's other calls)."""
+    `Mobject.update` of one object or copy that makes it, with the visit's other calls), or, for a
+    call the script or a body item makes directly (`add_updater(..., call_updater=True)`: no
+    `Mobject.update`), its own serial: a visit of that one call."""
 
     frame: int
     at: int
@@ -654,12 +656,13 @@ class _Loop:
         from .updaters import _takes_dt
 
         serial = len(self.stream)
+        visit = self.visit if self.visit >= 0 else serial  # a direct invocation is a visit of its own
         rec = Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
                      float(dt) if _takes_dt(fn) else None, self.item, role, self.maker, occ, self.line_event,
-                     serial, self.visit)
+                     serial, visit)
         self.records.append(rec)
         self.event(CALL, phase=self.phase, side=self.side, subject=bound, j=self.j, dt=rec.dt, record=rec,
-                   visit=self.visit, maker=self.maker)
+                   visit=visit, maker=self.maker)
 
     def visiting(self, subject, fns: list, dt: float) -> int:
         """Opens a visit of `subject` (the one `Mobject.update` of it that calls `fns`): its `VISIT`

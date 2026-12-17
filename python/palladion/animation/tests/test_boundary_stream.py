@@ -213,7 +213,8 @@ def test_the_streams_structure(traced, name):
     calls = [e for e in ev if e.kind == CL.CALL]
     assert [e.record for e in calls] == trace.records and all(r.serial == e.serial for e, r in zip(calls, trace.records))
     for e in calls:
-        if e.visit is not None and e.visit >= 0:
+        assert e.visit is not None and 0 <= e.visit <= e.serial, e
+        if e.visit != e.serial:  # else a direct invocation: a visit of its own
             v = ev[e.visit]
             assert v.kind == CL.VISIT and v.subject is e.subject or v.subject == e.subject, (e, v)
             assert all(x.kind == CL.CALL and x.visit == e.visit for x in ev[e.visit + 1:e.serial]), (e, v)
@@ -1330,3 +1331,23 @@ def test_an_unmapped_binding_on_a_served_read_stops_publication(pld_ir, monkeypa
     monkeypatch.setattr(CM.Compiler, "_clip_written", written)
     s, _, _ = _stretched_group()
     _refused_and_unpublished(s, r"no executed event is known to write")
+
+
+# -- the M1 review's third round, each pinned ----------------------------------------------------------------
+
+def test_two_call_updaters_on_two_dots_then_a_live_wait_build(pld_ir):
+    """`test_bake_faithful`'s call_updater control with two dots: each `AddUpdater(..., call_updater=True)` is a
+    direct invocation, a visit of its own, so each runs in its own builder call and the ledger accepts both."""
+    from .test_bake_faithful import _stateful, _to_three
+    from .test_bake import baked, dot
+
+    d, e = dot("d"), dot("e", 1.0)
+    d.add_updater(_stateful())
+    e.add_updater(_stateful())
+    s = Scene(fps=10, frame_clock="manim")
+    s.add(d, e)
+    s.timeline = Sequential(Wait(0.2), P.AddUpdater(d, _to_three, call_updater=True),
+                            P.AddUpdater(e, _to_three, call_updater=True), Wait(0.2))
+    with bake.forced(s):
+        baked(s)
+        s.to_wire()
