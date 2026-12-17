@@ -365,5 +365,7 @@ def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name) -> None:
         default = outcome(None)
     finally:
         LP._verdicts = real
-    assert len(stops) == 1 and "authored duration is under one frame" in (stops[0].stop or ""), stops
+    # two runs where on_lists is asked: presence runs the model again to check it, until the lens's contract 6
+    # makes that second run unneeded (Compiler.on_lists)
+    assert stops and all("authored duration is under one frame" in (v.stop or "") for v in stops), stops
     assert default == outcome(LP.TREE)

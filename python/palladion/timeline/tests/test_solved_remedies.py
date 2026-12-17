@@ -32,19 +32,18 @@ EDITS = [
      ("ModelStopped", "")),
     ("own0581", "write the members in a Sequential", [("i_a15 = Succession(", "i_a15 = Sequential(")],
      ("ModelStopped", "")),
-    # the TransformFromCopy into x1 plays beside the LaggedStart that fades x1 out; past it, the last
-    # ReplacementTransform of x0 plays beside the FadeIn of g1, which holds x0 (the same check, another item)
-    ("own0503", "fade before the morph",
-     [("i_a3 = LaggedStart(i_a4, i_a5)", "i_a3 = LaggedStart(i_a4)"),
-      ("s.timeline = Sequential(i_a6,", "s.timeline = Sequential(i_a5, i_a6,")],
-     ("NotImplementedError", "ReplacementTransform at <own0503>:30: FadeIn changes its source's opacity while it plays")),
-    ("own0503", "fade the result after it",
-     [("i_a3 = LaggedStart(i_a4, i_a5)", "i_a3 = LaggedStart(i_a4)"),
-      ("s.timeline = Sequential(i_a6,", "s.timeline = Sequential(i_a6, i_a5,")],
-     ("NotImplementedError", "ReplacementTransform at <own0503>:30: FadeIn changes its source's opacity while it plays")),
-    # the ReplacementTransform of g0 plays beside the group that fades its member x0 out and in
+    # own0503's two rows (the morph's opacity refusal of its TransformFromCopy into x1 beside the
+    # LaggedStart that fades x1 out) left with shape A: own0503 now meets REPLACED_SOURCE_REUSED first
+    # (its FadeTransform takes g0, which holds x0, after x0's ReplacementTransform), which offers no form
+    # and which those remedies leave as it is (`test_own0503_meets_the_replaced_sources_refusal_first`).
+    # own0833's rows keep the morph opacity remedies.
+    # the ReplacementTransform of g0 plays beside the group that fades its member x0 out and in. Its first
+    # refusal is now shape A's, of the FadeIn of x0 after the morph, which cannot prove x0's opacity when
+    # the morph begins: fading after the morph gets past it and builds; fading before it meets shape A's
+    # refusal of the FadeTransform of g2, which holds g0, after the morph, for that same opacity
     ("own0833", "fade before the morph",
-     [("s.timeline = Sequential(Parallel(i_a5, i_a6),", "s.timeline = Sequential(i_a5, i_a6,")], None),
+     [("s.timeline = Sequential(Parallel(i_a5, i_a6),", "s.timeline = Sequential(i_a5, i_a6,")],
+     ("DiagnosticError", "<own0833>:22: REPLACED_SOURCE_REUSED: the ReplacementTransform at <own0833>:21 ")),
     ("own0833", "fade the result after it",
      [("s.timeline = Sequential(Parallel(i_a5, i_a6),", "s.timeline = Sequential(i_a6, i_a5,")], None),
 ]
@@ -86,11 +85,28 @@ def test_a_remedy_as_worded_gets_past_its_refusal(monkeypatch, needs_solver, nam
         assert type(err).__name__ == code[0] and str(err).startswith(code[1]), f"{type(err).__name__}: {err}"
 
 
+def test_own0503_meets_the_replaced_sources_refusal_first(monkeypatch, needs_solver) -> None:
+    """own0503 as recorded meets shape A's refusal (REPLACED_SOURCE_REUSED) first, ahead of
+    the morph opacity refusal whose two remedies were its rows above: its FadeTransform takes
+    g0, which holds x0, after x0's ReplacementTransform, from which Manim draws x0 in t1's
+    shape. That refusal offers no form, and those remedies leave it as it is."""
+    name = "own0503"
+    err, _ = _run(monkeypatch, name, B.sources()[name]["source"])
+    assert err is not None and _recorded(err) == MOVED[name], f"{name} no longer meets its recorded refusal: {err}"
+    assert getattr(err, "code", None) == "REPLACED_SOURCE_REUSED" and str(err).startswith(
+        "<own0503>:23: REPLACED_SOURCE_REUSED: the ReplacementTransform at <own0503>:17 replaces the Star 'x0' made "
+        "at <own0503>:4 with the Triangle 't1' made at <own0503>:6, and the FadeTransform at <own0503>:23 uses the "
+        "VGroup made at <own0503>:12, which holds the Star 'x0' made at <own0503>:4, after that play, as its "
+        "source."), f"{type(err).__name__}: {err}"
+
+
 def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_solver) -> None:
     """own0843: the later ReplacementTransform names g1 after Manim's clean-up replaced its
     member x1. With Manim's members written out in its place, as the message lists them
-    (`test_owners._by_hand`), the scene gets past that refusal. It then reaches the morph
-    opacity refusal of the ReplacementTransform beside the FadeIn of its source."""
+    (`test_owners._by_hand`), the scene gets past that refusal. It then reaches shape A's
+    refusal (REPLACED_SOURCE_REUSED), ahead of the morph opacity refusal it met before: the
+    FadeIn of `x1` and `g1` after `x1`'s ReplacementTransform, which Manim draws in `t1`'s
+    shape from there."""
     name = "own0843"
     source = B.sources()[name]["source"]
     met = []
@@ -105,7 +121,7 @@ def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_sol
     else:
         pytest.fail(f"{name}: still refused after three owners written by hand: {met[-1]}")
     assert met and _recorded(met[0]) == MOVED[name], f"{name} no longer meets the recorded owner refusal"
-    assert isinstance(err, NotImplementedError) and str(err) == (
-        "ReplacementTransform at <own0843>:16: FadeIn changes its source's opacity while it plays; a morph's "
-        "opacity changing during it is not supported yet. Fade before the morph, or fade the result after it"), \
+    assert getattr(err, "code", None) == "REPLACED_SOURCE_REUSED" and str(err).startswith(
+        "<own0843>:14: REPLACED_SOURCE_REUSED: the ReplacementTransform at <own0843>:13 replaces the Star 'x1' made "
+        "at <own0843>:5 with the Circle 't1' made at <own0843>:7, and the FadeIn at <own0843>:14 uses "), \
         f"{type(err).__name__}: {err}"

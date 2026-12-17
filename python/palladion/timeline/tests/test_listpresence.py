@@ -17,12 +17,15 @@ Proofs, over the recorded cases the SDK can write (`listdiff.cases`):
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 
 import pytest
 
 import palladion as P
 from palladion import timeline as TL
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.morph import reuse as RU
 from palladion.timeline import listpresence as LP
 
 from . import arms as A
@@ -44,9 +47,36 @@ def _wire(case, arm):
     return LD.scene_of(case)._to_wire(arm)  # one line: a wire holds its caller's line in sites
 
 
-def _verdicts(case) -> LP.Verdicts:
+def _shape_a(scene, *words) -> DiagnosticError:
+    """`scene`'s compile refused by shape A (`morph/reuse.py`, REPLACED_SOURCE_REUSED), its
+    message holding `words`: Manim's ReplacementTransform leaves its source in the target's
+    shape, so a later use of the source draws otherwise than as made. The refusals ahead of
+    it (the owners' table's, the model's order) are past."""
+    with pytest.raises(DiagnosticError) as e:
+        scene.to_wire()
+    assert e.value.code == RU.CODE and all(w in str(e.value) for w in words), str(e.value)
+    return e.value
+
+
+@contextlib.contextmanager
+def _shape_a_aside():
+    """Shape A's refusal set aside (`reuse.refuse` and `reuse.check`, which read the compile
+    and write nothing): what a compile under it gives is its own, the model's verdicts among it."""
+    real = RU.refuse, RU.check
+    RU.refuse = RU.check = lambda compiler, r: None
+    try:
+        yield
+    finally:
+        RU.refuse, RU.check = real
+
+
+def _verdicts(case, replaced: bool = False) -> LP.Verdicts:
+    """The model's verdicts of `case`'s default compile. `replaced`: a case shape A refuses
+    (`_shape_a`, asserted), whose verdicts are read with that refusal set aside."""
     import palladion.timeline.presence as PR
 
+    if replaced:
+        _shape_a(LD.scene_of(case))
     got = {}
     real = PR.PresenceMixin.presence
 
@@ -56,7 +86,8 @@ def _verdicts(case) -> LP.Verdicts:
 
     PR.PresenceMixin.presence = presence
     try:
-        LD.scene_of(case).to_wire()
+        with _shape_a_aside() if replaced else contextlib.nullcontext():
+            LD.scene_of(case).to_wire()
     finally:
         PR.PresenceMixin.presence = real
     return got["v"]
@@ -92,7 +123,7 @@ def _built() -> dict:
 
 def test_the_default_wire_is_the_models_arms_wire_in_every_case(built) -> None:
     wires = [w for w in built.values() if w is not None]
-    assert len(wires) >= 400
+    assert len(wires) >= 261  # 418 before shape A: the cases it refuses (REPLACED_SOURCE_REUSED) have no wire
     assert [n for n, w in built.items() if w is not None and w[1] != w[2]] == []
 
 
@@ -108,7 +139,7 @@ def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
 
 def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(built) -> None:
     decided = [n for n, w in built.items() if w is not None and w[3].stop is None]
-    assert len(decided) >= 350
+    assert len(decided) >= 239  # 383 before shape A, whose refusals (REPLACED_SOURCE_REUSED) leave no wire to draw
     cases = LD.cases()
     wrong = {n: got for n in decided if (got := LD.reading(cases[n], arm=A.MODEL)) is not None}
     assert wrong == {}
@@ -344,13 +375,16 @@ def test_a_transform_the_sdk_draws_as_a_replacement_where_manims_keeps_its_sourc
 
 
 # -- stops --------------------------------------------------------------------------------
-def _stop_of(scene) -> str | None:
-    return _verdicts_of(scene).stop
+def _stop_of(scene, replaced: bool = False) -> str | None:
+    return _verdicts_of(scene, replaced).stop
 
 
-def _verdicts_of(scene) -> LP.Verdicts:
+def _verdicts_of(scene, replaced: bool = False) -> LP.Verdicts:
+    """As `_verdicts`, of a scene (compiled twice where `replaced`: refused, then read)."""
     import palladion.timeline.presence as PR
 
+    if replaced:
+        _shape_a(scene)
     got = {}
     real = PR.PresenceMixin.presence
 
@@ -360,7 +394,8 @@ def _verdicts_of(scene) -> LP.Verdicts:
 
     PR.PresenceMixin.presence = presence
     try:
-        scene.to_wire()
+        with _shape_a_aside() if replaced else contextlib.nullcontext():
+            scene.to_wire()
     finally:
         PR.PresenceMixin.presence = real
     return got["v"]
@@ -385,7 +420,9 @@ def test_an_add_of_no_length_between_plays_is_scene_add_and_of_a_group_a_stop(tm
     `self.add`, which moves what is already on to the end), not as an `Add` play (which
     adds only what is absent); its rows are admitted by `rows.json`'s `between_*` cases.
     Its subject a plain `Group` (the SDK's `Add(a, b)`, or `Add(Group(a, b))`) is a stop:
-    `rows.json`'s `several` case, whose replay leaves Manim's lists."""
+    `rows.json`'s `several` case, whose replay leaves Manim's lists. With the model stopped,
+    whether its replacement's source is still in Manim's scene after it is not known, so
+    shape A refuses the scene (REPLACED_SOURCE_REUSED); the stop is read with that set aside."""
     import runpy
 
     from palladion.timeline import scenelist as SL
@@ -406,7 +443,7 @@ def test_an_add_of_no_length_between_plays_is_scene_add_and_of_a_group_a_stop(tm
     Replay(case).run(guard=True)
     path = tmp_path / f"{case['name']}.py"
     path.write_text(TO.Script(case).source()[0])
-    assert (_stop_of(runpy.run_path(str(path))["s"]) or "").startswith(
+    assert (_stop_of(runpy.run_path(str(path))["s"], replaced=True) or "").startswith(
         "the model stops: an Add of no length between plays adds a Group")
 
 
@@ -645,7 +682,9 @@ def test_a_layout_call_is_a_stop() -> None:
 def test_where_manim_raises_or_two_edits_have_no_proven_order_the_model_stops(name, stop, request) -> None:
     if name == "own0789":  # the windows route's: the solve orders it (`test_solved_twins`)
         request.getfixturevalue("windows_route")
-    v = _verdicts(LD.cases()[name])
+    # own0789's stop leaves unknown whether its replaced `x1` is still in Manim's scene after the
+    # replacement, so shape A refuses it (REPLACED_SOURCE_REUSED); its verdicts are read with that set aside
+    v = _verdicts(LD.cases()[name], replaced=name == "own0789")
     assert v.stop is not None and v.stop.startswith(stop), v.stop
 
 
@@ -760,7 +799,9 @@ def test_an_alignment_with_a_play_open_beside_it_is_guarded_as_the_run_guards_it
     family's record for a play under a `Par` (`scene._open`), and the verdicts set their
     run up as `run` does, so the edit through `g` stops by name, not as a verdict. (The
     owners' table, whose run is `run`'s, refuses this compile first; it is set aside here
-    so that the verdicts' own guard is what is asserted.)"""
+    so that the verdicts' own guard is what is asserted. Shape A's refusal comes next, the
+    replacement of `p` moving `g`'s member while `g`'s morph runs, REPLACED_SOURCE_REUSED:
+    asserted, then set aside as well.)"""
     import palladion.timeline.owners as OW
 
     monkeypatch.setattr(OW, "refuse", lambda compiler: None)
@@ -771,7 +812,7 @@ def test_an_alignment_with_a_play_open_beside_it_is_guarded_as_the_run_guards_it
     s.add(g)
     s.timeline = TL.Parallel(P.ReplacementTransform(g, t, run_time=1),
                              TL.Sequential(TL.Wait(0.5), P.ReplacementTransform(p, P.Triangle(), run_time=0.2)))
-    v = _verdicts_of(s)
+    v = _verdicts_of(s, replaced=True)
     assert (v.stop or "").startswith("the model stops:"), v.stop
     assert v.fact.startswith("an edit through a list Manim's alignment padded"), v.fact
 
@@ -1000,6 +1041,10 @@ def test_a_fade_copy_draws_below_a_source_the_foreground_holds(route, pld_ir, re
 # order, as trunk's tree does; (the play's frames after its first, where the copy shows).
 FADE_GROUP_TARGETS = {"gen0110": (1, 30), "gen0210": (31, 60), "gen0258": (1, 30), "gen0452": (61, 90),
                       "gen0509": (61, 90), "gen0513": (31, 60), "own0116": (1, 30), "own0242": (1, 30)}
+# Of these, the two whose fade transform takes, as its source, what an earlier ReplacementTransform
+# replaced or a part of it, which Manim draws in that replacement's target's shape: shape A refuses
+# each before any wire (REPLACED_SOURCE_REUSED), so neither draws here.
+REPLACED_FADES = {"gen0513", "own0116"}
 
 
 @pytest.mark.parametrize("name", list(FADE_GROUP_TARGETS))
@@ -1014,6 +1059,9 @@ def test_a_fade_copys_members_paint_in_the_targets_order(name) -> None:
 
     case = LD.cases()[name]
     sc = LD.scene_of(case)
+    if name in REPLACED_FADES:
+        _shape_a(sc, "after that play, as its source")
+        return
     m = Model(sc.to_wire())
     read = LD.Read(m, LD.solve(m, int(sc.frame_rate)))
     top = [i for i in range(m.comp.NodesLength()) if m.parents[i] == 0]
@@ -1034,6 +1082,9 @@ def test_a_fade_of_a_group_target_draws_as_the_release(name, route, pld_ir, requ
     order V10's record shows equal to the release's (`L'.0 ... L'.N`, the block in its slot)."""
     request.getfixturevalue("needs_solver" if route == "solved" else "windows_route")
     case = LD.cases()[name]
+    if name in REPLACED_FADES:
+        _shape_a(LD.scene_of(case), "after that play, as its source")
+        return
     head = _overlay_keys(pld_ir, LD.scene_of(case).to_wire(), "head")
     tree = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(LP.TREE), "tree")
     lo, hi = FADE_GROUP_TARGETS[name]

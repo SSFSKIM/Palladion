@@ -100,14 +100,16 @@ def test_the_ratchet_holds_with_every_case_built(pld_ir) -> None:
 # prove on distinct frames, which the build's solve puts on one frame, so the engine rejects the
 # windows route's wire (no build has that wire: a build always has the solve, and on the solved
 # route the steps are one). Since C3 AD17's stage C the default draws them by the scene-list
-# model's arm, which builds them and draws Manim's record (the ratchet lists none of the three);
+# model's arm, which builds them and draws Manim's record (the ratchet lists none of them);
 # `test_the_ratchet_holds_on_the_windows_route_with_every_case_built` builds each on the tree's
 # arm, where it stays rejected, and fails when one builds there.
 RANK_UNSETTLED_ON_WINDOWS = {
-    "own0063": "two rank steps of x3 on frame 121",
     "own0108": "two rank steps of x0 on frame 60",
 }  # own0259's rank steps are one step since the group's proved window is read (_edge_owner); it stays
-# rejected on both routes for two presence writers of x0 on one frame, which the ratchet lists
+# rejected on both routes for two presence writers of x0 on one frame, which the ratchet lists. own0063
+# ("two rank steps of x3 on frame 121") left with shape A, which refuses it on every arm before any wire
+# (REPLACED_SOURCE_REUSED: its TransformMatchingShapes takes a group its ReplacementTransform replaced),
+# so no engine reads its steps; the ratchet lists it as refused
 
 
 def test_the_ratchet_holds_on_the_windows_route_with_every_case_built(windows_route, pld_ir) -> None:

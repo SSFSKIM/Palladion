@@ -23,21 +23,32 @@ from . import arms as A
 from . import listdiff as LD
 from . import test_owners as TO
 from .solved_scenes import SCENES
-from .test_listpresence import PROVISIONAL, _stop_of, _verdicts
+from .test_listpresence import PROVISIONAL, _shape_a, _stop_of, _verdicts
 
 
-def _solved(monkeypatch, name):
-    """`(compiler, handles)` of the scene `name` compiled on the solved route (it builds)."""
+def _solved(monkeypatch, name, *replaced):
+    """`(compiler, handles)` of the scene `name` compiled on the solved route (it builds; or,
+    given the words of shape A's refusal, REPLACED_SOURCE_REUSED, it meets that after the
+    owners' table, read as the table's refusal is asked)."""
     s, h = SCENES[name]()
     got: dict = {}
-    real = C.Compiler.check_solve
+    real, real_refuse = C.Compiler.check_solve, O.refuse
 
     def check(self, wire):
         got["c"] = self
         return real(self, wire)
 
+    def refuse(compiler):
+        got["c"] = compiler
+        return real_refuse(compiler)
+
     monkeypatch.setattr(C.Compiler, "check_solve", check)
-    s.to_wire()
+    if replaced:
+        monkeypatch.setattr(O, "refuse", refuse)
+        _shape_a(s, *replaced)
+        monkeypatch.setattr(O, "refuse", real_refuse)
+    else:
+        s.to_wire()
     monkeypatch.setattr(C.Compiler, "check_solve", real)
     assert got["c"].order_route == "solved"
     return got["c"], h
@@ -89,9 +100,12 @@ def test_the_solve_places_the_three_branches_and_the_scene_builds(monkeypatch, n
     """test_branches_the_solve_places_…'s placed scene: every branch after an elastic hold
     of none, the three edits at frame 0 in authored order (`Add(h)`, the indication's
     begin, `Add(j)`) and the indication's removal of `j` at 30. The replacement then writes
-    into `h`, which `FadeOut(j)` does not name: it builds. (The pinned Manim's record is of
-    the ordered scene, another order.)"""
-    comp, h = _solved(monkeypatch, "three_branches_placed")
+    into `h`, which `FadeOut(j)` does not name: the owners' table refuses nothing. (The
+    pinned Manim's record is of the ordered scene, another order.) Shape A refuses it next
+    (REPLACED_SOURCE_REUSED): the model stops at a branch's elastic hold, so whether `p` is
+    still in Manim's scene after its replacement is not known."""
+    comp, h = _solved(monkeypatch, "three_branches_placed", "cannot follow which objects Manim's scene holds past "
+                      "the Hold at ")
     [w] = comp.owners.scene_list.writes
     assert w.owner is h["h"]
 
@@ -109,9 +123,12 @@ def test_the_solve_places_the_use_beside_both_replacements_and_the_scene_builds(
     """test_an_unordered_use_is_ordered_then_remedied_…'s refused scene: the replacement and
     the indication of `g` each after an elastic hold of none, both from frame 0; the
     indication reads `g` at its start, before the replacement's clean-up writes into it, so
-    nothing is refused and the replacements write into `g`. (Manim's record is of the
-    ordered scene.)"""
-    comp, h = _solved(monkeypatch, "unordered_use_ordered_then_remedied")
+    the owners' table refuses nothing and the replacements write into `g`. (Manim's record
+    is of the ordered scene.) Shape A refuses it next (REPLACED_SOURCE_REUSED): the model
+    stops in a branch, so whether `p` is still in Manim's scene after its replacement is
+    not known."""
+    comp, h = _solved(monkeypatch, "unordered_use_ordered_then_remedied", "cannot follow which objects Manim's scene "
+                      "holds past the Sequential at ")
     assert [w.owner for w in comp.owners.scene_list.writes] == [h["g"], h["g"]]
 
 
@@ -208,12 +225,14 @@ def test_own0455_with_its_parallels_ordered_by_the_solve_is_refused_by_the_raise
                                                                                        needs_solver) -> None:
     """test_a_raise_in_every_order_with_writes_before_it_…: with the tree's windows off, the
     solve orders own0455's Parallels, so no pair is left unordered before the raise for
-    the part rule to refuse, and the scene builds."""
+    the part rule to refuse, and the scene reaches shape A's refusal (REPLACED_SOURCE_REUSED):
+    its second ReplacementTransform moves a group that holds the first's source while the
+    first morphs it."""
     monkeypatch.setattr(SL, "_TIMED", False)
     path = tmp_path / "own0455.py"
     path.write_text(TO.Script(TO._recorded("own0455")).source()[0])
     s = runpy.run_path(str(path))["s"]
-    s.to_wire()
+    _shape_a(s, "while that play runs, as its source")
 
 
 # -- the scene-list model's verdicts (test_listpresence) ---------------------------------------
@@ -260,8 +279,10 @@ def test_the_zero_length_adds_are_decided_by_the_solve_as_manims_one_play(tmp_pa
 
 def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -> None:
     """test_where_manim_raises_or_…[own0789]: a member's set-up on the frame a FadeOut ends
-    (the census's half of the one-frame stops a set-up meets)."""
-    v = _verdicts(LD.cases()["own0789"])
+    (the census's half of the one-frame stops a set-up meets). That stop leaves unknown whether
+    its replaced `x1` is still in Manim's scene after the replacement, so shape A refuses the
+    scene (REPLACED_SOURCE_REUSED); its verdicts are read with that set aside."""
+    v = _verdicts(LD.cases()["own0789"], replaced=True)
     assert v.stop is not None and v.stop.startswith("on one frame the model takes a begin before an end: Succession at "
                                                     "<own0789>:17 (frame) before FadeOut at <own0789>:18 (end)")
 
@@ -269,9 +290,11 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # The recorded cases the solve decides where the tree's windows did not (the census's six); a
 # change shows here as a diff. gen0204 left the set with trunk's 544194cd0 (Scene.remove before
 # the timeline takes off by identity at the top level), which decides it on the windows route too.
-NEWLY_DECIDED = {"gen0079", "own0120", "own0348", "own0577", "own0863", "own0890"}
+# own0120, own0348 and own0890 left it with shape A, which refuses each on the solved route
+# (REPLACED_SOURCE_REUSED), so the model decides it on neither route here.
+NEWLY_DECIDED = {"gen0079", "own0577", "own0863"}
 # Decided cases whose model's-arm wire the engine rejects on the solved route (as
-# `PROVISIONAL`): none since stage B' writes one rank step per solved frame (own0120's two rank
+# `PROVISIONAL`): none since stage B' writes one rank step per solved frame (own0643's two rank
 # steps of one node solve to one frame: `test_rank_steps_of_one_node_on_one_solved_frame_are_one_step`).
 PROVISIONAL_SOLVED: dict = {}
 
@@ -335,11 +358,16 @@ def test_rank_steps_of_one_node_on_one_solved_frame_are_one_step(name, needs_sol
     in these two recorded cases a node is placed at edges the tree leaves apart and the solve
     puts on one frame (own0120: 60 and 90; own0643: 32), which as two steps would be two
     writers at one instant (the engine's AMBIGUOUS_PREDECESSOR). The wire builds, and no node
-    has two `paint_rank` clips that start on one frame."""
+    has two `paint_rank` clips that start on one frame. own0120 no longer has a wire: shape A
+    refuses its TransformFromCopy into a group that holds `x0`, after the replacement of
+    `x0`'s group, which Manim draws in that replacement's target's shape (REPLACED_SOURCE_REUSED)."""
     from palladion.ir import schema_fb as fb
 
     from .wiremodel import Model
 
+    if name == "own0120":
+        _shape_a(LD.scene_of(LD.cases()[name]), "and the TransformFromCopy at ")
+        return
     wire = LD.scene_of(LD.cases()[name])._to_wire(A.MODEL)
     (pld_ir.tmp / "case.wire").write_bytes(wire)
     p = subprocess.run([pld_ir.exe, "build", str(pld_ir.tmp / "case.wire"), "-o", str(pld_ir.tmp / "case.pldn")],

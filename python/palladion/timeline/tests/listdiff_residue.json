@@ -1,4 +1,7 @@
 {
+ "gen0002": {
+  "refused": "DiagnosticError"
+ },
  "gen0006": {
   "refused": "ModelStopped"
  },
@@ -6,7 +9,16 @@
   "rejected": true
  },
  "gen0015": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "gen0017": {
+  "refused": "DiagnosticError"
+ },
+ "gen0019": {
+  "refused": "DiagnosticError"
+ },
+ "gen0023": {
+  "refused": "DiagnosticError"
  },
  "gen0025": {
   "refused": "OwnerRefused"
@@ -19,6 +31,9 @@
  },
  "gen0032": {
   "refused": "NotImplementedError"
+ },
+ "gen0034": {
+  "refused": "DiagnosticError"
  },
  "gen0040": {
   "refused": "NotImplementedError"
@@ -44,6 +59,9 @@
  "gen0072": {
   "refused": "NotImplementedError"
  },
+ "gen0076": {
+  "refused": "DiagnosticError"
+ },
  "gen0078": {
   "refused": "ModelStopped"
  },
@@ -51,31 +69,55 @@
   "refused": "NotImplementedError"
  },
  "gen0092": {
-  "rejected": true
+  "refused": "DiagnosticError"
+ },
+ "gen0095": {
+  "refused": "DiagnosticError"
+ },
+ "gen0096": {
+  "refused": "DiagnosticError"
+ },
+ "gen0101": {
+  "refused": "DiagnosticError"
+ },
+ "gen0109": {
+  "refused": "DiagnosticError"
  },
  "gen0112": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0114": {
   "refused": "OwnerRefused"
  },
+ "gen0116": {
+  "refused": "DiagnosticError"
+ },
  "gen0122": {
-  "rejected": true
+  "refused": "DiagnosticError"
  },
  "gen0134": {
   "refused": "ModelStopped"
  },
  "gen0145": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "gen0157": {
+  "refused": "DiagnosticError"
  },
  "gen0158": {
   "refused": "ModelStopped"
+ },
+ "gen0159": {
+  "refused": "DiagnosticError"
+ },
+ "gen0165": {
+  "refused": "DiagnosticError"
  },
  "gen0166": {
   "refused": "NotImplementedError"
  },
  "gen0175": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0183": {
   "refused": "ModelStopped"
@@ -95,8 +137,11 @@
  "gen0198": {
   "refused": "ModelStopped"
  },
+ "gen0199": {
+  "refused": "DiagnosticError"
+ },
  "gen0200": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0204": {
   "rejected": true
@@ -116,8 +161,11 @@
  "gen0215": {
   "rejected": true
  },
+ "gen0217": {
+  "refused": "DiagnosticError"
+ },
  "gen0229": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0232": {
   "refused": "NotImplementedError"
@@ -126,16 +174,16 @@
   "refused": "ModelStopped"
  },
  "gen0234": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0240": {
   "rejected": true
  },
  "gen0256": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0261": {
-  "rejected": true
+  "refused": "DiagnosticError"
  },
  "gen0263": {
   "refused": "OwnerRefused"
@@ -150,7 +198,7 @@
   "refused": "ModelStopped"
  },
  "gen0280": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0286": {
   "refused": "ModelStopped"
@@ -162,10 +210,10 @@
   "rejected": true
  },
  "gen0294": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0306": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0317": {
   "refused": "NotImplementedError"
@@ -173,8 +221,17 @@
  "gen0333": {
   "rejected": true
  },
+ "gen0336": {
+  "refused": "DiagnosticError"
+ },
  "gen0337": {
   "refused": "ModelStopped"
+ },
+ "gen0339": {
+  "refused": "DiagnosticError"
+ },
+ "gen0348": {
+  "refused": "DiagnosticError"
  },
  "gen0352": {
   "refused": "ValueError"
@@ -183,22 +240,34 @@
   "refused": "NotImplementedError"
  },
  "gen0361": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0362": {
-  "rejected": true
+  "refused": "DiagnosticError"
+ },
+ "gen0366": {
+  "refused": "DiagnosticError"
  },
  "gen0369": {
   "refused": "NotImplementedError"
  },
  "gen0371": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0372": {
   "refused": "ModelStopped"
  },
  "gen0373": {
   "refused": "NotImplementedError"
+ },
+ "gen0374": {
+  "refused": "DiagnosticError"
+ },
+ "gen0385": {
+  "refused": "DiagnosticError"
+ },
+ "gen0387": {
+  "refused": "DiagnosticError"
  },
  "gen0398": {
   "causes": [
@@ -208,14 +277,23 @@
   "order": 1,
   "presence": 2
  },
+ "gen0401": {
+  "refused": "DiagnosticError"
+ },
  "gen0402": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0403": {
   "refused": "NotImplementedError"
  },
  "gen0404": {
   "refused": "ModelStopped"
+ },
+ "gen0406": {
+  "refused": "DiagnosticError"
+ },
+ "gen0409": {
+  "refused": "DiagnosticError"
  },
  "gen0410": {
   "refused": "ModelStopped"
@@ -233,7 +311,7 @@
   "refused": "NotImplementedError"
  },
  "gen0423": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0429": {
   "causes": [
@@ -247,25 +325,34 @@
   "refused": "ModelStopped"
  },
  "gen0437": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0438": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0444": {
   "rejected": true
  },
  "gen0445": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0448": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0450": {
   "rejected": true
  },
+ "gen0453": {
+  "refused": "DiagnosticError"
+ },
+ "gen0462": {
+  "refused": "DiagnosticError"
+ },
  "gen0464": {
   "refused": "NotImplementedError"
+ },
+ "gen0467": {
+  "refused": "DiagnosticError"
  },
  "gen0468": {
   "rejected": true
@@ -274,7 +361,7 @@
   "refused": "NotImplementedError"
  },
  "gen0477": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0478": {
   "refused": "ModelStopped"
@@ -298,13 +385,25 @@
   "refused": "NotImplementedError"
  },
  "gen0499": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "gen0501": {
+  "refused": "DiagnosticError"
+ },
+ "gen0507": {
+  "refused": "DiagnosticError"
  },
  "gen0510": {
   "refused": "ModelStopped"
  },
  "gen0511": {
   "refused": "NotImplementedError"
+ },
+ "gen0513": {
+  "refused": "DiagnosticError"
+ },
+ "gen0514": {
+  "refused": "DiagnosticError"
  },
  "gen0516": {
   "refused": "NotImplementedError"
@@ -316,32 +415,40 @@
   "rejected": true
  },
  "gen0537": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0538": {
   "refused": "ModelStopped"
  },
+ "gen0543": {
+  "refused": "DiagnosticError"
+ },
  "gen0547": {
   "refused": "NotImplementedError"
  },
+ "gen0550": {
+  "refused": "DiagnosticError"
+ },
  "gen0551": {
   "refused": "ModelStopped"
+ },
+ "gen0558": {
+  "refused": "DiagnosticError"
  },
  "gen0561": {
   "refused": "NotImplementedError"
  },
  "gen0562": {
-  "causes": [
-   "Manim draws: another entry"
-  ],
-  "order": 0,
-  "presence": 1
+  "refused": "DiagnosticError"
+ },
+ "gen0563": {
+  "refused": "DiagnosticError"
  },
  "gen0575": {
   "refused": "NotImplementedError"
  },
  "gen0578": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "gen0581": {
   "refused": "ModelStopped"
@@ -349,23 +456,38 @@
  "gen0583": {
   "refused": "OwnerRefused"
  },
+ "gen0589": {
+  "refused": "DiagnosticError"
+ },
+ "gen0592": {
+  "refused": "DiagnosticError"
+ },
  "own0001": {
   "refused": "ModelStopped"
+ },
+ "own0005": {
+  "refused": "DiagnosticError"
  },
  "own0007": {
   "rejected": true
  },
  "own0008": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0010": {
+  "refused": "DiagnosticError"
  },
  "own0015": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0018": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0020": {
   "refused": "ModelStopped"
+ },
+ "own0021": {
+  "refused": "DiagnosticError"
  },
  "own0023": {
   "refused": "ModelStopped"
@@ -374,22 +496,31 @@
   "refused": "ModelStopped"
  },
  "own0026": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0027": {
-  "rejected": true
+  "refused": "DiagnosticError"
  },
  "own0031": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0032": {
   "refused": "ModelStopped"
  },
+ "own0035": {
+  "refused": "DiagnosticError"
+ },
  "own0036": {
   "refused": "OwnerRefused"
  },
+ "own0039": {
+  "refused": "DiagnosticError"
+ },
  "own0040": {
   "rejected": true
+ },
+ "own0041": {
+  "refused": "DiagnosticError"
  },
  "own0049": {
   "refused": "OwnerRefused"
@@ -398,7 +529,13 @@
   "refused": "ModelStopped"
  },
  "own0055": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0056": {
+  "refused": "DiagnosticError"
+ },
+ "own0059": {
+  "refused": "DiagnosticError"
  },
  "own0060": {
   "causes": [
@@ -411,14 +548,23 @@
  "own0061": {
   "refused": "NotImplementedError"
  },
+ "own0063": {
+  "refused": "DiagnosticError"
+ },
  "own0065": {
   "refused": "ValueError"
  },
+ "own0066": {
+  "refused": "DiagnosticError"
+ },
  "own0068": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0069": {
   "refused": "ModelStopped"
+ },
+ "own0070": {
+  "refused": "DiagnosticError"
  },
  "own0071": {
   "refused": "ModelStopped"
@@ -427,7 +573,7 @@
   "refused": "ModelStopped"
  },
  "own0077": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0079": {
   "refused": "OwnerRefused"
@@ -450,8 +596,11 @@
  "own0090": {
   "refused": "NotImplementedError"
  },
+ "own0095": {
+  "refused": "DiagnosticError"
+ },
  "own0097": {
-  "rejected": true
+  "refused": "DiagnosticError"
  },
  "own0098": {
   "refused": "NotImplementedError"
@@ -459,8 +608,14 @@
  "own0100": {
   "refused": "NotImplementedError"
  },
+ "own0104": {
+  "refused": "DiagnosticError"
+ },
  "own0110": {
   "refused": "ModelStopped"
+ },
+ "own0112": {
+  "refused": "DiagnosticError"
  },
  "own0113": {
   "refused": "ValueError"
@@ -468,8 +623,14 @@
  "own0115": {
   "refused": "ModelStopped"
  },
+ "own0116": {
+  "refused": "DiagnosticError"
+ },
  "own0118": {
   "refused": "NotImplementedError"
+ },
+ "own0120": {
+  "refused": "DiagnosticError"
  },
  "own0121": {
   "refused": "OwnerRefused"
@@ -478,10 +639,13 @@
   "refused": "ModelStopped"
  },
  "own0123": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0124": {
   "refused": "NotImplementedError"
+ },
+ "own0127": {
+  "refused": "DiagnosticError"
  },
  "own0130": {
   "refused": "OwnerRefused"
@@ -489,8 +653,17 @@
  "own0132": {
   "rejected": true
  },
+ "own0134": {
+  "refused": "DiagnosticError"
+ },
  "own0136": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0138": {
+  "refused": "DiagnosticError"
+ },
+ "own0139": {
+  "refused": "DiagnosticError"
  },
  "own0140": {
   "rejected": true
@@ -502,22 +675,34 @@
   "refused": "NotImplementedError"
  },
  "own0145": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0148": {
   "refused": "NotImplementedError"
  },
  "own0149": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0150": {
+  "refused": "DiagnosticError"
+ },
+ "own0152": {
+  "refused": "DiagnosticError"
+ },
+ "own0157": {
+  "refused": "DiagnosticError"
  },
  "own0159": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0161": {
   "rejected": true
  },
+ "own0162": {
+  "refused": "DiagnosticError"
+ },
  "own0163": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0164": {
   "refused": "TypeError"
@@ -528,26 +713,38 @@
  "own0173": {
   "refused": "ModelStopped"
  },
+ "own0179": {
+  "refused": "DiagnosticError"
+ },
  "own0182": {
   "refused": "ModelStopped"
+ },
+ "own0183": {
+  "refused": "DiagnosticError"
  },
  "own0184": {
   "refused": "ModelStopped"
  },
  "own0186": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0189": {
   "refused": "ModelStopped"
  },
  "own0195": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0196": {
   "refused": "ModelStopped"
  },
  "own0197": {
   "refused": "OwnerRefused"
+ },
+ "own0198": {
+  "refused": "DiagnosticError"
+ },
+ "own0199": {
+  "refused": "DiagnosticError"
  },
  "own0200": {
   "refused": "NotImplementedError"
@@ -573,6 +770,9 @@
  "own0219": {
   "refused": "NotImplementedError"
  },
+ "own0221": {
+  "refused": "DiagnosticError"
+ },
  "own0223": {
   "refused": "ModelStopped"
  },
@@ -582,8 +782,11 @@
  "own0227": {
   "refused": "ModelStopped"
  },
+ "own0228": {
+  "refused": "DiagnosticError"
+ },
  "own0229": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0233": {
   "refused": "ModelStopped"
@@ -592,16 +795,28 @@
   "refused": "ModelStopped"
  },
  "own0240": {
-  "rejected": true
+  "refused": "DiagnosticError"
+ },
+ "own0244": {
+  "refused": "DiagnosticError"
  },
  "own0245": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0249": {
+  "refused": "DiagnosticError"
+ },
+ "own0253": {
+  "refused": "DiagnosticError"
  },
  "own0254": {
   "refused": "ValueError"
  },
  "own0257": {
   "refused": "NotImplementedError"
+ },
+ "own0259": {
+  "refused": "DiagnosticError"
  },
  "own0263": {
   "refused": "OwnerRefused"
@@ -613,19 +828,34 @@
   "refused": "ValueError"
  },
  "own0269": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0271": {
+  "refused": "DiagnosticError"
+ },
+ "own0274": {
+  "refused": "DiagnosticError"
  },
  "own0276": {
   "rejected": true
  },
  "own0277": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0278": {
+  "refused": "DiagnosticError"
  },
  "own0280": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0281": {
+  "refused": "DiagnosticError"
  },
  "own0286": {
   "refused": "ModelStopped"
+ },
+ "own0290": {
+  "refused": "DiagnosticError"
  },
  "own0291": {
   "refused": "NotImplementedError"
@@ -636,14 +866,23 @@
  "own0293": {
   "refused": "ValueError"
  },
+ "own0294": {
+  "refused": "DiagnosticError"
+ },
+ "own0295": {
+  "refused": "DiagnosticError"
+ },
+ "own0298": {
+  "refused": "DiagnosticError"
+ },
  "own0299": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0300": {
   "refused": "ModelStopped"
  },
  "own0301": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0302": {
   "refused": "ModelStopped"
@@ -652,10 +891,10 @@
   "refused": "NotImplementedError"
  },
  "own0307": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0311": {
-  "rejected": true
+  "refused": "DiagnosticError"
  },
  "own0317": {
   "refused": "NotImplementedError"
@@ -664,7 +903,10 @@
   "refused": "ModelStopped"
  },
  "own0329": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0330": {
+  "refused": "DiagnosticError"
  },
  "own0332": {
   "refused": "NotImplementedError"
@@ -673,37 +915,40 @@
   "refused": "ModelStopped"
  },
  "own0337": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0338": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0340": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0342": {
   "refused": "NotImplementedError"
  },
  "own0344": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0346": {
   "refused": "NotImplementedError"
  },
  "own0348": {
-  "rejected": true
+  "refused": "DiagnosticError"
  },
  "own0350": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0351": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0352": {
   "rejected": true
  },
  "own0354": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0357": {
+  "refused": "DiagnosticError"
  },
  "own0359": {
   "rejected": true
@@ -717,11 +962,14 @@
  "own0363": {
   "refused": "ModelStopped"
  },
+ "own0364": {
+  "refused": "DiagnosticError"
+ },
  "own0365": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0366": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0371": {
   "refused": "ModelStopped"
@@ -741,14 +989,35 @@
  "own0391": {
   "refused": "NotImplementedError"
  },
+ "own0392": {
+  "refused": "DiagnosticError"
+ },
  "own0394": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0395": {
+  "refused": "DiagnosticError"
+ },
+ "own0398": {
+  "refused": "DiagnosticError"
+ },
+ "own0399": {
+  "refused": "DiagnosticError"
  },
  "own0400": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0406": {
+  "refused": "DiagnosticError"
+ },
+ "own0407": {
+  "refused": "DiagnosticError"
  },
  "own0414": {
   "refused": "ModelStopped"
+ },
+ "own0415": {
+  "refused": "DiagnosticError"
  },
  "own0423": {
   "rejected": true
@@ -757,25 +1026,31 @@
   "refused": "ModelStopped"
  },
  "own0429": {
-  "rejected": true
+  "refused": "DiagnosticError"
  },
  "own0430": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0431": {
   "refused": "NotImplementedError"
  },
+ "own0432": {
+  "refused": "DiagnosticError"
+ },
  "own0433": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0434": {
   "rejected": true
  },
  "own0442": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0444": {
+  "refused": "DiagnosticError"
  },
  "own0445": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0446": {
   "refused": "ModelStopped"
@@ -784,7 +1059,7 @@
   "rejected": true
  },
  "own0449": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0450": {
   "refused": "OwnerRefused"
@@ -792,8 +1067,11 @@
  "own0452": {
   "refused": "NotImplementedError"
  },
+ "own0453": {
+  "refused": "DiagnosticError"
+ },
  "own0455": {
-  "rejected": true
+  "refused": "DiagnosticError"
  },
  "own0456": {
   "refused": "OwnerRefused"
@@ -802,13 +1080,16 @@
   "refused": "ModelStopped"
  },
  "own0459": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0461": {
   "refused": "NotImplementedError"
  },
+ "own0462": {
+  "refused": "DiagnosticError"
+ },
  "own0463": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0464": {
   "refused": "OwnerRefused"
@@ -823,7 +1104,10 @@
   "refused": "NotImplementedError"
  },
  "own0480": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0482": {
+  "refused": "DiagnosticError"
  },
  "own0483": {
   "causes": [
@@ -832,6 +1116,12 @@
   "order": 0,
   "presence": 1
  },
+ "own0494": {
+  "refused": "DiagnosticError"
+ },
+ "own0496": {
+  "refused": "DiagnosticError"
+ },
  "own0498": {
   "refused": "OwnerRefused"
  },
@@ -839,10 +1129,10 @@
   "refused": "ModelStopped"
  },
  "own0503": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0504": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0506": {
   "refused": "NotImplementedError"
@@ -850,11 +1140,14 @@
  "own0508": {
   "refused": "ModelStopped"
  },
+ "own0510": {
+  "refused": "DiagnosticError"
+ },
  "own0511": {
   "refused": "ModelStopped"
  },
  "own0513": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0515": {
   "refused": "ModelStopped"
@@ -883,23 +1176,41 @@
  "own0528": {
   "rejected": true
  },
+ "own0529": {
+  "refused": "DiagnosticError"
+ },
  "own0532": {
   "refused": "ModelStopped"
  },
  "own0533": {
   "refused": "ModelStopped"
  },
+ "own0541": {
+  "refused": "DiagnosticError"
+ },
+ "own0542": {
+  "refused": "DiagnosticError"
+ },
  "own0544": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0547": {
   "refused": "NotImplementedError"
  },
+ "own0551": {
+  "refused": "DiagnosticError"
+ },
+ "own0553": {
+  "refused": "DiagnosticError"
+ },
  "own0554": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0555": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0557": {
+  "refused": "DiagnosticError"
  },
  "own0558": {
   "causes": [
@@ -912,10 +1223,22 @@
   "presence": 2
  },
  "own0563": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0564": {
+  "refused": "DiagnosticError"
+ },
+ "own0565": {
+  "refused": "DiagnosticError"
+ },
+ "own0569": {
+  "refused": "DiagnosticError"
  },
  "own0570": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0572": {
+  "refused": "DiagnosticError"
  },
  "own0581": {
   "refused": "TypeError"
@@ -923,14 +1246,20 @@
  "own0582": {
   "refused": "NotImplementedError"
  },
+ "own0587": {
+  "refused": "DiagnosticError"
+ },
  "own0588": {
   "refused": "ModelStopped"
  },
  "own0595": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0597": {
+  "refused": "DiagnosticError"
  },
  "own0598": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0601": {
   "causes": [
@@ -940,14 +1269,10 @@
   "presence": 0
  },
  "own0602": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0607": {
-  "causes": [
-   "Manim draws: another entry"
-  ],
-  "order": 0,
-  "presence": 1
+  "refused": "DiagnosticError"
  },
  "own0608": {
   "rejected": true
@@ -956,7 +1281,7 @@
   "refused": "ModelStopped"
  },
  "own0610": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0611": {
   "refused": "ModelStopped"
@@ -969,7 +1294,7 @@
   "presence": 0
  },
  "own0614": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0615": {
   "refused": "NotImplementedError"
@@ -978,7 +1303,7 @@
   "refused": "NotImplementedError"
  },
  "own0618": {
-  "refused": "ValueError"
+  "refused": "DiagnosticError"
  },
  "own0619": {
   "refused": "ModelStopped"
@@ -986,14 +1311,26 @@
  "own0620": {
   "refused": "ValueError"
  },
+ "own0622": {
+  "refused": "DiagnosticError"
+ },
  "own0628": {
   "refused": "OwnerRefused"
  },
  "own0633": {
   "refused": "NotImplementedError"
  },
+ "own0635": {
+  "refused": "DiagnosticError"
+ },
  "own0636": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0638": {
+  "refused": "DiagnosticError"
+ },
+ "own0639": {
+  "refused": "DiagnosticError"
  },
  "own0640": {
   "refused": "NotImplementedError"
@@ -1003,6 +1340,9 @@
  },
  "own0644": {
   "refused": "ModelStopped"
+ },
+ "own0648": {
+  "refused": "DiagnosticError"
  },
  "own0652": {
   "refused": "ModelStopped"
@@ -1014,22 +1354,31 @@
   "rejected": true
  },
  "own0662": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0666": {
   "refused": "NotImplementedError"
  },
+ "own0668": {
+  "refused": "DiagnosticError"
+ },
  "own0671": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0672": {
   "refused": "OwnerRefused"
+ },
+ "own0675": {
+  "refused": "DiagnosticError"
+ },
+ "own0679": {
+  "refused": "DiagnosticError"
  },
  "own0680": {
   "rejected": true
  },
  "own0683": {
-  "rejected": true
+  "refused": "DiagnosticError"
  },
  "own0685": {
   "refused": "ModelStopped"
@@ -1047,25 +1396,34 @@
   "rejected": true
  },
  "own0699": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0700": {
   "refused": "NotImplementedError"
  },
  "own0705": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0707": {
+  "refused": "DiagnosticError"
+ },
+ "own0708": {
+  "refused": "DiagnosticError"
+ },
+ "own0715": {
+  "refused": "DiagnosticError"
  },
  "own0716": {
   "refused": "NotImplementedError"
  },
  "own0717": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0718": {
   "rejected": true
  },
  "own0719": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0723": {
   "refused": "ModelStopped"
@@ -1074,10 +1432,13 @@
   "rejected": true
  },
  "own0731": {
-  "refused": "ValueError"
+  "refused": "DiagnosticError"
+ },
+ "own0733": {
+  "refused": "DiagnosticError"
  },
  "own0735": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0740": {
   "refused": "TypeError"
@@ -1086,7 +1447,16 @@
   "rejected": true
  },
  "own0743": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0746": {
+  "refused": "DiagnosticError"
+ },
+ "own0750": {
+  "refused": "DiagnosticError"
+ },
+ "own0752": {
+  "refused": "DiagnosticError"
  },
  "own0753": {
   "refused": "ModelStopped"
@@ -1095,13 +1465,13 @@
   "refused": "NotImplementedError"
  },
  "own0762": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0765": {
   "rejected": true
  },
  "own0768": {
-  "refused": "ValueError"
+  "refused": "DiagnosticError"
  },
  "own0769": {
   "refused": "ModelStopped"
@@ -1121,11 +1491,14 @@
   "order": 0,
   "presence": 2
  },
+ "own0774": {
+  "refused": "DiagnosticError"
+ },
  "own0775": {
   "rejected": true
  },
  "own0779": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0780": {
   "refused": "OwnerRefused"
@@ -1137,29 +1510,28 @@
   "refused": "ValueError"
  },
  "own0786": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0787": {
-  "refused": "ValueError"
+  "refused": "DiagnosticError"
  },
  "own0789": {
-  "causes": [
-   "Manim draws: own entry"
-  ],
-  "order": 0,
-  "presence": 3
+  "refused": "DiagnosticError"
  },
  "own0790": {
   "refused": "NotImplementedError"
  },
  "own0793": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0794": {
+  "refused": "DiagnosticError"
  },
  "own0795": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0798": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0799": {
   "refused": "NotImplementedError"
@@ -1168,7 +1540,19 @@
   "refused": "ModelStopped"
  },
  "own0803": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0806": {
+  "refused": "DiagnosticError"
+ },
+ "own0807": {
+  "refused": "DiagnosticError"
+ },
+ "own0810": {
+  "refused": "DiagnosticError"
+ },
+ "own0811": {
+  "refused": "DiagnosticError"
  },
  "own0812": {
   "refused": "OwnerRefused"
@@ -1176,11 +1560,17 @@
  "own0813": {
   "refused": "OwnerRefused"
  },
+ "own0814": {
+  "refused": "DiagnosticError"
+ },
+ "own0820": {
+  "refused": "DiagnosticError"
+ },
  "own0822": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0825": {
-  "rejected": true
+  "refused": "DiagnosticError"
  },
  "own0826": {
   "refused": "ModelStopped"
@@ -1192,7 +1582,7 @@
   "refused": "OwnerRefused"
  },
  "own0833": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0834": {
   "rejected": true
@@ -1204,7 +1594,7 @@
   "refused": "NotImplementedError"
  },
  "own0841": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0842": {
   "refused": "ValueError"
@@ -1215,20 +1605,32 @@
  "own0844": {
   "refused": "ModelStopped"
  },
+ "own0846": {
+  "refused": "DiagnosticError"
+ },
  "own0848": {
   "refused": "NotImplementedError"
  },
  "own0849": {
   "refused": "NotImplementedError"
  },
+ "own0855": {
+  "refused": "DiagnosticError"
+ },
  "own0857": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0858": {
+  "refused": "DiagnosticError"
  },
  "own0861": {
   "refused": "ModelStopped"
  },
  "own0863": {
   "rejected": true
+ },
+ "own0865": {
+  "refused": "DiagnosticError"
  },
  "own0868": {
   "refused": "ModelStopped"
@@ -1240,10 +1642,16 @@
   "refused": "OwnerRefused"
  },
  "own0873": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
  },
  "own0874": {
   "refused": "NotImplementedError"
+ },
+ "own0875": {
+  "refused": "DiagnosticError"
+ },
+ "own0879": {
+  "refused": "DiagnosticError"
  },
  "own0880": {
   "refused": "NotImplementedError"
@@ -1251,8 +1659,14 @@
  "own0884": {
   "refused": "NotImplementedError"
  },
+ "own0885": {
+  "refused": "DiagnosticError"
+ },
  "own0886": {
-  "refused": "NotImplementedError"
+  "refused": "DiagnosticError"
+ },
+ "own0890": {
+  "refused": "DiagnosticError"
  },
  "own0891": {
   "refused": "ModelStopped"
@@ -1266,6 +1680,12 @@
  "row1": {
   "refused": "OwnerRefused"
  },
+ "row11": {
+  "refused": "DiagnosticError"
+ },
+ "row16": {
+  "refused": "DiagnosticError"
+ },
  "row17": {
   "refused": "OwnerRefused"
  },
@@ -1274,5 +1694,11 @@
  },
  "row3": {
   "refused": "OwnerRefused"
+ },
+ "row5": {
+  "refused": "DiagnosticError"
+ },
+ "row_foreground": {
+  "refused": "DiagnosticError"
  }
 }

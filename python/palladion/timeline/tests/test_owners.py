@@ -36,7 +36,9 @@ from palladion import (
 )
 from palladion import rate as R
 from palladion.animation import Add, ChangeSpeed, ShowSubmobjectsOneByOne, Unwrite
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.morph import ClockwiseTransform, CounterclockwiseTransform
+from palladion.morph import reuse as RU
 from palladion.mobject.typeset import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
 from palladion.timeline import owners as O
@@ -428,6 +430,33 @@ REFUSED = {
 MAKERS = {f.__name__: f for f in (plain, nested, chain, equation, taken_out, same_play, read_after, moved_after, row3,
                                   row9, row17, variadic, both, drawn, group_target, flash, circumscribe, lagged_map)}
 
+# Cases whose remedy as worded meets shape A's refusal next (`morph/reuse.py`, REPLACED_SOURCE_REUSED),
+# with the words that say why. Row 9's `h` still holds `p` after its replacement, and Manim draws `p`
+# there in `t`'s shape (rows 6 and 12's named difference, now refused). In the other three the model
+# stops at the Flash, Circumscribe or LaggedStartMap after the replacement (not a class it plays), so
+# whether `p` is still in Manim's scene after the replacement is not known.
+REPLACED_NEXT = {
+    "row9": "is still drawn after that play",
+    "flash": "cannot follow which objects Manim's scene holds",
+    "circumscribe": "cannot follow which objects Manim's scene holds",
+    "lagged_map": "cannot follow which objects Manim's scene holds",
+}
+
+
+def _replaced(e) -> bool:
+    """Whether `e` is shape A's refusal (REPLACED_SOURCE_REUSED): Manim's ReplacementTransform
+    leaves its source in the target's shape, so a later use of the source draws otherwise."""
+    return isinstance(e, DiagnosticError) and e.code == RU.CODE
+
+
+def _shape_a(s, *words) -> DiagnosticError:
+    """`s`'s compile refused by shape A (`_replaced`), its message holding `words`: the
+    owners' table, whose refusal the compile meets before it, refuses nothing."""
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    assert _replaced(e.value) and all(w in str(e.value) for w in words), str(e.value)
+    return e.value
+
 
 def build_case(name, fix=None):
     """The case's scene, its handles and items, and (given a remedy) its wire."""
@@ -481,9 +510,9 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     item's start and the replacement that wrote each, by class and line: checked against
     the pinned Manim's members where recorded), facts alone, with no source expression.
     Changed by hand (Manim's structure written in the owner's place, and each further
-    refusal it meets, an owner the first did not name), the scene builds. An owner with a
-    drawing of its own is restructured (`drawn`); the fade of its members alone, written
-    by hand, builds."""
+    refusal it meets, an owner the first did not name), the scene builds, or meets shape
+    A's refusal next (`REPLACED_NEXT`). An owner with a drawing of its own is restructured
+    (`drawn`); the fade of its members alone, written by hand, builds."""
     import contextlib
 
     def provider():
@@ -512,7 +541,7 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     if name in MANIM["held"]:  # the owner's members, as the pinned Manim holds them after the replacements
         want = [_manim_named(k, handles) for k in MANIM["held"][name]]
         assert all(w is None or w is m for w, m in zip(want, err.members, strict=True))
-    call, met = CALLS[name], [err]
+    call, met, next_refusal = CALLS[name], [err], None
     with provider():
         for _ in range(3):
             call = _by_hand(call, met[-1], handles)
@@ -524,7 +553,14 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
                 assert again.kind == "ordered", str(again)
                 _no_source(str(again), *handles, *_texts(call))
                 met.append(again)
-    assert call == final  # satisfied by hand, it builds
+            except DiagnosticError as e:  # shape A's, next (`REPLACED_NEXT`)
+                next_refusal = e
+                break
+    assert call == final  # satisfied by hand, it builds, but where shape A refuses it next
+    if name in REPLACED_NEXT:
+        assert _replaced(next_refusal) and REPLACED_NEXT[name] in str(next_refusal), str(next_refusal)
+    else:
+        assert next_refusal is None, str(next_refusal)
 
 
 # -- what the remedied scenes draw, against Manim's -----------------------------------------
@@ -539,11 +575,16 @@ def _evaluated(pld_ir, s):
                                   "variadic", "both"])
 def test_a_remedied_scene_ends_with_manims_objects_on_screen(name, pld_ir):
     """What is on screen at the end, per object, is Manim's for the scene as written for
-    it. Row 9's `p`, which Manim keeps in `h` wearing `t`'s shape, is the note's named
-    difference (rows 6 and 12) and is not compared."""
+    it. Row 9's `p`, which Manim keeps in `h` wearing `t`'s shape (the note's named
+    difference, rows 6 and 12), is refused by shape A instead (`REPLACED_NEXT`)."""
+    if name in REPLACED_NEXT:
+        with pytest.raises(DiagnosticError) as e:
+            build_case(name, REFUSED[name][3])
+        assert _replaced(e.value) and REPLACED_NEXT[name] in str(e.value), str(e.value)
+        return
     s, handles, _, _ = build_case(name, REFUSED[name][3])
     ev, last = _evaluated(pld_ir, s)
-    want = {k: v for k, v in MANIM[name].items() if not (name == "row9" and k == "p")}
+    want = MANIM[name]
     got = {k: ev.visible(k, last) for k in want}
     assert got == want
 
@@ -599,7 +640,8 @@ def test_nothing_reaches_the_removed_covered_fade():
     (`FadeIn(p)`): no exception covers it (the covered fade is removed). An owner that
     draws itself gets the property that its drawing becomes a member of a group; with
     that satisfied by hand, the next refusal lists the members, and with those named in
-    its place the scene builds."""
+    its place the scene builds; where the source comes back, shape A refuses its `FadeIn`
+    next (REPLACED_SOURCE_REUSED: Manim draws `p` in `t`'s shape from the replacement on)."""
     assert not any(hasattr(O, f) for f in ("_covered", "_reintroduced", "_brings", "_added", "_plain_fade",
                                            "_Names", "_neighbours", "_in_turn", "_siblings"))
 
@@ -623,7 +665,12 @@ def test_nothing_reaches_the_removed_covered_fade():
         assert err.kind == "ordered" and _tree(err.structure, h) == ["sq", "t", "r"]
         call = _by_hand("FadeOut(g, t)", err, h)
         assert call == "FadeOut(VGroup(sq, t, r), t)"
-        make(True, back, call)[0].to_wire()
+        if not back:
+            make(True, back, call)[0].to_wire()
+            continue
+        with pytest.raises(DiagnosticError) as e:
+            make(True, back, call)[0].to_wire()
+        assert _replaced(e.value) and "and the FadeIn at " in str(e.value), str(e.value)
 
 
 def test_a_fade_of_several_owners_names_each_in_turn():
@@ -652,7 +699,9 @@ def test_a_fade_of_several_owners_names_each_in_turn():
 def test_a_replace_before_the_timeline_is_played_on_manims_list():
     """`s.replace(a, b)` before the timeline is applied to Manim's list as `add` left it
     (`eq` dissolved by `add(eq[1])`), not to the SDK's: the replacement of `eq[0]` finds it
-    on the top level, so `eq` is not written into and its fade builds."""
+    on the top level, so `eq` is not written into and its fade is not the owners' to
+    refuse. It is shape A's (REPLACED_SOURCE_REUSED): `eq` still holds `eq[0]`, which Manim
+    draws in `t`'s shape."""
     with using_measure_provider(FakeStructures()):
         eq, t, a, b = MathTex("a", "+", "b"), Triangle(), Square(), Circle()
         s = TL.Scene(fps=30)
@@ -661,13 +710,14 @@ def test_a_replace_before_the_timeline_is_played_on_manims_list():
         s.add(a)
         s.replace(a, b)
         s.timeline = Sequential(ReplacementTransform(eq[0], t), FadeOut(eq))
-        s.to_wire()
+        _shape_a(s, "and the FadeOut at ")
 
 
 def test_the_foreground_list_is_manims():
     """`remove_foreground_mobjects(eq[1])` breaks `eq` apart on Manim's foreground list,
     and the next `add` breaks the scene list's `eq` apart, so the replacement of `eq[0]`
-    writes on the top level and the fade of `eq` builds."""
+    writes on the top level and the fade of `eq` is not the owners' to refuse. It is shape
+    A's (REPLACED_SOURCE_REUSED): `eq` still holds `eq[0]`, which Manim draws in `t`'s shape."""
     with using_measure_provider(FakeStructures()):
         eq, t, a = MathTex("a", "+", "b"), Triangle(), Square()
         s = TL.Scene(fps=30)
@@ -675,7 +725,7 @@ def test_the_foreground_list_is_manims():
         s.remove_foreground_mobjects(eq[1])
         s.add(a)
         s.timeline = Sequential(ReplacementTransform(eq[0], t), FadeOut(eq))
-        s.to_wire()
+        _shape_a(s, "and the FadeOut at ")
 
 
 def test_a_timeline_that_writes_into_no_list_runs_no_model():
@@ -693,21 +743,25 @@ def test_what_a_fade_only_reads_is_read_at_its_start():
 
 def test_a_part_added_on_its_own_dissolves_manims_equation():
     """`s.add(eq); s.add(eq[1])`: Manim's list holds the parts, not `eq`, so its replace
-    of `eq[0]` writes into no member list of `eq` (the pinned Manim keeps `eq` as authored)."""
+    of `eq[0]` writes into no member list of `eq` (the pinned Manim keeps `eq` as authored),
+    and the owners' table refuses nothing. Shape A refuses the fade of `eq`, which holds
+    `eq[0]` in `t`'s shape in Manim (REPLACED_SOURCE_REUSED)."""
     with using_measure_provider(FakeStructures()):
         eq, t = MathTex("a", "+", "b"), Triangle()
         s = TL.Scene(fps=30)
         s.add(eq)
         s.add(eq[1])
         s.timeline = Sequential(ReplacementTransform(eq[0], t), FadeOut(eq))
-        s.to_wire()
+        _shape_a(s, "and the FadeOut at ")
 
 
 def test_an_unordered_use_is_ordered_then_remedied_with_the_members_after_that_replacement(windows_route):
     """The solve places the replacement and the indication of `g` (each after an elastic
     hold): the model refuses the pair, naming both and the property that orders them.
     Satisfied by hand, the indication reads Manim's `g` between the two replacements, and
-    the owner's property, satisfied by hand, builds."""
+    the owner's property, satisfied by hand, meets shape A's refusal next
+    (REPLACED_SOURCE_REUSED): the model stops in a branch, so whether `p` is still in
+    Manim's scene after its replacement is not known."""
     from palladion.timeline.scenelist import OrderRefused
 
     def make(ordered: bool, fix=None):
@@ -729,7 +783,8 @@ def test_an_unordered_use_is_ordered_then_remedied_with_the_members_after_that_r
     err = refused(s)
     assert _by_hand("Indicate(g)", err, ns) == "Indicate(VGroup(t, r))" and list(err.members) == [t, r]
     assert MANIM["held"]["ordered_after"] == ["t", "g[1]"]
-    make(True, "Indicate(VGroup(t, r))")[0].to_wire()
+    _shape_a(make(True, "Indicate(VGroup(t, r))")[0], "cannot follow which objects Manim's scene holds past the "
+             "Sequential at ")
 
 
 def three_branches(how: str, fix=None):
@@ -1118,25 +1173,20 @@ def test_a_stop_where_the_sources_member_is_in_the_foreground_names_the_entry_to
     _package(pld_ir, ns["s"])
 
 
-def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir, tmp_path):
+def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(tmp_path):
     """gen0538: the source's member `x1` is in the foreground list through the entry `g2`
-    that holds it: the remedy takes `g2` out. The remedied scene goes to the build, which
-    refuses only what the recorded scene already holds and no remedy touched: the
-    `LaggedStart(Indicate(x0))` beside `FadeTransformPieces(g0, t4)`, both moving `x0` at once
-    (PROPERTY_CONFLICT)."""
-    import json as _json
-
-    e, script, path, at_line = _stop("gen0538", tmp_path)
+    that holds it: the remedy takes `g2` out. The remedied scene then meets shape A's
+    refusal, which the recorded scene already holds and no remedy touched, before the build's
+    PROPERTY_CONFLICT (the `LaggedStart(Indicate(x0))` beside `FadeTransformPieces(g0, t4)`,
+    both moving `x0` at once) it met before: `FadeTransformPieces(g0, t4)` takes `g0`, which
+    holds `g2`'s member `x1`, after `ReplacementTransform(g2, t1)`, and Manim draws `g2` in
+    `t1`'s shape from that play on (REPLACED_SOURCE_REUSED)."""
+    e, script, path, _ = _stop("gen0538", tmp_path)
     assert e.kind == "foreground"
     _facts_only(e)
     ns, met, other = _remedied(script, path, "gen0538")
-    assert other is None
-    built = pld_ir.build(ns["s"])
-    errs = [_json.loads(x) for x in built.stderr.splitlines() if x.startswith("{")]
-    lines = {k for k, v in script.source()[1].items() if v in ("a5", "a6", "a7")}
-    assert built.returncode != 0 and errs and all(x["code"] == "PROPERTY_CONFLICT" for x in errs)
-    assert all({int(n) for n in __import__("re").findall(r"gen0538\.py:(\d+)", x["message"])} - {4} <= lines
-               for x in errs), built.stderr
+    assert _replaced(other) and script.source()[1][other.line] == "a7", str(other)
+    assert met[0][1].kind == "foreground" and script.unforeground == ["g2"]
 
 
 @pytest.mark.parametrize("name, entry", [pytest.param("own0687", "x3", marks=_MATCHED_PARTS), ("gen0538", "g2")])
@@ -1153,7 +1203,9 @@ def test_a_foreground_remedy_draws_as_manim_does_in_any_order(name, entry, tmp_p
     script = Script(_recorded(name))
     path = tmp_path / f"{name}.py"
     ns, met, other = _remedied(script, path, name)
-    assert other is None and script.unforeground == [entry]
+    # gen0538's remedied scene meets shape A's refusal next (`test_a_stop_through_a_foreground_entry_…`):
+    # what is read below is the lists and the model's run, no wire
+    assert (_replaced(other) if name == "gen0538" else other is None) and script.unforeground == [entry]
     s = ns["s"]
     named = {id(v): k for k, v in ns.items() if not k.startswith("_")}
     assert [named.get(id(m)) for m in s._manim_list] == rec["lists"]["mobjects"]
@@ -1166,7 +1218,13 @@ def _hand_remedy(name: str) -> dict:
     """The hand rows of the foreground and the neighbour remedy flows, with no matching after
     an alignment: own0687 without its second matching, and a matching beside an `Indicate`
     whose start adds a group that holds a part of the matching's source (their remedied
-    forms in the pinned Manim: `remedied_fg_hand`, `remedied_nb_hand`)."""
+    forms in the pinned Manim: `remedied_fg_hand`, `remedied_nb_hand`). `fg_once`: `fg_hand`
+    without its `Succession` (`a9`), whose `ReplacementTransform(x2, x1)` takes `x2` again after
+    `a3` replaced it (no pinned Manim's record of its own)."""
+    if name == "fg_once":
+        case = _hand_remedy("fg_hand")
+        steps = [[st, [a for a in arg if a["label"] != "a9"] if st == "play" else arg] for st, arg in case["steps"]]
+        return {**case, "name": name, "steps": steps, "after": []}
     if name == "fg_hand":
         case = _recorded("own0687")
         return {**case, "name": name, "steps": case["steps"][:-1], "after": case["after"][:-1]}
@@ -1183,7 +1241,10 @@ def test_each_remedy_flow_builds_and_draws_as_manim_does(name, kind, pld_ir, tmp
     """Each remedy flow end to end on its hand row (`_hand_remedy`): the scene stops with
     the flow's refusal first, its remedies as worded build, the SDK's lists before the
     timeline are the pinned Manim's for the remedied scene, the model plays it as Manim does
-    after every play, every order of its events the tree allows agrees, and it packages."""
+    after every play, every order of its events the tree allows agrees, and it packages.
+    `fg_hand`'s remedied scene meets shape A's refusal next (REPLACED_SOURCE_REUSED: its
+    `ReplacementTransform(x2, x1)` takes `x2` after `a3` replaced it, and Manim draws `x2` in
+    `t5`'s shape), so it neither builds nor packages; `fg_once` builds that flow."""
     from palladion.timeline.tests.test_scenelist import Replay
 
     rec = R3[f"remedied_{name}"]
@@ -1194,14 +1255,31 @@ def test_each_remedy_flow_builds_and_draws_as_manim_does(name, kind, pld_ir, tmp
         runpy.run_path(str(path))["s"].to_wire()
     assert first.value.kind == kind, str(first.value)
     ns, met, other = _remedied(script, path, name)
-    assert other is None and met[0][1].kind == kind
+    assert (_replaced(other) if name == "fg_hand" else other is None) and met[0][1].kind == kind, str(other)
     s = ns["s"]
     named = {id(v): k for k, v in ns.items() if not k.startswith("_")}
     assert [named.get(id(m)) for m in s._manim_list] == rec["lists"]["mobjects"]
     assert [named.get(id(m)) for m in s._manim_foreground] == rec["lists"]["foreground"]
     assert Replay({**rec["case"], "after": [rec["lists"], *rec["after"]]}).run() == len(rec["after"])
     assert _orders_agree(s)
-    _package(pld_ir, s)
+    if other is None:
+        _package(pld_ir, s)
+
+
+def test_the_foreground_remedy_flow_builds_where_no_replaced_source_is_used_again(pld_ir, tmp_path):
+    """The foreground flow end to end on `fg_once` (`_hand_remedy`), which uses no
+    replaced source again: the scene stops on the foreground entry first, its remedies as
+    worded build, every order of its events the tree allows agrees, and it packages."""
+    script = Script(_hand_remedy("fg_once"))
+    path = tmp_path / "fg_once.py"
+    path.write_text(script.source()[0])
+    with pytest.raises(O.ModelStopped) as first:
+        runpy.run_path(str(path))["s"].to_wire()
+    assert first.value.kind == "foreground", str(first.value)
+    ns, met, other = _remedied(script, path, "fg_once")
+    assert other is None and met[0][1].kind == "foreground" and script.unforeground == ["x3"], str(other)
+    assert _orders_agree(ns["s"])
+    _package(pld_ir, ns["s"])
 
 
 def _orders_agree(s) -> bool:
@@ -1306,17 +1384,18 @@ def test_a_neighbours_possible_stop_states_the_property_and_no_anchor(pld_ir, wi
     _package(pld_ir, make(True)[0])
 
 
-def test_a_neighbour_stop_in_the_other_order_runs_its_chain_to_a_build(pld_ir, tmp_path):
+def test_a_neighbour_stop_in_the_other_order_runs_its_chain_to_a_build(tmp_path):
     """gen0434: the clean-up of the first TransformMatchingShapes takes the second's groups
     apart; the property has the first begin after the second ends (the other way round
     from the authored order), and the owner refusals it then meets, each satisfied by
-    hand, lead to a build."""
+    hand, lead to shape A's refusal (REPLACED_SOURCE_REUSED): the second matching, now
+    first, takes `x1` as its target after `ReplacementTransform(x1, t1)`, and Manim draws
+    `x1` in `t1`'s shape (`nb_hand` builds the neighbour flow)."""
     e, script, path, at_line = _stop("gen0434", tmp_path)
     assert e.kind == "neighbour" and at_line[e.site[1]] == "a8"
     ns, met, other = _remedied(script, path, "gen0434")
-    assert other is None and len(met) == 5
+    assert _replaced(other) and script.source()[1][other.line] == "a8" and len(met) == 5, str(other)
     assert "Sequential(i_a8, i_a7)" in path.read_text()
-    _package(pld_ir, ns["s"])
 
 
 # -- the cut: each remedy one instruction in words, applied as worded on the third read's shapes
@@ -2016,9 +2095,11 @@ def test_p1_3_a_bring_to_back_of_a_group_off_the_lists_leaves_h_listed_as_manims
     """`bring_to_back(VGroup(y))` removes by identity, as Manim's: the new group is on no
     list, so `h` stays listed, and the replace before the timeline finds `x` in `h` in the
     SDK's search as in Manim's (`h` holds `[p, y]`, the record's). The replacements
-    `p -> u -> p` leave Manim's `h` as it was, which is the SDK's: the fade of `h` builds.
-    (Before `bring_to_back` removed by identity, it dissolved `h` in the SDK's lists, the
-    SDK's search missed `x`, and the fade of `h` was refused.)"""
+    `p -> u -> p` leave Manim's `h` as it was, which is the SDK's: the owners' table refuses
+    nothing. (Before `bring_to_back` removed by identity, it dissolved `h` in the SDK's lists,
+    the SDK's search missed `x`, and the fade of `h` was refused.) Shape A refuses the second
+    replacement, whose target `p` the first replaced: Manim draws `p` in `u`'s shape from the
+    first on (REPLACED_SOURCE_REUSED)."""
     x, y, p, u = Square(), Circle(), Triangle(), Star()
     h = VGroup(x, y)
     s = TL.Scene(fps=30)
@@ -2029,7 +2110,7 @@ def test_p1_3_a_bring_to_back_of_a_group_off_the_lists_leaves_h_listed_as_manims
     assert [names.get(id(m)) for m in h.submobjects] == R3["p1_3"]["before"] == R3["p1_3"]["h"]
     assert [id(m) for m in s._handles] == [id(m) for m in s._manim.mobjects]
     s.timeline = Sequential(ReplacementTransform(p, u), ReplacementTransform(u, p), FadeOut(h))
-    s.to_wire()
+    _shape_a(s, "uses the Triangle made at ", "as its target")
 
 
 def test_bring_to_back_of_a_group_off_the_lists_takes_none_of_its_members_off():
@@ -2216,14 +2297,20 @@ def test_a_recorded_animation_group_with_its_defaults_is_timed(name, tmp_path):
     """A Succession (gen0183), a LaggedStart (own0311) and an AnimationGroup (gen0362),
     each with its defaults, inside a Parallel as recorded: the windows order them (the
     allow-list covers them, as the check against the solve did), and the scene builds,
-    as it did before the narrowing."""
+    as it did before the narrowing. own0311 and gen0362 get past the order to shape A's
+    refusal (REPLACED_SOURCE_REUSED): own0311's `FadeOut(x0)` after the replacement of its
+    group `g0`, which this build cannot prove Manim draws as made, and gen0362's `x2`, listed
+    on its own, whose place after its replacement the model's stop leaves unknown."""
     from palladion.timeline import scenelist as SL
 
     path = tmp_path / f"{name}.py"
     path.write_text(Script(_recorded(name)).source()[0])
     s = runpy.run_path(str(path))["s"]
     assert SL._Order(SL.from_timeline(s.timeline, s.core.frame), float(s.frame_rate)).windows
-    s.to_wire()
+    if name == "gen0183":
+        s.to_wire()
+    else:
+        _shape_a(s, *{"own0311": ["and the FadeOut at "], "gen0362": ["is added to Manim's scene on its own"]}[name])
 
 
 def test_only_the_allowed_kinds_with_their_defaults_are_timed():
@@ -2343,14 +2430,16 @@ def test_a_successions_members_are_cleaned_up_at_its_end_as_manims_are():
     """Manim's `Succession` only finishes a member when the next begins
     (`next_animation`); its clean-ups, the replacement's write among them, run at its end
     (`AnimationGroup.clean_up_from_scene`), into the group its play added. So its fade of
-    `g` begins with `g` as authored: no entry, nothing refused, and `t` stays, as in Manim."""
+    `g` begins with `g` as authored: no entry, nothing the owners' table refuses, and `t`
+    stays, as in Manim. Shape A refuses that fade (REPLACED_SOURCE_REUSED): `g` still holds
+    `p`, which Manim fades out in `t`'s shape."""
     p, r, t = Square(), Circle(), Triangle()
     g = VGroup(p, r)
     rt, out = ReplacementTransform(p, t), FadeOut(g)
     s = scene(g, timeline=Sequential(Succession(rt, out)))
     tab = table(s)
     assert tab.entries(out) == {} and tab.at(out) == {}
-    s.to_wire()
+    _shape_a(s, "and the FadeOut at ")
     assert MANIM["succession"] == {"p": False, "r": False, "t": True}
 
 
@@ -2450,11 +2539,21 @@ PINNED = _pinned_rows()
 def test_a_row_that_names_no_owner_manim_wrote_into_builds_to_the_same_bytes(row, monkeypatch):
     """Rows 5, 7, 8, 10, 11, 16, 18, 19: where Manim does not write into `g` (it finds `p`
     on the scene's list, or in an animation group's group, or the flag is off), or `g` is
-    not named after the edge, the scene builds, to the bytes it builds to with no table."""
+    not named after the edge, the scene builds, to the bytes it builds to with no table.
+    Every row but 8 uses `p` after its replacement, which Manim draws in `t`'s shape from
+    there: shape A refuses it (REPLACED_SOURCE_REUSED), with the same words with no table."""
+    def outcome(s):
+        try:
+            return s.to_wire()
+        except DiagnosticError as e:
+            assert _replaced(e), str(e)
+            return str(e)
+
     s = PINNED[row]()
-    first = s.to_wire()
+    first = outcome(s)
+    assert isinstance(first, bytes) == (row == "8"), first
     monkeypatch.setattr(O, "table", lambda compiler: O.Owners())
-    assert s.to_wire() == first
+    assert outcome(s) == first
 
 
 # -- the generated check: every refused scene's remedy, as worded, builds ---------------------
@@ -2649,16 +2748,41 @@ def _plays_as_in_manim(case) -> bool:
         "raises" in a for a in case["after"])
 
 
-def _built_today(path: Path) -> bool:
+def _built_today(path: Path, shape_a: bool = True) -> bool:
+    return _refused_today(path, shape_a) is None
+
+
+def _shape_a_aside(aside: bool = True):
+    """Shape A's refusal (`reuse.refuse` and `reuse.check`, REPLACED_SOURCE_REUSED) set aside
+    where `aside`, as a check of the owners' table's machinery sets the table aside: such a
+    check reads the model, the remedies and the solve, not the picture shape A guards."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def held():
+        real = RU.refuse, RU.check
+        RU.refuse = RU.check = lambda compiler, r: None
+        try:
+            yield
+        finally:
+            RU.refuse, RU.check = real
+
+    return held() if aside else contextlib.nullcontext()
+
+
+def _refused_today(path: Path, shape_a: bool = True) -> Exception | None:
+    """The refusal of the script at `path` with no owners' table (and, `shape_a` False, no
+    shape A), else None (it builds today)."""
     import palladion.timeline.owners as owners
 
     real_table, real_refuse = owners.table, owners.refuse
     owners.table, owners.refuse = (lambda compiler: owners.Owners()), (lambda compiler: None)
     try:
-        runpy.run_path(str(path))["s"].to_wire()
-        return True
-    except Exception:
-        return False
+        with _shape_a_aside(not shape_a):
+            runpy.run_path(str(path))["s"].to_wire()
+        return None
+    except Exception as e:
+        return e
     finally:
         owners.table, owners.refuse = real_table, real_refuse
 
@@ -2671,12 +2795,14 @@ def _top(case, label: str) -> str:
     return next(a["label"] for st, arg in case["steps"] if st == "play" for a in arg if holds(a))
 
 
-def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Exception | None]:
+def _remedied(script: Script, path: Path, name: str, shape_a: bool = True) -> tuple[dict, list, Exception | None]:
     """Builds the script, satisfying each refusal's property by hand until it builds (an
     order: the play's items in a Sequential, the one the property has first leading; the
     foreground entries out; Manim's structure named in the call): the script's names, the
     refusals met, and another refusal a remedied scene met (a limit of the SDK elsewhere
-    that the picture Manim draws reaches, or a step the model does not port), else None."""
+    that the picture Manim draws reaches, shape A's among them, `_replaced`, or a step the
+    model does not port), else None. `shape_a` False: shape A's refusal set aside
+    (`_shape_a_aside`), so the remedies run to the owners' table's own end."""
     import linecache
 
     met = []
@@ -2686,7 +2812,8 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
         linecache.clearcache()  # the path is rewritten in turn: its lines as now written, not as first read
         ns = runpy.run_path(str(path))
         try:
-            ns["s"].to_wire()
+            with _shape_a_aside(not shape_a):
+                ns["s"].to_wire()
             return ns, met, None
         except O.OwnerRefused as e:
             err = e
@@ -2699,6 +2826,10 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             continue
         except (NotImplementedError, ValueError, TypeError) as e:
             if not met:
+                raise
+            return ns, met, e
+        except DiagnosticError as e:  # shape A's refusal, met after a remedy (another code is raised, as before)
+            if not met or not _replaced(e):
                 raise
             return ns, met, e
         assert err.site[0] == str(path) and err.item is not None, f"{name}: {err}"
@@ -3526,6 +3657,12 @@ BLOCKED: dict[str, str] = {
     "own0868": _MET,
     "own0893": _MET,
 }
+# The `BLOCKED` and `PARALLEL_PRICE` scenes whose recorded timelines shape A refuses with no owners'
+# table (REPLACED_SOURCE_REUSED: a replaced source used after its ReplacementTransform, which Manim draws
+# in the target's shape): a build meets that refusal before their limit. The check below sets shape A
+# aside on its owner-remedy side, so it still reaches each limit, and asserts this set exact.
+SHAPE_A_FIRST = {"gen0158", "gen0183", "gen0286", "gen0372", "gen0478", "own0081", "own0173", "own0223",
+                 "own0457", "own0609", "own0644", "own0687", "own0827", "own0868", "own0893"}
 
 
 def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
@@ -3538,9 +3675,17 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
     family, are not what was authored (the record's last `after`), and the remedy's
     members are Manim's. That is the over-refusal side: an owner Manim did not write into
     is never refused. (Judged where the recorded timeline needed no remedy, so the
-    timeline is the recorded one, and where the model reaches its end.)"""
+    timeline is the recorded one, and where the model reaches its end.) Shape A's refusal
+    (REPLACED_SOURCE_REUSED: Manim draws a replaced source in its target's shape) is set
+    aside on the owner-remedy side (`_shape_a_aside`), as the owners' table is when a
+    scene is asked whether it builds today: the remedies run to the table's own end, over
+    the recorded scenes shape A refuses too (13 recorded scenes refused, 21 remedies), and
+    every `BLOCKED` and `PARALLEL_PRICE` limit is reached. A fade at the end is judged as
+    built with shape A: a fade it refuses is not judged. `SHAPE_A_FIRST` names the limits
+    whose recorded scenes shape A refuses, which a build meets first."""
     refused_scenes = remedies = judged = refused_fades = 0
     blocked: dict[str, Exception] = {}
+    first: set[str] = set()  # the `BLOCKED` and `PARALLEL_PRICE` names shape A refuses as recorded
     for case in [RECORD_CASES[n] for n in GENERATED] + MANIM["cases"]:
         name = case["name"]
         if not _writable(case):
@@ -3548,9 +3693,11 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
         script = Script(case)
         path = tmp_path / f"{name}.py"
         path.write_text(script.source()[0])
-        if not _built_today(path):
+        if (name in BLOCKED or name in PARALLEL_PRICE) and _replaced(_refused_today(path)):
+            first.add(name)
+        if _refused_today(path, shape_a=False) is not None:
             continue
-        _, met, other = _remedied(script, path, name)
+        _, met, other = _remedied(script, path, name, shape_a=False)
         refused_scenes += bool(met)
         remedies += len(met)
         if other is not None:
@@ -3569,14 +3716,18 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
             try:
                 if Compiler(ns["s"]).owners.stopped is not None:
                     continue  # the model stops before the end (Manim raises, or what it does not port)
-                ns["s"].to_wire()
+                ns["s"].to_wire()  # with shape A: a fade it refuses is not judged (below)
                 met, other = [], None
             except O.OwnerRefused:
-                ns, met, other = _remedied(variant, vpath, f"{name}+FadeOut({group})")
+                ns, met, other = _remedied(variant, vpath, f"{name}+FadeOut({group})", shape_a=False)
                 if other is not None:
                     blocked[f"{name}+FadeOut({group})"] = other
             except (NotImplementedError, ValueError, TypeError):
                 continue  # refused elsewhere (not an owner's refusal): a fade the SDK does not build here
+            except DiagnosticError as e:
+                if not _replaced(e):
+                    raise
+                continue  # refused elsewhere, by shape A
             judged += 1
             changed = [n for n in _family(case, group) if manim[n] != authored[n]]
             assert bool(met) == bool(changed), f"{name}: FadeOut({group}) refused {bool(met)}, Manim changed {changed}"
@@ -3588,12 +3739,15 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
             refused_fades += bool(met)
     print(f"\n{refused_scenes} recorded scenes refused ({remedies} remedies), {judged} fades at the end judged, "
           f"{refused_fades} refused; {len(blocked)} remedied scenes met another refusal of the SDK")
-    assert judged >= 500 and refused_fades >= 25
+    # 969 judged before shape A (floors 500 and 25): the fades it refuses (REPLACED_SOURCE_REUSED) are not
+    # judged; 498 judged and 30 refused with it, the remedy side setting it aside, on either route
+    assert judged >= 498 and refused_fades >= 30
     for name, e in blocked.items():  # each remedied scene builds, but where a named limit of the SDK refuses it
         if name in PARALLEL_PRICE:
             assert getattr(e, "guard", None) == "padding" and _MET in str(e), f"{name}: {e!r}"
             continue
         assert name in BLOCKED and BLOCKED[name] in str(e), f"{name}: the remedied scene does not build: {e!r}"
+    assert first == SHAPE_A_FIRST, f"shape A's refusal as recorded moved: {first ^ SHAPE_A_FIRST}"
     assert PARALLEL_PRICE <= set(blocked), f"no longer stopped: {PARALLEL_PRICE - set(blocked)}"
     assert set(BLOCKED) <= set(blocked), f"no longer blocked: {set(BLOCKED) - set(blocked)}"
 
@@ -3636,7 +3790,10 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
     window from its Parallel's start, every pair of events the model orders is in that
     order on the solved frames, and every pair it puts on one frame for certain is on
     one frame. (A scene whose clips of one node meet or overlap is one the build
-    refuses, and is passed over.)"""
+    refuses, and is passed over.) Shape A's refusal (REPLACED_SOURCE_REUSED) is set aside
+    here as the owners' table is (`_shape_a_aside`): the check reads the model's windows
+    against the solve, not the picture shape A guards, so it keeps the scenes shape A
+    refuses (417 built scenes checked)."""
     import subprocess
 
     from palladion.timeline import scenelist as SL
@@ -3650,7 +3807,7 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
         for step in (0, 0.1, 0.07):
             path = tmp_path / f"{case['name']}_{int(step * 100)}.py"
             path.write_text(_offset(Script(case).source()[0], step))
-            if not _built_today(path):
+            if not _built_today(path, shape_a=False):
                 continue
             s = runpy.run_path(str(path))["s"]
             for k, it in enumerate(_items(s.timeline)):
@@ -3663,7 +3820,8 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
             owners_table, owners_refuse = O.table, O.refuse
             O.table, O.refuse = (lambda compiler: O.Owners()), (lambda compiler: None)
             try:
-                wire.write_bytes(s.to_wire())
+                with _shape_a_aside():
+                    wire.write_bytes(s.to_wire())
             finally:
                 O.table, O.refuse = owners_table, owners_refuse
             built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pkg)], capture_output=True, text=True)
@@ -3740,5 +3898,9 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
 def test_every_owner_remedy_builds_a_package(name, pld_ir):
     """Each case's remedy, as worded, builds through the build's solve, not only to the
     wire (not the equation's, whose glyphs the test's stand-in typesetter leaves for a
-    daemon to typeset, which `pld-ir` alone does not)."""
+    daemon to typeset, which `pld-ir` alone does not), but where shape A refuses it
+    (`REPLACED_NEXT`)."""
+    if name in REPLACED_NEXT:
+        _shape_a(MAKERS[name](REFUSED[name][3])[0], REPLACED_NEXT[name])
+        return
     _package(pld_ir, MAKERS[name](REFUSED[name][3])[0])

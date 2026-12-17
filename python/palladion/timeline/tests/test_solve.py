@@ -1052,18 +1052,28 @@ def test_b5_a_defaulted_writes_count_is_the_authored_count_in_either_order(monke
                                                                            into_e) -> None:
     """The defaulted `Write(E)`'s count, and so its length and lag ratio, is the authored
     count (`creation._drawn_count`, `p` and `q`: 1 s, 0.2) in both orders of the two edits:
-    it reads no order the solve decides. Where the scene builds (the replacement writes into
-    `m`), the solved length is that count's, 30 frames."""
+    it reads no order the solve decides. Where the owners' table lets the scene through (the
+    replacement writes into `m`), `E` still holds `p`, which Manim draws in `t`'s shape from
+    the replacement on, so shape A refuses the `Write` (REPLACED_SOURCE_REUSED); with that
+    set aside the scene builds, and the solved length is that count's, 30 frames."""
     from palladion.animation.creation import _drawn_count
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.morph import reuse
 
     s, E, write = _b5_scene(into_e)
     assert _drawn_count(E) == 2
     try:
-        _, comp = _compiled(monkeypatch, s)
+        _compiled(monkeypatch, s)
     except owners.OwnerRefused:
         assert into_e
+    except DiagnosticError as e:
+        assert not into_e and e.code == reuse.CODE, str(e)
+        monkeypatch.setattr(reuse, "refuse", lambda compiler, r: None)
+        monkeypatch.setattr(reuse, "check", lambda compiler, r: None)
+        _, comp = _compiled(monkeypatch, s)
+        assert comp.solved_frame(write, "end") - comp.solved_frame(write, "start") == 30
     else:
-        assert not into_e and comp.solved_frame(write, "end") - comp.solved_frame(write, "start") == 30
+        pytest.fail(f"into_e={into_e}: built, where the owners' table or shape A refuses it")
     assert (write.length, write.lag_ratio) == (("fixed", 1), 0.2)
 
 

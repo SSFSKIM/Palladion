@@ -9,12 +9,14 @@
  "gen0271": {
   "refused": "ModelStopped"
  },
- "own0120": {
-  "causes": [
-   "order: held once"
-  ],
-  "order": 1,
-  "presence": 0
+ "gen0446": {
+  "refused": "DiagnosticError"
+ },
+ "own0065": {
+  "refused": "DiagnosticError"
+ },
+ "own0143": {
+  "refused": "DiagnosticError"
  },
  "own0164": {
   "refused": "ModelStopped"
@@ -28,18 +30,13 @@
  "own0581": {
   "refused": "ModelStopped"
  },
+ "own0640": {
+  "refused": "DiagnosticError"
+ },
  "own0833": {
   "refused": "OrderRefused"
  },
  "own0843": {
   "refused": "OrderRefused"
- },
- "own0890": {
-  "causes": [
-   "Manim draws: another entry",
-   "Manim draws: own entry"
-  ],
-  "order": 0,
-  "presence": 3
  }
 }

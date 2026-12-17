@@ -9,6 +9,8 @@ import pytest
 
 import palladion as P
 from palladion import timeline as TL
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.morph import reuse as RU
 from palladion.timeline import listpresence as LP
 
 from .test_listpresence import _stop_of
@@ -355,6 +357,9 @@ REPROS = {
 
 FIRST_STOPS = {"owner": "nested in a Parallel", "membership_log": "layout call",
                "one_shot_input": "not a class the model plays", "places_during": "declares places"}
+# Repros shape A refuses on every arm (REPLACED_SOURCE_REUSED), so neither arm has a wire: the owner's
+# FadeOut reads `g` for its target position while `a`'s replacement morphs it.
+REPLACED = {"owner": "while that play runs, as an argument it reads"}
 
 
 @pytest.mark.parametrize("name", list(REPROS))
@@ -365,7 +370,8 @@ def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name, tmp_path, nee
     repros: an owner beside an unproved group shape, a narration a cue anchors to, a run time
     under half a Flick, a layout pose whose undo logs a membership change, an item whose input
     is read once, two sub-frame fades around a pin, a sub-frame fade beside a longer one in a
-    Parallel, and an author's `places` that reads its own interval."""
+    Parallel, and an author's `places` that reads its own interval. A repro shape A
+    refuses (`REPLACED`) is refused alike on both arms, in one compile."""
     from palladion.timeline import solve
     from palladion.timeline.compile import Compiler
 
@@ -379,11 +385,16 @@ def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name, tmp_path, nee
     monkeypatch.setattr(Compiler, "__init__", init)
     made = iter(range(3))
     make = REPROS[name] if name != "narrated" else (lambda: narrated_after_a_short_fade(tmp_path / str(next(made))))
-    stop = _stop_of(make()) or ""
+    stop = _stop_of(make(), replaced=name in REPLACED) or ""
     # the model stops: on the remover, or before it where another stop comes first (a group shape
     # outside the proved set, a layout call)
     assert "authored duration is under one frame" in stop if name not in FIRST_STOPS else FIRST_STOPS[name] in stop, stop
     arms.clear()
+    if name in REPLACED:
+        got = _refused(make(), None)
+        assert arms == [None], arms
+        assert REPLACED[name] in got and got == _refused(make(), LP.TREE), got
+        return
     got = _wire(make(), None)
     assert arms == [None], arms
     assert got == _wire(make(), LP.TREE)
@@ -502,6 +513,14 @@ def test_no_author_removes_is_asked_before_planning(shape, needs_solver) -> None
 
 def _wire(scene, arm) -> bytes:
     return scene._to_wire(arm)  # one line for both arms: a morph made at compile names its caller's line
+
+
+def _refused(scene, arm) -> str:
+    """Shape A's refusal of `scene` on `arm` (REPLACED_SOURCE_REUSED), as its message."""
+    with pytest.raises(DiagnosticError) as e:
+        _wire(scene, arm)
+    assert e.value.code == RU.CODE, str(e.value)
+    return str(e.value)
 
 
 class Check(TL.Animation):

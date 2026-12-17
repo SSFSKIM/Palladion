@@ -265,7 +265,8 @@ def test_on_lists_agrees_with_presences_run_over_the_recorded_cases(monkeypatch)
             continue
         cases += 1
     print(f"on_lists: {cases} cases compiled, {asked} handles asked, {spans} spans, {stopped} answers with a stop")
-    assert cases > 300 and asked > cases
+    # 435 before shape A: a case it refuses (REPLACED_SOURCE_REUSED) is not one compiled
+    assert cases >= 273 and asked > cases
 
 
 def test_on_lists_agrees_with_presences_run_over_the_supported_examples(monkeypatch) -> None:
