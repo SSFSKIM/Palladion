@@ -1,0 +1,23 @@
+missed sliver mass=0.08 moment=0.0032 overlap=0.0032 total=1
+setup comparisons=74266103 unmatched=8350 pairsStitched=1919 edges=1492422 edgeBytes=29848440 creases=84
+planeTestsAtSetup=2975652 packets=93280 packetBytes=6716160
+frame=17 eager faces=7947552 edges=11939376 open=36096 projected=79485 candidates=127942 cuts=127942
+lazy faces=492350 edges=623584 open=36096 projected=79485 candidates=127942 cuts=127942
+packets=746240 transforms=1636020 rangesFaces=3204114 rangePairs=274156 copiedFaces=34367 pairs=16063115,193691 cuts=3519,3519
+calls=36329 indexed=17788 rays=274357 tests=61347656,12301902 lights=891610,891610
+slabs projected=12351093 sets=21252047 wordClears=1172544 wordAnds=981411 peakBytes=2048
+frame=51 eager faces=7947552 edges=11939376 open=36096 projected=83766 candidates=134678 cuts=134678
+lazy faces=461531 edges=583744 open=36096 projected=83766 candidates=134678 cuts=134678
+packets=746240 transforms=1552125 rangesFaces=3084289 rangePairs=257971 copiedFaces=50908 pairs=14292164,375500 cuts=2780,2780
+calls=35314 indexed=17525 rays=255609 tests=62655834,14068227 lights=938887,938887
+slabs projected=13158141 sets=24519507 wordClears=1241264 wordAnds=983576 peakBytes=2688
+frame=31 eager faces=7947552 edges=11939376 open=36096 projected=77457 candidates=124812 cuts=124812
+lazy faces=443634 edges=559760 open=36096 projected=77457 candidates=124812 cuts=124812
+packets=746240 transforms=1485816 rangesFaces=2552457 rangePairs=204380 copiedFaces=11015 pairs=9793497,18394 cuts=1077,1077
+calls=34835 indexed=16771 rays=245816 tests=54146487,11636830 lights=852404,852404
+slabs projected=11251437 sets=20070507 wordClears=1075680 wordAnds=856892 peakBytes=2560
+frame=83 eager faces=7947552 edges=11939376 open=36096 projected=89604 candidates=141979 cuts=141979
+lazy faces=477794 edges=607968 open=36096 projected=89604 candidates=141979 cuts=141979
+packets=746240 transforms=1612590 rangesFaces=3150245 rangePairs=268753 copiedFaces=19047 pairs=14205540,45823 cuts=1059,1059
+calls=33064 indexed=17156 rays=246105 tests=65088783,14255121 lights=966288,966288
+slabs projected=13639740 sets=25588222 wordClears=1280736 wordAnds=1021078 peakBytes=2944
