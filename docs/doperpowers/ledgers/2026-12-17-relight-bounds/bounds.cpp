@@ -11,7 +11,12 @@ float decode(uint32_t h){
     return !e?m*0x1p-24f:bit_cast<float>(((e+112)<<23)|(m<<13));
 }
 float halfRound(float x){return decode(half_bits(x));}
+#ifdef RAMP
+double stored(double v){volatile float f=float(v);return f;}
+V fp(V p){return {stored(p.x),stored(p.y),stored(p.z)};}
+#else
 V fp(V p){return {float(p.x),float(p.y),float(p.z)};}
+#endif
 V halfRGB(V p){return each(p,[](double x){return halfRound(float(x));});}
 const V background=halfRGB(each({.05,.05,.06},[](double v){return pow((v+.055)/1.055,2.4);}));
 constexpr double sx[]={.375,.875,.125,.625},sy[]={.125,.375,.625,.875};
@@ -135,9 +140,15 @@ struct Affine {
                 t*=1-halfRound(f.alpha);
             }
         }
+#ifdef RAMP
+        rawBase=base/p.lanes.size();rawSlope=slope/p.lanes.size();
+#endif
         base=fp(base/p.lanes.size());slope=fp(slope/p.lanes.size());
         ok=true;
     }
+#ifdef RAMP
+    V rawBase{},rawSlope{};
+#endif
     Range scene(V energy)const{
         assert(ok&&min({energy.x,energy.y,energy.z})>=0&&peak(energy)<=16);
         auto x=base+slope*energy;
@@ -231,6 +242,9 @@ void controls(){
     c.compile(p,a.env);assert(!c.ok);
     cout<<"tie changed and refused; excessive depth refused\n";
 }
+#ifdef RAMP
+#include "ramp.h"
+#else
 int main(int argc,char** argv){
     if(argc!=2||string(argv[1])!="joint")return 2;
     cout<<fixed<<setprecision(6);
@@ -240,3 +254,4 @@ int main(int argc,char** argv){
     test(w,17,1920,8,768,336,192,144);
     test(w,83,320,8,0,0,320,180);
 }
+#endif

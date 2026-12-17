@@ -22,6 +22,8 @@ if [[ $1 = build ]]; then
     h=cpp/render/tier1/src/tier1.cpp
     test "$(git hash-object "$h")" = 23373540ae5e0ddc20b3b8bddd1dd5f59ee1782d
     sed -n '184,207p' "$h" > "$TMPDIR/half.inc"
-    exec nice -n 18 c++ -std=c++20 -O3 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic -I"$TMPDIR" "$d/bounds.cpp" -o "$TMPDIR/bounds"
+    flags=()
+    if [[ ${2:-} = ramp ]]; then flags+=(-DRAMP); fi
+    exec nice -n 18 c++ -std=c++20 -O3 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic "${flags[@]}" -I"$TMPDIR" "$d/bounds.cpp" -o "$TMPDIR/bounds"
 fi
 exec nice -n 18 "$TMPDIR/bounds" "$@"
