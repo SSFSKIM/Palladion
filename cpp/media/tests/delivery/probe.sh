@@ -59,18 +59,19 @@ if [[ ${1-} == --pick ]]; then
 fi
 prefix="$(dirname "$(dirname "$(readlink -f "$PALLADION_INSTALL/bin/ffmpeg")")")"
 test -f "$prefix/include/libavformat/avformat.h"
-if [[ ${1-} == --seam ]]; then
+if [[ ${1-} == --seam || ${1-} == --dual ]]; then
     # Keep the stock matrix builder and the actual shader arithmetic;
     # substitute CPU arrays/structs for binding, swizzles and semantics.
     sed -n '/^struct Rows {/,/^}/p; /^Rows rows(/,/^}/p' cpp/media/src/convert.cpp > "$PALLADION_RUNTIME_DIR/rows.inc"
     sed -n '/^uint code(/,/^}/p; /^void csBuffer(/,/^}/p' shaders/media/convert.slang |
         sed -E 's/ : SV_DispatchThreadID//; s/\.([a-z]+)Row\.xyz/.\1/g; s/\.([a-z]+)Row\.w/.\1[3]/g; s/\.size\.x/.size[0]/g; s/\.size\.y/.size[1]/g; s/\.size\.z/.size[2]/g' > "$PALLADION_RUNTIME_DIR/buffer.inc"
+    driver=${1#--}
     guard
     c++ -std=c++20 -O1 -ffp-contract=off -fno-fast-math -Wall -Wextra -Werror \
-        -I"$PALLADION_RUNTIME_DIR" -Icpp/media/include -I"$prefix/include" "$p/seam.cpp" \
-        -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lavformat -lavcodec -lavutil -o "$PALLADION_RUNTIME_DIR/seam"
+        -I"$PALLADION_RUNTIME_DIR" -Icpp/media/include -I"$prefix/include" "$p/$driver.cpp" \
+        -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lavformat -lavcodec -lavutil -o "$PALLADION_RUNTIME_DIR/$driver"
     guard
-    "$PALLADION_RUNTIME_DIR/seam"
+    "$PALLADION_RUNTIME_DIR/$driver"
     exit
 fi
 if [[ ${1-} == --sheet ]]; then
