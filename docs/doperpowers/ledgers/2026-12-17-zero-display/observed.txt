@@ -1,0 +1,35 @@
+dff8e16d0429f26656405488e796b9b5a196a901
+free_KiB=190038612 available_KiB=64450992 load=1.11
+free_KiB=190038512 available_KiB=64302408 load=1.11
+roundedW 15360 backgroundO 8
+width 320 frame 17 pixels 57600 floor 25984 opening 0 allPoses 0 trimBar 0 firstTrim 0 rowBlocks 23 checks 0
+maxBoundaryPx 0.00486684 maxZResidual 9.39425e-07 storedFull 3686400 mixed 1925120 zero 1925120 stateIO 26951680 heldOverlay 1843200 blackNoDisplay 1044480 heldViewMovingBar 163840
+other 0 charge 3932160 charge 1966080 charge 1966080
+other 921600 charge 4718592 charge 2883584 charge 2883584
+other 7372800 charge 11534336 charge 9437184 charge 9437184
+width 320 frame 51 pixels 57600 floor 26176 opening 5120 allPoses 5120 trimBar 2560 firstTrim 2560 rowBlocks 23 checks 37310
+maxBoundaryPx 0.00486924 maxZResidual 9.62529e-06 storedFull 3686400 mixed 1925120 zero 1884160 stateIO 26378240 heldOverlay 1761280 blackNoDisplay 1044480 heldViewMovingBar 163840
+other 0 charge 3932160 charge 1966080 charge 1966080
+other 921600 charge 4718592 charge 2883584 charge 2883584
+other 7372800 charge 11534336 charge 9437184 charge 9437184
+width 320 frame 83 pixels 57600 floor 26176 opening 15360 allPoses 15360 trimBar 12800 firstTrim 12800 rowBlocks 23 checks 127180
+maxBoundaryPx 0.00450999 maxZResidual 8.32704e-06 storedFull 3686400 mixed 1925120 zero 1720320 stateIO 24084480 heldOverlay 1597440 blackNoDisplay 1044480 heldViewMovingBar 163840
+other 0 charge 3932160 charge 1966080 charge 1835008
+other 921600 charge 4718592 charge 2883584 charge 2883584
+other 7372800 charge 11534336 charge 9437184 charge 9437184
+width 3840 frame 17 pixels 8294400 floor 4143872 opening 399360 allPoses 399360 trimBar 307200 firstTrim 307200 rowBlocks 270 checks 341146
+maxBoundaryPx 0.00442614 maxZResidual 9.84662e-08 storedFull 530841600 mixed 268369920 zero 263454720 stateIO 3688366080 heldOverlay 259031040 blackNoDisplay 137134080 heldViewMovingBar 5898240
+other 0 charge 536870912 charge 268435456 charge 268435456
+other 132710400 charge 671088640 charge 402653184 charge 402653184
+other 1061683200 charge 1610612736 charge 1342177280 charge 1342177280
+width 3840 frame 51 pixels 8294400 floor 4173376 opening 1075200 allPoses 1075200 trimBar 983040 firstTrim 983040 rowBlocks 270 checks 668108
+maxBoundaryPx 0.00456312 maxZResidual 6.87941e-07 storedFull 530841600 mixed 268369920 zero 252641280 stateIO 3536977920 heldOverlay 248217600 blackNoDisplay 137134080 heldViewMovingBar 5898240
+other 0 charge 536870912 charge 268435456 charge 268435456
+other 132710400 charge 671088640 charge 402653184 charge 402653184
+other 1061683200 charge 1610612736 charge 1342177280 charge 1342177280
+width 3840 frame 83 pixels 8294400 floor 4181824 opening 2457600 allPoses 2457600 trimBar 2365440 firstTrim 2365440 rowBlocks 270 checks 1741548
+maxBoundaryPx 0.00418021 maxZResidual 3.9199e-07 storedFull 530841600 mixed 268369920 zero 230522880 stateIO 3227320320 heldOverlay 226099200 blackNoDisplay 137134080 heldViewMovingBar 5898240
+other 0 charge 536870912 charge 268435456 charge 234881024
+other 132710400 charge 671088640 charge 402653184 charge 369098752
+other 1061683200 charge 1610612736 charge 1342177280 charge 1342177280
+OK
