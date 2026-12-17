@@ -164,3 +164,25 @@ any overlapping producer units separately. View storage policy, learned
 pools, retries and which products are Read, Publish or Keep can all move
 the class boundary. None of the analytical substitutions establishes
 that another complete frame or a native submission fits.
+
+## 1080p crossover for an independent tiled exception proof
+
+For 1920×1080 the base is 66,355,200 B. Each of 32,400 full 8×8
+tiles identified as exceptional adds 2,048 B. In isolation 368 tiles
+still fit 64 MiB. With eight distinct local 16 B/pixel overlays,
+S=265,420,800 B, directory in Stream, no other scratch, the thresholds
+instead are:
+
+| Exceptional tiles in one exposure | Scratch charge |
+|---|---:|
+| 0–1,840 | 320 MiB |
+| 1,841–18,224 | 352 MiB |
+| 18,225–32,400 | 384 MiB (same as general) |
+
+For the 352 MiB target, proving 14,176 tiles safe suffices; all
+unexamined tiles may use the general form. If the classifier commits
+to 18,225 exceptions, the target is already lost. Either bound can
+save discovery work **only** when targeting that allocation class,
+not when minimizing traffic. An extra Δ aligned bytes of co-resident
+scratch lowers the 18,224 limit by ceil(Δ/2,048). Apply the class to
+each exposure, not to its population's mean exception count.
