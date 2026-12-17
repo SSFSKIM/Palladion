@@ -32,7 +32,8 @@ for the same reuse:
   several surviving drawings interact in the same pixel. The
   [two-axis area reference](slab.md) covers every such site in both
   tested placements, including multi-segment paths. Reject its
-  full-band scans as a fast construction.
+  full-band scans as a fast construction. A [local winding trace](trace.md)
+  reconstructs both point and area inputs without those scans.
 
 * [Strict winding compiler](winding.md) — an end-to-end alternative using
   [the sample lattice](lattice.md) to emit a sparse derivative instead of

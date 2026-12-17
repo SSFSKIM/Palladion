@@ -85,8 +85,20 @@ These numbers are from a constructed family, not prevalence estimates.
 The one-unit gap has true uncovered area 1/1024; it should never cause
 a **duplicate** claim. Even pinned masks that match both populations
 need not be nested as the line moves. At a fixed target count, gaining a
-labelled sample has to displace an unlabelled one. At x0=341, x1=682
-the shifted pair misses two lanes. For the exact split, x0=28, x1=788
+labelled sample has to displace an unlabelled one.
+
+**No ordering can solve this in general.** Take x0=341, x1=682
+and shift the line one unit right. The left area times 64 changes
+from 1023/32 to 1025/32: both round to 32, neither is a tie. At
+label 8, (384,128), the boundary moves 383.625 → 384.625. At label
+56, (640,896), it moves 639.375 → 640.375. Both labels must leave
+the right-hand word. Its count must remain 32, so at least two other
+bits must enter. Against the exact complement of the unshifted word
+this forces at least two holes **and** two duplicates. The test attains
+both bounds. Relax the count, separate labels from integration, or
+abandon nesting; changing the tie rule cannot help.
+
+For the exact split, x0=28, x1=788
 gives three missing lanes without any physical gap: nearly 12 codes for
 two opaque white shapes over black before storage. Merging collinear
 pieces would address that example, not the rounded midpoint or the
