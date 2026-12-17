@@ -69,9 +69,14 @@ class HandOver:
     def _prepare(self) -> None:
         from ._direct import framing
 
+        self.__dict__.pop("_staggered", None)  # what the lag walks, set afresh by `_set_up`
         with framing() as framed:  # the members a direct form writes through an owner (`_direct`)
             self._prepared = self._set_up()
         self._framed = framed
+        if isinstance(self, Animation):  # a leaf's lag staggers its subjects' members
+            from .reveal import refuse_unrecorded_lag
+
+            refuse_unrecorded_lag(self)
 
     def _set_up(self):
         """What `changes()` is written from, made at the hand-over; nothing by default."""
@@ -89,6 +94,7 @@ class HandOver:
         new.__dict__.pop("_prepared", None)  # a copy is set up at its own hand-over
         new.__dict__.pop("_deferred", None)
         new.__dict__.pop("_framed", None)
+        new.__dict__.pop("_staggered", None)
         new.__dict__.pop("_introduces_too", None)  # set by its group's, if any
         return new
 

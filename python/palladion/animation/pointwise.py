@@ -64,6 +64,7 @@ from ._complex import Traced, traced_complex
 from ._warp import (WarpRefused, Z, affine_map, bind, captured, check_depth, keeps_z, live_reads, point_map, reads,
                     receiver_smooths, smoothing_keeps, warped, zero)
 from .recorded import Recorded
+from .reveal import refuse_lagged_glyphs
 
 # Manim's (utils/paths.py, constants.py).
 STRAIGHT_PATH_THRESHOLD = 0.01
@@ -237,7 +238,9 @@ class _PointwiseWarp(ManimAnimation):
                 "copies it when the animation begins: where the timeline changed mob before this animation, make "
                 "the same changes on the copy before mapping it (after `mob.animate.shift(v)`, "
                 "`target = mob.copy().shift(v)`)", *self.site)
-        return warped(self, self.mobject.family_members_with_points())
+        members = warped(self, self.mobject.family_members_with_points())
+        self.__dict__["_staggered"] = members
+        return members
 
     def _remedy_map(self) -> str:
         """The map, as the call that applies it to a copy's members (the smoothing refusal)."""
@@ -268,6 +271,7 @@ class _PointwiseWarp(ManimAnimation):
     def _check(self, compiler) -> None:
         check_depth(self, compiler, type(self).__name__, "its function", reads_z=reads(self._image, 3),
                     plane_only=self._plane_only)
+        refuse_lagged_glyphs(self, per_glyph_proved=False)  # after the checks the lag does not change
 
     def _write_clips(self, compiler, interval) -> None:
         members = self._ready()

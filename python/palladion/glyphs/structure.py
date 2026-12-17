@@ -82,7 +82,7 @@ against the golden `tests/parity/goldens/tex_glyph_order.json`):
   reads B, i, a). `\\cancel{x}` falls in the class and agrees by its left edge.
 - Constructs whose glyph counts differ from Manim's can agree only up to their pieces:
   brace and arrow assemblies (`\\underbrace`, `\\overbrace`, `\\xrightarrow`,
-  `\\overrightarrow`), `\\boxed`, `\\neq`, `\\iint`, `\\vdots`, `vmatrix`'s bars.
+  `\\overrightarrow`), `\\boxed`, `\\neq` (and `\\ne`), `\\iint`, `\\vdots`, `vmatrix`'s bars.
 """
 
 from __future__ import annotations
@@ -123,6 +123,65 @@ class SyntaxNode:
     start: int
     end: int
     kind: str
+
+
+@dataclass(frozen=True)
+class GlyphDifference:
+    """A construct whose glyphs differ from Manim CE 0.20.1's, as measured against the
+    golden `tests/parity/goldens/tex_glyph_order.json` (`test_glyph_order_parity.py`
+    asserts each case still differs). `kind`: "count" (its glyphs are not as many as
+    Manim's) or "order" (as many, in another order); `cases`: each golden case that
+    measures it, with Manim's glyphs as indices into ours in Manim's order where `kind`
+    is "order" (None for a count); `what`: the difference, in words."""
+
+    kind: str
+    cases: dict
+    what: str
+
+
+# The named differences of this module's docstring, one entry per construct (its source
+# as written, a control word not followed by a letter; a construct of two names shares
+# one): the one table that the parity test measures, found in a source by `differences_in`
+# (a lag over a typeset holding one staggers other glyphs than Manim's). A change to the
+# glyph decomposition that removes a difference edits its entry.
+GLYPH_DIFFERENCES = {
+    r"\underbrace": GlyphDifference("count", {r"\underbrace{a+b}_{c}": None, r"\underbrace{x + y}_{n}": None},
+                                    "a brace assembly"),
+    r"\overbrace": GlyphDifference("count", {r"\overbrace{a+b}^{c}": None}, "a brace assembly"),
+    r"\xrightarrow": GlyphDifference("count", {r"x \xrightarrow{f} y": None}, "an arrow assembly"),
+    r"\xleftarrow": GlyphDifference("count", {r"a \xleftarrow{g} b": None}, "an arrow assembly"),
+    r"\overrightarrow": GlyphDifference("count", {r"\overrightarrow{AB}": None}, "an arrow assembly"),
+    r"\iint": GlyphDifference("count", {r"\iint_D f \, dA": None}, "one glyph for Manim's two integral signs"),
+    r"\begin{vmatrix}": GlyphDifference("count", {r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}": None},
+                                        "bars assembled from pieces in Manim"),
+    r"\neq": GlyphDifference("count", {r"a \neq b": None, r"a \ne b": None},
+                             "one glyph for Manim's relation and slash"),
+    r"\boxed": GlyphDifference("count", {r"\boxed{x}": None}, "one rule for Manim's four"),
+    r"\vdots": GlyphDifference("count", {r"\vdots": None}, "one glyph for Manim's three dots"),
+    r"\not": GlyphDifference("order", {r"x \not\in A": [0, 2, 1, 3], r"x \not= y": [0, 2, 1, 3]},
+                             "the overlaid slash and its relation exchanged"),
+    r"\hspace{-": GlyphDifference("order", {r"a\hspace{-.18em}B\hspace{-.76em}i": [2, 0, 1]},
+                                  "letters pulled over each other by negative space read as a column"),
+}
+# `\ne` is `\neq` (plain TeX: `\let\ne=\neq`): the same entry under its second name.
+GLYPH_DIFFERENCES[r"\ne"] = GLYPH_DIFFERENCES[r"\neq"]
+
+
+def differences_in(source: str) -> list[tuple[str, tuple[int, int]]]:
+    """`(construct, (start, end))` of each construct of `GLYPH_DIFFERENCES` in `source`, its
+    byte range there (as an `Item.source` is), in order."""
+    import re
+
+    src = source.encode()
+    out = []
+    for construct in GLYPH_DIFFERENCES:
+        word = construct.encode()
+        tail = rb"(?![A-Za-z])" if word[-1:].isalpha() else b""
+        for m in re.finditer(re.escape(word) + tail, src):
+            before = len(src[:m.start()]) - len(src[:m.start()].rstrip(b"\\"))
+            if before % 2 == 0:  # an odd run of backslashes before it escapes its own (`\\neq`: a line break)
+                out.append((construct, m.span()))
+    return sorted(out, key=lambda c: c[1])
 
 
 # Two pieces stack in a column when their ink overlaps horizontally by more than this
@@ -424,5 +483,6 @@ class TypesetToolProvider(MeasureProvider):
                                        for it, (g, f) in zip(st.items, faces, strict=True)))
 
 
-__all__ = ["Item", "SyntaxNode", "Structure", "RecordedStructure", "TypesetToolProvider", "ask_structure",
-           "from_measure", "typeset_tool", "UNKNOWN", "TOOL_ENV", "CELL_SEPARATORS"]
+__all__ = ["GLYPH_DIFFERENCES", "GlyphDifference", "Item", "SyntaxNode", "Structure", "RecordedStructure",
+           "TypesetToolProvider", "ask_structure", "differences_in", "from_measure", "typeset_tool", "UNKNOWN", "TOOL_ENV",
+           "CELL_SEPARATORS"]

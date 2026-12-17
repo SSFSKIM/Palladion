@@ -80,6 +80,10 @@ class _Fade(Recorded):
         super()._set_up()
         if not self.lag_ratio:
             return [(n, 0, 1) for n in self.outermost_subjects()]
+        from .reveal import refuse_lagged_glyphs
+
+        self.__dict__["_staggered"] = self.mobjects[0].family_members_with_points()
+        refuse_lagged_glyphs(self)
         members = _painted(self.mobjects[0].family_members_with_points(), type(self).__name__)
         return [(m.node, i, len(members)) for i, m in enumerate(members)]
 
@@ -110,6 +114,55 @@ class FadeIn(_Fade):
         super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, fade_in=True,
                          introducer=True, **kwargs)
 
+    def _check(self, compiler) -> None:
+        """Refuses a fade in of a node whose last opacity writer before it is a `FadeOut`
+        that left it wholly faded (its clean-up alpha exactly 1: a reversed rate function
+        that is 1 at its start), with nothing written since to its opacity or to the fill or
+        stroke of any node below it. Manim's `FadeOut` ends with `interpolate(0)`
+        (fading.py:190-192), and its `FadeIn` fades in to the subject as it stands when it
+        starts (`create_target` returns the mobject, fading.py:139-140; `Transform.begin`
+        copies it, transform.py:203-204), so the subject stays at nothing throughout (golden
+        `v5_fade_after_faded`); here the fade in would bring it back to its own opacity.
+        Any other history (a partial fade, a write since) builds as before."""
+        super()._check(compiler)
+        ready = self._ready()
+        stays = [n for n, _, _ in ready if _left_faded(compiler, n, self) is not None]
+        if not stays:
+            return
+        names = {id(h.node): h for m in self.mobjects for h in m.get_family() if getattr(h, "node", None) is not None}
+        which = ", ".join(repr(names.get(id(n), n.type_name)) for n in stays)
+        alone = {id(n) for n in stays} == {id(n) for n, _, _ in ready}
+        if alone or not self.lag_ratio:
+            others = "" if alone else ", beside FadeIn of the others without them (in a Parallel)"
+            remedy = (f"Write Add(x) then Wait({self.run_time!r}) in its place for what stays faded{others}: it draws "
+                      "that faded throughout, as Manim's FadeIn does")
+        else:
+            remedy = ("No form here builds this fade in yet: Manim staggers the others' fade in among members that "
+                      "stay faded")
+        raise NotImplementedError(
+            f"FadeIn of {self.mobjects[0]!r} fades in what a FadeOut left wholly faded at its end (its rate function "
+            f"reversed, Manim's clean-up interpolates it at 0): {which}. Manim's FadeIn fades in to what it fades as "
+            f"it stands when it starts, so that stays at nothing, where this build would fade it in to its own "
+            f"opacity. {remedy}")
+
+
+def _left_faded(compiler, node, fade_in):
+    """The `FadeOut` that is the last writer of `node`'s opacity before `fade_in` and left
+    it wholly faded (`_kept` 0), where nothing has written `node`'s opacity, or the opacity,
+    fill or stroke of a node below it, between the two; else None."""
+    ws = [w for w in compiler.writers(node, "opacity") if w is not fade_in and compiler.before(w, fade_in)]
+    if not ws or not isinstance(ws[-1], FadeOut) or ws[-1]._kept(node) != 0.0:
+        return None
+    out = ws[-1]
+    for k in _subtree_nodes(node):
+        for prop in ("opacity", "fill_opacity", "stroke_opacity"):
+            if prop != "opacity" and not hasattr(k, prop):
+                continue
+            if any(w is not out and w is not fade_in and not compiler.before(w, out) for w in compiler.writers(k, prop)
+                   if compiler.before(w, fade_in) or not compiler.before(fade_in, w)):
+                return None
+    return out
+
 
 class FadeOut(_Fade):
     """Fades its subjects out to nothing, travelling `shift` (or to `target_position`)
@@ -118,6 +171,18 @@ class FadeOut(_Fade):
     def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, **kwargs):
         super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, fade_in=False,
                          remover=True, **kwargs)
+
+    def _kept(self, node) -> float | None:
+        """The share of its opacity `node` keeps after the clean-up (Manim's `interpolate(0)`:
+        `1 - alpha(0)`, as `changes` writes it), 1.0 where this FadeOut does not fade it,
+        None where that is not a number known now."""
+        for n, i, count in self._ready():
+            if n is node:
+                try:
+                    return min(max(1.0 - float(self.alpha(0.0, i, count)), 0.0), 1.0)
+                except (TypeError, ValueError, DiagnosticError):
+                    return None
+        return 1.0
 
     def _ends_invisible(self) -> bool:
         """Its subjects end at opacity 0 by construction, where its rate function ends at 1
@@ -131,6 +196,16 @@ class FadeOut(_Fade):
             return float(self.rate_func(1.0)) == 1.0
         except (TypeError, ValueError, DiagnosticError):
             return False
+
+
+def _subtree_nodes(node) -> list:
+    """`node` and every node below it."""
+    out, stack = [], [node]
+    while stack:
+        n = stack.pop()
+        out.append(n)
+        stack.extend(getattr(n, "children", ()))
+    return out
 
 
 def _painted(members: list, what: str) -> list:

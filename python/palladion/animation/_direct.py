@@ -249,7 +249,9 @@ def scales_by_parts(handle) -> bool:
 
 
 def drawn(handle, lag_ratio) -> list | None:
-    """The drawn members a lag staggers, in Manim's order, or None without a lag."""
+    """The drawn members a lag staggers, in Manim's order, or None without a lag. A caller
+    asks `reveal.refuse_lagged_glyphs` once its checks that do not depend on the lag have
+    passed, so the refusal's remedy (no lag) builds."""
     return handle.family_members_with_points() if lag_ratio else None
 
 

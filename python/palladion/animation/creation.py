@@ -112,6 +112,7 @@ class ShowPartial(_Prepared):
 
     def _set_up(self) -> list:
         members = drawn_members(self.mobjects[0])
+        self.__dict__["_staggered"] = members
         lo, hi = self._bounds(0.0)
         start = None if lo is None else (lambda a: self._bounds(a)[0])
         end = None if hi is None else (lambda a: self._bounds(a)[1])
@@ -398,6 +399,7 @@ class DrawBorderThenFill(_Prepared):
 
     def _set_up(self) -> list:
         members = self._members()
+        self.__dict__["_staggered"] = members
         n = len(members)
         holder = _outline_holders(self.mobjects[0]) if self.stroke_color is None else {}
         what = type(self).__name__
