@@ -209,9 +209,7 @@ def _take(folder, job, base_env, validate, *, ready=False):
                     video["keys_sha256"] = evidence.digest([k for k, _ in video.pop("timeline")])
                     break
         finally:
-            if any(rt.glob("palladiond-*.sock")):
-                subprocess.run([str(BIN / "palladion"), "daemon", "stop", "--wait", "30"], check=True,
-                               env=env, cwd=ROOT, capture_output=True, timeout=60)
+            executor.stop_private(BIN / "palladion", env)
             logs = list(rt.glob("palladiond-*.sock.log"))
             if len(logs) == 1:
                 shutil.copyfile(logs[0], folder / "daemon.log")
