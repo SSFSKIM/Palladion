@@ -164,6 +164,7 @@ struct Census {
     return s;
   }
 };
+#ifndef IMPACT_STUDY
 static void runCase(const Drawing& art,int w,int h,const char* name) {
   Census c(w,h);
   c.build(art);
@@ -233,3 +234,4 @@ int main(int argc,char** argv) {
   controls();
   shot(List(argv[1]),"math"); shot(List(argv[2]),"parallax");
 }
+#endif
