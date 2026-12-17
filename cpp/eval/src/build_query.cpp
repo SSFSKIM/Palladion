@@ -131,7 +131,7 @@ constexpr unsigned kMaxRecordedDepth = 32;
 
 struct Version {
   Kind kind = Kind::Base;
-  Pair producer = kBase;
+  Index clip = ~0u;
   std::vector<Pair> starts;
   std::uint64_t sample = 0;  // j for Sample, the absolute producing frame for Recorded
   std::map<Index, Version> inputs;
@@ -169,14 +169,13 @@ struct Decoder {
   }
   void bindings(std::map<Index, Version>& out, unsigned depth) {
     for (Index n = number(); n; --n) {
-      const Index leaf = number();
-      if (depth && leaf == 0) throw Refusal{"a Recorded cut must not rebind its root"};
-      if (!out.empty() && leaf <= out.rbegin()->first)
-        throw Refusal{"selector leaves must be unique and sorted"};
-      Version& v = out[leaf];
+      const Index track = number();
+      if (!out.empty() && track <= out.rbegin()->first)
+        throw Refusal{"selector tracks must be unique and sorted"};
+      Version& v = out[track];
       v.kind = Kind(number<std::uint8_t>());
       if (v.kind > Kind::Recorded) throw Refusal{"unknown binding kind"};
-      if (v.kind != Kind::Base) v.producer = {number(), number()};
+      if (v.kind != Kind::Base) v.clip = number();
       if (v.kind == Kind::Sample || v.kind == Kind::Recorded) v.sample = number<std::uint64_t>();
       if (v.kind == Kind::Capture || v.kind == Kind::Recorded) v.starts = starts();
       if (v.kind == Kind::Recorded) {
@@ -187,7 +186,8 @@ struct Decoder {
     }
   }
   Selector decode() {
-    if (number<std::uint8_t>() != 1) throw Refusal{"unknown selector version"};
+    const auto version = number<std::uint8_t>();
+    if (version != 2) throw Refusal{"selector v" + std::to_string(version) + " is not the v2 track grammar"};
     Selector s;
     s.starts = starts();
     bindings(s.versions, 0);
@@ -220,9 +220,13 @@ struct BuildQueries::Impl {
   TrailReach trails;
   std::set<std::tuple<ReadRecord, std::string, Bytes>> asked;
   step_stage::StateScene scene, live;
+  using Positions = std::set<Index>;
+  std::map<std::tuple<Index, S::ReadChannel, S::PropertyId, Index>, Positions> sources;
+  std::vector<Index> warp_frame;
 
   explicit Impl(const SceneEvaluator& evaluator)
       : source(impl_of(evaluator)), comp(*source.pkg->composition()), trails(*source.pkg) {
+    warp_frame = warp_frames(comp);
     e.pkg = source.pkg;
     e.container = source.container;
     e.grid = source.grid;
@@ -360,22 +364,24 @@ struct BuildQueries::Impl {
       push(plan.needs);
       if (plan.walk) push(plan.walk->needs);
     }
-    if (!seeds.empty()) {
-      // Exactly the ordinary AD7 cut the stage publishes at j=1. Compute it
-      // before any selected memo and retain only the baked seeds, never the
-      // ordinary Starts/Captures/Ends they reached. No recursion beyond this
-      // one level: ordinary AD7 admits no positive starts.
-      const auto starts = cut.leave.starts;
-      cut.leave.starts = {};
-      prepare(seeds);
-      cut.leave.starts = starts;
-      for (const auto& [t, i] : dirty)
-        if (auto& c = e.tracks[t].clips[i]; c.store < 0) c.memo = std::make_shared<ClipMemo>();
-    }
+    prepare_seeds(seeds);
     for (const auto& m : order) {
       dirty.emplace_back(m.track, m.clip);
       e.make(m);
     }
+  }
+
+  void prepare_seeds(const std::vector<Memo>& seeds) {
+    if (seeds.empty()) return;
+    // Exactly the ordinary AD7 cut published at j=1. Keep only those
+    // seeds, never their dependencies, even when a mixed cut names no
+    // positive starts. Recursion stops here: AD7 admits no starts.
+    const auto starts = cut.leave.starts;
+    cut.leave.starts = {};
+    prepare(seeds);
+    cut.leave.starts = starts;
+    for (const auto& [t, i] : dirty)
+      if (auto& c = e.tracks[t].clips[i]; c.store < 0) c.memo = std::make_shared<ClipMemo>();
   }
 
   void run(step_stage::StateScene& sc, Index pos, const Activation& activation) {
@@ -417,16 +423,18 @@ struct BuildQueries::Impl {
         for (Index pos = 0; pos < e.order_of.size(); ++pos) run(scene, pos, activation);
       }
     }
+    if (r.channel == S::ReadChannel::Property && r.property == S::PropertyId::Geometry) return 0;
     const auto v = e.read_value(Entry{r.node, r.channel, r.property, r.component, false, r.frame}, *scene.scene, activation);
     if (e.step_defect.set || !std::isfinite(v)) throw Refusal{"unavailable or non-finite operand"};
     return v;
   }
 
-  Pair require_unambiguous(Index t, const Leave& leave) const {
+  Pair require_unambiguous(Index t, const Leave& leave, const Memo* reader = nullptr) const {
     const auto& tr = e.tracks[t];
     const auto at = e.grid.frame_start(leave.at);
     const auto sel = tr.index.select(tr.clips, at, [&](Index i) {
       const auto& c = tr.clips[i];
+      if (leave.self && reader && reader->track == t && reader->clip == i) return true;
       return !leave.shows && c.start == at && (leave.steps || (c.end > at &&
              !std::binary_search(leave.starts.begin(), leave.starts.end(), Pair{t, i})));
     });
@@ -441,147 +449,410 @@ struct BuildQueries::Impl {
     return t < 0 ? kBase : require_unambiguous(Index(t), leave);
   }
 
-  Leave producing_cut(const ReadKey& r, std::int64_t k, const Version& v) const {
+  // A binding is checked at every use of its track. 'scope' is the
+  // enclosing cut, not necessarily the instant of an AD7 capture.
+  Leave producing_cut(Index t, std::int64_t scope, std::int64_t k, const Version& v) const {
+    const Pair id{t, v.clip};
     Leave leave;
     if (v.kind == Kind::Capture || v.kind == Kind::Recorded) {
-      if (v.kind == Kind::Recorded) {
-        if (v.sample > std::uint64_t(k)) throw Refusal{"Recorded frame is after its consumer"};
-        if (v.sample == std::uint64_t(k) && v.inputs.empty())
-          throw Refusal{"noncanonical Recorded at the consumer frame without inputs; use Capture"};
-      }
-      leave = {v.kind == Kind::Recorded ? std::int64_t(v.sample) : k, false, false, false, v.starts};
+      if (v.kind == Kind::Recorded && v.sample == std::uint64_t(scope) && v.inputs.empty())
+        throw Refusal{"noncanonical Recorded at the consumer frame without inputs; use Capture"};
+      const auto at = v.kind == Kind::Recorded ? v.sample : std::uint64_t(scope);
+      if (at > std::uint64_t(k)) throw Refusal{"capture is after the consuming instant"};
+      leave = {std::int64_t(at), false, false, false, v.starts};
       validate_starts(leave.at, v.starts);
     } else {
-      if (r.channel != S::ReadChannel::Property) throw Refusal{"a world or box read requires a capture"};
-      const auto& c = clip(v.producer);
+      const auto& c = clip(id);
       const auto start = e.grid.frame_at(c.start), end = e.grid.frame_at(c.end);
       if (v.kind == Kind::Sample) {
         if (v.sample >= std::uint64_t(end - start) || start > k || v.sample > std::uint64_t(k - start))
           throw Refusal{"sample outside the span or after this read"};
         leave = {start + std::int64_t(v.sample), false, false, true};
       } else {
-        if (c.released || end > k) throw Refusal{"released or unfinished end of " + name(v.producer)};
-        // A positive clip ends in the left limit, before any zero-length
-        // restore at the same frame. A zero-length write ends in capture.
+        if (c.released || end > k) throw Refusal{"released or unfinished end of " + name(id)};
         leave = {end, start != end};
       }
     }
-    if (producer(r, leave) != v.producer) throw Refusal{"the producing cut does not select its named producer"};
-    if (r.channel != S::ReadChannel::Property || leave.at == k) return leave;
-    const auto t = e.nodes[r.node].track[std::size_t(r.property)];
-    if (t < 0) return leave;
-    const auto& tr = e.tracks[std::size_t(t)];
+    const auto selected = require_unambiguous(t, leave);
+    if (selected != (v.clip == ~0u ? kBase : id))
+      throw Refusal{"the producing cut does not select its named producer"};
+    const auto& tr = e.tracks[t];
     const auto from = e.grid.frame_start(leave.at), until = e.grid.frame_start(k);
     for (Index i = 0; i < tr.clips.size(); ++i) {
       const auto& other = tr.clips[i];
-      if (!other.absolute || Pair{Index(t), i} == v.producer || other.start >= until) continue;
-      // End of a positive clip is the left limit. A zero write at
-      // that same instant comes later, unless we're still at the boundary.
+      if (!other.absolute || i == v.clip || other.start >= until) continue;
+      // End is the left limit; a restore at that instant comes after it.
       if (other.end > from || (leave.steps && other.start == from && other.end == from))
-        throw Refusal{"overwritten version of " + (v.producer == kBase ? std::string("base") : name(v.producer))};
+        throw Refusal{"overwritten version on track " + std::to_string(t)};
     }
     return leave;
   }
 
-  // A Read leaf is an explicit version boundary. Follow structural edges
-  // (world, frame-relative placement, geometry, morph style) in this scene,
-  // but send expression edges back to the binding ledger. A step can wait
-  // on a property both ways, hence the multiset subtraction, not a filter.
-  void follow(const ReadKey& r, const Leave& outer, std::set<Index>& steps,
-              std::vector<Index>& leaves, std::vector<Memo>& needs) const {
-    const auto& g = *e.clip_graph;
-    const auto& graph = g.steps();
-    std::vector<Index> pending;
-    for (auto dep : read_dependencies(comp, r.node, r.channel, r.property, r.frame, e.children, graph.unplaced))
-      pending.push_back(graph.position[dep]);
-    while (!pending.empty()) {
-      const auto pos = pending.back();
-      pending.pop_back();
-      if (!steps.insert(pos).second) continue;
-      const auto& step = graph.order[pos];
-      std::map<Index, std::size_t> expression;
-      for (Index read : step.reads)
-        for (Index dep : graph.read_steps[read]) ++expression[dep];
-      for (Index dep : graph.waits[pos]) {
-        auto it = expression.find(dep);
-        if (it == expression.end()) pending.push_back(dep);
-        else if (--it->second == 0) expression.erase(it);
+  // Reuse facts_through_reads' each_source, not the geometry step's
+  // all-frames waits. In particular the source set of a framed box ends
+  // below its frame except for curve stretch and captured warp placement.
+  // Cache the structural answer, never a particular cut's live edges.
+  const Positions& dependencies(const ReadKey& r) {
+    auto [it, fresh] = sources.try_emplace({r.node, r.channel, r.property, r.frame});
+    if (fresh) {
+      auto add = [&](Index node, EvalStep::Kind kind, S::PropertyId property = {}) {
+        const auto dep = step_index(node, kind, property);
+        const auto pos = e.clip_graph && !e.clip_graph->steps().position.empty()
+                             ? e.clip_graph->steps().position[dep] : Index(dep);
+        it->second.insert(pos);
+      };
+      for (const auto& src : read_sources(comp, {r.node, r.channel, r.property, r.frame})) {
+        if (!src.property) {
+          add(src.node, EvalStep::Kind::Geometry);
+        } else {
+          add(src.node, EvalStep::Kind::Property, *src.property);
+          if (r.channel != S::ReadChannel::Property && places(*src.property))
+            add(src.node, EvalStep::Kind::Transform);
+        }
       }
-      if (!expression.empty()) throw Refusal{"cannot separate the read's structural and expression dependencies"};
+    }
+    return it->second;
+  }
 
-      const auto t = step.kind == EvalStep::Kind::Property ? g.track_of(step.node, step.property) : -1;
-      if (t < 0) {
-        for (Index read : step.reads) leaves.push_back(read + 1);
+  struct Pin {
+    Leave at;
+    Vec4 value{};
+    std::shared_ptr<const EvaluatedPath> warp;
+    std::vector<std::pair<Index, double>> raw;
+  };
+  struct Walk {
+    Leave at;
+    Positions steps;
+    std::vector<Memo> needs;
+    std::map<Index, Pin> pins;
+  };
+  using Versions = std::map<Index, Version>;
+  struct Scope {
+    Leave at;
+    const Versions& versions;
+    Positions reached;
+    // A Recorded producer's track is the root, already selected by
+    // the enclosing binding, never a second input of the same cut.
+    Index root = ~0u;
+  };
+
+  // Collect the reachable starts at this instant and intersect each
+  // binding's compatible uniform cuts. Only a singleton has a shorthand.
+  void canonical(const Scope& scope) const {
+    for (const auto& [t, v] : scope.versions)
+      if (!scope.reached.contains(t))
+        throw Refusal{"track " + std::to_string(t) + " is not a started input; omit its binding"};
+    std::set<Pair> starts, required;
+    for (Index t : scope.reached)
+      for (Index i = 0; i < e.tracks[t].clips.size(); ++i) {
+        const auto& c = e.tracks[t].clips[i];
+        if (c.start == e.grid.frame_start(scope.at.at) && c.end > c.start) starts.emplace(t, i);
+      }
+    bool shown = false;
+    std::optional<std::set<Pair>> exact;
+    for (const auto& [t, v] : scope.versions) {
+      if (v.kind == Kind::End || v.kind == Kind::Recorded) return;
+      if (v.kind == Kind::Sample) {
+        const Pair id{t, v.clip};
+        if (e.grid.frame_at(clip(id).start) + std::int64_t(v.sample) != scope.at.at) return;
+        if (!v.sample) required.insert(id);
+        shown = true;
       } else {
-        const auto selected = require_unambiguous(Index(t), outer);
-        if (selected != kBase && clip(selected).end > e.grid.frame_start(outer.at)) available(selected, outer.at);
+        const auto set = v.kind == Kind::Base ? scope.at.starts : std::span<const Pair>(v.starts);
+        std::set<Pair> allowed;
+        for (Pair p : set)
+          if (starts.contains(p)) allowed.insert(p);
+        if (exact && *exact != allowed) return;
+        exact = std::move(allowed);
+      }
+    }
+    if (exact) {
+      if (!std::includes(exact->begin(), exact->end(), required.begin(), required.end())) return;
+    } else if (required != starts) {
+      return;
+    }
+    const auto& uniform = exact ? *exact : required;
+    if (scope.root != ~0u) {
+      // A recorded producer already names its own start set. If every
+      // nested binding says just that, the empty input list suffices.
+      std::set<Pair> recorded;
+      for (Pair p : scope.at.starts)
+        if (starts.contains(p)) recorded.insert(p);
+      if (recorded == uniform)
+        throw Refusal{"uniform Recorded inputs; use Capture or Recorded without nested bindings"};
+      return;
+    }
+    if (uniform.empty() && !(starts.empty() && shown)) throw Refusal{"uniform mixed selector; use capture"};
+    if (uniform == starts) throw Refusal{"uniform mixed selector; use shown"};
+    throw Refusal{"uniform mixed selector; use the start-set-only form"};
+  }
+
+  // Resolve a whole track, not a single component. For a geometry track
+  // keep the warp's local points before the consumer applies its own trim
+  // and placement. All expression work runs on the package's own programs.
+  Pin pin(Index t, const Version& v, const Leave& at) {
+    const auto& tr = e.tracks[t];
+    const ReadKey key{tr.node, S::ReadChannel::Property, tr.property};
+    if (v.inputs.empty()) materialise(key, at);
+    else mixed(key, {at, v.inputs, {}, t});
+    auto& sc = v.inputs.empty() ? *scene.scene : *live.scene;
+    Pin out{at, sc.nodes[tr.node].properties[std::size_t(tr.property)], {}, {}};
+    if (tr.property == S::PropertyId::Geometry) {
+      if (v.clip == ~0u) {
+        const auto& graph = e.clip_graph->steps();
+        const auto& geometry = graph.order[graph.position[step_index(tr.node, EvalStep::Kind::Geometry)]];
+        if (!v.inputs.empty()) e.take_reads(geometry, sc, Activation{sc.time, nullptr, false, cut.admitted});
+        for (Index r : geometry.reads)
+          out.raw.emplace_back(r, v.inputs.empty() ? materialise(key_of(e.read_entries[r]), at) : sc.reads[r]);
+        return out;
+      }
+      const auto& c = tr.clips[v.clip];
+      const auto activation = at.shows ? Activation{} : Activation{sc.time, nullptr, at.steps, cut.admitted};
+      out.warp = sc.time < c.end ? e.warp_at(tr, c, sc.time, sc, activation) : e.warp_end(tr, c);
+    }
+    return out;
+  }
+
+  bool bound(Scope& scope, Walk& walk, Index t, const Memo* reader) {
+    if (t == scope.root || (reader && reader->track == t)) return false;
+    const auto& clips = e.tracks[t].clips;
+    const auto time = e.grid.frame_start(walk.at.at);
+    const auto it = scope.versions.find(t);
+    if (std::none_of(clips.begin(), clips.end(), [&](const auto& c) { return c.start <= time; })) {
+      // If it is also read later, that use may require an explicit
+      // binding. It must still be valid now; Base here is implicit.
+      if (it == scope.versions.end() || it->second.kind == Kind::Base) return false;
+    } else {
+      if (it == scope.versions.end()) throw Refusal{"missing binding for input track " + std::to_string(t)};
+      scope.reached.insert(t);
+    }
+    const Version& v = it->second;
+    if (v.kind == Kind::Base) return false;
+    try {
+      const auto at = producing_cut(t, scope.at.at, walk.at.at, v);
+      walk.pins.emplace(t, pin(t, v, at));
+    } catch (const Refusal& error) {
+      throw Refusal{"track " + std::to_string(t) + " consumed at frame " + std::to_string(walk.at.at) +
+                    " of the cut at frame " + std::to_string(scope.at.at) + ": " + error.why, error.code};
+    }
+    return true;
+  }
+
+  void follow(Scope& scope, Walk& walk, Positions pending, const Memo* reader = nullptr) {
+    auto read = [&](Index r) {
+      const auto& deps = dependencies(key_of(e.read_entries[r]));
+      pending.insert(deps.begin(), deps.end());
+    };
+    while (!pending.empty()) {
+      const auto pos = *pending.begin();
+      pending.erase(pending.begin());
+      if (!walk.steps.insert(pos).second) continue;
+      const auto s = e.order_of[pos];
+      if (s < 0) continue;
+      const auto& step = e.order[std::size_t(s)];
+      const auto track = step.kind == EvalStep::Kind::Property
+                           ? e.nodes[step.node].track[std::size_t(step.property)] : -1;
+      if (track < 0) {
+        if (step.kind == EvalStep::Kind::Geometry) {
+          const auto geometry = e.nodes[step.node].track[std::size_t(S::PropertyId::Geometry)];
+          auto version = scope.versions.find(Index(geometry));
+          if (geometry >= 0 && version != scope.versions.end() && version->second.kind != Kind::Base &&
+              version->second.clip == ~0u) continue;  // the pin supplies these point expressions
+        }
+        for (Index r : step.reads) read(r);
+        continue;
+      }
+      const Index t = Index(track);
+      if (bound(scope, walk, t, reader)) continue;
+      const auto selected = require_unambiguous(t, walk.at, reader);
+      if (selected != kBase && clip(selected).end > e.grid.frame_start(walk.at.at)) available(selected, walk.at.at);
+      if (e.clip_graph) {
         std::vector<Index> edges;
-        g.in_force(Index(t), outer, nullptr, &needs, edges, nullptr);
-        for (Index read : edges) leaves.push_back(read + 1);
+        e.clip_graph->in_force(t, walk.at, reader, &walk.needs, edges, nullptr);
+        for (Index r : edges) read(r);
       }
     }
   }
 
-  double mixed(const Leave& outer, const ReadKey& root, const std::map<Index, Version>& versions,
-               bool recorded = false) {
-    const auto k = outer.at;
-    // Discover only live expression edges of the selected values, in the
-    // package graph. A materialised value ends that branch: its inputs are
-    // evaluated at its own cut, not the caller's.
-    std::set<Index> reached;
-    std::map<std::tuple<Index, S::ReadChannel, S::PropertyId, Index>, const Version*> components;
-    std::set<Index> steps;
-    std::vector<Memo> needs;
-    std::vector<Index> todo;
-    std::vector<std::pair<Index, double>> pinned;
-    if (recorded) {
-      // The enclosing binding already selected this root's producer, which
-      // can be active. Bind only the live inputs it consumes at this cut.
-      if (!e.clip_graph || e.clip_graph->steps().position.empty())
-        throw Refusal{"no expression inputs at the Recorded cut"};
-      follow(root, outer, steps, todo, needs);
-    } else {
-      todo.push_back(0);
+  Walk memo_walk(Scope& scope, const Memo& m) {
+    const auto& g = *e.clip_graph;
+    const auto& tr = g.tracks()[m.track];
+    const auto& c = tr.clips[m.clip];
+    const auto plan = g.plan(m, &scope.at);
+    Walk walk{plan.leave, {}, plan.needs, {}};
+    Positions pending;
+    auto reads = [&](const auto& edges) {
+      for (Index r : edges) {
+        const auto& deps = dependencies(key_of(e.read_entries[r]));
+        pending.insert(deps.begin(), deps.end());
+      }
+    };
+    switch (m.kind) {
+      case Memo::Kind::Start:
+        if (c.pred < 0) {
+          reads(tr.base_live);
+          if (tr.base_step >= 0) pending.insert(Index(tr.base_step));
+        }
+        break;
+      case Memo::Kind::End:
+        available({m.track, m.clip}, walk.at.at);
+        if (c.kind != S::ClipContent::Spring) reads(c.live);
+        break;
+      case Memo::Kind::Capture:
+        reads(c.captured);
+        if (c.kind == S::ClipContent::WarpClip) {
+          // The captured points are this node's source (not its subtree)
+          // and placement in its embedding. The geometry itself runs once,
+          // with the reader excluded, inside make_captures.
+          const auto& graph = g.steps();
+          const auto pos = graph.position[step_index(tr.node, EvalStep::Kind::Geometry)];
+          const auto& geometry = graph.order[pos];
+          reads(geometry.reads);
+          std::map<Index, std::size_t> expression;
+          for (Index r : geometry.reads)
+            for (Index dep : graph.read_steps[r]) ++expression[dep];
+          for (Index dep : graph.waits[pos]) {
+            auto it = expression.find(dep);
+            if (it != expression.end()) {
+              if (--it->second == 0) expression.erase(it);
+            } else if (graph.order[dep].kind != EvalStep::Kind::Transform) {
+              pending.insert(dep);
+            }
+          }
+          const auto& placement = dependencies({tr.node, S::ReadChannel::World, S::PropertyId::Translation,
+                                                0, warp_frame[tr.node]});
+          pending.insert(placement.begin(), placement.end());
+          // On a card or under a view group the warp stops at its
+          // embedding, but a curve still samples with the linear part
+          // of the transform above it (reads.cpp, each_source).
+          if (e.nodes[tr.node].curve && warp_frame[tr.node] != kWorldFrame) {
+            const auto& stretch = dependencies({tr.node, S::ReadChannel::World});
+            for (Index dep : stretch) {
+              const auto& step = graph.order[dep];
+              if (step.kind != EvalStep::Kind::Property || step.property != S::PropertyId::Translation)
+                pending.insert(dep);
+            }
+          }
+        }
+        break;
     }
-    std::optional<double> result;
-    while (!todo.empty()) {
-      const auto leaf = todo.back();
-      todo.pop_back();
-      if (!reached.insert(leaf).second) continue;
-      const auto it = versions.find(leaf);
-      if (it == versions.end()) throw Refusal{"missing binding for leaf " + std::to_string(leaf)};
-      const Version& v = it->second;
-      const auto r = leaf == 0 ? root : key_of(e.read_entries[leaf - 1]);
-      const auto [old, fresh] = components.emplace(std::tuple(r.node, r.channel, r.property, r.frame), &v);
-      if (!fresh && *old->second != v) throw Refusal{"components disagree on the producer version"};
-      if (v.kind != Kind::Base) {
-        const auto at = producing_cut(r, k, v);
-        const double value = v.inputs.empty() ? materialise(r, at) : mixed(at, r, v.inputs, true);
-        if (leaf == 0) result = value;
-        else pinned.emplace_back(leaf - 1, value);
+    follow(scope, walk, std::move(pending), &m);
+    return walk;
+  }
+
+  Activation execute(const Walk& walk, const Memo* reader = nullptr) {
+    const auto& at = walk.at;
+    live.reset(e, at.at);
+    Activation activation;
+    if (!at.shows) {
+      activation.before = live.scene->time;
+      activation.steps = at.steps;
+      if (at.self && reader) activation.self = &clip({reader->track, reader->clip});
+      if (!at.starts.empty()) activation.admitted = cut.admitted;
+    }
+    for (Index pos : walk.steps) {
+      const auto s = e.order_of[pos];
+      if (s < 0) continue;
+      const auto& step = e.order[std::size_t(s)];
+      const bool geometry = step.kind == EvalStep::Kind::Geometry;
+      const auto property = geometry ? S::PropertyId::Geometry : step.property;
+      const auto t = e.nodes[step.node].track[std::size_t(property)];
+      auto pin = walk.pins.find(Index(t));
+      if (pin == walk.pins.end() || !(geometry || step.kind == EvalStep::Kind::Property)) {
+        run(live, pos, activation);
         continue;
       }
-      if (producer(r, outer) != kBase)
-        throw Refusal{"base is not in force at leaf " + std::to_string(leaf)};
-      if (!e.clip_graph || e.clip_graph->steps().position.empty()) {
-        // Natural order packages have no expression edges or nested leaves.
-        result = materialise(r, outer);
-      } else {
-        follow(r, outer, steps, todo, needs);
+      const auto& p = pin->second;
+      live.ran.push_back(Index(s));
+      if (geometry) {
+        // Select the producing warp at its own instant. Only its local
+        // points are pinned: run_geometry still applies current trim, dash
+        // and placement in precisely the usual order.
+        std::vector<const ClipEval*> admitted;
+        for (Pair id : p.at.starts) admitted.push_back(&clip(id));
+        std::sort(admitted.begin(), admitted.end(), std::less<>{});
+        const auto time = e.grid.frame_start(p.at.at);
+        const auto a = p.at.shows ? Activation{} : Activation{time, nullptr, p.at.steps, admitted};
+        std::vector<std::tuple<Index, double, char>> saved;
+        for (auto [r, value] : p.raw) {
+          saved.emplace_back(r, live.scene->reads[r], live.scene->has_read[r]);
+          live.scene->reads[r] = value;
+          live.scene->has_read[r] = 1;
+        }
+        cut.pinned_warp = &p.warp;
+        e.run_step(*live.scene, std::size_t(s), time, a);
+        cut.pinned_warp = nullptr;
+        for (auto [r, value, present] : saved) {
+          live.scene->reads[r] = value;
+          live.scene->has_read[r] = present;
+        }
+      } else if (property != S::PropertyId::Geometry) {
+        live.scene->nodes[step.node].properties[std::size_t(property)] = p.value;
       }
     }
-    if (reached.size() != versions.size()) throw Refusal{"a binding names an unreached leaf"};
-    if (result) return *result;
-    // No parent scene or memo is live during a recursive evaluation.
-    // Install the pinned leaves only once every child has returned.
-    live.reset(e, k);
-    for (const auto& [index, value] : pinned) {
-      live.scene->reads[index] = value;
-      live.scene->has_read[index] = 1;
+    return activation;
+  }
+
+  double mixed(const ReadKey& root, Scope scope) {
+    Walk outer{scope.at, {}, {}, {}};
+    Positions pending = dependencies(root);
+    if (root.property == S::PropertyId::Geometry && producer(root, scope.at) == kBase) {
+      const auto& graph = e.clip_graph->steps();
+      const auto& geometry = graph.order[graph.position[step_index(root.node, EvalStep::Kind::Geometry)]];
+      for (Index r : geometry.reads) {
+        const auto& deps = dependencies(key_of(e.read_entries[r]));
+        pending.insert(deps.begin(), deps.end());
+      }
     }
-    const auto activation = begin(outer);
-    prepare(needs);
-    for (Index pos : steps) run(live, pos, activation);
+    follow(scope, outer, std::move(pending));
+    // Plan and validate the complete graph, including private memo inputs,
+    // before touching any once-flag. The memo stack is not a C++ call stack.
+    struct Visit { Memo memo; bool finish; };
+    std::vector<Visit> todo;
+    auto push = [&](const auto& needs) {
+      for (const auto& m : needs) todo.push_back({m, false});
+    };
+    using Key = std::tuple<Index, Index, Memo::Kind>;
+    std::map<Key, Walk> plans;
+    std::set<Key> done;
+    std::vector<Memo> seeds, order;
+    push(outer.needs);
+    while (!todo.empty()) {
+      const auto [m, finish] = todo.back();
+      todo.pop_back();
+      const auto& c = clip({m.track, m.clip});
+      const Key key{m.track, m.clip, m.kind};
+      if (!c.memo || done.contains(key)) continue;
+      if (finish) {
+        done.insert(key);
+        order.push_back(m);
+        continue;
+      }
+      if (plans.contains(key)) throw Refusal{"cycle through " + name({m.track, m.clip})};
+      if (m.kind == Memo::Kind::Start && c.store >= 0) {
+        seeds.push_back(m);  // unmarked sample zero is always ordinary AD7
+        done.insert(key);
+        continue;
+      }
+      auto it = plans.emplace(key, memo_walk(scope, m)).first;
+      todo.push_back({m, true});
+      push(it->second.needs);
+    }
+    canonical(scope);
+    // Nested Recorded materialisations have all returned. Reuse the
+    // workspace for this scope, executing each memo's own dependency plan.
+    begin(scope.at);
+    prepare_seeds(seeds);
+    for (const Memo& m : order) {
+      const auto& walk = plans.at({m.track, m.clip, m.kind});
+      cut.activation = execute(walk, &m);
+      cut.prepared = live.scene.get();
+      dirty.emplace_back(m.track, m.clip);
+      e.make(m);
+      cut.prepared = nullptr;
+    }
+    const auto activation = execute(outer);
+    if (root.channel == S::ReadChannel::Property && root.property == S::PropertyId::Geometry) return 0;
     const auto value = e.read_value({root.node, root.channel, root.property, root.component, false, root.frame},
                                     *live.scene, activation);
     if (!std::isfinite(value) || e.step_defect.set) throw Refusal{"unavailable or non-finite mixed operand"};
@@ -618,7 +889,7 @@ struct BuildQueries::Impl {
     }
     if (!asked.emplace(encode_read(r), tag, std::move(bytes)).second)
       throw Refusal{"identical query twice in one call", &ir::code("STEP_REPLY_INVALID")};
-    if (selector && !s.versions.empty()) return mixed({k, false, false, false, s.starts}, r, s.versions);
+    if (selector && !s.versions.empty()) return mixed(r, {{k, false, false, false, s.starts}, s.versions, {}});
     if (tag == "shown_before" && k == 0) throw Refusal{"no frame before 0", &ir::code("STEP_EXTERNAL_REFUSED")};
     return materialise(r, {k - (tag == "shown_before"), tag == "left", false,
                            tag == "shown" || tag == "shown_before", s.starts});

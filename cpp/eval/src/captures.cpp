@@ -726,6 +726,10 @@ void SceneEvaluator::Impl::take_in_force(const TrackEval& tr, const ClipEval* c,
 
 void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
                                     const std::function<void(EvaluatedScene&, const Activation&)>& take) const {
+  if (query_cut && query_cut->prepared) {
+    take(*query_cut->prepared, query_cut->activation);
+    return;
+  }
   const Memo m = memo_of(tr, c, kind);
   const ClipGraph::Plan plan = clip_graph->plan(m, query_cut ? &query_cut->leave : nullptr);
   for (const Memo& n : plan.needs) ensure(n);
@@ -928,6 +932,7 @@ std::optional<ClipMemoValue> SceneEvaluator::clip_memo(const Memo& m, ir::Diagno
 }
 
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_end(const TrackEval& tr, const ClipEval& c) const {
+  if (query_cut && query_cut->pinned_warp) return *query_cut->pinned_warp;
   ensure(memo_of(tr, c, Memo::Kind::End));
   return c.memo->warp_end;
 }
@@ -1028,6 +1033,7 @@ const std::vector<std::uint32_t>& SceneEvaluator::Impl::captured_reads(const Tra
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_at(const TrackEval& tr, const ClipEval& c,
                                                                    std::int64_t t, const StepScene& scene,
                                                                    const Activation& activation) const {
+  if (query_cut && query_cut->pinned_warp) return *query_cut->pinned_warp;
   if (c.warp_fixed) return fixed_warp(tr, c);
   const ClipMemo& memo = captures_of(tr, c);
   take_in_force(tr, &c, scene, activation);

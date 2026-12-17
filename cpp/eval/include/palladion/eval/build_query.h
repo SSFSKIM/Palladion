@@ -3,29 +3,44 @@
 // Identity: jobs.fbs's 15-byte read record, the tag, and, iff the tag is
 // "selected", this selector. Little endian, all numbers u32 except as marked:
 //
-//   version:u8 = 1, cut
-//   cut     := starts, count, count bindings
+//   version:u8 = 2, cut
+//   cut     := starts, count, count bindings (strictly increasing track ids)
 //   starts  := count, count (track, clip) pairs in strictly increasing order
-//   binding := leaf, kind:u8, suffix:
-//      0 Base      (no suffix): live base or world/box reduction at k;
-//                  bind its expression inputs recursively
-//      1 Capture   (track, clip), starts: materialised capture at k, including
-//                  those starts; (~0,~0) for the base or a box/world reduction
-//      2 Sample    (track, clip), j:u64: as shown at start+j, inside the span
-//      3 End       (track, clip): the held end (never a released clip's)
-//      4 Recorded  (track, clip) as Capture, frame:u64, cut: the producing
-//                  frame (<= the consumer frame) and that expression's own
-//                  inputs. No nested root 0: the parent names the producer.
-//                  No bindings means capture at that frame; when that is
-//                  the consumer frame use Capture instead. Up to 32 levels.
+//   binding := track, kind:u8, suffix:
+//      0 Base      (no suffix): evaluate this track live at each use
+//      1 Capture   clip, starts: materialised capture at the cut's frame
+//      2 Sample    clip, j:u64: as shown at start+j, inside the span
+//      3 End       clip: the held end (never a released clip's)
+//      4 Recorded  clip, frame:u64, cut: the producing frame and input
+//                  versions. Empty nested bindings mean capture there;
+//                  at the enclosing frame with no inputs use Capture.
+//                  At most 32 nested Recorded bindings.
+//   clip = ~0 for Capture or Recorded with no absolute producer.
 //
-// No bindings: capture with exactly the listed positive starts at k admitted,
-// including in same-instant captures, always excluding the reader. For none
-// or all, use "capture" or "shown". Otherwise bind exactly the live leaves
-// reached, in increasing order: root 0, Composition.reads index + 1 thereafter.
-// Materialised operands take their own inputs at the producing cut. A different
-// absolute writer strictly between that cut and k supersedes the version;
-// a write at k need not have run yet.
+// No bindings: a uniform capture with exactly the listed positive starts
+// admitted (for none or all use "capture" or "shown"). Otherwise name each
+// input track in Composition.tracks once, including the queried property
+// itself when tracked. There is no root id. An input before its first clip
+// takes the base implicitly: an explicit binding for it alone is invalid.
+// The input set follows read_sources (including frame-relative placement,
+// curve stretch and warp placement), live expressions, and Start/Capture
+// inputs. When PathChoice lands, a slot's box must include its Choice here
+// through the evaluator's read_sources rule.
+//
+// Base sees the active clips at each consumption: at k for a live use and
+// at the capture's own preactivation instant for a captured use. An explicit
+// version must be available at every use. If a track is needed at different
+// versions, scope a use separately by placing a Recorded binding on its
+// consuming track; that producer is already selected, not a nested input.
+// A different absolute write between production and use supersedes the
+// version. At the same frame a restore follows a positive clip's End, but
+// a write at the consuming frame need not have run yet.
+//
+// Uniform equivalents are not mixed cuts. On the reached tracks intersect
+// Base's outer start set, each Capture's set, and the starts required by
+// current samples (j=0 requires its own; j>0 imposes no constraint). If
+// exactly one set remains use capture, shown, or the start-set-only form.
+// End and earlier versions are explicit; no equality test on numbers.
 #pragma once
 #include <array>
 #include <memory>

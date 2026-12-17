@@ -798,7 +798,7 @@ TEST(ExternalStep, AnExternalTrackMixesItsSamplesAsATweenAndHoldsADiscreteOne) {
 TEST(ExternalStep, AReadThatCarriesARuntimeInputIsRefusedInEveryState) {
   // G follows a slider. A declared read of it (how 0); a query in shown_before of K, which follows
   // G's read (1, through it); K following a constant instead is served (2);
-  // a selected live chain through both bases (3) must not bake the default.
+  // a selected query (3) must not bake the default either.
   for (int how : {0, 1, 2, 3}) {
     SCOPED_TRACE(how);
     CutScene s;
@@ -811,8 +811,8 @@ TEST(ExternalStep, AReadThatCarriesARuntimeInputIsRefusedInEveryState) {
     Fake fake;
     fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
       const ReadKey key{k, S::ReadChannel::Property, P::Value, 0, kWorldFrame};
-      if (how == 3 && r.frame == 3) {
-        const std::vector<std::uint8_t> cut{1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0};
+      if (how == 3 && r.frame == 0) {
+        const std::vector<std::uint8_t> cut{2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         q.query(key, "selected", cut);
       } else if (how != 0 && r.frame == 3) {
         q.query(key, ReadState::ShownBefore);
@@ -1240,7 +1240,7 @@ TEST(ExternalStepSchema, ASelectedReadCannotTakeTheUnpublishedZeroSampleThroughA
     const ReadKey read{proxy, S::ReadChannel::Property, P::Value};
     EXPECT_EQ(q.query(read, ReadState::Capture), 22.0);
     // One start, (track 0, clip 0), no bindings.
-    const std::vector<std::uint8_t> cut{1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const std::vector<std::uint8_t> cut{2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     EXPECT_FALSE(q.query(read, "selected", cut));
     return std::nullopt;
   };

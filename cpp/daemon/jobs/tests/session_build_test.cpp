@@ -519,7 +519,7 @@ TEST(SessionRebuildIsNamed, ARefusalOrADeadBuilderIsAFailureNotTheOutcome) {
 // ------------------------------------------------------------------ 16. One script, three forms
 namespace ev = palladion::eval;
 
-Bytes mixed_starts() {
+Bytes mixed_starts(bool perturb) {
   et::Package s(10);
   using P = S::PropertyId;
   const auto span = s.frames(2), restore = s.frames(0), whole = s.frames(4);
@@ -598,6 +598,14 @@ Bytes mixed_starts() {
   // step starts with the ordinary capture of a, not a query's private cut.
   const auto line = s.expr_path(0, et::path_verbs({S::PathVerb::MoveTo, S::PathVerb::LineTo}), {zero, zero, ra, rb});
   s.base(line, P::Translation, et::expr({rp.id, zero.id, zero.id}));
+  if (perturb) {  // outside a self-framed box
+    s.tween(line, P::Translation, span, et::from_current(), et::constant({130, 0, 0}));
+    auto r = std::make_unique<S::ReadT>();
+    r->node = r->frame = line;
+    r->channel = S::ReadChannel::PointsBox;
+    r->component = 3;
+    s.pkg->composition->reads.push_back(std::move(r));
+  }
   s.base(line, P::Opacity, et::expr({ra.id}));
   s.step(line, P::Opacity, whole, {}, 7);
   auto& offset = *s.track(line, P::Opacity).clips[0]->content.AsStepClip();
@@ -605,6 +613,30 @@ Bytes mixed_starts() {
   offset.step.reset();
   for (auto tag : {ev::ReadState::Left, ev::ReadState::Capture, ev::ReadState::Shown})
     step.reads.emplace_back(declared, tag);
+  return s.wire();
+}
+
+// No Composition.reads at all: the two translations are direct
+// structural dependencies, not leaves of any expression.
+Bytes direct_world() {
+  et::Package s(10);
+  using P = S::PropertyId;
+  const auto move = s.frames(2), later = s.frames(1), whole = s.frames(3);
+  s.t().root = s.par({s.seq({move, later}), whole});
+  auto parent = s.group();
+  auto child = s.path(parent, et::unit_square());
+  s.tween(parent, P::Translation, move, et::constant({0, 0, 0}), et::constant({10, 0, 0}));
+  s.tween(child, P::Translation, move, et::constant({2, 0, 0}), et::constant({4, 0, 0}));
+  s.tween(child, P::Scale, later, et::constant({1, 1, 1}), et::constant({2, 2, 2}));
+  S::NodeKindUnion k;
+  S::TrackerT tracker;
+  tracker.heartbeat = true;
+  k.Set(std::move(tracker));
+  const auto hb = s.add(std::move(k), 0, "Tracker");
+  s.step(hb, P::Value, whole, {}, 7);
+  auto& step = *s.track(hb, P::Value).clips[0]->content.AsStepClip();
+  step.source = S::StepSource::Marked;
+  step.step.reset();
   return s.wire();
 }
 
@@ -621,7 +653,7 @@ struct Script final : ev::StepCallout {
   const S::Composition* comp = nullptr;
   ir::Diagnostics diagnostics;
   ev::StepReply call(const ev::StepRequest& r, ev::StepQuery& q) override {
-    if (r.frame == 0) {
+    if (r.frame == 0 && comp->reads()) {
       EXPECT_EQ(r.reads.size(), 3u);
       for (const auto& v : r.reads) EXPECT_EQ(v.value, v.state == ev::ReadState::Shown ? 6 : 3);
     }
@@ -649,7 +681,8 @@ struct Script final : ev::StepCallout {
 TEST(Session, InjectedSourceThroughTheSession) {
   const char* package = std::getenv("PLD_QUERY_PACKAGE");
   if (!package) GTEST_SKIP() << "run by pld_daemon_session_query with query_cases.py";
-  const auto input = mixed_starts();
+  const std::string variant = std::getenv("PLD_QUERY_VARIANT") ? std::getenv("PLD_QUERY_VARIANT") : "";
+  const auto input = variant == "direct" ? direct_world() : mixed_starts(variant == "perturb");
   std::map<int, std::vector<std::pair<std::int64_t, Turn>>> cases;
   std::map<int, std::vector<std::string>> want;
   int group;
@@ -710,18 +743,27 @@ TEST(Session, InjectedSourceThroughTheSession) {
         for (int i = 7; i >= 0; --i) n = (n << 8) | val[i];
         builder.got.push_back(bits(std::bit_cast<double>(n)));
       }
+      if (id == 10) EXPECT_NE(error.find("v1"), std::string::npos) << error;
+      if (id == 106) {
+        EXPECT_NE(error.find("frame 1"), std::string::npos) << error;
+        EXPECT_NE(error.find("frame 0"), std::string::npos) << error;
+      }
+      if (id == 109 || id == 110) EXPECT_NE(error.find("use shown"), std::string::npos) << error;
+      if (id == 111 || id == 112) EXPECT_NE(error.find("start-set-only"), std::string::npos) << error;
+      if (id == 113) EXPECT_NE(error.find("use capture"), std::string::npos) << error;
       if (id == 96) EXPECT_NE(error.find("use Capture"), std::string::npos) << error;
       if (id == 99) EXPECT_NE(error.find("nesting limit"), std::string::npos) << error;
       if (id == 31) EXPECT_NE(error.find("cycle"), std::string::npos) << error;
       if (id == 81) EXPECT_NE(error.find("use capture"), std::string::npos) << error;
       if (id == 82) EXPECT_NE(error.find("use shown"), std::string::npos) << error;
       if (!error.empty()) builder.got.push_back(error.substr(0, error.find(':')));
-      ASSERT_EQ(builder.got, want[id]) << error;
+      EXPECT_EQ(builder.got, want[id]) << error;
     }
   }
   // Full .pldn, no queries, built independently at 872d3d50a. The
   // cross-query comparison above alone would miss an across-the-board drift.
-  EXPECT_EQ(ir::blake3(golden).hex(), "ac9f227b1fbeb1245a96c980bc0e24c54c2b08b9725cab77e7362af0c70d30d7");
+  if (variant.empty())
+    EXPECT_EQ(ir::blake3(golden).hex(), "ac9f227b1fbeb1245a96c980bc0e24c54c2b08b9725cab77e7362af0c70d30d7");
   std::string why;
   ASSERT_TRUE(ir::write_file_atomic(package, golden, why)) << why;
 }

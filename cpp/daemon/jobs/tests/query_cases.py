@@ -36,11 +36,12 @@ def tracker(node):
 proxy = tracker(3)
 a, b = (0, 0), (1, 0)
 first, second = selector([a]), selector([b])
-ab = selector(bindings=[base(0), sample(1, a, 1), sample(2, b, 0)])
-ba = selector(bindings=[base(0), sample(1, a, 0), sample(2, b, 1)])
-ae = selector(bindings=[base(0), end(1, a), sample(2, b, 1)])
-be = selector(bindings=[base(0), sample(1, a, 1), end(2, b)])
-both = selector(bindings=[base(0), end(1, a), end(2, b)])
+mixed_inputs = [sample(0, 0, 1), sample(1, 0, 0)]
+ab = selector(bindings=mixed_inputs)
+ba = selector(bindings=[sample(0, 0, 0), sample(1, 0, 1)])
+ae = selector(bindings=[end(0, 0), sample(1, 0, 1)])
+be = selector(bindings=[sample(0, 0, 1), end(1, 0)])
+both = selector(bindings=[end(0, 0), end(1, 0)])
 for group, rows in enumerate((
         [(0, first, 4), (0, second, 5), (1, ab, 5.5), (1, ba, 5), (2, ae, 5), (2, be, 5.5), (2, both, 6)],
         [(0, second, 5), (0, first, 4), (1, ba, 5), (1, ab, 5.5), (2, be, 5.5), (2, ae, 5), (2, both, 6)])):
@@ -54,18 +55,18 @@ case(3, 0, proxy, 4, first)
 case(3, 0, proxy, "STEP_REPLY_INVALID", first)
 case(4, 0, proxy, 3, state="capture")
 case(4, 0, proxy, "STEP_REPLY_INVALID", state="capture")
-case(5, 0, proxy, 4, selector(bindings=[base(0), capture(1, a, [a]), capture(2, None)]))
-case(5, 0, tracker(4), -0.0, selector(bindings=[base(0)]))
+case(5, 0, proxy, 4, selector(bindings=[capture(0, 0, [a]), capture(1, None)]))
+case(5, 0, tracker(4), -0.0, first)
 for i, (k, cut) in enumerate((
-        (0, b"\2" + first[1:]), (0, first[:-1]), (0, first + b"\0"),
-        (0, struct.pack("<B6I", 1, 2, 1, 0, 0, 0, 0)), (0, struct.pack("<B6I", 1, 2, 0, 0, 0, 0, 0)),
-        (0, selector([(99, 0)])), (1, first), (0, selector(bindings=[base(0), base(1)])),
-        (0, selector(bindings=[base(0), base(1), base(2), base(3)])),
-        (0, ab), (1, ae), (2, selector(bindings=[base(0), sample(1, b, 0), end(2, b)])),
-        (0, selector(bindings=[base(0), capture(1, a), base(2)])),
-        (0, ab[:9] + ab[14:] + ab[9:14]), (0, b""))):
+        (0, b"\1" + first[1:]), (0, first[:-1]), (0, first + b"\0"),
+        (0, struct.pack("<B6I", 2, 2, 1, 0, 0, 0, 0)), (0, struct.pack("<B6I", 2, 2, 0, 0, 0, 0, 0)),
+        (0, selector([(99, 0)])), (1, first), (1, selector(bindings=[sample(0, 0, 0)])),
+        (1, selector(bindings=[*mixed_inputs, base(3)])),
+        (0, ab), (1, ae), (2, selector(bindings=[sample(0, 99, 0), end(1, 0)])),
+        (0, selector(bindings=[capture(0, 0), base(1)])),
+        (1, ab[:9] + ab[26:] + ab[9:26]), (0, b""), (1, ab[:26] + ab[9:26]))):
     case(10 + i, k, proxy, "BAKE_ANIMATED_READ", cut)
-case(30, 2, tracker(5), "BAKE_ANIMATED_READ", selector(bindings=[end(0, (2, 0))]))
+case(30, 2, tracker(5), "BAKE_ANIMATED_READ", selector(bindings=[end(2, 0)]))
 case(31, 0, tracker(6), "BAKE_ANIMATED_READ", selector([(3, 0), (4, 0)]))
 case(32, 0, tracker(6), 7, selector([(3, 0)]))
 
@@ -85,7 +86,7 @@ for i, read in enumerate((proxy[:14], proxy + b"x", struct.pack(">IBHII", 3, C.P
                           read_record(3, C.Property, 65535, 0))):
     case(40 + i, 0, read, "STEP_READ_INVALID", selector())
 # A restore at the boundary is not a write before the boundary.
-for i, producer in enumerate((sample(0, a, 1), end(0, a))):
+for i, producer in enumerate((sample(0, 0, 1), end(0, 0))):
     case(50 + i, 3, tracker(1), 1.5 if i == 0 else 2, selector(bindings=[producer]))
     case(50 + i, 4, tracker(1), "BAKE_ANIMATED_READ", selector(bindings=[producer]))
 
@@ -95,77 +96,103 @@ for i, state in enumerate(("capture", "shown", "left", "shown_before")):
 case(80, 0, proxy, "BAKE_ANIMATED_READ")
 case(81, 0, proxy, "BAKE_ANIMATED_READ", selector())
 case(82, 0, proxy, "BAKE_ANIMATED_READ", selector([(i, 0) for i in range(10)] + [(5, 1)]))
-case(83, 1, tracker(10), 6, selector(bindings=[sample(0, (8, 0), 0)]))
-case(83, 1, tracker(11), 5.6, selector(bindings=[base(0), base(6), sample(1, a, 1), sample(2, b, 0)]))
-case(84, 1, tracker(11), "BAKE_ANIMATED_READ", selector(bindings=[base(0), base(6)]))
-case(85, 1, tracker(12), 1.5, selector(bindings=[base(0), sample(1, a, 1), sample(7, a, 1)]))
-case(85, 1, tracker(12), "BAKE_ANIMATED_READ", selector(bindings=[base(0), sample(1, a, 1), sample(7, a, 0)]))
-
-# Before the unmarked step publishes j=0, its seed is ordinary AD7.
+case(83, 1, tracker(10), 6, selector(bindings=[sample(8, 0, 0)]))
+case(83, 1, tracker(11), 5.6, ab)
+case(84, 1, tracker(11), "BAKE_ANIMATED_READ", selector(bindings=[base(0)]))
+case(85, 1, tracker(12), 2, selector(bindings=[sample(0, 0, 0)]))
 case(86, 0, read_record(13, C.Property, P.Opacity), 1, selector([a, (9, 0)]))
+case(87, 2, tracker(2), 2, selector(bindings=[end(1, 0)]))
+case(87, 3, tracker(2), "BAKE_ANIMATED_READ", selector(bindings=[end(1, 0)]))
 
-# b is restored at the very instant its positive clip ends.
-case(87, 2, tracker(2), 2, selector(bindings=[end(0, b)]))
-case(87, 3, tracker(2), "BAKE_ANIMATED_READ", selector(bindings=[end(0, b)]))
-
-# The world transform waits for the live translation proxy. The box
-# additionally consumes geometry driven directly by a and b.
-line = selector(bindings=[base(0), base(6), sample(1, a, 1), sample(2, b, 0)])
+# One track ledger serves property, placement, and point expressions.
 for channel, component, expected in ((C.World, 12, 5.5), (C.AnchorBox, 0, 5.5),
                                      (C.PointsBox, 3, 7), (C.PointsBox, 4, 2)):
-    case(88, 1, read_record(13, channel, 0, component), expected, line)
-case(89, 1, read_record(13, C.World, 0, 12), "BAKE_ANIMATED_READ", ab)
+    case(88, 1, read_record(13, channel, 0, component), expected, ab)
+case(89, 1, read_record(13, C.World, 0, 12), "BAKE_ANIMATED_READ", selector(bindings=[sample(0, 0, 0)]))
 
-# A recorded expression keeps the cut at which it was consumed.
-def recorded(leaf, producer, frame, starts=(), bindings=()):
-    pair = producer if producer is not None else (0xffffffff, 0xffffffff)
-    encoded = capture(leaf, producer, starts, frame=frame, bindings=bindings)
-    assert encoded == (leaf, struct.pack("<BIIQ", 4, *pair, frame) + selector(starts, bindings)[1:])
+
+def recorded(track, clip, frame, starts=(), bindings=()):
+    encoded = capture(track, clip, starts, frame=frame, bindings=bindings)
+    assert encoded == (track, struct.pack("<BIQ", 4, clip, frame) + selector(starts, bindings)[1:])
     return encoded
 
 
-past = recorded(0, None, 0, [a])
-case(90, 1, proxy, 4, selector(bindings=[past]))
-case(91, 2, proxy, 4, selector(bindings=[recorded(0, None, 0, [a])]))
-assert wire_rows[-2].split()[2] == wire_rows[-1].split()[2]  # one stored cut, two consumers
-case(92, 1, tracker(11), 4.1, selector(bindings=[base(0), recorded(6, None, 0, [a])]))
-mixed_inputs = [sample(1, a, 1), sample(2, b, 0)]
-assert recorded(6, None, 0, [a, b], mixed_inputs) == recorded(6, None, 0, [b, a], mixed_inputs[::-1])
-case(93, 2, tracker(10), 5.6, selector(bindings=[
-    recorded(0, (8, 0), 1, bindings=[recorded(6, None, 1, bindings=mixed_inputs)])]))
-case(94, 2, tracker(11), 5.7, selector(bindings=[
-    base(0), recorded(6, None, 1, bindings=mixed_inputs)]))
-case(95, 3, tracker(11), 5.3, selector(bindings=[
-    base(0), recorded(6, None, 2, bindings=[end(1, a), sample(2, b, 1)])]))
-case(96, 1, proxy, "BAKE_ANIMATED_READ", selector(bindings=[recorded(0, None, 1)]))
-case(97, 1, proxy, "BAKE_ANIMATED_READ", selector(bindings=[recorded(0, None, 2)]))
-case(98, 2, tracker(2), 2, selector(bindings=[recorded(0, b, 0, [b])]))
-case(98, 3, tracker(2), "BAKE_ANIMATED_READ", selector(bindings=[recorded(0, b, 0, [b])]))
+# Track 8's expression is proxy + time. Its input time is its own frame.
+past = recorded(8, 0, 0, [a, (8, 0)])
+case(90, 1, tracker(10), 4, selector(bindings=[past]))
+case(91, 2, tracker(10), 4, selector(bindings=[recorded(8, 0, 0, [(8, 0), a])]))
+assert wire_rows[-2].split()[2] == wire_rows[-1].split()[2]
+assert recorded(8, 0, 1, [a, b], mixed_inputs) == recorded(8, 0, 1, [b, a], mixed_inputs[::-1])
+case(93, 2, tracker(10), 5.6, selector(bindings=[recorded(8, 0, 1, bindings=mixed_inputs)]))
+case(94, 2, tracker(10), 5.6, selector(bindings=[
+    recorded(8, 0, 1, bindings=[base(0), recorded(1, 0, 0, [b])])]))
+case(95, 2, proxy, 5, ae)
+case(96, 1, tracker(1), "BAKE_ANIMATED_READ", selector(bindings=[recorded(0, 0, 1)]))
+case(97, 1, tracker(1), "BAKE_ANIMATED_READ", selector(bindings=[recorded(0, 0, 2)]))
+case(98, 2, tracker(2), 2, selector(bindings=[recorded(1, 0, 0, [b])]))
+case(98, 3, tracker(2), "BAKE_ANIMATED_READ", selector(bindings=[recorded(1, 0, 0, [b])]))
 nested = base(1)
 for _ in range(40):
-    nested = recorded(1, None, 0, bindings=[nested])
-case(99, 1, proxy, "BAKE_ANIMATED_READ", selector(bindings=[base(0), nested, base(2)]))
+    nested = recorded(1, 0, 0, bindings=[nested])
+case(99, 1, proxy, "BAKE_ANIMATED_READ", selector(bindings=[base(0), nested]))
 
-# Bad order is refused inside a Recorded too, not normalised by the receiver.
+
 def bad_recorded(frame, inner):
-    return selector(bindings=[(0, struct.pack("<BIIQ", 4, 0xffffffff, 0xffffffff, frame) + inner)])
+    return selector(bindings=[(8, struct.pack("<BIQ", 4, 0, frame) + inner)])
 
 
-case(100, 1, proxy, "BAKE_ANIMATED_READ", bad_recorded(0, struct.pack("<6I", 2, 1, 0, 0, 0, 0)))
-case(101, 2, proxy, "BAKE_ANIMATED_READ", bad_recorded(1, selector(bindings=mixed_inputs)[1:9] +
-                                                      b"".join(struct.pack("<I", i) + v
-                                                               for i, v in mixed_inputs[::-1])))
-case(102, 2, proxy, "BAKE_ANIMATED_READ", selector(bindings=[recorded(0, None, 1, bindings=mixed_inputs[:1])]))
-case(103, 2, read_record(13, C.PointsBox, 0, 3), 7, selector(bindings=[
-    recorded(0, None, 1, bindings=[base(6), *mixed_inputs])]))
+case(100, 1, tracker(10), "BAKE_ANIMATED_READ", bad_recorded(0, struct.pack("<6I", 2, 1, 0, 0, 0, 0)))
+case(101, 2, tracker(10), "BAKE_ANIMATED_READ", bad_recorded(1, ab[1:9] + ab[26:] + ab[9:26]))
+case(102, 2, tracker(10), "BAKE_ANIMATED_READ", selector(bindings=[recorded(8, 0, 1, bindings=mixed_inputs[:1])]))
+
+# The framed box wants the point expression, not the placement. An
+# unrelated declaration and a new translation tween change neither.
+self_box = read_record(13, C.PointsBox, 0, 3, 13)
+case(103, 1, self_box, 1.5, ab)
+# Warp captured a's start at 0 while the live translation is now 3.
+captured_a = recorded(0, 0, 0, [a])
+case(104, 0, box, 4, selector(bindings=[capture(5, 0, [(5, 0), (5, 1)]), capture(7)]))
+case(104, 1, box, 6, selector(bindings=[captured_a, base(5), base(7)]))
+case(105, 1, box, "BAKE_ANIMATED_READ", selector(bindings=[base(5), base(7)]))
+case(106, 1, box, "BAKE_ANIMATED_READ", selector(bindings=[captured_a, sample(5, 0, 1), base(7)]))
+case(107, 1, box, 6, selector(bindings=[
+    sample(5, 0, 1), recorded(7, 0, 1, bindings=[captured_a, base(5)])]))
+# Normalize by the intersection of compatible start sets, never by values.
+case(109, 0, proxy, "BAKE_ANIMATED_READ", selector([a, b], [base(0), sample(1, 0, 0)]))
+case(110, 1, proxy, "BAKE_ANIMATED_READ", selector(bindings=[sample(0, 0, 1), sample(1, 0, 1)]))
+case(111, 0, proxy, "BAKE_ANIMATED_READ", selector([a], [sample(0, 0, 0), base(1)]))
+case(112, 0, proxy, "BAKE_ANIMATED_READ", selector(bindings=[capture(0, 0, [a]), capture(1, None, [a])]))
+case(113, 0, proxy, "BAKE_ANIMATED_READ", selector(bindings=[base(0), base(1)]))
+case(114, 2, proxy, 6, selector(bindings=[base(0), end(1, 0)]))  # End never collapses
+case(115, 2, tracker(10), "BAKE_ANIMATED_READ", selector(bindings=[
+    recorded(8, 0, 1, bindings=[base(0), base(1)])]))
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as tmp:
-        package = Path(tmp) / "witness.pldn"
-        subprocess.run([sys.argv[1], "--gtest_filter=Session.InjectedSourceThroughTheSession"],
-                       input="".join(wire_rows), text=True, check=True,
-                       env=dict(os.environ, PLD_QUERY_PACKAGE=str(package)))
-        replies = subprocess.run([sys.argv[2], package], input="".join(tool_rows),
-                                 text=True, capture_output=True, check=True).stdout.splitlines()
-        for query, reply, want in zip(tool_rows, replies, wanted, strict=True):
-            assert reply.split()[:2] == ["error" if "_" in want else "ok", want], (query, reply, want)
+    def run(variant):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / "witness.pldn"
+            subprocess.run([sys.argv[1], "--gtest_filter=Session.InjectedSourceThroughTheSession"],
+                           input="".join(wire_rows), text=True, check=True,
+                           env=dict(os.environ, PLD_QUERY_PACKAGE=str(package), PLD_QUERY_VARIANT=variant))
+            replies = subprocess.run([sys.argv[2], package], input="".join(tool_rows),
+                                     text=True, capture_output=True, check=True).stdout.splitlines()
+            for query, reply, want in zip(tool_rows, replies, wanted, strict=True):
+                assert reply.split()[:2] == ["error" if "_" in want else "ok", want], (query, reply, want)
+        wire_rows.clear()
+        tool_rows.clear()
+        wanted.clear()
+
+    run("")
+    case(103, 1, self_box, 1.5, ab)
+    case(104, 1, self_box, "BAKE_ANIMATED_READ", selector(bindings=[*mixed_inputs, base(9)]))
+    # The tween's from_current seed reads a=2 and b=1 at its own
+    # capture, not the ordinary start 3 and not the current proxy.
+    case(105, 1, read_record(13, C.World, 0, 12), 67, selector(bindings=[captured_a, base(1), base(9)]))
+    run("perturb")
+    # Two direct tweens, no Read nodes. Missing either input or explicitly
+    # binding the scale whose clip has not begun is not a complete cut.
+    case(1, 1, read_record(2, C.World, 0, 12), 7, ab)
+    case(1, 1, read_record(2, C.PointsBox, 0, 3), 8, ab)
+    case(2, 1, read_record(2, C.World, 0, 12), "BAKE_ANIMATED_READ", selector(bindings=[base(0)]))
+    case(3, 1, read_record(2, C.World, 0, 12), "BAKE_ANIMATED_READ", selector(bindings=[*mixed_inputs, base(2)]))
+    run("direct")

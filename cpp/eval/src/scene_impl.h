@@ -525,6 +525,11 @@ struct SceneEvaluator::Impl {
     ClipGraph::Leave leave;
     std::vector<const ClipEval*> admitted;
     const std::vector<StepSamples>* samples = nullptr;
+    // A mixed query has already evaluated the exact inputs of this memo
+    // or materialised this warp at its producing cut.
+    EvaluatedScene* prepared = nullptr;
+    Activation activation;
+    const std::shared_ptr<const EvaluatedPath>* pinned_warp = nullptr;
   };
   const QueryCut* query_cut = nullptr;
   std::vector<std::int32_t> order_of;
