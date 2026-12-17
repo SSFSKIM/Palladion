@@ -148,6 +148,23 @@ def test_a_source_another_group_holds_is_drawn_by_the_model_as_manim_draws_it() 
     assert _wire(case, A.TREE) != _wire(case, None)
 
 
+_CLEAN_UP = r"takes the {name} off, and inside {group} at .* Manim cleans it up only when the play ends: "
+
+
+def _refused_at_clean_up(scene, name: str, group: str = "Succession"):
+    """`scene` refused by `Compiler._check_clean_ups`; returns the message."""
+    with pytest.raises(NotImplementedError, match=_CLEAN_UP.format(name=name, group=group)) as got:
+        scene.to_wire()
+    return str(got.value)
+
+
+def _three(fps: int = 30):
+    s = TL.Scene(fps=fps)
+    a, b, c = P.Square(), P.Circle(), P.Dot()
+    s.add(a, b, c)
+    return s, a, b, c
+
+
 def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_it_starts(pld_ir) -> None:
     """`Succession(FadeOut(b), ReplacementTransform(a, t))`: Manim draws `a` until the
     replacement's own set-up, a second in; the model's arm takes `a` off for its morph only
@@ -158,12 +175,15 @@ def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_
     s.add(a, b)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.ReplacementTransform(a, t, run_time=1)))
     assert _stop_of(s) is None
+    _refused_at_clean_up(s, "Circle")  # b's FadeOut ends before the play's clean-up (`_check_clean_ups`)
+    # `a`'s presence does not depend on what plays `b`: an Indicate in the FadeOut's place
+    s.timeline = TL.Sequential(P.Succession(P.Indicate(b, run_time=1), P.ReplacementTransform(a, t, run_time=1)))
     wire = pld_ir.tmp / "m.wire"
     wire.write_bytes(A.wire(s, A.MODEL))
     built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pld_ir.tmp / "scene.pldn")],
                            capture_output=True, text=True)
     assert built.returncode == 0, built.stderr
-    assert len(pld_ir.entities(15)) == 2  # a, and b fading
+    assert len(pld_ir.entities(15)) == 2  # a, and b indicated
 
 
 def test_a_class_written_outside_the_sdk_is_a_stop_whatever_it_overrides() -> None:
@@ -357,23 +377,6 @@ def test_a_succession_holding_a_succession_is_decided_by_the_model() -> None:
     for inner in ("indicate", "fade_transform"):
         for first in ("fade_out", "indicate"):
             assert _stop_of(_nested(inner, first)) is None, (inner, first)
-
-
-_CLEAN_UP = r"takes the {name} off, and inside {group} at .* Manim cleans it up only when the play ends: "
-
-
-def _refused_at_clean_up(scene, name: str, group: str = "Succession"):
-    """`scene` refused by `Compiler._check_clean_ups`; returns the message."""
-    with pytest.raises(NotImplementedError, match=_CLEAN_UP.format(name=name, group=group)) as got:
-        scene.to_wire()
-    return str(got.value)
-
-
-def _three(fps: int = 30):
-    s = TL.Scene(fps=fps)
-    a, b, c = P.Square(), P.Circle(), P.Dot()
-    s.add(a, b, c)
-    return s, a, b, c
 
 
 def test_a_nested_successions_later_member_takes_its_source_off_at_its_own_set_up(pld_ir) -> None:
@@ -619,12 +622,16 @@ def test_a_member_a_succession_sets_up_only_in_its_finish_leaves_its_source_draw
     s.add(a, b)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=23 / 30), P.ReplacementTransform(a, t, run_time=1 / 30)))
     assert _stop_of(s) is None
+    assert "on frames 23 to 23" in _refused_at_clean_up(s, "Circle")
+    # `a`'s presence does not depend on what plays `b`: an Indicate in the FadeOut's place
+    s.timeline = TL.Sequential(P.Succession(P.Indicate(b, run_time=23 / 30),
+                                            P.ReplacementTransform(a, t, run_time=1 / 30)))
     wire = pld_ir.tmp / "m.wire"
     wire.write_bytes(A.wire(s, A.MODEL))
     built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pld_ir.tmp / "scene.pldn")],
                            capture_output=True, text=True)
     assert built.returncode == 0, built.stderr
-    assert len(pld_ir.entities(15)) == 2  # a, and b fading
+    assert len(pld_ir.entities(15)) == 2  # a, and b indicated
 
 
 def test_the_owners_table_classifies_introducers_and_removers_as_the_base_did() -> None:

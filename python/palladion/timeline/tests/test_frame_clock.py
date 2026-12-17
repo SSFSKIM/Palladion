@@ -3047,8 +3047,9 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
             f"runpy.run_path({str(rel)!r}, run_name='__main__')\n")
     out = subprocess.run([sys.executable, "-B", "-c", tree], cwd=root, capture_output=True, text=True, check=True)
     for line in out.stdout.splitlines():
-        name, digest = line[len("now "):].rsplit(": ", 1)
-        here[name] = digest
+        name, digest = line[len("now "):].split(": refused: ", 1) if ": refused: " in line else \
+            line[len("now "):].rsplit(": ", 1)
+        here[name] = ("refused: " + digest) if ": refused: " in line else digest
     # a remover before its Succession's last member, whose end differs from its clean-up with a frame between, is
     # refused on the default clock too (`Compiler._check_clean_ups`; C3's route 2, 2026-12-17): the base drew it
     # restored in between, where the release keeps the remover's end state
