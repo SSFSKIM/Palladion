@@ -603,8 +603,8 @@ fn accents_are_set_by_rule_12_on_tex_boxes() {
     // skew), a bold letter (no skew, its box holding its italic correction), two letters or
     // a letter and a space (boxes, no skew), the wide accents (cmex10's, and msbm10's over
     // a base wider than 2 em, set by msbm's own x-height, 0.462964 em), and an accented
-    // letter with a prime or a subscript; and the letter after a bold base, which starts
-    // where the base's box (with its italic correction) ends. Marks as in
+    // letter with a prime or a subscript; and what follows a bold base: a letter where the
+    // base's box (with its italic correction) ends, a subscript where its character does. Marks as in
     // radicals_are_set_by_rule_11_on_tex_boxes.
     assert_marks(&[
         (r"\hat{x}", 1e-3, &[
@@ -714,6 +714,22 @@ fn accents_are_set_by_rule_12_on_tex_boxes() {
             (r"\widehat{\mathbf{v}}", false, true, [0.028679, 0.575890, 0.594679, 0.757890]),
             (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
             (r"x", false, true, [0.651914, -0.011000, 1.149914, 0.442000]),
+        ]),
+        (r"\hat{\mathbf{v}}_i", 1e-3, &[
+            (r"\hat{\mathbf{v}}", false, true, [0.177456, 0.553890, 0.444456, 0.707890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+            (r"i", false, true, [0.639841, -0.156998, 0.851941, 0.314102]),
+        ]),
+        (r"\hat{\mathbf{v}}^2", 5e-5, &[
+            (r"\hat{\mathbf{v}}", false, true, [0.177456, 0.553890, 0.444456, 0.707890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+            (r"2", false, true, [0.667014, 0.412892, 0.976414, 0.877692]),
+        ]),
+        (r"\hat{\mathbf{v}}_i x", 1e-3, &[
+            (r"\hat{\mathbf{v}}", false, true, [0.177456, 0.553890, 0.444456, 0.707890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+            (r"i", false, true, [0.639841, -0.156998, 0.851941, 0.314102]),
+            (r"x", false, true, [0.968870, -0.011000, 1.466870, 0.442000]),
         ]),
     ]);
 }
