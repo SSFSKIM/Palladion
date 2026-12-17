@@ -201,3 +201,76 @@ def test_an_animation_that_asks_a_helper_group_records_only_its_own(monkeypatch)
     s.timeline = TL.Sequential(TL.Parallel(probe, fade))
     s.to_wire()
     assert set(seen[-1].changes_of) == {id(probe), id(fade)}, len(seen[-1].changes_of)
+
+
+def _nested_named(timeline, *added) -> list:
+    from palladion.timeline.cowrites import PlayComposedWarning
+
+    s = TL.Scene(fps=30)
+    s.add(*added)
+    s.timeline = timeline
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        s.to_wire()
+    return [w.message.text for w in got if isinstance(w.message, PlayComposedWarning)
+            and "at once in the play at" in w.message.text]
+
+
+def _custom():
+    from palladion import mobject as M
+    from palladion.core import Tracker
+    from palladion.rate import linear
+    from palladion.mobject.handle import family_nodes
+    from palladion.timeline.animation import Animation, Change
+
+    class Reach(Animation):
+        """Acts on a tracker of its own and writes another object's opacity: what it writes
+        is known only from its changes."""
+
+        def __init__(self, mob, target, **kw):
+            super().__init__(mob, rate_func=linear, **kw)
+            self.reached = family_nodes([target], "Reach")
+
+        def changes(self):
+            return [Change(n, "opacity", lambda p, cur: (p,)) for n in self.reached]
+
+    return M, Tracker, Reach
+
+
+def test_a_grouped_member_whose_changes_are_a_helper_groups_has_the_groups_whole_footprint() -> None:
+    """A member of a group returning a helper group's changes carries `by` naming the helper's
+    members, not its own: the record cannot attribute them, so every member of the group has
+    the group's whole footprint, and the overlap with a later FadeIn of what it writes warns."""
+    M, Tracker, Reach = _custom()
+
+    class Borrow(Reach):
+        def __init__(self, mob, helper, **kw):
+            super().__init__(mob, mob, **kw)
+            self.helper = helper
+
+        def changes(self):
+            return self.helper.changes()
+
+    sq = P.Square()
+    t, u = M.Mobject(Tracker(key="t")), M.Mobject(Tracker(key="u"))
+    helper = P.AnimationGroup(Reach(u, sq))
+    group = P.AnimationGroup(Borrow(t, helper))
+    named = _nested_named(TL.Sequential(TL.Parallel(group, P.FadeIn(sq)), TL.Wait(0.5)), sq, t, u)
+    assert len(named) == 1, named
+
+
+def test_a_group_that_rebuilds_its_changes_gives_its_members_its_whole_footprint() -> None:
+    """A group subclass that rebuilds its changes drops `by`: every member has the group's whole
+    footprint, and the overlap with a later FadeIn of what a member writes warns."""
+    from palladion.timeline.animation import Change
+
+    M, Tracker, Reach = _custom()
+
+    class Rebuilt(P.AnimationGroup):
+        def changes(self):
+            return [Change(c.node, c.prop, c.value, tween=c.tween, finish=c.finish) for c in super().changes()]
+
+    sq = P.Square()
+    t = M.Mobject(Tracker(key="t"))
+    named = _nested_named(TL.Sequential(TL.Parallel(Rebuilt(Reach(t, sq)), P.FadeIn(sq)), TL.Wait(0.5)), sq, t)
+    assert len(named) == 1, named

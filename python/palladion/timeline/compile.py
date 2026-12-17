@@ -1176,29 +1176,40 @@ class Compiler(PresenceMixin):
         """On the exact clock, the nodes `x.changes()` named where the compile asked it
         (`Animation.emit`, the remapped members of `emit_leaves`), before any filtering, for
         the nested co-write's footprint after the checks (`_cowrite_units`). A group's own
-        changes are split by the members each composes (`Change.by`, which only a group
-        sets, its members' at any depth), so each member's entry is exactly the nodes its
-        changes named, from the one call the compile made; a member that names none (a
-        morph, whose clips are its own) has an empty entry."""
+        changes are split by the members each composes (`Change.by`, which
+        `AnimationGroup.changes` sets to its members at any depth), so each member's entry is
+        exactly the nodes its changes named, from the one call the compile made; a member
+        that names none (a morph, whose clips are its own) has an empty entry. Where that
+        attribution cannot be trusted (C3's ruling of 2026-12-17: fail safe), every member
+        has the group's whole footprint, so any overlap among them is warned: a group, at any
+        depth, whose `changes` is not `AnimationGroup.changes` (one that rebuilds its
+        changes may drop `by`), a change without `by`, or a `by` naming what is not a member
+        (a member's change borrowed from a helper group)."""
         if self.frame_clock == "manim":
             return
-        self.changes_of[id(x)] = {id(c.node): c.node for c in changes}
+        whole = {id(c.node): c.node for c in changes}
+        self.changes_of[id(x)] = whole
         if not isinstance(x, AnimationGroup):
             return
         split: dict[int, dict] = {}
-        stack = list(x._played())
+        trusted = True
+        stack = [x]
         while stack:  # every member the group composes, at any depth (a Succession's are its own leaves)
-            m = stack.pop()
-            if isinstance(m, Succession):
-                continue
-            if isinstance(m, AnimationGroup):
-                stack.extend(m._played())
-            else:
-                split[id(m)] = {}
-        for c in changes:
+            g = stack.pop()
+            trusted = trusted and type(g).changes is AnimationGroup.changes
+            for m in g._played():
+                if isinstance(m, Succession):
+                    continue
+                if isinstance(m, AnimationGroup):
+                    stack.append(m)
+                else:
+                    split[id(m)] = {}
+        members = set(split)
+        trusted = trusted and all(c.by and all(id(m) in members for m in c.by) for c in changes)
+        for c in changes if trusted else ():
             for m in c.by:
-                split.setdefault(id(m), {})[id(c.node)] = c.node
-        self.changes_of.update(split)
+                split[id(m)][id(c.node)] = c.node
+        self.changes_of.update(split if trusted else {k: dict(whole) for k in split})
 
     def _cowrite_units(self, x, out: list, chain: tuple = (), written: bool = False) -> None:
         """Each leaf under `x` (a root child, a play): its footprint (`_footprint`) and the
