@@ -205,3 +205,42 @@ packets, raw staging, output clusters, mux references or verification.
 The driver independently reconstructs the peak with the pinned 64
 padding bytes per directly allocated packet. Retention stats are
 after the cut, not a substitute for the overlap peak.
+
+### Factorial results
+
+Assigned serial single-TU CPU guest, `nice -n18 bash
+cpp/media/tests/delivery/probe.sh --retire`, `cac78ff72` via
+`0ba4d55e0` (ledger only). **All eight closed candidates passed**
+the ordered packet check and the continuous and independent tight
+picture checks, including alpha. No engine, GPU, prior export or timer.
+
+| Layout | Join | Retire | Bank→ring copy bytes | Peak unique ring | Peak ring + join | Unique after cut at 24 | Unique after tail |
+|---|---|---|---:|---:|---:|---:|---:|
+| NV12 | Copy | No | 20,406,605 | 26,852,233 | 28,043,995 | 26,852,233 | 26,852,233 |
+| NV12 | Direct | No | 0 | 26,852,233 | 26,852,233 | 26,852,233 | 26,852,233 |
+| NV12 | Copy | Yes | 20,406,605 | 20,218,768 | 21,410,530 | 13,409,822 | 5,338,065 |
+| NV12 | Direct | Yes | 0 | 20,218,768 | 20,218,768 | 13,409,822 | 5,338,065 |
+| RGBA | Copy | No | 87,052,146 | 115,228,244 | 120,304,289 | 115,228,244 | 115,228,244 |
+| RGBA | Direct | No | 0 | 115,228,244 | 115,228,244 | 115,228,244 | 115,228,244 |
+| RGBA | Copy | Yes | 87,052,146 | 86,592,800 | 91,668,845 | 57,550,624 | 23,257,486 |
+| RGBA | Direct | Yes | 0 | 86,592,800 | 86,592,800 | 57,550,624 | 23,257,486 |
+
+The direct arm still **assembled** 20,406,605 / 87,052,146 bytes
+across the 18 sparse pictures. It avoided only the second full
+copy and the separately retained 1,191,762 / 5,076,045 byte buffer.
+Old/new overlap did not increase its peak above the largest retained
+ring on this fixture. That need not hold if the last reference to a
+large packet is overwritten. With retirement, the tail retained five
+packets; without it, 24. The d=4 mask did not clear the five new
+origins. A deliberately retired source failed at position 12 and an
+attempt to retire during the first cut also failed. Neither could
+finish. Whole process high water 470,452 KiB including controls.
+
+Each NV12 arm wrote 38,634,543 B and checked 38,634,025 B. Each RGBA
+arm wrote 166,660,548 B and checked 166,660,046 B. The fresh reference
+check read 38,633,691 / 166,659,744 B separately. Packet identity does
+not require identical Matroska bytes. None of this reduces required
+output I/O. Prefer direct assembly in a future crossing. Use retirement
+only with a validated lifetime rule: the synthetic peak reduction is
+**not** predicted on physics, which never retired a set early on the
+observed schedule.
