@@ -47,6 +47,13 @@ DeviceFacts factsFor(DeviceClass c) {
     f.timestamps = true;
     f.subgroupSize = 32;
     f.sampleCounts = 0b111;
+    // Every MsaaFacts fact at 1, 2 and 4 samples, at standard locations; a test clears one in a copy of these and makes
+    // its device with create(cls, facts, options).
+    f.msaa = {.targetDepth32Float = 0b111,
+              .sampledTargetRGBA16Float = 0b111,
+              .sampledTargetR32Uint = 0b111,
+              .sampledTargetDepth32Float = 0b111,
+              .standardSampleLocations = true};
     if (c == DeviceClass::AppleTile) {
         f.backend = Backend::Metal;
         f.adapter = "trace apple8";
@@ -646,8 +653,9 @@ std::vector<std::shared_ptr<Surface>> TraceDevice::surfaces(Format format, uint3
     return out;
 }
 
-std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket) {
-    return backend_->core->makeSurface(std::move(planes), std::move(label), ticket);
+std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket,
+                                              std::string* refusal) {
+    return backend_->core->makeSurface(std::move(planes), std::move(label), ticket, refusal);
 }
 
 std::vector<Serial> TraceDevice::submitted() const {
