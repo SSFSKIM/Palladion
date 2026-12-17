@@ -434,6 +434,7 @@ void run(int kind,int width){
     costs[0].show("direct");costs[1].show("stride");costs[2].show("hybrid");costs[3].show("flags");
     common.show("union");none.show("noCull");
 }
+#ifndef MIXED_RUNS
 int main(){
     check();
     for(int i=0;i<4;i++)assert(dx[i]==kSamplePos4[i].x*unit && dy[i]==kSamplePos4[i].y*unit);
@@ -444,3 +445,4 @@ int main(){
     run(1,960);
     cout<<"OK"<<endl;
 }
+#endif
