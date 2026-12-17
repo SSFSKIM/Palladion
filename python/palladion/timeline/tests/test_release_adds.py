@@ -33,6 +33,7 @@ import pytest
 
 import palladion as P
 from palladion import timeline as TL
+from palladion.ir.diagnostics import DiagnosticError
 
 RECORD = json.loads((Path(__file__).with_name("release_adds_manim.json")).read_text())
 FPS = 10
@@ -116,7 +117,7 @@ class FramesDiffer(AssertionError):
 # each sub-frame shape's known difference from the release (`test_the_short_plays_outcomes`): what
 # its strict xfail must raise, so that no other failure satisfies it
 SHORT_RAISES = {"no_frame_remover": ValueError, "replaced_then_short": BuildRefused,
-                "short_after_parallel": FramesDiffer, "short_then_remover": FramesDiffer}
+                "short_after_parallel": FramesDiffer, "short_then_remover": DiagnosticError}
 
 
 def _parity(names):
@@ -315,12 +316,16 @@ def test_the_short_plays_outcomes(pld_ir, needs_solver) -> None:
     """The four sub-frame shapes' outcomes (C3's ruling D: the tree's, as on trunk), pinned on
     their own before their strict xfails: `no_frame_remover` refuses in Python (its Indicate's
     subject never on screen, which the model would have brought on, L1); `replaced_then_short`
-    builds its wire and `pld-ir build` refuses it (AMBIGUOUS_PREDECESSOR); the other two build."""
+    builds its wire and `pld-ir build` refuses it (AMBIGUOUS_PREDECESSOR); `short_then_remover`'s
+    full-length FadeOut of z, never on screen but for the sub-frame fade, is refused by name
+    (PLAY_READD_UNKNOWN: Manim's play adds z back there, C3's I5); `short_after_parallel` builds."""
     with pytest.raises(ValueError, match="Indicate acts on Circle 'x', which is never on screen"):
         scene("no_frame_remover").to_wire()
     b = pld_ir.build(scene("replaced_then_short"))
     assert b.returncode != 0 and "AMBIGUOUS_PREDECESSOR" in b.stdout + b.stderr, (b.returncode, b.stderr)
-    for name in ("short_after_parallel", "short_then_remover"):
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        scene("short_then_remover").to_wire()
+    for name in ("short_after_parallel",):
         b = pld_ir.build(scene(name), name)
         assert b.returncode == 0, (name, b.stderr)
 
@@ -366,4 +371,7 @@ def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name) -> None:
     finally:
         LP._verdicts = real
     assert len(stops) == 1 and "authored duration is under one frame" in (stops[0].stop or ""), stops
+    if name == "short_then_remover":  # the tree draws no z in the full-length fade; Manim adds it back (I5)
+        assert default[:2] == ("DiagnosticError", "PLAY_READD_UNKNOWN") and isinstance(outcome(LP.TREE), bytes)
+        return
     assert default == outcome(LP.TREE)

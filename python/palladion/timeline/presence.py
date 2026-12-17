@@ -879,8 +879,23 @@ class PresenceMixin:
                         return item
             return None
 
-        # a removal by a play under one frame is no evidence of presence before it (C3, pending: AD14)
         sub_frame = {id(x) for x in self.__dict__.get("_sub_frame", ())}
+
+        def removed_before_on(nodes) -> bool:
+            """I5: whether a family never on screen is taken off by a play: a removal of a node,
+            but one by a play under one frame (`_sub_frame`, the tree's as on trunk) where no other
+            play acts on the family (C3's ruling: a later play of it is Manim's re-add)."""
+            ids = {id(n) for n in nodes}
+            removers = {id(source[id(e)][0]): source[id(e)][0] for n in nodes for e in real.get(id(n), ())
+                        if e[0] == "out"}
+            if not removers:
+                return False
+            if any(r not in sub_frame for r in removers):
+                return True
+            return any(id(a2) not in removers and any(id(n) in ids for h2 in hs2 for top in self._nodes_at(a2, h2)
+                                                      for n in _subtree(top))
+                       for a2, _, _, _, hs2, _ in asks) or \
+                any(id(source[id(e)][0]) not in removers for n in nodes for e in real.get(id(n), ()))
 
         def taken(h) -> bool:
             """Whether a scene.remove before the timeline took off `h` or a handle of its family."""
@@ -903,8 +918,7 @@ class PresenceMixin:
                 off = [n for n in nodes if not proved_on(n, probe) and not brought(n, a)]
                 if not off:
                     continue  # on screen (a tracker has no presence)
-                if not any(id(n) in ever_on or any(e[0] == "out" and id(source[id(e)][0]) not in sub_frame
-                                                   for e in real.get(id(n), ())) for n in nodes) and not taken(h):
+                if not any(id(n) in ever_on for n in nodes) and not taken(h) and not removed_before_on(nodes):
                     continue  # never on, never taken off: the play brings it on as its subject (Manim's add)
 
                 subject = _name(tops[0]) if len(tops) == 1 else \

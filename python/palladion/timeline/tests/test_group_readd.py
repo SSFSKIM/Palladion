@@ -573,6 +573,12 @@ def test_a_family_only_ever_removed_is_refused() -> None:
     x = P.Square(key="x")
     _readd_refused([P.FadeOut(x), P.Indicate(x)], why="is not on screen before the play")
     x = P.Square(key="x")
+    _readd_refused([P.FadeOut(x)], why="is not on screen before the play")  # a full-length fade alone
+    # a remover under one frame, then a later play of x, which Manim's play adds back
+    for later in ([P.Indicate], [lambda x: TL.Wait(1), P.Indicate]):
+        x = P.Square(key="x")
+        _readd_refused([P.FadeOut(x, run_time=0.05), *(f(x) for f in later)], why="is not on screen before the play")
+    x = P.Square(key="x")
     s = TL.Scene(fps=30)
     z = P.Dot(key="Z").set_opacity(0)
     s.add(x, z)
