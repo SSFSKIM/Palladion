@@ -18,7 +18,7 @@ HASH
 b6b1df00d018c6dfdd33995412ade118e597882780958c1c165e876e8a769f74  physics-edit.pldn
 HASH
         ;;
-      "") sha256sum -c - <<'HASH'
+      ""|illustration) sha256sum -c - <<'HASH'
 79abeeb24f49aa8bfb8c8f32eaebe730813ed6268615728bd19c45548ef06367  illustration.pldn
 cafb06293469c89429c8606818669d49b97a25572ae9e4f23435126a62c05a8e  illustration-edit.pldn
 HASH

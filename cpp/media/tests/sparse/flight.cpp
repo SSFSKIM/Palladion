@@ -31,6 +31,11 @@ struct Clip {
 };
 Clip selection() {
     const auto* select=std::getenv("PQ_SCREEN");
+    if (select && std::string_view(select)=="illustration") {
+        if (!std::getenv("PQ_HOLDS") || std::getenv("PQ_FULL_FLIGHT"))
+            throw std::invalid_argument("illustration screen requires held cold trial");
+        select=nullptr;
+    }
     if (!select) return {"illustration",360,60,174,181,270,
         "1ee5d40ec5e0bff2488436925046a3c126f498c0a86adb64ffc7c66dd8eef4a2",
         "4a0fc0417c68769666d88ee6d0612c4566fae7a490ed5d9eb17c66706c6eb228"};
@@ -250,17 +255,26 @@ struct WorkerFilm : FilmIO {
         constexpr U depth=automatic?4:1;
         const bool motion=clip.name=="physics";
         const bool holds=automatic && !motion;
+        const bool fast=clip.name=="illustration";
         // The motion clip starts with an empty ring. After four dense
         // parts, a clean part supplies a later sparse one across wrap.
-        const std::vector<U> expectedSlots=motion
-            ? std::vector<U>{225,225,225,225,0,22,24,26,28,28}
-            : holds ? std::vector<U>{225,4,1,0,0,3,4,4}
-                    : std::vector<U>{225,5,6};
+        struct Expected {
+            std::vector<U> slots;
+            U rate, frames, repeats, reused, cells, staged, groups;
+            std::vector<U> recoveries;
+        };
+        const Expected expected=[&]() -> Expected {
+            if (fast) return {{225,19,19,0},60,22,12,8,56808,51336,48,{}};
+            if (motion) return {{225,225,225,225,0,22,24,26,28,28},30,60,0,0,222048,222048,120,{}};
+            if (holds) return {{225,4,1,0,0,3,4,4},30,48,23,9,52056,51372,42,{60,78}};
+            return {{225,5,6},30,18,0,0,50976,50976,30,{}};
+        }();
         const auto path=dir/(clip.name+".pldn");
         const auto dest=root/"pending.mkv";
         const auto budget=d.frameBudget().used();
-        ASSERT_EQ(clip.rate,30u);
-        ASSERT_EQ(n,expectedSlots.size()*cut);
+        ASSERT_EQ(clip.rate,expected.rate);
+        ASSERT_EQ(n,expected.frames);
+        ASSERT_EQ((n+cut-1)/cut,expected.slots.size());
         PQLag* raw=nullptr;
         const int rc=kernels ? pq_lag_new_depth(&raw,dest.c_str(),225,rgb,46,n,depth) : 0;
         std::unique_ptr<PQLag,decltype(&pq_lag_drop)> job(raw,pq_lag_drop);
@@ -336,10 +350,10 @@ struct WorkerFilm : FilmIO {
                 }
                 const auto& [ids,screen,source]=order;
                 const int mode=!back?PQ_LAG_FULL:ids.empty()?PQ_LAG_CLEAN:PQ_LAG_SPARSE;
-                ASSERT_EQ(back,expectedSlots.at(part)==225?0u:motion?4u:1u) << base;
+                ASSERT_EQ(back,expected.slots.at(part)==225?0u:motion?4u:1u) << base;
                 std::cout << "opening=" << first+base << " proposed=" << hint.back
                           << " used=" << back << " active=" << ids.size() << "\n";
-                ASSERT_EQ(mode==PQ_LAG_FULL?225u:ids.size(),expectedSlots.at(base/cut)) << base;
+                ASSERT_EQ(mode==PQ_LAG_FULL?225u:ids.size(),expected.slots.at(base/cut)) << base;
                 for (U k=0;k<cut;++k) {
                     auto& f=frames[k];
                     // Only the immediately preceding readback can be staged.
@@ -413,23 +427,23 @@ struct WorkerFilm : FilmIO {
         d.wait(d.mark());
         ASSERT_EQ(d.frameBudget().used(),budget);
         if (holds) {
-            ASSERT_EQ(repeats,23u);
-            ASSERT_EQ(reused,9u);
-            ASSERT_EQ(recovered,(std::vector<U>{60,78}));
-            ASSERT_EQ(codec,52056u*(rgb?1024u:384u));
+            ASSERT_EQ(repeats,expected.repeats);
+            ASSERT_EQ(reused,expected.reused);
+            ASSERT_EQ(recovered,expected.recoveries);
             std::cout << "staged=" << reused << " recoveries=" << recovered.size()
                       << " codec=" << codec << " workspace=" << live.workspace_peak << "\n";
         } else {
             ASSERT_EQ(repeats,0u);
         }
-        ASSERT_EQ(readback,(motion?222048u:holds?51372u:50976u)*(rgb?1024u:384u));
+        ASSERT_EQ(codec,expected.cells*(rgb?1024u:384u));
+        ASSERT_EQ(readback,expected.staged*(rgb?1024u:384u));
         std::cout << "cold 225-grid " << clip.name << " positions=" << n << " readback=" << readback << std::endl;
         if (!kernels) return;
         ASSERT_EQ(pq_lag_finish(job.get(),&totals),0);
         job.reset();
         ASSERT_EQ(densePackets,motion?24u:6u);
         ASSERT_GT(copied,0u);
-        ASSERT_EQ(groups,motion?120u:holds?42u:30u);
+        ASSERT_EQ(groups,expected.groups);
         Package oracle(path,clip);
         Raw truth;
         for (U i=0;i<n;++i) {
@@ -441,7 +455,7 @@ struct WorkerFilm : FilmIO {
         Digest digest{};
         ASSERT_EQ(truth.size(),n*32);
         ASSERT_EQ(pq_check_positions(dest.c_str(),rgb,truth.data(),digest.data(),n),0);
-        ASSERT_NO_FATAL_FAILURE(verify_info(dest.string(),width,height,30,n,rgb));
+        ASSERT_NO_FATAL_FAILURE(verify_info(dest.string(),width,height,expected.rate,n,rgb));
         const auto full=root/"dense.mkv";
         ASSERT_NO_FATAL_FAILURE(full_encode(dest,full,225));
         Files actual,ref;
@@ -1134,14 +1148,19 @@ TEST(JoinedFile, Flight) {
         const bool lag=std::getenv("PQ_LAG");
         const bool motion=lag && clip.name=="physics";
         const bool holds=std::getenv("PQ_HOLDS")!=nullptr;
+        const bool fast=holds && clip.name=="illustration";
         if (holds) {
-            ASSERT_TRUE(lag && clip.name=="recap");
+            ASSERT_TRUE(lag && std::getenv("PQ_SCREEN") && (clip.name=="recap" || fast));
         }
-        WorkerFilm test(*d,clip,motion?144u:holds?48u:lag?12u:clip.start,motion?60u:holds?48u:18u,
-                        std::getenv("PQ_WORKER_CUT")?12u:cut);
+        U start=clip.start, positions=18;
+        if (motion) { start=144; positions=60; }
+        else if (fast) { start=306; positions=22; }
+        else if (holds) { start=48; positions=48; }
+        else if (lag) start=12;
+        WorkerFilm test(*d,clip,start,positions,std::getenv("PQ_WORKER_CUT")?12u:cut);
         if (lag) {
 #ifdef PLD_PRIVATE_BOUND
-            ASSERT_TRUE(motion || clip.name=="recap");
+            ASSERT_TRUE(motion || fast || clip.name=="recap");
             ASSERT_FALSE(ir::self_check());
             if (motion || holds) {
                 ASSERT_NO_FATAL_FAILURE(test.cold<direct_rows::ColourOnly>(dir));
