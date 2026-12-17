@@ -266,8 +266,13 @@ struct WorkerFilm : FilmIO {
         std::unique_ptr<PQLag,decltype(&pq_lag_drop)> job(raw,pq_lag_drop);
         ASSERT_EQ(rc,0);
         PQLagTotals totals{};
-        U densePackets=0,groups=0;
-        B copied=0, replaced=0, readback=0;
+        PQLagLive live{};
+        if (kernels && holds) {
+            ASSERT_EQ(pq_lag_direct(job.get()),0);
+        }
+        U densePackets=0,groups=0,repeats=0,reused=0;
+        std::vector<U> recovered;
+        B copied=0, replaced=0, readback=0, codec=0;
         {
             ir::Diagnostics diag;
             auto opened=scene::OpenedScene::open_file(path,diag);
@@ -285,6 +290,9 @@ struct WorkerFilm : FilmIO {
             std::vector<Keys> hints(depth);
             Charges bill;
             std::optional<ir::Hash> previous;
+            Held held;
+            int previousMode=-1;
+            std::vector<U> previousIds;
             for (U base=0;base<n;base+=cut) {
                 std::array<std::shared_ptr<const scene::FrameDescription>,cut> frames;
                 std::array<std::optional<Revision>,cut> batch;
@@ -298,8 +306,6 @@ struct WorkerFilm : FilmIO {
                     auto& f=frames[k];
                     f=worker.describe(first+base+k,1,diag);
                     ASSERT_TRUE(f);
-                    if (previous) ASSERT_NE(*previous,f->digest) << "hold needs a staged baseline";
-                    previous=f->digest;
                 }
                 direct_rows::OpeningHint hint;
                 if constexpr (automatic) hint.choose(Reader(*frames.front()),part,hints);
@@ -336,15 +342,28 @@ struct WorkerFilm : FilmIO {
                 ASSERT_EQ(mode==PQ_LAG_FULL?225u:ids.size(),expectedSlots.at(base/cut)) << base;
                 for (U k=0;k<cut;++k) {
                     auto& f=frames[k];
-                    Held held;
+                    // Only the immediately preceding readback can be staged.
+                    // Same byte count is insufficient: the ordered cells must
+                    // agree. Even on a hit the codec consumes the next phase.
+                    const bool repeat=previous && *previous==f->digest;
+                    const bool reuse=repeat && held && (k || (previousMode==mode && previousIds==ids));
+                    if (repeat) ++repeats;
+                    if (reuse) ++reused;
+                    else {
+                        held.reset();
+                        if (repeat && mode!=PQ_LAG_CLEAN) recovered.push_back(first+base+k);
+                    }
+                    previous=f->digest;
                     if (back) next.bg[k]=donor.bg[k]; // witness matched the entire view
                     if (!back) {
                         Input input(scene::to_snapshot(*f),get);
                         ASSERT_TRUE(next.book->add(k,Reader(*f),f->digest,input.frame.list,bill));
                         next.bg[k]=input.bg;
-                        auto s=pq::fresh(builder,input.frame.list);
-                        ASSERT_NO_FATAL_FAILURE(read_picture(d,s,held,next.bg[k],rgb));
-                    } else if (!ids.empty()) {
+                        if (!reuse) {
+                            auto s=pq::fresh(builder,input.frame.list);
+                            ASSERT_NO_FATAL_FAILURE(read_picture(d,s,held,next.bg[k],rgb));
+                        }
+                    } else if (!ids.empty() && !reuse) {
                         auto& r=*batch[k];
                         donor.book->widen(Reader(*f),get,r,grid,bill);
                         Rows rows;
@@ -355,7 +374,8 @@ struct WorkerFilm : FilmIO {
                     next.keys[k]=f->digest;
                     auto bytes=held?held->bytes().size():0;
                     ASSERT_EQ(bytes,back?screen.size()*(rgb?1024:384):frameBytes);
-                    readback+=bytes;
+                    codec+=bytes;
+                    if (!reuse) readback+=bytes;
                     if (kernels) {
                         PQLagRow row{};
                         auto data=held?reinterpret_cast<const uint8_t*>(held->bytes().data()):nullptr;
@@ -371,10 +391,37 @@ struct WorkerFilm : FilmIO {
                 // final phase has consumed its history.
                 ring[part%depth]=std::move(next);
                 hints[part%depth]=std::move(hint.signature);
+                previousMode=mode;
+                previousIds=std::move(order.ids);
+                if (holds) {
+                    // Do not drop the just-written generation on a full wrap.
+                    // Keep the small hints to reproduce the original scoring.
+                    for (auto& old:ring)
+                        if (old.book && old.number<part && (hint.dominated & (1u<<(part-old.number-1))))
+                            old.book.reset();
+                    const auto books=std::count_if(ring.begin(),ring.end(),
+                                                   [](const Part& p) { return bool(p.book); });
+                    ASSERT_EQ(books,1);
+                    if (kernels) {
+                        ASSERT_EQ(pq_lag_retire(job.get(),base,hint.dominated,&live),0);
+                        ASSERT_EQ(live.packets,books*cut);
+                        ASSERT_EQ(live.copy_bytes,0);
+                    }
+                }
             }
         }
         d.wait(d.mark());
         ASSERT_EQ(d.frameBudget().used(),budget);
+        if (holds) {
+            ASSERT_EQ(repeats,23u);
+            ASSERT_EQ(reused,9u);
+            ASSERT_EQ(recovered,(std::vector<U>{60,78}));
+            ASSERT_EQ(codec,52056u*(rgb?1024u:384u));
+            std::cout << "staged=" << reused << " recoveries=" << recovered.size()
+                      << " codec=" << codec << " workspace=" << live.workspace_peak << "\n";
+        } else {
+            ASSERT_EQ(repeats,0u);
+        }
         ASSERT_EQ(readback,(motion?222048u:holds?51372u:50976u)*(rgb?1024u:384u));
         std::cout << "cold 225-grid " << clip.name << " positions=" << n << " readback=" << readback << std::endl;
         if (!kernels) return;
@@ -1084,7 +1131,9 @@ TEST(JoinedFile, Flight) {
         const bool lag=std::getenv("PQ_LAG");
         const bool motion=lag && clip.name=="physics";
         const bool holds=std::getenv("PQ_HOLDS")!=nullptr;
-        if (holds) ASSERT_TRUE(lag && clip.name=="recap");
+        if (holds) {
+            ASSERT_TRUE(lag && clip.name=="recap");
+        }
         WorkerFilm test(*d,clip,motion?144u:holds?48u:lag?12u:clip.start,motion?60u:holds?48u:18u,
                         std::getenv("PQ_WORKER_CUT")?12u:cut);
         if (lag) {
