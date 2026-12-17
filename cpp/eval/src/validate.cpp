@@ -553,6 +553,20 @@ bool redraw_slots(const schema::ScenePackage& pkg, ir::Diagnostics& d, const Pac
         refuse(i, name + "Path2D" + op + "it sets " + std::string(property_info(p->id())->name) + " (its base is not " +
                       shortest(unset) + ")" + kFloor);
       }
+    // Its Choice base: a Constant, an integer from 0 (none) to the number of its alternates (an
+    // expression is refused: failing closed, as nothing at every boundary evaluates one).
+    if (const auto* props = n.properties())
+      for (const schema::Property* p : *props) {
+        if (p->id() != schema::PropertyId::Choice) continue;
+        const std::uint32_t alternates = alts ? alts->size() : 0;
+        const schema::Constant* c = p->value_as_Constant();
+        const bool one = c && c->values() && c->values()->size() == 1;
+        if (one && slot_value(c->values()->Get(0), alternates)) continue;
+        const std::string what =
+            one ? "is " + shortest(c->values()->Get(0)) + ", which selects no alternate" : std::string("is not a constant");
+        refuse(i, name + "Choice base " + what + ": it is an integer from 0 (none) to " + std::to_string(alternates) +
+                      ", the number of its alternates; a StepClip selects one per frame" + kFloor);
+      }
   }
   // Their tracks: no path operation or warp; on Choice, StepClips only.
   for (std::uint32_t t = 0; tracks && t < tracks->size(); ++t) {
@@ -1760,8 +1774,8 @@ bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::spa
   for (std::uint32_t i = 0; i < nodes->size(); ++i) {
     const schema::Node& n = *nodes->Get(i);
     const schema::Glyph* g = n.kind_as_Glyph();
-    const bool slot = is_slot(n);
-    if (g == nullptr && !slot) continue;
+    if (g == nullptr) continue;  // a redraw slot's base is check_redraw_slots'
+
     const schema::Property* base = nullptr;
     if (const auto* props = n.properties())
       for (const schema::Property* p : *props)
@@ -1780,31 +1794,6 @@ bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::spa
     }
     Context ctx;
     ctx.node = i;
-    if (slot) {
-      // A redraw slot's base (C3's redraw floor; package.fbs PathChoice): an integer from 0 (none) to the
-      // number of its alternates, a constant validation evaluates; refused otherwise (fails closed).
-      const std::uint32_t alternates = slot_alternates(n);
-      std::optional<double> v = base ? std::nullopt : std::optional<double>(0.0);
-      if (const schema::Constant* c = base ? base->value_as_Constant() : nullptr; c && c->values()) {
-        if (c->values()->size() == 1) v = c->values()->Get(0);
-      } else if (base && outputs.size() == 1 && valid && !inputs && !(outputs[0] < facts.size() && facts[outputs[0]].has_time)) {
-        if (!constants) {
-          if (resources) bound = package_graph(pkg, *resources);
-          constants.emplace(pkg, resources ? bound : graph);
-        }
-        if (auto x = constants->value(outputs)) v = (*x)[0];
-      }
-      if (v && slot_value(*v, alternates)) continue;
-      const std::string what = v ? "is " + shortest(*v) + ", which selects no alternate"
-                                 : std::string("is not a constant validation evaluates");
-      locate(d.add(ir::code("PACKAGE_INVALID"),
-                   node_named(*comp, i) + ": a redraw slot's Choice base " + what +
-                       ": it is an integer from 0 (none) to " + std::to_string(alternates) +
-                       ", the number of its alternates; a StepClip selects one per frame (C3's redraw floor)"),
-             pkg, ctx);
-      ok = false;
-      continue;
-    }
     auto invalid = [&](const std::string& why) {
       locate(d.add(ir::code("PACKAGE_INVALID"), "node " + std::to_string(i) + " (Glyph): " + why + " (C3 AD9)"), pkg,
              ctx);

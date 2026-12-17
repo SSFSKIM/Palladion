@@ -1434,6 +1434,13 @@ struct SlotPkg : StepPkg {
     pkg->composition->nodes[1]->kind.Set(std::move(path));
   }
   S::ClipT& clip(std::uint32_t t = 0) { return *pkg->composition->tracks[t]->clips[0]; }
+  /// Node `n`'s `id` set to the Constant `v`.
+  void set(std::uint32_t n, S::PropertyId id, double v) {
+    auto prop = std::make_unique<S::PropertyT>();
+    prop->id = id;
+    prop->value = constant(v);
+    pkg->composition->nodes[n]->properties.push_back(std::move(prop));
+  }
 };
 
 TEST(RedrawFloor, ASlotWithAChoiceStepValidates) {
@@ -1441,7 +1448,7 @@ TEST(RedrawFloor, ASlotWithAChoiceStepValidates) {
   for (const S::SampleMode mode : {S::SampleMode::Mix, S::SampleMode::Hold})
     for (const double base : {0.0, 1.0, 3.0}) {
       SlotPkg p;
-      p.base_of(1, S::PropertyId::Choice, p.b.constant(base));
+      p.set(1, S::PropertyId::Choice, base);
       p.step(S::PropertyId::Choice, {p.b.param(1) + 1.0});
       p.clip().content.AsStepClip()->sample_mode = mode;
       p.base_of(2, S::PropertyId::Opacity, p.read(1, S::PropertyId::Choice));
@@ -1571,22 +1578,17 @@ TEST(RedrawFloor, AChoiceBaseThatIsNotAnIntegerFromZeroToTheAlternatesIsRefused)
                            "one per frame (C3's redraw floor)";
   for (const double v : {0.5, 4.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
     SlotPkg p;
-    p.base_of(1, S::PropertyId::Choice, p.b.constant(v));
+    p.set(1, S::PropertyId::Choice, v);
     EXPECT_EQ(refusal(p.validate()),
               "N (node 1): a redraw slot's Choice base is " + (std::isnan(v) ? std::string("nan") : [&] {
                 char out[32];
                 return std::string(out, std::to_chars(out, out + sizeof out, v).ptr);
               }()) + ", which selects no alternate" + tail);
   }
-  {  // a constant expression is evaluated
+  for (const bool varies : {false, true}) {  // an expression, even a constant one, is refused (fails closed)
     SlotPkg p;
-    p.base_of(1, S::PropertyId::Choice, p.b.constant(1.0) + 1.0);
-    EXPECT_TRUE(p.validate().items().empty()) << all(p.validate());
-  }
-  {  // one that varies is not a constant (fails closed)
-    SlotPkg p;
-    p.base_of(1, S::PropertyId::Choice, floor(p.b.time()));
-    EXPECT_EQ(refusal(p.validate()), "N (node 1): a redraw slot's Choice base is not a constant validation evaluates" + tail);
+    p.base_of(1, S::PropertyId::Choice, varies ? floor(p.b.time()) : p.b.constant(1.0) + 1.0);
+    EXPECT_EQ(refusal(p.validate()), "N (node 1): a redraw slot's Choice base is not a constant" + tail);
   }
 }
 

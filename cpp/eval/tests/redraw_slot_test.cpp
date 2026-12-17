@@ -307,7 +307,8 @@ TEST(RedrawSlot, AtTheIdentityPlaceItDrawsAndReadsAsTheSamePathResource) {
       EXPECT_EQ(std::bit_cast<std::uint64_t>(sc.reads[r]), std::bit_cast<std::uint64_t>(sc.reads[half + r])) << r;
     }
     for (const std::uint32_t steps : {1u, 8u}) {
-      for (const auto& d : step_draws(snapshot_of(*e, f, steps))) {
+      const auto snap = snapshot_of(*e, f, steps);  // held while its draws are read
+      for (const auto& d : step_draws(snap)) {
         ASSERT_EQ(d.size(), 4u);  // a's fill and stroke, then the slot's (node order)
         for (std::size_t k = 0; k < 2; ++k) EXPECT_EQ(draw_bytes(*d[k]), draw_bytes(*d[2 + k])) << steps << " " << k;
       }
@@ -387,7 +388,8 @@ TEST(RedrawSlot, AHeldPoseIsOnePerFrameAtAnyShutterStepCount) {
       EXPECT_EQ(at.nodes[n].geometry.kind, start.nodes[n].geometry.kind);
       EXPECT_EQ(at.nodes[n].geometry.path.get(), start.nodes[n].geometry.path.get());
     }
-    const auto one = draws(snapshot_of(*e, f, 1)), eight = draws(snapshot_of(*e, f, 8));
+    const auto one_bytes = snapshot_of(*e, f, 1), eight_bytes = snapshot_of(*e, f, 8);  // held while read
+    const auto one = draws(one_bytes), eight = draws(eight_bytes);
     ASSERT_FALSE(one.empty());
     ASSERT_EQ(eight.size() % one.size(), 0u);
     for (std::size_t k = 0; k < eight.size(); ++k)
@@ -482,6 +484,18 @@ TEST(RedrawSlot, WhatTheResourcesShowIsRefusedAtBuildAndAtLoad) {
             ", which selects no alternate: a redraw slot's Choice sample is an integer from 0 (none) to 3, the number "
             "of its alternates (C3's redraw floor)");
   }
+}
+
+TEST(RedrawSlot, AChoiceBaseALaterStageWritesIsCheckedAtEveryBoundary) {
+  Package s;
+  s.t().root = s.frames(2);
+  const auto n = slot(s, 0, {triangle()}, {kIdentity});
+  s.base(n, P::Choice, constant({1}));
+  expect_refused_after_validation(
+      s, [&](ir::PackageBuild& pb) { pb.object().composition->nodes[n]->properties[0]->value = constant({2}); },
+      "PACKAGE_INVALID: Slot (node 1): a redraw slot's Choice base is 2, which selects no alternate: it is an "
+      "integer from 0 (none) to 1, the number of its alternates; a StepClip selects one per frame (C3's redraw "
+      "floor)");
 }
 
 TEST(RedrawSlot, APointsScanIsMadeOncePerResourceHashInAProcess) {
