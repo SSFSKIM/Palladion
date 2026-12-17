@@ -26,6 +26,8 @@ for the same reuse:
   separates these from actual RGB changes and includes a 4×4 lone-edge
   coverage census for the 2D lane. [Ranked masks](ranked.md) improve
   isolated lines but can introduce holes at geometrically exact seams.
+  [Joint area](joint.md) separates opacity from geometry and tests
+  an alternative against independent clipping and layer splitting.
 
 * [Strict winding compiler](winding.md) — an end-to-end alternative using
   [the sample lattice](lattice.md) to emit a sparse derivative instead of
