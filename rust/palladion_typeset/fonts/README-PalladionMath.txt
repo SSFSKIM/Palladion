@@ -118,7 +118,37 @@ its METAFONT sources.
      same region as before; an assembly drawn as one path, its parts
      overlapping where they join, now fills the union of its parts under the
      non-zero rule instead of leaving the overlaps empty.
-  9. The font is renamed, as the GUST Font License requests: family
+  9. 36 glyphs are added for commands that classic LaTeX sets as characters
+     of their own where New Computer Modern has none of that design or
+     metric, so that the library no longer draws them with another
+     command's glyph. Each has the TeX character's width (CHARWD) as its
+     advance and the ink box of its Type 1 outline (TeX Live 2026's
+     msam10, msbm10 and cmex10, read with fontTools), drawn with the
+     New Computer Modern glyph of the nearest design mapped onto that box:
+       - 18 symbols, at private-use code points U+EB00-U+EB11: \nleqq
+         \ngeqq \nleqslant \ngeqslant \nsubseteqq \nsupseteqq (msbm10's
+         slashed negations, drawn from uni2266_slash and its kin),
+         \varsubsetneq \varsupsetneq \varsubsetneqq \varsupsetneqq
+         (uni228A.alt ...), \preccurlyeq \succcurlyeq (uni227C uni227D),
+         \smallsmile (uni2323), \varpropto (proportional), \thicksim
+         (similar), \thickapprox (approxequal), \varnothing (emptyset.alt)
+         and \hslash (uni210F);
+       - the sizes of / and \backslash that TeX chooses between (cmex10's
+         \big to \Bigg: 1.2, 1.8, 2.4 and 3.0 em), each centred on the
+         axis as TeX centres it; with the text-size glyph they replace the
+         two delimiters' variant lists, as change 4 cuts the others';
+       - the wide hats and tildes: cmex10's three of each, and the two of
+         msbm10 that amsfonts.sty's \widehat and \widetilde take over a
+         base wider than 2 em, the narrowest at U+EB12 and U+EB13 with the
+         others as its size variants. TeX takes the widest of a chain that
+         is no wider than the base and Typst the first variant whose
+         measurement reaches its target, so each is measured at the last
+         1/1000 em below the next one's TFM width (a width a sliver over a
+         whole unit, as 1.000003 em, counting as that unit, as two digits of
+         0.500002 em reach it in TeX), cmex10's widest at 2 em, and the last
+         at its own.
+     The accents' attachments are the centre of their width.
+ 10. The font is renamed, as the GUST Font License requests: family
      "Palladion Math", PostScript name "PalladionMath-Regular", file name
      PalladionMath-Regular.otf (name table records 1-6, 16, 17 and the CFF
      names; none of them names the original or its source, which the

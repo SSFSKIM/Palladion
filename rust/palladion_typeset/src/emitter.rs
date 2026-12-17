@@ -1611,6 +1611,18 @@ impl Converter {
             f.write_str(close)?;
             return Ok(());
         }
+        // LaTeX's math accents: Typst's accent at TeX's size, written at the call site so
+        // the accent keeps the command's span (a definition in mitex's specification would
+        // give it the definition's, shared by every use of the command)
+        if matches!(self.mode, LaTeXMode::Math) && args.len() == 1 {
+            if let Some((_, accent, size)) = TEX_ACCENTS.iter().find(|(n, ..)| *n == name) {
+                f.write_str("pldnaccent(")?;
+                self.convert(f, args[0].clone(), spec)?;
+                trim_end(f);
+                write!(f, ", #\"{accent}\", size: #({size}))")?;
+                return Ok(());
+            }
+        }
         // normal command
         write!(f, "{}", typst_name)?;
 
@@ -2565,7 +2577,30 @@ fn trim_end(f: &mut Out) {
     }
 }
 
-/// The class Typst would infer for a command's symbol: its shorthand or `sym` character.
+/// LaTeX's math accents: the command, the accent character and its size relative to the
+/// base. fontmath.ltx's are characters of cmr and cmmi, which no larger size follows, so
+/// they keep their size over a base of any width (Typst would stretch them to it).
+/// \widehat and \widetilde are Palladion Math's TeX sizes (fonts/README-PalladionMath.txt,
+/// change 9), asked for at the base's width without Typst's 0.5 em short fall, which the
+/// face's measurements make TeX's choice.
+const TEX_ACCENTS: &[(&str, &str, &str)] = &[
+    ("grave", "\\u{300}", "0%"),
+    ("acute", "\\u{301}", "0%"),
+    ("hat", "\\u{302}", "0%"),
+    ("tilde", "\\u{303}", "0%"),
+    ("bar", "\\u{304}", "0%"),
+    ("breve", "\\u{306}", "0%"),
+    ("dot", "\\u{307}", "0%"),
+    ("ddot", "\\u{308}", "0%"),
+    ("check", "\\u{30C}", "0%"),
+    ("vec", "\\u{20D7}", "0%"),
+    ("widehat", "\\u{EB12}", "100% + 0.5em"),
+    ("widetilde", "\\u{EB13}", "100% + 0.5em"),
+];
+
+/// The class Typst would infer for a command's symbol: its shorthand or `sym` character,
+/// or the private-use character of a glyph of Palladion Math's own (ordinary to Typst,
+/// so that a relation among them is given its class).
 fn sym_char(name: &str) -> Option<char> {
     let alias = crate::spec::spec()
         .get_cmd(name)
@@ -2573,6 +2608,10 @@ fn sym_char(name: &str) -> Option<char> {
         .unwrap_or(name);
     if let Some((_, c)) = typst::syntax::ast::MathShorthand::LIST.iter().find(|(k, _)| *k == alias) {
         return Some(*c);
+    }
+    let mut chars = alias.chars();
+    if let (Some(c @ '\u{E000}'..='\u{F8FF}'), None) = (chars.next(), chars.next()) {
+        return Some(c);
     }
     let s = typst_sym_char_raw(alias)?;
     let mut it = s.chars();
