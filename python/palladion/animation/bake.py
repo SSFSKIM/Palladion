@@ -226,8 +226,9 @@ class _Compiled:
         self.order = _preorder(core.root)
         self._nodes = {id(n): n for n in self.order}
         self._parents = {id(n): n.parent for n in self.order}
-        self._bases = {id(n): dict(n._props) for n in self.order}
+        self._bases = {id(n): n.stated_properties() for n in self.order}  # each as stored, by name
         self._placed_clips: dict = {}  # (id(node), prop) -> [(frames, or a clip's refusal to be placed, clip, origin)]
+        self._items: dict = {}  # id(clip) -> the timeline item whose write it is (`_clip_item`), or None
         self._facts: dict = {}
         self._animated: set = set()
         self.placed = compiler is not None  # a compile that never reached the bake's emit (no bake) places none
@@ -237,6 +238,7 @@ class _Compiled:
             for c in n.clips():
                 frames, origin = _placed(compiler, core, c, n)
                 self._placed_clips.setdefault((id(n), c.prop.name), []).append((frames, c, origin))
+                self._items[id(c)] = _clip_item(compiler, core, c)
         for (nid, prop), clips in self._placed_clips.items():
             n = self._nodes[nid]
             clips[:] = [(frames, _merged(compiler, c, n, frames), origin) for frames, c, origin in clips]
@@ -256,9 +258,16 @@ class _Compiled:
             from palladion.core.nodes import UNSET
 
             pid = node._prop(prop).pid
-            got = self._facts[key] = _fact_of(self._bases[id(node)].get(pid, UNSET[pid]),
+            got = self._facts[key] = _fact_of(self._bases[id(node)].get(prop, UNSET[pid]),
                                               tuple(self._placed_clips.get(key, ())))
         return got
+
+    def item(self, clip):
+        """The timeline item whose write `clip` (one of `fact`'s) is, else None; None for a merged
+        write (`_Merged`), which is several."""
+        if isinstance(clip, _Merged):
+            return None
+        return self._items.get(id(clip))
 
     def parent(self, node):
         """`node`'s parent in the tree the compile emits (presence and the camera's view group may
@@ -304,6 +313,24 @@ def _placed(compiler, core, c, node):
     return frames, _origin(frames)
 
 
+def _clip_item(compiler, core, c):
+    """The timeline item whose write clip `c` is: the item whose interval it is (`_item_of`), else,
+    for a clip the compile made after the solve (presence's steps), the item whose interval its
+    start is pinned to (`_anchored`'s constraint); None where neither is found."""
+    from palladion.core import timing as T
+
+    item = _item_of(compiler, c.interval)
+    if item is not None:
+        return item
+    for k in core.constraints():
+        a = k.a.target
+        if k.b.target is c.interval and k.b.kind == 1 and isinstance(a, T.Interval) and a is not c.interval:
+            got = _item_of(compiler, a)
+            if got is not None:
+                return got
+    return None
+
+
 def _held_constant(c) -> bool:
     """Whether clip `c` is a tween from a number to the same number (one value over its span)."""
     if c.kind != "tween" or _varies(c.start) or _varies(c.end) or c.expr:
@@ -326,7 +353,7 @@ def _anchored(compiler, core, iv, text):
     f = core.frame
     if not iv.min == iv.preferred == iv.max or iv.preferred % f:
         return None
-    for k in core._constraints:
+    for k in core.constraints():
         if k.b.target is not iv or k.b.kind != 1 or k.lo != k.hi or k.lo % f:
             continue
         a = k.a.target
@@ -364,25 +391,22 @@ _WHERE = {CLEANUP: "the clean-up's", BODY: "the body's", BEGIN: "the begin's"}
 
 
 def _served_play(item) -> bool:
-    """Whether a read of what `item` plays is served (C3's ruling: an allow-list, classes by
-    identity, a subclass only where listed itself), each entry with the Manim CE 0.20.1 record
-    that proves the reads through it:
+    """Whether a read of what `item` plays is served (C3's ruling): only where the play is one of
+    the forms a Manim CE 0.20.1 record proves, its class by identity (a subclass only where
+    listed itself) and every parameter it takes within what that record pins (`_PROVED`).
+    Anything else, a parameter no record pins included (a rate function, a lag, a shift, a made
+    remover, an elastic run time), is off the list."""
+    entry = _entry(item)
+    if entry is None:
+        return False
+    proved = _PROVED[entry][1]
+    got = _parameters(item)
+    return got is not None and set(got) == set(proved) and all(proved[k](v) for k, v in got.items())
 
-    - `Add`: tests/parity/generators/m1b_served_release.py's presence and readded_apart
-      (test_bake_served's RELEASE_PRESENCE, RELEASE_READDED_APART);
-    - `FadeOut` without shift, target position or scale: its removal and readded_apart
-      (RELEASE_REMOVAL, RELEASE_READDED_APART) and tests/parity/goldens/
-      m1b_served_release_fade_apart.jsonl (fade_apart, fade_group_apart);
-    - `FadeIn` without shift, target position or scale: tests/parity/goldens/
-      m1b_served_release_fade_in.jsonl (fade_in);
-    - `.animate` of a `ValueTracker` whose every method is `set_value`:
-      tests/parity/goldens/m1b_cloud.jsonl and m1b_cloud_wait065.jsonl (ramp_b, ramp_f), and
-      m1b_served_release.py's between_frozen and time_left (RELEASE_BETWEEN_FROZEN, the
-      time_left rows);
-    - `.animate` whose every method is `set_fill(opacity=...)`:
-      m1b_served_release_fade_apart.jsonl (fade_apart, fade_group_apart);
-    - `.animate` whose every method is `shift` by a constant vector, at the default rate:
-      tests/parity/goldens/m1b_v13_shift_separated.jsonl (shift_join, separated)."""
+
+def _entry(item):
+    """The `_PROVED` entry `item`'s form claims: its class by identity, and for `.animate` the
+    methods of its chain and its object's class; else None."""
     from palladion.animation.add import Add
     from palladion.animation.fading import FadeIn, FadeOut
     from palladion.mobject.animate import AnimationBuilder
@@ -390,22 +414,100 @@ def _served_play(item) -> bool:
 
     t = type(item)
     if t is Add:
-        return _flags(item) == (True, False)
-    if t is FadeOut or t is FadeIn:
-        return _flags(item) == ((True, False) if t is FadeIn else (False, True)) and item.shift_vector is None and \
-            item.target_position is None and item.scale_factor == 1
-    if t is AnimationBuilder:
-        calls = list(item._calls)
-        if not calls:
-            return False
-        if all(n == "set_value" for n, _, _ in calls) and type(item.mobject) is ValueTracker:
-            return True
-        if all(n == "shift" and len(a) == 1 and not kw and _constant_vector(a[0]) for n, a, kw in calls):
-            from palladion.rate import smooth
+        return "add"
+    if t is FadeOut:
+        return "fade_out"
+    if t is FadeIn:
+        return "fade_in"
+    if t is not AnimationBuilder:
+        return None
+    names = {n for n, _, _ in item._calls}
+    if names == {"set_value"} and type(item.mobject) is ValueTracker:
+        return "set_value"
+    if names == {"set_fill"}:
+        return "set_fill"
+    if names == {"shift"}:
+        return "shift"
+    return None
 
-            return item.rate_func is smooth and getattr(item, "lag_ratio", 0) == 0
-        return all(n == "set_fill" and not a and set(kw) == {"opacity"} for n, a, kw in calls)
-    return False
+
+def _parameters(item):
+    """Every parameter of `item` that can change what it draws, by name: Manim's base keywords,
+    the fade's own, and for `.animate` each method's arguments as a tuple of `(args, kwargs)`
+    (`calls`); None where one cannot be read. A test checks that every keyword the listed
+    classes take is one of these."""
+    from palladion.mobject.animate import AnimationBuilder
+
+    try:
+        out = {"run_time": item.length, "rate_func": item.rate_func, "lag_ratio": item.lag_ratio,
+               "suspend_mobject_updating": item.suspend_mobject_updating, "flags": _flags(item),
+               "reverse_rate_function": getattr(item, "reverse_rate_function", False)}
+        if type(item) is AnimationBuilder:
+            out["calls"] = tuple((tuple(a), tuple(sorted(kw.items()))) for _, a, kw in item._calls)
+        elif hasattr(item, "shift_vector"):  # a fade's own
+            out.update(shift=item.shift_vector, target_position=item.target_position, scale=item.scale_factor)
+    except Exception:  # a parameter that cannot be read is not one a record pins
+        return None
+    return out
+
+
+def _proved_rate(*names):
+    def check(f):
+        from palladion import rate
+
+        return any(f is getattr(rate, n) for n in names)
+
+    return check
+
+
+def _number(v) -> bool:
+    import numbers
+
+    return isinstance(v, numbers.Real) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _calls_each(check):
+    return lambda calls: bool(calls) and all(check(a, dict(kw)) for a, kw in calls)
+
+
+_RUN = lambda v: v[0] == "fixed" and v[1] > 0  # noqa: E731  a fixed, positive run time (each record's is)
+_DEFAULTS = {"lag_ratio": lambda v: v == 0, "reverse_rate_function": lambda v: v is False}
+_FADE = {"shift": lambda v: v is None, "target_position": lambda v: v is None, "scale": lambda v: v == 1,
+         "run_time": _RUN, "rate_func": _proved_rate("linear", "smooth"),
+         "suspend_mobject_updating": lambda v: v is True}
+# Each form a release record proves: (the record, what each parameter may be). Run times are not pinned
+# beyond being fixed and positive: what a read sees at each frame is judged per instant (`_Working._at`).
+_PROVED = {
+    "add": ("tests/parity/generators/m1b_served_release.py's presence and readded_apart (Scene.add of one "
+            "dot; RELEASE_PRESENCE, RELEASE_READDED_APART)",
+            {**_DEFAULTS, "run_time": lambda v: v == ("fixed", 0), "rate_func": _proved_rate("smooth"),
+             "suspend_mobject_updating": lambda v: v is False, "flags": lambda v: v == (True, False)}),
+    "fade_out": ("the same generator's removal and readded_apart (FadeOut(dot), one second, linear), "
+                 "tests/parity/goldens/m1b_served_release_fade_apart.jsonl (fade_apart, fade_group_apart) and "
+                 "m1b_served_release_fade_smooth.jsonl (fade_out_smooth: the default rate)",
+                 {**_DEFAULTS, **_FADE, "flags": lambda v: v == (False, True)}),
+    "fade_in": ("tests/parity/goldens/m1b_served_release_fade_in.jsonl (FadeIn(a), one second, linear) and "
+                "m1b_served_release_fade_smooth.jsonl (fade_in_smooth: the default rate)",
+                {**_DEFAULTS, **_FADE, "flags": lambda v: v == (True, False)}),
+    "set_value": ("tests/parity/goldens/m1b_cloud.jsonl and m1b_cloud_wait065.jsonl (ramp_b, ramp_f: the default "
+                  "rate), the generator's between_frozen and time_left (linear), and "
+                  "m1b_served_release_set_at_once.jsonl (a set at once: run_time=0)",
+                  {**_DEFAULTS, "run_time": lambda v: _RUN(v) or v == ("fixed", 0),
+                   "rate_func": _proved_rate("smooth", "linear"),
+                   "suspend_mobject_updating": lambda v: v is True, "flags": lambda v: v == (False, False),
+                   "calls": _calls_each(lambda a, kw: len(a) == 1 and not kw and _number(a[0]))}),
+    "set_fill": ("tests/parity/goldens/m1b_served_release_fade_apart.jsonl (a.animate.set_fill(opacity=0.5), one "
+                 "second, linear)",
+                 {**_DEFAULTS, "run_time": _RUN, "rate_func": _proved_rate("linear"),
+                  "suspend_mobject_updating": lambda v: v is True, "flags": lambda v: v == (False, False),
+                  "calls": _calls_each(lambda a, kw: not a and set(kw) == {"opacity"} and _number(kw["opacity"])
+                                       and 0 <= kw["opacity"] <= 1)}),
+    "shift": ("tests/parity/goldens/m1b_v13_shift_separated.jsonl (a.animate(run_time=0.3).shift(RIGHT), the default "
+              "rate)",
+              {**_DEFAULTS, "run_time": _RUN, "rate_func": _proved_rate("smooth"),
+               "suspend_mobject_updating": lambda v: v is True, "flags": lambda v: v == (False, False),
+               "calls": _calls_each(lambda a, kw: len(a) == 1 and not kw and _constant_vector(a[0]))}),
+}
 
 
 def _flags(item):
@@ -445,12 +547,9 @@ def _changes_structure(item) -> bool:
     """Whether `item` changes what its subject is made of or whether it is on the screen in a way
     no read in Python follows (C3's ruling): the Transform family, the matching transforms, the
     fading transforms, and a remover not on the allow-list (`_refuse_morphing`)."""
-    from palladion.morph.fade import FadeTransform
-    from palladion.morph.matching import TransformMatchingShapes
-    from palladion.morph.morphing import Morphing
     from palladion.timeline.animation import manim_flags
 
-    if isinstance(item, (Morphing, TransformMatchingShapes, FadeTransform)):
+    if _morphs(item):
         return True
     try:
         remover = manim_flags(item)[1]
@@ -460,22 +559,60 @@ def _changes_structure(item) -> bool:
 
 
 def _refuse_morphing(compiler, handles) -> None:
-    """A scene whose updaters step in Python (all of them, where one does) beside a play that
-    changes what an object is made of or whether it is on the screen (`_changes_structure`),
+    """A scene whose updaters run each frame in Python (all of them, where one does) beside a play
+    that morphs an object or removes one in a form off the allow-list (`_changes_structure`),
     refused by name, whatever its updaters read (C3's ruling): Python holds the object's members,
     its points and its presence as the author made them, and no read the call makes can be
     shown to follow such a play."""
-    from .updaters import _events, _play
+    from .updaters import _play
 
     for it in [*compiler.items, *compiler.__dict__.get("_wrappers", ())]:
         if _not_a_play(it) or not _changes_structure(it):
             continue
-        who = next(((e.fn, e.site) for h in handles for x in h.get_family() for e in _events(x) if e.kind == "add"),
-                   None)
+        who = _an_attached_updater(compiler, handles)
         name = f"{_updater_name(who[0])} at {_where(who[1])}" if who is not None else "an updater"
-        raise UpdaterRefused(f"{name} runs each frame in a scene where {_play(it)} at {_where(it.site)} morphs or "
-                             "removes an object. No form of this updater builds yet in a scene that morphs or "
-                             "removes an object.")
+        what = "morphs an object" if _morphs(it) else "removes an object in a form this build serves no updater beside"
+        raise UpdaterRefused(f"{name} runs each frame in a scene where {_play(it)} at {_where(it.site)} {what}. No "
+                             "form of this updater builds yet in a scene that morphs an object or removes one in a "
+                             "form this build serves no updater beside.")
+
+
+def _an_attached_updater(compiler, handles):
+    """`(fn, site)` of an updater the scene attaches: the first a handle's calls before the timeline
+    leave attached (replayed as `_attached` does), else the first the timeline adds; None where
+    neither is found."""
+    from .updaters import _AddUpdater, _events
+
+    seen: set = set()
+    for h in handles:
+        for x in h.get_family():
+            if id(x) in seen:
+                continue
+            seen.add(id(x))
+            fns: list = []
+            for e in _events(x):
+                if e.item:
+                    continue
+                if e.kind == "add":
+                    fns.append((e.fn, e.site))
+                elif e.kind == "remove":
+                    fns = [f for f in fns if not f[0] == e.fn]
+                elif e.kind == "clear":
+                    fns = []
+            if fns:
+                return fns[0]
+    for it in compiler.items:
+        if isinstance(it, _AddUpdater) and getattr(it, "site", None) is not None:
+            return it.update_function, it.site
+    return None
+
+
+def _morphs(item) -> bool:
+    from palladion.morph.fade import FadeTransform
+    from palladion.morph.matching import TransformMatchingShapes
+    from palladion.morph.morphing import Morphing
+
+    return isinstance(item, (Morphing, TransformMatchingShapes, FadeTransform))
 
 
 def _not_a_play(item) -> bool:
@@ -2871,8 +3008,9 @@ class _Working:
                 except UpdaterRefused as e:
                     fr = e
                 clips.append((fr, c, _origin(fr)))
-            pid = node._prop(prop).pid
-            got = self._live[key] = _fact_of(node._props.get(pid, UNSET[pid]), tuple(clips))
+            stored = node.stored(prop)
+            got = self._live[key] = _fact_of(UNSET[node._prop(prop).pid] if stored is None else stored,
+                                             tuple(clips))
         return got
 
     def serve(self, node, prop: str):
@@ -3159,16 +3297,26 @@ class _Working:
         edges = self.__dict__.get("_leaf_edges")
         if edges is None:
             edges = self._leaf_edges = _play_edges(self.compiler, leaves=True)
-        at_k = [c for (a, b), c, _, _ in reach.clips if k in (a, b)]
-        items = {id(x) for x in (_item_of(self.compiler, c.interval) for c in at_k) if x is not None}
-        sites = {getattr(c, "site", None) for c in at_k} - {None}  # a play's clip carries its line
+        items = set()  # the plays whose writes the reach holds at k, by identity: each counted there already
+        for (a, b), c, _, _ in reach.clips:
+            it = self.item_of(c) if k in (a, b) else None
+            if it is not None and not _is_group(it):  # a group's clip may be any branch's: its own edge
+                items.add(id(it))
         for it, ids, a, b in edges.get(k, ()):
-            if id(node) not in ids or id(it) in items or getattr(it, "site", None) in sites:
+            if id(node) not in ids or id(it) in items:
                 continue
             what = f"{_play(it)} at {_where(it.site)}"
             out.append((BEGIN, f"the start of {what}") if a == k < b else (CLEANUP, f"the end of {what}") if a < k
                        else (None, f"{what}, at once"))
         return out
+
+    def item_of(self, clip):
+        """The timeline item whose write `clip` is: the completed compile's (`_Compiled.item`) for a
+        clip of its facts, else this compile's (`_item_of`); None for a merged write."""
+        if isinstance(clip, _Merged):
+            return None
+        got = self.compiled.item(clip) if self.compiled is not None else None
+        return got if got is not None else _item_of(self.compiler, clip.interval)
 
     def _reach_played(self, reach: _Reach, key):
         """`(why, cause)` where a key of `reach` other than `key`, the one asked, is of a node a
@@ -3292,6 +3440,12 @@ class _Working:
         return spans
 
 
+def _is_group(item) -> bool:
+    """Whether `item` holds other items (a `Parallel`, an `AnimationGroup`, a `Succession`): a clip
+    resolved to it may be any of theirs."""
+    return bool(getattr(item, "items", None))
+
+
 def _play_edges(compiler, leaves: bool = False) -> dict:
     """frame -> `[(item, ids of the nodes it changes)]` for each play that begins or ends
     there, or puts its subjects on or off the screen at once there (its subjects' nodes and
@@ -3299,7 +3453,7 @@ def _play_edges(compiler, leaves: bool = False) -> dict:
     edge a play, where a group's begins or ends with its member's."""
     got: dict = {}
     for it in compiler.items:
-        if _not_a_play(it) or leaves and getattr(it, "items", None):
+        if _not_a_play(it) or leaves and _is_group(it):
             continue
         try:
             a, b = _frames(compiler, it, f"{type(it).__name__} at {_where(it.site)}")
@@ -3407,7 +3561,7 @@ class _Loop:
             c = w.compiled
             w.evaluation.wanted = {i for i, n in enumerate(order)
                                    if (c.varies(n) if c is not None else
-                                       n.clips() or any(_varies(v) for v in n._props.values()))}
+                                       n.clips() or any(_varies(v) for v in n.stated_properties().values()))}
 
     def run(self) -> Samples:
         p, sched = self.p, self.p.sched
