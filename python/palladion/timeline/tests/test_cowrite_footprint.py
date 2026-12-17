@@ -122,3 +122,37 @@ def test_each_leaf_the_nested_check_reaches_has_exactly_its_changes_nodes(shape,
             assert set(u["fp"]) == set(compiler._footprint(x)), (shape, type(x).__name__)
             reached += 1
     assert reached >= 2, shape
+
+
+def test_rebuilding_a_group_keeps_its_record_to_each_compile(monkeypatch) -> None:
+    """The record of the members' changes is the compiler's alone: rebuilding a group that holds
+    a ChangeSpeed (a fresh stand-in each build) records the same number of leaves every time,
+    leaves nothing on the authored group, and keeps no earlier compiler alive."""
+    import gc
+    import weakref
+
+    seen: list = []
+    warn = cowrites.warn_composed
+
+    def capture(compiler):
+        seen.append(compiler)
+        return warn(compiler)
+
+    monkeypatch.setattr(cowrites, "warn_composed", capture)
+    a, b = P.Square(), P.Circle()
+    group = P.AnimationGroup(P.ChangeSpeed(a.animate.shift(P.UP), speedinfo={.5: 2.}), P.FadeIn(b))
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(group)
+    sizes, gone, keys = [], [], []
+    for _ in range(3):
+        s.to_wire()
+        keys.append(set(vars(group)))  # a build's own caches, the same each build
+        compiler = seen.pop()
+        sizes.append(len(compiler.changes_of))
+        gone.append(weakref.ref(compiler))
+        del compiler
+    gc.collect()
+    assert sizes[0] >= 2 and len(set(sizes)) == 1, sizes
+    assert keys[0] == keys[-1] and not any("change" in k for k in keys[-1]), keys
+    assert all(r() is None for r in gone[:-1]), [r() is None for r in gone]

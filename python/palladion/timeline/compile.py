@@ -44,7 +44,8 @@ from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp
 
-from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
+from .animation import (_STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait,
+                        changes_recorded, played)
 from .composition import AnimationGroup, Succession, _finish_of, _written
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
@@ -1172,14 +1173,14 @@ class Compiler(PresenceMixin):
                         f"{who} in {play}, on two of its branches: {clock_text} this build has no order between "
                         "animations on two branches of a play, so it does not draw an object both write.")
 
-    def _record_changes(self, x, changes) -> None:
-        """The nodes `x.changes()` named where the compile asked it (`Animation.emit`, the
-        remapped members of `emit_leaves`), before any filtering, and those of the members a
-        group asked in composing its own (`AnimationGroup.changes`), for the nested co-write's
-        footprint after the checks (`_cowrite_units`)."""
+    def _record_changes(self, x, changes, members=()) -> None:
+        """The nodes `x.changes()` named where the compile asked it (`changes_recorded`, from
+        `Animation.emit` and the remapped members of `emit_leaves`), before any filtering, and
+        those of the members a group asked in composing its own (`members`), for the nested
+        co-write's footprint after the checks (`_cowrite_units`)."""
         self.changes_of[id(x)] = {id(c.node): c.node for c in changes}
-        for m, got in x.__dict__.get("_member_changes", {}).values():
-            self._record_changes(m, got)
+        for m, got in members:
+            self.changes_of[id(m)] = {id(c.node): c.node for c in got}
 
     def _cowrite_units(self, x, out: list, chain: tuple = (), written: bool = False) -> None:
         """Each leaf under `x` (a root child, a play): its footprint (`_footprint`) and the
@@ -3669,9 +3670,7 @@ class Compiler(PresenceMixin):
         for a, iv in self.leaves:
             self.current = a
             a.emit(self, iv)
-        changes = {id(a): a.changes() for *_, a, _ in self.remapped}  # each member asked once
-        for *_, a, _ in self.remapped:
-            self._record_changes(a, changes[id(a)])
+        changes = {id(a): changes_recorded(a, self) for *_, a, _ in self.remapped}  # each member asked once
         runs: dict[int, tuple] = {}
         for g, k, span, a, iv in self.remapped:
             if id(a) in self.fold_of:
