@@ -228,7 +228,9 @@ void run(World& w,int frame,int width,int x0,int y0,int nx,int ny,bool flash){
     series.print();
 }
 } // namespace many
-#ifdef BLOCK
+#if defined(PAIR)
+#include "pair.h"
+#elif defined(BLOCK)
 #include "block.h"
 #else
 int main(int argc,char** argv){

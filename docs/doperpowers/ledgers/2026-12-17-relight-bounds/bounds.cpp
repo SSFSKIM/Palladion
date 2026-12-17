@@ -26,6 +26,9 @@ struct Factor {
 #ifdef MANY
     V normal{},eye{};
     Material material{};
+#ifdef PAIR
+    V ray{};
+#endif
 #endif
 };
 Factor capture(Material m,V n,V eye){
@@ -52,6 +55,9 @@ Words relight(Factor f,V e){
             uint32_t(half_bits(rgb.y))<<16|half_bits(rgb.x)};
 }
 struct Link {int index;bool end;};
+#ifdef PAIR
+V originShift{};
+#endif
 struct Pixel {
     vector<Factor> factors;
     vector<vector<Link>> lanes;
@@ -87,6 +93,13 @@ struct Pixel {
                         unsafe|=z<=0;
                         slot=int(factors.size());
                         factors.push_back(capture(face.draw->m,n,normalize(center)*(z>=0?-1.:1.)));
+#ifdef PAIR
+                        auto& last=factors.back();
+                        last.ray=last.eye;
+                        V delta=fp(fp(cam.eye+originShift)-fp(cam.eye+center*z+originShift));
+                        if(!isfinite(dot2(delta))||dot2(delta)<1e-20)unsafe=true;
+                        else last.eye=fp(normalize(delta));
+#endif
                     }
                     bool end=k+1==hits.size()||hits[k+1].id!=h.id||hits[k+1].z!=h.z;
                     tied|=!end;
