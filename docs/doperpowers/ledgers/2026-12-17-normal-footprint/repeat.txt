@@ -1,0 +1,26 @@
+sparse 0 fan 0 sites 24576 minNV 0.160525101 direct 1692965 positive 1600313 union 184350 unionPositive 174190 bake 196608 bakePositive 185763 fanBake 983040 point 196608
+single n 24576 rms 3.52493723e-05 peak 0.00028576302 adjacent 4.89989352e-05 wrong 0 gt1 0
+points8 n 24576 rms 21.8458318 peak 108.047107 adjacent 19.958795 wrong 24226 gt1 22921
+precision n 24576 rms 3.52493723e-05 peak 0.00028576302 adjacent 4.89989352e-05 wrong 0 gt1 0
+gain2 n 24576 rms 3.58754907e-05 peak 0.000296305219 adjacent 4.98755823e-05 wrong 2 gt1 0
+stale n 24064 rms 3.7472745 peak 15.2053258 adjacent 3.19150349 wrong 22332 gt1 16893
+sparse 0 fan 1 sites 24576 minNV 0.121111947 direct 1692965 positive 1600313 union 1514715 unionPositive 1431533 bake 196608 bakePositive 185763 fanBake 983040 point 196608
+single n 24576 rms 20.3270652 peak 81.0227642 adjacent 4.73612601 wrong 23175 gt1 20137
+interpolated n 24576 rms 2.74556556 peak 18.0784051 adjacent 1.27085186 wrong 18689 gt1 9034
+points8 n 24576 rms 19.8601502 peak 120.151879 adjacent 17.9558027 wrong 24131 gt1 22532
+precision n 24576 rms 3.52493723e-05 peak 0.00028576302 adjacent 4.89989352e-05 wrong 0 gt1 0
+gain2 n 24576 rms 3.58754907e-05 peak 0.000296305219 adjacent 4.98755823e-05 wrong 2 gt1 0
+stale n 24064 rms 3.7472745 peak 15.2053258 adjacent 3.19150349 wrong 22332 gt1 16893
+sparse 1 fan 0 sites 384 minNV 0.160525101 direct 26428 positive 25275 union 25994 unionPositive 24857 bake 196608 bakePositive 185763 fanBake 983040 point 3072
+single n 384 rms 2.8763926e-05 peak 0.000140130337 adjacent 4.30543673e-05 wrong 0 gt1 0
+points8 n 384 rms 21.4038014 peak 91.3696318 adjacent 18.5070005 wrong 374 gt1 355
+precision n 384 rms 2.8763926e-05 peak 0.000140130337 adjacent 4.30543673e-05 wrong 0 gt1 0
+gain2 n 384 rms 2.94562529e-05 peak 0.000146375448 adjacent 4.42711361e-05 wrong 0 gt1 0
+stale n 376 rms 3.50015787 peak 11.2780885 adjacent 2.981217 wrong 346 gt1 263
+sparse 1 fan 1 sites 384 minNV 0.133249306 direct 26428 positive 25275 union 26428 unionPositive 25275 bake 196608 bakePositive 185763 fanBake 983040 point 3072
+single n 384 rms 20.9700145 peak 66.476109 adjacent 4.83360495 wrong 360 gt1 308
+interpolated n 384 rms 2.23201123 peak 10.741982 adjacent 1.25230677 wrong 269 gt1 117
+points8 n 384 rms 20.8716834 peak 94.8310742 adjacent 18.2106986 wrong 379 gt1 340
+precision n 384 rms 2.8763926e-05 peak 0.000140130337 adjacent 4.30543673e-05 wrong 0 gt1 0
+gain2 n 384 rms 2.94562529e-05 peak 0.000146375448 adjacent 4.42711361e-05 wrong 0 gt1 0
+stale n 376 rms 3.50015787 peak 11.2780885 adjacent 2.981217 wrong 346 gt1 263
