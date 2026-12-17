@@ -22,7 +22,7 @@ static U packed(V c) {
 }
 struct Cost {
   L fragments=0,events=0,sort=0,reads=0,active=0,knots=0,quadratic=0,
-    pieces=0,peak=0,bytes=0,capacity=0,checks=0,partials=0,powers=0,constant=0,low=0,hold=0;
+    pieces=0,peak=0,bytes=0,capacity=0,checks=0,partials=0,powers=0,constant=0,low=0,hold=0,coalesced=0;
   double drift=0;
 };
 struct Quad {
@@ -160,6 +160,10 @@ struct Curve {
         z.quadratic+=quad;parts.push_back(p);
       }
       first=false;last=x;
+      // Subtracting one can collapse two distinct representable
+      // coordinates. Keep the left limit of the first (above) and
+      // the right limit of the last. No interval exists between them.
+      while(r+1<nodes.size() && nodes[r+1].x-1==x) {++r;++z.coalesced;}
       ar=at(r,1,x,true);al=at(l,0,x,true);
       for(int j=0;j<3;++j) slope[j]=ar[j]-al[j];
       if(l<nodes.size() && nodes[l].x==x) ++l;
@@ -415,7 +419,7 @@ static void work(const char* label,const Source& s,const vector<Motion>& motions
       <<" knots="<<cold.knots<<" intervals="<<cold.pieces<<" quadratic="<<cold.quadratic
       <<" prefixB="<<cold.bytes<<" peakIntervals="<<cold.peak<<" peakCapacity="<<cold.capacity
       <<" powerPoints="<<cold.powers<<" constants="<<cold.constant<<" toe="<<cold.low
-      <<" drift="<<cold.drift<<endl;
+      <<" coalesced="<<cold.coalesced<<" drift="<<cold.drift<<endl;
   for(size_t i=0;i<motions.size();++i) {
     auto c=warm[i];L checksum=0;
     for(U p:pictures[i]) checksum=checksum*65537+p;
@@ -430,6 +434,13 @@ static void polygon(Source& s,vector<Edge> v,U rgba,float alpha) {
   for(size_t i=0;i<v.size();++i) s.insert({v[i],v[(i+1)%v.size()]},d);
 }
 static void fixtures(const vector<Motion>& m) {
+  {
+    Cost test;
+    double x=.125,y=nextafter(x,1.);
+    assert(x!=y && x-1==y-1);
+    Curve thin({},{ {x,x,{1,1,1}}, {y,y,{-1,-1,-1}} },test);
+    assert(test.coalesced==1 && abs(thin.sample(0,test)[0])<1e-12);
+  }
   Source s(128,1);s.snap.bg={};
   polygon(s,{{55*Q,-1},{73*Q,-1},{73*Q,Q+1},{55*Q,Q+1}},0xffeeeeee,1);
   work("square",s,{{"pulse",{{0,0,.25},{0,9,.375},{9,0,.375}}}},true);
