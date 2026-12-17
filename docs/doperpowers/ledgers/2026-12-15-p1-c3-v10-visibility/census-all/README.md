@@ -366,6 +366,71 @@ an SDK build; admitted means lifted with an empty residue):
 - the repo's Python (`palladion.ir.container`, `schema_fb`, at origin/main 7d49f32a9) does not import into the pinned
   release env: `flatbuffers` is not in it. The env stays as pinned.
 
+## Item 6: the redraw fingerprint run
+
+**A run of the mirror over the 1,928 [2,614] always_redraw scenes** at each scene's own fps (`items/fp_hooks.py`,
+unchanged, inserted into `admit-census.py` by `items/mkfp.py`; `items/item6/`). Counts are measured (census mirror).
+Byte figures are fitted, emitter at 872d3d50a (`python/palladion` and `cpp/ir` archived from origin/main
+872d3d50a6e22505c8aa800b9dfabfdac5ef9ea4), each named by its baseline: PathData resource bytes (the path's resource as
+the SDK writes it) or Path node marginal bytes (a scene's wire bytes with the Path added, less the scene's without it).
+Nothing here is an unqualified model byte.
+
+- **Coverage:** 1,926 [2,611] scenes have a fingerprint line. Two have none, both stopped by the scene's own checks:
+  `ap1-u1c03-frames-projectiles|repair/scenes.py|S03_Subscripts` (ClearanceError: one placement defect) and
+  `leanval-u1c01-vectors-1d-motion|scenes.py|S11_SameSpeed` (QuantityError). 1,710 [2,381] have an always_redraw site
+  that recorded a become; the other 216 [230] built an always_redraw but recorded no become at an attributed site
+  (the hook did not record why). 5,728 sites (always_redraw 5,688, author become-in-updater 40); 4,681,905 redraw
+  calls; hook errors 0.
+- **Run:** palladion-cpu under the queue lock, origin/main 7b0bb1a0a at the start, 2026-12-16 23:10Z to 2026-12-17
+  00:47Z at width 8; 45,837 s of unit time (median 13 s, p99 148 s, max 714 s). `item6/run/` holds the start record,
+  one line per unit and the load every 20 s; `item6/item6.log` the summary passes and the deletion.
+- **Bytes** (`item6/bytes.md`, `bytemodel-summary.json`; each refit fixed + per CE point, least squares over all 1,205
+  distinct sampled entries):
+  - the budget fit (b), Path node marginal bytes with the paint and provenance line already in the scene: **270.53 +
+    12.3585 per CE point** (relative error median 0.56%, p90 4.06%, max 6.51%). Its tail above p90 (89 entries) is the
+    container's 64-byte alignment: 50 have PathData resource bytes an exact multiple of 64 (residual -32), 39 sit 8 to
+    16 bytes past a boundary (+16 to +64), mostly 12- and 16-point shapes;
+  - (a) first use: 601.07 + 12.3127 per CE point (median 0.36%, p90 0.78%, max 2.23%), that is (b) plus 330.5 bytes
+    paid once per scene for each new paint or provenance line (11.0% of the sampled entries);
+  - PathData resource bytes: 57.07 + 12.3127 per CE point (median 1.53%, p90 2.23%, max 3.79%);
+  - over every site (a site's first node by (a), the rest by (b)), Path node marginal bytes per scene, median / p99 /
+    max: raw 1,155,909 / 53,818,044 / 177,082,847, translation key 296,382 / 27,145,105 / 175,377,856; the scenes and
+    dominating sites are in `item6/extras.md`.
+- **The become check** (`item6/summary.md`, `extras.md`): every (a) and (b) call at an attributed site was compared
+  with `become_diff.py`'s model; (a) 1,827,102 and (b) 1,888,872 checked. **106 flagged, all at 2 sites with NaN/inf
+  points; the 6 samples are exact with NaN counted equal; the other 100 are unmeasured, same evident cause.**
+  `become_diff.compare` used `allclose`/`array_equal` without `equal_nan`, so a NaN that CE copied faithfully read as a
+  difference. The sites: S20_PileUp `ar S20_PileUp.py:103` (a curve evaluated outside its domain) and lenses
+  S06_ObjectApproaches `ar scenes.py:509` (a ray with no finite end). No sampled difference is above 0 px. Every
+  never-written attribute (z_index, joint_type, cap_style, the stored opacities and the rest of `KEPT`), every written
+  one and identity, class and tree: 0 differences. Aliased calls 0; match_*/stretch calls at attributed sites 0.
+- **The floor's first cut** (every always_redraw site of the scene all (a) or (b), no match_*/stretch call, no
+  redrawn member carrying its own updaters): **661 to 801 scenes [934 to 1,131], a measured bound, of the 1,710
+  [2,381].** The per-site (a)/(b)/mixed split and the overlap with the 3,998 structurally stable sites were not kept
+  (below); the bound is from the scene sets that were: a divergent site 940 [1,304], a member with its own updaters
+  109 [143], author sites 31 [54].
+- **Creation reads:** 1,080 scenes, 48,836 reads, 960 scenes with the tracker animated. The hook did not record the
+  value read or the tracker's value at the first redraw, so how many reads differ is not known.
+- **The raw file:** fp.jsonl (2,004,304,039 bytes, sha256
+  fbe953d01fdb34f39bb7263e3992fb25528d9ac48b93c4c5cc172baa36c3d3c6, 7,712 lines) was deleted by exact path once the
+  samples had reached the byte validation; kept are the site table and the two sample sets (`item6/*.zst`).
+- **The summary was run twice:** the first pass used an older `fp_summary.py` that printed the reviewer's estimate as
+  a byte column. It was re-run with the current one, which prints CE points instead, before the raw file was deleted;
+  only the second pass is kept.
+- **Files** (`items/item6/`; sha256 prefixes): the hook `../fp_hooks.py` 7d214936cc4bd89b with `../mkfp.py`
+  23e07cd93a5d8c7a (admit-fp.py 2471190211e41364) and `../become_diff.py` d28094025be79ff5, all as committed with
+  items 3-5; `item6.sh` e7fafc05505fb950 and `item6sum.sh` e5b9f2772d572dac (the queue items); `fp_summary.py`
+  bb1892a39cc183f0 (summary.md and the kept tables); `bytemodel.py` de0e3393866ed645 (bytemodel-summary.json,
+  bytemodel-rows.jsonl.zst), run in a repo deps env on eng2 over the archived emitter; `fp_bytes.py` 0d4588d9c72d242b
+  (bytes.md); `fp6_extra.py` 3b5d957baf40eda8 (extras.md). Inputs: `fp-pick.json`, `fps-map.json`.
+
+**Storage, for any run whose raw output will be deleted:** the summary step writes into the kept per-site (or per-row)
+table every count, flag and per-read value that a later question may turn on: class counts, structure flags, the
+values a check compared, not only the totals the summary prints. A raw file is deleted only after the kept table
+answers every figure the record states or is likely to be asked. Every numeric comparison in a hook or a check is
+NaN-equal (`equal_nan=True`, or NaN against a number counted as an infinite difference), so a NaN copied faithfully is
+not a difference and a NaN cannot hide one.
+
 ## Run
 
 - **Host and settings:** palladion-cpu, `~/c1/c3-v10-m1/`, the pinned env of `~/c1/c3-v10-suspension/` (read
