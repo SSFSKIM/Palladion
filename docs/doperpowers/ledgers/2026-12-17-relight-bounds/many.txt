@@ -1,0 +1,39 @@
+f 51 width 320 flash 0
+active 4413 hits 229615 refs 316166 visits 2009775 coldKernels 1201364 groupCount 7176 bytes input/summary/table 6429220/9184600/35819940
+key changedHalf 170246 changedRGB8 4273 fresh calls/slots 1201364/1710400 prefix 1201364/1710400 table 0/0
+ total patchCalls 170252 slots 226592 uncheckedHalf 54 uncheckedFilm 0 failed 3876 affectedPixels 1753 redoCalls 23078 maskedGroups 2661 redoSlots 517952/28160/25568 buckets 26
+ omitKey patchCalls 170252 slots 226592 uncheckedHalf 23 uncheckedFilm 0 failed 1946 affectedPixels 1185 redoCalls 11472 maskedGroups 1534 redoSlots 292640/14432/14112 buckets 24
+late changedHalf 153404 changedRGB8 4341 fresh calls/slots 1201364/1710400 prefix 594035/862368 table 0/0
+ total patchCalls 153421 slots 227392 uncheckedHalf 5 uncheckedFilm 0 failed 1870 affectedPixels 1175 redoCalls 10967 maskedGroups 1494 redoSlots 281952/13376/13024 buckets 18
+ omitKey patchCalls 323673 slots 453984 uncheckedHalf 32 uncheckedFilm 0 failed 2290 affectedPixels 1314 redoCalls 13219 maskedGroups 1817 redoSlots 340288/17184/16160 buckets 30
+rotatePair changedHalf 228854 changedRGB8 4405 fresh calls/slots 1320347/1771296 prefix 1320347/1771296 table 367170/455040
+ total patchCalls 615357 slots 849184 uncheckedHalf 49 uncheckedFilm 0 failed 4737 affectedPixels 1870 redoCalls 28342 maskedGroups 3205 redoSlots 640640/37440/31072 buckets 34
+ omitKey patchCalls 445105 slots 622592 uncheckedHalf 50 uncheckedFilm 0 failed 3068 affectedPixels 1460 redoCalls 17269 maskedGroups 2289 redoSlots 428896/24256/19872 buckets 32
+four changedHalf 229612 changedRGB8 4413 fresh calls/slots 1201364/1710400 prefix 1201364/1710400 table 0/0
+ total patchCalls 603008 slots 860288 uncheckedHalf 51 uncheckedFilm 0 failed 4975 affectedPixels 1946 redoCalls 26188 maskedGroups 3343 redoSlots 599712/37952/29440 buckets 37
+ omitKey patchCalls 603008 slots 860288 uncheckedHalf 45 uncheckedFilm 0 failed 4048 affectedPixels 1724 redoCalls 20775 maskedGroups 2865 redoSlots 499296/31040/24160 buckets 36
+off changedHalf 170252 changedRGB8 4273 fresh calls/slots 1201364/1710400 prefix 1201364/1710400 table 0/0
+ total patchCalls 170252 slots 226592 uncheckedHalf 104 uncheckedFilm 0 failed 5622 affectedPixels 2051 redoCalls 33763 maskedGroups 3421 redoSlots 672512/40512/36448 buckets 25
+ omitKey patchCalls 170252 slots 226592 uncheckedHalf 0 uncheckedFilm 0 failed 2036 affectedPixels 1208 redoCalls 11954 maskedGroups 1605 redoSlots 305632/15136/14336 buckets 24
+f 17 width 1920 flash 0
+active 3338 hits 174665 refs 305229 visits 560847 coldKernels 782619 groupCount 5459 bytes input/summary/table 4890620/6986600/27247740
+key changedHalf 111404 changedRGB8 3322 fresh calls/slots 782619/1257536 prefix 782619/1257536 table 0/0
+ total patchCalls 111407 slots 174688 uncheckedHalf 37 uncheckedFilm 0 failed 2380 affectedPixels 1522 redoCalls 12966 maskedGroups 1820 redoSlots 325728/18080/14144 buckets 15
+ omitKey patchCalls 111407 slots 174688 uncheckedHalf 12 uncheckedFilm 0 failed 1168 affectedPixels 885 redoCalls 6380 maskedGroups 988 redoSlots 175520/9120/7520 buckets 15
+late changedHalf 55877 changedRGB8 1699 fresh calls/slots 782619/1257536 prefix 333811/598432 table 0/0
+ total patchCalls 55880 slots 127872 uncheckedHalf 1 uncheckedFilm 0 failed 735 affectedPixels 567 redoCalls 4356 maskedGroups 653 redoSlots 123872/4896/5024 buckets 7
+ omitKey patchCalls 167287 slots 302560 uncheckedHalf 11 uncheckedFilm 0 failed 1418 affectedPixels 1030 redoCalls 7860 maskedGroups 1205 redoSlots 218112/11232/9344 buckets 15
+rotatePair changedHalf 174664 changedRGB8 3338 fresh calls/slots 763087/1219648 prefix 763087/1219648 table 213994/311168
+ total patchCalls 447520 slots 660224 uncheckedHalf 52 uncheckedFilm 0 failed 4245 affectedPixels 2152 redoCalls 19317 maskedGroups 2809 redoSlots 444320/30688/21504 buckets 23
+ omitKey patchCalls 336113 slots 485536 uncheckedHalf 32 uncheckedFilm 0 failed 2481 affectedPixels 1596 redoCalls 10204 maskedGroups 1938 redoSlots 273376/18208/11968 buckets 22
+four changedHalf 174664 changedRGB8 3329 fresh calls/slots 782619/1257536 prefix 782619/1257536 table 0/0
+ total patchCalls 350696 slots 606912 uncheckedHalf 31 uncheckedFilm 0 failed 3729 affectedPixels 1937 redoCalls 16885 maskedGroups 2525 redoSlots 404480/27904/18752 buckets 21
+ omitKey patchCalls 350696 slots 606912 uncheckedHalf 27 uncheckedFilm 0 failed 3061 affectedPixels 1755 redoCalls 13315 maskedGroups 2200 redoSlots 335776/23008/15040 buckets 21
+off changedHalf 111407 changedRGB8 3322 fresh calls/slots 782619/1257536 prefix 782619/1257536 table 0/0
+ total patchCalls 111407 slots 174688 uncheckedHalf 65 uncheckedFilm 0 failed 3595 affectedPixels 1838 redoCalls 19482 maskedGroups 2350 redoSlots 424704/26528/20576 buckets 16
+ omitKey patchCalls 111407 slots 174688 uncheckedHalf 0 uncheckedFilm 0 failed 1294 affectedPixels 969 redoCalls 7101 maskedGroups 1099 redoSlots 196512/10080/8736 buckets 15
+f 83 width 320 flash 1
+active 4322 hits 236686 refs 324445 visits 2042807 coldKernels 1256642 groupCount 7397 bytes input/summary/table 6627208/9467440/36923016
+off changedHalf 174821 changedRGB8 4232 fresh calls/slots 1256642/1739488 prefix 1256642/1739488 table 0/0
+ total patchCalls 174821 slots 234496 uncheckedHalf 57161 uncheckedFilm 46 failed 173655 affectedPixels 4232 redoCalls 1028233 maskedGroups 7328 redoSlots 1575808/1156320/1030816 buckets 29
+ omitKey patchCalls 174821 slots 234496 uncheckedHalf 0 uncheckedFilm 0 failed 2062 affectedPixels 1214 redoCalls 12229 maskedGroups 1611 redoSlots 307776/14560/14880 buckets 20
