@@ -6,8 +6,9 @@ writes at each call's actual dispatch and return, through to what each write bec
 Under `Scene(frame_clock="manim")` every call the producer records gets exactly one receipt:
 
 - **dispatched**, when the loop hands it to the builder (one builder call per visit,
-  `calls.VISIT`: the receipts of a visit's calls share its dispatch and its return), with its
-  place (frame, serial, phase, side, the receiver or copy, its run's entry, `dt` or none);
+  `calls.VISIT`), with its place (frame, serial, phase, side, the receiver or copy, its run's
+  entry, `dt` or none); then, as the builder runs each step (`bake.Builder.step_hook`), the
+  updater object the step actually ran and whether it returned;
 - **at the line**, when the script's line made it before the timeline (`updaters._call_now`), so
   the loop does not.
 
@@ -20,8 +21,10 @@ the later receipt of that frame that writes the key again.
 `Receipts.check` stops the recording (an internal error: no samples, so nothing is published)
 on a stream whose serials are not its order or that is not sealed (one `calls.END`, last), a
 call with no receipt or two, a receipt for no
-event of the stream, receipts out of the stream's order, a dispatch with no return, or a write
-that is neither emitted nor superseded. A mismatch is a defect of the producer or the loop,
+event of the stream, receipts out of the stream's order, a dispatched call whose step never ran
+or never returned, a step that ran another updater than its call's (the stream's updater object,
+by identity, and its occurrence among its run's entries), a step no dispatched call holds, or a
+write that is neither emitted nor superseded. A mismatch is a defect of the producer or the loop,
 never an author's: it names the event and what is missing.
 
 The playback compile checks that it executes what the recording executed (`calls._Trace.digest`
@@ -40,8 +43,9 @@ LINE = "line"
 class Receipt:
     """One call's receipt (the module's docstring): `serial`, its event in the stream; `kind`,
     `DISPATCHED` or `LINE`; `frame`, `phase`, `side`, `bound` (the handle or `CopyRef`), `key`
-    (its run's entry), `dt`, `visit` (its visit's serial); `returned`, whether the builder returned
-    from its visit; `reads`, `bindings` (each served read's, `Bound`) and `writes`, the visit's, on
+    (its run's entry), `dt`, `visit` (its visit's serial); `entries`, its run's (`Run.entries`);
+    `ran`, the updater object the builder's step for it ran (None: no step ran for it);
+    `returned`, whether that step returned (a call at the line: made there); `reads`, `bindings` (each served read's, `Bound`) and `writes`, the visit's, on
     the visit's last receipt only (`(id(node), prop) -> (node, components)` for writes);
     `disposition`, each write's."""
 
@@ -55,6 +59,8 @@ class Receipt:
     dt: float | None
     visit: int | None
     returned: bool = False
+    entries: tuple = ()
+    ran: object = None
     reads: list = field(default_factory=list)
     bindings: list = field(default_factory=list)  # the visit's served reads' bindings (`Bound`)
     writes: dict = field(default_factory=dict)
@@ -75,6 +81,8 @@ class Receipts:
     def __init__(self):
         self.out: list = []
         self._open: list = []  # the receipts of the visit dispatched and not returned yet
+        self._ran = 0  # how many of them a step has started for
+        self._extra: list = []  # (frame, updater) of each step no dispatched call held
 
     def _receipt(self, kind: str, call, frame: int) -> Receipt:
         r = Receipt(call.serial if call.serial is not None else -1, kind, frame, call.phase, call.side, call.bound,
@@ -92,23 +100,42 @@ class Receipts:
         self.out.append(Receipt(rec.serial, LINE, rec.frame, rec.phase, rec.side, rec.bound, None, rec.dt, rec.visit,
                                 True))
 
-    def dispatch(self, group, frame: int) -> None:
-        """A visit's calls handed to the builder, in order."""
+    def dispatch(self, group, frame: int, entries=()) -> None:
+        """A visit's calls handed to the builder, in order (`entries`: their run's)."""
         if self._open:
             raise LedgerMismatch(f"internal: the bake dispatched the call of event {group[0].serial} at frame {frame} "
                                  f"before the visit of event {self._open[0].serial} returned")
         self._open = [self._receipt(DISPATCHED, c, frame) for c in group]
+        for r in self._open:
+            r.entries = tuple(entries)
+        self._ran = 0
+
+    def step(self, fn):
+        """The builder starts its next step, which runs `fn` (the updater object itself): the visit's
+        next dispatched call's receipt, which records it; None past the visit's last (a step no
+        dispatched call holds: `check`'s mismatch)."""
+        if self._ran >= len(self._open):
+            self._extra.append((self._open[0].frame if self._open else None, fn))
+            return None
+        r = self._open[self._ran]
+        self._ran += 1
+        r.ran = fn
+        return r
+
+    def step_returned(self) -> None:
+        """The step started last returned."""
+        if 0 < self._ran <= len(self._open):
+            self._open[self._ran - 1].returned = True
 
     def returned(self, writes: dict, reads: list, bound=()) -> None:
         """The builder's return from the visit dispatched last, with what it read (and each served
-        read's bindings) and wrote."""
+        read's bindings) and wrote, on the receipt of the last step it ran."""
         if not self._open:
             raise LedgerMismatch("internal: the bake's builder returned from a visit it was not dispatched")
-        for r in self._open:
-            r.returned = True
-        self._open[-1].writes = dict(writes)
-        self._open[-1].reads = list(reads)
-        self._open[-1].bindings = list(bound)
+        last = self._open[max(self._ran, 1) - 1]
+        last.writes = dict(writes)
+        last.reads = list(reads)
+        last.bindings = list(bound)
         self._open = []
 
     def check(self, trace, history: dict) -> None:
@@ -153,9 +180,26 @@ class Receipts:
                 raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} is "
                                      f"{_place(rec.phase, rec.side, rec.bound, rec.dt, rec.visit)} in the stream, and "
                                      f"its receipt's is {_place(r.phase, r.side, r.bound, r.dt, r.visit)}")
-            if r.kind == DISPATCHED and not r.returned:
-                raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} was dispatched "
-                                     "and never returned")
+            if r.kind == DISPATCHED:
+                if r.ran is None:
+                    raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} was dispatched "
+                                         "and never ran: the builder ran no step for it")
+                if not r.returned:
+                    raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} ran and never "
+                                         "returned")
+                if r.ran is not rec.fn:
+                    raise LedgerMismatch(f"internal: the step for the call of event {rec.serial} at frame {rec.frame} "
+                                         f"ran {_name(r.ran)}, and the stream's call runs {_name(rec.fn)} (another "
+                                         "updater object)")
+                keys = [k for k, f, _ in r.entries if f is rec.fn]
+                if rec.occ >= len(keys) or keys[rec.occ] != r.key:
+                    raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} is attachment "
+                                         f"{rec.occ} of {_name(rec.fn)} among its run's entries, and its receipt names "
+                                         f"its run's entry {r.key!r}")
+        if self._extra:
+            frame, fn = self._extra[0]
+            raise LedgerMismatch(f"internal: the builder ran a step of {_name(fn)} at frame {frame} that no dispatched "
+                                 "call holds")
         last = -1
         for r in self.out:
             if r.kind != DISPATCHED:

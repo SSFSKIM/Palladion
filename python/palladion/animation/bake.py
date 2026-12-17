@@ -1458,6 +1458,10 @@ class Builder:
         # a test's reading of the private state each step leaves, `after_step(fn, handle)`, run inside
         # the call's context after each step (the boundary-execution differential); None in a build
         self.after_step = None
+        # the loop's receipts under Manim's clock (`ledger`): `step_hook(edge, fn)`, run inside the call's
+        # context with "start" before each step and "end" once it returns, `fn` the updater object the
+        # step runs; None elsewhere
+        self.step_hook = None
 
     def call(self, handle, steps, frame: int, place=None, at=None) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
@@ -1479,10 +1483,13 @@ class Builder:
             self.frame_calls.extend(fn for fn, _ in steps)
         key = self._key(frame, place, frame if at is None else at)
         self._reasons()
+        hook = self.step_hook
         with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
             for fn, dt in steps:
                 who[0] = fn
                 _STEP.fn = fn
+                if hook is not None:
+                    hook("start", fn)
                 _CALL.base = sys._getframe()
                 try:
                     if dt is None:
@@ -1501,6 +1508,8 @@ class Builder:
                             if was is None or len(was) != len(sig) or was[k] != x:
                                 made[(key, k)] = made[key] = fn
                     seen = now
+                if hook is not None:
+                    hook("end", fn)
             changes = _lowered(call)  # within the source's lifetime: an owner's frame is read as it serves it
         last = who[0]
         # the updater whose step last changed the value's component `k`, or any of them
@@ -3367,12 +3376,16 @@ class _Loop:
             where = at(c)
             tag = "body" if isinstance(where, tuple) and where[0] == "body" else repr(where)
             if self.receipts is not None:
-                self.receipts.dispatch(group, k)
+                self.receipts.dispatch(group, k, run.entries)
                 served, bound = set(self.working.log), len(self.working.bound)
                 self.working.serial = c.serial
-            writes = self.builder.call(run.handle, steps, k, self.place[id(run)] + (tuple(repr(g.key) for g in group),
-                                                                                    tag),
-                                       k - self.frames[index[id(run)]][0])
+                self.builder.step_hook = self._step
+            try:
+                writes = self.builder.call(run.handle, steps, k,
+                                           self.place[id(run)] + (tuple(repr(g.key) for g in group), tag),
+                                           k - self.frames[index[id(run)]][0])
+            finally:
+                self.builder.step_hook = None
             if self.receipts is not None:
                 self.receipts.returned(writes, [v for key, v in self.working.log.items() if key not in served],
                                        self.working.bound[bound:])
@@ -3393,6 +3406,14 @@ class _Loop:
                 self.working.write(node, key[1], value, k)
                 self.writers.setdefault(key, set()).add(index[id(run)])
                 self.sites[key] = _site(fn)
+
+    def _step(self, edge: str, fn) -> None:
+        """The builder's step hook under Manim's clock: each step the builder actually runs, and
+        its return, receipted against the visit's next dispatched call (`ledger.Receipts.step`)."""
+        if edge == "start":
+            self.receipts.step(fn)
+        else:
+            self.receipts.step_returned()
 
     def _body_items(self, k: int) -> tuple:
         """The root child indices of the items that make calls at frame `k`'s instant (an

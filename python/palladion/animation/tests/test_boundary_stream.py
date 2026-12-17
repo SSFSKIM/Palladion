@@ -253,23 +253,19 @@ def executed(monkeypatch):
     """What the forced bake executes: its receipts and the trace they were checked against, each
     call's private value after its step (`_value`: `(serial, value, how)`), and the stream's digest."""
     got: dict = {"values": [], "receipts": None}
-    real_check, real_dispatch, real_init = ledger.Receipts.check, ledger.Receipts.dispatch, bake.Builder.__init__
+    real_check, real_init = ledger.Receipts.check, bake.Builder.__init__
 
     def check(self, trace, history):
         got["receipts"], got["trace"] = self, trace
         return real_check(self, trace, history)
 
-    def dispatch(self, group, frame):
-        real_dispatch(self, group, frame)
-        got["step"] = 0
-
     def init(self, source, *a, **k):
         real_init(self, source, *a, **k)
 
-        def after(fn, handle):
+        def after(fn, handle):  # the receipt of the step running (`ledger.Receipts.step`)
             receipts = got.get("open")
-            r = receipts._open[got["step"]] if receipts is not None and receipts._open else None
-            got["step"] = got.get("step", 0) + 1
+            r = receipts._open[receipts._ran - 1] if receipts is not None and 0 < receipts._ran <= len(
+                receipts._open) else None
             if r is not None and isinstance(source, bake._Working):
                 got["values"].append((r.serial, *_value(source, fn, handle)))
 
@@ -282,7 +278,6 @@ def executed(monkeypatch):
         got["open"] = self
 
     monkeypatch.setattr(ledger.Receipts, "check", check)
-    monkeypatch.setattr(ledger.Receipts, "dispatch", dispatch)
     monkeypatch.setattr(ledger.Receipts, "__init__", wrapped_receipts_init)
     monkeypatch.setattr(bake.Builder, "__init__", init)
     return got
@@ -652,3 +647,46 @@ def test_samples_without_a_stream_digest_publish_nothing_on_manims_clock(pld_ir)
     bake.provide(s, dataclasses.replace(samples, stream=None))
     with bake.forced(s), pytest.raises(RuntimeError, match=r"carry no digest"):
         s.to_wire()
+
+
+def _two_on_one():
+    d = P.Dot()
+    d.node.key = "d"
+    d.add_updater(_shifting("east", (1.0, 0.0, 0.0)))
+    d.add_updater(_shifting("north", (0.0, 1.0, 0.0)))
+    return _manim_scene(d, timeline=Sequential(Wait(0.2)))
+
+
+def test_a_call_run_with_another_updater_than_its_event_publishes_nothing(pld_ir, monkeypatch):
+    """The keys of two calls of one visit swapped on the way to the builder: each step runs the other's updater, which
+    the receipt of the step actually run names (the updater object, by identity)."""
+    _forced_record(_two_on_one())  # it builds
+    real = schedule.Schedule.frame_calls
+
+    def frame_calls(self, frame, windows=None):
+        out = list(real(self, frame, windows))
+        for i in range(len(out) - 1):
+            (r0, a), (r1, b) = out[i], out[i + 1]
+            if r0 is r1 and a.visit is not None and a.visit == b.visit and a.key != b.key:
+                out[i], out[i + 1] = (r0, dataclasses.replace(a, key=b.key)), (r1, dataclasses.replace(b, key=a.key))
+                break
+        return out
+
+    monkeypatch.setattr(schedule.Schedule, "frame_calls", frame_calls)
+    _refused_and_unpublished(_two_on_one(), r"ran .*, and the stream's call runs|its run's entry")
+
+
+def test_a_step_the_builder_skips_publishes_nothing(pld_ir, monkeypatch):
+    """A builder that drops the first step of a visit's call: the receipt of that step was dispatched and never ran."""
+    real = bake.Builder.call
+    done = []
+
+    def call(self, handle, steps, *a, **k):
+        if len(steps) > 1 and not done and self.per_frame:
+            done.append(1)
+            steps = steps[1:]
+        return real(self, handle, steps, *a, **k)
+
+    monkeypatch.setattr(bake.Builder, "call", call)
+    _refused_and_unpublished(_two_on_one(), r"never ran|ran .*, and the stream's call runs")
+    assert done
