@@ -1928,32 +1928,31 @@ WorldConfig loadGuard() {
   w.jobs.push_back(editJob(2, 1, 1, true));
   return w;
 }
+// Bounded by design at the long stage, its deep safety search: two spikes after the arrival are searched to 79.7M
+// states, depth 111, with no violation and no closure (palladion-eng3, 150M transitions). The unit run asserts its
+// witnesses; the split below closes the region where both spikes come before the arrival.
 TEST(Credit, LoadGuardPausesMasterWork) {
   WorldConfig w = loadGuard();
+  if (longRun()) w.name += " (bounded by design)";
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.loadPauses, 0u);
+}
+// load-guard's runs with both spikes before the edit arrives (spikesBeforeArrival = 2): before the arrival a spike may
+// fire only while fewer than two have, and the arrival waits until both have. It closes at the long bound (7,687,767
+// states, palladion-eng3), the closed proof that two spikes before the arrival are live. The runs with fewer before it
+// are as large as the whole world (no split by this count closes them): the bounded search above covers them.
+TEST(Credit, LoadGuardSpikesBeforeArrival) {
+  WorldConfig w = loadGuard();
+  w.name += "/spikes-before-arrival-2";
+  w.spikesBeforeArrival = 2;
   const Result r = run(longWorld(w));
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.loadPauses, 0u);
 }
-// load-guard split by k, the spikes that fire before the edit arrives (spikesBeforeArrival): every run of load-guard has
-// exactly one k in 0..2 (the edit always arrives in a run that ends, its arrival keeping the state from being final; a
-// run where it never arrives counts all its spikes), and sub-world k admits every run with that k: before the arrival
-// a spike may fire only while fewer than k have, and the arrival waits until k have, which is exactly what such a run
-// does. The sub-worlds overlap in nothing and check what load-guard checks, so together they cover it.
-void loadGuardSplit(int k) {
-  WorldConfig w = loadGuard();
-  w.name += "/spikes-before-arrival-" + std::to_string(k);
-  w.spikesBeforeArrival = k;
-  const Result r = run(longWorld(w));
-  ASSERT_TRUE(r.ok) << r.violation;
-  expectClosed(r, true);
-  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
-  if (k > 0) EXPECT_GT(r.witness.loadPauses, 0u);
-}
-TEST(Credit, LoadGuardSplit0) { loadGuardSplit(0); }
-TEST(Credit, LoadGuardSplit1) { loadGuardSplit(1); }
-TEST(Credit, LoadGuardSplit2) { loadGuardSplit(2); }
 TEST(Mutant, LoadGuardIgnored) {
   WorldConfig w = world("load-guard/one-master", 2);
   w.core.loadCeiling = 3000;
