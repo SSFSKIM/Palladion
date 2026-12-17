@@ -217,7 +217,9 @@ void motion(bool curved){
         if(!curved)assert(exactErr<1e-8);
     }
 }
+#include "repeat.h"
 int main(int argc,char** argv){
+    if(argc==2&&string(argv[1])=="repeat"){repeatStudy();return 0;}
     if(argc!=2||string(argv[1])!="normal")return 2;
     cout<<setprecision(9);
     symmetry(4,.35);symmetry(8,.35);symmetry(4,.9);
