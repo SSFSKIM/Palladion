@@ -2728,6 +2728,8 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             met.append((label, e, ns))
             continue
         except DiagnosticError as e:  # the cut's refusal (PLAY_READD_UNKNOWN): another refusal, met or not
+            if e.code != "PLAY_READD_UNKNOWN":
+                raise
             return ns, met, e
         except (NotImplementedError, ValueError, TypeError) as e:
             if not met:
@@ -3586,7 +3588,7 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
         if not _built_today(path, readd) and name not in readd:
             continue  # (a refusal of the cut with the table hidden: the model's refusals, below, come first)
         _, met, other = _remedied(script, path, name)
-        if not met and isinstance(other, DiagnosticError):
+        if not met and isinstance(other, DiagnosticError) and other.code == "PLAY_READD_UNKNOWN":
             continue  # refused by the cut before any refusal of the table's: not this test's scene
         refused_scenes += bool(met)
         remedies += len(met)
@@ -3612,8 +3614,12 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
                 ns, met, other = _remedied(variant, vpath, f"{name}+FadeOut({group})")
                 if other is not None:
                     blocked[f"{name}+FadeOut({group})"] = other
-            except (NotImplementedError, ValueError, TypeError, DiagnosticError):
+            except (NotImplementedError, ValueError, TypeError):
                 continue  # refused elsewhere (not an owner's refusal): a fade the SDK does not build here
+            except DiagnosticError as e:
+                if e.code != "PLAY_READD_UNKNOWN":
+                    raise
+                continue  # the cut's refusal: a fade the SDK does not build here
             judged += 1
             changed = [n for n in _family(case, group) if manim[n] != authored[n]]
             assert bool(met) == bool(changed), f"{name}: FadeOut({group}) refused {bool(met)}, Manim changed {changed}"

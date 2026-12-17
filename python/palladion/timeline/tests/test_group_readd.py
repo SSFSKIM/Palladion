@@ -234,7 +234,7 @@ def _tree(*items, add=None, given=None, tail=()):
     ("fade_transform", "a FadeTransform's source beside a copy of its target"),
     ("replacement", "the replacement of"),
     ("later", "is not on screen before the play"),
-    ("unordered", "the timeline leaves open"),
+    ("unordered", "runs beside other plays"),
 ])
 def test_each_case_the_tree_cannot_follow_is_refused_and_its_remedy_builds(form, why) -> None:
     x1, x0, x3, g0 = given = _g()
@@ -248,7 +248,7 @@ def test_each_case_the_tree_cannot_follow_is_refused_and_its_remedy_builds(form,
     }[form]
     with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN") as e:
         _tree(*lead, play, add=add, given=given, tail=[P.FadeIn(x0)] if form == "later" else ())
-    assert why in str(e.value)
+    assert why in str(e.value), str(e.value)
     x1, x0, x3, g0 = given = _g()
     sq = P.Square(key="Sq")
     lead, play, subject, add = {
@@ -386,3 +386,100 @@ def test_uncreates_end_state_comes_back_degenerate(pld_ir) -> None:
             pts = ev.points(key, frame)
             assert pts.max(axis=0)[:2] - pts.min(axis=0)[:2] == pytest.approx([0.0, 0.0], abs=1e-6), frame
             assert pts[0][:2] == pytest.approx([0.0, y], abs=1e-5), frame
+
+
+# -- the closed shape (C3's ruling on the high read of e657bc5ad): what is outside it refuses ------------------
+def _flex(*keys):
+    from palladion.layout import Flex
+    from palladion.layout.tests.test_vocabulary import rect
+
+    members = [rect(key=k) for k in keys]
+    return Flex(*members, gap=0.3, key="row"), members
+
+
+def _readd_refused(scene_or_items, add=(), why=None) -> None:
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN") as e:
+        scene_or_items.to_wire() if isinstance(scene_or_items, TL.Scene) else _stopped(*scene_or_items, add=add)
+    assert why is None or why in str(e.value), str(e.value)
+
+
+def test_a_group_given_its_group_is_not_the_closed_shape() -> None:
+    """C1: `group=VGroup(x)` after `FadeOut(x)`: Manim adds the group given, and x with it."""
+    x = P.Square(key="x")
+    _readd_refused([P.FadeOut(x), P.AnimationGroup(P.Indicate(x), group=P.VGroup(x))], add=(x,),
+                   why="an animation group's members")
+
+
+def test_a_raise_at_a_frame_judges_what_begins_before_its_play_ends() -> None:
+    """C2: the owners' table raises at a frame of a play (an empty group's member set up, behind
+    an unrelated replacement that runs the table): the succession that begins before then is
+    judged, not taken to begin after the raise."""
+    x, p, q = P.Square(key="x"), P.Circle(key="p"), P.Triangle(key="q")
+    _readd_refused([P.ReplacementTransform(p, q), P.FadeOut(x),
+                    TL.Succession(P.Indicate(x), P.AnimationGroup(run_time=1))], add=(x, p))
+
+
+def test_a_play_beside_others_is_asked_at_its_own_start_and_refused() -> None:
+    """C3: an animation in a Parallel starts at its own time (`.at(2)`), and is not the closed
+    shape (a play of its own): refused."""
+    x, y = P.Square(key="x"), P.Circle(key="y")
+    _readd_refused([P.FadeOut(x), TL.Parallel(P.Indicate(x).at(2), P.Indicate(y, run_time=3))], add=(x, y),
+                   why="runs beside other plays")
+
+
+def test_a_play_beside_an_introducer_is_refused() -> None:
+    """I4: Manim adds the non-introducers' subjects first, then the introducers' set-up adds
+    theirs (scene.py:523, begin_animations): a re-add beside an introducer is not the closed
+    shape."""
+    x, y = P.Square(key="x"), P.Circle(key="y")
+    _readd_refused([P.FadeOut(x), TL.Parallel(P.FadeIn(y), P.Indicate(x))], add=(x,), why="runs beside other plays")
+
+
+def test_the_closed_shape_paints_the_object_back_on_top(pld_ir) -> None:
+    """The closed shape over an overlapping shape: Manim's add puts the object at the end of
+    its list, so it paints above what stayed on screen, as the release does."""
+    from palladion.ir import schema_fb as fb
+
+    from . import listdiff as LD
+    from .wiremodel import Model
+
+    x, y = P.Square(key="x"), P.Square(key="y").shift(P.RIGHT * 0.5)
+    s = TL.Scene(fps=30)
+    z = P.Dot(key="Z").set_opacity(0)
+    s.add(x, y, z)  # x below y
+    s.timeline = TL.Sequential(P.FadeOut(x), P.Indicate(x), P.Indicate(z, run_time=0.01))
+    m = Model(s.to_wire())
+    read = LD.Read(m, LD.solve(m, 30))
+    first = read.starts()[1]
+    assert [k for k in read.drawn(first - 2) if k in ("x", "y")] == ["x", "y"]
+    assert [k for k in read.drawn(first + 15) if k in ("x", "y")] == ["y", "x"]
+    assert read.prop(m.node("x"), fb.PropertyId.Visible, first + 15)[0] > 0.5
+
+
+def test_a_member_released_then_its_container_added_stays_refused() -> None:
+    """I5: `Add(row)` after `row.animate.remove(b)` does not bring the released b on (as
+    `introduce` walks it), so a later play of b is refused."""
+    row, (a, b) = _flex("a", "b")
+    _readd_refused([row.animate.remove(b), Add(row), b.animate.shift(P.RIGHT)], add=(row,))
+
+
+def test_a_layout_pose_of_a_removed_container_is_refused() -> None:
+    """I6: `row.animate.add(b)` after `FadeOut(row)`: the play changes what row holds (its added
+    member is no stand-in), not the closed shape."""
+    row, (a,) = _flex("a")
+    from palladion.layout.tests.test_vocabulary import rect
+
+    b = rect(key="b")
+    _readd_refused([P.FadeOut(row), row.animate.add(b)], add=(row,), why="layout")
+
+
+def test_an_object_removed_before_the_timeline_is_refused_when_played() -> None:
+    """I7: `s.add(x); s.remove(x)`, then plays of x: x is on the scene's tree and never on
+    screen, which Manim's play would put on: refused by name."""
+    x = P.Square(key="x")
+    s = TL.Scene(fps=30)
+    z = P.Dot(key="Z").set_opacity(0)
+    s.add(x, z)
+    s.remove(x)
+    s.timeline = TL.Sequential(P.FadeOut(x), P.Indicate(x), P.Indicate(z, run_time=0.01))
+    _readd_refused(s, why="is not on screen before the play")

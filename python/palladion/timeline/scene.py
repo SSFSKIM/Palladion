@@ -336,6 +336,8 @@ class Scene:
         self._edit(handles, "Scene.remove", new_members, foreground=_restructured(self._foreground, gone))
         manim.settle()
         self._manim = manim
+        # what a remove took off, with its family: a later play of it is one Manim puts back (presence's re-add)
+        self.__dict__.setdefault("_taken_off", set()).update(fam)
         return self
 
     def replace(self, old_mobject, new_mobject) -> None:

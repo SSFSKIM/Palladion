@@ -84,6 +84,16 @@ def built_windows():
         return _built()
 
 
+def _refused_or(case, arm):
+    """The case's wire on `arm`, or "refused" where the tree's re-add refuses it by name."""
+    try:
+        return _wire(case, arm)
+    except DiagnosticError as e:
+        if e.code != "PLAY_READD_UNKNOWN":
+            raise
+        return "refused"
+
+
 def _built() -> dict:
     out = {}
     for name, case in LD.cases().items():
@@ -92,13 +102,10 @@ def _built() -> dict:
         except Exception:  # noqa: BLE001 (refused: on every arm, below)
             out[name] = None
             continue
-        try:
-            default, model = _wire(case, None), _wire(case, A.MODEL)
-        except DiagnosticError as e:  # where the model stops, the tree's presence refuses what it cannot follow
-            if e.code != "PLAY_READD_UNKNOWN":  # (PLAY_READD_UNKNOWN): the model's arms refuse it, the tree's draws it
-                raise
-            default = model = None
-        out[name] = (tree, default, model, _verdicts(case), _wire(case, A.TREE))
+        # where the model stops, the tree's presence refuses what it cannot follow (PLAY_READD_UNKNOWN):
+        # each of the model's arms is read alone, that refusal its "refused" entry, the tree's arm draws it
+        out[name] = (tree, _refused_or(case, None), _refused_or(case, A.MODEL), _verdicts(case),
+                     _wire(case, A.TREE))
     return out
 
 
@@ -115,8 +122,8 @@ def test_the_trees_arm_draws_every_case_as_the_tree_alone_does(built) -> None:
 def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
     stopped = {n: w for n, w in built.items() if w is not None and w[3].stop is not None}
     assert len(stopped) >= 20
-    assert [n for n, w in stopped.items() if w[1] is not None and w[1] != w[0]] == []
-    refused = [n for n, w in built.items() if w is not None and w[1] is None]
+    assert [n for n, w in stopped.items() if w[1] != "refused" and w[1] != w[0]] == []
+    refused = [n for n, w in built.items() if w is not None and w[1] == "refused"]
     assert refused and all(built[n][3].stop is not None for n in refused), refused  # only where the model stops
 
 
