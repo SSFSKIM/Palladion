@@ -153,6 +153,7 @@ template<class T> static U encode(const array<T,3>& a) {
   for(int j=0;j<3;++j) word|=U(floor(clamp(a[j]*255/one,T(0),T(255))+T(.5)))<<(8*j);
   return word;
 }
+#ifndef RIGID_STUDY
 static void boxTest(const Source& s,const Planar& p,const Directions& atlas,Affine m,bool thin) {
   int n=s.w*s.h;
   vector<uint8_t> same(n),hit(n);
@@ -225,3 +226,6 @@ int main(int argc,char** argv) {
   rusage usage{};getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
 }
+#else
+} // namespace cam
+#endif
