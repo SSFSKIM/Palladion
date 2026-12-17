@@ -65,7 +65,10 @@ turns it on), so the faults below stop publication only there
 - samples recorded on one clock played on the other: `test_a_recording_on_one_clock_given_to_the_other_publishes_nothing`
 
 Every mismatch but the unmapped read is a defect of the producer or the loop, never an author's:
-it names the event and what is missing."""
+it names the event and what is missing.
+
+**A limit.** `COPY` events are recorded for classes with a `live_copies` row; other classes' copies
+are P2's, by CE rows."""
 
 from __future__ import annotations
 

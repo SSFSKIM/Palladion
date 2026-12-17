@@ -295,6 +295,7 @@ ADD_PASS = "add_pass"  # a play's (or wait's) add pass and set-ups on the lists 
 CONSTRUCT = "construct"  # a leaf's construction: the copies its arguments make (`.animate`'s target)
 SETUP = "setup"  # a top-level animation's, or a Succession member's at its hand-off, `_setup_scene`
 COPY = "copy"  # a copy of an object's family born (`subject`: its `CopyRef`)
+# (recorded for classes with a `live_copies` row; other classes' copies are P2's, by CE rows)
 BEGIN = "begin"  # a leaf's begin: its starting copies made, its object suspended, its interpolate(0)
 SUSPEND = "suspend"  # a begin's suspension of its object's family (a leaf's object, a group's group)
 INTERPOLATE = "interpolate"  # a leaf's interpolate at `alpha` (its own, after every clock above it; a fade-out's
