@@ -424,6 +424,8 @@ fn batch(requests: &[Request]) -> Batch {
     // rule 14 kerns adjacent characters of one font
     typst_layout::TEX_GLYPH_BOX.get_or_init(|| cm::tex_box);
     typst_layout::TEX_LIG_KERN.get_or_init(|| cm::tex_pair);
+    // rules 9 to 12 place overlines, underlines, radicals and accents by TeX's characters
+    typst_layout::TEX_GLYPH_CHAR.get_or_init(|| cm::tex_char);
     let partials: Vec<Result<Partial, TsError>> = pool().install(|| {
         requests
             .par_iter()

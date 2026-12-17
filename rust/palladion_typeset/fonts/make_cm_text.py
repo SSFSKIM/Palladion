@@ -1,7 +1,9 @@
 """Write the text fonts a Tex paragraph is set in (src/tfm.rs): cm-tfm.bin, the TFM files of
-the Computer Modern fonts LaTeX's OT1 encoding loads for text (and of the math alphabets'
-fonts those lack, MATH_FONTS), byte for byte as TeX Live ships them, and
-cm-text-outlines.bin, every character of the text fonts as dvisvgm draws it.
+the Computer Modern fonts LaTeX's OT1 encoding loads for text (and of the math fonts whose
+metrics the math layout reads, MATH_FONTS: rule 14's kerns, an accent's skew, from a
+character's kern with the font's skew character, and the x-height of an accent's font),
+byte for byte as TeX Live ships them, and cm-text-outlines.bin, every character of the text
+fonts as dvisvgm draws it.
 
 usage: make_cm_text.py [--check]
 
@@ -16,7 +18,10 @@ of the font's Type 1 file, which is the path dvisvgm writes (make_cm_outlines.py
 each path dvisvgm writes with the table's, point for point.
 
 The fonts are those LaTeX's ot1cmr.fd and ot1cmtt.fd name at the 10pt class's sizes (5 to
-24.88pt): cmr, cmbx, cmti, cmbxti, cmsl, cmbxsl, cmcsc and cmtt at their design sizes.
+24.88pt): cmr, cmbx, cmti, cmbxti, cmsl, cmbxsl, cmcsc and cmtt at their design sizes. The
+math fonts (TFM files alone, their outlines being cm-outlines.bin's) are the letters and
+symbol fonts fontmath.ltx, amsmath and \boldsymbol load at 5, 7 and 10 pt, cmex, and msbm
+(whose wide accents amsfonts.sty takes).
 
 Needs fontTools and freetype-py, and TeX Live's kpsewhich (latex and dvisvgm for --check).
 The output is reproducible.
@@ -40,10 +45,12 @@ FONTS = (
     "cmcsc10",
     "cmtt8", "cmtt9", "cmtt10", "cmtt12",
 )
-# The math alphabets' fonts that FONTS lacks, whose TFM files the math layout reads for
-# TeX's rule 14 (src/cm.rs, `tex_pair`): \mathsf's cmss10 and \boldsymbol's cmmib at its
-# three sizes. Their characters are drawn from cm-outlines.bin, so they have no outlines here.
-MATH_FONTS = ("cmss10", "cmmib10", "cmmib7", "cmmib5")
+# The math fonts whose TFM files the math layout reads, their characters being drawn from
+# cm-outlines.bin (so they have no outlines here): \mathsf's cmss10 and \boldsymbol's cmmib
+# for TeX's rule 14 (src/cm.rs, `tex_pair`), and the letters, symbol and extension fonts and
+# msbm for an accent's skew and its font's x-height (`tex_char`).
+MATH_FONTS = ("cmss10", "cmmi5", "cmmi7", "cmmi10", "cmmib5", "cmmib7", "cmmib10", "cmsy5", "cmsy7", "cmsy10",
+              "cmbsy5", "cmbsy7", "cmbsy10", "cmex7", "cmex10", "msbm5", "msbm7", "msbm10")
 TFM_MAGIC = b"PLDTFM\x00\x01"
 OUTLINE_MAGIC = b"PLDCMT\x00\x01"
 
@@ -101,7 +108,8 @@ def main(argv):
     b = write_outlines(os.path.join(HERE, "cm-text-outlines.bin"), outlines)
     with open(os.path.join(HERE, "cm-text-fonts.tsv"), "w") as f:
         f.write("# The files cm-tfm.bin and cm-text-outlines.bin are read from (make_cm_text.py), as TeX Live\n"
-                "# 2026 ships them. Columns: font, sha256 of its TFM file, sha256 of its Type 1 file.\n")
+                "# 2026 ships them. Columns: font, sha256 of its TFM file, sha256 of its Type 1 file (- for a\n"
+                "# math font, whose TFM file alone is bundled).\n")
         for n in FONTS:
             f.write(f"{n}\t{hashlib.sha256(tfms[n]).hexdigest()}\t{fonts[n].sha256}\n")
         for n in MATH_FONTS:

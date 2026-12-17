@@ -22,7 +22,6 @@ pub(crate) struct Font {
     pub name: &'static str,
     /// the PostScript name of its Type 1 font (`CMR10`), the name an outline reports
     pub ps_name: Arc<str>,
-    #[cfg_attr(not(test), allow(dead_code))]
     design: i64,
     bc: usize,
     ec: usize,
@@ -151,7 +150,6 @@ impl Font {
     }
 
     /// The font's design size, in sp.
-    #[cfg(test)]
     pub(crate) fn design(&self) -> i64 {
         self.design
     }
@@ -285,6 +283,13 @@ impl Sized {
     /// The lig/kern instruction for the pair (left, right), if its program has one (§545).
     fn instruction(&self, left: u8, right: u8) -> Option<[u8; 4]> {
         self.font.instruction(left, right)
+    }
+
+    /// The kern the lig/kern program of `left` puts before `right`, in sp, if its
+    /// instruction for that pair is a kern (an accent's skew, tex.web §741).
+    pub(crate) fn kern(&self, left: u8, right: u8) -> Option<i64> {
+        let w = self.instruction(left, right)?;
+        (w[2] >= 128).then(|| self.kern_of(w))
     }
 
     /// A kern instruction's amount, in sp.

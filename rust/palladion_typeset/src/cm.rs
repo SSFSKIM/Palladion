@@ -8,7 +8,8 @@
 //! outline and its offset in the glyph's em, and the pieces of TeX's extensible delimiters.
 //! The faces' metrics and ink still place every glyph, except that script and limit
 //! placement (TeX's rules 18 and 13a) reads each character's TFM box (`tex_box`), and
-//! adjacent characters of one font join by its TFM's rule 14 (`tex_pair`).
+//! adjacent characters of one font join by its TFM's rule 14 (`tex_pair`), and overlines,
+//! underlines, radicals and accents (rules 9 to 12) read the character itself (`tex_char`).
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -20,10 +21,11 @@ const MAGIC: &[u8; 8] = b"PLDCM\x00\x01\x00";
 const FACES: [&str; 5] =
     ["PalladionMath-Regular", "PalladionText-Regular", "PalladionText-Bold", "PalladionText-Italic", "PalladionText-BoldItalic"];
 
-/// A character's outline in font units, and its TFM height and depth (em).
+/// A character's outline in font units, and its TFM width, height and depth (em).
 pub(crate) struct Outline {
     verbs: Vec<u8>,
     points: Vec<i16>,
+    pub width: f64,
     pub height: f64,
     pub depth: f64,
     /// The character: its font (an index of the table's font names) and position.
@@ -83,10 +85,10 @@ fn table() -> &'static Table {
             .map(|_| {
                 let character = (r.u8(), r.u8());
                 let (nv, np) = (r.u16() as usize, r.u16() as usize);
-                let (_width, height, depth) = (r.f32(), r.f32(), r.f32());
+                let (width, height, depth) = (r.f32(), r.f32(), r.f32());
                 let verbs = r.take(nv).to_vec();
                 let points = (0..2 * np).map(|_| r.u16() as i16).collect();
-                Outline { verbs, points, height: f64::from(height), depth: f64::from(depth), character }
+                Outline { verbs, points, width: f64::from(width), height: f64::from(height), depth: f64::from(depth), character }
             })
             .collect();
         let glyphs = (0..r.u32())
@@ -178,6 +180,41 @@ fn face_of(font: &typst::text::Font) -> Option<u8> {
     })
 }
 
+/// The Computer Modern character the glyph `gid` of `font` is drawn as, as TeX sets it
+/// (`typst_layout::TEX_GLYPH_CHAR`): its TFM width, italic correction, height and depth,
+/// its reference point in the glyph, its skew, its kern with the skew character LaTeX
+/// gives its font (`'177` for cmmi and cmmib, `'060` for cmsy and cmbsy; tex.web §741),
+/// and its font's x-height (`\fontdimen5`, None for a font whose TFM the library lacks),
+/// in the glyph's em. None for a glyph drawn with the face's outline or with several
+/// characters. Rules 9 to 12 (overlines, underlines, radicals, accents) read it.
+pub(crate) fn tex_char(font: &typst::text::Font, gid: u16) -> Option<typst_layout::TexChar> {
+    let face = face_of(font)?;
+    let [(i, dx, dy)] = table().glyphs.get(&(face, gid))?.as_slice() else { return None };
+    let o = outline(*i);
+    let (f, code) = o.character;
+    let name = table().fonts[usize::from(f)].as_str();
+    let tfm = crate::tfm::font(name).map(|t| crate::tfm::Sized::new(t, t.design()));
+    let em = |sp: i64| sp as f64 / tfm.map_or(1.0, |t| t.size as f64);
+    let skew_char = if name.starts_with("cmmi") {
+        Some(0o177)
+    } else if name.starts_with("cmsy") || name.starts_with("cmbsy") {
+        Some(0o060)
+    } else {
+        None
+    };
+    let skew = tfm.zip(skew_char).and_then(|(t, s)| t.kern(code, s)).map_or(0.0, em);
+    Some(typst_layout::TexChar {
+        width: tfm.map_or(o.width, |t| em(t.width(code))),
+        italic: tfm.map_or(0.0, |t| em(t.italic(code))),
+        height: tfm.map_or(o.height, |t| em(t.height(code))),
+        depth: tfm.map_or(o.depth, |t| em(t.depth(code))),
+        dx: f64::from(*dx),
+        dy: f64::from(*dy),
+        skew,
+        x_height: tfm.map(|t| em(t.param(5))),
+    })
+}
+
 /// The Computer Modern character (TFM font name, position) a glyph is drawn as, when it is
 /// drawn as one character at its own origin.
 fn character(font: &typst::text::Font, gid: u16) -> Option<(&'static str, u8)> {
@@ -206,6 +243,12 @@ pub(crate) fn tex_pair(
     let (lname, lcode) = character(lf, lg)?;
     let (rname, rcode) = character(rf, rg)?;
     if lname != rname {
+        return None;
+    }
+    // cmmi, cmsy, cmbsy, cmex and msbm are bundled for rule 12 (`tex_char`), not for this
+    if ["cmsy", "cmbsy", "cmex", "msbm"].iter().any(|f| lname.starts_with(f))
+        || lname.starts_with("cmmi") && !lname.starts_with("cmmib")
+    {
         return None;
     }
     let font = crate::tfm::font(lname)?;
