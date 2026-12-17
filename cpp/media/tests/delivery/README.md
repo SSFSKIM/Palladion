@@ -1,0 +1,54 @@
+# Private delivery comparisons
+
+The question is how much work can disappear **through a checked file**,
+not how many cells can be skipped before paying for an encoder. These
+are isolated studies on the pinned FFmpeg build, not a production sink,
+C11 policy, hardware speedup or general-purpose bitstream parser.
+
+**First comparison to take forward:** a staged dense baseline versus
+one prior cut and four prior cuts, all producing 1080p FFV1 level 3
+Rice with CRC, identical layout and cadence, 225 aligned slices, six
+positions per key interval, capacity 46 for sparse groups. Keep the
+original optimized full-file path as another baseline. Charge failed
+proofs, fallback, memory, readback, codec work, drain, checks and
+publication on both sides. A common post-take audit isn't the same
+as a check required to publish. Keep the existing media defaults
+until there is native whole-file evidence.
+
+## Which evidence applies?
+
+* **Real scene inputs, selected excerpts.** The advisor's
+  `8ef988915:cpp/media/tests/sparse/CHOOSE.md` reports the software
+  Vulkan crossings and exact pins. The 2,909-position census is
+  not 2,909 verified file positions. A new package schema or text
+  layout requires regenerating both versions and their evidence.
+* **Cold delivery.** [Donor rules](../../../../docs/doperpowers/ledgers/2026-12-17-ffv1-lag.md)
+  and [direct packet assembly](../../../../docs/doperpowers/ledgers/2026-12-17-ffv1-retention.md).
+  A hint selects one proof, not a reusable image. A certificate over
+  omitted colour is not evidence of a pick. Use the same ordered
+  input shape for a raw hold. A compressed clean picture still goes
+  to the mux. [Packet bytes](../../../../docs/doperpowers/ledgers/2026-12-17-ffv1-bytecap.md)
+  and [encoder state](../../../../docs/doperpowers/ledgers/2026-12-17-ffv1-bank.md)
+  have different lifetimes and budgets.
+* **Revisions.** [Strict one-pass old input](../../../../docs/doperpowers/ledgers/2026-12-17-ffv1-delivery.md),
+  [grid and grouped encoding](../../../../docs/doperpowers/ledgers/2026-12-17-ffv1-grid.md),
+  [insertions and reordering](../../../../docs/doperpowers/ledgers/2026-12-17-ffv1-beats.md).
+  A rolling cold book doesn't replace the random-access edit book.
+  An edit may use a completed output as its next seed only after
+  independent checks. Discard the candidate on a late integrity error.
+* **Clock and verification.** [Rational clocks and backward seeks](../../../../docs/doperpowers/ledgers/2026-12-17-ffv1-rates.md)
+  versus [same-process proof reuse](../../../../docs/doperpowers/ledgers/2026-12-17-ffv1-verification.md).
+  The latter is a separate 30 Hz experiment, not permission to skip
+  the reference checks. Content, timing and file identity are distinct.
+* **Hardware stream close.** [MP4 I/O](../../../../docs/doperpowers/ledgers/2026-12-17-streaming-close.md)
+  uses synthetic non-decodable placeholders to isolate the rewrite.
+  No HEVC output or timing claim follows from it.
+
+Use the source pin in each receipt. In particular the four-argument
+`begin` in the advisor's earlier bridge is not interchangeable with
+the five-argument version here. The explicit rate checker includes a
+matched header and implementation. The Python probes use their own C
+translation units, not the renderer. The serial runner requires the
+assigned isolated Linux CPU lane, guard checks, private runtime and
+the corresponding explicit flag; no-argument mode is a different
+experiment with child processes.
