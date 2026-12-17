@@ -151,6 +151,11 @@ severity = "error"
 summary = "A Python stepped bake's step, or a Do, used as a number (or wrote a property from) a value that an animation or time changes and that the bake cannot give it: the box or position of an object an animation moves, time() itself, a value that follows what an updater's step writes, a runtime input, or a value read in a Do or in an updater's call at the frame where that value is set at once or where one of its animations ends as the next starts. The bake records numbers each frame. The message names the updater and its line, the value read and, where it knows it, why it is not given."
 fix = "Apply the one remedy the message gives: it is chosen by what the value read depends on (an animated box or position, time, a value an updater writes, a runtime input, or where the call stands against a change of the value)."
 
+[BAKE_UPDATER_BESIDE_MORPH]
+severity = "error"
+summary = "A scene whose updaters run each frame in Python also plays an animation that morphs an object (the Transform family, the matching transforms such as TransformMatchingShapes, or the fading transforms such as FadeTransform), or plays a remover this build serves no updater beside: any remover other than FadeOut, or a FadeOut whose subject or parameters no Manim CE record covers (such as a shift, a scale, a lag, or a rate other than linear or smooth). This build holds each object's members, points and presence as the author made them, so it cannot show that a value an updater reads follows such a play, whatever it reads. The message names an updater the scene attaches and its line, and the play and its line."
+fix = "No form of this updater builds yet in a scene that morphs an object or plays a remover in a form this build serves no updater beside."
+
 [BAKE_SERVED_READ_DIFFERS]
 severity = "error"
 summary = "A Python stepped bake gave a step, as a number, a value an animation changes, read from a build of the scene without its bakes, and the package built with the bakes evaluates that value differently at that frame, bit for bit. The message names the property, its object, the frame and both values."

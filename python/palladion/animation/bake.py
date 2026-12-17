@@ -441,7 +441,8 @@ def _parameters(item):
     try:
         out = {"run_time": item.length, "rate_func": item.rate_func, "lag_ratio": item.lag_ratio,
                "suspend_mobject_updating": item.suspend_mobject_updating, "flags": _flags(item),
-               "reverse_rate_function": getattr(item, "reverse_rate_function", False)}
+               "reverse_rate_function": getattr(item, "reverse_rate_function", False),
+               "subject": tuple(_shape(m) for m in item.mobjects)}
         if type(item) is AnimationBuilder:
             out["calls"] = tuple((tuple(a), tuple(sorted(kw.items()))) for _, a, kw in item._calls)
         elif hasattr(item, "shift_vector"):  # a fade's own
@@ -449,6 +450,27 @@ def _parameters(item):
     except Exception:  # a parameter that cannot be read is not one a record pins
         return None
     return out
+
+
+def _shape(h):
+    """A subject as its records name it: its class, by identity, and each member's shape in turn
+    (read from `_submobjects`, which makes no view: this can run inside a call)."""
+    return (type(h), tuple(_shape(m) for m in h._submobjects))
+
+
+def _subjects(*names):
+    """A check that the play's subjects are one subject, whose shape is one of `names`: a class's name
+    for a leaf, or `(class name, (member shapes...))` for a group (`_shape`)."""
+    def resolved(n):
+        import palladion
+
+        from palladion.mobject.tracker import ValueTracker
+
+        if isinstance(n, tuple):
+            return (resolved(n[0])[0], tuple(resolved(m) for m in n[1]))
+        return ({"ValueTracker": ValueTracker}.get(n) or getattr(palladion, n), ())
+
+    return lambda v: len(v) == 1 and v[0] in [resolved(n) for n in names]
 
 
 def _proved_rate(*names):
@@ -479,32 +501,36 @@ _FADE = {"shift": lambda v: v is None, "target_position": lambda v: v is None, "
 # beyond being fixed and positive: what a read sees at each frame is judged per instant (`_Working._at`).
 _PROVED = {
     "add": ("tests/parity/generators/m1b_served_release.py's presence and readded_apart (Scene.add of one "
-            "dot; RELEASE_PRESENCE, RELEASE_READDED_APART)",
-            {**_DEFAULTS, "run_time": lambda v: v == ("fixed", 0), "rate_func": _proved_rate("smooth"),
+            "dot; RELEASE_PRESENCE, RELEASE_READDED_APART). Subjects: Dot",
+            {**_DEFAULTS, "subject": _subjects("Dot"), "run_time": lambda v: v == ("fixed", 0),
+             "rate_func": _proved_rate("smooth"),
              "suspend_mobject_updating": lambda v: v is False, "flags": lambda v: v == (True, False)}),
     "fade_out": ("the same generator's removal and readded_apart (FadeOut(dot), one second, linear), "
                  "tests/parity/goldens/m1b_served_release_fade_apart.jsonl (fade_apart, fade_group_apart) and "
-                 "m1b_served_release_fade_smooth.jsonl (fade_out_smooth: the default rate)",
-                 {**_DEFAULTS, **_FADE, "flags": lambda v: v == (False, True)}),
+                 "m1b_served_release_fade_smooth.jsonl (fade_out_smooth: the default rate). Subjects: Dot, Square, "
+                 "and a VMobject holding one Square",
+                 {**_DEFAULTS, **_FADE, "flags": lambda v: v == (False, True),
+                  "subject": _subjects("Dot", "Square", ("VMobject", ("Square",)))}),
     "fade_in": ("tests/parity/goldens/m1b_served_release_fade_in.jsonl (FadeIn(a), one second, linear) and "
-                "m1b_served_release_fade_smooth.jsonl (fade_in_smooth: the default rate)",
-                {**_DEFAULTS, **_FADE, "flags": lambda v: v == (True, False)}),
+                "m1b_served_release_fade_smooth.jsonl (fade_in_smooth: the default rate). Subjects: Square",
+                {**_DEFAULTS, **_FADE, "flags": lambda v: v == (True, False), "subject": _subjects("Square")}),
     "set_value": ("tests/parity/goldens/m1b_cloud.jsonl and m1b_cloud_wait065.jsonl (ramp_b, ramp_f: the default "
                   "rate), the generator's between_frozen and time_left (linear), and "
-                  "m1b_served_release_set_at_once.jsonl (a set at once: run_time=0)",
-                  {**_DEFAULTS, "run_time": lambda v: _RUN(v) or v == ("fixed", 0),
+                  "m1b_served_release_set_at_once.jsonl (a set at once: run_time=0). Subjects: ValueTracker",
+                  {**_DEFAULTS, "subject": _subjects("ValueTracker"),
+                   "run_time": lambda v: _RUN(v) or v == ("fixed", 0),
                    "rate_func": _proved_rate("smooth", "linear"),
                    "suspend_mobject_updating": lambda v: v is True, "flags": lambda v: v == (False, False),
                    "calls": _calls_each(lambda a, kw: len(a) == 1 and not kw and _number(a[0]))}),
     "set_fill": ("tests/parity/goldens/m1b_served_release_fade_apart.jsonl (a.animate.set_fill(opacity=0.5), one "
-                 "second, linear)",
-                 {**_DEFAULTS, "run_time": _RUN, "rate_func": _proved_rate("linear"),
+                 "second, linear). Subjects: Square",
+                 {**_DEFAULTS, "subject": _subjects("Square"), "run_time": _RUN, "rate_func": _proved_rate("linear"),
                   "suspend_mobject_updating": lambda v: v is True, "flags": lambda v: v == (False, False),
                   "calls": _calls_each(lambda a, kw: not a and set(kw) == {"opacity"} and _number(kw["opacity"])
                                        and 0 <= kw["opacity"] <= 1)}),
     "shift": ("tests/parity/goldens/m1b_v13_shift_separated.jsonl (a.animate(run_time=0.3).shift(RIGHT), the default "
-              "rate)",
-              {**_DEFAULTS, "run_time": _RUN, "rate_func": _proved_rate("smooth"),
+              "rate). Subjects: Dot",
+              {**_DEFAULTS, "subject": _subjects("Dot"), "run_time": _RUN, "rate_func": _proved_rate("smooth"),
                "suspend_mobject_updating": lambda v: v is True, "flags": lambda v: v == (False, False),
                "calls": _calls_each(lambda a, kw: len(a) == 1 and not kw and _constant_vector(a[0]))}),
 }
@@ -561,9 +587,9 @@ def _changes_structure(item) -> bool:
 def _refuse_morphing(compiler, handles) -> None:
     """A scene whose updaters run each frame in Python (all of them, where one does) beside a play
     that morphs an object or removes one in a form off the allow-list (`_changes_structure`),
-    refused by name, whatever its updaters read (C3's ruling): Python holds the object's members,
-    its points and its presence as the author made them, and no read the call makes can be
-    shown to follow such a play."""
+    refused by name (`BAKE_UPDATER_BESIDE_MORPH`), whatever its updaters read (C3's ruling):
+    Python holds the object's members, its points and its presence as the author made them, and
+    no read the call makes can be shown to follow such a play."""
     from .updaters import _play
 
     for it in [*compiler.items, *compiler.__dict__.get("_wrappers", ())]:
@@ -571,10 +597,10 @@ def _refuse_morphing(compiler, handles) -> None:
             continue
         who = _an_attached_updater(compiler, handles)
         name = f"{_updater_name(who[0])} at {_where(who[1])}" if who is not None else "an updater"
-        what = "morphs an object" if _morphs(it) else "removes an object in a form this build serves no updater beside"
-        raise UpdaterRefused(f"{name} runs each frame in a scene where {_play(it)} at {_where(it.site)} {what}. No "
-                             "form of this updater builds yet in a scene that morphs an object or removes one in a "
-                             "form this build serves no updater beside.")
+        what = "morphs an object" if _morphs(it) else "is a remover in a form this build serves no updater beside"
+        # the code's fix (c3.toml) is the refusal's second sentence: no form builds yet in such a scene
+        raise _diagnostic("BAKE_UPDATER_BESIDE_MORPH", f"{name} runs each frame in a scene where {_play(it)} at "
+                          f"{_where(it.site)} {what}.", who[1] if who is not None else None)
 
 
 def _an_attached_updater(compiler, handles):
