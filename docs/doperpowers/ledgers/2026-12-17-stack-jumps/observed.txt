@@ -1,0 +1,14 @@
+6c5dc8cdbf440d0950c70bf7457cb374b5855ed1
+free_KiB=195240772 available_KiB=49185848 load=1.36
+free_KiB=195240604 available_KiB=48679272 load=1.36
+stress horizontalSplit 1 coincidentRefused 1 capRefused 1
+width 320 first 75 n 1 pixels 57600 edgePixels 10685 uniformMixed 1819 conditionalOver1 566 conditionalPeak 39
+pieces 188581 refTests 1846829 interiorTests 10046 sampleZeroTests 113371 segments 27797 pairs 34123 intersections 12065 border 22641 parts 51633 maxParts 42 jumpTests 852831 redos 43 redoTests 11995
+headers 11906 weights 48807 peakBytes 619726 massDelta 1.16573e-15 rgbChanged 0
+width 320 first 120 n 31 pixels 1785600 edgePixels 325783 uniformMixed 55321 conditionalOver1 19857 conditionalPeak 54
+pieces 5878101 refTests 57563568 interiorTests 331072 sampleZeroTests 3434308 segments 851170 pairs 1120099 intersections 351928 border 689095 parts 1543330 maxParts 72 jumpTests 25407334 redos 1355 redoTests 492918
+headers 365209 weights 1475517 peakBytes 623604 massDelta 8.31926e-13 rgbChanged 0
+width 1920 first 0 n 1 pixels 2073600 edgePixels 132583 uniformMixed 53468 conditionalOver1 6349 conditionalPeak 32
+pieces 2442406 refTests 6888951 interiorTests 2022038 sampleZeroTests 3233843 segments 156975 pairs 28105 intersections 12077 border 204838 parts 181129 maxParts 18 jumpTests 3493896 redos 0 redoTests 0
+headers 187069 weights 300091 peakBytes 4541070 massDelta 1.43219e-14 rgbChanged 0
+OK
