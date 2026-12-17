@@ -187,3 +187,37 @@ packet, **not** peak process memory, transient assembly workspace,
 encoder contexts or staging. Both files in each comparison were
 discarded after the checks. Retain both layout controls for timing
 on a suitable lane, not a default change.
+
+## Held pictures at changing cut boundaries
+
+The additional `PQ_HOLDS=1` control under `PQ_LAG=1 PQ_SCREEN=recap`
+starts cold at 48 and ends at 95, inclusively. It uses the automatic
+colour-only selector and depth four. The raw hold has one slot.
+It is usable on an immediate digest repeat **only** if the same layout
+and exact ordered cells are needed. A clean cut retains no raw input.
+Compressed reuse still needs the all-phase proof and advances the
+encoder even when raw input is staged. The direct join and retirement
+crossing is delivery `cac78ff72`. Only after the last phase consumes
+its donor can its book and packets retire. Keep the small signatures
+to preserve the original score comparisons.
+
+Unlike the no-hold fixtures, this test must account for the 23 repeated
+positions. Initial red at `2b4589603`: “hold needs a staged baseline”.
+Expected active histories: 225 (full), 4, 1, 0, 0, 3, 4, 4. Nine repeats
+can use the previous readback. Twelve are entirely clean. Two need
+new strips despite a held image: 60 needs one history where the last
+strip had four, 78 needs three coming out of a clean part. A model
+ignoring shape recovery undercharges by 144 cells. The dense baseline
+also stages repeats: only 25×8,100 cells, not 48 full frames.
+
+At `735586ed8` both validated software layouts passed continuous and
+per-key comparison, packet identity, tags and clocks. Exactly 51,372
+cells were read back (19,726,848 / 52,604,928 bytes); the bank and
+encoder took 52,056 cells, 6 dense and 42 grouped packets. After
+each cut exactly one book and six logical packets remained, no
+bank-to-ring payload copies. Peak unique ring plus transient join
+was 388,738 / 473,736 bytes, not including codecs or readback.
+Final NV12 / RGBA files were 1,513,927 / 1,834,401 bytes. A missing
+`PQ_LAG` used to run a different comparison silently; verified it now
+refuses. This is one chosen example of recovery, not a timed result
+or a measurement of retirement in isolation.
