@@ -109,3 +109,20 @@ each opening with only the retained sources. Digest equality is used
 for hint selection and retention only, never to omit the damage proof.
 The same-shape bit is for this route only: selecting a different sparse
 donor needs new ordinals. These counts do not measure live packet bytes.
+
+The [observed schedule](schedule.csv) is the CSV between `schedule begin`
+and `schedule end` from `7d85f2e83`. The reduced set preserved every
+proposal across 485 cuts, including the final five positions on recap.
+History occupancy at opening (descriptors, not distinct buffers):
+
+| Prior parts live | 0 | 1 | 2 | 3 | 4 |
+|---|---:|---:|---:|---:|---:|
+| Physics | 1 | 1 | 1 | 1 | 181 |
+| Illustration | 1 | 17 | 2 | 2 | 38 |
+| Recap | 1 | 232 | 2 | 2 | 3 |
+
+Thus the rule reduces typical retention on recap but does not lower the
+peak on **any** shot. Conversely, a hint-only ablation replacing all
+opening hints with one identical static prefix would force every choice
+to lag 6. That is exactly the physics colour-only negative in PERIOD:
+8,934,300 staged cells. The observed success depends on draw order.
