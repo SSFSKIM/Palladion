@@ -74,7 +74,7 @@ struct Compiler {
     bool sameGroup(const List& a,Ref u,Ref v){
         return u.z==v.z && a[u.index].id==a[v.index].id;
     }
-    bool build(const List& a,Program& out,U cap){
+    bool build(const List& a,Program& out,U cap,vector<U>* origins=nullptr){
         if(a.size()>4096)return false;
         out.op.clear();
         for(int s=0;s<4;s++){
@@ -123,6 +123,7 @@ struct Compiler {
             }
             if(out.op.size()==cap)return false;
             out.op.push_back(f);
+            if(origins)origins->push_back(source);
         }
         for(auto mask:remaining)assert(!mask);
         return true;
@@ -181,6 +182,7 @@ void oracle(const List& a,const Program& p,int edit){
     sum.edge+=edge;sum.pick+=trial[0].front!=0;
     ++sum.correct;
 }
+#ifndef ADDRESS_STUDY
 void consume(const vector<Pixel>& stripe){
     Compiler compile;
     Program p;
@@ -204,6 +206,7 @@ void consume(const vector<Pixel>& stripe){
     }
     assert(thread%32==0);
 }
+#endif
 void stress(){
     Compiler c;
     Program p;
@@ -231,6 +234,7 @@ void stress(){
     cout<<"ties, split, capacity and 4097 guard OK; deepOps "<<len<<endl;
 }
 }
+#ifndef ADDRESS_STUDY
 int main(){
     using namespace links;
     stress();
@@ -242,3 +246,4 @@ int main(){
     }
     cout<<"OK"<<endl;
 }
+#endif

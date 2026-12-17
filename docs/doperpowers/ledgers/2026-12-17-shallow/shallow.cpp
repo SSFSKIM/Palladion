@@ -254,6 +254,9 @@ void pose(int width,double frame,Counts& w,Waves& wave,Routes& routes){
                     Node r{float(z(x*unit+128,y*unit+128)),sx,sy,id,
                         colour&0x007f007fu,(128u<<16)|((colour>>9)&127u),mask};
 #ifdef RELIGHT_ORDER
+#ifdef ADDRESS_STUDY
+                    r.ba=(f<<7)|(r.ba&127); // keep the face ordinal beside diagnostic blue
+#endif
                     p.list.push_back(r); // d8f20726a: every mesh is translucent
 #else
                     for(int s=0;s<4;s++)if(mask&(1u<<s)){
