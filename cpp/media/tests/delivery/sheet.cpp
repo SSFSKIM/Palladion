@@ -138,7 +138,8 @@ static void run(const char* name, Grid g, int budget, Plan ids, Plan from, const
   audit(g,ids);
   if (verify) assert(stock(g,ids)==file("out"));
   assert(c.wrote==int(57+6+g.raw()+5*((g.raw()+65534)/65535)));
-  assert(c.read+c.fresh==g.n*g.cw*g.ch*3 && c.hashed==c.read+c.fresh);
+  assert(c.hashed==g.n*g.cw*g.ch*3);
+  if (budget>=0) assert(c.read+c.fresh==c.hashed);
   std::printf("%s %dx%d raw=%d budget=%d stock_floor=%d scratch=%zu stage=%d fresh=%d old=%d/%d hash=%d png=%d/%d jump=%d audit=%d stock=%d\n",
     name,g.w(),g.h(),g.raw(),budget,3*g.w()*g.h()+g.raw()+2*c.wrote-57,c.scratch,c.staged,c.fresh,c.read,c.reads,c.hashed,
     c.wrote,c.writes,c.jumps,c.wrote,verify);
@@ -166,6 +167,23 @@ int main() {
   Grid ragged{11,4,480,270};
   Plan repeats{0,0,1,1,2,2,3,3,4,4,4};
   run("repeat",ragged,band,repeats,repeats,book);
+  run("pull_edit",d,-1,edit,source,book);
+  run("pull_reverse",d,-1,rev,rev,book);
+  run("pull_repeat",ragged,-1,repeats,repeats,book);
+  Plan striped{0,4,8,1,5,9,2,6,10,3,7,11};
+  run("scatter_striped",d,band,striped,striped,book);
+  run("pull_striped",d,-1,striped,striped,book);
+  Plan lie=ids;
+  std::swap(lie[9],lie[11]);
+  Cost wrong;
+  try {
+    deliver(d,-1,ids,lie,book,wrong,Fault::none);
+    assert(false);
+  } catch (Failed&) {
+    clean();
+    assert(file("out")==stock(d,striped) && file("meta")==Bytes({'N'}));
+    std::printf("bad mapping refused old=%d wrote=%d\n",wrong.read,wrong.wrote);
+  }
 
   for (Grid g:{Grid{1,1,1552,6},Grid{1,1,420,43},Grid{1,1,333,56},
                Grid{1,1,420,145},Grid{5,3,8,1},Grid{17,6,621,349},Grid{2,2,8,16376},

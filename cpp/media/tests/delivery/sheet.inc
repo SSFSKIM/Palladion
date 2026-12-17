@@ -130,8 +130,104 @@ static void old_row(int fd,int pos,Byte* p,int n,Cost& cost) {
   }
 }
 
+// With <=1 fresh cell in a band, the callback can drive entire output
+// rows. The other cells are pull sources. One 64 KiB window only when
+// all donors are densely clustered in a single old band; otherwise use
+// the exact-range reader (a permutation needn't preserve that locality).
+static Book pull(Writer& out,Grid g,const Plan& ids,const Plan& from,int old,const Book& book) {
+  Cost& c=out.cost;
+  Image png(g,out);
+  Book next(g.n);
+  Bytes line(g.stride()), window(65536);
+  using SHA=std::unique_ptr<AVSHA,decltype(&av_free)>;
+  std::vector<SHA> hashes;
+  hashes.reserve(g.cols);
+  for (int i=0;i<g.cols;i++) {
+    hashes.emplace_back(av_sha_alloc(),av_free);
+    need(hashes.back()!=nullptr);
+  }
+  c.scratch=out.buf.size()+line.size()+window.size()+next.size()*sizeof(Digest)+
+            hashes.size()*(sizeof(SHA)+av_sha_size);
+  auto pos=[&](int src,int r) {
+    return (4+src/g.cols*(g.ch+4)+r)*g.stride()+13+3*(src%g.cols)*(g.cw+4);
+  };
+  auto at=[](int p) { return 48+p+5*(p/block); };
+  for (int a=0;;a+=g.cols) {
+    auto emit=[&] {
+      Line s;
+      png.append(s,0,line.data(),g.stride());
+      png.fold(s);
+    };
+    std::fill(line.begin(),line.end(),48);
+    line[0]=0;
+    for (int y=0;y<4;y++) emit();
+    if (a>=g.n) break;
+    int end=std::min(g.n,a+g.cols);
+    int lo=int(book.size()),hi=-1,fresh=0;
+    for (int k=a;k<end;k++) {
+      auto h=hashes[k-a].get();
+      need(av_sha_init(h,256)==0);
+      av_sha_update(h,reinterpret_cast<const Byte*>(&ids[k]),sizeof(int));
+      if (from[k]<0) { ++fresh; continue; }
+      need(old>=0 && from[k]<int(book.size()));
+      lo=std::min(lo,from[k]);
+      hi=std::max(hi,from[k]);
+    }
+    need(fresh<=1);
+    bool dense=hi>=0 && lo/g.cols==hi/g.cols && (end-a-fresh)*2>=g.cols;
+    int begin=0,limit=0,last=0;
+    for (int r=0;r<g.ch;r++) {
+      if (dense && r==last) {
+        begin=at(pos(lo,r));
+        auto stop=[&](int past) { return at(pos(hi,past-1)+3*g.cw-1)+1; };
+        while (last<g.ch && stop(last+1)-begin<=int(window.size())) ++last;
+        need(last>r);
+        limit=stop(last);
+        for (int off=begin;off<limit;) {
+          auto n=pread(old,window.data()+(off-begin),limit-off,off);
+          ++c.reads;
+          if (n<0 && errno==EINTR) continue;
+          need(n>0);
+          c.read+=int(n);
+          off+=int(n);
+        }
+      }
+      for (int k=a;k<end;k++) {
+        Byte* dst=line.data()+13+3*(k-a)*(4+g.cw);
+        int src=from[k], n=3*g.cw;
+        if (src<0) {
+          row(dst,ids[k],r,g.cw);
+          c.fresh+=n;
+        } else if (!dense) {
+          old_row(old,pos(src,r),dst,n,c);
+        } else {
+          for (int p=pos(src,r);n;) {
+            int len=std::min(n,block-p%block);
+            need(at(p)>=begin && at(p)+len<=limit);
+            std::memcpy(dst,window.data()+(at(p)-begin),len);
+            dst+=len;
+            n-=len;
+            p+=len;
+          }
+          dst-=3*g.cw;
+        }
+        av_sha_update(hashes[k-a].get(),dst,3*g.cw);
+        c.hashed+=3*g.cw;
+      }
+      emit();
+    }
+    for (int k=a;k<end;k++) {
+      av_sha_final(hashes[k-a].get(),next[k].data());
+      if (from[k]>=0) need(next[k]==book[from[k]]);
+    }
+  }
+  png.end();
+  return next;
+}
+
 static Book assemble(Writer& out,Grid g,int budget,const Plan& ids,const Plan& from,
                      int old,const Book& book) {
+  if (budget<0) return pull(out,g,ids,from,old,book);
   Cost& c=out.cost;
   Image png(g,out);
   std::unique_ptr<AVSHA,decltype(&av_free)> hash(av_sha_alloc(),av_free);
