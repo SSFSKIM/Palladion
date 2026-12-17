@@ -501,3 +501,16 @@ TEST(ShutterSeam, DISABLED_StockOverlayCensus) {
     EXPECT_EQ(outside, 0u);
   }
 }
+
+TEST(ShutterSeam, AShortPulseDoesNotShareTheTwoStepSaturationLevel) {
+  // Seven dark intervals and a bright eighth. With test Reinhard W4
+  // both the pulse and its mean saturate at 1, so the expected green
+  // is determined just by visible mass and the sRGB transfer function.
+  const auto a = seam(0, true), b = seam(0x1p-21f, true);
+  std::vector<cf::Step> poses(8, step(a, 0));
+  const auto tm = cf::tone_map("test:reinhard-w4", 0);
+  poses.back() = step(a, 96);
+  EXPECT_EQ(code_of(cf::resolve(poses, tm)[1]), 112);
+  poses.back() = step(b, 96);
+  EXPECT_EQ(code_of(cf::resolve(poses, tm)[1]), 39);
+}
