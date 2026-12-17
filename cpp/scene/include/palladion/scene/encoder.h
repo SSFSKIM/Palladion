@@ -21,15 +21,13 @@ namespace palladion::scene {
 static_assert(std::endian::native == std::endian::little, "the parts are written as the host stores them");
 static_assert(sizeof(float) == 4);
 
-/// H(domain, parts...): the parts go into BLAKE3 through a buffer of one BLAKE3 chunk (kBuffer
-/// bytes, kept in the object), and a part longer than the buffer's room goes to BLAKE3 straight
-/// from where it lies, its whole buffers at once, so a part of several chunks (a span of leaf
-/// hashes, a path's points) is hashed in BLAKE3's widest SIMD batches. An Encoder never allocates
-/// (`tap` aside: when one is given, every byte hashed goes into it too, the domain's length and
-/// text first). The hash does not depend on how the parts are cut. Parts: u8; u32 and u64
-/// little-endian; f32 as its four bytes, nothing normalised; a hash as its 32 bytes; `hashes` a
-/// span of them, one part; `present` an opt's presence byte; `count` a vec's u64 count; `raw`
-/// bytes as they are.
+/// H(domain, parts...): the parts go into BLAKE3 in whole pieces of kBuffer bytes (sixteen
+/// 1 KiB chunks, the widest SIMD batch BLAKE3 hashes at once), through a buffer of one piece kept
+/// in the object, and the rest at done(). An Encoder never allocates (`tap` aside: when one is
+/// given, every byte hashed goes into it too, the domain's length and text first). The hash does
+/// not depend on how the parts are cut. Parts: u8; u32 and u64 little-endian; f32 as its four
+/// bytes, nothing normalised; a hash as its 32 bytes; `hashes` a span of them, one part;
+/// `present` an opt's presence byte; `count` a vec's u64 count; `raw` bytes as they are.
 class Encoder {
  public:
   explicit Encoder(std::string_view domain, std::vector<std::uint8_t>* tap = nullptr) : tap_(tap) {
@@ -60,22 +58,24 @@ class Encoder {
     if (n == 0) return *this;  // an empty vector's data may be null
     auto* b = static_cast<const std::uint8_t*>(p);
     if (tap_) tap_->insert(tap_->end(), b, b + n);
-    if (used_ + n <= kBuffer) {
-      std::memcpy(buf_ + used_, b, n);
-      used_ += n;
-      return *this;
+    // Fill the piece; hand BLAKE3 every whole piece, straight from the part when it holds one.
+    while (n > 0) {
+      if (used_ == 0 && n >= kBuffer) {
+        blake3_hasher_update(&h_, b, kBuffer);
+        b += kBuffer;
+        n -= kBuffer;
+        continue;
+      }
+      const std::size_t take = std::min(n, kBuffer - used_);
+      std::memcpy(buf_ + used_, b, take);
+      used_ += take;
+      b += take;
+      n -= take;
+      if (used_ == kBuffer) {
+        blake3_hasher_update(&h_, buf_, kBuffer);
+        used_ = 0;
+      }
     }
-    // The buffer filled and handed over, then the part's whole buffers straight from the part,
-    // and its rest into the buffer.
-    const std::size_t take = kBuffer - used_;
-    std::memcpy(buf_ + used_, b, take);
-    blake3_hasher_update(&h_, buf_, kBuffer);
-    b += take;
-    n -= take;
-    const std::size_t whole = n - n % kBuffer;
-    if (whole > 0) blake3_hasher_update(&h_, b, whole);
-    used_ = n - whole;
-    std::memcpy(buf_, b + whole, used_);
     return *this;
   }
   ir::Hash done() {
@@ -86,8 +86,8 @@ class Encoder {
     return out;
   }
 
-  /// The buffer: one BLAKE3 chunk.
-  static constexpr std::size_t kBuffer = BLAKE3_CHUNK_LEN;
+  /// The buffer: one piece, BLAKE3's widest SIMD batch.
+  static constexpr std::size_t kBuffer = 16 * BLAKE3_CHUNK_LEN;
 
  private:
   blake3_hasher h_;
