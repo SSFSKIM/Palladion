@@ -203,9 +203,9 @@ def _inside_an_owner(t):
 
 
 OVERLAPS = [
-    ("ApplyPointwiseFunction of a group that is not a vector group",
+    ("ApplyPointwiseFunction, not affine, of a group that is not a vector group",  # an affine map builds
      lambda t: (P.Group(t, P.Square(side_length=0.3).shift(P.RIGHT)),) * 2,
-     lambda g, lag: P.ApplyPointwiseFunction(lambda p: p + P.UP * 0.1, g, lag_ratio=lag)),
+     lambda g, lag: P.ApplyPointwiseFunction(lambda p: p + P.UP * 0.1 * p[0] * p[0], g, lag_ratio=lag)),
     ("Homotopy of a group holding a surface, which has no points to warp",
      lambda t: (P.Group(t, _surface()),) * 2, lambda g, lag: P.Homotopy(_homotopy, g, lag_ratio=lag)),
     ("Rotate out of the plane of a member drawn inside a rigid owner", _inside_an_owner,
