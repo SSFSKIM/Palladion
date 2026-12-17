@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Repeated motifs](motif.md): certify narrow controls despite distinct
+  double inputs. Includes shutter pressure and a phase-change failure.
 - [Moving stroke windows](reveal.md): generate caps at both changing
   ends, retain exact interior joins, price both sparse and poor cases.
 - [Encoder-wide allocation check](wide.md) and [site lifetimes](sites.md):
