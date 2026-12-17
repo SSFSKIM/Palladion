@@ -21,8 +21,14 @@ struct Atlas {
   RGB cur;
   L examined=0,refs=0,packets=0,sorts=0,order=0,refine=0,undos=0,leaves=0,
     applied=0,blends=0,visible=0,merged=0,peakLog=0,activeMax=0;
-  explicit Atlas(const Source& src):s(src),wind(s.odd.size()),last(s.all.size(),-1),
+#ifdef OCCLUSION_STUDY
+#include "shield.h"
+#endif
+  explicit Atlas(const Source& src,[[maybe_unused]] int mode=0):s(src),wind(s.odd.size()),last(s.all.size(),-1),
         compact(s.all.size(),UINT32_MAX),cur(s.snap.bg) {
+#ifdef OCCLUSION_STUDY
+    policy=mode;
+#endif
     constexpr int height=8*Q;
     vector<vector<U>> bands(((s.h+1)*Q+height-1)/height);
     for(U i=0;i<s.all.size();++i) {
@@ -68,6 +74,9 @@ struct Atlas {
     return {I(a.x)*dy+I(y-a.y)*(b.x-a.x),int(dy),id,0};
   }
   void record(U id,int lo,int hi,RGB next) {
+#ifdef OCCLUSION_STUDY
+    winner(id,lo,hi,cur==next);
+#endif
     if(cur==next) return;
     ++visible;
     Vec diff;
@@ -108,6 +117,9 @@ struct Atlas {
       int high=v[i].hi;
       while(j<v.size() && v[j].lo<=high) {high=max(high,v[j].hi);++j;}
       ++packets;
+#ifdef OCCLUSION_STUDY
+      if(policy && shield(v,i,j,lo)) { i=j;continue; }
+#endif
       group.clear();
       bool stable=true;
       for(size_t k=i;k<j;++k) {
@@ -147,13 +159,23 @@ struct Atlas {
         for(size_t k=i;k<j;++k) sub.push_back(v[k].id);
         size_t saved=log.size();
         RGB initial=cur;
+#ifdef OCCLUSION_STUDY
+        U initialPick=pick;
+#endif
         int mid=lo+(hi-lo)/2;
         split(lo,mid,sub);
         RGB expected=cur;
+#ifdef OCCLUSION_STUDY
+        U expectedPick=pick;
+        pick=initialPick;
+#endif
         while(log.size()>saved) {change(log.back(),-1);log.pop_back();++undos;}
         cur=initial;
         split(mid+1,hi,sub);
         assert(cur==expected);
+#ifdef OCCLUSION_STUDY
+        assert(pick==expectedPick);
+#endif
       }
       i=j;
     }
@@ -187,6 +209,7 @@ struct Atlas {
         <<" capacity="<<stream.capacity()*sizeof(SliceJump)+lines.capacity()*sizeof(Line)<<endl;
   }
 };
+#ifndef OCCLUSION_STUDY
 static void test(const Source& s,const char* name,bool stress=false) {
   cout<<"study="<<name<<" w="<<s.w<<" h="<<s.h<<endl;
   Atlas a(s);a.report();
@@ -236,3 +259,6 @@ int main(int argc,char** argv) {
   rusage usage{};getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
 }
+#else
+} // namespace cam
+#endif

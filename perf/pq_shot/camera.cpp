@@ -53,7 +53,12 @@ struct Source {
       auto g=l.groups.at(frame*l.h.ng+d.group);
       auto p=paint(l.inks.at(d.paint).rgba,g.alpha*d.alpha,false);
       odd.push_back(d.rule);snap.ink.push_back(p);
+#ifdef OCCLUSION_STUDY
+      // A positive source alpha can round to zero in the colour model.
+      if(!(l.inks.at(d.paint).rgba>>24) || !(g.alpha*d.alpha>0)) continue;
+#else
       if(!p.a) continue;
+#endif
       lines.clear();sweep.flatten(l,d,g.m);
       for(auto l:lines) insert(l,id);
     }
