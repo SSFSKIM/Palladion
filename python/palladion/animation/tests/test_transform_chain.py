@@ -11,7 +11,8 @@ every frame of it, each aligned member's points and paint with the morph node th
 it (`play<j>.morph`, or `play<j>.morph.<i>` where it has several pairs), on screen; and in
 the wait after it, the source's members as Manim's play leaves them with those same
 nodes, still on screen (the results). The source's own node is off screen from the first
-play on, and no target is ever drawn.
+play on, and each target is on screen at every frame exactly where Manim's scene holds it
+(the golden's `targets_before`, `targets_on`, `targets_after`, and a prelude's).
 
 A later play that is not a `Transform` (`FadeOut`, `Indicate` of the source) acts on the
 results the source stands for: its frames are compared with the same nodes, and after a
@@ -32,8 +33,11 @@ from palladion.timeline import Scene, Sequential, Wait
 from . import golden
 from .morph_golden import compare_paint
 
-CASES = golden.load("v5_transform_chain")
+ALL = golden.load("v5_transform_chain")
+CASES = [c for c in ALL if "prelude" not in c]  # a case with a prelude is compared with it played
 PAINTED = "a chain whose first target was filled before it, into one at half opacity"
+ADDED = next(c for c in ALL if c["name"] == "a chain whose first target was added and filled by a play before it, "
+             "into one at half opacity")
 CHAINS = [c for c in CASES if all(link["kind"] == "Transform" for link in c["chain"]) and c["name"] != PAINTED]
 FADED = [c for c in CASES if c["chain"][-1]["kind"] == "FadeOut"]
 INDICATED = [c for c in CASES if c["chain"][-1]["kind"] == "Indicate"]
@@ -61,8 +65,7 @@ def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: 
     chain = case["chain"][:plays]
     objs = _program(case)
     fps = case["fps"]
-    before = list(prelude(objs)) if prelude is not None else []
-    items, plays_ = [Wait(1 / fps), *before], []
+    items, plays_ = [Wait(1 / fps), *(prelude(objs) if prelude is not None else [])], []
     for j, link in enumerate(chain):
         anim = objs[link["play"]]
         assert anim.run_time == link["run_time"], f"play {j}: run time {anim.run_time}, Manim's {link['run_time']}"
@@ -127,13 +130,21 @@ def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: 
             assert ev.visible(key, o - 1) and not ev.visible(key, o), f"play {j - 1}'s {key}"
     for m in own:
         assert all(not ev.visible(m.node.key, f) for f in range(ev.spans["play0"][0], last + 1)), m.node.key
-    # What an animation before the plays acts on is on screen from it on, as Manim's play adds it
-    # (golden.py's `shown_before`), where Manim's program made the same end state in its steps
-    shown_before = frozenset(n.key for a in before for m in a.mobject.family_members_with_points()
-                             for n in [m.node] if n.key is not None)
-    for m in targets:
-        if m.node.key not in shown_before:
-            assert all(not ev.visible(m.node.key, f) for f in range(last + 1)), f"{m.node.key}: a target drawn"
+    # each target on screen at every frame as Manim's scene holds it (the golden's targets_*):
+    # before the plays, through a prelude Manim plays, during each play and after its clean-up
+    if "prelude" in case:
+        assert ev.spans["play0"][0] - 1 == case["prelude"]["frames"], (ev.spans["play0"], case["prelude"]["frames"])
+    held_on = [case["targets_before"]] * ev.spans["play0"][0]
+    if "prelude" in case:
+        held_on[1:] = [case["prelude"]["targets_on"]] * (len(held_on) - 1)
+    for j, link in enumerate(chain):
+        o, end = ev.spans[f"play{j}"]
+        nxt = ev.spans[f"play{j + 1}"][0] if j + 1 < len(chain) else last + 1
+        held_on[o:] = [link["targets_on"]] * (end - o) + [link["targets_after"]] * (nxt - end)
+    assert len(held_on) == last + 1, (len(held_on), last)
+    for i, m in enumerate(targets):
+        shown = [f for f in range(last + 1) if ev.visible(m.node.key, f) != held_on[f][i]]
+        assert not shown, f"{m.node.key}: on screen unlike Manim's scene at frames {shown[:5]}"
     return ev
 
 
@@ -183,9 +194,12 @@ def test_an_indicate_of_the_source_after_a_transform_shows_on_its_results(case, 
 
 def test_a_later_link_reads_the_paint_the_earlier_bake_held(pld_ir, tmp_path) -> None:
     """The first target is authored unfilled and filled by an animation before the plays,
-    and the second is drawn at node opacity 0.5 (Manim's: filled from the start, and at
-    paint opacity 0.5). The second link's opacity factor is computed from the first
-    result's paint as its bake holds it, the animated fill, so both plays equal Manim's."""
+    and the second is drawn at node opacity 0.5 (Manim's: at paint opacity 0.5). The second
+    link's opacity factor is computed from the first result's paint as its bake holds it,
+    the animated fill, so both plays equal Manim's. Manim's play of the fill puts the first
+    target, never added, on screen: refused unless `Add(b)` says so (PLAY_READD_UNKNOWN);
+    with it, compared with Manim's run of the same prelude (`ADDED`), the target on screen
+    from it on."""
     def prelude(objs, add=True):
         b, c = objs["b"], objs["c"]
         b.set_fill(opacity=0.0)
@@ -195,10 +209,9 @@ def test_a_later_link_reads_the_paint_the_earlier_bake_held(pld_ir, tmp_path) ->
         return [*([Add(b)] if add else []), b.animate.set_fill(opacity=1.0)]
 
     case = next(c for c in CASES if c["name"] == PAINTED)
-    # Manim's play puts b, off screen, back on screen: refused unless Add(b) says so
     with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
         compare(case, pld_ir, tmp_path / "refused", prelude=lambda objs: prelude(objs, add=False))
-    compare(case, pld_ir, tmp_path, prelude=prelude)
+    compare(ADDED, pld_ir, tmp_path, prelude=prelude)
 
 
 def _one_play(pld_ir, tmp, **kw) -> tuple:
