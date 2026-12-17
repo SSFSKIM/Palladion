@@ -43,6 +43,9 @@ for the same reuse:
   reindex the finished exposure.
   [Square-law acceleration](dwell.md) tests what changes when the
   time spent per unit of distance is no longer uniform.
+  [Eligibility](eligibility.md) returns to the actual placements:
+  all illustrated motion groups change scale and inferred horizontal
+  math matches do not persist as moving multi-draw blocks.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
