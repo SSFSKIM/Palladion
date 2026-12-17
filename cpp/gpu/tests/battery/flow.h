@@ -87,4 +87,14 @@ inline std::vector<uint32_t> written(uint32_t n, uint32_t salt) {
     return v;
 }
 
+// A frame of no memory held admitted, so the device has a frame in flight and no idle point comes due on its reclaim
+// thread (gpu.h, "Release": the idle step runs once no frame has been in flight for reclaimIdleMs). A case whose
+// steady counts or pool figures must not depend on when that step comes due holds one across them; its release (or
+// the holder's end) is the idle point.
+inline std::shared_ptr<Frame> holdOpen(Device& d) {
+    Admission a = d.admit(d.frameBudget(), Reservation{});
+    if (!a.frame) ADD_FAILURE() << "a frame of no memory was not admitted: " << a.what;
+    return a.frame;
+}
+
 }  // namespace palladion::gpu::battery
