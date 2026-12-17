@@ -338,8 +338,9 @@ fn compute_limit_shifts(
 /// Palladion: the font dimensions TeX's rule 18 reads from a symbol font, in that
 /// font's em (`tftopl`: SUP1 SUP2 SUP3 SUB1 SUB2 SUPDROP SUBDROP XHEIGHT), and the
 /// default rule thickness θ and big_op_spacing1..4 (ξ9..ξ12) of the extension font of
-/// the same size (DEFAULTRULETHICKNESS, BIGOPSPACING1..4).
-struct TexScriptParams {
+/// the same size (DEFAULTRULETHICKNESS, BIGOPSPACING1..4). Rules 9 to 12 read the
+/// x-height and θ too (`line.rs`, `radical.rs`, `accent.rs`).
+pub(super) struct TexScriptParams {
     sup1: f64,
     sup2: f64,
     sup3: f64,
@@ -347,8 +348,8 @@ struct TexScriptParams {
     sub2: f64,
     sup_drop: f64,
     sub_drop: f64,
-    x_height: f64,
-    theta: f64,
+    pub(super) x_height: f64,
+    pub(super) theta: f64,
     big_op_spacing: [f64; 4],
 }
 
@@ -358,7 +359,7 @@ struct TexScriptParams {
 /// θ is cmex10's in display and text and cmex7's in both script styles: amsmath sets
 /// cmex7 at every size under 8 pt (cmex7 at 5 pt in scriptscript), so 4θ is 0.136 em of
 /// a script's 7 pt where the MATH table's SubSuperscriptGapMin scaled to 0.112.
-const CMSY: [TexScriptParams; 3] = [
+pub(super) const CMSY: [TexScriptParams; 3] = [
     TexScriptParams {
         sup1: 0.412892,
         sup2: 0.362892,
@@ -398,7 +399,7 @@ const CMSY: [TexScriptParams; 3] = [
 ];
 
 /// Palladion: the index into `CMSY` of a style's symbol font.
-fn cmsy_level(size: MathSize) -> usize {
+pub(super) fn cmsy_level(size: MathSize) -> usize {
     match size {
         MathSize::Display | MathSize::Text => 0,
         MathSize::Script => 1,
@@ -529,7 +530,7 @@ fn compute_script_shifts(
 /// hidden content) counts its own size, as TeX's empty boxes do; the line metrics of a
 /// text run do not, TeX's box of a text being its characters'. Without TeX's boxes, or
 /// for a fragment that draws nothing, its own size.
-fn tex_box(frag: &MathFragment) -> (Abs, Abs) {
+pub(super) fn tex_box(frag: &MathFragment) -> (Abs, Abs) {
     let (ascent, descent) = (frag.ascent(), frag.descent());
     let Some(glyph_box) = crate::TEX_GLYPH_BOX.get() else { return (ascent, descent) };
     let frame = frag.clone().into_frame();

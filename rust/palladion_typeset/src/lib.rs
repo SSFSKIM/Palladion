@@ -422,6 +422,8 @@ pub fn typeset_batch(requests: &[Request]) -> Batch {
 fn batch(requests: &[Request]) -> Batch {
     // rule 18 places scripts by TeX's boxes of the Computer Modern characters drawn
     typst_layout::TEX_GLYPH_BOX.get_or_init(|| cm::tex_box);
+    // rules 9 to 12 place overlines, underlines, radicals and accents by TeX's characters
+    typst_layout::TEX_GLYPH_CHAR.get_or_init(|| cm::tex_char);
     let partials: Vec<Result<Partial, TsError>> = pool().install(|| {
         requests
             .par_iter()

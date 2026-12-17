@@ -7,7 +7,9 @@
 //! library's faces that LaTeX sets as a Computer Modern character with the character's
 //! outline and its offset in the glyph's em, and the pieces of TeX's extensible delimiters.
 //! The faces' metrics and ink still place every glyph, except that script and limit
-//! placement (TeX's rules 18 and 13a) reads each character's TFM box (`tex_box`).
+//! placement (TeX's rules 18 and 13a) reads each character's TFM box (`tex_box`), and
+//! overlines, underlines, radicals and accents (rules 9 to 12) the character itself
+//! (`tex_char`).
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -19,14 +21,14 @@ const MAGIC: &[u8; 8] = b"PLDCM\x00\x01\x00";
 const FACES: [&str; 5] =
     ["PalladionMath-Regular", "PalladionText-Regular", "PalladionText-Bold", "PalladionText-Italic", "PalladionText-BoldItalic"];
 
-/// A character's outline in font units, and its TFM height and depth (em).
+/// A character's outline in font units, and its TFM width, height and depth (em).
 pub(crate) struct Outline {
     verbs: Vec<u8>,
     points: Vec<i16>,
+    pub width: f64,
     pub height: f64,
     pub depth: f64,
     /// The character: its font (an index of the table's font names) and position.
-    #[cfg_attr(not(test), allow(dead_code))]
     character: (u8, u8),
 }
 
@@ -39,7 +41,6 @@ pub(crate) struct Recipe {
 }
 
 struct Table {
-    #[cfg_attr(not(test), allow(dead_code))]
     fonts: Vec<String>,
     outlines: Vec<Outline>,
     /// (face, glyph id) -> the characters drawn for the glyph: (outline, dx, dy in em)
@@ -84,10 +85,10 @@ fn table() -> &'static Table {
             .map(|_| {
                 let character = (r.u8(), r.u8());
                 let (nv, np) = (r.u16() as usize, r.u16() as usize);
-                let (_width, height, depth) = (r.f32(), r.f32(), r.f32());
+                let (width, height, depth) = (r.f32(), r.f32(), r.f32());
                 let verbs = r.take(nv).to_vec();
                 let points = (0..2 * np).map(|_| r.u16() as i16).collect();
-                Outline { verbs, points, height: f64::from(height), depth: f64::from(depth), character }
+                Outline { verbs, points, width: f64::from(width), height: f64::from(height), depth: f64::from(depth), character }
             })
             .collect();
         let glyphs = (0..r.u32())
@@ -159,20 +160,56 @@ pub(crate) fn glyph(face: &str, gid: u16) -> Option<Path> {
 /// glyph LaTeX sets no Computer Modern character for. Rule 18's script placement reads it
 /// (`typst_layout::TEX_GLYPH_BOX`), as TeX reads boxes where the faces hold ink.
 pub(crate) fn tex_box(font: &typst::text::Font, gid: u16) -> Option<(f64, f64)> {
-    static FACE: OnceLock<Mutex<HashMap<(usize, u32), Option<u8>>>> = OnceLock::new();
-    let key = (font.data().as_ptr() as usize, font.index());
-    let mut faces = FACE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    let face = *faces.entry(key).or_insert_with(|| {
-        let name = font.post_script_name().unwrap_or_else(|| font.info().family.clone());
-        FACES.iter().position(|n| *n == name).map(|f| f as u8)
-    });
-    drop(faces);
-    let face = face?;
+    let face = face_of(font)?;
     let Some(pieces) = table().glyphs.get(&(face, gid)) else { return large_operator_box(font, face, gid) };
     pieces.iter().fold(None, |acc, &(i, _, dy)| {
         let o = outline(i);
         let (h, d) = (o.height + f64::from(dy), o.depth - f64::from(dy));
         Some(acc.map_or((h, d), |(h0, d0): (f64, f64)| (h0.max(h), d0.max(d))))
+    })
+}
+
+/// The index in `FACES` of a font, None for a face the table does not cover.
+fn face_of(font: &typst::text::Font) -> Option<u8> {
+    static FACE: OnceLock<Mutex<HashMap<(usize, u32), Option<u8>>>> = OnceLock::new();
+    let key = (font.data().as_ptr() as usize, font.index());
+    let mut faces = FACE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    *faces.entry(key).or_insert_with(|| {
+        let name = font.post_script_name().unwrap_or_else(|| font.info().family.clone());
+        FACES.iter().position(|n| *n == name).map(|f| f as u8)
+    })
+}
+
+/// The Computer Modern character the glyph `gid` of `font` is drawn as, as TeX sets it
+/// (`typst_layout::TEX_GLYPH_CHAR`): its TFM width, italic correction, height and depth,
+/// its reference point in the glyph, and its skew, its kern with the skew character LaTeX
+/// gives its font (`'177` for cmmi and cmmib, `'060` for cmsy and cmbsy; tex.web §741),
+/// in the glyph's em. None for a glyph drawn with the face's outline or with several
+/// characters. Rules 9 to 12 (overlines, underlines, radicals, accents) read it.
+pub(crate) fn tex_char(font: &typst::text::Font, gid: u16) -> Option<typst_layout::TexChar> {
+    let face = face_of(font)?;
+    let [(i, dx, dy)] = table().glyphs.get(&(face, gid))?.as_slice() else { return None };
+    let o = outline(*i);
+    let (f, code) = o.character;
+    let name = table().fonts[usize::from(f)].as_str();
+    let tfm = crate::tfm::font(name).map(|t| crate::tfm::Sized::new(t, t.design()));
+    let em = |sp: i64| sp as f64 / tfm.map_or(1.0, |t| t.size as f64);
+    let skew_char = if name.starts_with("cmmi") {
+        Some(0o177)
+    } else if name.starts_with("cmsy") || name.starts_with("cmbsy") {
+        Some(0o060)
+    } else {
+        None
+    };
+    let skew = tfm.zip(skew_char).and_then(|(t, s)| t.kern(code, s)).map_or(0.0, em);
+    Some(typst_layout::TexChar {
+        width: tfm.map_or(o.width, |t| em(t.width(code))),
+        italic: tfm.map_or(0.0, |t| em(t.italic(code))),
+        height: tfm.map_or(o.height, |t| em(t.height(code))),
+        depth: tfm.map_or(o.depth, |t| em(t.depth(code))),
+        dx: f64::from(*dx),
+        dy: f64::from(*dy),
+        skew,
     })
 }
 
