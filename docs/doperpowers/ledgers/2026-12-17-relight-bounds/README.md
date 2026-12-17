@@ -168,3 +168,104 @@ The one-pose path saves few layer operations per expensive colour
 test. A real comparison would have to beat the retained-order replay
 including its existing optimizations, not merely beat rerasterization.
 No native test, timing, new production cache, tolerance or default.
+
+## A known lamp ramp: bound many edits together
+
+[ramp.h](ramp.h) at `31d97957b` asks a narrower question. Given a
+frozen ordered capture, can we deliver **all 33 RGB8 stops** of one
+intensity or colour ramp? This is a batch, not instant free seeking
+on an unknown future drag. Steps uniformly span [.99,1.01] × E,
+[.75,1.25] × E, or (6,.7,.125) → (.125,2,8). U8, rows 3,11,19,...
+relative to the same full f51, f17 crop and held full f83 above.
+Rows, not random pixels: this preserves 32-wide horizontal groups.
+Run `build ramp` then `ramp` with this ledger's runner. For this
+binary only, float-vector round trips go through volatile float
+storage so the diagnostic depends less on code generation.
+
+For an untied list, each channel of each premultiplied fragment is
+monotone in its own energy, including both float and half rounding.
+Packed alpha and all transmittances stay fixed. Products by
+nonnegative transmittance and ordered sums preserve that property
+through the last scene average. Thus two exact scene evaluations
+enclose **every** intermediate scene component even if one increases
+and another decreases. This property need not hold for a packed
+same-key winner, where one channel can decide a different channel.
+Keep all earlier refusals, even those this argument doesn't require.
+
+- `full` is already warm. `point` charges one correlated enclosure per
+  stop plus exact replay and ordinary film on rejection. `endpoint`
+  starts by paying for both endpoint replays and films. Different
+  bytes? Evaluate the middle stop and recurse, sharing endpoints. If
+  bytes agree, accept the span when scene endpoints match exactly
+  (`flat`), else apply the correlated enclosure to the box between
+  them. Recurse unless it too packs to one RGB word. This never
+  assumes monotonicity through AgX. `unchecked` omits that last test
+  and takes all same-code spans on faith. Compare every skipped stop
+  to a full replay in the same binary.
+- Count exact replays, layer references, distinct factors, **ordinary**
+  film calls and **separate** enclosure calls. `pixelSlots` charges
+  each group of 32 pixel owners the longest total list walk across
+  the batch × 32. This optimistic model misses different recursion
+  paths, stack spills, bound and film divergence and output writes.
+  A depth-first 33-stop job needs at most five splits down one path,
+  with endpoint values, codes and pending indices. No compact queues
+  or GPU timings. The verifier materializes all 33 results per pixel;
+  only the checking loop sees interior answers on accepted spans.
+- `runs` counts the actual number of constant RGB8 spans, including
+  the first for every active pixel. Price one four-byte (stop, RGB)
+  per run plus a 32-bit head per active pixel vs a four-byte word per
+  stop. Neither includes the common active index, output scatter,
+  search, or capture. Compiling from scratch would pay the capture
+  once. This test shares its eligibility and base state with point;
+  the endpoint algorithm itself needs no affine coefficients.
+
+[Results](ramp.txt). Both checked methods agreed with full replay
+on all nine sets. **Matching endpoint bytes alone is unsafe** even
+on the intensity ramp. It missed two fine stops at f51 and six at
+f83, and one broad stop on each. The f17 crop didn't expose this.
+
+For the f17 fine ramp, 3,338 active pixels:
+
+| Method | exact replay + ordinary film | enclosures | layer visits | 32-wide slots |
+|---|---:|---:|---:|---:|
+| full | 110,154 | 0 | 10,072,557 | 11,034,144 |
+| point | 27,585 | 110,154 | 2,555,230 | 4,853,920 |
+| endpoint | 30,780 | 16,457 | 2,891,895 | 4,706,048 |
+
+Only 16 of the 15,694 accepted endpoint spans were exactly flat in
+scene space. Endpoint trades 3,195 more ordinary replays than point
+for 93,697 fewer enclosures. The run stream would take 49,596 bytes
+vs 440,616 dense. At f83 fine, endpoint has 46,089 replays and
+22,960 bounds vs 35,963 and 142,626 point, but more slots too
+(5,310,208 vs 4,911,232). The approach fails on broad changes: f17
+colour needs 109,658 of 110,154 replays, no fewer slots and **more**
+run bytes than dense (450,188). Point takes 27,834 replays plus
+110,154 bounds. Prefer the simple point method for arbitrary edits.
+Only a dense, fine, known sequence merits considering the span test.
+These work counts don't price when the extra layer walks start to cost
+more than the saved colour tests.
+
+### The two counts that moved between builds
+
+The same executable also covers **every** pixel of the two earlier
+U8 tests in question, not just the ramp rows. After forcing float
+storage, both counts and their skipped factor/reference totals match
+the original independent-box run: 17,359 (981,834 / 1,318,027) and
+14,503 (775,502 / 1,344,633). Vary only the final coefficient storage:
+bit i in a mask keeps the unrounded double instead of the float32
+coefficient, in base RGB then slope RGB order. `passes` prints the
+64 masks' results as one hex bitset, low bit = strict. Three pixels
+are sensitive:
+
+- f51 (191,107) is accepted exactly when blue slope is rounded.
+- f17 (942,381) and (919,401) depend on different masks. Keeping just
+  green and blue slope at double precision (mask 48) admits the latter
+  and not the former.
+
+That **one mask** reproduces both directions and both exact work
+deltas of the joint run: −158 factors / −192 references and +91 /
++128. This isolates a sufficient mechanism at the coefficient boundary.
+It doesn't prove what the original compiler did or identify a unique
+mask. Don't infer different final RGB from different admission counts.
+Use explicit storage for any future precision comparison; keep the
+within-executable full replay check.

@@ -1,0 +1,55 @@
+compiler 11.4.0
+tie changed and refused; excessive depth refused
+f 51 width 320 origin 0 0 size 320 180
+precision witness 191 107 factors 158 refs 192 passes ffffffff
+strict factors 981834 refs 1318027 precision witnesses 1 counts 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17359 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358 17358
+fine stops 33 active 4413 runs 13936 changedPixels 4163 fallbackPixels 1 bytes32 582516 runBytes 73396
+full replay 145629 refs 10433478 factors 7577295 films 145629 bounds 0 flat 0 blocks 0 wrong 0 pixelSlots 13574880
+point replay 36464 refs 2664352 factors 1956116 films 36464 bounds 145596 flat 0 blocks 0 wrong 0 pixelSlots 5136384
+unchecked replay 44835 refs 3143491 factors 2252473 films 44835 bounds 0 flat 0 blocks 21722 wrong 2 pixelSlots 5181152
+endpoint replay 45569 refs 3212698 factors 2308182 films 45569 bounds 22619 flat 139 blocks 22024 wrong 0 pixelSlots 5348800
+broad stops 33 active 4413 runs 124361 changedPixels 4273 fallbackPixels 1 bytes32 582516 runBytes 515096
+full replay 145629 refs 10433478 factors 7577295 films 145629 bounds 0 flat 0 blocks 0 wrong 0 pixelSlots 13574880
+point replay 36266 refs 2654938 factors 1939770 films 36266 bounds 145596 flat 0 blocks 0 wrong 0 pixelSlots 5139040
+unchecked replay 140488 refs 10168699 factors 7424166 films 140488 bounds 0 flat 0 blocks 733 wrong 1 pixelSlots 13078144
+endpoint replay 140571 refs 10173770 factors 7429054 films 140571 bounds 624 flat 139 blocks 680 wrong 0 pixelSlots 13096576
+colour stops 33 active 4413 runs 140738 changedPixels 4273 fallbackPixels 1 bytes32 582516 runBytes 580604
+full replay 145629 refs 10433478 factors 7577295 films 145629 bounds 0 flat 0 blocks 0 wrong 0 pixelSlots 13574880
+point replay 38138 refs 2760450 factors 2003488 films 38138 bounds 145596 flat 0 blocks 0 wrong 0 pixelSlots 5083968
+unchecked replay 141275 refs 10223131 factors 7476875 films 141275 bounds 0 flat 0 blocks 154 wrong 0 pixelSlots 13101696
+endpoint replay 141282 refs 10223190 factors 7476933 films 141282 bounds 15 flat 139 blocks 147 wrong 0 pixelSlots 13101696
+f 17 width 1920 origin 768 336 size 192 144
+precision witness 942 381 factors 30 refs 64 passes 5500550055005500
+precision witness 919 401 factors 91 refs 128 passes 333f0000333f0000
+strict factors 775502 refs 1344633 precision witnesses 2 counts 14503 14503 14503 14503 14503 14503 14503 14503 14504 14503 14504 14503 14504 14503 14504 14503 14504 14504 14504 14504 14504 14504 14503 14503 14505 14504 14504 14503 14505 14504 14504 14503 14503 14503 14503 14503 14503 14503 14503 14503 14504 14503 14504 14503 14504 14503 14504 14503 14504 14504 14504 14504 14504 14504 14503 14503 14505 14504 14504 14503 14505 14504 14504 14503
+fine stops 33 active 3338 runs 9061 changedPixels 3023 fallbackPixels 0 bytes32 440616 runBytes 49596
+full replay 110154 refs 10072557 factors 5763945 films 110154 bounds 0 flat 0 blocks 0 wrong 0 pixelSlots 11034144
+point replay 27585 refs 2555230 factors 1465881 films 27585 bounds 110154 flat 0 blocks 0 wrong 0 pixelSlots 4853920
+unchecked replay 30001 refs 2812251 factors 1626436 films 30001 bounds 0 flat 0 blocks 15397 wrong 0 pixelSlots 4503840
+endpoint replay 30780 refs 2891895 factors 1674280 films 30780 bounds 16457 flat 16 blocks 15694 wrong 0 pixelSlots 4706048
+broad stops 33 active 3338 runs 91451 changedPixels 3322 fallbackPixels 0 bytes32 440616 runBytes 379156
+full replay 110154 refs 10072557 factors 5763945 films 110154 bounds 0 flat 0 blocks 0 wrong 0 pixelSlots 11034144
+point replay 27489 refs 2541700 factors 1458393 films 27489 bounds 110154 flat 0 blocks 0 wrong 0 pixelSlots 4436160
+unchecked replay 108510 refs 9982201 factors 5724595 films 108510 bounds 0 flat 0 blocks 1110 wrong 0 pixelSlots 11018272
+endpoint replay 108705 refs 9996288 factors 5731791 films 108705 bounds 1112 flat 16 blocks 933 wrong 0 pixelSlots 11022368
+colour stops 33 active 3338 runs 109209 changedPixels 3322 fallbackPixels 0 bytes32 440616 runBytes 450188
+full replay 110154 refs 10072557 factors 5763945 films 110154 bounds 0 flat 0 blocks 0 wrong 0 pixelSlots 11034144
+point replay 27834 refs 2565185 factors 1470318 films 27834 bounds 110154 flat 0 blocks 0 wrong 0 pixelSlots 4608512
+unchecked replay 109654 refs 10056675 factors 5759967 films 109654 bounds 0 flat 0 blocks 20 wrong 0 pixelSlots 11034144
+endpoint replay 109658 refs 10056685 factors 5759977 films 109658 bounds 4 flat 16 blocks 16 wrong 0 pixelSlots 11034144
+f 83 width 320 origin 0 0 size 320 180
+fine stops 33 active 4322 runs 14076 changedPixels 4143 fallbackPixels 0 bytes32 570504 runBytes 73592
+full replay 142626 refs 10706685 factors 7810638 films 142626 bounds 0 flat 0 blocks 0 wrong 0 pixelSlots 13353120
+point replay 35963 refs 2744313 factors 1999682 films 35963 bounds 142626 flat 0 blocks 0 wrong 0 pixelSlots 4911232
+unchecked replay 45326 refs 3288414 factors 2353521 films 45326 bounds 0 flat 0 blocks 21898 wrong 6 pixelSlots 5124544
+endpoint replay 46089 refs 3355022 factors 2406563 films 46089 bounds 22960 flat 90 blocks 22295 wrong 0 pixelSlots 5310208
+broad stops 33 active 4322 runs 123786 changedPixels 4232 fallbackPixels 0 bytes32 570504 runBytes 512432
+full replay 142626 refs 10706685 factors 7810638 films 142626 bounds 0 flat 0 blocks 0 wrong 0 pixelSlots 13353120
+point replay 35570 refs 2735705 factors 2002377 films 35570 bounds 142626 flat 0 blocks 0 wrong 0 pixelSlots 4898688
+unchecked replay 139300 refs 10557491 factors 7709817 films 139300 bounds 0 flat 0 blocks 480 wrong 1 pixelSlots 13099680
+endpoint replay 139368 refs 10561606 factors 7713447 films 139368 bounds 414 flat 90 blocks 436 wrong 0 pixelSlots 13105824
+colour stops 33 active 4322 runs 139497 changedPixels 4232 fallbackPixels 0 bytes32 570504 runBytes 575276
+full replay 142626 refs 10706685 factors 7810638 films 142626 bounds 0 flat 0 blocks 0 wrong 0 pixelSlots 13353120
+point replay 37522 refs 2864065 factors 2086056 films 37522 bounds 142626 flat 0 blocks 0 wrong 0 pixelSlots 5174432
+unchecked replay 139816 refs 10590235 factors 7739038 films 139816 bounds 0 flat 0 blocks 104 wrong 0 pixelSlots 13115040
+endpoint replay 139818 refs 10590271 factors 7739074 films 139818 bounds 16 flat 90 blocks 104 wrong 0 pixelSlots 13115040
