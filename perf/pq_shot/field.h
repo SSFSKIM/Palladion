@@ -15,6 +15,10 @@ struct Chord {
   Line l;
   Plane p{};
   L mask=0;
+#ifdef SLAB_STUDY
+  bool multi=false,odd=false;
+  vector<Line> band[2]{};
+#endif
 };
 struct Site {
   int x,y;
@@ -163,9 +167,23 @@ struct Comparison {
     cout<<" ranked=";pinned.show();cout<<" better="<<better<<" worse="<<worse<<endl;
   }
 };
+#ifdef SLAB_STUDY
+#include "slab.h"
+#endif
 static void compare(const Site& s,const vector<Color>& colors,U bg,Charge& cost,
                     Order& order,Comparison (&cmp)[2]) {
+#ifdef SLAB_STUDY
+  auto areas=slab::build(s,0,slab::along,true),fresh=slab::build(s,1,slab::across);
+  auto direct=slab::build(s,0,slab::baseline);
+  validate(areas,direct);
+  if(none_of(s.e.begin(),s.e.end(),[](auto& e){return e.multi;})) {
+    auto ref=splitPolygons(s,cost);
+    validate(areas,ref);
+    ++slab::clipChecks;
+  }
+#else
   auto areas=integrate(s,cost),fresh=splitPolygons(s,cost);
+#endif
   validate(areas,fresh);
   cost.atoms+=areas.size();cost.maxAtoms=max<L>(cost.maxAtoms,areas.size());
   cost.maxDepth=max<L>(cost.maxDepth,s.e.size());
@@ -175,7 +193,11 @@ static void compare(const Site& s,const vector<Color>& colors,U bg,Charge& cost,
     double area=0;
     for(auto [word,w]:areas) if((word>>i)&1) area+=w;
     assert(area>=-1e-10 && area<=1+1e-10);
-    auto r=order.choose(e.l,even(U(floor(clamp(area,0.,1.)*65536+.5))),e.mask);
+    auto r=Order::Word{e.mask,e.mask,e.mask,false};
+#ifdef SLAB_STUDY
+    if(!e.multi)
+#endif
+      r=order.choose(e.l,even(U(floor(clamp(area,0.,1.)*65536+.5))),e.mask);
     cost.noSide+=r.refused;
     cost.labels+=bool((r.raw^r.plain)&named);
     for(int k=0;k<64;++k) {
@@ -214,7 +236,7 @@ static void compare(const Site& s,const vector<Color>& colors,U bg,Charge& cost,
     L unused=0;
     U ref=result(areas,edit?unused:cost.paint);
     U p=result(points,edit?unused:cost.rawPaint),r=result(adjusted,unused);
-    // Fresh packed result uses the independent polygon partition. Test
+    // Fresh packed result uses the reference partition. Test
     // near Q24 half ties separately from geometric weight disagreement.
     cost.packedTies+=result(fresh,unused)!=ref;
     U ep=difference(p,ref),er=difference(r,ref);
@@ -243,7 +265,14 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
       if(i<0 || d<=c.c[y*w+x].cut || !hit(l,x,y,true,true)) return;
       ++open;
       auto& s=sites[i];
-      if(!s.e.empty() && s.e.back().id==d) {s.reject=true;return;}
+      if(!s.e.empty() && s.e.back().id==d) {
+#ifdef SLAB_STUDY
+        s.e.back().multi=true;
+#else
+        s.reject=true;
+#endif
+        return;
+      }
       s.e.push_back({d,l});
     });
   L admitted=0,depth2=0,edgeCount=0,depthLimit=0;
@@ -261,10 +290,21 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
   Charge cost;
   L center=0,fill=0,rowEdges=0;
   vector<vector<Line>> rows(h);
+#ifdef SLAB_STUDY
+  slab::reset();
+  vector<vector<Line>> columns(w);
+  vector<int> active;
+#endif
   for(U d=1;d<=art.size();++d) {
     auto& path=art[d-1];
     vector<int> touched;
     if(!byDraw[d-1].empty()) for(auto l:path.segments) {
+#ifdef SLAB_STUDY
+      for(int x=max(0,down(min(l.a.x,l.b.x),Q));x<w && x*Q<max(l.a.x,l.b.x);++x) {
+        if(columns[x].empty()) active.push_back(x);
+        columns[x].push_back({{l.a.y,l.a.x},{l.b.y,l.b.x}});
+      }
+#endif
       for(int y=max(0,down(min(l.a.y,l.b.y),Q));y<h && y*Q<max(l.a.y,l.b.y);++y) {
         if(rows[y].empty()) touched.push_back(y);
         rows[y].push_back(l); ++rowEdges;
@@ -272,10 +312,18 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
     }
     for(auto [i,j]:byDraw[d-1]) {
       auto& s=sites[i];
+#ifdef SLAB_STUDY
+      slab::capture(s.e[j],s,rows[s.y],columns[s.x],path.odd,cost);
+#else
       setPlane(s.e[j],s,rows[s.y],path.odd,cost);
+#endif
       s.paints.push_back({d,L(1)<<j});
     }
     for(int y:touched) rows[y].clear();
+#ifdef SLAB_STUDY
+    for(int x:active) columns[x].clear();
+    active.clear();
+#endif
     spans(path,Q,512,w,h,0,0,center,[&](int x,int y){
       int i=ids[y*w+x];
       if(i<0 || d<c.c[y*w+x].cut) return;
@@ -290,6 +338,9 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
   Order order;
   Comparison cmp[2];
   for(auto& s:sites) if(!s.reject) compare(s,colors,bg,cost,order,cmp);
+#ifdef SLAB_STUDY
+  slab::show(name);
+#endif
   cout<<name<<" pairs="<<cost.pairTests<<" events="<<cost.events<<" sort="<<cost.compares
       <<" fragments="<<cost.fragments<<" updates="<<cost.updates<<" clipTests="<<cost.clipTests
       <<" words="<<cost.atoms<<"/"<<cost.sampled<<" blends="<<cost.paint<<"/"<<cost.rawPaint
