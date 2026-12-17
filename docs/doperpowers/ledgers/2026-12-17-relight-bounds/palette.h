@@ -154,6 +154,9 @@ struct Solution {
     }
 };
 } // namespace fit
+#ifdef ACTIVE
+#include "active.h"
+#else
 int main(int argc,char** argv){
     if(argc!=2||string(argv[1])!="palette")return 2;
     cout<<setprecision(9);
@@ -165,3 +168,4 @@ int main(int argc,char** argv){
     auto cut=fit::capture(w,171);
     wide.range(cut);near.range(cut);
 }
+#endif
