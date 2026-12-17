@@ -333,10 +333,12 @@ int rim(){
     }
     return 0;
 }
+#include "radial.h"
 } // namespace globe
 int main(int argc,char**argv){
     if(argc!=2)return 2;
     string cmd=argv[1];
+    if(cmd=="radial"||cmd=="fold")return globe::radial(cmd=="fold");
     if(cmd=="rim")return globe::rim();
     if(cmd=="run"||cmd=="leak")return globe::run(cmd=="leak");
     return 2;
