@@ -143,3 +143,73 @@ compare general and held implementations of the **same** rule, not
 these alternatives. A continuous replacement needs its own treatment
 of no-overlay light, constant text, the phase of moving colour against
 a highlight and actual device time. No rule or preset changed here.
+
+## What a native capture changes
+
+Unmodified W-3d, 320×180, 4× MSAA, eight steps. Software Vulkan
+refused the RHI device at `4f517604e` (`lacks samples.4x (no)`); no
+frames ran there. Same count kept. At `7310e1dd0`, jobs build and
+n4-shutter-stock, run `20261217-045806-c12-s3-opaque-7310e1d-1448`,
+**passed** under validation on NVIDIA L4 615.71.10, Vulkan 1.4.351.
+RHI counted its declared race-free reports (45 Tier 0, 640 Tier 1),
+zero errors. Untimed. [Capture and analysis](../../../cpp/render/frame/tests/shutter_stock.h).
+
+Compare real RGB8 to the FD10 CPU replay of the captured overlay and
+backdrop with AgX. Out of 172,800 channels per frame, 1, 2, 2 differed,
+all by one. The following **alternatives are CPU replays**, not renders
+on the L4. Changes count green bytes out of 57,600 pixels. Peak is in
+codes. The edit is one adjacent half in red at steps 4–7 of a held
+partial overlay, not something the stock input did.
+
+| f | Real adjacent changes | Moving pixels | Per-step instead of runs: changed / >1 / peak | Red edit: changed / >1 / peak |
+|---|---:|---:|---:|---:|
+| 17 | 18 | 6 | 395 / 110 / 14 | 0 / 0 / 0 |
+| 51 | 18 | 6 | 360 / 108 / 9 | 5 / 2 / 7 |
+| 83 | 20 | 8 | 208 / 11 / 6 | 0 / 0 / 0 |
+
+No natural tiny or small transition in these three frames. Green stayed
+equal between the run and per-step calculations at all moving-overlay
+pixels. But f51 (111,173) under the held part of the bar reads 183 in
+stock replay, 176 under the red edit, 174 with per-step mapping.
+At f17 (154,117) **without overlay**, per-step mapping changes 192 to
+178. Forcing a midpoint boundary with no change at all to the inputs
+on no-overlay pixels moved green by up to 13, 7 and 5 respectively.
+
+The separate mesh-only check of the **other** 32 small sites
+(`40efb7214`, ledger `2026-12-17-stock-backdrop/README.md`) found
+only the opaque floor at all 1,024 rays. Max centre-shaded backdrop
+variation across the indicated pairs was .001875 code, no rounded
+change. No cards, native precision or overlay in that check. Together
+these results show sensitivity, not an observed stock seam.
+
+| f | R | A | D | H | A−H |
+|---|---:|---:|---:|---:|---:|
+| 17 | 35,303 | 281,680 | 246,388 | 123,475 | 158,205 |
+| 51 | 34,706 | 276,816 | 242,114 | 121,678 | 155,138 |
+| 83 | 33,959 | 270,908 | 236,965 | 112,619 | 158,289 |
+
+These are input counts modeled in ordered host float32 from captured
+records, not shader counters. Even after hits, roughly 4.5–4.7 times
+as many view evaluations remain as stock. Do not project that ratio
+to device time or other shots.
+
+## Retain the current picture with less run state
+
+`355f466a8` failed the 256 MiB history goal: 530,841,600 B. At
+`f3d194fb8` three CPU tests passed, including the full overlay census.
+[Row proof](../../../cpp/render/frame/tests/frame_test.cpp#L299):
+before strip work, find the common ordered prefix by N1 encoding,
+then bound the tails of **every** pose. Direct generated polygon
+fills only; take dense for unknowns. Include the row of the maximum
+endpoint, align outward to 8 rows, retain the entire horizontal width
+and any gap. This covers the builder's 4-row complexity decisions
+even where a changing edge is hidden. Do not narrow the proof using
+pixel agreement in a previous frame.
+
+No observed change escaped. The three named frames need 8 candidate
+rows each at preview, 24 each at 4K. Reserve 32 B/pixel plus 32 B
+only within [2080,2104) at 4K: **268,369,920 B**, or 3,757,178,880 B
+logical state traffic. A 64 KiB margin below 256 MiB for that slot,
+not the frame. Other scratch can erase the allocation saving and
+the separate worst-case Y10 input guard still requires 530,841,600 B.
+See `8e1760acd`, ledger `2026-12-17-composite-slots.md`.
