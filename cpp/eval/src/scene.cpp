@@ -1024,7 +1024,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
         item.identity = identity_place(item.place);
         p.choice_items.push_back(std::move(item));
       }
-      p.entries = std::make_shared<NodePrep::Entry[]>(n);
+      p.entries = std::shared_ptr<NodePrep::Entry[]>(new NodePrep::Entry[n]);  // once_flags: neither copied nor moved
       p.slot = p.chooses = true;
       p.geometry = {NodeGeometry::Kind::PathResource, {}, nullptr};  // each instant's item's (run_geometry)
       return true;
