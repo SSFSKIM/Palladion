@@ -4,6 +4,8 @@
 #include "pattern.cpp"
 namespace t0=palladion::render::tier0;
 #include "layout.h"
+#include "field.h"
+#include "motion.h"
 
 int main(int argc,char** argv) {
     cout<<setprecision(8);
@@ -11,6 +13,9 @@ int main(int argc,char** argv) {
     try {
         string cmd=argv[1];
         if(cmd=="check") {
+            witnesses();
+            validate();
+            resolveCheck();
             auto p=choose();
             auto pts=locations(p);
             auto pat=t0::make_pattern(pts);
@@ -21,6 +26,7 @@ int main(int argc,char** argv) {
             cout<<"32 exact labels in one pattern"<<endl;
         }
         else if(cmd=="patterns") patterns();
+        else if(cmd=="motion") series();
         else return 2;
     } catch(const exception& e) {cerr<<e.what()<<endl;return 1;}
 }

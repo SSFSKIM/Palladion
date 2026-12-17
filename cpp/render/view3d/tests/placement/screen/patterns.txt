@@ -1,0 +1,14 @@
+32 exact labels in one pattern
+prior rejected: 3D sample position 16 shares a sample row, column or cell with another
+u=0,0,0,0,0,0,0,0, v=0,0,0,0,0,0,0,0, moved=0 mirror=0
+oneMask=0 edge64 0.043792517 0.043792517 0.043792517 0.043792517 0.043792517 0.043792517 0.043792517 0.043792517
+left n=1264 edge=0.29569809 band=0.58747989 rmsWorstBand=0.2318103
+strip shots=582 rms=0.095096804 peak=0.41959433 adjacent=0.14142137 deltaPeak=0.50904051
+u=1,-1,7,5,3,-7,-3,-5, v=-7,3,1,7,-3,-1,5,-5, moved=0 mirror=198
+oneMask=0 edge64 0.052796053 0.051694192 0.055181962 0.052854938 0.056980865 0.057734929 0.051088483 0.05994898
+left n=1264 edge=0.18902152 band=0.29853928 rmsWorstBand=0.16899821
+strip shots=582 rms=0.038107366 peak=0.13010496 adjacent=0.052380755 deltaPeak=0.20327433
+u=3,-7,7,1,5,-1,-3,-5, v=-5,-3,-1,7,3,-7,5,1, moved=0 mirror=150
+oneMask=1 edge64 0.059027778
+left n=1264 edge=0.18602275 band=0.31128337 rmsWorstBand=0.1651515
+strip shots=582 rms=0.041814837 peak=0.16577782 adjacent=0.05977778 deltaPeak=0.23000019
