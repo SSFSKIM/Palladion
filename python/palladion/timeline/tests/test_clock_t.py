@@ -336,13 +336,14 @@ _COVER_FADES = {
 
 
 @pytest.mark.parametrize("case", sorted(_COVER_FADES))
-def test_a_nested_writer_covered_by_a_later_fade_is_unwarned_only_where_it_draws_manims_frames(
+def test_siblings_covered_by_a_later_fade_are_unwarned_only_where_they_draw_manims_frames(
         pld_ir, tmp_path, case):
     # `cover_fades_manim.json`: the pinned Manim's drawn frames of these plays (its generator,
-    # `cover_fades_manim.py`, beside this file). The nested co-write (AD18's named difference)
-    # is not warned where the later fade covers an unchanged start (`cowrites._covered`); that
-    # narrowing stands on these rows: unwarned, the exact build draws Manim's opacities, zeros
-    # included, to 1/255, and its visibility frame for frame.
+    # `cover_fades_manim.py`, beside this file). Two writers that are siblings in one group,
+    # here inside a Sequential, are the flat form's, not the nested co-write's (AD18's named
+    # difference): it leaves them unwarned where the later fade covers an unchanged start
+    # (`cowrites._covered`), and that stands on these rows: unwarned, the exact build draws
+    # Manim's opacities, zeros included, to 1/255, and its visibility frame for frame.
     import json
     from pathlib import Path
 

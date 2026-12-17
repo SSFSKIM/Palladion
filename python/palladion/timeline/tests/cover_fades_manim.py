@@ -1,7 +1,7 @@
 """The pinned Manim's drawn frames for `test_clock_t`'s covered nested co-writes: one play
 whose group holds an earlier writer of a dot and a later whole-object writer whose window
-covers the earlier's, then a wait (the shape `Compiler._nested_cowrites` leaves unwarned
-where `cowrites._covered` proves the later owns the earlier's keys from an unchanged start).
+covers the earlier's, then a wait (siblings in one group, which the flat co-write test leaves
+unwarned where `cowrites._covered` proves the later owns the earlier's keys from an unchanged start).
 Per case, per drawn frame after the play's animations interpolate: the dot's fill and
 stroke opacity and whether it is in the scene. Run by the pinned Manim's interpreter at
 10 fps, outside the tests (which never import Manim); `cover_fades_manim.json` holds what it wrote.

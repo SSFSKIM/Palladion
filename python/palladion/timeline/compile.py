@@ -1257,8 +1257,9 @@ class Compiler(PresenceMixin):
         and the two overlap it is drawn alone (`_f1_cowrites`' facts); this build
         draws the two together, property by property, so the frames differ (S03_Triples'
         LaggedStart of `.animate.set_fill` beside a FadeIn of the cells: the release keeps the
-        fill at 0, this build fills them). Two leaves at the play's own level are the flat
-        form, which this does not read. Spans are the play's authored lengths from its start
+        fill at 0, this build fills them). Two leaves that are siblings in one container
+        (the play's own level included) are the flat form, which this does not read: its
+        proofs and its texts serve them. Spans are the play's authored lengths from its start
         (`_play_spans`); where one is not fixed, two leaves overlap unless the timeline's
         structure orders them (`_before`). The remedy plays the two branches of their nearest
         common container one after the other, which builds and changes the picture: no frame
@@ -1287,12 +1288,10 @@ class Compiler(PresenceMixin):
             pairs = sorted({(min(j, k), max(j, k)) for k, w in enumerate(us) for n in w["fp"].values()
                             for j in reach.get(id(n), ()) if j != k})
             whole = self._whole_object_writers()
-            from .cowrites import _covered, _writes
-            writes = _writes(self)
             for i, j in pairs:
                 u, w = us[i], us[j]  # `w` the later-listed: Manim interpolates a play's animations in order
-                if not (u["chain"] or w["chain"]):
-                    continue  # the flat form
+                if u["chain"] == w["chain"]:
+                    continue  # siblings of one container: the flat form's (`cowrites._difference`)
                 if type(w["x"]) not in whole:
                     continue  # it changes only what it touches: Manim composes the two, as here
                 hit = self._cowrite_family(u, w)
@@ -1302,11 +1301,6 @@ class Compiler(PresenceMixin):
                 if a is not None and b is not None:
                     if min(a[1], b[1]) <= max(a[0], b[0]):
                         continue
-                    later = {id(n) for n in w["fp"].values()}
-                    if (b[0] <= a[0] and a[1] <= b[1]
-                            and all(id(n) in later and _covered(u["x"], w["x"], n, writes)
-                                    for n in u["fp"].values())):
-                        continue  # the later owns all the earlier's keys from an unchanged start: Manim's frames
                 elif self._before(u["x"], w["x"]) or self._before(w["x"], u["x"]):
                     continue
                 found.append((played(child), self._nested_cowrite_text(child, u, w, hit, a, b)))
