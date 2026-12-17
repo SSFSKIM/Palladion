@@ -1,0 +1,60 @@
+# Boundary execution: the acceptance-row register (C3.BX)
+
+One entry per refusal class that ships because the build cannot yet produce the state a call or read sees. Every entry names its route back: the BX consumer PR that is to serve it. Kept by C3.BX for [the boundary-execution page](../../plans/2026-12-17-p1-c3-boundary-execution.md). The owning lanes send each class's rows as it ships; "owed" marks a figure not yet received.
+
+**Counts** are distinct scenes [files], each labelled *run*, *mirror* or *static floor*. Only a run or mirror count decides an admission. "In 589 [783]" counts within V10's census scenes that pass exactly and still pass with V5's lag PR ([census](../2026-12-15-p1-c3-v10-visibility/census-all/README.md), per-scene list `census-all/items/lists/s589.jsonl`).
+
+**States.**
+- *refused*: the refusal ships and nothing serves its rows yet.
+- *served by BX*: a BX consumer PR serves its rows, and the refusal is lifted for them.
+- *given back*: BX hands the class back to its lane, which lifts it another way or keeps it refused.
+
+## Register
+
+| # | Refusal | Class | Lane | Scenes [files] | In 589 [783] | State | Route |
+|---|---|---|---|---|---|---|---|
+| 1a–1d | owed (V3) | The play form's mixed four: classes 2, 3, 5 and 6 | V3 | owed | owed | refused. V3 has 11 rows; it marks 7 of them for BX to give back | P3 |
+| 2a | `PLAY_COPIES_UNMODELLED` | A play whose copies' class or parameters no row proves | V5 | owed | owed | refused (`c3/v5-copies-fallback`) | P2 |
+| 2b | `FOLLOW_CONSTANT_RESTORED` | A play writes what a follow holds constant, and the end restores it | V5 | owed | owed | refused (`c3/v5-copies-fallback`) | P2 |
+| 2c | `FOLLOW_STOPPED` | A follow that Manim stops | V5 | owed | owed | refused (`c3/v5-copies-fallback`) | P2 |
+| 2d | `FOLLOW_HELD_INTO_PLAY` | A suspension holds a follow into a play | V5 | owed | owed | refused (`c3/v5-copies-fallback`) | P2 |
+| 3a | owed (V5) | M1b (ii)'s per-scene rule: a baked updater in a scene with a morph or an unlisted remover | V5 | owed | owed | refused (`c3/v5-m1b`, r7) | P1 |
+| 3b | `BAKE_ANIMATED_READ` | M1b (ii): a read at a merged instant | V5 | owed | owed | refused (`c3/v5-m1b`) | P1 |
+| 4 | `REPLACED_SOURCE_REUSED` | Shape A: a replaced source reused by a later play | V5 | exposure 6 (V5's measured cases; scenes [files] owed); rows owed for gen0096, own0281, own0453 and own0510 | owed | refused (`c3/v5-shape-a`) | P3 |
+| 5 | `CHANGE_SPEED_UNPLACED` | ChangeSpeed outside the sole root: group clock, short beside long, lag slots, composite leaves | V3 | owed | owed | refused; deferred on issue #2 | P3 |
+| 6 | owed (V3) | Succession route 2: a remover before a Succession's last member | V3 | owed | owed | refused | P3 |
+| 7 | owed (V11) | Off-list stale: an updater that writes a captured name, drawn stale by the play that brings it on | V11 | 0 [0] in the census's 793 [1,032] (run); 49 plays in 27 files over the whole owner set (static floor) | 0 [0] (run) | drawn fresh, with no refusal yet; the stop by name is owed | P4 |
+| 8a | none yet | Redraw floor item 7: a box read from the current family by receiver and getter | C3 | owed | owed | not admitted | P4 |
+| 8b | none yet | V13's copy-event lift | V13 | owed | owed | not admitted | P2 |
+
+## The CE rows that pin each entry
+
+- **1a–1d**: owed (V3's 11 rows).
+- **2a–2d**: `animation/tests/test_play_copies.py` on `c3/v5-copies-fallback`. The page's §5.3 copy rows: `live_copies.json`, and `../2026-12-12-p1-c3-v5-m1-runs/live_copy_blend.out`, where the blend at .4 is .36, neither .2 nor .6.
+- **3a, 3b**: `m1b_served_release.py` and `test_bake_served.py`, with the page's §5.2 owed rows and `../2026-12-12-p1-c3-v5-m1-runs/read_versions.out`.
+- **4**: the six cases recorded in `animation/tests/test_transform_reuse.py` on `c3/v5-shape-a`. Four later uses are pending Manim-clock rows in `animation/tests/test_boundary_stream.py` on `c3/bx-stream`, wired in when shape A lands.
+- **5**: owed (V3). Issue #2's deferral.
+- **6**: `../2026-12-11-p1-c3-frame-clock-runs/` `handoff_restore.out`, `nonown_members.out` and `admitted_shapes.out`, in which 31 blocks with a remover before the last member differ. Pinned by `test_frame_clock.py`'s `test_a_succession_remover_before_its_last_member_is_refused`, and on the default clock by a strict xfail (issue #2, comment 7649985243).
+- **7**: [V11's ledger](../2026-12-16-p1-c3-v11-off-list-stale/README.md): `/never-added` and `/removed`, plus the S13 argument-writer control, which must keep building. Owed: the §5.5 list.
+- **8a**: the page's §5.5 redraw rows: floor items 3–7, `kinds.out`, and V10's `fade-rows.jsonl`.
+- **8b**: the page's §5.3 rows. V13's `second_attachment`, `later_copy` and `unheld` rows (`../2026-12-16-p1-c3-v13-hold/boundary_controls.jsonl`) enter the differential once #510 carries them.
+
+## Milestones, and which entries each serves
+
+The milestones serve nothing on their own. M1 and M2 are in review, and M3 is next.
+- **M1** puts the stream and the ledger under the merged hold controls. It serves nothing new (the owner's bar).
+- **M2** adds the build session's mixed-version query (§3).
+- **M3** serves through the query, verifies the finished package against the execution, runs callbacks on copies, and adds the §5 differential.
+
+Consumer PRs follow, each lifting its entries' refusals only for rows that pass:
+
+- **P1**: M1b (ii)'s fail-closed reads and the Manim clock's updater calls. Serves 3a and 3b. P1 goes first because M1's bar already holds M1b (ii)'s refusals and their rows. Its binding report (owner scenes newly building, measured by mirror against the integrated baseline) is the register's first figure.
+- **P2**: copies. Serves 2a–2d and 8b (§2.2, §5.3).
+- **P3**: play return: multi-leaf play-end reads, the play form, the Succession drain and the enclosing clocks. Serves 1a–1d, 4, 5 and 6 (§1.3–§1.5, §2.5, §5.6). Entry 5 runs through `speedmodifier.py`, which is V5's.
+- **P4**: redraw and off-list state. Serves 7 and 8a (§2.2, §5.5).
+
+The order of P2–P4 is provisional. The measured count of scenes newly building per class sets it once the lanes send their figures.
+
+## Figures against the register
+
+None yet. Each consumer PR adds its measured newly-building count here, per entry it serves.
