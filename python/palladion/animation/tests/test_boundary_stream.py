@@ -1213,3 +1213,49 @@ def test_a_lagged_members_reads_are_bound_to_its_last_executed_write(pld_ir, exe
     bad = [b.text() for b in bound if not b.agrees or ledger.UNMAPPED in (b.bound.absolute.kind,
                                                                           b.shown.absolute.kind)]
     assert not bad, "\n".join(bad)
+
+
+def _stretched_group():
+    from palladion.rate import linear
+
+    x, t, sq = P.ValueTracker(0.0), P.ValueTracker(1.0), P.Square()
+    _by(t.get_value, x)
+    group = P.AnimationGroup(t.animate(run_time=0.2, rate_func=linear).set_value(2.0),
+                             sq.animate(run_time=0.5).shift(np.array([1.0, 0.0, 0.0])))
+    return _manim_scene(x, t, sq, timeline=Sequential(Wait(0.2), group, Wait(0.2))), t, group
+
+
+def test_a_stretched_groups_member_clip_is_its_writer_by_the_compiles_record(pld_ir, executed):
+    """A tracker animated 0.2 s as a member of a 0.5 s AnimationGroup: its clip's item is the member the compile
+    recorded writing it (the group's change, `Compiler.written`), never the group, and every binding is mapped and
+    agrees with the served frame."""
+    from palladion.timeline.animation import played
+
+    s, t, group = _stretched_group()
+    _forced_record(s)
+    compiled = executed["working"].compiled
+    member = group.items[0] if hasattr(group, "items") else group.animations[0]
+    clips = [c for _, c, _ in compiled._clips[(id(t.node), "value")]]
+    assert clips
+    for c in clips:
+        item = compiled.item(c)
+        assert item is member or item is played(member), item
+    bound = [b for r in executed["receipts"].out for b in r.bindings]
+    assert bound
+    bad = [b.text() for b in bound if not b.agrees]
+    assert not bad, "\n".join(bad)
+
+
+def test_an_unmapped_binding_on_a_served_read_stops_publication(pld_ir, monkeypatch):
+    """Where the compile's record names two writers of the group's clip, the version is unmapped, and a served read
+    through it is refused by name: an unmapped binding never counts as agreeing."""
+    real = CM.Compiler._clip_written
+
+    def written(self, node, prop, by, end, *a, **k):
+        real(self, node, prop, by, end, *a, **k)
+        if prop == "value" and isinstance(self.current, P.AnimationGroup):  # the write recorded twice: two named
+            real(self, node, prop, by, end, *a, **k)
+
+    monkeypatch.setattr(CM.Compiler, "_clip_written", written)
+    s, _, _ = _stretched_group()
+    _refused_and_unpublished(s, r"no executed event is known to write")

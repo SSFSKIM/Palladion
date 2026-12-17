@@ -269,6 +269,12 @@ class Receipts:
                                      f"on {rec.bound!r}, script event {rec.event}) has a receipt at the script's line, "
                                      "and no call made at the script's line completed it")
             del completed[j]
+        for r in self.out:  # a read through a version no executed event names is never served
+            for b in r.bindings:
+                if b.unmapped:
+                    raise LedgerMismatch(f"the call of event {r.serial} at frame {r.frame} reads {b.text()}: a version "
+                                         "the execution does not name agrees with nothing, so the read is not served "
+                                         "and nothing is published")
         if self._extra:
             frame, fn = self._extra[0]
             raise LedgerMismatch(f"internal: the builder ran a step of {_name(fn)} at frame {frame} that no dispatched "
@@ -460,10 +466,9 @@ def _clip_name(c) -> str:
 
 class Bindings:
     """The executed versions of one stream (`calls._Trace`: its events and the places of what its
-    plays built). `item_of(clip)` names the timeline item whose write a clip is (`bake`'s), None
-    where none is known or the build merged several writes into it. A clip of a group's (its
-    progress mapped onto a member's write) is its member leaf's: the one beneath the group whose
-    object is the clip's node or holds it."""
+    plays built). `item_of(clip)` names the timeline item whose write a clip is (`bake`'s: for a
+    clip over a group's interval, the member the compile recorded writing it), None where none is
+    known or the build merged several writes into it."""
 
     def __init__(self, trace, item_of):
         from . import calls as C
@@ -497,26 +502,22 @@ class Bindings:
 
         return self.places.get(id(item)) or (self.places.get(id(played(item))) if item is not None else None)
 
-    def producer(self, clip, node):
-        """The item whose executed events write `clip` (of `node`): its leaf for a clip of length (a
-        group's resolved to its member leaf, above), its own item for a write of no length; None
-        where none is known."""
-        key = (id(clip), id(node))
+    def producer(self, clip, node, zero: bool = False):
+        """The item whose executed events write `clip` (of `node`): for a clip of length its one
+        leaf, as its play built it, None where the item holds several (which one's events write
+        it is not recorded); for a write of no length (`zero`) the item itself, whose own events
+        make it (`_zero_event`); None where no item is known."""
+        key = (id(clip), id(node), zero)
         if key in self._producers:
             return self._producers[key]
         item = self.item_of(clip)
         got = None
         if item is not None:
             place = self._place(item)
-            if place is None:
+            if place is None or zero:
                 got = item
-            else:
-                leaves = place[2]
-                if len(leaves) == 1:
-                    got = leaves[0]
-                else:
-                    mine = [x for x in leaves if _holds(getattr(x, "mobject", None), node)]
-                    got = mine[0] if len(mine) == 1 else None
+            elif len(place[2]) == 1:
+                got = place[2][0]
         self._producers[key] = got
         return got
 
@@ -541,10 +542,10 @@ class Bindings:
         clip has not executed by then."""
         if isinstance(frames, Exception):
             return Binding(UNMAPPED, clip)
-        item = self.producer(clip, node)
+        f0, f1 = frames
+        item = self.producer(clip, node, f0 == f1)
         if item is None:
             return Binding(UNMAPPED, clip)
-        f0, f1 = frames
         if f0 < f1:
             evs = self.leaf.get(id(item))
             if not evs:
@@ -634,17 +635,6 @@ class Bindings:
         return TrackBinding(absolute, tuple(added))
 
 
-def _holds(mobject, node) -> bool:
-    """Whether `node` is `mobject`'s node or one of its family's."""
-    if mobject is None or node is None:
-        return False
-    family = getattr(mobject, "get_family", None)
-    for m in (family() if family is not None else [mobject]):
-        if getattr(m, "node", None) is node:
-            return True
-    return False
-
-
 @dataclass(frozen=True)
 class Bound:
     """One served read's bindings beside what was served (`bake._Working.bound`): the call's
@@ -664,6 +654,11 @@ class Bound:
     def agrees(self) -> bool:
         v = self.bound.value()
         return v is not None and v == self.shown.value()
+
+    @property
+    def unmapped(self) -> bool:
+        """Whether a layer of the call's bindings or of the served frame's is `UNMAPPED`."""
+        return any(b.kind == UNMAPPED for t in (self.bound, self.shown) for b in (t.absolute, *(x for _, x in t.added)))
 
     def text(self) -> str:
         return (f"{self.prop} at frame {self.frame} ({self.phase}, event {self.serial}): the execution holds "

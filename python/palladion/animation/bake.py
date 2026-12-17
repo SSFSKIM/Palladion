@@ -271,6 +271,10 @@ class _Compiled:
             return None
         return self._items.get(id(clip))
 
+    def knows(self, clip) -> bool:
+        """Whether `clip` is one of the completed compile's (`item` its whole answer, None included)."""
+        return isinstance(clip, _Merged) or id(clip) in self._items
+
     def parent(self, node):
         """`node`'s parent in the tree the compile emits (presence and the camera's view group may
         put a node under another than the author's)."""
@@ -321,23 +325,47 @@ def _clip_item(compiler, core, c, node=None):
     whose interval its start is pinned to (`_anchored`'s constraint); None where neither is found.
     Never a Parallel: a clip over a Parallel's interval is a branch leaf's that Manim's frame clock
     stretched over its root child (`Compiler._f1_resolve`), named by the compile's own record of
-    its writers (`_branch_writer`), else None."""
+    its writers (`_branch_writer`), else None. A clip over a group's interval is the writer the
+    compile recorded for it (`_group_writer`)."""
     from palladion.core import timing as T
     from palladion.timeline.animation import Parallel
+    from palladion.timeline.composition import AnimationGroup
+
+    def resolved(item, iv):
+        if isinstance(item, Parallel):
+            return _branch_writer(compiler, iv, c, node)
+        if isinstance(item, AnimationGroup):
+            return _group_writer(compiler, item, c, node)
+        return item
 
     item = _item_of(compiler, c.interval)
-    if isinstance(item, Parallel):
-        return _branch_writer(compiler, c.interval, c, node)
     if item is not None:
-        return item
+        return resolved(item, c.interval)
     for k in getattr(core, "_constraints", ()):
         a = k.a.target
         if k.b.target is c.interval and k.b.kind == 1 and isinstance(a, T.Interval) and a is not c.interval:
             got = _item_of(compiler, a)
-            if isinstance(got, Parallel):
-                return _branch_writer(compiler, a, c, node)
             if got is not None:
-                return got
+                return resolved(got, a)
+    return None
+
+
+def _group_writer(compiler, group, c, node):
+    """The writer of clip `c` (of `node`) over `group`'s interval, by the compile's own record of
+    the writes on `node`'s property (`Compiler.written`: the group recorded as the leaf a clip is
+    written over, the members whose changes it composes as its authors): the member, where one
+    record of the group's names one member; the group itself, where it names the group or none
+    does (a write the compile makes at the group's own events: a presence step, whose generated
+    tracker is no member's); None where the records name several writers, a version no one
+    executed event is known to write."""
+    if node is None:
+        return None
+    recs = [tuple(by) for cur, by, *_ in compiler.__dict__.get("written", {}).get((id(node), c.prop.name), ())
+            if cur is group]
+    if not recs or recs == [(group,)]:
+        return group
+    if len(recs) == 1 and len(recs[0]) == 1:
+        return recs[0][0]
     return None
 
 
@@ -2930,12 +2958,14 @@ class _Working:
         return got
 
     def item_of(self, clip):
-        """The timeline item whose write `clip` is: the completed compile's (`_Compiled.item`) for a
-        clip of its facts, else this compile's (`_item_of`); None for a merged write."""
+        """The timeline item whose write `clip` is: the completed compile's (`_Compiled.item`, None
+        included: a write it knows no one writer of) for a clip of its facts, else this compile's
+        (`_item_of`); None for a merged write."""
         if isinstance(clip, _Merged):
             return None
-        got = self.compiled.item(clip) if self.compiled is not None else None
-        return got if got is not None else _item_of(self.compiler, clip.interval)
+        if self.compiled is not None and self.compiled.knows(clip):
+            return self.compiled.item(clip)
+        return _item_of(self.compiler, clip.interval)
 
     def _bind(self, reach: _Reach, at: int) -> None:
         """Each track of a served read's reach: its bindings where the call runs (the executed
