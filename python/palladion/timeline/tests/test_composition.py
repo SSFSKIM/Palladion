@@ -475,42 +475,14 @@ def test_fade_a_shape_into_a_member_of_a_world_card_on_screen(Morph) -> None:
     assert _no_z_clips(Model(s.to_wire()))
 
 
-class CleanUpOf(Animation):
-    """A clean-up of a node the play does not name as its subject: its end places the
-    node, and its play adds nothing (Manim adds a play's subjects, `_readds`)."""
-
-    def __init__(self, target, how, **kw):
-        super().__init__(run_time=1, **kw)
-        self.target, self.how = target, how
-
-    def places_at_end(self):
-        return [(self.target, self.how)]
-
-
 def test_a_clean_up_of_a_node_taken_off_screen_before_places_nothing() -> None:
     from palladion.geometry import Square
 
     a, c = Square(key="a"), Square(key="c")
     s = TL.Scene(fps=30)
     s.add(a, c)
-    s.timeline = TL.Sequential(Hide(a), CleanUpOf(a, "front"), TL.Wait(1))
-    model = Model(s.to_wire())
-    assert _no_z_clips(model) and {c.end for c in model.clips(model.node("a"), P.Visible)} == {(0.0,)}
-
-
-def test_a_play_of_a_node_taken_off_screen_before_adds_it_back() -> None:
-    # Manim's play adds a subject not on its lists (`Scene.add_mobjects_from_animations`):
-    # the clean-up's play brings a back at its begin, on top (above c, added after it).
-    from palladion.geometry import Square
-
-    a, c = Square(key="a"), Square(key="c")
-    s = TL.Scene(fps=30)
-    s.add(a, c)
-    s.timeline = TL.Sequential(Hide(a), TL.Wait(1), CleanUp(a, "front"), TL.Wait(1))
-    model = Model(s.to_wire())
-    assert [c.end for c in model.clips(model.node("a"), P.Visible)] == [(0.0,), (1.0,)]
-    (_, a_steps), (c0, c_steps) = z_writes(model, "a"), z_writes(model, "c")
-    assert a_steps and a_steps[-1] > (c_steps[-1] if c_steps else c0)
+    s.timeline = TL.Sequential(Hide(a), CleanUp(a, "front"), TL.Wait(1))
+    assert _no_z_clips(Model(s.to_wire()))
 
 
 def test_a_successions_own_clean_up_places_at_its_end() -> None:

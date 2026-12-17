@@ -1,9 +1,12 @@
 """A play adds its subject again where Manim's lists do not hold it (C3 V3, own0558's class):
 Manim's `Scene.add_mobjects_from_animations` (scene.py:523-533 of the pinned 0.20.1) adds each
 non-introducer's mobject that is not among the scene's family members, with its whole family,
-so a member a remover took off comes back when a later play acts on its collection, in the state
-the remover's clean-up left. The scene-list model draws this on its arm; the tree's presence,
-which draws a scene the model stops on, does it by the same check (`PresenceMixin._readds`).
+so an object a remover took off comes back when a later play acts on it, in the state the
+remover's clean-up left. The scene-list model draws this on its arm. The tree's presence, which
+draws a scene the model stops on, draws it only for C3's fail-closed cut (`PresenceMixin._readds`):
+a plain play of one object of its own, taken off by an earlier play's removal of that same object;
+every other case where a play's subject may be off at its start is refused by name
+(PLAY_READD_UNKNOWN).
 
 Each scene is checked against what the pinned release draws (`group_readd_ce.json`, recorded on
 palladion-cpu): on both clocks as written, and on the default clock with a trailing play under
@@ -19,6 +22,7 @@ import pytest
 import palladion as P
 from palladion import timeline as TL
 from palladion.animation import Add
+from palladion.ir.diagnostics import DiagnosticError
 
 
 
@@ -60,9 +64,11 @@ def _target():
 
 
 def _scene(name: str, clock: str, stop: bool) -> TL.Scene:
+    from palladion.animation.updaters import ClearUpdaters
+
     s = TL.Scene(fps=30, frame_clock=clock)
     x1, x0, x3, g0 = _g()
-    if name in ("cp_direct", "cp_top"):
+    if name in ("cp_direct", "cp_top", "cp_top_uncreate", "cp_clear", "cp_emptygroup"):
         s.add(x1, x0, x3)
     elif name in ("cp_parent", "cp_parent_add"):
         h = P.VGroup(g0, P.Square(key="Sq"))
@@ -85,11 +91,17 @@ def _scene(name: str, clock: str, stop: bool) -> TL.Scene:
         "cp_rt": lambda: [P.FadeOut(x0), P.ReplacementTransform(g0, _target())],
         "cp_tfc": lambda: [P.FadeOut(x0), P.TransformFromCopy(g0, _target())],
         "cp_top": lambda: [P.FadeOut(x0), P.Indicate(x0)],
+        "cp_top_uncreate": lambda: [P.Uncreate(x0), P.Indicate(x0)],
+        "cp_clear": lambda: [P.FadeOut(x0), ClearUpdaters(x0), TL.Wait(1)],
+        "cp_emptygroup": lambda: [P.FadeOut(x0), P.AnimationGroup(P.Indicate(x0), group=P.Group())],
         "rm_indicate": lambda: [TL.Wait(1), P.Indicate(g0)],
         "rm_add": lambda: [TL.Wait(1), Add(g0), TL.Wait(1)],
+        "rm_add_later": lambda: [TL.Wait(1), P.Indicate(g0), Add(x0), TL.Wait(1)],
     }[name]()
-    if stop:  # a play under one frame: on the default clock the model stops before it runs
-        items.append(P.Indicate(x1, run_time=0.01))
+    if stop:  # a play under one frame: on the default clock the model stops before it runs (of a
+        z = P.Dot(key="Z").set_opacity(0)  # shape added for it whose paint never shows)
+        s.add(z)
+        items.append(P.Indicate(z, run_time=0.01))
     s.timeline = TL.Sequential(*items)
     return s
 
@@ -131,49 +143,197 @@ def _differs(got: list, want: list) -> list:
 
 
 ROWS = sorted(CE)
+# Where the model stops, the tree draws these as the release does: a play of the object itself
+# after its own removal (cp_top, cp_top_uncreate), an introducer or a morph whose stand-in draws
+# its source, a member left on screen, no play at all (cp_clear: `clear_updaters`), an animation
+# group whose given group is empty (cp_emptygroup: Manim adds nothing), a group added again.
+TREE_DRAWS = ["cp_add", "cp_clear", "cp_emptygroup", "cp_fadein", "cp_member", "cp_parent_add", "cp_rt", "cp_tfc",
+              "cp_top", "cp_top_uncreate", "rm_add"]
+# ... and refuses these by name: the object comes back through its collection after a member's
+# removal, or a scene.remove before the timeline took it off.
+TREE_REFUSES = ["cp_direct", "cp_fadeout", "cp_indicate", "cp_parent", "cp_shift", "cp_uncreate", "rm_add_later",
+                "rm_indicate"]
+
+
+def test_every_row_is_drawn_or_refused_by_the_tree() -> None:
+    assert sorted(TREE_DRAWS + TREE_REFUSES) == ROWS
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"])
 @pytest.mark.parametrize("name", ROWS)
 def test_a_play_draws_what_the_releases_lists_add_back(pld_ir, name, clock) -> None:
+    if name == "cp_clear" and clock == "manim":  # updaters changed during the scene: not under that clock
+        from palladion.animation.updaters import UpdaterRefused
+
+        with pytest.raises(UpdaterRefused):
+            _scene(name, clock, stop=False).to_wire()
+        return
     scene = _scene(name, clock, stop=False)
     assert _model_stop(scene) is None
     bad = _differs(_shown(pld_ir, _scene(name, clock, stop=False)), _ce(name))
     assert not bad, f"{name} [{clock}]: frames {bad[:5]}... differ from the release"
 
 
-@pytest.mark.parametrize("name", [n for n in ROWS if n != "rm_indicate"])
-def test_the_trees_presence_adds_back_what_the_release_adds_back(pld_ir, name) -> None:
-    """The regression: with the model stopped, the tree draws the release's frames (cp_indicate,
-    cp_shift, cp_uncreate, cp_parent, cp_fadeout, cp_direct and cp_top lost the Star from frame
-    30 before `_readds`)."""
+@pytest.mark.parametrize("name", TREE_DRAWS)
+def test_the_trees_presence_draws_what_the_release_draws(pld_ir, name) -> None:
+    """With the model stopped, the tree draws the release's frames (cp_top and cp_top_uncreate
+    lost the Star from frame 30 before `_readds`)."""
     assert _model_stop(_scene(name, "exact", stop=True)) is not None
     bad = _differs(_shown(pld_ir, _scene(name, "exact", stop=True)), _ce(name))
     assert not bad, f"{name} (the tree's presence): frames {bad[:5]}... differ from the release"
 
 
-def test_a_member_taken_off_before_the_timeline_is_never_on_screen_for_the_tree() -> None:
-    """`Scene.remove` before the timeline prunes the member out of its collection's tree, so the
-    tree's presence names a later play of the collection as acting on what is never on screen
-    (a refusal by name, not a silent frame); the model's arm draws the release's frames
-    (`rm_indicate` above)."""
-    with pytest.raises(ValueError, match="which is never on screen"):
-        _scene("rm_indicate", "exact", stop=True).to_wire()
+@pytest.mark.parametrize("name", TREE_REFUSES)
+def test_the_trees_presence_refuses_what_it_cannot_follow(name) -> None:
+    """With the model stopped, a play whose subject comes back otherwise than after its own
+    removal is refused by name, never drawn without it (they lost the Star before `_readds`)."""
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN") as e:
+        _scene(name, "exact", stop=True).to_wire()
+    why = "is not on screen before the play" if name.startswith("rm_") else "as its own subject"
+    assert why in str(e.value)
+
+
+@pytest.mark.xfail(strict=True, raises=DiagnosticError, reason="refused by the tree: PLAY_READD_UNKNOWN")
+@pytest.mark.parametrize("name", TREE_REFUSES)
+def test_the_trees_presence_draws_what_the_release_adds_back(pld_ir, name) -> None:
+    """The parity these rows are owed where the tree draws them (BX's register)."""
+    bad = _differs(_shown(pld_ir, _scene(name, "exact", stop=True)), _ce(name))
+    assert not bad, f"{name} (the tree's presence): frames {bad[:5]}... differ from the release"
+
+
+def test_the_remedy_named_draws_what_the_release_draws(pld_ir) -> None:
+    """The fix the refusal names, Add(x) for the play's subject before the play, builds where
+    the model stops and draws the release's frames of the play as written (cp_indicate)."""
+    s = TL.Scene(fps=30)
+    x1, x0, x3, g0 = _g()
+    s.add(g0)
+    z = P.Dot(key="Z").set_opacity(0)
+    s.add(z)
+    s.timeline = TL.Sequential(P.FadeOut(x0), Add(g0), P.Indicate(g0), P.Indicate(z, run_time=0.01))
+    assert _model_stop(s) is not None
+    assert not _differs(_shown(pld_ir, s), _ce("cp_indicate"))
+
+
+def _tree(*items, add=None, given=None, tail=()):
+    """A scene drawn by the tree's presence throughout (`listpresence.TREE`), its wire."""
+    from palladion.timeline.listpresence import TREE
+
+    s = TL.Scene(fps=30)
+    x1, x0, x3, g0 = given or _g()
+    s.add(*(add if add is not None else (g0,)))
+    s.timeline = TL.Sequential(*items, *tail)
+    return s._to_wire(TREE)
+
+
+@pytest.mark.parametrize("form, why", [
+    ("group", "an animation group's members"),
+    ("fade_transform", "a FadeTransform's source beside a copy of its target"),
+    ("replacement", "the replacement of"),
+    ("later", "is not on screen before the play"),
+    ("unordered", "which the tree does not order against"),
+])
+def test_each_case_the_tree_cannot_follow_is_refused_and_its_remedy_builds(form, why) -> None:
+    x1, x0, x3, g0 = given = _g()
+    sq = P.Square(key="Sq")
+    lead, play, add = {
+        "group": ([P.FadeOut(x0)], P.AnimationGroup(P.Indicate(x0), P.Indicate(x1)), None),
+        "fade_transform": ([P.FadeOut(x0)], P.FadeTransform(x0, sq), None),
+        "replacement": ([P.ReplacementTransform(x0, sq)], P.Indicate(x0), None),
+        "later": ([], x0.animate.shift(P.RIGHT), (x1, x3)),
+        "unordered": ([TL.Parallel(P.FadeOut(g0), P.FadeIn(x0))], P.Indicate(g0), None),
+    }[form]
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN") as e:
+        _tree(*lead, play, add=add, given=given, tail=[P.FadeIn(x0)] if form == "later" else ())
+    assert why in str(e.value)
+    x1, x0, x3, g0 = given = _g()
+    sq = P.Square(key="Sq")
+    lead, play, subject, add = {
+        "group": ([P.FadeOut(x0)], P.AnimationGroup(P.Indicate(x0), P.Indicate(x1)), x0, None),
+        "fade_transform": ([P.FadeOut(x0)], P.FadeTransform(x0, sq), x0, None),
+        "replacement": ([P.ReplacementTransform(x0, sq)], P.Indicate(x0), x0, None),
+        "later": ([], x0.animate.shift(P.RIGHT), x0, (x1, x3)),
+        "unordered": ([TL.Parallel(P.FadeOut(g0), P.FadeIn(x0))], P.Indicate(g0), g0, None),
+    }[form]
+    _tree(*lead, Add(subject), play, add=add, given=given)  # the fix the refusal names builds
+    assert "Fix: Write Add(x) for the subject" in str(e.value)
+
+
+def test_a_member_a_container_releases_is_refused_when_played_after() -> None:
+    """A layout container's edit takes a member off as a family edit, not as its own removal:
+    a later play of the member is refused (C3's cut); the container's own play adds nothing of it."""
+    from palladion.layout import Flex
+    from palladion.layout.tests.test_vocabulary import rect
+    from palladion.timeline.listpresence import TREE
+
+    a, b = rect(key="a"), rect(key="b")
+    row = Flex(a, b, gap=0.3, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.remove(b), b.animate.shift(P.RIGHT))
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        s._to_wire(TREE)
+
+
+def test_a_container_played_beside_its_own_release_builds() -> None:
+    """The release and the container's play in one play: the member is on screen at the play's
+    begin (what the play does is not before it), so nothing is added or refused, and the release's
+    order is never asked of an addition that does not happen."""
+    from palladion.layout import Flex
+    from palladion.layout.tests.test_vocabulary import rect
+    from palladion.timeline.listpresence import TREE
+
+    for arm in (TREE, None):
+        for play in (lambda row: TL.Animation(row), lambda row: P.Indicate(row)):
+            a, b = rect(key="a"), rect(key="b")
+            row = Flex(a, b, gap=0.3, key="row")
+            s = TL.Scene(fps=30)
+            s.add(row)
+            s.timeline = TL.Sequential(TL.Parallel(row.animate.remove(b), play(row)), TL.Wait(1))
+            s._to_wire(arm) if arm is not None else s.to_wire()
+
+
+@pytest.mark.parametrize("form", ["fadeout", "add"])
+def test_repeated_plays_after_removals_cost_work_linear_in_their_number(monkeypatch, form) -> None:
+    from palladion.timeline import compile as C
+    from palladion.timeline.listpresence import TREE
+
+    calls = [0]
+    before = C.Compiler._before
+
+    def counted(self, a, b):
+        calls[0] += 1
+        return before(self, a, b)
+
+    monkeypatch.setattr(C.Compiler, "_before", counted)
+
+    def work(n: int) -> int:
+        x = P.Square(key="x")
+        s = TL.Scene(fps=30)
+        s.add(x)
+        first = (lambda: P.FadeOut(x, run_time=1 / 30)) if form == "fadeout" else (lambda: Add(x))
+        s.timeline = TL.Sequential(*[first() if k % 2 == 0 else P.Indicate(x, run_time=1 / 30) for k in range(n)])
+        calls[0] = 0
+        s._to_wire(TREE)
+        return calls[0]
+
+    small, large = work(100), work(400)
+    assert large <= 5 * small  # linear: 4x the plays, about 4x the questions (quadratic is 16x)
 
 
 def test_uncreates_end_state_comes_back_degenerate(pld_ir) -> None:
     """Uncreate leaves its object as its last frame made it (no restore at its clean-up): the
-    Star comes back with the play of its collection as one point, the release's, scaled by the
-    Indicate about the collection's centre."""
+    Star comes back with the next play as one point, the release's: through its collection on
+    the model's arm (scaled by the Indicate about the collection's centre), and as itself on
+    the tree's (cp_top_uncreate: Indicate about its own centre, the point)."""
     from palladion.animation.tests import golden
 
-    for stop in (False, True):
-        ev = golden.Evaluated(pld_ir.exe, _scene("cp_uncreate", "exact", stop), Path(pld_ir.tmp),
-                              name=f"uncreate_{stop}")
+    for name, stop, ys in (("cp_uncreate", False, (1.0, 1.2, 1.0012691639718057)),
+                           ("cp_top_uncreate", True, (1.0, 1.0, 1.0))):
+        ev = golden.Evaluated(pld_ir.exe, _scene(name, "exact", stop), Path(pld_ir.tmp), name=f"uncreate_{name}")
         star = next(n for n in ev.nodes if n.get("key") == "St")
         key = f"#{star['id']}"
         ev.ids.setdefault(key, str(star["id"]))
-        for frame, y in ((30, 1.0), (45, 1.2), (59, 1.0012691639718057)):
+        for frame, y in zip((30, 45, 59), ys, strict=True):
             pts = ev.points(key, frame)
             assert pts.max(axis=0)[:2] - pts.min(axis=0)[:2] == pytest.approx([0.0, 0.0], abs=1e-6), frame
             assert pts[0][:2] == pytest.approx([0.0, y], abs=1e-5), frame
