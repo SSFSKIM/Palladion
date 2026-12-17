@@ -1075,6 +1075,14 @@ void judge(bool timed) {
 // regression of the per-list rows); an identity frame both forms refuse is printed as a finding of production's rows,
 // not of the cut. Each resolve template's largest single-group charge (PassCut::single(1): the finest chunk, which the
 // dispatch bound holds) is printed for the corpus and the identity frames apart, with its frame and the class's bound.
+// Beside them, never judged (the coordinator's swept-range read, the pair of form C's check in plan_charge.h: there the
+// real lowering path, under the sweep's fixture rows, emits the measured partition and the candidate's PassCut prices
+// it exactly; here the rows' own cut decisions on real frames): every chunk the lowering emits for a resolve template,
+// each term's charged count at one dispatch (PassCut::charged) against the plan's swept range of that row (plan_swept,
+// the ranges a sitting of this plan fits over), totalled per form and template with the largest excess of each term
+// and its frame and chunk, and the template's largest chunk and largest list. An identity frame both forms refuse
+// prints its section's depths (each list's deepest thread's commands and data words, its heaviest group) beside the
+// swept depth ranges.
 TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
   PLD_GPU_OPEN(d, tk::options());
   PathStore store;
@@ -1103,6 +1111,16 @@ TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
       {"one-list complex 8208x2052", pattern("crossing_full", 2, 8208, 2052), kNoResources, 1, 8208, 2052, 16, true});
   std::size_t lowered = 0, failed = 0, both_refused = 0;
   std::vector<bool> fused_lowered(probes.size(), false);
+  std::map<Row, std::map<std::string, std::pair<std::uint64_t, std::uint64_t>>> swept;
+  for (Row r : {Row::Fused, Row::Simple, Row::Complex}) {
+    std::string e;
+    swept[r] = plan_swept(r, &e);
+    ASSERT_EQ(e, "") << row_name(r);
+  }
+  const auto max_of = [&](Row r, const std::string& name) {
+    const auto it = swept[r].find(name);
+    return it == swept[r].end() ? std::uint64_t(0) : it->second.second;
+  };
   for (ResolveForm form : {ResolveForm::Fused, ResolveForm::Boundary}) {
     Options o;
     o.form = form;
@@ -1117,6 +1135,18 @@ TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
     };
     std::map<std::pair<bool, std::string>, Most> most;  // by (identity, template)
     std::uint64_t bound_ps = 0;
+    struct Excess {
+      std::size_t chunks = 0;
+      std::uint64_t excess = 0, value = 0;
+      std::string frame;
+    };
+    struct Tally {
+      std::size_t chunks = 0, outside = 0;
+      std::uint64_t largest_units = 0, largest_extent = 0;
+      std::string largest_chunk, largest_list;
+      std::map<std::string, Excess> by_term;
+    };
+    std::map<std::string, Tally> tally;  // by template
     for (std::size_t k = 0; k < probes.size(); ++k) {
       const Probe& p = probes[k];
       FrameSetup f(*d, reg, p.frame, p.resources, true, Answer::Keep, p.steps, p.width, p.height, {}, warmed, p.wide_w);
@@ -1131,6 +1161,31 @@ TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
         } else if (form == ResolveForm::Boundary) {
           ++both_refused;
         }
+        // The refused frame's section depths (built by its sizes before the lowering refused it).
+        const Section* sec = f.error.empty() && f.data && !p.frame->overlay.empty() && p.frame->overlay[0]
+                                 ? f.data->find(p.frame->overlay[0]->hash)
+                                 : nullptr;
+        if (sec && sec->error.empty() && form == ResolveForm::Fused) {
+          const Work& w = sec->work;
+          std::printf("{\"production_lowering\": \"refused_depths\", \"frame\": \"%s\", \"tiles_per_group\": %u, "
+                      "\"simple\": {\"groups\": %u, \"depth_thread_commands\": %llu, \"depth_thread_data_words\": %llu, "
+                      "\"heaviest_group_commands\": %llu, \"heaviest_group_data_words\": %llu}, "
+                      "\"complex\": {\"groups\": %u, \"depth_thread_commands\": %llu, \"depth_thread_data_words\": %llu, "
+                      "\"heaviest_group_commands\": %llu, \"heaviest_group_data_words\": %llu}, "
+                      "\"swept_max\": {\"fused\": [%llu, %llu], \"simple\": [%llu, %llu], \"complex\": [%llu, %llu]}}\n",
+                      p.name.c_str(), w.tiles_per_group, w.simple.groups,
+                      (unsigned long long)w.simple.worst_tile_commands, (unsigned long long)w.simple.worst_thread_data_words,
+                      (unsigned long long)w.simple.worst_commands, (unsigned long long)w.simple.worst_data_words,
+                      w.complex.groups, (unsigned long long)w.complex.worst_tile_commands,
+                      (unsigned long long)w.complex.worst_thread_data_words, (unsigned long long)w.complex.worst_commands,
+                      (unsigned long long)w.complex.worst_data_words,
+                      (unsigned long long)max_of(Row::Fused, kDepthThreadCommands),
+                      (unsigned long long)max_of(Row::Fused, kDepthThreadDataWords),
+                      (unsigned long long)max_of(Row::Simple, kSimpleDepthThreadCommands),
+                      (unsigned long long)max_of(Row::Simple, kSimpleDepthThreadDataWords),
+                      (unsigned long long)max_of(Row::Complex, kComplexDepthThreadCommands),
+                      (unsigned long long)max_of(Row::Complex, kComplexDepthThreadDataWords));
+        }
         std::printf("{\"production_lowering\": \"%s\", \"form\": \"%s\", \"frame\": \"%s\", \"error\": \"%s\"}\n",
                     verdict, form_name(form), p.name.c_str(), why.c_str());
         continue;
@@ -1138,6 +1193,37 @@ TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
       ++lowered;
       if (form == ResolveForm::Fused) fused_lowered[k] = true;
       bound_ps = in.instance->dispatch_bound_ps;
+      // Every emitted resolve chunk against its row's swept ranges.
+      for (const graph::Unit& u : in.instance->units)
+        for (const graph::PassSite& site : u.passes) {
+          if (site.kind != graph::PassSite::Kind::Work) continue;
+          const graph::Work& w = in.instance->works[site.work];
+          if (!w.fragment || site.tmpl >= w.fragment->passes.size() || site.tmpl >= w.cuts.size()) continue;
+          const graph::PassTemplate& t = w.fragment->passes[site.tmpl];
+          const PassCut& c = w.cuts[site.tmpl];
+          if (!is_resolve_pass(t.name) || !t.cost || !c.estimated || c.terms.size() != t.cost->counts.size()) continue;
+          const Row row = t.name == kResolveSimplePass ? Row::Simple : t.name == kResolveComplexPass ? Row::Complex : Row::Fused;
+          const std::uint64_t units = site.chunk.end - site.chunk.begin;
+          const std::string where = p.name + " chunk " + std::to_string(site.chunk.index) + " of " +
+                                    std::to_string(site.chunk.count);
+          Tally& tl = tally[t.name];
+          ++tl.chunks;
+          if (units > tl.largest_units) tl.largest_units = units, tl.largest_chunk = where;
+          if (c.extent > tl.largest_extent) tl.largest_extent = c.extent, tl.largest_list = p.name;
+          const std::vector<std::uint64_t> cols = c.charged(units, 1);
+          bool out = false;
+          for (std::size_t i = 0; i < cols.size(); ++i) {
+            const std::string name = i == 0 ? "fixed" : i == 1 ? "unit" : t.cost->counts[i - 2].name;
+            const auto range = swept[row].find(name);
+            if (range == swept[row].end() || cols[i] <= range->second.second) continue;
+            out = true;
+            Excess& e = tl.by_term[name];
+            ++e.chunks;
+            if (cols[i] - range->second.second > e.excess)
+              e.excess = cols[i] - range->second.second, e.value = cols[i], e.frame = where;
+          }
+          tl.outside += out ? 1 : 0;
+        }
       for (const graph::Work& w : in.instance->works) {
         if (!w.fragment) continue;
         for (std::size_t t = 0; t < w.fragment->passes.size() && t < w.cuts.size(); ++t) {
@@ -1151,6 +1237,22 @@ TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
           if (one > m.single_ps) m.single_ps = one, m.frame = p.name;
         }
       }
+    }
+    for (const auto& [name, tl] : tally) {
+      const Row row = name == kResolveSimplePass ? Row::Simple : name == kResolveComplexPass ? Row::Complex : Row::Fused;
+      std::string terms;
+      for (const auto& [term, e] : tl.by_term)
+        terms += (terms.empty() ? "" : ", ") +
+                 ("\"" + term + "\": {\"chunks\": " + std::to_string(e.chunks) + ", \"largest_excess\": " +
+                  std::to_string(e.excess) + ", \"value\": " + std::to_string(e.value) + ", \"swept_max\": " +
+                  std::to_string(max_of(row, term)) + ", \"at\": \"" + e.frame + "\"}");
+      std::printf("{\"production_lowering\": \"production_outside_swept\", \"class\": \"%s\", \"form\": \"%s\", "
+                  "\"template\": \"%s\", \"row\": \"%s\", \"chunks\": %zu, \"outside_chunks\": %zu, "
+                  "\"largest_chunk_groups\": %llu, \"largest_chunk\": \"%s\", \"largest_list_groups\": %llu, "
+                  "\"largest_list\": \"%s\", \"swept_unit_max\": %llu, \"by_term\": {%s}}\n",
+                  class_name(d->deviceClass()), form_name(form), name.c_str(), row_name(row), tl.chunks, tl.outside,
+                  (unsigned long long)tl.largest_units, tl.largest_chunk.c_str(), (unsigned long long)tl.largest_extent,
+                  tl.largest_list.c_str(), (unsigned long long)max_of(row, "unit"), terms.c_str());
     }
     for (const auto& [key, m] : most)
       std::printf("{\"production_lowering\": \"largest_single_group\", \"class\": \"%s\", \"form\": \"%s\", "

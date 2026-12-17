@@ -12,6 +12,7 @@
 // dispatch where the pattern lies in one list.
 #pragma once
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -434,6 +435,26 @@ inline std::vector<SitPoint> sitting_points(const std::vector<CalPoint>& plan, R
       if (!s.cpu.error.empty()) return *error = s.shape + ": " + s.cpu.error, std::vector<SitPoint>{};
       out.push_back(std::move(s));
     }
+  }
+  return out;
+}
+
+/// The plan's swept range of each of a row's columns (column_names), as calibrate_cost derives a fit's swept ranges from
+/// the sitting's points: the least and largest of the column over every chunk of the row's points, each at one dispatch
+/// (a per-dispatch column a dispatch, a volume column a chunk). By name; empty with `error` set where the plan does not
+/// build.
+inline std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> plan_swept(Row r, std::string* error) {
+  std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> out;
+  const std::vector<SitPoint> sits =
+      sitting_points(calibration_plan(), r == Row::Fused ? ResolveForm::Fused : ResolveForm::Boundary, error);
+  const std::vector<std::string> names = column_names(r);
+  for (const SitPoint& s : sits) {
+    if (s.row != r) continue;
+    for (const std::vector<std::uint64_t>& chunk : s.cpu.chunk_single)
+      for (std::size_t j = 0; j < names.size() && j < chunk.size(); ++j) {
+        const auto [it, fresh] = out.try_emplace(names[j], chunk[j], chunk[j]);
+        if (!fresh) it->second = {std::min(it->second.first, chunk[j]), std::max(it->second.second, chunk[j])};
+      }
   }
   return out;
 }

@@ -15,6 +15,11 @@
 // (1) the plan's estimate over the point's target is within the headroom times the point's rounding times
 //     (1 + kTightWithin), the three factors printed;
 // (2) the emitted chunks' charge equals the fit's own (TightCharge::envelope_fs) exactly.
+// What each half of the pair checks (the coordinator's acceptance of form C, 2026-12-17): this check, that the real
+// lowering path, under the sweep's fixture rows, emits the measured partition and that the candidate's PassCut prices
+// those chunks exactly in fs; the production-rows probe's swept-range read (sweep_gpu_test.cpp's
+// Overlay2dJudge.ProductionRowsLowerEveryFrameUnderEachForm), the rows' own cut decisions on real frames (the corpus,
+// W-math and the identity frames) against the plan's swept ranges.
 // Beside them, never judged: the partition production itself emits for the frame under the candidate row at the
 // class's own dispatch bound (no override: 8 ms on apple_tile), and for each of its chunks whether every term's charged
 // count is within the row's swept range; the chunks outside are totalled per row on a line of their own (a non-zero
