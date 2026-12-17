@@ -5,6 +5,8 @@ transparency, sampling of pixel area, obstruction or geometry missing
 from the pinhole image. Sweep focus in nine instantaneous steps.
 The [probe](focus.cpp) tests information needed for a scene-linear
 large-bokeh gather (Phase 1 studio visual core A3), not production code.
+The [actual W3d crop control](SHOT.md) finds much smaller directional
+errors when all the off-axis hits are supplied.
 
 ## Thin-lens convention
 

@@ -1,0 +1,32 @@
+F 2 focal 1483.63785 radius 0.025
+eyeOnly n 1728 rms 0.0462287283 peak 0.259421637 worst 820,384 changed8 113 gt1 0
+sameStack n 580 rms 0.0629064666 peak 0.259421637 worst 820,384 changed8 54 gt1 0
+changedStack n 1148 rms 0.0348929555 peak 0.203748227 worst 780,420 changed8 59 gt1 0
+noLens n 1728 rms 12.4838356 peak 87.4684271 worst 780,364 changed8 1684 gt1 1462
+singleRayPeak 0.848680242 changedRays 210936 maxCoC 16.0262569 eyeChord 0.00427840239
+screen rays 884736 candidates 18106780 hits 2486967 visible 2433186
+centre rays 13824 candidates 282343 hits 38811 visible 38087
+eyeOnly n 32 rms 0.102009534 peak 0.260705834 worst 820,384 changed8 6 gt1 0
+sameStack n 14 rms 0.141047833 peak 0.260705834 worst 820,384 changed8 4 gt1 0
+changedStack n 18 rms 0.0550087681 peak 0.240355212 worst 784,416 changed8 2 gt1 0
+noLens n 32 rms 33.9929614 peak 87.9448514 worst 780,364 changed8 31 gt1 31
+singleRayPeak 0.858839135 changedRays 83977 maxCoC 16.0204726 eyeChord 0.00432078143
+audit rays 521728 candidates 8026086 hits 1145963 visible 1105525
+centreAudit rays 768 candidates 10767 hits 1608 visible 1464
+pinPeak 1.96109795e-12 equalDirect 3.04112291e-12 denseFresh 0.39522203 denseAngular 0.00153114743 denseAngularAtWorst 0.00103182649
+F 7.76208735 focal 1483.63785 radius 0.025
+eyeOnly n 1728 rms 0.00472021553 peak 0.063382657 worst 768,420 changed8 8 gt1 0
+sameStack n 1526 rms 0.00474193372 peak 0.0257259563 worst 896,440 changed8 8 gt1 0
+changedStack n 202 rms 0.00455279999 peak 0.063382657 worst 768,420 changed8 0 gt1 0
+noLens n 1728 rms 1.05738687 peak 24.0045782 worst 780,364 changed8 193 gt1 81
+singleRayPeak 0.788287656 changedRays 15863 maxCoC 1.64252673 eyeChord 0.0042642105
+screen rays 884736 candidates 18131582 hits 2486092 visible 2439421
+centre rays 13824 candidates 282343 hits 38811 visible 38087
+eyeOnly n 32 rms 0.012675478 peak 0.0562568395 worst 768,420 changed8 1 gt1 0
+sameStack n 20 rms 0.0119825116 peak 0.0282861355 worst 896,440 changed8 0 gt1 0
+changedStack n 12 rms 0.0137530484 peak 0.0562568395 worst 768,420 changed8 1 gt1 0
+noLens n 32 rms 5.85766909 peak 23.5604055 worst 780,364 changed8 14 gt1 9
+singleRayPeak 0.846933226 changedRays 29030 maxCoC 1.44235942 eyeChord 0.00416946035
+audit rays 521728 candidates 15766513 hits 1406017 visible 1406017
+centreAudit rays 768 candidates 23550 hits 2070 visible 2070
+pinPeak 1.96109795e-12 equalDirect 2.07478479e-12 denseFresh 0.306243535 denseAngular 0.000744784326 denseAngularAtWorst 0.000555913572
