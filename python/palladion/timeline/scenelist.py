@@ -272,9 +272,9 @@ class SceneList:
         binding of paint order would need an entry of its own. A restructure is logged as the
         edits it makes (removing a member dissolves its group: the group removed, its other
         members added, though they were drawn all along), not as presence. `foreground_mobjects`
-        is not read: no animation's step adds to it, and a step removes from it only through
-        `remove`, which takes the object off `mobjects` too (every entry of it is on `mobjects`:
-        `add` keeps it there)."""
+        is not read: an edit of it alone (an object put on or taken off the foreground list
+        while its entry on `mobjects` stays as it was) logs nothing, a gap the log leaves to M3's
+        coverage of what a binding serves."""
         self._event = event.index
         if not edits:
             _apply(event, self, self._plans, fps)
