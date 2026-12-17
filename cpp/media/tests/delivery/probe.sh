@@ -17,6 +17,39 @@ PALLADION_RUNTIME_DIR="$(mktemp -d "$PWD/runtime.XXXXXXXX")"
 trap 'rm -rf -- "$PALLADION_RUNTIME_DIR"' EXIT
 export TMPDIR="$PALLADION_RUNTIME_DIR"
 p=cpp/media/tests/delivery
+if [[ ${1-} == --frame-file ]]; then
+    # Standalone codec oracles only. No generated schema, writer pool or engine.
+    IFS=: read -ra roots <<< "$CMAKE_PREFIX_PATH"
+    flags=()
+    for lib in blake3 zstd; do
+        found=no
+        for root in "${roots[@]}"; do
+            [[ -f "$root/include/$lib.h" ]] || continue
+            for d in lib lib64; do
+                [[ -f "$root/$d/lib$lib.a" ]] || continue
+                flags+=("-I$root/include" "$root/$d/lib$lib.a")
+                found=yes
+                break 2
+            done
+        done
+        [[ "$found" == yes ]] || { echo "missing pinned $lib"; exit 1; }
+    done
+    {
+        sed '/schema.h/d; /^Hash blake3(.*;$/q' cpp/ir/include/palladion/ir/hash.h
+        sed -n '/^std::string Hash::hex()/,/^}/p; /^Hash blake3(/,/^}/p' cpp/ir/src/hash.cpp
+        echo '}'
+        sed '/ir\/hash.h/d; /^class EntryWriter/,$d' cpp/render/delegate/include/palladion/render/delegate/frame_cache.h
+        echo '}'
+        sed '/delegate\/frame_cache.h/d; /^EntryWriter::EntryWriter/,$d' cpp/render/delegate/src/frame_cache.cpp
+        echo '}'
+    } > "$PALLADION_RUNTIME_DIR/codec.h"
+    guard
+    c++ -std=c++20 -O1 -Wall -Wextra -Werror -I"$PALLADION_RUNTIME_DIR" \
+        "$p/frame_file.cpp" "${flags[@]}" -lz -o "$PALLADION_RUNTIME_DIR/frame-file"
+    guard
+    "$PALLADION_RUNTIME_DIR/frame-file"
+    exit
+fi
 if [[ ${1-} == --pick ]]; then
     guard
     c++ -std=c++20 -O1 -Wall -Wextra -Werror "$p/pick.cpp" -o "$PALLADION_RUNTIME_DIR/pick"
