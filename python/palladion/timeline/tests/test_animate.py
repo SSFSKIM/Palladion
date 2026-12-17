@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from palladion import mobject as M
+from palladion.animation import Add
 from palladion import timeline as TL
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -1469,13 +1470,20 @@ def test_a_released_member_stays_out_of_a_later_introduction_of_its_container() 
     s.timeline = TL.Sequential(row.animate.remove(y), _Remove(row), TL.Wait(1), FadeIn(row))
     model = Model(s.to_wire())
     assert model.clips(model.node("y"), P.Visible)[-1].end == (0.0,)
-    x, y = square(), square(at=(2.0, 0.0))  # the container brought on by the fade alone
-    y.node.key = "y"
+    x, y = square(), square(at=(2.0, 0.0))  # never added: Manim's play of `.animate` puts the container
+    y.node.key = "y"  # on screen, refused unless Add(row) says so (PLAY_READD_UNKNOWN)
     row = PosedContainer(x, y)
     s = TL.Scene(fps=30)
     s.timeline = TL.Sequential(row.animate.remove(y), TL.Wait(1), FadeIn(row))
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        s.to_wire()
+    x, y = square(), square(at=(2.0, 0.0))  # brought on by Add, the member released, the fade brings it not
+    y.node.key = "y"
+    row = PosedContainer(x, y)
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(Add(row), row.animate.remove(y), TL.Wait(1), FadeIn(row))
     model = Model(s.to_wire())
-    assert all(c.end == (0.0,) for c in model.clips(model.node("y"), P.Visible))
+    assert model.clips(model.node("y"), P.Visible)[-1].end == (0.0,)
 
 
 def test_a_copied_builder_records_its_own_edits() -> None:

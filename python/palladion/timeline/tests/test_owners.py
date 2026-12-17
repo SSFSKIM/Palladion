@@ -2667,9 +2667,11 @@ def _plays_as_in_manim(case) -> bool:
 
 
 def _built_today(path: Path, refused: set | None = None) -> bool:
-    """Whether the script builds with the owners' table hidden; a refusal of the tree's re-add
-    (PLAY_READD_UNKNOWN) puts the script's path in `refused`."""
+    """Whether the script builds with the owners' table hidden. Where the tree's re-add refuses
+    it (PLAY_READD_UNKNOWN: the model stopped, the tree draws), whether the tree's own arm, main's
+    reference, builds it; then the script's name goes in `refused`."""
     import palladion.timeline.owners as owners
+    from palladion.timeline import listpresence as LP
 
     real_table, real_refuse = owners.table, owners.refuse
     owners.table, owners.refuse = (lambda compiler: owners.Owners()), (lambda compiler: None)
@@ -2677,8 +2679,13 @@ def _built_today(path: Path, refused: set | None = None) -> bool:
         runpy.run_path(str(path))["s"].to_wire()
         return True
     except DiagnosticError as e:
-        if refused is not None and e.code == "PLAY_READD_UNKNOWN":
-            refused.add(path.stem)
+        if refused is None or e.code != "PLAY_READD_UNKNOWN":
+            return False
+        try:
+            runpy.run_path(str(path))["s"]._to_wire(LP.TREE)
+        except Exception:
+            return False
+        refused.add(path.stem)
         return False
     except Exception:
         return False
@@ -2720,7 +2727,9 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             script.ordered.add(label)
             met.append((label, e, ns))
             continue
-        except (NotImplementedError, ValueError, TypeError, DiagnosticError) as e:
+        except DiagnosticError as e:  # the cut's refusal (PLAY_READD_UNKNOWN): another refusal, met or not
+            return ns, met, e
+        except (NotImplementedError, ValueError, TypeError) as e:
             if not met:
                 raise
             return ns, met, e
@@ -3577,6 +3586,8 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
         if not _built_today(path, readd) and name not in readd:
             continue  # (a refusal of the cut with the table hidden: the model's refusals, below, come first)
         _, met, other = _remedied(script, path, name)
+        if not met and isinstance(other, DiagnosticError):
+            continue  # refused by the cut before any refusal of the table's: not this test's scene
         refused_scenes += bool(met)
         remedies += len(met)
         if other is not None:

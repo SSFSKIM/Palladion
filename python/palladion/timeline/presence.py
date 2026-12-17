@@ -367,12 +367,17 @@ class PresenceMixin:
                     add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
 
+        asked_of: dict[tuple, list] = {}  # an author's method asked once per item (the re-add pass reads them too)
+
         def of(item, name: str) -> list:
             only = self.presence_methods.get(id(item))
             if only is not None and name not in only:
                 return []
-            # replacements: the compile's one answer per item, which the proof of points reads too
-            return list(self.replacements.of(item)) if name == "replaces" else getattr(item, name)()
+            key = (id(item), name)
+            if key not in asked_of:
+                # replacements: the compile's one answer per item, which the proof of points reads too
+                asked_of[key] = list(self.replacements.of(item)) if name == "replaces" else list(getattr(item, name)())
+            return list(asked_of[key])
 
         # Each top node's own introductions and removals (an owner brought on as a frame only
         # is not introduced), in authored order, to tell whether an introduction finds it on
