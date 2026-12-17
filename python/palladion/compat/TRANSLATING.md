@@ -39,9 +39,11 @@ script reads it. The base, which every play starts from, never changes:
 - `mob.live.<read>` is an expression of where it is at each instant, as the timeline plays.
 
 A read whose answer at that line is not known here is refused (PLAY_READ_UNKNOWN): an updater
-moves the object every frame, a play of several animations touched it (a read is answered after
-a play of one animation; playing them in separate `s.play` calls answers it, but runs them one
-after another), or the play that touched it is not on the proved list of ends (its class and
+moves the object every frame, a play of several animations touched it where they do not stand
+apart (a read after a play of several is answered where each is one whose end is known beside
+others, none touches an object another writes and none reads another object: `s.play(FadeIn(a),
+FadeIn(b))` answers, `s.play(a.animate.shift(RIGHT), b.animate.next_to(a, UP))` does not; playing
+them in separate `s.play` calls answers it, but runs them one after another), or the play that touched it is not on the proved list of ends (its class and
 argument shape, its rate function's end, a reversal, a lag, or what it reads). A play that writes
 paint alone leaves the geometry readable. The message names the play that does the same thing,
 whose reads are the engine's state when it starts.

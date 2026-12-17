@@ -18,16 +18,19 @@ a read of an object whose end state the play that touched it is not ported for h
 read of an object an updater moves (it moves every frame, so no line of the script knows
 where it stands), once a play has run with it on the scene.
 
-The end states are known only where proved (`ScriptState._decide`, the proved list), and
-only for a play of one animation: a leaf, by its class and the shape of its arguments (the
+The end states are known only where proved (`ScriptState._decide`, the proved list), for a
+play of one animation or of several that stand apart (below): a leaf, by its class and the shape of its arguments (the
 progress its rate function leaves each member at when Manim finishes it, a reversal, a lag,
 what it reads), is an entry pinned by a test against the release's own end state
 (`tests/play_ends_manim.json`, CE 0.20.1), at the rate ends those records cover, and any
 other leaf marks every object it touches unknown. A play of several animations (a group, a
-Succession, `s.play(a, b)`) marks every object they touch unknown (`_several`): what Manim
-leaves there depends on each one's begin and finish order over shared objects, which this
-build does not follow at the script's line; an animation that never writes its subject (a
-flash, a wait) does not count. Unknown propagates: a replay whose subject or operand holds
+Succession, `s.play(a, b)`) is answered leaf by leaf only where its animations stand apart
+(`_apart`): each is on the list of those proved beside others (`_beside`) at a proved end,
+no two touch a shared object (their families as identities, and the owners above each), and
+none reads another object. Otherwise every object they touch is marked unknown (`_several`):
+what Manim leaves on shared objects depends on each animation's begin and finish order, which
+this build does not follow at the script's line. An animation that never writes its subject
+(a flash, a wait) does not count. Unknown propagates: a replay whose subject or operand holds
 an object not known leaves its subject unknown. A mark may leave some reads answered
 (`_Unknown.reads`): an animation that writes only paint leaves the geometry known, and a
 morph that aligns its object's points to another's leaves its box known and its points not.
@@ -150,6 +153,33 @@ def _touched(item) -> list:
     argument (a TransformFromCopy's target, `_grouped_mobjects`), else its subjects."""
     grouped = getattr(item, "_grouped_mobjects", None)
     return list(grouped()) if callable(grouped) else list(getattr(item, "mobjects", ()) or ())
+
+
+def _beside() -> frozenset:
+    """The classes whose proved end (`ScriptState._decide`) holds beside other animations
+    that touch nothing of theirs (`ScriptState._apart`), by class identity: each writes only
+    its own family, from its own begin, and its end is the one it has alone. Their cases:
+    "apart_moves" (AnimationBuilder), "apart_turns_and_paint" (Rotate, FadeToColor,
+    ScaleInPlace), "apart_fade_ins" and "apart_fade_out_grow" (FadeIn, FadeOut,
+    GrowFromCenter, SpinInFromNothing), "apart_reveals" (Create, DrawBorderThenFill, Write),
+    "apart_indications" (Indicate, Wiggle, ApplyWave), "apart_succession", and the
+    single-animation cases of each other class, whose leaves read nothing beside their own
+    family: Rotating ("rotating"), GrowFromPoint, GrowFromEdge, GrowArrow ("grow_from_point",
+    "grow_from_edge", "grow_arrow"), ShowPassingFlash ("apart_flash_fade_out"). Off it: the morphs,
+    which read a second object (TransformFromCopy, ReplacementTransform, FadeTransform), a
+    move along a path (its path), ShowIncreasingSubsets (a partial end), and `Do`."""
+    from palladion.animation.creation import Create, DrawBorderThenFill, Write
+    from palladion.animation.fading import FadeIn, FadeOut
+    from palladion.animation.growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint, SpinInFromNothing
+    from palladion.animation.homotopies import ApplyWave
+    from palladion.animation.indication import Indicate, ShowPassingFlash, Wiggle
+    from palladion.animation.rotation import Rotate, Rotating
+    from palladion.animation.transform import FadeToColor, ScaleInPlace
+    from palladion.mobject.animate import AnimationBuilder
+
+    return frozenset({AnimationBuilder, Rotate, Rotating, FadeToColor, ScaleInPlace, Indicate, GrowFromPoint,
+                      GrowFromCenter, GrowFromEdge, GrowArrow, SpinInFromNothing, FadeIn, FadeOut, Create, Write,
+                      DrawBorderThenFill, Wiggle, ApplyWave, ShowPassingFlash})
 
 
 def _number(v) -> float | None:
@@ -357,8 +387,9 @@ class ScriptState:
     # -- a play ------------------------------------------------------------------------
     def played(self, item) -> None:
         """Replays `item`'s end state on the shadows, as Manim's play of it leaves its
-        subjects, where it is a play of one animation on the proved list (`_decide`); every
-        object a play of several animations touches is marked unknown (`_several`), and so is
+        subjects, where it is a play of one animation on the proved list (`_decide`) or of
+        several that stand apart (`_apart`), each then carried out as if played alone; every
+        object any other play of several animations touches is marked unknown (`_several`), and so is
         what a leaf off the list touches, and the subject of a replay whose subject or operand
         holds an object not known (`_settle`)."""
         self.plays += 1
@@ -366,8 +397,10 @@ class ScriptState:
         self._leaves(item, leaves, end=None)
         acting = [leaf for leaf in leaves if not _bystander(leaf.item)]
         if len(acting) > 1:
-            self._several(acting)
-            return
+            why = self._apart(acting)
+            if why is not None:
+                self._several(acting, why)
+                return
         self._frozen.append({})  # one scope: operands read as the play began (`state`)
         try:
             for leaf in acting:
@@ -378,22 +411,64 @@ class ScriptState:
             self._frozen.pop()
             self._answers.clear()
 
-    def _several(self, leaves: list) -> None:
-        """A play of several animations: every object they touch is unknown, but where every
-        animation touching it writes paint alone (`_paints_only`), whose geometry stays known.
-        What Manim leaves there depends on the order each one begins and finishes in over the
-        objects they share (a fade copies what an earlier animation left at its begin, the last
-        `.animate` chain listed overwrites the others), which this build does not follow at the
-        script's line (C3's ruling of 2026-12-16: a play's end is answered for one animation
-        only)."""
+    def _apart(self, leaves: list) -> str | None:
+        """Why a play of several animations is not answered leaf by leaf, or None where its
+        animations stand apart (C3's ruling of 2026-12-17, option 1): each is on the list of
+        those proved beside others (`_beside`, by class identity) and at an end the proved list
+        knows (a noop or an edit), no edit reads another object, and no two touch a shared
+        object: neither one's family (as identities, at the play's line) meets the other's or an
+        owner above it. Manim then begins and finishes each on objects no other one writes or
+        reads, so each ends as it would alone (play_ends_manim.json["apart_moves"],
+        ["apart_fade_ins"], ["apart_reveals"], ["apart_indications"], ["apart_turns_and_paint"],
+        ["apart_fade_out_grow"], ["apart_succession"], ["apart_flash_fade_out"],
+        ["apart_owner_edit_after"], ["apart_constant_point"], ["siblings_in_one_owner"]): each leaf
+        is then carried out as alone, so what it leaves visible (a fade's clean-up, a flash's
+        remover) is its own end's. A point read at the script's line (`move_to(c.get_center())`)
+        is a constant, not an operand; a mobject argument is one. Two siblings share only an
+        owner above both, whose reads span ends each proved. Refused cases: "together_operand", "together_nested",
+        "together_mobject_operand", "together_off_list", "together_unknown_end" and the other
+        plays of several."""
+        from palladion.mobject.membership import reachable
+
+        beside = _beside()
+        seen: list[tuple[str, set, set]] = []
+        for leaf in leaves:
+            item, d = leaf.item, leaf.decision
+            name = type(item).__name__
+            if type(item) not in beside:
+                return f"the {name} is not among the animations whose end this build knows beside others"
+            if d.kind not in (_NOOP, _EDIT):
+                return f"the {name} {d.why}" if d.why else f"the {name}'s end is not known here"
+            if d.kind == _EDIT and d.operands:
+                return f"the {name} reads {d.operands[0]!r}, which another animation of the play may write"
+            try:
+                touched = _touched(item)
+                family = {id(x) for x in reachable(touched)}
+            except ValueError:
+                return f"the {name}'s objects are not known here"
+            above = {id(x) for h in touched for x in _owners_above(h)}
+            for other, fam, own in seen:
+                if family & fam or family & own or fam & above:
+                    return f"the {name} and the {other} touch a shared object"
+            seen.append((name, family, above))
+        return None
+
+    def _several(self, leaves: list, reason: str) -> None:
+        """A play of several animations that do not stand apart (`_apart`, `reason`): every
+        object they touch is unknown, but where every animation touching it writes paint alone
+        (`_paints_only`), whose geometry stays known. What Manim leaves there depends on the
+        order each one begins and finishes in over the objects they share (a fade copies what an
+        earlier animation left at its begin, the last `.animate` chain listed overwrites the
+        others), which this build does not follow at the script's line."""
         names = [type(leaf.item).__name__ for leaf in leaves]
         for i, leaf in enumerate(leaves):
             others = names[:i] + names[i + 1:]
             beside = (f"the {others[0]}" if len(others) == 1 else f"{len(others)} other animations "
                       f"({', '.join(sorted(set(others)))})")
-            why = (f"plays beside {beside} in one play, and this build answers a read after a play only where the "
-                   "play is one animation (what Manim leaves depends on the order the animations begin and finish in "
-                   "over what they share)")
+            why = (f"plays beside {beside} in one play, where {reason}; this build answers a read after a play of "
+                   "several animations only where each is one whose end it knows beside others and none touches an "
+                   "object another writes or reads (what Manim leaves on shared objects depends on the order the "
+                   "animations begin and finish in)")
             d = leaf.decision
             paint = _paints_only(leaf.item) or (d.kind == _PARTIAL and d.reads == _PAINT)
             for h in _touched(leaf.item):

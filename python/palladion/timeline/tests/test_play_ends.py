@@ -1,8 +1,9 @@
 """The play form's proved list (C3 V3, `timeline/script_state.py`): a plain read after a play
 of one animation answers Manim's end state where that animation is on the list, and is
 refused by name (`PLAY_READ_UNKNOWN`) where it is not; a read after a play of several
-animations is refused for every object they touch, but where each writes paint alone (its
-geometry answers). Each case against the pinned release's own end state
+animations answers each one's end where they stand apart (each on the list of ends known
+beside others, no shared object, none reading another), and is otherwise refused for every
+object they touch, but where each writes paint alone (its geometry answers). Each case against the pinned release's own end state
 (`play_ends_manim.json`, written by `play_ends_manim.py` under CE 0.20.1).
 
 A case that answers: every object's reads after the plays are the release's, as a change
@@ -175,6 +176,27 @@ CASES = {
                                                               T.FadeOut(o.dot))]],
     "lagged_group_fade_after_move": lambda s, o: [[T.AnimationGroup(T.FadeIn(o.dot), T.MoveAlongPath(o.dot, o.path),
                                                                     T.FadeOut(o.dot), lag_ratio=1)]],
+    "apart_moves": lambda s, o: [[o.a.animate.shift(T.RIGHT).scale(0.5), o.b.animate.shift(T.UP).set_color(T.RED)]],
+    "apart_fade_ins": lambda s, o: [[T.FadeIn(o.a, shift=T.UP), T.FadeIn(o.b, shift=T.DOWN)]],
+    "apart_reveals": lambda s, o: [[T.Create(o.line), T.DrawBorderThenFill(o.f), T.Write(o.c)]],
+    "apart_indications": lambda s, o: [[T.Indicate(o.a), T.Wiggle(o.b), T.ApplyWave(o.line)]],
+    "apart_turns_and_paint": lambda s, o: [[T.Rotate(o.line, T.PI / 3), T.FadeToColor(o.a, T.RED),
+                                            T.ScaleInPlace(o.b, 2)]],
+    "apart_fade_out_grow": lambda s, o: [[T.FadeOut(o.a, shift=T.UP), T.GrowFromCenter(o.b),
+                                          T.SpinInFromNothing(o.c)]],
+    "apart_succession": lambda s, o: [[T.Succession(T.FadeIn(o.a), o.b.animate.shift(T.UP), T.Create(o.line))]],
+    "apart_flash_fade_out": lambda s, o: [[T.ShowPassingFlash(o.line, time_width=0.3), T.FadeOut(o.a),
+                                           o.b.animate.shift(T.UP)]],
+    "apart_owner_edit_after": lambda s, o: [[T.FadeIn(o.a), T.FadeIn(o.b)],
+                                            lambda: setattr(o, "g", T.VGroup(o.a, o.b)),
+                                            lambda: s.play(o.g.animate.scale(0.72).move_to([0, 2.35, 0]))],
+    "apart_constant_point": lambda s, o: [[o.a.animate.move_to(o.c.get_center()), o.b.animate.shift(T.UP)]],
+    "together_operand": lambda s, o: [[o.a.animate.shift(T.RIGHT), o.b.animate.next_to(o.a, T.UP)]],
+    "together_mobject_operand": lambda s, o: [[o.a.animate.move_to(o.c), o.c.animate.shift(T.UP)]],
+    "together_nested": lambda s, o: [[o.a.animate.shift(T.RIGHT), T.FadeIn(T.VGroup(o.a, o.b), shift=T.UP)]],
+    "together_off_list": lambda s, o: [[o.a.animate.shift(T.RIGHT), T.TransformFromCopy(o.b, o.c)]],
+    "together_unknown_end": lambda s, o: [[T.FadeIn(o.a, shift=T.UP, rate_func=there_and_back),
+                                           o.b.animate.shift(T.UP)]],
 }
 
 # One-animation plays refused because their end is not known here, by case: the objects whose
@@ -189,8 +211,10 @@ REFUSED = {
     "stale_operand": ("a", "b"),  # a ends partway; b reads a's state at its line, not known here
     "transform_from_copy_reversed": ("b",),  # the target left at the source; the source as it was
 }
-# Plays of several animations, by case: the objects they touch. Each read of one is refused,
-# or (where every animation touching it writes paint alone) its geometry answers the release's.
+# Plays of several animations that do not stand apart (`ScriptState._apart`), by case: the
+# objects they touch. Each read of one is refused, or (where every animation touching it writes
+# paint alone) its geometry answers the release's. A play whose animations stand apart answers
+# ("apart_*", "siblings_in_one_owner").
 SEVERAL = {
     "move_along_moving_path": ("dot", "path"),
     "parallel_operand": ("a", "b", "c"),
@@ -199,12 +223,16 @@ SEVERAL = {
     "succession_replacement": ("a", "c"),
     "race_fade_then_edit": ("a",),
     "race_edit_then_fade": ("a",),
-    "siblings_in_one_owner": ("a", "b"),
     "two_writers_last_finishes_first": ("a",),
     "two_paint_writers": ("a",),
     "two_paint_writers_keys_differ": ("f",),
     "succession_fade_after_move": ("dot",),
     "lagged_group_fade_after_move": ("dot",),
+    "together_operand": ("a", "b"),  # b's target reads a at its line, which the play moves
+    "together_mobject_operand": ("a", "c"),  # a mobject argument is an operand, a point read at the line is not
+    "together_nested": ("a", "b"),  # the fade's family holds a: Manim's fade, listed later, undoes the shift
+    "together_off_list": ("a", "c"),  # a morph is off the list of ends known beside others
+    "together_unknown_end": ("a", "b"),  # the fade's end is not proved
 }
 PAINT_ONLY = {"two_paint_writers", "two_paint_writers_keys_differ"}
 PAINT_FIELDS = {"fill_opacity", "stroke_opacity", "stroke_color"}
@@ -422,25 +450,55 @@ def test_a_transform_from_copy_reversed_marks_its_target_not_its_source():
 
 
 def test_a_read_after_a_play_of_several_animations_names_separate_plays_which_answer(pld_ir):
-    """`s.play(a.animate..., b.animate...)` then a read of `a`: refused, naming separate plays
-    and that the timing changes; the remedy as worded (one play each) answers both reads and
-    builds."""
+    """`s.play(a.animate.shift(...), b.animate.next_to(a, ...))` then a read of `a`: refused (b
+    reads a, which the play moves), naming separate plays and that the timing changes; the
+    remedy as worded (one play each) answers both reads and builds."""
     s = Scene(fps=10)
     a, b = P.Square(), P.Circle()
     s.add(a, b)
-    s.play(a.animate.shift(P.RIGHT), b.animate.shift(P.UP))
+    s.play(a.animate.shift(P.RIGHT), b.animate.next_to(a, P.UP))
     with pytest.raises(DiagnosticError) as e:
         a.get_center()
     said = str(e.value)
     assert e.value.code == "PLAY_READ_UNKNOWN" and "separate s.play calls" in said and "timing" in said, said
+    assert "reads" in said, said
     s2 = Scene(fps=10)
     a2, b2 = P.Square(), P.Circle()
     s2.add(a2, b2)
     s2.play(a2.animate.shift(P.RIGHT))
-    s2.play(b2.animate.shift(P.UP))
-    assert _close(a2.get_center(), (1.0, 0.0, 0.0)) and _close(b2.get_center(), (0.0, 1.0, 0.0))
+    s2.play(b2.animate.next_to(a2, P.UP))
+    assert _close(a2.get_center(), (1.0, 0.0, 0.0)) and _close(b2.get_center(), (1.0, 2.25, 0.0))
     r = pld_ir.build(s2)
     assert r.returncode == 0, r.stderr
+
+
+def test_a_read_of_an_owner_spanning_animations_that_stand_apart_answers_both_ends():
+    """Two siblings each moved by its own animation in one play stand apart; a read of the
+    owner they share spans both ends, each proved, and answers the release's box
+    (play_ends_manim.json["siblings_in_one_owner"])."""
+    s = Scene(fps=10)
+    o = _Objects()
+    g = P.VGroup(o.a, o.b)
+    s.add(g)
+    s.play(o.a.animate.shift(P.UP), o.b.animate.shift(P.DOWN))
+    after = RECORD["siblings_in_one_owner"]["after"]
+    lo = np.min([np.asarray(after[n]["center"]) - [after[n]["width"] / 2, after[n]["height"] / 2, 0]
+                 for n in ("a", "b")], axis=0)
+    hi = np.max([np.asarray(after[n]["center"]) + [after[n]["width"] / 2, after[n]["height"] / 2, 0]
+                 for n in ("a", "b")], axis=0)
+    assert _close(g.get_center(), (lo + hi) / 2), (g.get_center(), (lo + hi) / 2)
+    assert _close(g.width, hi[0] - lo[0]) and _close(g.height, hi[1] - lo[1])
+
+
+def test_apchem_s12s_owner_edit_after_two_apart_fades_answers_the_releases_ends():
+    """Two fades in one play stand apart; an owner made after them, scaled and moved, leaves
+    each member where the release does (play_ends_manim.json["apart_owner_edit_after"], the
+    shape of ap chem's S12_Payoff, where the earlier rule's member shadows were stale)."""
+    s, o, before = _play("apart_owner_edit_after")
+    after = RECORD["apart_owner_edit_after"]["after"]
+    for n in ("a", "b"):
+        assert _close(getattr(o, n).get_center(), after[n]["center"]), (n, getattr(o, n).get_center())
+        assert _close(getattr(o, n).width, after[n]["width"]), n
 
 
 def test_objects_whose_state_is_not_known_still_play_and_the_scene_builds(pld_ir):
@@ -449,7 +507,7 @@ def test_objects_whose_state_is_not_known_still_play_and_the_scene_builds(pld_ir
     s = Scene(fps=10)
     a, b, c = P.Square(), P.Circle(), P.Triangle()
     s.add(a, b)
-    s.play(a.animate.shift(P.RIGHT), b.animate.shift(P.UP))
+    s.play(a.animate.shift(P.RIGHT), b.animate.next_to(a, P.UP))
     s.play(P.Create(a))
     s.play(P.Indicate(a))
     s.play(b.animate.shift(P.LEFT))

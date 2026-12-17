@@ -172,6 +172,29 @@ CASES = {
                                                            M.FadeOut(s.dot))]],
     "lagged_group_fade_after_move": lambda s: [[M.AnimationGroup(M.FadeIn(s.dot), M.MoveAlongPath(s.dot, s.path),
                                                                  M.FadeOut(s.dot), lag_ratio=1)]],
+    # several animations that stand apart (no shared object, none reading another): each ends as alone
+    "apart_moves": lambda s: [[s.a.animate.shift(M.RIGHT).scale(0.5), s.b.animate.shift(M.UP).set_color(M.RED)]],
+    "apart_fade_ins": lambda s: [[M.FadeIn(s.a, shift=M.UP), M.FadeIn(s.b, shift=M.DOWN)]],
+    "apart_reveals": lambda s: [[M.Create(s.line), M.DrawBorderThenFill(s.f), M.Write(s.c)]],
+    "apart_indications": lambda s: [[M.Indicate(s.a), M.Wiggle(s.b), M.ApplyWave(s.line)]],
+    "apart_turns_and_paint": lambda s: [[M.Rotate(s.line, M.PI / 3), M.FadeToColor(s.a, M.RED),
+                                         M.ScaleInPlace(s.b, 2)]],
+    "apart_fade_out_grow": lambda s: [[M.FadeOut(s.a, shift=M.UP), M.GrowFromCenter(s.b), M.SpinInFromNothing(s.c)]],
+    "apart_succession": lambda s: [[M.Succession(M.FadeIn(s.a), s.b.animate.shift(M.UP), M.Create(s.line))]],
+    "apart_flash_fade_out": lambda s: [[M.ShowPassingFlash(s.line, time_width=0.3), M.FadeOut(s.a),
+                                        s.b.animate.shift(M.UP)]],
+    # two fades, then an owner made after them moved and scaled (ap chem S12_Payoff's shape)
+    "apart_owner_edit_after": lambda s: [[M.FadeIn(s.a), M.FadeIn(s.b)],
+                                         lambda: setattr(s, "g", M.VGroup(s.a, s.b)),
+                                         lambda: s.play(s.g.animate.scale(0.72).move_to([0, 2.35, 0]))],
+    # a point read at the line is a constant, not an operand
+    "apart_constant_point": lambda s: [[s.a.animate.move_to(s.c.get_center()), s.b.animate.shift(M.UP)]],
+    # not apart: a mobject operand, a nested family, a leaf off the list, an end not proved
+    "together_operand": lambda s: [[s.a.animate.shift(M.RIGHT), s.b.animate.next_to(s.a, M.UP)]],
+    "together_mobject_operand": lambda s: [[s.a.animate.move_to(s.c), s.c.animate.shift(M.UP)]],
+    "together_nested": lambda s: [[s.a.animate.shift(M.RIGHT), M.FadeIn(M.VGroup(s.a, s.b), shift=M.UP)]],
+    "together_off_list": lambda s: [[s.a.animate.shift(M.RIGHT), M.TransformFromCopy(s.b, s.c)]],
+    "together_unknown_end": lambda s: [[M.FadeIn(s.a, shift=M.UP, rate_func=there_and_back), s.b.animate.shift(M.UP)]],
 }
 
 for name, body in CASES.items():
