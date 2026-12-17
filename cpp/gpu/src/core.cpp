@@ -2847,6 +2847,7 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
     }
     p.address = r->alloc.address;
     p.location = {r->alloc.buffer, 0};
+    if (r->usage_ == ResidentUsage::Index) p.recording = id_;
     if (r->texture_) {
         p.index = r->index_;
         p.handle = dev->backend_->textureHandle(r->alloc.texture, false);
@@ -3262,7 +3263,10 @@ void PassImpl::drawIndexed(Pipeline* p, const void* push, uint32_t pushBytes, co
             TimedLock<LeafMutex> l(r.pinM_);
             if (!r.live()) return;  // stopped meanwhile: its pins are gone, and it records nothing more
             auto it = r.indexPins.find(src.pin.location.buffer);
-            if (it != r.indexPins.end()) {
+            if (it != r.indexPins.end() && src.pin.recording != r.id_) {
+                // This recording pinned the buffer, but the Pin is another recording's: its range was retired and
+                // the buffer kept for this one.
+            } else if (it != r.indexPins.end()) {
                 const RangeImpl& x = *it->second;
                 found = index = true;
                 label = x.label_, bytes = x.bytes_;
