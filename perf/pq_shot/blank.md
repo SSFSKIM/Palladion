@@ -165,6 +165,43 @@ decision is only about the declared RGBA8 store.
   transparent black, so downstream deterministic consumers see
   identical inputs after any number of layers.
 
+## Two cheaper limits (deduced, not additional runs)
+
+**Whole-layer mass.** For full blur, if the input producer already
+knows the sum M of the stored alpha bytes, the maximum 2D tap
+times M bounds every output in byte units, with the same rounding
+guard as above. For σ=26 the measured unit-alpha impulse peaks at
+0.0603415 code. The central float coefficient product is therefore
+below 0.060342 code for a unit-alpha sample, allowing for the printed
+precision and float product. For M ≤ 8×255, even
+8 × 0.060342 × 1.0001 < 0.483 < 0.5. **The whole stored plane is
+zero**, independently of arrangement. At nine full samples this
+universal guarantee already fails, as the cluster above shows.
+One integer addition per input during byte packing, one comparison
+per layer, no block convolution. This can beat both nonzero reach
+and the general proof for tiny islands; it gives no analogous saving
+on a large opaque plate. A shadow needs the independent direct paint
+path even when the shadow term vanishes.
+
+**Binary support alone.** The strongest universal square exclusion
+at full resolution can be found without assuming float normalization
+is exact. Put a square hole of radius t at the destination and fill
+every other site within the true radius r with unit alpha. Each
+horizontal result is either the actual all-ones dot or the same dot
+with the central 2t+1 inputs zero. Feed those two values to the
+vertical dot in original order. By monotonicity this maximizes the
+result for any image with that empty square, and a large enough
+opaque sheet with that hole realizes it. Test the final byte, with
+shadow tint if appropriate, not the outermost coefficient. The
+smallest t yielding zero is the sharp radius for that particular
+emptiness predicate. This costs O(r) per trial, with monotone
+search possible once per kernel; no per-image mass scan. It is
+only an output gate: leave surviving kernels at radius r. For
+bilinear reconstruction, test a simultaneous hole around all
+contributing low sites and the actual phase, not one tap alone.
+No radius table or work saving from this second predicate was
+measured; guest starts were paused before that optional test.
+
 ## Costs and verification
 
 Counters in [blank.txt](blank.txt). `windowSites` includes four
