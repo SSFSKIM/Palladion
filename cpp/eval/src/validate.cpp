@@ -449,6 +449,15 @@ std::string shortest(double v);
 
 std::atomic<std::uint64_t> g_points_scans{0};  // points_scans()
 
+/// Whether every value is finite: its exponent bits not all set, tested branch-free over the whole span
+/// so the loop vectorises (a pool's points are hundreds of megabytes).
+bool all_finite(std::span<const double> values) {
+  constexpr std::uint64_t kExponent = 0x7FF0000000000000u;
+  std::uint64_t any = 0;
+  for (const double v : values) any |= std::uint64_t((std::bit_cast<std::uint64_t>(v) & kExponent) == kExponent);
+  return any == 0;
+}
+
 /// check_redraw_slots (validate.h). What package.fbs PathChoice refuses (C3's redraw floor), PACKAGE_INVALID naming the slot: an alternate
 /// whose PathData has no points; a value that is not finite in an alternate's place or points; on the
 /// Path2D a dash, a trim_mode other than Proportion, a TrimStart or TrimEnd base off its default (0, 1),
@@ -530,13 +539,14 @@ bool redraw_slots(const schema::ScenePackage& pkg, ir::Diagnostics& d, const Pac
       const PathPointsMemo* memo = resources->points;
       if (memo && memo->finite(r)) continue;
       g_points_scans.fetch_add(1, std::memory_order_relaxed);
-      bool finite = true;
-      for (std::uint32_t j = 0; j < pts->size() && finite; ++j)
-        if (const double v = pts->Get(j); !std::isfinite(v)) {
-          refuse(i, name + at + " holds a point that is not finite (resource " + std::to_string(r) + ", points[" +
-                        std::to_string(j) + "] is " + shortest(v) + ")" + kFloor);
-          finite = false;
-        }
+      const bool finite = all_finite(std::span<const double>(pts->data(), pts->size()));
+      if (!finite)  // the first one not finite, named
+        for (std::uint32_t j = 0; j < pts->size(); ++j)
+          if (const double v = pts->Get(j); !std::isfinite(v)) {
+            refuse(i, name + at + " holds a point that is not finite (resource " + std::to_string(r) + ", points[" +
+                          std::to_string(j) + "] is " + shortest(v) + ")" + kFloor);
+            break;
+          }
       if (finite && memo) memo->mark(r);
     }
     const char* op = " takes no path operation or warp: ";
