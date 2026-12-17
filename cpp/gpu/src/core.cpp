@@ -836,7 +836,7 @@ struct Place {
 // its budget had none for a new chunk's record-time charge, or a growth waits on its chain (Credit: a Budget or Growth
 // ticket); the frame pool's bound (Bound), the gate (Gate) or the device (Physical) refused the chunk (no growth answers
 // them); or it can never be placed (Never: larger than its budget can ever hold).
-enum class AllocFail : uint8_t { None, Reservation, Credit, Bound, Gate, Physical, Never };
+enum class AllocFail : uint8_t { None, Reservation, Credit, Bound, Gate, Physical, Never, Standing };
 
 // Placement's one definition, shared by FrameImpl::allocBlock and the dry run of a growth for a graph
 // (FrameImpl::placeAt). A block takes the first free range, in a usable arena of its kind, that holds it at an
@@ -1123,6 +1123,14 @@ public:
     bool told_ = false;
     RoomSample waitRec_;
     uint64_t waitNeed_ = 0;
+    // Its lineage at the gate (gpu.h, "Room"; the model's kGateReads): `reqKey_`, this call's request (record: its
+    // graph's placements; stream: key and bytes); for the lineage `linKey_` (that request and the fresh part it was
+    // making), whether it made a gated entry (or met a record-time device refusal), and the marks the gate's decision
+    // read then: E2 (the device's non-speculative return generation), E3 (its root's credits: a credit anywhere on its
+    // chain). The frame is the lineage's record (one request in flight at a time); a different request replaces it.
+    uint64_t reqKey_ = 0, linKey_ = 0;
+    bool linEntered_ = false;
+    uint64_t linE2_ = 0, linE3_ = 0;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1484,6 +1492,9 @@ public:
     }
     // Such a slot as record places it, and a graph's such slots in record's order (Frame::shortfall's dry run).
     Place placeOf(const SlotDecl& sd);
+    // A record's request for the lineage key: its graph's placements in order (kind, bytes, alignment, a texture's
+    // description). Pointers, labels and recording ids are not in it.
+    uint64_t requestKey(const PassGraph& g);
     std::vector<Place> placesOf(const PassGraph& g);
 
     // ---- Waiting (gpu.h, Budget::whenRoom, "Room": the fourth form) ---------------------------------------------
@@ -1607,14 +1618,19 @@ public:
     // A device refusal no fresh make caused (record's placed texture, a pass's attachment view): every device refusal
     // in Normal gates the device, here with a recovery of no maker of its own; its Device ticket has no cohort.
     Refusal deviceRefusalWithoutMaker(BudgetImpl* b, uint64_t bytes, FrameImpl* f) {
-        needplan::Entry e;
-        if (!pressureState_.gated) {
-            e = needplan::enter(pressureState_);
-            needplan::leave(pressureState_, e, needplan::Exit::Refused, 0, gateWaiters_ != 0);
-            m_.changed();
-        }
+        // A retry with nothing the gate reads moved since its lineage's refusal: the standing refusal's finality.
+        const uint64_t key = f ? lineageKey(f->reqKey_, ~uint64_t(0), 0) : 0;
+        if (f && frameHeld(*f, key) && nothingBack(0, f)) return TA::never();
+        // Exposed (a maker in flight or speculative bytes pending hold room it may need): one cleanup opportunity, its
+        // ticket in the recovery that completes when they drain. Isolated: no recovery; its retry with nothing moved
+        // gets the standing refusal (Never when nothing else can come back). Either way the device gates.
+        const bool exposed = needplan::exposedRefusal(pressureState_);
+        needplan::refusedWithoutMaker(pressureState_, exposed);
+        m_.changed();
         notePressure();
-        return deviceWait(needplan::Entry{true, needplan::kNoCohort}, atCommit(b), b, bytes, f);
+        if (f) frameEntered(*f, key);
+        const needplan::Entry e{false, exposed ? pressureState_.cohort : needplan::kNoCohort};
+        return deviceWait(e, atCommit(b), b, bytes, f);
     }
     // A fresh-making call's reservation and exit (gpu.h, "Room"), under the lock: whether it may reserve now (else a
     // Gate ticket), its entry, and its exit in the one hold that also rolls back, retires its speculative bytes (`spec`),
@@ -1865,7 +1881,7 @@ public:
         if (!c.budget || published) return {};
         // Met only by a call that entered (makeChunk, or the in-lock fallback within its maker's span).
         Refusal r;
-        if (c.met == Call::Met::Device) r = deviceAnswer(c.entry, c.at, c.budget, c.bytes, 0, c.frame);
+        if (c.met == Call::Met::Device) r = deviceWait(c.entry, c.at, c.budget, c.bytes, c.frame);  // never Never itself
         else if (c.met == Call::Met::Cut)
             r = c.budget->everFits(c.bytes) ? roomWait(needplan::Obstacle::Bound, c.budget, c.bytes, c.cutMarks)
                                             : TA::never();
@@ -1941,7 +1957,27 @@ public:
         bool ownMaker = false;
         needplan::Entry entry;
         AtCommit at;
+        FrameImpl* frame = nullptr;  // in: the placement's frame, the lineage's record
     };
+    // The gate form (gpu.h, "Room"): while the device is Gated, a lineage that made a gated entry makes another only
+    // after a mark the gate's decision reads moved since (kGateReads: E2, E3 under its root); else it gets the standing
+    // refusal without entering. Gate availability and a frame-local wake are no such mark.
+    bool lineageHeld(bool entered, uint64_t e2, uint64_t e3, const BudgetImpl* root) const {
+        return pressureState_.gated && entered && pressureState_.returnGen == e2 && root->creditsLocked() == e3;
+    }
+    static uint64_t lineageKey(uint64_t request, uint64_t kind, uint64_t bytes) {
+        uint64_t h = request ^ 0x9e3779b97f4a7c15ull;
+        for (uint64_t v : {kind, bytes}) h = (h ^ v) * 0x100000001b3ull, h ^= h >> 29;
+        return h;
+    }
+    bool frameHeld(const FrameImpl& f, uint64_t key) const;
+    void frameEntered(FrameImpl& f, uint64_t key);
+    // The standing refusal (no entry): Never when nothing but what the frame holds for itself can come back (E6, every
+    // pending free counted as able to), else Wait on a fresh Device ticket. Never's one judgement (gpu.h, "Room").
+    Refusal standingRefusal(BudgetImpl* b, uint64_t bytes, FrameImpl* f) {
+        if (nothingBack(0, f)) return TA::never();
+        return deviceWait(needplan::Entry{true, needplan::kNoCohort}, atCommit(b), b, bytes, f);
+    }
     bool takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Allocation& out, Growth* need, Took& took);
     // A placement's chunk, made outside the lock for its call's retry, which takes it (claimed). False when the device
     // refused it or a lowered limit undid the reservation: the call's retry reports that (Call::met).
@@ -2295,6 +2331,15 @@ void DeviceImpl::nameFrame(FrameImpl& f) {
 }
 
 uint64_t DeviceImpl::frameGenOf(const FrameImpl& f) { return f.gen_; }
+
+bool DeviceImpl::frameHeld(const FrameImpl& f, uint64_t key) const {
+    return f.linKey_ == key && lineageHeld(f.linEntered_, f.linE2_, f.linE3_, f.budget_->root());
+}
+
+void DeviceImpl::frameEntered(FrameImpl& f, uint64_t key) {
+    f.linKey_ = key, f.linEntered_ = true;
+    f.linE2_ = pressureState_.returnGen, f.linE3_ = f.budget_->root()->creditsLocked();
+}
 
 Refusal DeviceImpl::placementAnswer(Refusal r, FrameImpl& f) {
     if (!r.waits()) return r;
@@ -2686,6 +2731,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             }
             Arena ar;
             DeviceImpl::Took took;
+            took.frame = this;
             if (!dev_->takeChunk(budget_->root(), kind, chunk, ar.alloc, need, took)) {
                 if (need && *need) return nullptr;  // made outside the lock, then the caller retries
                 BudgetImpl* root = budget_->root();
@@ -2703,6 +2749,15 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                               " wait for the gate (physical memory, which no growth answers)";
                         a = dev_->gateWait(budget_, needs);
                         break;
+                    case AllocFail::Standing:  // a retry with nothing the gate reads moved since its refusal
+                        a = dev_->standingRefusal(budget_, needs, this);
+                        why = a.never() ? DeviceImpl::deviceFinal("a new " + std::string(memKindName(kind)) +
+                                                                  " chunk of " + std::to_string(chunk) + " bytes was")
+                                        : "the device refused this request's last attempt under memory pressure and "
+                                          "nothing it waits on has moved since: " +
+                                              std::to_string(chunk) + " bytes of " + memKindName(kind) +
+                                              " (physical memory, which no growth answers)";
+                        break;
                     default: {  // the device, here or at this call's makeChunk; or a lowered limit there
                         DeviceImpl::Call* call = DeviceImpl::tlCall;
                         const bool cut = call && call->met == DeviceImpl::Call::Met::Cut;
@@ -2712,10 +2767,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                                   : "the device refused " + std::to_string(chunk) + " bytes of " + memKindName(kind) +
                                         ": physical memory, which no growth answers";
                         if (took.ownMaker) {
-                            a = dev_->deviceAnswer(took.entry, took.at, budget_, needs, 0, this);
-                            if (a.never())
-                                why = DeviceImpl::deviceFinal("a new " + std::string(memKindName(kind)) + " chunk of " +
-                                                              std::to_string(chunk) + " bytes was");
+                            a = dev_->deviceWait(took.entry, took.at, budget_, needs, this);  // never Never itself
                         } else if (call) {  // its exit hold answers, once the call has left
                             call->budget = budget_, call->bytes = needs, call->frame = this;
                         }
@@ -2853,6 +2905,7 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
         return out;
     }
     dev_->setRoomWaiting(*this, false);  // its next call ends its waiting; a refusal in this hold restarts it
+    reqKey_ = DeviceImpl::lineageKey(2, key, bytes);  // a stream region: its key and exact bytes
     auto it = streams.find(key);
     Block* cur = it == streams.end() ? nullptr : it->second;
     // The current region when it is large enough; else a new one. A region no recording holds moves (it is
@@ -3441,8 +3494,11 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
         if (state() != RecordingState::Refused && refusalKind_ == RefusalKind::None) {
             refusalKind_ = kind;
             // The device refused memory no fresh make asked for (a pass's attachment view): a Device ticket.
-            if (kind == RefusalKind::Physical && frame && live())
-                refused_ = dev->deviceRefusalWithoutMaker(frame->budget_, frame->reserved_, frame.get());
+            if (kind == RefusalKind::Physical && frame && live()) {
+                refused_ = dev->placementAnswer(
+                    dev->deviceRefusalWithoutMaker(frame->budget_, frame->reserved_, frame.get()), *frame);
+                if (refused_.never()) why += "; " + DeviceImpl::deviceFinal("the pass's memory was");
+            }
         }
         if (counted) refuse(std::move(why), d, rule);
         else refuseMemory(std::move(why), d);
@@ -4515,6 +4571,13 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
                 took.fail = AllocFail::Gate;
                 return false;
             }
+            // The gate form: the frame's lineage for this fresh part, held back while nothing it reads moved.
+            const uint64_t key = took.frame ? lineageKey(took.frame->reqKey_, uint64_t(kind), size) : 0;
+            if (!inSpan && took.frame && frameHeld(*took.frame, key)) {
+                took.fail = AllocFail::Standing;
+                return false;
+            }
+            if (!inSpan && took.frame && pressureState_.gated) frameEntered(*took.frame, key);
             if (need && call) {
                 if (!inSpan) call->entered = true, call->entry = enterMaker(), call->at = atCommit(root);
                 p.held += size;  // counted from now: no other call takes the room while this one is made
@@ -5278,6 +5341,21 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     return out;
 }
 
+uint64_t DeviceImpl::requestKey(const PassGraph& g) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001b3ull, h ^= h >> 31; };
+    mix(1);  // a record
+    for (const SlotDecl& sd : g.slots) {
+        if (!placed(sd)) continue;
+        const Place p = placeOf(sd);
+        mix(uint64_t(p.kind)), mix(p.bytes), mix(p.align);
+        if (sd.kind != SlotKind::Texture) continue;
+        const TextureDesc& t = sd.texture;
+        mix(uint64_t(t.format)), mix(t.width), mix(t.height), mix(t.layers), mix(t.levels), mix(t.samples), mix(t.usage);
+    }
+    return h;
+}
+
 Place DeviceImpl::placeOf(const SlotDecl& sd) {
     // A texture takes the footprint the backend places it at (a transient one on apple_tile none).
     Place p;
@@ -5387,6 +5465,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             refuse("the frame is released");
         } else {
             setRoomWaiting(*r->frame, false);  // its next call ends its waiting; a refusal in this hold restarts it
+            r->frame->reqKey_ = requestKey(g);   // its lineage's request: a different one replaces the lineage
             r->frame->recs_[r->id_] = r;
             r->segs.resize(g.segments.size());
             r->ledger->recording = r->id_;
@@ -5580,7 +5659,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                                 why = "slot " + r->slotName(s) + ": the device refused its texture (budget '" +
                                       fr.budget_->name() + "'): physical memory, which no growth answers";
                                 memoryRefused = RefusalKind::Physical;
-                                answer = deviceRefusalWithoutMaker(fr.budget_, fr.reserved_, &fr);
+                                answer = placementAnswer(deviceRefusalWithoutMaker(fr.budget_, fr.reserved_, &fr), fr);
+                                if (answer.never()) why += "; " + deviceFinal("its texture was");
                                 break;
                             }
                         }

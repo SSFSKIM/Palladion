@@ -6695,8 +6695,9 @@ TEST(Room, G1ACreditUnderAGatedCallIsOwedToItsExit) {
 // G2 on trace: a placement's never-judgement leaves out the memory its target frame holds for itself, which comes back
 // only when the waiting caller gives the frame up. A frame holds a 1 MiB scratch chunk, the device can hold nothing
 // more, and a stream region needs a new 1 MiB chunk. Its first refusal (under no pressure) waits for its recovery; its
-// retry, gated, is refused for good: nothing but its own frame holds memory. An admission its frame's charge blocks
-// waits; giving the frame up serves it.
+// retry, gated, is refused by the device too, which itself never answers Never: a Wait, whose ticket is called at once
+// since nothing but its own frame holds memory (E6); the retry after it, with nothing moved, gets the standing refusal:
+// Never. An admission its frame's charge blocks waits; giving the frame up serves it.
 TEST(Room, G2APlacementsOwnFrameIsNotMemoryThatCanComeBack) {
     DeviceOptions o;
     o.budgets.frame = 2 * MiB;
@@ -6710,7 +6711,12 @@ TEST(Room, G2APlacementsOwnFrameIsNotMemoryThatCanComeBack) {
     int recovered = 0;
     f.d().frameBudget().whenRoom(a.refused.ticket(), [&] { ++recovered; });
     EXPECT_EQ(recovered, 1) << "the recovery did not call the placement";
-    a = frame->stream(7, 1 * MiB);
+    a = frame->stream(7, 1 * MiB);  // its gated entry, refused: Wait
+    ASSERT_TRUE(a.refused.waits()) << "a device refusal answered Never itself";
+    int nothingBack = 0;
+    f.d().frameBudget().whenRoom(a.refused.ticket(), [&] { ++nothingBack; });
+    EXPECT_EQ(nothingBack, 1) << "nothing but its own frame can come back (E6), and its ticket was not called";
+    a = frame->stream(7, 1 * MiB);  // the retry with nothing moved: the standing refusal
     EXPECT_TRUE(a.refused.never()) << "a gated placement with only its own frame holding memory still waits";
     Reservation r;
     r.scratch = 2 * MiB;
