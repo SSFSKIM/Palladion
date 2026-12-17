@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import contextlib
 import itertools
-import sys
 
 import numpy as np
 
@@ -62,13 +61,6 @@ class _Record:
     _shift_own = _V._shift_own
     _affine_own = _V._affine_own
     del _V
-
-
-def _by_author(depth: int) -> bool:
-    """Whether the frame `depth` levels above the caller is in an author's file."""
-    from .updaters import _author_file
-
-    return _author_file(sys._getframe(depth + 1).f_code.co_filename)
 
 
 class Call:
@@ -279,13 +271,11 @@ class Call:
 
     def z_index(self, h):
         if h.node is None:
-            self.refuse_played(h, f"z_index of {h!r}")
             return h.__dict__.get("_z_index", 0)
         return self.read(h.node, "z_index")[0]
 
     def visible(self, h):
         if h.node is None:
-            self.refuse_played(h, f"visible of {h!r}")
             return h.__dict__.get("_visible", True)
         return self.read(h.node, "visible")[0] != 0
 
@@ -400,30 +390,7 @@ class Call:
 
     def points(self, h) -> tuple:
         """`rows(h, h._pts)`: the path's own points as the call has them."""
-        self.refuse_played(h, f"the points of {h!r}")
         return self.rows(h, h._pts)
-
-    def structure(self, h, what: str) -> None:
-        """The author's read of `h`'s members (its length, iteration, indexing, `submobjects`,
-        `get_family()`): held in Python as authored, so refused where a play outside the
-        allow-list plays it, a member or a group that holds it (`refuse_played`); the SDK's
-        own walks inside the call are not reads of the author's."""
-        if _by_author(2):
-            self.refuse_played(h, f"{what} of {h!r}")
-
-    def refuse_played(self, h, what: str) -> None:
-        """A read `what` of `h` that reaches no node property, refused by name where a play
-        outside the allow-list plays `h`, a member of it or a group that holds it, anywhere in
-        the timeline (`_Working.played`)."""
-        played = getattr(self.reads.source, "played", None)
-        why = played(h) if played is not None else None
-        if why is None:
-            return
-        from . import bake
-
-        site = bake._author_site()
-        self.refuse(bake._diagnostic("BAKE_ANIMATED_READ", f"{self._at(site)} reads {what}, {why}. "
-                                     f"{bake._remedy('played')}", site))
 
     def rows(self, h, P) -> tuple:
         """Rows `P` in a path's own coordinates (its points, or a dash cut from them) as the
