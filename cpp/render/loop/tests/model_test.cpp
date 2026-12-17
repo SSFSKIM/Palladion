@@ -1841,7 +1841,7 @@ TEST(Mutant, CoverOwnRangesOnly) { expectRed(editOnSharedRange(), Mutation::Cove
 TEST(Mutant, DisplacedGrowerWaits) {
   if (!longRun()) GTEST_SKIP() << "the long job runs it (red within 40M transitions)";
   WorldConfig w = displacedGrower();
-  w.maxStates = 40'000'000;
+  w.maxStates = std::max<std::uint64_t>(w.maxStates, 40'000'000);  // the long stage's bound when it is larger
   expectRed(w, Mutation::DisplacedGrowerWaits, "progress");
 }
 
