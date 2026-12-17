@@ -2837,7 +2837,8 @@ private:
                     return fail(what + " again with no return to its root since its last call", "(2) a waiter called twice "
                                 "with no return between (a spin)");
                 // Rollback-only exchanges end (the layer's bound ratchets: a refusal counts its own rollback out): at
-                // most one call per actor with only rollbacks between real returns.
+                // most one call per actor with only rollbacks between real returns, and one more for the waiter's own
+                // finality (Never is answered on a retry, the standing refusal's: the call that precedes it is one).
                 auto realReturn = [&](int after) {
                     for (const Return& r : returns_)
                         if ((r.root == root || r.root == Root::All) && r.op > after && !r.rollback &&
@@ -2846,7 +2847,7 @@ private:
                     return false;
                 };
                 if (s.lastCall < 0 || realReturn(s.lastCall)) s.byRollbacks = 0;
-                if (++s.byRollbacks > int(w_.agents.size()))
+                if (++s.byRollbacks > int(w_.agents.size()) + 1)
                     return fail(what + " " + std::to_string(s.byRollbacks) + " times with only rollbacks between",
                                 "(2) a rollback-only exchange");
                 s.lastCall = op_;
