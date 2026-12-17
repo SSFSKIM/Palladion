@@ -1608,9 +1608,22 @@ public:
     void setRoomWaiting(FrameImpl& f, bool on);
     // A placement's refusal `r` (a Wait) leaves its frame waiting; `deficit`: a frame-local one.
     void startWaiting(FrameImpl& f, const Refusal& r, bool deficit);
-    // A waiting frame's obstacle, judged against the state now (not its token's kind): a budget node whose limit refuses
-    // its request (every node of its chain is checked), its root's pool (a placement refused at the pool's bound), or
-    // the device's memory. Its scope is what is charged through it: the node's subtree, the root's pool, every frame.
+    // The stall's obstacle table (gpu.h, "Stalls"; the model's, beside kGateReads in tests/room_model.cpp): the
+    // obstacles a waiting frame's request meets now, judged at the judgement (waitingFrames), and each one's scope
+    // (inScope, holdingIn) and what besides its frames is outside it (outsideThing):
+    //   Device  a fresh chunk the device refused, while that refusal's ticket does not wake. Scope: every frame holding
+    //           memory; outside besides those: any maker, a free pending or in progress, and idle or kept memory while
+    //           a frame or a call waits on a Device ticket (the pressure step retires it then, and only then).
+    //   Node n  a placement's extra credit, or a grow (a registered growth; an answered local deficit's growth), refused
+    //           by node n of its chain (each node has its own limit). Scope: the frames under n; outside besides those:
+    //           the makers charged through n (a free returns no credit).
+    //   Pool    a fresh chunk past its root's pool's bound, while that refusal's ticket does not wake. Scope: the frames
+    //           under that root; outside besides those: the makers that place or admit there and its retiring chunks
+    //           (pending or in progress); never its idle chunks (a wait at the bound means its decision found them
+    //           unable to cover the shortfall, and nothing else returns them).
+    // A readback hold is outside the scopes its frame is charged through (the model's one hold is the frame root's);
+    // a persistent range is never outside (only a frame's end makes room beside it). A frame with no obstacle now is
+    // not stuck.
     struct StallObstacle {
         enum class Kind : uint8_t { Node, Pool, Device } kind = Kind::Device;
         const BudgetImpl* b = nullptr;  // the node, or the pool's root
@@ -2607,14 +2620,23 @@ bool DeviceImpl::outsideThing(const StallObstacle& o) const {
     // device's; a readback hold is its frame's chain's.
     switch (o.kind) {
         case StallObstacle::Kind::Node: return o.b->subtreeMakers() || o.b->subtreeHolds();
-        case StallObstacle::Kind::Pool:
-            return o.b->poolMakers() || o.b->pool.retiring || o.b->pool.idle.size() || o.b->subtreeHolds();
-        case StallObstacle::Kind::Device:
-            if (pressureState_.makers || freesInProgress_ || !retired_.empty() || !spare_.empty() || readbackHolds_)
-                return true;
+        // Never the pool's idle chunks: a wait at the bound means its decision found them unable to cover the
+        // shortfall (it batches them when they can), and nothing else returns them.
+        case StallObstacle::Kind::Pool: return o.b->poolMakers() || o.b->pool.retiring || o.b->subtreeHolds();
+        case StallObstacle::Kind::Device: {
+            if (pressureState_.makers || freesInProgress_ || !retired_.empty() || readbackHolds_) return true;
+            // Idle and kept memory only while a frame or a call waits on a Device ticket: the pressure step retires it
+            // then, and only then.
+            bool deviceWaits = false;
+            for (const Waiter& w : waiters_) deviceWaits |= w.token.obstacle == needplan::Obstacle::Device;
+            for (const auto& [seq, f] : frames_)
+                deviceWaits |= f->roomWaiting_ && f->waitRec_.token.obstacle == needplan::Obstacle::Device;
+            if (!deviceWaits) return false;
+            if (!spare_.empty()) return true;
             for (const BudgetImpl* r : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
-                if (r->pool.idle.size()) return true;  // idle memory the pressure step retires first
+                if (r->pool.idle.size()) return true;
             return false;
+        }
     }
     return true;
 }
