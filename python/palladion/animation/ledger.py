@@ -99,7 +99,8 @@ def _bits(x) -> bytes:
 
 
 class LedgerMismatch(RuntimeError):
-    """The stream and the receipts disagree: a defect of the producer or the loop (internal)."""
+    """The stream and the receipts disagree: a defect of the producer or the loop (internal); or
+    a served read through a version no executed event is known to write, which is not served."""
 
 
 class Receipts:
