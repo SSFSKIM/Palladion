@@ -7,8 +7,34 @@ opening-pick sample independent. No production change. A new
 estimator would require its own key and explicit comparison.
 
 Private CPU [driver](area.cpp), [geometry](arrange.h) at 6c3d74d7b,
-authored. In an assigned checkout:
+[verified on CPU](observed.txt). In an assigned checkout:
 `bash docs/doperpowers/ledgers/2026-12-17-stack-area/run.sh`.
+
+## Result: point agreement cannot admit an interior fast path
+
+| width, positions | mixed pixels | all four agree but area mixed | >1 code, 4 / 16 | mixed RMS, 4 / 16 | peak, 4 / 16 |
+|---|---:|---:|---:|---:|---:|
+| 320, 75 | 10,685 | 1,819 | 3,420 / 986 | 2.16 / 0.97 | 39 / 17 |
+| 320, 120…150 | 325,783 | 55,321 | 147,480 / 73,218 | 2.50 / 1.45 | 54 / 33 |
+| 1920, 0 | 132,583 | 53,468 | 21,312 / 8,980 | 1.62 / 1.23 | 32 / 24 |
+
+During the orbit, the largest frame-to-frame jump in signed error
+falls from 63 to 36 codes with sixteen points. Even at 1920, four
+points entirely miss at least one stack in 68,424 pixels. That is
+3,842.79 pixels of area, not that many missing objects. Both integration
+axes agree within 1.4×10⁻¹⁴ on individual stack areas; they share the
+projected edges and classification and cannot certify them independently.
+The revised light changes 13,478 area pixels at 75, versus 13,398 in
+the separately resolved point model.
+
+At 1920 only 4,370 unique stacks need 40,355 folds, but discovering
+2,241,108 memberships takes 2,442,406 pieces and 6,888,951 candidate
+tests. Retaining the area program takes 47.66 MB (compact estimate
+16.01 MB), versus 1.33 MB for point spans. The orbit reaches 301
+pieces in one 320 pixel. Keep this as a quality reference. For a
+bounded implementation, identify actual projected edge incidence
+before taking a point-only fast path; don't infer it from sample
+agreement, and price dense arrangement fallback.
 
 ## Continuous reference under the model
 

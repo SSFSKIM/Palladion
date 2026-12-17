@@ -44,6 +44,11 @@ many light versions on the **same** placement. Discarding draw identity
 loses 352,880 opening picks at 1920. In the pinhole control, 6,102 of
 7,540 hits change half4 under the actual view vector; reject that reuse.
 
+At the matched 320 → 1920 opening, 36× as many pixels give 36.0×
+as many hits but only 18.43× the local folds, 1.22× the class folds,
+3.73× the tuple evaluations, 12.50× the spans and 6.20× the sort
+comparisons. Don't scale discovery or replay by pixel count alone.
+
 ## Eligibility
 
 The fixture has 216 copies of one flat unit box with side .9, three

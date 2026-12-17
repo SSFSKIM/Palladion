@@ -1,0 +1,49 @@
+6c3d74d7b199c1d495020c4c5f822ce8d402f07d
+free_KiB=195282192 available_KiB=56430136 load=2.30
+free_KiB=195282080 available_KiB=56192604 load=2.44
+cut 0 lag6 225 revision 0 phaseLag 0 phaseEdit 0
+cut 6 lag6 0 revision 0 phaseLag 0 phaseEdit 0
+cut 12 lag6 0 revision 0 phaseLag 0 phaseEdit 0
+cut 18 lag6 0 revision 0 phaseLag 0 phaseEdit 0
+cut 24 lag6 0 revision 0 phaseLag 0 phaseEdit 0
+cut 30 lag6 74 revision 74 phaseLag 369 phaseEdit 369
+cut 36 lag6 74 revision 74 phaseLag 444 phaseEdit 444
+cut 42 lag6 74 revision 74 phaseLag 444 phaseEdit 444
+cut 48 lag6 74 revision 74 phaseLag 444 phaseEdit 444
+cut 54 lag6 74 revision 74 phaseLag 444 phaseEdit 444
+cut 60 lag6 75 revision 75 phaseLag 434 phaseEdit 449
+cut 66 lag6 75 revision 75 phaseLag 450 phaseEdit 450
+cut 72 lag6 75 revision 75 phaseLag 450 phaseEdit 450
+cut 78 lag6 75 revision 75 phaseLag 450 phaseEdit 450
+cut 84 lag6 75 revision 75 phaseLag 450 phaseEdit 449
+cut 90 lag6 75 revision 72 phaseLag 448 phaseEdit 432
+cut 96 lag6 6 revision 72 phaseLag 35 phaseEdit 432
+cut 102 lag6 8 revision 72 phaseLag 38 phaseEdit 432
+cut 108 lag6 8 revision 72 phaseLag 41 phaseEdit 432
+cut 114 lag6 5 revision 72 phaseLag 30 phaseEdit 432
+cut 120 lag6 75 revision 72 phaseLag 380 phaseEdit 432
+cut 126 lag6 75 revision 73 phaseLag 450 phaseEdit 429
+cut 132 lag6 79 revision 77 phaseLag 468 phaseEdit 428
+cut 138 lag6 79 revision 75 phaseLag 456 phaseEdit 430
+cut 144 lag6 75 revision 70 phaseLag 438 phaseEdit 418
+cut 150 lag6 71 revision 70 phaseLag 426 phaseEdit 420
+cut 156 lag6 0 revision 70 phaseLag 0 phaseEdit 420
+cut 162 lag6 0 revision 70 phaseLag 0 phaseEdit 420
+cut 168 lag6 0 revision 70 phaseLag 0 phaseEdit 420
+cut 174 lag6 0 revision 70 phaseLag 0 phaseEdit 420
+construction books 61 labels 1356370 marks 8429633 comparisons 0 unions 0 pairIntersections 0 differentPairs 0 oracleChanged 0 oraclePositions 0 bookTotal 123794028 rollingPeak 15739652
+lag6 books 0 labels 0 marks 0 comparisons 2416270 unions 1364795 pairIntersections 11674325 differentPairs 7217015 oracleChanged 40905047 oraclePositions 174 bookTotal 0 rollingPeak 0
+revision books 0 labels 0 marks 0 comparisons 3976850 unions 3226196 pairIntersections 0 differentPairs 0 oracleChanged 66690785 oraclePositions 180 bookTotal 0 rollingPeak 0
+lag6 cap 46 full 108 sparse 24 clean 48 calls 162 codecCells 880632 stagedCells 799632 recovery 1
+revision cap 46 full 150 sparse 0 clean 30 calls 150 codecCells 1215000 stagedCells 980100 recovery 1
+noMerge cap 46 full 132 sparse 0 clean 48 calls 132 codecCells 1069200 stagedCells 988200 recovery 1
+lag6 cap 79 full 6 sparse 126 clean 48 calls 954 codecCells 329616 stagedCells 276336 recovery 1
+revision cap 79 full 0 sparse 150 clean 30 calls 1122 codecCells 393552 stagedCells 320472 recovery 1
+noMerge cap 79 full 72 sparse 60 clean 48 calls 582 codecCells 744120 stagedCells 663120 recovery 1
+lag6 cap 113 full 6 sparse 126 clean 48 calls 954 codecCells 329616 stagedCells 276336 recovery 1
+revision cap 113 full 0 sparse 150 clean 30 calls 1122 codecCells 393552 stagedCells 320472 recovery 1
+noMerge cap 113 full 72 sparse 60 clean 48 calls 582 codecCells 744120 stagedCells 663120 recovery 1
+lag6 cap 225 full 6 sparse 126 clean 48 calls 954 codecCells 329616 stagedCells 276336 recovery 1
+revision cap 225 full 0 sparse 150 clean 30 calls 1122 codecCells 393552 stagedCells 320472 recovery 1
+noMerge cap 225 full 72 sparse 60 clean 48 calls 582 codecCells 744120 stagedCells 663120 recovery 1
+OK

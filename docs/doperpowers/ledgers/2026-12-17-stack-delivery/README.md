@@ -1,12 +1,43 @@
 # Can repeated shading classes predict changed encoder histories?
 
-Private [producer-only CPU check](slices.cpp) 6c3d74d7b, authored.
+Private [producer-only CPU check](slices.cpp) 6c3d74d7b, [results](observed.txt).
 From a permitted checkout:
 `bash docs/doperpowers/ledgers/2026-12-17-stack-delivery/run.sh`.
 No codec, GPU calls, package reads or clock measurements. The
 [box model](../2026-12-17-stack-classes/README.md) supplies the
 visibility and final colour. This does not establish a delivery
 rate or change any accepted output.
+
+## Result: the threshold changes the delivery question
+
+All 174 lagged and 180 revision comparisons agreed with the dense
+oracle. A 46-history strip cannot carry even one of the nonempty
+revision cuts sparsely. **79** carries every nonempty revision and
+every lagged cut after opening. Increasing to 113 changes nothing.
+The 79 row is a workload endpoint, not an optimized capacity.
+
+| path | cap | dense / sparse / clean positions | staged cells | codec cells | implied calls |
+|---|---:|---:|---:|---:|---:|
+| all dense | — | 180 / 0 / 0 | 980,100 | 1,458,000 | 180 |
+| lag6 | 46 | 108 / 24 / 48 | 799,632 | 880,632 | 162 |
+| lag6 | 79 | 6 / 126 / 48 | 276,336 | 329,616 | 954 |
+| lag6, no span merge | 79 | 72 / 60 / 48 | 663,120 | 744,120 | 582 |
+| revision | 46 | 150 / 0 / 30 | 980,100 | 1,215,000 | 150 |
+| revision | 79 | 0 / 150 / 30 | 320,472 | 393,552 | 1,122 |
+
+Each selective row has one held-position staging recovery at 30:
+the cut includes the next five moving positions. The corner alone
+needs only 5–8 histories against lag6 in cuts 96…114, but 72 against
+the light revision. Use the actual source relation. The steep call
+increase makes grouping and state costs part of the next codec
+comparison, not an inferred throughput win.
+
+Across 61 builds, 8,429,633 span marks construct 1,356,370 class
+supports. The rolling peak is 15,739,652 B versus 123,794,028 B for
+all placement programs. The light revision uses 3,976,850 terminal
+comparisons and 3,226,196 unions; lag6 uses 2,416,270 comparisons,
+1,364,795 unions and 11,674,325 old/new span intersections. Declining
+those intersections forfeits most of the staging reduction at 79.
 
 ## Why the comparison can skip the full image
 

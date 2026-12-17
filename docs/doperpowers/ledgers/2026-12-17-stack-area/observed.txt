@@ -1,0 +1,22 @@
+6c3d74d7b199c1d495020c4c5f822ce8d402f07d
+free_KiB=195282200 available_KiB=53976540 load=2.23
+free_KiB=195282072 available_KiB=53472664 load=2.23
+width 320 frame 75 count 1 blank 44112 edgeBins 10685 unobserved 8070 lostMass 998.853 uniform4MixedArea 1819
+bins 113371 rowEdges 47205 pairs 34521 pieces 188581 candidateTests 1846829 terms 95722 stacks 4370 folds 40355 maxEdges 9 maxPieces 145 axisDelta 1.55431e-15
+peakPayloadB 1759624 compactB 911370 hotB 61180 revisedChanged 13478
+classProbes 96160 pointBytes 165716 pointFolds 29620 pointSpans 11038
+samples 4 pixels 57600 multi 10685 over1 3420 rms 0.931571 multiRms 2.16292 peak 39 adjRms 0 jump 0
+samples 16 pixels 57600 multi 10685 over1 986 rms 0.41659 multiRms 0.967237 peak 17 adjRms 0 jump 0
+width 320 frame 120 count 31 blank 1370912 edgeBins 325783 unobserved 243016 lostMass 30406.1 uniform4MixedArea 55321
+bins 3434308 rowEdges 1453104 pairs 1134556 pieces 5878101 candidateTests 57563568 terms 2935336 stacks 115272 folds 1074177 maxEdges 14 maxPieces 301 axisDelta 1.77636e-15
+peakPayloadB 1762580 compactB 914496 hotB 63728 revisedChanged 0
+classProbes 2946669 pointBytes 166860 pointFolds 755675 pointSpans 335280
+samples 4 pixels 1785600 multi 325783 over1 147480 rms 1.06931 multiRms 2.50341 peak 54 adjRms 1.45688 jump 63
+samples 16 pixels 1785600 multi 325783 over1 73218 rms 0.62119 multiRms 1.45429 peak 33 adjRms 0.884989 jump 36
+width 1920 frame 0 count 1 blank 1594076 edgeBins 132583 unobserved 68424 lostMass 3842.79 uniform4MixedArea 53468
+bins 3233843 rowEdges 254178 pairs 28105 pieces 2442406 candidateTests 6888951 terms 2241108 stacks 4370 folds 40355 maxEdges 5 maxPieces 44 axisDelta 1.39888e-14
+peakPayloadB 47664256 compactB 16007802 hotB 61180 revisedChanged 0
+classProbes 2244657 pointBytes 1327860 pointFolds 36162 pointSpans 137961
+samples 4 pixels 2073600 multi 132583 over1 21312 rms 0.409226 multiRms 1.61839 peak 32 adjRms 0 jump 0
+samples 16 pixels 2073600 multi 132583 over1 8980 rms 0.312025 multiRms 1.23398 peak 24 adjRms 0 jump 0
+OK
