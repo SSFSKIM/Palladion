@@ -291,6 +291,8 @@ class Flash(HandOver, AnimationGroup):
     def _member_changes(self, k: int, a) -> list[Change]:
         # Each line's placement about the focus is its own flash's change (k: the line's flash).
         out = super()._member_changes(k, a)
+        if a.mobjects[0] is not self.lines[k]:  # `_create_line_anims` makes one flash a line, in order
+            raise RuntimeError(f"internal error: Flash's member {k} is not the flash of its line {k}")
         if self.focus is not None:
             centre = self._ready()
             out.append(Change(self.lines[k].node, "translation",
