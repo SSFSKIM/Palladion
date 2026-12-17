@@ -343,7 +343,7 @@ class _Trace:
         loop = _Loop(compiler, schedule, self.kids)
         loop.run()
         self.records: list = loop.records
-        self.events: list = loop.events  # the whole stream, the records' calls among its events
+        self.events: list = loop.stream  # the whole stream, the records' calls among its events
         self.child_frames = loop.child_frames  # index -> first frame (positive children), and the end
         self.total = loop.frame
         self.frames: dict = {}
@@ -481,7 +481,7 @@ class _Loop:
         self.c, self.schedule, self.kids = compiler, schedule, kids
         self.T = 1.0 / float(compiler.s.frame_rate)  # Manim's 1 / fps over its float frame rate
         self.records: list = []
-        self.events: list = []  # the stream (`Event`), every record's call among its events
+        self.stream: list = []  # the stream (`Event`), every record's call among its events
         self.visit = -1  # the serial of the running visit (`VISIT`), or -1 outside one
         self.j = None  # the running frame's index in its play
         self.child_frames: dict = {}
@@ -550,8 +550,8 @@ class _Loop:
 
     def event(self, kind: str, **fields) -> Event:
         """Appends one event to the stream at the loop's place (its frame, root child and item)."""
-        ev = Event(len(self.events), kind, self.frame, self.at, self.item, **fields)
-        self.events.append(ev)
+        ev = Event(len(self.stream), kind, self.frame, self.at, self.item, **fields)
+        self.stream.append(ev)
         return ev
 
     def animation(self, kind: str, a, **fields) -> Event:
@@ -564,7 +564,7 @@ class _Loop:
     def call(self, handle, fn, bound, dt: float, role: str, occ: int = 0) -> None:
         from .updaters import _takes_dt
 
-        serial = len(self.events)
+        serial = len(self.stream)
         rec = Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
                      float(dt) if _takes_dt(fn) else None, self.item, role, self.maker, occ, self.line_event,
                      serial, self.visit)

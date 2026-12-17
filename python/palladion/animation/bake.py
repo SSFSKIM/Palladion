@@ -67,7 +67,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import entropy, running
+from . import entropy, ledger, running
 from .schedule import AFTER_LOOP, BODY_RESUME, CALL_UPDATER, FINISH_RESUME, FIRST_FRAME, FRAME, WAIT_ENTRY
 from .updaters import UpdaterRefused, _where, made_at_the_line, pending_calls
 from .updaters import _updater_name as _named
@@ -116,10 +116,12 @@ class Served:
 class Samples:
     """What one scene's bakes wrote (`record`), for the compile that plays it (`provide`), and
     the values the loop served its steps (`served`), which `verify` checks against the
-    finished package."""
+    finished package; under Manim's clock, `stream`, the digest of the execution the recording
+    ran (`calls._Trace.digest`), which the playing compile's own must equal (`_begin`)."""
 
     tracks: tuple
     served: tuple = ()
+    stream: str | None = None  # under Manim's clock, the digest of the stream the recording executed
 
 
 # scene -> its samples, until the compile that plays them takes them (the interim hand-over)
@@ -1099,6 +1101,13 @@ def _begin(compiler, handles, items, dos, cause) -> None:
                           "which needs two builder runs, and this compile was given no samples.") from cause
     if not manim:  # the solver's frames, whatever the order route; never a windows answer (none is read
         compiler.require_solve()  # under Manim's clock, whose frames are its arithmetic: `_frames`)
+    if manim and samples is not None and samples.stream is not None:
+        from . import calls
+
+        if calls._trace(sched).digest() != samples.stream:  # only data crosses the runs: this compile's own run
+            raise RuntimeError(f"internal: the compile of {_stem(scene)} that plays its bake's samples executes "
+                               "another stream of events than the compile that recorded them (the boundary "
+                               "execution's ledger, `ledger`): nothing is published")
     p = _Plan(sched, runs, dos, list(handles), samples, recording, cause, plain=plain, cuts=cuts)
     p.nodes, p.by_index = _node_index(compiler, handles)
     _PLANS[compiler] = p
@@ -3130,6 +3139,7 @@ class _Loop:
         self.sites: dict = {}  # (id(node), prop) -> the last writer's site
         self.overlaps: dict = {}  # (id(node), prop) -> (frame, refusal): another clip writes it there
         self.window_of: dict = {}  # (id(node), prop) -> the window of the run that last wrote it
+        self.receipts = None  # under Manim's clock, every call's receipt (`ledger.Receipts`)
         w = self.working
         w.written = self.writers
         w.evaluation = getattr(_RECORDING, "evaluation", None)
@@ -3156,9 +3166,20 @@ class _Loop:
         fam = [x for h in p.handles for x in h.get_family()]
         self.pending = {id(x): list(pending_calls(x)) for x in fam if pending_calls(x)}
         self.made_at_line = {id(x): list(made_at_the_line(x)) for x in fam if made_at_the_line(x)}
+        if self.compiler.frame_clock == "manim":  # the stream's every call gets one receipt (`ledger`)
+            from . import calls as producer
+
+            self.receipts = ledger.Receipts()
+            for rec in producer._trace(sched).uncovered:  # passed over by `_refuse_unkeyed`: made at the line
+                self.receipts.line_record(rec)
         for k in range(last + 1):
             self.working.frame = k
-            calls = [rc for rc in sched.frame_calls(k, windows) if self._due(rc[1])]
+            calls = []
+            for rc in sched.frame_calls(k, windows):
+                if self._due(rc[1]):
+                    calls.append(rc)
+                elif self.receipts is not None:
+                    self.receipts.line(rc[1], k)
             cut = next((j for j, (_, c) in enumerate(calls)
                         if c.side == "after" or c.phase == "first_frame"), len(calls))
             self._calls(calls[:cut], index, k, BEFORE)
@@ -3178,6 +3199,10 @@ class _Loop:
                 raise UpdaterRefused(f"{c.verb} at {_where(c.site)} could not run {_updater_name(c.fn)} at its line, "
                                      f"since it reads a value only the scene's run gives ({c.why}), and the updater "
                                      "is not attached when the scene starts, where a bake would make the call.")
+        if self.receipts is not None:  # before any sample leaves: a mismatch publishes nothing
+            from . import calls as producer
+
+            self.receipts.check(producer._trace(sched), self.history)
         return self._samples()
 
     def _refuse_served_cycle(self) -> None:
@@ -3239,9 +3264,12 @@ class _Loop:
         while j < len(calls):
             run, c = calls[j]
             group = [c]
-            # one call of the builder per run of calls on one handle at one place among the instants
+            # one call of the builder per visit under Manim's clock (`calls.VISIT`: one `Mobject.update`
+            # of one object, its updaters in list order), never across an event between two visits; on
+            # the default clock per run of calls on one handle at one place among the instants
             while j + len(group) < len(calls) and calls[j + len(group)][0] is run \
-                    and calls[j + len(group)][1].bound is c.bound and at(calls[j + len(group)][1]) == at(c):
+                    and calls[j + len(group)][1].bound is c.bound and at(calls[j + len(group)][1]) == at(c) \
+                    and calls[j + len(group)][1].visit == c.visit:
                 group.append(calls[j + len(group)][1])
             j += len(group)
             fns = {key: fn for key, fn, _ in run.entries}
@@ -3270,9 +3298,14 @@ class _Loop:
             # two such calls at one place apart
             where = at(c)
             tag = "body" if isinstance(where, tuple) and where[0] == "body" else repr(where)
+            if self.receipts is not None:
+                self.receipts.dispatch(group, k)
+                served = set(self.working.log)
             writes = self.builder.call(run.handle, steps, k, self.place[id(run)] + (tuple(repr(g.key) for g in group),
                                                                                     tag),
                                        k - self.frames[index[id(run)]][0])
+            if self.receipts is not None:
+                self.receipts.returned(writes, [v for key, v in self.working.log.items() if key not in served])
             self._refuse_held(run, k)  # also where the call wrote nothing
             for key, (node, value) in writes.items():
                 fn = self.builder.origin(key)  # the updater whose step made the value
@@ -3511,7 +3544,12 @@ class _Loop:
                 tracks.append(Track(p.nodes[key[0]], key[1], a, b, place, (f0, f1), values, self.sites.get(key)))
         tracks.sort(key=lambda t: (t.place, t.node, t.prop, t.frames))
         served = sorted(self.working.log.values(), key=lambda v: (v.frame, v.node, v.prop, v.phase, v.side))
-        return Samples(tuple(tracks), tuple(served))
+        stream = None
+        if self.receipts is not None:
+            from . import calls as producer
+
+            stream = producer._trace(p.sched).digest()
+        return Samples(tuple(tracks), tuple(served), stream)
 
 
 def _varies(v) -> bool:
