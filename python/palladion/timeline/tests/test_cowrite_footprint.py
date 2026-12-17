@@ -160,25 +160,30 @@ def test_rebuilding_a_group_keeps_its_record_to_each_compile(monkeypatch) -> Non
 
 def test_an_animation_that_asks_a_helper_group_records_only_its_own(monkeypatch) -> None:
     """The record holds only what the compile itself asked: an animation whose changes() asks
-    a helper group's changes, and builds a second scene beside it, leaves the outer record with
-    exactly the outer timeline's leaves. (A second compile inside the first is not one the
-    compile supports: the kernel's hand-over is one at a time.)"""
+    a helper group's changes (members of its own, outside the timeline) leaves the outer
+    record with exactly the outer timeline's leaves. (The compile asks every timeline item to
+    prepare before any clip, so a helper made of library animations, or a second compile,
+    inside the first is not one it supports.)"""
     from palladion import mobject as M
     from palladion.core import Tracker
     from palladion.rate import linear
     from palladion.timeline.animation import Animation, Change
 
-    class Probe(Animation):
+    class Plain(Animation):
         def __init__(self, mob, **kw):
             super().__init__(mob, rate_func=linear, **kw)
 
         def changes(self):
-            P.AnimationGroup(P.FadeIn(P.Square()), P.FadeIn(P.Circle())).changes()
-            other = TL.Scene(fps=10, frame_clock="manim")
-            d = P.Dot()
-            other.add(d)
-            other.timeline = TL.Sequential(P.AnimationGroup(P.FadeIn(d)))
             return [Change(n, "opacity", lambda p, cur: (p,)) for n in self.subjects()]
+
+    class Probe(Plain):
+        def __init__(self, mob, helper, **kw):
+            super().__init__(mob, **kw)
+            self.helper = helper
+
+        def changes(self):
+            assert self.helper.changes()  # the helper's members name nodes, under no record
+            return super().changes()
 
     seen: list = []
     warn = cowrites.warn_composed
@@ -189,7 +194,8 @@ def test_an_animation_that_asks_a_helper_group_records_only_its_own(monkeypatch)
 
     monkeypatch.setattr(cowrites, "warn_composed", capture)
     x, b = M.Mobject(Tracker(key="x")), P.Circle()
-    probe, fade = Probe(x), P.FadeIn(b)
+    helper = P.AnimationGroup(Plain(M.Mobject(Tracker(key="h1"))), Plain(M.Mobject(Tracker(key="h2"))))
+    probe, fade = Probe(x, helper), P.FadeIn(b)
     s = TL.Scene(fps=30)
     s.add(x, b)
     s.timeline = TL.Sequential(TL.Parallel(probe, fade))
