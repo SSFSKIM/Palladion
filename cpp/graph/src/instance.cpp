@@ -713,6 +713,7 @@ class Build {
       // halving (the estimate grows with the units).
       const std::uint64_t extent = c.axis == PassCut::Axis::None ? 1 : c.extent;
       c.most = std::max<std::uint64_t>(extent, 1);
+      if (c.axis == PassCut::Axis::Own && extent == 0) continue;  // no chunk: nothing dispatched, nothing to bound
       const bool compute = pt.kind == gpu::PassKind::Compute ||
                            (pt.kind == gpu::PassKind::Native && !native_render(pt));
       if (!bound_ps_) continue;
@@ -1928,6 +1929,92 @@ class Build {
     return {};
   }
 
+  /// Whether a work's passes cut on axes of their own may have no chunks this frame (an extent of 0), or the refusal
+  /// (L5.chunks), naming the pass, the slot and the reason. Decided once per pass, for each of its repetitions alike,
+  /// before any pass of the work is emitted, from the fragment's declarations and this frame's extents alone, never
+  /// from what the unit emits or holds (no slot's state, use order or carry is consulted): a pass
+  /// with no chunks writes nothing, so it may have none only where every slot it writes is a slot of a complementary
+  /// set (Fragment::complements) it is a member of, and another member of that set is emitted this frame: has chunks and
+  /// is repeated at least once, by the counts the emission uses (`chunks_of`, `count_of`). The set is
+  /// one full writer by its declaration, product and root slots included; the graph does not verify that the members
+  /// cover the slots (the node's sizes asserts it, per frame). Everything else is refused, failing closed:
+  ///   - a cut with a combine: a combine at a count of 0 is not built, because no kind has one;
+  ///   - a slot outside a set, however it is otherwise written or read: part of it written by another pass, the whole
+  ///     of it by an initializer or another pass with no chunks, or carried in. Modelling those exactly is left out,
+  ///     because no kind needs them at an extent of 0.
+  /// A later consumer that needs one extends this deliberately.
+  template <class ChunksOf, class CountOf>
+  std::string zero_chunks(std::uint32_t w, const ChunksOf& chunks_of, const CountOf& count_of) const {
+    const Work& work = I_.works[w];
+    const Fragment& f = *work.fragment;
+    for (std::size_t t = 0; t < f.passes.size() && t < work.cuts.size(); ++t) {
+      if (work.cuts[t].axis != PassCut::Axis::Own || chunks_of(t) != 0) continue;
+      const PassTemplate& pt = f.passes[t];
+      const std::string head = "L5.chunks: " + who(work.node) + ", implementation '" + work.implementation + "', pass " +
+                               std::to_string(t) + " '" + pt.name + "' is cut on '" + pt.cut->extent +
+                               "', whose extent is 0 this frame, so it has no chunks";
+      const std::string tail = "; a pass lowers to no chunk only where every slot it writes is a slot of a "
+                               "complementary set (Fragment::complements) with a member that is emitted (has chunks "
+                               "and repeats)";
+      // The slots it declares it writes, by name, for each refusal.
+      std::string declared;
+      for (const UseTemplate& ut : pt.uses)
+        if (ut.access != gpu::Access::Read) declared += (declared.empty() ? "" : ", ") + slot_ref_name(f, ut.slot);
+      if (pt.cut->combine)
+        return head + ", and it has a combine (template " + std::to_string(*pt.cut->combine) + " '" +
+               f.passes[*pt.cut->combine].name + "'), which is not built for a count of 0" +
+               (declared.empty() ? std::string("; it declares no write") : "; it writes " + declared) +
+               ", unwritten with no chunks" + tail;
+      std::optional<std::size_t> set;
+      for (std::size_t k = 0; k < f.complements.size(); ++k)
+        if (std::find(f.complements[k].members.begin(), f.complements[k].members.end(), t) != f.complements[k].members.end())
+          set = k;
+      // No set authorizes it, whatever it writes: a pass that declares no write is refused as one that does.
+      if (!set && declared.empty())
+        return head + ": it declares no write and is a member of no complementary set, so none authorizes it to have "
+                      "no chunks" + tail;
+      for (const UseTemplate& ut : pt.uses) {
+        if (ut.access == gpu::Access::Read) continue;
+        const bool covered = set && std::find(f.complements[*set].slots.begin(), f.complements[*set].slots.end(),
+                                              ut.slot) != f.complements[*set].slots.end();
+        if (!covered)
+          return head + ": it writes " + slot_ref_name(f, ut.slot) + ", which " +
+                 (set ? "complementary set " + std::to_string(*set) + ", of which it is a member, does not name"
+                      : std::string("no complementary set covers (it is a member of none)")) +
+                 ", so with no chunks it is unwritten" + tail;
+      }
+      if (set) {
+        bool chunked = false, emitted = false;
+        for (std::uint32_t m : f.complements[*set].members) {
+          if (m == t || chunks_of(m) == 0) continue;
+          chunked = true;
+          emitted = emitted || count_of(f.passes[m].repeat) != 0;
+        }
+        if (!chunked)
+          return head + ": every member of complementary set " + std::to_string(*set) +
+                 " has no chunks this frame, so its slots, " + declared + ", are unwritten" + tail;
+        if (!emitted)
+          return head + ": the members of complementary set " + std::to_string(*set) +
+                 " that have chunks repeat 0 times this frame (their axis has no repetition), so none is emitted and "
+                 "its slots, " + declared + ", are unwritten" + tail;
+      }
+    }
+    return {};
+  }
+  /// A use's slot by its template's name for it: an own slot by role, an output or an input by port.
+  static std::string slot_ref_name(const Fragment& f, const SlotRef& r) {
+    std::string s;
+    switch (r.space) {
+      case SlotRef::Space::Own:
+        return "own slot " + std::to_string(r.index) + (r.index < f.slots.size() ? " '" + f.slots[r.index].role + "'" : "");
+      case SlotRef::Space::Input: s = "input " + std::to_string(r.index); break;
+      case SlotRef::Space::Output: s = r.index == std::uint32_t(Port::Ids) ? "its ids output" : "its main output"; break;
+    }
+    if (r.link) s = "link " + std::to_string(r.link) + "'s " + s;
+    if (r.component != SlotRef::kAll) s += " (component " + std::to_string(r.component) + ")";
+    return s;
+  }
+
   std::string assemble(Unit& u, std::uint32_t unit_id) {
     const Plan& P = *ctx_.plan;
     Asm a;
@@ -1939,7 +2026,7 @@ class Build {
     /// One pass of a work's template at a repetition, computing `region`; inside a run, `rows` gives each use's rows.
     const auto emit = [&](std::uint32_t w, std::size_t t, std::uint32_t rep, std::uint32_t count, const Region& region,
                           std::int32_t run, std::uint32_t band, const std::function<UsePart(const UseTemplate&)>& rows,
-                          const Chunk& chunk = {}, bool later = false) {
+                          const Chunk& chunk = {}, bool later = false, const std::vector<SlotRef>* kept = nullptr) {
       if (!a.error.empty()) return;  // the first refusal stands; the work's later passes are not made
       const Work& work = I_.works[w];
       const PassTemplate& pt = work.fragment->passes[t];
@@ -1993,6 +2080,9 @@ class Build {
         std::vector<std::uint32_t> at_uses;
         gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
         if (later && acc == gpu::Access::Write) acc = gpu::Access::ReadWrite;  // a later chunk keeps what earlier ones wrote
+        // A later member of a complementary set keeps what the set's earlier chunks wrote (Fragment::complements).
+        if (kept && acc == gpu::Access::Write && std::find(kept->begin(), kept->end(), ut.slot) != kept->end())
+          acc = gpu::Access::ReadWrite;
         // The part this use writes of a slot it does not cut, before it is narrowed to a use's 16 bits.
         std::uint32_t part_k = 0, part_n = 0;
         if (ut.parts == UseTemplate::kPerRepetition) part_k = rep, part_n = count;
@@ -2059,31 +2149,48 @@ class Build {
         return 1;
       };
       const Region whole{0, 0, work.width, work.height};
-      // A pass on an axis of its own: the fewest chunks within the bound, each `most` units but the last; a combine is
-      // handed the count of the chunks it combines.
+      // A pass on an axis of its own: the fewest chunks within the bound, each `most` units but the last, and none for
+      // an extent of 0 (zero_chunks decides whether it may have none); a combine is handed the count of the chunks it
+      // combines.
       const auto chunks_of = [&](std::size_t t) -> std::uint64_t {
         if (t >= work.cuts.size() || work.cuts[t].axis != PassCut::Axis::Own) return 1;
         const PassCut& c = work.cuts[t];
-        return c.extent ? (c.extent + c.most - 1) / c.most : 1;
+        return c.extent / c.most + (c.extent % c.most != 0);  // no wrap near 2^64
       };
+      if (std::string e = zero_chunks(w, chunks_of, count_of); !e.empty()) {
+        a.error = std::move(e);
+        a.refusal = Refusal{Refusal::Kind::Defect, work.node};
+        return;
+      }
       std::vector<std::optional<Chunk>> combines(f.passes.size());
       for (std::size_t t = 0; t < f.passes.size(); ++t)
         if (f.passes[t].cut && f.passes[t].cut->combine && t < work.cuts.size())
           combines[*f.passes[t].cut->combine] = Chunk{0, work.cuts[t].extent, 0, std::uint32_t(chunks_of(t))};
+      // Complementary sets: per set and repetition, whether a chunk of a member was emitted (its slots written).
+      std::vector<std::optional<std::size_t>> set_of(f.passes.size());
+      for (std::size_t k = 0; k < f.complements.size(); ++k)
+        for (std::uint32_t m : f.complements[k].members)
+          if (m < set_of.size()) set_of[m] = k;
+      std::vector<std::vector<std::uint8_t>> set_written(f.complements.size());
       for (std::size_t i = 0; i < f.passes.size();) {
         std::size_t j = i;
         while (j < f.passes.size() && f.passes[j].repeat == f.passes[i].repeat) ++j;
         const std::uint32_t count = count_of(f.passes[i].repeat);
+        for (auto& x : set_written) x.resize(std::max(x.size(), std::size_t(count)), 0);
         for (std::uint32_t rep = 0; rep < count; ++rep)
           for (std::size_t t = i; t < j; ++t) {
             const std::uint64_t n = chunks_of(t);
             if (t < work.cuts.size() && work.cuts[t].axis == PassCut::Axis::Own) {
               const PassCut& c = work.cuts[t];
+              const std::optional<std::size_t> set = set_of[t];
+              const std::vector<SlotRef>* kept = set && set_written[*set][rep] ? &f.complements[*set].slots : nullptr;
               for (std::uint64_t k = 0; k < n; ++k) {
-                const Chunk ch{k * c.most, std::min(c.extent, (k + 1) * c.most), std::uint32_t(k), std::uint32_t(n)};
-                emit(w, t, rep, count, whole, -1, 0, nullptr, ch, k > 0);
+                const std::uint64_t begin = k * c.most;  // below the extent for every chunk: n is the fewest
+                const Chunk ch{begin, begin + std::min(c.most, c.extent - begin), std::uint32_t(k), std::uint32_t(n)};
+                emit(w, t, rep, count, whole, -1, 0, nullptr, ch, k > 0, kept);
                 if (!a.error.empty()) return;  // refused: walk no further repetition or chunk
               }
+              if (set && n) set_written[*set][rep] = 1;
             } else {
               emit(w, t, rep, count, whole, -1, 0, nullptr, combines[t].value_or(Chunk{}));
               if (!a.error.empty()) return;
@@ -3848,6 +3955,12 @@ std::string Instance::print() const {
       o += "  judged segment " + std::to_string(j.segment) + " node " + std::to_string(works[j.work].node) + " point " +
            std::to_string(j.point) + "\n";
   }
+  // A cut on an axis of its own with an extent of 0 is no chunk, so no pass shows it: printed here.
+  for (std::size_t w = 0; w < works.size(); ++w)
+    for (std::size_t t = 0; t < works[w].cuts.size(); ++t)
+      if (works[w].cuts[t].axis == PassCut::Axis::Own && works[w].cuts[t].extent == 0)
+        o += "work " + std::to_string(w) + " node " + std::to_string(works[w].node) + " pass '" +
+             works[w].fragment->passes[t].name + "': 0 chunks\n";
   for (std::size_t q = 0; q < answers.size(); ++q)
     if (answers[q].asked || answers[q].carried)
       o += "product " + std::to_string(q) + " " + (answers[q].carried ? std::string("carried") : name(answers[q].answer)) +

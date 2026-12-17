@@ -186,21 +186,30 @@ void register_run_kinds(Registry& r) {
   }
   // t.many: `in`, `items`, `declared`, `calls`; as t.list's "items" pass (cut along `items`, finest 8; 1 us and 10 us
   // an item, the output written whole by a combine), whose record call makes `calls` dispatches of a chunk and whose
-  // Cost declares `declared` (Cost::dispatches). A shape parameter, so the plan holds the declaration.
-  {
-    NodeKind k = reaching("t.many");
+  // Cost declares `declared` (Cost::dispatches). A shape parameter, so the plan holds the declaration. t.many.cal: the
+  // same with a Calibrated Cost (fixed and run swept at `declared`, unit at 0 to 32).
+  for (const bool cal : {false, true}) {
+    const std::string id = cal ? "t.many.cal" : "t.many";
+    NodeKind k = reaching(id);
     ParamDecl declared = u32("declared");
     declared.shape = true;
     k.params = {u32("items"), declared, u32("calls")};
     k.reach = nullptr;
     r.add_kind(k);
-    Implementation i = impl("t.many", "t.many", "", rgba, [](std::span<const NodeShape> s, const PlanContext&) {
+    Implementation i = impl(id, id, "", rgba, [cal](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f;
       f.slots = {bytes("partials")};
       f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
                   pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
       f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
-      f.passes[0].cost->dispatches = s[0].param("declared")->u;
+      const std::uint32_t d = s[0].param("declared")->u;
+      f.passes[0].cost->dispatches = d;
+      if (cal) {
+        f.passes[0].cost->provenance = Cost::Provenance::Calibrated;
+        f.passes[0].cost->swept = {{"fixed", d, d}, {"unit", 0, 32}};
+        f.passes[0].cost->swept_run = Cost::RunRange{d, d};
+        f.passes[0].cost->provisional = Cost::Terms{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+      }
       f.passes[0].cut = CutAxis{"items", 8, 1};
       f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       return f;
@@ -219,7 +228,299 @@ void register_run_kinds(Registry& r) {
       return z;
     };
     add(r, std::move(i));
-    line(r, "t.many", {"t.many"});
+    line(r, id, {id});
+  }
+  // t.pair: `in`, `a`, `b`; two passes, each cut on an axis of its own ("a" and "b", finest 1; 1 us and 10 us a unit),
+  // that together write the output whole, declared a complementary set (Fragment::complements): each declares a Write
+  // of the output, and whichever of them has chunks first holds the set's Write. t.pair.shared: the same, its product
+  // shared (Reuse::Shared), so a frame may publish it from a unit of its own. t.pair.cal: the same with Calibrated
+  // Costs (fixed and run swept at 1, unit at 0 to 32).
+  for (const std::string id : {"t.pair", "t.pair.shared", "t.pair.cal"}) {
+    NodeKind k = reaching(id);
+    k.params = {u32("a"), u32("b")};
+    k.reach = nullptr;
+    if (id == "t.pair.shared") k.reuse = Reuse::Shared;
+    r.add_kind(k);
+    Implementation i = impl(id, id, "", rgba, [cal = id == "t.pair.cal"](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("a", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)}),
+                  pass("b", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      for (std::size_t t = 0; t < 2; ++t) {
+        f.passes[t].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+        f.passes[t].cut = CutAxis{t ? "b" : "a", 1, std::nullopt};
+        if (cal) {
+          f.passes[t].cost->provenance = Cost::Provenance::Calibrated;
+          f.passes[t].cost->swept = {{"fixed", 1, 1}, {"unit", 0, 32}};
+          f.passes[t].cost->swept_run = Cost::RunRange{1, 1};
+          f.passes[t].cost->provisional = Cost::Terms{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+        }
+      }
+      f.complements = {{{0, 1}, {SlotRef::output()}, true}};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"a", c.nodes[0]->params[0].u, std::nullopt}, {"b", c.nodes[0]->params[1].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, id, {id});
+  }
+  // t.idcut: `in`, `n`, with ids: "main" writes the output from `in`, and "ids", cut on `n` (finest 1; 1 us and 10 us a
+  // unit), writes its ids where they are demanded.
+  {
+    NodeKind k = reaching("t.idcut");
+    k.params = {u32("n")};
+    k.reach = nullptr;
+    k.ids = true;
+    r.add_kind(k);
+    Implementation i = impl("t.idcut", "t.idcut", "", {"t.rgba16", "t.ids", {}}, [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+      if (s[0].ids) {
+        f.passes.push_back(pass("ids", gpu::PassKind::Compute, {use(SlotRef::output(Port::Ids), W, kC)}));
+        f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+        f.passes[1].cut = CutAxis{"n", 1, std::nullopt};
+      }
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"n", c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.idcut", {"t.idcut"});
+  }
+  // Kinds whose cut pass "items" (on `items`, finest 1; 1 us and 10 us an item) has a combine of another shape, each
+  // `in`, `items`, recording as t.many does:
+  //   t.zc.alias    "items" writes the output; "combine" reads its component 0 and writes it (in place, by an alias)
+  //   t.zc.init     "init" writes the partials, "items" updates them, "combine" reads them into the output
+  //   t.zc.inplace  "items" writes the partials; "combine" keeps them (a ReadWrite) and writes the output
+  //   t.zc.huge     t.list's shape (items into partials, combined) over 2^63 + 1 items, estimated at 1 us a dispatch
+  const auto zc = [&](const std::string& id, std::function<Fragment()> make, std::uint64_t huge) {
+    NodeKind k = reaching(id);
+    k.params = {u32("items")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl(id, id, "", rgba, [make](std::span<const NodeShape>, const PlanContext&) { return make(); });
+    i.exec.record = [](RecordContext& c) {
+      chunked()[c.tmpl.name + "#" + std::to_string(c.chunk.index)] = c.chunk;
+      gpu::PassEncoder* e = c.open();
+      if (!e) return;
+      e->dispatch(c.pipelines[0], nullptr, 0, 1);
+      e->end();
+    };
+    i.exec.sizes = [huge](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"items", huge ? huge : c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, id, {id});
+  };
+  const auto cut_items = [](PassTemplate& p, std::optional<std::uint32_t> combine, bool unit = true) {
+    p.cost = Cost{Cost::Fs::fs(1'000'000'000), unit ? Cost::Fs::fs(10'000'000'000) : Cost::Fs{}, {}};
+    p.cut = CutAxis{"items", 1, combine};
+  };
+  zc("t.zc.alias", [cut_items] {
+    Fragment f;
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)}),
+                pass("combine", gpu::PassKind::Compute,
+                     {use(SlotRef::output(Port::Main, 0), R, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], 1);
+    f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  zc("t.zc.init", [cut_items] {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("init", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)}),
+                pass("items", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), gpu::Access::ReadWrite, kC)}),
+                pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+    f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    cut_items(f.passes[1], 2);
+    f.passes[2].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  zc("t.zc.inplace", [cut_items] {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                pass("combine", gpu::PassKind::Compute,
+                     {use(SlotRef::own(0), gpu::Access::ReadWrite, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], 1);
+    f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  zc("t.zc.huge", [cut_items] {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], 1, false);
+    f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, (std::uint64_t(1) << 63) + 1);
+  //   t.zc.order    as t.zc.inplace, its combine listing a Write of the partials before its Read of them
+  //   t.zc.twice    "init" and "items", both cut on `items`: init writes the partials, items updates them, combined
+  //   t.zc.half     "left", uncut, writes part 0 of 2 of the output, and "right", cut on `items`, part 1 of 2
+  //   t.zc.readonly "items", cut on `items`, only reads `in`; "main", uncut, writes the output
+  zc("t.zc.order", [cut_items] {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                pass("combine", gpu::PassKind::Compute,
+                     {use(SlotRef::own(0), W, kC), use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], 1);
+    f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  zc("t.zc.twice", [cut_items] {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("init", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)}),
+                pass("items", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), gpu::Access::ReadWrite, kC)}),
+                pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], std::nullopt);
+    cut_items(f.passes[1], 2);
+    f.passes[2].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  zc("t.zc.half", [cut_items] {
+    Fragment f;
+    f.passes = {pass("left", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC, 2, false, 0)}),
+                pass("right", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC, 2, false, 1)})};
+    f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    cut_items(f.passes[1], std::nullopt);
+    return f;
+  }, 0);
+  zc("t.zc.readonly", [cut_items] {
+    Fragment f;
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC)}),
+                pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], std::nullopt);
+    f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  // t.zc.wide: one pass cut on `items` over 10^19 + 1 items, at 1 fs an item and no fixed term, so a bound of 10^13 ns
+  // holds 10^19 items a chunk: two chunks, the second of one item. No combine.
+  zc("t.zc.wide", [] {
+    Fragment f;
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+    f.passes[0].cost = Cost{Cost::Fs{}, Cost::Fs::fs(1), {}};
+    f.passes[0].cut = CutAxis{"items", 1, std::nullopt};
+    return f;
+  }, std::uint64_t(10'000'000'000'000'000'000u) + 1);
+  // t.zc.fused: the fused 2D overlay's declaration (overlay2d.resolve, C12 N4's lane): CPU work into two Stream slots,
+  // and one pass "resolve", cut on `groups` (finest 1) with no combine, reading both and writing the output and, where
+  // demanded, the ids.
+  {
+    NodeKind k = reaching("t.zc.fused");
+    k.params = {u32("groups")};
+    k.reach = nullptr;
+    k.ids = true;
+    r.add_kind(k);
+    Implementation i = impl("t.zc.fused", "t.zc.fused", "", {"t.rgba16", "t.ids", {}},
+                            [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      f.cpu = true;
+      f.slots = {bytes("words", gpu::Memory::Stream), bytes("paints", gpu::Memory::Stream)};
+      PassTemplate p = pass("resolve", gpu::PassKind::Compute,
+                            {use(SlotRef::own(0), R, kC), use(SlotRef::own(1), R, kC), use(SlotRef::output(), W, kC)});
+      if (s[0].ids) p.uses.push_back(use(SlotRef::output(Port::Ids), W, kC));
+      p.cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+      p.cut = CutAxis{"groups", 1, std::nullopt};
+      f.passes = {std::move(p)};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.slots = {16, 16};
+      z.counts = {{"groups", c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    i.exec.cpu = [](const CpuContext& x) {
+      for (const auto& b : x.stream)
+        if (!b.empty()) std::memset(b.data(), 0, b.size());
+    };
+    add(r, std::move(i));
+    line(r, "t.zc.fused", {"t.zc.fused"});
+  }
+  // t.zc.steps: a composite (it spans the preset's shutter steps) with no input, `a`, `b`: "a" and "b", repeated per
+  // step and cut on their own axes (finest 1; 1 us and 10 us a unit), a complementary set over own scratch; "out",
+  // uncut, writes the output, independently of them.
+  {
+    NodeKind k;
+    k.id = "t.zc.steps";
+    k.stage = Stage::Frame;
+    k.conversion = Conversion::Composite;
+    k.output = fixed(display());
+    k.params = {u32("a"), u32("b")};
+    r.add_kind(k);
+    Implementation i = impl("t.zc.steps", "t.zc.steps", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("scratch")};
+      f.passes = {pass("a", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)}, Axis::Step),
+                  pass("b", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)}, Axis::Step),
+                  pass("out", gpu::PassKind::Compute, {use(SlotRef::output(), W, kC)})};
+      for (std::size_t t = 0; t < 2; ++t) {
+        f.passes[t].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+        f.passes[t].cut = CutAxis{t ? "b" : "a", 1, std::nullopt};
+      }
+      f.passes[2].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+      f.complements = {{{0, 1}, {SlotRef::own(0)}, false}};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.slots = {64};
+      z.counts = {{"a", c.nodes[0]->params[0].u, std::nullopt}, {"b", c.nodes[0]->params[1].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.zc.steps", {"t.zc.steps"});
+  }
+  // t.pairids: `in`, `simple`, `complex`, with ids: two passes, cut on their own axes (finest 1; 1 us and 10 us a
+  // unit), declared a complementary set over the output and, where demanded, the ids: a list of tiles split between
+  // two kinds of work that together write the picture and its ids whole (as C12 N4's separate 2D overlay would).
+  {
+    NodeKind k = reaching("t.pairids");
+    k.params = {u32("simple"), u32("complex")};
+    k.reach = nullptr;
+    k.ids = true;
+    r.add_kind(k);
+    Implementation i = impl("t.pairids", "t.pairids", "", {"t.rgba16", "t.ids", {}},
+                            [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      std::vector<SlotRef> slots{SlotRef::output()};
+      if (s[0].ids) slots.push_back(SlotRef::output(Port::Ids));
+      for (const char* name : {"simple", "complex"}) {
+        PassTemplate p = pass(name, gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC)});
+        for (const SlotRef& x : slots) p.uses.push_back(use(x, W, kC));
+        p.cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+        p.cut = CutAxis{name, 1, std::nullopt};
+        f.passes.push_back(std::move(p));
+      }
+      f.complements = {{{0, 1}, slots, true}};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"simple", c.nodes[0]->params[0].u, std::nullopt}, {"complex", c.nodes[0]->params[1].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.pairids", {"t.pairids"});
   }
   // t.depth: `in`, `fixed_us`, `declared`, `depth`, `flagged`; one compute pass with no cut axis whose Cost is
   // `fixed_us` a dispatch and 1 ns a unit of the count "depth" (total = worst = `depth`, Count::per_dispatch when
@@ -1524,6 +1825,350 @@ TEST(DispatchBound, APassOnAnAxisOfItsOwnIsCutAtMultiplesOfItsFinestChunkAndItsC
 
 Params many(std::uint32_t items, std::uint32_t declared, std::uint32_t calls) {
   return {Value::u32(items), Value::u32(declared), Value::u32(calls)};
+}
+
+/// The passes of a unit made from template `tmpl` of the work of `kind`, its uses' accesses on the slots whose label
+/// names `role`, in pass order.
+std::vector<gpu::Access> accesses_of(const Unit& u, const std::string& kind, std::uint32_t tmpl, const std::string& role) {
+  std::vector<gpu::Access> out;
+  for (std::size_t p = 0; p < u.passes.size(); ++p) {
+    if (u.passes[p].kind != PassSite::Kind::Work || u.passes[p].tmpl != tmpl || u.labels.passes[p].rfind(kind + "#", 0) != 0)
+      continue;
+    for (std::uint32_t x = 0; x < u.graph.passes[p].useCount; ++x) {
+      const gpu::UseDecl& use = u.graph.uses[u.graph.passes[p].firstUse + x];
+      if (u.labels.slots[use.slot].find(role) != std::string::npos) out.push_back(use.access);
+    }
+  }
+  return out;
+}
+
+/// Instantiates `g` under `tuning`, expecting no instance.
+Instantiated refused(const World& w, const Graph& g, const std::vector<std::pair<std::string, std::uint64_t>>& tuning,
+                     Answer answer = Answer::Keep) {
+  const ResolvedPreset pr = w.preset(tuning);
+  const Planned p = plan_of(g, pr, w.r);
+  if (!p.plan) {
+    ADD_FAILURE() << "the plan: " << p.error;
+    return {};
+  }
+  FixedResolver res(w.td->device(), answer);
+  return instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+}
+
+/// What a refusal at an extent of 0 must name: L5.chunks, the kind, the pass, the slot or set, and the reason.
+void named(const Instantiated& in, const std::vector<std::string>& wants) {
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal) << in.error;
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+  for (const std::string& want : wants) EXPECT_NE(in.error.find(want), std::string::npos) << want << " in: " << in.error;
+  EXPECT_NE(in.error.find("a pass lowers to no chunk only where every slot it writes is a slot of a complementary set"),
+            std::string::npos)
+      << in.error;
+}
+
+// A pass at an extent of 0 has no chunks only where a complementary set covers every slot it writes and another member
+// has chunks; a cut with a combine is refused there by name, decided before anything is emitted: a combine at a count
+// of 0 is not built. t.many and t.many.cal (a combine reading the partials), t.list.fixup (a fixup between), t.zc.alias
+// (the combine reading component 0 of the output in place), t.zc.init (an initializer before), t.zc.inplace (the
+// combine keeping the partials, a ReadWrite) and t.zc.order (its Write listed before its Read). With items, each lowers.
+TEST(ZeroChunks, ACutWithACombineAtAnExtentOf0IsRefusedByName) {
+  Runs w;
+  register_cut_write_kinds(w.r);
+  struct Case {
+    std::string kind;
+    Params none, some;
+    std::string slot;
+  };
+  const std::string partials = "it writes own slot 0 'partials'";
+  for (const Case& c : std::vector<Case>{{"t.many", many(0, 1, 1), many(100, 1, 1), partials},
+                                         {"t.many.cal", many(0, 1, 1), many(100, 1, 1), partials},
+                                         {"t.list.fixup", items(0), items(3), partials},
+                                         {"t.zc.alias", items(0), items(3), "it writes its main output"},
+                                         {"t.zc.init", items(0), items(3), "it writes own slot 0 'partials'"},
+                                         {"t.zc.inplace", items(0), items(3), partials},
+                                         {"t.zc.order", items(0), items(3), partials}}) {
+    SCOPED_TRACE(c.kind);
+    named(refused(w, chain(*w.snapshot(), {{c.kind, c.none}}), {{"dispatch_ns", 330'000}}),
+          {"L5.chunks", c.kind, "'items'", "it has a combine", "'combine'", c.slot});
+    const auto some = make(w, chain(*w.snapshot(), {{c.kind, c.some}}), {{"dispatch_ns", 330'000}});
+    ASSERT_TRUE(some->in.instance);
+    EXPECT_EQ(check_unit(frame_unit(*some), w.cls), "");
+  }
+}
+
+// A slot a pass at an extent of 0 writes that no complementary set of it covers is refused by name, whatever else
+// writes or reads it, and whether or not anything in the unit uses it: t.draw's canvas (its resolve reads it),
+// t.zc.half's output (another pass writes its other half), t.zc.twice's partials (two passes cut on one axis, the
+// first an initializer), t.idcut's ids under an ids root (nothing in the unit reads them), and the fused 2D overlay's
+// shape (one cut, no combine, writing the picture and its ids). With units, each lowers.
+TEST(ZeroChunks, ASlotNoComplementarySetCoversIsRefusedByNameAtAnExtentOf0) {
+  Runs w;
+  const auto with_ids = [&](const std::string& kind, std::uint32_t n) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add(kind, {Value::u32(n)}, {{Input::of(b.add("t.fill", den1()))}});
+    b.picture(x);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(x)}}));
+    b.root(RootKind::Ids, x);
+    return built(b.build());
+  };
+  struct Case {
+    std::string kind, pass, slot;
+    std::function<Graph(std::uint32_t)> graph;
+  };
+  const auto plain = [&](const std::string& kind) {
+    return [&w, kind](std::uint32_t n) { return chain(*w.snapshot(), {{kind, items(n)}}); };
+  };
+  for (const Case& c : std::vector<Case>{
+           {"t.draw", "draw", "own slot 0 'canvas'", plain("t.draw")},
+           {"t.zc.half", "right", "its main output", plain("t.zc.half")},
+           {"t.zc.twice", "init", "own slot 0 'partials'", plain("t.zc.twice")},
+           {"t.idcut", "ids", "its ids output", [&](std::uint32_t n) { return with_ids("t.idcut", n); }},
+           {"t.zc.fused", "resolve", "its main output", [&](std::uint32_t n) { return with_ids("t.zc.fused", n); }}}) {
+    SCOPED_TRACE(c.kind);
+    named(refused(w, c.graph(0), {{"dispatch_ns", 330'000}}),
+          {"L5.chunks", c.kind, "'" + c.pass + "'", c.slot, "no complementary set covers", "it is unwritten"});
+    const auto some = make(w, c.graph(3), {{"dispatch_ns", 330'000}});
+    ASSERT_TRUE(some->in.instance);
+    EXPECT_EQ(check_unit(frame_unit(*some), w.cls), "");
+  }
+}
+
+// A pass at an extent of 0 that declares no write and is a member of no complementary set is refused by name too: no
+// set authorizes it to have no chunks, though it would leave nothing unwritten (t.zc.readonly). With items it lowers.
+TEST(ZeroChunks, AReadOnlyCutInNoComplementarySetIsRefusedByNameAtAnExtentOf0) {
+  Runs w;
+  named(refused(w, chain(*w.snapshot(), {{"t.zc.readonly", items(0)}}), {{"dispatch_ns", 330'000}}),
+        {"L5.chunks", "t.zc.readonly", "'items'", "it declares no write and is a member of no complementary set"});
+  const auto some = make(w, chain(*w.snapshot(), {{"t.zc.readonly", items(3)}}), {{"dispatch_ns", 330'000}});
+  ASSERT_TRUE(some->in.instance);
+  EXPECT_EQ(check_unit(frame_unit(*some), w.cls), "");
+}
+
+// A complementary set whose members all have no chunks this frame is refused by name: t.pair at 0 and 0, and
+// t.pair.shared published from a unit of its own at 0 and 0 (nothing in its unit reads the product). With one member's
+// units, each lowers, the published one in two units.
+TEST(ZeroChunks, AComplementarySetWhoseMembersAllHaveNoChunksIsRefusedByName) {
+  Runs w;
+  for (const auto& [kind, answer] : {std::pair{std::string("t.pair"), Answer::Keep}, std::pair{std::string("t.pair.shared"), Answer::Publish}}) {
+    SCOPED_TRACE(kind);
+    named(refused(w, chain(*w.snapshot(), {{kind, {Value::u32(0), Value::u32(0)}}}), {{"dispatch_ns", 33'000}}, answer),
+          {"L5.chunks", kind, "'a'", "every member of complementary set 0 has no chunks", "its main output"});
+    const auto some = make(w, chain(*w.snapshot(), {{kind, {Value::u32(0), Value::u32(4)}}}), {{"dispatch_ns", 33'000}}, answer);
+    ASSERT_TRUE(some->in.instance);
+    EXPECT_EQ(some->instance().units.size(), answer == Answer::Publish ? 2u : 1u) << some->instance().print();
+    for (const Unit& u : some->instance().units) EXPECT_EQ(check_unit(u, w.cls), "");
+  }
+}
+
+// The member that has chunks must also be emitted: a set repeated per step, at 0 shutter steps (a composite spans the
+// preset's), emits no member, so its member with chunks writes nothing and the one with none is refused by name
+// (t.zc.steps at 0 and 1 units). At one step it lowers, the other member's chunk writing the scratch.
+TEST(ZeroChunks, AMemberWithChunksButNoRepetitionAuthorizesNoEmptyMember) {
+  Runs w;
+  const auto graph = [&] {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add("t.zc.steps", {Value::u32(0), Value::u32(1)});
+    b.picture(x);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(x)}}));
+    return built(b.build());
+  };
+  const auto instantiate_at = [&](std::uint32_t steps) {
+    const Graph g = graph();
+    const ResolvedPreset pr = w.preset({{"dispatch_ns", 330'000}}, steps);
+    const Planned p = plan_of(g, pr, w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    return p.plan ? instantiate(w.context(g, p.canonical, *p.plan, pr, res)) : Instantiated{};
+  };
+  named(instantiate_at(0), {"L5.chunks", "t.zc.steps", "'a'", "own slot 0 'scratch'", "repeat 0 times"});
+  const Instantiated one = instantiate_at(1);
+  ASSERT_TRUE(one.instance) << one.error;
+  EXPECT_EQ(accesses_of(one.instance->units.back(), "t.zc.steps", 1, "scratch"), std::vector<gpu::Access>{gpu::Access::Write});
+  EXPECT_EQ(check_unit(one.instance->units.back(), w.cls), "");
+}
+
+// Charged nothing: a member with no chunks emits no site, so no fixed term and no run is charged for it, and the
+// instance prints it as 0 chunks. Under count_dispatches, a Calibrated member records with its other member's chunks.
+TEST(ZeroChunks, AMemberWithNoChunksIsChargedNothingAndACalibratedRowRecordsUnderCountDispatches) {
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Runs w(cls);
+    for (const std::uint32_t a : {0u, 6u}) {
+      SCOPED_TRACE("a " + std::to_string(a));
+      auto m = make(w, chain(*w.snapshot(), {{"t.pair.cal", {Value::u32(a), Value::u32(6)}}}), {{"dispatch_ns", 33'000}});
+      ASSERT_TRUE(m->in.instance);
+      const Unit& u = frame_unit(*m);
+      std::uint64_t charged = 0, sites = 0;
+      for (const PassSite* s : sites_of(u, "t.pair.cal", 0)) charged += s->estimate_ps, ++sites;
+      EXPECT_EQ(sites, a ? 2u : 0u);
+      EXPECT_EQ(charged, a ? 2 * us(31) : 0u);
+      EXPECT_EQ(m->instance().print().find("pass 'a': 0 chunks") != std::string::npos, a == 0) << m->instance().print();
+      EXPECT_EQ(check_unit(u, w.cls), "");
+      m->ctx.count_dispatches = true;
+      Runner run(*w.td);
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+      EXPECT_FALSE(out.empty()) << e;
+      if (!out.empty()) EXPECT_EQ(all_completed(out), "");
+      run.release();
+    }
+  }
+}
+
+// A complementary set (Fragment::complements): t.pair's passes "a" and "b", each cut on an axis of its own, declare
+// Writes of the output that together write it whole. The first chunk emitted in the set is the Write and every later
+// one keeps it (a ReadWrite), whichever member has chunks: with both, a's first; with a empty, b's first. The set is in
+// the plan's print.
+TEST(ZeroChunks, AComplementarySetsFirstEmittedChunkIsItsWrite) {
+  Runs w;
+  struct Case {
+    std::uint32_t a, b;
+    std::vector<gpu::Access> as, bs;
+  };
+  using gpu::Access;
+  // 1 us + 10 us a unit within 33 us: 3 units a chunk.
+  for (const Case& c : {Case{6, 4, {Access::Write, Access::ReadWrite}, {Access::ReadWrite, Access::ReadWrite}},
+                        Case{0, 4, {}, {Access::Write, Access::ReadWrite}},
+                        Case{4, 0, {Access::Write, Access::ReadWrite}, {}}}) {
+    SCOPED_TRACE("a " + std::to_string(c.a) + " b " + std::to_string(c.b));
+    const auto m = make(w, chain(*w.snapshot(), {{"t.pair", {Value::u32(c.a), Value::u32(c.b)}}}), {{"dispatch_ns", 33'000}});
+    ASSERT_TRUE(m->in.instance);
+    const Unit& u = frame_unit(*m);
+    EXPECT_EQ(accesses_of(u, "t.pair", 0, "t.pair"), c.as) << m->instance().print();
+    EXPECT_EQ(accesses_of(u, "t.pair", 1, "t.pair"), c.bs) << m->instance().print();
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    EXPECT_NE(m->p.plan->print().find("complement 0 1 slots out disjoint"), std::string::npos) << m->p.plan->print();
+  }
+}
+
+// The consumer the rule is for: a list of tiles split between two kinds of work, each cut on an axis of its own, that
+// together write the picture and its ids whole (t.pairids, a complementary set over both, under an ids root). Each
+// member empty in turn: the other's first chunk writes both, and the unit records. Both empty: refused by name.
+TEST(ZeroChunks, AComplementaryPairOverThePictureAndItsIdsLowersWithEitherMemberEmpty) {
+  Runs w;
+  const auto graph = [&](std::uint32_t simple, std::uint32_t complex) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add("t.pairids", {Value::u32(simple), Value::u32(complex)}, {{Input::of(b.add("t.fill", den1()))}});
+    b.picture(x);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(x)}}));
+    b.root(RootKind::Ids, x);
+    return built(b.build());
+  };
+  using gpu::Access;
+  for (const auto& [simple, complex] : {std::pair{0u, 4u}, std::pair{4u, 0u}, std::pair{4u, 4u}}) {
+    SCOPED_TRACE("simple " + std::to_string(simple) + " complex " + std::to_string(complex));
+    const auto m = make(w, graph(simple, complex), {{"dispatch_ns", 33'000}});
+    ASSERT_TRUE(m->in.instance);
+    const Unit& u = frame_unit(*m);
+    // Each member's chunks on each of the two slots, its main output and its ids: the set's first chunk writes both.
+    const std::vector<Access> first{Access::Write, Access::Write, Access::ReadWrite, Access::ReadWrite};
+    const std::vector<Access> later{Access::ReadWrite, Access::ReadWrite, Access::ReadWrite, Access::ReadWrite};
+    EXPECT_EQ(accesses_of(u, "t.pairids", 0, "t.pairids"), simple ? first : std::vector<Access>{}) << m->instance().print();
+    EXPECT_EQ(accesses_of(u, "t.pairids", 1, "t.pairids"), complex ? (simple ? later : first) : std::vector<Access>{})
+        << m->instance().print();
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    EXPECT_EQ(all_completed(out), "");
+    run.release();
+  }
+  named(refused(w, graph(0, 0), {{"dispatch_ns", 33'000}}),
+        {"L5.chunks", "t.pairids", "'simple'", "every member of complementary set 0 has no chunks"});
+}
+
+// The chunk count does not wrap: an extent of 2^63 + 1 with no bound is one chunk over all of it, and its combine is
+// handed a count of 1.
+TEST(ZeroChunks, AnExtentNear2To64IsOneChunkNotNone) {
+  Runs w;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.zc.huge", items(0)}}), {{"dispatch_ns", 0}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  const std::uint64_t extent = (std::uint64_t(1) << 63) + 1;
+  const auto chunks = sites_of(u, "t.zc.huge", 0);
+  ASSERT_EQ(chunks.size(), 1u) << m->instance().print();
+  EXPECT_EQ(chunks[0]->chunk, (Chunk{0, extent, 0, 1}));
+  const auto combine = sites_of(u, "t.zc.huge", 1);
+  ASSERT_EQ(combine.size(), 1u);
+  EXPECT_EQ(combine[0]->chunk, (Chunk{0, extent, 0, 1}));
+}
+
+// Nor does the last chunk's end: 10^19 + 1 items at 10^19 a chunk is two chunks, the second [10^19, 10^19 + 1).
+TEST(ZeroChunks, TheLastChunksEndDoesNotWrap) {
+  Runs w;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.zc.wide", items(0)}}), {{"dispatch_ns", 10'000'000'000'000}});
+  ASSERT_TRUE(m->in.instance);
+  const std::uint64_t most = 10'000'000'000'000'000'000u;
+  const auto chunks = sites_of(frame_unit(*m), "t.zc.wide", 0);
+  ASSERT_EQ(chunks.size(), 2u) << m->instance().print();
+  EXPECT_EQ(chunks[0]->chunk, (Chunk{0, most, 0, 2}));
+  EXPECT_EQ(chunks[1]->chunk, (Chunk{most, most + 1, 1, 2}));
+}
+
+// A complementary set is checked when lowered (check_cost): two or more distinct members in range, each cut on an axis
+// of its own on one repetition axis, none a combine, each declaring a Write of each of its slots, and a template in one
+// set at most. Each malformed set is refused by name with its kind's.
+TEST(ZeroChunks, AMalformedComplementarySetIsRefusedByName) {
+  Runs w;
+  const PortForms rgba{"t.rgba16", "", {}};
+  struct Case {
+    std::string id;
+    std::function<void(Fragment&)> edit;
+    std::string want;
+  };
+  const std::vector<Case> cases{
+      {"t.set.good", [](Fragment&) {}, ""},
+      {"t.set.one", [](Fragment& f) { f.complements[0].members = {0}; }, "two or more"},
+      {"t.set.twice", [](Fragment& f) { f.complements[0].members = {0, 0}; }, "twice"},
+      {"t.set.range", [](Fragment& f) { f.complements[0].members = {0, 5}; }, "no template"},
+      {"t.set.noslot", [](Fragment& f) { f.complements[0].slots.clear(); }, "names no slot"},
+      {"t.set.uncut", [](Fragment& f) { f.passes[1].cut.reset(); }, "not cut on an axis of its own"},
+      {"t.set.repeat", [](Fragment& f) { f.passes[1].repeat = Axis::Band; }, "repeats on another axis"},
+      {"t.set.combine", [](Fragment& f) { f.passes[0].cut->combine = 2; f.passes[2].cut.reset(); f.complements[0].members = {1, 2}; },
+       "a combine"},
+      {"t.set.readwrite", [](Fragment& f) { f.complements[0].members = {0, 2}; }, "declares no Write of"},
+      {"t.set.two", [](Fragment& f) { f.passes[2].uses[1].access = W; f.complements.push_back({{1, 2}, {SlotRef::output()}, false}); },
+       "two sets"},
+      // A member reading a slot of its set, which it may have to initialize: the slot, or a component of it.
+      {"t.set.reads", [](Fragment& f) { f.passes[1].uses.push_back(use(SlotRef::output(), R, kC)); }, "member 1 'b' reads out,"},
+      {"t.set.readspart", [](Fragment& f) { f.passes[1].uses.push_back(use(SlotRef::output(Port::Main, 0), R, kC)); },
+       "member 1 'b' reads out.0,"}};
+  for (const Case& c : cases) {
+    w.r.add_kind(reaching(c.id));
+    Implementation i = impl(c.id, c.id, "", rgba, [edit = c.edit](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("a", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)}),
+                  pass("b", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)}),
+                  pass("c", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), R, kC), use(SlotRef::output(), gpu::Access::ReadWrite, kC)})};
+      for (PassTemplate& p : f.passes) {
+        p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+        p.cut = CutAxis{"n", 1, std::nullopt};
+      }
+      f.complements = {{{0, 1}, {SlotRef::output()}, false}};
+      edit(f);
+      return f;
+    });
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes z;
+      z.counts = {{"n", 4, std::nullopt}};
+      return z;
+    };
+    add(w.r, std::move(i));
+    line(w.r, c.id, {c.id});
+  }
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.id);
+    const Planned p = plan_of(chain(*w.snapshot(), {{c.id, reach(0)}}), w.preset(), w.r);
+    if (c.want.empty()) {
+      EXPECT_TRUE(p.plan) << p.error;
+      continue;
+    }
+    EXPECT_FALSE(p.plan);
+    EXPECT_NE(p.error.find(c.id), std::string::npos) << p.error;
+    EXPECT_NE(p.error.find(c.want), std::string::npos) << p.error;
+  }
 }
 
 // A record call of several dispatches (Cost::dispatches) is one chunk whose worst single dispatch, fixed + unit x e, is
