@@ -215,6 +215,10 @@ struct Allocation {
     std::byte* cpu = nullptr;  // mapped kinds
     uint64_t bytes = 0;
     MemKind kind = MemKind::Scratch;
+    // Memory a call made and never published, going to its free because that call was refused or undone: its release
+    // is no memory coming back to anyone who waits (BackendImpl::releasedSpeculative). Only the core sets it; a backend
+    // reads it at free() and carries it to the release. Beside `kind`, in its padding: the record's size is unchanged.
+    bool speculative = false;
     uint64_t texture = 0;  // a texture allocation (BackendImpl::allocateTexture): the backend's texture object
 };
 
@@ -370,27 +374,38 @@ public:
     // Bytes of device memory the backend has actually released, moved where the release happens (a free answered 0
     // that releases at once; Metal: a removal parked in the residency set, when it is released), by releasedHere. A
     // backend that does not move it (countsReleases false) has the core count a free answered 0 as released.
+    // `released` counts every byte released, speculative ones included; `releasedSpeculative` the subset whose
+    // allocation was speculative (Allocation::speculative). Each release adds to `released` first, so a reader that
+    // loads `releasedSpeculative` before `released` sees speculative <= released.
     std::atomic<uint64_t> released{0};
+    std::atomic<uint64_t> releasedSpeculative{0};
     // A release, counted on the thread that made it as well: that thread publishes it to the core's waiters as it
     // takes the core's lock next (DeviceImpl::noteReleases: the reclaim step, a retire's free, a submission's end),
     // so a waiter it answers is called there and not on another thread that happened to take the lock first.
-    void releasedHere(uint64_t bytes) {
+    // `speculative`: the released allocation's bit; the bytes go to both counts.
+    void releasedHere(uint64_t bytes, bool speculative = false) {
         released.fetch_add(bytes, std::memory_order_release);
-        if (tlReleased.backend != this) tlReleased = TlReleased{this, 0};
+        if (speculative) releasedSpeculative.fetch_add(bytes, std::memory_order_release);
+        if (tlReleased.backend != this) tlReleased = TlReleased{this, 0, 0};
         tlReleased.bytes += bytes;
+        if (speculative) tlReleased.speculative += bytes;
     }
-    // This thread's releases on this backend not yet published (taken: zeroed).
-    uint64_t takeReleasedHere() {
-        if (tlReleased.backend != this) return 0;
-        const uint64_t b = tlReleased.bytes;
-        tlReleased = TlReleased{nullptr, 0};
-        return b;
+    // This thread's releases on this backend not yet published (taken: zeroed). speculative <= bytes.
+    struct Released {
+        uint64_t bytes = 0, speculative = 0;
+    };
+    Released takeReleasedHere() {
+        if (tlReleased.backend != this) return {};
+        const Released r{tlReleased.bytes, tlReleased.speculative};
+        tlReleased = TlReleased{nullptr, 0, 0};
+        return r;
     }
     struct TlReleased {
         const BackendImpl* backend;
         uint64_t bytes;
+        uint64_t speculative;
     };
-    static inline thread_local TlReleased tlReleased{nullptr, 0};
+    static inline thread_local TlReleased tlReleased{nullptr, 0, 0};
     virtual bool countsReleases() const { return false; }
     // The end of a reclaim step: the frees take effect (Metal: the residency set's removals are committed, which a
     // freed buffer leaves only then). Only the reclaim step calls it.
@@ -582,6 +597,11 @@ public:
 Core& coreOf(Device&);
 // The device's backend, for the battery's hooks.
 BackendImpl& backendOf(Device&);
+// Testing: `a` freed as the reclaim step frees a retired allocation (the backend asked, and the release counted by the
+// core for a backend that does not count its own), with no lock of the layer's held. The serial the backend answered
+// (0: freed), and `a` replaced by what the core keeps to ask again (none once freed). For an allocation the test made
+// on the backend itself, so the core's own accounting never held it.
+Serial freeAsReclaimed(Device&, Allocation& a);
 // Testing: the fills' and copies' byte ranges a recording tracks for unguarded bump headers.
 size_t trackedByteWrites(Recording&);
 // Testing: credits past what a budget had charged (a core bug; a build with assertions aborts at the first).

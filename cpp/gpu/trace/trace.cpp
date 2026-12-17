@@ -104,6 +104,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
     uint64_t liveBytes = 0;
     Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
+    std::atomic<bool> coreCounts{false};  // testing (releasesCountedByCore): countsReleases false, free counts nothing
     uint64_t heldFrees = 0;
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
@@ -318,12 +319,12 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             return 0;
         }
         liveBytes -= it->second.size;
-        releasedHere(a.bytes);
+        if (!coreCounts.load()) releasedHere(a.bytes, a.speculative);
         freed.emplace(it->second.size, std::make_pair(a.id, std::move(it->second.bytes)));
         live.erase(it);
         return 0;
     }
-    bool countsReleases() const override { return true; }
+    bool countsReleases() const override { return !coreCounts.load(); }
 
     uint64_t fullBarriers() const override {
         std::lock_guard<std::mutex> l(m);
@@ -728,6 +729,8 @@ void TraceDevice::holdFrees(Serial until) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->holdUntil = until;
 }
+
+void TraceDevice::releasesCountedByCore(bool on) { backend_->coreCounts = on; }
 
 uint64_t TraceDevice::heldFrees() const {
     std::lock_guard<std::mutex> l(backend_->m);
