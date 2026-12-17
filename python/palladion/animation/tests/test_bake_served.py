@@ -1102,20 +1102,21 @@ def test_a_scene_with_a_play_that_morphs_or_removes_an_object_is_refused_whateve
     the author made them, and no read can be shown to follow such a play. The message names the updater and the
     play, and no form builds."""
     s, cls = _case(name)
-    with bake.forced(s), pytest.raises(UpdaterRefused) as e:
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
     assert re.fullmatch(_morphing_message("look", cls), str(e.value)), str(e.value)
 
 
-_SERVES_NO = "removes an object in a form this build serves no updater beside"
+_SERVES_NO = "is a remover in a form this build serves no updater beside"
 
 
 def _morphing_message(updater: str, cls: str) -> str:
     """The per-scene refusal naming `updater` and the play `cls`: a morph, or a removal off the allow-list."""
     what = _SERVES_NO if cls in ("Uncreate", "FadeOut", "FadeIn", "_MyFadeOut") else "morphs an object"
-    return (r"the updater " + updater + r" at test_bake_served\.py:\d+ runs each frame in a scene where " + cls +
-            r" at test_bake_served\.py:\d+ " + what + r"\. No form of this updater builds yet in a scene that morphs "
-            r"an object or removes one in a form this build serves no updater beside\.")
+    return (r".*test_bake_served\.py:\d+: BAKE_UPDATER_BESIDE_MORPH: the updater " + updater +
+            r" at test_bake_served\.py:\d+ runs each frame in a scene where " + cls + r" at test_bake_served\.py:\d+ "
+            + what + r"\. Fix: No form of this updater builds yet in a scene that morphs an object or plays a remover "
+            r"in a form this build serves no updater beside\.")
 
 
 def test_the_per_scene_refusal_names_an_updater_the_scene_attaches(pld_ir):
@@ -1137,7 +1138,7 @@ def test_the_per_scene_refusal_names_an_updater_the_scene_attaches(pld_ir):
     m.add_updater(gone)
     m.remove_updater(gone)
     s = _scene(a, m, timeline=Sequential(Wait(0.5), AddUpdater(m, late), Transform(a, b, run_time=1.0), Wait(0.5)))
-    with bake.forced(s), pytest.raises(UpdaterRefused) as e:
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
     assert re.fullmatch(_morphing_message("late", "Transform"), str(e.value)), str(e.value)
 
@@ -1626,13 +1627,13 @@ def test_a_read_whose_value_follows_what_a_play_outside_the_allow_list_plays_is_
 def test_an_entry_of_the_allow_list_with_another_classs_presence_is_off_it():
     """An entry is its class with that class's own presence (Manim's introducer and remover flags): a fade or an Add
     made a remover, or a fade out made an introducer, is not the play its release record proves."""
-    from palladion import Add, FadeIn, FadeOut
+    from palladion import Add, FadeIn, FadeOut, Square
     from palladion.rate import linear
 
-    a = Dot()
-    assert bake._served_play(FadeIn(a, rate_func=linear)) and bake._served_play(FadeOut(a, rate_func=linear)) and \
+    a, sq = Dot(), Square()
+    assert bake._served_play(FadeIn(sq, rate_func=linear)) and bake._served_play(FadeOut(a, rate_func=linear)) and \
         bake._served_play(Add(a))
-    assert not bake._served_play(FadeIn(a, remover=True, rate_func=linear))
+    assert not bake._served_play(FadeIn(sq, remover=True, rate_func=linear))
     assert not bake._served_play(FadeOut(a, introducer=True, rate_func=linear))
     assert not bake._served_play(Add(a, remover=True))
 
@@ -1640,25 +1641,29 @@ def test_an_entry_of_the_allow_list_with_another_classs_presence_is_off_it():
 def _departures():
     """`(play, the record its form departs from)` for each parameter no record pins, beside each record's own form,
     which is served."""
-    from palladion import Add, FadeIn, FadeOut, Square
+    from palladion import Add, Circle, FadeIn, FadeOut, Square, VGroup, VMobject
     from palladion.rate import linear, smooth, there_and_back
     from palladion.theme import constants as C
 
     a, sq, t, u = Dot(), Square(), ValueTracker(0.0), ValueTracker(1.0)
+    holder, holder_circle = VMobject(), VMobject()
+    holder.add(Square())
+    holder_circle.add(Circle())
     lin = {"run_time": 1.0, "rate_func": linear}
     fade_in, removal, cloud = "m1b_served_release_fade_in.jsonl (linear)", "removal (linear)", "m1b_cloud.jsonl"
     fill, shift = "m1b_served_release_fade_apart.jsonl's set_fill (linear)", "m1b_v13_shift_separated.jsonl (smooth)"
-    served = [Add(a), FadeIn(a, **lin), FadeOut(a, **lin), FadeIn(a, run_time=1.0), FadeOut(a, run_time=1.0),
+    served = [Add(a), FadeIn(sq, **lin), FadeOut(a, **lin), FadeIn(sq, run_time=1.0), FadeOut(a, run_time=1.0),
+              FadeOut(sq, **lin), FadeOut(holder, **lin),
               t.animate(run_time=1.0).set_value(1.0),
               t.animate(**lin).set_value(2.0), sq.animate(**lin).set_fill(opacity=0.5),
               a.animate(run_time=0.3).shift(C.RIGHT)]
     refused = [
-        (FadeIn(a, run_time=1.0, rate_func=there_and_back), fade_in),
-        (FadeIn(a, reverse_rate_function=True, **lin), fade_in),
-        (FadeIn(a, lag_ratio=0.5, **lin), fade_in),
-        (FadeIn(a, suspend_mobject_updating=False, **lin), fade_in),
-        (FadeIn(a, run_time=(0.5, 2.0), rate_func=linear), fade_in + ": an elastic run time"),
-        (FadeIn(a, scale=0.5, **lin), fade_in),
+        (FadeIn(sq, run_time=1.0, rate_func=there_and_back), fade_in),
+        (FadeIn(sq, reverse_rate_function=True, **lin), fade_in),
+        (FadeIn(sq, lag_ratio=0.5, **lin), fade_in),
+        (FadeIn(sq, suspend_mobject_updating=False, **lin), fade_in),
+        (FadeIn(sq, run_time=(0.5, 2.0), rate_func=linear), fade_in + ": an elastic run time"),
+        (FadeIn(sq, scale=0.5, **lin), fade_in),
         (FadeOut(a, run_time=1.0, rate_func=there_and_back), removal),
         (FadeOut(a, target_position=[1.0, 0.0, 0.0], **lin), removal),
         (FadeOut(a, lag_ratio=0.2, **lin), removal),
@@ -1672,8 +1677,42 @@ def _departures():
         (sq.animate(**lin).set_fill("#ff0000", opacity=0.5), fill),
         (a.animate(run_time=0.3, rate_func=linear).shift(C.RIGHT), shift),
         (a.animate(run_time=0.3, suspend_mobject_updating=False).shift(C.RIGHT), shift),
+        # subjects no record exercises (each record's are in `bake._PROVED`)
+        (Add(sq), "presence: a Dot"),
+        (FadeOut(Circle(), **lin), removal + ": a Dot, a Square, a VMobject holding a Square"),
+        (FadeOut(VGroup(Square()), **lin), "fade_group_apart: a VMobject holding a Square, not a VGroup"),
+        (FadeOut(holder_circle, **lin), "fade_group_apart: its member a Square"),
+        (FadeOut(a, sq, **lin), removal + ": one subject"),
+        (FadeIn(a, **lin), fade_in + ": a Square"),
+        (t.animate(run_time=1.0).shift(C.RIGHT), shift + ": a Dot, not a tracker (Manim keeps its value in its point)"),
+        (sq.animate(run_time=0.3).shift(C.RIGHT), shift + ": a Dot"),
+        (Circle().animate(**lin).set_fill(opacity=0.5), fill + ": a Square"),
     ]
     return served, refused
+
+
+def test_shrink_to_center_is_no_remover_as_in_the_release():
+    """Manim CE 0.20.1's ShrinkToCenter leaves its object on the scene (`is_remover()` is False): no morph and no
+    remover, so a scene with one is not refused for it."""
+    from palladion import Square
+    from palladion.animation import ShrinkToCenter
+
+    assert not bake._changes_structure(ShrinkToCenter(Square()))
+
+
+def test_a_shift_of_a_tracker_is_off_the_allow_list_and_a_read_of_it_is_refused(pld_ir):
+    """Manim keeps a tracker's value in its point's x, so shifting it moves its value (here from 1 to 2); this build's
+    shift writes the tracker's translation and would serve 1. The shift's record (m1b_v13_shift_separated.jsonl)
+    exercises a Dot alone, so a shift of a tracker is off the list and the read is refused by name."""
+    from palladion.theme import constants as C
+
+    t = ValueTracker(0.0, key="t")
+    s, _ = _reading(t, lambda x: float(x.get_value()),
+                    [t.animate.set_value(1.0), Wait(0.5), t.animate(run_time=0.3).shift(C.RIGHT), Wait(0.5)])
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(_played_message(r"value of Tracker\['t'\]", r"Tracker\['t'\]", "AnimationBuilder"),
+                        str(e.value), re.S), str(e.value)
 
 
 def test_a_play_is_on_the_allow_list_only_with_every_parameter_its_record_pins():
@@ -1819,7 +1858,7 @@ def test_the_per_scene_rule_refuses_a_group_length_main_reads_as_the_release_doe
     rows = _release_rows("m1b_served_release_tms_length.jsonl")[0]["calls"]
     assert len(rows) == 35 and {c["length"] for c in rows} == {2}
     s, cls = _case("TransformMatchingShapes")
-    with bake.forced(s), pytest.raises(UpdaterRefused) as e:
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
     assert re.fullmatch(_morphing_message("look", cls), str(e.value)), str(e.value)
 
