@@ -1,0 +1,11 @@
+carrier keep=0 truth=0 fraction=0 fixed=0 four=0 planes=0 clips=0
+escape keep=1 truth=1 fraction=0.0117188 fixed=0 four=0 planes=0 clips=0
+slot keep=1 truth=1 fraction=1 fixed=1 four=0 planes=1 clips=4
+depth keep=1 truth=1 fraction=0.00585938 fixed=0 four=0 planes=1 clips=2
+handoff keep=0 truth=0 fraction=0 fixed=0 four=0 planes=1 clips=2
+touch keep=0 truth=0 fraction=0 fixed=0 four=0 planes=1 clips=2
+one-instant keep=1 truth=1 fraction=0 fixed=0 four=0 planes=1 clips=2
+convoy groups=1024 relativeSwept=981 continuous=982 fixedArea=994 fixedFour=1024 instant=0 holeOnly=42 depthOnly=0 bounds=1024 refine=43 inequalities=171 leaves=1344/32768
+handoff groups=1024 relativeSwept=0 continuous=544 fixedArea=846 fixedFour=1024 instant=0 holeOnly=155 depthOnly=245 bounds=1024 refine=1194 inequalities=2721 leaves=15360/32768
+loose groups=1024 relativeSwept=48 continuous=70 fixedArea=994 fixedFour=1024 instant=3 holeOnly=24 depthOnly=65 bounds=1024 refine=118 inequalities=307 leaves=30528/32768
+stress groups=16384 relativeSwept=4230 continuous=4588 fixedArea=11680 fixedFour=11680 instant=53 holeOnly=937 depthOnly=3347 bounds=16384 refine=4384 inequalities=10995 leaves=377472/524288
