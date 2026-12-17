@@ -243,6 +243,12 @@ EXAMPLES = {
     ("animations", "base and timing", "Animation"): (
         "a change of state is `mob.animate.<method>(...)`; a custom animation as a traced function of "
         "progress comes with V5's vocabulary"),
+    ("animations", "transforms", "ApplyMethod"): (
+        "inside an `AnimationGroup`, which suspends its objects' updaters, an `ApplyMethod` of an object that "
+        "follows another (`f.always.next_to(lead, UP)`), written `f.animate.<method>(...)`, is refused with "
+        "FOLLOW_ON_PLAY_COPY, since Manim's own `.animate` keeps its copy following there; "
+        "`Sequential(SuspendUpdating(f), AnimationGroup(f.animate.set_opacity(0.5), ...), ResumeUpdating(f))` "
+        "builds and draws `ApplyMethod`'s freeze"),
     ("config", "tex-key"): (
         "a LaTeX template belongs to one equation here: `MathTex(..., engine=\"tex\")` with its template (V6); "
         "in-process typesetting takes its fonts and macros from the theme"),
