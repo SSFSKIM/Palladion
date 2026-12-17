@@ -32,6 +32,9 @@ for the same reuse:
   [Closing the visible field](affine.md) restores horizontal jumps
   by conservation. One fixed plate then serves rotations and
   reflections as well as zoom, with no warm paint ordering.
+  [Box integration](box.md) evaluates continuous spatial coverage
+  from the same boundaries; equal point colours don't prove
+  uniform coverage. Linked row bins preserve accumulation order.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
