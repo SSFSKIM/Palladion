@@ -5,17 +5,29 @@ After `ReplacementTransform(p, t)` Manim's clean-up (`Scene.replace`) writes `t`
 first slot where the scene's search finds `p`, so a group `g = VGroup(p, r)` on the scene
 holds `t` from then on: a later `FadeOut(g)` takes `t` off. Here a Python handle's
 members are what was authored, always: `g` still holds `p`. A scene that names such an
-owner after the replacement would draw a picture other than Manim's, so it is refused,
-with the facts (the owner, Manim's members of it at the item's start and the replacement
-that wrote each, and each node on the way or in that structure that has a drawing of
-its own). A refusal states facts alone: no condition, no rewrite, no promise of what
-builds or of what a later refusal says. The author writes the code.
+owner after the replacement would draw a picture other than Manim's, so it is refused.
+A refusal states the facts: the owner, the item, and the replacements that wrote into the
+owner, each by class and line. A later use (`_later`, kinds "ordered" and "restructure")
+also states a remedy, after `REMEDY` (`_remedy`), concrete only where it is proved: in
+place of what the item names, a new group holding Manim's members of it in Manim's order,
+each node Manim changed (or one holding such a node) written likewise as a new group of
+its authored class in its place and any other object named whole (`_tree`), so an item
+that reads its operand's members (Swap's centres, a lagged map's stagger) reads what
+Manim's reads. Elsewhere it states the rule and names no object Manim holds (`_rule`):
+where a node on the way draws a shape of its own (no group stands for it; the rule leads
+with making it a VGroup led by a new shape) or no new group rebuilds it, where an object
+the text would name shares its class and line with another nearby (made in a loop), where
+an edit inside the operands is unordered against the item, where the subject may be the
+item's own group of its arguments, and for a Remove (what Manim's `Scene.remove` takes off
+depends on its lists at that point, which the table does not keep). The other kinds state the facts
+alone for now (#2). The author writes the code.
 
 **The table** (`table`, once per compile, and only where an item can write into a list,
 `scenelist.may_replace`). The timeline as authored is played through the port of Manim's
 scene lists (`scenelist.py`) from Manim's list as the scene's `add` and `remove` left it
 (`Scene._manim`: Manim's own lists, and the members its replace edited before the
-timeline; Manim dissolves an owner the SDK keeps whole). `Owners` keeps, per timeline item (the compile's: a wrapper's stand-in), an
+timeline; Manim dissolves an owner the SDK keeps whole), V5's `Remove` between two plays
+as Manim's `Scene.remove` there (`_instant_removes`). `Owners` keeps, per timeline item (the compile's: a wrapper's stand-in), an
 entry per member that Manim's replace has changed by the moment Manim begins the item:
 in owner `g`, the member authored at slot `i`, source → target (`Owners.entries`; `at`
 gathers them per owner, as `Held`). A later `Sequential` leaf, or a `Succession`'s later
@@ -333,7 +345,7 @@ def table(compiler) -> Owners:
         return Owners()
     # the items' own flags, as the base read them: stage A leaves the default path as it was (AD17)
     solved = compiler.model_frames()  # the build's solved frames, where the compile read them (the solve page)
-    plays = SL.from_timeline(root, compiler.core.frame, classify=SL.own_flags, solved=solved)
+    plays = _instant_removes(root, SL.from_timeline(root, compiler.core.frame, classify=SL.own_flags, solved=solved))
     if plays is None:
         return Owners()
     manim = scene._manim  # Manim's own lists, and the members its replace edited before the timeline
@@ -355,6 +367,27 @@ def table(compiler) -> Owners:
     except (SL.ManimRaises, SL.Unmodelled) as e:
         stopped = e
     return Owners(sl, marks, stopped)
+
+
+def _instant_removes(root, plays):
+    """`plays` with each V5 `Remove` the scene's root `Sequential` `root` holds directly,
+    unanchored, played as Manim's `Scene.remove` between plays (`SL.SceneRemove`), as the
+    model's verdicts play it, where a play of it would first add a subject the lists do not
+    hold (dissolving a listed owner holding it) and take it off at its clean-up; every other
+    play as given. The root's own children are read before `from_timeline` lowers them: a
+    Remove under a `Parallel` of one play or a wrapper's stand-in also comes out as a play of
+    the root's `Seq`, and is no instant between plays (its placement is refused at its plan)."""
+    from .animation import Sequential, played
+
+    root = played(root)
+    if not isinstance(root, Sequential) or not isinstance(plays, SL.Seq):
+        return plays
+    instants = {id(c) for c in root.items if SL.is_scene_remove(c, True)}
+    plays.children = [SL.Play(SL.SceneRemove(k.item.mobject, item=k.item, label=getattr(k.item, "key", None)),
+                              item=k.item)
+                      if isinstance(k, SL.Play) and k.item is not None and id(k.item) in instants else k
+                      for k in plays.children]
+    return plays
 
 
 # -- the refusal ---------------------------------------------------------------------------
@@ -396,13 +429,17 @@ def refuse(compiler) -> None:
             if hit is None:
                 continue
             root, role, path, owner = hit
+            # another root the item names that Manim changed too: one remedy cannot write both
+            roots = {id(r) for r, _ in operands if _reach([(r, "")], hits) is not None}
             if owners.unordered(item, owner, kind) is not None:
                 raise _unordered(item, root, role, path, owner, owners.unordered_all(item, owner))
             held, before = owners.held(item, owner, kind), owners.held(item, owner)
             held_of = lambda h, kind=kind: owners.held(item, h, kind)  # noqa: E731
             if kind == "cleanup" and not (before is not None and before.changed):
                 raise _in_play(item, root, role, path, held, before, owners.play_item)
-            raise _later(item, root, role, path, held, held_of)
+            unordered_of = lambda h, kind=kind: (  # noqa: E731
+                owners.unordered_all(item, h) if owners.unordered(item, h, kind) is not None else [])
+            raise _later(item, root, role, path, held, held_of, compiler, unordered_of, len(roots) > 1)
 
 
 def _unfollowed(owner) -> OwnerRefused:
@@ -671,15 +708,255 @@ def _path(root, path) -> list:
     return out
 
 
-def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
+def _later(item, root, role, path, held: Held, held_of, compiler=None, unordered_of=None,
+           several: bool = False) -> OwnerRefused:
     owner = held.owner
     data, inside = _structure(held, held_of)
     on_path = [h for h in _path(root, path) if _draws_itself(h)]
     drawn = on_path + [h for h in inside if all(h is not x for x in on_path)]
-    msg = (f"{_lead(item, root, role, path, owner)}, whose members Manim's clean-up changed before it starts"
-           f"{_taken(held)}.")
+    msg = (f"{_lead(item, root, role, path, owner)}, whose members Manim's clean-up changed before it starts (this "
+           f"build keeps them as authored){_taken(held)}.{REMEDY}"
+           f"{_remedy(item, root, role, held, held_of, compiler, unordered_of, several)}.")
     return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=held.members,
                         kind="restructure" if drawn else "ordered", root=root, path=path, structure=data, drawn=drawn)
+
+
+REMEDY = " To match Manim here: "  # where a message's facts end and its remedy begins
+
+
+class _NoTree(Exception):
+    """Manim's structure of what an item names has a cycle: no group can be written for it."""
+
+
+def _tree(root, held: Held, held_of):
+    """Manim's structure, at the item, of what it names: `("whole", h)` for an object whose
+    family Manim's replace left as authored, else `("group", h, [children])` for a node Manim
+    changed or one holding such a node at any depth, its children Manim's members of it in
+    Manim's order. Returns the tree, the nodes expanded, their replacement edges, and those
+    of them that draw a shape of their own."""
+    def manim_of(h):
+        got = held if h is held.owner else held_of(h)
+        return got if got is not None and got.changed else None
+
+    def members_of(h):
+        got = manim_of(h)
+        return got.members if got is not None else _members_now(h)
+
+    below: dict = {}
+
+    def needs(h, stack=frozenset()) -> bool:
+        if id(h) in below:
+            return below[id(h)]
+        if id(h) in stack:
+            raise _NoTree
+        below[id(h)] = got = manim_of(h) is not None or any(needs(m, stack | {id(h)}) for m in members_of(h))
+        return got
+
+    expanded, edges, drawn = [], [], []
+
+    def walk(h, stack=frozenset()):
+        if id(h) in stack:
+            raise _NoTree
+        if not needs(h):
+            return ("whole", h)
+        got = manim_of(h)
+        expanded.append(h)
+        edges.extend(got.edges if got is not None else ())
+        if _draws_itself(h):
+            drawn.append(h)
+        return ("group", h, [walk(m, stack | {id(h)}) for m in members_of(h)])
+
+    return walk(root), expanded, edges, drawn
+
+
+def _family_of(hs) -> list:
+    out, seen, stack = [], set(), list(hs)
+    while stack:
+        h = stack.pop()
+        if id(h) in seen:
+            continue
+        seen.add(id(h))
+        out.append(h)
+        stack.extend(_members_now(h) if not isinstance(h, SL.Made) else h.members)
+    return out
+
+
+def _remedy(item, root, role, held: Held, held_of, compiler=None, unordered_of=None, several: bool = False) -> str:
+    """The remedy of `_later` (the module's docstring). Concrete where it is proved: in place
+    of what the item names, a new group with Manim's members of it in Manim's order, a node
+    Manim changed (or one holding such a node) written likewise as a new group in its place
+    and any other object named whole, each new group of its authored class (a Group places
+    by all its points, a VGroup by its anchors), so an item that reads the operand's members
+    (Swap's centres, a lagged map's stagger) reads what Manim's reads. Rule text otherwise:
+    where a node on the way draws a shape of its own (no group stands for it) or is of a
+    class no new group rebuilds; where an object named shares its class and line with
+    another nearby (made in a loop); where an edit anywhere the operands reach, as authored
+    or as Manim holds them, is unordered against the item (the members are then one
+    linearization's: the rule names those edits and decides their order first); where
+    the subject may be the item's own group of its arguments, which no identity proves; for
+    a Remove (what Manim's `Scene.remove` takes off depends on its lists at that point, which
+    the table does not keep); where the item names another object Manim changed too
+    (`several`: one remedy would leave it as authored); and where the structure has a cycle."""
+    from palladion.animation import Remove
+
+    # An item that takes its subjects as arguments of their own groups them itself (Manim's
+    # `Group(*mobjects)`): the remedy is per argument, never to that group.
+    own = _wrapper(item, root)
+    operands = list(_members_now(root)) if own else [root]
+    trees, expanded, edges, drawn = [], [], [], []
+    try:
+        for x in operands:
+            t, ex, es, dr = _tree(x, held, held_of)
+            if t[0] == "group":
+                trees.append((x, t))
+                expanded += ex
+                edges += es
+                drawn += dr
+    except _NoTree:
+        trees, edges = None, list(held.edges)
+    named = [e for e in edges if e.index is not None]
+    taken = [e for e in edges if e.index is None]
+    ambiguous = False
+    if trees:
+        # everything the author could read a class and line as: the scene's handles and their
+        # families, what the item names, and each replacement's two ends
+        scope = list(compiler._declaring_handles()) if compiler is not None else []
+        world = _family_of([*scope, root, *expanded, *[e.source for e in edges], *[e.target for e in edges]])
+        descs: dict = {}
+        for h in world:
+            descs.setdefault(_desc(h), set()).add(id(h))
+        wholes, stack = [x for x, _ in trees], [t for _, t in trees]
+        while stack:  # the objects the text would name: each operand replaced and each object named whole
+            t = stack.pop()
+            if t[0] == "whole":
+                wholes.append(t[1])
+            else:
+                stack.extend(t[2])
+        ambiguous = any(len(descs.get(_desc(h), ())) > 1 for h in wholes)
+    # An edit whose order against the item the tree leaves undecided, anywhere Manim's members
+    # or the authored ones reach (each node the trees render, each replacement's two ends and
+    # their families): the trees are one linearization's, so no edit is substituted.
+    rendered, stack = [], [t for _, t in trees or ()]
+    while stack:
+        t = stack.pop()
+        rendered.append(t[1])
+        if t[0] == "group":
+            stack.extend(t[2])
+    reach = _family_of([*operands, *expanded, *rendered, *[e.source for e in edges], *[e.target for e in edges]])
+    unknown: list = []
+    for h in reach if unordered_of is not None else ():
+        for e in unordered_of(h):
+            if all(e.item is not x for x in unknown):
+                unknown.append(e.item)
+    unproved = own is None or not all(_rebuilt(t) for _, t in trees or ())
+    if not trees or drawn or ambiguous or unproved or unknown or several or isinstance(item, Remove):
+        subject = next((x for x in operands if any(h is held.owner for h in _family_of([x]))), root)
+        return _rule(item, subject, drawn, named, taken, ambiguous, unknown, several)
+
+    def text(t) -> tuple[str, bool]:
+        if t[0] == "whole":
+            h = t[1]
+            by = [e for e in named if e.target is h]
+            return (_desc(h) + (f" (the target of the {_cls(by[-1].item)} at {_site(by[-1].item)})" if by else ""),
+                    bool(getattr(h, "_VECTOR", False)))
+        cls = type(t[1]).__name__  # its authored class (`_rebuilt`)
+        parts = [text(c) for c in t[2]]
+        if not parts:
+            return f"a new empty {cls}", True
+        return f"a new {cls} of ({', '.join(x for x, _ in parts)})", cls == "VGroup"
+
+    return "; ".join(f"in place of {_desc(x)}, name {text(t)[0]}, as Manim holds it there by then" for x, t in trees)
+
+
+def _rebuilt(t) -> bool:
+    """Whether a new group of each changed node's authored class rebuilds `_tree`'s `t`
+    exactly: every node expanded the SDK's own Group or VGroup, by identity (another class,
+    a subclass included, is no plain group of its members), its members each held once, a
+    VGroup's all vector ones, and an empty node a VGroup (Manim 0.20.1 plays
+    `FadeOut(VGroup())`; an empty Group's use has no record)."""
+    from palladion.mobject.collection import Group, VGroup
+
+    if t[0] == "whole":
+        return True
+    cls = type(t[1])
+    if (cls is not Group and cls is not VGroup) or (not t[2] and cls is not VGroup):
+        return False  # by identity: a subclass may place or hold its members otherwise
+    if len({id(c[1]) for c in t[2]}) != len(t[2]):
+        return False  # a repeated member: a new group's `add` keeps one of each
+    if cls is VGroup and not all(type(c[1]) is VGroup if c[0] == "group" else getattr(c[1], "_VECTOR", False)
+                                 for c in t[2]):
+        return False
+    return all(_rebuilt(c) for c in t[2])
+
+
+def _wrapper(item, root) -> bool | None:
+    """Whether `root` is the group an item that takes its subjects as arguments of their own
+    made of them (Manim's `Group(*mobjects)`): True where an identity proves it (a
+    `CyclicReplace`'s `group`; a `Remove` of several subjects, none of them `root`), False
+    where `root` cannot be (not a Group made at the item's line by a class taking
+    `*mobjects`, or one of the subjects as given), None otherwise (a fade's `Group(*mobjects)`
+    keeps no record of its arguments, so a Group the author made on that line reads alike)."""
+    import inspect
+
+    from palladion.animation.transform import CyclicReplace
+
+    site, at = made_at(root), getattr(item, "site", None)
+    from palladion.mobject.collection import Group
+
+    if type(root) is not Group or site is None or at is None or tuple(site[:2]) != tuple(at[:2]):
+        return False
+    try:
+        params = list(inspect.signature(type(item).__init__).parameters.values())[1:]
+    except (TypeError, ValueError):
+        return False
+    if not params or params[0].kind is not inspect.Parameter.VAR_POSITIONAL:
+        return False
+    if isinstance(item, CyclicReplace):
+        return item.group is root
+    given = getattr(item, "_subjects_given", None)
+    if given is not None:
+        return len(given) > 1 and all(root is not a for a in given)
+    return None
+
+
+def _rule(item, root, drawn, named, taken, ambiguous, unknown=(), several: bool = False) -> str:
+    """The remedy as a rule, naming no object Manim holds (`_remedy`). With edits whose order
+    against the item is undecided (`unknown`, their items), no edit is substituted: the
+    rule decides the order first."""
+    from palladion.animation import Remove
+
+    def items(es) -> str:
+        return _and(list(dict.fromkeys(f"the {_cls(e.item)} at {_site(e.item)}" for e in es)))
+
+    change = "its members as authored"
+    if named:
+        change += f", with the target of {items(named)} in each source's place"
+    if taken:
+        change += f", without what {items(taken)} took out of it"
+    out = ""
+    if drawn:
+        out = "first, " + "; ".join(
+            f"where {_desc(h)} is made, make it a VGroup whose first member is a new {type(h).__name__} with no "
+            f"members, followed by its members (the {type(h).__name__} draws a shape of its own, which no group of "
+            "its members holds)" for h in drawn) + "; then "
+    why = " (objects here share a class and line, so they are not listed)" if ambiguous else ""
+    if unknown:
+        them = _and([f"the {_cls(x)} at {_site(x)}" for x in unknown])
+        one = len(unknown) == 1
+        return (f"{out}the timeline's structure leaves the order of {them} against this {_cls(item)} undecided, and "
+                f"what Manim holds in {_desc(root)} here depends on it: play {'it' if one else 'them'} in a play of "
+                f"{'its' if one else 'their'} own before this {_cls(item)}, so that the order is decided, and then name "
+                f"{_desc(root)} as a refusal here states Manim holds it by then")
+    others = (f", and likewise in place of each other object this {_cls(item)} names whose members Manim changed"
+              if several else "")
+    if isinstance(item, Remove):
+        return (f"{out}Manim's Scene.remove takes off {_desc(root)} only where its scene lists hold {_desc(root)} "
+                "itself (listed, or inside a listed entry), never members of it listed on their own (an earlier "
+                "remove may have split it): where they hold it itself, give in its place in the Remove, as arguments "
+                f"of their own, what Manim holds in it there, {change}, keeping the Remove's other arguments; where "
+                f"they do not, leave it out, and drop the Remove only where no argument remains{others}{why}")
+    return (f"{out}in place of {_desc(root)}, name a new group of what Manim holds there by then, member by member in "
+            f"Manim's order: {change}, likewise for each group inside it that Manim changed{others}{why}")
 
 
 def _in_play(item, root, role, path, held: Held, before: Held | None, play_item) -> OwnerRefused:

@@ -379,19 +379,15 @@ def test_a_declaration_written_outside_the_sdk_is_a_stop(monkeypatch) -> None:
     assert _stop_of(s) == "FadeIn declares its own introduces"
 
 
-def test_an_add_of_no_length_between_plays_is_scene_add_and_of_a_group_a_stop(tmp_path) -> None:
+def test_an_add_of_no_length_between_plays_is_scene_add_and_without_its_record_of_a_group_a_stop() -> None:
     """`Scene.add` between plays, which the SDK writes as an `Add` of no length standing
     alone in a `Sequential`: the model's verdicts play it as `SL.SceneAdd` (Manim's
     `self.add`, which moves what is already on to the end), not as an `Add` play (which
     adds only what is absent); its rows are admitted by `rows.json`'s `between_*` cases.
-    Its subject a plain `Group` (the SDK's `Add(a, b)`, or `Add(Group(a, b))`) is a stop:
-    `rows.json`'s `several` case, whose replay leaves Manim's lists."""
-    import runpy
-
+    The SDK's `Add` keeps its subjects as given (`_subjects_given`); one without that record
+    whose subject is a plain `Group` (`Add(a, b)` and `Add(Group(a, b))` both hold one) is a
+    stop, as the model cannot tell `self.add(a, b)` from `self.add(Group(a, b))`."""
     from palladion.timeline import scenelist as SL
-
-    from . import test_owners as TO
-    from .test_scenelist import Replay
 
     s = TL.Scene(fps=30)
     a, b = P.Square(), P.Circle()
@@ -402,35 +398,30 @@ def test_an_add_of_no_length_between_plays_is_scene_add_and_of_a_group_a_stop(tm
     assert [type(a) for p in plays[1:3] for a in p.animations] == [SL.SceneAdd, SL.Add]
     assert [type(a) for p in SL.from_timeline(s.timeline, s.core.frame).children[1:3] for a in p.animations] == \
         [SL.Add, SL.Add]  # the owners' table on the default path, as the base had it
-    [case] = TO.ROWS["several"]
-    Replay(case).run(guard=True)
-    path = tmp_path / f"{case['name']}.py"
-    path.write_text(TO.Script(case).source()[0])
-    assert (_stop_of(runpy.run_path(str(path))["s"]) or "").startswith(
-        "the model stops: an Add of no length between plays adds a Group")
+    unrecorded = P.Add(a, b)
+    unrecorded.__dict__.pop("_subjects_given")
+    with pytest.raises(SL.Unmodelled, match="an Add of no length between plays adds a Group"):
+        SL.SceneAdd(unrecorded.mobject, item=unrecorded)._setup_scene(SL.SceneList([a]))
 
 
-def test_an_add_of_no_length_between_plays_adds_its_subjects_as_given(tmp_path, monkeypatch) -> None:
-    """Where the SDK's `Add` keeps its subjects as given (`_subjects_given`, the attribute
-    agreed with V5, a tuple in the order written), the model plays `Scene.add` of each:
-    `rows.json`'s `several` case (`self.add(p, u)`) compiles to Manim's lists, and an
-    `Add` of one group still adds the group."""
+def test_an_add_of_no_length_between_plays_adds_its_subjects_as_given(tmp_path) -> None:
+    """The SDK's `Add` keeps its subjects as given (`_subjects_given`, a tuple in the order
+    written), and the model plays `Scene.add` of each: `rows.json`'s `several` case
+    (`self.add(p, u)`) compiles to Manim's lists, and Manim's two calls part as recorded:
+    from `[a]`, `self.add(a, b)` leaves `[a, b]` and `self.add(Group(a, b))` leaves the
+    group alone."""
     from palladion.animation.add import Add
     from palladion.timeline import scenelist as SL
 
     from . import test_owners as TO
 
-    real = Add.__init__
-
-    def keeping(self, *mobjects, **kwargs):
-        real(self, *mobjects, **kwargs)
-        self._subjects_given = tuple(mobjects)
-
-    monkeypatch.setattr(Add, "__init__", keeping)
     [case] = TO.ROWS["several"]
     assert TO._compiled_as_in_manim(case, tmp_path) == len(case["after"])
     a, b = P.Square(), P.Circle()
-    g = P.Group(a, b)
+    several, g = Add(a, b), P.Group(a, b)
+    sl = SL.SceneList([a])
+    SL.SceneAdd(several.mobject, item=several)._setup_scene(sl)
+    assert [id(x) for x in sl.mobjects] == [id(a), id(b)]
     sl = SL.SceneList([a])
     SL.SceneAdd(g, item=Add(g))._setup_scene(sl)
     assert [id(x) for x in sl.mobjects] == [id(g)]  # `self.add(group)`: `a` taken out of the lists, the group appended
@@ -469,11 +460,19 @@ def test_a_remove_between_plays_is_scene_remove(monkeypatch, remove_class) -> No
     assert [sp.off for sp in on_b.spans] == [None]
 
 
-def test_a_remove_anchored_or_off_the_root_sequential_is_a_stop(remove_class) -> None:
+def _placement_unrefused(monkeypatch, remove_class) -> None:
+    """V5's placement refusal (`Remove._refuse_misplaced`, a `ValueError` at the item's plan)
+    passed over, so a model-only test reads the verdicts on a placement the SDK refuses."""
+    monkeypatch.setattr(remove_class, "_refuse_misplaced", lambda self, compiler: None, raising=False)
+
+
+def test_a_remove_anchored_or_off_the_root_sequential_is_a_stop(monkeypatch, remove_class) -> None:
     """The model takes V5's `Remove` as `Scene.remove` between plays only as an unanchored
     child of the root `Sequential` (its recorded cases' place), on its own condition, not
-    on the SDK's placement refusal: anchored, nested in a `Sequential`, or in a `Parallel`,
-    the verdicts stop at it."""
+    on the SDK's placement refusal (passed over here): anchored, nested in a `Sequential`,
+    or in a `Parallel`, the verdicts stop at it."""
+    _placement_unrefused(monkeypatch, remove_class)
+
     def scene(build):
         s = TL.Scene(fps=30)
         a, b = P.Square(), P.Circle()
@@ -551,6 +550,7 @@ def test_model_reached_tells_a_stop_after_an_item_from_one_at_or_before_it(monke
     s.add(f)
     first, nested = TL.Wait(1), remove_class(f)
     s.timeline = TL.Sequential(first, TL.Sequential(nested, TL.Wait(1)))
+    _placement_unrefused(monkeypatch, remove_class)  # the SDK refuses this place: the model's read alone
     asks = [(s.timeline, "begin"), (first, "begin"), (nested, "begin")]
     assert _reached(monkeypatch, s, lambda c: [c.model_reached(i, at) for i, at in asks]) == [False] * 3
     for root in (lambda: TL.AnimationGroup(), lambda: TL.Parallel(P.FadeIn(P.Circle()), TL.AnimationGroup(run_time=1))):

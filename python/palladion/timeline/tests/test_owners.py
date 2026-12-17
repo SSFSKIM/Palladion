@@ -21,18 +21,20 @@ from __future__ import annotations
 
 import collections
 import json
+import re
 import runpy
 import sys
 from pathlib import Path
 
 import numpy as np
+
 import pytest
 
 import palladion.timeline as TL
 from palladion import (
-    LEFT, RIGHT, UP, AnimationGroup, Hold, Circle, Circumscribe, Dot, FadeIn, FadeOut, FadeTransform, FadeTransformPieces,
-    Flash, Group, Indicate, LaggedStart, LaggedStartMap, MathTex, Parallel, ReplacementTransform, Sequential, Square,
-    Star, Succession, TransformFromCopy, TransformMatchingShapes, Triangle, VGroup, Wait,
+    DOWN, LEFT, RIGHT, UP, AnimationGroup, Hold, Circle, Circumscribe, Dot, FadeIn, FadeOut, FadeTransform,
+    FadeTransformPieces, Flash, Group, Indicate, LaggedStart, LaggedStartMap, MathTex, Parallel, ReplacementTransform,
+    Sequential, Square, Star, Succession, Swap, TransformFromCopy, TransformMatchingShapes, Triangle, VGroup, Wait,
 )
 from palladion import rate as R
 from palladion.animation import Add, ChangeSpeed, ShowSubmobjectsOneByOne, Unwrite
@@ -130,12 +132,113 @@ _NOT_FACTS = ("To build", "names neither", "The timeline's structure orders", "w
               "From the scene call")
 
 
+def _facts(e) -> str:
+    """The message's facts: all of it but a later use's remedy (`O.REMEDY` on)."""
+    return str(e).split(O.REMEDY, 1)[0]
+
+
 def _facts_only(e) -> None:
-    """The refusal states facts alone: no closing sentence, no rewrite, no claim about the
-    picture or a later refusal."""
+    """The refusal's facts are facts alone: no closing sentence, no rewrite, no claim about
+    the picture or a later refusal. A later use of an owner (`ordered`, `restructure`) closes
+    on its remedy after them (`_worded_call`, `_rule`); every other kind states facts alone."""
     assert not hasattr(e, "closing") and not hasattr(e, "remedy"), e
+    later = getattr(e, "kind", None) in ("ordered", "restructure") and not isinstance(e, O.ModelStopped)
+    assert (O.REMEDY in str(e)) == later, (e.kind, str(e))
     for bad in _NOT_FACTS:
-        assert bad not in str(e), (bad, str(e))
+        assert bad not in _facts(e), (bad, str(e))
+
+
+_CONCRETE = re.compile(r"in place of (?P<root>.+?), name (?P<tree>a new .*), as Manim holds it there by then\.$")
+_MEMBER = re.compile(r"(?P<desc>the \w+ made at \S+?:\d+)(?: \(the target of the (?P<cls>\S+) at (?P<at>\S+?:\d+)\))?")
+
+
+def _family_of(hs) -> list:
+    out, seen, stack = [], set(), list(hs)
+    while stack:
+        h = stack.pop()
+        if id(h) in seen or not hasattr(h, "_submobjects"):
+            continue
+        seen.add(id(h))
+        out.append(h)
+        stack.extend(O._members_now(h))
+    return out
+
+
+def _parse(text: str, i: int = 0):
+    """A remedy's group (`a new VGroup of (...)`, `a new empty VGroup`) as `("group", cls,
+    [child])`, each child a group or `("member", class and line, replacement, its line)`;
+    and where it ends."""
+    if text.startswith("a new empty VGroup", i):
+        return ("group", "VGroup", []), i + len("a new empty VGroup")
+    m = re.compile(r"a new (VGroup|Group) of \(").match(text, i)
+    assert m, text[i:]
+    out, i = [], m.end()
+    while True:
+        if text.startswith("a new ", i):
+            child, i = _parse(text, i)
+        else:
+            mm = _MEMBER.match(text, i)
+            assert mm, text[i:]
+            child, i = ("member", mm["desc"], mm["cls"], mm["at"]), mm.end()
+        out.append(child)
+        if text.startswith(", ", i):
+            i += 2
+            continue
+        assert text[i] == ")", text[i:]
+        return ("group", m.group(1), out), i + 1
+
+
+def _worded_call(err, call: str, items: dict, ns: dict) -> str:
+    """`call` with the concrete remedy applied as worded: what the item names (`root`, by its
+    name in `ns`, or the call's one argument where it has none) replaced by the group the
+    remedy writes, each object in it found by its words alone (a target by the replacement of
+    that class at that line whose target has that class and line; any other by the one
+    handle of the case with that class and line)."""
+    fix = str(err).split(O.REMEDY, 1)[1]
+    clauses = fix[:-1].split("; ")  # one per operand replaced
+    by = {id(v): k for k, v in ns.items()}
+    world = _family_of([err.root] + list(ns.values()) + [x.target_mobject for x in items.values()
+                                                         if getattr(x, "target_mobject", None) is not None])
+    for clause in clauses:
+        m = _CONCRETE.match(clause + ".")
+        assert m, fix
+        tree, end = _parse(m["tree"])
+        assert end == len(m["tree"]), m["tree"][end:]
+        [root] = [x for x in world if O._desc(x) == m["root"]]
+        call = _apply(call, root, tree, items, by, world)
+    return call
+
+
+def _apply(call: str, root, tree, items: dict, by: dict, world: list) -> str:
+
+    def name(h) -> str:  # an unnamed group (a replacement's target made inline) as it was written
+        return by[id(h)] if id(h) in by else f"{type(h).__name__}({', '.join(name(m) for m in O._members_now(h))})"
+
+    def write(t) -> str:
+        if t[0] == "group":
+            return f"{t[1]}({', '.join(write(c) for c in t[2])})"
+        if t[2]:
+            [item] = [x for x in items.values() if at(x) == t[3] and O._cls(x) == t[2]
+                      and getattr(x, "target_mobject", None) is not None and O._desc(x.target_mobject) == t[1]]
+            return name(item.target_mobject)
+        [h] = [x for x in world if O._desc(x) == t[1]]
+        return name(h)
+
+    text = write(tree)
+    if id(root) in by:
+        out, n = re.subn(rf"(?<![\w.]){re.escape(by[id(root)])}(?![\w\[])", text, call)
+        assert n == 1, (call, by[id(root)])
+        return out
+    head, inner = call.split("(", 1)  # the call's one argument, unnamed: `FadeOut(Group(a, g))`
+    assert inner.endswith(")"), call
+    return f"{head}({text})"
+
+
+def _rule(err) -> str:
+    """The remedy where it is a rule: no concrete group."""
+    fix = str(err).split(O.REMEDY, 1)[1]
+    assert not _CONCRETE.match(fix), fix
+    return fix
 
 
 def it(item) -> str:
@@ -266,7 +369,8 @@ def equation(fix=None):
 def taken_out(fix=None):
     """Manim's replace takes its target out of each list it searches: `h` loses `t`."""
     p, r, t, x = Square(), Circle(), Triangle(), Star()
-    h, g = VGroup(t, x), VGroup(p, r)
+    h = VGroup(t, x)  # each group on a line of its own, so the remedy can name it
+    g = VGroup(p, r)
     rt = ReplacementTransform(p, t)
     out = _ev(fix) if fix else FadeOut(h)
     return scene(h, g, timeline=Sequential(rt, out)), keyed(p=p, r=r, t=t, x=x) | dict(h=h, g=g), dict(rt=rt, out=out)
@@ -309,7 +413,8 @@ def row3(fix=None):
 
 def row9(fix=None):
     p, r, q, t = Square(), Circle(), Star(), Triangle()
-    g, h = VGroup(p, r), VGroup(p, q)
+    g = VGroup(p, r)  # each group on a line of its own, so the remedy can name it
+    h = VGroup(p, q)
     rt = ReplacementTransform(p, t)
     out = _ev(fix) if fix else FadeOut(g)
     return scene(g, h, timeline=Sequential(rt, out)), keyed(p=p, r=r, q=q, t=t) | dict(g=g, h=h), dict(rt=rt, out=out)
@@ -468,11 +573,11 @@ def _message_states_the_facts(err, items: dict, handles: dict, call: str) -> Non
     """The message names the item by its class and line and the owner by its class and the
     line that made it; it lists none of Manim's members and no replacement, and no source
     expression."""
-    msg = str(err)
+    msg = _facts(err)
     assert f"at {at(err.item)}" in msg and made(err.owner) in msg, msg
     for gone in ("holds [", "wrote in place of", "wrote in turn", "has a drawing of its own"):
         assert gone not in msg, (gone, msg)
-    _no_source(msg, *handles, *_texts(call))
+    _no_source(str(err), *handles, *_texts(call))
 
 
 @pytest.mark.parametrize("name", list(REFUSED))
@@ -498,6 +603,8 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     if kind == "restructure":
         assert err.drawn == [handles[owner]]
         _facts_only(err)
+        assert f"first, where {made(handles[owner])} is made, make it a VGroup whose first member is a new " \
+               f"{type(handles[owner]).__name__} with no members" in str(err), str(err)
         MAKERS[name]("FadeOut(VGroup(t, r))")[0].to_wire()  # changed by hand: no such refusal
         return
     if kind == "in_play":
@@ -527,6 +634,424 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     assert call == final  # satisfied by hand, it builds
 
 
+WORDED = ["plain", "chain", "taken_out", "same_play", "row3", "row9", "row17"]
+
+
+def _worded_case(name: str) -> str:
+    """The case's call with its later use's remedy applied as worded (`_worded_call`); a fade
+    in the play of the replacement (`same_play`, facts alone) is first played after it, by
+    hand."""
+    s, handles, items = MAKERS[name]()
+    err = refused(s)
+    call = CALLS[name]
+    if err.kind == "in_play":
+        s, handles, items = MAKERS[name](call)
+        err = refused(s)
+    assert err.kind == "ordered", str(err)
+    return _worded_call(err, call, items, handles)
+
+
+@pytest.mark.parametrize("name", WORDED)
+def test_a_later_uses_remedy_as_worded_ends_with_manims_objects_on_screen(name, pld_ir):
+    """The concrete remedy applied as its words say (each object found by class and line
+    alone) builds with no further refusal, and what is on screen at the end, per object, is
+    Manim's (as `test_a_remedied_scene_ends_with_manims_objects_on_screen`)."""
+    call = _worded_case(name)
+    s, handles, _ = MAKERS[name](call)
+    ev, last = _evaluated(pld_ir, s)
+    want = {k: v for k, v in MANIM[name].items() if not (name == "row9" and k == "p")}
+    assert {k: ev.visible(k, last) for k in want} == want, call
+
+
+def test_a_fades_group_made_on_its_line_gets_the_rule_and_no_object():
+    """A fade keeps no record of its arguments, so the Group it makes of several
+    (`FadeOut(g, d)`) and a Group the author made on its line (`FadeOut(Group(a, g))`) read
+    alike: no identity proves which operand to write, and the remedy is the rule."""
+    for name in ("variadic", "nested"):
+        s, handles, _ = MAKERS[name]()
+        err = refused(s)
+        fix = _rule(err)
+        assert fix.startswith(f"in place of {made(err.root)}, name a new group of what Manim holds there by then"), fix
+
+
+def test_a_group_made_on_its_fades_line_is_the_authors_and_its_remedy_ends_as_manims(pld_ir):
+    """`g = VGroup(p, h)` on its fade's line is the fade's one argument (a fade makes no
+    VGroup), so the remedy writes it whole, the replacement of `p` included, and `h` inside it
+    as a new group: everything ends off, as in Manim (`owners_manim.py`'s `same_line`)."""
+    def make(call=None):
+        p = Square()
+        q = Star()
+        w = Circle()
+        t = Triangle()
+        u = Dot()
+        h = VGroup(q, w)
+        g = VGroup(p, h); out = _ev(call) if call else FadeOut(g)  # noqa: E702 - one line, as the case needs
+        rt, ru = ReplacementTransform(p, t), ReplacementTransform(q, u)
+        return (scene(g, timeline=Sequential(rt, ru, out)), keyed(p=p, q=q, w=w, t=t, u=u) | dict(g=g, h=h),
+                dict(rt=rt, ru=ru, out=out))
+
+    s, ns, items = make()
+    err = refused(s)
+    assert err.root is ns["g"], str(err)
+    call = _worded_call(err, "FadeOut(g)", items, ns)
+    assert call == "FadeOut(VGroup(t, VGroup(u, w)))", call
+    ev, last = _evaluated(pld_ir, make(call)[0])
+    assert {k: ev.visible(k, last) for k in MANIM["same_line"]} == MANIM["same_line"]
+
+
+def test_a_rebuilt_group_keeps_its_authored_class_and_a_swap_moves_as_manims(pld_ir):
+    """A Group places by all its points, a VGroup by its anchors: with a curve whose handles
+    reach past its anchors, the remedy's new group is a Group, as authored, and the dot
+    ends at its centre, as Manim's does (`owners_manim.py`'s `swap_group`)."""
+    from palladion.geometry.arc import CubicBezier
+
+    def make(call=None):
+        p = Square()
+        t = Triangle().shift(2 * UP + 3 * LEFT)
+        c = CubicBezier([2, 0, 0], [2, -4, 0], [4, -4, 0], [4, 0, 0])
+        g = Group(p, c)
+        d = Dot().shift(3 * RIGHT)
+        rt = ReplacementTransform(p, t)
+        out = _ev(call) if call else Swap(g, d)
+        return scene(g, d, timeline=Sequential(rt, out)), keyed(p=p, t=t, c=c, d=d) | dict(g=g), dict(rt=rt, out=out)
+
+    want = MANIM["swap_group"]
+    assert want["d"][1] == -0.5  # the Group's centre by all its points: by anchors alone it is 1.5
+    s, ns, items = make()
+    call = _worded_call(refused(s), "Swap(g, d)", items, ns)
+    assert call == "Swap(Group(t, c), d)", call
+    ev, last = _evaluated(pld_ir, make(call)[0])
+    pts = ev.points("d", last)
+    np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), want["d"], atol=1e-6)
+
+
+def test_an_unordered_edit_inside_the_operand_gets_the_rule(windows_route):
+    """`g`'s member replaced, then `pair` read beside a replacement of a member of `h` that
+    no window orders against the read (the windows route: a solve orders it): `h`'s members
+    at the read are one linearization's, so the remedy for `g` substitutes no edit. It names
+    the undecided replacement and decides its order first."""
+    def make():
+        a = Square()
+        b = Circle()
+        q = Star()
+        w = Dot()
+        t = Triangle()
+        u = Square().shift(UP)
+        dot = Dot().shift(3 * RIGHT)
+        g = VGroup(a, b)
+        h = VGroup(q, w)
+        pair = Group(g, h)
+        rq = ReplacementTransform(q, u, run_time=2)
+        use = dot.animate.next_to(pair)
+        later = Parallel(rq, use, Hold())
+        return scene(pair, dot, timeline=Sequential(ReplacementTransform(a, t), later)), \
+            dict(g=g, h=h, pair=pair, rq=rq, use=use)
+
+    s, ns = make()
+    err = refused(s)
+    assert err.kind == "ordered" and err.owner is ns["g"] and err.root is ns["pair"], str(err)
+    assert _rule(err) == _decide(ns["rq"], ns["use"], ns["pair"]), str(err)
+
+
+def _decide(rq, use, root) -> str:
+    """The rule where one replacement's order against the item is undecided."""
+    return (f"the timeline's structure leaves the order of {it(rq)} against this {O._cls(use)} undecided, and what "
+            f"Manim holds in {made(root)} here depends on it: play it in a play of its own before this {O._cls(use)}, "
+            f"so that the order is decided, and then name {made(root)} as a refusal here states Manim holds it by then.")
+
+
+def _replaced_by_a_group(call=None, decided: bool = False):
+    """`g`'s `a` replaced by `h = VGroup(q, w)`, then `g` read beside a replacement of `q`
+    that no window orders against the read; `decided`: that replacement in a play of its own
+    before the read (`owners_manim.py`'s `decided`)."""
+    a = Square()
+    b = Circle()
+    q = Star()
+    w = Triangle()  # unfilled, as `a` is: a morph keeps one fill-to-stroke ratio
+    u = Square().shift(4 * RIGHT)
+    dot = Dot().shift(3 * DOWN)
+    h = VGroup(q, w)
+    g = VGroup(a, b)
+    ra = ReplacementTransform(a, h)
+    rq = ReplacementTransform(q, u, run_time=2)
+    use = _ev(call) if call else dot.animate.next_to(g)
+    later = Sequential(rq, use) if decided else Parallel(rq, use, Hold())
+    return (scene(g, dot, timeline=Sequential(ra, later)), keyed(a=a, b=b, q=q, w=w, u=u, dot=dot) | dict(g=g, h=h),
+            dict(ra=ra, rq=rq, use=use))
+
+
+def test_an_unordered_edit_inside_a_replacements_target_gets_the_rule(windows_route):
+    """The undecided replacement writes into `h`, which Manim's `g` holds only through the
+    earlier replacement's target, not in `g`'s authored family: the check reaches it there, so
+    the remedy substitutes no edit (the windows route: a solve orders it)."""
+    s, ns, items = _replaced_by_a_group()
+    err = refused(s)
+    assert err.kind == "ordered" and err.owner is ns["g"], str(err)
+    assert _rule(err) == _decide(items["rq"], items["use"], ns["g"]), str(err)
+
+
+def test_the_undecided_rule_followed_builds_and_reads_as_manims(pld_ir, windows_route):
+    """The rule as worded: the replacement in a play of its own before the read decides the
+    order; the refusal there then names Manim's members, and with them the read builds and
+    the dot ends where Manim's does (`owners_manim.py`'s `decided`)."""
+    s, ns, items = _replaced_by_a_group(decided=True)
+    err = refused(s)
+    assert err.kind == "ordered" and err.owner is ns["g"], str(err)
+    call = _worded_call(err, "dot.animate.next_to(g)", items, ns)
+    assert call == "dot.animate.next_to(VGroup(VGroup(u, w), b))", call
+    ev, last = _evaluated(pld_ir, _replaced_by_a_group(call, decided=True)[0])
+    pts = ev.points("dot", last)
+    np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), MANIM["decided"]["dot"], atol=1e-6)
+
+
+def test_a_swap_after_the_replacement_takes_the_new_group_and_moves_as_manims(pld_ir):
+    """`Swap` moves each operand to the next one's centre, so the group must hold Manim's
+    members in Manim's order: the remedy's new group, as worded, swaps with the dot and each
+    object ends where Manim's does (`owners_manim.py`'s `swap`)."""
+    def make(call=None):
+        p, r, t = Square(), Circle().shift(3 * RIGHT), Triangle().shift(2 * UP + 3 * LEFT)
+        g, d = VGroup(p, r), Dot()
+        rt = ReplacementTransform(p, t)
+        out = _ev(call) if call else Swap(g, d)
+        return scene(g, d, timeline=Sequential(rt, out)), keyed(p=p, r=r, t=t, d=d) | dict(g=g), dict(rt=rt, out=out)
+
+    s, ns, items = make()
+    call = _worded_call(refused(s), "Swap(g, d)", items, ns)
+    assert call == "Swap(VGroup(t, r), d)", call
+    ev, last = _evaluated(pld_ir, make(call)[0])
+    for k in ("t", "r", "d"):
+        pts = ev.points(k, last)
+        np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), MANIM["swap"][k], atol=1e-6)
+
+
+def test_two_owners_written_into_are_both_written_as_groups_and_end_off_screen_as_manims(pld_ir):
+    """`both`'s shape, each object on a line of its own: the group of two owners, each written
+    into, is written whole with both inside, so the remedy as worded meets no second refusal;
+    everything ends off, as in Manim (`owners_manim.py`'s `both`)."""
+    def make(call=None):
+        p = Square()
+        r = Circle()
+        q = Square()
+        w = Circle()
+        t = Triangle()
+        u = Star()
+        g, h = VGroup(p, r), VGroup(q, w)
+        pair = Group(g, h)
+        rt, ru = ReplacementTransform(p, t), ReplacementTransform(q, u)
+        out = _ev(call) if call else FadeOut(pair)
+        ns = keyed(p=p, r=r, q=q, w=w, t=t, u=u) | dict(g=g, h=h, pair=pair)
+        return scene(pair, timeline=Sequential(rt, ru, out)), ns, dict(rt=rt, ru=ru, out=out)
+
+    s, ns, items = make()
+    call = _worded_call(refused(s), "FadeOut(pair)", items, ns)
+    assert call == "FadeOut(Group(VGroup(t, r), VGroup(u, w)))", call  # each new group of its authored class
+    ev, last = _evaluated(pld_ir, make(call)[0])
+    assert {k: ev.visible(k, last) for k in MANIM["both"]} == MANIM["both"]
+
+
+def test_an_owner_emptied_by_the_replacement_is_a_new_empty_group_and_the_fade_keeps_its_time(pld_ir):
+    """Manim's replace takes `t` out of `h`, its one member: the remedy names a new empty
+    VGroup (Manim 0.20.1 plays a fade of one, `owners_manim.py`'s `empty_fade`), the play
+    keeps its time, and `t` stays on, as in Manim (`emptied`)."""
+    assert MANIM["empty_fade"] == {"raises": None}
+
+    def make(call=None):
+        p, r, t = Square(), Circle(), Triangle()
+        h = VGroup(t)  # each group on a line of its own, so the remedy can name it
+        g = VGroup(p, r)
+        rt = ReplacementTransform(p, t)
+        out = _ev(call) if call else FadeOut(h)
+        return scene(h, g, timeline=Sequential(rt, out)), keyed(p=p, r=r, t=t) | dict(h=h, g=g), dict(rt=rt, out=out)
+
+    s, ns, items = make()
+    call = _worded_call(refused(s), "FadeOut(h)", items, ns)
+    assert call == "FadeOut(VGroup())", call
+    ev, last = _evaluated(pld_ir, make(call)[0])
+    assert last == 60  # two one-second plays at 30 fps: the fade keeps its time
+    assert {k: ev.visible(k, last) for k in MANIM["emptied"]} == MANIM["emptied"]
+
+
+def test_both_made_on_shared_lines_gets_the_rule_and_no_object():
+    s, handles, items = MAKERS["both"]()
+    fix = _rule(refused(s))
+    assert fix.startswith(f"in place of {made(handles['pair'])}, name a new group of what Manim holds there by "
+                          "then, member by member in Manim's order: its members as authored, with the target of "
+                          f"{it(items['rt'])} in each source's place, likewise for each group inside it that Manim "
+                          "changed (objects here share a class and line, so they are not listed)"), fix
+
+
+def test_an_equation_whose_glyphs_share_a_line_gets_the_rule_and_no_object():
+    with using_measure_provider(FakeStructures()):
+        s, handles, items = MAKERS["equation"]()
+        err = refused(s)
+    fix = _rule(err)
+    assert fix.startswith(f"in place of {made(handles['eq'])}, name a new group of what Manim holds there by then, "
+                          f"member by member in Manim's order: its members as authored, with the target of "
+                          f"{it(items['rt'])} in each source's place"), fix
+
+
+def test_an_owner_that_draws_itself_gets_the_rule_led_by_its_restructure_which_followed_draws_manims(pld_ir):
+    """No group stands for a node that draws a shape of its own, so the remedy is the rule,
+    led by making it a VGroup led by a new shape. Followed (the step, then the concrete
+    remedy the restructured scene's refusal gives, as worded), the fade takes the square and
+    Manim's members off, as Manim's does (`owners_manim.py`'s `drawn`)."""
+    p, r, t = Square(), Circle(), Triangle()
+    g = Square().add(p, r)
+    rt = ReplacementTransform(p, t)
+    fix = _rule(refused(scene(g, timeline=Sequential(rt, FadeOut(g)))))
+    assert fix.startswith(f"first, where {made(g)} is made, make it a VGroup whose first member is a new Square "
+                          "with no members, followed by its members (the Square draws a shape of its own, which no "
+                          f"group of its members holds); then in place of {made(g)}, name a new group of what Manim "
+                          "holds there by then"), fix
+
+    def make(call=None):
+        sq = Square()  # the rule's new shape, on a line of its own
+        p, r, t = Square(), Circle(), Triangle()
+        g = VGroup(sq, p, r)  # the rule's first step
+        rt = ReplacementTransform(p, t)
+        out = _ev(call) if call else FadeOut(g)
+        return scene(g, timeline=Sequential(rt, out)), keyed(sq=sq, p=p, r=r, t=t) | dict(g=g), dict(rt=rt, out=out)
+
+    s, ns, items = make()
+    call = _worded_call(refused(s), "FadeOut(g)", items, ns)
+    assert call == "FadeOut(VGroup(sq, t, r))", call
+    ev, last = _evaluated(pld_ir, make(call)[0])
+    want = MANIM["drawn"]
+    assert {k: ev.visible(k, last) for k in ("sq", "p", "r", "t")} == {"sq": want["g"], "p": want["p"],
+                                                                         "r": want["r"], "t": want["t"]}
+
+
+def test_a_remove_gets_the_rule_and_followed_after_a_split_draws_manims(pld_ir):
+    """What Manim's `Scene.remove` takes off depends on its lists at that point, which the
+    table does not keep, so a Remove gets the rule. After `Remove(r)` split `g` on Manim's
+    lists, `Remove(g)` takes nothing off there: followed (the Remove dropped), `t` stays on,
+    as in Manim (`owners_manim.py`'s `remove_split`)."""
+    from palladion.animation import Remove
+
+    def make(drop: bool = False):
+        p, r, t = Square(), Circle(), Triangle()
+        g = VGroup(p, r)
+        steps = [ReplacementTransform(p, t), Remove(r)] + ([] if drop else [Remove(g)]) + [Wait(1)]
+        return scene(g, timeline=Sequential(*steps)), keyed(p=p, r=r, t=t) | dict(g=g)
+
+    s, ns = make()
+    err = refused(s)
+    assert type(err.item).__name__ == "Remove" and err.root is ns["g"], str(err)
+    fix = _rule(err)
+    assert fix.startswith(f"Manim's Scene.remove takes off {made(ns['g'])} only where its scene lists hold "
+                          f"{made(ns['g'])} itself (listed, or inside a listed entry), never members of it listed on "
+                          "their own"), fix
+    assert "where they do not, leave it out, and drop the Remove only where no argument remains" in fix, fix
+    ev, last = _evaluated(pld_ir, make(drop=True)[0])
+    assert {k: ev.visible(k, last) for k in MANIM["remove_split"]} == MANIM["remove_split"]
+
+
+def test_a_remove_of_a_split_group_beside_another_keeps_the_other_as_manims(pld_ir):
+    """`Remove(g, d)` after `Remove(r)` split `g`: Manim's lists hold none of `g`, and `d`
+    still goes off. The rule leaves `g` out and keeps `d` (`Remove(d)`): `t` stays on and `d`
+    goes off, as in Manim (`owners_manim.py`'s `remove_split_d`)."""
+    from palladion.animation import Remove
+
+    def make(call: str | None = None):
+        p = Square()
+        r = Circle()
+        t = Triangle()
+        d = Dot()
+        g = VGroup(p, r)
+        last = _ev(call) if call else Remove(g, d)
+        steps = [ReplacementTransform(p, t), Remove(r), last, Wait(1)]
+        return scene(g, d, timeline=Sequential(*steps)), keyed(p=p, r=r, t=t, d=d) | dict(g=g)
+
+    s, ns = make()
+    err = refused(s)
+    assert type(err.item).__name__ == "Remove", str(err)
+    fix = _rule(err)
+    assert fix.startswith(f"Manim's Scene.remove takes off {made(ns['g'])} only where its scene lists hold "
+                          f"{made(ns['g'])} itself"), fix
+    assert "keeping the Remove's other arguments; where they do not, leave it out, and drop the Remove only where " \
+           "no argument remains" in fix, fix
+    ev, last = _evaluated(pld_ir, make("Remove(d)")[0])
+    assert {k: ev.visible(k, last) for k in MANIM["remove_split_d"]} == MANIM["remove_split_d"]
+
+
+def test_a_fade_towards_a_second_owner_written_into_gets_the_rule():
+    """`FadeOut(g, target_position=h)` with both written into, each object on a line of its
+    own: one remedy for `g` would leave `h` as authored, so the item gets the rule, which
+    names the other object too."""
+    def make():
+        p = Square()
+        r = Circle()
+        q = Star()
+        w = Dot()
+        t = Triangle()
+        u = Square().shift(UP)
+        g = VGroup(p, r)
+        h = VGroup(q, w)
+        out = FadeOut(g, target_position=h)
+        return scene(g, h, timeline=Sequential(ReplacementTransform(p, t), ReplacementTransform(q, u), out)), \
+            dict(g=g, h=h, out=out)
+
+    s, ns = make()
+    err = refused(s)
+    assert err.kind == "ordered" and err.owner is ns["g"], str(err)
+    fix = _rule(err)
+    assert fix.startswith(f"in place of {made(ns['g'])}, name a new group of what Manim holds there by then"), fix
+    assert fix.endswith(f", and likewise in place of each other object this {O._cls(ns['out'])} names whose members "
+                        "Manim changed."), fix
+
+
+def test_an_owner_holding_a_member_twice_gets_the_rule():
+    """`g.insert(2, r)` holds `r` twice, as Manim's list does after the replacement (`[t, r,
+    r]`); a new group's `add` keeps one of each, so no new group rebuilds it: the rule."""
+    p = Square()
+    r = Circle()
+    t = Triangle()
+    g = VGroup(p, r)
+    g.insert(2, r)
+    err = refused(scene(g, timeline=Sequential(ReplacementTransform(p, t), FadeOut(g))))
+    assert err.kind == "ordered" and err.owner is g, str(err)
+    assert _rule(err).startswith(f"in place of {made(g)}, name a new group of what Manim holds there by then")
+
+
+def test_an_owner_of_a_local_group_class_gets_the_rule():
+    """A project's own `class VGroup(VGroup)` shares the SDK's name, not its class: no new
+    group of the SDK's rebuilds it, so the rule."""
+    LocalVGroup = type("VGroup", (VGroup,), {})
+    p = Square()
+    r = Circle()
+    t = Triangle()
+    g = LocalVGroup(p, r)
+    err = refused(scene(g, timeline=Sequential(ReplacementTransform(p, t), FadeOut(g))))
+    assert err.kind == "ordered" and err.owner is g, str(err)
+    assert _rule(err).startswith(f"in place of {made(g)}, name a new group of what Manim holds there by then")
+
+
+def test_the_fade_after_a_remove_of_a_wrapper_takes_the_remedy_as_worded(pld_ir):
+    """V5's `Remove` reaches a later use (`remove_wrapper_of_member`): Manim's `self.remove(
+    VGroup(a))` changes nothing, ReplacementTransform's clean-up writes `t` into `g`, and the
+    fade of `g` is refused with the facts and the remedy. Applied as worded, the fade takes
+    `t` and `b` off, as Manim's does."""
+    from palladion.animation import Remove
+
+    def make(call=None):
+        a, b, t = Square(), Dot(), Triangle()
+        g = VGroup(a, b)
+        rt = ReplacementTransform(a, t)
+        fade = _ev(call) if call else FadeOut(g)
+        s = scene(g, timeline=Sequential(Indicate(g), Remove(VGroup(a)), rt, fade))
+        return s, keyed(a=a, b=b, t=t) | dict(g=g), dict(rt=rt, fade=fade)
+
+    s, ns, items = make()
+    err = refused(s)
+    assert err.item is items["fade"] and err.owner is ns["g"] and err.kind == "ordered", str(err)
+    _facts_only(err)
+    assert "whose members Manim's clean-up changed before it starts (this build keeps them as authored)" in _facts(err)
+    call = _worded_call(err, "FadeOut(g)", items, ns)
+    assert call == "FadeOut(VGroup(t, b))", call
+    ev, last = _evaluated(pld_ir, make(call)[0])
+    assert {k: ev.visible(k, last) for k in ("b", "t")} == {"b": False, "t": False}
+
+
 # -- what the remedied scenes draw, against Manim's -----------------------------------------
 def _evaluated(pld_ir, s):
     from palladion.animation.tests.golden import Evaluated
@@ -551,7 +1076,7 @@ def test_a_remedied_scene_ends_with_manims_objects_on_screen(name, pld_ir):
 def test_a_remedied_read_places_the_dot_where_manim_does(pld_ir):
     """Manim's placement after the edge follows `[t, r]`; so does the remedy (the
     unremedied one follows `p`, 2 units lower)."""
-    s, _, _, _ = build_case("read_after", REFUSED["read_after"][3])
+    s, _, _, _ = build_case("read_after", _worded_case("read_after"))
     ev, last = _evaluated(pld_ir, s)
     pts = ev.points("d", last)
     centre = 0.5 * (pts.min(axis=0) + pts.max(axis=0))
@@ -559,7 +1084,7 @@ def test_a_remedied_read_places_the_dot_where_manim_does(pld_ir):
 
 
 def test_a_remedied_move_moves_what_manims_owner_holds(pld_ir):
-    s, _, _, _ = build_case("moved_after", REFUSED["moved_after"][3])
+    s, _, _, _ = build_case("moved_after", _worded_case("moved_after"))
     ev, last = _evaluated(pld_ir, s)
     for k in ("t", "r"):
         pts = ev.points(k, last)
@@ -2671,6 +3196,25 @@ def _top(case, label: str) -> str:
     return next(a["label"] for st, arg in case["steps"] if st == "play" for a in arg if holds(a))
 
 
+def _items_in(ns: dict) -> dict:
+    """The script's items, those inside its groups included, keyed by name or path."""
+    out, stack = {}, [(k, v) for k, v in ns.items() if not k.startswith("_")]
+    stack.append(("s.timeline", getattr(ns.get("s"), "timeline", None)))
+    while stack:
+        k, v = stack.pop()
+        if isinstance(v, (list, tuple)):
+            stack.extend((f"{k}[{i}]", x) for i, x in enumerate(v))
+            continue
+        if not isinstance(v, TL.Item) or any(v is x for x in out.values()):
+            continue
+        out[k] = v
+        for attr in ("items", "animations"):
+            got = getattr(v, attr, None)
+            if isinstance(got, (list, tuple)):  # a group's members (`items` is a method on some)
+                stack.extend((f"{k}.{attr}[{i}]", x) for i, x in enumerate(got))
+    return out
+
+
 def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Exception | None]:
     """Builds the script, satisfying each refusal's property by hand until it builds (an
     order: the play's items in a Sequential, the one the property has first leading; the
@@ -2679,7 +3223,7 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
     that the picture Manim draws reaches, or a step the model does not port), else None."""
     import linecache
 
-    met = []
+    met, worded = [], set()
     for _ in range(12):
         text, at_line = script.source()
         path.write_text(text)
@@ -2703,6 +3247,8 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             return ns, met, e
         assert err.site[0] == str(path) and err.item is not None, f"{name}: {err}"
         label = at_line[err.site[1]]
+        # a remedy applied as its concrete text words it ends this item's refusal
+        assert label not in worded or label in script.after, f"{name}: refused again after its remedy as worded: {err}"
         _no_source(str(err), *(k for k, v in ns.items() if not isinstance(v, type) and hasattr(v, "_submobjects")))
         if isinstance(err, O.ModelStopped) and err.kind == "unported":
             return ns, met, err  # a step the model does not port (a named limit: `BLOCKED`)
@@ -2734,7 +3280,14 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             continue
         assert err.kind == "ordered", f"{name}: no property satisfied by hand here: {err}"
         call = text.splitlines()[err.site[1] - 1].split(" = ", 1)[1]
-        fixed = _by_hand(call, err, ns)
+        fix = str(err).split(O.REMEDY, 1)[1]
+        if all(_CONCRETE.match(c + ".") for c in fix[:-1].split("; ")):  # the printed remedy, built as worded
+            names = {k: v for k, v in ns.items()
+                     if not k.startswith("_") and not isinstance(v, type) and hasattr(v, "_submobjects")}
+            fixed = _worded_call(err, call, _items_in(ns), names)
+            worded.add(label)
+        else:  # the rule: its property by hand
+            fixed = _by_hand(call, err, ns)
         # an item refused again after an earlier item's remedy changed what Manim's owner holds by its start
         assert script.fixed.get(label) != fixed or label in script.after, f"{name}: refused twice: {err}"
         script.fixed[label] = fixed
