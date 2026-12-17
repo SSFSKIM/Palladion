@@ -11,6 +11,7 @@
 #include "palladion/render/view3d/view.h"
 #include "../../view3d/tests/store.h"
 #include "shutter_order.h"
+#include "shutter_sink.h"
 
 namespace {
 
@@ -102,6 +103,7 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
       std::string why;
       ASSERT_TRUE(r.add_implementation(ink, &why)) << why;
       ASSERT_TRUE(r.prefer(ink.kind, cls, {ink.id}, &why)) << why;
+      ASSERT_NO_FATAL_FAILURE(shutter_sink::add(r, cls));
       const auto reg = r.freeze();
       auto preset = builtin_preset("preview", *reg);
       ASSERT_TRUE(preset);
@@ -169,6 +171,7 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
           EXPECT_EQ(q.readback, original.readback);
           EXPECT_EQ(q.stream, original.stream);
           EXPECT_LE(d.frameCharge(q), d.frameCharge(original));
+          ASSERT_NO_FATAL_FAILURE(shutter_sink::probe(ctx, *desc, cycle_ink, recycle));
           ASSERT_NO_FATAL_FAILURE(shutter_order::replay(*made.instance, ctx, cycle_ink, recycle));
           if (!cycle_ink || !recycle) continue;
           // A repeated screen element is two reads of one product, not
