@@ -127,7 +127,13 @@ Keep fidelity issues visible when picking shots:
   electron cloud in Python and samples its tables. [flask](flask/scene.py)
   bakes collisions and drives a trail from a segment pool, with a separate
   pass for the hit counter. Its chaotic simulation diverges between arm64
-  and x86-64; do not pool its pictures across architectures.
+  and x86-64; do not pool its pictures across architectures. The
+  hand-written He/CO₂ fade also accumulates rotation instead of resetting
+  from the initial group on every frame. C3's bake-admission comparison
+  against Manim CE 0.20.1 reported a 39.7 px discrepancy at frame 38 of
+  that fade. This port measures work, **not** visual parity. Replacing
+  the workaround changes the benchmark input; regenerate both packages
+  and frame-key streams before comparing new producer decisions.
 - [discs](discs/scene.py) uses unlit translucent surfaces, tubes for axes
   and projected strokes while the camera is stationary. No checkerboard;
   not a lighting reference. [formula](formula/scene.py) substitutes
