@@ -38,6 +38,7 @@ against `bake.Samples.stream`, in `bake._begin`)."""
 from __future__ import annotations
 
 import bisect
+import math
 import struct
 from dataclasses import dataclass, field
 
@@ -471,18 +472,21 @@ class Bindings:
         self.places = getattr(trace, "places", {})
         self.leaf: dict = {}  # id(leaf item) -> its BEGIN, INTERPOLATE and FINISH events, in order
         self._serials: dict = {}  # id(leaf item) -> those events' serials, in order (`version`'s bisection)
-        self._interpolates: dict = {}  # (id(leaf item), frame) -> its first frame interpolate there, `j` set (`_alpha_at`)
         self.body: dict = {}  # id(item) -> its BODY event
         self.top: dict = {}  # (play, path) -> {kind: event} of SETUP and CLEANUP
+        self._draws: list = []  # (frame, serial, count) of each DRAW, in order (`cut`)
+        self._end = None  # the END event's serial: the scene's last instant, past every draw
         self._producers: dict = {}
         for e in trace.events:
+            if e.kind == C.DRAW:
+                self._draws.append((e.frame, e.serial, e.count))
+            elif e.kind == C.END:
+                self._end = e.serial
             if e.anim is None:
                 continue
             if e.kind in (C.BEGIN, C.INTERPOLATE, C.FINISH):
                 self.leaf.setdefault(id(e.anim), []).append(e)
                 self._serials.setdefault(id(e.anim), []).append(e.serial)
-                if e.kind == C.INTERPOLATE and e.j is not None:
-                    self._interpolates.setdefault((id(e.anim), e.frame), e)
             elif e.kind == C.BODY:
                 self.body.setdefault(id(e.anim), e)
             elif e.kind in (C.SETUP, C.CLEANUP):
@@ -578,27 +582,34 @@ class Bindings:
         best = unmapped or max(absolute, key=lambda v: v.serial, default=Binding(BASE))
         return TrackBinding(best, tuple(added))
 
-    def _alpha_at(self, item, frame: int):
-        """`item`'s leaf interpolate at frame `frame` (the frame drawn after it), else None."""
-        return self._interpolates.get((id(item), frame))
+    def cut(self, at: int):
+        """The stream position frame `at`'s picture is taken at: the serial of the `DRAW` that covers
+        it (a frozen wait's covers its block), or the `END` past every draw (the scene's last
+        instant); None where neither is known."""
+        i = bisect.bisect_right(self._draws, (at, math.inf)) - 1
+        if i >= 0:
+            frame, serial, count = self._draws[i]
+            if at < frame + count:
+                return serial
+            if i + 1 < len(self._draws):
+                return None
+        return self._end if i >= 0 or not self._draws else None
 
     def _shown_clip(self, frames, clip, origin: str, at: int, node):
         """What frame `at` shows of one clip: `("active", Binding)`, `("ended", Binding)`, or None
-        before it."""
+        before it, its frames selecting it as the package's state does; each binding the clip's
+        last executed write before frame `at`'s picture (`cut`: a leaf's begin, or the
+        interpolation it holds, or its finish; a write of no length's event), unmapped where no
+        executed write is known by then."""
         if isinstance(frames, Exception):
             return ("active", Binding(UNMAPPED, clip))
         f0, f1 = frames
-        item = self.producer(clip, node)
-        if f0 <= at < f1:
-            e = self._alpha_at(item, at) if item is not None else None
-            if e is None:
-                return ("active", Binding(UNMAPPED, clip))
-            return ("active", Binding(LEAF, clip, item, e.item, e.path, e.alpha, e.frame, e.serial, e.kind))
-        if f1 <= at:
-            if item is None:
-                return ("ended", Binding(UNMAPPED, clip))
-            return ("ended", Binding(ZERO if f0 == f1 else END, clip, item))
-        return None
+        if at < f0:
+            return None
+        state = "active" if at < f1 else "ended"
+        cut = self.cut(at)
+        b = self.version(frames, clip, origin, cut, node) if cut is not None else None
+        return (state, b if b is not None else Binding(UNMAPPED, clip))
 
     def shown(self, clips, at: int, node=None) -> TrackBinding:
         """What the state of frame `at` selects on one track (`eval/captures.h`'s `ClipIndex::select`:

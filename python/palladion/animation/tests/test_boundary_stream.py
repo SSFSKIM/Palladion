@@ -1197,3 +1197,19 @@ def test_an_animations_copies_are_born_whatever_rides_them(traced):
         rate.animate(run_time=0.2).set_value(2.0), P.ReplacementTransform(a, b, run_time=0.2))))
     assert got.get("AnimationBuilder") == ["target_mobject", "target_copy", "starting_mobject"], got
     assert got.get("ReplacementTransform") == ["target_copy", "starting_mobject"], got
+
+
+def test_a_lagged_members_reads_are_bound_to_its_last_executed_write(pld_ir, executed):
+    """The second tracker of a LaggedStart (lag ratio 0.5) begins at the group's entry and is not interpolated until
+    its window opens, and no more after it closes: what a frame shows of it is its last executed write before the
+    frame's picture (its begin, a held interpolation), so every read agrees."""
+    x, t, t2 = P.ValueTracker(0.0), P.ValueTracker(1.0), P.ValueTracker(5.0)
+    _by(t2.get_value, x)
+    body = P.LaggedStart(t.animate(run_time=0.3).set_value(2.0), t2.animate(run_time=0.3).set_value(6.0),
+                         lag_ratio=0.5)
+    _forced_record(_manim_scene(x, t, t2, timeline=Sequential(Wait(0.2), body, Wait(0.2))))
+    bound = [b for r in executed["receipts"].out for b in r.bindings]
+    assert bound
+    bad = [b.text() for b in bound if not b.agrees or ledger.UNMAPPED in (b.bound.absolute.kind,
+                                                                          b.shown.absolute.kind)]
+    assert not bad, "\n".join(bad)
