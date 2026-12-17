@@ -87,9 +87,8 @@ class PaintOrderWarning(UserWarning):
 
 
 PAINT_ORDER_CASES = {
-    "group": "case group: the play's subject is a group it does not introduce",
-    "beside": "case beside: it adds back a subject in a play with other subjects",
-    "fresh": "case fresh: it introduces a new group",
+    "members": "case members: a subject holds members",
+    "adds": "case adds: the play adds or introduces a subject",
 }
 
 
@@ -612,7 +611,6 @@ class PresenceMixin:
         from palladion.core import Tracker
         from palladion.ir.diagnostics import DiagnosticError
         from palladion.mobject.animate import AnimationBuilder
-        from palladion.mobject.collection import Group
         from palladion.mobject.handle import Mobject
         from palladion.mobject.membership import members_now
         from palladion.morph.fade import FadeTransform
@@ -694,59 +692,88 @@ class PresenceMixin:
 
         def warn_order() -> None:
             """PLAY_PAINT_ORDER, once per play and case, where Manim's play may move subjects to the
-            top of its lists and the tree keeps them in place (a superset of Manim's moves): a
-            group subject of a non-introducer (`group`: Manim adds a group its lists do not hold
-            as itself, an animation group's, a FadeTransform's, several objects'); a re-add or an
-            introducer's set-up in a play with other subjects (`beside`: Manim adds the
-            non-introducers' subjects before any introducer's set-up); an introducer of a group
-            (`fresh`: its set-up adds the group, its members to the top)."""
+            top of its lists and the tree keeps them in place: structurally, a superset of Manim's
+            moves (C3's ruling). A play warns where, at any depth of its composition, a subject
+            holds members (`members`: a group, an owner with members, the Group Manim makes for an
+            animation group, a FadeTransform or several objects), or an animation adds or
+            introduces a subject (`adds`). Not a play whose one subject at any depth is a handle
+            with no members, in no group, whose node is a child of the root: the tree places it on
+            top where it comes on (`introduce`), as Manim's add does."""
             import warnings
 
             from palladion.ir.diagnostics import registry
+            from palladion.mobject.handle import family_nodes
 
             registry()[PaintOrderWarning.code]  # a registered code
 
-            def leaves(a) -> list:
-                return [x for m in a._played() for x in (leaves(m) if isinstance(m, AnimationGroup) else [m])]
+            def walk(x, out: list) -> list:
+                x = played(x)
+                if isinstance(x, (Sequential, Parallel)):
+                    for c in x.items:
+                        walk(c, out)
+                elif isinstance(x, AnimationGroup):
+                    out.append(x)
+                    for m in x._played():
+                        walk(m, out)
+                elif isinstance(x, Animation) and not isinstance(x, Narration) and not _no_play(x):
+                    out.append(x)
+                return out
 
-            def subject(a) -> list:
-                if isinstance(a, AnimationGroup):
-                    return [a.group] if a.group is not None else \
-                        [h for m in leaves(a) for h in getattr(m, "mobjects", ()) if isinstance(h, Mobject)]
-                return [h for h in a.mobjects if isinstance(h, Mobject)]
+            def held(h) -> bool:
+                return bool(list(h.submobjects))
+
+            def grouped(h) -> bool:
+                return any(ref() is not None for ref in getattr(h, "_parents", {}).values())
+
+            def name(h) -> str:
+                node = getattr(h, "node", None)
+                if node is not None:
+                    return _name(node)
+                return f"{type(h).__name__}({', '.join(_name(n) for n in family_nodes([h], 'PLAY_PAINT_ORDER'))})"
 
             for play in plays:
                 if isinstance(play, Narration) or play is None:
                     continue
-                tops = [a for a in tops_of(play) if isinstance(a, Animation) and not _no_play(a)
-                        and not isinstance(a, (Sequential, Parallel, Narration))
-                        and (isinstance(a, AnimationGroup) or manim(a))]
                 found: dict[str, tuple] = {}
-                with_subjects = [a for a in tops if subject(a)]
-                for a in tops:
-                    hs = subject(a)
-                    intro = not isinstance(a, AnimationGroup) and (flags(a)[0] or bool(of(a, "introduces")))
-                    if isinstance(a, (AnimationGroup, FadeTransform)) or len(hs) > 1 or \
-                            any(isinstance(h, Group) for h in hs):
-                        found.setdefault("fresh" if intro else "group", (a, []))[1].append((a, hs))
-                    if len(with_subjects) > 1 and (intro or id(a) in readds):
-                        found.setdefault("beside", (a, []))[1].append((a, hs))
-                for case in ("group", "beside", "fresh"):
+                subjects: dict[int, object] = {}
+                for a in walk(play, []):
+                    if isinstance(a, AnimationGroup):
+                        if a.group is not None:
+                            hs, made = [a.group], False
+                        else:  # Manim's subject: a Group of its members' subjects
+                            hs, made = [h for m in a._played() for h in getattr(m, "mobjects", ())
+                                        if isinstance(h, Mobject)], True
+                        adds = False
+                    else:
+                        hs = [h for h in getattr(a, "mobjects", ()) if isinstance(h, Mobject)]
+                        made = isinstance(a, FadeTransform) or len(hs) > 1
+                        adds = flags(a)[0] or bool(of(a, "introduces")) or bool(of(a, "introduces_at_end")) or \
+                            id(a) in readds
+                    subjects.update((id(h), h) for h in hs)
+                    members = hs if made else [h for h in hs if held(h)]
+                    if members:
+                        found.setdefault("members", (a, {}))[1].update((id(h), h) for h in members)
+                    if adds and hs:
+                        found.setdefault("adds", (a, {}))[1].update((id(h), h) for h in hs)
+                if "members" not in found and len(subjects) == 1:
+                    (h,) = subjects.values()
+                    node = getattr(h, "node", None)
+                    if not held(h) and not grouped(h) and node is not None and \
+                            (node.parent is None or node.parent is self.core.root):
+                        continue  # one handle the tree places on top where it comes on, as Manim's add does
+                for case in ("members", "adds"):
                     if case not in found:
                         continue
                     first, named = found[case]
-                    members: list = []
-                    for a, hs in named:
-                        for h in hs:
-                            got = [_name(n) for n in self._nodes_at(a, h)]
-                            members += got or [f"the members of {type(h).__name__}"]
-                    members = list(dict.fromkeys(members)) or [f"the members of {type(first).__name__}'s subject"]
+                    names = list(dict.fromkeys(name(h) for h in named.values()))
+                    one = len(names) == 1
                     file, line = first.site
                     warnings.warn_explicit(PaintOrderWarning(
                         f"{file}:{line}: PLAY_PAINT_ORDER: {type(first).__name__}: this build keeps "
-                        f"{', '.join(members)} at their place in the drawing order; Manim CE may move them to the "
-                        f"top here ({PAINT_ORDER_CASES[case]}). Where they overlap others at the same z_index, set "
-                        "z_index to fix the order."), PaintOrderWarning, file, line)
+                        f"{', '.join(names)} at {'its' if one else 'their'} place in the drawing order; Manim CE may "
+                        f"move {'it' if one else 'them'} to the top here ({PAINT_ORDER_CASES[case]}). Where "
+                        f"{'it overlaps' if one else 'they overlap'} others at the same z_index, set z_index to fix "
+                        "the order."), PaintOrderWarning, file, line)
 
         # (animation, its play, probe at its own start, plain, the handles its Manim subject holds, whether it
         # begins with its play)
@@ -886,16 +913,18 @@ class PresenceMixin:
             but one by a play under one frame (`_sub_frame`, the tree's as on trunk) where no other
             play acts on the family (C3's ruling: a later play of it is Manim's re-add)."""
             ids = {id(n) for n in nodes}
-            removers = {id(source[id(e)][0]): source[id(e)][0] for n in nodes for e in real.get(id(n), ())
-                        if e[0] == "out"}
+            removers = [source[id(e)][0] for n in nodes for e in real.get(id(n), ()) if e[0] == "out"]
             if not removers:
                 return False
-            if any(r not in sub_frame for r in removers):
+            if any(id(r) not in sub_frame for r in removers):
                 return True
-            return any(id(a2) not in removers and any(id(n) in ids for h2 in hs2 for top in self._nodes_at(a2, h2)
-                                                      for n in _subtree(top))
+            at = {root_play(r) for r in removers}  # the plays that hold the removals (C3: plays, not items)
+            if len(at) > 1:
+                return True
+            return any(root_play(a2) not in at and any(id(n) in ids for h2 in hs2 for top in self._nodes_at(a2, h2)
+                                                       for n in _subtree(top))
                        for a2, _, _, _, hs2, _ in asks) or \
-                any(id(source[id(e)][0]) not in removers for n in nodes for e in real.get(id(n), ()))
+                any(root_play(source[id(e)][0]) not in at for n in nodes for e in real.get(id(n), ()))
 
         def taken(h) -> bool:
             """Whether a scene.remove before the timeline took off `h` or a handle of its family."""
