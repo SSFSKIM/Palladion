@@ -5703,7 +5703,11 @@ void fused_retry(bool readback, bool terminal, bool root, bool fusion) {
           reads += use.access != W;
           writes += use.access != R;
         }
-        std::cout << " readback root=" << root << " fusion=" << fusion << " terminal=" << terminal << " attempt=" << attempt << " key=" << slot.key
+        // A delivery owner must distinguish carry-through from a new
+        // writer before record, even if the slot index changes.
+        EXPECT_EQ(site.last_segment >= 0, writes > 0);
+        std::cout << " readback root=" << root << " fusion=" << fusion << " terminal=" << terminal
+                  << " attempt=" << attempt << " key=" << slot.key << " slot=" << sl
                   << " carried=" << slot.carried << " last=" << site.last_segment
                   << " reads=" << reads << " writes=" << writes << " passes=" << u.graph.passes.size()
                   << " segments=" << u.graph.segments.size() << " reserved=" << u.reservation.total() << std::endl;
