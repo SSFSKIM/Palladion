@@ -1,0 +1,10 @@
+witness owner=2 direct=551255 U8=0 scheduled=551255
+witness owner=0 direct=5880000 U8=0 scheduled=5880000
+check passed
+reveal actors=3 ticks=23520000 openingReal=0 stored=0 pickVisits=7 switches=2 visible=3 spans=21 depth=8 visits=123 near=2 sums=4 steps=14 refused=0 replay=0 mass=6706873,16261872,551255 U8=3,5,0 mid8=2,6,0
+quarter actors=2 ticks=23520000 openingReal=0 stored=1 pickVisits=6 switches=2940000 visible=2 spans=1 depth=0 visits=6 near=1 sums=2 steps=12 refused=0 replay=0 mass=5880000,17640000 U8=0,8 mid8=0,8
+exactUlp actors=2 ticks=23520000 openingReal=0 stored=0 pickVisits=6 switches=1470000 visible=2 spans=1 depth=0 visits=6 near=1 sums=2 steps=16 refused=0 replay=0 mass=22785000,735000 U8=8,0 mid8=0,8
+drifting actors=3 ticks=23520000 openingReal=0 stored=2 pickVisits=9 switches=44032 visible=3 spans=47 depth=23 visits=326 near=20 sums=40 steps=294 refused=0 replay=0 mass=32768,32768,23454464 U8=0,0,8 mid8=0,0,8
+hidden actors=1024 ticks=32768 openingReal=0 stored=0 pickVisits=2049 switches=0 visible=1 spans=1 depth=0 visits=2049 near=0 sums=0 steps=0 refused=0 replay=0 mass=32768,0,0,0,0
+fan actors=1024 ticks=32768 openingReal=0 stored=16 pickVisits=2071 switches=17537 visible=1013 spans=147 depth=11 visits=16382 near=1553 sums=3106 steps=19141 refused=1 replay=33554432 mass=1,1,1,1,1
+random=4096 ticks=1061002 maxVisits=673 exact
