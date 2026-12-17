@@ -27,6 +27,11 @@ if [[ $1 = build ]]; then
     if [[ ${2:-} = many ]]; then flags+=(-DMANY); fi
     if [[ ${2:-} = block ]]; then flags+=(-DMANY -DBLOCK); fi
     if [[ ${2:-} = pair ]]; then flags+=(-DMANY -DPAIR); fi
+    if [[ ${2:-} = origin ]]; then
+        flags+=(-DMANY -DORIGIN)
+        test "$(git hash-object cpp/eval/src/frame_snapshot.cpp)" = 13563875271a19ec5909da3b99b7ef70dbfcb477
+        sed -n '74,99p' "$h" > "$TMPDIR/inverse.inc"
+    fi
     exec nice -n 18 c++ -std=c++20 -O3 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic "${flags[@]}" -I"$TMPDIR" "$d/bounds.cpp" -o "$TMPDIR/bounds"
 fi
 exec nice -n 18 "$TMPDIR/bounds" "$@"

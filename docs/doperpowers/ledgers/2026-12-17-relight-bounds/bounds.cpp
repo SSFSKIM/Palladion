@@ -26,6 +26,11 @@ struct Factor {
 #ifdef MANY
     V normal{},eye{};
     Material material{};
+#ifdef ORIGIN
+    V bary{},ray64{};
+    int pose=0,draw=0,triangle=0;
+    double z=0;
+#endif
 #ifdef PAIR
     V ray{};
 #endif
@@ -93,6 +98,13 @@ struct Pixel {
                         unsafe|=z<=0;
                         slot=int(factors.size());
                         factors.push_back(capture(face.draw->m,n,normalize(center)*(z>=0?-1.:1.)));
+#ifdef ORIGIN
+                        auto& a=factors.back();
+                        V q{dot(center,face.u),dot(center,face.v),dot(center,face.w)};
+                        a.bary=q/(q.x+q.y+q.z);a.z=z;
+                        a.pose=int(t);a.draw=face.draw->id-1;a.triangle=face.index;
+                        a.ray64=normalize(center)*(z>=0?-1.:1.);
+#endif
 #ifdef PAIR
                         auto& last=factors.back();
                         last.ray=last.eye;
