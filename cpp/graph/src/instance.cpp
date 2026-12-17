@@ -499,6 +499,11 @@ class Build {
     take_chains();
     if (std::string e = works(); !e.empty()) return fail(e);
     if (std::string e = units(); !e.empty()) return fail(e);
+    // Each chunk emitted of a pass over the bound at its finest chunk, per repetition (PassCut::over).
+    for (const Unit& u : I_.units)
+      for (const PassSite& s : u.passes)
+        I_.over_bound_chunks += s.kind == PassSite::Kind::Work && s.tmpl < I_.works[s.work].cuts.size() &&
+                                I_.works[s.work].cuts[s.tmpl].over;
     // A fresh instance keeps only the given demands of capacities it has: the caller learns Instance::demands.
     if (!carry_)
       std::erase_if(I_.demands, [&](const auto& d) {
@@ -621,9 +626,10 @@ class Build {
   // ---- The bound on one dispatch (exec.h, Cost and CutAxis; dispatch_ns) ----------------------------------------
 
   /// How each pass template of a sized work is cut: its axis and extent, its estimate's terms from the work's counts,
-  /// and the most units one chunk may hold within the bound. A compute dispatch above the bound at its finest chunk is
-  /// refused on apple_tile, by name; anything else the bound cannot hold (a render pass, or any pass on another class,
-  /// with no estimate or above it at its finest chunk) is reported (Instance::reports).
+  /// and the most units one chunk may hold within the bound. A pass above the bound at its finest chunk is cut at that
+  /// chunk, each one an over-bound chunk (PassCut::over), on every class, and reported by name (Instance::reports); a
+  /// compute pass above its class's hard ceiling (hard_dispatch_ns) is refused, by name. A pass with no estimate is
+  /// reported.
   std::string cut(Work& w) {
     const Fragment& f = *w.fragment;
     const std::string where = who(w.node) + ", implementation '" + w.implementation + "'";
@@ -733,11 +739,23 @@ class Build {
                                                                 : "chunk of " + std::to_string(units(1)) +
                                                                       (c.axis == PassCut::Axis::Rows ? " rows" : " units")) +
                                  ", above dispatch_ns " + std::to_string(bound_ps_ / 1000);
-        if (compute && cls_ == gpu::DeviceClass::AppleTile) {
-          if (!refusal_) refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), c.single(units(1)), bound_ps_};
-          return what + ": on apple_tile one dispatch is kept short (design 4.6), and this one cannot be";
+        // Above the hard ceiling no dispatch of the class may run: refused. Below it, one over-bound chunk per finest
+        // unit, counted where emitted (Instance::over_bound_chunks).
+        const std::uint64_t ceiling_ps =
+            std::min<std::uint64_t>(hard_dispatch_ns(cls_), std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
+        if (compute && ceiling_ps && c.single(units(1)) > ceiling_ps) {
+          if (!refusal_)
+            refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), c.single(units(1)), ceiling_ps};
+          return what + ", and above " + gpu::className(cls_) + "'s hard ceiling of " +
+                 std::to_string(ceiling_ps / 1000) +
+                 " ns (hard_dispatch_ns), which no dispatch there may pass: give the kind a finer cut axis (CutAxis)";
         }
-        I_.reports.push_back(what);
+        I_.reports.push_back("over-bound chunk: kind '" + ctx_.plan->nodes[w.node].shape.kind + "', node " +
+                             std::to_string(w.node) + ", implementation '" + w.implementation + "', pass " +
+                             std::to_string(t) + " '" + pt.name + "': " + std::to_string(units(1)) +
+                             (c.axis == PassCut::Axis::Rows ? " rows" : " units") + " a chunk, estimated at " +
+                             std::to_string(c.single(units(1)) / 1000) + " ns, above dispatch_ns " +
+                             std::to_string(bound_ps_ / 1000));
         continue;
       }
       std::uint64_t lo = 1, hi = steps;  // at(units(lo)) is within the bound
@@ -3938,6 +3956,11 @@ std::string Instance::print() const {
               o += std::string(" cost{") +
                    (s.provenance == Cost::Provenance::Calibrated ? "calibrated" : "provisional") + ", " +
                    std::to_string(s.units) + " units" + (s.cost_note.empty() ? "" : ", " + s.cost_note) + "}";
+            // A chunk over dispatch_ns at its finest (PassCut::over): its estimate against the bound.
+            if (s.kind == PassSite::Kind::Work && s.work < works.size() && s.tmpl < works[s.work].cuts.size() &&
+                works[s.work].cuts[s.tmpl].over)
+              o += " over-bound{" + std::to_string(s.units) + " units, " + std::to_string(s.estimate_ps / 1000) +
+                   " ns > " + std::to_string(dispatch_bound_ps / 1000) + " ns}";
           }
           o += "\n";
         }
@@ -3970,6 +3993,7 @@ std::string Instance::print() const {
     for (std::uint32_t c : chains) o += " " + std::to_string(c);
     o += "\n";
   }
+  if (over_bound_chunks) o += "over-bound chunks " + std::to_string(over_bound_chunks) + "\n";
   for (const std::string& r : reports) o += "report " + r + "\n";
   return o;
 }
