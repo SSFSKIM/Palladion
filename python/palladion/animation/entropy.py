@@ -67,10 +67,10 @@ Known limits, none caught before either:
   before a later run moves that run's draws, and an updater appended to a running group changes
   the group's key;
 - Manim's frame clock, its boundary passes: on a non-static wait's first frame and at a
-  play's end, a handle updating alone has its adjacent passes' calls (both at dt 0) made as
-  one call; an updater added on another object interleaves them, so the handle's draws on
-  those frames can move (keeping each pass's call apart would change the grouping a call's
-  binding holds);
+  play's end, a handle updating alone has its adjacent passes' calls (both at dt 0) draw
+  from one stream in turn, as one run of calls at one place (each pass's visit its own
+  builder call, `bake._Loop._calls`); an updater added on another object interleaves them,
+  so the handle's draws on those frames can move;
 - a set `lock_dir` written with `..` through a symbolic link: the key collapses the `..` as
   written, the lock reader follows the link, so it can share a stream with another lock
   directory's scene;
@@ -104,8 +104,10 @@ def stream(key: tuple, ordinal: int, n: int) -> bytes:
     return hashlib.shake_256(head + _SEP + ordinal.to_bytes(8, "little")).digest(n)
 
 
-class _Key:
-    """A thread's open baked call: its key and the ordinal of its next draw."""
+class Draws:
+    """A stream's key and the ordinal of its next draw: a thread's open baked call's. Handed to
+    `serving` again, it goes on from its next draw (`bake._Loop._calls`: the visits of one run of
+    calls at one place, which take one stream, as when one builder call made the run)."""
 
     __slots__ = ("key", "drawn")
 
@@ -118,7 +120,7 @@ class _Key:
         return got
 
 
-_THREAD = threading.local()  # .open: the thread's _Key while a baked call runs
+_THREAD = threading.local()  # .open: the thread's `Draws` while a baked call runs
 _LOCK = threading.Lock()
 _USERS = [0]  # the baked calls open in any thread: the patches are in force while it is above 0
 
@@ -234,10 +236,10 @@ def _restore() -> None:
 
 
 @contextlib.contextmanager
-def serving(key: tuple):
+def serving(key):
     """Serves this thread's OS-entropy draws from `key`'s stream while it is open (one baked
-    call). The patches are put in force by the first call open in any thread and restored by
-    the last, on every exit."""
+    call): a key's from its first draw, a `Draws`'s from its next. The patches are put in force
+    by the first call open in any thread and restored by the last, on every exit."""
     if getattr(_THREAD, "open", None) is not None:
         raise RuntimeError("internal: a baked call's entropy inside another's")
     counted = False
@@ -247,7 +249,7 @@ def serving(key: tuple):
                 _install()
             _USERS[0] += 1
             counted = True
-        _THREAD.open = _Key(key)
+        _THREAD.open = key if isinstance(key, Draws) else Draws(key)
         yield
     finally:
         _THREAD.open = None

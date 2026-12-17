@@ -1539,7 +1539,7 @@ class Builder:
         self.calls_made = 0
         self.steps_made = 0
 
-    def call(self, handle, steps, frame: int, place=None, at=None) -> dict:
+    def call(self, handle, steps, frame: int, place=None, at=None, draws=None) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
         `handle` itself (M1's section 4.1: its own class, members and Python state), with the
         SDK's primitives journalling into one call context (`callform.Call`), and returns
@@ -1547,7 +1547,9 @@ class Builder:
         names the updater whose step made each value. `place` names the call among its frame's
         (the loop's: the run, its calls' keys and their side), for the entropy stream's key;
         by default the updaters' names. `at` is the key's frame part (the loop's: the frame less
-        the run's first frame), by default `frame`."""
+        the run's first frame), by default `frame`. `draws` (the loop's: one per run of calls at
+        one place, `[None]` until its first call) holds the stream the first call keyed
+        (`entropy.Draws`), which each later call of it goes on drawing from."""
         who = [None]
         if place is None:
             place = ("call", tuple(_updater_name(fn) for fn, _ in steps))
@@ -1557,7 +1559,12 @@ class Builder:
         whole = self.watch is None or not self.per_frame
         if not whole:
             self.frame_calls.extend(fn for fn, _ in steps)
-        key = self._key(frame, place, frame if at is None else at)
+        if draws is not None and draws[0] is not None:
+            key = draws[0]
+        else:
+            key = entropy.Draws(self._key(frame, place, frame if at is None else at))
+            if draws is not None:
+                draws[0] = key
         self._reasons()
         hook = self.step_hook
         touched = self.step_changes = [] if hook is not None else None
@@ -3501,7 +3508,15 @@ class _Loop:
                 while j + n < len(calls) and calls[j + n][0] is run and calls[j + n][1].bound is c.bound \
                         and at(calls[j + n][1]) == at(c):
                     n += 1
-                base = (c, j + n)
+                # the run's place in the entropy stream's key (`Builder._key`): the run, its calls' keys and
+                # their side. The side: the frame's side of its instants, or, for a call an item makes at the
+                # instant (an attachment's), "body" alone: the item's root child index orders the calls (`at`),
+                # and an item inserted before it would move it; the occurrence keeps two such calls at one place
+                # apart. Its visits draw from the one stream in turn, as when one builder call made the run
+                # (`entropy.Draws`)
+                where = at(c)
+                tag = "body" if isinstance(where, tuple) and where[0] == "body" else repr(where)
+                base = (c, j + n, self.place[id(run)] + (tuple(repr(x[1].key) for x in calls[j:j + n]), tag), [None])
             group = [c]
             # one call of the builder per visit under Manim's clock (`calls.VISIT`: one `Mobject.update`
             # of one object, its updaters in list order), never across an event between two visits; on
@@ -3534,19 +3549,12 @@ class _Loop:
             # the key's frame part: the call's frame less its run's first frame, both solved on the
             # frame grid (whole frames: no rounding of the bake's own), so a play or a wait before
             # the run moves none of its draws
-            # the place's side: the frame's side of its instants, or, for a call an item makes at
-            # the instant (an attachment's), "body" alone: the item's root child index orders the
-            # calls (`at`), and an item inserted before it would move it; the occurrence keeps
-            # two such calls at one place apart
-            where = at(c)
-            tag = "body" if isinstance(where, tuple) and where[0] == "body" else repr(where)
             if self.receipts is not None:
                 self.receipts.dispatch(group, k, run.entries)
                 self.builder.step_hook = self._step
             try:
-                writes = self.builder.call(run.handle, steps, k,
-                                           self.place[id(run)] + (tuple(repr(g.key) for g in group), tag),
-                                           k - self.frames[index[id(run)]][0])
+                writes = self.builder.call(run.handle, steps, k, base[2], k - self.frames[index[id(run)]][0],
+                                           draws=base[3])
             finally:
                 if self.receipts is not None:
                     self.builder.step_hook = None

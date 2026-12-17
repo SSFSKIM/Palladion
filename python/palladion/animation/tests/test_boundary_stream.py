@@ -1281,13 +1281,13 @@ def test_a_visit_split_over_two_builder_calls_publishes_nothing(pld_ir, monkeypa
     x.add_updater(lambda m, dt: m.set_value(2.0))
     real, done = bake.Builder.call, [False]
 
-    def split(self, handle, steps, frame, place=None, at=None):
+    def split(self, handle, steps, frame, place=None, at=None, draws=None):
         if len(steps) < 2 or done[0]:
-            return real(self, handle, steps, frame, place, at)
+            return real(self, handle, steps, frame, place, at, draws)
         done[0] = True
         writes, changes = {}, []
         for st in steps:
-            writes.update(real(self, handle, [st], frame, place, at))
+            writes.update(real(self, handle, [st], frame, place, at, draws))
             changes.extend(self.step_changes or [])
         self.step_changes = changes
         return writes
@@ -1295,6 +1295,46 @@ def test_a_visit_split_over_two_builder_calls_publishes_nothing(pld_ir, monkeypa
     monkeypatch.setattr(bake.Builder, "call", split)
     _refused_and_unpublished(_manim_scene(x, timeline=Sequential(Wait(0.2))),
                              r"ran in the builder's call \d+, and the stream's visit \d+ is one `Mobject.update`")
+
+
+def _entropy_at_a_boundary(play: bool):
+    """A lone dt updater on a dot drawing its x from a generator made with no seed (`entropy`'s served stream), on a
+    live wait (its entry and its first frame's calls, both at dt 0, on one frame); with `play`, after a 0.2 s shift of
+    another dot (the play's after-loop call and the wait's entry on one frame). Its lock directory is fixed beside
+    this file, so its key is the same wherever the scene is built (`bake.scene_seed`)."""
+    d, o = P.Dot(), P.Dot()
+    d.node.key, o.node.key = "d", "o"
+
+    def jitter(m, dt):
+        m.set_x(float(np.random.default_rng().random()))
+
+    d.add_updater(jitter)
+    tl = ([o.animate(run_time=0.2).shift(np.array([1.0, 0.0, 0.0]))] if play else []) + [Wait(0.3)]
+    s = Scene(fps=10, frame_clock="manim")
+    s.add(d, o)
+    s.timeline = Sequential(*tl)
+    s.lock_dir = Path(__file__).with_name("boundary_entropy.lock")
+    return s
+
+
+# the dot's x at each frame as the integrated baseline 49b4afe95 draws it (each float's little-endian bits), recorded
+# once there from `_entropy_at_a_boundary` built the same way, the lock directory at this file's place
+BASELINE_DRAWS = {False: ("6ce9669563d4cd3f", "fba57d1daa52ed3f", "662b679e0369d63f", "a8b1550f05fab23f"),
+                  True: ("fe1633139f95e13f", "fba57d1daa52ed3f", "672bfd30d460e83f", "a8b1550f05fab23f",
+                         "0cc7336d84c0d33f", "d5894a5d8f14e53f")}
+
+
+@pytest.mark.parametrize("on", [False, True], ids=["switch off", "switch on"])
+@pytest.mark.parametrize("play", [False, True], ids=["a live wait", "a play then a live wait"])
+def test_the_draws_at_a_boundary_are_the_baselines(pld_ir, monkeypatch, play, on):
+    """The two visits of one run of calls at one place (a live wait's entry and first frame; a play's after-loop call
+    and the next wait's entry) draw from the run's one stream in turn, as the baseline's one builder call did: every
+    frame's draw, the boundary's first, is 49b4afe95's bit for bit, with the switch on as off (round 4)."""
+    monkeypatch.setattr(ledger, "_SELF_CHECK", on)
+    got = _forced_record(_entropy_at_a_boundary(play))
+    (track,) = [t for t in got.tracks if t.prop == "translation"]
+    xs = tuple(_bits(np.ravel(np.asarray(v, dtype=float))[0]).hex() for v in track.values)
+    assert xs == BASELINE_DRAWS[play], xs
 
 
 def _capture(monkeypatch):
