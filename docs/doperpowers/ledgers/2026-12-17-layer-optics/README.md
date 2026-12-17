@@ -152,3 +152,51 @@ certificate. Revisit the root only when due. Do not multiply by a
 repetition count: a value reused for many time positions is still
 added once per position in the original order. Per-ray work includes
 one cache initialization; counts exclude allocator and clock cost.
+
+### Results for the moving gap and the ghost at 299325c8b
+
+[Observations](events.txt). Run jobs `build`, `tilt` and `miss`
+(expected exit 1), `frontier`, `ghost`. Earlier 009453e7c deferred
+before compiling because the host was linking.
+
+- The affine gap graph reached 4,281 states in 24 levels, built once:
+  73,518 map comparisons plus 50,524 lower-bound tests. 262,272 B graph
+  capacity and 27,952 B per lane, including two fronts of width 560.
+  Three versions × 288 queries: 777,474 state visits **each way**, plus
+  91,452 word scans and mask initialization, vs 3,836,442 full-tree
+  visits. Linear bits matched all 864. The 32-state refusal paid 171
+  comparisons, then 376,258 full tree visits for its 54 checked rays.
+  The method saves setup and lane bytes on moving gaps, not visits
+  against the earlier value cache. Prefer the simpler cache for the
+  symmetric stack. Neither is a general win over the 1e−7 cutoff.
+- **Do not identify almost-parallel with parallel.** At slopes .0002–.001
+  the aligned model was wrong on only 7/288 packed values, but its worst
+  error was 117.71 RGB RMS codes and adjacent RMS 7.14. Ten times that
+  slope: 73 wrong, peak 198.98. The zero-slope formulation differed
+  by at most 4.19e−14 linear RMS on the 18 checks. A second tilt study
+  below targets an actual alternative rather than a tolerance.
+- `ghost` visits the same canonical positions as a fresh solve. All
+  **1,179,648** individual 2,048-step samples across the two tracks
+  matched bitwise, as did the accumulated sums and packed results.
+  At 8 and 64 steps compare exact sums. Omitting the front-source
+  expiration caused a stale hit at frame 0 site 0 step 53.
+
+| Thin source, 288 exposures | Re-evaluations | Cache reads | Threshold tests | Packed RMS / adjacent RMS vs 8,191 |
+|---|---:|---:|---:|---:|
+| Fresh 8 | 365,352 | 140,178 | 0 | 64.51 / 60.10 |
+| Event 8 | 290,792 | 209,500 | 468,300 | same |
+| Fresh 64 | 2,923,982 | 1,122,100 | 0 | 27.60 / 38.88 |
+| Event 64 | 905,494 | 827,166 | 1,412,970 | same |
+| Fresh 2,048 | 93,566,584 | 35,907,066 | 0 | .646 / .931 |
+| Event 2,048 | 1,269,380 | 1,203,578 | 1,983,636 | same |
+| Event 8,191 | 1,279,161 | 1,214,050 | 1,998,451 | comparison only |
+
+**Use events as a high-rate reference candidate, not a shortcut at
+eight steps.** Event 8 still revisits every root. Event 2,048 calls
+31,988 roots instead of 589,824; it still accumulates every exposure
+step. The shared graph uses 12,288 B and the event record array 13,536 B
+per working ray. The broad source still gave 14.78 packed RMS at eight
+steps but only 1.19 at 64. The 8,191 grid uses the event algorithm,
+not a second fresh check; even the 2,048/8,191 comparison changes
+190/288 packed values on the thin track. No convergence claim for
+arbitrary exposure or motion.
