@@ -65,6 +65,13 @@ full replay. Accept only if both ends round to the same RGB word;
 otherwise use the complete ordered replay. A disabled-bound comparison
 reports wrong pixels from just rounding the affine prediction.
 
+One detail matters if reusing the interval code: the sRGB branches
+at .0031308 have a tiny downward jump. Both sides encode to about
+10.31 on this scale and round to **10**. Thus the final encoded
+**byte** is monotone, but endpoint values with the probe's 1e−7
+padding are not a general enclosure of *unquantized* sRGB. Include
+both one-sided limits on a crossing if bounding real-valued codes.
+
 ## First pass
 
 [Independent boxes](bounds.txt) at `0b8072107`: build then `bounds`
@@ -221,8 +228,9 @@ Keep all earlier refusals, even those this argument doesn't require.
 
 [Results](ramp.txt). Both checked methods agreed with full replay
 on all nine sets. **Matching endpoint bytes alone is unsafe** even
-on the intensity ramp. It missed two fine stops at f51 and six at
-f83, and one broad stop on each. The f17 crop didn't expose this.
+on the intensity ramp. It missed two pixel-stop pairs on the fine
+ramp at f51 and six at f83, and one on each broad ramp. The f17
+crop didn't expose this.
 
 For the f17 fine ramp, 3,338 active pixels:
 
