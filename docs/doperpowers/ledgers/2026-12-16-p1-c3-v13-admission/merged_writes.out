@@ -1,0 +1,63 @@
+CE 0.20.1. Forced-bake updater_calls.json, A 8dd36eda2 vs M1b d9376aa4b.
+Zero-based case index, generator row, drawn frames F, CE callbacks C,
+merged frames k and calls by frame 0 through F (terminal, not drawn).
+The sixteen newly admitted rows of the 47-case test_bake_frame_clock
+table, not the 11 independent explicit Wait holds. These are not 16
+additional unforced builds; ad14.out reports ordinary admission.
+
+  i  row    F     C       k   calls at each instant
+  2    2   27    38     0,6   6 6 6 6 6 6 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+  5    3   18    33     0,6   4 4 4 4 4 4 2 0 0 0 0 0 1 1 1 1 1 1 1
+  6    4    6    11       -   3 3 3 2 0 0 0
+  7    4    6    11       3   3 3 3 2 0 0 0
+  8    4    6    20       -   4 4 4 5 1 1 1
+  9    4    6    19       3   4 4 4 4 1 1 1
+ 27    7    9    26       3   2 2 2 2 0 0 12 2 2 2
+ 35   10    6    31       3   6 6 6 7 2 2 2
+ 36   10    6    48       3   9 9 9 12 3 3 3
+ 39   10    6    34       3   8 8 8 4 2 2 2
+ 40   10    6    30       3   6 6 6 6 2 2 2
+ 41   10    6    46       3   9 9 9 10 3 3 3
+ 42   11   12    24      9*   2 1 1 4 3 3 3 3 3 1 0 0 0
+ 43   11   12    30       -   2 1 1 4 3 3 3 3 3 4 1 1 1
+ 45   12    9    27       3   2 2 2 7 4 4 3 1 1 1
+ 46   12    9    24       -   2 2 2 4 1 1 6 2 2 2
+
+452 calls, 150 drawn frames. Eleven cases touch a merged edge. The
+columns use bake._Loop._edges: two or more plays begin or end there,
+and some step writes a node under one of those edges. A private
+copy's node is counted against its original. *42 has two edges at
+9, but the call there touches neither one's channels. Case 27 is the
+two-level suspended holder. Its two after-loop calls at frame 3 land
+before the holder's shift begins. At 6, twelve calls: three on finish,
+two after-loop, three at the body's resume, two on wait entry and two
+on the wait's first frame.
+Calls (ordered frame, updater, dt bits) match test_bake_frame_clock;
+every drawn value matches test_bake_parity, including the two forked
+numbers read through observers. The full drawn record and the roles,
+dt and order of each call are in tests/parity/goldens/updater_calls.json.
+
+The exception uses identity: each play touching that subject at the
+join must have a begin or finish in the ordered execution stream.
+Identical syntax on a different object is not evidence. Restoring a
+plain fade's captured value is not executing its begin or finish.
+
+Additional unforced controls, 10 fps. merged_writes.py records each
+case in merged_writes.jsonl with updater_calls.py's columns.
+Baseline 6badb7d17 rejects all three (also when forced): a's hold
+for the two shifts, live-object for the external writer.
+                      CE calls   6badb7d17   c88ac8b3f       8dd36eda2
+control    manim            19   hold        build           build
+blocked    manim            23   hold        build           merged at 2
+blocked    exact                 hold        two writers     merged at 2
+external   both clocks       8   live        build           merged at 0
+
+Control: all 19 calls agree in frame, updater name and dt. All 15
+columns on all three dots agree over the eight draws (max delta
+2.23e-16). In blocked the second dot's later Indicate leaves its
+identical shift outside the execution stream. Both dots take the
+wait's final update at frame 2: the second dot stops the build.
+In external, the second dot is being faded while a third rotates.
+The first dot writes to the second. The fade's snapshot is not a
+proof of evaluation order. In neither refusal is a right build
+lost relative to main.
