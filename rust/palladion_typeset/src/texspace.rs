@@ -17,7 +17,7 @@
 //! as TeX would, and returns per-offset decisions the emitter applies: a class override
 //! for an atom, the total width (explicit + TeX's automatic spacing) of an explicit
 //! space, or the space Typst omits next to an Inner atom.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use mitex_parser::syntax::{SyntaxElement as El, SyntaxKind as K, SyntaxNode};
 use typst::utils::default_math_class;
@@ -89,6 +89,182 @@ impl Style {
             Style::SS => 1.472241,
         }
     }
+    /// The style's size against the text size (cmr7 and cmr5 against cmr10; Palladion
+    /// Math's script scale-downs): a length of the text font in em of the style's size is
+    /// its em at the text size divided by this.
+    fn size(self) -> f64 {
+        match self {
+            Style::D | Style::T => 1.0,
+            Style::S => 0.7,
+            Style::SS => 0.5,
+        }
+    }
+}
+
+/// A TeX length as `\kern` and `\mkern` read it from the text after them (The TeXbook,
+/// chapter 24): signs, a decimal number (`.` or `,` its point), optional spaces, a unit
+/// (`mu` for `\mkern`, else TeX's units with em and ex of cmr10), and the one optional
+/// space after a unit, which in the source is a run of white space. The value, in points
+/// (mu for `mu`), the bytes read, and whether the unit is the font's (em, ex).
+pub(crate) fn scan_length(s: &str, mu: bool) -> Option<(f64, usize, bool)> {
+    let b = s.as_bytes();
+    let space = |i: usize| i < b.len() && b[i].is_ascii_whitespace();
+    let mut i = 0;
+    let mut neg = false;
+    loop {
+        while space(i) {
+            i += 1;
+        }
+        match b.get(i) {
+            Some(b'+') => i += 1,
+            Some(b'-') => {
+                neg = !neg;
+                i += 1
+            }
+            _ => break,
+        }
+    }
+    let n0 = i;
+    while i < b.len() && (b[i].is_ascii_digit() || matches!(b[i], b'.' | b',')) {
+        i += 1;
+    }
+    let num = s[n0..i].replace(',', ".");
+    if !num.bytes().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let v: f64 = num.parse().ok()?;
+    while space(i) {
+        i += 1;
+    }
+    let unit = s.get(i..i + 2)?.to_ascii_lowercase();
+    let per = if mu {
+        if unit != "mu" {
+            return None;
+        }
+        1.0
+    } else {
+        crate::textmode::dimen_pt(&format!("1{unit}"))?
+    };
+    i += 2;
+    while space(i) {
+        i += 1;
+    }
+    Some((if neg { -v } else { v } * per, i, matches!(unit.as_str(), "em" | "ex")))
+}
+
+/// The text after `el` that a command may read as its value: the white space, words and
+/// commas that follow it (into a run of text), as one string and the offset it starts at.
+fn text_after(el: &El) -> (String, u32) {
+    let start: u32 = el.text_range().end().into();
+    let mut s = String::new();
+    let mut sib = el.next_sibling_or_token();
+    'outer: while let Some(e) = sib {
+        let mut last = false;
+        let leaves: Vec<mitex_parser::syntax::SyntaxToken> = match &e {
+            El::Token(t) => vec![t.clone()],
+            El::Node(n) if n.kind() == K::ItemText => n.descendants_with_tokens().filter_map(|x| x.into_token()).collect(),
+            // a run of text that is a script's nucleus (`\kern1em b^2`): its base, then stop
+            El::Node(n) if n.kind() == K::ItemAttachComponent => {
+                last = true;
+                match n.first_child().filter(|a| a.kind() == K::ClauseArgument) {
+                    Some(a) => a.descendants_with_tokens().filter_map(|x| x.into_token()).collect(),
+                    None => break,
+                }
+            }
+            El::Node(_) => break,
+        };
+        for t in leaves {
+            if !matches!(t.kind(), K::TokenWhiteSpace | K::TokenLineBreak | K::TokenWord | K::TokenComma) {
+                break 'outer;
+            }
+            s.push_str(t.text());
+        }
+        if last {
+            break;
+        }
+        sib = e.next_sibling_or_token();
+    }
+    (s, start)
+}
+
+/// amsmath's `\\[len]` or `\\*[len]` after a row break: the range of the `*` and the
+/// brackets, and the length in em (NaN when the brackets hold no length the library reads);
+/// None when neither follows. amsmath reads them only right after the command
+/// (`\new@ifnextchar`): after a space a bracket is the next row's text, as LaTeX draws it.
+fn row_skip(el: &El) -> Option<((u32, u32), f64)> {
+    let mut sib = el.next_sibling_or_token();
+    let mut from = None;
+    let mut inner = String::new();
+    let mut open = false;
+    while let Some(e) = sib {
+        let at: u32 = e.text_range().start().into();
+        match e.kind() {
+            K::TokenAsterisk if !open && from.is_none() => from = Some(at),
+            K::ItemBracket if !open => {
+                let t = e.as_node()?.text().to_string();
+                inner = t.trim_start_matches('[').trim_end_matches(']').to_string();
+                return Some(((from.unwrap_or(at), e.text_range().end().into()), length_em(&inner)));
+            }
+            K::TokenLBracket if !open => {
+                from.get_or_insert(at);
+                open = true;
+            }
+            K::TokenRBracket if open => return Some(((from?, e.text_range().end().into()), length_em(&inner))),
+            _ if open => inner.push_str(&e.to_string()),
+            _ => break,
+        }
+        sib = e.next_sibling_or_token();
+    }
+    // `\\*` alone: the star is read, no skip
+    from.filter(|_| !open).map(|a| ((a, a + 1), 0.0))
+}
+
+/// Whether a script's base argument is a braced group that TeX sets as one box: a group
+/// (through groups that hold only a group) that is not empty and not a lone ordinary atom
+/// (TeX unpacks only that, §1186).
+fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
+    let solid = |n: &SyntaxNode| -> Vec<El> {
+        n.children_with_tokens()
+            .filter(|c| !c.kind().is_trivia() && !matches!(c.kind(), K::TokenLBrace | K::TokenRBrace))
+            .collect()
+    };
+    let [El::Node(g)] = &solid(base)[..] else { return false };
+    if g.kind() != K::ItemCurly {
+        return false;
+    }
+    let mut inner = solid(g);
+    while let [El::Node(n)] = &inner[..] {
+        if n.kind() != K::ItemCurly {
+            break;
+        }
+        inner = solid(&n.clone());
+    }
+    match &inner[..] {
+        [] => false,
+        [one] => {
+            let chars: Vec<char> = one.to_string().chars().filter(|c| !c.is_whitespace()).collect();
+            match one.kind() {
+                K::TokenWord | K::ItemText => chars.len() != 1 || char_class(chars[0]) != TC::Ord,
+                K::ItemCmd => {
+                    let Some(n) = one.as_node() else { return false };
+                    let has_args = n.children().any(|x| x.kind() == K::ClauseArgument);
+                    let name = cmd_name(n).unwrap_or_default();
+                    cmd_class(&name, if has_args { None } else { sym_char(&name) }) != TC::Ord
+                }
+                K::ItemAttachComponent => true,
+                K::TokenCommandSym => {
+                    let name = one.to_string().trim_start_matches('\\').to_string();
+                    cmd_class(&name, sym_char(&name)) != TC::Ord
+                }
+                _ => one.as_token().is_some(),
+            }
+        }
+        _ => true,
+    }
+}
+
+fn length_em(s: &str) -> f64 {
+    crate::textmode::dimen_pt(s.trim()).map_or(f64::NAN, |pt| pt / 10.0)
 }
 
 #[derive(Default)]
@@ -114,6 +290,37 @@ pub(crate) struct Decisions {
     /// in math units or per size (long arrows' `\joinrel`, operator names); of an
     /// environment outside display style -> the style (the emitter sets it in display).
     pub style: HashMap<u32, Style>,
+    /// Source ranges a command reads as its value and that are not atoms: a `\kern` or
+    /// `\mkern` length (with the one optional space TeX reads after it), and the `*` and
+    /// `[len]` after a `\\`.
+    pub consumed: Vec<(u32, u32)>,
+    /// CST offset of a `\\` -> the extra skip `[len]` puts below its row, in em; NaN when
+    /// the brackets hold no length the library reads.
+    pub rowskip: HashMap<u32, f64>,
+    /// CST offset of a `\kern` -> its length in points and whether its unit is the font's
+    /// (em, ex), for text mode.
+    pub kern: HashMap<u32, (f64, bool)>,
+    /// CST offsets of braced groups that are a script's nucleus and are one box in TeX:
+    /// not a lone ordinary atom (TeX unpacks only that, §1186).
+    pub boxed_nucleus: HashSet<u32>,
+    /// CST offsets of relations that carry a script: TeX sets it to their right (it gives
+    /// limits only to `\mathop` atoms), where Typst would set it above.
+    pub script_rel: HashSet<u32>,
+}
+
+impl Decisions {
+    /// Whether the source at `off` is read as a command's value (`consumed`), and the end
+    /// of the range holding it.
+    pub(crate) fn consumed_at(&self, off: u32) -> Option<u32> {
+        // the ranges are disjoint and kept in order (`consume`)
+        let i = self.consumed.partition_point(|&(a, _)| a <= off);
+        self.consumed[..i].last().filter(|&&(_, b)| off < b).map(|&(_, b)| b)
+    }
+
+    fn consume(&mut self, range: (u32, u32)) {
+        let i = self.consumed.partition_point(|&(a, _)| a < range.0);
+        self.consumed.insert(i, range);
+    }
 }
 
 /// An ellipsis as LaTeX composes it: `\mathinner` of three punctuation dots (plain.tex's
@@ -397,6 +604,8 @@ fn cmd_class(name: &str, emitted: Option<char>) -> TC {
         "bigl" | "Bigl" | "biggl" | "Biggl" => return TC::Open,
         "bigr" | "Bigr" | "biggr" | "Biggr" => return TC::Close,
         "bigm" | "Bigm" | "biggm" | "Biggm" => return TC::Rel,
+        // mitex sets \mathrel's argument in Typst's relation class
+        "mathrel" => return TC::Rel,
         // braket.sty: \bra, \ket, \braket are \mathinner; \Bra, \Ket, \Braket are
         // \left…\right groups, so Inner as well.
         "bra" | "ket" | "braket" | "Bra" | "Ket" | "Braket" => return TC::Inner,
@@ -405,7 +614,7 @@ fn cmd_class(name: &str, emitted: Option<char>) -> TC {
         "mathord" => return TC::Ord,
         "mathop" => return TC::Op,
         "mathbin" => return TC::Bin,
-        "mathrel" | "stackrel" => return TC::Rel,
+        "stackrel" => return TC::Rel,
         "mathopen" => return TC::Open,
         "mathclose" => return TC::Close,
         "mathpunct" => return TC::Punct,
@@ -576,6 +785,10 @@ fn collect(
 ) {
     for c in node.children_with_tokens() {
         let start: u32 = c.text_range().start().into();
+        // read as a command's value (a kern's length, a row's skip): not an atom
+        if d.consumed_at(start).is_some_and(|end| u32::from(c.text_range().end()) <= end) {
+            continue;
+        }
         match c.kind() {
             K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment | K::ItemBlockComment => {}
             K::TokenAmpersand => {
@@ -590,6 +803,10 @@ fn collect(
             K::ItemNewLine => {
                 segs.push(atoms.len());
                 cols.col = 0;
+                if let Some((range, em)) = row_skip(&c) {
+                    d.consume(range);
+                    d.rowskip.insert(start, em);
+                }
             }
             // \left / \right delimiters and environment heads are not atoms of the list
             K::ClauseLR | K::ItemBegin | K::ItemEnd => {}
@@ -601,6 +818,9 @@ fn collect(
             K::TokenWord => {
                 let Some(t) = c.as_token() else { continue };
                 for (o, ch) in t.text().char_indices() {
+                    if d.consumed_at(start + o as u32).is_some() {
+                        continue;
+                    }
                     let minus = if ch == '-' { '\u{2212}' } else { ch };
                     atoms.push(Atom {
                         key: start + o as u32,
@@ -641,6 +861,21 @@ fn collect(
                 let Some(n) = c.as_node() else { continue };
                 let name = cmd_name(n).unwrap_or_default();
                 let has_args = n.children().any(|x| x.kind() == K::ClauseArgument);
+                if !has_args && matches!(name.as_str(), "kern" | "mkern") {
+                    // a kern: an explicit space of the length that follows (the emitter
+                    // refuses a kern with none it reads). \kern's em and pt are the text
+                    // font's at every style; \mkern's mu the style's.
+                    let (text, at) = text_after(&c);
+                    if let Some((v, used, relative)) = scan_length(&text, name == "mkern") {
+                        d.consume((at, at + used as u32));
+                        let w = if name == "mkern" { v / 18.0 * style.mu() } else { v / 10.0 / style.size() };
+                        if name == "kern" {
+                            d.kern.insert(start, (v, relative));
+                        }
+                        atoms.push(Atom::space(start, w, None));
+                    }
+                    continue;
+                }
                 let mut pad = (0.0, 0.0);
                 if !has_args {
                     if let Some((x, before, after)) = dots(&name, &next_token(&c), style) {
@@ -690,7 +925,19 @@ fn collect(
                             if seen_script {
                                 list(p, style.sup(), d, sym_char);
                             } else {
+                                if boxed_nucleus(p, sym_char) {
+                                    if let Some(g) = p.children().find(|g| g.kind() == K::ItemCurly) {
+                                        d.boxed_nucleus.insert(g.text_range().start().into());
+                                    }
+                                }
+                                let from = atoms.len();
                                 collect(p, style, atoms, segs, cols, d, sym_char);
+                                // the script's nucleus: the base's last atom
+                                if let Some(a) = atoms[from..].iter().rev().find(|a| a.space.is_none()) {
+                                    if a.tc == TC::Rel {
+                                        d.script_rel.insert(a.key);
+                                    }
+                                }
                             }
                         }
                         _ => {}

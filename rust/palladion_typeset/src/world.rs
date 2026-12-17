@@ -193,6 +193,10 @@ impl Shared {
         // the row struts of emitter.rs (TeX's \strut, and its \arraystretch-1.2 form)
         prelude.push_str("#let pldnstrut() = std.box(height: 1.2em, baseline: 0.36em)\n");
         prelude.push_str("#let pldnarraystrut() = std.box(height: 1.44em, baseline: 0.432em)\n");
+        // a row's `\\[len]` (emitter.rs): a strut of a depth alone, and the skip below a row
+        // that the vendored layout reads (`math/run.rs`, `row_skip`)
+        prelude.push_str("#let pldndepth(d) = std.box(height: d, baseline: d)\n");
+        prelude.push_str("#let pldnrowskip(s) = metadata((\"pldn-rowskip\", s))\n");
         // a piece of a paragraph box (paragraph.rs): a run of text set as in \text, its
         // box from its glyphs' bounds as TeX's from their heights and depths
         prelude.push_str("#let pldnpiece(it) = std.box(std.text(top-edge: \"bounds\", bottom-edge: \"bounds\", overhang: false, math.equation(block: true, textmath(it))))\n");

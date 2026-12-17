@@ -9,7 +9,7 @@ use typst_syntax::Span;
 
 use super::MathContext;
 use super::fragment::{FrameFragment, GlyphFragment};
-use super::run::{MathRun, RowLayout, layout_aligned_row, measure_row, stack_rows};
+use super::run::{MathRun, RowLayout, layout_aligned_row, measure_row, row_skip, stack_rows};
 
 const DEFAULT_STROKE_THICKNESS: Em = Em::new(0.05);
 
@@ -63,6 +63,7 @@ pub fn layout_table(
 
     // This variable stores the maximum ascent and descent for each row.
     let mut heights = vec![(Abs::zero(), Abs::zero()); nrows];
+    let mut skips = vec![Abs::zero(); nrows];
 
     let denom_style = style_for_denominator(styles);
     // We pad ascent and descent with the ascent and descent of the paren
@@ -83,9 +84,15 @@ pub fn layout_table(
 
             heights[r].0.set_max(cell.height.0.max(ascent));
             heights[r].1.set_max(cell.height.1.max(descent));
+            // Palladion: a `\\[len]` skip below the row
+            skips[r] += row_skip(&cell.sub_columns, styles);
 
             cols[c].push(cell);
         }
+    }
+
+    for (h, skip) in heights.iter_mut().zip(skips) {
+        h.1 += skip;
     }
 
     for line in hline.0.iter_mut() {
