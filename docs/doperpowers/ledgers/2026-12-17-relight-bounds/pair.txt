@@ -1,0 +1,14 @@
+frame 51 width 320 shift 0 pixels 34210 unsafe 0 faces 2044640 refs 314202 hits 230807 distinctNormals 183878 previousDistinct 0 previousHits 0 previousNonAxis 0 axialHits 45803 lit 1203845 axialLit 266438
+ views 93321 maxViews 18 viewHit 137486 comparisons 481257 eyeTerms 564624 idealTerms 222440 first half 17 pixels 0 peak 0.00667736 ray half 10 pixels 0 peak 0.00667736
+frame 51.0625 width 320 shift 0 pixels 34211 unsafe 1 faces 2044860 refs 314286 hits 230828 distinctNormals 183905 previousDistinct 9 previousHits 45790 previousNonAxis 0 axialHits 45790 lit 1204107 axialLit 266414
+ views 94025 maxViews 20 viewHit 136803 comparisons 484790 eyeTerms 568702 idealTerms 222476 first half 16 pixels 0 peak 0.216588 ray half 12 pixels 0 peak 0.00772928
+frame 52 width 320 shift 0 pixels 34222 unsafe 1 faces 2050766 refs 314608 hits 231121 distinctNormals 184233 previousDistinct 9 previousHits 45769 previousNonAxis 0 axialHits 45769 lit 1206940 axialLit 266224
+ views 92868 maxViews 15 viewHit 138253 comparisons 479699 eyeTerms 564136 idealTerms 222407 first half 22 pixels 0 peak 0.0921944 ray half 26 pixels 1 peak 0.0110444
+frame 17 width 1920 shift 0 pixels 26503 unsafe 0 faces 577450 refs 308252 hits 176803 distinctNormals 175674 previousDistinct 0 previousHits 0 previousNonAxis 0 axialHits 1125 lit 792099 axialLit 4240
+ views 81035 maxViews 9 viewHit 95768 comparisons 277587 eyeTerms 440938 idealTerms 173282 first half 11 pixels 0 peak 0.0186785 ray half 14 pixels 0 peak 0.0152845
+frame 17.0625 width 1920 shift 0 pixels 26536 unsafe 0 faces 577046 refs 308226 hits 176731 distinctNormals 175594 previousDistinct 6 previousHits 1123 previousNonAxis 0 axialHits 1123 lit 792055 axialLit 4228
+ views 80822 maxViews 9 viewHit 95909 comparisons 276731 eyeTerms 439935 idealTerms 173284 first half 10 pixels 0 peak 0.0162928 ray half 7 pixels 0 peak 0
+frame 18 width 1920 shift 0 pixels 26970 unsafe 0 faces 569510 refs 306433 hits 175795 distinctNormals 174666 previousDistinct 3 previousHits 1108 previousNonAxis 0 axialHits 1108 lit 788002 axialLit 4144
+ views 79809 maxViews 9 viewHit 95986 comparisons 270875 eyeTerms 433270 idealTerms 172871 first half 11 pixels 0 peak 0.00836966 ray half 20 pixels 0 peak 0.0114421
+frame 17 width 1920 shift 1 pixels 26503 unsafe 0 faces 577450 refs 308252 hits 176803 distinctNormals 175674 previousDistinct 0 previousHits 0 previousNonAxis 0 axialHits 1125 lit 792099 axialLit 4240
+ views 116513 maxViews 19 viewHit 60290 comparisons 473043 eyeTerms 513201 idealTerms 173282 first half 2599 pixels 11 peak 0.0407902 ray half 4792 pixels 19 peak 0.0398696
