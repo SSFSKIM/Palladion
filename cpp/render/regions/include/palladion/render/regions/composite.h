@@ -33,12 +33,13 @@ class CompositeFrame {
   U view() const { return view_; }
   bool single_run() const { return single_run_; }
   bool local() const { return !tiles_.empty(); }
+  U row_interval() const { return rows_; }  // packed 16-bit endpoints, or zero for ordinary layouts
   U active() const { return active_; }
   std::uint64_t run_bytes() const;
   std::span<const U> tiles() const { return tiles_; }
 
  private:
-  U width_, height_, steps_, view_, active_ = 0;
+  U width_, height_, steps_, view_, active_ = 0, rows_ = 0;
   bool single_run_ = false;
   std::vector<U> tiles_;  // one-based run slots by tile, then compact tile indices
 };
