@@ -1,6 +1,7 @@
 // Private storage diagnostic. No implementation of, or change to, y10.v1.
 #include "fold.h"
 namespace links {
+#include "charge.h"
 using Quad=array<Words,4>;
 using Vec=array<float,7>;
 Vec contribution(const Quad& q,array<float,4> alpha){
@@ -83,7 +84,7 @@ struct Pool {
     I demand()const{return extra?limit+extra:used;}
 };
 struct Meter {
-    I words=0,sectors=0,high=0,overflow=0,rejected=0,peak=0;
+    I words=0,sectors=0,high=0,overflow=0,rejected=0,peak=0,products=0;
     void add(U n){
         // Independent per-record 64 B sector incidences, no coalescing.
         sectors+=1+(words%16+n-1)/16;
@@ -91,20 +92,24 @@ struct Meter {
     }
     void end(const Pool& a){
         assert(a.demand()==words);
+        products+=alignUp(4*max<I>(1,words));
         peak=max(peak,words);high+=words;words=0;
         overflow+=a.extra>0;rejected+=a.denied;
     }
 };
 struct Census {
     array<I,5> unique{};
-    I pixels=0,extraTests=0,rounded=0,masked=0,edges=0;
+    I pixels=0,extraTests=0,rounded=0,masked=0,edges=0,raw=0,peakRaw=0;
     // 0: unchanged 64 B; 1..4: fixed(all), fixed(base), dict(all), dict(base)
     array<Meter,5> sums{};
     array<Pool,5> pools{};
     void begin(I initialWords){
         for(auto& a:pools)a=Pool{initialWords};
     }
-    void end(){for(int j=0;j<5;j++)sums[j].end(pools[j]);}
+    void end(){
+        for(int j=0;j<5;j++)sums[j].end(pools[j]);
+        peakRaw=max(raw,peakRaw);raw=0;
+    }
     void observe(const Quad& q){
         ++pixels;
         Dictionary d(q);++unique[d.n];
@@ -139,9 +144,13 @@ struct Census {
         for(U k=0;k<5;k++){
             auto& m=sums[k];
             I dense=(k==2||k==4)?16*edges:0;
+            auto bytes=alignUp(4*m.peak);
             cout<<"arm "<<k<<" poolB "<<4*m.high<<" peakB "<<4*m.peak
                 <<" poolSectors "<<m.sectors<<" edgeReadB "<<4*m.high+dense
-                <<" coldMiss "<<m.overflow<<" denied "<<m.rejected<<endl;
+                <<" coldMiss "<<m.overflow<<" denied "<<m.rejected
+                <<" productsB "<<m.products<<" peakProductB "<<bytes
+                <<" chunkB "<<framepool::chunkSize(bytes)
+                <<" plusNodesChunkB "<<framepool::chunkSize(bytes+alignUp(32*peakRaw))<<endl;
         }
     }
 };
@@ -158,6 +167,7 @@ void consume(const vector<Pixel>& stripe){
             p.list.push_back(z);
         }
         assert(p.list.size()<=limit);
+        active->raw+=p.list.size();
         Quad q;
         for(int s=0;s<4;s++){
             sorted(p,s,tmp,work);Fold acc;

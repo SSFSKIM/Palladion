@@ -35,6 +35,9 @@ test "$(git hash-object "$front/pick.cpp")" = cda1baaddb831ab138e6b157d14c205318
 # Reuse the full fold, verdict model and fixture constructors; supply our own sink.
 sed '/^Pose\* bill=/,/^\/\/ Synthetic fixtures/d; /^void controls()/,$d' "$front/pick.cpp" > "$r/fold.h"
 echo '}' >> "$r/fold.h"
+core=cpp/gpu/src/core.h
+test "$(git hash-object "$core")" = f6f0d34729e1de4018919547ac06e1e2baedbabd
+sed -n '24,54p' "$core" > "$r/charge.h"
 nice -n 18 c++ -std=c++20 -O2 -ffp-contract=off -fno-fast-math -Wall -Wextra -I"$r" -I"$front" "$d/edge.cpp" -o "$r/edge"
 guard
 exec nice -n 18 "$r/edge"
