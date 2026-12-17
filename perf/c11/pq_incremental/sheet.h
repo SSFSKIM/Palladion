@@ -280,9 +280,13 @@ void study(bool global) {
   }
 }
 }
+#ifdef PQ_DUAL
+#include "dual.h"
+#else
 int main() {
   try {
     using namespace palladion::render::tier0::point::sheet;
     activation(); study(false); study(true);
   } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }
+#endif
