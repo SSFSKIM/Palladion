@@ -826,7 +826,8 @@ struct SurfaceAnswer {
 // they could form is reported by a refusal's own answer or a later pass):
 //  - a ticket's registration: waiting starts at the refusal;
 //  - a pending free's completion: it marks every root and wakes device and gate waiters;
-//  - a limit change: a raise credits its root, and a cut removes no blocker.
+//  - a limit change: a cut moves the room of every frame under the cut budget, whose tickets sample it (their
+//    retries' own answers judge), and a raise is a credit under its root, which only removes obstacles.
 // The caller's contract for AHolderEnds is the action's (Refusal::Action::AHolderEnds), and it rests on fairness: a
 // frame or a readback hold that holds memory and is not waiting is eventually ended or dropped by its holder without
 // needing a waiting frame to progress.
