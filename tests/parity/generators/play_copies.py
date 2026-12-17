@@ -3,6 +3,8 @@ under the pinned release's venv, never in a test:
 
     <the pinned 0.20.1 venv>/bin/python -I tests/parity/generators/play_copies.py [--check]
 
+It writes `play_copies.json`, `play_copies_keywords.json` and `play_copies_subjects.json` (`FILES`).
+
 Manim draws most plays from copies of their object, and a copy carries its object's updaters
 and suspended flag as they stood when it was made. Each case plays one play of one second at
 30 fps through a real Scene (`_scene_loop`'s settings) and records, after the release's own
@@ -40,7 +42,6 @@ import numpy as np  # noqa: E402
 
 import manim  # noqa: E402
 from manim import BLUE, DOWN, LEFT, ORIGIN, PI, RED, RIGHT, UP, config  # noqa: E402
-from _golden import write  # noqa: E402
 
 FPS, MID = 30, 15
 
@@ -112,16 +113,23 @@ def run_each(setup, plays, probe) -> list:
     return [[float(v) for v in g] for g in got]
 
 
-def run_frames(setup, plays, watch, own_times: bool = False, every: bool = False) -> list:
+def run_frames(setup, plays, watch, own_times: bool = False, every: bool = False, played: list | None = None) -> list:
     """As `run`, every frame of the last play (after the release's `update_to_time` of
     frame j, j = 0 .. 29) and once it has returned (frame 30, what the next frame shows):
     per frame, for each name in `watch`, `frame_record` of that object. With `own_times`,
     the play's animations keep their own run times (no `run_time=1` on the play); with
-    `every`, every play's frames, in order, each play's once it has returned among them."""
+    `every`, every play's frames, in order, each play's once it has returned among them.
+    With `played`, the `descriptor` of each animation the release begins in the plays read
+    is appended to it."""
     got: list = []
 
     class Loop(manim.Scene):
         reading = False
+
+        def begin_animations(self):
+            if self.reading and played is not None:
+                played.extend(descriptor(a) for a in self.animations)
+            super().begin_animations()
 
         def update_to_time(self, t):
             super().update_to_time(t)
@@ -146,6 +154,27 @@ def run_frames(setup, plays, watch, own_times: bool = False, every: bool = False
     return got
 
 
+def descriptor(anim) -> dict:
+    """What the release plays, read off the animation `Scene.begin_animations` is about to begin
+    (`animation/copies.py`'s admissions are checked against these in `test_play_copies.py`): its
+    class, its subject's and target's trees (`tree`), and the keywords of Manim's `Animation` the
+    copies' admission reads (the rate by name)."""
+    target = getattr(anim, "target_mobject", None)
+    return {"class": type(anim).__name__, "subject": tree(anim.mobject),
+            **({"target": tree(target)} if target is not None else {}), **_keywords(anim)}
+
+
+def tree(mob) -> list:
+    """A mobject's class and its members' trees, in order: `[class, [member trees]]`."""
+    return [type(mob).__name__, [tree(m) for m in mob.submobjects]]
+
+
+def _keywords(anim) -> dict:
+    return {"rate_func": anim.rate_func.__name__, "lag_ratio": float(anim.lag_ratio),
+            **{k: bool(getattr(anim, k)) for k in ("reverse_rate_function", "suspend_mobject_updating", "remover",
+                                                   "introducer")}}
+
+
 def frame_record(scene, mob) -> list:
     """An object as drawn: the box of its family's points (x min, y min, x max, y max), the
     paint of its first member with points (fill RGBA, stroke RGBA, stroke width), whether it
@@ -153,10 +182,13 @@ def frame_record(scene, mob) -> list:
     members = mob.family_members_with_points()
     pts = np.concatenate([m.points for m in members]) if members else np.zeros((1, 3))
     first = members[0] if members else mob
-    fill, stroke = manim.utils.color.ManimColor(first.get_fill_color()), \
-        manim.utils.color.ManimColor(first.get_stroke_color())
-    style = [*fill.to_rgb(), float(first.get_fill_opacity()), *stroke.to_rgb(), float(first.get_stroke_opacity()),
-             float(first.get_stroke_width())]
+    if not isinstance(first, manim.VMobject):  # nothing drawn, no paint (a ValueTracker): zeros
+        style = [0.0] * 9
+    else:
+        fill, stroke = manim.utils.color.ManimColor(first.get_fill_color()), \
+            manim.utils.color.ManimColor(first.get_stroke_color())
+        style = [*fill.to_rgb(), float(first.get_fill_opacity()), *stroke.to_rgb(),
+                 float(first.get_stroke_opacity()), float(first.get_stroke_width())]
     present = mob in scene.get_mobject_family_members()
     return [[float(v) for v in (*pts[:, 0:2].min(axis=0), *pts[:, 0:2].max(axis=0))], [float(v) for v in style],
             bool(present), len(members)]
@@ -247,11 +279,9 @@ def consumption(name: str, make) -> dict:
     given.add_updater(lambda m: None)
     anim = prepare_animation(make(given))
     # the keywords of Manim's `Animation` the row is made with (`animation/copies.py` `PROVED`)
-    params = {"rate_func": anim.rate_func.__name__, "lag_ratio": float(anim.lag_ratio),
-              **{k: bool(getattr(anim, k)) for k in ("reverse_rate_function", "suspend_mobject_updating", "remover",
-                                                     "introducer")}}
+    params, played = _keywords(anim), [descriptor(anim)]
     anim.begin()
-    out = {"class": name, "params": params, "suspends": bool(given.updating_suspended)}
+    out = {"class": name, "params": params, "played": played, "suspends": bool(given.updating_suspended)}
     for how in ("live", "held"):
         def setup(scene):
             o = _follower(scene, shape)
@@ -497,10 +527,11 @@ AFTER = {
 
 
 def _frames_or_raised(*args) -> dict:
+    played: list = []
     try:
-        return {"frames": run_frames(*args)}
+        return {"frames": run_frames(*args, played=played), "played": played}
     except ValueError as e:
-        return {"raises": f"{type(e).__name__}: {e}"}
+        return {"raises": f"{type(e).__name__}: {e}", "played": played}
 
 
 CENSUS = {
@@ -964,6 +995,207 @@ LINEAR.update({f"l3_{name}": (_still_follower(added=name != "FadeIn", paint=Fals
                for name, make in (("FadeIn", lambda sq: manim.FadeIn(sq)), ("FadeOut", lambda sq: manim.FadeOut(sq)))})
 
 
+# The classes the owner's scenes play over a carrier other than a square (V10's exposure: FadeIn of Dots and
+# of a Text, FadeOut of a Group holding a ValueTracker carrier), their row's play at its own keywords over
+# such a subject, following a still dot's place and a constant opacity, or (`2`) the place alone
+# (`animation/copies.py` `SUBJECTS`): `d_<class>` a Dot, `t_<class>` a Text, `v_<class>` a VGroup of two
+# squares whose first follows; `g_<class>` a Group of a square and a ValueTracker, the tracker following the
+# dot's x and the square the tracker
+SUBJECT_CLASSES = ("FadeIn", "FadeOut")
+def _follows(m, dot, paint):
+    m.always.move_to(dot)
+    if paint:
+        m.add_updater(lambda x: x.set_opacity(0.8), call_updater=True)
+
+
+def _dot_subject(paint):
+    def setup(scene):
+        dot, sq = manim.Dot(LEFT * 2), manim.Dot(RIGHT)
+        _follows(sq, dot, paint)
+        return {"sq": sq, "dot": dot, "s": sq}
+    return setup
+
+
+def _text_subject(paint):
+    def setup(scene):
+        dot, sq = manim.Dot(LEFT * 2), manim.Text("ab", font_size=48)
+        _follows(sq, dot, paint)
+        return {"sq": sq, "dot": dot, "s": sq}
+    return setup
+
+
+def _group_subject(paint):
+    def setup(scene):
+        dot, sq, b = manim.Dot(LEFT * 2), manim.Square(0.5), manim.Square(0.5).shift(RIGHT * 2)
+        for m in (sq, b):
+            m.set_fill(manim.WHITE, opacity=0.8)
+        _follows(sq, dot, paint)
+        return {"sq": sq, "b": b, "dot": dot, "s": manim.VGroup(sq, b)}
+    return setup
+
+
+def _tracker_subject(scene):
+    dot, sq, t = manim.Dot(LEFT * 2), manim.Square(0.5), manim.ValueTracker(0)
+    sq.set_fill(manim.WHITE, opacity=0.8)
+    t.add_updater(lambda m: m.set_value(dot.get_x()), call_updater=True)
+    sq.add_updater(lambda m: m.set_x(t.get_value()), call_updater=True)
+    return {"sq": sq, "t": t, "dot": dot, "s": manim.Group(sq, t)}
+
+
+def _on_subject(setup, name):
+    def made(scene):
+        o = setup(scene)
+        scene.add(o["dot"], *([] if name == "FadeIn" else [o["s"]]))
+        return o
+    return made
+
+
+def _subject_rows() -> dict:
+    out = {}
+    for name, make in CLASSES.items():  # a Dot, the second leaf beside the square, under every class that takes one
+        if name in ("GrowArrow", "Transform"):  # an arrow's own; never plays in the SDK
+            continue
+        # Add has no length alone: played beside a half-second wait, as `x_constant_faded_out_then_added`
+        plays = (lambda make, more: lambda o: [(None, lambda: [make(o["s"]), *more()], None)])(
+            make, (lambda: [manim.Wait(0.5)]) if name == "Add" else list)
+        for two, paint in (("", True), ("2", False)):
+            out[f"d{two}_{name}"] = (_on_subject(_dot_subject(paint), name), plays, ["sq"], "sq")
+    for name in SUBJECT_CLASSES:
+        plays = (lambda make: lambda o: [(None, lambda: [make(o["s"])], None)])(CLASSES[name])
+        for two, paint in (("", True), ("2", False)):
+            out[f"t{two}_{name}"] = (_on_subject(_text_subject(paint), name), plays, ["sq"], "sq")
+            out[f"v{two}_{name}"] = (_on_subject(_group_subject(paint), name), plays, ["sq", "b"], "sq")
+        out[f"g_{name}"] = (_on_subject(_tracker_subject, name), plays, ["sq"], ("sq", "t"))
+    return out
+
+
+SUBJECTS = _subject_rows()
+
+
+# the Dot rows' scene over the class row's square, for the classes whose function moves the points the
+# follower's place is read from (`q2_<class>`)
+def _square_subject(scene):
+    dot, sq = manim.Dot(LEFT * 2), manim.Square(0.5)
+    sq.set_fill(manim.WHITE, opacity=0.8)
+    _follows(sq, dot, False)
+    return {"sq": sq, "dot": dot, "s": sq}
+
+
+# the morphs' Dot rows into a square target, the second leaf of the target (`d3_<class>`): a Dot following a
+# still dot's place, morphed into a square (TransformFromCopy: the Dot the target it animates, from a square)
+def _into_square(name):
+    def plays(o):
+        target = manim.Square(0.5).shift(RIGHT * 2)
+        make = {"TransformFromCopy": lambda: manim.TransformFromCopy(target, o["s"])}.get(
+            name, lambda: getattr(manim, name)(o["s"], target))
+        return [(None, lambda: [make()], None)]
+    return plays
+
+
+SUBJECTS.update({f"d3_{name}": (_on_subject(_dot_subject(False), name), _into_square(name), ["sq"], "sq")
+                 for name in ("ReplacementTransform", "TransformFromCopy", "ClockwiseTransform",
+                              "CounterclockwiseTransform")})
+
+
+# a ValueTracker under `.animate`, the carrier its value's follow (a constant, `vt_`; a still dot's x, `vt2_`),
+# and a square whose opacity follows the tracker, drawn
+def _tracker_follower(constant):
+    def setup(scene):
+        dot, t, sq = manim.Dot(LEFT * 2), manim.ValueTracker(0.8), manim.Square(0.5)
+        sq.set_fill(manim.WHITE, opacity=0.8)
+        if constant:
+            t.add_updater(lambda m: m.set_value(0.8), call_updater=True)
+        else:
+            t.add_updater(lambda m: m.set_value(-dot.get_x() / 4), call_updater=True)
+        sq.add_updater(lambda m: m.set_opacity(t.get_value()), call_updater=True)
+        scene.add(dot, t, sq)
+        return {"sq": sq, "t": t, "dot": dot, "s": t}
+    return setup
+
+
+SUBJECTS.update({f"vt{two}__MethodAnimation": (_tracker_follower(not two), lambda o: [
+    (None, lambda: [o["t"].animate.set_value(0.0)], None)], ["sq"], "t") for two in ("", "2")})
+
+
+SUBJECTS.update({f"q2_{name}": (_on_subject(_square_subject, name),
+                                (lambda make: lambda o: [(None, lambda: [make(o["s"])], None)])(CLASSES[name]),
+                                ["sq"], "sq")
+                 for name in ("ApplyComplexFunction", "ApplyPointwiseFunction", "ComplexHomotopy")})
+
+
+# The owner's carrier plays as they run (V10's measured table): FadeIn at scale 0.4 of a Dot, and FadeIn of a
+# Text of three letters beside a FadeIn at scale 0.4 of a square that carries nothing, each carrier with a
+# stepped updater that writes its place, following a still dot or (`m`) one moving beside the play; FadeOut of
+# a ValueTracker carrying a stepped updater that writes its value
+def _stepped_place(make, moving, text):
+    """`moving`: False, the dot still; "shift", its `.animate.shift(UP)` beside the play (`om_`); "sibling",
+    brought in by `FadeIn(dot, scale=0.5)` beside the play, the follower on its top (`os_`, S03_TwoParticleCM's
+    form)."""
+    def setup(scene):
+        dot, sq, free = manim.Dot(LEFT * 2), make(), manim.Square(0.5).shift(DOWN * 2)
+        if moving == "sibling":
+            sq.add_updater(lambda m: m.move_to(dot.get_top()), call_updater=True)
+        else:
+            sq.add_updater(lambda m: m.move_to(dot), call_updater=True)
+            scene.add(dot)
+        return {"sq": sq, "dot": dot, "s": sq, "free": free}
+
+    def plays(o):
+        fades = [manim.FadeIn(o["s"]), manim.FadeIn(o["free"], scale=0.4)] if text else \
+            [manim.FadeIn(o["s"], scale=0.4)]
+        mover = {"shift": lambda: [o["dot"].animate.shift(UP)],
+                 "sibling": lambda: [manim.FadeIn(o["dot"], scale=0.5)]}.get(moving, list)
+        return [(None, lambda: [*fades, *mover()], None)]
+    return setup, plays
+
+
+def _tracker_alone(scene):
+    dot, t = manim.Dot(LEFT * 2), manim.ValueTracker(0)
+    t.add_updater(lambda m: m.set_value(dot.get_x()), call_updater=True)
+    scene.add(dot, t)
+    return {"t": t, "dot": dot, "s": t}
+
+
+OWNER_SUBJECTS = {}
+for _m in ("", "m"):
+    for _key, _make in (("dot", lambda: manim.Dot(RIGHT)), ("text", lambda: manim.Text("abc", font_size=48))):
+        _setup, _plays = _stepped_place(_make, "shift" if _m else False, _key == "text")
+        OWNER_SUBJECTS[f"o{_m}_FadeIn_{_key}"] = (_setup, _plays, ["sq"], "sq")
+_setup, _plays = _stepped_place(lambda: manim.Text("abc", font_size=48), "sibling", True)
+OWNER_SUBJECTS["os_FadeIn_text"] = (_setup, _plays, ["sq", "dot"], "sq")
+OWNER_SUBJECTS["o_FadeOut_tracker"] = (_tracker_alone, lambda o: [(None, lambda: [manim.FadeOut(o["s"])], None)],
+                                       ["t"], "t")
+SUBJECTS.update(OWNER_SUBJECTS)
+
+
+# Three kinds of updater whose calls differ under copies, each a square's own, under FadeIn, FadeOut and
+# Animation at their own keywords: `k_dt_` takes dt (a drift), `k_plain_` takes none (the still dot's place),
+# `k_state_` keeps its state outside the square (a count, advanced once per call on each live copy)
+def _kind(kind):
+    def setup(scene):
+        dot, sq = manim.Dot(LEFT * 2), manim.Square(0.5)
+        sq.set_fill(manim.WHITE, opacity=0.8)
+        if kind == "dt":
+            sq.add_updater(lambda m, dt: m.shift(RIGHT * 0.5 * dt))
+        elif kind == "plain":
+            sq.add_updater(lambda m: m.move_to(dot), call_updater=True)
+        else:
+            n = [0]
+
+            def count(m):
+                n[0] += 1
+                m.set_opacity(max(0.0, 0.8 - 0.01 * n[0]))
+            sq.add_updater(count)
+        return {"sq": sq, "dot": dot, "s": sq}
+    return setup
+
+
+KINDS = {f"k_{kind}_{name}": (_on_subject(_kind(kind), name),
+                              (lambda make: lambda o: [(None, lambda: [make(o["s"])], None)])(CLASSES[name]), ["sq"],
+                              "sq")
+         for kind in ("dt", "plain", "state") for name in ("FadeIn", "FadeOut", "Animation")}
+
+
 # every frame of each play: the remedy's span split at the object's own play, and a constant
 # follow restored at the resume
 REMEDY_ROWS = {
@@ -1035,13 +1267,54 @@ def _held(plays, carrier):
     return held
 
 
+# The leaves (`animation/copies.py` `LEAF_NAMES`): per pinned class, which of VMobject's copy, interpolation,
+# become and family methods it or a class between it and VMobject defines (`LEAF_METHODS`); a leaf defines none
+LEAF_NAMES = ("VMobject", "Polygram", "Polygon", "Rectangle", "Square", "Triangle", "RegularPolygon", "Arc", "Circle",
+              "Dot", "Ellipse", "Line")
+LEAF_METHODS = ("copy", "__deepcopy__", "interpolate", "interpolate_color", "become", "get_family",
+                "family_members_with_points", "add", "remove", "add_to_back", "align_family", "align_points",
+                "pointwise_become_partial", "set_submobjects")
+
+
+def leaves() -> dict:
+    out = {}
+    for name in LEAF_NAMES:
+        cls = getattr(manim, name)
+        mro = cls.__mro__[:cls.__mro__.index(manim.VMobject)]
+        out[name] = sorted({m for c in mro for m in LEAF_METHODS if m in vars(c)})
+    return out
+
+
+def _write_compact(name: str, cases: list, generator: str, **header):
+    """`_golden.write`'s document, each case on a line of its own, written without spaces (the frames rows
+    are long): the values `json.load` reads are the same."""
+    import json
+
+    from _golden import ROOT
+
+    if manim.__version__ != "0.20.1":
+        sys.exit(f"goldens are made with Manim CE 0.20.1, not {manim.__version__}")
+    out = ROOT / "tests" / "parity" / "goldens" / f"{name}.json"
+    head = {**header, "manim": "0.20.1", "generator": Path(generator).resolve().relative_to(ROOT).as_posix()}
+    lines = [json.dumps(c, sort_keys=True, separators=(",", ":")) for c in cases]
+    top = json.dumps(head, sort_keys=True, separators=(",", ":"))[:-1]
+    out.write_text(top + ',"cases":[\n' + ",\n".join(lines) + "\n]}\n")
+    return out
+
+
+def _frames_played(setup, plays, watch, own) -> dict:
+    played: list = []
+    return {"frames": run_frames(setup, plays, watch, own, played=played), "played": played}
+
+
 def main() -> None:
     """`--cases a,b`: only those cases of the tables, each written in place of (or after) its
-    namesake in the existing golden, every other entry kept as it is."""
+    namesake in the existing golden, every other entry kept as it is. The golden is written as the
+    three files of `FILES`, each entry to its table's."""
     only = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--cases=")), None)
     if only:
         named = {*CLASSES, *NARROWING, *CENSUS, *AFTER, *FAIL_CLOSED, *MODEL_ROWS, *SAME_CHANNEL, *NON_SUSPENDING,
-                 *LINEAR, *REMEDY_ROWS}
+                 *LINEAR, *SUBJECTS, *KINDS, *REMEDY_ROWS}
         if set(only) - named:
             sys.exit(f"no such case: {sorted(set(only) - named)}")
     with tempfile.TemporaryDirectory() as media:
@@ -1051,14 +1324,15 @@ def main() -> None:
         cases += [] if only else [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
         for table, own, every in ((NARROWING, False, False), (CENSUS, True, False), (AFTER, True, True),
                                   (FAIL_CLOSED, True, False), (MODEL_ROWS, True, False), (SAME_CHANNEL, True, False),
-                                  (NON_SUSPENDING, True, False), (LINEAR, True, False), (REMEDY_ROWS, True, True)):
+                                  (NON_SUSPENDING, True, False), (LINEAR, True, False), (SUBJECTS, True, False),
+                                  (KINDS, True, False), (REMEDY_ROWS, True, True)):
             if only:
                 table = {k: v for k, v in table.items() if k in only}
             cases += [{"case": name, "watch": watch,
                        "carrier": carrier if isinstance(carrier, str) else list(carrier),
                        **({"every": True} if every else {}),
                        **(_frames_or_raised(setup, plays, watch, own, every) if every else
-                          {"frames": run_frames(setup, plays, watch, own, every)}),
+                          _frames_played(setup, plays, watch, own)),
                        "held": run_frames(setup, _held(plays, carrier), watch, own, every)}
                       for name, (setup, plays, watch, carrier) in table.items()]
     if "--check" in sys.argv:
@@ -1080,20 +1354,38 @@ def main() -> None:
     if only:
         import json
 
-        old = json.loads((Path(__file__).resolve().parents[1] / "goldens" / "play_copies.json").read_text())["cases"]
+        goldens = Path(__file__).resolve().parents[1] / "goldens"
+        old = [c for name in FILES for c in json.loads((goldens / f"{name}.json").read_text())["cases"]]
         new_rows = {r["class"]: r for r in rows}
         new = {c["case"]: c for c in cases}
         kept = [new.pop(c["case"], c) if "case" in c else new_rows.pop(c["class"], c) for c in old]
         last = max((i for i, c in enumerate(kept) if "class" in c), default=-1)  # class rows stay first
         kept[last + 1:last + 1] = list(new_rows.values())
         rows, cases = [], [*kept, *new.values()]
-    out = write("play_copies", [*rows, *cases], __file__, fps=FPS, frame=MID,
-                probe="square: centre x, centre y, fill opacity, stroke opacity; line: start x, y, end x, y; "
-                      "group: a's centre y, b's centre y; frames (the narrowing's cases): per frame of the "
-                      "play and once after it, per watched object, [box x min, y min, x max, y max], [fill RGBA, "
-                      "stroke RGBA, stroke width] of its first member with points, in the scene's family, "
-                      "members with points")
-    print(f"{out.name}: {len(rows)} classes, {len(cases)} cases")
+    for name, tables in FILES.items():
+        mine = [c for c in [*rows, *cases] if _file_of(c) == name]
+        out = _write_compact(name, mine, __file__, fps=FPS, frame=MID, **({"leaves": leaves()} if not tables else {}),
+                             probe="square: centre x, centre y, fill opacity, stroke opacity; line: start x, y, end "
+                                   "x, y; group: a's centre y, b's centre y; frames (the narrowing's cases): per frame "
+                                   "of the play and once after it, per watched object, [box x min, y min, x max, y "
+                                   "max], [fill RGBA, stroke RGBA, stroke width] of its first member with points, in "
+                                   "the scene's family, members with points")
+        print(f"{out.name}: {len(mine)} entries")
+
+
+# The golden in three files, each under the size a golden keeps to: the admissions' keyword rows and their
+# subject and updater-kind rows apart from the rest (`play_copies.json`, with the class rows and `leaves`)
+FILES = {"play_copies": (), "play_copies_keywords": ("SAME_CHANNEL", "NON_SUSPENDING", "LINEAR"),
+         "play_copies_subjects": ("SUBJECTS", "KINDS")}
+
+
+def _file_of(entry) -> str:
+    """The file of `FILES` an entry is written to."""
+    name = entry.get("case")
+    for file, tables in FILES.items():
+        if any(name in globals()[t] for t in tables):
+            return file
+    return "play_copies"
 
 
 if __name__ == "__main__":
