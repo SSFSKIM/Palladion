@@ -1,0 +1,56 @@
+joint shield survivors=2
+shield draws=65 edges=4 delta=3.33066907e-16 partition=0
+bounded ok keep=1 gate=602,768 sort=0,0 cells=1 tests=4,16 clips=256,1024 peak=1,4 writes=1 pieces=64 ink=256,256
+fresh ok keep=65 gate=0,0 sort=1327,1282 cells=65 tests=68,272 clips=256,1024 peak=1,4 writes=65 pieces=64 ink=256,256
+two ok keep=65 gate=0,0 sort=127,4 cells=65 tests=68,272 clips=256,1024 peak=1,4 writes=65 pieces=64 ink=256,256
+original ok keep=65 gate=0,0 sort=0,0 cells=4086 tests=8100,34159 clips=1711,7204 peak=99,6 writes=4184 pieces=391 ink=1352,1276
+pair draws=66 edges=4 delta=3.33066907e-16 partition=0
+bounded ok keep=2 gate=620,769 sort=1,1 cells=3 tests=9,41 clips=493,2197 peak=2,5 writes=4 pieces=128 ink=288,288
+fresh ok keep=66 gate=0,0 sort=1392,1347 cells=131 tests=137,681 clips=493,2197 peak=2,5 writes=132 pieces=128 ink=288,288
+two ok keep=66 gate=0,0 sort=129,4 cells=131 tests=137,681 clips=493,2197 peak=2,5 writes=132 pieces=128 ink=288,288
+original ok keep=66 gate=0,0 sort=0,0 cells=4195 tests=8437,35603 clips=1855,7796 peak=109,6 writes=4303 pieces=422 ink=1420,1342
+exchange draws=67 edges=4 delta=3.33066907e-16 partition=0
+bounded ok keep=3 gate=656,770 sort=3,3 cells=5 tests=14,61 clips=384,1670 peak=4,5 writes=8 pieces=96 ink=288,288
+fresh ok keep=67 gate=0,0 sort=1458,1413 cells=261 tests=270,1213 clips=384,1670 peak=4,5 writes=264 pieces=96 ink=288,288
+two ok keep=67 gate=0,0 sort=131,4 cells=199 tests=208,965 clips=384,1670 peak=4,5 writes=202 pieces=96 ink=288,288
+original ok keep=67 gate=0,0 sort=0,0 cells=4304 tests=8708,36751 clips=1850,7775 peak=121,6 writes=4424 pieces=413 ink=1420,1342
+slit draws=66 edges=4 delta=3.88578059e-16 partition=4.4408921e-16
+bounded survivors keep=66 gate=600,0 sort=0,0 cells=0 tests=0,0 clips=0,0 peak=0,0 writes=0 pieces=0 ink=0,0
+fresh ok keep=66 gate=0,0 sort=1392,1347 cells=646 tests=845,3534 clips=624,2291 peak=11,6 writes=656 pieces=158 ink=408,408
+two ok keep=66 gate=0,0 sort=129,4 cells=521 tests=888,3771 clips=630,2323 peak=12,6 writes=532 pieces=159 ink=412,410
+original ok keep=66 gate=0,0 sort=0,0 cells=4195 tests=8437,35597 clips=1992,8342 peak=119,6 writes=4313 pieces=453 ink=1544,1464
+replay ok keep=66 gate=0,0 sort=1392,1347 cells=646 tests=845,3534 clips=624,2291 peak=11,6 writes=656 pieces=158 ink=408,408
+tangent8 draws=8 edges=6 delta=0 partition=0
+bounded ok keep=8 gate=288,10 sort=19,16 cells=29 tests=53,212 clips=270,1080 peak=8,4 writes=36 pieces=64 ink=384,448
+fresh ok keep=8 gate=0,0 sort=19,16 cells=29 tests=53,212 clips=270,1080 peak=8,4 writes=36 pieces=64 ink=384,448
+two ok keep=8 gate=0,0 sort=13,4 cells=29 tests=53,212 clips=270,1080 peak=8,4 writes=36 pieces=64 ink=384,448
+original ok keep=8 gate=0,0 sort=0,0 cells=29 tests=53,212 clips=270,1080 peak=8,4 writes=36 pieces=64 ink=384,448
+tangent32 draws=32 edges=0 delta=0 partition=0
+bounded cells keep=32 gate=1152,46 sort=271,256 cells=301 tests=376,1504 clips=48,192 peak=24,4 writes=324 pieces=0 ink=0,0
+fresh ok keep=32 gate=0,0 sort=271,256 cells=497 tests=593,2372 clips=1086,4344 peak=32,4 writes=528 pieces=256 ink=0,0
+two ok keep=32 gate=0,0 sort=61,4 cells=650 tests=872,3488 clips=1290,5160 peak=38,4 writes=687 pieces=304 ink=0,0
+original ok keep=32 gate=0,0 sort=0,0 cells=497 tests=593,2372 clips=1086,4344 peak=32,4 writes=528 pieces=256 ink=0,0
+replay ok keep=32 gate=0,0 sort=271,256 cells=497 tests=593,2372 clips=1086,4344 peak=32,4 writes=528 pieces=256 ink=0,0
+crown draws=17 edges=0 delta=2.85327317e-14 partition=9.32587341e-15
+bounded cells keep=17 gate=612,43 sort=136,120 cells=81 tests=162,685 clips=52,232 peak=24,9 writes=106 pieces=0 ink=0,0
+fresh ok keep=17 gate=0,0 sort=136,120 cells=426 tests=645,2810 clips=1248,5812 peak=65,16 writes=490 pieces=284 ink=0,0
+two ok keep=17 gate=0,0 sort=31,2 cells=414 tests=618,2702 clips=1225,5882 peak=63,16 writes=476 pieces=281 ink=0,0
+original ok keep=17 gate=0,0 sort=0,0 cells=422 tests=629,2753 clips=1123,5266 peak=64,16 writes=485 pieces=254 ink=0,0
+replay ok keep=17 gate=0,0 sort=136,120 cells=426 tests=645,2810 clips=1248,5812 peak=65,16 writes=490 pieces=284 ink=0,0
+vector draws=2 edges=64 delta=0 partition=0
+bounded ink keep=0 gate=0,0 sort=0,0 cells=0 tests=0,0 clips=0,0 peak=0,0 writes=0 pieces=0 ink=0,0
+fresh ok keep=2 gate=0,0 sort=1,1 cells=2 tests=8,32 clips=258,1032 peak=2,4 writes=3 pieces=64 ink=4096,5120
+two ok keep=2 gate=0,0 sort=1,2 cells=2 tests=8,32 clips=258,1032 peak=2,4 writes=3 pieces=64 ink=4096,5120
+original ok keep=2 gate=0,0 sort=0,0 cells=2 tests=8,32 clips=258,1032 peak=2,4 writes=3 pieces=64 ink=4096,5120
+replay ok keep=2 gate=0,0 sort=1,1 cells=2 tests=8,32 clips=258,1032 peak=2,4 writes=3 pieces=64 ink=4096,5120
+input draws=129 edges=0 delta=3.33066907e-16 partition=0
+bounded input keep=0 gate=0,0 sort=0,0 cells=0 tests=0,0 clips=0,0 peak=0,0 writes=0 pieces=0 ink=0,0
+fresh ok keep=129 gate=0,0 sort=4749,4644 cells=129 tests=132,528 clips=256,1024 peak=1,4 writes=129 pieces=64 ink=0,0
+two ok keep=129 gate=0,0 sort=255,4 cells=129 tests=132,528 clips=256,1024 peak=1,4 writes=129 pieces=64 ink=0,0
+original ok keep=129 gate=0,0 sort=0,0 cells=10674 tests=17844,75864 clips=1793,7680 peak=108,6 writes=10781 pieces=407 ink=0,0
+replay ok keep=129 gate=0,0 sort=4749,4644 cells=129 tests=132,528 clips=256,1024 peak=1,4 writes=129 pieces=64 ink=0,0
+tie draws=56 edges=0 delta=0 partition=0
+bounded ok keep=1 gate=2016,660 sort=0,0 cells=1 tests=4,16 clips=256,1024 peak=1,4 writes=1 pieces=64 ink=0,0
+fresh ok keep=56 gate=0,0 sort=1540,1540 cells=56 tests=59,236 clips=256,1024 peak=1,4 writes=56 pieces=64 ink=0,0
+two ok keep=56 gate=0,0 sort=109,4 cells=56 tests=59,236 clips=256,1024 peak=1,4 writes=56 pieces=64 ink=0,0
+original ok keep=56 gate=0,0 sort=0,0 cells=56 tests=224,896 clips=256,1024 peak=1,4 writes=56 pieces=64 ink=0,0
