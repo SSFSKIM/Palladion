@@ -110,7 +110,8 @@ static void rankStudy(const vector<Case>& work,const Census& c,const Four& four,
   L total=0,hidden=0,changed=0,changedLabels=0,refused=0,rawVsCorrected=0;
   Four::Hist orig,residual,landed,byteResidual;
   vector<Four::Hist> invariant(shifts.size()),hybrid(shifts.size()),ranked(shifts.size());
-  L visibleLines=0;
+  L visibleLines=0,noSide=0;
+  Four::Hist unmodified;
   for(auto& t:work) {
     Line edge{};
     int n=0;
@@ -126,17 +127,22 @@ static void rankStudy(const vector<Case>& work,const Census& c,const Four& four,
       Case copy=t;
       copy.mask=candidate.pinned;
       resolve(copy,bg);
+      assert(copy.rgb[0]==t.rgb[0] && copy.rgb[3]==t.rgb[3]);
+      if(copy.mask==t.mask) assert(copy.rgb==t.rgb);
+      if(!candidate.refused) assert(abs(int(t.area)-int(popcount(copy.mask))*1024)<=512);
       rgb=copy.rgb[2]; simple=copy.rgb[1];
       visibleLines+=visible;
       if(inFour) {
         ++total; hidden+=!visible;
         refused+=candidate.refused;
+        noSide+=candidate.refused && (!t.mask || t.mask==full);
         changed+=candidate.raw!=candidate.pinned;
         changedLabels+=bool((candidate.raw^candidate.plain)&named);
         auto code=[](U value){return (value*255+32768)/65536;};
         orig.record(U(abs(int(code(t.area))-int(code(U(popcount(t.mask))*1024)))));
         residual.record(U(abs(int(code(t.area))-int(code(U(popcount(candidate.pinned))*1024)))));
         landed.record(visible?difference(rgb,t.rgb[0]):0);
+        unmodified.record(visible?difference(t.rgb[2],t.rgb[0]):0);
         byteResidual.record(visible?difference(rgb,t.rgb[3]):0);
         rawVsCorrected+=visible && rgb!=t.rgb[2];
       }
@@ -158,10 +164,10 @@ static void rankStudy(const vector<Case>& work,const Census& c,const Four& four,
     }
   }
   cout<<name<<" oneInFour="<<total<<" hidden="<<hidden<<" corrected="<<changed<<" labelViolations="
-      <<changedLabels<<" refused="<<refused<<" visibleChanged="<<rawVsCorrected<<" visibleLines="<<visibleLines
+      <<changedLabels<<" refused="<<refused<<" noSide="<<noSide<<" visibleChanged="<<rawVsCorrected<<" visibleLines="<<visibleLines
       <<" directionComparisons="<<order.directions.lookups<<" extraRanks="<<order.pinSteps<<endl;
   cout<<name<<" raw=";orig.show(); cout<<" residual=";residual.show();
-  cout<<" rgbToArea=";landed.show(); cout<<" rgbToByte=";byteResidual.show();cout<<endl;
+  cout<<" rawRgb=";unmodified.show();cout<<" rgbToArea=";landed.show(); cout<<" rgbToByte=";byteResidual.show();cout<<endl;
   for(U i:{1,2,3,4}) {
     auto [dx,dy]=shifts[i];
     cout<<name<<" shift="<<dx<<","<<dy<<" pop=";invariant[i].show();

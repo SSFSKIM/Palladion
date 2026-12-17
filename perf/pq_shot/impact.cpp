@@ -209,7 +209,6 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
         if(path.odd) {area%=131072; if(area>65536) area=131072-area;}
         t.area=U(min<I>(area,65536));
         for(int k=0;k<64;++k) if(inside(values[k],path.odd)) t.mask|=L(1)<<k;
-        resolve(t,bg);
       }
       touched[y].clear(); rows[y].clear();
     }
@@ -218,11 +217,18 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
   }
   assert(active==work.size());
   Four four(art,w,h);
-  for(auto& t:work) four.assess(t,c.c[t.y*w+t.x]);
+  // The uniform translucent suffix isn't known at the edge draw. Resolve
+  // only after collecting it, including for the unmodified controls.
+  L suffix=0;
+  for(auto& t:work) {
+    resolve(t,bg);
+    four.assess(t,c.c[t.y*w+t.x]);
+    if(t.edge>c.c[t.y*w+t.x].cut) suffix+=t.over.size();
+  }
+  cout<<name<<" suffixBlends="<<suffix<<endl;
   four.show(name);
 #ifdef RANKED_STUDY
   rankStudy(work,c,four,states,shifts,name,bg);
-  return;
 #endif
   erase_if(work,[&](auto& t){return t.edge<=c.c[t.y*w+t.x].cut;});
   cout<<name<<" sole="<<work.size()<<" center="<<center<<" contacts="<<incident<<" edgeTests="<<visits<<endl;
