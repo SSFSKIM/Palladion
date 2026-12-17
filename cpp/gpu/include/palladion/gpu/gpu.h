@@ -440,10 +440,11 @@ private:
 // itself (an accessor on the answer object, or a member of the answer struct), never side state.
 // Which states each entry answers (callers rely on it):
 //  - Admission::refused, ResidentRange::refused() and Staged::refused() answer only None, Wait or Never. Their tickets
-//    are root-scoped (a root budget lives as long as its device), so Budget::whenRoom never answers false to one
-//    of them freshly given;
+//    are never Frame tickets, and the budget each was refused under (a root or a child) lives as long as its device,
+//    so Budget::whenRoom on that device never answers false to one of them;
 //  - Product::refused() answers None, Wait or Never; Product::resize may also answer OwnEvent(LastUnbind) and
-//    OwnEvent(ProducerSettles);
+//    OwnEvent(ProducerSettles). Their Wait tickets have the same guarantee: never Frame tickets, and the budget each
+//    was refused under (the product's, a root or a child) lives as long as its device;
 //  - Recording::ReadbackAnswer::refused answers only None, OwnEvent(ReadsInHook), OwnEvent(AHolderEnds) or Never,
 //    never Wait;
 //  - a placement (Recording::refused(), Frame::StreamAnswer::refused) answers Wait, OwnEvent(AHolderEnds),
@@ -533,9 +534,10 @@ public:
     // throw terminates. A call means "retry now"; a spurious one is allowed: a retry refused again answers again. It
     // waits on the ticket's own scope, whichever budget of the ticket's device it is called on. False, keeping nothing,
     // for an empty ticket (a Refusal that does not wait), another device's ticket, or a Frame ticket whose frame no
-    // longer exists; never for a root-scoped ticket of this device. A closing device calls no waiter. Memory the device
-    // gets back from outside the layer (another process's, the driver's own) is no event: a wait on the device retries
-    // on the layer's events or at its owner's pace, never on that lift alone.
+    // longer exists; never for any other ticket of this device (the budget it was refused under lives as long as its
+    // device). A closing device calls no waiter. Memory the device gets back from outside the layer (another process's,
+    // the driver's own) is no event: a wait on the device retries on the layer's events or at its owner's pace, never
+    // on that lift alone.
     virtual bool whenRoom(const RoomTicket&, std::function<void()> fn) = 0;
 };
 
