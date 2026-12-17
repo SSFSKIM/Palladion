@@ -38,7 +38,7 @@ TEST(HangRule, AMutatedDeviceRefusesGpuWrittenArgumentsEverywhereAndUnmarkedModu
         const PassGraph g = b.build();
         auto f = testkit::admit(*d, g);
         ASSERT_TRUE(f);
-        if (!gpuWritten) ASSERT_FALSE(f->stream(g.slots[A].key, 256).empty()) << "the stream region handed out";
+        if (!gpuWritten) ASSERT_FALSE(f->stream(g.slots[A].key, 256).bytes.empty()) << "the stream region handed out";
         auto r = d->record(f, g);
         const bool refused = r->state() == RecordingState::Refused;
         EXPECT_EQ(refused, gpuWritten) << (gpuWritten ? "GPU-written" : "CPU-written")

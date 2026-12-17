@@ -430,6 +430,7 @@ Instruments instruments() {
     o.heldBehindEarlierNs = s.heldBehindEarlierNs, o.heldBehindEarlierMaxNs = s.heldBehindEarlierMaxNs;
     o.hooks = s.hooks, o.hookNs = s.hookNs, o.hookMaxNs = s.hookMaxNs;
     o.admissions = s.admissions, o.admissionsWaited = s.admissionsWaited, o.walkVisits = s.walkVisits;
+    o.ticketCalls = s.ticketCalls, o.waitsNothingScheduled = s.waitsNothingScheduled, o.batches = s.batches;
     o.recordLockWaits = s.recordLockWaits, o.recordLockWaitNs = s.recordLockWaitNs;
     o.submitLockWaits = s.submitLockWaits, o.submitLockWaitNs = s.submitLockWaitNs;
     o.lockHoldMaxNs = s.lockHoldMaxNs, o.holdsTimed = s.holdsTimed;
@@ -472,7 +473,7 @@ std::vector<std::shared_ptr<Surface>> surfaces(Device& d, Format format, uint32_
         p.kind = SlotKind::Texture;
         p.texture.format = format, p.texture.width = width, p.texture.height = height;
         p.texture.usage = kTexSampled | kTexStorage | kTexColorTarget | kTexCopySrc | kTexCopyDst;
-        out.push_back(detail::coreOf(d).makeSurface({p}, "test surface " + std::to_string(i)));
+        out.push_back(detail::coreOf(d).makeSurface({p}, "test surface " + std::to_string(i)).surface);
     }
     return out;
 }
