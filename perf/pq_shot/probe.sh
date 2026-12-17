@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remote side only. Expects the two PDLs in a git archive on stdin.
+# Remote side only. PDL studies expect both fixtures in a git archive on stdin.
 set -euo pipefail
 [[ $PWD == "$HOME/c1/pq-render-research" ]]
 export PALLADION_RUNTIME_DIR="$PWD/.probe-runtime"
@@ -13,7 +13,7 @@ guard() {
 guard
 mkdir -m 700 "$PALLADION_RUNTIME_DIR"
 files=()
-if [[ ${1:-shot} != observe_check ]]; then
+if [[ ${1:-shot} != observe_check && ${1:-shot} != joint ]]; then
   tar -x -C "$TMPDIR" spikes/s1/data/W-math.pdl spikes/s1/data/W-illus.pdl
   files=("$TMPDIR/spikes/s1/data/W-math.pdl" "$TMPDIR/spikes/s1/data/W-illus.pdl")
   [[ $(wc -c < "${files[0]}") == 3807260 && $(wc -c < "${files[1]}") == 4878292 ]]
@@ -25,7 +25,7 @@ ulimit -t 240
 c++ --version | head -1
 guard
 case ${1:-shot} in
-  shot|finite|peel|actors|lattice|winding|observe_check|exposure|channel|front|cursor|phase|cut|impact|ranked) source=${1:-shot} ;;
+  shot|finite|peel|actors|lattice|winding|observe_check|exposure|channel|front|cursor|phase|cut|impact|ranked|joint) source=${1:-shot} ;;
   *) exit 2 ;;
 esac
 c++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra "perf/pq_shot/$source.cpp" -o "$TMPDIR/probe"
