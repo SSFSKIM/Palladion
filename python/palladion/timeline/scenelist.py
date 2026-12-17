@@ -259,10 +259,13 @@ class SceneList:
         replacement's marks and `write_events` record; the plans are the run's own.
 
         With `edits`, returns the event's edits of `mobjects`, in order: `(item, mobject, "add"
-        or "remove")` for each object one animation's step put on the list or took off it
-        (its subject added by the add pass, its set-up and begin, a `Succession` member's
-        finish or set-up at a hand-off, its finish and clean-up), `item` that animation's SDK
-        item (the play's top-level animation's, or the member's at a hand-off). The log is the
+        or "remove", step)` for each object one animation's step put on the list or took off
+        it, `step` the step that made the edit where it ran: "add pass" (its subject added by
+        `add_mobjects_from_animations`, before any set-up), "set-up" (its set-up and begin, a
+        `Succession` member's activation at a hand-off), "finish" (its finish, a `Succession`
+        member's at a hand-off) or "clean-up" (its `clean_up_from_scene`); `item` that
+        animation's SDK item (the play's top-level animation's, or the member's at a hand-off).
+        The log is the
         event's alone: nothing of it stays on the lists after the call. It changes nothing the
         lists do; without `edits`, None. It carries membership, not order: a step that moves an
         object already listed (Manim's `add` takes it out and appends it) logs nothing, so a
@@ -287,15 +290,15 @@ class SceneList:
         """`mobjects` by id, where `apply_event` logs the event's edits (`_edited`), else None."""
         return None if self._edits is None else {id(m): m for m in self.mobjects}
 
-    def _edited(self, before: dict | None, by) -> None:
-        """Logs what changed on `mobjects` since `before` (`_listed`), as animation `by`'s step's
+    def _edited(self, before: dict | None, by, step: str) -> None:
+        """Logs what changed on `mobjects` since `before` (`_listed`), as animation `by`'s `step`'s
         (`apply_event`'s `edits`): its removals, then its additions, each in list order."""
         if before is None:
             return
         now = {id(m): m for m in self.mobjects}
         item = getattr(by, "item", None)
-        self._edits.extend((item, m, "remove") for k, m in before.items() if k not in now)
-        self._edits.extend((item, m, "add") for k, m in now.items() if k not in before)
+        self._edits.extend((item, m, "remove", step) for k, m in before.items() if k not in now)
+        self._edits.extend((item, m, "add", step) for k, m in now.items() if k not in before)
 
     # -- members and families --------------------------------------------------------
     def submobjects(self, m) -> list | tuple:
@@ -423,7 +426,7 @@ class SceneList:
                 self._doing = (animation, "start")
                 before = self._listed()
                 self.add(mob)
-                self._edited(before, animation)
+                self._edited(before, animation, "add pass")
                 curr |= self.family(mob)
 
     def remove(self, *mobjects) -> SceneList:
@@ -1622,7 +1625,7 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
             before = scene._listed()
             a._setup_scene(scene)
             a.begin(scene, plans[id(co.play_of[id(a)])])
-            scene._edited(before, a)
+            scene._edited(before, a, "set-up")
         return
     if ev.kind == "begin":
         plans[id(play)] = plan = _Plan()
@@ -1635,7 +1638,7 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
             before = scene._listed()
             a._setup_scene(scene)
             a.begin(scene, plan)
-            scene._edited(before, a)
+            scene._edited(before, a, "set-up")
     elif ev.kind == "frame":
         _, _, succession, k = ev.data
         scene._doing = (succession, "set-up")
@@ -1643,11 +1646,11 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
         active = succession.animations[plan.active.get(id(succession), 0)]
         before = scene._listed()
         active.finish(scene, plan)
-        scene._edited(before, active)
+        scene._edited(before, active, "finish")
         if k < len(succession.animations):
             before = scene._listed()
             _activate(succession, k, scene, plan)
-            scene._edited(before, succession.animations[k])
+            scene._edited(before, succession.animations[k], "set-up")
         else:
             plan.active[id(succession)] = k
     else:
@@ -1655,8 +1658,10 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
             scene._doing = (a, "clean-up")
             before = scene._listed()
             a.finish(scene, plan)
+            scene._edited(before, a, "finish")
+            before = scene._listed()
             a.clean_up_from_scene(scene)
-            scene._edited(before, a)
+            scene._edited(before, a, "clean-up")
         del plans[id(play)]  # only an open play keeps a plan
 
 

@@ -1966,7 +1966,10 @@ def test_the_presence_writes_recorded_are_the_directions_the_wire_draws(pld_ir, 
 def _list_world(which):
     """A scene list and a timeline tree mapped onto plays (`SL.from_timeline`), with names: V3's `_split_world`
     ("replace", "matching": a Parallel split into two plays sharing one begin); a fade-out beside a shift in a
-    Parallel ("parallel"); a Succession of a fade-in and a fade-out, whose hand-off is a frame event ("succession")."""
+    Parallel ("parallel"); a Succession of a fade-in and a fade-out, whose hand-off is a frame event ("succession"); a
+    shift of a square beside a shift of a circle no one listed, which the add pass lists ("add pass"); a Succession of a
+    fade-in and a zero-length fade-in, whose second member's start is the play's end, so the Succession's finish sets
+    it up ("late")."""
     from palladion.timeline import Parallel, scenelist as SL
     from palladion.timeline.tests.test_scenelist import _split_world
 
@@ -1974,15 +1977,25 @@ def _list_world(which):
         return _split_world(which)
     a, b, c = P.Square(), P.Circle(), P.Triangle()
     scene = SL.SceneList().add(a, c)
+    right = np.array([1.0, 0.0, 0.0])
     if which == "parallel":
-        first, second = P.FadeOut(a, run_time=1), c.animate(run_time=1).shift(np.array([1.0, 0.0, 0.0]))
+        first, second = P.FadeOut(a, run_time=1), c.animate(run_time=1).shift(right)
         tree = SL.from_timeline(Sequential(Parallel(first, second)), scene_adds=True)
+    elif which == "add pass":
+        first, second = a.animate(run_time=1).shift(right), b.animate(run_time=1).shift(right)
+        tree = SL.from_timeline(Sequential(Parallel(first, second)), scene_adds=True)
+    elif which == "late":
+        first, second = P.FadeIn(b, run_time=1), P.FadeIn(c.copy(), run_time=0)
+        scene = SL.SceneList().add(a)
+        tree = SL.from_timeline(Sequential(succ := P.Succession(first, second)), scene_adds=True)
     else:
         first, second = P.FadeIn(b, run_time=1), P.FadeOut(a, run_time=1)
         tree = SL.from_timeline(Sequential(succ := P.Succession(first, second)), scene_adds=True)
     names = {id(a): "a", id(b): "b", id(c): "c", id(first): "first", id(second): "second"}
-    if which == "succession":
+    if which in ("succession", "late"):
         names[id(succ)] = "succession"
+    if which == "late":
+        names[id(second.mobject)] = "late"
     return scene, tree, names
 
 
@@ -2003,26 +2016,36 @@ def _driven(which, edits: bool):
             got = scene.apply_event(ev, 60, edits)
             assert scene._edits is None
             logs.append((ev.kind, None if got is None else
-                         [(names.get(id(i), type(i).__name__), names.get(id(m), type(m).__name__), op)
-                          for i, m, op in got]))
+                         [(names.get(id(i), type(i).__name__), names.get(id(m), type(m).__name__), op, step)
+                          for i, m, op, step in got]))
 
     return _outcome(scene, names, marks, produce), logs
 
 
-@pytest.mark.parametrize("which", ["replace", "matching", "parallel", "succession"])
+@pytest.mark.parametrize("which", ["replace", "matching", "parallel", "succession", "add pass", "late"])
 def test_the_list_edit_log_changes_nothing_the_lists_do(which):
     """With the log as without it: the lists, every write, the marks and each write's event (or the raise) are the
-    same; without it the seam returns nothing, and with it, each event's own edits, by the animation that made them."""
+    same; without it the seam returns nothing, and with it, each event's own edits, by the animation that made them and
+    the step where they ran (round 5: the add pass apart from the set-ups, a play's finish apart from its clean-up)."""
     want, quiet = _driven(which, False)
     got, logs = _driven(which, True)
     assert got == want
     assert all(log is None for _, log in quiet)
     assert all(log is not None for _, log in logs)
-    if which == "parallel":
-        assert logs == [("begin", []), ("end", [("first", "a", "remove")])], logs
+    if which == "parallel":  # the fade-out's removal is its clean-up's, not its finish's
+        assert logs == [("begin", []), ("end", [("first", "a", "remove", "clean-up")])], logs
     if which == "succession":  # the play's one top-level animation makes its begin's and end's edits; none at the hand-off
         assert [k for k, _ in logs] == ["begin", "frame", "end"] and logs[1][1] == [], logs
-        assert {i for _, log in logs for i, _, _ in log} == {"succession"} and ("succession", "b", "add") in logs[0][1]
+        assert {i for _, log in logs for i, *_ in log} == {"succession"}
+        # the add pass lists the Succession's own group (a restructure: the square it holds taken off), the fade-in's
+        # set-up its circle; the group's removal is the clean-up's
+        assert logs[0][1] == [("succession", "a", "remove", "add pass"), ("succession", "Made", "add", "add pass"),
+                              ("succession", "b", "add", "set-up")], logs
+        assert logs[2][1] == [("succession", "Made", "remove", "clean-up")], logs
+    if which == "add pass":  # the circle no one listed is the add pass's, before either branch's set-up
+        assert logs == [("begin", [("second", "b", "add", "add pass")]), ("end", [])], logs
+    if which == "late":  # the zero-length member's start is the play's end: the Succession's finish sets it up
+        assert logs[-1] == ("end", [("succession", "late", "add", "finish")]), logs
 
 
 @pytest.mark.parametrize("readd", [False, True], ids=["removed", "removed and re-added"])
@@ -2060,8 +2083,9 @@ def test_the_list_edit_log_is_each_events_own_and_changes_no_package_byte(pld_ir
     on, off = [r for r in records if r is not None], [r for r in records if r is None]
     assert on and off
     for r in on:
-        ends = [log for (_, kind), log in r.items() if kind == "end" and any(op == "remove" for _, _, op in log)]
-        assert len(ends) == 1 and [(type(i).__name__, op) for i, _, op in ends[0]] == [("FadeOut", "remove")], ends
+        ends = [log for (_, kind), log in r.items() if kind == "end" and any(op == "remove" for _, _, op, _ in log)]
+        assert len(ends) == 1 and [(type(i).__name__, op, step) for i, _, op, step in ends[0]] == \
+            [("FadeOut", "remove", "clean-up")], ends
 
 
 # -- the stream's cost, cut with what it records kept (C3.BX's optimisation of M1's production cost) --------------

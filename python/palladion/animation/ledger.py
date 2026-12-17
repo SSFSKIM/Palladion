@@ -715,7 +715,7 @@ class Bindings:
             return None
         log = self.edits.get((id(item), "end" if origin == "cleanup" else "begin"), ())
         op = "add" if on else "remove"
-        got = [by for by, mob, how in log if how == op and getattr(mob, "node", None) is node]
+        got = [by for by, mob, how, _ in log if how == op and getattr(mob, "node", None) is node]
         return got[0] if len(got) == 1 and got[0] is not None else None
 
     def version(self, frames, clip, origin: str, serial: int, node=None):
