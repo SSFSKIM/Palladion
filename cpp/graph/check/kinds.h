@@ -168,7 +168,9 @@ constexpr std::optional<std::uint64_t> filter_bracket_ns(gpu::DeviceClass c) {
   if (c == gpu::DeviceClass::AppleTile) return 3'083;
   return std::nullopt;
 }
-void register_runs(Registry& r, std::optional<std::uint64_t> texel_ps = std::nullopt, RunCosts costs = RunCosts::Taps);
+/// Only the calibration job supplies a candidate: its own fitted filter row, in place of the installed one.
+void register_runs(Registry& r, std::optional<std::uint64_t> texel_ps = std::nullopt, RunCosts costs = RunCosts::Taps,
+                   std::optional<Cost> candidate = std::nullopt);
 /// The placeholder estimate every g.* pass that dispatches or draws declares (kinds.cpp): 10 us a dispatch and 0.5 ns a
 /// texel of the work's raster.
 Cost placeholder_cost();
