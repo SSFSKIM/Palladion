@@ -345,7 +345,7 @@ inline std::shared_ptr<const scene::FrameDescription> point_frame(const CalPoint
 /// charged as PassCut does with the row's fixture counts (per unit the worst group's, every count here having one). The
 /// fused row: the fused pass over both lists, each chunk at the dispatches it records under `form` (fused: one;
 /// separate: one per list it reaches). A list row: that list's own pass (the boundary cut), each chunk one dispatch; a
-/// list with no group gives today's lowering's one chunk of nothing, recording none.
+/// list with no group has no chunk (the complementary set's lowering emits none).
 inline CpuPoint cpu_point(const CalPoint& p, ResolveForm form = ResolveForm::Fused, Row row = Row::Fused) {
   CpuPoint out;
   try {
@@ -388,10 +388,6 @@ inline CpuPoint cpu_point(const CalPoint& p, ResolveForm form = ResolveForm::Fus
     for (std::size_t i = 0; i < out.run.size(); ++i) out.run[i] += out.chunk_columns.back()[i];
     ++out.chunks;
   };
-  if (!fused_axis && out.extent == 0) {
-    add(0, 0);  // today's lowering: one chunk of nothing (N3's zero-cut commit gives none)
-    return out;
-  }
   for (std::uint64_t b = 0; b < out.extent; b += g) {
     const std::uint64_t e = std::min(out.extent, b + g);
     if (!fused_axis) {

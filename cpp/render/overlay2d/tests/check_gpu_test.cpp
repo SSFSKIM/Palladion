@@ -447,11 +447,15 @@ TEST(Overlay2dCheck, TwoPoisonPatternsGiveEqualProducts) {
     bool equal;
     std::optional<ResolveForm> form;
   };
-  // The boundary cut's arm: its two passes together write every byte of the product and every id (the complex pass's
-  // ReadWrite reads nothing a simple chunk left), so its two poisoned runs are equal too.
+  // The boundary cut's arm: its two passes together write every byte of the product and every id (one complementary
+  // set: its first emitted chunk declares the outputs Write and every later one ReadWrite, neither reading them), so its
+  // two poisoned runs are equal too. Its ids0 control shows the prefill's pattern still reaches an unstored id under the
+  // set's Write (a Write after the prefill's Write is ordered, never a discard), so the arm would catch a missed pixel.
   for (const Arm& arm : {Arm{"production", nullptr, true, std::nullopt},
                          Arm{"ids0 control", controls::overlay2d_ids0_resolve_ids(), false, std::nullopt},
-                         Arm{"boundary", nullptr, true, ResolveForm::Boundary}})
+                         Arm{"boundary", nullptr, true, ResolveForm::Boundary},
+                         Arm{"boundary ids0 control", controls::overlay2d_ids0_resolve_ids(), false,
+                             ResolveForm::Boundary}})
     for (const Fixture& f : all) {
       if (f.name != "absent-opening-and-middle" && f.name != "one-step" && f.name != "draws-nothing-opening-and-middle")
         continue;

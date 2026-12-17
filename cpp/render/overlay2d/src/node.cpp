@@ -91,14 +91,15 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
     // The boundary cut: a pass a list, the simple list's first. Together they write every pixel once (each wide tile is
     // in exactly one list, which sizes checks).
     //
-    // The outputs' access, in this one place. Today the complex pass's outputs are ReadWrite, the graph's convention for
-    // a writer after the first: it keeps the simple pass's pixels live (a Write on a texture can let a backend discard
-    // them), though its kernel reads neither. AT THE MERGE OF N3's ZERO-CUT COMMIT (a zero-extent cut emits no chunk;
-    // the fragment declares a Complement{members, slots, disjoint}) this changes here alone: both passes declare
-    // Write, and the fragment declares Complement{{simple, complex}, {main, ids where demanded}, disjoint = true}, the
-    // lowering making the set's first emitted chunk the Write and every later one a ReadWrite.
-    const auto output_access = [](bool complex) { return complex ? ReadWrite : Write; };
+    // The outputs' access: both passes declare Write, and the fragment declares them one complementary set over the
+    // outputs (N3's Complement: the lowering makes the set's first emitted chunk the Write and every later chunk of the
+    // set a ReadWrite, so a pass whose list is empty has no chunk and the other writes the outputs whole). Neither
+    // kernel reads the outputs (each pixel is stored once, by the one list holding its tile); `disjoint` records that.
     const std::span<const CostRow> rows = o.costs.empty() ? cost_rows() : std::span<const CostRow>(o.costs);
+    Complement set;
+    set.slots.push_back(SlotRef::output(Port::Main));
+    if (shapes.front().ids) set.slots.push_back(SlotRef::output(Port::Ids));
+    set.disjoint = true;
     for (const bool complex : {false, true}) {
       PassTemplate p;
       p.name = complex ? kResolveComplexPass : kResolveSimplePass;
@@ -106,13 +107,13 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
       p.cut = CutAxis{complex ? kComplexGroups : kSimpleGroups, 1, std::nullopt};  // one workgroup's tiles of its list
       p.cost = declared_list_cost(rows, pc.device_class, complex);
       if (p.cost) p.cost->dispatches = form_dispatches(form);
-      const gpu::Access out = output_access(complex);
       p.uses.push_back({SlotRef::own(0), Read, gpu::kStageCompute});
       p.uses.push_back({SlotRef::own(1), Read, gpu::kStageCompute});
-      p.uses.push_back({SlotRef::output(Port::Main), out, gpu::kStageCompute});
-      if (shapes.front().ids) p.uses.push_back({SlotRef::output(Port::Ids), out, gpu::kStageCompute});
+      for (const SlotRef& out : set.slots) p.uses.push_back({out, Write, gpu::kStageCompute});
+      set.members.push_back(std::uint32_t(f.passes.size()));
       f.passes.push_back(std::move(p));
     }
+    f.complements.push_back(std::move(set));
     return f;
   }
   PassTemplate p;
@@ -245,8 +246,8 @@ void record(RecordContext& c, const Options& o, const PipeLayout& l) {
       e->dispatch(c.pipelines[l.fused + (ids ? kFusedIds : kFused)], &q, sizeof q, g.x, g.y);
     }
   } else if (form == ResolveForm::Boundary) {
-    // The boundary cut: this pass's list alone, the chunk's groups of it as its tiles, one dispatch on today's grid. An
-    // empty list's one chunk under today's lowering, [0, 0), records nothing (N3's zero-cut lowering gives it none).
+    // The boundary cut: this pass's list alone, the chunk's groups of it as its tiles, one dispatch on today's grid (an
+    // empty list's pass has no chunk: the complementary set's lowering emits none).
     const bool complex = c.tmpl.name == kResolveComplexPass;
     if (const std::optional<ListRange> r = list_chunk(sec->work, complex, c.chunk.begin, c.chunk.end)) {
       gpu::Pipeline* pipe = c.pipelines[l.four + (ids ? (complex ? kComplexIds : kSimpleIds) : (complex ? kComplex : kSimple))];

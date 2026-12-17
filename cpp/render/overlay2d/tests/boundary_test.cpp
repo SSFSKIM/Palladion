@@ -6,9 +6,8 @@
 // dispatches) on every lowering the suite makes. The bytes against the fused form and today's resolve are the
 // identity harness's (check_gpu_test.cpp).
 //
-// An empty list's pass: under today's lowering it still has one chunk, [0, 0), which records nothing; N3's zero-cut
-// commit (a zero-extent cut lowering to no chunk) removes it. Until it lands, that chunk is the expected failure named
-// for that commit, here by name (each case says which world it ran in), and every case holds in both.
+// An empty list's pass has no chunk: the two passes are one complementary set over the outputs (N3's zero-cut rule),
+// whose first emitted chunk writes them.
 #include <gtest/gtest.h>
 
 #include <map>
@@ -134,6 +133,14 @@ TEST(Overlay2dBoundary, TwoPassesAListEachSimpleFirstWithItsOwnAxisUsesAndRow) {
       ASSERT_NE(resolve, nullptr);
       const auto& ps = resolve->fragment->passes;
       ASSERT_EQ(ps.size(), 2u);
+      // The two passes are one complementary set over the outputs (N3's Complement): main, and ids where demanded.
+      ASSERT_EQ(resolve->fragment->complements.size(), 1u);
+      const graph::Complement& set = resolve->fragment->complements[0];
+      EXPECT_EQ(set.members, (std::vector<std::uint32_t>{0, 1}));
+      std::vector<graph::SlotRef> outs{graph::SlotRef::output(graph::Port::Main)};
+      if (ids) outs.push_back(graph::SlotRef::output(graph::Port::Ids));
+      EXPECT_EQ(set.slots, outs);
+      EXPECT_TRUE(set.disjoint);
       EXPECT_EQ(ps[0].name, kResolveSimplePass);
       EXPECT_EQ(ps[1].name, kResolveComplexPass);
       ASSERT_TRUE(ps[0].cut && ps[1].cut);
@@ -144,8 +151,8 @@ TEST(Overlay2dBoundary, TwoPassesAListEachSimpleFirstWithItsOwnAxisUsesAndRow) {
         EXPECT_EQ(ps[t].uses[0].access, gpu::Access::Read);
         EXPECT_EQ(ps[t].uses[1].access, gpu::Access::Read);
         for (std::size_t q = 2; q < ps[t].uses.size(); ++q)
-          EXPECT_EQ(ps[t].uses[q].access, t == 0 ? gpu::Access::Write : gpu::Access::ReadWrite)
-              << "the simple pass writes the outputs first; the complex pass keeps them (the graph's later writer)";
+          EXPECT_EQ(ps[t].uses[q].access, gpu::Access::Write)
+              << "both passes declare Write: the complementary set's lowering makes its first emitted chunk the Write";
         // Production's rows: apple_tile's two Provisional list rows, each on its own list's counts and no commands term;
         // vulkan_core declares none.
         if (cls == DeviceClass::VulkanCore) {
@@ -169,8 +176,8 @@ TEST(Overlay2dBoundary, TwoPassesAListEachSimpleFirstWithItsOwnAxisUsesAndRow) {
 // chunk: the simple pass's calls cover exactly the simple list's tiles, each once, and dispatch nothing of the complex
 // list; the complex pass's likewise; the two lists hold every tile of the raster, so together the passes write every
 // pixel once (the kernel stores every pixel of a tile it holds, and reads neither output). Where a list is empty its pass
-// makes no call: under today's lowering its one chunk records nothing (the let-through named for N3's zero-cut commit,
-// exactly one); once that commit lands it has no chunk.
+// has no chunk (N3's zero-cut rule for a complementary set) and makes no call; the other list's first chunk writes the
+// outputs.
 TEST(Overlay2dBoundary, EachListsPassWritesItsListsTilesAndTogetherEveryTileOnce) {
   for (const Frame& fr : frames())
     for (DeviceClass cls : kBoth)
@@ -186,11 +193,13 @@ TEST(Overlay2dBoundary, EachListsPassWritesItsListsTilesAndTogetherEveryTileOnce
               << "every wide tile in exactly one list";
           const std::set<std::uint32_t> simple_set(r.simple_passes.begin(), r.simple_passes.end());
           const std::set<std::uint32_t> complex_set(r.complex_passes.begin(), r.complex_passes.end());
-          ASSERT_FALSE(r.simple_passes.empty());
-          ASSERT_FALSE(r.complex_passes.empty());
-          EXPECT_LT(r.simple_passes.back(), r.complex_passes.front()) << "the simple pass's chunks first";
+          EXPECT_EQ(r.simple_passes.empty(), !fr.simple) << "an empty list's pass has no chunk";
+          EXPECT_EQ(r.complex_passes.empty(), !fr.complex) << "an empty list's pass has no chunk";
+          if (fr.simple && fr.complex)
+            EXPECT_LT(r.simple_passes.back(), r.complex_passes.front()) << "the simple pass's chunks first";
+          // The set's first emitted chunk writes the outputs; every later one keeps them.
           for (const gpu::Access a : r.simple_out) EXPECT_EQ(a, gpu::Access::Write);
-          for (const gpu::Access a : r.complex_out) EXPECT_EQ(a, gpu::Access::ReadWrite);
+          for (const gpu::Access a : r.complex_out) EXPECT_EQ(a, fr.simple ? gpu::Access::ReadWrite : gpu::Access::Write);
           const std::uint32_t tpg = r.work.tiles_per_group;
           for (const bool complex : {false, true}) {
             const ListWork& l = complex ? r.work.complex : r.work.simple;
@@ -219,15 +228,7 @@ TEST(Overlay2dBoundary, EachListsPassWritesItsListsTilesAndTogetherEveryTileOnce
             const std::uint64_t groups = complex ? r.work.complex.groups : r.work.simple.groups;
             EXPECT_EQ(calls, k == 1 ? groups : (groups ? 1u : 0u)) << "one call a chunk of a non-empty list";
           }
-          // An empty list: none but the let-through of today's lowering, named for N3's commit.
-          const bool empty_list = !fr.simple || !fr.complex;
-          const std::vector<std::uint32_t>& empty_passes = !fr.simple ? r.simple_passes : r.complex_passes;
-          if (empty_list && empty_passes.size() == 1) {
-            EXPECT_EQ(r.awaiting.size(), 1u) << "today's lowering: the empty list's one chunk, recording nothing";
-            EXPECT_EQ(r.counted.at(empty_passes.front()), 0u);
-          } else {
-            EXPECT_TRUE(r.awaiting.empty());
-          }
+          EXPECT_TRUE(r.awaiting.empty()) << "no chunk records nothing: an empty list has none";
         }
 }
 
@@ -313,38 +314,37 @@ TEST(Overlay2dBoundary, ChunksNeverCrossTheListsAndEachRecordsOneDispatchUnderTh
 // Rule 17 (the coordinator's, binding): a Calibrated row's chunk records exactly its declared dispatches, on both trace
 // devices, for every chunk of every lowering the suite makes, which N3's check enforces at record time
 // (InstanceContext::count_dispatches, on in every FrameSetup). Calibrated stand-in rows on both lists, each frame of the
-// partition, uncut, at a straddle-sized cut and at the finest chunk: every chunk of a non-empty list is counted at
-// exactly 1. An empty list's chunk of today's lowering is the expected failure named for N3's zero-cut commit: N3's check
-// refuses the record by name (0 made, 1 declared); once the commit lands the list has no chunk and the record holds.
+// partition, uncut, at a straddle-sized cut and at the finest chunk: each non-empty list emits exactly the chunks its
+// groups and the cut give (ceil(groups / k)), an empty list none, and every emitted chunk is counted at exactly 1.
 TEST(Overlay2dBoundary, Rule17ACalibratedRowsChunkRecordsExactlyItsDeclaredDispatchOnEveryLowering) {
-  std::uint32_t awaiting = 0, held = 0;
+  std::uint32_t held = 0;
   for (const Frame& fr : frames())
     for (DeviceClass cls : kBoth)
       for (std::uint64_t k : {std::uint64_t(1) << 40, std::uint64_t(kStraddleGroups), std::uint64_t(1)}) {
         SCOPED_TRACE(std::string(fr.name) + " " + gpu::className(cls) + " k " + std::to_string(k));
         const FrameRun r = run_frame(cls, rows(boundary(), calibrated(k_row(k))), fr, true);
-        const bool empty_list = !fr.simple || !fr.complex;
-        if (empty_list && !r.error.empty()) {
-          // Today's lowering: the empty list's one chunk, refused by N3's exact count (the expected failure).
-          EXPECT_NE(r.error.find(fr.simple ? kResolveComplexPass : kResolveSimplePass), std::string::npos) << r.error;
-          EXPECT_NE(r.error.find("Calibrated Cost declares exactly 1"), std::string::npos) << r.error;
-          ++awaiting;
-          continue;
-        }
         ASSERT_EQ(r.error, "");
-        for (const std::vector<std::uint32_t>* ps : {&r.simple_passes, &r.complex_passes})
-          for (const std::uint32_t p : *ps) {
+        bool holds = true;
+        for (const bool complex : {false, true}) {
+          const std::uint64_t groups = complex ? r.work.complex.groups : r.work.simple.groups;
+          const std::vector<std::uint32_t>& ps = complex ? r.complex_passes : r.simple_passes;
+          const std::uint64_t want = (groups + k - 1) / k;
+          EXPECT_EQ(ps.size(), want) << (complex ? "complex" : "simple") << ": the chunks its " << groups
+                                     << " groups give at " << k << " a chunk";
+          holds &= ps.size() == want;
+          for (const std::uint32_t p : ps) {
             ASSERT_EQ(r.counted.count(p), 1u) << "pass " << p << ": not counted by N3's check";
             EXPECT_EQ(r.counted.at(p), 1u) << "pass " << p;
+            holds &= r.counted.at(p) == 1u;
           }
-        ++held;
+        }
+        held += holds ? 1 : 0;
       }
-  std::printf("{\"rule17\": \"boundary\", \"lowerings_held\": %u, \"awaiting_n3_zero_cut\": %u}\n", held, awaiting);
-  EXPECT_EQ(held + awaiting, 3u * 2u * 3u);
-  EXPECT_TRUE(awaiting == 0 || awaiting == 2u * 2u * 3u) << "every single-list lowering awaits N3, or none does";
+  std::printf("{\"rule17\": \"boundary\", \"lowerings_held\": %u}\n", held);
+  EXPECT_EQ(held, 3u * 2u * 3u);
 }
 
-// N3's zero-cut commit, named: an empty list's pass has no chunk. Skipped, by name, while the lowering still gives it one.
+// N3's zero-cut rule for a complementary set: an empty list's pass has no chunk.
 TEST(Overlay2dBoundary, AnEmptyListsPassHasNoChunk) {
   for (const Frame& fr : frames()) {
     if (fr.simple && fr.complex) continue;
@@ -353,29 +353,17 @@ TEST(Overlay2dBoundary, AnEmptyListsPassHasNoChunk) {
       const FrameRun r = run_frame(cls, rows(boundary(), k_row(1)), fr, true, false);
       ASSERT_EQ(r.error, "");
       const std::vector<std::uint32_t>& empty = fr.simple ? r.complex_passes : r.simple_passes;
-      if (empty.size() == 1) GTEST_SKIP() << "awaiting N3's zero-cut commit: today's lowering gives an empty list's pass "
-                                             "one chunk [0, 0), which records nothing";
       EXPECT_TRUE(empty.empty());
+      EXPECT_FALSE((fr.simple ? r.simple_passes : r.complex_passes).empty());
     }
   }
 }
 
-// N3's zero-cut merge, named (its commit: a zero-extent cut emits no chunk; the fragment declares
-// Complement{members{simple, complex}, slots{Main, Ids where demanded}, disjoint = true}; both passes declare Write and
-// the lowering makes the set's first emitted chunk the Write, promoting every later one to ReadWrite). On each frame of
-// the partition (simple-only, complex-only, mixed), uncut and at the finest chunk, both classes, with ids: the first
-// emitted resolve chunk's outputs are Write and every later one's ReadWrite. Skipped, by name, while the lowering still
-// gives an empty list's pass a chunk (today's world, where node.cpp's output_access declares the complex pass
-// ReadWrite and every simple chunk keeps its template's Write). AT THE MERGE: add the fragment's declaration checks here
-// (its members, slots and disjoint flag; both templates' uses Write), and flip node.cpp's output_access.
-TEST(Overlay2dBoundary, AtN3sZeroCutMergeTheFirstEmittedChunkWritesAndEveryLaterOneKeeps) {
-  {
-    const FrameRun probe = run_frame(DeviceClass::AppleTile, rows(boundary(), k_row(1)), frames()[0], true, false);
-    ASSERT_EQ(probe.error, "");
-    if (probe.complex_passes.size() == 1)
-      GTEST_SKIP() << "awaiting N3's zero-cut commit: an empty list's pass still lowers to one chunk, and the outputs' "
-                      "access is node.cpp's output_access (simple Write, complex ReadWrite) until the merge";
-  }
+// The complementary set's lowering (N3's zero-cut rule; the fragment declares Complement{members{simple, complex},
+// slots{Main, Ids where demanded}, disjoint = true}, both passes declaring Write): on each frame of the partition
+// (simple-only, complex-only, mixed), uncut and at the finest chunk, both classes, with ids, the first emitted resolve
+// chunk's outputs are Write and every later one's ReadWrite, whichever list is empty.
+TEST(Overlay2dBoundary, TheSetsFirstEmittedChunkWritesAndEveryLaterOneKeeps) {
   for (const Frame& fr : frames())
     for (std::uint64_t k : {std::uint64_t(1), std::uint64_t(1) << 40})  // the finest chunk; uncut
       for (DeviceClass cls : kBoth) {

@@ -62,9 +62,10 @@ static_assert(sizeof(PrefillPush) == 24);
 /// - Boundary (the boundary cut, the 2D plan's ruling of 2026-12-16): two passes, kResolveSimplePass over the simple
 ///   list's groups (kSimpleGroups) and then kResolveComplexPass over the complex list's (kComplexGroups), each chunk one
 ///   dispatch of today's entry for its list on today's grid, so no chunk crosses the boundary and each declares 1,
-///   priced by its own list's row (CostRow::simple, complex). The complex pass declares the main and ids outputs
-///   ReadWrite (the graph's convention for a later writer); it reads neither. Under today's lowering an empty list's
-///   pass still has one chunk, [0, 0), which records nothing (N3's zero-cut lowering gives it none).
+///   priced by its own list's row (CostRow::simple, complex). Both passes declare the main and ids outputs Write, and
+///   the fragment declares them one complementary set over the outputs (graph::Complement): the lowering makes the
+///   set's first emitted chunk the Write and every later one a ReadWrite, and an empty list's pass has no chunk.
+///   Neither pass reads the outputs.
 /// - Separate (test-only, the comparison arm for speed, kept in the pair as the barrier-free reference): Fused's one
 ///   pass with today's two entries, a dispatch per list the chunk reaches, declared 2; it records 1 or 2, so its row
 ///   stays Provisional (N3's rule binds a Calibrated row to record exactly its declared dispatches).

@@ -168,10 +168,9 @@ inline std::vector<std::uint32_t> overlay_passes(const graph::Unit& u) {
 /// finding): under the fused form and the boundary cut (declared 1) every chunk's record call was counted and made
 /// exactly its declared dispatches, N3's rule for a Calibrated row (the coordinator's rule 17) held of every lowering;
 /// under the Separate comparison arm (declared 2, Provisional, as M3's separate form) one or two, the lists the chunk
-/// reaches. One chunk is let through, by name in `awaiting` where given: under the boundary cut, an empty list's one
-/// chunk of today's lowering ([0, 0), recording nothing), the expected failure named for N3's zero-cut commit (a
-/// zero-extent cut lowering to no chunk), after which the case cannot arise. Reads FrameSetup's log (a test that installs
-/// its own recorded_dispatches has none).
+/// reaches. A chunk of an empty list recording 0 is let through by name in `awaiting` where given (the boundary cut's
+/// complementary set emits none, so a case there is a regression the caller fails on). Reads FrameSetup's log (a test
+/// that installs its own recorded_dispatches has none).
 inline std::vector<std::string> recorded_against_declared(FrameSetup& f, const graph::Instance& in, std::uint32_t unit,
                                                           std::vector<std::string>* awaiting = nullptr) {
   std::vector<std::string> out;
@@ -195,7 +194,7 @@ inline std::vector<std::string> recorded_against_declared(FrameSetup& f, const g
     }
     const std::uint64_t n = it->second;
     if (n == 0 && cut.extent == 0 && in.works[s.work].fragment->passes[s.tmpl].name != kResolvePass) {
-      if (awaiting) awaiting->push_back(where + ": an empty list's chunk, recorded 0 (N3's zero-cut commit gives none)");
+      if (awaiting) awaiting->push_back(where + ": an empty list's chunk, recorded 0 (the complementary set emits none)");
       continue;
     }
     if (cut.dispatches == 1 ? n != cut.dispatches : (n < 1 || n > cut.dispatches))
