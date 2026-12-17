@@ -28,6 +28,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import json
+import math
 import re
 import struct
 from pathlib import Path
@@ -36,6 +37,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import rate as R
 from palladion.animation import bake, calls as CL, ledger, schedule, updaters
 from palladion.animation.updaters import UpdaterRefused
 from palladion.ir.diagnostics import DiagnosticError
@@ -251,9 +253,15 @@ def test_the_reads_calls_are_the_releases(traced, key):
 @pytest.fixture
 def executed(monkeypatch):
     """What the forced bake executes: its receipts and the trace they were checked against, each
-    call's private value after its step (`_value`: `(serial, value, how)`), and the stream's digest."""
-    got: dict = {"values": [], "receipts": None}
-    real_check, real_init = ledger.Receipts.check, bake.Builder.__init__
+    call's private value after its step (`_value`: `(serial, value, how, key)`), each step's private
+    reads (`private`: serial -> the keys it read from the working values), and the stream's digest."""
+    got: dict = {"values": [], "receipts": None, "private": {}}
+    real_check, real_init, real_read = ledger.Receipts.check, bake.Builder.__init__, bake._Working.read
+
+    def read(self, node, prop):
+        if self.serial is not None:
+            got["private"].setdefault(self.serial, set()).add((id(node), prop))
+        return real_read(self, node, prop)
 
     def check(self, trace, history):
         got["receipts"], got["trace"] = self, trace
@@ -281,6 +289,7 @@ def executed(monkeypatch):
 
     monkeypatch.setattr(ledger.Receipts, "check", check)
     monkeypatch.setattr(ledger.Receipts, "__init__", wrapped_receipts_init)
+    monkeypatch.setattr(bake._Working, "read", read)
     monkeypatch.setattr(bake.Builder, "__init__", init)
     return got
 
@@ -288,25 +297,61 @@ def executed(monkeypatch):
 HOLDER = ("halve_a", "place_a")  # the release's value is the holder's first member's x
 
 
-def _value(working, fn, handle):
-    """`(value, how)`: the number the release's write returns after the step (a dot's x, a tracker's
-    value; the first member's x for the holder's updaters), from the private state the step left:
-    `written` by the call so far, `carried` from an earlier call, or the `base` no clip writes; None
-    and `engine` where an animation writes it."""
-    call = bake._CALL.family  # the running call's context
+def _target(fn, handle):
+    """What the release's write returns after a call of `fn` on `handle`: `(node, prop, offset)` (a
+    dot's x, its translation plus its points' centre; a tracker's value; the first member's x for the
+    holder's updaters)."""
     target = handle.submobjects[0] if getattr(fn, "__name__", "") in HOLDER else handle
-    node = target.node
     tracker = isinstance(target, P.ValueTracker)
-    prop = "value" if tracker else "translation"
-    offset = 0.0 if tracker else _OFFSETS.get(id(node), 0.0)  # a dot's x is its translation plus its points' centre
+    return target.node, "value" if tracker else "translation", 0.0 if tracker else _OFFSETS.get(id(target.node), 0.0)
+
+
+def _value(working, fn, handle):
+    """`(value, how, key)`: the number the release's write returns after the step (`_target`), from the
+    private state the step left: `written` by the call so far, `carried` from an earlier call, or the
+    `base` no clip writes; None and `engine` where an animation writes it; `key`, its property's."""
+    call = bake._CALL.family  # the running call's context
+    node, prop, offset = _target(fn, handle)
     key = (id(node), prop)
     sig = bake._signatures(call).get(key)
     if sig is not None and all(isinstance(x, float) for x in sig):
-        return sig[0] + offset, "written"
+        return sig[0] + offset, "written", key
     got = working._read(node, prop)
     if got is not None:
-        return got[0] + offset, "carried" if key in working.values else "base"
-    return None, "engine"
+        return got[0] + offset, "carried" if key in working.values else "base", key
+    return None, "engine", key
+
+
+def _base_value(fn, handle):
+    """The number the release's write returns after a call at the script's line, from the base it left
+    (`_target`); None where the base is not a number."""
+    node, prop, offset = _target(fn, handle)
+    try:
+        return float(np.ravel(np.asarray(node.base(prop), dtype=float))[0]) + offset
+    except (TypeError, ValueError):
+        return None
+
+
+def _tainted(dispatched, private, values) -> set:
+    """The serials of the steps whose value follows a served read: a step that was served, or that read
+    privately (`private`) a key a tainted step wrote last, or whose visit's earlier step wrote such a key
+    (what a step reads of its own call's writes is not read from the working values), and a step whose
+    value (`values`: serial -> its key and how it was found) is carried from such a key. An untainted
+    step's writes are untainted again."""
+    keys, out, visits = set(), set(), {}
+    how = {serial: (key, h) for serial, _, h, key in values}
+    for r in dispatched:
+        earlier = visits.setdefault(r.visit, set())
+        if r.reads or (private.get(r.serial, set()) | earlier) & keys:
+            out.add(r.serial)
+            keys |= set(r.writes)
+        else:
+            keys -= set(r.writes)
+        earlier |= set(r.writes)
+        key, h = how.get(r.serial, (None, None))
+        if h in ("carried", "base") and key in keys:
+            out.add(r.serial)
+    return out
 
 
 _OFFSETS: dict = {}  # id(node) -> the x of its points' centre: what a dot's x is beyond its translation
@@ -383,8 +428,11 @@ def _plain_trace(name):
 @pytest.mark.parametrize("name", [pytest.param(n, id=n[:70]) for n in _baked_names()])
 def test_the_bake_executes_the_stream_with_the_releases_private_values(pld_ir, executed, name):
     """Every call receipted once against the stream (the bake publishes only past `Receipts.check`),
-    which is the traced compile's stream; each value a call leaves equal to the release's where
-    its inputs are private (no read served so far: an engine value read is M3's to give)."""
+    which is the traced compile's stream; every step the builder ran left a value; each value a
+    step leaves equal to the release's where nothing it follows was served (`_tainted`: an engine
+    value read is M3's to give); each call at the script's line compared through the base it left,
+    where it is its handle's only one there. Every call is compared or counted as not compared, by
+    why."""
     build = next(v for n, _, v in CASES if n == name) or _make(name)
     _run_bake(name, build)
     receipts, trace = executed["receipts"], executed["trace"]
@@ -394,17 +442,43 @@ def test_the_bake_executes_the_stream_with_the_releases_private_values(pld_ir, e
     assert plain.digest() == trace.digest(), "the bake executed another stream than the traced compile's"
     want = _decode(CALLS[name]["calls"]["value"])
     index = {rec.serial: i for i, rec in enumerate(trace.records)}
-    served_from = min((r.serial for r in receipts.out if r.reads), default=None)
-    compared, bad = 0, []
-    for serial, value, how in executed["values"]:
-        if how == "engine" or (served_from is not None and serial >= served_from):
-            continue
+    fn = {rec.serial: rec.fn for rec in trace.records}
+    dispatched = [r for r in receipts.out if r.kind == ledger.DISPATCHED]
+    values = executed["values"]
+    assert sorted(v[0] for v in values) == sorted(r.serial for r in dispatched), "a step left no value, or two"
+    tainted = _tainted(dispatched, executed["private"], values)
+    counts = {"compared": 0, "engine": 0, "served": 0, "line, not its handle's only one": 0, "line, no number": 0}
+    bad = []
+
+    def compare(serial, value, how):
         i = index[serial]
-        compared += 1
+        counts["compared"] += 1
         if not np.isclose(value, want[i], atol=TOL, rtol=0):
             bad.append(f"call {i} (event {serial}, frame {trace.records[i].frame}): built {value!r} ({how}), "
                        f"release {want[i]!r}")
+
+    for serial, value, how, _ in values:
+        if how == "engine":
+            counts["engine"] += 1
+        elif serial in tainted:
+            counts["served"] += 1
+        else:
+            compare(serial, value, how)
+    line: dict = {}
+    for r in receipts.out:
+        if r.kind == ledger.LINE:
+            line.setdefault(id(r.bound), []).append(r)
+    for rs in line.values():
+        if len(rs) > 1:  # its base holds the last one's
+            counts["line, not its handle's only one"] += len(rs)
+            continue
+        got = _base_value(fn[rs[0].serial], rs[0].bound)
+        if got is None:
+            counts["line, no number"] += 1
+        else:
+            compare(rs[0].serial, got, "base after its line")
     assert not bad, "\n".join(bad)
+    assert sum(counts.values()) == len(trace.records), counts
 
 
 def _release_last(name, call_index: int, play: float, path: tuple):
@@ -428,6 +502,30 @@ FINDINGS: dict = {}
 # The cases whose bake serves engine reads (each then carries their bindings): a tracker an animation moves
 # (a leaf's samples and finish), one set at once (a body item), a group's rate mapped onto its member.
 SERVED = ("rate_inc", "zero edit", "group rate", "negative zero")
+# Each served witness's tracker t as the scene writes it (x adds what it reads of t each call, from 0): its
+# base, its edit of no length, and its leaf's start, end and rate (the SDK's, the release's own); the
+# negative zero's read is the sign of t (`math.copysign(1.0, t)`), its value from the release's
+# `(1 - a) * start + a * end`.
+WITNESS = {"rate_inc": {"base": 1.0, "start": 1.0, "end": 2.0, "rate": R.linear},
+           "zero edit": {"base": 1.0, "edit": 2.0},
+           "group rate": {"base": 1.0, "start": 1.0, "end": 2.0, "rate": R.smooth},
+           "negative zero": {"base": -0.0, "start": -0.0, "end": 1.0, "rate": R.smooth, "sign": True}}
+
+
+def _bound_value(w: dict, layer):
+    """The value of t a binding names (`WITNESS`), None where it names none."""
+    if layer.kind == ledger.BASE:
+        return w["base"]
+    if layer.kind == ledger.ZERO:
+        return w.get("edit")
+    if layer.kind == ledger.END:
+        return w.get("end")
+    if layer.kind == ledger.LEAF and "rate" in w:
+        a = w["rate"](layer.alpha)
+        if w.get("sign"):
+            return (1 - a) * w["start"] + a * w["end"]
+        return w["start"] + a * (w["end"] - w["start"])
+    return None
 
 
 @pytest.mark.parametrize("name", [pytest.param(n, id=n[:70]) for n in _baked_names()])
@@ -449,6 +547,20 @@ def test_each_served_read_is_bound_to_the_releases_last_write(pld_ir, executed, 
                 got = (kind, _bits(layer.alpha).hex() if kind == "interpolate" else None)
                 if got != want:
                     bad.append(f"{b.text()}: the release's last write there is {want}")
+    witness = WITNESS.get(name.split(":")[0])
+    if witness is not None:  # what the binding names is what the release read (`x`'s change at the call)
+        want = _decode(CALLS[name]["calls"]["value"])
+        for r in receipts.out:
+            for b in r.bindings:
+                if b.prop != "value":
+                    continue
+                i = index[r.serial]
+                read = want[i] - (want[i - 1] if i else 0.0)
+                v = _bound_value(witness, b.bound.absolute)
+                ok = v is not None and (math.copysign(1.0, v) == read if witness.get("sign") else
+                                        abs(v - read) <= TOL)
+                if not ok:
+                    bad.append(f"{b.text()}: names {v!r}, and the release read {read!r} (call {i})")
     assert not bad, "\n".join(bad)
     assert found == FINDINGS.get(name, []), "\n".join(found)
     reads = sum(len(r.reads) for r in receipts.out)
