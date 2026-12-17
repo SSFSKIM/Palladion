@@ -156,3 +156,42 @@ def test_rebuilding_a_group_keeps_its_record_to_each_compile(monkeypatch) -> Non
     assert sizes[0] >= 2 and len(set(sizes)) == 1, sizes
     assert keys[0] == keys[-1] and not any("change" in k for k in keys[-1]), keys
     assert all(r() is None for r in gone[:-1]), [r() is None for r in gone]
+
+
+def test_an_animation_that_asks_a_helper_group_and_compiles_another_scene_records_only_its_own(monkeypatch) -> None:
+    """The record holds only what the compile itself asked: an animation whose changes() asks
+    a helper group's changes and builds a second scene on Manim's clock leaves the outer
+    record with exactly the outer timeline's leaves."""
+    from palladion import mobject as M
+    from palladion.core import Tracker
+    from palladion.rate import linear
+    from palladion.timeline.animation import Animation, Change
+
+    class Probe(Animation):
+        def __init__(self, mob, **kw):
+            super().__init__(mob, rate_func=linear, **kw)
+
+        def changes(self):
+            P.AnimationGroup(P.FadeIn(P.Square()), P.FadeIn(P.Circle())).changes()
+            other = TL.Scene(fps=10, frame_clock="manim")
+            d = P.Dot()
+            other.add(d)
+            other.timeline = TL.Sequential(P.FadeIn(d))
+            other.to_wire()
+            return [Change(n, "opacity", lambda p, cur: (p,)) for n in self.subjects()]
+
+    seen: list = []
+    warn = cowrites.warn_composed
+
+    def capture(compiler):
+        seen.append(compiler)
+        return warn(compiler)
+
+    monkeypatch.setattr(cowrites, "warn_composed", capture)
+    x, b = M.Mobject(Tracker(key="x")), P.Circle()
+    probe, fade = Probe(x), P.FadeIn(b)
+    s = TL.Scene(fps=30)
+    s.add(x, b)
+    s.timeline = TL.Sequential(TL.Parallel(probe, fade))
+    s.to_wire()
+    assert set(seen[-1].changes_of) == {id(probe), id(fade)}, len(seen[-1].changes_of)

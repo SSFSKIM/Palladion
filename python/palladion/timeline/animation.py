@@ -493,7 +493,11 @@ class Animation(Item):
         """Writes this animation's clips over `interval` (a core interval): by default
         its changes, a tween where one is, else a clip of progress and of the state at
         the start (AD7), then its own clips (`_write_clips`)."""
-        for c in changes_recorded(self, compiler):
+        changes = self.changes()
+        record = getattr(compiler, "_record_changes", None)
+        if record is not None:
+            record(self, changes)
+        for c in changes:
             compiler.change(c, interval)
         self._write_clips(compiler, interval)
 
@@ -549,29 +553,6 @@ def manim_flags(item) -> tuple[bool, bool]:
             subject = item.mobject
             flags.append(subject is not None and any(h is subject for h in getattr(item, own)()))
     return flags[0], flags[1]
-
-
-# While the exact clock's compile asks an animation's changes (`changes_recorded`): the
-# `(member, its changes)` a group asks in composing its own (`AnimationGroup.changes`).
-_MEMBER_CHANGES: contextvars.ContextVar = contextvars.ContextVar("member_changes", default=None)
-
-
-def changes_recorded(a, compiler) -> list:
-    """`a.changes()`, as the compile asks it. On the exact clock the compiler records the
-    nodes they name, and those of the members a group asked in composing them
-    (`Compiler._record_changes`), for the nested co-write after the checks; the record is
-    the compiler's alone, so nothing is left on the authored animations."""
-    record = getattr(compiler, "_record_changes", None)
-    if record is None or getattr(compiler, "frame_clock", "exact") == "manim":
-        return a.changes()
-    members: list = []
-    token = _MEMBER_CHANGES.set(members)
-    try:
-        got = a.changes()
-    finally:
-        _MEMBER_CHANGES.reset(token)
-    record(a, got, members)
-    return got
 
 
 def played(item):

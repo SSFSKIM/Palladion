@@ -44,8 +44,7 @@ from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp
 
-from .animation import (_STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait,
-                        changes_recorded, played)
+from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
 from .composition import AnimationGroup, Succession, _finish_of, _written
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
@@ -1173,14 +1172,23 @@ class Compiler(PresenceMixin):
                         f"{who} in {play}, on two of its branches: {clock_text} this build has no order between "
                         "animations on two branches of a play, so it does not draw an object both write.")
 
-    def _record_changes(self, x, changes, members=()) -> None:
-        """The nodes `x.changes()` named where the compile asked it (`changes_recorded`, from
-        `Animation.emit` and the remapped members of `emit_leaves`), before any filtering, and
-        those of the members a group asked in composing its own (`members`), for the nested
-        co-write's footprint after the checks (`_cowrite_units`)."""
+    def _record_changes(self, x, changes) -> None:
+        """On the exact clock, the nodes `x.changes()` named where the compile asked it
+        (`Animation.emit`, the remapped members of `emit_leaves`), before any filtering, for
+        the nested co-write's footprint after the checks (`_cowrite_units`). A group's own
+        changes are split by the members each composes (`Change.by`, which only a group
+        sets, its members' at any depth), so each member's entry is exactly the nodes its
+        changes named, from the one call the compile made."""
+        if self.frame_clock == "manim":
+            return
         self.changes_of[id(x)] = {id(c.node): c.node for c in changes}
-        for m, got in members:
-            self.changes_of[id(m)] = {id(c.node): c.node for c in got}
+        if not isinstance(x, AnimationGroup):
+            return
+        split: dict[int, dict] = {}
+        for c in changes:
+            for m in c.by:
+                split.setdefault(id(m), {})[id(c.node)] = c.node
+        self.changes_of.update(split)
 
     def _cowrite_units(self, x, out: list, chain: tuple = (), written: bool = False) -> None:
         """Each leaf under `x` (a root child, a play): its footprint (`_footprint`) and the
@@ -3670,7 +3678,9 @@ class Compiler(PresenceMixin):
         for a, iv in self.leaves:
             self.current = a
             a.emit(self, iv)
-        changes = {id(a): changes_recorded(a, self) for *_, a, _ in self.remapped}  # each member asked once
+        changes = {id(a): a.changes() for *_, a, _ in self.remapped}  # each member asked once
+        for *_, a, _ in self.remapped:
+            self._record_changes(a, changes[id(a)])
         runs: dict[int, tuple] = {}
         for g, k, span, a, iv in self.remapped:
             if id(a) in self.fold_of:

@@ -31,7 +31,7 @@ from palladion import expr as X
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
-from .animation import _MEMBER_CHANGES, Animation, Change, played
+from .animation import Animation, Change, played
 
 
 class LiveMemberRefused(DiagnosticError, NotImplementedError):
@@ -233,11 +233,7 @@ class AnimationGroup(Animation):
         for k, a in enumerate(members):
             if isinstance(a, Succession):
                 continue
-            got = a.changes()
-            asked = _MEMBER_CHANGES.get()
-            if asked is not None:  # the exact clock's compile records them (`changes_recorded`)
-                asked.append((a, got))
-            for c in got:
+            for c in a.changes():
                 key = (id(c.node), c.prop)
                 if key not in writers:
                     writers[key] = []
