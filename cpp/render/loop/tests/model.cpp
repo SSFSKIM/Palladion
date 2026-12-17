@@ -427,13 +427,16 @@ std::vector<Action> World::actions(const Core& core) const {
     std::uint32_t late = 0;
     for (std::uint32_t i = 0; i < cfg.jobs.size(); ++i)
       if (cfg.jobs[i].late && late++ == lateAdded) {
-        v.push_back({Action::Kind::AddJob, i});
+        if (cfg.spikesBeforeArrival < 0 || lateAdded > 0 || usedLoadSpikes == std::uint32_t(cfg.spikesBeforeArrival))
+          v.push_back({Action::Kind::AddJob, i});
         break;
       }
   }
   // The load: a spike is an injection; while the load is high a calmer sample is an ordinary action (the load falls
   // again in every run, so a paused master is not a final state).
-  if (usedLoadSpikes < cfg.loadSpikes && !loadHigh) v.push_back({Action::Kind::LoadHigh, 0});
+  const bool spikeAllowed = cfg.spikesBeforeArrival < 0 || lateAdded > 0 || !lateToCome() ||
+                            usedLoadSpikes < std::uint32_t(cfg.spikesBeforeArrival);
+  if (usedLoadSpikes < cfg.loadSpikes && !loadHigh && spikeAllowed) v.push_back({Action::Kind::LoadHigh, 0});
   // A range of a frame comes back between its growth's dry run and its record: its earlier round's recording ending
   // there (the layer returns its ranges before that recording's onDone, which the core sees later). Injected at any
   // point of an open window of a frame whose carried unit plans such a refusal.
@@ -458,7 +461,14 @@ std::vector<Action> World::actions(const Core& core) const {
   return v;
 }
 
+bool World::lateToCome() const {
+  std::uint32_t late = 0;
+  for (const JobPlan& jp : cfg.jobs) late += jp.late;
+  return lateAdded < late;
+}
+
 bool World::final(const Core& core) const {
+  if (cfg.spikesBeforeArrival >= 0 && lateAdded == 0 && lateToCome()) return false;  // its arrival is still to come
   for (const Action& a : actions(core))
     switch (a.kind) {
       case Action::Kind::InjectSubmission:

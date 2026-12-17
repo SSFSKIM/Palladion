@@ -101,6 +101,10 @@ struct WorldConfig {
   std::uint32_t revokes = 0;           // external revocations (another stream's winner)
   std::uint32_t cancels = 0;           // attempts discarded and their positions produced again
   std::uint32_t loadSpikes = 0;        // a load sample above core.loadCeiling (a lower one follows while it is high)
+  // A split of a world by k, the spikes that fire before its first late job arrives (all of them if it never does), -1
+  // for none: before the arrival a spike may fire only while fewer than k have, and the arrival waits until k have; the
+  // state before the arrival is never final. Every run has one k in 0..loadSpikes, so the sub-worlds cover the world.
+  int spikesBeforeArrival = -1;
   std::uint32_t jobCancels = 0;        // a client's cancel of a whole job (Engine::cancel), at any point after it arrives
   JobId cancelOnly = 0;                // the job such a cancel names (0: any)
   std::uint32_t uncommittableCopies = 0;  // a Staged::commit() that finds nothing to commit
@@ -439,6 +443,7 @@ class World {
   void memoryReturned();
   void serveReturned();  // what memoryReturned serves: under the third form, once the planner has run
   void creditBound(std::uint64_t work, const char* what);
+  bool lateToCome() const;  // a late job has not arrived yet
   // A committed copy's master estimate: its range's (r.copy names the copy, set once), 0 for an edit job's range.
   std::uint64_t copyEstimate(Req c) const;
   void residentReturned();

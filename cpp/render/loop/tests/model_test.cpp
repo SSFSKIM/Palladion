@@ -1874,6 +1874,24 @@ TEST(Credit, LoadGuardPausesMasterWork) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.loadPauses, 0u);
 }
+// load-guard split by k, the spikes that fire before the edit arrives (spikesBeforeArrival): every run of load-guard has
+// exactly one k in 0..2 (the edit always arrives in a run that ends, its arrival keeping the state from being final; a
+// run where it never arrives counts all its spikes), and sub-world k admits every run with that k: before the arrival
+// a spike may fire only while fewer than k have, and the arrival waits until k have, which is exactly what such a run
+// does. The sub-worlds overlap in nothing and check what load-guard checks, so together they cover it.
+void loadGuardSplit(int k) {
+  WorldConfig w = loadGuard();
+  w.name += "/spikes-before-arrival-" + std::to_string(k);
+  w.spikesBeforeArrival = k;
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  if (k > 0) EXPECT_GT(r.witness.loadPauses, 0u);
+}
+TEST(Credit, LoadGuardSplit0) { loadGuardSplit(0); }
+TEST(Credit, LoadGuardSplit1) { loadGuardSplit(1); }
+TEST(Credit, LoadGuardSplit2) { loadGuardSplit(2); }
 TEST(Mutant, LoadGuardIgnored) {
   WorldConfig w = world("load-guard/one-master", 2);
   w.core.loadCeiling = 3000;
