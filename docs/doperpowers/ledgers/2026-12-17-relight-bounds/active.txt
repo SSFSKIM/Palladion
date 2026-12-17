@@ -1,0 +1,20 @@
+capture 51 visible 4413 faces 2009775 refs 316166 hits 229615
+flat 1 order 1 offGrid 0 denseFilms 15378984 denseRefs 492127488 after1 76 after16 76 survivors 76 queries 2344 activeFaces 64537 uniqueHits 24988 maxHere 27 films 184629 hitSums 1957453 foldRefs 5908128
+flat 0 order 1 offGrid 0 denseFilms 28953693 denseRefs 2074365126 after1 76 after16 76 survivors 2 queries 4413 activeFaces 2008481 uniqueHits 229615 maxHere 336 films 27191 hitSums 1218813 foldRefs 1723618
+flat 0 order 1 offGrid 0 denseFilms 28953693 denseRefs 2074365126 after1 3 after16 1 survivors 1 queries 4413 activeFaces 2008481 uniqueHits 229615 maxHere 336 films 10975 hitSums 334593 foldRefs 526150
+ firstAtMostOne queries 2 activeFaces 41 uniqueHits 25 maxHere 16 films 6564 hitSums 105003 foldRefs 210048
+floor start 76 rows 7360 separating 314 splitInsideOnly 1 allLabelsLeft 1 cosines 445624 lit 294913 folds 307597 pixelRenders 4411
+full start 2 rows 7360 separating 4 splitInsideOnly 0 allLabelsLeft 1 cosines 445624 lit 294913 folds 307597 pixelRenders 4411
+contradiction initial 1 after4 1 left 0 sites 8 faces 242 cosines 152 hitSums 76 refs 128 films 3 classProbes 0 rankOps 0 observed 8
+capture 171 visible 4312 faces 2018589 refs 303863 hits 224822
+reverse unique 76 cosines 34172944 lit 12699372 folds 23093588 pixelRenders 327712
+floor
+blind paths 16 meanLeft 75.8125/63.125/53.5625 range 11/76 unique 0 reverseAmb 813.4375 gt1 37.9375 diamMean 6.1996965 diamWorst 8.7113053 total sites 128 faces 25036 cosines 6956 hitSums 243630 refs 336456 films 5186 classProbes 0 rankOps 0 observed 128
+ends paths 16 meanLeft 43.5625/18.1875/14.5 range 6/32 unique 0 reverseAmb 297.1875 gt1 0.5 diamMean 1.7149796 diamWorst 3.7516346 total sites 4224 faces 1142364 cosines 266708 hitSums 588232 refs 762631 films 8710 classProbes 0 rankOps 32320 observed 128
+exact paths 16 meanLeft 32.5/11.9375/11.8125 range 4/32 unique 0 reverseAmb 242.1875 gt1 0.375 diamMean 1.3780794 diamWorst 3.7516346 total sites 4096 faces 1039804 cosines 242832 hitSums 9227616 refs 12790040 films 183768 classProbes 314019 rankOps 759302 observed 128
+dense paths 1 meanLeft 15/2/1 range 1/1 unique 1 reverseAmb 0 gt1 0 diamMean 0 diamWorst 0 total sites 7360 faces 1931569 cosines 445624 hitSums 16933712 refs 23377372 films 335236 classProbes 565105 rankOps 772749 observed 8
+full
+blind paths 16 meanLeft 2/2/2 range 2/2 unique 0 reverseAmb 25 gt1 0 diamMean 0.12757762 diamWorst 0.12757762 total sites 128 faces 25036 cosines 6956 hitSums 6956 refs 9790 films 156 classProbes 0 rankOps 0 observed 128
+ends paths 16 meanLeft 1.875/1.875/1.875 range 1/2 unique 2 reverseAmb 21.875 gt1 0 diamMean 0.11163042 diamWorst 0.12757762 total sites 4224 faces 1065473 cosines 250030 hitSums 249660 refs 346146 films 4984 classProbes 0 rankOps 28792 observed 128
+exact paths 16 meanLeft 1.875/1.875/1.875 range 1/2 unique 2 reverseAmb 21.875 gt1 0 diamMean 0.11163042 diamWorst 0.12757762 total sites 4096 faces 1039804 cosines 242832 hitSums 242832 refs 336580 films 4836 classProbes 4096 rankOps 57584 observed 128
+dense paths 1 meanLeft 1/1/1 range 1/1 unique 1 reverseAmb 0 gt1 0 diamMean 0 diamWorst 0 total sites 7360 faces 1931569 cosines 445624 hitSums 445624 refs 615194 films 8822 classProbes 7360 rankOps 14720 observed 8
