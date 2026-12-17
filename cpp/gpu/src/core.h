@@ -450,6 +450,38 @@ inline bool wakes(const Token& t, const Now& n) {
     }
     return true;
 }
+
+// A device refusal no maker's exit carries (record time: a texture placed in an existing arena, the driver's
+// out-of-memory at a pass's open): the device goes Gated as any device refusal does. Exposed (another maker in flight or
+// speculative bytes pending hold room it may need): one cleanup opportunity, its token in the recovery that completes
+// when they drain. Isolated: no recovery; the refused call's answer is judged against E6. A return to Normal owed to a
+// held gate stays owed (G1).
+inline bool exposedRefusal(const Pressure& p) { return p.makers || p.pendingSpec; }
+inline void refusedWithoutMaker(Pressure& p, bool exposed) {
+    p.gated = true;
+    if (exposed) p.recovering = true;
+}
+
+// ---- Form S: a stalled scope (gpu.h, "Room"). The layer detects a stall and reports it; the caller chooses which
+// frame ends. A scope is a root's credit and its pool, or the device's physical memory. Its holders, as the device's
+// lock sees them: `frames` hold memory there, and `waiting` of them wait by gpu.h's one definition (from a refusal of a
+// request of their own on a room obstacle: Device, Budget, Bound, a pending grow, a frame-local deficit; until a
+// runnable wake for room, their next call or their end; a frame asking now counts as waiting), `growths` of those on
+// a growth or a frame-local deficit (their caller's grow answers them);
+// `makers` are in flight; `pending` frees are not yet acknowledged, speculative ones included (in the device scope,
+// idle chunks the pressure step retires too: the judgement runs after that step); `others` hold memory there without
+// waiting and are not frames (a readback hold, on a live frame or outliving its frame). Stalled: at least two frames,
+// every one waiting, nothing in flight, pending or held by another.
+struct Scope {
+    uint64_t frames = 0, waiting = 0, growths = 0, makers = 0, pending = 0, others = 0;
+};
+inline bool stalled(const Scope& c) {
+    return c.frames >= 2 && c.waiting == c.frames && !c.makers && !c.pending && !c.others;
+}
+// A stalled scope where every waiting holder waits on a growth: today's circle rule refuses the youngest growth (its
+// done(false)). Any other stall answers its placements' and tickets' waiters AHolderEnds, and its growths stay
+// registered.
+inline bool growthCircle(const Scope& c) { return stalled(c) && c.growths == c.waiting; }
 }  // namespace needplan
 
 // One backend allocation. address == gpuAddress(buffer) (location().offset is relative to it).
