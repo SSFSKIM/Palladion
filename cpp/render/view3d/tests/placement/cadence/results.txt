@@ -1,0 +1,23 @@
+lock full=0.25 half=0.25 opening=1
+check passed
+speed=120 phase=0 cut=0
+sameDurationPeak=0 oddRMS=0.3535533906 fullAngleEvenRMS=0.1767766953 exactPairPeak=8.881784197e-16 gridPairPeak=0
+rate=30 divisor=1 steps=8 hold=0.3061862178 gap=0 quad=4.818077998e-16 exactDisplay=0.3061862178 gridDisplay=0.3061862178 truthMove=4.905807056e-16 deltaError=6.260379217e-16 boundary=2.664535259e-15 error=0:-4.440892099e-15 centredLeak=0 direct=2.664535259e-15 refine=2.775557562e-17
+rate=30 divisor=2 steps=8 hold=0.3061862178 gap=0.1767766953 quad=0.04419417382 exactDisplay=0.3535533906 gridDisplay=0.3563048203 truthMove=6.840821103e-16 deltaError=8.418062499e-16 boundary=0 error=0:0 centredLeak=0 direct=5.329070518e-15 refine=0
+rate=60 divisor=1 steps=8 hold=0.25 gap=0 quad=0.04419417382 exactDisplay=0.25 gridDisplay=0.2538762001 truthMove=0.3535533906 deltaError=0.08838834765 boundary=0.5 error=0:1.776356839e-15 centredLeak=0 direct=5.329070518e-15 refine=2.775557562e-17
+rate=60 divisor=2 steps=8 hold=0.25 gap=0.1767766953 quad=0.04419417382 exactDisplay=0.3061862178 gridDisplay=0.3217384419 truthMove=0.5 deltaError=0.0625 boundary=0.5 error=0:0.0625 centredLeak=0 direct=1.421085472e-14 refine=0
+rate=60 divisor=1 steps=4 hold=0.25 gap=0 quad=0.08838834765 exactDisplay=0.25 gridDisplay=0.2651650429 truthMove=0.3535533906 deltaError=0.1767766953 boundary=0.5 error=0:0 centredLeak=0 direct=5.329070518e-15 refine=2.775557562e-17
+speed=137 phase=0.375 cut=0
+sameDurationPeak=0 oddRMS=0.3045012259 fullAngleEvenRMS=0.152250613 exactPairPeak=2.664535259e-15 gridPairPeak=0
+rate=30 divisor=1 steps=8 hold=0.3024594152 gap=0 quad=0.023014977 exactDisplay=0.3024594152 gridDisplay=0.3033337881 truthMove=0.03849347831 deltaError=0.02805831448 boundary=0.06629409976 error=-0.008333333333:-0.02879409976 centredLeak=0 direct=4.395661413e-08 refine=4.013379416e-07
+rate=30 divisor=2 steps=8 hold=0.3024594152 gap=0.152250613 quad=0.03626568995 exactDisplay=0.3386177003 gridDisplay=0.3360530835 truthMove=0.1371339624 deltaError=0.03327302399 boundary=-0.209336983 error=0.04522886253:0.04180542883 centredLeak=0 direct=1.970869062e-08 refine=8.29497992e-08
+rate=60 divisor=1 steps=8 hold=0.2613454585 gap=0 quad=0.03626654886 exactDisplay=0.2613454585 gridDisplay=0.2638497892 truthMove=0.304459436 deltaError=0.06906716485 boundary=0.3763686131 error=-0.01959587895:0.02174384124 centredLeak=0 direct=2.446545827e-08 refine=8.642673492e-08
+rate=60 divisor=2 steps=8 hold=0.2613454585 gap=0.2093918469 quad=0.03316722777 exactDisplay=0.3348826574 gridDisplay=0.3448917079 truthMove=0.4917662651 deltaError=0.05685812038 boundary=0.712013382 error=0:-0.01097171533 centredLeak=0 direct=1.676471706e-08 refine=6.705522504e-08
+rate=60 divisor=1 steps=4 hold=0.2613454585 gap=0 quad=0.07389986425 exactDisplay=0.2613454585 gridDisplay=0.2715927809 truthMove=0.304459436 deltaError=0.1404851836 boundary=0.3763686131 error=-0.03079379562:0.04387925791 centredLeak=0 direct=2.446545827e-08 refine=8.642673492e-08
+speed=137 phase=0.375 cut=1
+sameDurationPeak=0 oddRMS=0.3045012259 fullAngleEvenRMS=0.152250613 exactPairPeak=2.664535259e-15 gridPairPeak=0
+rate=30 divisor=1 steps=8 hold=0.3024594152 gap=0 quad=0.023014977 exactDisplay=0.3024594152 gridDisplay=0.3033337881 truthMove=0.03836101328 deltaError=0.028115297 boundary=0.5620437956 error=0.001855231144:-0.002376064477 centredLeak=0.4692062044 direct=4.395661468e-08 refine=4.013379429e-07
+rate=30 divisor=2 steps=8 hold=0.3024594152 gap=0.152250613 quad=0.03626568995 exactDisplay=0.3386177003 gridDisplay=0.3360530835 truthMove=0.1371208405 deltaError=0.03328131968 boundary=0.895209854 error=0.01407390511:0.03735363443 centredLeak=0.5 direct=1.970869068e-08 refine=8.294979742e-08
+rate=60 divisor=1 steps=8 hold=0.2613454585 gap=0 quad=0.03626654886 exactDisplay=0.2613454585 gridDisplay=0.2638497892 truthMove=0.3044169319 deltaError=0.06908146115 boundary=0.5620437956 error=-0.01959587895:-0.02174384124 centredLeak=0.5 direct=2.446545833e-08 refine=8.642673499e-08
+rate=60 divisor=2 steps=8 hold=0.2613454585 gap=0.2093918469 quad=0.03316722777 exactDisplay=0.3348826574 gridDisplay=0.3448917079 truthMove=0.4917683214 deltaError=0.05685546802 boundary=0.8050790754 error=-0.01251615724:-0.041162941 centredLeak=0.5 direct=1.6764717e-08 refine=6.705522526e-08
+rate=60 divisor=1 steps=4 hold=0.2613454585 gap=0 quad=0.07389986425 exactDisplay=0.2613454585 gridDisplay=0.2715927809 truthMove=0.3044169319 deltaError=0.1405079029 boundary=0.5620437956 error=-0.03079379562:-0.04387925791 centredLeak=0.5 direct=2.446545833e-08 refine=8.642673499e-08
