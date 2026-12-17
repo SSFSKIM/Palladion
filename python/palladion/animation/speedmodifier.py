@@ -336,7 +336,9 @@ def _pair(cs, alpha, index: int, count: int, rate=None, lag=None) -> tuple[float
         built = k
     # the release's
     if kind == "group" and _is_finish(alpha):
-        return 1.0, float(built), None  # its finish finishes each member (composition.py:102-104)
+        # its finish finishes each member (composition.py:102-104; Succession's in turn), and
+        # this build's group ends each member at its own end there too (`Succession._unfinished`)
+        return 1.0, 1.0, None
     if kind == "sub":
         full = (count - 1) * lag + 1
         value = alpha * full
@@ -354,7 +356,8 @@ def executed(cs, alpha, index: int = 0, count: int = 1) -> tuple[float, float]:
     """`(the release's value, this build's)` at progress `alpha` of the outermost ChangeSpeed
     `cs` (the int 1: its finish, Manim's `interpolate(1)`; a float: a frame's alpha), for
     member `index` of `count` of the animation it holds, or for a held group the group's
-    progress. The release's runs Manim CE 0.20.1's chain: the held animation's
+    progress (at the finish 1.0 on both sides: each member finishes). The release's runs
+    Manim CE 0.20.1's chain: the held animation's
     `get_sub_alpha` with its lag_ratio as given (value and type: an int keeps
     `get_sub_alpha`'s value an int), unclipped, then the rate function called with that,
     keeping the type it returns (this build's rate functions are Manim's, operation for

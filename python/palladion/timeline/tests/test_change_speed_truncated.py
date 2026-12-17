@@ -79,7 +79,6 @@ REFUSED = {
     "linear_int_lag": "Give the animation it holds lag_ratio=0.0 (a float)",
     "lagged_smooth": "No form builds yet",
     "lagged_linear": "No form builds yet",
-    "group_there_and_back": "Pass rate_func=linear to this ChangeSpeed",
 }
 BUILT = [n for n in CASES if n not in REFUSED]
 # each remedied form as the refusal words it, and the case of the record it draws as
@@ -87,8 +86,6 @@ REMEDIED = {
     "smooth": ("remedy_linear", CASES["remedy_linear"]),
     "pause": ("remedy_linear", CASES["remedy_linear"]),
     "linear_int_lag": ("linear_float_lag", CASES["linear_float_lag"]),
-    "group_there_and_back": ("group_end", lambda a: ChangeSpeed(AnimationGroup(a.animate.shift(RIGHT)),
-                                                                speedinfo={0.5: 2}, rate_func=linear)),
 }
 
 
@@ -167,7 +164,7 @@ def test_a_held_groups_side_is_the_record_on_every_frame_and_its_finish_each_mem
     alphas = [t / RUN[name] for t in np.arange(0, RUN[name], 1 / 10)]
     for k, a in enumerate(alphas):
         assert abs(_x(name, executed(cs, a)[0]) - X[name][1 + k][0]) < 1e-8, (name, k)
-    assert executed(cs, 1)[0] == 1.0 and X[name][-1] == [END]
+    assert executed(cs, 1) == (1.0, 1.0) and X[name][-1] == [END]
 
 
 def test_a_held_successions_finish_finishes_its_members():
