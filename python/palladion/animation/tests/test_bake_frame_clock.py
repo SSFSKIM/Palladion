@@ -34,6 +34,11 @@ CYCLE = (r"BAKE_ANIMATED_READ: the updater step reads translation of Dot at fram
          r"which an updater's step writes at \S+\.py:\d+ too: the scene does not show the value read once the step "
          r"writes")
 GROUP = r"this build does not draw an object two members of one group write"
+# a write, at an instant where two or more plays change things, of an object one of them changes (M1b's refusal of a
+# call that stands among those changes, `_Loop._refuse_merged_write`), met before the refusal the case had
+MERGED = (r"BAKE_LIVE_OBJECT_WRITE: the updater \w+ writes translation of (Dot|Square) at frame \d+, where Manim makes "
+          r"\d changes in turn, .* changing (Dot|Square) among them, and this call stands among them in an order this "
+          r"build does not follow\. No form of this write builds yet\.")
 BUILDERS = r"are two \.animate builders of Square in the play"
 NESTING = r"holds the Succession at .*: this build does not yet draw this nesting under Manim's frame clock"
 # The bake's refusals of a member's updaters while a holder above it stays suspended, which rest on
@@ -49,11 +54,11 @@ REFUSED = {
     "boundary counts: static after a play that leaves no time-based updater": COPY,
     **{f"body op: d.{op}, {k} the keeper, then a {n}": COPY
        for op in ("remove_updater", "clear_updaters") for k in ("without", "with") for n in ("wait", "FadeIn")},
-    **{f"body op: d.add_updater, {k} the keeper, then a {n}": CYCLE
+    **{f"body op: d.add_updater, {k} the keeper, then a {n}": CYCLE if n == "wait" else MERGED
        for k in ("without", "with") for n in ("wait", "FadeIn")},
     "attach set_x where the ending play shifts x: dt": READ.replace(r"\w+", "set_x"),
     "attach set_x where the ending play shifts x: no dt": READ.replace(r"\w+", "set_x"),
-    "suspend and resume a two-level holder between plays: the holder animated while suspended": HOLD,
+    "suspend and resume a two-level holder between plays: the holder animated while suspended": MERGED,
     "resume_counts: a single .animate on P; P and its child C each have a dt updater (two levels)": COPY,
     "resume_counts: the same with three levels (P > C > G)": COPY,
     "resume_counts: AnimationGroup(P.animate.shift, C.animate.shift), P the parent of C": GROUP,
