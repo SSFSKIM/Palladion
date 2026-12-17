@@ -36,18 +36,27 @@ struct Atlas {
     policy=mode;
 #endif
     constexpr int height=8*Q;
-    vector<vector<U>> bands(((s.h+1)*Q+height-1)/height);
+    int bottom=-Q,top=s.h*Q;
+#ifdef AFFINE_STUDY
+    // The transformed view may expose arbitrary parts of the plate.
+    // An open crop would also create spurious horizontal caps.
+    for(auto e:s.all) {
+      bottom=min({bottom,e.l.a.y,e.l.b.y});
+      top=max({top,e.l.a.y,e.l.b.y});
+    }
+#endif
+    vector<vector<U>> bands((top-bottom+height-1)/height);
     for(U i=0;i<s.all.size();++i) {
       auto [a,b]=s.all[i].l;
       if(a.y>b.y) swap(a,b);
       int end=a.y==b.y?b.y:b.y-1;
-      for(int j=max(0,down(a.y+Q,height));j<int(bands.size()) && j*height-Q<=end;++j) {
+      for(int j=max(0,down(a.y-bottom,height));j<int(bands.size()) && j*height+bottom<=end;++j) {
         bands[j].push_back(i);++refs;
       }
     }
     for(int j=0;j<int(bands.size());++j) {
-      int y=j*height-Q;
-      split(y,min(s.h*Q-1,y+height-1),bands[j]);
+      int y=j*height+bottom;
+      split(y,min(top-1,y+height-1),bands[j]);
       assert(live.empty() && cur==s.snap.bg);
       for(U i:log) assert(wind[s.all[i].draw]==0);
       log.clear();
