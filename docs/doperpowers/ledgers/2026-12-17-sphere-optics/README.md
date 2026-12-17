@@ -159,3 +159,55 @@ direction evaluations. Expensive transcendental evaluations preclude
 a speed claim. Reuse potential: all of the radial phase function,
 including the fold, is independent of moving environment and view
 for this sphere and footprint. Only the angular intervals move.
+
+## Can the camera and lighting change without re-solving the sphere?
+
+**Yes for a fixed radial footprint in this model.** A [compiled angular
+energy table](transfer.h) can serve the whole motion track. It depends
+on the sphere's index, normalized radial footprint, model and numerical
+recipe, not camera orientation or mask motion. The radial basis is
+reoriented at lookup. Do not reuse when the projected size changes the
+normalized footprint. The table has not been tested for finite-distance
+backgrounds, non-spherical glass or pixel shapes in two dimensions.
+
+At each order, split at the fold and adaptively approximate its cumulative
+mass as a function of angle, splitting in **incidence cosine**, not angle.
+Test whether the partial masses through the midpoint and two quarter
+knots agree with a straight cumulative segment. Bound the width in
+Fresnel-exponent space as for radial quadrature. Segment contributions
+are angular densities with two signed slope events, wrapped at 2π.
+Sort and sweep the events into one piecewise-linear cumulative function.
+Accumulate the sweep in long double on this CPU; store knots as doubles.
+A visible arc now costs the difference of two endpoint lookups. The
+quadratic sky takes two stored complex harmonics rotated into the
+current orbit frame. Tolerances guide splitting, **not** a bound on
+total approximation error. It is a different numerical estimator.
+
+[Table results](transfer.txt), 4abfb3ab9 jobs `build`, `table`. Compare
+to the higher-order radial integral at 2K, not the direct 512-midpoint
+approximation. Beyond the 48-position test, sweep one endpoint of a
+narrow arc over the stationary point of order 22 at one pixel and
+order 9 at eight pixels. 101 positions, spacing independent of knots.
+The uniform control linearly resamples the compiled cumulative function
+at equal angular intervals with the **same knot count**, not the same
+bytes; a uniform grid stores ordinates only. This isolates interpolation
+damage **after** compilation. It is not an independent optimal uniform
+construction or a measurement of its cold cost.
+
+| Width / tolerance | Knots | Logical bytes | Motion: differing packed triplets, adaptive / uniform | Fold: peak codes, adaptive / uniform |
+|---|---:|---:|---:|---:|
+| 1 px / 1e−6 | 63,064 | 1,009,064 | 0 / 1 | 0 / 1.29 |
+| 1 px / 1e−8 | 182,572 | 2,921,192 | 0 / 0 | 0 / 1.15 |
+| 8 px / 1e−6 | 33,859 | 541,784 | 0 / 0 | .577 / 5.80 |
+| 8 px / 1e−8 | 105,214 | 1,683,464 | 0 / 0 | 0 / 5.80 |
+
+At 1 px / 1e−6, 84 endpoint lookups over 48 positions used 1,343 binary
+search comparisons plus interpolation, cap construction and sky evaluation.
+Capture cost 152,183 phase evaluations, 1,064,888 weight evaluations and
+2,548,534 sort comparisons. The temporary event vector alone occupied
+2,097,152 bytes of capacity; the final logical size excludes spare storage.
+The cold work does not suggest compiling a table for a single short track.
+For repeated lookups the real question is how many rays share the exact
+footprint. The correct geometry contract matters more than the apparent
+savings: a table that blurs through a fold gives the wrong image even if
+it worked under the first camera.

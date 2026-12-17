@@ -1,0 +1,37 @@
+# 4abfb3ab9: CPU serial, table exit 0. Reference rows in each block list denser independent order-by-order integration work.
+width 1 tolerance 1.000000e-06 cutoff 1504 massError 8.993097e-09 knots 63064 bytes 1009064 coldEventsB 2097152 depth 12 tiny 0 phases 152183 weights 1064888 sort 2548534
+motion endpoints 84 comparisons 1343 maxMassErr 7.104455e-08
+adaptive 1.920072e-05 9.556078e-05 0.000000 0.000000 0.000000 0/48
+uniform 2.538764e-04 1.746433e-03 0.083333 0.577350 0.119098 1/48
+ orders 126378 monotone 251958 phaseBounds 503916 bisections 200526 lit 3719 fresnel 250032 sky 1536
+fold endpoints 202 comparisons 3232 maxMassErr 3.019768e-08
+adaptive 1.684362e-05 4.061838e-05 0.000000 0.000000 0.000000 0/101
+uniform 1.385144e-03 3.491137e-03 0.441270 1.290994 0.282843 30/101
+ orders 303909 monotone 605899 phaseBounds 1211798 bisections 472112 lit 6263 fresnel 100208 sky 3232
+width 1.000000 tolerance 1.000000e-08 cutoff 1504 massError 8.993109e-09 knots 182572 bytes 2921192 coldEventsB 8388608 depth 19 tiny 0 phases 643533 weights 3986352 sort 8423312
+motion endpoints 84 comparisons 1480 maxMassErr 8.645901e-10
+adaptive 2.397192e-07 1.162945e-06 0.000000 0.000000 0.000000 0/48
+uniform 2.430841e-05 1.681670e-04 0.000000 0.000000 0.000000 0/48
+ orders 126378 monotone 251958 phaseBounds 503916 bisections 200526 lit 3719 fresnel 250032 sky 1536
+fold endpoints 202 comparisons 3513 maxMassErr 3.470050e-10
+adaptive 1.578132e-07 4.667503e-07 0.000000 0.000000 0.000000 0/101
+uniform 5.994319e-04 2.521277e-03 0.222497 1.154701 0.182574 8/101
+ orders 303909 monotone 605899 phaseBounds 1211798 bisections 472112 lit 6263 fresnel 100208 sky 3232
+width 8.000000 tolerance 1.000000e-06 cutoff 768 massError 8.438382e-09 knots 33859 bytes 541784 coldEventsB 2097152 depth 14 tiny 0 phases 83165 weights 578560 sort 1349566
+motion endpoints 84 comparisons 1269 maxMassErr 8.729913e-08
+adaptive 3.209534e-05 1.174245e-04 0.000000 0.000000 0.000000 0/48
+uniform 5.717213e-05 3.288087e-04 0.000000 0.000000 0.000000 0/48
+ orders 64554 monotone 128814 phaseBounds 257628 bisections 224542 lit 3508 fresnel 143744 sky 1536
+fold endpoints 202 comparisons 3035 maxMassErr 6.653891e-08
+adaptive 3.863922e-05 8.950033e-05 0.081244 0.577350 0.115470 2/101
+uniform 1.137225e-02 1.914822e-02 3.091028 5.802298 0.565685 101/101
+ orders 155237 monotone 309767 phaseBounds 619534 bisections 583794 lit 7778 fresnel 124448 sky 3232
+width 8.000000 tolerance 1.000000e-08 cutoff 768 massError 8.438398e-09 knots 105214 bytes 1683464 coldEventsB 4194304 depth 20 tiny 0 phases 375773 weights 2319832 sort 4581781
+motion endpoints 84 comparisons 1403 maxMassErr 1.087997e-09
+adaptive 3.559427e-07 1.463446e-06 0.000000 0.000000 0.000000 0/48
+uniform 4.625483e-07 2.051003e-06 0.000000 0.000000 0.000000 0/48
+ orders 64554 monotone 128814 phaseBounds 257628 bisections 224542 lit 3508 fresnel 143744 sky 1536
+fold endpoints 202 comparisons 3417 maxMassErr 8.950381e-10
+adaptive 5.282359e-07 1.203900e-06 0.000000 0.000000 0.000000 0/101
+uniform 4.939437e-03 1.968925e-02 1.532917 5.802298 0.503322 40/101
+ orders 155237 monotone 309767 phaseBounds 619534 bisections 583794 lit 7778 fresnel 124448 sky 3232
