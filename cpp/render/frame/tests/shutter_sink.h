@@ -1,33 +1,36 @@
-// Private placement probe. The terminal has no shader, just a regional
-// read of the picture and a 4 B/pixel write to a kept Readback root.
+// Private 4K placement controls. Size-only Readback roots, no shaders.
 namespace shutter_sink {
 using namespace palladion;
 using namespace graph;
 namespace rg = render::regions;
 
-void add(Registry& r, gpu::DeviceClass cls) {
+void add(Registry& r, gpu::DeviceClass cls, bool video) {
   std::string why;
+  const char* form = video ? "fixture.video" : "fixture.rgba";
   Component terminal;
-  terminal.name = "rgba";
+  terminal.name = "packed";
   terminal.kind = gpu::SlotKind::Bytes;
   terminal.memory = gpu::Memory::Readback;
   terminal.record_bytes = 4;
-  ASSERT_TRUE(r.add_form({"fixture.rgba", {terminal}, "exact"}, &why)) << why;
+  ASSERT_TRUE(r.add_form({form, {terminal}, "exact"}, &why)) << why;
   Implementation out;
-  out.id = "fixture.rgba.readback";
-  out.kind = output_kind_id(OutputKind::Rgba8);
-  out.forms = {"fixture.rgba", "", {{rg::kPicture}}};
+  out.id = form;
+  out.kind = output_kind_id(video ? OutputKind::Nv12 : OutputKind::Rgba8);
+  out.forms = {form, "", {{rg::kPicture}}};
   out.classes = {cls};
+  if (video) out.exec.outputs = [](const SizeContext& c) {
+    return std::vector<std::vector<uint64_t>>{{uint64_t(c.width) * c.height * 3 / 2}};
+  };
   out.exec.regional = true;
   out.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment part;
     PassTemplate pass;
-    pass.name = "regional readback size only";
-    // Same provisional slope per byte as the Apple capture fixture in
-    // regions/tests/composite_gpu_test.cpp, now 16 B read + 4 B written.
+    pass.name = "readback size only";
+    // Stress the time cut with the provisional Apple capture slope
+    // from view3d/tests/pixels.cpp. Not a calibrated output estimate.
     pass.cost.emplace();
     pass.cost->fixed_ps = 6'500'000;
-    pass.cost->counts.emplace_back(std::string(kTexels), 200);
+    pass.cost->counts.emplace_back(std::string(kTexels), 1000);
     pass.uses.push_back({SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute});
     pass.uses.push_back({SlotRef::output(), gpu::Access::Write, gpu::kStageCompute});
     part.passes.push_back(pass);
@@ -37,10 +40,64 @@ void add(Registry& r, gpu::DeviceClass cls) {
   ASSERT_TRUE(r.prefer(out.kind, cls, {out.id}, &why)) << why;
 }
 
-void placement(InstanceContext c, const scene::FrameDescription& desc, bool screen, bool scene, bool split) {
+void covered(const Instance& in, const Plan& plan, bool video, bool cache, bool bounded) {
+  const auto& u = in.units.at(0);
+  std::array<uint64_t, 2> rows{};
+  std::array<unsigned, 2> roots{};
+  unsigned ready = 0;
+  for (unsigned i = 0; i < u.passes.size(); ++i) {
+    const auto& pass = u.passes[i];
+    if (pass.kind != PassSite::Kind::Work) continue;
+    const auto& work = in.works.at(pass.work);
+    const auto& region = pass.region;
+    if (work.node == plan.picture && pass.tmpl == 7) {
+      ASSERT_EQ(ready, region.y);
+      ready += region.height;
+    }
+    const bool pair = work.implementation == "fixture.video";
+    if (!pair && work.implementation != "fixture.rgba") continue;
+    const auto& g = u.graph;
+    const auto& sink = g.passes.at(i);
+    ASSERT_EQ(sink.useCount, 2u);
+    const auto& src = g.uses.at(sink.firstUse);
+    ASSERT_EQ(src.access, gpu::Access::Read);
+    const auto& picture = u.slots.at(src.slot);
+    ASSERT_EQ(picture.role, SlotSite::Role::Product);
+    ASSERT_EQ(picture.index, *plan.nodes.at(plan.picture).main);
+    const auto& dst = g.uses.at(sink.firstUse + 1);
+    const auto& slot = u.slots.at(dst.slot);
+    ASSERT_EQ(slot.role, SlotSite::Role::Product);
+    ASSERT_EQ(slot.index, *plan.nodes.at(work.node).main);
+    const auto& decl = g.slots.at(dst.slot);
+    ASSERT_TRUE(plan.products.at(slot.index).root && decl.kept && !decl.carried);
+    ASSERT_EQ(decl.memory, gpu::Memory::Readback);
+    ASSERT_EQ(decl.bytes, 3840ull * 2160 * (pair ? 3 : 8) / 2);
+    const unsigned stride = pair ? 2 : 1;
+    const uint64_t lo = work.exec->regional ? region.y : pass.chunk.begin * stride;
+    const uint64_t hi = work.exec->regional ? region.y + region.height : pass.chunk.end * stride;
+    ASSERT_EQ(region.x, 0u);
+    ASSERT_EQ(region.width, 3840u);
+    ASSERT_EQ(lo, rows[pair]);
+    ASSERT_LT(lo, hi);
+    ASSERT_LE(hi, ready);
+    ASSERT_EQ(hi % stride, 0u) << "2x2 chroma straddles exclusive boundary " << hi;
+    ASSERT_EQ(ready, 2160u);
+    ASSERT_EQ(dst.access, lo ? gpu::Access::ReadWrite : gpu::Access::Write);
+    if (bounded) ASSERT_LE(pass.estimate_ps, 8'000'000'000ull);
+    rows[pair] = hi;
+    ++roots[pair];
+  }
+  ASSERT_EQ(rows[0], !video || cache ? 2160u : 0u);
+  ASSERT_EQ(rows[1], video ? 2160u : 0u);
+  ASSERT_EQ(roots[0], (!video || cache) ? (bounded ? 2u : 1u) : 0u);
+  ASSERT_EQ(roots[1], video ? (bounded ? 2u : 1u) : 0u);
+}
+
+void placement(InstanceContext c, const scene::FrameDescription& desc, bool screen, bool scene,
+               bool video, bool cache, bool ids) {
   const auto& reg = *c.registry;
   auto& d = *c.device;
-  const auto built = build_today(desc, reg, {{OutputKind::Rgba8}, true, true});
+  const auto built = build_today(desc, reg, {{video ? OutputKind::Nv12 : OutputKind::Rgba8}, cache, ids});
   ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
   c.graph = &*built.graph;
   const auto canon = canonical(*c.graph);
@@ -55,72 +112,24 @@ void placement(InstanceContext c, const scene::FrameDescription& desc, bool scre
   ASSERT_TRUE(made.instance) << made.error;
   ASSERT_EQ(made.instance->units.size(), 1u);
   const auto& unit = made.instance->units.front();
-  const auto& q = unit.reservation;
-  const auto stages = std::ranges::count_if(unit.runs, [](const RunSite& r) { return r.works.size() > 1; });
-  ASSERT_EQ(stages, split ? 0 : 1);
-  if (!split && (screen || scene))
-    EXPECT_NE(unit.recycling.declined.find("run of 2 stages"), std::string::npos) << unit.recycling.declined;
-  const bool use_screen = split && screen, use_scene = split && scene;
-  ASSERT_EQ(unit.recycling.groups, unsigned(use_screen) + unsigned(use_scene)) << unit.recycling.declined;
+  const bool bounded = d.deviceClass() == gpu::DeviceClass::AppleTile;
+  ASSERT_NO_FATAL_FAILURE(covered(*made.instance, *c.plan, video, cache, bounded));
+  ASSERT_EQ(unit.recycling.groups, unsigned(screen) + unsigned(scene)) << unit.recycling.declined;
   shutter_order::Counts seen;
-  ASSERT_TRUE(shutter_order::verify(*made.instance, *c.plan, use_screen, use_scene, seen));
-  EXPECT_EQ(seen.screen, use_screen ? 1u : 8u);
-  EXPECT_EQ(seen.scene, use_scene ? 5u : 40u);
-  // Explicit RGBA and CacheWrite are two roots of the same product.
-  unsigned ready = 0, copied = 0, writes = 0, roots = 0;
-  for (unsigned i = 0; i < unit.slots.size(); ++i) {
-    const auto& slot = unit.slots[i];
-    if (slot.role != SlotSite::Role::Product || c.plan->products.at(slot.index).form != "fixture.rgba") continue;
-    ++roots;
-    const auto& decl = unit.graph.slots.at(i);
-    ASSERT_TRUE(c.plan->products.at(slot.index).root && decl.kept && !decl.carried);
-    ASSERT_EQ(decl.memory, gpu::Memory::Readback);
-    ASSERT_EQ(decl.bytes, 3840ull * 2160 * 4);
-  }
-  ASSERT_EQ(roots, 1u);
-  for (const auto& pass : unit.passes) {
-    if (pass.kind != PassSite::Kind::Work) continue;
-    const auto& work = made.instance->works.at(pass.work);
-    const auto& region = pass.region;
-    if (work.node == c.plan->picture && pass.tmpl == 7) {
-      ASSERT_EQ(ready, region.y);
-      ready += region.height;
-    }
-    if (work.implementation != "fixture.rgba.readback") continue;
-    ASSERT_EQ(region.x, 0u);
-    ASSERT_EQ(region.width, 3840u);
-    ASSERT_EQ(copied, region.y);
-    copied += region.height;
-    ASSERT_LE(copied, ready);
-    ++writes;
-  }
-  ASSERT_EQ(copied, 2160u);
+  ASSERT_TRUE(shutter_order::verify(*made.instance, *c.plan, screen, scene, seen));
+  EXPECT_EQ(seen.screen, screen ? 1u : 8u);
+  EXPECT_EQ(seen.scene, scene ? 5u : 40u);
+  const auto& q = unit.reservation;
   std::cout << gpu::className(d.deviceClass()) << " terminal ink=" << screen << " view=" << scene
-            << " split=" << split << " folds=" << seen.folds << " writes=" << writes
+            << " video=" << video << " cache=" << cache << " ids=" << ids << " folds=" << seen.folds
             << " groups=" << unit.recycling.groups << " scratch=" << q.scratch << " textures=" << q.textures
             << " readback=" << q.readback << " charge=" << d.frameCharge(q) << '\n';
-  if (screen && scene) ASSERT_NO_FATAL_FAILURE(shutter_order::replay(*made.instance, c, use_screen, use_scene));
 }
 
 void probe(InstanceContext c, const scene::FrameDescription& desc, bool screen, bool scene) {
   ASSERT_GT(c.preset->tuning("band_bytes").value(), 0u);
-  ASSERT_NO_FATAL_FAILURE(placement(c, desc, screen, scene, false));
-  // Disable the cross-stage bytes rule alone. A regional stage remains
-  // subject to the device's per-dispatch time limit even on its own.
-  auto p = builtin_preset("preview", *c.registry);
-  ASSERT_TRUE(p);
-  *p->settings = *c.preset->table.settings;
-  auto band = std::make_unique<schema::TuningEntryT>();
-  band->name = "band_bytes";
-  band->value = 0;
-  p->tuning->entries.push_back(std::move(band));
-  std::string why;
-  const auto own = resolve_preset(*p, *c.registry, c.device->deviceClass(), c.device->facts(), &why);
-  ASSERT_TRUE(own) << why;
-  ASSERT_EQ(own->tuning("band_bytes").value(), 0u);
-  ASSERT_EQ(own->tuning("dispatch_ns"), c.preset->tuning("dispatch_ns"));
-  ASSERT_EQ(own->key, c.preset->key);
-  c.preset = &*own;
-  ASSERT_NO_FATAL_FAILURE(placement(c, desc, screen, scene, true));
+  ASSERT_NO_FATAL_FAILURE(placement(c, desc, screen, scene, true, false, false));
+  ASSERT_NO_FATAL_FAILURE(placement(c, desc, screen, scene, true, true, true));
+  ASSERT_NO_FATAL_FAILURE(placement(c, desc, screen, scene, false, true, true));
 }
 }  // namespace shutter_sink

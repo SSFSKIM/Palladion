@@ -103,7 +103,7 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
       std::string why;
       ASSERT_TRUE(r.add_implementation(ink, &why)) << why;
       ASSERT_TRUE(r.prefer(ink.kind, cls, {ink.id}, &why)) << why;
-      ASSERT_NO_FATAL_FAILURE(shutter_sink::add(r, cls));
+      for (bool video : {false, true}) ASSERT_NO_FATAL_FAILURE(shutter_sink::add(r, cls, video));
       const auto reg = r.freeze();
       auto preset = builtin_preset("preview", *reg);
       ASSERT_TRUE(preset);
