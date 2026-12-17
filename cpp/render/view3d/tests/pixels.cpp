@@ -1150,6 +1150,7 @@ TEST(ViewControl, DeepColourAndOpeningPick) {
   ASSERT_EQ(tk::executor(), "vulkan");
 #endif
   PLD_GPU_OPEN(d, tk::options());
+  std::cout << tk::validationTag(*d) << std::endl;
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
@@ -1725,6 +1726,7 @@ void validated(Control check, bool intervals = false) {
   if (check == check_capacity || check == check_policy || check == check_requests || check == check_large_colour)
     options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
+  std::cout << tk::validationTag(*d) << std::endl;
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
@@ -1752,6 +1754,7 @@ TEST(ViewControl, RequestedViews) { validated(check_requests); }
 TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   ASSERT_TRUE(tk::executor() == "metal" || tk::executor() == "vulkan");
   PLD_GPU_OPEN(d, tk::options());
+  std::cout << tk::validationTag(*d) << std::endl;
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
   ASSERT_NO_FATAL_FAILURE(check_movers(*d, nullptr));
@@ -1766,6 +1769,7 @@ void check_legacy() {
   ASSERT_EQ(tk::executor(), "vulkan");
 #endif
   PLD_GPU_OPEN(d, tk::options());
+  std::cout << tk::validationTag(*d) << std::endl;
   ASSERT_TRUE(d->validationState().api);
   rhi::DeviceOptions options;
   options.validation = true;
