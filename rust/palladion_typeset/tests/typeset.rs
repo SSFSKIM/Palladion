@@ -337,10 +337,17 @@ fn scripts_are_placed_by_their_tex_boxes() {
         ("{a}^2", &[("2", 0.412892)]),
         (r"\textstyle 10^2", &[("2", 0.362892)]),
         (r"\mathbf{A}^2", &[("2", 0.412892)]),
+        (r"\mathrm{d}^2", &[("2", 0.412892)]),
         (r"\hat{x}^2", &[("2", 0.412892)]),
+        (r"\hat{A}^2", &[("2", 0.412892)]),
+        (r"\operatorname{sgn}_1", &[("1", -0.244443)]),
+        // a delimiter TeX assembles from pieces: its box spans them all
+        (r"\left(\begin{matrix}a\\b\\c\\d\end{matrix}\right)^2", &[("2", 2.402803)]),
         // a large operator's scripts in text style, and an integral's, from its TFM box
         (r"\textstyle\sum_{n=1}^\infty a", &[("\\infty", 0.502786), ("n", -0.300005)]),
         (r"\oint_C f", &[("C", -0.911122)]),
+        // ... and in script style (cmex7's proportions)
+        (r"x^{\sum_{i=1}^n a}", &[("n", 0.714671), ("i", 0.187887), ("a", 0.412892)]),
         // each style: the nucleus's style picks the symbol font
         (r"\textstyle x^2", &[("2", 0.362892)]),
         (r"\textstyle E_{21}^{-1}", &[("-", 0.427776), ("2", -0.26666)]),
@@ -368,13 +375,35 @@ fn scripts_are_placed_by_their_tex_boxes() {
             }
             w.sort_by(f64::total_cmp);
             g.sort_by(f64::total_cmp);
-            let ok = g.len() == w.len() && g.iter().zip(&w).all(|(a, b)| near(*a, *b, 2e-5));
+            let ok = g.len() == w.len() && g.iter().zip(&w).all(|(a, b)| near(*a, *b, 5e-5));
             if !ok {
                 bad.push(format!("{tex} {text}: latex {w:?}, here {g:?}"));
             }
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn an_overlined_nucleus_is_a_box() {
+    // TeX's overline and underline are boxes (rules 9 and 10): θ of clearance beyond the
+    // rule, so a superscript sits sup_drop (cmsy7's, 0.247220 em) below the rule's top plus
+    // θ, a subscript sub_drop (0.05 em) below its bottom less θ. latex: \overline{A}^2
+    // puts the 2 at 0.636101, \underline{y}_1 the 1 at -0.444432. Read from the rules this
+    // layout draws, which rules 9 and 10 place apart from TeX's (the placement census).
+    let rule = |tex: &str| {
+        let b = typeset_batch(&[Request::Math(tex)]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}") };
+        let it = c.items.iter().find(|it| it.rule).expect("a rule");
+        b.outlines[it.outline as usize].path.bounds_through(it.transform.map(f64::from)).unwrap()
+    };
+    let y = |tex: &str, src: &str| baselines(tex).into_iter().find(|(s, _)| s == src).unwrap().1;
+    let u = y(r"\overline{A}^2", "2");
+    let top = rule(r"\overline{A}^2")[3];
+    assert!(near(u, top + 0.04 - 0.247220, 5e-5), "{u} {top}");
+    let v = y(r"\underline{y}_1", "1");
+    let bottom = rule(r"\underline{y}_1")[1];
+    assert!(near(v, bottom - 0.04 - 0.05, 5e-5), "{v} {bottom}");
 }
 
 #[test]

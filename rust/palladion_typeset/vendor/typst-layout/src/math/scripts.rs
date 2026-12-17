@@ -315,6 +315,9 @@ fn compute_limit_shifts(
     // style's extension font. The MATH table's UpperLimitGapMin and LowerLimitGapMin are
     // cmex10's ξ1 and ξ2 rounded to its units, and the boxes were the ink: \sum_{n=1}
     // set its lower limit 0.086 em above LaTeX's.
+    if t.is_none() && b.is_none() {
+        return (Abs::zero(), Abs::zero());
+    }
     let tex = &CMSY[cmsy_level(math_size)];
     let (base_height, base_depth) = tex_box(base);
     let t_shift = t.map_or_default(|t| {
@@ -458,14 +461,18 @@ fn compute_script_shifts(
         MathFragment::Frame(frame) => frame.is_tex_char(),
         _ => base.is_text_like(),
     };
+    // a character nucleus's box is not read (18a sets u = v = 0)
+    let (base_height, base_depth) =
+        if is_text_like { (Abs::zero(), Abs::zero()) } else { tex_nucleus_box(base) };
     // Palladion: TeX's rule for a subscript beside a superscript (below).
     let with_sup = (tl.is_some() && bl.is_some()) || (tr.is_some() && br.is_some());
 
     // Palladion: rule 18 reads the boxes of the nucleus and the scripts, which TeX sizes by
     // their characters' TFM heights and depths, not by their ink (`tex_box`).
-    let (base_height, base_depth) = tex_nucleus_box(base);
-    let depth = |f: &Option<MathFragment>| f.as_ref().map_or(Abs::zero(), |f| tex_box(f).1);
-    let height = |f: &Option<MathFragment>| f.as_ref().map_or(Abs::zero(), |f| tex_box(f).0);
+    // Each script is measured once: (height, depth), None when absent.
+    let [tl, tr, bl, br] = [tl, tr, bl, br].map(|f| f.as_ref().map(tex_box));
+    let depth = |f: Option<(Abs, Abs)>| f.map_or(Abs::zero(), |b| b.1);
+    let height = |f: Option<(Abs, Abs)>| f.map_or(Abs::zero(), |b| b.0);
 
     if tl.is_some() || tr.is_some() {
         let ascent = base_height;
@@ -494,12 +501,11 @@ fn compute_script_shifts(
     }
 
     for (sup, sub) in [(tl, bl), (tr, br)] {
-        if sup.is_some() && sub.is_some() {
+        if let (Some(_), Some(_)) = (sup, sub) {
             // Palladion: TeX's rule 18e, on the scripts' TeX boxes. If the gap
-            // (u - d(sup)) - (h(sub) - v) is under 4 rule thicknesses
-            // (SubSuperscriptGapMin), the subscript alone moves down
-            // to close it; then, if the superscript's bottom is below 4/5 of the x-height
-            // (SuperscriptBottomMaxWithSubscript), both move up by the difference.
+            // (u - d(sup)) - (h(sub) - v) is under 4θ, the subscript alone moves down to
+            // close it; then, if the superscript's bottom is below 4/5 of the style's
+            // x-height, both move up by the difference.
             let sup_bottom = shift_up - depth(sup);
             if sup_bottom - (height(sub) - shift_down) < gap_min {
                 shift_down = gap_min - sup_bottom + height(sub);
@@ -540,15 +546,15 @@ fn tex_box(frag: &MathFragment) -> (Abs, Abs) {
     (height, depth)
 }
 
-/// Palladion: the nucleus's box for rule 18a. An accent's nucleus keeps the height of
-/// its base without the accent (`base_ascent`), as Typst places the scripts of an
-/// accented character; any other nucleus is its TeX box (`tex_box`).
+/// Palladion: the nucleus's box for rule 18a. An accented character keeps the height of
+/// the character without the accent (`base_ascent`): TeX moves its scripts to the
+/// character (tex.web §738). Any other nucleus, an accent over several atoms included, is
+/// its whole TeX box (`tex_box`).
 fn tex_nucleus_box(base: &MathFragment) -> (Abs, Abs) {
-    let own = (base.base_ascent(), base.base_descent());
-    if own != (base.ascent(), base.descent()) {
-        return own;
+    match base {
+        MathFragment::Frame(f) if f.is_accented() && f.is_tex_char() => (base.base_ascent(), base.base_descent()),
+        _ => tex_box(base),
     }
-    tex_box(base)
 }
 
 /// Palladion: vertical extents in a frame's coordinates (y down), as (top, bottom): of the
@@ -580,8 +586,11 @@ fn extents(frame: &Frame, dy: Abs, sy: f64, glyph_box: crate::TexGlyphBox, out: 
             }
             FrameItem::Text(text) => {
                 let ttf = text.font.ttf();
+                // the pen rises by each glyph's vertical advance (an assembly's stacked parts)
+                let mut pen = Abs::zero();
                 for g in &text.glyphs {
-                    let base = pos.y - g.y_offset.at(text.size);
+                    let base = pos.y - g.y_offset.at(text.size) - pen;
+                    pen += g.y_advance.at(text.size);
                     let at = |up: Abs| dy + (base - up) * sy;
                     let Some(bbox) = ttf.glyph_bounding_box(ttf_parser::GlyphId(g.id)) else { continue };
                     let ink = (

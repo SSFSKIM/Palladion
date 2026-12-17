@@ -276,21 +276,34 @@ impl FrameFragment {
     }
 
     /// Palladion: whether TeX would set the fragment as one character, as rule 18a asks:
-    /// a text-like frame of at most one glyph (a styled letter, an accented letter
-    /// whose scripts TeX moves to the letter), or a number, whose last digit carries the
-    /// scripts in TeX. A text-like frame of several glyphs (an operator name, a text,
-    /// a group) is a box.
+    /// a text-like frame of one glyph (a styled letter), an accented letter (TeX moves
+    /// the scripts of an accented character to the character, tex.web §738), or a number,
+    /// whose last digit carries the scripts in TeX. A text-like frame of several glyphs
+    /// (an operator name, a text, a group) is a box, and so is one that draws a rule or
+    /// other shape (an overline, an underline).
     pub fn is_tex_char(&self) -> bool {
-        fn glyphs(frame: &Frame) -> usize {
-            frame.items().map(|(_, item)| match item {
-                FrameItem::Text(text) => text.glyphs.len(),
-                FrameItem::Group(group) => glyphs(&group.frame),
-                _ => 0,
-            }).sum()
+        /// The frame's glyphs, and whether it draws a shape.
+        fn content(frame: &Frame) -> (usize, bool) {
+            frame.items().fold((0, false), |(n, shape), (_, item)| match item {
+                FrameItem::Text(text) => (n + text.glyphs.len(), shape),
+                FrameItem::Group(group) => {
+                    let (m, s) = content(&group.frame);
+                    (n + m, shape || s)
+                }
+                FrameItem::Shape(..) => (n, true),
+                _ => (n, shape),
+            })
         }
-        self.text_like
-            && (self.number
-                || (self.base_ascent, self.base_descent) != (self.frame.ascent(), self.frame.descent())
-                || glyphs(&self.frame) <= 1)
+        if !self.text_like {
+            return false;
+        }
+        let (glyphs, shape) = content(&self.frame);
+        self.number || (!shape && (glyphs <= 1 || (self.is_accented() && glyphs <= 2)))
+    }
+
+    /// Palladion: whether the fragment is an accent over its base, which keeps the base's
+    /// height and depth for its scripts (`layout_accent`).
+    pub fn is_accented(&self) -> bool {
+        (self.base_ascent, self.base_descent) != (self.frame.ascent(), self.frame.descent())
     }
 }

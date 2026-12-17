@@ -189,7 +189,12 @@ fn large_operator_box(font: &typst::text::Font, face: u8, gid: u16) -> Option<(f
     let ttf = ttf_parser::Face::parse(font.data(), font.index()).ok()?;
     let id = ttf_parser::GlyphId(gid);
     let name = ttf.glyph_name(id)?;
-    let (base, display) = name.strip_suffix(".v1").map_or((name, false), |b| (b, true));
+    // `.v1` is the display size (cmex10's larger character); `.st` and `.sts` the script
+    // sizes, drawn at 7 and 5 pt, whose cmex7 characters have the text size's proportions
+    let (base, display) = match name.strip_suffix(".v1") {
+        Some(b) => (b, true),
+        None => (name.strip_suffix(".sts").or_else(|| name.strip_suffix(".st")).unwrap_or(name), false),
+    };
     let i = LARGE_OPERATORS.iter().position(|n| *n == base)?;
     let total = match (i == LARGE_OPERATORS.len() - 1, display) {
         (false, false) => 1.000013,
