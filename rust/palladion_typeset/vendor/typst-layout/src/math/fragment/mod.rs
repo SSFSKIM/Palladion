@@ -258,6 +258,11 @@ impl FrameFragment {
         Self { base_descent, ..self }
     }
 
+    /// Palladion: the fragment's frame (`make_ord` reads a nucleus's glyph from it).
+    pub(crate) fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
     pub fn with_italics_correction(self, italics_correction: Abs) -> Self {
         Self { italics_correction, ..self }
     }

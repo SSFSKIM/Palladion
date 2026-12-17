@@ -18,7 +18,7 @@ use typst_library::engine::Engine;
 use typst_library::foundations::{NativeElement, Packed, Resolve, Style, StyleChain};
 use typst_library::introspection::{Counter, Locator};
 use typst_library::layout::{
-    Abs, AlignElem, Axes, BlockElem, Em, FixedAlignment, Fragment, Frame, InlineItem,
+    Abs, AlignElem, Axes, BlockElem, Em, FixedAlignment, Fragment, Frame, FrameItem, InlineItem,
     OuterHAlignment, Point, Region, Regions, Size, SpecificAlignment, VAlignment,
 };
 use typst_library::math::ir::{
@@ -474,9 +474,10 @@ impl<'v, 'e> MathContext<'v, 'e> {
 
 /// Palladion: TeX's `make_ord` (The TeXbook, Appendix G, rule 14; tex.web §752–§755). An
 /// ordinary character without scripts that is followed by a character of the same font
-/// (any class from ordinary to punctuation) is a character of a word in that font: in a
-/// text font it loses its italic correction (§755, Typst had added it to its advance), and
-/// the font's lig/kern program puts its kern between the two. A braced group is a box of
+/// (any class from ordinary to punctuation, with or without scripts of its own) is a
+/// character of a word in that font: in a text font it loses its italic correction (§755,
+/// Typst had added it to its advance), and the font's lig/kern program puts its kern
+/// between the two. A braced group is a box of
 /// its own, as TeX's sub-list is (a group item lays out as one fragment), and anything
 /// between two items (explicit spacing) separates them; a tag does not. The hook decides
 /// whether the two glyphs are characters of one TFM font. Ligatures are not formed.
@@ -504,6 +505,34 @@ fn make_ord(
         }
         found
     };
+    // the font and glyph of the character an item starts with, when its nucleus is a
+    // character: a character, or a character with scripts (TeX's rule looks through the
+    // right one's scripts), whose frame holds the nucleus first (`layout_attachments`)
+    let next_char = |k: usize, fragments: &MathRun| -> Option<(FontInstance, u16)> {
+        if let Some(i) = glyph_of(k, fragments) {
+            let MathFragment::Glyph(g) = &fragments[i] else { return None };
+            return g.single_glyph().map(|(f, id, _)| (f.clone(), id));
+        }
+        let MathItem::Component(comp) = &items[k] else { return None };
+        let MathKind::Scripts(scripts) = &comp.kind else { return None };
+        let MathItem::Component(base) = &scripts.base else { return None };
+        if !matches!(base.kind, MathKind::Glyph(_)) {
+            return None;
+        }
+        let (a, b) = spans[k];
+        let mut frames = fragments[a..b].iter().filter(|f| !matches!(f, MathFragment::Space(_)));
+        let (Some(MathFragment::Frame(frame)), None) = (frames.next(), frames.next()) else { return None };
+        let mut frame = frame.frame();
+        loop {
+            match frame.items().next().map(|(_, item)| item) {
+                Some(FrameItem::Group(group)) => frame = &group.frame,
+                Some(FrameItem::Text(text)) if text.glyphs.len() == 1 => {
+                    return Some((text.font.clone(), text.glyphs[0].id));
+                }
+                _ => return None,
+            }
+        }
+    };
     let mut kerns = Vec::new();
     for k in 0..items.len() {
         let MathItem::Component(comp) = &items[k] else { continue };
@@ -512,14 +541,10 @@ fn make_ord(
         }
         let Some(q) = glyph_of(k, fragments) else { continue };
         let Some(j) = (k + 1..items.len()).find(|&j| !matches!(items[j], MathItem::Tag(_))) else { continue };
-        let Some(p) = glyph_of(j, fragments) else { continue };
-        let (MathFragment::Glyph(left), MathFragment::Glyph(right)) = (&fragments[q], &fragments[p]) else {
-            continue;
-        };
-        let (Some((lf, lg, size)), Some((rf, rg, _))) = (left.single_glyph(), right.single_glyph()) else {
-            continue;
-        };
-        let Some(pair) = hook(lf, lg, rf, rg) else { continue };
+        let MathFragment::Glyph(left) = &fragments[q] else { continue };
+        let Some((lf, lg, size)) = left.single_glyph() else { continue };
+        let Some((rf, rg)) = next_char(j, fragments) else { continue };
+        let Some(pair) = hook(lf, lg, &rf, rg) else { continue };
         if pair.drop_italic
             && let MathFragment::Glyph(g) = &mut fragments[q]
         {

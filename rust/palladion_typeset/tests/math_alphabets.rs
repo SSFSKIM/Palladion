@@ -83,6 +83,19 @@ fn a_character_before_one_of_its_text_font_loses_its_italic_correction() {
 }
 
 #[test]
+fn the_next_character_joins_whatever_its_scripts() {
+    // rule 14 reads the next noad's nucleus, scripts or not: W loses its correction
+    // before f_S, P kerns with a^2
+    assert_at(
+        &[
+            (r"\mathbf{W}\mathbf{f}_S", &[("W", 0.0, 0.0), ("f", 1.18888, 0.0), ("S", 1.54027, -0.15)]),
+            (r"\mathrm{P}\mathrm{a}^2", &[("P", 0.0, 0.0), ("a", 0.65278, 0.0), ("2", 1.15278, 0.41289)]),
+        ],
+        TOL_SCRIPT,
+    );
+}
+
+#[test]
 fn bold_letters_take_cmbxs_widths_kerns_and_corrections() {
     // cmbx10: v, w and y carry 0.016 em, a none; W then a -0.0958. `\mathbf` is a family
     // of its own, so a relation, a delimiter or a comma after a bold letter is not of its word
