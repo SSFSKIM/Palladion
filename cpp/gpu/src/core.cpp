@@ -2132,6 +2132,7 @@ public:
     // The standing refusal (no entry): Never when nothing but what the frame holds for itself can come back (E6, every
     // pending free counted as able to), else Wait on a fresh Device ticket. Never's one judgement (gpu.h, "Room").
     Refusal standingRefusal(BudgetImpl* b, uint64_t bytes, FrameImpl* f) {
+        m_.changed();  // a suppressed retry is a pass: its hold's end judges the stall
         if (nothingBack(0, f)) return TA::never();
         return deviceWait(needplan::Entry{true, needplan::kNoCohort}, atCommit(b), b, bytes, f);
     }
@@ -2833,6 +2834,16 @@ void DeviceImpl::decide() {
         waiters_[i] = std::move(waiters_.back());
         waiters_.pop_back();
     }
+    // Waiting records not (yet) registered: a frame's device refusal that stays unresolved presses the device as a
+    // registered one does (another root's frame ending credits only that root; its idle chunks need the pressure step
+    // before an E2 can come).
+    if (roomWaitingCount_)
+        for (const auto& [seq, f] : frames_) {
+            if (!f->roomWaiting_ || f->waiting || f->deficitWaiting_) continue;
+            const RoomSample& r = f->waitRec_;
+            if (r.token.obstacle == needplan::Obstacle::Device && !wakesOf(r.token, r.budget, r.bytes, seq, r.frameGen))
+                stays.push_back(f->budget_->root());
+        }
     if (!stays.empty()) pressDevice(stays);
     // Last, in the same hold: the one stall judgement, its callbacks after the growths' and the wakes' (gpu.h, "Room").
     judgeStall(d);
