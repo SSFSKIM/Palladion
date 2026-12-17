@@ -1,0 +1,23 @@
+a6356ba25b26ba334196581804b277dd84286ee6
+free_KiB=195605472 available_KiB=50368488 load=5.23
+free_KiB=195605328 available_KiB=50167016 load=5.23
+ties, split, capacity and 4097 guard OK; deepOps 8186
+width 320 frame 0
+pixels 57600 active 33861 deep 7783 links 217171 tailLinks 149300 maxRaw 38 maxOps 38 covered 314077 groups 314077 tiedRefs 0
+compile depth 314077 orderComparisons 365423 candidateHeads 350655 laneTests 1402620 split 23 affected 23 ops 217194
+bytes rawFactors 8278956 rawGeometry 10016324 colors 1737368 maskedFactors 4804680 maskedGeometry 6542232 lanesFactors 5704968 duplicatedFactors 6742340 peakRawPlusMasked 13083636
+issue32 masked 344512 independent 362848
+edits 3 referenceDepths 942231 comparisons 1096269 folds 942231 shaded 651513 checkedPixels 101583 edges 60588 openingPicks 100755
+width 320 frame 51
+pixels 57600 active 34209 deep 9436 links 236698 tailLinks 177575 maxRaw 47 maxOps 47 covered 323159 groups 323159 tiedRefs 0
+compile depth 323159 orderComparisons 432537 candidateHeads 375842 laneTests 1503368 split 10 affected 10 ops 236708
+bytes rawFactors 8981928 rawGeometry 10875512 colors 1893584 maskedFactors 5194960 maskedGeometry 7088624 lanesFactors 6116356 duplicatedFactors 6923980 peakRawPlusMasked 14176888
+issue32 masked 372992 independent 370304
+edits 3 referenceDepths 969477 comparisons 1297611 folds 969477 shaded 710094 checkedPixels 102627 edges 64257 openingPicks 101769
+width 1920 frame 0
+pixels 2073600 active 1214328 deep 199336 links 4748874 tailLinks 2538622 maxRaw 34 maxOps 34 covered 11304520 groups 11304520 tiedRefs 0
+compile depth 11304520 orderComparisons 13156142 candidateHeads 7502022 laneTests 30008088 split 1942 affected 1728 ops 4750816
+bytes rawFactors 187548264 rawGeometry 225539256 colors 37990992 maskedFactors 111605120 maskedGeometry 149611648 lanesFactors 143900224 duplicatedFactors 242679200 peakRawPlusMasked 299153384
+issue32 masked 7085568 independent 11569760
+edits 3 referenceDepths 33913560 comparisons 39468426 folds 33913560 shaded 14246622 checkedPixels 3642984 edges 1607026 openingPicks 3637269
+OK

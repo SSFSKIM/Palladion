@@ -1,11 +1,52 @@
 # Keep the order of a mesh relight without keeping its winners
 
-Private [CPU probe](order.cpp) at a6356ba25, authored but not yet
-checked. In an authorized checkout:
+**Keep a light-independent order and choose the winning colour at
+replay.** A forward stream gave the same packed samples with almost
+no duplicated shading on the modeled poses. Its biggest cost is
+building that representation *beside* the captured one. A comparison
+must include capture and publication, not just a warm pass.
+
+Private [CPU probe](order.cpp) and [Linux results](observed.txt)
+at a6356ba25. In an authorized checkout:
 `bash docs/doperpowers/ledgers/2026-12-17-relight-order/run.sh`.
 The starting point is the d8f20726a retained-relight experiment,
 not #490's general renderer. This study requires **unchanged
 visibility**. No moving camera or changing material admissions.
+
+## Results
+
+All three edit states matched the fresh order and independent packed
+streams. The 1080p test covered 3,642,984 nonempty pixel-edits. The
+poses had no same-depth/same-key ties; those were tested separately.
+The synthetic late winner changed packed output when frozen. A
+two-hit inversion refused two slots and succeeded in three; the
+4096-hit stress used **8,186** operations. A 4097th hit refused.
+
+| pose | hits | lane references | extra masked operations | pixels split | longest list |
+|---|---:|---:|---:|---:|---:|
+| 320 f0 | 217,171 | 314,077 | 23 | 23 | 38 |
+| 320 f51 | 236,698 | 323,159 | 10 | 10 | 47 |
+| 1920 f0 | 4,748,874 | 11,304,520 | 1,942 | 1,728 | 34 |
+
+Fixed-light payload in decimal MB. Only the masked path here
+does not materialize current half4s. The peak column is a lower
+bound on concurrently live capture + masked program.
+
+| pose | raw | colours | independent | masked | peak |
+|---|---:|---:|---:|---:|---:|
+| 320 f0 | 8.28 | 1.74 | 5.70 | 4.80 | 13.08 |
+| 320 f51 | 8.98 | 1.89 | 6.12 | 5.19 | 14.18 |
+| 1920 f0 | 187.55 | 37.99 | 143.90 | 111.61 | 299.15 |
+
+At 1080p, the compiler performed 11.30M depth evaluations, 13.16M
+ordering comparisons, and 30.01M lane tests at 7.50M candidate heads.
+The fresh replay control performed 33.91M depth evaluations and
+39.47M comparisons over three edits. Every arm still needed the same
+33.91M layer folds. These are CPU comparison counts on covered keys,
+not #490 bitonic instruction counts. Masked vs independent traversal
+slots were 7.09M vs 11.57M at 1080p, but 372,992 vs 370,304 at 320
+f51. Nothing here settles the cost of four live accumulators or the
+number of edits required to repay capture.
 
 ## What is precomputed
 
