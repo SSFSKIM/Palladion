@@ -3,6 +3,7 @@
 // screen ink accounts for two streams from the stock width-64 builder.
 #include <iostream>
 #include <map>
+#include <limits>
 
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
@@ -14,7 +15,69 @@
 
 namespace {
 
-TEST(ShutterSeam, DISABLED_TraceCharge) {
+// CPU-only sensitivity to the actual padded display-card proxy rather
+// than its infinite depth plane. This measures exclusion, not coverage.
+void display_bounds(const palladion::render::view3d::PreparedView& view, unsigned frame) {
+  using namespace palladion;
+  namespace rg = render::regions;
+  namespace v3 = render::view3d;
+  constexpr unsigned w = 3840, h = 2160, nx = w / 8, ny = h / 8;
+  ASSERT_EQ(view.steps3d, 8u);
+  ASSERT_FALSE(view.glyphs.empty());
+  float min_w = INFINITY;
+  unsigned x0 = nx, x1 = 0, y0 = ny, y1 = 0;
+  std::set<unsigned> touched;
+  unsigned n = 0;
+  for (unsigned k = 0; k < view.steps3d; ++k) {
+    const auto base = k * view.record_count;
+    for (unsigned i = 0; i < view.meshes.size(); ++i)
+      ASSERT_FALSE(view.records.at(base + i).meta[0] & v3::kFlagDisplay);
+    for (const auto& g : view.glyphs) {
+      const auto& draw = view.records.at(base + g.meta[0]);
+      if (!(draw.meta[0] & v3::kFlagDisplay)) continue;
+      ++n;
+      scene::Mat4 m;
+      std::copy_n(draw.mvp, m.size(), m.begin());
+      std::array<rg::Box, 4> corners{};
+      for (unsigned j = 0; j < 4; ++j) {
+        const float a = g.box[2 * (j & 1)], b = g.box[1 + (j & 2)];
+        auto& p = corners[j];
+        float xy[2];
+        for (unsigned t = 0; t < 2; ++t) {
+          // tier1_card.slang:cardVertex. Account for possible contraction
+          // of the affine map before project() bounds the float MVP.
+          const float x = g.xf[t], y = g.xf[t + 2], d = g.xfe[t];
+          xy[t] = x * a + y * b + d;
+          const float err = 8 * std::numeric_limits<float>::epsilon() *
+                            (std::abs(x * a) + std::abs(y * b) + std::abs(d) + 1);
+          p.lo[t] = xy[t] - err;
+          p.hi[t] = xy[t] + err;
+        }
+        const float cw = m[3] * xy[0] + m[7] * xy[1] + m[15];
+        ASSERT_TRUE(std::isfinite(cw) && cw > 0);
+        min_w = std::min(cw, min_w);
+      }
+      const auto box = rg::project(corners, m, w, h);
+      ASSERT_TRUE(box);
+      if (box->empty()) continue;
+      const auto lo = [](unsigned x) { return x / 8 ? x / 8 - 1 : 0u; };
+      const unsigned l = lo(box->x0), t = lo(box->y0);
+      const unsigned r = std::min(nx, (box->x1 + 7) / 8 + 1), d = std::min(ny, (box->y1 + 7) / 8 + 1);
+      x0 = std::min(l, x0); y0 = std::min(t, y0);
+      x1 = std::max(r, x1); y1 = std::max(d, y1);
+      for (auto y = t; y < d; ++y)
+        if (y < 260 || y >= 263)
+          for (auto x = l; x < r; ++x) touched.insert(y * nx + x);
+    }
+  }
+  ASSERT_GT(n, 0u);
+  ASSERT_FALSE(touched.empty());
+  std::cout << "card f=" << frame << " displayGlyphPoses=" << n << " minW=" << min_w
+            << " expanded=[" << x0 << "," << x1 << ")x[" << y0 << "," << y1
+            << ") tiles=" << (x1 - x0) * (y1 - y0) << " unionOutsideBar=" << touched.size() << '\n';
+}
+
+void trace_charge(unsigned frame_number) {
   using namespace palladion;
   using namespace graph;
   namespace rg = render::regions;
@@ -22,7 +85,7 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
   namespace t0 = render::tier0;
   constexpr uint32_t w = 3840, h = 2160;
   const perf::w3d::Workload shot;
-  const auto bytes = shot.snapshot(17);
+  const auto bytes = shot.snapshot(frame_number);
   ir::Diagnostics diagnostics;
   const auto desc = sc::describe_snapshot(bytes, diagnostics);
   ASSERT_TRUE(desc);
@@ -120,6 +183,8 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
       ASSERT_TRUE(plan.plan) << plan.error;
       rg::Producers producers;
       producers.view = std::make_shared<const v3::FrameData>(desc, s, lookup, store);
+      if (!cycle_ink && !recycle && cls == gpu::DeviceClass::VulkanCore)
+        ASSERT_NO_FATAL_FAILURE(display_bounds(producers.view->view3d, frame_number));
       gpu::Reservation original;
       for (bool mixed : {false, true}) {
         const rg::FrameContext frame(desc, s, lookup, producers, {}, true,
@@ -159,7 +224,7 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
           EXPECT_EQ(q.stream, ref.stream);
           EXPECT_EQ(q.readback, ref.readback);
         }
-        std::cout << gpu::className(cls) << " ink=" << cycle_ink << " recycle=" << recycle << " mixed=" << mixed
+        std::cout << gpu::className(cls) << " f=" << frame_number << " ink=" << cycle_ink << " recycle=" << recycle << " mixed=" << mixed
                   << " scratch=" << q.scratch << " stream=" << q.stream << " textures=" << q.textures
                   << " readback=" << q.readback << " total=" << q.total() << " charge=" << d.frameCharge(q) << '\n';
         if (!mixed) original = q;
@@ -169,6 +234,7 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
           EXPECT_EQ(q.readback, original.readback);
           EXPECT_EQ(q.stream, original.stream);
           EXPECT_LE(d.frameCharge(q), d.frameCharge(original));
+          if (frame_number != 17) continue;
           ASSERT_NO_FATAL_FAILURE(shutter_order::replay(*made.instance, ctx, cycle_ink, recycle));
           if (!cycle_ink || !recycle) continue;
           // A repeated screen element is two reads of one product, not
@@ -206,6 +272,10 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
       }
     }
   }
+}
+
+TEST(ShutterSeam, DISABLED_TraceCharge) {
+  for (unsigned f : {17u, 51u, 83u}) ASSERT_NO_FATAL_FAILURE(trace_charge(f));
 }
 
 }  // namespace
