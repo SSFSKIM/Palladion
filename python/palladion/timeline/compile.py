@@ -2801,9 +2801,7 @@ class Compiler(PresenceMixin):
                 continue
             top = path[-1][0]
             movers.setdefault(id(top), []).append((leaf, path))
-            frames = self._clean_up_gap(leaf, path)
-            if frames is False:
-                continue
+            frames = None  # SCRATCH (measurement only): condition (b) removed, every frame taken as a gap
             found.setdefault(id(top), (top, []))[1].append((leaf, path, frames))
         for key, (top, offenders) in found.items():
             raise NotImplementedError(self._clean_up_message(top, offenders, movers[key]))
