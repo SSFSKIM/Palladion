@@ -231,6 +231,7 @@ class Compiler(PresenceMixin):
         self.leaf_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves whose clips write it
         self.absolute_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves of its absolute clips
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
+        self.written_by: dict[int, dict] = {}  # animation id -> {node id: node} its clips write
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
@@ -998,7 +999,7 @@ class Compiler(PresenceMixin):
                                                               "circ")))
 
     @staticmethod
-    def _footprint(x) -> dict:
+    def _footprint(x, changes: bool = True) -> dict:
         """`node id -> node` that leaf `x` writes under the co-write rule: the family of each
         handle the class names as its receiver (`_grouped_mobjects`: the release's `mobject`,
         `TransformFromCopy`'s target), of each it puts on or takes off screen or replaces (a
@@ -1006,7 +1007,8 @@ class Compiler(PresenceMixin):
         start), and the nodes its changes name. What it only reads (a source it copies, an
         argument, a path) is not in it. Empty only for a leaf with no receiver (a Wait).
         test_frame_clock.py's exported-class ratchet holds each class to what the release
-        writes."""
+        writes. `changes=False` leaves its changes uncalled (after the checks, where the
+        nodes its clips wrote stand for them)."""
         out = {}
 
         def put(hs):
@@ -1025,6 +1027,8 @@ class Compiler(PresenceMixin):
                 put([h for pair in getattr(x, hook)() for h in pair if h is not None])
             except Exception:
                 pass
+        if not changes:
+            return out
         try:
             for c in x.changes():
                 out[id(c.node)] = c.node
@@ -1187,7 +1191,9 @@ class Compiler(PresenceMixin):
             return
         if isinstance(p, Wait):
             return
-        out.append({"x": p, "fp": self._footprint(p), "chain": chain})
+        # After the checks: the nodes its clips wrote stand for its changes, which are not called again.
+        out.append({"x": p, "fp": {**self._footprint(p, changes=False), **self.written_by.get(id(p), {})},
+                    "chain": chain})
 
     @staticmethod
     def _cowrite_family(u: dict, w: dict):
@@ -3346,6 +3352,8 @@ class Compiler(PresenceMixin):
         if not additive:
             self.absolute_writers.setdefault((id(node), prop), []).append(self.current)
         self.authors.setdefault((id(node), prop), []).extend(by or (self.current,))
+        for a in by or (self.current,):
+            self.written_by.setdefault(id(a), {})[id(node)] = node
         if prop in ("angle", "rotation"):
             self.turners.setdefault(id(node), []).append(self.current)
         if prop == "rotation" and not planar:  # a writer not known to stay about OUT may tilt it
