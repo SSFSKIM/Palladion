@@ -1,8 +1,13 @@
 // C1's condition on the layout stage (C3 V8): a package in which no container item has a
-// non-identity constant base Rotation, Angle or Scale bakes the same `baked.layout` as K9's
-// stage at 0b7d42e2. Each fixture's boxes below were baked by that stage and are compared
-// exactly, bit for bit as doubles, in order: a box that moves by its last bit fails here.
-// Never re-record them; a fixture that has to move is a finding for the report.
+// non-identity constant base Rotation, Angle or Scale, laid out from the same measurements,
+// bakes the same `baked.layout` as K9's stage at 0b7d42e2. The condition is on the stage, not
+// on what the typesetting library measures: each fixture's equations take fixed extents,
+// those the library measured for K9's stage (kK9Extents, written over the typeset stage's
+// results before layout), so a better typeset measurement moves nothing here; the library's
+// measurements are the typeset tests' to pin. Each fixture's boxes below were baked by that
+// stage and are compared exactly, bit for bit as doubles, in order: a box that moves by its
+// last bit fails here. Never re-record them; a fixture that has to move under its fixed
+// measurements is a finding for the report.
 //
 // One ruled exception (C1, V8's stage part 2): a nested container's `baseline` is its true first
 // baseline, where K9's stage wrote min.y. Two values moved for it and nothing else did, each
@@ -11,6 +16,7 @@
 // value: its first text has no depth, so its baseline is the row's bottom edge.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
 #include <cinttypes>
 #include <cstdio>
@@ -18,7 +24,11 @@
 #include <string>
 #include <vector>
 
+#include <map>
+#include <optional>
+
 #include "layout_fixtures.h"
+#include "palladion/ir/build.h"
 
 namespace et = palladion::eval::test;
 namespace ev = palladion::eval;
@@ -48,9 +58,58 @@ std::string row(const Box& b) {
 
 bool same(double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
 
+// Each fixture equation's typeset box as the library measured it for K9's stage, in em
+// (width, height, depth, the library's single precision): the extents the layout stage is
+// pinned under.
+const std::map<std::string, std::array<float, 3>> kK9Extents = {
+    {"x^2 + y_1", {3.1810443f, 0.877692f, 0.205f}},
+    {"(\\sum_{k=1}^{n} k^2)", {3.3988667f, 1.4657f, 1.1098f}},
+    {"\\frac{a}{b} + y_1", {2.9297445f, 1.119f, 0.697f}},
+    {"e^{i\\pi} + 1 = 0", {4.8476f, 0.876992f, 0.083f}},
+    {"x", {0.572f, 0.442f, 0.011f}},
+    {"\\int_0^1 f(t)\\,dt", {4.3986335f, 1.5785803f, 0.9249996f}},
+    {"y = mx + c", {4.965f, 0.583f, 0.205f}},
+};
+
+// build_package's stages (default options), with every equation's typeset box set to its
+// kK9Extents entry (times its font size, as the typeset stage scales the library's em) before
+// the layout stage.
+std::optional<jt::Laid> build_fixed(et::Package& p, ir::Diagnostics& d) {
+  const std::vector<std::uint8_t> wire = p.wire();
+  std::optional<ir::PackageBuild> b = ir::PackageBuild::from_wire(wire, d);
+  if (!b || !ir::validate_stage(*b, d) || !palladion::daemon::jobs::typeset_stage(*b, d)) return std::nullopt;
+  const S::Baked* baked = b->view().baked();
+  if (baked && baked->typeset() && baked->typeset()->size() > 0) {  // object() only when there is a box to set
+    S::ScenePackageT& pkg = b->object();
+    for (auto& r : pkg.baked->typeset) {
+      const auto* eq = pkg.composition->nodes[r->node]->kind.AsEquation();
+      if (!eq) continue;
+      const auto it = kK9Extents.find(eq->source);
+      EXPECT_NE(it, kK9Extents.end()) << "no fixed extent for " << eq->source;
+      if (it == kK9Extents.end() || !eq->style) return std::nullopt;
+      const double em = eq->style->font_size;
+      r->width = em * double(it->second[0]);
+      r->height = em * double(it->second[1]);
+      r->depth = em * double(it->second[2]);
+    }
+  }
+  if (!palladion::daemon::jobs::glyph_stage(*b, d) || !ir::solve_stage(*b, d) || !ir::resolve_stage(*b, d) ||
+      !palladion::daemon::jobs::layout_stage(*b, d) || !ir::bake_stage(*b, d, 0) ||
+      !palladion::daemon::jobs::blob_stage(*b, {}, d) || !ir::entity_stage(*b, d))
+    return std::nullopt;
+  auto built = b->finish(d);
+  if (!built) return std::nullopt;
+  jt::Laid l;
+  l.file = std::move(built->file);
+  auto c = ir::parse_container(l.file, ir::Verify::Full, d);
+  if (!c) return std::nullopt;
+  l.c = std::make_unique<ir::Container>(std::move(*c));
+  return l;
+}
+
 void expect_baked(et::Package& p, const std::vector<Box>& expected) {
   ir::Diagnostics d;
-  auto l = jt::build(p, d);
+  auto l = build_fixed(p, d);
   ASSERT_TRUE(l) << et::messages(d);
   std::vector<Box> got;
   if (const auto* layout = l->baked().layout())
