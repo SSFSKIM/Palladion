@@ -1,5 +1,6 @@
 #pragma once
 #include "outline.h"
+#include "../cones/slabs.h"
 struct Sites {
     Film beauty;
     unsigned any=0,all=~0u;
@@ -10,14 +11,18 @@ struct Counter { I rays=0,tests=0,lights=0; };
 struct Pixel {
     vector<Face> faces;
     Stack stack;
-    Sites sample(const Camera& cam,int x,int y,const vector<Piece>& pieces,Counter& work) {
+    Sites sample(const Camera& cam,int x,int y,const vector<Piece>& pieces,Counter& work,Slabs* slabs=nullptr) {
         Sites result;
+        if(slabs) slabs->build(cam,x,y,faces);
         for(auto [p,w]:pieces) {
             V ray=cam.ray(x+p.x,y+p.y);
             V eye=normalize(ray)*(-1);
             ++work.rays;
-            work.tests+=faces.size();
-            stackAt(faces,ray,false,stack);
+            if(slabs) work.tests+=slabs->query(faces,ray,p.x,p.y,stack);
+            else {
+                work.tests+=faces.size();
+                stackAt(faces,ray,false,stack);
+            }
             double through=1;
             unsigned seen=0;
             int layers=0;

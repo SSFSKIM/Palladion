@@ -2,6 +2,7 @@
 #include "outline.h"
 #include "pilot.h"
 #include "quality.h"
+#include "work.h"
 void check() {
     // A vertical sliver and a diagonal crossing. A separate region at
     // x<=.08 is invisible to the four standard positions.
@@ -36,6 +37,12 @@ int main(int argc,char** argv) {
     string job=argv[1];
     try {
         if(job=="check") check();
+        else if(job=="work") {
+            World world;
+            Topology topo(world,true);
+            Routes routes(topo);
+            for(int f:{17,51,31,83}) measure(routes,f);
+        }
         else if(job=="ribbons") {
             World world;
             Topology topo(world,true);
