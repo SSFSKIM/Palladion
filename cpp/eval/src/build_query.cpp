@@ -135,7 +135,6 @@ struct Version {
   std::vector<Pair> starts;
   std::uint64_t sample = 0;  // j for Sample, the absolute producing frame for Recorded
   std::map<Index, Version> inputs;
-  bool operator==(const Version&) const = default;
 };
 struct Selector {
   std::vector<Pair> starts;
@@ -215,7 +214,6 @@ struct BuildQueries::Impl {
   SceneEvaluator::Impl e;
   SceneEvaluator::Impl::QueryCut cut;
   std::vector<Pair> dirty;
-  std::map<std::int64_t, std::size_t> start_count;
   std::optional<ReadInputs> inputs;
   TrailReach trails;
   std::set<std::tuple<ReadRecord, std::string, Bytes>> asked;
@@ -250,10 +248,8 @@ struct BuildQueries::Impl {
     e.query_cut = &cut;
     cut.samples = &source.step_samples;
     for (auto& tr : e.tracks)
-      for (auto& c : tr.clips) {
+      for (auto& c : tr.clips)
         if (c.memo) c.memo = std::make_shared<ClipMemo>();
-        if (c.start < c.end) ++start_count[e.grid.frame_at(c.start)];
-      }
     if (e.pkg->runtime_inputs() && e.pkg->runtime_inputs()->size()) {
       ir::Diagnostics d;
       std::string error;
@@ -418,8 +414,6 @@ struct BuildQueries::Impl {
     const Pair id{t, v.clip};
     Leave leave;
     if (v.kind == Kind::Capture || v.kind == Kind::Recorded) {
-      if (v.kind == Kind::Recorded && v.sample == std::uint64_t(scope) && v.inputs.empty())
-        throw Refusal{"noncanonical Recorded at the consumer frame without inputs; use Capture"};
       const auto at = v.kind == Kind::Recorded ? v.sample : std::uint64_t(scope);
       if (at > std::uint64_t(k)) throw Refusal{"capture is after the consuming instant"};
       leave = {std::int64_t(at), false, false, false, v.starts};
@@ -502,57 +496,6 @@ struct BuildQueries::Impl {
     // the enclosing binding, never a second input of the same cut.
     Index root = ~0u;
   };
-
-  // Collect the reachable starts at this instant and intersect each
-  // binding's compatible uniform cuts. Only a singleton has a shorthand.
-  void canonical(const Scope& scope) const {
-    for (const auto& [t, v] : scope.versions)
-      if (!scope.reached.contains(t))
-        throw Refusal{"track " + std::to_string(t) + " is not a started input; omit its binding"};
-    std::set<Pair> starts, required;
-    for (Index t : scope.reached)
-      for (Index i = 0; i < e.tracks[t].clips.size(); ++i) {
-        const auto& c = e.tracks[t].clips[i];
-        if (c.start == e.grid.frame_start(scope.at.at) && c.end > c.start) starts.emplace(t, i);
-      }
-    bool shown = false;
-    std::optional<std::set<Pair>> exact;
-    for (const auto& [t, v] : scope.versions) {
-      if (v.kind == Kind::End || v.kind == Kind::Recorded) return;
-      if (v.kind == Kind::Sample) {
-        const Pair id{t, v.clip};
-        if (e.grid.frame_at(clip(id).start) + std::int64_t(v.sample) != scope.at.at) return;
-        if (!v.sample) required.insert(id);
-        shown = true;
-      } else {
-        const auto set = v.kind == Kind::Base ? scope.at.starts : std::span<const Pair>(v.starts);
-        std::set<Pair> allowed;
-        for (Pair p : set)
-          if (starts.contains(p)) allowed.insert(p);
-        if (exact && *exact != allowed) return;
-        exact = std::move(allowed);
-      }
-    }
-    if (exact) {
-      if (!std::includes(exact->begin(), exact->end(), required.begin(), required.end())) return;
-    } else if (required != starts) {
-      return;
-    }
-    const auto& uniform = exact ? *exact : required;
-    if (scope.root != ~0u) {
-      // A recorded producer already names its own start set. If every
-      // nested binding says just that, the empty input list suffices.
-      std::set<Pair> recorded;
-      for (Pair p : scope.at.starts)
-        if (starts.contains(p)) recorded.insert(p);
-      if (recorded == uniform)
-        throw Refusal{"uniform Recorded inputs; use Capture or Recorded without nested bindings"};
-      return;
-    }
-    if (uniform.empty() && !(starts.empty() && shown)) throw Refusal{"uniform mixed selector; use capture"};
-    if (uniform == starts) throw Refusal{"uniform mixed selector; use shown"};
-    throw Refusal{"uniform mixed selector; use the start-set-only form"};
-  }
 
   // Resolve a whole track, not a single component. For a geometry track
   // keep the warp's local points before the consumer applies its own trim
@@ -807,7 +750,9 @@ struct BuildQueries::Impl {
       todo.push_back({m, true});
       push(it->second.needs);
     }
-    if (!scope.versions.empty()) canonical(scope);
+    for (const auto& [t, v] : scope.versions)
+      if (!scope.reached.contains(t))
+        throw Refusal{"track " + std::to_string(t) + " is not a started input; omit its binding"};
     // Nested Recorded materialisations have all returned. Reuse the
     // workspace for this scope, executing each memo's own dependency plan.
     begin(scope.at);
@@ -850,10 +795,7 @@ struct BuildQueries::Impl {
     if (selector) {
       s = Decoder{*selector}.decode();
       validate_starts(k, s.starts);
-      if (s.versions.empty()) {
-        if (s.starts.empty()) throw Refusal{"no starts admitted; use capture"};
-        if (s.starts.size() == start_count.at(k)) throw Refusal{"all starts admitted; use shown"};
-      }
+      if (s.starts.empty() && s.versions.empty()) throw Refusal{"empty selector"};
       bytes.assign(selector->begin(), selector->end());
     }
     if (!asked.emplace(encode_read(r), tag, std::move(bytes)).second)

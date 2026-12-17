@@ -772,14 +772,9 @@ TEST(Session, InjectedSourceThroughTheSession) {
         EXPECT_NE(error.find("frame 1"), std::string::npos) << error;
         EXPECT_NE(error.find("frame 0"), std::string::npos) << error;
       }
-      if (id == 109 || id == 110) EXPECT_NE(error.find("use shown"), std::string::npos) << error;
-      if (id == 111 || id == 112) EXPECT_NE(error.find("start-set-only"), std::string::npos) << error;
-      if (id == 113) EXPECT_NE(error.find("use capture"), std::string::npos) << error;
-      if (id == 96) EXPECT_NE(error.find("use Capture"), std::string::npos) << error;
       if (id == 99) EXPECT_NE(error.find("nesting limit"), std::string::npos) << error;
       if (id == 31) EXPECT_NE(error.find("cycle"), std::string::npos) << error;
-      if (id == 81) EXPECT_NE(error.find("use capture"), std::string::npos) << error;
-      if (id == 82) EXPECT_NE(error.find("use shown"), std::string::npos) << error;
+      if (id == 81) EXPECT_NE(error.find("empty selector"), std::string::npos) << error;
       if (!error.empty()) builder.got.push_back(error.substr(0, error.find(':')));
       EXPECT_EQ(builder.got, want[id]) << error;
     }

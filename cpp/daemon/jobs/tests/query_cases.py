@@ -95,7 +95,11 @@ for i, state in enumerate(("capture", "shown", "left", "shown_before")):
     case(70 + i, 1, proxy, "BAKE_ANIMATED_READ", b"", state)
 case(80, 0, proxy, "BAKE_ANIMATED_READ")
 case(81, 0, proxy, "BAKE_ANIMATED_READ", selector())
-case(82, 0, proxy, "BAKE_ANIMATED_READ", selector([(i, 0) for i in range(10)] + [(5, 1)]))
+# Identical values, distinct identities in one call, even with every start admitted.
+all_starts = [(i, 0) for i in range(10)] + [(5, 1)]
+case(82, 0, proxy, 6, state="shown")
+case(82, 0, proxy, 6, selector(all_starts))
+case(82, 0, proxy, 6, selector([a, b], [base(0), base(1)]))
 case(83, 1, tracker(10), 6, selector(bindings=[sample(8, 0, 0)]))
 case(83, 1, tracker(11), 5.6, ab)
 case(84, 1, tracker(11), "BAKE_ANIMATED_READ", selector(bindings=[base(0)]))
@@ -127,7 +131,7 @@ case(93, 2, tracker(10), 5.6, selector(bindings=[recorded(8, 0, 1, bindings=mixe
 case(94, 2, tracker(10), 5.6, selector(bindings=[
     recorded(8, 0, 1, bindings=[base(0), recorded(1, 0, 0, [b])])]))
 case(95, 2, proxy, 5, ae)
-case(96, 1, tracker(1), "BAKE_ANIMATED_READ", selector(bindings=[recorded(0, 0, 1)]))
+case(96, 1, tracker(1), 1.5, selector(bindings=[recorded(0, 0, 1)]))
 case(97, 1, tracker(1), "BAKE_ANIMATED_READ", selector(bindings=[recorded(0, 0, 2)]))
 case(98, 2, tracker(2), 2, selector(bindings=[recorded(1, 0, 0, [b])]))
 case(98, 3, tracker(2), "BAKE_ANIMATED_READ", selector(bindings=[recorded(1, 0, 0, [b])]))
@@ -157,14 +161,14 @@ case(105, 1, box, "BAKE_ANIMATED_READ", selector(bindings=[base(5), base(7)]))
 case(106, 1, box, "BAKE_ANIMATED_READ", selector(bindings=[captured_a, sample(5, 0, 1), base(7)]))
 case(107, 1, box, 6, selector(bindings=[
     sample(5, 0, 1), recorded(7, 0, 1, bindings=[captured_a, base(5)])]))
-# Normalize by the intersection of compatible start sets, never by values.
-case(109, 0, proxy, "BAKE_ANIMATED_READ", selector([a, b], [base(0), sample(1, 0, 0)]))
-case(110, 1, proxy, "BAKE_ANIMATED_READ", selector(bindings=[sample(0, 0, 1), sample(1, 0, 1)]))
-case(111, 0, proxy, "BAKE_ANIMATED_READ", selector([a], [sample(0, 0, 0), base(1)]))
-case(112, 0, proxy, "BAKE_ANIMATED_READ", selector(bindings=[capture(0, 0, [a]), capture(1, None, [a])]))
-case(113, 0, proxy, "BAKE_ANIMATED_READ", selector(bindings=[base(0), base(1)]))
-case(114, 2, proxy, 6, selector(bindings=[base(0), end(1, 0)]))  # End never collapses
-case(115, 2, tracker(10), "BAKE_ANIMATED_READ", selector(bindings=[
+# A warp's same-frame capture can see selected starts that shown omits.
+square_starts = [a, (5, 0), (5, 1), (7, 0)]
+case(109, 0, box, 5, state="shown")
+case(109, 0, box, 6, selector(square_starts))
+case(109, 0, box, 6, selector(square_starts, [base(0), base(5), base(7)]))
+case(109, 0, box, 6, selector(all_starts))
+case(114, 2, proxy, 6, selector(bindings=[base(0), end(1, 0)]))
+case(115, 2, tracker(10), 4.6, selector(bindings=[
     recorded(8, 0, 1, bindings=[base(0), base(1)])]))
 
 # The timed expression consumes b at its End: before b's frame-2 cleanup.
@@ -192,6 +196,12 @@ if __name__ == "__main__":
     # The tween's from_current seed reads a=2 and b=1 at its own
     # capture, not the ordinary start 3 and not the current proxy.
     case(105, 1, read_record(13, C.World, 0, 12), 67, selector(bindings=[captured_a, base(1), base(9)]))
+    # A shown sample's from_current seed uses ordinary AD7. Admitting
+    # the same starts sends a's start into the tween's private capture.
+    world_box = read_record(13, C.PointsBox, 0, 3)
+    starts = [a, (9, 0)]
+    case(118, 0, world_box, 5, selector(starts, [base(0), base(1), sample(9, 0, 0)]))
+    case(118, 0, world_box, 6, selector(starts))
     run("perturb")
     # Two direct tweens, no Read nodes. Missing either input or explicitly
     # binding the scale whose clip has not begun is not a complete cut.

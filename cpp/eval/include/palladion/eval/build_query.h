@@ -1,7 +1,12 @@
 // Build-only reads. Nothing here is a package field or a playback operation.
 //
-// Identity: jobs.fbs's 15-byte read record, the tag, and, iff the tag is
-// "selected", this selector. Little endian, all numbers u32 except as marked:
+// A selector is present iff the tag is "selected". Reject an empty selector
+// (no bytes, or neither starts nor bindings). Within a call, reject duplicates
+// by the exact triple (jobs.fbs's 15-byte read record, tag, selector bytes).
+// A selector that gives the same state as "shown" is a distinct, valid
+// identity. Canonicality concerns the encoding, not equivalent states:
+// bytes must round-trip with a known version and kinds, no trailing bytes.
+// Little endian, all numbers u32 except as marked:
 //
 //   version:u8 = 2, cut
 //   cut     := starts, count, count bindings (strictly increasing track ids)
@@ -12,16 +17,15 @@
 //      2 Sample    clip, j:u64: as shown at start+j, inside the span
 //      3 End       clip: the held end (never a released clip's)
 //      4 Recorded  clip, frame:u64, cut: the producing frame and input
-//                  versions. Empty nested bindings mean capture there;
-//                  at the enclosing frame with no inputs use Capture.
+//                  versions. Empty nested bindings mean capture there.
 //                  At most 32 nested Recorded bindings.
 //   clip = ~0 for Capture or Recorded with no absolute producer.
 //
 // No bindings: a uniform capture with exactly the listed positive starts
-// admitted (for none or all use "capture" or "shown"). Otherwise name each
-// input track in Composition.tracks once, including the queried property
-// itself when tracked. There is no root id. An input before its first clip
-// takes the base implicitly: an explicit binding for it alone is invalid.
+// admitted. With bindings, name each reached input in Composition.tracks
+// that has begun by the cut exactly once, including the queried property
+// itself when tracked. There is no root id. An input used only before its
+// first clip takes the base implicitly; even an explicit Base is invalid.
 // The input set follows read_sources (including frame-relative placement,
 // curve stretch and warp placement), live expressions, and Start/Capture
 // inputs. When PathChoice lands, a slot's box must include its Choice here
@@ -33,14 +37,8 @@
 // versions, scope a use separately by placing a Recorded binding on its
 // consuming track; that producer is already selected, not a nested input.
 // A different absolute write between production and use supersedes the
-// version. At the same frame a restore follows a positive clip's End, but
-// a write at the consuming frame need not have run yet.
-//
-// Uniform equivalents are not mixed cuts. On the reached tracks intersect
-// Base's outer start set, each Capture's set, and the starts required by
-// current samples (j=0 requires its own; j>0 imposes no constraint). If
-// exactly one set remains use capture, shown, or the start-set-only form.
-// End and earlier versions are explicit; no equality test on numbers.
+// version. A positive clip's End consumes its inputs at the left limit,
+// before starts and zero-length writes at the same frame.
 #pragma once
 #include <array>
 #include <memory>
