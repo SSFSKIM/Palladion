@@ -227,9 +227,15 @@ def refuse_unrecorded_lag(animation) -> None:
     it (`family_members_with_points`, mobject.py:2492), holds a typeset whose glyphs are not
     declared and are not one member there, since nothing shows this build walks the
     release's members. A form proved to stagger nothing names the release's line in
-    `_staggers_nothing`. Asked at the hand-over, after `_set_up` (a reveal's glyphs are
-    declared by then)."""
-    if staggered_members(animation) is not None:
+    `_staggers_nothing`. A group's lag (`AnimationGroup`, and so `Succession`, `LaggedStart`,
+    `Blink`, `Broadcast`) times its animations, not its subjects' members (the release's
+    `build_animations_with_timings`, composition.py:146-160: each animation starts after the
+    run times before it times `lag_ratio`; `interpolate`, :162, interpolates each animation
+    whole): each of its animations answers for its own lag at its own hand-over. Asked at
+    the hand-over, after `_set_up` (a reveal's glyphs are declared by then)."""
+    from palladion.timeline.composition import AnimationGroup
+
+    if isinstance(animation, AnimationGroup) or staggered_members(animation) is not None:
         return
     members = [m for x in getattr(animation, "mobjects", ()) if hasattr(x, "family_members_with_points")
                for m in x.family_members_with_points()]

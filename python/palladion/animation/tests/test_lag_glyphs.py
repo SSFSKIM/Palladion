@@ -419,6 +419,24 @@ def test_the_owners_rows_of_texts_and_equations_are_refused_and_build_on_the_rem
     scene(0).to_wire()
 
 
+@pytest.mark.parametrize("kind", ["text", "tex"])
+def test_a_groups_lag_times_its_animations_and_is_not_refused(kind) -> None:
+    """`Blink` (indication.py:668: a `Succession` of `UpdateFromFunc`s setting the whole
+    subject's opacity) and `Broadcast` (specialized.py:15: a `LaggedStart` of `Restore`s of
+    copies, each at lag 0) lag their animations, not the subject's members
+    (`build_animations_with_timings`, composition.py:146-160): a typeset is set whole there
+    as here, so they build over a text or an equation as on main (the authoring grid's
+    cells; the timing at every frame is the goldens `v5_indication`'s Blink and
+    `v5_specialized`'s Broadcast)."""
+    t = _typeset(kind)
+    _scene(P.Blink(t), t).to_wire()
+    t = _typeset(kind)
+    _scene(P.Broadcast(t), t).to_wire()
+    t = _typeset(kind)
+    g = P.VGroup(t, P.Square(side_length=0.5).next_to(t, P.RIGHT))
+    _scene(P.Blink(g, lag_ratio=1), g).to_wire()
+
+
 def test_an_escaped_backslash_is_no_command() -> None:
     """`a\\\\neq`: TeX reads `\\\\` (a line break), then the letters `neq`."""
     from palladion.glyphs.structure import differences_in
