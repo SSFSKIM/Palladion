@@ -420,8 +420,10 @@ pub fn typeset_batch(requests: &[Request]) -> Batch {
 }
 
 fn batch(requests: &[Request]) -> Batch {
-    // rule 18 places scripts by TeX's boxes of the Computer Modern characters drawn
+    // rule 18 places scripts by TeX's boxes of the Computer Modern characters drawn, and
+    // rule 14 kerns adjacent characters of one font
     typst_layout::TEX_GLYPH_BOX.get_or_init(|| cm::tex_box);
+    typst_layout::TEX_LIG_KERN.get_or_init(|| cm::tex_pair);
     let partials: Vec<Result<Partial, TsError>> = pool().install(|| {
         requests
             .par_iter()

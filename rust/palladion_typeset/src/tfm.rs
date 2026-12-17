@@ -104,6 +104,47 @@ impl Font {
         (i[0] != 0).then_some(i)
     }
 
+    /// The lig/kern instruction for the pair (left, right), if its program has one (§545).
+    fn instruction(&self, left: u8, right: u8) -> Option<[u8; 4]> {
+        let info = self.info(left)?;
+        if info[2] & 3 != 1 {
+            return None; // no lig_tag
+        }
+        let lk = &self.lig_kern;
+        let mut k = usize::from(info[3]);
+        let first = lk[k];
+        if first[0] > 128 {
+            k = 256 * usize::from(first[2]) + usize::from(first[3]);
+        }
+        loop {
+            let w = lk[k];
+            if w[1] == right && w[0] <= 128 {
+                return Some(w);
+            }
+            if w[0] >= 128 {
+                return None;
+            }
+            k += usize::from(w[0]) + 1;
+        }
+    }
+
+    /// TeX's rule 14 between two characters of this font in a math list, the left one an
+    /// ordinary character without scripts (tex.web §752–§755): whether the left one loses
+    /// its italic correction (the font is a text font, its interword space not zero), and
+    /// the kern the lig/kern program puts between them, in the design size's em (zero
+    /// where it has none, or where it forms a ligature, which the math layout does not).
+    pub(crate) fn math_pair(&self, left: u8, right: u8) -> (bool, f64) {
+        let text = self.params.get(1).is_some_and(|w| *w != [0; 4]);
+        let kern = match self.instruction(left, right) {
+            Some(w) if w[2] >= 128 => {
+                let k = self.kern[256 * usize::from(w[2] - 128) + usize::from(w[3])];
+                f64::from(i32::from_be_bytes(k)) / f64::from(1 << 20)
+            }
+            _ => 0.0,
+        };
+        (text, kern)
+    }
+
     /// Whether the font has character `c`.
     pub(crate) fn exists(&self, c: u8) -> bool {
         self.info(c).is_some()
@@ -243,26 +284,7 @@ impl Sized {
 
     /// The lig/kern instruction for the pair (left, right), if its program has one (§545).
     fn instruction(&self, left: u8, right: u8) -> Option<[u8; 4]> {
-        let info = self.font.info(left)?;
-        if info[2] & 3 != 1 {
-            return None; // no lig_tag
-        }
-        let lk = &self.font.lig_kern;
-        let mut k = usize::from(info[3]);
-        let first = lk[k];
-        if first[0] > 128 {
-            k = 256 * usize::from(first[2]) + usize::from(first[3]);
-        }
-        loop {
-            let w = lk[k];
-            if w[1] == right && w[0] <= 128 {
-                return Some(w);
-            }
-            if w[0] >= 128 {
-                return None;
-            }
-            k += usize::from(w[0]) + 1;
-        }
+        self.font.instruction(left, right)
     }
 
     /// A kern instruction's amount, in sp.

@@ -1,6 +1,7 @@
 """Write the text fonts a Tex paragraph is set in (src/tfm.rs): cm-tfm.bin, the TFM files of
-the Computer Modern fonts LaTeX's OT1 encoding loads for text, byte for byte as TeX Live
-ships them, and cm-text-outlines.bin, every character of those fonts as dvisvgm draws it.
+the Computer Modern fonts LaTeX's OT1 encoding loads for text (and of the math alphabets'
+fonts those lack, MATH_FONTS), byte for byte as TeX Live ships them, and
+cm-text-outlines.bin, every character of the text fonts as dvisvgm draws it.
 
 usage: make_cm_text.py [--check]
 
@@ -39,6 +40,10 @@ FONTS = (
     "cmcsc10",
     "cmtt8", "cmtt9", "cmtt10", "cmtt12",
 )
+# The math alphabets' fonts that FONTS lacks, whose TFM files the math layout reads for
+# TeX's rule 14 (src/cm.rs, `tex_pair`): \mathsf's cmss10 and \boldsymbol's cmmib at its
+# three sizes. Their characters are drawn from cm-outlines.bin, so they have no outlines here.
+MATH_FONTS = ("cmss10", "cmmib10", "cmmib7", "cmmib5")
 TFM_MAGIC = b"PLDTFM\x00\x01"
 OUTLINE_MAGIC = b"PLDCMT\x00\x01"
 
@@ -60,6 +65,8 @@ def build():
         for code in tfm_codes(data):
             verbs, points = font.outline(code)
             outlines.append((name, code, verbs, points))
+    for name in MATH_FONTS:
+        tfms[name] = open(kpse(name + ".tfm"), "rb").read()
     return tfms, outlines, fonts
 
 
@@ -97,6 +104,8 @@ def main(argv):
                 "# 2026 ships them. Columns: font, sha256 of its TFM file, sha256 of its Type 1 file.\n")
         for n in FONTS:
             f.write(f"{n}\t{hashlib.sha256(tfms[n]).hexdigest()}\t{fonts[n].sha256}\n")
+        for n in MATH_FONTS:
+            f.write(f"{n}\t{hashlib.sha256(tfms[n]).hexdigest()}\t-\n")
     print(f"cm-tfm.bin: {len(tfms)} fonts, sha256 {a}")
     print(f"cm-text-outlines.bin: {len(outlines)} outlines, sha256 {b}")
     return 0

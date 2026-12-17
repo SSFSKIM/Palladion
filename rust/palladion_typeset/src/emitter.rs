@@ -102,6 +102,9 @@ pub struct Converter {
     pending_param: Option<(&'static str, bool)>,
     // the source (CST) ranges of the `''` ligatures written
     ligatures: Vec<(u32, u32)>,
+    // inside a math alphabet that leaves lowercase Greek in the math italic (`\mathbf`,
+    // `\mathrm`, ...): fontmath.ltx's codes for those letters name no variable family
+    italic_greek: bool,
 }
 
 /// (Typst turns whitespace next to a box in math into a word space, so a strut is a call
@@ -144,6 +147,7 @@ impl Converter {
             ligatures: Vec::new(),
             paragraphs: Vec::new(),
             sf: 1000,
+            italic_greek: false,
         }
     }
 
@@ -964,6 +968,10 @@ impl Converter {
         // emitted as their character, which keeps a span.
         if matches!(self.mode, LaTeXMode::Math) {
             if let Some(c) = typst_sym_char(typst_name) {
+                if let Some(it) = self.italic_greek.then(|| math_italic(c)).flatten() {
+                    write!(f, "{it} ")?;
+                    return Ok(());
+                }
                 if c.chars().count() == 1 && c.is_ascii() && !c.chars().next().unwrap().is_ascii_alphanumeric() {
                     write!(f, "\\{} ", c)?;
                 } else {
@@ -1694,6 +1702,10 @@ impl Converter {
                 return Ok(());
             }
             if let (Some(c), ArgShape::Right { pattern: ArgPattern::None }) = (typst_sym_char(alias), arg_shape) {
+                if let Some(it) = self.italic_greek.then(|| math_italic(c)).flatten() {
+                    write!(f, "{it} ")?;
+                    return Ok(());
+                }
                 if c.chars().count() == 1 && c.is_ascii() && !c.chars().next().unwrap().is_ascii_alphanumeric() {
                     write!(f, "\\{} ", c)?;
                 } else {
@@ -1750,6 +1762,15 @@ impl Converter {
                 write!(f, ", #\"{accent}\", size: #({size}))")?;
                 return Ok(());
             }
+        }
+        // A math alphabet's argument is a group, an ordinary atom whose characters join
+        // one another but not their neighbours (TeX's sub-list; a group of one ordinary
+        // character is that character), and its lowercase Greek stays in the math italic.
+        let alphabet = matches!(self.mode, LaTeXMode::Math) && MATH_ALPHABETS.contains(&name);
+        let prev_greek = self.italic_greek;
+        if alphabet {
+            f.write_str("class(\"normal\", ")?;
+            self.italic_greek = !matches!(name, "boldsymbol" | "bm" | "pmb");
         }
         // normal command
         write!(f, "{}", typst_name)?;
@@ -1825,6 +1846,10 @@ impl Converter {
         // hack for \substack{abc \\ bcd}
         if typst_name == "substack" {
             self.exit_env(prev);
+        }
+        if alphabet {
+            f.write_str(")")?;
+            self.italic_greek = prev_greek;
         }
 
         Ok(())
@@ -2475,6 +2500,36 @@ fn typst_sym_char_raw(name: &str) -> Option<&'static str> {
     let codex::Def::Module(sym) = codex::ROOT.get("sym")?.def else { return None };
     let codex::Def::Symbol(s) = sym.get(head)?.def else { return None };
     s.get(codex::ModifierSet::from_raw_dotted(rest)).map(|(c, _)| c)
+}
+
+/// The math alphabets (fontmath.ltx, amsfonts, amsbsy): commands that set their argument
+/// in a font of their own.
+const MATH_ALPHABETS: &[&str] = &[
+    "mathrm", "mathbf", "mathit", "mathsf", "mathtt", "mathnormal", "mathbb", "Bbb", "mathcal",
+    "mathfrak", "mathscr", "boldsymbol", "bm", "pmb",
+];
+
+/// The math italic character for a lowercase Greek letter (with the variants), `\partial`,
+/// `\imath` and `\jmath`, the characters fontmath.ltx's codes put in the math italic font
+/// whatever the alphabet: Unicode's mathematical italic code points, which Typst does not
+/// restyle.
+fn math_italic(c: &str) -> Option<char> {
+    let mut chars = c.chars();
+    let (Some(ch), None) = (chars.next(), chars.next()) else { return None };
+    let code = match ch {
+        'α'..='ω' => 0x1D6FC + (ch as u32 - 'α' as u32),
+        '∂' => 0x1D715,
+        'ϵ' => 0x1D716,
+        'ϑ' => 0x1D717,
+        'ϰ' => 0x1D718,
+        'ϕ' => 0x1D719,
+        'ϱ' => 0x1D71A,
+        'ϖ' => 0x1D71B,
+        'ı' => 0x1D6A4,
+        'ȷ' => 0x1D6A5,
+        _ => return None,
+    };
+    char::from_u32(code)
 }
 
 /// A named operator as upright letters, each a glyph of the math font, so in scripts each

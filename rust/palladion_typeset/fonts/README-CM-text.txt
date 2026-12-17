@@ -6,6 +6,10 @@ ot1cmtt.fd): cmr5-10, 12, 17; cmbx5-10, 12; cmti7-10, 12; cmbxti10; cmsl8-10, 12
 cmbxsl10; cmcsc10; cmtt8-10, 12. The library reads their widths, heights, depths, italic
 corrections, ligature and kern programs and parameters, scaled as TeX scales them
 (src/tfm.rs), and draws each character with its own Type 1 outline.
+The bundle also holds the TFM files of the math alphabets' fonts those lack, cmss10 and
+cmmib10, cmmib7 and cmmib5 (without outlines: their characters are drawn from
+cm-outlines.bin), whose kerns and italic corrections the math layout reads for TeX's rule
+14 between adjacent characters of one font (src/cm.rs, `tex_pair`).
 
 Files
   make_cm_text.py        writes both files from TeX Live 2026 (kpsewhich); --check runs

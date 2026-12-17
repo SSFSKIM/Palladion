@@ -7,7 +7,8 @@
 //! library's faces that LaTeX sets as a Computer Modern character with the character's
 //! outline and its offset in the glyph's em, and the pieces of TeX's extensible delimiters.
 //! The faces' metrics and ink still place every glyph, except that script and limit
-//! placement (TeX's rules 18 and 13a) reads each character's TFM box (`tex_box`).
+//! placement (TeX's rules 18 and 13a) reads each character's TFM box (`tex_box`), and
+//! adjacent characters of one font join by its TFM's rule 14 (`tex_pair`).
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -26,7 +27,6 @@ pub(crate) struct Outline {
     pub height: f64,
     pub depth: f64,
     /// The character: its font (an index of the table's font names) and position.
-    #[cfg_attr(not(test), allow(dead_code))]
     character: (u8, u8),
 }
 
@@ -39,7 +39,6 @@ pub(crate) struct Recipe {
 }
 
 struct Table {
-    #[cfg_attr(not(test), allow(dead_code))]
     fonts: Vec<String>,
     outlines: Vec<Outline>,
     /// (face, glyph id) -> the characters drawn for the glyph: (outline, dx, dy in em)
@@ -159,21 +158,59 @@ pub(crate) fn glyph(face: &str, gid: u16) -> Option<Path> {
 /// glyph LaTeX sets no Computer Modern character for. Rule 18's script placement reads it
 /// (`typst_layout::TEX_GLYPH_BOX`), as TeX reads boxes where the faces hold ink.
 pub(crate) fn tex_box(font: &typst::text::Font, gid: u16) -> Option<(f64, f64)> {
-    static FACE: OnceLock<Mutex<HashMap<(usize, u32), Option<u8>>>> = OnceLock::new();
-    let key = (font.data().as_ptr() as usize, font.index());
-    let mut faces = FACE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    let face = *faces.entry(key).or_insert_with(|| {
-        let name = font.post_script_name().unwrap_or_else(|| font.info().family.clone());
-        FACES.iter().position(|n| *n == name).map(|f| f as u8)
-    });
-    drop(faces);
-    let face = face?;
+    let face = face_of(font)?;
     let Some(pieces) = table().glyphs.get(&(face, gid)) else { return large_operator_box(font, face, gid) };
     pieces.iter().fold(None, |acc, &(i, _, dy)| {
         let o = outline(i);
         let (h, d) = (o.height + f64::from(dy), o.depth - f64::from(dy));
         Some(acc.map_or((h, d), |(h0, d0): (f64, f64)| (h0.max(h), d0.max(d))))
     })
+}
+
+/// The index in `FACES` of a font, None for a font the table does not cover.
+fn face_of(font: &typst::text::Font) -> Option<u8> {
+    static FACE: OnceLock<Mutex<HashMap<(usize, u32), Option<u8>>>> = OnceLock::new();
+    let key = (font.data().as_ptr() as usize, font.index());
+    let mut faces = FACE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    *faces.entry(key).or_insert_with(|| {
+        let name = font.post_script_name().unwrap_or_else(|| font.info().family.clone());
+        FACES.iter().position(|n| *n == name).map(|f| f as u8)
+    })
+}
+
+/// The Computer Modern character (TFM font name, position) a glyph is drawn as, when it is
+/// drawn as one character at its own origin.
+fn character(font: &typst::text::Font, gid: u16) -> Option<(&'static str, u8)> {
+    let t = table();
+    match t.glyphs.get(&(face_of(font)?, gid))?.as_slice() {
+        &[(i, dx, _)] if dx == 0.0 => {
+            let (f, code) = t.outlines[i].character;
+            Some((t.fonts[usize::from(f)].as_str(), code))
+        }
+        _ => None,
+    }
+}
+
+/// TeX's rule 14 between the glyph `lg` of `lf` and the glyph `rg` of `rf` in a math list
+/// (`typst_layout::TEX_LIG_KERN`): when both are drawn as characters of one TFM font that
+/// `tfm` holds, whether the left one loses its italic correction and the kern between
+/// them (`tfm::Font::math_pair`). The math alphabets' fonts and the roman font are held
+/// (cmr, cmbx, cmti, cmtt, cmss and cmmib at their math sizes); the math italic and the
+/// symbol fonts are not, so their characters keep the face's advances.
+pub(crate) fn tex_pair(
+    lf: &typst::text::Font,
+    lg: u16,
+    rf: &typst::text::Font,
+    rg: u16,
+) -> Option<typst_layout::TexPair> {
+    let (lname, lcode) = character(lf, lg)?;
+    let (rname, rcode) = character(rf, rg)?;
+    if lname != rname {
+        return None;
+    }
+    let font = crate::tfm::font(lname)?;
+    let (drop_italic, kern) = font.math_pair(lcode, rcode);
+    Some(typst_layout::TexPair { drop_italic, kern })
 }
 
 /// cmex10's large operators that the faces draw with their own outline (the table pairs
