@@ -82,3 +82,39 @@ that every remaining donor phase is still present and that no absent
 generation resurrects. Require continuous and reset tight checks,
 profile and ordered packet SHA-256 against the dense control and the
 [explicit clock](2026-12-17-ffv1-rates.md) check before linking.
+
+## First result: more retained bytes can cause more misses
+
+The serial CPU guest at `faff0f3d7` via `29fb10b72`, `probe.sh
+--bytecap`, passed all six files. F = initial dense or independent
+proof refusal, C = clean alias, S = sparse, M = missing donor so
+run dense. The fourth cut is F either way. Each pair below uses the
+same positions with different **synthetic** packet sizes.
+
+| Layout | Carry limit | Actual carry peak B | Peak incl. overlap B | Route | Full / grouped packets | Raw input B |
+|---|---:|---:|---:|---|---:|---:|
+| NV12 | 128 KiB | 51,210 | 1,537,578 | FCSFSSMMMM | 35 / 84 | 116,494,848 |
+| NV12 | 4 MiB | 3,800,274 | 5,306,349 | FCSFMMMMMM | 47 / 42 | 150,004,224 |
+| NV12 | 48 MiB | 14,994,958 | 15,159,431 | FCSFSSSSSS | 12 / 172 | 52,102,656 |
+| RGBA | 256 KiB | 75,741 | 5,743,399 | FCSFSSMMMM | 35 / 84 | 310,652,928 |
+| RGBA | 16 MiB | 16,749,916 | 22,411,813 | FCSFMMMMMM | 47 / 42 | 400,011,264 |
+| RGBA | 192 MiB | 56,795,298 | 57,424,044 | FCSFSSSSSS | 12 / 172 | 138,940,416 |
+
+At the smallest limit both first openings after A used the same
+51,210 / 75,741 B despite two logical copies by the second. Position
+12 alone exceeded the donor allowance. Its **output succeeded**, with
+all remaining A′ phases readable. Bypass of new parts left A and A′
+available at openings 24 and 30. No later donor fit. The middle limits
+instead admitted an incomplete high-entropy prefix, evicted both
+aliases and eventually abandoned that prefix too: zero retained bytes
+at opening 24. That increased work from 303,372 to 390,636 cells,
+against 135,684 with no misses. The largest individual buffers were
+1,506,075 / 5,712,954 bytes. These are not worst-case bounds.
+
+The negative NV12 arm vetoed publication at 12: working allowance
+131,072 B, observed overlap 339,298 B including the new packet.
+Already supplied 19,298,304 raw bytes. Finish failed. This is a
+different condition from an oversize optional donor. Every successful
+NV12 / RGBA arm wrote 27,319,251 / 103,632,052 B and read the entire
+27,318,710 / 103,631,527 B result. Independent dense checks read
+27,318,506 / 103,631,222 B. Process peak including controls 418,816 KiB.
