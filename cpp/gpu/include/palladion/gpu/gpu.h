@@ -426,6 +426,18 @@ enum class RangeState : uint8_t {
     Retired,    // its owner retired it; its memory goes when its last pin is released
 };
 
+// What a resident byte range may be read as, chosen at allocation (Device::allocate).
+//  - Bytes: memory reached by address. The default, and exactly what every range was before Index existed.
+//  - Index: as Bytes, and also an indexed draw's index source (PassEncoder::drawIndexed, IndexSource::Kind::Pinned).
+//    Such a range is a buffer of its own, of its own kind, so the backend's index usage never lands on memory another
+//    range shares: on Vulkan a VkBuffer with INDEX_BUFFER usage and its own device memory, on Metal its own MTLBuffer
+//    (no usage exists there); a retired one is kept for reuse only by another Index range of its size. Every resident
+//    range is already a buffer and an allocation of its own (at least 256 bytes, rounded as the driver asks), so Index
+//    costs no resident memory granularity beyond Bytes. Its staged copy's dependency also reaches the index fetch
+//    (kStageIndex): an indexed draw's read of it is ordered after its upload, on every route the upload takes. A Bytes
+//    range's upload dependency, buffer and memory are exactly as before. An Index range read by address alone is legal.
+enum class ResidentUsage : uint8_t { Bytes = 0, Index = 1 };
+
 // Resident memory: a byte range, or a table entry (a texture or a sampler). A refused range stays absent, never present
 // with old bytes, so the next frame that needs it asks again. An owner that marks a range uploaded before it is
 // published is the defect this state machine removes.
@@ -433,6 +445,8 @@ class ResidentRange {
 public:
     virtual ~ResidentRange() = default;
     virtual RangeState state() const = 0;
+    // What it was allocated as (Bytes for a texture or a table entry).
+    virtual ResidentUsage usage() const = 0;
     virtual const std::string& label() const = 0;
     virtual uint64_t bytes() const = 0;
     virtual std::string refusal() const = 0;  // Refused: the budget that refused it, by name
@@ -945,6 +959,8 @@ struct BumpCounterWords {
 };
 static_assert(sizeof(BumpCounterWords) == 16);
 
+struct IndexSource;  // an indexed draw's indices (below, after Pin)
+
 // One open pass. Opening a pass records the dependency derived for it.
 class PassEncoder {
 public:
@@ -967,6 +983,19 @@ public:
     virtual void draw(Pipeline*, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances = 1) = 0;
     // Four uint32 (vertex count, instance count, first vertex, first instance) at `offset` in the slot `use` names.
     virtual void drawIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
+    // `indices` uint32 indices of `source` (IndexSource), drawn as a triangle list, `instances` times: each vertex's id
+    // is its index (base vertex 0, first index 0, first instance 0, no primitive restart), so a shader that reads
+    // SV_VertexID sees the index value on every backend; the pushed block is given as `draw` gives it. Nothing else
+    // about the pipeline differs from `draw`. Refused (a counted error, and the recording Refused, naming the pass):
+    // a pass that is not a Render pass; a source of Kind::Slot (not built); a Render pass not flagged kPassIndexPinned;
+    // a Pin this recording did not take, or of a range not allocated ResidentUsage::Index; an offset that is not a
+    // multiple of 4 (the alignment of a uint32 index on both APIs); an offset past the range's bytes, or more indices
+    // than lie between it and the range's end. Zero indices or zero instances record nothing. Index values are the
+    // caller's (the layer cannot see them): each must name a vertex its shader can read, and a value above the device's
+    // DeviceFacts::limits.maxDrawIndexValue is the caller's breach, with no defined result; so a mesh drawn this way
+    // holds at most that value + 1 vertices, a bound its caller keeps.
+    virtual void drawIndexed(Pipeline*, const void* push, uint32_t pushBytes, const IndexSource& source,
+                             uint32_t indices, uint32_t instances = 1) = 0;
     // Declares a pool the pass's work bumps (the bump helper, above); a refusal refuses the recording, naming the pass
     // and the pool. Refused at once: a use that is not a ReadWrite of a Bytes slot holding the header, a zero largest
     // request, a pool declared again with another capacity or form (kernels sharing a pool may differ in BumpDemand);
@@ -1045,7 +1074,34 @@ struct Pin {
     uint64_t handle = 0;  // a table entry's DescriptorHandle value
     TableIndex index = kNoTableIndex;
     Location location;
+    // On a pin of a ResidentUsage::Index range, a value unique in the process to the recording that took it, which an
+    // indexed draw checks: a kept buffer can come back to another range, and another device can give a buffer the same
+    // handle, so the buffer alone does not say whose pin it is. 0 on every other pin.
+    uint64_t owner = 0;
     bool ok() const { return address != 0 || index != kNoTableIndex; }
+};
+
+// Where an indexed draw's indices come from (PassEncoder::drawIndexed): uint32 indices, read from `offset` bytes into
+// the source. One form with two kinds of source, each a declared use of the pass:
+//  - Pinned (built): `pin`, a pin this recording took (Recording::pin) of a range allocated ResidentUsage::Index, in a
+//    pass flagged kPassIndexPinned. The layer finds the range by the pin's location (its buffer) among the recording's
+//    pins, checks the pin is this recording's (Pin::owner), and takes the address and extent from the range
+//    itself, never from the Pin's other fields. The read is ordered
+//    after the range's upload, and the pin keeps the range until the recording's last submitted segment completes.
+//  - Slot (not built; refused by name): `use`, the pass's use of a byte slot at kStageIndex, which a kernel of the same
+//    frame wrote. It would be ordered after that writer as any read of a slot is (gpu.h, "Synchronisation").
+struct IndexSource {
+    enum class Kind : uint8_t { Pinned, Slot };
+    Kind kind = Kind::Pinned;
+    Pin pin;              // Pinned
+    uint32_t use = 0;     // Slot
+    uint64_t offset = 0;  // bytes into the range (or slot); a multiple of 4
+    static IndexSource pinned(const Pin& p, uint64_t offset = 0) {
+        IndexSource s;
+        s.pin = p;
+        s.offset = offset;
+        return s;
+    }
 };
 
 // The event of one completed segment, inside Recording::onSegment. A segment's verdict is given when its hook returns,
@@ -1336,7 +1392,9 @@ public:
 
     // Resident memory: a byte range (mapped where the device maps it) or a table entry. Always a range; Refused when
     // the budget or the device refused it, or it has no bytes (a texture of no texels among them).
-    virtual std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label) = 0;
+    // `usage` Index: a range an indexed draw may read its indices from (ResidentUsage); Bytes otherwise.
+    virtual std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label,
+                                                    ResidentUsage usage = ResidentUsage::Bytes) = 0;
     virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label) = 0;
     // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes).
     virtual std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&) = 0;

@@ -248,6 +248,7 @@ const char* memKindName(MemKind k) {
         case MemKind::Staging: return "staging";
         case MemKind::Product: return "product";
         case MemKind::Surface: return "surface";
+        case MemKind::ResidentIndex: return "resident index";
     }
     return "unknown";
 }
@@ -785,10 +786,12 @@ struct Kept {
 
 class RangeImpl final : public ResidentRange {
 public:
-    RangeImpl(DeviceImpl* d, BudgetImpl* b, uint64_t bytes, std::string label, bool texture)
-        : dev_(d), budget_(b), bytes_(bytes), label_(std::move(label)), texture_(texture) {}
+    RangeImpl(DeviceImpl* d, BudgetImpl* b, uint64_t bytes, std::string label, bool texture,
+              ResidentUsage usage = ResidentUsage::Bytes)
+        : dev_(d), budget_(b), bytes_(bytes), label_(std::move(label)), texture_(texture), usage_(usage) {}
     ~RangeImpl() override;
     RangeState state() const override;
+    ResidentUsage usage() const override { return usage_; }
     const std::string& label() const override { return label_; }
     uint64_t bytes() const override { return bytes_; }
     std::string refusal() const override;
@@ -807,6 +810,7 @@ public:
     std::atomic<Serial> uploadSerial_{0};
     std::string label_;
     bool texture_;
+    ResidentUsage usage_;  // Index: its memory is MemKind::ResidentIndex
     // Read without the lock by a recording thread's pin (NX3: recording takes no lock a submit, an admission or a
     // completion holds); written under it.
     std::atomic<RangeState> state_{RangeState::Allocated};
@@ -1026,6 +1030,7 @@ public:
     void dispatchIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
+    void drawIndexed(Pipeline*, const void*, uint32_t pushBytes, const IndexSource&, uint32_t, uint32_t) override;
     void bump(const BumpPool&) override;
     void* native() override;
     void end() override;
@@ -1169,6 +1174,12 @@ public:
 
     DeviceImpl* dev = nullptr;
     uint64_t id_ = 0;
+    // Pin::owner on its pins of Index ranges: unique in the process, where id_ is unique only on its device (a buffer
+    // handle can repeat on another device, so a buffer and a device's id together do not say whose pin it is).
+    const uint64_t owner_ = [] {
+        static std::atomic<uint64_t> next{0};
+        return next.fetch_add(1, std::memory_order_relaxed) + 1;
+    }();
     std::shared_ptr<FrameImpl> frame;
     bool counted = false;  // counted among the frame's live recordings
     std::shared_ptr<const PassGraph> graph;
@@ -1195,6 +1206,8 @@ public:
     mutable LeafMutex pinM_;
     std::vector<std::shared_ptr<RangeImpl>> pins;
     std::vector<std::shared_ptr<RangeImpl>> uploadingPins;
+    // The pinned Index ranges by their buffer (Pin::location), for an indexed draw's source: held by `pins`.
+    std::unordered_map<uint64_t, RangeImpl*> indexPins;
     std::function<void(SegmentEvent&)> segmentHook;
     std::function<void(const Completion&)> doneHook;
     Completion doneCompletion;
@@ -1302,7 +1315,8 @@ public:
     Serial mark() override;
     Completion wait(Serial) override;
     Serial finished() const override;
-    std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label) override;
+    std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label,
+                                            ResidentUsage usage = ResidentUsage::Bytes) override;
     std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label) override;
     std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&) override;
     Serial flushUploads() override;
@@ -1731,6 +1745,8 @@ public:
     std::vector<Upload> queuedUploads_;
     std::map<Serial, std::vector<Upload>> uploadsInFlight_;
     Serial lastTransfer_ = 0, waitedTransfer_ = 0;
+    // A transfer-queue copy since the last wait went into an Index range: the next wait names the index fetch too.
+    bool transferIndex_ = false;
     // The incident record (gpu.h): the last kIncidentRecord, at (id - 1) % kIncidentRecord, made once.
     std::vector<Incident> incidents_ = std::vector<Incident>(kIncidentRecord);
     // Unscoped incidents counted with no submission of work outstanding: the next one made carries them (pendingNext).
@@ -2479,7 +2495,8 @@ bool StagedImpl::commit() {
         std::vector<Command> lowered(1);
         lowered[0].kind = Command::Upload;
         lowered[0].pass = 0;
-        lowerUploadBatch(lowered, dev_->api_, dev_->opts_.sync, dev_->opts_.mutation);
+        lowerUploadBatch(lowered, dev_->api_, dev_->opts_.sync, dev_->opts_.mutation,
+                         up.target.kind == MemKind::ResidentIndex);
         native = dev_->backend_->recordUpload(up, lowered);
     }
     if (transfer) {
@@ -2499,6 +2516,7 @@ bool StagedImpl::commit() {
                 dev_->queuedUploads_.push_back({range_, staging, charged, up, nullptr});
                 dev_->headUploads(*rec, s, rec->serial);
                 dev_->lastTransfer_ = rec->serial;
+                dev_->transferIndex_ |= up.target.kind == MemKind::ResidentIndex;
                 charged = 0;
             }
         }
@@ -2754,6 +2772,7 @@ void RecordingImpl::releaseHeld(Deferred& d) {
         TimedLock<LeafMutex> l(pinM_);
         gonePins.swap(pins);
         goneUploading.swap(uploadingPins);
+        indexPins.clear();
     }
     gonePins.clear();
     goneUploading.clear();
@@ -2830,9 +2849,11 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
         if (!live()) return p;
         pins.push_back(r);
         if (st == RangeState::Uploading) uploadingPins.push_back(r);
+        if (r->usage_ == ResidentUsage::Index) indexPins.emplace(r->alloc.buffer, r.get());
     }
     p.address = r->alloc.address;
     p.location = {r->alloc.buffer, 0};
+    if (r->usage_ == ResidentUsage::Index) p.owner = owner_;
     if (r->texture_) {
         p.index = r->index_;
         p.handle = dev->backend_->textureHandle(r->alloc.texture, false);
@@ -3219,6 +3240,65 @@ void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, u
     RoleScope role_(Role::Recording);
     if (!check(p, pushBytes, int(use), "drawIndirect") || !list->nat) return;
     list->nat->drawIndirect(*p, push, pushBytes, view(use), offset);
+}
+// The source is resolved to the range the recording holds (by the Pin's buffer among its Index pins), and the address
+// and extent are that range's, never the caller's Pin fields. Checked in 64 bits: the offset within the range, then the
+// count within what lies after it.
+void PassImpl::drawIndexed(Pipeline* p, const void* push, uint32_t pushBytes, const IndexSource& src, uint32_t indices,
+                           uint32_t instances) {
+    RoleScope role_(Role::Recording);
+    if (!check(p, pushBytes, -1, "drawIndexed")) return;
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    std::string why;
+    SlotView v;
+    if (pd.kind != PassKind::Render) {
+        why = "an indexed draw in a pass that is not a Render pass";
+    } else if (src.kind == IndexSource::Kind::Slot) {
+        why = "its indices' source is a slot (IndexSource::Kind::Slot), which is not built: they come from a pinned "
+              "resident range";
+    } else if (src.kind != IndexSource::Kind::Pinned) {
+        why = "its indices' source is of an unknown kind";
+    } else if (!(pd.flags & kPassIndexPinned)) {
+        why = "its index read is not declared: the pass is not flagged kPassIndexPinned";
+    } else {
+        std::string label;
+        bool found = false, index = false;
+        uint64_t bytes = 0;
+        {
+            TimedLock<LeafMutex> l(r.pinM_);
+            if (!r.live()) return;  // stopped meanwhile: its pins are gone, and it records nothing more
+            auto it = r.indexPins.find(src.pin.location.buffer);
+            if (it != r.indexPins.end() && src.pin.owner != r.owner_) {
+                // This recording pinned the buffer, but the Pin is another recording's: of a retired range whose
+                // buffer was kept for this one, or of another device's buffer with the same handle.
+            } else if (it != r.indexPins.end()) {
+                const RangeImpl& x = *it->second;
+                found = index = true;
+                label = x.label_, bytes = x.bytes_;
+                v.buffer = x.alloc.buffer, v.offset = 0, v.address = x.alloc.address, v.bytes = bytes;
+            } else if (src.pin.location.buffer) {
+                for (const auto& x : r.pins)
+                    if (!x->texture_ && x->alloc.buffer == src.pin.location.buffer) {
+                        found = true, label = x->label_;
+                        break;
+                    }
+            }
+        }
+        if (!found) why = "its Pin is not one this recording took of a resident byte range";
+        else if (!index) why = "range '" + label + "' was not allocated ResidentUsage::Index";
+        else if (src.offset % 4)
+            why = "offset " + std::to_string(src.offset) + " into range '" + label + "' is not a multiple of 4";
+        else if (src.offset > bytes || uint64_t(indices) > (bytes - src.offset) / 4)
+            why = std::to_string(indices) + " indices at offset " + std::to_string(src.offset) + " run past range '" +
+                  label + "' (" + std::to_string(bytes) + " bytes)";
+    }
+    if (!why.empty()) {
+        r.refuseOnRecorder("drawIndexed: pass " + r.passName(pass) + ": " + why, true);
+        return;
+    }
+    if (indices && instances && list->nat)
+        list->nat->drawIndexed(*p, push, pushBytes, v, src.offset, indices, instances);
 }
 
 void PassImpl::end() {
@@ -3804,8 +3884,8 @@ void DeviceImpl::retire(Retired r) {
             if (left[0].after) return keepHeld(left[0]);
         });
     }
-    if (r.alloc.id && !r.alloc.texture && r.alloc.kind == MemKind::Resident && r.entry == kNoTableIndex) {
-        spare_.emplace(std::make_pair(int(MemKind::Resident), r.alloc.bytes), r.alloc);
+    if (r.alloc.id && !r.alloc.texture && residentKind(r.alloc.kind) && r.entry == kNoTableIndex) {
+        spare_.emplace(std::make_pair(int(r.alloc.kind), r.alloc.bytes), r.alloc);  // reused by its own kind only
     } else {
         retired_.push_back(r);
     }
@@ -4782,7 +4862,9 @@ void DeviceImpl::headUploads(SubmissionRec& rec, SubmissionState& s, Serial seri
         rec.head.push_back(c);
     }
     auto& inFlight = uploadsInFlight_[serial];
+    bool index = false;  // an Index range among the batch's targets: its dependency reaches the index fetch
     for (Upload& u : queuedUploads_) {
+        index |= u.up.target.kind == MemKind::ResidentIndex;
         u.range->uploadSerial_.store(serial, std::memory_order_release);  // its carrier (ResidentRange::uploadSerial)
         Command c;
         c.kind = Command::Upload;
@@ -4794,7 +4876,7 @@ void DeviceImpl::headUploads(SubmissionRec& rec, SubmissionState& s, Serial seri
         inFlight.push_back(u);
     }
     queuedUploads_.clear();
-    if (rec.queue == 0) lowerUploadBatch(rec.head, api_, opts_.sync, opts_.mutation);
+    if (rec.queue == 0) lowerUploadBatch(rec.head, api_, opts_.sync, opts_.mutation, index);
 }
 
 // The bookkeeping is under the device's lock; the backend's queue submission is not (NX3), only under submitM_, which
@@ -4984,8 +5066,10 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             headUploads(*rec, s, serial);
             if (api_ == Api::Vulkan && lastTransfer_ > waitedTransfer_) {
                 if (opts_.mutation != Mutation::TransferWait || opts_.sync == SyncMode::Oracle)
-                    rec->waits.push_back({lastTransfer_, kStagesAll});  // everything after it may read the copy
+                    // Everything after it may read the copies (and fetch indices from an Index range's).
+                    rec->waits.push_back({lastTransfer_, transferWaitStages(transferIndex_)});
                 waitedTransfer_ = lastTransfer_;
+                transferIndex_ = false;
             }
             for (size_t ri = 0; ri < refs.size(); ++ri) {
                 const SegmentRef& ref = refs[ri];
@@ -5405,15 +5489,17 @@ Completion DeviceImpl::wait(Serial serial) {
 
 // Reserved under the lock, made outside it, published under it (the threading model); nothing sees the range before it
 // is returned. A kept range of the size (the steady loop's) is taken under the lock, with no driver call.
-std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label) {
+std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label,
+                                                    ResidentUsage usage) {
     const uint64_t size = alignUp(bytes);
+    const MemKind kind = usage == ResidentUsage::Index ? MemKind::ResidentIndex : MemKind::Resident;
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     Sample at;
     {
         DeviceLock l(m_);
         b = ours(budget);
-        r = std::make_shared<RangeImpl>(this, b ? b : resident_.get(), bytes, std::move(label), false);
+        r = std::make_shared<RangeImpl>(this, b ? b : resident_.get(), bytes, std::move(label), false, usage);
         if (!b) {
             r->state_ = RangeState::Refused;
             r->refusal_ = foreign(budget);
@@ -5433,11 +5519,11 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
         }
         b->charge(size);  // a reservation: made outside the lock, then kept or rolled back
         r->charged = size;
-        if (takeSpare(MemKind::Resident, bytes, r->alloc)) return r;
+        if (takeSpare(kind, bytes, r->alloc)) return r;
         at = sampleLocked(b);
     }
     Allocation a;
-    const bool ok = create(MemKind::Resident, SlotKind::Bytes, bytes, {}, a, at);
+    const bool ok = create(kind, SlotKind::Bytes, bytes, {}, a, at);
     DeviceLock l(m_);
     if (ok) {
         r->alloc = a;

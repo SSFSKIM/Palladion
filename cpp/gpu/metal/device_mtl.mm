@@ -197,6 +197,12 @@ MTLStages mtlStages(uint32_t s) {
     if (s & kStageCopy) m |= MTLStageBlit | MTLStageDispatch;
     if (s & kStageIndirect) m |= MTLStageDispatch | MTLStageVertex;
     if (s & kStageTile) m |= MTLStageTile;
+    // An index fetch counts as vertex work. MTLStages documents no stage for it: MTLStageVertex is "all vertex shader
+    // stage work in a render pass" (MTLCommandEncoder.h), and MTLRenderStageVertex "all vertex work prior to
+    // rasterization" (MTLRenderCommandEncoder.h); neither names index buffers, and Apple's barrier articles are silent.
+    // The evidence is the validated run and the battery's upload-then-first-command case (Indexed.*) on the mini. It
+    // records no new call: the upload barrier already names the vertex stage.
+    if (s & kStageIndex) m |= MTLStageVertex;
     return m;
 }
 
@@ -324,6 +330,7 @@ public:
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
     void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
+    void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
     void* native() override { return nativeOpen ? (__bridge void*)encoder : nullptr; }
     void close() override { nativeOpen = false; }
     void end() override;
@@ -844,6 +851,7 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
     // Metal has no query for it: Apple's feature set tables give 16384 px for Apple7 to Apple9 (cpp/rhi's reading).
     F.limits.maxTextureExtent = 16384;
     for (auto& d : F.limits.maxDispatch) d = kMetalMaxDispatch;  // device_class.h: none tighter confirmed
+    F.limits.maxDrawIndexValue = kMaxDrawIndexValue;  // device_class.h: no query; one below the restart sentinel
     F.limits.timestampsPerSubmission = F.timestamps ? kHeapEntries : 0;
     F.limits.timestampsInFlight = F.timestamps ? kTimestampsInFlight : 0;
     F.limits.memoryBudget = device.recommendedMaxWorkingSetSize;
@@ -1724,6 +1732,24 @@ void MtlList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const 
     [re setDepthStencilState:mp.depth];
     bindPush(push, bytes, mp.slots);
     [re drawPrimitives:MTLPrimitiveTypeTriangle indirectBuffer:bufferOf(a.buffer).gpuAddress + a.offset + offset];
+}
+// The index buffer is resident from its allocation until the reclaim after its last pin (addResident; reclaim). Its
+// address is 4-aligned and its length holds `count` indices (the core's checks).
+void MtlList::drawIndexed(Pipeline& p, const void* push, uint32_t bytes, const SlotView& indices, uint64_t offset,
+                          uint32_t count, uint32_t instances) {
+    Pool pool;
+    auto& mp = static_cast<MtlPipe&>(p);
+    if (kind != Encoder::Render) return;
+    id<MTL4RenderCommandEncoder> re = (id<MTL4RenderCommandEncoder>)encoder;
+    [re setRenderPipelineState:mp.render];
+    [re setDepthStencilState:mp.depth];
+    bindPush(push, bytes, mp.slots);
+    [re drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                   indexCount:count
+                    indexType:MTLIndexTypeUInt32
+                  indexBuffer:bufferOf(indices.buffer).gpuAddress + indices.offset + offset
+            indexBufferLength:uint64_t(count) * 4
+                instanceCount:instances];
 }
 
 void MtlList::end() {
