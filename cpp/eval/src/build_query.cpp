@@ -315,25 +315,55 @@ struct BuildQueries::Impl {
       for (const auto& m : v) todo.push_back({m, false});
     };
     push(needs);
-    std::set<std::tuple<Index, Index, Memo::Kind>> on_path;
+    std::map<std::tuple<Index, Index, Memo::Kind>, bool> scheduled;  // false while on the path
+    std::vector<Memo> seeds, order;
     while (!todo.empty()) {
       auto [m, finish] = todo.back();
       todo.pop_back();
       if (e.made(m)) continue;
       const auto id = std::tuple(m.track, m.clip, m.kind);
       if (finish) {
-        on_path.erase(id);
-        dirty.emplace_back(m.track, m.clip);
-        e.make(m);
+        scheduled[id] = true;
+        order.push_back(m);
         continue;
       }
-      if (!on_path.insert(id).second) throw Refusal{"cycle through " + name({m.track, m.clip})};
+      const auto [it, first] = scheduled.emplace(id, false);
+      if (!first) {
+        if (!it->second) throw Refusal{"cycle through " + name({m.track, m.clip})};
+        continue;
+      }
+      const auto& c = e.tracks[m.track].clips[m.clip];
+      if (m.kind == Memo::Kind::Start && c.store >= 0) {
+        // A StepClip takes its published sample, not a re-evaluation of its
+        // inputs. Only an unmarked zero can need its seed (available).
+        if (!source.step_samples[std::size_t(c.store)].values.empty() || !cut.leave.starts.empty()) {
+          it->second = true;
+          if (source.step_samples[std::size_t(c.store)].values.empty()) seeds.push_back(m);
+          continue;
+        }
+      }
       const auto plan = e.clip_graph->plan(m, &cut.leave);
       if (m.kind == Memo::Kind::End) available({m.track, m.clip}, plan.leave.at);
       check_walk(plan.walk.get(), plan.leave, &m);
       todo.push_back({m, true});
       push(plan.needs);
       if (plan.walk) push(plan.walk->needs);
+    }
+    if (!seeds.empty()) {
+      // Exactly the ordinary AD7 cut the stage publishes at j=1. Compute it
+      // before any selected memo and retain only the baked seeds, never the
+      // ordinary Starts/Captures/Ends they reached. No recursion beyond this
+      // one level: ordinary AD7 admits no positive starts.
+      const auto starts = cut.leave.starts;
+      cut.leave.starts = {};
+      prepare(seeds);
+      cut.leave.starts = starts;
+      for (const auto& [t, i] : dirty)
+        if (auto& c = e.tracks[t].clips[i]; c.store < 0) c.memo = std::make_shared<ClipMemo>();
+    }
+    for (const auto& m : order) {
+      dirty.emplace_back(m.track, m.clip);
+      e.make(m);
     }
   }
 

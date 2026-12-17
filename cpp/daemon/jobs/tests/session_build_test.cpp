@@ -590,6 +590,16 @@ Bytes mixed_starts() {
   const auto imaginary = read(a);
   s.pkg->composition->reads.back()->component = 1;
   tracker(et::expr({(ra + imaginary).id, s.b.constant(0).id}));
+  const auto zero = s.b.constant(0);
+  // The path's live placement and geometry read the trackers. Its unmarked
+  // step starts with the ordinary capture of a, not a query's private cut.
+  const auto line = s.expr_path(0, et::path_verbs({S::PathVerb::MoveTo, S::PathVerb::LineTo}), {zero, zero, ra, rb});
+  s.base(line, P::Translation, et::expr({rp.id, zero.id, zero.id}));
+  s.base(line, P::Opacity, et::expr({ra.id}));
+  s.step(line, P::Opacity, whole, {}, 7);
+  auto& offset = *s.track(line, P::Opacity).clips[0]->content.AsStepClip();
+  offset.source = S::StepSource::External;
+  offset.step.reset();
   for (auto tag : {ev::ReadState::Left, ev::ReadState::Capture, ev::ReadState::Shown})
     step.reads.emplace_back(declared, tag);
   return s.wire();
@@ -627,7 +637,8 @@ struct Script final : ev::StepCallout {
       }
     }
     ev::StepReply reply;
-    reply.values.push_back({double(r.frame), 0});
+    for (const auto& due : r.due)
+      reply.values.push_back(due.heartbeat ? std::vector<double>{double(r.frame), 0} : std::vector<double>{0.5});
     return reply;
   }
 };

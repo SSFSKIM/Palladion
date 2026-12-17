@@ -94,12 +94,15 @@ for i, state in enumerate(("capture", "shown", "left", "shown_before")):
     case(70 + i, 1, proxy, "BAKE_ANIMATED_READ", b"", state)
 case(80, 0, proxy, "BAKE_ANIMATED_READ")
 case(81, 0, proxy, "BAKE_ANIMATED_READ", selector())
-case(82, 0, proxy, "BAKE_ANIMATED_READ", selector([(i, 0) for i in range(9)] + [(5, 1)]))
+case(82, 0, proxy, "BAKE_ANIMATED_READ", selector([(i, 0) for i in range(10)] + [(5, 1)]))
 case(83, 1, tracker(10), 6, selector(bindings=[sample(0, (8, 0), 0)]))
 case(83, 1, tracker(11), 5.6, selector(bindings=[base(0), base(6), sample(1, a, 1), sample(2, b, 0)]))
 case(84, 1, tracker(11), "BAKE_ANIMATED_READ", selector(bindings=[base(0), base(6)]))
 case(85, 1, tracker(12), 1.5, selector(bindings=[base(0), sample(1, a, 1), sample(7, a, 1)]))
 case(85, 1, tracker(12), "BAKE_ANIMATED_READ", selector(bindings=[base(0), sample(1, a, 1), sample(7, a, 0)]))
+
+# Before the unmarked step publishes j=0, its seed is ordinary AD7.
+case(86, 0, read_record(13, C.Property, P.Opacity), 1, selector([a, (9, 0)]))
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
