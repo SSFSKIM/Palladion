@@ -44,7 +44,7 @@ from palladion.core import timing as T
 from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
-from .composition import AnimationGroup, Succession, _finish_of
+from .composition import AnimationGroup, Succession, _exact, _finish_of
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import owners
@@ -2725,8 +2725,6 @@ class Compiler(PresenceMixin):
         n = prop.components
 
         finish = c.finish
-        if finish is not None and clock is None and not release:
-            self._note_clean_up(c)  # checked once every clip is written (`_check_clean_ups`)
 
         alpha = clock.alpha if clock is not None else (lambda p: p)
 
@@ -2742,40 +2740,9 @@ class Compiler(PresenceMixin):
         self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
-    def _note_clean_up(self, c: Change) -> None:
-        """Notes `c` for `_check_clean_ups` where it restores a remover's object (`Change.finish`:
-        what the remover's `clean_up_from_scene` leaves, `FadeOut`'s `interpolate(0)` after its
-        removal) and a `Succession` lies between the item being compiled and the outermost
-        group, with the item not the last member at every level of it: Manim finishes a
-        member at its hand-off and cleans every animation of a play up when the play ends
-        (`AnimationGroup.clean_up_from_scene`), so only there may the two ends differ. The
-        container path is read first; the remover's and a replacement's families once per
-        writer and compile."""
-        item = self.current
-        if item is None:
-            return
-        top, x, nested, last = None, item, isinstance(played(item), Succession), True
-        while True:
-            place = self.places.get(id(played(x)))
-            parent = played(place.parent) if place is not None and place.parent is not None else None
-            if not isinstance(parent, AnimationGroup):  # a Succession is one
-                break
-            nested = nested or isinstance(parent, Succession)
-            last = last and isinstance(parent, Succession) and place.index == len(parent.animations) - 1
-            top = x = parent
-        if top is None or not nested or last:
-            return
-        for leaf in [w for w in (c.by or (item,)) if isinstance(w, Animation)]:
-            removed, sources = self._remover_families(leaf)
-            if id(c.node) in removed and id(c.node) not in sources:
-                self.__dict__.setdefault("_clean_ups", []).append((item, c, leaf, top))
-                return
-
-    def _remover_families(self, leaf) -> tuple[frozenset, frozenset]:
-        """`(ids of the nodes leaf removes, ids of its replacements' sources)`, once per leaf and
-        compile; a declaration that does not answer here gives both empty (no clean-up placed).
-        A replacement's source goes off at the replacement's start: what it is left with draws
-        nothing."""
+    def _remover_families(self, leaf) -> frozenset:
+        """The ids of the nodes `leaf` takes off at its end (`removes()` and their subtrees),
+        once per leaf and compile; empty for a declaration that does not answer here."""
         from palladion.mobject.handle import family_nodes
 
         from .presence import _subtree
@@ -2787,87 +2754,148 @@ class Compiler(PresenceMixin):
         try:
             removed = frozenset(id(z) for top in family_nodes(list(leaf.removes()), type(leaf).__name__)
                                 for z in _subtree(top))
-            sources = frozenset(id(z) for _, source in self.replacements.of(leaf) if source is not None
-                                for top in family_nodes([source], type(leaf).__name__) for z in _subtree(top))
-        except Exception:  # noqa: BLE001 (a declaration that does not answer here: no clean-up to place)
-            removed = sources = frozenset()
-        cache[id(leaf)] = (leaf, (removed, sources))
-        return removed, sources
+        except Exception:  # noqa: BLE001 (a declaration that does not answer here: nothing it takes off)
+            removed = frozenset()
+        cache[id(leaf)] = (leaf, removed)
+        return removed
 
     def _check_clean_ups(self) -> None:
-        """Refuses, by name, a remover noted by `_note_clean_up` whose object this build would
-        draw otherwise than Manim between the remover's hand-off and the play's clean-up: Manim
-        draws it there as the remover's own `finish()` leaves it (its `interpolate(1)`, under its
-        own rate function, not a group's) and restores it only at the clean-up, while this
-        build writes the restore at the remover's end. Refused only where both hold, each
-        evaluated: the remover's state at its progress 1 differs from its clean-up's (both from
-        the property's value when the item starts, `held`); and a frame is drawn between the
-        item's end and the outermost group's (`solved_frame`). Either unknown counts as
-        holding: the refusal fails closed."""
-        for item, c, leaf, top in self.__dict__.pop("_clean_ups", ()):
-            n = getattr(type(c.node), c.prop).components
-            own = c if not c.by else self._own_change(leaf, c)
-            if own is not None and own.finish is None:
-                continue  # its clean-up restores nothing (a turn kept, as Manim keeps it)
-            end = restored = None
-            cur = self.held(c.node, c.prop, at=item)
-            if own is not None and cur is not None:
-                try:
-                    end, restored = _numbers(tuple(own.value(1.0, cur)), n), _numbers(tuple(own.finish(cur)), n)
-                except Exception:  # noqa: BLE001 (not a number at compile: unknown, so refused)
-                    end = restored = None
-            if end is not None and restored is not None and all(abs(u - v) <= 1e-9 for u, v in zip(end, restored)):
+        """Refuses, by name, a remover with a `Succession` between it and the outermost group
+        whose Manim clean-up restores its object and which ends before that group does (C3's
+        (a)∧(b) ruling). Manim finishes a Succession's member at its hand-off and runs every
+        member's `clean_up_from_scene` only when the play ends (`AnimationGroup.clean_up_from_scene`):
+        until then the object stays in the play as the remover leaves it, and a later member
+        draws it from there; this build restores it and takes it off at the remover's own end.
+        Refused where both hold: (a) the remover's class restores at clean-up
+        (`restores.restores`: a closed list by class identity, a class on none taken as
+        restoring); (b) its end frame is earlier than the outermost group's (`solved_frame` on
+        the clock in use; one that ends with its group at every level by the groups' timings
+        has no gap, and a frame that does not answer counts as a gap). Nothing is evaluated and
+        nothing is matched by subject, so a scene whose two draws agree anyway (a restore equal
+        to the end state, an object never listed) is refused too: the accepted fail-closed
+        cost. A group with no Succession between (an AnimationGroup or LaggedStart member
+        ending early) is not held to it. Each leaf's path and families are read once per
+        compile."""
+        from .restores import restores
+
+        found: dict = {}  # id(outermost group) -> (group, [(leaf, path, frames)])
+        for leaf in self.items:
+            if not isinstance(leaf, Animation) or isinstance(leaf, AnimationGroup):
                 continue
-            try:  # the solve's frames where a solver answers, else the tree's proved ones (`solved_frame`)
-                frames = (self.solved_frame(item, "end"), self.solved_frame(top, "end"))
-            except (solve.SolverMissing, ValueError, RuntimeError):
-                frames = None
-            if frames is not None and frames[0] >= frames[1]:
-                continue  # no frame is drawn between the hand-off and the clean-up
-            raise NotImplementedError(self._clean_up_message(item, c, leaf, top, end, restored, frames))
+            path, x = [], leaf
+            while True:
+                place = self.places.get(id(x))
+                parent = played(place.parent) if place is not None and place.parent is not None else None
+                if not isinstance(parent, AnimationGroup):
+                    break
+                path.append((parent, place.index))
+                x = parent
+            if not any(isinstance(g, Succession) for g, _ in path):
+                continue  # no hand-off between the remover and the play's clean-up
+            if not self._remover_families(leaf) or not restores(leaf):
+                continue
+            frames = self._clean_up_gap(leaf, path)
+            if frames is False:
+                continue
+            top = path[-1][0]
+            found.setdefault(id(top), (top, []))[1].append((leaf, path, frames))
+        for top, offenders in found.values():
+            raise NotImplementedError(self._clean_up_message(top, offenders))
 
-    def _own_change(self, leaf, c: Change):
-        """`leaf`'s own change of `c`'s node and property (a group composes its members'), or
-        None where it gives none or does not answer."""
+    def _clean_up_gap(self, leaf, path):
+        """False where `leaf` ends with the outermost group of `path` (its `(group, index)`
+        levels, innermost first): by the groups' timings, the leaf's end being its group's at
+        every level, or by solved frames, the two ends on one frame. Else `(leaf's end frame,
+        the group's)`, or None where a frame does not answer."""
         try:
-            return next((x for x in leaf.changes() if x.node is c.node and x.prop == c.prop), None)
-        except Exception:  # noqa: BLE001
+            if all(_exact(g.timings[k][1]) == _exact(g.max_end_time) for g, k in path):
+                return False
+        except (AttributeError, IndexError, TypeError):
+            pass
+        try:
+            frames = (self._end_frame(leaf), self.solved_frame(path[-1][0], "end"))
+        except (solve.SolverMissing, ValueError, RuntimeError):  # NotImplementedError under Manim's clock
             return None
+        return False if frames[0] >= frames[1] else frames
 
-    def _clean_up_message(self, item, c: Change, leaf, top, end, restored, frames) -> str:
-        """The refusal of `_check_clean_ups`: the facts, and the split that builds, saying
-        what it changes."""
-        W, name, G = type(leaf).__name__, _name(c.node), type(top).__name__
+    def _end_frame(self, leaf) -> int:
+        """`solved_frame` of `leaf`'s end: its own interval, else, for a lagged group's member,
+        the interval its clips are written over."""
+        try:
+            return self.solved_frame(leaf, "end")
+        except ValueError:
+            iv = next((iv for a, iv in self.member_clips if a is leaf), None)
+            if iv is None:
+                raise
+            return self.solved_frame(iv, "end")
 
-        def shown(v):
-            return "unknown here" if v is None else (f"{v[0]:g}" if len(v) == 1 else "(" + ", ".join(f"{x:g}" for x in v) + ")")
+    def _clean_up_message(self, top, offenders) -> str:
+        """The refusal of `_check_clean_ups`: the facts of the first remover, and the remedy
+        for every one in the group. Where only Successions lie between each remover and the
+        group, the group split after each of them (nested ones included, a group left empty
+        dropped), which builds as worded; else the removers played after the play."""
+        from .restores import entry_of
 
-        when = f"on frames {frames[0]} to {frames[1] - 1}" if frames is not None else \
-            "from its end to the play's end"
+        leaf, path, frames = offenders[0]
+        W, G = type(leaf).__name__, type(top).__name__
+        from palladion.mobject.handle import family_nodes
+
+        try:
+            tops = family_nodes(list(leaf.removes()), W)
+            name = _name(tops[0]) if tops else "object"
+        except Exception:  # noqa: BLE001 (a declaration that does not answer here)
+            name = "object"
+        kind, entry = entry_of(leaf)
+        if kind == "delegating" and getattr(leaf, "anim", None) is not None:
+            kind, entry = entry_of(leaf.anim)
+        how = entry.clean_up if entry is not None else (f"{W} is on neither list of `restores.py`, so its clean-up "
+                                                        "is taken as restoring")
+        when = f"on frames {frames[0]} to {frames[1] - 1}" if frames is not None else "from its end to the play's end"
         facts = (f"{W} at {_line(leaf)} takes the {name} off, and inside {G} at {_line(top)} Manim cleans it up "
-                 f"only when the play ends: {when} Manim draws the {name}'s {c.prop} as {W} leaves it at its end "
-                 f"({shown(end)}), where this build draws it as {W}'s clean-up restores it ({shown(restored)})")
-        rest, x, whole = [], item, True
-        while x is not top:
-            place = self.places.get(id(played(x)))
-            parent = played(place.parent)
-            if isinstance(parent, Succession):
-                rest.extend(parent.animations[place.index + 1:])
-            else:
-                whole = False
-            x = parent
-        if whole and rest:
-            names = ", ".join(f"{type(m).__name__} at {_line(m)}" for m in rest)
-            what = rest[0] if len(rest) == 1 else None
-            moved = f"{type(what).__name__} at {_line(what)}" if what is not None else f"Succession({names})"
-            return (f"{facts}. Play what follows {W} after this play: keep {W} and what comes before it in this "
-                    f"play, and play {moved} as the next item of the Sequential, in the same order (a group "
-                    f"left empty is dropped). That changes what Manim draws: Manim shows {W}'s end state until "
-                    f"the play's clean-up and starts the members after it from that state, and played after "
-                    f"this play they start from the {name} as the clean-up leaves it")
-        return (f"{facts}. No form that keeps {W} in this group builds yet: play {W} in a play of its own after "
-                f"this one, which changes the play's timing and what Manim draws (the {name} as the clean-up "
-                f"leaves it, from {W}'s end)")
+                 f"only when the play ends: {when} Manim draws the {name} as {W} leaves it at its end, still in the "
+                 f"play, and restores it only at the clean-up ({how}), where this build restores it and takes it off "
+                 f"at {W}'s end")
+        names = [f"{type(x).__name__} at {_line(x)}" for x, _, _ in offenders]
+        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        if all(isinstance(g, Succession) for _, p, _ in offenders for g, _ in p):
+            pieces, _ = self._split(top, {id(x) for x, _, _ in offenders})
+            return (f"{facts}. Write the {G} at {_line(top)} as Sequential({', '.join(_one(p) for p in pieces)}): "
+                    f"the same members in the same order, split after {listed} (a Succession of one member "
+                    f"written as that member, a group left empty dropped). That changes what Manim draws: Manim "
+                    f"shows each such remover's end state until the play's clean-up and starts the members after it "
+                    f"from that state, where split they start from the {name} as each clean-up leaves it")
+        one = len(names) == 1
+        return (f"{facts}. No form that keeps {listed} in this group builds yet: take {'it' if one else 'them'} out "
+                f"of the {G} at {_line(top)} and play {'it in a play of its own' if one else 'each in a play of its own, in this order,'} "
+                f"right after it (a group left empty dropped), which changes the play's timing and what Manim draws "
+                f"(the {name} as the clean-up leaves it, from {W}'s end)")
+
+    def _split(self, g, cut: set) -> tuple[list, bool]:
+        """`(pieces, closed)`: the members of Succession `g` as consecutive pieces, each a list
+        of written members, a piece closed after each leaf whose id is in `cut`, at any depth
+        of the Successions holding one; `closed` where the last piece ends at a cut."""
+        def holds(x) -> bool:
+            x = played(x)
+            if id(x) in cut:
+                return True
+            return isinstance(x, AnimationGroup) and any(holds(m) for m in x.animations)
+
+        pieces, cur = [], []
+        for m in g.animations:
+            p = played(m)
+            if isinstance(p, Succession) and holds(p):
+                sub, closed = self._split(p, cut)
+                for i, piece in enumerate(sub):
+                    cur.append(_one(piece))
+                    if i < len(sub) - 1 or closed:
+                        pieces, cur = [*pieces, cur], []
+                continue
+            cur.append(f"{type(p).__name__} at {_line(p)}")
+            if id(p) in cut:
+                pieces, cur = [*pieces, cur], []
+        if cur:
+            pieces.append(cur)
+        return pieces, not cur
 
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line.
@@ -4059,3 +4087,8 @@ def _seconds_of(v) -> float:
 
 __all__ = ["Clock", "Compiler", "wire"]
 _ = FROM_CURRENT, Hold
+
+
+def _one(piece: list) -> str:
+    """A piece of a split Succession as written: its one member, or a Succession of them."""
+    return piece[0] if len(piece) == 1 else f"Succession({', '.join(piece)})"

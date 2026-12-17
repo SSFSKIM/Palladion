@@ -1983,7 +1983,7 @@ def test_a_remover_at_a_succession_hand_off_is_refused_on_the_default_clock() ->
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(a, run_time=0.5), TL.Wait(0.5)),
                                z.animate(run_time=0.1).shift(P.UP))
     with pytest.raises(NotImplementedError, match=r"FadeOut at .* takes the Square off, .* on frames 5 to 9 Manim "
-                       r"draws the Square's \w+ as FadeOut leaves it at its end"):
+                       r"draws the Square as FadeOut leaves it at its end"):
         s.to_wire()
 
 
@@ -3027,11 +3027,11 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     the tree's presence (`listpresence.TREE`: the base's default; since C3 AD17's stage C the default is the
     scene-list model's arm, under which each builds too).
 
-    One shape changed on 2026-12-17 (C3's route 2): "a Succession with a remover before its last member" is
-    refused on the default clock too. Its refusal was the option's alone while the default clock was to hold the
-    remover's end state to the play's clean-up; with that hold gone (`Compiler._check_clean_ups`), this build
-    draws the remover's restore where the release draws its end state on either clock, and the condition (a
-    frame between the remover's end and the clean-up) is evaluated on the clock in use."""
+    One shape changed on 2026-12-17 (C3's route 2, then its (a)∧(b) cut): "a Succession with a remover before its
+    last member" is refused on the default clock too. Its refusal was the option's alone while the default clock
+    was to hold the remover's end state to the play's clean-up; with that hold gone (`Compiler._check_clean_ups`),
+    this build draws the remover's restore where the release draws its end state on either clock: refused where
+    the remover's class restores at clean-up and its end frame, on the clock in use, comes before the play's."""
     import runpy
     import subprocess
     import sys
@@ -3056,8 +3056,8 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
         name, digest = line[len("now "):].split(": refused: ", 1) if ": refused: " in line else \
             line[len("now "):].rsplit(": ", 1)
         here[name] = ("refused: " + digest) if ": refused: " in line else digest
-    # a remover before its Succession's last member, whose end differs from its clean-up with a frame between, is
-    # refused on the default clock too (`Compiler._check_clean_ups`; C3's route 2, 2026-12-17): the base drew it
+    # a restoring remover before its Succession's last member, with a frame between its end and the clean-up, is
+    # refused on the default clock too (`Compiler._check_clean_ups`; C3's (a)∧(b) cut, 2026-12-17): the base drew it
     # restored in between, where the release keeps the remover's end state
     refused = "a Succession with a remover before its last member"
     assert here.pop(refused).startswith("refused: NotImplementedError")
