@@ -122,7 +122,11 @@ def test_the_trees_arm_draws_every_case_as_the_tree_alone_does(built) -> None:
 def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
     stopped = {n: w for n, w in built.items() if w is not None and w[3].stop is not None}
     assert len(stopped) >= 20
-    assert [n for n, w in stopped.items() if w[1] != "refused" and w[1] != w[0]] == []
+    # where the re-add pass adds a subject or puts a group's members on top (Manim's play adding what its
+    # lists do not hold as itself), the wire is the tree's plus that: it reads Manim's lists no worse
+    cases = LD.cases()
+    differ = [n for n, w in stopped.items() if w[1] != "refused" and w[1] != w[0]]
+    assert [n for n in differ if LD.reading(cases[n]) not in (None, LD.reading(cases[n], arm=LP.TREE_ONLY))] == []
     refused = [n for n, w in built.items() if w is not None and w[1] == "refused"]
     assert refused and all(built[n][3].stop is not None for n in refused), refused  # only where the model stops
 
