@@ -3083,8 +3083,10 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes) {
         if (state_ == ProductState::Complete || state_ == ProductState::Refused) return TA::never();
         if (state_ == ProductState::Producing) return TA::ownEvent(Refusal::Action::ProducerSettles);
         now = alignUp(bytes);
-        if (resizing_) return dev_->roomWait(needplan::Obstacle::Budget, budget_, now);
+        // Larger than the budget can ever hold is final whatever else is in flight (not a wait a second resize's exit
+        // would call at once).
         if (!budget_->everFits(now)) return TA::never();
+        if (resizing_) return dev_->roomWait(needplan::Obstacle::Budget, budget_, now);
         // The old generation is retired without waiting: freed and credited now unless a recording binds it, else when
         // the last recording binding it releases what it holds, which is after every list of it that may name the
         // memory has ended or been discarded and every segment of it that ran has completed (gpu.h, Recording). Held,
@@ -3106,10 +3108,13 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes) {
         entry = dev_->enterMaker(), at = dev_->atCommit(budget_);
     }
     // An exceptional exit leaves as a refusal does: the reservation back (the root marked), the maker gone.
+    // What it made goes to its free, speculative (a throw after the make: the publication's own allocation).
+    Allocation a;
     struct Guard {
         ProductImpl* p;
         uint64_t now;
         const needplan::Entry& e;
+        Allocation& made;
         bool done = false;
         ~Guard() {
             if (done) return;
@@ -3117,19 +3122,19 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes) {
             {
                 DeviceLock l(p->dev_->m_);
                 p->resizing_ = false;
+                const uint64_t spec = made.id ? p->dev_->rollBackMade(made) : 0;
                 p->budget_->rollBack(now);
-                p->dev_->leaveMaker(e, needplan::Exit::Undone, 0);
+                p->dev_->leaveMaker(e, needplan::Exit::Undone, spec);
             }
             p->dev_->m_.settle(d);
         }
-    } guard{this, now, entry};
-    Allocation a;
+    } guard{this, now, entry, a};
     const bool ok = dev_->create(MemKind::Product, SlotKind::Bytes, bytes, {}, a);
     DeviceLock l(dev_->m_);
-    guard.done = true;
     resizing_ = false;
     const bool held = mem[i].use_count() > 1;
     if (!ok) {
+        guard.done = true;
         dev_->notePressure();
         budget_->rollBack(now);  // the reservation back: a marked change (a second resize's wait)
         dev_->leaveMaker(entry, needplan::Exit::Refused, 0);
@@ -3139,13 +3144,15 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes) {
     // generation and the budget cannot hold both.
     const bool producerBegan = state_ != ProductState::Failed && state_ != ProductState::Empty;
     if (producerBegan || (held && !wasHeld && !budget_->fits(0))) {
+        guard.done = true;
         const uint64_t spec = dev_->rollBackMade(a);
         budget_->rollBack(now);
         dev_->leaveMaker(entry, needplan::Exit::Undone, spec);
         if (!producerBegan) return TA::ownEvent(Refusal::Action::LastUnbind);
         return state_ == ProductState::Producing ? TA::ownEvent(Refusal::Action::ProducerSettles) : TA::never();
     }
-    auto fresh = std::make_shared<OwnedAlloc>(dev_, a);
+    auto fresh = std::make_shared<OwnedAlloc>(dev_, a);  // a throw here: the guard undoes the make and the reservation
+    guard.done = true;
     fresh->budget = budget_, fresh->charged = now;
     mem[i] = std::move(fresh);
     memIds[i] = dev_->nextMemId();
