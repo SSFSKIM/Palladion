@@ -338,7 +338,9 @@ struct Trial {
   }
 };
 }
-#ifdef PQ_SHEET
+#if defined(PQ_REACH)
+#include "reach.h"
+#elif defined(PQ_SHEET)
 #include "sheet.h"
 #else
 int main() {

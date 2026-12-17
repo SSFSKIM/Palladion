@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Stroke reach](reach.md): reject distant subpaths before expansion
+  for sparse picks. Includes a long miter with no colour change.
 - [Contact sheet](sheet.md): share opening picks by motion track
   across a moving revision. Includes invalidation and global motion.
 - [Exact current picks](point.md): first-step overlay IDs directly
