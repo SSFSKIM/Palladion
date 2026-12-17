@@ -6,6 +6,44 @@ assigned checkout. This asks what the **3D** producer can infer once
 fragments are already accepted. It changes no graph root, renderer,
 failure policy, readback, shader or job.
 
+**Use the full fold's existing winner when making the picture.** The
+selection itself worked, but the sparse query alone did not prove a
+single cold pose would fit. [Linux CPU observations](observed.txt):
+
+| Opening view | raw links | full four-lane folds | sorted sample-zero comparisons | linear rank comparisons | edge records / upper bound |
+|---|---:|---:|---:|---:|---:|
+| 320×180 f7 | 170,016 | 183,052 | 62,265 | 30,065 | 20,684 / 20,956 |
+| 320×180 f51 | 186,355 | 197,269 | 75,710 | 33,578 | 21,401 / 21,847 |
+| 1920×1080 f51 | 3,751,179 | 7,099,638 | 2,733,307 | 1,211,245 | 558,496 / 605,013 |
+
+Both opening alternatives matched the full fold's key at every pixel.
+At 1080p both read the same 3,751,179 links, evaluated 1,774,838
+depths and needed no signed fallback. Full resolve made 10,934,281
+sort comparisons. Of 2,073,600 picks, 563,593 chose a translucent
+draw, 660,892 the opaque end and 849,115 neither. Restrict the reducer
+to 8,160 grid points and it visits 14,657 links for 4,725 comparisons.
+That last line excludes discovery, validation and the other pixels'
+results; it is **not** a replacement for a frame-local ID plane.
+
+Across the eight 1080p poses, creation of 30,022,994 links (960,735,808
+bytes of records in aggregate, not peak memory) precedes the query.
+Full resolve folded 56,832,388 distinct sample layers. The actual edge
+count was 4,472,628 vs a conservative 4,844,923. Even granting all
+nodes and queues, **0 of 24** poses across all three trials fit the
+initial edge allocation. Even at a learned capacity of exactly 558,496,
+the 1080p opening fits but this proof must defer. No speedup or reduction
+in actual graph allocation follows from the smaller comparison count.
+
+The defensive controls (including 8,192 shuffled lists) forced 1,415
+sample-zero re-sorts, 28,744 more link visits and 39,241 additional
+sort comparisons. With 4,096 distinct equal-depth draws, linear took
+4,095 rank comparisons vs 41,482 for sorted sample zero and 16,384
+full folds. A 4,097th raw link at a different pixel, not covering
+sample zero, prevented publication even under a nonzero overlay or
+outside the opening pose. The equal-count two-pixel control demanded
+zero vs two edges; a one-record allocation cannot infer fit from
+those counts.
+
 ## Exact query under the existing rules
 
 At fff70c1e1 see `shaders/tier1/{tier1_list,tier1_depth,tier1_abuf,

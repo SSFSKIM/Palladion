@@ -1,0 +1,22 @@
+bc28d3a6088e963961032965fcc10bc3f797b691
+free_KiB=190146500 available_KiB=62897824 load=2.12
+free_KiB=190146352 available_KiB=62889388 load=2.11
+controls random 8192 signed 9902 laneRedos 1415 redoLinks 28744 redoCompares 39241
+deep raw 4096 sortedOpenComparisons 41482 fullFolds 16384 reducerTests 4095
+raw4097 blocked bothPoses 1 adverseNodeQueueStream 3 equalRaw 2 edges 0 2 retryFit 1
+width 320 frame 7 poses 8 positions 460800 raw 1359564 rawB 43506048 tail 60285 peakRaw 34 edges 165699 upper 167662 initialFits 0 upperFits 0
+fullU8 visits 5438256 depths 1462227 compares 1988761 folds 1462227 openRaw 170016 openEdge 20684 openUpper 20956
+fullOpen visits 680064 depths 183052 compares 249218 folds 183052 mesh 15681 opaque 17996 none 23923
+sortedZero visits 170016 depths 45746 compares 62265 groupChecks 15681 reducedVisits 170016 depths 45746 compares 30065 redos 0
+grid16 queries 240 visits 600 depths 160 compares 100 redos 0
+width 320 frame 51 poses 8 positions 460800 raw 1491518 rawB 47728576 tail 66716 peakRaw 40 edges 171521 upper 175094 initialFits 0 upperFits 0
+fullU8 visits 5966072 depths 1579616 compares 2432795 folds 1579612 openRaw 186355 openEdge 21401 openUpper 21847
+fullOpen visits 745420 depths 197269 compares 304047 folds 197269 mesh 15647 opaque 18276 none 23677
+sortedZero visits 186355 depths 49225 compares 75710 groupChecks 15647 reducedVisits 186355 depths 49225 compares 33578 redos 0
+grid16 queries 240 visits 696 depths 184 compares 123 redos 0
+width 1920 frame 51 poses 8 positions 16588800 raw 30022994 rawB 960735808 tail 1304760 peakRaw 34 edges 4472628 upper 4844923 initialFits 0 upperFits 0
+fullU8 visits 120091976 depths 56832390 compares 87472678 folds 56832388 openRaw 3751179 openEdge 558496 openUpper 605013
+fullOpen visits 15004716 depths 7099639 compares 10934281 folds 7099638 mesh 563593 opaque 660892 none 849115
+sortedZero visits 3751179 depths 1774838 compares 2733307 groupChecks 563593 reducedVisits 3751179 depths 1774838 compares 1211245 redos 0
+grid16 queries 8160 visits 14657 depths 6930 compares 4725 redos 0
+OK
