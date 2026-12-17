@@ -2877,11 +2877,12 @@ class Compiler(PresenceMixin):
         kind, entry = entry_of(leaf)
         if kind == "delegating" and getattr(leaf, "anim", None) is not None:
             kind, entry = entry_of(leaf.anim)
-        how = entry.clean_up if entry is not None else (f"{W} is on neither list of `restores.py`, so its clean-up "
-                                                        "is taken as restoring")
+        how = (f"Manim CE's {entry.clean_up}" if entry is not None else
+               f"{W} is not among the animations this build knows to restore or not, so its clean-up is taken as "
+               "restoring")
         at_leaf, at_top = ((f" (frame {frames[0]})", f" (frame {frames[1]})") if frames is not None else
                            ("", ", which this build cannot place on the same frame"))
-        facts = (f"{W} at {_line(leaf)} takes the {name} off inside {G} at {_line(top)}, and its clean-up restores "
+        facts = (f"{W} at {_line(leaf)} removes the {name} inside the {G} at {_line(top)}, and its clean-up restores "
                  f"it ({how}). This build writes that restore at {W}'s own end{at_leaf}; Manim writes it only at the "
                  f"{G}'s clean-up, when the play ends{at_top}. Between the two, the picture may differ")
         units = []
@@ -2894,9 +2895,9 @@ class Compiler(PresenceMixin):
         one = len(names) == 1
         return (f"{facts}. To build: take {listed} out of the {G} at {_line(top)} and play "
                 f"{'it as a play' if one else 'each as a play'} of its own right after it, in the order written, with "
-                f"no group above {'it' if one else 'them'} (a group left empty dropped). This changes the scene's "
+                f"no group above {'it' if one else 'them'} (drop a group left empty). This changes the scene's "
                 f"timing: {'the remover' if one else 'each remover'} then plays on its own, not alongside its old "
-                f"siblings, so this form does not keep the authored choreography")
+                f"siblings, so this form does not keep the authored choreography.")  # nothing downstream adds a period
 
     def _moved_unit(self, leaf, path):
         """What the remedy moves for `leaf`: the outermost authored composite below the

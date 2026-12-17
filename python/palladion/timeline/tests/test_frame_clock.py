@@ -1982,7 +1982,7 @@ def test_a_remover_at_a_succession_hand_off_is_refused_on_the_default_clock() ->
     s.add(z, a)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(a, run_time=0.5), TL.Wait(0.5)),
                                z.animate(run_time=0.1).shift(P.UP))
-    with pytest.raises(NotImplementedError, match=r"FadeOut at .* takes the Square off inside Succession at .*This "
+    with pytest.raises(NotImplementedError, match=r"FadeOut at .* removes the Square inside the Succession at .*This "
                        r"build writes that restore at FadeOut's own end \(frame 5\); Manim writes it only at the "
                        r"Succession's clean-up, when the play ends \(frame 10\)"):
         s.to_wire()

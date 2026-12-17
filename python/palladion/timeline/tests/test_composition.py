@@ -1250,7 +1250,8 @@ def test_a_succession_of_dependent_morphs_is_refused_naming_the_sequential(monke
     s = TL.Scene(fps=30)
     s.add(a)
     s.timeline = TL.Succession(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
-    with pytest.raises(NotImplementedError, match=r"ReplacementTransformish is on neither list of `restores.py`"):
+    with pytest.raises(NotImplementedError, match=r"ReplacementTransformish is not among the animations this build knows to "
+                       r"restore or not, so its clean-up is taken as restoring"):
         s.to_wire()
     monkeypatch.setattr(restores, "restores", lambda leaf: not isinstance(leaf, ReplacementTransformish))
     with pytest.raises(NotImplementedError, match=r"Sequential\(ReplacementTransformish"):

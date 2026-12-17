@@ -149,14 +149,17 @@ def test_a_source_another_group_holds_is_drawn_by_the_model_as_manim_draws_it() 
     assert _wire(case, A.TREE) != _wire(case, None)
 
 
-_CLEAN_UP = r"takes the (?:{name}) off inside {group} at \S+, and its clean-up restores it "
+_CLEAN_UP = r"removes the (?:{name}) inside the {group} at \S+, and its clean-up restores it "
 
 
 def _refused_at_clean_up(scene, name: str, group: str = "Succession"):
-    """`scene` refused by `Compiler._check_clean_ups`; returns the message."""
+    """`scene` refused by `Compiler._check_clean_ups`; returns the message, which ends with
+    exactly one period (nothing downstream of the refusal adds one)."""
     with pytest.raises(NotImplementedError, match=_CLEAN_UP.format(name=name, group=group)) as got:
         scene.to_wire()
-    return str(got.value)
+    msg = str(got.value)
+    assert msg.endswith(" choreography.") and not msg.endswith(".."), msg
+    return msg
 
 
 def _three(fps: int = 30):
@@ -401,9 +404,9 @@ def test_a_nested_successions_later_member_takes_its_source_off_at_its_own_set_u
 
 
 _MOVED = (r"To build: take {listed} out of the {group} at \S+ and play {it} of its own right after it, in the "
-          r"order written, with no group above {them} \(a group left empty dropped\)\. This changes the scene's "
+          r"order written, with no group above {them} \(drop a group left empty\)\. This changes the scene's "
           r"timing: {who} then plays on its own, not alongside its old siblings, so this form does not keep the "
-          r"authored choreography$")
+          r"authored choreography\.\Z")
 
 
 def _moved(msg: str, listed: str, group: str = "Succession") -> None:
@@ -424,7 +427,7 @@ def test_a_succession_members_remover_before_the_plays_clean_up_is_refused_with_
     s, a, b, c = _three()
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b), P.Indicate(a)))
     msg = _refused_at_clean_up(s, "Circle")
-    assert "fading.py:190-192" in msg and "at FadeOut's own end (frame 30)" in msg
+    assert "(Manim CE's fading.py:190-192: " in msg and "at FadeOut's own end (frame 30)" in msg
     assert "only at the Succession's clean-up, when the play ends (frame 60). Between the two, the picture may differ" \
         in msg
     _moved(msg, r"FadeOut at \S+")
@@ -520,7 +523,10 @@ def test_a_remover_whose_clock_hands_off_before_the_group_ends_is_refused(clock)
         s.frame_clock = "manim"
         s.timeline = TL.Sequential(P.Succession(TL.Wait(0.5), P.FadeOut(a, run_time=0.5),
                                                 rate_func=squish_rate_func(linear, 0, 0.5)))
-    _refused_at_clean_up(s, "Square")
+    msg = _refused_at_clean_up(s, "Square")
+    if clock == "manim":  # the unanswered variant: no frame placed for either restore
+        assert "when the play ends, which this build cannot place on the same frame. Between" in msg, msg
+        _moved(msg, r"FadeOut at \S+")
 
 
 def test_a_remover_drawing_no_frame_between_its_end_and_the_clean_up_builds(pld_ir) -> None:
