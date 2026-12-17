@@ -1224,7 +1224,11 @@ class PresenceMixin:
         merge takes are kept beside the step that holds the instant (`presence_merged`,
         `id(step)` -> (the step, every write merged there, in the bucket's order)): where
         Manim makes them among a frame's calls (a removal in a play's clean-up, before an
-        introduction the body makes) is the Python stepped bake's to read."""
+        introduction the body makes) is the Python stepped bake's to read. Where a caller put
+        a `presence_written` dict on the compiler before presence runs, every write kept is
+        recorded there too, `id(step)` -> (the step, its event): the event's `value` is the
+        direction the step writes, which its value does not show for a node authored
+        `visible` 0 (both its writes hold 0)."""
         node, prop, on, off = target
         value = {1.0: on, 0.0: off}
 
@@ -1252,6 +1256,8 @@ class PresenceMixin:
             node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
             if len(buckets[key]) > 1:
                 self.__dict__.setdefault("presence_merged", {})[id(step)] = (step, list(buckets[key]))
+            if self.__dict__.get("presence_written") is not None:  # asked for (the stepped bake's ledger)
+                self.__dict__["presence_written"][id(step)] = (step, ev)
             # the item each step is at, which the freeze's motion check orders (`_moves_during`)
             self.__dict__.setdefault("_presence_writers", {}).setdefault((id(node), prop), []).append(ev.item)
             kept.append((ev, step))

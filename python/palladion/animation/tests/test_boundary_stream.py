@@ -1833,6 +1833,88 @@ def test_a_presence_change_on_a_parallels_edge_is_its_branchs_write(pld_ir, exec
         assert executed["receipts"] is None
 
 
+def _presence_written(monkeypatch, scene) -> dict:
+    """`scene` compiled with a `presence_written` dict put on its compiler before presence runs, as the bake puts one
+    under the capture: the dict and `presence_merged` as the wire was written, and for each written step its node's
+    place in the wire, the property, the step's first frame, and the direction recorded."""
+    from palladion.core import scene as core_scene
+
+    got: dict = {}
+    real = CM.Compiler.presence
+
+    def presence(self):
+        self.__dict__["presence_written"] = {}
+        got["compiler"] = self
+        return real(self)
+
+    def emitted(core, wire, node_index):
+        c = got.get("compiler")
+        if c is None or core is not c.core:
+            return
+        written = c.__dict__["presence_written"]
+        order = bake._preorder(core.root)
+        steps = []
+        for pos, n in enumerate(order):
+            for clip in n.clips():
+                w = written.get(id(clip.interval))
+                if w is not None and w[0] is clip.interval:
+                    steps.append((bake._frames(c, clip.interval, "a presence step")[0], pos, clip.prop.name,
+                                  bool(w[1].value), n))
+        got.update(written=dict(written), merged=dict(c.__dict__.get("presence_merged", {})), wire=wire, order=order,
+                   steps=sorted(steps, key=lambda x: x[:2]))
+
+    monkeypatch.setattr(CM.Compiler, "presence", presence)
+    core_scene.WRITTEN_CHECKS.append(emitted)
+    try:
+        scene.to_wire()
+    finally:
+        core_scene.WRITTEN_CHECKS.remove(emitted)
+    return got
+
+
+def _drawn(got) -> list:
+    """What the wire draws (`bake._Evaluation`: pld-ir's build and evaluation of it) of each written step's property
+    at the step's first frame, in `got["steps"]`' order."""
+    ev = bake._Evaluation(got["wire"], "presence_written", got["order"])
+    try:
+        return [ev.value(pos, prop, frame)[0] for frame, pos, prop, _, _ in got["steps"]]
+    finally:
+        ev.close()
+
+
+def test_the_presence_writes_recorded_are_the_directions_the_wire_draws(pld_ir, monkeypatch):
+    """V3's seam (`presence_written`, C3's leave of round 5): every presence write the compile keeps is recorded with its
+    event, whose `value` is the direction the wire draws at the step's first frame, merged or not. Unmerged: a square
+    faded in and out, and a circle authored invisible faded in and out, whose wire holds 0 at both writes while their
+    records say on, then off. Merged: a fade-out and an add at its end, one step, which `presence_written` and
+    `presence_merged` hold alike, the add's event the one written."""
+    sq, ghost = P.Square(), P.Circle()
+    ghost.visible = False
+    s = Scene(fps=10)
+    s.timeline = Sequential(P.FadeIn(sq, run_time=0.5), P.FadeIn(ghost, run_time=0.5), P.FadeOut(sq, run_time=0.5),
+                            P.FadeOut(ghost, run_time=0.5), Wait(0.5))
+    got = _presence_written(monkeypatch, s)
+    assert not got["merged"]
+    assert len(got["written"]) == len(got["steps"]) == 4
+    drawn = _drawn(got)
+    mine = [(on, d) for (_, _, _, on, n), d in zip(got["steps"], drawn) if n is sq.node]
+    assert [on for on, _ in mine] == [True, False] and [d > 0.5 for _, d in mine] == [True, False], mine
+    theirs = [(on, d) for (_, _, _, on, n), d in zip(got["steps"], drawn) if n is ghost.node]
+    assert theirs == [(True, 0.0), (False, 0.0)], theirs
+
+    dot = P.Dot()
+    s = Scene(fps=10)
+    s.add(dot)
+    s.timeline = Sequential(P.FadeOut(dot, run_time=0.5), P.Add(dot), Wait(0.5))
+    got = _presence_written(monkeypatch, s)
+    (key,) = got["merged"]
+    step, ev = got["written"][key]
+    assert step is got["merged"][key][0] and any(e is ev for e in got["merged"][key][1])
+    assert len(got["merged"][key][1]) == 2
+    ((_, _, _, on, n),) = [x for x in got["steps"] if x[4] is dot.node]
+    assert on and _drawn(got)[[x[4] for x in got["steps"]].index(dot.node)] > 0.5
+
+
 # -- the scene-list model's edit log (`SceneList.apply_event`'s `edits`: V3's seam, C3's leave of round 4) -------
 
 def _list_world(which):
