@@ -267,8 +267,6 @@ else:
                   [-1, -.6, -.2, .2, .6, 1, 1, 1]),
         "member": ([-3, -2.475, -1.95, -1.425, -.9, -.5, -.375, -.25],
                    [-1, -.6, -.2, .2, .6, 1, 1, 1]),
-        "scale": ([-1, -.775, -.675, -.575, -.475], [1, .9, .8, .7, .6]),
-        "shift_scale": ([-1, -.375, .125, .625, 1.125], [1, 1.3, 1.6, 1.9, 2.2]),
     }
 
 
@@ -302,9 +300,18 @@ else:
         return scene
 
 
-    @pytest.mark.parametrize("name,clock", [(k, "manim") for k in FADES] + [("plain", "exact"), ("member", "exact"), ("shift_scale", "exact")])
+    @pytest.mark.parametrize("name,clock", [(k, "manim") for k in FADES] + [("plain", "exact"), ("member", "exact")])
     def test_group_fades_before_the_external_step_and_after_its_own_copies(name, clock, pld_ir, tmp_path):
         _compare_group(name, clock, False, pld_ir, tmp_path)
+
+
+    @pytest.mark.parametrize("name", ["scale", "shift_scale"])
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    def test_a_scaled_remover_refuses_the_bake_before_it_publishes(name, clock, pld_ir):
+        from palladion.ir.diagnostics import DiagnosticError
+
+        with pytest.raises(DiagnosticError, match="BAKE_UPDATER_BESIDE_MORPH"):
+            bake.record(_group_scene(name, clock))
 
 
     @pytest.mark.parametrize("clock", ["exact", "manim"])
@@ -327,13 +334,13 @@ else:
                 pts = ev.points(key, k)
                 assert ev.visible(key, k)
                 assert (min(pts[:, 0]) + max(pts[:, 0])) / 2 == pytest.approx(x)
-                assert np.ptp(pts[:, 0]) == pytest.approx(.16 - (.016 * k if "scale" in name else 0))
+                assert np.ptp(pts[:, 0]) == pytest.approx(.16)
                 alpha = min(k / 5, 1) if len(xs) > 5 else 1 - k / 5
                 assert ev.style(key, k)[3] == pytest.approx(alpha)
             assert not any(ev.visible(key, k) for k in range(len(xs), 8))
 
 
-    @pytest.mark.parametrize("form,clock", [("member", "manim"), ("shift_scale", "manim"), ("plain", "exact")])
+    @pytest.mark.parametrize("form,clock", [("member", "manim"), ("plain", "manim"), ("plain", "exact")])
     def test_the_package_checks_the_published_channel_not_the_private_copies(form, clock, pld_ir, tmp_path):
         from dataclasses import replace
         from palladion.ir.diagnostics import DiagnosticError
@@ -546,18 +553,38 @@ else:
             assert ev.prop("a", "translation", k)[1] == pytest.approx(y)
 
 
-    @pytest.mark.parametrize("clock", ["exact", "manim"])
-    def test_an_unrelated_moved_fade_keeps_its_ordinary_clip(clock, pld_ir, tmp_path):
+    def _unrelated_fade(clock, scale, trailing):
         a, b = p.Dot(key="a"), p.Dot(key="b")
-        b.add_updater(lambda m, dt: m.shift(c.UP * dt))
+
+        def step(m, dt):
+            if m.get_y() < 2:  # a real bake, not a forced version of a trace
+                m.shift(c.UP * dt)
+
+        b.add_updater(step)
         scene = Scene(fps=FPS, frame_clock=clock)
         scene.add(a, b)
-        scene.timeline = Sequential(a.animate(run_time=.3).shift(c.RIGHT), p.FadeOut(a, scale=.5, run_time=.3))
-        with bake.forced(scene):
-            samples = bake.record(scene)
-            assert not any(t.live for t in samples.tracks)
-            bake.provide(scene, _handoff(samples))
-            ev = golden.Evaluated(pld_ir, scene, tmp_path)
+        tail = [p.Rotate(p.Dot(c.UP), angle=.5, run_time=.3)] if trailing else []
+        scene.timeline = Sequential(a.animate(run_time=.3).shift(c.RIGHT), p.FadeOut(a, scale=scale, run_time=.3),
+                                    *tail)
+        return scene
+
+
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    def test_a_scaled_fade_refuses_even_an_unrelated_updater(clock, pld_ir):
+        from palladion.ir.diagnostics import DiagnosticError
+
+        with pytest.raises(DiagnosticError, match="BAKE_UPDATER_BESIDE_MORPH"):
+            bake.record(_unrelated_fade(clock, .5, False))
+
+
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    @pytest.mark.parametrize("trailing", [False, True], ids=["interleaved", "ordinary"])
+    def test_an_unrelated_moved_fade_keeps_its_ordinary_clip(clock, trailing, pld_ir, tmp_path):
+        samples = bake.record(_unrelated_fade(clock, 1, trailing))
+        assert not any(t.live for t in samples.tracks)
+        scene = _unrelated_fade(clock, 1, trailing)
+        bake.provide(scene, _handoff(samples))
+        ev = golden.Evaluated(pld_ir, scene, tmp_path)
         # CE 0.20.1 on the manim clock. The default clock here keeps
         # its existing extra positive step at the second play boundary.
         assert [ev.prop("b", "translation", k)[1] for k in range(6)] == pytest.approx(
@@ -567,7 +594,7 @@ else:
             assert (max(pts) + min(pts)) / 2 == pytest.approx(x, abs=1e-9)
             alpha = [1., 1., 1., 1., _UP[2], _UP[1]][k]
             assert ev.style("a", k)[3] == pytest.approx(alpha, abs=1e-9)
-            assert np.ptp(pts) == pytest.approx(.08 * (1 + alpha), abs=1e-9)
+            assert np.ptp(pts) == pytest.approx(.16, abs=1e-9)
 
 
     @pytest.mark.parametrize("clock", ["exact", "manim"])
