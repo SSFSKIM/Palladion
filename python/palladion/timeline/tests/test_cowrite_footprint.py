@@ -107,10 +107,7 @@ def test_each_leaf_the_nested_check_reaches_wrote_exactly_what_its_changes_name(
     s.timeline = timeline
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        try:
-            s.to_wire()
-        except NotImplementedError:  # the two replacements' cleanup: refused after the pass
-            pass
+        s.to_wire()  # every shape builds on the exact clock: a refusal fails here
     assert seen, "the exact clock's co-write pass ran"
     compiler, reached = seen[-1], 0
     for child in compiler._root_children()[0]:
