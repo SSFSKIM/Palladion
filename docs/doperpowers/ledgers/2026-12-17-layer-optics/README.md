@@ -105,3 +105,50 @@ more but misses up to 1.83 codes. Adjacent errors use differences of
 signed packed errors across positions of the same prescribed ray.
 `maxDepth` is instrumented only in the tree and truncated variants;
 `world` counts recursive calls only.
+
+## A shared graph for changing gaps
+
+[Moving-gap experiment](symbolic.h). In variant 2 the air gaps are
+53+k and 69−k mm; k is an integer-valued function of the frame. Keep
+the affine expression A+Bk for total air distance, not only its value
+at one pose. Two paths arriving with identical A,B, glass distance,
+level, interface and sign necessarily agree for all k. The converse
+isn't required: paths that meet at just one pose are not merged.
+Use conservative min-position and min-slope bounds over each pose to
+stop growth where every eligible ray will already have hit the wall.
+This costs comparisons at build. Every transition advances the level
+exactly once; use two value fronts and two bits per state, marking
+reachable and branching states forwards and resolving their colours
+backwards. The exact tree expression and order at every parent are
+unchanged. A 32-state budget tests refusal followed by the ordinary
+tree, not a forced truncation. This is a finite synthetic problem; it
+does not supply a practical tree fallback for an unbounded stack.
+
+A second track tilts the middle plate, keeping its own faces parallel
+but not aligned with the other two. Trace actual vector refraction,
+intersection and reflection using a separate plane-normal formulation.
+Check the aligned limit. The tilted result tests how wrong treating
+almost-parallel as parallel could be. There is no tolerance promised
+for this substitution.
+
+## When does a reflected ray really have to run again?
+
+[Exposure experiment](ghost.h). Return to the regular stack and a
+translating camera over each exposure. Direction varies across positions,
+fixed *inside* one shutter. Tangential momentum is then constant there.
+Camera position shifts by .079 m, one marking by .041 m and a bright
+source in the opposite direction by .055 m. Compare a .038 m source
+and a .0016 m sliver, identical radiance. No screen history or sample
+jitter. The dense exposure is a research control, not a new preset.
+
+Every reachable state has affine lateral motion. At each visit find
+the next possible time at which an interface marking, wall or source
+edge can change that state's value. A terminating marking masks all
+later branches until it leaves. A branching state expires at the
+earliest of its own and its children's events. Inspect samples around
+a computed boundary rather than depending on rounding of the root.
+This guard is for these bounded values and slopes, not a general fp32
+certificate. Revisit the root only when due. Do not multiply by a
+repetition count: a value reused for many time positions is still
+added once per position in the original order. Per-ray work includes
+one cache initialization; counts exclude allocator and clock cost.

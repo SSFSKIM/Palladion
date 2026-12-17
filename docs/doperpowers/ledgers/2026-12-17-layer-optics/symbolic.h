@@ -139,9 +139,11 @@ struct Tilt {
     double slope;
     Trace model;
     long total=0,tir=0;
+    double cut=0;
     Tilt(const Stack& s,double a):scene(s),slope(a),model(s){}
-    V run(int i,V p,V d,int turns=0) {
+    V run(int i,V p,V d,int turns=0,double weight=1) {
         ++total;
+        if(weight<cut)return {};
         assert(turns<90&&d.x>0);
         double k=i==2||i==3?slope:0;
         V n=unit({-k,0,1});
@@ -161,12 +163,12 @@ struct Tilt {
         double r=firstIndex/secondIndex,s=1-r*r*(1-a*a);
         V bounce=unit(d+n*(2*a));
         assert(a>0&&bounce.z*sign<0);
-        if(s<=0){++tir;return run(i-sign,q,bounce,turns+1);}
+        if(s<=0){++tir;return run(i-sign,q,bounce,turns+1,weight);}
         double b=sqrt(s);
         V thru=unit(d*r+n*(r*a-b));
         assert(thru.z*sign>0);
         double R=.5*(sq((a-r*b)/(a+r*b))+sq((r*a-b)/(r*a+b)));
-        V tcolor=run(i+sign,q,thru,turns+1),rcolor=run(i-sign,q,bounce,turns+1);
+        V tcolor=run(i+sign,q,thru,turns+1,weight*(1-R)),rcolor=run(i-sign,q,bounce,turns+1,weight*R);
         return tcolor*(1-R)+rcolor*R;
     }
 };

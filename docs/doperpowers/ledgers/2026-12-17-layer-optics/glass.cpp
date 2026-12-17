@@ -337,10 +337,12 @@ int track(int variant) {
 }
 #include "symbolic.h"
 #include "ghost.h"
+#include "beam.h"
 } // namespace glass
 int main(int argc,char**argv){
     if(argc!=2)return 2;
     string cmd=argv[1];
+    if(cmd=="beam"||cmd=="frozen")return glass::beams(cmd=="frozen");
     if(cmd=="ghost"||cmd=="miss")return glass::ghost(cmd=="miss");
     if(cmd=="frontier"||cmd=="tilt")return glass::frontier(cmd=="tilt");
     if(cmd=="check"||cmd=="alias")return glass::checks(cmd=="alias");
