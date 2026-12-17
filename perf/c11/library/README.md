@@ -26,6 +26,9 @@ certify fidelity.
 
 ## What the edits exercise
 
+The [Noto Serif recording](../screen30/noto/README.md) covers both
+versions of all 23 shots. The table below is historical.
+
 One shutter step. Verified by `pld-ir` on the SDK of `9cab1df93`
 (the two calculus panel shots and the 13 subsequent translations
 with the release tools from `353c4da2c`).
@@ -72,8 +75,8 @@ the original *at the same position*. A new key can cover many positions.
   geometry, not arbitrary SVG filters, masks or gradients.
 - [The moving listener](physics/source.json) is a complete visual shot
   adapted from an existing AP Physics 2 lesson. All 115 tally increments
-  follow the reference. The visual track is silent and uses a substitute
-  face; neither source pixels nor audio are reproduced exactly.
+  follow the reference. The silent visual track uses Noto Serif at
+  the authored sizes. Ink extents are tested, not pixel identity.
 - [Cube Shell](cube_shell/scene.py) is the original C12 development lesson
   on 6³ − 5³ = 91 (generator blob `d31be965d`, private trial `3ec62bed0`).
   It places 216 translucent copies of one indexed cube. One second each:
@@ -89,7 +92,9 @@ but deliver silent visuals. See each script's docstring for the SDK
 refusals and the clock adaptations. Neither is a new holdout.
 
 - [Five-move recap](recap/source.json) exercises writing text, equations,
-  staggered placement and a group pulse. The substitute face is lighter.
+  staggered placement and a group pulse. Before Noto Serif the
+  substitute face was lighter. The following raster findings are
+  for that earlier build.
   The CPU display-list exporter cannot represent 40 pulse frames with
   fractional colour codes. These have direct CPU raster checks at 1080p,
   not exact-area comparisons. The pixel overlap with the movie is poor
@@ -127,7 +132,13 @@ Keep fidelity issues visible when picking shots:
   electron cloud in Python and samples its tables. [flask](flask/scene.py)
   bakes collisions and drives a trail from a segment pool, with a separate
   pass for the hit counter. Its chaotic simulation diverges between arm64
-  and x86-64; do not pool its pictures across architectures.
+  and x86-64; do not pool its pictures across architectures. The
+  hand-written He/CO₂ fade also accumulates rotation instead of resetting
+  from the initial group on every frame. C3's bake-admission comparison
+  against Manim CE 0.20.1 reported a 39.7 px discrepancy at frame 38 of
+  that fade. This port measures work, **not** visual parity. Replacing
+  the workaround changes the benchmark input; regenerate both packages
+  and frame-key streams before comparing new producer decisions.
 - [discs](discs/scene.py) uses unlit translucent surfaces, tubes for axes
   and projected strokes while the camera is stationary. No checkerboard;
   not a lighting reference. [formula](formula/scene.py) substitutes

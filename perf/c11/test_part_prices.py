@@ -71,8 +71,9 @@ def test_selected_only_pays_one_start_and_only_selected_part_resets():
 
 
 def test_ordered_patch_counts_match_the_lossless_physics_probe():
-    new = parts._decisions("f48b0849e")
-    rows = [new["physics"][i] for i in range(612, 630)]
+    new = parts.producer_inputs("f48b0849e")
+    _, _, decisions = new["physics"]
+    rows = [decisions[i] for i in range(612, 630)]
     assert all(route == "local" for route, _ in rows)
     assert sum(n for _, n in rows)*1024 == 10_256_384  # RGBA8 probe
     study = prices.survey(6, Fraction(1, 2), 6, new, reset=1)

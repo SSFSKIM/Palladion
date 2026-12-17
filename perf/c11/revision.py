@@ -37,7 +37,11 @@ def _shot(scene):
 
 
 def spec(host, scene, preset, *, verified=False, height=None, isolate_cache=False):
-    shot = _shot(scene)
+    return _shot_spec(host, _shot(scene), preset, verified=verified, height=height, isolate_cache=isolate_cache)
+
+
+def _shot_spec(host, shot, preset, *, verified=False, height=None, isolate_cache=False):
+    scene = shot["name"]
     if height is None:
         height = PRESETS[preset][1]
     evidence.require(preset in PRESETS and type(height) is int and height in suite.HEIGHTS, "bad shot settings")
@@ -209,9 +213,7 @@ def _take(folder, job, base_env, validate, *, ready=False):
                     video["keys_sha256"] = evidence.digest([k for k, _ in video.pop("timeline")])
                     break
         finally:
-            if any(rt.glob("palladiond-*.sock")):
-                subprocess.run([str(BIN / "palladion"), "daemon", "stop", "--wait", "30"], check=True,
-                               env=env, cwd=ROOT, capture_output=True, timeout=60)
+            executor.stop_private(BIN / "palladion", env)
             logs = list(rt.glob("palladiond-*.sock.log"))
             if len(logs) == 1:
                 shutil.copyfile(logs[0], folder / "daemon.log")

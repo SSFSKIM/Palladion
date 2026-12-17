@@ -1,0 +1,4 @@
+never_added_create {'tracker': np.float64(2.0), 'mid play a': 0.9999999999999929, 'last play frame a': 0.9999999999999949, 'a frame after': 1.999999999999996}
+never_added_fadein {'tracker': np.float64(2.0), 'mid play a': 0.9999999999999847, 'last play frame a': 0.9999999999999949, 'a frame after': 1.999999999999996}
+faded_out_fadein {'tracker': np.float64(2.0), 'mid play a': 0.9999999999999847, 'last play frame a': 0.9999999999999949, 'a frame after': 1.999999999999996}
+grow_arrow {'tracker': np.float64(0.35), 'arrow top, mid play': 1.42, 'arrow top, last play frame': 1.42, 'arrow top, a frame after': 0.26999999999999996, 'arrow top where the tracker is (y - 0.08)': np.float64(0.26999999999999996), 'arrow top where it was built (1.5 - 0.08)': 1.42}

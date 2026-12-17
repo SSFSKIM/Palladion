@@ -166,7 +166,8 @@ def _build(shot, dest, out, env):
     evidence.require(job["rate"] == [shot["fps"], 1] and job["frames"] == shot["frames"]
                      and [r["frame"] for r in rows] == list(range(shot["frames"])), "wrong timeline")
     keys = [r["frame_key"] for r in rows]
-    return dict(package_hash=job["package_hash"], positions=len(keys), nodes=nodes, blobs=pkg.BlobsLength(),
+    return dict(package_hash=job["package_hash"], schema_version=pkg.SchemaVersion(),
+                positions=len(keys), nodes=nodes, blobs=pkg.BlobsLength(),
                 key_digest=evidence.digest(keys), distinct=len(set(keys)),
                 runs=1+sum(a != b for a, b in zip(keys, keys[1:]))), keys
 

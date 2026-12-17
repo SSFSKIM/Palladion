@@ -1,5 +1,9 @@
 # Delivered quality belongs beside delivery time
 
+The physics raster measurements and example comparisons below
+predate [Noto Serif](screen30/noto/README.md). Running these commands
+with the new label geometry is a new trial, not a reproduction.
+
 Keep like-quality speedups separate from speed–quality trade-offs.
 For each selectable option retain the actual route and settings, measured
 time through the same consumer, clip and reference identities, the quality
