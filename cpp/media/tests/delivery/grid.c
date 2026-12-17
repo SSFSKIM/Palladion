@@ -16,6 +16,18 @@ static void pattern(AVFrame *f, int i, int version, int rgb, int n, int ox, int 
                 int j = v/(1080/(n/cols))*cols + u/(1920/cols);
                 int t = i;
                 int changed = version == 10 || (version == 11 && (j*13+7)%n < peak);
+                if (version == 17) {
+                    // Dense picture truth without a packet ring. Each slot
+                    // reflects the most recent update at its own phase.
+                    const int widths[] = {225,64,15,70,6,69,70,69,70,5};
+                    changed = 1;
+                    for (int part=i/6; part>=0; --part) {
+                        if ((j*13+7+part*17)%225 < widths[part]) {
+                            t = 6*part+i%6;
+                            break;
+                        }
+                    }
+                }
                 if (version == 16) {
                     const int widths[] = {4,1,3,19,19,74,6,79,0,70};
                     changed = (j*13+7+i/6*17)%225 < widths[i/6];
@@ -153,7 +165,7 @@ int grid_at(const char *path, int scale, int rgb, int slices, int gop, int versi
     int rc = 0;
 #define ROW(x) do { if (!(x)) { rc = __LINE__; goto end; } } while (0)
     ROW(n <= MAX_FRAMES && enc && dec && in && out && c && d && packet && digest);
-    ROW(version != 16 || (n<=60 && slices==225));
+    ROW((version != 16 && version != 17) || (n<=60 && slices==225));
     c->width = in->width = 1920*scale;
     c->height = in->height = 1080*scale;
     c->time_base = (AVRational){1,30};

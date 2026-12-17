@@ -37,6 +37,13 @@ int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capac
 int pq_lag_new_rate(PQLag **out, const char *path, int grid, int rgb, int capacity,
                     int positions, int depth, int num, int den);
 
+// Explicit clock + bounded PAD81 bank. Before rendering a SPARSE cut,
+// pass the proved width to admit. Zero status + nonzero reason requires
+// a FULL cut (back=0) and a dense successor book. No retry mid-cut.
+int pq_lag_new_bounded(PQLag **out, const char *path, int grid, int rgb, int capacity,
+                       int positions, int depth, int num, int den, int limit);
+int pq_lag_admit(PQLag *job, int first, int active, PQOffer *result);
+
 // Optional before the first packet: join directly into independent
 // packet storage. No separate bank-to-ring payload copy.
 int pq_lag_direct(PQLag *job);

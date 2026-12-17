@@ -27,6 +27,17 @@ int pq_bank_new(PQBank **out, int grid, int rgb, int capacity, int positions);
 enum { PQ_BANK_EAGER, PQ_BANK_LAZY, PQ_BANK_PAD81 };
 int pq_bank_new_mode(PQBank **out, int grid, int rgb, int capacity, int positions, int mode);
 
+// Bounded PAD81. limit counts resident slice states, not bytes.
+// Every nonempty selection requires a successful offer at its opening.
+// A zero status with a nonzero reason means the caller can skip the
+// whole cut instead. No entropy history has advanced on that refusal.
+enum { PQ_READY, PQ_LIMIT, PQ_OPEN_FAILED };
+typedef struct {
+    int reason, required, starts, dropped, rolled_back, resident;
+} PQOffer;
+int pq_bank_new_bounded(PQBank **out, int grid, int rgb, int capacity, int positions, int limit);
+int pq_bank_admit(PQBank *bank, int first, int active, PQOffer *result);
+
 // One call per position in order, including clean positions. ids[active]
 // are ascending ordinals fixed through a part. source[source_count] is a
 // permutation from slot-major, then row-major 64x4 cells to tile offsets

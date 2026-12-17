@@ -14,7 +14,7 @@
 struct PQLag {
     int fd, rgb, positions, next, mode, blocked;
     AVRational rate;
-    int explicit_rate;
+    int explicit_rate, must_dense;
     int64_t dense;
     AVFormatContext *mux;
     AVIOContext *io;
@@ -70,7 +70,7 @@ static int64_t lag_tick(int position, AVRational rate) {
 }
 
 static int lag_create(PQLag **out, const char *path, int grid, int rgb, int capacity,
-                      int positions, int depth, int num, int den, int explicit_rate) {
+                      int positions, int depth, int num, int den, int explicit_rate, int limit) {
     LAG_NEED(out);
     *out = NULL;
     LAG_NEED(pq_rate_valid(num,den));
@@ -82,7 +82,9 @@ static int lag_create(PQLag **out, const char *path, int grid, int rgb, int capa
     j->depth = depth;
     j->rate = (AVRational){num,den};
     j->explicit_rate = explicit_rate;
-    LAG_NEED(path && !pq_bank_new(&j->bank,grid,rgb,capacity,positions));
+    LAG_NEED(path);
+    if (limit) LAG_NEED(!pq_bank_new_bounded(&j->bank,grid,rgb,capacity,positions,limit));
+    else LAG_NEED(!pq_bank_new(&j->bank,grid,rgb,capacity,positions));
     j->positions = positions;
     j->rgb = rgb;
     const AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_FFV1);
@@ -147,12 +149,30 @@ static int lag_create(PQLag **out, const char *path, int grid, int rgb, int capa
 
 int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capacity,
                      int positions, int depth) {
-    return lag_create(out,path,grid,rgb,capacity,positions,depth,30,1,0);
+    return lag_create(out,path,grid,rgb,capacity,positions,depth,30,1,0,0);
 }
 
 int pq_lag_new_rate(PQLag **out, const char *path, int grid, int rgb, int capacity,
                     int positions, int depth, int num, int den) {
-    return lag_create(out,path,grid,rgb,capacity,positions,depth,num,den,1);
+    return lag_create(out,path,grid,rgb,capacity,positions,depth,num,den,1,0);
+}
+
+int pq_lag_new_bounded(PQLag **out, const char *path, int grid, int rgb, int capacity,
+                       int positions, int depth, int num, int den, int limit) {
+    LAG_NEED(out);
+    *out = NULL;
+    LAG_NEED(limit>0);
+    return lag_create(out,path,grid,rgb,capacity,positions,depth,num,den,1,limit);
+}
+
+int pq_lag_admit(PQLag *j, int first, int active, PQOffer *result) {
+    LAG_NEED(j && !j->blocked);
+    j->blocked = 1;
+    LAG_NEED(first==j->next && first>0 && first%6==0);
+    LAG_NEED(!pq_bank_admit(j->bank,first,active,result));
+    j->must_dense = result->reason!=PQ_READY;
+    j->blocked = 0;
+    return 0;
 }
 
 int pq_lag_direct(PQLag *j) {
@@ -260,6 +280,8 @@ int pq_lag_packet_from(PQLag *j, int position, int mode, int back, int active,
     LAG_NEED(mode >= PQ_LAG_FULL && mode <= PQ_LAG_CLEAN);
     LAG_NEED(mode == PQ_LAG_FULL ? !back : back >= 1 && back <= j->depth && back <= position/6);
     if (position%6 == 0) {
+        LAG_NEED(!j->must_dense || mode==PQ_LAG_FULL);
+        j->must_dense = 0;
         j->mode = mode;
         j->back = back;
         if (mode != PQ_LAG_SPARSE) LAG_NEED(!pq_bank_skip_part(j->bank,position));

@@ -53,7 +53,7 @@ typedef struct {
 struct PQBank {
     Group groups[BANK_CONTEXTS];
     int grid, cols, tw, th, rgb, cap, positions, count, resident;
-    int next, active, blocked, planned;
+    int next, active, blocked, planned, limit, offer;
     uint32_t ids[BANK_MAX];
     const char *lengths;
     const AVCRC *crc;
@@ -61,14 +61,16 @@ struct PQBank {
     int capacity;
 };
 
+static void group_free(Group *g) {
+    av_packet_free(&g->pkt);
+    av_frame_free(&g->frame);
+    avcodec_free_context(&g->codec);
+    g->next = 0;
+}
+
 void pq_bank_drop(PQBank *b) {
     if (!b) return;
-    for (int i = 0; i < b->planned; ++i) {
-        Group *g = &b->groups[i];
-        av_packet_free(&g->pkt);
-        av_frame_free(&g->frame);
-        avcodec_free_context(&g->codec);
-    }
+    for (int i = 0; i < b->planned; ++i) group_free(&b->groups[i]);
     free(b->joined);
     free(b);
 }
@@ -137,6 +139,81 @@ int pq_bank_new_mode(PQBank **out, int grid, int rgb, int capacity, int position
             }
         }
     }
+    b->blocked = 0;
+    return 0;
+}
+
+int pq_bank_new_bounded(PQBank **out, int grid, int rgb, int capacity, int positions, int limit) {
+    REQUIRE_BANK(out);
+    *out = NULL;
+    REQUIRE_BANK(limit>0);
+    int rc = pq_bank_new_mode(out,grid,rgb,capacity,positions,PQ_BANK_PAD81);
+    if (!rc) (*out)->limit = limit;
+    return rc;
+}
+
+static int group_take(int side, int assigned, int active) {
+    if (side==9) return active>=70 ? active : 0;
+    return assigned+side*side<=active ? side*side : 0;
+}
+
+static void group_forget(PQBank *b, Group *g) {
+    group_free(g);
+    --b->count;
+    b->resident -= g->side*g->side;
+}
+
+int pq_bank_admit(PQBank *b, int first, int active, PQOffer *result) {
+    REQUIRE_BANK(b && !b->blocked);
+    b->blocked = 1;
+    REQUIRE_BANK(result && b->limit && !b->offer && first==b->next && first%6==0);
+    REQUIRE_BANK(first<b->positions && active>0 && active<=b->grid);
+    *result = (PQOffer){0};
+    int needed[BANK_CONTEXTS] = {0}, assigned = 0, added = 0;
+    if (active<=b->cap) {
+        for (int i=0;i<b->planned;++i) {
+            Group *g = &b->groups[i];
+            int k = group_take(g->side,assigned,active);
+            if (!k) continue;
+            assigned += k;
+            needed[i] = 1;
+            result->required += g->side*g->side;
+            if (!g->codec) added += g->side*g->side;
+        }
+        REQUIRE_BANK(assigned==active);
+    }
+    if (active>b->cap || result->required>b->limit) {
+        result->reason = PQ_LIMIT;
+    } else {
+        // Drain inactive groups largest-first BEFORE creating anything.
+        // A drain failure isn't a capacity miss: it invalidates the job.
+        for (int i=0;i<b->planned && b->resident+added>b->limit;++i) {
+            Group *g = &b->groups[i];
+            if (!g->codec || needed[i]) continue;
+            REQUIRE_BANK(g->next%6==0 && !avcodec_send_frame(g->codec,NULL));
+            REQUIRE_BANK(avcodec_receive_packet(g->codec,g->pkt)==AVERROR_EOF);
+            group_forget(b,g);
+            ++result->dropped;
+        }
+        REQUIRE_BANK(b->resident+added<=b->limit);
+        for (int i=0;i<b->planned;++i) {
+            Group *g = &b->groups[i];
+            if (!needed[i] || g->codec) continue;
+            ++result->starts;
+            if (bank_group(b,g)) {
+                group_free(g);
+                for (int k=0;k<i;++k) if (needed[k]==2) {
+                    group_forget(b,&b->groups[k]);
+                    ++result->rolled_back;
+                }
+                result->reason = PQ_OPEN_FAILED;
+                break;
+            }
+            needed[i] = 2;
+        }
+    }
+    b->offer = result->reason ? -1 : active;
+    result->resident = b->resident;
     b->blocked = 0;
     return 0;
 }
@@ -212,6 +289,8 @@ static int bank_join(PQBank *b, int position, const uint8_t *seed, int size,
     for (int i = 0; i < active; ++i)
         REQUIRE_BANK(ids[i] < (uint32_t)b->grid && (!i || ids[i-1] < ids[i]));
     if (position%6 == 0) {
+        if (b->limit) REQUIRE_BANK(b->offer==active);
+        b->offer = 0;
         b->active = active;
         if (active) memcpy(b->ids,ids,active*sizeof(*ids));
     } else REQUIRE_BANK(active == b->active && (!active || !memcmp(b->ids,ids,active*sizeof(*ids))));
@@ -225,10 +304,10 @@ static int bank_join(PQBank *b, int position, const uint8_t *seed, int size,
     for (int i = 0; i < b->planned; ++i) {
         Group *g = &b->groups[i];
         int side = g->side, n = side*side;
-        if (side==9 ? active<70 : assigned+n>active) continue;
-        int used = side==9 ? active : n;
+        int used = group_take(side,assigned,active);
+        if (!used) continue;
         if (!g->codec) {
-            REQUIRE_BANK(position%6 == 0);
+            REQUIRE_BANK(!b->limit && position%6 == 0);
             int rc = bank_group(b,g);
             if (rc) return rc;
         }
@@ -335,6 +414,7 @@ int pq_bank_skip_part(PQBank *b, int first) {
     b->blocked = 1;
     REQUIRE_BANK(first == b->next && first%6 == 0 && first < b->positions);
     int left = b->positions-first;
+    b->offer = 0;
     b->next += left < 6 ? left : 6;
     b->blocked = 0;
     return 0;
