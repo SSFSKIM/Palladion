@@ -314,6 +314,13 @@ struct TicketAccess {
     static const void* scope(const RoomTicket& t) { return t.scope_; }
     static uint64_t frame(const RoomTicket& t) { return t.frame_; }
     static uint64_t bytes(const RoomTicket& t) { return t.bytes_; }
+    static uint64_t frameGen(const RoomTicket& t) { return t.frameGen_; }
+    // A placement's ticket (not a Frame ticket, which samples the generation itself): its frame's identity and its
+    // usable-local-change generation at the refusal, so a slot coming back to the frame calls it.
+    static void placement(Refusal& r, uint64_t frame, uint64_t gen) {
+        if (r.state_ != Refusal::State::Wait || r.ticket_.obstacle_ == uint8_t(needplan::Obstacle::Frame)) return;
+        r.ticket_.frame_ = frame, r.ticket_.frameGen_ = gen + 1;  // 0: none
+    }
     static Refusal wait(const RoomTicket& t) {
         Refusal r;
         r.state_ = Refusal::State::Wait, r.ticket_ = t;
@@ -1477,6 +1484,7 @@ public:
         BudgetImpl* budget = nullptr;
         uint64_t bytes = 0;
         uint64_t frame = 0;
+        uint64_t frameGen = 0;  // a placement's: its frame's local generation at the refusal, plus one (0: none)
         std::function<void()> fn;
     };
     std::vector<Waiter> waiters_;
@@ -1514,7 +1522,17 @@ public:
     bool nothingBack(size_t ownEntries, const FrameImpl* ownFrame) const;
     // Now, for a waiter's token (needplan::wakes).
     needplan::Now nowFor(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame) const;
-    bool wakes(const Waiter& w) const { return needplan::wakes(w.token, nowFor(w.token, w.budget, w.bytes, w.frame)); }
+    // needplan's predicate; and for a placement's ticket, a usable change of its frame's own room since the refusal (a
+    // slot come back, the last readback hold dropped; not the recording's own unwind), or its frame gone.
+    bool wakes(const Waiter& w) const {
+        if (needplan::wakes(w.token, nowFor(w.token, w.budget, w.bytes, w.frame))) return true;
+        if (!w.frameGen) return false;
+        const FrameImpl* f = ticketedFrame(w.frame);
+        return !f || frameGenOf(*f) + 1 != w.frameGen;
+    }
+    static uint64_t frameGenOf(const FrameImpl& f);
+    // A placement's refusal (FrameImpl::allocBlock, the call's exit): its ticket names the frame and samples its room.
+    Refusal placementAnswer(Refusal r, FrameImpl& f);
     // Budget::whenRoom, under the lock: false (keeping nothing) for another device's ticket or a Frame ticket whose
     // frame is gone; else judged now (a late registration sees what it missed) and called at once, or kept.
     bool registerTicket(const RoomTicket& t, std::function<void()> fn);
@@ -1803,11 +1821,12 @@ public:
         // though the pressure state recorded the refusal above (Exit::Refused) and gates.
         if (!c.budget || published) return {};
         // Met only by a call that entered (makeChunk, or the in-lock fallback within its maker's span).
-        if (c.met == Call::Met::Device) return deviceAnswer(c.entry, c.at, c.budget, c.bytes, 0, c.frame);
-        if (c.met == Call::Met::Cut)
-            return c.budget->everFits(c.bytes) ? roomWait(needplan::Obstacle::Bound, c.budget, c.bytes, c.cutMarks)
-                                               : TA::never();
-        return {};
+        Refusal r;
+        if (c.met == Call::Met::Device) r = deviceAnswer(c.entry, c.at, c.budget, c.bytes, 0, c.frame);
+        else if (c.met == Call::Met::Cut)
+            r = c.budget->everFits(c.bytes) ? roomWait(needplan::Obstacle::Bound, c.budget, c.bytes, c.cutMarks)
+                                            : TA::never();
+        return c.frame ? placementAnswer(r, *c.frame) : r;
     }
     // A call that may make chunks for its retries (record, Frame::stream): its claims and its maker, left at its end
     // (finish on a return; the destructor on an exceptional exit, as undone).
@@ -2232,6 +2251,15 @@ void DeviceImpl::nameFrame(FrameImpl& f) {
     frames_.emplace(f.seq_, &f);
 }
 
+uint64_t DeviceImpl::frameGenOf(const FrameImpl& f) { return f.gen_; }
+
+Refusal DeviceImpl::placementAnswer(Refusal r, FrameImpl& f) {
+    if (!r.waits() || TA::token(r.ticket()).obstacle == needplan::Obstacle::Frame) return r;
+    nameFrame(f);
+    TA::placement(r, f.seq_, f.gen_);
+    return r;
+}
+
 Refusal DeviceImpl::frameWait(FrameImpl& f) {
     nameFrame(f);
     return TA::wait(TA::ticket(needplan::frameToken(f.gen_), id_, f.budget_, f.seq_, 0));
@@ -2292,7 +2320,7 @@ bool DeviceImpl::registerTicket(const RoomTicket& t, std::function<void()> fn) {
     w.token = TA::token(t);
     // A budget of this device (the ticket names this device): every budget lives as long as its device.
     w.budget = static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t)));
-    w.bytes = TA::bytes(t), w.frame = TA::frame(t);
+    w.bytes = TA::bytes(t), w.frame = TA::frame(t), w.frameGen = TA::frameGen(t);
     if (w.token.obstacle == needplan::Obstacle::Frame && !ticketedFrame(w.frame)) return false;  // its frame is gone
     w.fn = std::move(fn);
     // Judged now, against the state now: an event between the refusal and this call is not missed (late registration).
@@ -2399,7 +2427,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
     align = std::max<uint64_t>(align, kAlign);
     auto failed = [&](AllocFail f, Refusal a) -> Block* {
         if (fail) *fail = f;
-        if (answer) *answer = a;
+        if (answer) *answer = dev_->placementAnswer(a, *this);
         return nullptr;
     };
     if (used_ + size > reserved_) {

@@ -407,6 +407,7 @@ private:
     uint64_t frame_ = 0;           // a frame's admission number: a Frame ticket's frame, or a placement's (0: none)
     uint64_t sample_[3] = {};      // marks; or return generation, credits, cohort; or return generation; or frame's
     uint64_t bytes_ = 0;           // the request, for a lowered limit that makes it impossible
+    uint64_t frameGen_ = 0;        // a placement's (not a Frame ticket's): its frame's usable-local-change generation
 };
 
 // Why a call did not get what it asked for: the one vocabulary of every refusing entry, returned with the refusal
