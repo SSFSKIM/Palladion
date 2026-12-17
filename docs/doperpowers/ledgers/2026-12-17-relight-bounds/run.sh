@@ -27,6 +27,7 @@ if [[ $1 = build ]]; then
     if [[ ${2:-} = many ]]; then flags+=(-DMANY); fi
     if [[ ${2:-} = block ]]; then flags+=(-DMANY -DBLOCK); fi
     if [[ ${2:-} = pair ]]; then flags+=(-DMANY -DPAIR); fi
+    if [[ ${2:-} = fit ]]; then flags+=(-DMANY -DFIT); fi
     if [[ ${2:-} = origin ]]; then
         flags+=(-DMANY -DORIGIN)
         test "$(git hash-object cpp/eval/src/frame_snapshot.cpp)" = 13563875271a19ec5909da3b99b7ef70dbfcb477
