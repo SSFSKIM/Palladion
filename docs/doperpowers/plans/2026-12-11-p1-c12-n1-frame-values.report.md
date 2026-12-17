@@ -2305,6 +2305,12 @@ C3 made one ssh read of the host at 22:37:36Z, during seed 1's before-rows. Seed
 | 1 | tunables | 73.2 | 73.3 | 1.005 (0.903–1.106) | 0.982 | 6 of 12 |
 | 8 | tunables | 371.8 | 359.3 | 0.991 (0.762–1.207) | 0.981 | 6 of 12 |
 
+*In the daemon* (an NVIDIA L4 host, untimed, hand run by C12's writer on 2026-12-17 with `cpp/scene/tools/m4/daemon_faults.sh`; preset `preview`, which is one shutter step like every built-in preset today). A keys job on the deep tiling at 1 frame against 24 frames gives the daemon's minor faults per extra frame:
+- before #506 (`e33c0eebd`): 38,496 and 40,564 in two rounds;
+- with #506 (`c6b5dbd59`): 0 (the 24-frame job's 494,966 and 494,967 against the 1-frame job's 561,646 and 523,647; the printed −2,899 and −1,246 are the 1-frame job's start-up spread).
+
+camera_grid's figure is 0 per extra frame at both heads. The daemon at `c6b5dbd59` peaked at 1.17 GB (VmHWM), held 268 MB at the end (VmRSS), and ran 8 threads. So #506's gain holds on the daemon's job thread at the step count production uses today. Site 1 (`c12/n1-eval-scratch`) refaults only at 8 steps, which no built-in preset uses, so today's daemon jobs gain nothing from it.
+
 ### The resident-pin row's curve (palladion-cpu, the host alone, 2026-12-16 23:03:08–23:03:52Z)
 
 The threads block, laps 20, on camera_grid and vertex_form at 1–64 threads, 3 seeds, before and after interleaved (`pair.sh`, 24 rows, all complete):
