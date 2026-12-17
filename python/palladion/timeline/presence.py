@@ -530,75 +530,118 @@ class PresenceMixin:
 
     def _readds(self, readds: dict, changes_at, of, brings_on) -> None:
         """Manim's `Scene.add_mobjects_from_animations` (scene.py:523-533 of the pinned 0.20.1),
-        on the tree's presence: at a play's begin, each animation that is not an introducer and
-        whose mobject is not among the scene's family members is added, with its family. Fills
-        `readds` (`id(item)` -> the interval whose start is the play's begin, and the subjects
-        added): a leaf at its own start, or a member of a group at the outermost group's start
-        (the group's mobject, a `Group` of its non-introducers' mobjects made when the group is,
-        is never on the lists, so Manim adds it whole at the play's begin).
+        on the tree's presence: at a play's begin, each of the play's animations that is not an
+        introducer and whose mobject is not among the scene's family members is added, with its
+        family. Fills `readds` (`id(item)` -> the interval whose start is the play's begin, and
+        the subjects added). The play's animations are the root child's own (a lone animation,
+        or each child of a root `Parallel`); an authored group among them adds its mobject, a
+        `Group` of its non-introducers' mobjects made when the group is, never on the lists, so
+        its members' subjects come with the group's start; a `Sequential` or `Parallel` nested
+        in the play is the release's structural group (`group=Group()`), whose play adds nothing
+        of its members (test_release_adds' s15 and s15q rows).
 
         A subject is on the lists when every node an introduction of it would bring on
         (`brings_on`: not a member a pose has yet to adopt, nor one released from its container
-        before) is on screen at that instant as the tree proves it (`_verdict_at` over each
-        node's own introductions and removals): Manim's `Scene.remove` of a member dissolves
-        every collection above it, so a collection whose member was taken off is not on the
-        lists, and a member taken out of the collection between the two is not in the family
-        the play adds. An introducer adds itself (`introduces`), and a morph's source is
-        swapped in its slot (`replaces`), so neither is read here. Two cases are left as they
-        were: a subject whose top node was never on screen (never added nor introduced: the
-        never-on-screen refusal names it), and a family with a node that a replacement took
-        off (its source drawn as made, not as Manim's morph left it)."""
+        before) is not proved off at that instant (`_on_screen`'s `proved_off` over each
+        node's own introductions and removals, the instant asked as an introduction there,
+        which changes nothing where the node is on and is the addition where it is off; a
+        removal the tree leaves unordered against the instant, such as a pose's whose length
+        is the solver's, adds nothing back):
+        Manim's `Scene.remove` of a member dissolves every collection above it, so a collection
+        whose member was taken off is not on the lists, and a member taken out of the collection
+        between the two is not in the family the play adds. An introducer adds itself
+        (`introduces`), and a morph's source is swapped in its slot (`replaces`), so neither is
+        read here. Two cases are left as they were: a subject whose top node was never on screen
+        before (the never-on-screen refusal names it), and a family with a node a replacement
+        took off (its source drawn as made, not as Manim's morph left it)."""
         from palladion.mobject.handle import Mobject
 
         from .animation import Animation
 
-        node_changes: dict[int, list] = {}  # every node's own introductions and removals, with its family's
-        replaced: set[int] = set()
-        for item, start_iv, end_iv, start_order, end_order in self.presence_items:
-            for kind, edge, iv, order, hs in changes_at(item, start_iv, end_iv, start_order, end_order):
-                for h in hs:
-                    for top in self._nodes_at(item, h):
-                        for n in _subtree(top):
-                            node_changes.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge, order))
-            for _, source in of(item, "replaces"):
-                for top in self._nodes_at(item, source):
-                    replaced.update(id(n) for n in _subtree(top))
+        def play_begin(item, start_iv):
+            """The interval whose start is `item`'s play's begin, or None where the play does not
+            add its subject (a structural group above it)."""
+            x, below = item, None
+            while id(x) in self.places and self.places[id(x)].parent is not None:
+                parent = self.places[id(x)].parent
+                if isinstance(parent, Sequential) and self.places[id(parent)].parent is None:
+                    break  # the root: `x` is a root child, the play
+                if isinstance(parent, Sequential) and all(isinstance(a, Sequential) for a in self._ancestors(parent)):
+                    break  # a Sequential among Sequentials up to the root: each child its own play
+                below, x = x, parent
+            if x is item:
+                return start_iv
+            if isinstance(x, Parallel):  # a root Parallel: `below` is one of the play's animations
+                if below is item:
+                    return start_iv
+                return self.intervals[id(below)] if isinstance(below, AnimationGroup) else None
+            if isinstance(x, AnimationGroup):  # the play is a group: its start adds its members' subjects
+                return self.intervals[id(x)]
+            return None
 
-        def on_lists(n, probe) -> bool:
-            return self._verdict_at(id(n) in self.present, node_changes.get(id(n), []), probe)
-
-        def seen(top, probe) -> bool:  # on screen at some instant before the probe: added, or introduced
-            return any(id(n) in self.present or any(e[0] == "in" and self._instant_order(e, probe) < 0
-                                                    for e in node_changes.get(id(n), ()))
-                       for n in _subtree(top))
-
-        for item, start_iv, _, start_order, _ in self.presence_items:
+        candidates: dict[int, tuple] = {}  # index in presence_items -> (item, play interval, order, subjects)
+        for k, (item, start_iv, _, start_order, _) in enumerate(self.presence_items):
             if not isinstance(item, Animation) or isinstance(item, AnimationGroup) or of(item, "introduces") \
                     or of(item, "introduces_at_end") or of(item, "replaces"):
                 continue
-            play, x = item, self.places[id(item)].parent if id(item) in self.places else None
-            while isinstance(x, AnimationGroup):
-                play, x = x, self.places[id(x)].parent if id(x) in self.places else None
-            play_iv = self.intervals[id(play)] if play is not item else start_iv
-            probe = ("in", self.item_of[id(play_iv)], "start", start_order)
+            hs = [h for h in getattr(item, "mobjects", ()) if isinstance(h, Mobject)]
+            iv = play_begin(item, start_iv) if hs else None
+            if iv is not None:
+                candidates[k] = (item, iv, start_order, hs)
+        if not candidates:
+            return
+
+        real: dict[int, list] = {}  # each node's own introductions and removals, with its family's
+        asked: dict[int, list] = {}  # the same, each candidate's begin asked as an introduction among them
+        replaced: set[int] = set()
+        for k, (item, start_iv, end_iv, start_order, end_order) in enumerate(self.presence_items):
+            if k in candidates:
+                c_item, iv, order, hs = candidates[k]
+                probe = ("in", self.item_of[id(iv)], "start", order)
+                for h in hs:
+                    for top in self._nodes_at(c_item, h):
+                        for n in _subtree(top):
+                            asked.setdefault(id(n), []).append(probe)
+            for kind, edge, iv, order, hs in changes_at(item, start_iv, end_iv, start_order, end_order):
+                change = (kind, self.item_of[id(iv)], edge, order)
+                for h in hs:
+                    for top in self._nodes_at(item, h):
+                        for n in _subtree(top):
+                            real.setdefault(id(n), []).append(change)
+                            asked.setdefault(id(n), []).append(change)
+            for _, source in of(item, "replaces"):
+                for top in self._nodes_at(item, source):
+                    replaced.update(id(n) for n in _subtree(top))
+        verdicts: dict[int, dict] = {}
+
+        def on(n, key) -> bool:
+            if id(n) not in verdicts:
+                verdicts[id(n)] = self._on_screen(id(n) in self.present, asked.get(id(n), []), proved_off=True)
+            return verdicts[id(n)].get(key, True)
+
+        def seen(top, probe) -> bool:  # on screen at some instant before the play's begin
+            nodes = list(_subtree(top))
+            return any(id(n) in self.present for n in nodes) or any(
+                e[0] == "in" and self._instant_order(e, probe) < 0 for n in nodes for e in real.get(id(n), ()))
+
+        for k in sorted(candidates):
+            item, iv, order, hs = candidates[k]
+            probe = ("in", self.item_of[id(iv)], "start", order)
+            key = (id(probe[1]), "start", order)
             subjects = []
-            for h in getattr(item, "mobjects", ()):
-                if not isinstance(h, Mobject):
-                    continue
+            for h in hs:
                 tops = self._nodes_at(item, h)
-                off = [n for top in tops for n in _subtree(top) if brings_on(top, n, item) and not on_lists(n, probe)]
+                nodes = [n for top in tops for n in _subtree(top)]
+                if all(id(n) in self.present and not any(e[0] == "out" for e in real.get(id(n), ())) for n in nodes):
+                    continue  # on screen throughout: on the lists
+                off = [n for top in tops for n in _subtree(top) if brings_on(top, n, item) and not on(n, key)]
                 if not off or any(id(n) in replaced for n in off):
                     continue
                 if not all(seen(top, probe) for top in tops):
                     continue  # never on screen before the play's begin: not this rule's to draw
                 subjects.append(h)
             if subjects:
-                readds[id(item)] = (play_iv, subjects)
-                for h in subjects:
-                    for top in self._nodes_at(item, h):
-                        for n in _subtree(top):
-                            node_changes.setdefault(id(n), []).append(
-                                ("in", self.item_of[id(play_iv)], "start", start_order))
+                readds[id(item)] = (iv, subjects)
 
     def classify_sub_frame_plays(self) -> None:
         """Once per compile, before the declaration pass and every `on_lists` answer on either
@@ -933,7 +976,7 @@ class PresenceMixin:
             cache[key] = self.canonical(_Event(1.0, self.intervals[id(item)], edge, item, 0))
         return cache[key]
 
-    def _on_screen(self, present: bool, changes: list) -> dict:
+    def _on_screen(self, present: bool, changes: list, proved_off: bool = False) -> dict:
         """For each introduction among a top node's `changes` (in authored order), keyed by
         `(id(item), edge, order)`: whether the tree proves the node on screen at its
         instant: the latest of its changes proved before that instant are introductions
@@ -944,7 +987,12 @@ class PresenceMixin:
         the tree orders change by change (a Sequential's), along which the state is carried
         from the change before, and the rest (an unordered branch), against which each
         introduction is reconciled; only an introduction of that rest is weighed against
-        every change."""
+        every change.
+
+        With `proved_off`, the verdict is instead whether the node is not proved off: a
+        removal unordered against the instant does not count, and the node is off only
+        where every latest change proved before the instant is a removal (`_readds`, which
+        adds a subject again only where the tree proves it gone)."""
         order = self._instant_order
         run: list[int] = []
         rest: list[int] = []
@@ -964,11 +1012,13 @@ class PresenceMixin:
                 if e is c:
                     continue
                 r = order(e, c)
-                if r == 0 and e[0] == "out":
+                if r == 0 and e[0] == "out" and not proved_off:
                     return False
                 if r < 0 and not any(order(e, m) < 0 for m in latest):
                     latest = [m for m in latest if order(m, e) >= 0] + [e]
-            return all(e[0] == "in" for e in latest) if latest else present
+            if not latest:
+                return present
+            return any(e[0] == "in" for e in latest) if proved_off else all(e[0] == "in" for e in latest)
 
         out: dict[tuple, bool] = {}
         for k, c in enumerate(changes):

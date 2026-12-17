@@ -903,13 +903,12 @@
  },
  "own0558": {
   "causes": [
-   "Manim draws: another entry",
    "Manim draws: foreground",
    "Manim draws: own entry",
    "order: held several"
   ],
-  "order": 1,
-  "presence": 2
+  "order": 2,
+  "presence": 1
  },
  "own0563": {
   "refused": "NotImplementedError"
