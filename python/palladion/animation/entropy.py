@@ -104,10 +104,8 @@ def stream(key: tuple, ordinal: int, n: int) -> bytes:
     return hashlib.shake_256(head + _SEP + ordinal.to_bytes(8, "little")).digest(n)
 
 
-class Draws:
-    """A stream's key and the ordinal of its next draw: a thread's open baked call's. Handed to
-    `serving` again, it goes on from its next draw (`bake._Loop._calls`: the visits of one run of
-    calls at one place, which take one stream, as when one builder call made the run)."""
+class _Key:
+    """A thread's open baked call: its key and the ordinal of its next draw."""
 
     __slots__ = ("key", "drawn")
 
@@ -120,7 +118,7 @@ class Draws:
         return got
 
 
-_THREAD = threading.local()  # .open: the thread's `Draws` while a baked call runs
+_THREAD = threading.local()  # .open: the thread's _Key while a baked call runs
 _LOCK = threading.Lock()
 _USERS = [0]  # the baked calls open in any thread: the patches are in force while it is above 0
 
@@ -236,10 +234,11 @@ def _restore() -> None:
 
 
 @contextlib.contextmanager
-def serving(key):
+def serving(key: tuple):
     """Serves this thread's OS-entropy draws from `key`'s stream while it is open (one baked
-    call): a key's from its first draw, a `Draws`'s from its next. The patches are put in force
-    by the first call open in any thread and restored by the last, on every exit."""
+    call), from its first draw unless the call goes on from a later one (`go_on`). The patches
+    are put in force by the first call open in any thread and restored by the last, on every
+    exit."""
     if getattr(_THREAD, "open", None) is not None:
         raise RuntimeError("internal: a baked call's entropy inside another's")
     counted = False
@@ -249,7 +248,7 @@ def serving(key):
                 _install()
             _USERS[0] += 1
             counted = True
-        _THREAD.open = key if isinstance(key, Draws) else Draws(key)
+        _THREAD.open = _Key(key)
         yield
     finally:
         _THREAD.open = None
@@ -262,3 +261,15 @@ def serving(key):
             with _LOCK:
                 if _USERS[0] == 0:
                     _restore()
+
+
+def drawn() -> int:
+    """How many draws this thread's open baked call has taken from its stream (`serving`)."""
+    return _THREAD.open.drawn
+
+
+def go_on(n: int) -> None:
+    """This thread's open baked call draws on from draw `n` of its stream: a later call of one
+    run of calls at one place, whose calls draw from the run's one stream in turn, as one call's
+    (`bake._Loop._calls`: a run's visits, each its own builder call)."""
+    _THREAD.open.drawn = n

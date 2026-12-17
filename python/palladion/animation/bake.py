@@ -1550,8 +1550,8 @@ class Builder:
         (the loop's: the run, its calls' keys and their side), for the entropy stream's key;
         by default the updaters' names. `at` is the key's frame part (the loop's: the frame less
         the run's first frame), by default `frame`. `draws` (the loop's: one per run of calls at
-        one place, `[None]` until its first call) holds the stream the first call keyed
-        (`entropy.Draws`), which each later call of it goes on drawing from."""
+        one place, `[None, 0]` until its first call) holds the stream's key the first call took
+        and the draws taken from it so far, which each later call of the run goes on from."""
         who = [None]
         if place is None:
             place = ("call", tuple(_updater_name(fn) for fn, _ in steps))
@@ -1564,7 +1564,7 @@ class Builder:
         if draws is not None and draws[0] is not None:
             key = draws[0]
         else:
-            key = entropy.Draws(self._key(frame, place, frame if at is None else at))
+            key = self._key(frame, place, frame if at is None else at)
             if draws is not None:
                 draws[0] = key
         self._reasons()
@@ -1575,6 +1575,8 @@ class Builder:
         with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
             if hook is not None:
                 call.log = []
+            if draws is not None:
+                entropy.go_on(draws[1])
             for fn, dt in steps:
                 who[0] = fn
                 _STEP.fn = fn
@@ -1606,6 +1608,8 @@ class Builder:
                     ops.append(call.log[mark:])
                     sigs.append(now if len(steps) > 1 else None)
                     hook("end", fn, handle, frame, dt)
+            if draws is not None:
+                draws[1] = entropy.drawn()
             if hook is not None:  # the journal's own record of the call's result, taken apart from its return
                 self.step_final = _signatures(call, nodes=True)
             changes = _lowered(call)  # within the source's lifetime: an owner's frame is read as it serves it
@@ -3515,10 +3519,11 @@ class _Loop:
                 # instant (an attachment's), "body" alone: the item's root child index orders the calls (`at`),
                 # and an item inserted before it would move it; the occurrence keeps two such calls at one place
                 # apart. Its visits draw from the one stream in turn, as when one builder call made the run
-                # (`entropy.Draws`)
+                # (`entropy.go_on`)
                 where = at(c)
                 tag = "body" if isinstance(where, tuple) and where[0] == "body" else repr(where)
-                base = (c, j + n, self.place[id(run)] + (tuple(repr(x[1].key) for x in calls[j:j + n]), tag), [None])
+                base = (c, j + n, self.place[id(run)] + (tuple(repr(x[1].key) for x in calls[j:j + n]), tag),
+                        [None, 0])
             group = [c]
             # one call of the builder per visit under Manim's clock (`calls.VISIT`: one `Mobject.update`
             # of one object, its updaters in list order), never across an event between two visits; on
@@ -3556,7 +3561,7 @@ class _Loop:
                 self.builder.step_hook = self._step
             try:
                 writes = self.builder.call(run.handle, steps, k, base[2], k - self.frames[index[id(run)]][0],
-                                           draws=base[3])
+                                           base[3])
             finally:
                 if self.receipts is not None:
                     self.builder.step_hook = None
