@@ -24,6 +24,12 @@ struct Atlas {
 #ifdef OCCLUSION_STUDY
 #include "shield.h"
 #endif
+#ifdef ZOOM_STUDY
+#include "rational.h"
+  static constexpr int continuous=1;
+#else
+  static constexpr int continuous=0;
+#endif
   explicit Atlas(const Source& src,[[maybe_unused]] int mode=0):s(src),wind(s.odd.size()),last(s.all.size(),-1),
         compact(s.all.size(),UINT32_MAX),cur(s.snap.bg) {
 #ifdef OCCLUSION_STUDY
@@ -82,6 +88,13 @@ struct Atlas {
     Vec diff;
     for(int k=0;k<3;++k) diff[k]=int(next[k])-int(cur[k]);
     cur=next;
+#ifdef ZOOM_STUDY
+    if(partial) {
+      if(compact[id]==UINT32_MAX) {compact[id]=U(lines.size());lines.push_back(s.all[id].l);}
+      pieces.push_back({compact[id],lo,leftCut,rightCut,diff});
+      return;
+    }
+#endif
     int& j=last[id];
     if(j>=0 && stream[j].hi+1==lo && stream[j].delta==diff) {
       stream[j].hi=hi;++merged;return;
@@ -104,7 +117,7 @@ struct Atlas {
         if(lo<a.y && a.y<=hi) v.push_back({min(a.x,b.x),max(a.x,b.x),i});
       } else if(a.y<=hi && b.y>lo) {
         auto x=[&](int y){auto p=at(l,i,y);return down(p.num,p.dy);};
-        int x0=x(max(lo,a.y)),x1=x(min(hi,b.y));
+        int x0=x(max(lo,a.y)),x1=x(min(hi+continuous,b.y));
         v.push_back({min(x0,x1),max(x0,x1),i});
       }
     }
@@ -128,6 +141,12 @@ struct Atlas {
         if(min(l.a.y,l.b.y)>lo || max(l.a.y,l.b.y)<=hi) {stable=false;break;}
         group.push_back(at(l,u,lo));
       }
+#ifdef ZOOM_STUDY
+      if(stable) stable=certify(group,hi+1);
+      if(stable) {++leaves;walk(group,lo,hi);}
+      else if(lo==hi) {resolveUnit(group,lo);}
+      else {
+#else
       if(stable) {
         sort(group.begin(),group.end(),[&](auto a,auto b){
           ++sorts;
@@ -153,6 +172,7 @@ struct Atlas {
         }
         peakLog=max<L>(peakLog,log.size());
       } else {
+#endif
         assert(lo<hi);
         ++refine;
         sub.clear();

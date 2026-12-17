@@ -16,6 +16,7 @@ struct EdgeData {Line l;U draw;};
 struct Piece {U id;L lanes;};
 struct Source {
   int w,h;
+  int grid=1; // units per original snapped grid interval in fresh geometry
   Snapshot snap;
   vector<bool> odd;
   vector<EdgeData> edges;
@@ -34,12 +35,12 @@ struct Source {
     if(a.y>b.y) swap(a,b);
     U id=edges.size();
     edges.push_back({l,d});
-    for(int y=max(0,down(a.y,Q));y<h && y*Q<b.y;++y) {
+    for(int y=max(0,down(a.y,grid*Q));y<h && y*Q*grid<b.y;++y) {
       auto first=[&](int v){
-        int k=clamp(down(v,16),0,64);
-        return k+int(k<64 && sy(k)<v);
+        int k=clamp(down(v,16*grid),0,64);
+        return k+int(k<64 && sy(k)*grid<v);
       };
-      L m=low(first(b.y-y*Q))&~low(first(a.y-y*Q));
+      L m=low(first(b.y-y*Q*grid))&~low(first(a.y-y*Q*grid));
       if(m) { bands[y].push_back({id,m});++incidence; }
     }
   }
@@ -173,23 +174,23 @@ struct Film {
 struct Project {
   const Directions& atlas;
   Camera cam;
-  int w,mid;
+  int w,mid,grid;
   Work z;
   vector<int> dirs;
   vector<L> buckets;
   vector<int> touched;
   L lookups=0,assigned=0;
-  Project(const Directions& a,Camera m,int width,int height,size_t count)
-    :atlas(a),cam(m),w(width),mid(height*Q/2),dirs(count,-1),buckets(w+1){}
+  Project(const Directions& a,Camera m,int width,int height,size_t count,int unit=1)
+    :atlas(a),cam(m),w(width),mid(height*Q*unit/2),grid(unit),dirs(count,-1),buckets(w+1){}
   template<class Emit> void scatter(Line l,U id,L bits,int y,Emit emit) {
     ++z.edgeRows;z.cross+=popcount(bits);
     auto [a,b]=l;
     if(a.y>b.y) swap(a,b);
     I dy=b.y-a.y,dx=cam.a*(b.x-a.x)+cam.b*dy;
     I left=cam.a*a.x+cam.b*(a.y-mid)+cam.t;
-    I base=left*dy+I(y*Q-a.y)*dx;
-    I unit=I(Q)*Q*dy;
-    auto p=[&](int k) {return base+sy(k)*dx-8*I(xs[k])*Q*dy;};
+    I base=left*dy+I(y*Q*grid-a.y)*dx;
+    I unit=I(Q)*Q*dy*grid;
+    auto p=[&](int k) {return base+grid*(sy(k)*dx-8*I(xs[k])*Q*dy);};
     auto col=[&](I v) {return v<0?0:v>=w*unit?w:1+int(v/unit);};
     auto send=[&](int x,L m){if(m){++z.records;emit(x,m);}};
     if(popcount(bits)>3) {
@@ -262,7 +263,7 @@ struct Fresh {
   vector<L> masks;
   vector<Sums> row;
   Fresh(const Source& source,const Directions& atlas,Camera m)
-      :s(source),proj(atlas,m,s.w,s.h,s.edges.size()),at(s.w+1),
+      :s(source),proj(atlas,m,s.w,s.h,s.edges.size(),s.grid),at(s.w+1),
        winding(s.odd.size()),masks(s.odd.size()),row(s.w){}
   void run(int y) {
     for(auto [id,bits]:s.bands[y]) {
@@ -279,10 +280,10 @@ struct Fresh {
           return proj.cam.a*q.x+proj.cam.b*(q.y-proj.mid)+proj.cam.t;
         };
         for(L v=lanes;v;v&=v-1) {
-          int k=countr_zero(v),yy=y*Q+sy(k);
+          int k=countr_zero(v),yy=s.grid*(y*Q+sy(k));
           assert(a.y<=yy && yy<b.y);
           Exact pos=Exact(mapX(a))*(b.y-yy)+Exact(mapX(b))*(yy-a.y);
-          auto right=[&](int j){return Exact(j*Q+8*xs[k])*Q*(b.y-a.y)>pos;};
+          auto right=[&](int j){return Exact(j*Q+8*xs[k])*s.grid*Q*(b.y-a.y)>pos;};
           assert((x==0 || !right(x-1)) && (x==s.w || right(x)));
         }
         at[x].push_back({d,x,dir,lanes});
@@ -352,7 +353,7 @@ struct Metrics {
   }
 };
 static Pixels render(const Source& s,const auto& film,const Directions& atlas,Camera cam,const Pixels& base) {
-  Project emit(atlas,cam,s.w,s.h,film.lines.size());
+  Project emit(atlas,cam,s.w,s.h,film.lines.size(),s.grid);
   Fresh fresh(s,atlas,cam);
   Metrics stats(s.w,s.h);
   Pixels out(s.w*s.h);
