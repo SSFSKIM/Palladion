@@ -246,13 +246,16 @@ struct WorkerFilm : FilmIO {
         using direct_rows::Revision;
         using Book=direct_rows::BasicBook<Reader>;
         using direct_rows::Rows;
-        constexpr bool motion=std::is_same_v<Reader,direct_rows::ColourOnly>;
-        constexpr U depth=motion?4:1;
+        constexpr bool automatic=std::is_same_v<Reader,direct_rows::ColourOnly>;
+        constexpr U depth=automatic?4:1;
+        const bool motion=clip.name=="physics";
+        const bool holds=automatic && !motion;
         // The motion clip starts with an empty ring. After four dense
         // parts, a clean part supplies a later sparse one across wrap.
         const std::vector<U> expectedSlots=motion
             ? std::vector<U>{225,225,225,225,0,22,24,26,28,28}
-            : std::vector<U>{225,5,6};
+            : holds ? std::vector<U>{225,4,1,0,0,3,4,4}
+                    : std::vector<U>{225,5,6};
         const auto path=dir/(clip.name+".pldn");
         const auto dest=root/"pending.mkv";
         const auto budget=d.frameBudget().used();
@@ -299,7 +302,7 @@ struct WorkerFilm : FilmIO {
                     previous=f->digest;
                 }
                 direct_rows::OpeningHint hint;
-                if constexpr (motion) hint.choose(Reader(*frames.front()),part,hints);
+                if constexpr (automatic) hint.choose(Reader(*frames.front()),part,hints);
                 else hint.back=part?1:0;
                 U back=hint.back;
                 ASSERT_LE(back,std::min(part,depth));
@@ -327,7 +330,7 @@ struct WorkerFilm : FilmIO {
                 }
                 const auto& [ids,screen,source]=order;
                 const int mode=!back?PQ_LAG_FULL:ids.empty()?PQ_LAG_CLEAN:PQ_LAG_SPARSE;
-                ASSERT_EQ(back,expectedSlots.at(part)==225?0u:depth) << base;
+                ASSERT_EQ(back,expectedSlots.at(part)==225?0u:motion?4u:1u) << base;
                 std::cout << "opening=" << first+base << " proposed=" << hint.back
                           << " used=" << back << " active=" << ids.size() << "\n";
                 ASSERT_EQ(mode==PQ_LAG_FULL?225u:ids.size(),expectedSlots.at(base/cut)) << base;
@@ -372,14 +375,14 @@ struct WorkerFilm : FilmIO {
         }
         d.wait(d.mark());
         ASSERT_EQ(d.frameBudget().used(),budget);
-        ASSERT_EQ(readback,(motion?222048u:50976u)*(rgb?1024u:384u));
+        ASSERT_EQ(readback,(motion?222048u:holds?51372u:50976u)*(rgb?1024u:384u));
         std::cout << "cold 225-grid " << clip.name << " positions=" << n << " readback=" << readback << std::endl;
         if (!kernels) return;
         ASSERT_EQ(pq_lag_finish(job.get(),&totals),0);
         job.reset();
         ASSERT_EQ(densePackets,motion?24u:6u);
         ASSERT_GT(copied,0u);
-        ASSERT_EQ(groups,motion?120u:30u);
+        ASSERT_EQ(groups,motion?120u:holds?42u:30u);
         Package oracle(path,clip);
         Raw truth;
         for (U i=0;i<n;++i) {
@@ -1080,13 +1083,15 @@ TEST(JoinedFile, Flight) {
     if (std::getenv("PQ_WORKER")) {
         const bool lag=std::getenv("PQ_LAG");
         const bool motion=lag && clip.name=="physics";
-        WorkerFilm test(*d,clip,motion?144u:lag?12u:clip.start,motion?60u:18u,
+        const bool holds=std::getenv("PQ_HOLDS")!=nullptr;
+        if (holds) ASSERT_TRUE(lag && clip.name=="recap");
+        WorkerFilm test(*d,clip,motion?144u:holds?48u:lag?12u:clip.start,motion?60u:holds?48u:18u,
                         std::getenv("PQ_WORKER_CUT")?12u:cut);
         if (lag) {
 #ifdef PLD_PRIVATE_BOUND
             ASSERT_TRUE(motion || clip.name=="recap");
             ASSERT_FALSE(ir::self_check());
-            if (motion) {
+            if (motion || holds) {
                 ASSERT_NO_FATAL_FAILURE(test.cold<direct_rows::ColourOnly>(dir));
             } else {
                 ASSERT_NO_FATAL_FAILURE(test.cold<direct_rows::Consumer>(dir));
