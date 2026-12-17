@@ -28,6 +28,8 @@ for the same reuse:
   isolated lines but can introduce holes at geometrically exact seams.
   [Joint area](joint.md) separates opacity from geometry and tests
   an alternative against independent clipping and layer splitting.
+  [Captured chords](field.md) compare it with pinned ranking where
+  several surviving drawings interact in the same pixel.
 
 * [Strict winding compiler](winding.md) — an end-to-end alternative using
   [the sample lattice](lattice.md) to emit a sparse derivative instead of
