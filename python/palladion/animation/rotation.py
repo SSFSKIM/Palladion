@@ -23,6 +23,7 @@ from palladion.timeline.animation import Change
 
 from . import _direct as D
 from .recorded import Recorded
+from .reveal import refuse_lagged_glyphs
 
 _TOL = 1e-12
 
@@ -64,8 +65,12 @@ class _Turn(Recorded):
             centre = list(as_point(self.about_point, "about_point"))
         else:
             centre = D.captured_point(self.target, h, C.ORIGIN if self._edge is None else self._edge)
-        members = D.drawn(h, self.lag_ratio if self.staggered else 0)
-        return {"centre": centre, "nodes": D.placed(h, type(self).__name__, members, tilts=True)}
+        lag, what = self.lag_ratio if self.staggered else 0, type(self).__name__
+        members = D.drawn(h, lag)
+        nodes = D.placed(h, what, members, tilts=True)
+        self.__dict__["_staggered"] = members
+        refuse_lagged_glyphs(self)
+        return {"centre": centre, "nodes": nodes}
 
     def changes(self) -> list[Change]:
         made = self._ready()
@@ -107,6 +112,9 @@ class Rotating(_Turn):
     at a steady rate by default. Manim turns the whole object at the rate function of
     its progress, so a `lag_ratio` is kept and staggers nothing, and a
     `reverse_rate_function` is kept and reverses nothing."""
+
+    # the release's `Rotating.interpolate_mobject` turns the whole by its own alpha (rotation.py:109-119)
+    _staggers_nothing = "rotation.py:109-119"
 
     def __init__(self, mobject, angle: float = C.TAU, axis=C.OUT, about_point=None, about_edge=None, run_time=5,
                  rate_func=linear, **kwargs):

@@ -55,7 +55,7 @@ from ._base import HandOver, ManimAnimation, ManimGroup
 from .creation import Create, ShowPartial
 from .fading import FadeIn, FadeOut
 from .recorded import Recorded
-from .reveal import drawn_members
+from .reveal import drawn_members, refuse_lagged_glyphs
 
 
 def child_key(key: str | None, role: str) -> str | None:
@@ -336,7 +336,10 @@ class Wiggle(ManimAnimation):
         for m in members:  # Manim scales each with its own `scale`
             D.own_scale(m, "Wiggle", "scales each drawn member", grows=False)
         lagged = members if self.lag_ratio and len(members) > 1 else None
-        return {"centre": centre, "units": D.placed(h, "Wiggle", lagged, turns=True, scales=True)}
+        units = D.placed(h, "Wiggle", lagged, turns=True, scales=True)
+        self.__dict__["_staggered"] = members if self.lag_ratio else None
+        refuse_lagged_glyphs(self)
+        return {"centre": centre, "units": units}
 
     def changes(self) -> list[Change]:
         made = self._ready()

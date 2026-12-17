@@ -1270,6 +1270,17 @@
   },
   {
    "boxes": {
+    "f64le": "E4pa9RTU4b+qUml6P6TAv0Aw1Lw+DtW/tDFllvN7uD8ALbztnSy7vx3qd2Frts2/gA1tSsM6wj8d6ndha7bNPxp/64oZ4cK/gEpt8xDXrb+AQNpJjoXHP41KbfMQ160/p584JcXs1z+qUml6P6TAvxOLWvUU1OE/6hjrdlFPzD8=",
+    "shape": [
+     4,
+     4
+    ]
+   },
+   "family": "overlay",
+   "tex": "a \\ne b"
+  },
+  {
+   "boxes": {
     "f64le": "upcK4Bzk6b+V+rK0UzPFvzq9mvLXeua//PA9bZ50xT8tFzMdlXblv5X6srRTM8W/k0S7r29M4L//cKE8PcDHPycwgmuTr9a/L2P5qeDmxb8A2We9zjy7v1Qhim5i7as/Z6ml221yuD//cKE8PcDHv4236So4l9k/8J8Cu/V1uj/TsDGvIy7jP8jLP59tmsa/upYK4Bzk6T/Iqq19pkPFPw==",
     "shape": [
      5,

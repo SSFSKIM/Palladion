@@ -121,6 +121,7 @@ class FadeTransform(ManimAnimation):
     def _set_up(self):
         ghosts = self._ghosts()
         count = self._count(ghosts)
+        self.__dict__["_staggered"] = [m for g in ghosts for m in g.handle.family_members_with_points()]
         for g in ghosts:
             members = g.handle.family_members_with_points()
             if self.lag_ratio:
