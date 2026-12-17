@@ -23,6 +23,9 @@
 #include "palladion/perf/w3d.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/render/regions/composite.h"
+#include "palladion/scene/bridge.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/render/tier0/gpu_resolve.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/shaders/pld_frame_shaders.h"
@@ -277,14 +280,46 @@ TEST(ShutterSeam, EqualPrefixesCanSplitAfterAUniformVeil) {
     const auto tm = cf::tone_map(view, 0);
     for (double light : {0., 0.03, 0.12, 0.3, 1., 3., 6., 12., 24., 96.}) {
       const auto start = step(c, 0);
-      const int joined = code_of(cf::resolve({start, step(c, light)}, tm)[1]);
-      const int separate = code_of(cf::resolve({start, step(d, light)}, tm)[1]);
+      const auto j = cf::resolve({start, step(c, light)}, tm);
+      const auto s = cf::resolve({start, step(d, light)}, tm);
+      const int joined = code_of(j[1]), separate = code_of(s[1]);
+      if (light == 12.)
+        std::printf("%s RGB %d,%d,%d -> %d,%d,%d\n", view, code_of(j[0]), joined, code_of(j[2]),
+                    code_of(s[0]), separate, code_of(s[2]));
       const int steady = code_of(cf::resolve({step(c, light), step(c, light)}, tm)[1]);
       EXPECT_EQ(steady, code_of(cf::resolve({step(c, light), step(d, light)}, tm)[1]));
       std::printf("%s L=0/%g joined=%d split=%d steady=%d\n", view, light, joined, separate, steady);
       if (light == 12.) EXPECT_GT(joined - separate, 10) << view;
     }
   }
+}
+
+namespace {
+namespace sc = palladion::scene;
+using Rows = std::vector<bool>;
+Rows exception_rows(const sc::FrameDescription&, int, int height) {
+  return Rows(height, true);  // general path
+}
+}  // namespace
+
+TEST(ShutterSeam, AProgressBarDoesNotNeedFullSizeRunHistory) {
+  const palladion::perf::w3d::Workload w;
+  palladion::ir::Diagnostics errors;
+  const auto d = sc::describe_snapshot(w.snapshot(17), errors);
+  ASSERT_TRUE(d);
+  palladion::schema::PresetSettingsT settings;
+  settings.output_width = 3840;
+  settings.output_height = 2160;
+  settings.samples_3d = 4;
+  settings.shutter_steps = 8;
+  settings.view_transform = "AgX";
+  const palladion::render::regions::CompositeFrame stock(*d, settings, {}, true);
+  const auto rows = exception_rows(*d, 3840, 2160);
+  const auto n = std::count(rows.begin(), rows.end(), true);
+  const size_t bytes = 32ull * 3840 * (2160 + n);
+  EXPECT_LT(bytes, stock.run_bytes());
+  EXPECT_LE(bytes, 256ull << 20);
+  EXPECT_TRUE(rows.at(2080) && rows.at(2095));
 }
 
 // No 3D work. Count the actual runs and a transform ceiling (W' unknown).
@@ -313,6 +348,12 @@ TEST(ShutterSeam, DISABLED_StockOverlayCensus) {
       const bool report = f == 17 || f == 51 || f == 83;
       if (width > 320 && !report) continue;
       const auto bytes = w.snapshot(f);
+      palladion::ir::Diagnostics errors;
+      const auto d = sc::describe_snapshot(bytes, errors);
+      ASSERT_TRUE(d);
+      const auto rows = exception_rows(*d, width, height);
+      if (report)
+        std::printf("f=%u row-count=%td of %d\n", f, std::count(rows.begin(), rows.end(), true), height);
       const auto& snap = *flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data());
       t0::OverlayLists lists;
       t0::overlay_lists(snap, width, height, paths, t0::kFlattenTolerance, lists);
@@ -340,6 +381,7 @@ TEST(ShutterSeam, DISABLED_StockOverlayCensus) {
             active_changes += translucent && prev[i][3] != 0x3c00;
             changed[i] = 1;
             const auto row = i / width;
+            ASSERT_TRUE(rows.at(row)) << f << " step " << k << " missed row " << row;
             outside += row < size_t(1040 * width / 1920) || row >= size_t((1048 * width + 1919) / 1920);
             int distance = 0;
             float maximum = 0;
