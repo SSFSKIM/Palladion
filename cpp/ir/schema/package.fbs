@@ -328,9 +328,11 @@ struct PathAlt {
 /// alternates[k - 1] at an instant where it is k, 1 <= k <= the number of alternates; at
 /// 0 (the base) the node has the empty choice: it draws nothing, has no geometry and adds
 /// nothing to a box. The chosen alternate's points are `place` applied per point as
-/// Affine2d states; the node draws them, and a box read counts them, as any Path2D's
-/// points (through the node's transform as the box channels define it). A subtree of
-/// only empty choices has Manim's empty box.
+/// Affine2d states; an alternate whose `place` is bit-identical to the identity
+/// [1 +0 +0 1 +0 +0] has its PathData's points as they are (the formula would turn a -0.0
+/// into +0.0); the node draws them, and a box read counts them, as any Path2D's points
+/// (through the node's transform as the box channels define it). A subtree of only empty
+/// choices has Manim's empty box.
 /// Refused at load (PACKAGE_INVALID): an alternate whose PathData has no points; a
 /// non-finite value in an alternate's points or in its `place`; on the Path2D, a `dash`,
 /// a non-default `trim_mode`, or a TrimStart, TrimEnd, DashOffset or Geometry track (a

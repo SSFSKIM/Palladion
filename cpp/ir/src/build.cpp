@@ -233,6 +233,13 @@ std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics
 }
 
 std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
+  // C3's redraw floor: a redraw slot that a stage wrote or changed after validation is checked before
+  // publication, as validation checks one (eval::check_redraw_slots).
+  {
+    const eval::PackageResources bytes{[&](std::uint32_t i) { return resource(i); },
+                                       std::uint32_t(resource_count())};
+    if (!eval::check_redraw_slots(view(), diagnostics, &bytes)) return std::nullopt;
+  }
   // A Morph draws its bake and nothing else (C3 AD8), and an evaluator takes one without a
   // bake as not baked yet (the bake stage's own packages hold such), so a package closed
   // without one would draw nothing and say nothing.

@@ -157,4 +157,18 @@ std::vector<std::string> baked_sink_fields();
 /// Adds SCHEMA_MEMBER_UNIMPLEMENTED with `message`; returns false.
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message);
 
+/// C3's redraw floor (package.fbs PathChoice, SampleMode): what PathChoice refuses, PACKAGE_INVALID naming
+/// the slot: an alternate whose PathData has no points; a value that is not finite in an alternate's place or
+/// points; on the Path2D a dash, a trim_mode other than Proportion, a TrimStart or TrimEnd base off its
+/// default, or a TrimStart, TrimEnd, DashOffset or Geometry track with a clip; a Morph whose source or target
+/// is a slot; on a slot's Choice a clip that is not a StepClip, and a StepClip sample (Baked.tracks) that is
+/// not an integer from 0 to the number of alternates. A StepClip whose sample_mode SampleMode does not declare
+/// is PACKAGE_INVALID too (the container's load refuses it first). What reads points or samples runs where
+/// `resources` is given. Every boundary a package crosses into a reader runs it: validate_expressions (the
+/// build's validation and the scene evaluator's creation, with the Choice's base, check_choices), the range
+/// evaluator's creation, and the build's publication (PackageBuild::finish), so a member a stage writes after
+/// validation is checked too. True when it adds nothing.
+bool check_redraw_slots(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
+                        const PackageResources* resources = nullptr);
+
 }  // namespace palladion::eval

@@ -98,6 +98,7 @@
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
+#include "palladion/eval/validate.h"
 // The evaluator's own equal-step classification, a private header of this library (one
 // definition with tracks.cpp, captures.cpp, scene.cpp). Asked of V1: a public accessor;
 // the include stays until then.
@@ -974,6 +975,11 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   pkg = container->package();
   comp = pkg ? pkg->composition() : nullptr;
   if (comp == nullptr) return invalid(d, -1, "the package has no composition");
+  {  // C3's redraw floor: what a slot may not be (validate.h); layout encloses none (geometry)
+    const PackageResources resources{[&](std::uint32_t r) { return container->resource(r); },
+                                     std::uint32_t(container->resources.size())};
+    if (!check_redraw_slots(*pkg, d, &resources)) return false;
+  }
   const S::Rational* fps = pkg->frame_rate();
   if (fps == nullptr || fps->num() <= 0 || fps->den() <= 0 || fps->num() > (std::int64_t(1) << 20) ||
       fps->den() > (std::int64_t(1) << 20))

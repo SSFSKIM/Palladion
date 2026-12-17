@@ -445,7 +445,7 @@ bool slot_value(double v, std::uint32_t n) { return std::isfinite(v) && v >= 0 &
 
 std::string shortest(double v);
 
-/// What package.fbs PathChoice refuses (C3's redraw floor), PACKAGE_INVALID naming the slot: an alternate
+/// check_redraw_slots (validate.h). What package.fbs PathChoice refuses (C3's redraw floor), PACKAGE_INVALID naming the slot: an alternate
 /// whose PathData has no points; a value that is not finite in an alternate's place or points; on the
 /// Path2D a dash, a trim_mode other than Proportion, a TrimStart or TrimEnd base off its default (0, 1),
 /// or a TrimStart, TrimEnd, DashOffset or Geometry track with a clip (a path operation or a warp on a
@@ -454,7 +454,7 @@ std::string shortest(double v);
 /// number of alternates. The checks of points and samples read the package's resources, where they are
 /// given (validate_expressions at build and at load); check_choices checks the Choice's base. And a
 /// StepClip whose sample_mode SampleMode does not declare (the container's load refuses it first).
-bool check_redraw_slots(const schema::ScenePackage& pkg, ir::Diagnostics& d, const PackageResources* resources) {
+bool redraw_slots(const schema::ScenePackage& pkg, ir::Diagnostics& d, const PackageResources* resources) {
   bool ok = true;
   const schema::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
@@ -1267,6 +1267,10 @@ bool unimplemented(ir::Diagnostics& diagnostics, std::string message) {
   return false;
 }
 
+bool check_redraw_slots(const schema::ScenePackage& pkg, ir::Diagnostics& d, const PackageResources* resources) {
+  return redraw_slots(pkg, d, resources);
+}
+
 namespace {
 
 /// The value of an expression whose binding time is Constant, at build: its Read leaves taken from
@@ -1872,7 +1876,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
   members = check_glyph_nodes(pkg, diagnostics) && members;
-  members = check_redraw_slots(pkg, diagnostics, resources) && members;  // C3's redraw floor (package.fbs PathChoice)
+  members = redraw_slots(pkg, diagnostics, resources) && members;  // C3's redraw floor (check_redraw_slots)
   if (!members) return false;
   // V8's (C3 Z6). Malformed, the package stops here, so every value the walk below reaches in a pose's set is
   // one the set names, and every obstacle avoidance names exists.
