@@ -1973,7 +1973,8 @@ def test_a_remover_at_a_succession_hand_off_is_refused_on_the_default_clock() ->
     """handoff_restore.out: Succession(FadeOut(a, 0.5 s), Wait(0.5)) at 10 fps, a a red square of side 1 at (0, 0)
     on the scene, then a 0.1 s marker play. The release holds a at opacity 0 on frames 5-9 and takes it off at
     frame 10; this build writes the FadeOut's restore at its own end, so it would draw a at 1 there (issue #2,
-    comment 7649985243): refused by name on the default clock (`Compiler._check_clean_ups`), the frames named."""
+    comment 7649985243): refused by name on the default clock (`Compiler._check_clean_ups`: the FadeOut is not the
+    Succession's last member)."""
     want = [(m.group(1) == "on", float(m.group(2))) for m in re.finditer(
         r"^  frame \d+: a (on|off) opacity (\S+)$", (RUNS / "handoff_restore.out").read_text(), re.M)]
     assert [op if on else None for on, op in want][5:10] == [0.0] * 5
@@ -1983,8 +1984,8 @@ def test_a_remover_at_a_succession_hand_off_is_refused_on_the_default_clock() ->
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(a, run_time=0.5), TL.Wait(0.5)),
                                z.animate(run_time=0.1).shift(P.UP))
     with pytest.raises(NotImplementedError, match=r"FadeOut at .* removes the Square inside the Succession at .*This "
-                       r"build writes that restore at FadeOut's own end \(frame 5\); Manim writes it only at the "
-                       r"Succession's clean-up, when the play ends \(frame 10\)"):
+                       r"build writes that restore at FadeOut's own end; Manim CE writes it only at the "
+                       r"Succession's clean-up, when the play ends\. Between the two, the picture may differ"):
         s.to_wire()
 
 

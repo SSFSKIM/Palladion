@@ -14,9 +14,14 @@ remover's end and the clean-up. The cases hold that for
   it whole), played at top level and inside a one-member `AnimationGroup`;
 - `Succession(Indicate(a), FadeOut(b))` at top level, under `linear` and under `smooth`;
 
-each at 15, 30 and 60 fps; and, as evidence of the case the rule refuses, a top-level Circumscribe under
-`squish_rate_func(linear, 0, 0.5)`, where the flash ends at half the play and Manim draws it ended (nothing) until
-the clean-up.
+- a play of two animations (`Scene.play` runs `max(run_time)` and cleans up at its end, `Scene.get_run_time`):
+  `FadeIn(a)` beside `Succession(FadeOut(b))` of equal length (no gap), and of twice its length (the gap: `b`
+  faded from the FadeOut's end to the play's);
+
+each at 15, 30 and 60 fps; at 30 fps, two plays whose lengths differ only in float64 (Manim's 0.1 + 0.2 against
+0.3), the remover's group the longer (no gap) and the shorter (a gap of one frame); and, as evidence of the case
+the rule refuses, a top-level Circumscribe under `squish_rate_func(linear, 0, 0.5)`, where the flash ends at half
+the play and Manim draws it ended (nothing) until the clean-up.
 
 Each case watches the remover's object (the flash's frame, or `b`) and records, per read, its points, style and
 presence (`_scene_loop.record` with `clock`). Each `expect` was stated before the cases were first recorded, save
@@ -88,8 +93,29 @@ def ended_half_way(r):
               drawn_early=all(extent(r, 0, FRAME, k) > 1e-9 for k in early))
 
 
+def unfinished_by_a_hair(r):
+    """The play is 0.30000000000000004 s, ten frames at 30 fps; at the last (t = 0.3) the Succession's time is 0.3,
+    short of the FadeOut's end, so it is still the active member at alpha (0.3 - 0.1) / 0.2 = 0.9999999999999998:
+    `b` drawn at a fill opacity within 1e-9 of 0 (read off the release: the float of 1 - alpha), gone after."""
+    pres, op = r.present(0, "b"), r.opacity(0, "b")
+    n = len(pres) - 1
+    return ok(present=all(pres[:n]), gone=not pres[n], ten=n == 10, hair=abs(op[n - 1]) <= 1e-9)
+
+
+def faded_before_the_end(after: float, fps: int):
+    """`b` in the play at every frame read, at fill opacity 0 from `after` seconds to the play's last frame (its
+    FadeOut ended, the clean-up not yet run: the gap), and gone after."""
+    def expect(r):
+        pres, op = r.present(0, "b"), r.opacity(0, "b")
+        n = len(pres) - 1
+        late = [k for k in range(n) if k / fps >= after - 1e-9]
+        return ok(present=all(pres[:n]), gone=not pres[n], late=bool(late), faded=all(op[k] <= 1e-12 for k in late))
+    return expect
+
+
 def case(name, steps, play, watch, expect, fps, **kw):
-    return {"name": name, "line": LINE, "steps": SUBJECTS + steps, "plays": [[play]], "watch": [watch],
+    plays = [play] if isinstance(play, list) else [[play]]
+    return {"name": name, "line": LINE, "steps": SUBJECTS + steps, "plays": plays, "watch": [watch],
             "add": ["a", "b"], "expect": expect, "fps": fps, "clock": True, **kw}
 
 
@@ -105,6 +131,23 @@ for fps in (15, 30, 60):
                           [["new", "rf", f"rate_{rate}"], ["new", "i", "Indicate", "$a"], ["new", "f", "FadeOut", "$b"],
                            ["new", "s", "Succession", "$i", "$f", {"rate_func": "$rf"}]], "s", "b",
                           fading_through, fps))
+    for side, expect in ((1.0, fading_through), (2.0, faded_before_the_end(1.0, fps))):
+        CASES.append(case(f"parallel {'equal' if side == 1.0 else 'longer'}, {fps} fps: "
+                          f"play(FadeIn(a, run_time={side:g}), Succession(FadeOut(b, run_time=1)))",
+                          [["new", "i", "FadeIn", "$a", {"run_time": side}],
+                           ["new", "f", "FadeOut", "$b", {"run_time": 1.0}], ["new", "s", "Succession", "$f"]],
+                          ["i", "s"], "b", expect, fps))
+# Inexact sums at 30 fps: Manim's 0.1 + 0.2 is 0.30000000000000004 (AnimationGroup's float64 accumulate), above 0.3.
+CASES.append(case("inexact, remover's group the longer, 30 fps: play(Succession(Wait(0.1), FadeOut(b, run_time=0.2)), "
+                  "FadeIn(a, run_time=0.3))",
+                  [["new", "w", "Wait", {"run_time": 0.1}], ["new", "f", "FadeOut", "$b", {"run_time": 0.2}],
+                   ["new", "s", "Succession", "$w", "$f"], ["new", "i", "FadeIn", "$a", {"run_time": 0.3}]],
+                  ["s", "i"], "b", unfinished_by_a_hair, 30))
+CASES.append(case("inexact, remover's group the shorter, 30 fps: play(Succession(FadeOut(b, run_time=0.3)), "
+                  "Succession(Wait(0.1), FadeIn(a, run_time=0.2)))",
+                  [["new", "f", "FadeOut", "$b", {"run_time": 0.3}], ["new", "s", "Succession", "$f"],
+                   ["new", "w", "Wait", {"run_time": 0.1}], ["new", "i", "FadeIn", "$a", {"run_time": 0.2}],
+                   ["new", "t", "Succession", "$w", "$i"]], ["s", "t"], "b", faded_before_the_end(0.3, 30), 30))
 CASES.append(case("circumscribe squish, 30 fps: Circumscribe(a, rate_func=squish_rate_func(linear, 0, 0.5))",
                   [["new", "c", "CircSquish", "$a"]], "c", FRAME, ended_half_way, 30, extra=EXTRA))
 

@@ -422,14 +422,14 @@ def test_a_succession_members_remover_before_the_plays_clean_up_is_refused_with_
     a Succession's member is finished at its hand-off and cleaned up only when the play
     ends, so Manim writes that restore at frame 60 (the reader's row, and
     handoff_restore.out), where this build writes it at the FadeOut's end, frame 30: refused
-    by name, citing the release's clean-up and both restore times. The remedy plays the
-    FadeOut as a play of its own after the Succession, and builds as worded."""
+    by name, citing the release's clean-up and where each writes the restore. The remedy plays
+    the FadeOut as a play of its own after the Succession, and builds as worded."""
     s, a, b, c = _three()
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b), P.Indicate(a)))
     msg = _refused_at_clean_up(s, "Circle")
-    assert "(Manim CE's fading.py:190-192: " in msg and "at FadeOut's own end (frame 30)" in msg
-    assert "only at the Succession's clean-up, when the play ends (frame 60). Between the two, the picture may differ" \
-        in msg
+    assert "(Manim CE's fading.py:190-192: " in msg
+    assert ("This build writes that restore at FadeOut's own end; Manim CE writes it only at the Succession's "
+            "clean-up, when the play ends. Between the two, the picture may differ. To build: ") in msg
     _moved(msg, r"FadeOut at \S+")
     s.timeline = TL.Sequential(P.Succession(P.Indicate(a)), P.FadeOut(b))
     assert pld_ir.build(s).returncode == 0
@@ -505,35 +505,89 @@ def test_a_later_member_playing_a_removers_object_before_the_clean_up_is_refused
     assert pld_ir.build(s).returncode == 0
 
 
-@pytest.mark.parametrize("clock", ["default", "manim"])
-def test_a_remover_whose_clock_hands_off_before_the_group_ends_is_refused(clock) -> None:
-    """The high read's critical case: under `squish_rate_func(linear, 0, 0.5)` and lag 0,
-    `Succession(FadeOut(a), Wait(1))` has both members' times end at 1 s, but the
-    Succession's clock hands off at frame 15 and ends at 30, so Manim leaves `a` faded from
-    15 to the clean-up: refused, its frames read from the clock, never from the unmapped
-    times. Under Manim's frame clock the last member of a play's Succession whose rate
-    reaches 1 early likewise finishes before the play's end (`_f1_bounds`): refused."""
+def _shape(name: str, a, b, c):
+    """The shapes C3's structural ruling refuses by name (`Compiler._ends_the_play`)."""
     from palladion.rate import linear, squish_rate_func
 
-    s, a, b, c = _three()
-    if clock == "default":
-        s.timeline = TL.Sequential(P.Succession(P.FadeOut(a), TL.Wait(1), lag_ratio=0,
-                                                rate_func=squish_rate_func(linear, 0, 0.5)))
-    else:
-        s.frame_clock = "manim"
-        s.timeline = TL.Sequential(P.Succession(TL.Wait(0.5), P.FadeOut(a, run_time=0.5),
-                                                rate_func=squish_rate_func(linear, 0, 0.5)))
-    msg = _refused_at_clean_up(s, "Square")
-    if clock == "manim":  # the unanswered variant: no frame placed for either restore
-        assert "when the play ends, which this build cannot place on the same frame. Between" in msg, msg
-        _moved(msg, r"FadeOut at \S+")
+    return {
+        # a rate that reaches 1 early: the last member hands off before the play's end
+        "a squish rate": P.Succession(P.Indicate(a), P.FadeOut(b), rate_func=squish_rate_func(linear, 0, 0.5)),
+        # a lag other than 1: the lag-0 form ends both with the play, refused all the same (the accepted cost)
+        "lag_ratio not 1": P.Succession(P.Indicate(a), P.FadeOut(b), lag_ratio=0),
+        "not the last member": P.Succession(P.FadeOut(b), P.Indicate(a)),
+        "a sibling at the play's top": TL.Parallel(P.Succession(P.Indicate(a), P.FadeOut(b)), P.Indicate(c, run_time=3)),
+        "a sibling one level down": P.Succession(P.Indicate(a), P.AnimationGroup(P.Indicate(c), P.FadeOut(b))),
+        "a lag-1 AnimationGroup": P.AnimationGroup(P.Indicate(a), P.Succession(P.FadeOut(b)), lag_ratio=1),
+    }[name]
 
 
-def test_a_remover_drawing_no_frame_between_its_end_and_the_clean_up_builds(pld_ir) -> None:
-    """Under lag_ratio=0 both members start at the play's begin and end with it, so no frame
-    falls between the FadeOut's end and the clean-up: it builds."""
+@pytest.mark.parametrize("name", ["a squish rate", "lag_ratio not 1", "not the last member", "a sibling at the play's top",
+                                  "a sibling one level down", "a lag-1 AnimationGroup"])
+def test_a_remover_the_structure_does_not_end_with_the_play_is_refused_by_name(name) -> None:
+    """No frame decides it (C3's ruling): only the last member of every container up to the
+    play, each container with one member or a Succession of lag 1 under linear or smooth,
+    and the outermost group the play's longest member, is admitted."""
     s, a, b, c = _three()
-    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b), P.FadeIn(b), lag_ratio=0))
+    s.timeline = TL.Sequential(_shape(name, a, b, c))
+    group = "AnimationGroup" if name == "a lag-1 AnimationGroup" else "Succession"
+    _refused_at_clean_up(s, "Circle", group)
+
+
+@pytest.mark.parametrize("clock", ["default", "manim"])
+def test_a_remover_ending_a_succession_that_is_the_play_builds_on_the_default_clock(pld_ir, clock) -> None:
+    """`Succession(Indicate(a), FadeOut(b))` under linear and smooth: Manim's Succession hands
+    off only when the group's time reaches the member's end, so its last member ends at the
+    play's end (`clean_up_single.json`'s rows). Manim's frame clock admits none
+    (`_CLEAN_UP_ADMITS_ON_MANIM_CLOCK`, `test_clean_up_single.py`)."""
+    for rate in (P.linear, P.smooth):
+        s, a, b, c = _three()
+        if clock == "manim":
+            s.frame_clock = "manim"
+        s.timeline = TL.Sequential(P.Succession(P.Indicate(a), P.FadeOut(b), rate_func=rate))
+        if clock == "default":
+            assert pld_ir.build(s).returncode == 0
+        else:
+            _refused_at_clean_up(s, "Circle")
+
+
+def test_an_authors_subclass_of_succession_is_refused_by_name() -> None:
+    """The closed list is by class: an author's subclass may override how it hands off."""
+    class Mine(P.Succession):
+        pass
+
+    s, a, b, c = _three()
+    s.timeline = TL.Sequential(Mine(P.Indicate(a), P.FadeOut(b)))
+    _refused_at_clean_up(s, "Circle", "Mine")
+
+
+def test_circumscribe_overrides_none_of_the_timing_its_place_on_the_closed_list_rests_on() -> None:
+    """Manim's Circumscribe defines only `__init__` (indication.py:571-614); the SDK's adds the
+    frame's placement and copy, and none of a Succession's timing, clock or emission."""
+    from palladion.animation.indication import Circumscribe
+    from palladion.timeline.composition import AnimationGroup, Succession
+
+    timing = {n for cls in (Succession, AnimationGroup, TL.Animation) for n in vars(cls)
+              if callable(getattr(cls, n, None)) and not n.startswith("__")}
+    timing |= {"interpolate", "begin", "finish", "update_mobjects", "clean_up_from_scene"}
+    assert set(vars(Circumscribe)) & timing <= {"_handles", "_copy_tree", "_set_up"}, set(vars(Circumscribe)) & timing
+
+
+@pytest.mark.parametrize("row", ["own0039", "own0249", "own0281", "own0887"])
+def test_the_rows_whose_remover_ends_their_play_build(pld_ir, row) -> None:
+    """The base rows C3 ruled admitted: a remover the last member of a two-member Succession
+    that is its play, built on main and right by listdiff."""
+    from . import base_outcomes as B
+
+    src = B.sources()[row]
+    ns: dict = {"_leaves": src["leaves"]}
+    exec(compile(src["source"], f"<{row}>", "exec"), ns)
+    assert pld_ir.build(ns["s"]).returncode == 0
+
+
+def test_a_circumscribe_fading_out_builds(pld_ir) -> None:
+    """`Circumscribe(fade_out=True)`: a Succession of a Create and a FadeOut, the FadeOut last."""
+    s, a, b, c = _three()
+    s.timeline = TL.Sequential(P.Circumscribe(a, fade_out=True), TL.Wait(1))
     assert pld_ir.build(s).returncode == 0
 
 
@@ -593,13 +647,13 @@ def test_a_remover_whose_clean_up_restores_nothing_builds(pld_ir, remap) -> None
     assert pld_ir.build(s).returncode == 0
 
 
-def test_a_zero_frame_window_builds(pld_ir) -> None:
+def test_a_zero_frame_window_is_refused_by_its_lag() -> None:
     """The high read's C7: under lag_ratio=0 the members of `Succession(Wait(1), FadeOut(b),
-    Wait(1))` all end at frame 30, the play's end: nothing to refuse, and nothing written
-    that the engine rejects."""
+    Wait(1))` all end at frame 30, the play's end, but the rule reads no frame: a Succession
+    of lag 0 is refused by name (the accepted cost)."""
     s, a, b, c = _three()
     s.timeline = TL.Sequential(P.Succession(TL.Wait(1), P.FadeOut(b), TL.Wait(1), lag_ratio=0))
-    assert pld_ir.build(s).returncode == 0
+    _refused_at_clean_up(s, "Circle")
 
 
 def test_a_group_members_remover_is_judged_by_its_class() -> None:
@@ -617,7 +671,7 @@ def test_a_group_members_remover_is_judged_by_its_class() -> None:
 
 
 def test_a_remover_in_a_succession_inside_a_group_is_refused_with_rule_text(pld_ir) -> None:
-    """The Succession ends at frame 60 of the group's 90: Manim cleans its FadeOut up when
+    """The Succession ends at 2 s of the group's 3 (frame 60 of 90): Manim cleans its FadeOut up when
     the play ends, keeping `b` faded out from 60 to 89, where this build draws it restored.
     No split keeps the group's timing (a member beside it runs on), so the remedy is the
     FadeOut in a play of its own, which builds. The high read's C2 (a sibling Add of `b`)
@@ -626,7 +680,6 @@ def test_a_remover_in_a_succession_inside_a_group_is_refused_with_rule_text(pld_
     s.timeline = TL.Sequential(P.AnimationGroup(P.Succession(P.Indicate(c), P.FadeOut(b)),
                                                 P.Indicate(a, run_time=3)))
     msg = _refused_at_clean_up(s, "Circle", "AnimationGroup")
-    assert "(frame 60)" in msg and "(frame 90)" in msg
     _moved(msg, r"FadeOut at \S+", "AnimationGroup")
     s.timeline = TL.Sequential(P.AnimationGroup(P.Succession(P.Indicate(c)), P.Indicate(a, run_time=3)), P.FadeOut(b))
     assert pld_ir.build(s).returncode == 0
@@ -761,8 +814,7 @@ def test_a_member_a_succession_sets_up_only_in_its_finish_leaves_its_source_draw
     a, b, t = P.Square(), P.Circle(), P.Triangle()
     s.add(a, b)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=23 / 30), P.ReplacementTransform(a, t, run_time=1 / 30)))
-    msg = _refused_at_clean_up(s, "Circle")
-    assert "(frame 23)" in msg and "(frame 24)" in msg
+    _refused_at_clean_up(s, "Circle")
     # `a`'s presence does not depend on what plays `b`: an Indicate in the FadeOut's place
     s.timeline = TL.Sequential(P.Succession(P.Indicate(b, run_time=23 / 30),
                                             P.ReplacementTransform(a, t, run_time=1 / 30)))
