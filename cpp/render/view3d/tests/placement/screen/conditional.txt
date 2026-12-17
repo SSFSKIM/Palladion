@@ -1,0 +1,88 @@
+blocked half=0.5 coincident=0.5 swept=0.375
+slope=0 midpointDelta=1.3603338e-06
+slope=-0.417 midpointDelta=1.0981365e-06
+slope=1.25 midpointDelta=1.3714481e-06
+white-on-bright=144.12267 white-on-dark=255
+32 exact labels in one pattern
+all 63 nontrivial prefix lengths retained
+shot=slow full=0 edge=123 flat=1 options=16052 lookups=502938 reused=192384 extra=15744 opaque=169728 repaired=15744 mixedNative=32281 runs=11808
+active n=11808 bias=-0.9209478 rms=4.0337022 peak=46.761707 adj=3.5900516 p95=8.7361518 flip%=2.7043218 over4%=11.40752 streak=15 commonAdj=0.87678086
+active tracks=123 dc=1.5881023 low=2.5574122 band=2.3820031 high=1.2387043
+field n=11808 bias=-0.25115422 rms=3.2794638 peak=46.761707 adj=3.2137543 p95=7.0607218 flip%=1.6688062 over4%=7.5626694 streak=13 commonAdj=0.70654659
+field tracks=123 dc=1.1563098 low=2.0734593 band=1.8863755 high=1.2490735
+conditional n=11808 bias=-0.36259796 rms=3.6134089 peak=35.967439 adj=3.5602735 p95=7.8349392 flip%=1.9940094 over4%=9.5951897 streak=13 commonAdj=0.71369501
+conditional tracks=123 dc=1.1980592 low=2.2864441 band=2.1187382 high=1.3800362
+mass n=11808 bias=-0.24923084 rms=3.3808512 peak=46.761707 adj=3.293409 p95=7.6716379 flip%=2.1138211 over4%=8.4688347 streak=13 commonAdj=0.70418553
+mass tracks=123 dc=1.1298586 low=2.1356415 band=2.006148 high=1.2521901
+shot=slow full=1 edge=123 flat=1 options=40986 lookups=322601 reused=205152 extra=172704 opaque=0 repaired=76800 mixedNative=32281 runs=11808
+active n=11808 bias=-0.9209478 rms=4.0337022 peak=46.761707 adj=3.5900516 p95=8.7361518 flip%=2.7043218 over4%=11.40752 streak=15 commonAdj=0.87678086
+active tracks=123 dc=1.5881023 low=2.5574122 band=2.3820031 high=1.2387043
+field n=11808 bias=-0.25115422 rms=3.2794638 peak=46.761707 adj=3.2137543 p95=7.0607218 flip%=1.6688062 over4%=7.5626694 streak=13 commonAdj=0.70654659
+field tracks=123 dc=1.1563098 low=2.0734593 band=1.8863755 high=1.2490735
+conditional n=11808 bias=-0.22736999 rms=2.5612433 peak=31.430675 adj=2.6534329 p95=5.6354312 flip%=1.4548567 over4%=7.2577913 streak=12 commonAdj=0.65651391
+conditional tracks=123 dc=1.0098876 low=1.4555142 band=1.525689 high=1.0458707
+mass n=11808 bias=-0.24923084 rms=3.3808512 peak=46.761707 adj=3.293409 p95=7.6716379 flip%=2.1138211 over4%=8.4688347 streak=13 commonAdj=0.70418553
+mass tracks=123 dc=1.1298586 low=2.1356415 band=2.006148 high=1.2521901
+shot=hdr full=0 edge=123 flat=1 options=16052 lookups=502938 reused=192384 extra=15744 opaque=169728 repaired=15744 mixedNative=32387 runs=11808
+active n=11808 bias=-8.1350757 rms=19.396165 peak=134.19792 adj=23.773518 p95=54.997574 flip%=2.6700899 over4%=26.295732 streak=3 commonAdj=1.0858768
+active tracks=123 dc=8.6984186 low=4.1209749 band=14.551876 high=8.4740307
+field n=11808 bias=-3.1224916 rms=14.486875 peak=134.19792 adj=20.219695 p95=50.691909 flip%=4.0051348 over4%=15.853659 streak=3 commonAdj=1.4875631
+field tracks=123 dc=3.7755913 low=4.9870323 band=10.432013 high=7.8687396
+conditional n=11808 bias=-3.510222 rms=15.206593 peak=134.19792 adj=21.03921 p95=52.80215 flip%=3.6884895 over4%=16.505759 streak=2 commonAdj=1.5928892
+conditional tracks=123 dc=4.2045884 low=5.1706897 band=10.983588 high=8.1355192
+mass n=11808 bias=-3.1148729 rms=14.578683 peak=134.19792 adj=20.425602 p95=51.309866 flip%=4.1934104 over4%=16.607385 streak=3 commonAdj=1.5512363
+mass tracks=123 dc=3.6618763 low=5.086221 band=10.47739 high=7.9676427
+shot=hdr full=1 edge=123 flat=1 options=40986 lookups=322601 reused=205152 extra=172704 opaque=0 repaired=76800 mixedNative=32387 runs=11808
+active n=11808 bias=-8.1350757 rms=19.396165 peak=134.19792 adj=23.773518 p95=54.997574 flip%=2.6700899 over4%=26.295732 streak=3 commonAdj=1.0858768
+active tracks=123 dc=8.6984186 low=4.1209749 band=14.551876 high=8.4740307
+field n=11808 bias=-3.1224916 rms=14.486875 peak=134.19792 adj=20.219695 p95=50.691909 flip%=4.0051348 over4%=15.853659 streak=3 commonAdj=1.4875631
+field tracks=123 dc=3.7755913 low=4.9870323 band=10.432013 high=7.8687396
+conditional n=11808 bias=-2.5745782 rms=13.031136 peak=134.19792 adj=18.12714 p95=44.332013 flip%=3.3547283 over4%=13.778794 streak=2 commonAdj=1.2109529
+conditional tracks=123 dc=3.5296456 low=4.4372375 band=9.3522544 high=7.0850803
+mass n=11808 bias=-3.1148729 rms=14.578683 peak=134.19792 adj=20.425602 p95=51.309866 flip%=4.1934104 over4%=16.607385 streak=3 commonAdj=1.5512363
+mass tracks=123 dc=3.6618763 low=5.086221 band=10.47739 high=7.9676427
+shot=fade full=0 edge=123 flat=1 options=16028 lookups=503370 reused=350112 extra=27744 opaque=0 repaired=27744 mixedNative=32387 runs=11808
+active n=11808 bias=-7.3917219 rms=18.13457 peak=100.578 adj=22.735423 p95=56.901259 flip%=1.8741977 over4%=23.136856 streak=3 commonAdj=0.81497478
+active tracks=123 dc=7.611947 low=3.8508543 band=13.876025 high=7.9716843
+field n=11808 bias=-2.207542 rms=11.890266 peak=98.782006 adj=16.910657 p95=44.739776 flip%=4.7411211 over4%=14.871274 streak=2 commonAdj=0.95479595
+field tracks=123 dc=2.4645814 low=4.4507539 band=8.363876 high=6.7483802
+conditional n=11808 bias=-3.0772137 rms=14.905667 peak=144.66005 adj=21.047076 p95=54.038906 flip%=5.0235344 over4%=16.531165 streak=2 commonAdj=1.5254002
+conditional tracks=123 dc=3.8049406 low=4.9751816 band=10.730879 high=8.2339014
+mass n=11808 bias=-2.2487013 rms=11.988215 peak=98.782006 adj=17.023641 p95=44.827763 flip%=4.5956354 over4%=14.53252 streak=2 commonAdj=0.97214026
+mass tracks=123 dc=2.4929062 low=4.4941623 band=8.4443768 high=6.7821615
+shot=fast full=0 edge=123 flat=1 options=16052 lookups=502938 reused=192384 extra=15744 opaque=169728 repaired=15744 mixedNative=38004 runs=11808
+active n=11808 bias=-17.902038 rms=26.825407 peak=104.61462 adj=27.709145 p95=61.895698 flip%=2.3791185 over4%=65.430217 streak=96 commonAdj=1.451551
+active tracks=123 dc=21.126773 low=8.7101241 band=2.5891559 high=13.809125
+field n=11808 bias=-3.1497367 rms=16.402243 peak=104.61462 adj=23.233149 p95=51.19587 flip%=2.9439452 over4%=34.535908 streak=11 commonAdj=1.4782567
+field tracks=123 dc=6.5357594 low=9.1807732 band=3.104991 high=11.50608
+conditional n=11808 bias=-4.0513974 rms=17.406241 peak=104.61462 adj=24.66537 p95=53.802716 flip%=2.7471117 over4%=35.238821 streak=22 commonAdj=1.2222612
+conditional tracks=123 dc=7.343349 low=9.4815504 band=3.140315 high=12.218473
+mass n=11808 bias=-3.6415616 rms=16.752711 peak=104.61462 adj=23.721931 p95=51.278673 flip%=2.7128798 over4%=36.195799 streak=14 commonAdj=1.3664771
+mass tracks=123 dc=6.9055367 low=9.231375 band=3.1102779 high=11.750522
+shot=fast full=1 edge=123 flat=1 options=40986 lookups=322601 reused=205152 extra=172704 opaque=0 repaired=76800 mixedNative=38004 runs=11808
+active n=11808 bias=-17.902038 rms=26.825407 peak=104.61462 adj=27.709145 p95=61.895698 flip%=2.3791185 over4%=65.430217 streak=96 commonAdj=1.451551
+active tracks=123 dc=21.126773 low=8.7101241 band=2.5891559 high=13.809125
+field n=11808 bias=-3.1497367 rms=16.402243 peak=104.61462 adj=23.233149 p95=51.19587 flip%=2.9439452 over4%=34.535908 streak=11 commonAdj=1.4782567
+field tracks=123 dc=6.5357594 low=9.1807732 band=3.104991 high=11.50608
+conditional n=11808 bias=-3.459363 rms=14.948847 peak=104.61462 adj=21.165878 p95=46.751391 flip%=2.2849807 over4%=33.189363 streak=10 commonAdj=1.4145602
+conditional tracks=123 dc=6.3190999 low=8.1023954 band=2.8186002 high=10.485403
+mass n=11808 bias=-3.6415616 rms=16.752711 peak=104.61462 adj=23.721931 p95=51.278673 flip%=2.7128798 over4%=36.195799 streak=14 commonAdj=1.3664771
+mass tracks=123 dc=6.9055367 low=9.231375 band=3.1102779 high=11.750522
+shot=new full=0 edge=123 flat=1 options=16052 lookups=502938 reused=192384 extra=15744 opaque=169728 repaired=15744 mixedNative=26075 runs=11808
+active n=11808 bias=-5.1372667 rms=13.523188 peak=104.44212 adj=17.777915 p95=40.928159 flip%=10.997005 over4%=26.693767 streak=22 commonAdj=1.6044655
+active tracks=123 dc=5.9464105 low=6.1125444 band=6.9341755 high=7.8785035
+field n=11808 bias=-1.8469414 rms=10.131274 peak=104.44212 adj=14.279867 p95=34.17285 flip%=9.9015832 over4%=16.988482 streak=19 commonAdj=1.070011
+field tracks=123 dc=2.9869159 low=3.9827929 band=6.5263308 high=5.9384688
+conditional n=11808 bias=-2.089715 rms=10.670025 peak=104.44212 adj=15.057132 p95=36.082757 flip%=11.39923 over4%=17.462737 streak=10 commonAdj=1.4837091
+conditional tracks=123 dc=3.2689506 low=4.0944218 band=6.8501502 high=6.282878
+mass n=11808 bias=-1.8582472 rms=10.293771 peak=104.44212 adj=14.528055 p95=33.365787 flip%=11.844245 over4%=18.089431 streak=19 commonAdj=1.124166
+mass tracks=123 dc=2.8762538 low=4.1478541 band=6.6475126 high=6.0245131
+shot=new full=1 edge=123 flat=1 options=40986 lookups=322601 reused=205152 extra=172704 opaque=0 repaired=76800 mixedNative=26075 runs=11808
+active n=11808 bias=-5.1372667 rms=13.523188 peak=104.44212 adj=17.777915 p95=40.928159 flip%=10.997005 over4%=26.693767 streak=22 commonAdj=1.6044655
+active tracks=123 dc=5.9464105 low=6.1125444 band=6.9341755 high=7.8785035
+field n=11808 bias=-1.8469414 rms=10.131274 peak=104.44212 adj=14.279867 p95=34.17285 flip%=9.9015832 over4%=16.988482 streak=19 commonAdj=1.070011
+field tracks=123 dc=2.9869159 low=3.9827929 band=6.5263308 high=5.9384688
+conditional n=11808 bias=-1.5214617 rms=8.7607504 peak=104.44212 adj=12.297332 p95=25.213001 flip%=7.6251605 over4%=14.397019 streak=11 commonAdj=0.65786261
+conditional tracks=123 dc=2.7343674 low=3.3979592 band=5.6611812 high=5.0674335
+mass n=11808 bias=-1.8582472 rms=10.293771 peak=104.44212 adj=14.528055 p95=33.365787 flip%=11.844245 over4%=18.089431 streak=19 commonAdj=1.124166
+mass tracks=123 dc=2.8762538 low=4.1478541 band=6.6475126 high=6.0245131
