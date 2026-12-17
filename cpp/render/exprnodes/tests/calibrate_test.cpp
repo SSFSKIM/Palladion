@@ -691,6 +691,67 @@ TEST(ExprCalibrate, TheBothFormsSweepAlternatesTheFormsAndMarksTheSeparatePoints
   fs::remove_all(dir);
 }
 
+// Form C (overcharge_at_tight_points): a tight point's frame is lowered through the production lowering with its chunks
+// forced as the sweep forced them, and the emitted partition is read, not assumed. Forced as the sweep was, the
+// emitted chunks are the measured ones and their price is the fit's charge. A lowering that emits another partition
+// (here dispatch_ns halved: each step's chunk cut in two or more) refuses the point by name, though its price is equal
+// (a row with no fixed term and no count prices the same units the same however they are cut). Beside it, production's
+// own partition under the candidate is printed against the row's swept ranges and never judged.
+TEST(ExprCalibrate, FormCRefusesAPartitionTheSweepDidNotMeasureAtAnEqualPrice) {
+  auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  CalDesign d = calibration_design(*dev, {Evaluator::Tape});
+  ASSERT_EQ(d.error, "");
+  std::vector<CalRun> kept;
+  for (const CalRun& r : d.runs)
+    if (r.name == "tape.steps.sqrt edge.2x1024.K2") kept.push_back(r);
+  ASSERT_EQ(kept.size(), 1u);
+  d.runs = kept;
+  const std::vector<CalPoint> points =
+      measure_design_forms(*dev, d, 1, [&](const CalRun& r, Form f) { return execute_run(*dev, d, r, f); }, false);
+  std::vector<check::SweepPoint> mine;
+  for (const CalPoint& p : points)
+    if (p.pass == Pass::Fixup) mine.push_back(p.point);
+  ASSERT_EQ(mine.size(), 1u);
+  const check::SweepPoint& pt = mine.front();
+  ASSERT_EQ(pt.chunks, 2u);
+  std::size_t unit_at = 0;
+  while (unit_at < pt.columns.size() && pt.columns[unit_at].first != "unit") ++unit_at;
+  ASSERT_LT(unit_at, pt.columns.size());
+  std::uint64_t units = 0;
+  for (const auto& chunk : pt.chunk_columns) units += chunk[unit_at];
+  ASSERT_GE(units / pt.chunks, 2u) << "a chunk the halved bound can cut";
+  constexpr std::uint64_t kUnitFs = 7'000'000;  // 7 ns a unit, nothing else
+  check::CostCalibration c;
+  c.envelope.unit = graph::Cost::Fs::fs(kUnitFs);
+  c.swept = {{"fixed", true, 1, 1}, {"unit", false, 1, 2}};  // the unit range below every chunk: the diagnostic says so
+  c.tight = {"the K2 point"};
+  check::TightCharge q;
+  q.input = 0, q.envelope_fs = kUnitFs * units, q.target_ps = q.envelope_fs / 1000, q.fitted_ps = double(q.target_ps);
+  c.charges = {q};
+  const Overcharge same = overcharge_at_tight_points(gpu::DeviceClass::AppleTile, Evaluator::Tape, Pass::Fixup, c, mine);
+  for (const std::string& l : same.lines) std::printf("%s\n", l.c_str());
+  EXPECT_EQ(same.judged, 1u);
+  EXPECT_EQ(same.failure, "");
+  ASSERT_GE(same.lines.size(), 3u);
+  EXPECT_NE(same.lines[0].find(" partition=same "), std::string::npos) << same.lines[0];
+  EXPECT_NE(same.lines[1].find("calibrate-expr production tape.fixup "), std::string::npos) << same.lines[1];
+  EXPECT_NE(same.lines.back().find("production_outside_swept tape.fixup "), std::string::npos) << same.lines.back();
+  EXPECT_NE(same.lines.back().find("unit=+"), std::string::npos) << same.lines.back();
+  OverchargeForcing halved;
+  halved.dispatch_ns = [](const CalRun& r) { return r.dispatch_ns / 2; };
+  const Overcharge other =
+      overcharge_at_tight_points(gpu::DeviceClass::AppleTile, Evaluator::Tape, Pass::Fixup, c, mine, Form::Fused, halved);
+  for (const std::string& l : other.lines) std::printf("%s\n", l.c_str());
+  EXPECT_EQ(other.judged, 1u);
+  ASSERT_FALSE(other.lines.empty());
+  const std::string plan = "plan_fs=" + std::to_string(kUnitFs * units) + " ";
+  EXPECT_NE(other.lines[0].find(plan), std::string::npos) << "the price is equal: " << other.lines[0];
+  EXPECT_NE(other.lines[0].find(" partition=MISMATCH "), std::string::npos) << other.lines[0];
+  EXPECT_NE(other.failure.find("the lowering emits a partition the sweep did not measure"), std::string::npos)
+      << other.failure;
+  EXPECT_EQ(other.failure.find("not the fit's"), std::string::npos) << other.failure;
+}
+
 TEST(ExprCalibrate, TheOccupancyPairInterleavesTheFormsAtItsTwoRuns) {
   auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
   CalDesign d = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel});

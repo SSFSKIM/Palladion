@@ -290,19 +290,35 @@ class CalArtifacts {
 };
 
 /// The sitting's over-charge at a fit's tight points (the coordinator's covers=overcharge verdict, 2026-12-16; the CPU
-/// plan-charge, consumer_test.cpp, on the fit's own row): the row lowered as the planner lowers it, in the fused form
-/// (the fit's terms as the pass's Coefficients, priced as the row: no swept ranges), and each tight point
-/// (CostCalibration::charges, against `points`, the fit's points in its order) priced through its own run's PassCut on a
-/// trace device of the class, its chunks' at_fs summed exactly. A point fails where that charge is not the fit's own
-/// charge of it (TightCharge::envelope_fs) or exceeds its target times the headroom, the rounding and 1 +
-/// kTightWithin (N3's bound, its band edge inclusive). `failure` names the first; "" where every tight point holds.
+/// plan-charge, consumer_test.cpp, on the fit's own row), on a trace device of the class, in `form`. Two halves:
+///  - Form C (judged; the coordinator's ruling for the overlay, applied here 2026-12-17): it checks the production
+///    lowering under the sweep's forcing. Each tight point (CostCalibration::charges, against `points`, the fit's points
+///    in its order) has its run's frame lowered through the production lowering with its chunks forced as the sweep
+///    forced them (the fixture row of one microsecond a unit, calibration_options, and the preset tuning dispatch_ns at
+///    CalRun::dispatch_ns: the chunk's units in microseconds). The emitted chunks' count and extents are read from the
+///    instance's pass sites; a partition other than the measured one (the point's chunk_columns' units) is printed as a
+///    mismatch and fails the point, whatever its price. The emitted chunks are priced with the candidate row's PassCut
+///    (the fit's terms as the pass's Coefficients, priced as the row: no swept ranges), at_fs summed exactly. A point
+///    also fails where that charge is not the fit's own charge of it (TightCharge::envelope_fs) or exceeds its target
+///    times the headroom, the rounding and 1 + kTightWithin (N3's bound, its band edge inclusive).
+///  - The swept-range diagnostic (never judged): it checks the candidate's own cut decisions. Beside each tight point,
+///    the partition production itself emits for that frame under the candidate row at the class's own bound (no
+///    dispatch_ns tuning), each chunk's one-dispatch columns (PassCut::charged at 1, as the sweep's chunk_columns) per
+///    term against the fit's swept ranges (CostCalibration::swept); per fit, `production_outside_swept` with each term's
+///    largest excess over its maximum.
+/// `failure` names the first failing point; "" where every tight point holds.
 struct Overcharge {
-  std::vector<std::string> lines;  // "calibrate-expr overcharge <fit> ..." a tight point
+  std::vector<std::string> lines;  // "calibrate-expr overcharge <fit> ..." and "calibrate-expr production <fit> ..."
   std::size_t judged = 0;
   std::string failure;
 };
+/// Test-only: the dispatch_ns the forced lowering takes for a run (none: CalRun::dispatch_ns, the sweep's own).
+struct OverchargeForcing {
+  std::function<std::uint64_t(const CalRun&)> dispatch_ns;
+};
 Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p, const graph::check::CostCalibration& c,
-                                      std::span<const graph::check::SweepPoint> points, Form form = Form::Fused);
+                                      std::span<const graph::check::SweepPoint> points, Form form = Form::Fused,
+                                      const OverchargeForcing& forcing = {});
 
 /// The coordinator's evaluate condition (2026-12-16, with the evaluate fits judged on their merits): an evaluate fit's
 /// fitted fixed term (before the headroom) within this of the sitting's hand-over median is a finding for the

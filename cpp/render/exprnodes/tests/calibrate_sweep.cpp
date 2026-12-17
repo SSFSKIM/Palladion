@@ -639,8 +639,46 @@ std::string u128_text(unsigned __int128 v) {
 }
 }  // namespace
 
+namespace {
+/// A lowered frame's partition of one pass of our work: each chunk's extent, in its index order.
+struct Partition {
+  std::vector<std::uint64_t> extents;
+  const graph::PassCut* cut = nullptr;
+  std::string error;
+};
+Partition partition_of(const graph::Instance& in, Pass p) {
+  Partition out;
+  std::optional<std::uint32_t> work;  // the work units record the pass of (a unit's works; never an inactive one)
+  std::vector<std::pair<std::uint32_t, std::uint64_t>> chunks;
+  for (const graph::Unit& u : in.units)
+    for (const graph::PassSite& s : u.passes) {
+      if (s.kind != graph::PassSite::Kind::Work || s.tmpl != std::uint32_t(p) || s.work >= in.works.size()) continue;
+      const graph::Work& w = in.works[s.work];
+      if (!ours(w.implementation) || int(p) >= int(w.cuts.size())) continue;
+      if (work && *work != s.work) {
+        out.error = "more than one work of ours records the pass";
+        return out;
+      }
+      work = s.work, out.cut = &w.cuts[int(p)];
+      const std::uint64_t end = s.chunk.end ? s.chunk.end : out.cut->extent;
+      chunks.emplace_back(s.chunk.index, end - s.chunk.begin);
+    }
+  std::sort(chunks.begin(), chunks.end());
+  for (const auto& [index, e] : chunks) out.extents.push_back(e);
+  if (out.extents.empty()) out.error = "the lowering emits no chunk of the pass";
+  return out;
+}
+
+std::string extents_text(const std::vector<std::uint64_t>& v) {
+  std::string s;
+  for (std::uint64_t x : v) s += (s.empty() ? "" : ",") + std::to_string(x);
+  return s.empty() ? "none" : s;
+}
+}  // namespace
+
 Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p, const check::CostCalibration& c,
-                                      std::span<const check::SweepPoint> points, Form form) {
+                                      std::span<const check::SweepPoint> points, Form form,
+                                      const OverchargeForcing& forcing) {
   Overcharge out;
   const std::string fit = calibration_fit_name(ev, p);
   const auto fail = [&](const std::string& why) {
@@ -674,7 +712,19 @@ Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p
     fail("the design: " + d.error);
     return out;
   }
+  // The candidate's registry (production's lowering of the row: its cut, and the diagnostic's own partition) and the
+  // sweep's (the fixture row of one microsecond a unit, which with dispatch_ns forces the measured chunks).
   const auto reg = ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(d.sets.front().pkg, o);
+  const Options forced_o = calibration_options(form);
+  const auto forced_reg = ev == Evaluator::Tape ? tape_registry(forced_o) : kernel_registry(d.sets.front().pkg, forced_o);
+  // The fit's swept ranges by term name (CostCalibration::swept: "fixed", "unit", each count, over its points'
+  // one-dispatch columns, PassCut::single's), and the candidate cut's term names in its charged columns' order.
+  std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> swept;
+  for (const check::SweptRange& r : c.swept) swept[r.name] = {r.min, r.max};
+  std::vector<std::string> names = {"fixed", "unit"};
+  for (const graph::Cost::CountPrice& q : cost_of(p, row, form).counts) names.push_back(q.name);
+  std::map<std::string, std::uint64_t> excess;  // per term, the largest excess over its swept maximum
+  std::size_t production_chunks = 0, production_outside = 0;
   for (std::size_t i = 0; i < c.charges.size(); ++i) {
     const check::TightCharge& q = c.charges[i];
     if (q.input >= points.size()) {
@@ -692,6 +742,30 @@ Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p
       continue;
     }
     const CalSet& set = d.sets[r->set];
+    std::size_t unit_at = 0;
+    while (unit_at < pt.columns.size() && pt.columns[unit_at].first != "unit") ++unit_at;
+    if (unit_at == pt.columns.size()) {
+      fail(c.tight[i] + ": no unit column");
+      continue;
+    }
+    std::vector<std::uint64_t> measured;
+    for (const std::vector<std::uint64_t>& chunk : pt.chunk_columns)
+      measured.push_back(unit_at < chunk.size() ? chunk[unit_at] : 0);
+    // Form C: the point's frame through the production lowering, its chunks forced as the sweep forced them.
+    const std::uint64_t forced_ns = forcing.dispatch_ns ? forcing.dispatch_ns(*r) : r->dispatch_ns;
+    FrameSetup ffs(*dev, forced_reg, r->frame, set.pkg, *set.res, r->steps, graph::Answer::Keep, {},
+                   {{"dispatch_ns", forced_ns}});
+    if (!ffs.error.empty()) {
+      fail(c.tight[i] + ": the forced lowering: " + ffs.error);
+      continue;
+    }
+    const graph::Instantiated forced_in = graph::instantiate(ffs.ic);
+    if (!forced_in.instance) {
+      fail(c.tight[i] + ": the forced lowering is not instantiated: " + forced_in.error);
+      continue;
+    }
+    const Partition emitted = partition_of(*forced_in.instance, p);
+    // The candidate's own lowering: its PassCut prices the emitted chunks; its own partition is the diagnostic's.
     FrameSetup fs(*dev, reg, r->frame, set.pkg, *set.res, r->steps);
     if (!fs.error.empty()) {
       fail(c.tight[i] + ": " + fs.error);
@@ -702,39 +776,70 @@ Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p
       fail(c.tight[i] + ": not instantiated: " + in.error);
       continue;
     }
-    const graph::PassCut* cut = nullptr;
-    for (const graph::Work& w : in.instance->works)
-      if (ours(w.implementation) && int(p) < int(w.cuts.size())) cut = &w.cuts[int(p)];
-    std::size_t unit_at = 0;
-    while (unit_at < pt.columns.size() && pt.columns[unit_at].first != "unit") ++unit_at;
-    if (!cut || unit_at == pt.columns.size()) {
-      fail(c.tight[i] + ": no cut of the pass or no unit column");
+    const Partition production = partition_of(*in.instance, p);
+    const graph::PassCut* cut = production.cut;
+    if (!emitted.error.empty() || !cut) {
+      fail(c.tight[i] + ": " + (emitted.error.empty() ? "no cut of the pass" : "the forced lowering: " + emitted.error));
       continue;
     }
     unsigned __int128 plan = 0;
-    for (const std::vector<std::uint64_t>& chunk : pt.chunk_columns)
-      if (unit_at < chunk.size()) plan += cut->at_fs(chunk[unit_at]);
+    for (std::uint64_t e : emitted.extents) plan += cut->at_fs(e);
     ++out.judged;
     const long double headroom = 1 + q.headroom, tight = 1 + check::kTightWithin;
     const long double ratio = q.target_ps ? (long double)plan / (1000.L * q.target_ps) : 0;
     const long double rounding = q.fitted_ps > 0 ? (long double)q.envelope_fs / (1000 * q.fitted_ps * headroom) : 0;
     std::string why;
-    if (plan != q.envelope_fs) why = "the lowered plan's charge is not the fit's";
+    if (emitted.extents != measured)
+      why = "the lowering emits a partition the sweep did not measure (" + std::to_string(emitted.extents.size()) +
+            " chunks " + extents_text(emitted.extents) + " against " + std::to_string(measured.size()) + " measured " +
+            extents_text(measured) + ")";
+    if (plan != q.envelope_fs)
+      why += std::string(why.empty() ? "" : "; ") + "the lowered plan's charge is not the fit's";
     // ratio over headroom x rounding x tight, cross-multiplied after cancelling the headroom (N3's form: the band edge
     // inclusive without a floating-point tolerance).
     if (q.target_ps && q.fitted_ps > 0 && plan * q.fitted_ps > q.envelope_fs * (q.target_ps * tight))
       why += std::string(why.empty() ? "" : "; ") + "above the over-charge bound";
     if (!q.target_ps && plan) why += std::string(why.empty() ? "" : "; ") + "a charge against no work";
-    char line[768];
+    char line[1024];
     std::snprintf(line, sizeof line,
-                  "calibrate-expr overcharge %s point=\"%s\" K=%u plan_fs=%s row_fs=%s target_ns=%.3f "
-                  "estimate_over_target=%.6Lf bound=%.6Lf rounding=%.6Lf%s%s",
-                  fit.c_str(), pt.shape.c_str(), pt.chunks, u128_text(plan).c_str(), u128_text(q.envelope_fs).c_str(),
-                  double(q.target_ps) / 1000, ratio, headroom * rounding * tight, rounding, why.empty() ? "" : " FAILS: ",
-                  why.c_str());
+                  "calibrate-expr overcharge %s point=\"%s\" K=%u emitted=%zu:%s measured=%zu:%s partition=%s plan_fs=%s "
+                  "row_fs=%s target_ns=%.3f estimate_over_target=%.6Lf bound=%.6Lf rounding=%.6Lf%s%s",
+                  fit.c_str(), pt.shape.c_str(), pt.chunks, emitted.extents.size(), extents_text(emitted.extents).c_str(),
+                  measured.size(), extents_text(measured).c_str(), emitted.extents == measured ? "same" : "MISMATCH",
+                  u128_text(plan).c_str(), u128_text(q.envelope_fs).c_str(), double(q.target_ps) / 1000, ratio,
+                  headroom * rounding * tight, rounding, why.empty() ? "" : " FAILS: ", why.c_str());
     out.lines.push_back(line);
     if (!why.empty()) fail(c.tight[i] + ": " + why);
+    // The diagnostic (never judged): production's own partition of the frame under the candidate at the class's bound,
+    // each chunk's one-dispatch columns against the fit's swept ranges.
+    std::string outside;
+    if (production.error.empty()) {
+      for (std::uint64_t e : production.extents) {
+        const std::vector<std::uint64_t> cols = cut->charged(e, 1);  // at one dispatch, as the ranges were swept
+        ++production_chunks;
+        bool any = false;
+        for (std::size_t t = 0; t < cols.size() && t < names.size(); ++t) {
+          const auto it = swept.find(names[t]);
+          if (it == swept.end() || cols[t] <= it->second.second) continue;
+          any = true;
+          std::uint64_t& x = excess[names[t]];
+          x = std::max(x, cols[t] - it->second.second);
+          outside += " " + names[t] + "=" + std::to_string(cols[t]) + ">" + std::to_string(it->second.second);
+        }
+        production_outside += any;
+      }
+    }
+    std::snprintf(line, sizeof line, "calibrate-expr production %s point=\"%s\" K=%u chunks=%zu:%s%s%s (never judged)",
+                  fit.c_str(), pt.shape.c_str(), pt.chunks, production.extents.size(),
+                  extents_text(production.extents).c_str(), production.error.empty() ? "" : " error=",
+                  production.error.c_str());
+    out.lines.push_back(std::string(line) + (outside.empty() ? " inside_swept" : " outside_swept:" + outside));
   }
+  std::string terms;
+  for (const auto& [name, x] : excess) terms += " " + name + "=+" + std::to_string(x);
+  out.lines.push_back("calibrate-expr production_outside_swept " + fit + " chunks=" + std::to_string(production_outside) +
+                      " of " + std::to_string(production_chunks) + (terms.empty() ? " (none)" : " largest_excess:" + terms) +
+                      " (a diagnostic of the candidate's own cuts, never judged)");
   return out;
 }
 
