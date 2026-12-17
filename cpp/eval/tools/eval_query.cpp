@@ -3,8 +3,8 @@
 // process. Each input line is
 //   CALL_ID FRAME READ_HEX TAG [SELECTOR_HEX]
 // with a whitespace-free call id (a change opens a new call), decimal frame,
-// jobs.fbs's 15-byte record and build_query.h's selector ("-" = present but
-// empty). One flushed line per turn: ok <16 hex digits of the double's u64
+// jobs.fbs's 15-byte record and build_query.h's selector (including any
+// recursively recorded producing cuts; "-" = present but empty). One flushed line per turn: ok <16 hex digits of the double's u64
 // bits>, or error <code> <reason>. A refusal doesn't end the batch.
 #include <bit>
 #include <charconv>

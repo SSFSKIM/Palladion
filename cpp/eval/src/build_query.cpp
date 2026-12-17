@@ -126,13 +126,15 @@ using Leave = ClipGraph::Leave;
 using Bytes = std::vector<std::uint8_t>;
 using Entry = SceneEvaluator::Impl::ReadEntry;
 constexpr Pair kBase{~0u, ~0u};
-enum class Kind : std::uint8_t { Base, Capture, Sample, End };
+enum class Kind : std::uint8_t { Base, Capture, Sample, End, Recorded };
+constexpr unsigned kMaxRecordedDepth = 32;
 
 struct Version {
   Kind kind = Kind::Base;
   Pair producer = kBase;
   std::vector<Pair> starts;
-  std::uint64_t sample = 0;
+  std::uint64_t sample = 0;  // j for Sample, the absolute producing frame for Recorded
+  std::map<Index, Version> inputs;
   bool operator==(const Version&) const = default;
 };
 struct Selector {
@@ -165,21 +167,30 @@ struct Decoder {
     }
     return v;
   }
+  void bindings(std::map<Index, Version>& out, unsigned depth) {
+    for (Index n = number(); n; --n) {
+      const Index leaf = number();
+      if (depth && leaf == 0) throw Refusal{"a Recorded cut must not rebind its root"};
+      if (!out.empty() && leaf <= out.rbegin()->first)
+        throw Refusal{"selector leaves must be unique and sorted"};
+      Version& v = out[leaf];
+      v.kind = Kind(number<std::uint8_t>());
+      if (v.kind > Kind::Recorded) throw Refusal{"unknown binding kind"};
+      if (v.kind != Kind::Base) v.producer = {number(), number()};
+      if (v.kind == Kind::Sample || v.kind == Kind::Recorded) v.sample = number<std::uint64_t>();
+      if (v.kind == Kind::Capture || v.kind == Kind::Recorded) v.starts = starts();
+      if (v.kind == Kind::Recorded) {
+        if (depth == kMaxRecordedDepth)
+          throw Refusal{"Recorded nesting limit kMaxRecordedDepth = " + std::to_string(kMaxRecordedDepth)};
+        bindings(v.inputs, depth + 1);
+      }
+    }
+  }
   Selector decode() {
     if (number<std::uint8_t>() != 1) throw Refusal{"unknown selector version"};
     Selector s;
     s.starts = starts();
-    for (Index n = number(); n; --n) {
-      const Index leaf = number();
-      if (!s.versions.empty() && leaf <= s.versions.rbegin()->first)
-        throw Refusal{"selector leaves must be unique and sorted"};
-      Version& v = s.versions[leaf];
-      v.kind = Kind(number<std::uint8_t>());
-      if (v.kind > Kind::End) throw Refusal{"unknown binding kind"};
-      if (v.kind != Kind::Base) v.producer = {number(), number()};
-      if (v.kind == Kind::Capture) v.starts = starts();
-      if (v.kind == Kind::Sample) v.sample = number<std::uint64_t>();
-    }
+    bindings(s.versions, 0);
     if (!bytes.empty()) throw Refusal{"trailing selector bytes"};
     return s;
   }
@@ -431,37 +442,43 @@ struct BuildQueries::Impl {
   }
 
   Leave producing_cut(const ReadKey& r, std::int64_t k, const Version& v) const {
-    if (v.kind == Kind::Capture) {
-      validate_starts(k, v.starts);
-      const Leave capture{k, false, false, false, v.starts};
-      if (producer(r, capture) != v.producer) throw Refusal{"capture does not select its named producer"};
-      return capture;
-    }
-    if (r.channel != S::ReadChannel::Property) throw Refusal{"a world or box read requires a capture"};
-    const auto& c = clip(v.producer);
-    const auto& tr = e.tracks[v.producer.first];
-    if (!c.absolute || tr.node != r.node || tr.property != r.property)
-      throw Refusal{name(v.producer) + " is not the leaf's absolute producer"};
-    const auto start = e.grid.frame_at(c.start), end = e.grid.frame_at(c.end);
     Leave leave;
-    if (v.kind == Kind::Sample) {
-      if (v.sample >= std::uint64_t(end - start) || start > k || v.sample > std::uint64_t(k - start))
-        throw Refusal{"sample outside the span or after this read"};
-      leave = {start + std::int64_t(v.sample), false, false, true};
+    if (v.kind == Kind::Capture || v.kind == Kind::Recorded) {
+      if (v.kind == Kind::Recorded) {
+        if (v.sample > std::uint64_t(k)) throw Refusal{"Recorded frame is after its consumer"};
+        if (v.sample == std::uint64_t(k) && v.inputs.empty())
+          throw Refusal{"noncanonical Recorded at the consumer frame without inputs; use Capture"};
+      }
+      leave = {v.kind == Kind::Recorded ? std::int64_t(v.sample) : k, false, false, false, v.starts};
+      validate_starts(leave.at, v.starts);
     } else {
-      if (c.released || end > k) throw Refusal{"released or unfinished end of " + name(v.producer)};
-      // A positive clip ends in the left limit, before any zero-length
-      // restore at the same frame. A zero-length write ends in capture.
-      leave = {end, start != end};
+      if (r.channel != S::ReadChannel::Property) throw Refusal{"a world or box read requires a capture"};
+      const auto& c = clip(v.producer);
+      const auto start = e.grid.frame_at(c.start), end = e.grid.frame_at(c.end);
+      if (v.kind == Kind::Sample) {
+        if (v.sample >= std::uint64_t(end - start) || start > k || v.sample > std::uint64_t(k - start))
+          throw Refusal{"sample outside the span or after this read"};
+        leave = {start + std::int64_t(v.sample), false, false, true};
+      } else {
+        if (c.released || end > k) throw Refusal{"released or unfinished end of " + name(v.producer)};
+        // A positive clip ends in the left limit, before any zero-length
+        // restore at the same frame. A zero-length write ends in capture.
+        leave = {end, start != end};
+      }
     }
-    if (producer(r, leave) != v.producer) throw Refusal{"the producing cut does not select " + name(v.producer)};
+    if (producer(r, leave) != v.producer) throw Refusal{"the producing cut does not select its named producer"};
+    if (r.channel != S::ReadChannel::Property || leave.at == k) return leave;
+    const auto t = e.nodes[r.node].track[std::size_t(r.property)];
+    if (t < 0) return leave;
+    const auto& tr = e.tracks[std::size_t(t)];
     const auto from = e.grid.frame_start(leave.at), until = e.grid.frame_start(k);
-    for (const auto& other : tr.clips) {
-      if (!other.absolute || &other == &c || other.start >= until) continue;
+    for (Index i = 0; i < tr.clips.size(); ++i) {
+      const auto& other = tr.clips[i];
+      if (!other.absolute || Pair{Index(t), i} == v.producer || other.start >= until) continue;
       // End of a positive clip is the left limit. A zero write at
       // that same instant comes later, unless we're still at the boundary.
       if (other.end > from || (leave.steps && other.start == from && other.end == from))
-        throw Refusal{"overwritten version of " + name(v.producer)};
+        throw Refusal{"overwritten version of " + (v.producer == kBase ? std::string("base") : name(v.producer))};
     }
     return leave;
   }
@@ -505,8 +522,9 @@ struct BuildQueries::Impl {
     }
   }
 
-  double mixed(std::int64_t k, const ReadKey& root, const Selector& selector) {
-    const Leave outer{k, false, false, false, selector.starts};
+  double mixed(const Leave& outer, const ReadKey& root, const std::map<Index, Version>& versions,
+               bool recorded = false) {
+    const auto k = outer.at;
     // Discover only live expression edges of the selected values, in the
     // package graph. A materialised value ends that branch: its inputs are
     // evaluated at its own cut, not the caller's.
@@ -514,26 +532,33 @@ struct BuildQueries::Impl {
     std::map<std::tuple<Index, S::ReadChannel, S::PropertyId, Index>, const Version*> components;
     std::set<Index> steps;
     std::vector<Memo> needs;
-    std::vector<Index> todo{0};
-    live.reset(e, k);
+    std::vector<Index> todo;
+    std::vector<std::pair<Index, double>> pinned;
+    if (recorded) {
+      // The enclosing binding already selected this root's producer, which
+      // can be active. Bind only the live inputs it consumes at this cut.
+      if (!e.clip_graph || e.clip_graph->steps().position.empty())
+        throw Refusal{"no expression inputs at the Recorded cut"};
+      follow(root, outer, steps, todo, needs);
+    } else {
+      todo.push_back(0);
+    }
     std::optional<double> result;
     while (!todo.empty()) {
       const auto leaf = todo.back();
       todo.pop_back();
       if (!reached.insert(leaf).second) continue;
-      const auto it = selector.versions.find(leaf);
-      if (it == selector.versions.end()) throw Refusal{"missing binding for leaf " + std::to_string(leaf)};
+      const auto it = versions.find(leaf);
+      if (it == versions.end()) throw Refusal{"missing binding for leaf " + std::to_string(leaf)};
       const Version& v = it->second;
       const auto r = leaf == 0 ? root : key_of(e.read_entries[leaf - 1]);
       const auto [old, fresh] = components.emplace(std::tuple(r.node, r.channel, r.property, r.frame), &v);
       if (!fresh && *old->second != v) throw Refusal{"components disagree on the producer version"};
       if (v.kind != Kind::Base) {
-        const double value = materialise(r, producing_cut(r, k, v));
+        const auto at = producing_cut(r, k, v);
+        const double value = v.inputs.empty() ? materialise(r, at) : mixed(at, r, v.inputs, true);
         if (leaf == 0) result = value;
-        else {
-          live.scene->reads[leaf - 1] = value;
-          live.scene->has_read[leaf - 1] = 1;
-        }
+        else pinned.emplace_back(leaf - 1, value);
         continue;
       }
       if (producer(r, outer) != kBase)
@@ -545,13 +570,22 @@ struct BuildQueries::Impl {
         follow(r, outer, steps, todo, needs);
       }
     }
-    if (reached.size() != selector.versions.size()) throw Refusal{"a binding names an unreached leaf"};
+    if (reached.size() != versions.size()) throw Refusal{"a binding names an unreached leaf"};
     if (result) return *result;
+    // No parent scene or memo is live during a recursive evaluation.
+    // Install the pinned leaves only once every child has returned.
+    live.reset(e, k);
+    for (const auto& [index, value] : pinned) {
+      live.scene->reads[index] = value;
+      live.scene->has_read[index] = 1;
+    }
     const auto activation = begin(outer);
     prepare(needs);
     for (Index pos : steps) run(live, pos, activation);
-    return e.read_value({root.node, root.channel, root.property, root.component, false, root.frame},
-                        *live.scene, activation);
+    const auto value = e.read_value({root.node, root.channel, root.property, root.component, false, root.frame},
+                                    *live.scene, activation);
+    if (!std::isfinite(value) || e.step_defect.set) throw Refusal{"unavailable or non-finite mixed operand"};
+    return value;
   }
 
   double evaluate(std::int64_t k, const ReadKey& r, std::string_view tag, QuerySelector selector) {
@@ -584,7 +618,7 @@ struct BuildQueries::Impl {
     }
     if (!asked.emplace(encode_read(r), tag, std::move(bytes)).second)
       throw Refusal{"identical query twice in one call", &ir::code("STEP_REPLY_INVALID")};
-    if (selector && !s.versions.empty()) return mixed(k, r, s);
+    if (selector && !s.versions.empty()) return mixed({k, false, false, false, s.starts}, r, s.versions);
     if (tag == "shown_before" && k == 0) throw Refusal{"no frame before 0", &ir::code("STEP_EXTERNAL_REFUSED")};
     return materialise(r, {k - (tag == "shown_before"), tag == "left", false,
                            tag == "shown" || tag == "shown_before", s.starts});

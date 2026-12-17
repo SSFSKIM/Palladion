@@ -27,8 +27,22 @@ def base(leaf: int) -> Binding:
     return leaf, b"\0"
 
 
-def capture(leaf: int, producer: Producer | None = None, starts: Iterable[Producer] = ()) -> Binding:
-    return leaf, pack("<BII", 1, *(producer if producer is not None else (_WORLD, _WORLD))) + _starts(starts)
+def capture(leaf: int, producer: Producer | None = None, starts: Iterable[Producer] = (), *,
+            frame: int | None = None, bindings: Iterable[Binding] = ()) -> Binding:
+    """Without a frame, capture now. With one, keep the recorded producing cut.
+
+    Nested bindings are the expression's own inputs (no leaf 0). When
+    frame is the consumer frame and there are no inputs, omit frame.
+    """
+    pair = producer if producer is not None else (_WORLD, _WORLD)
+    inputs = tuple(bindings)
+    if frame is None:
+        if inputs:
+            raise ValueError("recorded inputs require a producing frame")
+        return leaf, pack("<BII", 1, *pair) + _starts(starts)
+    if any(i == 0 for i, _ in inputs):
+        raise ValueError("the recorded root already has a binding")
+    return leaf, pack("<BIIQ", 4, *pair, frame) + _cut(starts, inputs)
 
 
 def sample(leaf: int, producer: Producer, j: int) -> Binding:
@@ -39,9 +53,13 @@ def end(leaf: int, producer: Producer) -> Binding:
     return leaf, pack("<BII", 3, *producer)
 
 
-def selector(starts: Iterable[Producer] = (), bindings: Iterable[Binding] = ()) -> bytes:
+def _cut(starts: Iterable[Producer], bindings: Iterable[Binding]) -> bytes:
     ordered = sorted(bindings)
     if len({leaf for leaf, _ in ordered}) != len(ordered):
         raise ValueError("duplicate leaf")
-    return (b"\1" + _starts(starts) + pack("<I", len(ordered))
+    return (_starts(starts) + pack("<I", len(ordered))
             + b"".join(pack("<I", leaf) + version for leaf, version in ordered))
+
+
+def selector(starts: Iterable[Producer] = (), bindings: Iterable[Binding] = ()) -> bytes:
+    return b"\1" + _cut(starts, bindings)

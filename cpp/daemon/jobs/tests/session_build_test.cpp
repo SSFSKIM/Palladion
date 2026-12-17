@@ -710,6 +710,8 @@ TEST(Session, InjectedSourceThroughTheSession) {
         for (int i = 7; i >= 0; --i) n = (n << 8) | val[i];
         builder.got.push_back(bits(std::bit_cast<double>(n)));
       }
+      if (id == 96) EXPECT_NE(error.find("use Capture"), std::string::npos) << error;
+      if (id == 99) EXPECT_NE(error.find("nesting limit"), std::string::npos) << error;
       if (id == 31) EXPECT_NE(error.find("cycle"), std::string::npos) << error;
       if (id == 81) EXPECT_NE(error.find("use capture"), std::string::npos) << error;
       if (id == 82) EXPECT_NE(error.find("use shown"), std::string::npos) << error;
