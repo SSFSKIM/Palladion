@@ -173,26 +173,30 @@ int writer(Session *s, const char *path) {
     return 0;
 }
 
-int take(Session *s, int i, uint8_t **data, int *size, int64_t *pos) {
+int take_key(Session *s, int i, int key, uint8_t **data, int *size, int64_t *pos) {
     AVPacket *pkt = s->pkt;
     av_packet_unref(pkt);
     OK(av_read_frame(s->in.fmt, pkt));
     CHECK(!pkt->stream_index && pkt->size > 0 && !(pkt->flags & AV_PKT_FLAG_CORRUPT));
-    CHECK(pkt->pts == (1000LL*i+15)/30 && !!(pkt->flags & AV_PKT_FLAG_KEY) == (i%6 == 0));
+    CHECK(pkt->pts == (1000LL*i+15)/30 && !!(pkt->flags & AV_PKT_FLAG_KEY) == key);
     *data = pkt->data;
     *size = pkt->size;
     *pos = pkt->pos;
     return 0;
 }
 
-int emit(Session *s, const uint8_t *data, int n, int i) {
+int take(Session *s, int i, uint8_t **data, int *size, int64_t *pos) {
+    return take_key(s,i,i%6 == 0,data,size,pos);
+}
+
+int emit_key(Session *s, const uint8_t *data, int n, int i, int key) {
     // av_write_frame does not take ownership. Never mutate a referenced seed.
     AVPacket *p = av_packet_alloc();
     CHECK(p);
     int rc = av_new_packet(p, n);
     if (rc >= 0) {
         memcpy(p->data, data, n);
-        p->flags = i%6 == 0 ? AV_PKT_FLAG_KEY : 0;
+        p->flags = key ? AV_PKT_FLAG_KEY : 0;
         p->pts = p->dts = (1000LL*i+15)/30;
         p->duration = 33;
         rc = av_write_frame(s->out.fmt, p);
@@ -201,6 +205,14 @@ int emit(Session *s, const uint8_t *data, int n, int i) {
     OK(rc);
     return 0;
 }
+
+int emit(Session *s, const uint8_t *data, int n, int i) {
+    return emit_key(s,data,n,i,i%6 == 0);
+}
+
+// Offset reads share the same open file description as the forward scan.
+// Use pread, not lseek: AVIO may hold unread data from a previous pull.
+int source_fd(Session *s) { return s->in.fd; }
 
 static int receive_image(Session *s, AVCodecContext **slot, AVFrame *f) {
     if (!*slot) {

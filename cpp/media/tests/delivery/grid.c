@@ -129,8 +129,8 @@ enum { MAX_FRAMES = 71 };
 
 // h[0:n] = SHA-256 of tight inputs for the chain, or zero for other rows.
 // info = observed gop, slice count, first mismatch plane/y, packet sizes.
-int grid(const char *path, int scale, int rgb, int slices, int gop, int version,
-         int n, uint8_t *h, int *info) {
+int grid_at(const char *path, int scale, int rgb, int slices, int gop, int version,
+            int n, uint8_t *h, int *info, int start) {
     const AVCodec *enc = avcodec_find_encoder(AV_CODEC_ID_FFV1);
     const AVCodec *dec = avcodec_find_decoder(AV_CODEC_ID_FFV1);
     AVCodecContext *c = avcodec_alloc_context3(enc), *d = avcodec_alloc_context3(dec);
@@ -184,7 +184,7 @@ int grid(const char *path, int scale, int rgb, int slices, int gop, int version,
     for (int i = 0; i < n; ++i) {
         ROW(av_frame_make_writable(in) == 0);
         if (version >= 8) pattern(in, i, version, rgb, slices, 0, 0);
-        else paint(in, i, version, rgb);
+        else paint(in, start+i, version, rgb);
         if (h) ROW(input_sha(in, rgb, digest, h+i*32) == 0);
         in->pts = i;
         int sent = avcodec_send_frame(c, in);
@@ -226,6 +226,11 @@ end:
     av_packet_free(&packet);
     av_free(digest);
     return rc;
+}
+
+int grid(const char *path, int scale, int rgb, int slices, int gop, int version,
+         int n, uint8_t *h, int *info) {
+    return grid_at(path,scale,rgb,slices,gop,version,n,h,info,0);
 }
 
 int prove_single(Session *s, const uint8_t *expected) {

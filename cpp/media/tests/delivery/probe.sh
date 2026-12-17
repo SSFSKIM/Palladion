@@ -45,6 +45,9 @@ elif [[ ${1-} == --verify ]]; then
 elif [[ ${1-} == --front ]]; then
     source=("$p/front.c")
     driver=front
+elif [[ ${1-} == --beats ]]; then
+    source=("$p/grid.c")
+    driver=beats
 fi
 cc -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC -I"$prefix/include" "${source[@]}" \
    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lavformat -lavcodec -lavutil -o "$PALLADION_RUNTIME_DIR/bridge.so"
