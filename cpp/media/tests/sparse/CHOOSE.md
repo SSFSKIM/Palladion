@@ -221,3 +221,46 @@ Final NV12 / RGBA files were 1,513,927 / 1,834,401 bytes. A missing
 `PQ_LAG` used to run a different comparison silently; verified it now
 refuses. This is one chosen example of recovery, not a timed result
 or a measurement of retirement in isolation.
+
+## A 60 Hz short tail
+
+Run the held test with `PQ_SCREEN=illustration` in place of `recap`.
+This private crossing tests **60/1**, not the fractional rates in
+delivery's `548452664`. For fractional-rate controls see delivery
+`880d5ba3c`, not this checker's nominal frame rate. The six-frame-only
+fixture at `5cc339c28` rejected the 22-position window at construction.
+Do not pad the last four frames or extend the packet clock.
+
+At `6b5bebf56` both validated software layouts passed the closed-file
+and fresh packet checks, with continuous and per-key decodes. Source
+306–327: 6 dense frames, 12 updating 19 histories, then 4 clean.
+The two sparse masks match as ordered IDs. Eight repeats at 316–323
+use staged readback, still advancing the encoder. The remaining four
+repeats are clean. Only four phase packets remain after retirement.
+Local time starts at zero. The last frame starts at 350 ms and the file
+ends at 367 ms. Seven nominal packet durations differed from the
+adjacent boundary difference in each file. Check every rounded absolute
+start and the declared end, never sum nominal durations.
+
+- 51,336 newly read cells vs 81,000 dense after staging, including
+  48,600 for the first part alone. 56,808 encoder input cells.
+  6 dense and 48 grouped packets. Not a steady-state rate.
+- NV12 / RGBA readback 19,713,024 / 52,568,064 bytes. Unique ring plus
+  transient join peaked at 2,727,598 / 4,751,679 bytes. All 5,011,821 /
+  8,729,044 bytes of the final files read and checked.
+
+## Decision
+
+Advance the four-part chooser and a fixed one-part control to a
+finished-file comparison, **not** to a default. Use the same inputs,
+codec, grid, clock, frame holds and verification obligations for both
+and for dense redraw. Charge cold setup, signature selection, rejected
+work, bytes in flight, drain, closed-file checking and publication.
+A sparse bank can issue more encoder calls even while moving fewer
+bytes. The 2,909-position study verifies programs and models staging;
+only the four selected excerpts have a closed-file comparison. Neither
+establishes which route finishes first on native hardware.
+
+The tested package hashes and ordered keys belong to the frozen
+versions in BANDS. Keep the corresponding schema and executable;
+a new font, SDK or schema needs new inputs and controls together.
