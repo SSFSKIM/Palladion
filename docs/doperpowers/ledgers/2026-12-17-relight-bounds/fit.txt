@@ -1,0 +1,88 @@
+geometry 51 camera 51 train 1 visible 4413 faces 2009775 refs 316166 hits 229615
+chord 1.1912287 target 3.3 0.45 basisBytes 229476 floor 2344
+acquire cosines 459230 lit 415737 folds 316166 pixelRenders 0
+label cosines 459230 lit 415737 folds 316166 pixelRenders 4413
+oracleBasis n 4413 linearRel 9.7377933e-05 codeRMS 0.00683139 peak 0.025356374 pixels 54 gt1 0
+fit idealControl samples 4413 initCond 3.448462 a 3.3 b 0.45 lossRMS 1.120735e-15 updates 1 predictors 13239
+fit allLinear samples 4413 initCond 3.448462 a 3.3000208 b 0.44996115 lossRMS 2.9952337e-05 updates 1 predictors 13239
+fit allRGB8 samples 4413 initCond 3.4404879 a 3.3002344 b 0.45001132 lossRMS 0.28677396 updates 4 predictors 119151
+fit allBins samples 4413 initCond 3.450115 a 3.3001914 b 0.4497975 lossRMS 0.00026438835 updates 12 predictors 216237
+fit floorLinear samples 2344 initCond 671.55252 a 3.2987398 b 0.45125158 lossRMS 1.2423022e-05 updates 1 predictors 7032
+fit floorRGB8 samples 2344 initCond 672.28223 a 3.151877 b 0.59824178 lossRMS 0.2892278 updates 4 predictors 63288
+fit floorBins samples 2344 initCond 672.28223 a 3.2849679 b 0.46496499 lossRMS 0.00025102258 updates 12 predictors 114856
+chord 0.001377846 target 3.3 0.45 basisBytes 229476 floor 2344
+acquire cosines 459230 lit 448516 folds 316166 pixelRenders 0
+label cosines 459230 lit 448516 folds 316166 pixelRenders 4413
+oracleBasis n 4413 linearRel 7.8974826e-05 codeRMS 0.0069876273 peak 0.030039543 pixels 53 gt1 0
+fit idealControl samples 4413 initCond 2758.6883 a 3.3 b 0.45000003 lossRMS 1.7995129e-11 updates 1 predictors 13239
+fit allLinear samples 4413 initCond 2758.6883 a 3.2872498 b 0.46276101 lossRMS 2.5970189e-05 updates 1 predictors 13239
+fit allRGB8 samples 4413 initCond 2416.1222 a 3.7505856 b 0 lossRMS 0.28731216 updates 8 predictors 225063
+fit allBins samples 4413 initCond 2416.1258 a 3.3618442 b 0.3881372 lossRMS 0.00033527649 updates 12 predictors 216237
+fit floorLinear samples 2344 initCond 770655.6 a 3.7499871 b 0 lossRMS 1.2661021e-05 updates 1 predictors 7032
+fit floorRGB8 samples 2344 initCond 770546.81 a 0 b 3.7509218 lossRMS 0.28967592 updates 5 predictors 86728
+fit floorBins samples 2344 initCond 770546.81 a 3.7498444 b 0 lossRMS 0.0002871044 updates 12 predictors 114856
+geometry 51 camera 51 train 0 visible 4413 faces 2009775 refs 316166 hits 229615
+validate chord 1.1912287 cosines 4133070 lit 3741633 folds 2845494 pixelRenders 39717
+allLinear n 4413 linearRel 1.0479449e-05 codeRMS 0.00096900338 peak 0.033682591 pixels 2 gt1 0
+allRGB8 n 4413 linearRel 5.4145804e-05 codeRMS 0.0051797698 peak 0.040914988 pixels 22 gt1 0
+allBins n 4413 linearRel 2.8157046e-05 codeRMS 0.0027205199 peak 0.043939716 pixels 7 gt1 0
+floorLinear n 4413 linearRel 0.00011971208 codeRMS 0.011119222 peak 0.10043987 pixels 53 gt1 0
+ onMask n 2344 linearRel 1.3424124e-05 codeRMS 0.0005457867 peak 0.018949949 pixels 0 gt1 0
+floorRGB8 n 4413 linearRel 0.012327954 codeRMS 1.2707307 peak 7.0245102 pixels 1673 gt1 511
+ onMask n 2344 linearRel 0.00020479489 codeRMS 0.0084730791 peak 0.040933501 pixels 19 gt1 0
+floorBins n 4413 linearRel 0.0012536705 codeRMS 0.13425645 peak 0.74025455 pixels 496 gt1 0
+ onMask n 2344 linearRel 5.461915e-05 codeRMS 0.0022551869 peak 0.025533075 pixels 4 gt1 0
+unedited n 4413 linearRel 0.27963617 codeRMS 18.370244 peak 42.893289 pixels 4410 gt1 4396
+swapped n 4413 linearRel 0.23704588 codeRMS 14.906891 peak 64.323263 pixels 2402 gt1 1964
+ onMask n 2344 linearRel 0.001567157 codeRMS 0.067568174 peak 0.13254567 pixels 392 gt1 0
+validate chord 0.001377846 cosines 4133070 lit 4036644 folds 2845494 pixelRenders 39717
+allLinear n 4413 linearRel 6.9327801e-06 codeRMS 0.0006097809 peak 0.025514978 pixels 0 gt1 0
+allRGB8 n 4413 linearRel 0.00012374239 codeRMS 0.0097506165 peak 0.040973966 pixels 64 gt1 0
+allBins n 4413 linearRel 1.7425721e-05 codeRMS 0.0010623898 peak 0.025514978 pixels 0 gt1 0
+floorLinear n 4413 linearRel 7.9003694e-05 codeRMS 0.0051923866 peak 0.038260862 pixels 18 gt1 0
+ onMask n 2344 linearRel 2.1399588e-05 codeRMS 0.0008770021 peak 0.025514978 pixels 0 gt1 0
+floorRGB8 n 4413 linearRel 0.00040603256 codeRMS 0.026691581 peak 0.16600593 pixels 162 gt1 0
+ onMask n 2344 linearRel 0.0003389052 codeRMS 0.014173653 peak 0.040973966 pixels 42 gt1 0
+floorBins n 4413 linearRel 8.4748783e-05 codeRMS 0.0065944008 peak 0.040899685 pixels 26 gt1 0
+ onMask n 2344 linearRel 0.0001265617 codeRMS 0.0052134051 peak 0.040899685 pixels 8 gt1 0
+unedited n 4413 linearRel 0.27437242 codeRMS 18.327792 peak 28.094199 pixels 4409 gt1 4409
+swapped n 4413 linearRel 0.00033641484 codeRMS 0.019991022 peak 0.13953338 pixels 96 gt1 0
+ onMask n 2344 linearRel 1.1878979e-05 codeRMS 0.00048527988 peak 0.0051132383 pixels 0 gt1 0
+geometry 51 camera 171 train 0 visible 4312 faces 2018589 refs 303863 hits 224822
+validate chord 1.1912287 cosines 4046796 lit 1798272 folds 2734767 pixelRenders 38808
+allLinear n 4312 linearRel 2.4080168e-05 codeRMS 0.00092744989 peak 0.034458389 pixels 6 gt1 0
+allRGB8 n 4312 linearRel 7.2155767e-05 codeRMS 0.0030859273 peak 0.029699436 pixels 20 gt1 0
+allBins n 4312 linearRel 9.4052648e-05 codeRMS 0.002649731 peak 0.034887864 pixels 20 gt1 0
+floorLinear n 4312 linearRel 0.00055262674 codeRMS 0.012856593 peak 0.11787843 pixels 100 gt1 0
+floorRGB8 n 4312 linearRel 0.064101407 codeRMS 1.3312878 peak 11.694616 pixels 3590 gt1 974
+floorBins n 4312 linearRel 0.0064751357 codeRMS 0.14218645 peak 1.3450885 pixels 931 gt1 12
+unedited n 4312 linearRel 0.55202461 codeRMS 19.117584 peak 49.15314 pixels 4231 gt1 4203
+swapped n 4312 linearRel 1.2326402 codeRMS 20.509044 peak 77.471026 pixels 4200 gt1 4071
+validate chord 0.001377846 cosines 4046796 lit 1503873 folds 2734767 pixelRenders 38808
+allLinear n 4312 linearRel 0.00012813973 codeRMS 0.0014792086 peak 0.032869859 pixels 8 gt1 0
+allRGB8 n 4312 linearRel 0.0041399305 codeRMS 0.043107789 peak 1.1541719 pixels 204 gt1 1
+allBins n 4312 linearRel 0.0005671107 codeRMS 0.0060447833 peak 0.15760071 pixels 31 gt1 0
+floorLinear n 4312 linearRel 0.0041202799 codeRMS 0.042536088 peak 1.1541719 pixels 206 gt1 1
+floorRGB8 n 4312 linearRel 0.030167091 codeRMS 0.30878011 peak 7.5589015 pixels 1008 gt1 44
+floorBins n 4312 linearRel 0.0041153594 codeRMS 0.042471942 peak 1.1541719 pixels 210 gt1 1
+unedited n 4312 linearRel 0.45808935 codeRMS 17.649456 peak 27.328665 pixels 4022 gt1 3978
+swapped n 4312 linearRel 0.026070133 codeRMS 0.26719198 peak 6.6110869 pixels 929 gt1 18
+geometry 17 camera 17 train 0 visible 4511 faces 1940338 refs 300241 hits 216747
+validate chord 1.1912287 cosines 3901446 lit 3105072 folds 2702169 pixelRenders 40599
+allLinear n 4511 linearRel 4.6769222e-06 codeRMS 0.00083531497 peak 0.037018054 pixels 1 gt1 0
+allRGB8 n 4511 linearRel 3.0363401e-05 codeRMS 0.0045210533 peak 0.040933501 pixels 29 gt1 0
+allBins n 4511 linearRel 1.9535436e-05 codeRMS 0.0013259552 peak 0.019908841 pixels 10 gt1 0
+floorLinear n 4511 linearRel 8.717936e-05 codeRMS 0.0062526715 peak 0.030963606 pixels 56 gt1 0
+floorRGB8 n 4511 linearRel 0.0091250128 codeRMS 0.69996021 peak 3.6509936 pixels 2035 gt1 666
+floorBins n 4511 linearRel 0.00093033404 codeRMS 0.070381771 peak 0.38590897 pixels 485 gt1 0
+unedited n 4511 linearRel 0.17671488 codeRMS 22.281434 peak 45.385051 pixels 4510 gt1 4499
+swapped n 4511 linearRel 0.17552037 codeRMS 19.933346 peak 68.439231 pixels 3676 gt1 2463
+validate chord 0.001377846 cosines 3901446 lit 3257937 folds 2702169 pixelRenders 40599
+allLinear n 4511 linearRel 3.4592611e-06 codeRMS 0.00051055206 peak 0.010130689 pixels 1 gt1 0
+allRGB8 n 4511 linearRel 8.0397296e-05 codeRMS 0.010278641 peak 0.047318858 pixels 82 gt1 0
+allBins n 4511 linearRel 9.4451938e-06 codeRMS 0.0010420455 peak 0.015211778 pixels 3 gt1 0
+floorLinear n 4511 linearRel 4.6679077e-05 codeRMS 0.0049684011 peak 0.043321828 pixels 31 gt1 0
+floorRGB8 n 4511 linearRel 0.00026375377 codeRMS 0.033569782 peak 0.30194984 pixels 238 gt1 0
+floorBins n 4511 linearRel 4.3302717e-05 codeRMS 0.0055023776 peak 0.043189437 pixels 32 gt1 0
+unedited n 4511 linearRel 0.11956071 codeRMS 17.404921 peak 28.173716 pixels 4492 gt1 4475
+swapped n 4511 linearRel 0.00025012784 codeRMS 0.029696683 peak 0.26646523 pixels 176 gt1 0
