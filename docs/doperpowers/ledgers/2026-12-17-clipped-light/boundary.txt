@@ -1,0 +1,67 @@
+case flatOrtho partial 2082 lit 2082 edges 8273 atan 0 flat 2082 line 0 declines 0 fp32declines 0 gated 0 gateAtan 0 gateDeclines 0
+massVsProxy 6.43929354e-15 massRefine 7.54951657e-15 massFloat 2.97426279e-08
+litCentroid n 335 rms 6.05011566e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+boundary n 335 rms 6.05011566e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+gated n 335 rms 6.05011566e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+floatKernel n 335 rms 3.542654e-07 peak 1.26919488e-06 gt1 0 at 1:4,-2
+exactDenominator n 335 rms 5.82359584e-14 peak 2.98427949e-13 gt1 0 at -2:-5,-7
+fullRefine n 335 rms 5.10124574e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+edgeVsProxy n 335 rms 6.39619049e-14 peak 2.4158453e-13 gt1 0 at 1:5,-2
+proxyVsExactDenominator n 335 rms 6.31166248e-14 peak 2.27373675e-13 gt1 0 at -2:-5,-7
+floatVsDouble n 335 rms 3.54265402e-07 peak 1.2691948e-06 gt1 0 at 1:4,-2
+case flatPerspective partial 2082 lit 2082 edges 8273 atan 8270 flat 0 line 0 declines 0 fp32declines 0 gated 91 gateAtan 422 gateDeclines 0
+massVsProxy 4.76285678e-14 massRefine 8.43769499e-15 massFloat 2.93817019e-05
+litCentroid n 335 rms 0.418528017 peak 1.58195973 gt1 5 at -2:1,-2
+boundary n 335 rms 5.83573758e-05 peak 0.000162122355 gt1 0 at -1:-2,3
+gated n 335 rms 0.386861979 peak 1.34269597 gt1 5 at 1:2,-2
+floatKernel n 335 rms 6.23244345e-05 peak 0.000188889444 gt1 0 at 2:5,1
+exactDenominator n 335 rms 4.18320013e-05 peak 0.000143232511 gt1 0 at 0:-4,-3
+fullRefine n 335 rms 5.03029795e-12 peak 2.90185653e-11 gt1 0 at -1:2,-1
+edgeVsProxy n 335 rms 5.71152843e-14 peak 2.06057393e-13 gt1 0 at 1:4,1
+proxyVsExactDenominator n 335 rms 9.75300258e-05 peak 0.000297799137 gt1 0 at 0:-4,-3
+floatVsDouble n 335 rms 2.35741058e-05 peak 0.000119846227 gt1 0 at 2:1,6
+case smooth35 partial 2082 lit 2082 edges 8273 atan 8270 flat 0 line 0 declines 0 fp32declines 0 gated 567 gateAtan 2672 gateDeclines 0
+massVsProxy 3.0087044e-14 massRefine 5.99520433e-15 massFloat 1.85227435e-05
+litCentroid n 335 rms 0.351815207 peak 2.35397949 gt1 7 at 3:2,1
+boundary n 335 rms 0.00478954592 peak 0.0259014562 gt1 0 at 1:-2,-2
+gated n 335 rms 0.283867764 peak 1.93540476 gt1 6 at -2:-2,-6
+floatKernel n 335 rms 0.00478953356 peak 0.0258986111 gt1 0 at 1:-2,-2
+exactDenominator n 335 rms 0.00643687582 peak 0.0210834127 gt1 0 at -2:-4,-6
+fullRefine n 335 rms 4.79975935e-14 peak 2.20268248e-13 gt1 0 at 3:0,9
+edgeVsProxy n 335 rms 3.34802889e-14 peak 1.98951966e-13 gt1 0 at -2:-3,-6
+proxyVsExactDenominator n 335 rms 0.00864511598 peak 0.0461733334 gt1 0 at -2:-4,-6
+floatVsDouble n 335 rms 4.35656934e-06 peak 2.17638649e-05 gt1 0 at 3:-2,4
+case smooth15 partial 2082 lit 2082 edges 8273 atan 8270 flat 0 line 0 declines 0 fp32declines 0 gated 200 gateAtan 808 gateDeclines 0
+massVsProxy 7.2908346e-13 massRefine 2.2052381e-09 massFloat 0.00039026523
+litCentroid n 335 rms 4.3029946 peak 32.2038875 gt1 29 at -2:-1,-6
+boundary n 335 rms 0.0158452631 peak 0.126015 gt1 0 at -1:-2,-5
+gated n 335 rms 0.105192257 peak 1.09098507 gt1 0 at 2:3,0
+floatKernel n 335 rms 0.0158452895 peak 0.126018268 gt1 0 at -1:-2,-5
+exactDenominator n 335 rms 0.00720448804 peak 0.0688267699 gt1 0 at -3:-2,-7
+fullRefine n 335 rms 1.98245022e-09 peak 3.44969351e-08 gt1 0 at -1:-1,-4
+edgeVsProxy n 335 rms 2.13254123e-14 peak 2.13162821e-13 gt1 0 at 2:2,0
+proxyVsExactDenominator n 335 rms 0.0163756303 peak 0.164763835 gt1 0 at -1:-2,-5
+floatVsDouble n 335 rms 3.20419005e-06 peak 1.52348729e-05 gt1 0 at -1:0,-4
+case terminator partial 2082 lit 979 edges 3866 atan 3863 flat 0 line 0 declines 0 fp32declines 0 gated 0 gateAtan 0 gateDeclines 0
+massVsProxy 1.4077628e-13 massRefine 6.55031585e-15 massFloat 7.89091156e-05
+litCentroid n 335 rms 0.00323317267 peak 0.0139125584 gt1 0 at -2:3,-5
+boundary n 335 rms 0.00396496169 peak 0.016261091 gt1 0 at -2:3,-5
+gated n 335 rms 0.00323317267 peak 0.0139125584 gt1 0 at -2:3,-5
+floatKernel n 335 rms 0.00396489683 peak 0.0162627508 gt1 0 at -2:3,-5
+exactDenominator n 335 rms 0.00410193417 peak 0.0165840119 gt1 0 at -2:3,-5
+fullRefine n 335 rms 2.88353915e-14 peak 2.27373675e-13 gt1 0 at 2:5,1
+edgeVsProxy n 335 rms 1.32371781e-14 peak 1.27897692e-13 gt1 0 at 0:1,2
+proxyVsExactDenominator n 335 rms 0.000157983345 peak 0.000789425435 gt1 0 at 1:4,0
+floatVsDouble n 335 rms 1.9554481e-06 peak 1.4956616e-05 gt1 0 at -2:4,-5
+case stripe partial 2082 lit 2082 edges 8273 atan 7513 flat 0 line 2082 declines 0 fp32declines 0 gated 481 gateAtan 1973 gateDeclines 0
+massVsProxy 1.58317803e-13 massRefine 2.89133562e-09 massFloat 8.02916741e-05
+litCentroid n 335 rms 7.97620024 peak 45.4087691 gt1 82 at -1:0,1
+boundary n 335 rms 0.0293455705 peak 0.265111995 gt1 0 at 1:1,4
+gated n 335 rms 0.218975497 peak 1.85788749 gt1 5 at 1:-2,-2
+floatKernel n 335 rms 0.0293455479 peak 0.265118662 gt1 0 at 1:1,4
+declineRankOne n 335 rms 7.97620024 peak 45.4087691 gt1 82 at -1:0,1
+exactDenominator n 335 rms 0.00752547882 peak 0.0380120421 gt1 0 at 1:1,4
+fullRefine n 335 rms 7.58682222e-09 peak 1.14455702e-07 gt1 0 at -2:0,-1
+edgeVsProxy n 335 rms 2.86642607e-14 peak 1.70530257e-13 gt1 0 at -1:1,0
+proxyVsExactDenominator n 335 rms 0.0347992587 peak 0.303124037 gt1 0 at 1:1,4
+floatVsDouble n 335 rms 4.52149283e-06 peak 2.55818457e-05 gt1 0 at 2:3,4
