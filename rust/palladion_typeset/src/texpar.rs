@@ -897,9 +897,11 @@ impl Ctx<'_> {
                     }
                 }
                 // a brace ends a control word's skipping of spaces (`\ss{} ist`)
+                // and the spaces on either side of a group are each a space (`a {} b`)
                 K::TokenLBrace | K::TokenRBrace => {
                     self.skip_next_space = false;
                     c.flush();
+                    c.spaced = false;
                 }
                 K::ItemBlockComment => {}
                 K::TokenWord

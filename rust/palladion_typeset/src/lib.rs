@@ -353,12 +353,14 @@ impl Typeset {
         };
         let bounds = frame::item_bounds(&path, &item.transform).map(|b| b.map(|v| v as f32));
         if let Some(b) = bounds {
+            // (`inked`, not the item count: a text run's glyphs, `push_text`, share the union)
             let ink = &mut self.content.ink;
-            *ink = if self.content.items.is_empty() {
+            *ink = if !self.inked {
                 b
             } else {
                 [ink[0].min(b[0]), ink[1].min(b[1]), ink[2].max(b[2]), ink[3].max(b[3])]
             };
+            self.inked = true;
         }
         self.content.items.push(Item {
             outline,

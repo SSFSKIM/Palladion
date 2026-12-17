@@ -58,6 +58,7 @@ const CASES: &[Case] = &[
     // a control word's following spaces are skipped, not those after a group that ends it
     (r"\text{\ss{} ist}", &[(0.00000, 0.00000), (0.83334, 0.00000), (1.11111, 0.00000), (1.50556, 0.00000)]),
     (r"\text{\ss ist}", &[(0.00000, 0.00000), (0.50000, 0.00000), (0.77778, 0.00000), (1.17223, 0.00000)]),
+    (r"\text{a {} b}", &[(0.00000, 0.00000), (1.16667, 0.00000)]),
     // a kern in text: its ex the font's x-height
     (r"\text{A\kern1ex B}", &[(0.00000, 0.00000), (1.18056, 0.00000)]),
     // the source's whitespace after the box is none in math: a group's leading space, a
@@ -123,4 +124,19 @@ fn a_text_run_in_an_inline_fraction_is_script_sized() {
     assert_eq!(text.len(), 3, "{:?}", c.items);
     let want = [0.0, 0.65695, 1.05556];
     assert!(text.iter().zip(want).all(|(g, w)| (g - text[0] - w).abs() < 2e-4), "{text:?}");
+}
+
+/// The content's ink is the union of its items' however a run's glyphs and the math's
+/// interleave (`\overset{\text{def}}{=}` draws the = first).
+#[test]
+fn the_ink_box_holds_every_item() {
+    for tex in [r"\overset{\text{def}}{=}", r"x\text{ab}", r"\text{ab}x"] {
+        let b = typeset_batch(&[Request::Math(tex)]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}: {:?}", b.results[0]) };
+        let mut u = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+        for i in c.items.iter().filter(|i| !i.ink[0].is_nan()) {
+            u = [u[0].min(i.ink[0]), u[1].min(i.ink[1]), u[2].max(i.ink[2]), u[3].max(i.ink[3])];
+        }
+        assert_eq!(c.ink, u, "{tex}");
+    }
 }
