@@ -42,7 +42,9 @@ history, encoder input, picking request or packet.
 of 64×4 pixels. Union across all six phases, not just those actually
 rendered or changed. The first cold cut is dense. Over capacity the
 whole cut is dense, never a partial replacement. Count the 46-slot
-control and larger thresholds 79, 113 and the no-cap bound 225.
+control and larger thresholds 79, 113 and the no-cap bound 225. The
+last is analytical only: 114 histories × 36 cells × 4 pixel rows
+already exceed the 16,384-pixel height limit of a vertical strip.
 Codec input charges every position, including holds. Fresh staging
 charges every nonhold plus a held position needing a nonempty, changed
 ordinal set, even immediately after a clean cut. The implied packet
