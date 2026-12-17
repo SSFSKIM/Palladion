@@ -1003,18 +1003,24 @@ class StepsLease {
   std::unique_ptr<FrameSteps> steps_;
 };
 
-/// Impl::take_builder's builder, given back cleared (Impl::give_builder) on any path out.
+/// Impl::take_builder's builder, given back cleared (Impl::give_builder) once its frame is packed
+/// and copied out (done). One a throw leaves mid-pack is dropped, not given back: a growth that
+/// fails to allocate leaves the builder's size ahead of its buffer, which Clear would keep.
 class BuilderLease {
  public:
   BuilderLease(const SceneEvaluator::Impl& e, std::size_t size) : e_(e), fbb_(e.take_builder(size)) {}
   BuilderLease(const BuilderLease&) = delete;
   BuilderLease& operator=(const BuilderLease&) = delete;
-  ~BuilderLease() { e_.give_builder(std::move(fbb_)); }
+  ~BuilderLease() {
+    if (done_) e_.give_builder(std::move(fbb_));
+  }
   flatbuffers::FlatBufferBuilder& operator*() const { return *fbb_; }
+  void done() { done_ = true; }
 
  private:
   const SceneEvaluator::Impl& e_;
   std::unique_ptr<flatbuffers::FlatBufferBuilder> fbb_;
+  bool done_ = false;
 };
 
 Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
@@ -1037,10 +1043,11 @@ Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> ti
   // (Impl::builder_scratch). Neither size, nor what the builder held, changes a byte it writes.
   std::size_t size = 4096;
   for (const auto& step : snapshot->overlay->steps) size += kPackedDrawBytes * step->draws.size();
-  const BuilderLease builder(e, size);
+  BuilderLease builder(e, size);
   flatbuffers::FlatBufferBuilder& fbb = *builder;
   fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot));
   out.bytes.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  builder.done();
   return out;
 }
 
