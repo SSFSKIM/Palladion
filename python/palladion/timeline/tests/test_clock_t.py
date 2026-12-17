@@ -328,6 +328,42 @@ def test_later_fade_must_cover_an_unchanged_start(pld_ir, tmp_path, pair, window
             assert alpha[6] > .25  # CE still has the second FadeOut's 0
 
 
+_COVER_FADES = {
+    "out_out_same": lambda d: (P.FadeOut(d), P.FadeOut(d)),
+    "out_out_covered": lambda d: (P.FadeOut(d, run_time=.5), P.FadeOut(d)),
+    "fill_out_same": lambda d: (d.animate.set_fill(opacity=.3), P.FadeOut(d)),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_COVER_FADES))
+def test_a_nested_writer_covered_by_a_later_fade_is_unwarned_only_where_it_draws_manims_frames(
+        pld_ir, tmp_path, case):
+    # `cover_fades_manim.json`: the pinned Manim's drawn frames of these plays (its generator,
+    # `cover_fades_manim.py`, beside this file). The nested co-write (AD18's named difference)
+    # is not warned where the later fade covers an unchanged start (`cowrites._covered`); that
+    # narrowing stands on these rows: unwarned, the exact build draws Manim's opacities, zeros
+    # included, to 1/255, and its visibility frame for frame.
+    import json
+    from pathlib import Path
+
+    record = json.loads((Path(__file__).with_name("cover_fades_manim.json")).read_text())[case]
+    s = Scene(fps=10)
+    d = P.Dot(key="d")
+    s.add(d)
+    s.timeline = Sequential(P.AnimationGroup(*_COVER_FADES[case](d)), Wait(.5))
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        ev = Evaluated(pld_ir.exe, s, tmp_path)
+    warned = [w for w in got if getattr(w.message, "code", None) == "PLAY_COWRITE_COMPOSED"]
+    assert len(ev.frames) >= len(record)
+    drawn = [(ev.style("d", i)[3], ev.style("d", i)[7], ev.visible("d", i)) for i in range(len(record))]
+    agree = all(vis == r[2] and (not vis or (abs(f - r[0]) <= 1 / 255 and abs(k - r[1]) <= 1 / 255))
+                for (f, k, vis), r in zip(drawn, record))
+    if not warned:
+        assert agree, (drawn, record)
+    assert case == "fill_out_same" or not warned
+
+
 @pytest.mark.parametrize("window", ["same", "stagger"])
 def test_two_replacements_of_the_same_source_name_the_release_error(pld_ir, tmp_path, window):
     # On CE 0.20.1 the second replace raises "Could not find Dot in
