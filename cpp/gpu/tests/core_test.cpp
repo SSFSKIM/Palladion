@@ -6920,6 +6920,75 @@ TEST(Room, ANoMakerDeviceRefusalIsCalledOnceAfterTheSpeculativePrefixItMetDrains
                                   "(no E2, no cohort, E6 false)";
 }
 
+// The read's (b3), the model's world B3': a placement's chunk made for its retry and left unclaimed (the retry was
+// refused for credit) is retired as speculative in the call's exit, so the gate stays shut until its free is
+// acknowledged and no isolated gated attempt meets the memory it holds. The device is gated (a range refused), then
+// given room for one 1 MiB chunk. F's stream region k1 needs a new chunk: its call enters the gate, makes it, and is
+// held before its retry. Meanwhile a second call on F takes an idle 2 MiB stream chunk (an exact match, no gate) for
+// region k2, so F's arenas hold its whole reservation and k1's retry needs 1 MiB of credit its budget does not have:
+// refused, the chunk unclaimed. A loser outside the frame root's pool (a resident range) asks for memory the unclaimed
+// chunk holds; a pressure trim then frees that chunk. The loser must be called when that free is acknowledged (it waits
+// on the gate, which opens then), not left on a Device ticket no speculative free moves.
+TEST(Room, B3AnUnclaimedChunkKeepsTheGateShutUntilItsFreeIsAcknowledged) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB, o.budgets.resident = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    Budget* c = f.d().frameBudget().child("c", 16 * MiB);
+    ASSERT_TRUE(c);
+    Reservation rf;
+    rf.scratch = 1 * MiB, rf.stream = 1 * MiB;
+    Admission af = f.d().admit(*c, rf);
+    ASSERT_TRUE(af.frame) << af.what;
+    std::shared_ptr<Frame> F = af.frame;
+    Reservation rh;
+    rh.scratch = 2 * MiB;
+    Admission ah = f.d().admit(*c, rh);  // another holder under c: the credit k1's retry needs is not there
+    ASSERT_TRUE(ah.frame) << ah.what;
+    {
+        Reservation rg;
+        rg.stream = 2 * MiB;
+        Admission ag = f.d().admit(f.d().frameBudget(), rg);
+        ASSERT_TRUE(ag.frame) << ag.what;
+        ag.frame->release();  // its 2 MiB stream chunk idle: k2's exact match
+    }
+    ASSERT_FALSE(F->stream(1, 1 * MiB).bytes.empty());  // k0 fills F's stream arena
+    ASSERT_EQ(F->grow(kWholeFrame, 2 * MiB, nullptr), Grow::Granted);  // reserved 4 MiB, 2 MiB in arenas
+    c->setLimit(c->used());  // no credit left under c
+    // The device gated: a range refused with nothing to spare.
+    f.t->capMemory(f.t->liveBytes());
+    auto gate = f.d().allocate(f.d().residentBudget(), 64 * KiB, "gate");
+    ASSERT_EQ(gate->state(), RangeState::Refused) << gate->refusal();
+    ASSERT_TRUE(detail::pressureView(f.d()).gated);
+    f.t->capMemory(f.t->liveBytes() + 1 * MiB);  // room for k1's chunk, and no more
+    core.armPark(detail::Core::ParkPoint::Claimed);
+    Frame::StreamAnswer a1;
+    std::thread t1([&] { a1 = F->stream(2, 1 * MiB); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
+    bool second = false;
+    if (parked) second = !F->stream(3, 2 * MiB).bytes.empty();  // the idle 2 MiB chunk, exact: no gate
+    core.releasePark(detail::Core::ParkPoint::Claimed);
+    t1.join();
+    ASSERT_TRUE(parked) << "k1's call made no chunk for its retry";
+    ASSERT_TRUE(second) << "k2 did not take the idle chunk";
+    ASSERT_TRUE(a1.bytes.empty()) << "k1's retry was not refused for credit";
+    ASSERT_TRUE(a1.refused.waits());
+    // The loser, outside the frame root's pool: the memory it needs is the unclaimed chunk's.
+    auto lo = f.d().allocate(f.d().residentBudget(), 512 * KiB, "loser");
+    ASSERT_EQ(lo->state(), RangeState::Refused) << "the loser was made beside the unclaimed chunk";
+    ASSERT_TRUE(lo->refused().waits()) << lo->refusal();
+    std::atomic<int> called{0};
+    f.d().residentBudget().whenRoom(lo->refused().ticket(), [&] { ++called; });
+    EXPECT_EQ(called.load(), 0) << "the loser was called before the unclaimed chunk's free";
+    f.d().reclaim();  // the pressure trim: the unclaimed chunk freed (speculative)
+    EXPECT_EQ(called.load(), 1) << "the loser was not called when the unclaimed chunk's free was acknowledged (no "
+                                   "Device wake: the chunk went idle and its exit counted nothing speculative)";
+    auto again = f.d().allocate(f.d().residentBudget(), 512 * KiB, "loser");
+    EXPECT_EQ(again->state(), RangeState::Allocated) << again->refusal();
+    ah.frame->release();
+    F->release();
+}
+
 // R2: a device waiter whose wait becomes a pool refusal is called, so its retry batches. A 2 MiB root, a resident
 // allocation live, the device capped at its live bytes: a 2 MiB readback request is refused by the device. The mark is
 // spent by a reclaim, the cap lifted, and a 2 MiB scratch frame admitted and released before the ticket registers (its
