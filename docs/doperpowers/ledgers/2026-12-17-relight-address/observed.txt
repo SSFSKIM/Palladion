@@ -1,0 +1,21 @@
+f266a6ef3b82664252f68d3ae48e7c905433dc4f
+free_KiB=195589572 available_KiB=61821360 load=1.20
+free_KiB=195586724 available_KiB=61041664 load=1.20
+guard and late tie OK
+width 320
+raw 217171 program 217194 extra 23 pixels 57600 maxOps 38 checked 101583
+factorBytes raw 8278956 direct 4804680 address 5672996 peakCopy 13083636 peakAddress 9608532
+rounds 10766 sector64 direct 255197 index 166126 captureFace 224142 captureLocal 253001
+cap 217171 refused 1 planBytes 1329484 peak 9608440
+cap 217384 refused 0 planBytes 1330336 peak 9609292
+cap 220565 refused 0 planBytes 1343060 peak 9622016
+cap 434342 refused 0 planBytes 2198168 peak 10477124
+width 1920
+raw 4748874 program 4750816 extra 1942 pixels 2073600 maxOps 34 checked 3642984
+factorBytes raw 187548264 direct 111605120 address 130569544 peakCopy 299153384 peakAddress 223140328
+rounds 221424 sector64 direct 5178468 index 2746333 captureFace 4411150 captureLocal 5104794
+cap 4748874 refused 1 planBytes 35584296 peak 223132560
+cap 4753512 refused 0 planBytes 35602848 peak 223151112
+cap 4823076 refused 0 planBytes 35881104 peak 223429368
+cap 9497748 refused 0 planBytes 54579792 peak 242128056
+OK

@@ -3,9 +3,41 @@
 The [forward-stream test](../2026-12-17-relight-order/README.md)
 saved retained bytes, but materialized the reordered factors beside
 the raw ones. Can we trade one indirection at replay for a smaller
-publication peak? Private [CPU address model](address.cpp), f266a6ef3.
+publication peak? **Yes, at the cost of more retained data and
+additional gathers on every edit.** Private [CPU address model](address.cpp),
+[observations](observed.txt) at f266a6ef3.
 From a permitted Linux checkout:
 `bash docs/doperpowers/ledgers/2026-12-17-relight-address/run.sh`.
+
+## Results
+
+Both sizes reproduced the prior operation and hit counts exactly.
+The address plan matched 101,583 and 3,642,984 nonempty pixel-edits
+respectively. The four-slot negative control refused its second
+pixel without losing the original tag or shading values. Five slots
+admitted both pixels including the inversion and late winner change.
+
+| f0 | raw | peak copied / addresses | warm copied / addresses | copied sector visits | addresses + face / local gathers |
+|---|---:|---:|---:|---:|---:|
+| 320 | 8.28 MB | 13.08 / 9.61 MB | 4.80 / 5.67 MB | 255,197 | 390,268 / 419,127 |
+| 1920 | 187.55 MB | 299.15 / 223.14 MB | 111.61 / 130.57 MB | 5,178,468 | 7,157,483 / 7,851,127 |
+
+An interesting admission boundary: a raw capture plus its existing
+half4 array costs raw+8N. A separate address program fits **within
+those bytes** when H+4M≤8N, or N≥2×pixels+(M−N). Both poses pass
+that test; 1920 has only 2,398,928 B to spare. A compiler's private
+scratch, simultaneous final colours, additional reservations or a
+sparse scene could erase that margin. Even a perfect hit-count
+forecast alone failed: exactly N slots miss by 23 and 1,942. Adding
+1/1024 rounded up fit these two, not the 4096 adversary in the
+preceding test. Treat it as speculation, never an upper bound.
+
+For repeated edits, test the **copied** stream first if its capture
+fits. The two locality models both favored it and the address form
+has an extra dependent read. Keep addresses as a separate admission
+option. Where neither fits, preserve the raw sort rather than losing
+the whole capture. These are work and storage results, not a hardware
+comparison, and the precomputation may not repay a single edit.
 
 ## Representation and fallbacks
 
