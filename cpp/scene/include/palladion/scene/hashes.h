@@ -53,7 +53,7 @@ inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group
 /// for the encoder). The contract's one value; the `group` arguments below exist to measure
 /// others and are never given in a description.
 inline constexpr std::size_t kLeafGroup = 512;
-static_assert(kLeafGroup * sizeof(Hash) == Encoder::kPiece);
+static_assert(kLeafGroup * sizeof(Hash) == 16 * BLAKE3_CHUNK_LEN, "a group's leaves are BLAKE3's widest SIMD batch");
 
 /// The number of groups of a list of `leaves`.
 constexpr std::size_t leaf_groups(std::size_t leaves, std::size_t group = kLeafGroup) {
@@ -67,6 +67,13 @@ Hash leaf_group_hash(std::size_t first, std::size_t count, LeafAt&& leaf, Bytes*
   Encoder e(kLeafGroupDomain, preimage);
   e.u64(count);
   for (std::size_t i = first; i < first + count; ++i) e.hash(leaf(i));
+  return e.done();
+}
+
+/// The same hash over leaves held together, as one part (the Encoder hands it to BLAKE3 whole).
+inline Hash leaf_group_hash(std::span<const Hash> leaves, Bytes* preimage = nullptr) {
+  Encoder e(kLeafGroupDomain, preimage);
+  e.u64(leaves.size()).hashes(leaves);
   return e.done();
 }
 
