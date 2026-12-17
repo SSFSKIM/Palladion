@@ -1247,29 +1247,76 @@ def test_a_visit_split_over_two_builder_calls_publishes_nothing(pld_ir, monkeypa
                              r"ran in the builder's call \d+, and the stream's visit \d+ is one `Mobject.update`")
 
 
-def test_the_ledgers_hooks_change_no_value_and_no_package_byte(pld_ir, monkeypatch):
-    """With the ledger's hooks exercised (a step's fresh read memo, the journal's operation log) and without them
-    (both inert, and the ledger's checks off), a served scene's samples and its package's bytes are the same."""
+def test_the_capture_runs_only_under_its_switch_and_changes_no_value_or_package_byte(pld_ir, monkeypatch):
+    """`ledger.self_check` off, as a build runs: no receipt, no step hook, no fresh read memo, no journal log, no
+    serving log; on, as the suite runs: all of them. A served scene's samples (its stream digest included), served
+    values and package bytes are the same either way."""
     from palladion.animation import callform, running
 
-    def run():
-        s = _two_readers()[0]
-        with bake.forced(s):
-            samples = bake.record(s)
+    seen = {"receipts": 0, "steps": 0, "fresh": 0, "logged": 0}
+    real_init, real_step = ledger.Receipts.__init__, bake._Loop._step
+    real_fresh, real_log = running.ConcreteReads.fresh, callform.Call.log_write
+
+    def init(self, *a, **k):
+        seen["receipts"] += 1
+        real_init(self, *a, **k)
+
+    def step(self, *a, **k):
+        seen["steps"] += 1
+        return real_step(self, *a, **k)
+
+    def fresh(self):
+        seen["fresh"] += 1
+        return real_fresh(self)
+
+    def log_write(self, h, prop):
+        seen["logged"] += self.log is not None
+        return real_log(self, h, prop)
+
+    monkeypatch.setattr(ledger.Receipts, "__init__", init)
+    monkeypatch.setattr(bake._Loop, "_step", step)
+    monkeypatch.setattr(running.ConcreteReads, "fresh", fresh)
+    monkeypatch.setattr(callform.Call, "log_write", log_write)
+
+    def run(on):
+        monkeypatch.setattr(ledger, "_SELF_CHECK", on)
+        for k in seen:
+            seen[k] = 0
+        s, w = _two_readers()[0], []
+        real_working = bake._Working.__init__
+
+        def working(self, *a, **k):
+            real_working(self, *a, **k)
+            w.append(self)
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(bake._Working, "__init__", working)
+            with bake.forced(s):
+                samples = bake.record(s)
         bake.provide(s, samples)
         with bake.forced(s):
-            return samples, s.to_wire()
+            return samples, s.to_wire(), dict(seen), sum(len(x.served_by) for x in w)
 
-    with_hooks = run()
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(running.ConcreteReads, "fresh", lambda self: None)
-        mp.setattr(callform.Call, "log_write", lambda self, h, prop: None)
-        for name in ("check", "reconcile"):
-            mp.setattr(ledger.Receipts, name, lambda self, *a, **k: None)
-        mp.setattr(ledger.Receipts, "returned", lambda self, *a: setattr(self, "_open", []))
-        without = run()
-    assert with_hooks[0].tracks == without[0].tracks and with_hooks[0].served == without[0].served
-    assert with_hooks[1] == without[1]
+    off, on = run(False), run(True)
+    assert off[2] == {"receipts": 0, "steps": 0, "fresh": 0, "logged": 0} and off[3] == 0, off[2:]
+    assert all(on[2].values()) and on[3], on[2:]
+    assert off[0] == on[0] and off[0].stream is not None
+    assert off[1] == on[1]
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_a_fault_stops_publication_only_under_the_switch(pld_ir, monkeypatch, on):
+    """A step invoked with another `dt` than its event's: with the capture on (the suite's default) the ledger
+    refuses it; off (a build) nothing captures it, and the recording publishes: what guards a wrong frame there is
+    end to end (M3's finished-package verification, the section 5 differential against the release)."""
+    monkeypatch.setattr(ledger, "_SELF_CHECK", on)
+    done = _one_dt_zeroed(monkeypatch)
+    s = _make(FAULT_CASE)()
+    if on:
+        _refused_and_unpublished(s, r"invoked .*, and the stream's call")
+    else:
+        _forced_record(s)
+    assert done
 
 
 def test_a_wait_entry_and_its_first_frame_far_apart_in_one_frame_build(pld_ir):

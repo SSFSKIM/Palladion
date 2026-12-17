@@ -51,8 +51,32 @@ from __future__ import annotations
 
 import bisect
 import math
+import os
 import struct
 from dataclasses import dataclass, field
+
+# -- the switch: whether the per-step capture runs ------------------------------------------------------------
+
+_SELF_CHECK: bool | None = None  # a test's setting (`set_self_check`); None: the environment's
+
+
+def self_check() -> bool:
+    """Whether a bake on Manim's clock captures each step for the ledger (the step hook, the
+    receipts, each step's fresh read memo, the journal's operation log, the bindings, the serving
+    path's log, `Receipts.check`, `reconcile`, `committed`): where a consumer of the bindings is
+    active (none in M1), or under `PALLADION_SELF_CHECK=1`, read as the engine reads it
+    (`palladion/ir/self_check.h`), or as a test set it (`set_self_check`). The stream and its
+    digest, which guard a wrong frame, run in every build."""
+    if _SELF_CHECK is not None:
+        return _SELF_CHECK
+    return os.environ.get("PALLADION_SELF_CHECK") == "1"
+
+
+def set_self_check(on: bool | None) -> None:
+    """The switch as a test sets it, either way (None: the environment's again), for this
+    process only: the engine's own self-check (`PALLADION_SELF_CHECK` in a child) is not changed."""
+    global _SELF_CHECK
+    _SELF_CHECK = on
 
 DISPATCHED = "dispatched"
 LINE = "line"

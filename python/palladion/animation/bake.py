@@ -3380,7 +3380,8 @@ class _Loop:
         fam = list({id(x): x for h in p.handles for x in h.get_family()}.values())  # each object once
         self.pending = {id(x): list(pending_calls(x)) for x in fam if pending_calls(x)}
         self.made_at_line = {id(x): list(made_at_the_line(x)) for x in fam if made_at_the_line(x)}
-        if self.compiler.frame_clock == "manim":  # the stream's every call gets one receipt (`ledger`)
+        # the stream's every call gets one receipt (`ledger`), where its capture runs (`ledger.self_check`)
+        if self.compiler.frame_clock == "manim" and ledger.self_check():
             from . import calls as producer
 
             self.receipts = ledger.Receipts(producer._trace(sched))
@@ -3829,7 +3830,7 @@ class _Loop:
         tracks.sort(key=lambda t: (t.place, t.node, t.prop, t.frames))
         served = sorted(self.working.log.values(), key=lambda v: (v.frame, v.node, v.prop, v.phase, v.side))
         stream = None
-        if self.receipts is not None:
+        if self.compiler.frame_clock == "manim":  # in every build: the playback compile checks it (`_begin`)
             from . import calls as producer
 
             stream = producer._trace(p.sched).digest()
