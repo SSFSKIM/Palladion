@@ -1178,13 +1178,23 @@ class Compiler(PresenceMixin):
         the nested co-write's footprint after the checks (`_cowrite_units`). A group's own
         changes are split by the members each composes (`Change.by`, which only a group
         sets, its members' at any depth), so each member's entry is exactly the nodes its
-        changes named, from the one call the compile made."""
+        changes named, from the one call the compile made; a member that names none (a
+        morph, whose clips are its own) has an empty entry."""
         if self.frame_clock == "manim":
             return
         self.changes_of[id(x)] = {id(c.node): c.node for c in changes}
         if not isinstance(x, AnimationGroup):
             return
         split: dict[int, dict] = {}
+        stack = list(x._played())
+        while stack:  # every member the group composes, at any depth (a Succession's are its own leaves)
+            m = stack.pop()
+            if isinstance(m, Succession):
+                continue
+            if isinstance(m, AnimationGroup):
+                stack.extend(m._played())
+            else:
+                split[id(m)] = {}
         for c in changes:
             for m in c.by:
                 split.setdefault(id(m), {})[id(c.node)] = c.node

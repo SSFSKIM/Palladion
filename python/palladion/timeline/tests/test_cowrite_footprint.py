@@ -158,10 +158,11 @@ def test_rebuilding_a_group_keeps_its_record_to_each_compile(monkeypatch) -> Non
     assert all(r() is None for r in gone[:-1]), [r() is None for r in gone]
 
 
-def test_an_animation_that_asks_a_helper_group_and_compiles_another_scene_records_only_its_own(monkeypatch) -> None:
+def test_an_animation_that_asks_a_helper_group_records_only_its_own(monkeypatch) -> None:
     """The record holds only what the compile itself asked: an animation whose changes() asks
-    a helper group's changes and builds a second scene on Manim's clock leaves the outer
-    record with exactly the outer timeline's leaves."""
+    a helper group's changes, and builds a second scene beside it, leaves the outer record with
+    exactly the outer timeline's leaves. (A second compile inside the first is not one the
+    compile supports: the kernel's hand-over is one at a time.)"""
     from palladion import mobject as M
     from palladion.core import Tracker
     from palladion.rate import linear
@@ -176,8 +177,7 @@ def test_an_animation_that_asks_a_helper_group_and_compiles_another_scene_record
             other = TL.Scene(fps=10, frame_clock="manim")
             d = P.Dot()
             other.add(d)
-            other.timeline = TL.Sequential(P.FadeIn(d))
-            other.to_wire()
+            other.timeline = TL.Sequential(P.AnimationGroup(P.FadeIn(d)))
             return [Change(n, "opacity", lambda p, cur: (p,)) for n in self.subjects()]
 
     seen: list = []
