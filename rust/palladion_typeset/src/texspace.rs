@@ -219,19 +219,25 @@ fn row_skip(el: &El) -> Option<((u32, u32), f64)> {
     from.filter(|_| !open).map(|a| ((a, a + 1), 0.0))
 }
 
-/// Whether a script's base argument is a braced group that TeX sets as one box: a group
-/// (through groups that hold only a group) that is not empty and not a lone ordinary atom
-/// (TeX unpacks only that, §1186).
+/// A node's children that are neither trivia nor its own braces.
+fn solid(n: &SyntaxNode) -> Vec<El> {
+    n.children_with_tokens()
+        .filter(|c| !c.kind().is_trivia() && !matches!(c.kind(), K::TokenLBrace | K::TokenRBrace))
+        .collect()
+}
+
+/// Whether a script's base argument is a braced group that TeX sets as one box
+/// ([`boxed_group`]).
 fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
-    let solid = |n: &SyntaxNode| -> Vec<El> {
-        n.children_with_tokens()
-            .filter(|c| !c.kind().is_trivia() && !matches!(c.kind(), K::TokenLBrace | K::TokenRBrace))
-            .collect()
-    };
     let [El::Node(g)] = &solid(base)[..] else { return false };
-    if g.kind() != K::ItemCurly {
-        return false;
-    }
+    g.kind() == K::ItemCurly && boxed_group(g, sym_char)
+}
+
+/// Whether a math group `{…}` is a box in TeX: a group becomes an ordinary atom whose
+/// nucleus is its list (The TeXbook, ch. 17), which TeX sets as one box, unless the list
+/// is a lone ordinary atom without scripts, which TeX unpacks (§1186). So a group that is
+/// not empty and not that (through groups that hold only a group) is one box.
+fn boxed_group(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
     let mut inner = solid(g);
     while let [El::Node(n)] = &inner[..] {
         if n.kind() != K::ItemCurly {
@@ -256,11 +262,33 @@ fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> 
                     let name = one.to_string().trim_start_matches('\\').to_string();
                     cmd_class(&name, sym_char(&name)) != TC::Ord
                 }
+                // Inner atoms: `\left…\right`, a delimited matrix
+                K::ItemLR => true,
+                K::ItemEnv => one.as_node().is_some_and(|n| delimited_env(&env_name(n))),
                 _ => one.as_token().is_some(),
             }
         }
         _ => true,
     }
+}
+
+/// Whether a group in a math list is a bare group that TeX sets as one box
+/// ([`boxed_group`]). The braces that are all of an argument are the argument's (a
+/// command's `\frac{a}{b}`, a nucleus's, which [`boxed_nucleus`] decides, a script's
+/// `x^{2}`); a group among other items of an argument (a greedy one, `\displaystyle a{=}b`,
+/// or a nucleus with the run before it) is bare. A group holding a row or column break is
+/// a matrix cell's (`x{\\}x`), which the emitter sets otherwise.
+fn bare_group(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
+    if let Some(p) = g.parent() {
+        if p.kind() == K::ClauseArgument && solid(&p).len() == 1 {
+            return false;
+        }
+        if p.kind() == K::ItemAttachComponent {
+            return false;
+        }
+    }
+    let breaks = solid(g).iter().any(|c| matches!(c.kind(), K::ItemNewLine | K::TokenAmpersand));
+    !breaks && boxed_group(g, sym_char)
 }
 
 fn length_em(s: &str) -> f64 {
@@ -303,6 +331,11 @@ pub(crate) struct Decisions {
     /// CST offsets of braced groups that are a script's nucleus and are one box in TeX:
     /// not a lone ordinary atom (TeX unpacks only that, §1186).
     pub boxed_nucleus: HashSet<u32>,
+    /// CST offsets of math groups that are not a command's argument, a script or a
+    /// nucleus (those have their own rules) and are one box in TeX ([`boxed_group`]): an
+    /// ordinary atom to their neighbours whatever their atoms' classes (`1{,}000`,
+    /// `4{:}58`, `a{=}b`).
+    pub boxed_group: HashSet<u32>,
     /// CST offsets of relations that carry a script: TeX sets it to their right (it gives
     /// limits only to `\mathop` atoms), where Typst would set it above.
     pub script_rel: HashSet<u32>,
@@ -966,6 +999,9 @@ fn collect(
             K::ItemCurly => {
                 atoms.push(Atom::plain(start, TC::Ord));
                 if let Some(n) = c.as_node() {
+                    if bare_group(n, sym_char) {
+                        d.boxed_group.insert(start);
+                    }
                     list(n, style, d, sym_char);
                 }
             }

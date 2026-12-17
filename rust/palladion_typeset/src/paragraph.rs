@@ -769,7 +769,6 @@ mod tests {
         // LaTeX shrinks a line to fit one more word at badness 0; this font's widths, in
         // thousandths of an em, are a few hundredths of a point wider than cmr10's over
         // the line, which makes that line's badness 1 and the other choice cheaper
-        ("p002", "badness 0 against 1 at the font's width rounding"),
         ("p049", "badness 0 against 1 at the font's width rounding"),
         // a justified paragraph: LaTeX hyphenates "prop-erty" in its second pass
         ("p015", "hyphenation is not modelled"),

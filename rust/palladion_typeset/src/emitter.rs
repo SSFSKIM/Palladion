@@ -714,6 +714,11 @@ impl Converter {
         if scoped {
             f.write_str("#[")?;
         }
+        // A bare math group is one ordinary atom to its neighbours, its atoms spaced among
+        // themselves (texspace's `boxed_group`): Typst would space them from the group's
+        // neighbours by their own classes (`1{,}000`, `4{:}58`, `a{=}b`).
+        let boxed = matches!(self.mode, LaTeXMode::Math) && self.tex.boxed_group.contains(&elem.text_range().start().into());
+        let at = f.buf.len();
         // whether to add zws for empty curly group
         let mut zws = true;
         for child in elem.as_node().unwrap().children_with_tokens() {
@@ -728,6 +733,9 @@ impl Converter {
         // `{}` in a run of text, not a command's empty argument (`\~{}`)
         if matches!(self.mode, LaTeXMode::Text) && empty_group(&elem) {
             f.write_str(GROUP_BOUNDARY)?;
+        }
+        if boxed {
+            wrap_at(f, at, "class(\"normal\", ");
         }
         if matches!(self.mode, LaTeXMode::Math) {
             if zws {
@@ -850,12 +858,10 @@ impl Converter {
                 _ => false,
             }
         });
-        if boxed {
-            f.write_str("class(\"normal\", ")?;
-        }
+        let at = f.buf.len();
         self.convert(f, arg, spec)?;
         if boxed {
-            f.write_str(") ")?;
+            wrap_at(f, at, "class(\"normal\", ");
         }
         Ok(())
     }
