@@ -38,7 +38,9 @@ identity or screen-space displacement heuristic.
 * **Wide union:** OR in the eight blocks touched by each nonempty
   64×4 header in any position. The two vertical halves share a byte.
 * **Span union:** instead OR in only the blocks intersecting an
-  emitted command. Stop reading bounds once the byte is full.
+  emitted command. Skip the header's commands if the accumulated
+  byte is full on entry. Within a header stop early only if that
+  header's commands cover all sixteen 4×4 cells by themselves.
   An empty region resolves to zero for all eight halves, even if
   the complex classification changes. Neither presence test calls
   a painted but opaque region unchanged.
@@ -171,6 +173,16 @@ starts 8 and 40 have 18,199 and 18,103 exceptions, leaving just
 51,200 and 247,808 bytes of additional Scratch respectively. The
 other five still charge 384 MiB (18,365–18,748). Do not count
 two successes as a lower worst-case reservation.
+
+Directory placement matters. The CPU-built Stream assumption keeps
+the directory out of Scratch, not free. If it shared Scratch instead,
+a u16 offset index per block would add 64,800 B (65,024 B aligned),
+losing the first crossing. One u32 bit mask plus a u32 exclusive
+count per 32 blocks takes 1,013 entries, 8,104 B (8,192 B aligned).
+A marked block's compact index is that count plus the population of
+lower bits in its mask. This would leave 43,008 and 239,616 bytes
+respectively. These are layout calculations only; the probe emits
+a bitmap and does not exercise that binding.
 
 ## What it costs to find the exceptions
 
