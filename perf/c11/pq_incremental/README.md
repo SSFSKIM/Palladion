@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Mixed run state](mixed.md): prove 8×8 overlay invariance from ordered
+  strip inputs, compare cheaper presence tests and price false positives.
 - [Adjacent half changes](halves.md): how small overlay-record changes
   interact with the run test. Inter-frame only, not shutter samples.
 - [Single-buffer span sharing](spans.md): pack equal payloads once per
