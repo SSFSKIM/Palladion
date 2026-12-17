@@ -315,9 +315,8 @@ struct BuildQueries::Impl {
     }
   }
 
-  // Plan before calling any once-flag: a selected start can introduce a
-  // same-instant cycle in an otherwise valid package. Never use Walk::ensured
-  // here: that proof belongs to another evaluator's memo store.
+  // Plan ordinary seed dependencies before calling any once-flag. Never use
+  // Walk::ensured here: that proof belongs to another evaluator's memo store.
   void prepare(const std::vector<Memo>& needs) {
     struct Visit { Memo memo; bool finish; };
     std::vector<Visit> todo;
@@ -326,7 +325,7 @@ struct BuildQueries::Impl {
     };
     push(needs);
     std::map<std::tuple<Index, Index, Memo::Kind>, bool> scheduled;  // false while on the path
-    std::vector<Memo> seeds, order;
+    std::vector<Memo> order;
     while (!todo.empty()) {
       auto [m, finish] = todo.back();
       todo.pop_back();
@@ -343,14 +342,10 @@ struct BuildQueries::Impl {
         continue;
       }
       const auto& c = e.tracks[m.track].clips[m.clip];
-      if (m.kind == Memo::Kind::Start && c.store >= 0) {
-        // A StepClip takes its published sample, not a re-evaluation of its
-        // inputs. Only an unmarked zero can need its seed (available).
-        if (!source.step_samples[std::size_t(c.store)].values.empty() || !cut.leave.starts.empty()) {
-          it->second = true;
-          if (source.step_samples[std::size_t(c.store)].values.empty()) seeds.push_back(m);
-          continue;
-        }
+      // A StepClip takes its published sample, not a re-evaluation of its inputs.
+      if (m.kind == Memo::Kind::Start && c.store >= 0 && !source.step_samples[std::size_t(c.store)].values.empty()) {
+        it->second = true;
+        continue;
       }
       const auto plan = e.clip_graph->plan(m, &cut.leave);
       if (m.kind == Memo::Kind::End) available({m.track, m.clip}, plan.leave.at);
@@ -359,7 +354,6 @@ struct BuildQueries::Impl {
       push(plan.needs);
       if (plan.walk) push(plan.walk->needs);
     }
-    prepare_seeds(seeds);
     for (const auto& m : order) {
       dirty.emplace_back(m.track, m.clip);
       e.make(m);
@@ -370,7 +364,7 @@ struct BuildQueries::Impl {
     if (seeds.empty()) return;
     // Exactly the ordinary AD7 cut published at j=1. Keep only those
     // seeds, never their dependencies, even when a mixed cut names no
-    // positive starts. Recursion stops here: AD7 admits no starts.
+    // positive starts.
     const auto starts = cut.leave.starts;
     cut.leave.starts = {};
     prepare(seeds);
@@ -451,7 +445,8 @@ struct BuildQueries::Impl {
 
   // Reuse facts_through_reads' each_source, not the geometry step's
   // all-frames waits. In particular the source set of a framed box ends
-  // below its frame except for curve stretch and captured warp placement.
+  // below its frame except for curve stretch. memo_walk takes a warp's
+  // embedding placement only at its capture, never on the live box's behalf.
   // Cache the structural answer, never a particular cut's live edges.
   const Positions& dependencies(const ReadKey& r) {
     auto [it, fresh] = sources.try_emplace({r.node, r.channel, r.property, r.frame});
@@ -462,10 +457,21 @@ struct BuildQueries::Impl {
                              ? e.clip_graph->steps().position[dep] : Index(dep);
         it->second.insert(pos);
       };
-      for (const auto& src : read_sources(comp, {r.node, r.channel, r.property, r.frame})) {
+      const auto deps = read_sources(comp, {r.node, r.channel, r.property, r.frame});
+      const bool framed = r.frame != kWorldFrame && (r.channel == S::ReadChannel::AnchorBox ||
+                                                     r.channel == S::ReadChannel::PointsBox);
+      const bool stretch = framed && std::any_of(deps.begin(), deps.end(), [&](const auto& src) {
+        return !src.property && e.nodes[src.node].curve;
+      });
+      for (const auto& src : deps) {
         if (!src.property) {
           add(src.node, EvalStep::Kind::Geometry);
         } else {
+          // Parents precede children. At or above the frame only the linear
+          // part (including glyph Choice) can affect live placement. Keep
+          // the frame's own geometry properties when it is the box root.
+          if (framed && src.node <= r.frame && (src.node != r.node || places(*src.property)) &&
+              (!stretch || *src.property == S::PropertyId::Translation)) continue;
           add(src.node, EvalStep::Kind::Property, *src.property);
           if (r.channel != S::ReadChannel::Property && places(*src.property))
             add(src.node, EvalStep::Kind::Transform);
@@ -626,9 +632,16 @@ struct BuildQueries::Impl {
             auto it = expression.find(dep);
             if (it != expression.end()) {
               if (--it->second == 0) expression.erase(it);
-            } else if (graph.order[dep].kind != EvalStep::Kind::Transform) {
-              pending.insert(dep);
+              continue;
             }
+            // make_captures runs geometry with path operations disabled.
+            // Explicit expression reads of these properties still count above.
+            const auto& step = graph.order[dep];
+            if (step.kind == EvalStep::Kind::Transform) continue;
+            if (step.kind == EvalStep::Kind::Property &&
+                (step.property == S::PropertyId::TrimStart || step.property == S::PropertyId::TrimEnd ||
+                 step.property == S::PropertyId::DashOffset)) continue;
+            pending.insert(dep);
           }
           const auto& placement = dependencies({tr.node, S::ReadChannel::World, S::PropertyId::Translation,
                                                 0, warp_frame[tr.node]});

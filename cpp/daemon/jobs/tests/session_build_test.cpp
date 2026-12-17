@@ -633,7 +633,7 @@ Bytes direct_world(std::string_view variant) {
     auto& placement = *s.track(child, P::Translation).clips[0]->content.AsStepClip();
     placement.source = S::StepSource::Marked;
     placement.step.reset();
-    if (variant == "local-declared") {
+    if (variant.ends_with("-declared")) {
       auto r = std::make_unique<S::ReadT>();
       r->node = r->frame = child;
       r->channel = S::ReadChannel::PointsBox;
@@ -642,6 +642,20 @@ Bytes direct_world(std::string_view variant) {
     }
   }
   s.tween(child, P::Scale, later, et::constant({1, 1, 1}), et::constant({2, 2, 2}));
+  if (variant.starts_with("warp")) {
+    // Track 3 captures the child's frame before the marked translation.
+    // Track 4 is on an ordinary square trimmed by track 5 after the warp.
+    const auto trimmed = s.path(0, et::unit_square());
+    for (auto node : {child, trimmed}) {
+      S::WarpClipT warp;
+      warp.map = std::make_unique<S::ExprRefT>();
+      warp.map->outputs = {(s.b.param(1) + 1.0).id, (s.b.param(2) + 2.0).id};
+      S::ClipContentUnion content;
+      content.Set(std::move(warp));
+      s.clip(node, P::Geometry, move, std::move(content));
+    }
+    s.tween(trimmed, P::TrimEnd, move, et::constant({0.25}), et::constant({0.5}));
+  }
   S::NodeKindUnion k;
   S::TrackerT tracker;
   tracker.heartbeat = true;

@@ -215,3 +215,12 @@ if __name__ == "__main__":
     for variant in ("local-declared", "local"):
         case(1, 0, read_record(2, C.PointsBox, 0, 3, 2), 1, selector([b]))
         run(variant)
+    for variant in ("warp-declared", "warp"):
+        # Both translations matter to the frame-0 warp capture but not
+        # to a self-framed box at 1, before the child's sample publishes.
+        case(1, 1, read_record(2, C.PointsBox, 0, 3, 2), 2, selector(bindings=[base(0), base(1), base(3)]))
+        # TrimEnd = 3/8, halfway up the right edge after the y+2 warp.
+        trimmed = read_record(3, C.PointsBox, 0, 4)
+        case(2, 1, trimmed, 2, state="shown")
+        case(2, 1, trimmed, 2, selector(bindings=[base(4), sample(5, 0, 1)]))
+        run(variant)
