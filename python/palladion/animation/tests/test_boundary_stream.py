@@ -1833,6 +1833,52 @@ def test_a_presence_change_on_a_parallels_edge_is_its_branchs_write(pld_ir, exec
         assert executed["receipts"] is None
 
 
+def _invisible_fade_in_in_parallel():
+    """A dot authored invisible (`visible = False`) faded in beside an unrelated shift of a square in a Parallel, so
+    its introduction sits on the Parallel's start (`listpresence._together`): the presence write there holds 0, as
+    its removal would. A reader of the dot's `visible` on another dot, at every call; then a half-second wait."""
+    from palladion.rate import linear
+    from palladion.timeline import Parallel
+
+    dot, m, sq = P.Dot(), P.Dot(), P.Square()
+    dot.node.key, m.node.key, sq.node.key = "dot", "m", "sq"
+    dot.visible = False
+    seen = []
+
+    def look(mob, dt):
+        on = bool(dot.visible)
+        seen.append(on)
+        mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    body = Parallel(P.FadeIn(dot, run_time=1.0, rate_func=linear),
+                    sq.animate(run_time=1.0, rate_func=linear).shift(np.array([1.0, 0.0, 0.0])))
+    return _manim_scene(m, sq, timeline=Sequential(body, Wait(0.5)), fps=10), seen, dot
+
+
+@pytest.mark.parametrize("on", [False, True], ids=["switch off", "switch on"])
+def test_a_presence_write_on_a_node_authored_invisible_is_bound_by_its_recorded_direction(pld_ir, executed,
+                                                                                        monkeypatch, on):
+    """The introduction of a dot authored invisible, on its Parallel's start: the write holds 0, as a removal would,
+    so its direction is the compile's record of the write (`presence_written`), never its value. Every read of the dot's
+    `visible` is bound to the fade-in's set-up, the producer's event that puts it on (its serial), and agrees with the
+    frame served; the scene builds with the switch on as off (round 5 review, finding 2)."""
+    monkeypatch.setattr(ledger, "_SELF_CHECK", on)
+    s, seen, dot = _invisible_fade_in_in_parallel()
+    _forced_record(s)
+    assert seen and not any(seen), seen
+    if not on:
+        assert executed["receipts"] is None
+        return
+    bound = [b for r in executed["receipts"].out for b in r.bindings if b.prop == "visible" and b.node is dot.node]
+    assert bound
+    bad = [b.text() for b in bound if not b.agrees or b.unmapped]
+    assert not bad, "\n".join(bad)
+    setup = next(e for e in executed["trace"].events if e.kind == CL.SETUP and type(e.anim).__name__ == "FadeIn")
+    assert {(b.bound.absolute.kind, b.bound.absolute.serial, b.bound.absolute.event) for b in bound} == \
+        {(ledger.ZERO, setup.serial, "setup")}
+
+
 def _presence_written(monkeypatch, scene) -> dict:
     """`scene` compiled with a `presence_written` dict put on its compiler before presence runs, as the bake puts one
     under the capture: the dict and `presence_merged` as the wire was written, and for each written step its node's

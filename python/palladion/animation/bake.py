@@ -232,18 +232,25 @@ class _Compiled:
         self._clips: dict = {}  # (id(node), prop) -> [(frames, or the refusal of a clip not placed, clip, origin)]
         # id(clip) -> the timeline item whose write it is (`_clip_item`), or None; taken under the ledger's capture
         self._items: dict = {}
+        # id(clip) -> whether a presence write puts its node on, as the compile recorded the write
+        # (`presence_written`, under the ledger's capture): its value does not show it for a node authored invisible
+        self._on: dict = {}
         self._facts: dict = {}
         self._animated: set = set()
         self.placed = compiler is not None  # a compile that never reached the bake's emit (no bake) places none
         if compiler is None:
             return
         named = ledger.self_check()  # each clip's writer is read only by the ledger's bindings, under its capture
+        written = compiler.__dict__.get("presence_written") or {}  # put there under the capture (`_begin`)
         for n in self.order:
             for c in n.clips():
                 frames, origin = _placed(compiler, core, c, n)
                 self._clips.setdefault((id(n), c.prop.name), []).append((frames, c, origin))
                 if named:
                     self._items[id(c)] = _clip_item(compiler, core, c, n)
+                w = written.get(id(c.interval))
+                if w is not None and w[0] is c.interval:
+                    self._on[id(c)] = bool(w[1].value)
         for (nid, prop), clips in self._clips.items():
             n = self._nodes[nid]
             clips[:] = [(frames, _merged(compiler, core, c, n, frames), origin) for frames, c, origin in clips]
@@ -277,6 +284,11 @@ class _Compiled:
     def knows(self, clip) -> bool:
         """Whether `clip` is one of the completed compile's (`item` its whole answer, None included)."""
         return isinstance(clip, _Merged) or id(clip) in self._items
+
+    def puts_on(self, clip):
+        """Whether `clip`, a presence write the compile recorded, puts its node on; None for any
+        other clip, or a merged write (`_Merged.folded` carries each of its writes')."""
+        return self._on.get(id(clip))
 
     def parent(self, node):
         """`node`'s parent in the tree the compile emits (presence and the camera's view group may
@@ -1186,6 +1198,8 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     scene = compiler.s
     plain = getattr(_PLAIN, "scene", None) is scene
     recording = not plain and getattr(_RECORDING, "scene", None) is scene
+    if manim and plain and ledger.self_check():  # each presence write's direction, for the bindings (`_Compiled`)
+        compiler.__dict__["presence_written"] = {}
     samples = None if recording or plain else _SAMPLES.pop(scene, None)
     if samples is not None:
         _played(scene, samples)
@@ -3015,6 +3029,11 @@ class _Working:
         self.reads.setdefault(key, (node, prop, self.frame, self.reader, reach.keys))
         return got
 
+    def puts_on(self, clip):
+        """Whether presence write `clip` puts its node on, as the completed compile recorded it
+        (`_Compiled.puts_on`); None where unknown."""
+        return self.compiled.puts_on(clip) if self.compiled is not None else None
+
     def item_of(self, clip):
         """The timeline item whose write `clip` is: the completed compile's (`_Compiled.item`, None
         included: a write it knows no one writer of) for a clip of its facts, else this compile's
@@ -3409,7 +3428,8 @@ class _Loop:
             from . import calls as producer
 
             self.receipts = ledger.Receipts(producer._trace(sched))
-            self.working.bindings = ledger.Bindings(producer._trace(sched), self.working.item_of)
+            self.working.bindings = ledger.Bindings(producer._trace(sched), self.working.item_of,
+                                                    self.working.puts_on)
             for rec in producer._trace(sched).uncovered:  # passed over by `_refuse_unkeyed`: made at the line
                 self.receipts.line_record(rec)
             self.receipts.completed_at_line((n, x, f) for x in fam for n, f in made_at_the_line(x))

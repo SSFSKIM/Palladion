@@ -612,20 +612,6 @@ class TrackBinding:
         return self.absolute.text() + "".join(f" plus {b.text()}" for _, b in self.added)
 
 
-def _puts_on(clip) -> bool | None:
-    """Whether a presence write (a step holding one value, `bake._held_constant`) puts its node on:
-    its first component above one half; None where that is not a number."""
-    v = getattr(clip, "end", None)
-    for _ in range(3):
-        if isinstance(v, (bool, int, float)):
-            return float(v) > 0.5
-        try:
-            v = v[0]
-        except (TypeError, IndexError, KeyError):
-            return None
-    return None
-
-
 def _clip_name(c) -> str:
     prop = getattr(getattr(c, "prop", None), "name", None)
     return f"the {getattr(c, 'kind', 'clip')} clip of {prop}" if prop else "a clip"
@@ -635,12 +621,16 @@ class Bindings:
     """The executed versions of one stream (`calls._Trace`: its events and the places of what its
     plays built). `item_of(clip)` names the timeline item whose write a clip is (`bake`'s: for a
     clip over a group's interval, the member the compile recorded writing it), None where none is
-    known or the build merged several writes into it."""
+    known or the build merged several writes into it. `puts_on(clip)` says whether a presence write
+    puts its node on, as the compile recorded the write (`bake._Compiled.puts_on`), None where it
+    is not known: never read off the clip's value, which holds 0 both ways for a node authored
+    invisible."""
 
-    def __init__(self, trace, item_of):
+    def __init__(self, trace, item_of, puts_on=None):
         from . import calls as C
 
         self.item_of = item_of
+        self.puts_on = puts_on if puts_on is not None else (lambda clip: None)
         self.places = getattr(trace, "places", {})
         # (id(a play's item), "begin" or "end") -> each of its branches' edits of the scene's list (`calls._Loop.edits`)
         self.edits = getattr(trace, "edits", None) or {}
@@ -755,7 +745,7 @@ class Bindings:
             return Binding(END if end else LEAF, clip, item, e.item, e.path,
                            1.0 if e.kind == "finish" else 0.0 if e.kind == "begin" else e.alpha,
                            e.frame, e.serial, e.kind)
-        e, item = self._zero_event(item, origin, node, _puts_on(clip))
+        e, item = self._zero_event(item, origin, node, self.puts_on(clip))
         if e is None:
             return Binding(UNMAPPED, clip)
         if e.serial >= serial:
