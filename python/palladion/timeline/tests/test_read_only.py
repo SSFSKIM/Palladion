@@ -169,9 +169,11 @@ def test_a_foreign_suspension_writes_no_hold_on_a_read_only_follower() -> None:
     from .wiremodel import Model
 
     lead, m, other = square(at=(3.0, 0.0)), square(), square(at=(-3.0, 0.0))
-    m.always.next_to(lead, C.UP)  # the morph follows; then only its owner writes it
+    m.always.set_opacity(lead.live.get_fill_opacity())  # the morph follows; then only its owner writes it
     m.node.key, other.node.key = "m", "other"
-    owner = Owns(m, key="own")
+    # the owner moves it right by 2 (as `Owns`), as `.animate`, which the copies' rule admits over a follower
+    owner = m.animate(key="own").shift(C.RIGHT * 2)
+    read_only(m, owner=owner, why=WHY)
     s = TL.Scene(fps=10)
     s.add(lead, m, other)
 
@@ -185,6 +187,22 @@ def test_a_foreign_suspension_writes_no_hold_on_a_read_only_follower() -> None:
     s.timeline = TL.Sequential(owner, Other(other, key="fade"))
     model = Model(s.to_wire())
     assert len(model.clips(model.node("m"), fb.PropertyId.Translation)) == 1  # the owner's, no hold
+    # nor on what the follow writes: only the owner's own hold over its play, released at its end
+    assert [(c.interval, c.release) for c in model.clips(model.node("m"), fb.PropertyId.FillOpacity)] == [(0, True)]
+
+
+def test_an_authors_owner_of_a_follower_is_refused() -> None:
+    """`Owns`, an author's subclass of the timeline's Animation, on a follower: refused by name by the
+    copies' rule (`PLAY_COPIES_UNMODELLED`), which takes no author's class for a built-in one."""
+    lead, m = square(at=(3.0, 0.0)), square()
+    m.always.next_to(lead, C.UP)
+    s = TL.Scene(fps=10)
+    s.add(lead, m)
+    s.timeline = TL.Sequential(Owns(m, key="own"))
+    with pytest.raises(DiagnosticError) as got:
+        s.to_wire()
+    assert got.value.code == "PLAY_COPIES_UNMODELLED"
+    assert "Owns is an author's subclass of Animation" in str(got.value)
 
 
 def test_animate_keeps_attribute_errors_for_names_that_are_not_methods() -> None:

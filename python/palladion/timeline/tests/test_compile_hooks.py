@@ -104,8 +104,41 @@ def test_may_change_during_sees_an_ancestor_and_a_followed_transform() -> None:
     s.timeline = TL.Parallel(probe, Fade(owner))  # the owner's node draws a's
     s.to_wire()
     assert probe.answer is True
-    assert _probe(lambda p, a, b: TL.Sequential(p), follows=True) is True
+    assert _probe_follower() is True
     assert _probe(lambda p, a, b: TL.Sequential(p)) is False
+
+
+def _probe_follower() -> bool:
+    """`may_change_during` of a following path, asked from the `_plan` of a play the copies' rule
+    admits over a follower (`.animate` writing its stroke, the follow its translation): the
+    answer `Probe` gives for its own subject."""
+    a, b = path("a"), path("b")
+    a.always.next_to(b, UP)  # a's translation follows an expression
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    play = a.animate.set_stroke(width=2)
+    seen = {}
+    plan = play._plan
+
+    def probed(compiler):
+        seen["answer"] = compiler.may_change_during(a.node, play)
+        return plan(compiler)
+
+    play._plan = probed
+    s.timeline = TL.Sequential(play)
+    s.to_wire()
+    return seen["answer"]
+
+
+def test_an_authors_probe_of_a_follower_is_refused() -> None:
+    """`Probe`, an author's subclass of the timeline's Animation, on a follower: refused by name by
+    the copies' rule (`PLAY_COPIES_UNMODELLED`), which takes no author's class for a built-in one."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError) as got:
+        _probe(lambda p, a, b: TL.Sequential(p), follows=True)
+    assert got.value.code == "PLAY_COPIES_UNMODELLED"
+    assert "Probe is an author's subclass of Animation" in str(got.value)
 
 
 class TrimTo(Animation):

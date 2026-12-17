@@ -165,19 +165,45 @@ def test_a_property_the_animation_does_not_write_is_held_over_the_play(pld_ir, g
     near(got, {10: held, 20: follows[20] if group is TL.Parallel else held, 30: follows[30]})
 
 
+def _unsuspending_shift(a):
+    """`.animate` told not to suspend, writing the translation `a`'s follow writes (down 2) and its fill
+    opacity, which follows nothing: an exact class the copies' rule admits so (`copies.NON_SUSPENDING`)."""
+    return a.animate(suspend_mobject_updating=False).shift(C.DOWN * 2).set_opacity(0.5)
+
+
 def test_an_animation_that_does_not_suspend_updating_writes_no_release() -> None:
+    assert Animation.suspend_mobject_updating is True and TL.AnimationGroup.suspend_mobject_updating is True
+    a, b = pair()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    # writes only its fill opacity, which follows nothing; the followed translation takes no release
+    s.timeline = TL.Sequential(a.animate(suspend_mobject_updating=False).set_opacity(0.5))
+    assert releases(s, a, P.Translation) == [] and releases(s, a, P.FillOpacity) == [False]
+
+
+def _refused_as_unplaced(scene, cls: str) -> None:
+    """An author's subclass of the timeline's Animation drawing a follower: refused by name, by the
+    copies' rule (`PLAY_COPIES_UNMODELLED`), which takes no author's class for a built-in one."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError) as got:
+        scene.to_wire()
+    assert got.value.code == "PLAY_COPIES_UNMODELLED", str(got.value)
+    assert f"{cls} is an author's subclass of Animation" in str(got.value)
+
+
+def test_an_authors_animation_that_does_not_suspend_a_follower_is_refused() -> None:
     class Follow(Animation):
         suspend_mobject_updating = False  # as Manim's UpdateFromFunc, ChangingDecimal, MoveAlongPath
 
         def changes(self):
             return [Change(n, "opacity", lambda p, cur: (p,)) for n in self.subjects()]
 
-    assert Animation.suspend_mobject_updating is True and TL.AnimationGroup.suspend_mobject_updating is True
     a, b = pair()
     s = TL.Scene(fps=30)
     s.add(a, b)
     s.timeline = TL.Sequential(Follow(a))
-    assert releases(s, a, P.Translation) == [] and releases(s, a, P.Opacity) == [False]
+    _refused_as_unplaced(s, "Follow")
 
 
 def test_animate_takes_the_release_s_suspend_mobject_updating() -> None:
@@ -224,11 +250,19 @@ def test_an_animation_that_does_not_suspend_updating_writes_no_clip_on_a_followe
     a, b = pair()
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = TL.Sequential(keyed(_Unsuspending(a, (0.0, -2.0, 0.0)), "u"),
+    s.timeline = TL.Sequential(keyed(_unsuspending_shift(a), "u"),
                                keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b1"))
-    assert releases(s, a, P.Translation) == [] and releases(s, a, P.Opacity) == [False]
+    assert releases(s, a, P.Translation) == [] and releases(s, a, P.FillOpacity) == [False]
     got = centres(pld_ir, s, a, b, (15, 45, 60), "u", "b1")
     near(got, {15: (3.5, 1.75), 45: (4.0, 1.75), 60: (4.5, 1.75)})  # above b throughout
+
+
+def test_an_authors_unsuspending_animation_of_a_followed_property_is_refused() -> None:
+    a, b = pair()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(keyed(_Unsuspending(a, (0.0, -2.0, 0.0)), "u"))
+    _refused_as_unplaced(s, "_Unsuspending")
 
 
 def test_whether_a_property_follows_is_decided_for_the_whole_property() -> None:
@@ -305,12 +339,16 @@ def test_a_frozen_visibility_predicate_leaves_presence_live(pld_ir) -> None:
     assert [len(pld_ir.entities(f)) for f in (15, 29, 30, 45)] == [2, 2, 0, 0]
 
 
-def test_a_brief_animation_that_may_take_a_frame_keeps_its_released_clip() -> None:
+def test_a_brief_animation_that_may_take_a_frame_of_a_follower_is_refused_on_its_copies() -> None:
+    """A play of one frame is asked as any other (C3 V5's copies rule): a 0.025 s shift of the
+    follower writes the place its target's copy follows, so it is refused by name; no admitted form
+    writes a released clip of a followed property within one frame. One no frame shows builds, and
+    writes no clip."""
     a, b = pair()
     s = TL.Scene(fps=30)
     s.add(a, b)
     s.timeline = TL.Sequential(a.animate(run_time=0.025).shift(C.LEFT))
-    assert releases(s, a, P.Translation) == [True]
+    assert "itself writes" in refused_on_copies(s)
     s.timeline = TL.Sequential(a.animate(run_time=0.01).shift(C.LEFT))
     assert releases(s, a, P.Translation) == []
 
