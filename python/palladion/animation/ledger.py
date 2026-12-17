@@ -12,8 +12,9 @@ Under `Scene(frame_clock="manim")` every call the producer records gets exactly 
 - **at the line**, when the script's line made it before the timeline (`updaters._call_now`), so
   the loop does not.
 
-A visit's return carries its reads (what the working values served it, `bake._Working.log`)
-and its effects (each written key and value). Each write's disposition is then settled against
+Each step's receipt carries its reads (what the working values served it, `bake._Working.log`,
+each read the step's own though the log holds a value once) and its effects (each key it
+changed, with the value). Each write's disposition is then settled against
 the frame's emitted value (`bake._Loop.history`, what the samples are cut from): **emitted**,
 the frame's last write of its key, equal bit for bit to the frame's value; or **superseded**, by
 the later receipt of that frame that writes the key again.
@@ -45,9 +46,11 @@ class Receipt:
     `DISPATCHED` or `LINE`; `frame`, `phase`, `side`, `bound` (the handle or `CopyRef`), `key`
     (its run's entry), `dt`, `visit` (its visit's serial); `entries`, its run's (`Run.entries`);
     `ran`, the updater object the builder's step for it ran (None: no step ran for it);
-    `returned`, whether that step returned (a call at the line: made there); `reads`, `bindings` (each served read's, `Bound`) and `writes`, the visit's, on
-    the visit's last receipt only (`(id(node), prop) -> (node, components)` for writes);
-    `disposition`, each write's."""
+    `returned`, whether that step returned (a call at the line: made there); `reads`, the
+    values served to its step (`bake.Served`), `bindings`, each served read's (`Bound`), and
+    `writes`, what its step changed (`(id(node), prop) -> (node, components)`: the value the
+    visit wrote where its step changed the key last, else what its step gave, which a later
+    step's write supersedes); `disposition`, each write's."""
 
     serial: int
     kind: str
@@ -62,7 +65,7 @@ class Receipt:
     entries: tuple = ()
     ran: object = None
     reads: list = field(default_factory=list)
-    bindings: list = field(default_factory=list)  # the visit's served reads' bindings (`Bound`)
+    bindings: list = field(default_factory=list)  # its step's served reads' bindings (`Bound`)
     writes: dict = field(default_factory=dict)
     disposition: dict = field(default_factory=dict)  # (id(node), prop) -> "emitted" or ("superseded", serial)
 
@@ -127,16 +130,28 @@ class Receipts:
         if 0 < self._ran <= len(self._open):
             self._open[self._ran - 1].returned = True
 
-    def returned(self, writes: dict, reads: list, bound=()) -> None:
-        """The builder's return from the visit dispatched last, with what it read (and each served
-        read's bindings) and wrote, on the receipt of the last step it ran."""
+    def returned(self, writes: dict, changes=None) -> None:
+        """The builder's return from the visit dispatched last, with what it wrote (`(id(node), prop)
+        -> (node, components)`) and, for a visit of several steps, what each step run changed
+        (`changes`: per step, `(id(node), prop) -> what it then gave`, `bake.Builder.step_changes`).
+        A written value is the receipt's of the last step that changed it, settled against the
+        frame's value; each earlier step that changed the key carries what it gave, superseded by
+        the next step's write (`_settle`). Each step's reads and their bindings are already on its
+        receipt (`bake._Loop._in_step`)."""
         if not self._open:
             raise LedgerMismatch("internal: the bake's builder returned from a visit it was not dispatched")
-        last = self._open[max(self._ran, 1) - 1]
-        last.writes = dict(writes)
-        last.reads = list(reads)
-        last.bindings = list(bound)
+        ran = self._open[:self._ran]
         self._open = []
+        if not ran:  # no step ran for the visit (`check`: never ran)
+            return
+        if changes is None or len(changes) != len(ran):
+            ran[-1].writes.update(writes)
+            return
+        for key, (node, value) in writes.items():
+            who = [i for i, ch in enumerate(changes) if key in ch] or [len(ran) - 1]
+            for i in who[:-1]:
+                ran[i].writes[key] = (node, changes[i][key])
+            ran[who[-1]].writes[key] = (node, value)
 
     def check(self, trace, history: dict) -> None:
         """Matches the receipts to the stream (the module's docstring); raises `LedgerMismatch`."""

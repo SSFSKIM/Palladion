@@ -1460,8 +1460,10 @@ class Builder:
         self.after_step = None
         # the loop's receipts under Manim's clock (`ledger`): `step_hook(edge, fn)`, run inside the call's
         # context with "start" before each step and "end" once it returns, `fn` the updater object the
-        # step runs; None elsewhere
+        # step runs; None elsewhere. With it, `step_changes`, after a call of several steps: per step run,
+        # `(id(node), prop) -> what it then gave` (`_signatures`) for each property the step changed
         self.step_hook = None
+        self.step_changes = None
 
     def call(self, handle, steps, frame: int, place=None, at=None) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
@@ -1484,6 +1486,7 @@ class Builder:
         key = self._key(frame, place, frame if at is None else at)
         self._reasons()
         hook = self.step_hook
+        changed = self.step_changes = [] if hook is not None and len(steps) > 1 else None
         with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
             for fn, dt in steps:
                 who[0] = fn
@@ -1502,12 +1505,16 @@ class Builder:
                     _CALL.base = None
                 if len(steps) > 1:  # which step made each value, for the refusals that name it
                     now = _signatures(call)
+                    mine = {}
                     for key, sig in now.items():
                         was = seen.get(key)
                         for k, x in enumerate(sig):
                             if was is None or len(was) != len(sig) or was[k] != x:
                                 made[(key, k)] = made[key] = fn
+                                mine[key] = sig
                     seen = now
+                    if changed is not None:
+                        changed.append(mine)
                 if hook is not None:
                     hook("end", fn)
             changes = _lowered(call)  # within the source's lifetime: an owner's frame is read as it serves it
@@ -2699,6 +2706,11 @@ class _Working:
         self.serial = None
         self.bound: list = []
         self._bound_at: set = set()
+        # the running step's own (`ledger.Receipt`: its phase, its served reads, its reads' bindings), set
+        # per step by the loop's step hook (`_Loop._step`); None outside a step
+        self.call_phase = None
+        self.call_reads = None
+        self.call_bound = None
 
     def write(self, node, prop: str, value: tuple, frame: int) -> None:
         key = (id(node), prop)
@@ -2857,8 +2869,12 @@ class _Working:
         if self.bindings is not None and self.serial is not None:
             self._bind(reach, at)
         side = "right" if at == self.frame and self.phase in (FRAME, FIRST_FRAME, WAIT_ENTRY) else "left"
-        self.log.setdefault((pos, prop, self.frame, self.phase, side),
-                            Served(pos, _node_text(node), prop, self.frame, self.phase, side, at, got))
+        place = (pos, prop, self.frame, self.phase, side)
+        served = self.log.get(place)
+        if served is None:
+            served = self.log[place] = Served(pos, _node_text(node), prop, self.frame, self.phase, side, at, got)
+        if self.call_reads is not None and not any(x is served for x in self.call_reads):
+            self.call_reads.append(served)  # the step's own, though another step's read logged the value once
         self.reads.setdefault(key, (node, prop, self.frame, self.reader, reach.keys))
         return got
 
@@ -2880,9 +2896,11 @@ class _Working:
                 continue
             self._bound_at.add(mark)
             clips = self._fact(n, p).clips
-            self.bound.append(ledger.Bound(self.serial, self.frame, self.phase, n, p, at,
-                                           self.bindings.of(clips, self.serial, n),
-                                           self.bindings.shown(clips, at, n)))
+            b = ledger.Bound(self.serial, self.frame, self.call_phase or self.phase, n, p, at,
+                             self.bindings.of(clips, self.serial, n), self.bindings.shown(clips, at, n))
+            self.bound.append(b)
+            if self.call_bound is not None:
+                self.call_bound.append(b)
 
     def _at(self, reach: _Reach):
         """The frame whose value at its start the running call reads, given the reach (its clips,
@@ -3377,18 +3395,17 @@ class _Loop:
             tag = "body" if isinstance(where, tuple) and where[0] == "body" else repr(where)
             if self.receipts is not None:
                 self.receipts.dispatch(group, k, run.entries)
-                served, bound = set(self.working.log), len(self.working.bound)
-                self.working.serial = c.serial
                 self.builder.step_hook = self._step
             try:
                 writes = self.builder.call(run.handle, steps, k,
                                            self.place[id(run)] + (tuple(repr(g.key) for g in group), tag),
                                            k - self.frames[index[id(run)]][0])
             finally:
-                self.builder.step_hook = None
+                if self.receipts is not None:
+                    self.builder.step_hook = None
+                    self._in_step(None)
             if self.receipts is not None:
-                self.receipts.returned(writes, [v for key, v in self.working.log.items() if key not in served],
-                                       self.working.bound[bound:])
+                self.receipts.returned(writes, self.builder.step_changes)
             self._refuse_held(run, k)  # also where the call wrote nothing
             for key, (node, value) in writes.items():
                 fn = self.builder.origin(key)  # the updater whose step made the value
@@ -3409,11 +3426,21 @@ class _Loop:
 
     def _step(self, edge: str, fn) -> None:
         """The builder's step hook under Manim's clock: each step the builder actually runs, and
-        its return, receipted against the visit's next dispatched call (`ledger.Receipts.step`)."""
+        its return, receipted against the visit's next dispatched call (`ledger.Receipts.step`);
+        what the step reads is its receipt's (`_in_step`)."""
         if edge == "start":
-            self.receipts.step(fn)
+            self._in_step(self.receipts.step(fn))
         else:
             self.receipts.step_returned()
+
+    def _in_step(self, r) -> None:
+        """The working values' running step: receipt `r`'s event in the stream, its phase, and its
+        lists of served reads and their bindings, which each read appends to (None: no step)."""
+        w = self.working
+        if r is None:
+            w.serial = w.call_phase = w.call_reads = w.call_bound = None
+        else:
+            w.serial, w.call_phase, w.call_reads, w.call_bound = r.serial, r.phase, r.reads, r.bindings
 
     def _body_items(self, k: int) -> tuple:
         """The root child indices of the items that make calls at frame `k`'s instant (an

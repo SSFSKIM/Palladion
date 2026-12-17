@@ -690,3 +690,42 @@ def test_a_step_the_builder_skips_publishes_nothing(pld_ir, monkeypatch):
     monkeypatch.setattr(bake.Builder, "call", call)
     _refused_and_unpublished(_two_on_one(), r"never ran|ran .*, and the stream's call runs")
     assert done
+
+
+def test_each_step_carries_its_own_reads_bindings_and_writes(pld_ir, executed):
+    """A visit of two steps, `bump` (x + 1, reading nothing served) then `add` (x + t, t animated): only `add`'s receipt
+    holds the served reads and their bindings, under its own serial; `bump`'s write is superseded by `add`'s. Another
+    handle reading t on the same frame gets its reads too, though the served value is logged once."""
+    from palladion.rate import linear
+
+    x, y, t = P.ValueTracker(0.0), P.ValueTracker(0.0), P.ValueTracker(1.0)
+
+    def bump(m, dt):
+        m.increment_value(1.0)
+
+    def add(m, dt):
+        m.increment_value(t.get_value())
+
+    def also(m, dt):
+        m.increment_value(t.get_value())
+
+    x.add_updater(bump)
+    x.add_updater(add)
+    y.add_updater(also)
+    s = _manim_scene(x, y, t, timeline=Sequential(Wait(0.2), t.animate(run_time=0.2, rate_func=linear).set_value(2.0),
+                                                  Wait(0.2)))
+    _forced_record(s)
+    receipts, trace = executed["receipts"], executed["trace"]
+    fn = {rec.serial: rec.fn for rec in trace.records}
+    d = [r for r in receipts.out if r.kind == ledger.DISPATCHED]
+    key = (id(x.node), "value")
+    for r in d:
+        if fn[r.serial] is bump:
+            assert not r.reads and not r.bindings, r
+            assert key in r.writes, r
+            how = r.disposition[key]
+            assert how[0] == "superseded" and fn[how[1]] is add and how[1] > r.serial, how
+        elif r.bindings:
+            assert r.reads and all(b.serial == r.serial for b in r.bindings), r
+    served = {f: {r.frame for r in d if fn[r.serial] is f and r.reads} for f in (add, also)}
+    assert served[add] and served[add] == served[also], served
