@@ -185,10 +185,10 @@ def _current(cur):
     return cur
 
 
-# Whether Manim's frame clock admits a restoring remover with one member at every level
-# (`Compiler._check_clean_ups`): only where recorded rows of the release show no frame
-# between its end and the play's clean-up on that clock.
-_CLEAN_UP_SINGLE_ON_MANIM_CLOCK = False
+# Whether Manim's frame clock admits a restoring remover the structure ends with the play
+# (`Compiler._ends_the_play`): only where recorded rows of the release show no frame
+# between its end and the play's clean-up on that clock (`tests/parity/goldens/clean_up_single.json`).
+_CLEAN_UP_ADMITS_ON_MANIM_CLOCK = False
 
 
 class Compiler(PresenceMixin):
@@ -2768,7 +2768,7 @@ class Compiler(PresenceMixin):
     def _check_clean_ups(self) -> None:
         """Refuses, by name, a remover with a `Succession` between it and the outermost group
         whose Manim clean-up restores its object, unless the structure alone puts its end on
-        the group's (C3's structural ruling). Manim finishes a Succession's member at its
+        the play's (C3's structural ruling). Manim finishes a Succession's member at its
         hand-off and runs every member's `clean_up_from_scene` only when the play ends
         (`AnimationGroup.clean_up_from_scene`): until then the object stays in the play as the
         remover leaves it, and a later member draws it from there; this build writes the
@@ -2776,20 +2776,19 @@ class Compiler(PresenceMixin):
         picture between may differ.
         Refused where (a) the remover's class restores at clean-up (`restores.restores`: a
         closed list by class identity, a class on none taken as restoring) and the structure
-        does not admit it: admitted only where every group from it up to the outermost has
-        exactly one member (a default `Circumscribe`, alone or in one-member groups), on the
-        default clock (`_CLEAN_UP_SINGLE_ON_MANIM_CLOCK` says whether Manim's clock admits it
-        too). No frame, clock span or time decides it. Nothing is evaluated and nothing is
-        matched by subject, so a scene whose two draws agree anyway (a remover ending with the
-        group, a restore equal to the end state, an object never listed) is refused too: the
-        accepted fail-closed cost. A group with no Succession between (an AnimationGroup or
+        does not put its end on the play's (`_ends_the_play`), on the default clock
+        (`_CLEAN_UP_ADMITS_ON_MANIM_CLOCK` says whether Manim's clock admits it too). No
+        frame, clock span or time decides it. Nothing is evaluated and nothing is matched by
+        subject, so a scene whose two draws agree anyway (a remover beside a sibling that
+        ends with it, a restore equal to the end state, an object never listed) is refused
+        too: the accepted fail-closed cost. A group with no Succession between (an AnimationGroup or
         LaggedStart member ending early) is not held to it. Each leaf's path and families are
         read once per compile."""
         from .restores import restores
 
         found: dict = {}  # id(outermost group) -> (group, [(leaf, path)])
         movers: dict = {}  # id(outermost group) -> [(leaf, path)], every restoring remover in it
-        single_admits = not self._manim_clock() or _CLEAN_UP_SINGLE_ON_MANIM_CLOCK
+        admits = not self._manim_clock() or _CLEAN_UP_ADMITS_ON_MANIM_CLOCK
         for leaf in self.items:
             if not isinstance(leaf, Animation) or isinstance(leaf, AnimationGroup):
                 continue
@@ -2807,11 +2806,33 @@ class Compiler(PresenceMixin):
             movers.setdefault(id(top), []).append((leaf, path))  # the remedy moves each, Succession or not
             if not any(isinstance(g, Succession) for g, _ in path):
                 continue  # no hand-off between the remover and the play's clean-up
-            if single_admits and all(len(g.animations) == 1 for g, _ in path):
-                continue  # one member at every level: the structure puts its end on the group's
+            if admits and self._ends_the_play(path):
+                continue  # the structure puts its end on the play's
             found.setdefault(id(top), (top, []))[1].append((leaf, path))
         for key, (top, offenders) in found.items():
             raise NotImplementedError(self._clean_up_message(top, offenders, movers[key]))
+
+    def _ends_the_play(self, path) -> bool:
+        """Whether the structure alone ends the remover with the play (C3's ruling, checked
+        against Manim CE 0.20.1's `Succession.interpolate`, which hands off only when
+        `rate_func(alpha) * max_end_time` reaches the active member's end, so under linear
+        or smooth its last member ends at alpha 1, and `finish()` closes any hair at the
+        play's end): at every level of `path` (innermost first) the remover's branch is the
+        container's last member, the container having one member, or being a `Succession`
+        (a subclass included, never an AnimationGroup given lag 1) with lag_ratio exactly 1
+        and the rate function `linear` or `smooth` itself; and the outermost group is a play
+        of its own (a root child, so no sibling beside it in a Parallel)."""
+        from palladion.rate import linear, smooth
+
+        for g, k in path:
+            n = len(g.animations)
+            if k != n - 1:
+                return False
+            if n > 1 and not (isinstance(g, Succession) and g.lag_ratio == 1
+                              and (g.rate_func is linear or g.rate_func is smooth)):
+                return False
+        top = path[-1][0]
+        return any(c is top for c in self._root_children()[0])
 
     def _clean_up_message(self, top, offenders, movers) -> str:
         """The refusal of `_check_clean_ups`: the facts of the first remover (where this build
@@ -2838,7 +2859,7 @@ class Compiler(PresenceMixin):
                f"{W} is not among the animations this build knows to restore or not, so its clean-up is taken as "
                "restoring")
         facts = (f"{W} at {_line(leaf)} removes the {name} inside the {G} at {_line(top)}, and its clean-up restores "
-                 f"it ({how}). This build writes that restore at {W}'s own end; Manim writes it only at the {G}'s "
+                 f"it ({how}). This build writes that restore at {W}'s own end; Manim CE writes it only at the {G}'s "
                  "clean-up, when the play ends. Between the two, the picture may differ")
         units = []
         for x, p in movers:
