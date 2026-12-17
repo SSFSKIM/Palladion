@@ -93,7 +93,7 @@ def _built() -> dict:
 
 def test_the_default_wire_is_the_models_arms_wire_in_every_case(built) -> None:
     wires = [w for w in built.values() if w is not None]
-    assert len(wires) >= 398  # 398 cases build since the clean-up refusal's (a)-and-(b) cut (C3 V3)
+    assert len(wires) >= 397  # 397 cases build under the clean-up refusal's structural rule (C3 V3; gen0429 left)
     assert [n for n, w in built.items() if w is not None and w[1] != w[2]] == []
 
 

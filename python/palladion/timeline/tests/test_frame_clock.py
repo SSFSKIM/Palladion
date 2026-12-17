@@ -971,15 +971,19 @@ def _succession_text(R_leaf, play, N, end: str, removes: bool = False) -> str:
 def test_g3_on_a_succession_ending_in_a_remover_offers_no_wait() -> None:
     """A short Succession whose last member removes (here FadeOut under there_and_back, drawn at its end) is
     refused for its end (G3) with no Wait to append: a Wait after the remover leaves it before the last
-    member, which the admitted shapes refuse (row 5: the release keeps it removed from its hand-off on)."""
-    def members(x):
-        return P.FadeIn(P.Dot(), run_time=0.2), P.FadeOut(x, run_time=0.2, rate_func=P.there_and_back)
+    member, which the admitted shapes refuse (row 5: the release keeps it removed from its hand-off on).
+    With FadeOut the clean-up cut refuses first (its Succession is shorter than the play); G3 and row 5 are
+    held with Uncreate, a remover whose clean-up restores nothing."""
+    def members(x, cls=P.Uncreate):
+        return P.FadeIn(P.Dot(), run_time=0.2), cls(x, run_time=0.2, rate_func=P.there_and_back)
+    s, _ = _short_succession(1.0, lambda x: members(x, P.FadeOut))
+    _refused(s, re.escape("FadeOut at ") + ".*" + re.escape(" removes the Square inside the Succession at ") + ".*")
     s, _ = _short_succession(1.0, members)
-    _refused(s, _succession_text(0.4, 1.0, 30, "No Wait appended builds: it would leave FadeOut, which removes, before "
+    _refused(s, _succession_text(0.4, 1.0, 30, "No Wait appended builds: it would leave Uncreate, which removes, before "
                                                "the Succession's last member, and this build does not yet draw a "
                                                "remover inside a Succession the way the release does.", removes=True))
     s, _ = _short_succession(1.0, lambda x: (*members(x), TL.Wait(0.6)))
-    _refused(s, re.escape("FadeOut at ") + ".*" + re.escape(", member 2 of the Succession at ") + ".*" + re.escape(
+    _refused(s, re.escape("Uncreate at ") + ".*" + re.escape(", member 2 of the Succession at ") + ".*" + re.escape(
         f", is not its last member and it removes Square: under {CLOCK} this build does not yet draw a remover inside "
         "a Succession the way the release does") + ".*")
 
