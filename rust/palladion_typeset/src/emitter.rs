@@ -1766,11 +1766,12 @@ impl Converter {
         // A math alphabet's argument is a group, an ordinary atom whose characters join
         // one another but not their neighbours (TeX's sub-list; a group of one ordinary
         // character is that character), and its lowercase Greek stays in the math italic.
+        // (A braced group inside the argument is not a boundary of its own.)
         let alphabet = matches!(self.mode, LaTeXMode::Math) && MATH_ALPHABETS.contains(&name);
         let prev_greek = self.italic_greek;
         if alphabet {
             f.write_str("class(\"normal\", ")?;
-            self.italic_greek = !matches!(name, "boldsymbol" | "bm" | "pmb");
+            self.italic_greek = true;
         }
         // normal command
         write!(f, "{}", typst_name)?;
@@ -2502,11 +2503,13 @@ fn typst_sym_char_raw(name: &str) -> Option<&'static str> {
     s.get(codex::ModifierSet::from_raw_dotted(rest)).map(|(c, _)| c)
 }
 
-/// The math alphabets (fontmath.ltx, amsfonts, amsbsy): commands that set their argument
-/// in a font of their own.
+/// The math alphabets (fontmath.ltx, amsfonts): commands that set their argument in a
+/// font of their own, as a group. amsbsy's `\boldsymbol` and `\pmb` are not among them:
+/// they keep a lone symbol's class (`\math@atom`), and their bold math fonts join nothing
+/// outside them.
 const MATH_ALPHABETS: &[&str] = &[
     "mathrm", "mathbf", "mathit", "mathsf", "mathtt", "mathnormal", "mathbb", "Bbb", "mathcal",
-    "mathfrak", "mathscr", "boldsymbol", "bm", "pmb",
+    "mathfrak", "mathscr",
 ];
 
 /// The math italic character for a lowercase Greek letter (with the variants), `\partial`,

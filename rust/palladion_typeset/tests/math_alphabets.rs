@@ -84,12 +84,15 @@ fn a_character_before_one_of_its_text_font_loses_its_italic_correction() {
 
 #[test]
 fn the_next_character_joins_whatever_its_scripts() {
-    // rule 14 reads the next noad's nucleus, scripts or not: W loses its correction
-    // before f_S, P kerns with a^2
+    // rule 14 reads the next noad's nucleus, scripts or not, a digit as well as a letter:
+    // W loses its correction before f_S, P kerns with a^2, f (0.078) and V lose theirs
+    // before cmr10's digits
     assert_at(
         &[
             (r"\mathbf{W}\mathbf{f}_S", &[("W", 0.0, 0.0), ("f", 1.18888, 0.0), ("S", 1.54027, -0.15)]),
             (r"\mathrm{P}\mathrm{a}^2", &[("P", 0.0, 0.0), ("a", 0.65278, 0.0), ("2", 1.15278, 0.41289)]),
+            (r"\mathrm{f}2", &[("f", 0.0, 0.0), ("2", 0.30556, 0.0)]),
+            (r"\mathrm{V}1^2", &[("V", 0.0, 0.0), ("1", 0.75, 0.0), ("2", 1.25, 0.41289)]),
         ],
         TOL_SCRIPT,
     );

@@ -506,17 +506,24 @@ fn make_ord(
         found
     };
     // the font and glyph of the character an item starts with, when its nucleus is a
-    // character: a character, or a character with scripts (TeX's rule looks through the
-    // right one's scripts), whose frame holds the nucleus first (`layout_attachments`)
+    // character: a character, a number (its first digit), or either with scripts (TeX's
+    // rule looks through the right one's scripts), whose frame holds the nucleus first
+    // (`layout_attachments`)
     let next_char = |k: usize, fragments: &MathRun| -> Option<(FontInstance, u16)> {
         if let Some(i) = glyph_of(k, fragments) {
             let MathFragment::Glyph(g) = &fragments[i] else { return None };
             return g.single_glyph().map(|(f, id, _)| (f.clone(), id));
         }
         let MathItem::Component(comp) = &items[k] else { return None };
-        let MathKind::Scripts(scripts) = &comp.kind else { return None };
-        let MathItem::Component(base) = &scripts.base else { return None };
-        if !matches!(base.kind, MathKind::Glyph(_)) {
+        let nucleus = match &comp.kind {
+            MathKind::Number(_) => comp,
+            MathKind::Scripts(scripts) => match &scripts.base {
+                MathItem::Component(base) => base,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if !matches!(nucleus.kind, MathKind::Glyph(_) | MathKind::Number(_)) {
             return None;
         }
         let (a, b) = spans[k];
@@ -526,7 +533,8 @@ fn make_ord(
         loop {
             match frame.items().next().map(|(_, item)| item) {
                 Some(FrameItem::Group(group)) => frame = &group.frame,
-                Some(FrameItem::Text(text)) if text.glyphs.len() == 1 => {
+                // a number is one run of digits: its first is the character
+                Some(FrameItem::Text(text)) if !text.glyphs.is_empty() => {
                     return Some((text.font.clone(), text.glyphs[0].id));
                 }
                 _ => return None,
