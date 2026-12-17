@@ -350,6 +350,7 @@ class _Trace:
         self.events: list = loop.stream  # the whole stream, the records' calls among its events
         self.child_frames = loop.child_frames  # index -> first frame (positive children), and the end
         self.places = loop.places  # id(item) -> (its play's item number, its path, its leaves' items, the item)
+        self._labels = _labels(compiler, loop)  # id(object) -> its name across fresh runs of the script (`digest`)
         self.total = loop.frame
         self.frames: dict = {}
         by_handle: dict = {}
@@ -384,9 +385,12 @@ class _Trace:
         return self._ranges[id(run)]
 
     def digest(self) -> str:
-        """The stream as the bytes of its events' places (`Event`), objects by their first
-        appearance in it: two compiles of one scene that execute the same events give the same
-        digest. The bake's samples carry it, so the compile that plays them can check that it
+        """The stream as the bytes of its events' places (`Event`), objects by names that survive a
+        fresh run of the script (`_labels`: a node by its place in the trees the compile writes, an
+        animation by its place in its play, an item by its place among the compile's), else by
+        their first appearance in it: two compiles of one scene that execute the same events on
+        the same objects give the same digest, and one whose updater moved to another object does
+        not. The bake's samples carry it, so the compile that plays them can check that it
         executes what the recording executed (`bake._begin`)."""
         import hashlib
         import struct
@@ -400,7 +404,8 @@ class _Trace:
 
             if isinstance(x, CopyRef):
                 return f"copy({ref(x.play)},{ref(x.member)},{x.kind},{x.path})"
-            return f"#{seen.setdefault(id(x), len(seen))}"
+            got = self._labels.get(id(x))
+            return got if got is not None else f"#{seen.setdefault(id(x), len(seen))}"
 
         def bits(v) -> str:
             return "-" if v is None else struct.pack("<d", float(v)).hex()
@@ -429,6 +434,33 @@ class _Trace:
             if i in self.child_frames:
                 return self.child_frames[i]
         return self.total
+
+
+def _labels(compiler, loop) -> dict:
+    """`id(object) -> name` for what the stream refers to, deterministic across fresh runs of one
+    script (`_Trace.digest`): a handle (or any object with a node) by its node's index in the trees
+    the compile writes (`bake._node_index`); an animation a play built by its play and path
+    (`_Loop.places`); any other timeline item by its index among the compile's items."""
+    from .bake import _node_index
+
+    handles = list(loop.handles.values())
+    index, order = _node_index(compiler, handles)
+    out: dict = {}
+    for i, item in enumerate(list(compiler.items) + list(compiler.__dict__.get("_wrappers", ()))):
+        out.setdefault(id(item), f"item{i}")
+    for play, path, _, item in loop.places.values():
+        out[id(item)] = f"anim({play!r},{path})"
+    for n in order:
+        out[id(n)] = f"node{index[id(n)]}"
+    for h in handles:
+        n = getattr(h, "node", None)
+        if n is not None and id(n) in index:
+            out[id(h)] = f"node{index[id(n)]}"
+    for h in list(loop.keep.values()):  # every object the run touched (members, suspenders)
+        n = getattr(h, "node", None)
+        if n is not None and id(n) in index:
+            out.setdefault(id(h), f"node{index[id(n)]}")
+    return out
 
 
 # -- the release's loop, executed ------------------------------------------------------------

@@ -629,3 +629,26 @@ def test_a_read_of_a_clip_beside_another_in_a_parallel_is_bound(pld_ir, executed
     assert bound
     bad = [b.text() for b in bound if b.bound.absolute.kind == ledger.UNMAPPED or not b.agrees]
     assert not bad, "\n".join(bad)
+
+
+def test_an_updater_moved_to_another_object_before_playback_publishes_nothing(pld_ir):
+    """The digest names a handle by its node's place in the trees the compile writes, not by its first appearance: an
+    updater moved from one dot to the other between the recording and the playback (its attachment's record moved
+    whole, so every event is the same but for its receiver) is another stream."""
+    d1, d2 = P.Dot(), P.Dot()
+    d1.node.key, d2.node.key = "d1", "d2"
+    d1.add_updater(_shifting("east", (1.0, 0.0, 0.0)))
+    s = _manim_scene(d1, d2, timeline=Sequential(Wait(0.2)))
+    samples = _forced_record(s)
+    d2.__dict__[updaters._LOG] = d1.__dict__.pop(updaters._LOG)
+    bake.provide(s, samples)
+    with bake.forced(s), pytest.raises(RuntimeError, match=r"another stream of events"):
+        s.to_wire()
+
+
+def test_samples_without_a_stream_digest_publish_nothing_on_manims_clock(pld_ir):
+    s = _make(FAULT_CASE)()
+    samples = _forced_record(s)
+    bake.provide(s, dataclasses.replace(samples, stream=None))
+    with bake.forced(s), pytest.raises(RuntimeError, match=r"carry no digest"):
+        s.to_wire()

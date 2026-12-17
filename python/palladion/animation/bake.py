@@ -1128,9 +1128,13 @@ def _begin(compiler, handles, items, dos, cause) -> None:
                           "which needs two builder runs, and this compile was given no samples.") from cause
     if not manim:  # the solver's frames, whatever the order route; never a windows answer (none is read
         compiler.require_solve()  # under Manim's clock, whose frames are its arithmetic: `_frames`)
-    if manim and samples is not None and samples.stream is not None:
+    if manim and samples is not None:
         from . import calls
 
+        if samples.stream is None:
+            raise RuntimeError(f"internal: the samples given to the compile of {_stem(scene)}, a scene on Manim's "
+                               "frame clock, carry no digest of the stream the recording executed (`Samples.stream`), "
+                               "so the compile cannot check that it executes the same: nothing is published")
         if calls._trace(sched).digest() != samples.stream:  # only data crosses the runs: this compile's own run
             raise RuntimeError(f"internal: the compile of {_stem(scene)} that plays its bake's samples executes "
                                "another stream of events than the compile that recorded them (the boundary "
