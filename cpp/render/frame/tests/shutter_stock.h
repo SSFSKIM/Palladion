@@ -84,9 +84,9 @@ void survey(unsigned f, const std::vector<uint32_t>& y, const Y10Capture& cap, c
     for (double& a : x) a /= cf::exposure_scale(0);
     return agx(x);
   };
-  Change error, all, partial, none, moving, edit;
+  Change error, all, partial, none, moving, edit, midpoint;
   size_t steps = 0, exact = 0, runs = 0, varying = 0, tiny = 0, same = 0;
-  size_t full = 0, pairs = 0;
+  size_t full = 0, pairs = 0, near = 0, flat = 0, active_changes = 0;
   std::array<Input, n> in;
   std::vector<cf::Step> ts(n);
   for (size_t i = 0; i < np; ++i) {
@@ -104,12 +104,17 @@ void survey(unsigned f, const std::vector<uint32_t>& y, const Y10Capture& cap, c
       }
       held = false;
       ++varying;
+      active_changes += in[k].active && in[k-1].active;
+      double max_delta = 0;
       int distance = 0;
       for (int h = 0; h < 8; ++h) {
         const auto shift = 16 * (h % 2);
-        distance += std::abs(int(uint16_t(v[h/2] >> shift)) - int(uint16_t(prev[h/2] >> shift)));
+        const auto x = uint16_t(v[h / 2] >> shift), z = uint16_t(prev[h / 2] >> shift);
+        distance += std::abs(int(x) - int(z));
+        max_delta = std::max(max_delta, std::abs(h2d(x) - h2d(z)));
       }
       tiny += distance == 1;
+      near += max_delta <= 1. / 255;
     }
     const auto stock = cf::resolve(ts, view);
     for (size_t c = 0; c < 3; ++c) error.see(i, frame.rgba8[4 * i + c], code(stock[c]));
@@ -133,9 +138,23 @@ void survey(unsigned f, const std::vector<uint32_t>& y, const Y10Capture& cap, c
     const int g = code(stock[1]);
     all.see(i, g, code(per));
     const auto a = ts[0].overlay.a;
-    if (!held) moving.see(i, g, code(per));
-    else if (!a) none.see(i, g, code(per));
-    else if (a < 1) {
+    if (!held) {
+      moving.see(i, g, code(per));
+      const auto& ref = ts.front().samples.front();
+      bool constant = true;
+      for (const auto& t : ts)
+        for (const auto& sample : t.samples)
+          constant &= sample.a == ref.a && sample.o == ref.o && sample.L == ref.L;
+      flat += constant;
+    } else if (!a) {
+      none.see(i, g, code(per));
+      // Counterfactual only: force a midpoint boundary *without*
+      // changing the picture inputs, to isolate the effect of pooling.
+      const auto mid = ts.begin() + n / 2;
+      const double left = cf::resolve({ts.begin(), mid}, view)[1];
+      const double right = cf::resolve({mid, ts.end()}, view)[1];
+      midpoint.see(i, g, code((left + right) / 2));
+    } else if (a < 1) {
       partial.see(i, g, code(per));
       // Sensitivity only. Alter red by one adjacent half for the last
       // four steps. Never change G, alpha, the point weights or Y10.
@@ -149,12 +168,14 @@ void survey(unsigned f, const std::vector<uint32_t>& y, const Y10Capture& cap, c
   std::printf("f=%u same=%zu varying=%zu oneHalf=%zu transforms=%zu steps=%zu adjacent=%zu\n",
               f, same, varying, tiny, runs, steps, exact);
   std::printf("pairs=%zu full=%zu\n", pairs, full);
+  std::printf("near=%zu activeChanges=%zu movingWithFlatBackdrop=%zu\n", near, active_changes, flat);
   error.print("stockRGB");
   all.print("perGreen");
   none.print("noOverlayGreen");
   partial.print("heldPartialGreen");
   moving.print("movingGreen");
   edit.print("editGreen");
+  midpoint.print("forcedMidNoOverlayGreen");
   EXPECT_EQ(same + varying, np * (n - 1));
   EXPECT_GT(partial.count, 0u);
   EXPECT_GT(varying, 0u);
@@ -163,13 +184,13 @@ void survey(unsigned f, const std::vector<uint32_t>& y, const Y10Capture& cap, c
 
 TEST(StockShutter, DISABLED_W3d) {
   rhi::DeviceOptions d;
-  d.adapter = "llvmpipe";
+  d.adapter = "NVIDIA L4";
   d.validation = true;
   d.onError = [](const char* e) { ADD_FAILURE() << e; };
   auto dev = rhi::createDevice(rhi::Backend::Vulkan, d);
   ASSERT_TRUE(dev);
   ASSERT_TRUE(dev->caps().validation);
-  ASSERT_NE(dev->caps().adapter.find("llvmpipe"), std::string::npos);
+  ASSERT_NE(dev->caps().adapter.find("NVIDIA L4"), std::string::npos);
   std::printf("validated %s %s\n", dev->caps().adapter.c_str(), dev->caps().driverVersion.c_str());
   const palladion::perf::w3d::Workload w;
   auto opt = options();

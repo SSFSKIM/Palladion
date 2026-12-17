@@ -87,3 +87,11 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" opaque'
 timeout = 10
+
+# Private Y5/Y10 census on the unmodified eight-step workload. No frame artifacts.
+[[job]]
+name = "n4-shutter-stock"
+hosts = ["l4"]
+needs = ["build"]
+run = 'PLD_FRAME_GPU_BACKENDS=vulkan build/release/cpp/render/frame/pld_render_frame_gpu_test --gtest_filter=StockShutter.DISABLED_W3d --gtest_also_run_disabled_tests --gtest_fail_if_no_test_selected --gtest_print_time=0'
+timeout = 10
