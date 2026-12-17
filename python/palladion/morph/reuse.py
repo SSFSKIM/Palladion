@@ -23,7 +23,9 @@ it as made. A use is any of:
 - a live or captured read of a node of `s`'s family that an expression evaluates at a
   frame after the play (an `always` placement, a `.live` value captured for a later clip).
 
-The last two are uses only where a frame follows the play's clean-up.
+The last two are uses only where a frame follows the play's clean-up. Nothing is judged
+past the point where the scene-list model stops because Manim raises (C3's ruling): Manim
+renders no picture there to differ from.
 
 A use is admitted only where the morph is an identity for what it reaches: the two
 families have one shape (no push, no padding: Manim's alignment changes nothing), neither
@@ -69,6 +71,8 @@ def refuse(compiler, r) -> None:
     `check`."""
     kept = r.__dict__["_reuse_kept"] = []
     for x, h, role, order in _uses(compiler, r):
+        if _past_raise(compiler, r) or _past_raise(compiler, x):
+            continue  # Manim raises before this use's play: no picture of Manim's there to differ from
         if order in ("during", "unordered"):
             raise _error(compiler, r, x, h, role, order, None)
         why = _identity(compiler, r, h, held=False, use=x)
@@ -88,6 +92,8 @@ def check(compiler, r) -> None:
         if why is not None:
             raise _error(compiler, r, x, h, role, order, why)
     play = _play(compiler, r)
+    if _past_raise(compiler, play, cleanup=True):
+        return  # Manim raises at or before that play's clean-up: it draws nothing after it
     if not _observed_after(compiler, play):
         return  # no frame follows the clean-up: nothing draws or reads the source there
     for h, entry in _listed_after(compiler, r, play):
@@ -99,6 +105,25 @@ def check(compiler, r) -> None:
         why = _identity(compiler, r, h, held=True, use=read)
         if why is not None:
             raise _read_error(compiler, r, h, node, read, x, why)
+
+
+def _past_raise(compiler, item, cleanup: bool = False) -> bool:
+    """Whether `item` is past the point where Manim raises (an empty group played, a replace
+    that finds no source), as the owners' table's run of the scene-list model met it
+    (`Owners.stopped`, a `scenelist.ManimRaises` with its event; the table is made before any
+    plan): in a later root child than the raising play's, or in that root child where Manim
+    raises as it begins, or (`cleanup`, for a play's clean-up) where it raises at all. Manim
+    renders nothing from its raise on, so no picture of it there exists to differ from."""
+    from palladion.timeline import scenelist as SL
+
+    stopped = getattr(compiler.__dict__.get("_owners"), "stopped", None)
+    event = getattr(stopped, "event", None)
+    raising = getattr(getattr(event, "play", None), "item", None)
+    if not isinstance(stopped, SL.ManimRaises) or raising is None:
+        return False
+    k = compiler._child_index(compiler.root_child(raising), "the play where Manim raises")
+    i = compiler._child_index(compiler.root_child(item), "a use")
+    return i > k or (i == k and (cleanup or event.kind == "begin"))
 
 
 # -- what an item names --------------------------------------------------------------
@@ -865,8 +890,14 @@ def _error(compiler, r, x, h, role: str, order: str, why: _Why | None):
         return DiagnosticError(CODE, f"{facts} Build with the solver (set PALLADION_PLD_IR to a pld-ir), which orders "
                                "the two branches, and apply what it then says.", *x.site)
     if order == "during":
-        return DiagnosticError(CODE, f"{facts} {_NO_FORM} Manim's {S} is moved by this use and by that play's morph "
-                               "in the same frames, which this build does not draw.", *x.site)
+        if role in ("target", "argument"):  # a read: the use takes a value, the morph changes what it reads
+            read = "it" if h is s else "what holds it" if id(s) in _family_ids(h) else "a part of it"
+            tail = (f"That play's morph changes {S} in the frames where this use reads {read}; this build reads it "
+                    "as made.")
+        else:
+            tail = (f"In Manim, {S} is moved by this use and by that play's morph in the same frames, which this build "
+                    "does not draw.")
+        return DiagnosticError(CODE, f"{facts} {tail} {_NO_FORM}", *x.site)
     if h is not s or not _copy_stands(compiler, r):
         return DiagnosticError(CODE, f"{facts} {_NO_FORM}", *x.site)
     zs, zt = _z(s), _z(t)
@@ -885,8 +916,10 @@ def _listed_error(compiler, r, h, why: _Why | None, entry: str | None):
         stop = getattr(compiler.on_lists(h).stop, "fact", None) if compiler.__dict__.get("_declaration_begun") else None
         how = (f"the scene-list model stops first ({stop})" if stop else
                "the scene-list model runs only with the build's solve (set PALLADION_PLD_IR to a pld-ir)")
-        return DiagnosticError(CODE, f"{R} replaces {S} with {T}, and {_used(s, h)} is put on Manim's lists apart "
-                               f"from {S} before then. This build cannot tell whether it is still on them after that "
+        put = (f"{S} is put on Manim's lists on its own" if h is s else
+               f"{_used(s, h)} is put on Manim's lists apart from {S}")
+        return DiagnosticError(CODE, f"{R} replaces {S} with {T}, and {put} before then. "
+                               f"This build cannot tell whether it is still on them after that "
                                f"play: {how}. {_manim(r)} {_NO_FORM}", *r.site)
     return DiagnosticError(CODE, f"{R} replaces {S} with {T}, and {_used(s, h)} is still drawn after that play, "
                            f"{entry}: Manim's clean-up swaps {S} alone for {T}. {_manim(r)}{_cannot(why)} {_NO_FORM}",

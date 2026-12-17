@@ -969,6 +969,26 @@ def test_a_wait_stretched_past_the_play_is_a_frame_after_its_clean_up() -> None:
             s.to_wire()
 
 
+def test_a_use_before_manims_raise_is_refused_and_one_past_it_is_not_judged() -> None:
+    """Manim raises at the play of an empty group and renders nothing after it (C3's ruling;
+    the exact clock: on Manim's, this build refuses an empty group itself):
+    a fade of the replaced source back in before that play is refused; the same pair past it,
+    where no picture of Manim's exists to differ from, is not judged and the scene builds."""
+    from palladion import AnimationGroup
+
+    for raise_first in (False, True):
+        p, r, t = Square(), Circle(), Triangle()
+        g = VGroup(p, r)
+        s = _scene("exact", g)
+        pair = (ReplacementTransform(p, t), FadeIn(p))
+        empty = AnimationGroup(run_time=1)
+        s.timeline = Sequential(empty, *pair) if raise_first else Sequential(*pair, empty)
+        if raise_first:
+            s.to_wire()
+        else:
+            assert "the FadeIn at" in str(_refused(s))
+
+
 @pytest.mark.parametrize("clock", CLOCKS)
 def test_a_lagged_pair_past_its_rates_end_is_refused_with_no_copy(clock) -> None:
     e = _refused(_lagged(clock, 0.5))
