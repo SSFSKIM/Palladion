@@ -5301,6 +5301,126 @@ TEST(FramePool, AnArenaOfAnotherKindIsChargedToTheBudget) {
     EXPECT_EQ(f.t->framePool().bytes, 10 * KiB + 54 * KiB);
 }
 
+// The idle trim during an admission's makes (a defect at main, found by the hosted fix; forced on trace): a frame
+// budget of 96 MiB, the reclaim thread off and its idle delay zero; a 4K frame asks 32 MiB scratch and 64 MiB textures.
+// Its scratch chunk is made, then its textures chunk is held before its make while a reclaim runs on another thread,
+// held after its frees. At main the made scratch chunk sat idle for the call's retry and the device looked idle (no
+// frame in flight), so the idle step trimmed it beyond the 16 MiB floor; still counted until its free completed, it
+// left the retry at the bound, told to wait: a spurious refusal. Now a chunk an admission in progress holds idle for its
+// retry is held for it until the call ends (FramePool::Chunk::call): the idle trim takes nothing of it and it commits.
+TEST(FramePool, TheIdleTrimTakesNothingOfAnAdmissionBetweenItsMakes) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 32 * MiB, r.textures = 64 * MiB;
+        got = f.d().admit(f.d().frameBudget(), r);
+    });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Growth);
+        core.releasePark(detail::Core::ParkPoint::Made);
+        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
+    }
+    std::thread reclaimer;
+    bool held = false;
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Freed);
+        reclaimer = std::thread([&] { f.d().reclaim(); });
+        held = core.waitParked(detail::Core::ParkPoint::Freed, 5000);  // its frees made, not yet counted
+    }
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    core.releasePark(detail::Core::ParkPoint::Made);
+    admitter.join();
+    core.releasePark(detail::Core::ParkPoint::Freed);
+    if (reclaimer.joinable()) reclaimer.join();
+    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
+    EXPECT_TRUE(held) << "the reclaim did not run during the makes";
+    EXPECT_EQ(f.t->framePool().freed, 0u) << "the idle trim freed a chunk of the admission in progress";
+    ASSERT_TRUE(got.frame) << "a spurious refusal: " << got.what;
+    EXPECT_EQ(got.frame->reserved(), 96 * MiB);
+    EXPECT_EQ(f.t->framePool().made, 2u);
+    got.frame->release();
+}
+
+// What an admission held against the idle trim is no longer held once it ends: the same two makes under a child budget,
+// whose limit is lowered while the textures chunk is made, so the retry ends without a frame and leaves both chunks
+// idle (a child's limit marks no pressure). The idle step after it trims both beyond the floor.
+TEST(FramePool, AnAdmissionsHeldChunksAreTrimmedOnceItEnds) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget* job = f.d().frameBudget().child("job", 96 * MiB);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 32 * MiB, r.textures = 64 * MiB;
+        got = f.d().admit(*job, r);
+    });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Growth);
+        core.releasePark(detail::Core::ParkPoint::Made);
+        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
+    }
+    if (parked) job->setLimit(32 * MiB);
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    core.releasePark(detail::Core::ParkPoint::Made);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
+    ASSERT_FALSE(got.frame) << "the lowered limit was to end the admission without a frame";
+    ASSERT_EQ(f.t->framePool().made, 2u);
+    EXPECT_EQ(f.t->framePool().idleChunks, 2u);
+    f.d().reclaim();
+    EXPECT_EQ(f.t->framePool().freed, 2u) << "an ended admission's chunks stayed held against the idle trim";
+}
+
+// The same with the reclaim thread on and no reclaim called: as the admission ends the device is idle and the thread,
+// which found no work while the chunks were held (they are no idle work), is woken by the call's settling and trims
+// both. Without that wake it sleeps on, and an idle device keeps the chunks until its next activity.
+TEST(FramePool, TheReclaimThreadTrimsAnEndedAdmissionsHeldChunks) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    Budget* job = f.d().frameBudget().child("job", 96 * MiB);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 32 * MiB, r.textures = 64 * MiB;
+        got = f.d().admit(*job, r);
+    });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Growth);
+        core.releasePark(detail::Core::ParkPoint::Made);
+        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
+    }
+    if (parked) job->setLimit(32 * MiB);
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    core.releasePark(detail::Core::ParkPoint::Made);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
+    ASSERT_FALSE(got.frame) << "the lowered limit was to end the admission without a frame";
+    ASSERT_EQ(f.t->framePool().made, 2u);
+    // Bounded, generously: the trim follows the wake at once (no idle delay).
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (f.t->framePool().idleChunks != 0 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_EQ(f.t->framePool().idleChunks, 0u) << "the reclaim thread was not woken when the held chunks were settled";
+    EXPECT_EQ(f.t->framePool().freed, 2u);
+}
+
 // ---- Refusal of memory: the dependent pass cannot be opened ---------------------------------------------------------
 
 TEST(Refusal, ARefusedGrowthMakesTheDependentPassUnopenableAndTheRecordingRefusedAtOnce) {
@@ -7261,126 +7381,6 @@ TEST(Budget, AGrowthForAGraphsLeastFigureIsFoundHoweverManyThresholdsItCrosses) 
     EXPECT_EQ(frame->grow(graph, {}), Grow::Granted) << "a budget with exactly the least figure's room";
     EXPECT_EQ(frame->shortfall(graph), 0u) << "the grant does not place the graph";
     EXPECT_EQ(b.used(), b.limit());
-}
-
-// The idle trim during an admission's makes (a defect at main, found by the hosted fix; forced on trace): a frame
-// budget of 96 MiB, the reclaim thread off and its idle delay zero; a 4K frame asks 32 MiB scratch and 64 MiB textures.
-// Its scratch chunk is made, then its textures chunk is held before its make while a reclaim runs on another thread,
-// held after its frees. At main the made scratch chunk sat idle for the call's retry and the device looked idle (no
-// frame in flight), so the idle step trimmed it beyond the 16 MiB floor; still counted until its free completed, it
-// left the retry at the bound, told to wait: a spurious refusal. Now a chunk an admission in progress holds idle for its
-// retry is held for it until the call ends (FramePool::Chunk::call): the idle trim takes nothing of it and it commits.
-TEST(FramePool, TheIdleTrimTakesNothingOfAnAdmissionBetweenItsMakes) {
-    DeviceOptions o;
-    o.budgets.frame = 96 * MiB;
-    o.reclaimIdleMs = 0;
-    Fixture f(DeviceClass::VulkanCore, o);
-    auto& core = detail::coreOf(f.d());
-    core.armPark(detail::Core::ParkPoint::Made);
-    Admission got;
-    std::thread admitter([&] {
-        Reservation r;
-        r.scratch = 32 * MiB, r.textures = 64 * MiB;
-        got = f.d().admit(f.d().frameBudget(), r);
-    });
-    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
-    if (parked) {
-        core.armPark(detail::Core::ParkPoint::Growth);
-        core.releasePark(detail::Core::ParkPoint::Made);
-        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
-    }
-    std::thread reclaimer;
-    bool held = false;
-    if (parked) {
-        core.armPark(detail::Core::ParkPoint::Freed);
-        reclaimer = std::thread([&] { f.d().reclaim(); });
-        held = core.waitParked(detail::Core::ParkPoint::Freed, 5000);  // its frees made, not yet counted
-    }
-    core.releasePark(detail::Core::ParkPoint::Growth);
-    core.releasePark(detail::Core::ParkPoint::Made);
-    admitter.join();
-    core.releasePark(detail::Core::ParkPoint::Freed);
-    if (reclaimer.joinable()) reclaimer.join();
-    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
-    EXPECT_TRUE(held) << "the reclaim did not run during the makes";
-    EXPECT_EQ(f.t->framePool().freed, 0u) << "the idle trim freed a chunk of the admission in progress";
-    ASSERT_TRUE(got.frame) << "a spurious refusal: " << got.what;
-    EXPECT_EQ(got.frame->reserved(), 96 * MiB);
-    EXPECT_EQ(f.t->framePool().made, 2u);
-    got.frame->release();
-}
-
-// What an admission held against the idle trim is no longer held once it ends: the same two makes under a child budget,
-// whose limit is lowered while the textures chunk is made, so the retry ends without a frame and leaves both chunks
-// idle (a child's limit marks no pressure). The idle step after it trims both beyond the floor.
-TEST(FramePool, AnAdmissionsHeldChunksAreTrimmedOnceItEnds) {
-    DeviceOptions o;
-    o.budgets.frame = 96 * MiB;
-    o.reclaimIdleMs = 0;
-    Fixture f(DeviceClass::VulkanCore, o);
-    Budget* job = f.d().frameBudget().child("job", 96 * MiB);
-    auto& core = detail::coreOf(f.d());
-    core.armPark(detail::Core::ParkPoint::Made);
-    Admission got;
-    std::thread admitter([&] {
-        Reservation r;
-        r.scratch = 32 * MiB, r.textures = 64 * MiB;
-        got = f.d().admit(*job, r);
-    });
-    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
-    if (parked) {
-        core.armPark(detail::Core::ParkPoint::Growth);
-        core.releasePark(detail::Core::ParkPoint::Made);
-        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
-    }
-    if (parked) job->setLimit(32 * MiB);
-    core.releasePark(detail::Core::ParkPoint::Growth);
-    core.releasePark(detail::Core::ParkPoint::Made);
-    admitter.join();
-    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
-    ASSERT_FALSE(got.frame) << "the lowered limit was to end the admission without a frame";
-    ASSERT_EQ(f.t->framePool().made, 2u);
-    EXPECT_EQ(f.t->framePool().idleChunks, 2u);
-    f.d().reclaim();
-    EXPECT_EQ(f.t->framePool().freed, 2u) << "an ended admission's chunks stayed held against the idle trim";
-}
-
-// The same with the reclaim thread on and no reclaim called: as the admission ends the device is idle and the thread,
-// which found no work while the chunks were held (they are no idle work), is woken by the call's settling and trims
-// both. Without that wake it sleeps on, and an idle device keeps the chunks until its next activity.
-TEST(FramePool, TheReclaimThreadTrimsAnEndedAdmissionsHeldChunks) {
-    DeviceOptions o;
-    o.budgets.frame = 96 * MiB;
-    o.reclaimIdleMs = 0;
-    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
-    Budget* job = f.d().frameBudget().child("job", 96 * MiB);
-    auto& core = detail::coreOf(f.d());
-    core.armPark(detail::Core::ParkPoint::Made);
-    Admission got;
-    std::thread admitter([&] {
-        Reservation r;
-        r.scratch = 32 * MiB, r.textures = 64 * MiB;
-        got = f.d().admit(*job, r);
-    });
-    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
-    if (parked) {
-        core.armPark(detail::Core::ParkPoint::Growth);
-        core.releasePark(detail::Core::ParkPoint::Made);
-        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
-    }
-    if (parked) job->setLimit(32 * MiB);
-    core.releasePark(detail::Core::ParkPoint::Growth);
-    core.releasePark(detail::Core::ParkPoint::Made);
-    admitter.join();
-    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
-    ASSERT_FALSE(got.frame) << "the lowered limit was to end the admission without a frame";
-    ASSERT_EQ(f.t->framePool().made, 2u);
-    // Bounded, generously: the trim follows the wake at once (no idle delay).
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (f.t->framePool().idleChunks != 0 && std::chrono::steady_clock::now() < until)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    EXPECT_EQ(f.t->framePool().idleChunks, 0u) << "the reclaim thread was not woken when the held chunks were settled";
-    EXPECT_EQ(f.t->framePool().freed, 2u);
 }
 
 }  // namespace
