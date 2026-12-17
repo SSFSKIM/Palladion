@@ -210,12 +210,7 @@
   "refused": "NotImplementedError"
  },
  "gen0398": {
-  "causes": [
-   "Manim draws: another entry",
-   "order: held once"
-  ],
-  "order": 1,
-  "presence": 2
+  "refused": "NotImplementedError"
  },
  "gen0402": {
   "refused": "NotImplementedError"
@@ -961,11 +956,7 @@
   "refused": "NotImplementedError"
  },
  "own0607": {
-  "causes": [
-   "Manim draws: another entry"
-  ],
-  "order": 0,
-  "presence": 1
+  "refused": "NotImplementedError"
  },
  "own0608": {
   "rejected": true
