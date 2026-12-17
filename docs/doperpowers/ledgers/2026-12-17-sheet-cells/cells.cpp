@@ -323,7 +323,7 @@ int main(){
     layout({17,1,8},5,1);
     layout({1,1,8},1,1);
     layout({512,65,8},64,4);
-    for(auto policy:{Cells,Writer,Hit,OtherCpu,OtherGpu,Declined,Variable,Mixture})
+    for(auto policy:{Cells,Writer,Hit,OtherCpu,OtherGpu,Declined,Variable,Late,Mixture})
         sheet({1920,1080,480},181,12,4,policy);
     sheet({1920,1080,480},5,12,4,Cells);
     sheet({1919,1079,479},71,11,4,Mixture);
