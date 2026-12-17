@@ -22,6 +22,9 @@ for the same reuse:
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
   do not use global sample-mask identity as a hybrid reuse proof.
+  [Opaque cuts](cut.md) account for most changes. [Colour impact](impact.md)
+  separates these from actual RGB changes and includes a 4×4 lone-edge
+  coverage census for the 2D lane.
 
 * [Strict winding compiler](winding.md) — an end-to-end alternative using
   [the sample lattice](lattice.md) to emit a sparse derivative instead of

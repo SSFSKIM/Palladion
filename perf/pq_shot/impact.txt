@@ -1,0 +1,67 @@
+w-line late incidences=55 openDrawPx=5 first=5 second=0 later=0 reset1=2 reset2=0 peakOpen=5
+w-line late centerCross=10 uniform=9 opaque=9 ranges=5 peakRanges=4 waitBlend=0 complexBlend=0 aboveCut=3 simpleSole=3 complexOpen=0 finalWaitBlend=0
+w-line four tiles=4 lone=5 eligible=5 lines=3 hiddenEligible=2 up=1 down=0 area=4,0,0,0,1,0,max:11 rgb=4,0,0,0,1,0,max:11 byte=4,0,0,0,1,0,max:11
+w-line sole=3 center=10 contacts=9 edgeTests=10
+w-line simpleMaskVsFragments=0/0/0/0@0,0 openAnalyticVsSimpleMask=1/1/1/11@15,7
+w-line shift=0,0 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=0/0/0/0@0,0 pop=0/0/0/0@0,0
+w-line shift=1,0 eligibleFlips=3 visible=1 sameClassSwitch=0 changedSelector=3 err=1/1/1/11@15,7 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/1/1/11@15,7 pop=0/0/0/0@0,0
+w-line shift=4,0 eligibleFlips=3 visible=1 sameClassSwitch=0 changedSelector=3 err=1/1/1/11@15,7 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/1/1/11@15,7 pop=0/0/0/0@0,0
+w-line shift=0,1 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=0/0/0/0@0,0 pop=0/0/0/0@0,0
+w-line shift=7,9 eligibleFlips=3 visible=1 sameClassSwitch=0 changedSelector=3 err=1/1/1/11@15,7 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/1/1/11@15,7 pop=0/0/0/0@0,0
+w-line shift=16,16 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=0/0/0/0@0,0 pop=0/0/0/0@0,0
+w-arc late incidences=62 openDrawPx=5 first=5 second=0 later=0 reset1=2 reset2=0 peakOpen=5
+w-arc late centerCross=10 uniform=9 opaque=9 ranges=5 peakRanges=4 waitBlend=0 complexBlend=0 aboveCut=3 simpleSole=3 complexOpen=0 finalWaitBlend=0
+w-arc four tiles=4 lone=5 eligible=5 lines=2 hiddenEligible=2 up=0 down=1 area=4,0,0,0,0,1,max:50 rgb=4,0,0,0,0,1,max:50 byte=4,0,0,0,0,1,max:50
+w-arc sole=3 center=10 contacts=16 edgeTests=17
+w-arc simpleMaskVsFragments=0/0/0/0@0,0 openAnalyticVsSimpleMask=1/1/1/50@15,7
+w-arc shift=0,0 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=0/0/0/0@0,0 pop=0/0/0/0@0,0
+w-arc shift=1,0 eligibleFlips=3 visible=1 sameClassSwitch=0 changedSelector=3 err=1/1/1/50@15,7 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/1/1/50@15,7 pop=0/0/0/0@0,0
+w-arc shift=4,0 eligibleFlips=3 visible=1 sameClassSwitch=0 changedSelector=3 err=1/1/1/50@15,7 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/1/1/50@15,7 pop=0/0/0/0@0,0
+w-arc shift=0,1 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=0/0/0/0@0,0 pop=0/0/0/0@0,0
+w-arc shift=7,9 eligibleFlips=3 visible=1 sameClassSwitch=0 changedSelector=3 err=1/1/1/50@15,7 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/1/1/50@15,7 pop=0/0/0/0@0,0
+w-arc shift=16,16 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=0/0/0/0@0,0 pop=0/0/0/0@0,0
+math late incidences=21752 openDrawPx=14878 first=13298 second=1580 later=0 reset1=160 reset2=9 peakOpen=2976
+math late centerCross=6854 uniform=12320 opaque=12320 ranges=2941 peakRanges=658 waitBlend=0 complexBlend=0 aboveCut=14700 simpleSole=11558 complexOpen=3142 finalWaitBlend=0
+math four tiles=330 lone=381 eligible=360 lines=319 hiddenEligible=83 up=296 down=41 area=23,167,154,16,0,0,max:8 rgb=132,116,102,10,0,0,max:7 byte=135,113,104,8,0,0,max:7
+math sole=11558 center=6854 contacts=16425 edgeTests=70007
+math simpleMaskVsFragments=0/0/0/0@0,0 openAnalyticVsSimpleMask=9571/4590/610/10@1041,132
+math shift=0,0 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/0/0/1@897,889 pop=0/0/0/0@0,0
+math shift=1,0 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/0/0/1@897,889 pop=0/0/0/0@0,0
+math shift=4,0 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/0/0/1@897,889 pop=0/0/0/0@0,0
+math shift=0,1 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/0/0/1@897,889 pop=0/0/0/0@0,0
+math shift=7,9 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/0/0/1@897,889 pop=0/0/0/0@0,0
+math shift=16,16 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=1/0/0/1@897,889 pop=0/0/0/0@0,0
+parallax late incidences=1783641 openDrawPx=1090781 first=401197 second=196422 later=493162 reset1=127009 reset2=83847 peakOpen=5080
+parallax late centerCross=584988 uniform=14679649 opaque=6760374 ranges=224616 peakRanges=1080 waitBlend=13250 complexBlend=22571 aboveCut=548232 simpleSole=77766 complexOpen=470466 finalWaitBlend=6632
+parallax four tiles=41240 lone=97464 eligible=95829 lines=74940 hiddenEligible=59787 up=40089 down=39337 area=16403,26909,39500,12559,458,0,max:13 rgb=79835,13726,2212,56,0,0,max:7 byte=79822,13670,2279,58,0,0,max:7
+parallax sole=77766 center=584988 contacts=216676 edgeTests=1859578
+parallax simpleMaskVsFragments=18/0/0/1@1489,373 openAnalyticVsSimpleMask=34877/5720/147/8@23,741
+parallax shift=0,0 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=2886/272/8/5@236,690 pop=0/0/0/0@0,0
+parallax shift=1,0 eligibleFlips=277 visible=95 sameClassSwitch=0 changedSelector=277 err=95/11/0/4@1560,721 94/10/0/4@1560,721 94/10/0/4@1560,721 94/10/0/4@1560,721 0/0/0/0@0,0 vsPixel=2889/275/8/5@236,690 pop=0/0/0/0@0,0
+parallax shift=4,0 eligibleFlips=1031 visible=435 sameClassSwitch=0 changedSelector=1031 err=435/55/0/4@276,707 434/54/0/4@276,707 432/54/0/4@276,707 430/54/0/4@276,707 0/0/0/0@0,0 vsPixel=2913/261/8/5@236,690 pop=0/0/0/0@0,0
+parallax shift=0,1 eligibleFlips=311 visible=147 sameClassSwitch=0 changedSelector=311 err=147/12/0/4@1216,719 147/12/0/4@1216,719 147/12/0/4@1216,719 147/12/0/4@1216,719 0/0/0/0@0,0 vsPixel=2911/266/8/5@236,690 pop=0/0/0/0@0,0
+parallax shift=7,9 eligibleFlips=2058 visible=906 sameClassSwitch=0 changedSelector=2058 err=906/97/0/4@1601,631 905/96/0/4@1601,631 905/96/0/4@1601,631 905/96/0/4@1601,631 0/0/0/0@0,0 vsPixel=3004/313/8/5@236,690 pop=0/0/0/0@0,0
+parallax shift=16,16 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=2886/272/8/5@236,690 pop=0/0/0/0@0,0
+opening late incidences=1781723 openDrawPx=1077043 first=398875 second=193931 later=484237 reset1=125546 reset2=80496 peakOpen=5081
+opening late centerCross=577856 uniform=14261211 opaque=6709816 ranges=221966 peakRanges=1080 waitBlend=12932 complexBlend=21967 aboveCut=552835 simpleSole=79398 complexOpen=473437 finalWaitBlend=5915
+opening four tiles=41221 lone=97885 eligible=96235 lines=75233 hiddenEligible=58873 up=39500 down=39574 area=17161,24765,40841,12980,488,0,max:11 rgb=79414,14417,2353,51,0,0,max:8 byte=79593,14237,2349,56,0,0,max:8
+opening sole=79398 center=577856 contacts=217948 edgeTests=1882648
+opening simpleMaskVsFragments=9/0/0/1@1580,711 openAnalyticVsSimpleMask=35952/5930/122/8@1293,730
+opening shift=0,0 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=3182/389/12/6@286,691 pop=0/0/0/0@0,0
+opening shift=1,0 eligibleFlips=352 visible=155 sameClassSwitch=0 changedSelector=352 err=155/19/0/4@1583,723 130/12/0/4@1583,723 145/18/0/4@1583,723 145/18/0/4@1583,723 0/0/0/0@0,0 vsPixel=3189/376/12/6@286,691 pop=0/0/0/0@0,0
+opening shift=4,0 eligibleFlips=1098 visible=450 sameClassSwitch=0 changedSelector=1098 err=450/52/2/6@1595,720 437/47/1/5@1309,717 438/47/1/5@1309,717 439/47/1/5@1309,717 0/0/0/0@0,0 vsPixel=3176/373/12/6@286,691 pop=1/0/0/1@1616,712
+opening shift=0,1 eligibleFlips=399 visible=168 sameClassSwitch=0 changedSelector=399 err=168/21/0/4@290,879 131/13/0/4@290,879 158/21/0/4@290,879 158/21/0/4@290,879 0/0/0/0@0,0 vsPixel=3122/376/12/6@286,691 pop=0/0/0/0@0,0
+opening shift=7,9 eligibleFlips=1905 visible=765 sameClassSwitch=0 changedSelector=1905 err=765/80/4/6@295,695 761/80/4/6@295,695 764/80/4/6@295,695 764/80/4/6@295,695 0/0/0/0@0,0 vsPixel=3217/397/10/6@286,691 pop=1/0/0/1@1616,712
+opening shift=16,16 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=3182/389/12/6@286,691 pop=0/0/0/0@0,0
+middle late incidences=1779698 openDrawPx=1087373 first=400509 second=195200 later=491664 reset1=127138 reset2=82076 peakOpen=5077
+middle late centerCross=582274 uniform=14520085 opaque=6744201 ranges=223165 peakRanges=1080 waitBlend=12751 complexBlend=22467 aboveCut=552260 simpleSole=78171 complexOpen=474089 finalWaitBlend=6170
+middle four tiles=40948 lone=97287 eligible=95655 lines=74909 hiddenEligible=59654 up=39656 down=39507 area=16492,26018,40102,12529,514,0,max:12 rgb=79420,14055,2107,73,0,0,max:8 byte=79500,13902,2176,77,0,0,max:7
+middle sole=78171 center=582274 contacts=217855 edgeTests=1869673
+middle simpleMaskVsFragments=26/0/0/1@1441,382 openAnalyticVsSimpleMask=35165/5479/145/8@277,701
+middle shift=0,0 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=2968/314/10/5@254,691 pop=0/0/0/0@0,0
+middle shift=1,0 eligibleFlips=427 visible=171 sameClassSwitch=0 changedSelector=427 err=171/19/1/5@111,709 171/19/1/5@111,709 171/19/1/5@111,709 171/19/1/5@111,709 0/0/0/0@0,0 vsPixel=2929/305/9/5@254,691 pop=0/0/0/0@0,0
+middle shift=4,0 eligibleFlips=1225 visible=518 sameClassSwitch=0 changedSelector=1225 err=518/63/2/5@111,709 518/63/2/5@111,709 518/63/2/5@111,709 518/63/2/5@111,709 0/0/0/0@0,0 vsPixel=2876/295/10/5@254,691 pop=0/0/0/0@0,0
+middle shift=0,1 eligibleFlips=381 visible=156 sameClassSwitch=0 changedSelector=381 err=156/10/0/4@73,815 156/10/0/4@73,815 156/10/0/4@73,815 156/10/0/4@73,815 0/0/0/0@0,0 vsPixel=2954/312/10/5@254,691 pop=0/0/0/0@0,0
+middle shift=7,9 eligibleFlips=2065 visible=891 sameClassSwitch=1 changedSelector=2066 err=891/92/6/5@272,696 891/92/6/5@272,696 891/92/6/5@272,696 891/92/6/5@272,696 0/0/0/0@0,0 vsPixel=3003/310/8/5@254,691 pop=0/0/0/0@0,0
+middle shift=16,16 eligibleFlips=0 visible=0 sameClassSwitch=0 changedSelector=0 err=0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 0/0/0/0@0,0 vsPixel=2968/314/10/5@254,691 pop=0/0/0/0@0,0
+peakKiB=166116

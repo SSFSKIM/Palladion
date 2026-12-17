@@ -1,5 +1,12 @@
 # How much of a phase change actually reaches a pixel?
 
+**Keep a lone drawing's eligible analytic coverage even when the
+neighbouring pixel is complex. Do not switch estimators merely because a
+tile cut moves.** This is a candidate quality change requiring its own
+comparison, not a behaviour-preserving patch. A common mask estimate
+removed the observed phase error at +1, but throws away analytic
+accuracy. The geometric issue and the choice of algorithm are separate.
+
 [The class census](cut.md) measured binary decisions, not colour. A hidden
 edge can make a pixel complex, but after an opaque overwrite the visible
 result may be a uniform interior under both classifications. Count the
@@ -94,3 +101,109 @@ strong competing design first determines the last two edge draws and
 the last opaque reset, then chooses a single path. Do not assume that a
 smaller count of complex pixels justifies paying for both branches on
 every first edge.
+
+## Measured changes under integer panning
+
+Private `67b314bd0`, runner argument `impact`, [raw results](impact.txt).
+Linux GCC 11.4, standalone untimed numerical test, no production code
+or device runs. Load initially refused; admitted on the next granted
+turn. All checks passed, including both earlier 11 and 50 code witnesses
+and exact independent lane replay of the two-population result. The
+tabulated pixel statistic is the maximum **absolute** RGB channel
+difference at corresponding coordinates after shifting the snapped
+lines. No interpolation, final Y5 storage, tone mapping or video.
+
+| W-illus-flat position | +1 x: pixels, >1, peak | +4 x: pixels, >1, peak | +(7,9): pixels, >1, peak |
+|---|---:|---:|---:|
+| 0 | 155, 19, 4 | 450, 52, 6 | 765, 80, 6 |
+| 30 | 171, 19, 5 | 518, 63, 5 | 891, 92, 5 |
+| 51 | 95, 11, 4 | 435, 55, 4 | 906, 97, 4 |
+
+F51 +1 is the revealing negative. Of 2,532 classification changes,
+only 277 are in the one-surviving-edge domain. Of those, only 95 made
+a different RGB code. Expanded closed bins, half-open contact and open
+contact with the original cut still produced 94 each. The pixel cut
+gave zero by construction and changes the original f51 image at 2,886
+pixels before any movement (272 by more than one code). It therefore
+cannot inherit an existing key. Math f51 showed no RGB phase changes.
+
+The requested mask-only control uses population as a Q16 alpha in
+simple cells and the same mask in complex cells. All +1 x cases matched
+exactly. Other tested shifts had at most one code of error, not a global
+bound: the two arithmetic orders still differ. Forcing the comparison
+at **all** 77,766 surviving one-edge pixels at f51, not just changed
+classes, gave 18 one-code differences between simple and complex with
+the same mask. Replacing the eligible open arc's area by population
+instead would change 34,877 pixels against the simple-mask control,
+5,720 by more than one code, max 8. Those numbers concern coverage
+estimator choice, not pan artifacts.
+
+The speculative single-pass classifier has a real cost. On f51 art
+before any tile cut, 401,197 draw-pixels enter the provisional state.
+127,009 are discarded directly on a later uniform opaque reset,
+196,422 commit to complex (83,847 of these later reset), 77,766 remain
+simple. There are 13,250 uniform translucent blends while pending. Even
+if the provisional masked branch is cheap, **do not assume** these
+additional evaluations beat a prepass. The 14,679,649 uniform
+draw-pixels occurred in 224,616 horizontal runs; count masks and
+runs separately. No additional eligibility pass was timed.
+
+## Size of a per-pixel change inside a 4×4 mask tile
+
+[lone.h](lone.h) approximates the **current** 4×4 multi-draw choice,
+not G2's per-pixel choice. As in `cpp/render/tier0/src/strips.cpp`
+at `9c77bf928`, mark a nonhorizontal segment's rows floor(top) to
+ceil(bottom)−1 with x extents padded by 0.01 px; for a horizontal
+segment mark floor(y) without padding. Once two distinct draws touch a
+tile, count its pixels in which exactly one draw's boundary enters the
+open interior, **before any cut**. This deliberately excludes a
+single-draw tile using a mask only for self-overlap. Use the probe's
+snapped tessellation and strict orientation, not the stock float
+piece builder. Eligibility means the single open chain test above,
+not the CPU builder's entire 4×4 analytic proof. An exact production
+count may differ.
+
+| Shot | Multi-draw tiles | Lone pixels | Eligible | One segment | Hidden eligible |
+|---|---:|---:|---:|---:|---:|
+| Math 51 | 330 | 381 | 360 | 319 | 83 |
+| Flat 0 | 41,221 | 97,885 | 96,235 | 75,233 | 58,873 |
+| Flat 30 | 40,948 | 97,287 | 95,655 | 74,909 | 59,654 |
+| Flat 51 | 41,240 | 97,464 | 95,829 | 74,940 | 59,787 |
+
+Histograms below include all eligible pixels. **Area** is the absolute
+difference between rounded 8-bit coverage codes (Q16 area vs 64-lane
+population). **RGB** replaces the special drawing's mask by Q16 area,
+applied to the same uniform base and suffix. **Byte** rounds that
+coverage to 8 bits and uses (fixed × byte + 127) / 255 in the same
+calculation, as a candidate for a complex cell's ALPHA command. Hidden
+eligible pixels have zero final RGB impact but still count for raw
+coverage. These compare estimators, not against an independent vector
+area oracle.
+
+| Shot | Quantity | 0 | 1 | 2–4 | 5–8 | 9–16 | ≥17 | Peak |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Math 51 | Area | 23 | 167 | 154 | 16 | 0 | 0 | 8 |
+| | RGB | 132 | 116 | 102 | 10 | 0 | 0 | 7 |
+| | Byte | 135 | 113 | 104 | 8 | 0 | 0 | 7 |
+| Flat 0 | Area | 17,161 | 24,765 | 40,841 | 12,980 | 488 | 0 | 11 |
+| | RGB | 79,414 | 14,417 | 2,353 | 51 | 0 | 0 | 8 |
+| | Byte | 79,593 | 14,237 | 2,349 | 56 | 0 | 0 | 8 |
+| Flat 30 | Area | 16,492 | 26,018 | 40,102 | 12,529 | 514 | 0 | 12 |
+| | RGB | 79,420 | 14,055 | 2,107 | 73 | 0 | 0 | 8 |
+| | Byte | 79,500 | 13,902 | 2,176 | 77 | 0 | 0 | 7 |
+| Flat 51 | Area | 16,403 | 26,909 | 39,500 | 12,559 | 458 | 0 | 13 |
+| | RGB | 79,835 | 13,726 | 2,212 | 56 | 0 | 0 | 7 |
+| | Byte | 79,822 | 13,670 | 2,279 | 58 | 0 | 0 | 7 |
+
+Of the eligible f51 art coverage comparisons 40,089 move up and 39,337
+down. The bias is not one-sided. Keep the 64-lane point tests where
+needed; analytic **area** is not a substitute for the labelled bits.
+The current per-command opcode spans all four pixel rows, so this
+count alone does not establish an encoding or a throughput win.
+
+Raw log convention for RGB errors: nonzero / >1 / >4 / peak @ original
+x,y. The five `err` groups are G2, expanded, half, open, pixel.
+`vsPixel` compares G2 with the pixel alternative at the same shift;
+`pop` compares corresponding pixels under G2 phase but with coverage
+fixed to mask population on the simple path. `late` counts the
+single-pass classification; `four` gives the histograms above.
