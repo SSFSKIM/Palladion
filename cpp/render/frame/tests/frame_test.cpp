@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -234,9 +235,20 @@ Seam seam(float contrast, bool veil) {
   return result;
 }
 
+cf::Step step(const Seam& s, double light) {
+  using palladion::render::tier0::from_half;
+  cf::Step result;
+  result.samples.resize(4);
+  for (auto& sample : result.samples) sample.L = {light, light, light};
+  for (size_t k = 0; k < 3; ++k) result.overlay.o_hat[k] = from_half(s.halves[k]);
+  result.overlay.a = from_half(s.halves[3]);
+  for (size_t k = 4; k < 8; ++k) result.overlay.b.push_back(from_half(s.halves[k]));
+  return result;
+}
+
 }  // namespace
 
-TEST(ShutterSeam, EqualOverlaysRemainEqualUnderUniformBlack) {
+TEST(ShutterSeam, EqualPrefixesCanSplitAfterAUniformVeil) {
   constexpr float delta = 0x1p-21f;
   const auto a = seam(0, false), b = seam(delta, false);
   ASSERT_EQ(a.red, b.red);
@@ -244,5 +256,28 @@ TEST(ShutterSeam, EqualOverlaysRemainEqualUnderUniformBlack) {
   ASSERT_EQ(a.entity, b.entity);
   const auto c = seam(0, true), d = seam(delta, true);
   ASSERT_EQ(c.entity, d.entity);
-  EXPECT_EQ(c.halves, d.halves);
+  // Red 2^-5 + 2^-16 is a binary16 tie. Half-up rounding each
+  // fragment, then their mean, shifts it by one Q24 unit in d.
+  ASSERT_EQ(c.red, 0x1p-5f + 0x1p-16f);
+  ASSERT_EQ(d.red, c.red + 0x1p-24f);
+  ASSERT_EQ(c.halves[0], 0x2800);
+  auto split = c.halves;
+  split[0] = 0x2801;
+  ASSERT_EQ(d.halves, split);
+
+  // Only red differs. Measure green: it can only change through the
+  // shutter run boundary. A reconstruction from either prefix mean
+  // gives a constant overlay, so the two radiances are pooled.
+  for (const char* view : {"test:reinhard-w4", "AgX", "ACES 2.1"}) {
+    const auto tm = cf::tone_map(view, 0);
+    for (double light : {3., 12.}) {
+      const auto start = step(c, 0);
+      const int joined = code_of(cf::resolve({start, step(c, light)}, tm)[1]);
+      const int separate = code_of(cf::resolve({start, step(d, light)}, tm)[1]);
+      const int steady = code_of(cf::resolve({step(c, light), step(c, light)}, tm)[1]);
+      EXPECT_EQ(steady, code_of(cf::resolve({step(c, light), step(d, light)}, tm)[1]));
+      std::printf("%s L=0/%g joined=%d split=%d steady=%d\n", view, light, joined, separate, steady);
+      if (light == 12.) EXPECT_GT(joined - separate, 10) << view;
+    }
+  }
 }
