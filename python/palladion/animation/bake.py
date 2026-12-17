@@ -1189,6 +1189,10 @@ def _begin(compiler, handles, items, dos, cause) -> None:
                           "which needs two builder runs, and this compile was given no samples.") from cause
     if not manim:  # the solver's frames, whatever the order route; never a windows answer (none is read
         compiler.require_solve()  # under Manim's clock, whose frames are its arithmetic: `_frames`)
+    if not manim and samples is not None and samples.stream is not None:
+        raise RuntimeError(f"internal: the samples given to the compile of {_stem(scene)}, a scene on the exact clock, "
+                           "carry the digest of a stream on Manim's frame clock (`Samples.stream`): a recording on "
+                           "the other clock, which this compile does not execute: nothing is published")
     if manim and samples is not None:
         from . import calls
 

@@ -1426,3 +1426,29 @@ def test_reads_after_a_merged_removal_and_re_add_are_bound_to_the_write_kept(pld
     bad = [b.text() for b in bound if not b.agrees or b.unmapped]
     assert not bad, "\n".join(bad)
     assert any(b.bound.absolute.kind == ledger.ZERO for b in bound), [b.text() for b in bound]
+
+
+def _counter(clock):
+    """A per-call counter over a one-second wait, on `clock`."""
+    x = P.ValueTracker(0.0)
+    x.add_updater(lambda m, dt: m.increment_value(1.0))
+    s = Scene(fps=10, frame_clock=clock)
+    s.add(x)
+    s.timeline = Sequential(Wait(1.0))
+    return s
+
+
+@pytest.mark.parametrize("recorded,played,match", [
+    ("manim", "exact", r"a scene on the exact clock, carry the digest of a stream on Manim's frame clock"),
+    ("exact", "manim", r"a scene on Manim's frame clock, carry no digest of the stream"),
+])
+def test_a_recording_on_one_clock_given_to_the_other_publishes_nothing(pld_ir, recorded, played, match):
+    """A forced bake's samples on one clock, given to the same scene built on the other: refused at playback, both
+    ways."""
+    s = _counter(recorded)
+    with bake.forced(s):
+        samples = bake.record(s)
+    other = _counter(played)
+    bake.provide(other, samples)
+    with bake.forced(other), pytest.raises(RuntimeError, match=match):
+        other.to_wire()
