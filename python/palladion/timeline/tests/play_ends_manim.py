@@ -193,7 +193,7 @@ CASES = {
     "together_operand": lambda s: [[s.a.animate.shift(M.RIGHT), s.b.animate.next_to(s.a, M.UP)]],
     "together_mobject_operand": lambda s: [[s.a.animate.move_to(s.c), s.c.animate.shift(M.UP)]],
     "together_nested": lambda s: [[s.a.animate.shift(M.RIGHT), M.FadeIn(M.VGroup(s.a, s.b), shift=M.UP)]],
-    "together_off_list": lambda s: [[s.a.animate.shift(M.RIGHT), M.TransformFromCopy(s.b, s.c)]],
+    "together_off_list": lambda s: [[s.a.animate.shift(M.RIGHT), M.ReplacementTransform(s.b, s.c)]],
     "together_unknown_end": lambda s: [[M.FadeIn(s.a, shift=M.UP, rate_func=there_and_back), s.b.animate.shift(M.UP)]],
     # a TransformFromCopy beside others where no other one touches its source or target; refused where one does
     "tfc_beside_fade_in": lambda s: [[M.TransformFromCopy(s.a, s.b), M.FadeIn(s.c, shift=M.UP)]],

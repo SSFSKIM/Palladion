@@ -19305,15 +19305,15 @@
 },
 "b": {
 "center": [
--1.0,
-0.0,
+-0.0,
+-1.75,
 0.0
 ],
 "fill_opacity": 0.0,
-"height": 1.0,
-"stroke_color": "#fc6255",
+"height": 1.5,
+"stroke_color": "#58c4dd",
 "stroke_opacity": 1.0,
-"width": 1.0
+"width": 1.732051
 },
 "c": {
 "center": [

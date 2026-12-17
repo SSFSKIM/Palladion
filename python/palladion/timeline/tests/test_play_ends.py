@@ -194,7 +194,7 @@ CASES = {
     "together_operand": lambda s, o: [[o.a.animate.shift(T.RIGHT), o.b.animate.next_to(o.a, T.UP)]],
     "together_mobject_operand": lambda s, o: [[o.a.animate.move_to(o.c), o.c.animate.shift(T.UP)]],
     "together_nested": lambda s, o: [[o.a.animate.shift(T.RIGHT), T.FadeIn(T.VGroup(o.a, o.b), shift=T.UP)]],
-    "together_off_list": lambda s, o: [[o.a.animate.shift(T.RIGHT), T.TransformFromCopy(o.b, o.c)]],
+    "together_off_list": lambda s, o: [[o.a.animate.shift(T.RIGHT), T.ReplacementTransform(o.b, o.c)]],
     "together_unknown_end": lambda s, o: [[T.FadeIn(o.a, shift=T.UP, rate_func=there_and_back),
                                            o.b.animate.shift(T.UP)]],
     # a TransformFromCopy beside others where no other one touches its source or target; refused where one does
@@ -238,7 +238,7 @@ SEVERAL = {
     "together_operand": ("a", "b"),  # b's target reads a at its line, which the play moves
     "together_mobject_operand": ("a", "c"),  # a mobject argument is an operand, a point read at the line is not
     "together_nested": ("a", "b"),  # the fade's family holds a: Manim's fade, listed later, undoes the shift
-    "together_off_list": ("a", "c"),  # a morph is off the list of ends known beside others
+    "together_off_list": ("a", "b"),  # a replacement is off the list of ends known beside others
     "together_unknown_end": ("a", "b"),  # the fade's end is not proved
     "tfc_source_faded_in": ("a", "b"),  # another animation touches the source the copy is taken from
     "tfc_source_written": ("a", "b"),

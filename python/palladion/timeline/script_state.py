@@ -185,6 +185,13 @@ def _beside() -> frozenset:
                       DrawBorderThenFill, Wiggle, ApplyWave, ShowPassingFlash, TransformFromCopy})
 
 
+def _written(item) -> str:
+    """An animation's name as the author wrote it (`.animate` for a builder)."""
+    from palladion.mobject.animate import AnimationBuilder
+
+    return ".animate" if isinstance(item, AnimationBuilder) else type(item).__name__
+
+
 def _number(v) -> float | None:
     """`v` as a float where it is known when the timeline is built (a number, or an expression
     of no free variable: `fading.known_number`); None for anything else (an expression of a
@@ -263,6 +270,15 @@ def _operands_of(values) -> list:
     return out
 
 
+_CONSTANT = ("Or give it the point it reads, read at this line, instead of the object (`.move_to(c.get_center())`, "
+             "`.next_to(c.get_top(), UP)`): a point read here is a constant, the state Manim's play reads when it builds "
+             "its target at this line, so the play stands apart and answers. ")
+_EARLIER = ("This is a read of state an earlier play left unknown: make that play's end known (a read right after it "
+            "is refused, naming how) and this one answers again; the boundary-execution design will answer it as "
+            "written. ")
+_COPIED_POINTS = ("This is a read of a TransformFromCopy's points: its box and paint answer as Manim's (get_center, width, "
+                  "get_color), so read those instead; a read of its points or a copy (whose points Manim aligns to the "
+                  "source's) is served when the boundary-execution design lands. ")
 _SPLIT = ("To read it here, play those animations in separate s.play calls: a read after a play of one animation "
           "answers where that play leaves the object, wherever this build knows its end, but the animations then run "
           "one after another instead of together, which changes the timing. ")
@@ -402,7 +418,7 @@ class ScriptState:
         if len(acting) > 1:
             why = self._apart(acting)
             if why is not None:
-                self._several(acting, why)
+                self._several(acting, *why)
                 return
         self._frozen.append({})  # one scope: operands read as the play began (`state`)
         try:
@@ -414,8 +430,9 @@ class ScriptState:
             self._frozen.pop()
             self._answers.clear()
 
-    def _apart(self, leaves: list) -> str | None:
-        """Why a play of several animations is not answered leaf by leaf, or None where its
+    def _apart(self, leaves: list) -> tuple[str, str] | None:
+        """Why a play of several animations is not answered leaf by leaf, with a remedy of its
+        own (or ""), or None where its
         animations stand apart (C3's ruling of 2026-12-17, option 1): each is on the list of
         those proved beside others (`_beside`, by class identity) and at an end the proved list
         knows (a noop or an edit; a TransformFromCopy's partial end, its target's points refused),
@@ -435,40 +452,46 @@ class ScriptState:
         "tfc_source_faded_in", "tfc_source_written" and the other plays of several."""
         from palladion.mobject.membership import reachable
 
+        from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import TransformFromCopy
+        from palladion.morph.transform import ReplacementTransform
 
         beside = _beside()
         seen: list[tuple[str, set, set]] = []
         for leaf in leaves:
             item, d = leaf.item, leaf.decision
-            name = type(item).__name__
+            name = _written(item)
             copies = type(item) is TransformFromCopy  # its target's points stay refused (a partial end)
+            if type(item) in (ReplacementTransform, FadeTransform, FadeTransformPieces):
+                return (f"the {name} is a replacement beside other animations (it leaves its source wearing another "
+                        "object's state, whose end this build follows only where it plays alone)", "")
             if type(item) not in beside:
-                return f"the {name} is not among the animations whose end this build knows beside others"
+                return f"the {name} is not among the animations whose end this build knows beside others", ""
             if d.kind not in (_NOOP, _EDIT) and not (copies and d.kind == _PARTIAL):
-                return f"the {name} {d.why}" if d.why else f"the {name}'s end is not known here"
+                return (f"the {name} {d.why}" if d.why else f"the {name}'s end is not known here"), ""
             if d.kind == _EDIT and d.operands:
-                return f"the {name} reads {d.operands[0]!r}, which another animation of the play may write"
+                return (f"the {name} is given an object, {d.operands[0]!r}, whose state another animation of the play "
+                        "may write as it reads it (an animation with an object operand)", _CONSTANT)
             try:
                 touched = _touched(item) + ([item.mobject] if copies else [])  # the source it copies at its start
                 family = {id(x) for x in reachable(touched)}
             except ValueError:
-                return f"the {name}'s objects are not known here"
+                return f"the {name}'s objects are not known here", ""
             above = {id(x) for h in touched for x in _owners_above(h)}
             for other, fam, own in seen:
                 if family & fam or family & own or fam & above:
-                    return f"the {name} and the {other} touch a shared object"
+                    return f"the {name} and the {other} touch a shared object", ""
             seen.append((name, family, above))
         return None
 
-    def _several(self, leaves: list, reason: str) -> None:
+    def _several(self, leaves: list, reason: str, remedy: str = "") -> None:
         """A play of several animations that do not stand apart (`_apart`, `reason`): every
         object they touch is unknown, but where every animation touching it writes paint alone
         (`_paints_only`), whose geometry stays known. What Manim leaves there depends on the
         order each one begins and finishes in over the objects they share (a fade copies what an
         earlier animation left at its begin, the last `.animate` chain listed overwrites the
         others), which this build does not follow at the script's line."""
-        names = [type(leaf.item).__name__ for leaf in leaves]
+        names = [_written(leaf.item) for leaf in leaves]
         for i, leaf in enumerate(leaves):
             others = names[:i] + names[i + 1:]
             beside = (f"the {others[0]}" if len(others) == 1 else f"{len(others)} other animations "
@@ -480,7 +503,7 @@ class ScriptState:
             d = leaf.decision
             paint = _paints_only(leaf.item) or (d.kind == _PARTIAL and d.reads == _PAINT)
             for h in _touched(leaf.item):
-                self.mark_unknown(h, leaf.item, why, reads=_PAINT if paint else None, remedy=_SPLIT)
+                self.mark_unknown(h, leaf.item, why, reads=_PAINT if paint else None, remedy=_SPLIT + remedy)
 
     def _leaves(self, item, out: list, *, end) -> None:
         """`item`'s leaves in Manim's order, each with its decision. `end`: the progress a
@@ -750,20 +773,43 @@ class ScriptState:
                 self.mark_unknown(h, leaf.item, d.why)
             return False
         if d.kind == _PARTIAL:
+            from palladion.morph.kin import TransformFromCopy
+
+            copied = _COPIED_POINTS if type(leaf.item) is TransformFromCopy else ""
             for h in d.marks:
-                self.mark_unknown(h, leaf.item, d.why, reads=d.reads)
+                self.mark_unknown(h, leaf.item, d.why, reads=d.reads, remedy=copied)
             return False
-        why = None
+        why, remedy = None, ""
         if self._marked(d.subject):
-            why = f"edits {d.subject!r}, which holds an object whose state at this line is not known here"
+            earlier = self._left(d.subject)
+            why = f"edits {d.subject!r}, which holds an object {earlier or 'whose state at this line is not known here'}"
+            remedy = _EARLIER if earlier else ""
         for op in d.operands if why is None else ():
             if self._operand_unknown(op):
-                why = f"reads {op!r}, whose state at this line is not known here"
+                earlier = self._left(op)
+                why = f"reads {op!r}, which {earlier or 'an updater moves, so its state at this line is not known here'}"
+                remedy = _EARLIER if earlier else ""
                 break
         if why is not None:
-            self.mark_unknown(d.subject, leaf.item, why)
+            self.mark_unknown(d.subject, leaf.item, why, remedy=remedy)
             return False
         return True
+
+    def _left(self, h) -> str:
+        """The earlier play that left `h` (a member, or an owner above it) not known, its
+        animation and line; "" where none did (an updater moves it)."""
+        from palladion.mobject.membership import reachable
+
+        try:
+            family = reachable([h]) + _owners_above(h)
+        except ValueError:
+            family = []
+        for x in family:
+            mark = self.unknown.get(id(x))
+            if mark is not None:
+                return (f"an earlier play left unknown (the {_written(mark.item)} at "
+                        f"{_where(getattr(mark.item, 'site', None))}), so its end is not known here either")
+        return ""
 
     def _marked(self, h) -> bool:
         """Whether `h`, a member, or an owner above it holds a mark (`unknown`)."""
@@ -1026,7 +1072,7 @@ def _remedy(h, name: str) -> str:
 
 def _refuse_unknown(h, name: str, x, mark: _Unknown) -> None:
     item = mark.item
-    what = type(item).__name__
+    what = _written(item)
     site = _where(getattr(item, "site", None))
     whose = "" if x is h else f" ({x!r}, of its family or an owner above it)"
     file, line = call_site()
