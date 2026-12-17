@@ -69,7 +69,6 @@ struct Case {
   vector<Color> over;
   U area=0;
   L mask=0;
-  bool opaque=false;
   array<U,3> rgb{}; // analytic, simple mask, complex
 };
 static U pixel(Color a,U background) {
@@ -96,6 +95,13 @@ static void resolve(Case& t,U bg) {
   Color sum{};
   add(sum,hit,t.mask); add(sum,miss,~t.mask);
   t.rgb[2]=pixel(average(sum),bg);
+  // Strong control: replay all 64 samples from the surviving uniform
+  // prefix. This includes independent samples on both sides of the arc.
+  pq_shot::obs::Program q;
+  q.push_back({t.under,full,0,t.under[3]==one24});
+  q.push_back({t.paint,t.mask,1,t.paint[3]==one24});
+  for(auto a:t.over) q.push_back({a,full,U(q.size()),a[3]==one24});
+  assert(average(sum)==pq_shot::obs::oracle(q));
 }
 static U difference(U x,U y) {
   U d=0;
@@ -228,6 +234,24 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
     assert(!errors[4].distinct);
   }
 }
+static void witnesses() {
+  for(bool arc:{false,true}) {
+    vector<Edge> p;
+    if(arc) p={{937,-1},{71,200},{695,376},{183,440},{985,535},{231,584},
+               {745,745},{199,872},{881,1025}};
+    else p={{144,-1},{349,1025}};
+    p.push_back({2048,1025}); p.push_back({2048,-1}); p.push_back(p.front());
+    Drawing art(2);
+    for(size_t j=1;j<p.size();++j) {
+      auto a=p[j-1],b=p[j]; a.x+=15*Q; b.x+=15*Q; a.y+=7*Q; b.y+=7*Q;
+      art[0].segments.push_back({a,b});
+    }
+    Edge v[]={{16*Q,5*Q},{16*Q,9*Q},{18*Q,9*Q},{18*Q,5*Q},{16*Q,5*Q}};
+    for(int j=0;j<4;++j) art[1].segments.push_back({v[j],v[j+1]});
+    art[0].opaque=true; art[1].opaque=true;
+    evaluate(art,{{one24,one24,one24,one24},{0,0,0,one24}},0xff000000,32,16,arc?"w-arc":"w-line");
+  }
+}
 static void trial(const List& l,const char* name) {
   Drawing art;vector<Color> colors;
   Stats st;Sweep s(1920,1080,st); vector<Line> lines; s.capture=&lines;
@@ -252,6 +276,7 @@ static void trial(const List& l,const char* name) {
 } // namespace impact
 int main(int argc,char** argv) {
   assert(argc==3);
+  impact::witnesses();
   impact::trial(List(argv[1]),"math"); impact::trial(List(argv[2]),"parallax");
   rusage usage{};getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
