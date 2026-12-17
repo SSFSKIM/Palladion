@@ -1322,7 +1322,8 @@ public:
     void raise(Incident e) override;
     void raiseUnscoped(Incident e) override;
     IncidentRead errors(uint64_t sinceId) const override;
-    std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label, uint64_t* ticket) override;
+    std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label, uint64_t* ticket,
+                                         std::string* refusal) override;
     std::span<std::byte> slotBytes(Recording&, uint32_t slot) override;
 
     // Under the lock.
@@ -4505,6 +4506,13 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     why = "slot " + r->slotName(s) + " has the key kWholeFrame, reserved for a growth of the whole frame";
                 else if (g.slots[s].own == Ownership::FrameLocal && !keys.insert(g.slots[s].key).second)
                     why = "slot " + r->slotName(s) + " has a key another frame-local slot of the graph has";
+            // Multisampled textures this recording makes (its frame-local ones): each format, use and count one
+            // DeviceFacts::msaa states, before any is made. A product's component or a surface's plane was checked
+            // where it was made, as it is (a slot may bind a plane for part of its usage).
+            for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s)
+                if (g.slots[s].own == Ownership::FrameLocal && g.slots[s].kind == SlotKind::Texture)
+                    if (std::string m = msaaRefusal(facts_, g.slots[s].texture); !m.empty())
+                        why = "slot " + r->slotName(s) + ": " + m;
             // Carried slots: kept by the frame's previous recording, at the same size, from a writer not gone bad.
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotDecl& sd = g.slots[s];
@@ -5473,6 +5481,11 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
             r->refusal_ = "texture '" + r->label_ + "' has no bytes";
             return r;
         }
+        if (std::string m = msaaRefusal(facts_, t); !m.empty()) {  // a multisampled texture no fact states
+            r->state_ = RangeState::Refused;
+            r->refusal_ = "texture '" + r->label_ + "': " + m;
+            return r;
+        }
         if (!b->fits(size)) {
             r->state_ = RangeState::Refused;
             r->refusal_ = "refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
@@ -5673,6 +5686,12 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
             p->refusal_ = "component '" + c.label + "' has no bytes";
             return false;
         }
+    for (const ComponentDesc& c : p->comps_)  // a multisampled texture no fact states
+        if (std::string m = c.kind == SlotKind::Texture ? msaaRefusal(facts_, c.texture) : std::string(); !m.empty()) {
+            p->state_ = ProductState::Refused;
+            p->refusal_ = "component '" + c.label + "': " + m;
+            return false;
+        }
     if (!b->fits(total)) {
         p->state_ = ProductState::Refused;
         p->refusal_ = "refused by budget '" + b->name() + "'";
@@ -5684,7 +5703,18 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
 }
 
 // Reserved under the lock, made with no lock held, published under it (the threading model).
-std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket) {
+std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket,
+                                                 std::string* refusal) {
+    // A multisampled plane no fact states: refused by name to the caller, with nothing to wait for. Nothing is raised:
+    // with no recording in scope an error would reach submissions that have nothing to do with it.
+    if (refusal) refusal->clear();
+    for (size_t i = 0; i < planes.size(); ++i)
+        if (std::string m = planes[i].kind == SlotKind::Texture ? msaaRefusal(facts_, planes[i].texture) : std::string();
+            !m.empty()) {
+            if (ticket) *ticket = 0;
+            if (refusal) *refusal = "surface '" + label + "' plane " + std::to_string(i) + ": " + m;
+            return nullptr;
+        }
     uint64_t total = 0;
     for (const PlaneDesc& p : planes) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
     Sample at;
