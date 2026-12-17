@@ -29,7 +29,10 @@ for the same reuse:
   [Joint area](joint.md) separates opacity from geometry and tests
   an alternative against independent clipping and layer splitting.
   [Captured chords](field.md) compare it with pinned ranking where
-  several surviving drawings interact in the same pixel.
+  several surviving drawings interact in the same pixel. The
+  [two-axis area reference](slab.md) covers every such site in both
+  tested placements, including multi-segment paths. Reject its
+  full-band scans as a fast construction.
 
 * [Strict winding compiler](winding.md) — an end-to-end alternative using
   [the sample lattice](lattice.md) to emit a sparse derivative instead of
