@@ -210,7 +210,7 @@ void record(RecordContext& c) {
 }  // namespace
 
 CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s,
-                               const Footprint& bounds, bool restrict)
+                               const Footprint& bounds, bool restrict, std::optional<OverlayRows>)
     : width_(s.output_width), height_(s.output_height), steps_(s.shutter_steps), view_(0) {
   if (!width_ || !height_ || !steps_ || s.samples_3d != 4 || Address(width_) * height_ > UINT32_MAX)
     throw std::invalid_argument("motion composite requires a nonempty 4x raster and exposure");

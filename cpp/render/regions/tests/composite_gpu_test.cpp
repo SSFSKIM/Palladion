@@ -38,11 +38,11 @@ static_assert(sizeof(ViewPush) == 64 && sizeof(OverlayPush) == 32 && sizeof(Capt
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
-  Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink)
+  Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink, std::optional<OverlayRows> band)
       : CompositeFrame(d, s, [&](size_t i, U k) {
           const U x = U(d.scene3->draws[i].model[k][12]);
           return shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19};
-        }, local), desc(d) {}
+        }, local, band), desc(d) {}
 };
 
 enum Producer { View, Overlay, Capture };
@@ -95,7 +95,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
       for (auto& step : d.overlay) {
         if (step->hash != c.nodes[0]->params[0].hash) continue;
         auto& draw = *step->draws[0];
-        emit(OverlayPush{e->address(u[0]), width, height, ids ? draw.entity : 0, U(draw.opacity == 1),
+        emit(OverlayPush{e->address(u[0]), width, height, ids ? draw.entity : 0, draw.opacity == .75f ? 2u : U(draw.opacity == 1),
                          ids ? e->handle(c.uses[1][0]) : 0});
         break;
       }
@@ -118,7 +118,7 @@ struct Runner {
   std::shared_ptr<const Pipelines> pipelines;
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
-           U rows = 0) {
+           U rows = 0, std::optional<OverlayRows> change = {}) {
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
     auto band = std::make_unique<schema::TuningEntryT>();
@@ -130,7 +130,8 @@ struct Runner {
     s.output_width = width;
     s.output_height = height;
     s.view_transform = std::move(view);
-    Inputs data(d, s, local, shrink);
+    Inputs data(d, s, local, shrink, change);
+    if (change) ASSERT_EQ(data.run_bytes(), A(32) * width * (height + change->end - change->first));
     EXPECT_EQ(data.local(), local && steps >= 3 && d.overlay.size() <= 1);
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
@@ -197,7 +198,7 @@ struct Runner {
   }
 };
 
-std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id) {
+std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id, bool bar = false) {
   scene::DescriptionBuilder builder;
   scene::View v;
   v.frame_size = {width, height};
@@ -217,7 +218,7 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   for (U k = 0; k < (split ? n : 1); ++k) {
     scene::Draw2 draw;
     draw.entity = id + 1;
-    draw.opacity = split && k >= n / 2 ? 1.f : .25f;
+    draw.opacity = split && k >= n / 2 ? (bar ? .75f : 1.f) : .25f;
     draw.color = {0, 0, 1, 1};
     draw.transform = {1, 0, 0, 1, 0, 0};
     builder.overlay_step({draw});
@@ -225,7 +226,7 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   return builder.finish();
 }
 
-TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
+void check_composite(bool mixed) {
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
@@ -247,6 +248,29 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   std::string why;
   runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
   ASSERT_TRUE(runner.pipelines) << why;
+  if (mixed) {
+    ASSERT_TRUE(tk::runsKernels(*d));
+    const auto shot = scene_for(8, true, true, 42, true);
+    Output oracle;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*shot, 8, "AgX", false, false, true, oracle));
+    ASSERT_EQ(oracle.ids.at(10 * width + 3), 42u);
+    ASSERT_EQ(oracle.ids.at(10 * width + 4), 43u);
+    const auto bytes = width * height * sizeof(oracle.picture[0]);
+    for (U rows : {0u, 1u, 7u}) {
+      SCOPED_TRACE(rows);
+      Output result;
+      ASSERT_NO_FATAL_FAILURE(runner.run(*shot, 8, "AgX", true, false, true, result, rows, OverlayRows{8,16}));
+      ASSERT_EQ(result.ids, oracle.ids);
+      EXPECT_EQ(std::memcmp(oracle.picture.data(), result.picture.data(), bytes), 0);
+    }
+    // Supplying a false certificate stays in bounds but must change the
+    // picture. Otherwise the fixture never needed a closed subtotal.
+    Output bad;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*shot, 8, "AgX", true, false, true, bad, 0, OverlayRows{0,8}));
+    EXPECT_NE(std::memcmp(oracle.picture.data(), bad.picture.data(), bytes), 0);
+    EXPECT_TRUE(tk::noErrors(*d));
+    return;
+  }
   auto sliced = [&](const scene::FrameDescription& scene, U steps, const char* view, const Output& oracle,
                     U rows, bool local, bool ids) {
     SCOPED_TRACE(::testing::Message() << "rows " << rows << ", local " << local << ", ids " << ids);
@@ -323,6 +347,9 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }
+
+TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) { check_composite(false); }
+TEST(RegionsGpu, MixedOverlayRows) { check_composite(true); }
 
 }  // namespace
 }  // namespace palladion::render::regions

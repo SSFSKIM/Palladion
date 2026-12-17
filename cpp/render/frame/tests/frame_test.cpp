@@ -366,6 +366,12 @@ TEST(ShutterSeam, AProgressBarDoesNotNeedFullSizeRunHistory) {
   const auto rows = exception_rows(*d, 3840, 2160);
   const auto n = std::count(rows.begin(), rows.end(), true);
   const size_t bytes = 32ull * 3840 * (2160 + n);
+  const auto first = std::find(rows.begin(), rows.end(), true);
+  const auto end = std::find(first, rows.end(), false);
+  using namespace palladion::render::regions;
+  const CompositeFrame mixed(*d, settings, {}, true,
+                             OverlayRows{U(first - rows.begin()), U(end - rows.begin())});
+  EXPECT_EQ(mixed.run_bytes(), bytes);
   EXPECT_LT(bytes, stock.run_bytes());
   EXPECT_LE(bytes, 256ull << 20);
   EXPECT_TRUE(rows.at(2080) && rows.at(2095));
