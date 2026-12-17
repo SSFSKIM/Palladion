@@ -29,6 +29,9 @@ for the same reuse:
   neither rounded alpha nor an equal RGB value proves pick identity.
   [Zoom](zoom.md) needs the order between integer y values; the
   rare subgrid intervals can be expensive to represent eagerly.
+  [Closing the visible field](affine.md) restores horizontal jumps
+  by conservation. One fixed plate then serves rotations and
+  reflections as well as zoom, with no warm paint ordering.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
