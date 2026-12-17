@@ -243,7 +243,7 @@ class _Compiled:
                 self._items[id(c)] = _clip_item(compiler, core, c, n)
         for (nid, prop), clips in self._clips.items():
             n = self._nodes[nid]
-            clips[:] = [(frames, _merged(compiler, c, n, frames), origin) for frames, c, origin in clips]
+            clips[:] = [(frames, _merged(compiler, core, c, n, frames), origin) for frames, c, origin in clips]
         self._animated = {nid for nid, _ in self._clips}
 
     def _holds(self, node) -> bool:
@@ -449,39 +449,47 @@ class _Merged:
     """A presence write the compile merged at its instant with others (`write_presence`'s
     `presence_merged`), which the package holds as one write, the one kept: the clip, proxied,
     with each write there (`events`: `(origin, what it is)`, by origin in Manim's order
-    (`_RANK`), then the timeline's; a write the bake cannot place has no origin). Whatever the
-    values (an Add's on and a replacement's off at once may leave the property as it was), it is
-    several writes at one instant."""
+    (`_RANK`), then the timeline's; a write the bake cannot place has no origin), and the same
+    writes as the ledger reads them (`folded`: `(origin, item, kept)`, `kept` for the one the
+    compile keeps, by its presence constraint). Whatever the values (an Add's on and a
+    replacement's off at once may leave the property as it was), it is several writes at one
+    instant."""
 
-    def __init__(self, clip, events: list):
-        self._clip, self.events = clip, events
+    def __init__(self, clip, events: list, folded: list = ()):
+        self._clip, self.events, self.folded = clip, events, list(folded)
 
     def __getattr__(self, name):
         return getattr(self._clip, name)
 
 
-def _merged(compiler, c, node, frames):
+def _merged(compiler, core, c, node, frames):
     """Clip `c` as a `_Merged` where the compile merged other presence writes into it at its
-    instant, else `c`."""
+    instant, else `c`. The write kept is the one the compile's presence constraint pins the
+    clip's step to (`write_presence`: its start at that write's point)."""
     held = compiler.__dict__.get("presence_merged", {}).get(id(c.interval))
     if held is None or held[0] is not c.interval or isinstance(frames, Exception) or frames[0] != frames[1]:
         return c
+    pins = [(k.a.target, k.a.kind) for k in getattr(core, "_constraints", ())
+            if k.label == "presence" and k.b.target is c.interval and k.b.kind == 1]
     text = _clip_text(c, node)
     events = []
     for ev in held[1]:
         site = getattr(ev.item, "site", None)
         label = ("on" if ev.value else "off") + (f" at {_where(site)}" if site else "")
+        kept = len(pins) == 1 and pins[0] == (ev.interval, 1 if ev.which == "start" else 2)
         try:
             span = _frames(compiler, ev.interval, text)
         except UpdaterRefused:
-            events.append((len(_RANK), ev.order, None, f"the presence write {label}, which this build cannot place"))
+            events.append((len(_RANK), ev.order, None, f"the presence write {label}, which this build cannot place",
+                           ev.item, kept))
             continue
         start = ev.which == "start"
         at = span[0] if start else span[1]
         origin = _edge_origin(compiler, ev.interval, start, span, at, text) if at == frames[0] else BODY
-        events.append((_RANK[origin], ev.order, origin, f"{_WHERE[origin]} {label}"))
+        events.append((_RANK[origin], ev.order, origin, f"{_WHERE[origin]} {label}", ev.item, kept))
     events.sort(key=lambda e: e[:2])
-    return _Merged(c, [(origin, label) for _, _, origin, label in events])
+    return _Merged(c, [(origin, label) for _, _, origin, label, _, _ in events],
+                   [(origin, item, kept) for _, _, origin, _, item, kept in events])
 
 
 def _root_span(compiler, iv, text):

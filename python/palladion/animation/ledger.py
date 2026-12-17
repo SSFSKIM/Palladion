@@ -568,6 +568,9 @@ class Bindings:
         clip has not executed by then."""
         if isinstance(frames, Exception):
             return Binding(UNMAPPED, clip)
+        folded = getattr(clip, "folded", None)
+        if folded is not None:
+            return self._folded(clip, folded, serial)
         f0, f1 = frames
         item = self.producer(clip, node, f0 == f1)
         if item is None:
@@ -592,6 +595,28 @@ class Bindings:
             return Binding(UNMAPPED, clip)
         if e.serial >= serial:
             return None
+        return Binding(ZERO, clip, item, e.item, e.path, None, e.frame, e.serial, e.kind)
+
+    def _folded(self, clip, folded, serial: int):
+        """The executed version of a presence write the compile merged at one instant
+        (`bake._Merged.folded`: each write there, `(origin, item, kept)`) before stream position
+        `serial`: None before any of them executes; once all have, the write the compile keeps,
+        where it is the last to execute (a write of no length, `ZERO`); unmapped between them, where
+        one's event is not known, or where the last to execute is not the one the package keeps."""
+        evs = []
+        for origin, item, kept in folded:
+            e = self._zero_event(item, origin) if origin is not None and item is not None else None
+            if e is None:
+                return Binding(UNMAPPED, clip)
+            evs.append((e, item, kept))
+        done = sum(e.serial < serial for e, _, _ in evs)
+        if not done:
+            return None
+        last = max(e.serial for e, _, _ in evs)
+        top = [(e, item) for e, item, kept in evs if e.serial == last and kept]
+        if done < len(evs) or not top:
+            return Binding(UNMAPPED, clip)
+        e, item = top[0]
         return Binding(ZERO, clip, item, e.item, e.path, None, e.frame, e.serial, e.kind)
 
     def of(self, clips, serial: int, node=None) -> TrackBinding:

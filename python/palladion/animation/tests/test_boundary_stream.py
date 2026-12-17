@@ -1391,3 +1391,38 @@ def test_a_group_members_clip_with_no_writer_record_is_unmapped_not_its_sole_mem
 
     monkeypatch.setattr(CM.Compiler, "_clip_written", written)
     _refused_and_unpublished(_group_rate(frame_clock="manim"), r"no executed event is known to write")
+
+
+def _readded_moving_reads():
+    """`test_bake_served._readded(apart=False)` with its reader reading the dot's `visible` only where `dt` is
+    positive: a dot faded out (linear, one second), so removed in the fade's clean-up, added back at that frame, then
+    a one-second wait; no call reads between the removal and the re-add, which the compile merges at one instant."""
+    from palladion.rate import linear
+
+    dot, m = P.Dot(), P.Dot()
+    dot.node.key, m.node.key = "dot", "m"
+    seen = []
+
+    def look(mob, dt):
+        if dt > 0:
+            on = bool(dot.visible)
+            seen.append(on)
+            mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    s = Scene(fps=10, frame_clock="manim")
+    s.add(dot, m)
+    s.timeline = Sequential(P.FadeOut(dot, run_time=1.0, rate_func=linear), P.Add(dot), Wait(1.0))
+    return s, seen
+
+
+def test_reads_after_a_merged_removal_and_re_add_are_bound_to_the_write_kept(pld_ir, executed):
+    """The fade's removal and the add, folded by the compile into one presence write it keeps (the add's): every
+    later read is bound to that write once both have executed, so the scene builds and shows the dot."""
+    s, seen = _readded_moving_reads()
+    _forced_record(s)
+    bound = [b for r in executed["receipts"].out for b in r.bindings if b.prop == "visible"]
+    assert bound and seen and seen[-1] is True, (len(bound), seen)
+    bad = [b.text() for b in bound if not b.agrees or b.unmapped]
+    assert not bad, "\n".join(bad)
+    assert any(b.bound.absolute.kind == ledger.ZERO for b in bound), [b.text() for b in bound]
