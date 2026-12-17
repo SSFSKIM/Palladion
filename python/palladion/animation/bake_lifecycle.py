@@ -22,7 +22,7 @@ from .bake_copies import Endpoints, Transform, refused
 from .creation import Create
 from .fading import FadeIn, FadeOut
 from .indication import Indicate
-from .updaters import UpdaterRefused, _UpdaterItem, _events, _takes_dt
+from .updaters import UpdaterRefused, _UpdaterItem, _events
 
 
 @dataclass(frozen=True)
@@ -63,29 +63,30 @@ class _Events(calls._Loop):
             self.mark("cleanup", a, "before")
 
 
-class _Clock:
-    """The release producer on the default clock: use the solved child boundaries.
+class _Exact:
+    """Only the fixed-family value events, never a second source of calls.
 
-    The compiler's dt declarations are Manim-clock only. A wait is active
-    exactly when a time-based updater is on the scene list at its entry.
+    Advance to k before taking the schedule's positive step. Starts at k
+    follow that step and precede the schedule's new runs (dt zero).
+    Keep only active spans, not a release trace of the scene.
     """
 
-    def __init__(self, events, compiler):
-        self.events, self.compiler = events, compiler
+    def __init__(self, compiler, moves):
+        self.starts = {}
+        self.active = []
+        for item in moves:
+            a, b = bake._frames(compiler, item, "the animated subject")
+            if b <= a:
+                raise refused(item, "the motion has no advancing step")
+            self.starts.setdefault(a, []).append((item, a, b))
 
-    def __getattr__(self, name):
-        return getattr(self.compiler, name)
-
-    def static(self, child):
-        e = self.events
-        on = e.sl.get_mobject_family_members()
-        return not any(_takes_dt(fn) for k, fns in e.ups.items() if k in on for fn in fns)
-
-    def frames(self, child):
-        a, b = bake._frames(self.compiler, child, "a play or wait")
-        if a != self.events.frame:
-            raise refused(child, "the play does not start at the release boundary")
-        return b - a
+    def at(self, k):
+        advancing = [_Event("finish" if k == b else "interpolate", item, "before", (k - a) / (b - a))
+                     for item, a, b in self.active]
+        self.active = [span for span in self.active if k < span[2]]
+        starting = self.starts.get(k, ())
+        self.active.extend(starting)
+        return advancing, [_Event("begin", item, "after") for item, _, _ in starting]
 
 
 def _endpoints(item):
@@ -380,12 +381,15 @@ class _Loop(bake._Loop):
                 if m.node is not None:
                     self.animated.setdefault(id(m.node), []).append(it)
         self.indices = {x: i for i, x in enumerate(compiler.items)}
+        if compiler.frame_clock != "manim":
+            self.exact = _Exact(compiler, moves)
+            self.copied = set()
+            return
+        self.exact = None
 
         def producer(c, schedule, kids):
             loop = _Events(c, schedule, kids)
             loop.moves = moves
-            if c.frame_clock != "manim":
-                loop.c = _Clock(loop, c)
             self.events = loop
             return loop
 
@@ -396,9 +400,17 @@ class _Loop(bake._Loop):
                                  "from before the play until it ends; this can change what is drawn.")
 
     def _frame_calls(self, k, windows):
+        if self.exact is not None:
+            scheduled = super()._frame_calls(k, windows)
+            cut = next((i for i, (_, c) in enumerate(scheduled) if c.phase == bake.FIRST_FRAME), len(scheduled))
+            advances, starts = self.exact.at(k)
+            self.order = advances + starts
+            return ([(None, e) for e in advances] + scheduled[:cut] +
+                    [(None, e) for e in starts] + scheduled[cut:])
         ans = []
         scheduled = iter(self.trace.frames.get(k, ()))
-        for e in self.events.order.get(k, ()):
+        self.order = self.events.order.get(k, ())
+        for e in self.order:
             if isinstance(e, _Event):
                 ans.append((None, e))
             else:
@@ -438,16 +450,14 @@ class _Loop(bake._Loop):
         if c.bound is run.handle:
             return run.handle, steps
         if c.bound.play not in self.moves:
-            if self.compiler.frame_clock != "manim":
-                # A shift on an unrelated receiver must not change which
-                # guard explains an unsupported exact-clock hold.
-                self._refuse_held(run, frame)
             return super()._bound(run, c, steps, frame)
         return self.transforms[c.bound.play].bind(c.bound, run, steps)
 
     def _held(self, run):
         from .schedule import suspenders
 
+        if self.exact is not None:
+            return super()._held(run)
         for node in run.handle.family_nodes():
             if any(it not in self.moves for it, _ in suspenders(self.compiler, node)):
                 return super()._held(run)
@@ -477,7 +487,7 @@ class _Loop(bake._Loop):
         # this frame's value-event stream. Another, identical shift can
         # be left to ordinary playback by a later play on its family.
         if targets and len(edges := self._edges().get(k, ())) > 1:
-            executed = {id(e.item) for e in self.events.order.get(k, ())
+            executed = {id(e.item) for e in self.order
                         if isinstance(e, _Event) and e.phase in ("begin", "finish")}
             unchecked = {key: n for key, n in targets.items()
                          if any(key[0] in ids and id(it) not in executed for it, ids, _, _ in edges)}
