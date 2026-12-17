@@ -34,14 +34,14 @@ On the primary track at the most changed pixel, (37,8):
 
 [The whole-frame control](upstream.txt) uses 11,760,000 Flicks per frame
 at 60 Hz and integer floor(j × frame length / n), as in
-[scene.cpp](../../../../eval/src/scene.cpp#L2139). With the same excursion
+[scene.cpp](../../../../../eval/src/scene.cpp#L2139). With the same excursion
 its relative duration halves. 8, 16 and 32 left samples are bit-identical
 to a hold, even with perfect spatial integration. The true gap is 42.68,
 so any consumer given just those samples has worst error at least 21.34
 over the pair. Double the tent's centre and radius to keep the normalized
 motion: the gap returns to 66.55, the lower bound to 33.27 for U8.
 The evaluator already collapses identical sampled state where possible
-([snapshot](../../../../eval/src/frame_snapshot.cpp#L932)). The loss
+([snapshot](../../../../../eval/src/frame_snapshot.cpp#L932)). The loss
 precedes compression: merely retaining duplicate identical samples does
 not help.
 
