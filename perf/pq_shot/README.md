@@ -46,6 +46,9 @@ for the same reuse:
   [Eligibility](eligibility.md) returns to the actual placements:
   all illustrated motion groups change scale and inferred horizontal
   math matches do not persist as moving multi-draw blocks.
+  [Original layer boundaries](boundaries.md) preserve the globe’s
+  clip-local rejection and, conditionally, a shadow derived from the
+  clip mask. They do not permit transporting filtered pixels through zoom.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
