@@ -71,15 +71,17 @@ const std::map<std::string, std::array<float, 3>> kK9Extents = {
     {"y = mx + c", {4.965f, 0.583f, 0.205f}},
 };
 
-// build_package's stages (default options), with every equation's typeset box set to its
-// kK9Extents entry (times its font size, as the typeset stage scales the library's em) before
-// the layout stage.
-std::optional<jt::Laid> build_fixed(et::Package& p, ir::Diagnostics& d) {
+// build_package's stages with its default options, and, when `fixed`, every equation's typeset
+// box set to its kK9Extents entry (times its font size, as the typeset stage scales the
+// library's em) before the layout stage. Unfixed, it is build_package itself
+// (TheFixedBuildIsBuildPackageWithoutTheOverride holds it there).
+std::optional<jt::Laid> build_fixed(et::Package& p, ir::Diagnostics& d, bool fixed = true) {
+  const palladion::daemon::jobs::BuildOptions options;
   const std::vector<std::uint8_t> wire = p.wire();
   std::optional<ir::PackageBuild> b = ir::PackageBuild::from_wire(wire, d);
   if (!b || !ir::validate_stage(*b, d) || !palladion::daemon::jobs::typeset_stage(*b, d)) return std::nullopt;
   const S::Baked* baked = b->view().baked();
-  if (baked && baked->typeset() && baked->typeset()->size() > 0) {  // object() only when there is a box to set
+  if (fixed && baked && baked->typeset() && baked->typeset()->size() > 0) {  // object() only when there is a box to set
     S::ScenePackageT& pkg = b->object();
     for (auto& r : pkg.baked->typeset) {
       const auto* eq = pkg.composition->nodes[r->node]->kind.AsEquation();
@@ -94,8 +96,8 @@ std::optional<jt::Laid> build_fixed(et::Package& p, ir::Diagnostics& d) {
     }
   }
   if (!palladion::daemon::jobs::glyph_stage(*b, d) || !ir::solve_stage(*b, d) || !ir::resolve_stage(*b, d) ||
-      !palladion::daemon::jobs::layout_stage(*b, d) || !ir::bake_stage(*b, d, 0) ||
-      !palladion::daemon::jobs::blob_stage(*b, {}, d) || !ir::entity_stage(*b, d))
+      !palladion::daemon::jobs::layout_stage(*b, d) || !ir::bake_stage(*b, d, options.threads) ||
+      !palladion::daemon::jobs::blob_stage(*b, options.blob_root, d) || !ir::entity_stage(*b, d))
     return std::nullopt;
   auto built = b->finish(d);
   if (!built) return std::nullopt;
@@ -287,7 +289,7 @@ TEST(LayoutBytes, PythonTimelineGrid) {
 
 // Three root containers in one package, each its own tree: typeset items of awkward sizes in
 // a row aligned to the end with padding, a stretched column, and a 2 by 2 grid.
-TEST(LayoutBytes, MixedItemsInThreeRoots) {
+et::Package mixed_items_in_three_roots() {
   et::Package p;
   const std::uint32_t row = jt::flex(p, 0, et::constant({0.3}), S::FlexAlign::End, S::FlexDirection::Row,
                                      et::constant({0.1}));
@@ -305,6 +307,11 @@ TEST(LayoutBytes, MixedItemsInThreeRoots) {
   p.path(g, et::unit_square());
   jt::equation(p, g, "\\int_0^1 f(t)\\,dt");
   p.t().root = p.seq({p.frames(1)});
+  return p;
+}
+
+TEST(LayoutBytes, MixedItemsInThreeRoots) {
+  et::Package p = mixed_items_in_three_roots();
   expect_baked(p, {
     {2, 0, -0x1.8c5f033p+1, -0x1.ffffff8p-1, -0x1.276ae43p+1, -0x1.971758p-1, -0x1.8c5f033p+1, -0x1.ffffff6666666p-1, -0x1.ffffff6666666p-1},
     {3, 0, -0x1.01047ep+1, -0x1.fffffep-1, -0x1.18db9p-1, -0x1.86bap-4, -0x1.01047ep+1, -0x1.4e3c0da0ff0b2p-1, -0x1.4e3c0da0ff0b2p-1},
@@ -318,6 +325,18 @@ TEST(LayoutBytes, MixedItemsInThreeRoots) {
     {13, 0, -0x1.631d5cp+1, -0x1.47152ap+0, -0x1.8c757p-1, 0x1.71d5acp-1, -0x1.c63ab8p+0, -0x1.1c54a8p-2, -0x1.47152ap+0},
     {14, 0, -0x1.7f514p-2, -0x1.0caff4p-1, 0x1.d117ap+0, 0x1.71d5acp-1, -0x1.7f514p-2, -0x1.062d4ae113728p-4, -0x1.062d4ae113728p-4},
   });
+}
+
+// The fixtures' build bypasses build_package to set the extents; without the override it makes
+// build_package's file, byte for byte, so a stage build_package adds or reorders fails here
+// rather than leaving the fixtures green on the old sequence.
+TEST(LayoutBytes, TheFixedBuildIsBuildPackageWithoutTheOverride) {
+  et::Package p = mixed_items_in_three_roots();
+  ir::Diagnostics d;
+  const auto ours = build_fixed(p, d, false);
+  const auto theirs = jt::build(p, d);
+  ASSERT_TRUE(ours && theirs) << et::messages(d);
+  EXPECT_TRUE(ours->file == theirs->file) << "build_fixed's stages are no longer build_package's";
 }
 
 // What the measured linear part leaves alone: a translation (never measured), a scale or turn
