@@ -1541,6 +1541,7 @@ class Builder:
         self._reasons()
         hook = self.step_hook
         touched = self.step_changes = [] if hook is not None else None
+        ops, sigs = [], []  # under the hook, each step's journal operations, and its signatures where it has them
         self.calls_made += 1
         with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
             if hook is not None:
@@ -1571,7 +1572,8 @@ class Builder:
                                 made[(key, k)] = made[key] = fn
                     seen = now
                 if hook is not None:
-                    touched.append(_touched(call, call.log[mark:]))
+                    ops.append(call.log[mark:])
+                    sigs.append(now if len(steps) > 1 else None)
                     hook("end", fn, handle, frame, dt)
             changes = _lowered(call)  # within the source's lifetime: an owner's frame is read as it serves it
         last = who[0]
@@ -1580,6 +1582,9 @@ class Builder:
         if self.targets is not None:  # the loop's refusals that hold whatever the values are: first
             self.targets({(id(c.node), c.prop): c.node for _, cs in changes for c in cs}, self.origin)
         written = _written(call, changes, self.origin, frame)
+        if hook is not None:  # what each step's journal wrote: the last step's values are the call's own
+            final = {k: value for k, (_, value) in written.items()}
+            touched.extend(_touched(call, o, final if i == len(ops) - 1 else sigs[i]) for i, o in enumerate(ops))
         call.check_unserved()
         _merge(self.carried, call.carry)  # once nothing more refuses the call
         return written
@@ -2128,16 +2133,16 @@ def _signatures(call) -> dict:
     return out
 
 
-def _touched(call, ops) -> dict:
-    """`(id(node), prop) -> what the call's change of it now gives` (`_signatures`) for each property
-    the journal operations `ops` wrote (a step's part of `callform.Call.log`: `(handle, prop)`, or
+def _touched(call, ops, now: dict) -> dict:
+    """Of `now` (`(id(node), prop) -> what the call's change of it gave` after a step: its
+    `_signatures`, or for the call's last step what the call wrote), each property the step's
+    journal operations `ops` wrote (its part of `callform.Call.log`: `(handle, prop)`, or
     `PLACEMENT` for a move or linear map, which writes the object's placement whole: each property
     its record's placement lowers to), an equal value included; a write the lowering drops is none."""
     from .callform import PLACEMENT
 
     if not ops:
         return {}
-    now = _signatures(call)
     named, placed = set(), {}
     for h, prop in ops:
         node = getattr(h, "node", None)
