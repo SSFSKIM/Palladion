@@ -966,9 +966,12 @@ class _Loop:
             models = [SL.animation_of(x) for x in leaves]
             self.play = SL.Play(*models, item=child)
             anims = [self.build(m) for m in models]
+            branches = []
             for k, a in enumerate(anims):
                 self.place(a, (k,))
-                self.register(a)
+                branches.extend(self.register(a))
+            if isinstance(child, Parallel):  # a clip the compile stretches over the whole child is a branch's
+                self.places.setdefault(id(child), (self.item, (), tuple(branches), child))
             for a in anims:
                 self.construct(a)
             # the add pass and every set-up on the lists at once, before the begins (the model's "begin"):

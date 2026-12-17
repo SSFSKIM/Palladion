@@ -611,3 +611,21 @@ def test_a_leafs_copies_made_at_its_begin_are_born_before_its_starting_copy(trac
             checked += 1
             assert all(p == "starting_mobject" for p in made[made.index("starting_mobject"):]), made
     assert checked
+
+
+def test_a_read_of_a_clip_beside_another_in_a_parallel_is_bound(pld_ir, executed):
+    """A tracker animated 0.2 s beside an unrelated 0.5 s animation in one Parallel: the clip's item is the Parallel's
+    branch whose object holds the node, never unmapped, and each binding is what the served frame shows."""
+    from palladion.rate import linear
+    from palladion.timeline import Parallel
+
+    x, t, sq = P.ValueTracker(0.0), P.ValueTracker(1.0), P.Square()
+    _by(t.get_value, x)
+    s = _manim_scene(x, t, sq, timeline=Sequential(
+        Wait(0.2), Parallel(t.animate(run_time=0.2, rate_func=linear).set_value(2.0),
+                            sq.animate(run_time=0.5).shift(np.array([1.0, 0.0, 0.0]))), Wait(0.2)))
+    _forced_record(s)
+    bound = [b for r in executed["receipts"].out for b in r.bindings]
+    assert bound
+    bad = [b.text() for b in bound if b.bound.absolute.kind == ledger.UNMAPPED or not b.agrees]
+    assert not bad, "\n".join(bad)
