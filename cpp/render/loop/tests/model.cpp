@@ -2250,7 +2250,8 @@ void World::apply(Core& core, const Action& a) {
   witness_.coverNeedsAbove = std::max(witness_.coverNeedsAbove, c.coverNeedsAbove);
   witness_.displacedUnwinds = std::max(witness_.displacedUnwinds, c.displacedUnwinds);
   witness_.lossesAtBind = std::max(witness_.lossesAtBind, c.lossesAtBind);
-  witness_.coverGrantsRevoked = std::max(witness_.coverGrantsRevoked, c.coverGrantsRevoked);
+  witness_.lostReadmitsRevoked = std::max(witness_.lostReadmitsRevoked, c.lostReadmitsRevoked);
+  witness_.staleReadmitsRevoked = std::max(witness_.staleReadmitsRevoked, c.staleReadmitsRevoked);
   witness_.coverLostAsksTogether = std::max(witness_.coverLostAsksTogether, c.coverLostAsksTogether);
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)

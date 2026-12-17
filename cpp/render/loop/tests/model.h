@@ -193,7 +193,7 @@ struct Witness {
                 loadPauses = 0, poolFallbacks = 0, maxLive = 0, silentCharges = 0, limitChanges = 0,
                 reserveLowers = 0, bindWaits = 0, budgetRefusals = 0, regrows = 0, bindBlocks = 0, selfUnwinds = 0, poolLoanCycles = 0, recordTooLarge = 0,
                 bindParks = 0, parkUnwinds = 0, arenaFresh = 0, arenaLends = 0, revokedForEdit = 0, coverDeferrals = 0, coverEndsRoom = 0, coverEndsNeed = 0,
-                coverEndsWinner = 0, coverReasks = 0, coverReasksNeed = 0, coverNeedsAbove = 0, displacedUnwinds = 0, lossesAtBind = 0, coverGrantsRevoked = 0, coverLostAsksTogether = 0,
+                coverEndsWinner = 0, coverReasks = 0, coverReasksNeed = 0, coverNeedsAbove = 0, displacedUnwinds = 0, lossesAtBind = 0, lostReadmitsRevoked = 0, staleReadmitsRevoked = 0, coverLostAsksTogether = 0,
                 // The pool's third form
                 loans = 0, noLoanAdmits = 0, retirements = 0, needsOpened = 0, overtakes = 0, wakes = 0,
                 noLoanRefusals = 0, overtakenServed = 0,

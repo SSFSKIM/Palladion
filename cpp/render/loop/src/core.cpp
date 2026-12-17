@@ -618,6 +618,10 @@ void Core::kill(Attempt& a, Death d) {
   if (d == Death::Revoked) {
     tally_.add(&CoreCounters::revocations);
     tally_.job(a.job, &JobCounts::revoked);
+    bool recorded = false;
+    if (!a.rounds.empty())
+      for (const Unit& u : a.rounds.back().units) recorded |= u.recorded;
+    tally_.revoked(a.id, recorded);
   }
   maybeGone(a);
 }
@@ -797,7 +801,6 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
     covered += heldBy(*a);
     coveredBackC += c;
     if (effClass(w) == Class::Edit) tally_.add(&CoreCounters::revokedForEdit);
-    tally_.coverRevoked(a->id);
     lostToWinner(*a);
     cause(*a, Cause::Revoked);
     kill(*a, Death::Revoked);
@@ -1467,7 +1470,7 @@ std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::
   return std::max(round, np.learned);
 }
 
-bool Core::coverMet(const Attempt& a) const {
+bool Core::coverMet(const Attempt& a, bool countAsks) const {
   std::pair<std::uint32_t, std::uint32_t> at{~0u, ~0u};
   AttemptId from = 0;
   const std::optional<std::uint64_t> wn = winnerNextNeed(&at, &from);
@@ -1491,7 +1494,7 @@ bool Core::coverMet(const Attempt& a) const {
   // attempt's own (its need counts them), nor those of the attempt whose round the forecast is the remainder of (`from`:
   // the forecast counts them).
   std::uint64_t asked = 0, askedC = 0;
-  if (config_.mutation != Mutation::CoverReadsHeldOnly) {
+  if (countAsks) {
     for (const auto& [id, o] : attempts_) {
       if (id == a.id || o.rounds.empty()) continue;
       if (id == from && config_.mutation != Mutation::CoverAsksCountedTwice) continue;
@@ -1639,8 +1642,13 @@ void Tally::coverPassed(AttemptId a, bool isWinner, AttemptId winner, std::uint6
   else ++c_.coverEndsRoom;
 }
 
-void Tally::coverRevoked(AttemptId a) {
-  if (const auto it = cover_.find(a); it != cover_.end() && it->second.asked) ++c_.coverGrantsRevoked;
+void Tally::coverStalePass(AttemptId a) { cover_[a].stale = true; }
+
+void Tally::revoked(AttemptId a, bool recorded) {
+  const auto it = cover_.find(a);
+  if (it == cover_.end()) return;
+  if (it->second.asked) ++c_.lostReadmitsRevoked;
+  if (it->second.stale && !recorded) ++c_.staleReadmitsRevoked;
 }
 
 void Tally::coverAnswered(Req r) { lostAsks_.erase(r); }
@@ -3170,6 +3178,9 @@ bool Core::admitUnits(Attempt& a, bool winner) {
           return changed;
         }
         tally_.coverPassed(a.id, winner, winnerAttempt(), needSeen);
+        // The record's mark, at the decision itself: a pass that holds on the held-only read and not counting the asks
+        // in flight (never under the rule, which reads the latter; the CoverReadsHeldOnly mutant's stale pass).
+        if (!winner && coverMet(a, false) && !coverMet(a, true)) tally_.coverStalePass(a.id);
       }
       if (!winner) {
         // Head of the line: while an attempt ahead of this one waits for room, it asks for none.
