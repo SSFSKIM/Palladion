@@ -8,7 +8,11 @@ a quarter of their positions. Repetition on those inputs can resolve a
 local decision but cannot estimate variation between productions.
 
 The [next day's 30 Hz results](screen30/README.md#results-2026-12-16)
-extend that evidence to four original timelines and test two forecasts.
+extend the revision evidence to six original timelines from five
+origin groups and test two forecasts. The length baseline chose redraw
+correctly on all four added shots but missed time by [61.1% on average
+in absolute relative terms](screen30/README.md#what-transferred).
+The [mini](metal/README.md) reversed the winner on the math edit alone.
 The counts below describe the initial campaign only.
 
 ## Count the inputs, not the outputs

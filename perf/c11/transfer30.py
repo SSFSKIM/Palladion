@@ -11,7 +11,7 @@ require = evidence.require
 FROZEN = "ec5c0d69eb615b03045621a894c2f5cb542768432dd2e32c2c61e6eb712f4d8e"
 
 
-def panel():
+def _frozen():
     """Reconstruct the estimates from the actual CPU inputs, before reading observations."""
     directory = Path(__file__).with_name("screen30")
     raw = (directory/"forecast.json").read_bytes()
@@ -22,9 +22,11 @@ def panel():
     source = forecast["source"]
     baseline = source["vertex_form"]
     targets = {}
+    shots = {}
     for shot in json.loads(raw)["shots"]:
         name = shot["name"]
         cpu, n = shot["cpu"], shot["frames"]
+        shots[name] = shot
         edit = cpu["revision"]
         item = dict(frames=n, revision=edit, input_sha256=shot["edit_sha256"],
                     baseline_ns=[v*n/baseline["frames"] for v in baseline["ns"]])
@@ -39,7 +41,11 @@ def panel():
                                     fresh*edit["new_distinct"]+hit*edit["shared_distinct"]]
         targets[name] = item
     require(targets == forecast["target"], "forecast does not reproduce")
-    return targets
+    return targets, shots
+
+
+def panel():
+    return _frozen()[0]
 
 
 def _price(observation, predictions, phase):
@@ -60,14 +66,17 @@ def _price(observation, predictions, phase):
 
 
 def score(plan, rows):
-    case = revision._check_plan(plan)
+    case, = plan["spec"]["cases"]
     name = case["workload"]
-    targets = panel()
-    require(name in targets and case["input_sha256"] == targets[name]["input_sha256"]
-            and case["frames"] == targets[name]["frames"] and case["rate"] == [30, 1]
-            and case["preset"] == "master-1080p" and case.get("verified_original") is True,
-            "wrong shot or settings")
+    targets, shots = _frozen()
+    require(name in shots, "shot outside forecast")
+    # Replay must survive SDK and fixture changes on main. The runner still
+    # requires its live input; only this reader uses the pinned CPU catalog.
+    expected = revision._shot_spec(plan["spec"]["host"], shots[name], "master-1080p", verified=True, height=1080)
+    require(evidence.digest(plan) == evidence.digest(evidence.make_plan(expected)), "plan differs from forecast")
+    packages = [shots[name]["cpu"][phase]["package_hash"] for phase in ("first", "edit")]
     point = screen._size_point((plan, rows), 1080)
+    require(point["identity"]["packages"] == packages, "different built package from forecast")
     require(point["identity"]["device"] == "vulkan NVIDIA L4", "expected NVIDIA L4")
     for row in rows:
         require(tuple(map(revision._policy, row["files"])) == revision.POLICIES[row["arm"]],
