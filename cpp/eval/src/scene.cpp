@@ -1700,14 +1700,19 @@ double SceneEvaluator::Impl::read_value(const ReadEntry& e, const StepScene& sce
   }
 }
 
-EvaluatedScene SceneEvaluator::Impl::blank_scene(std::int64_t t) const {
-  EvaluatedScene scene;
+void SceneEvaluator::Impl::blank_into(std::int64_t t, EvaluatedScene& scene) const {
   scene.time = t;
   // A property no node sets, animates or reads keeps the blank node's unset value:
   // no row visit or evaluation per frame: it has no step (its storage is copied with the node).
   scene.nodes.assign(nodes.size(), blank);
   scene.reads.assign(read_entries.size(), 0.0);
   scene.has_read.assign(read_entries.size(), 0);
+  scene.in_frame.clear();
+}
+
+EvaluatedScene SceneEvaluator::Impl::blank_scene(std::int64_t t) const {
+  EvaluatedScene scene;
+  blank_into(t, scene);
   return scene;
 }
 
@@ -1716,6 +1721,30 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t, const Activation& 
   const StepScene view(scene);  // once, not per step
   for (std::size_t s = 0; s < order.size(); ++s) run_step(view, s, t, activation);
   return scene;
+}
+
+void SceneEvaluator::Impl::evaluate_into(std::int64_t t, EvaluatedScene& scene) const {
+  blank_into(t, scene);
+  const StepScene view(scene);  // once, not per step
+  for (std::size_t s = 0; s < order.size(); ++s) run_step(view, s, t, {});
+}
+
+std::unique_ptr<FrameSteps> SceneEvaluator::Impl::take_steps() const {
+  {
+    const std::lock_guard lock(step_scratch.mutex);
+    if (!step_scratch.free.empty()) {
+      std::unique_ptr<FrameSteps> out = std::move(step_scratch.free.back());
+      step_scratch.free.pop_back();
+      return out;
+    }
+  }
+  return std::make_unique<FrameSteps>();
+}
+
+void SceneEvaluator::Impl::give_steps(std::unique_ptr<FrameSteps> steps) const noexcept {
+  steps->release();
+  const std::lock_guard lock(step_scratch.mutex);
+  step_scratch.free.push_back(std::move(steps));  // an allocation that fails ends the process
 }
 
 namespace {
