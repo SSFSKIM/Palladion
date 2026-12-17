@@ -37,7 +37,7 @@ bool ray(const Orbit& o,P p){
     slab(3.2,z,0,3);
     return lo<hi;
 }
-int relation(const Poly& polygon,const Poly& square,I& tests){
+int blockerRelation(const Poly& polygon,const Poly& square,I& tests){
     bool full=true;
     auto a=polygon.back();
     for(auto b:polygon){
@@ -144,7 +144,7 @@ void study(Series& run,const Shape& glyph,int width,int id){
                     double eager=gross-mass(clip(p,fg,&w.full));
                     assert(abs(eager-ref)<1e-8);
                     double visible=gross;
-                    int test=relation(fg,sq,w.frontTests);
+                    int test=blockerRelation(fg,sq,w.frontTests);
                     if(test==1)visible=0;
                     if(!test){
                         ++w.front;
@@ -188,7 +188,7 @@ void controls(){
     assert(abs(mass({clip(unit,tiny)})-.01)<1e-12);
     cout<<"controls black 0 white 188 product 137 hidden 0.01"<<endl;
 }
-int main(){
+void jointStudy(){
     controls();
     for(int width:{320,1920}){
         Series coarse,refined;
@@ -208,5 +208,7 @@ int main(){
         }
         cout<<"refinement maxLinear "<<linear<<" maxCodes "<<packed<<endl;
     }
-    cout<<"OK"<<endl;
 }
+#ifndef SUPPORT_STUDY
+int main(){jointStudy();cout<<"OK"<<endl;}
+#endif
