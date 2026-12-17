@@ -2149,8 +2149,9 @@ def CreatePathAlt(builder, data_index, place_m):
 # non-finite value in an alternate's points or in its `place`; on the Path2D, a `dash`,
 # a non-default `trim_mode`, or a TrimStart, TrimEnd, DashOffset or Geometry track (a
 # path operation or a warp on a slot); a Morph whose source or target is such a node;
-# on such a node's Choice property, a base value that is not an integer k with
-# 0 <= k <= the number of alternates, a clip that is not a StepClip, or a StepClip
+# on such a node's Choice property, a base value that is not a Constant integer k with
+# 0 <= k <= the number of alternates (an expression is refused, even one that folds), a
+# clip that is not a StepClip, or a StepClip
 # sample (a BakedTrackData value) that is not such an integer (a held fraction or NaN
 # would mean "empty" for a whole frame unnoticed; 0 is the empty choice written as such).
 class PathChoice(object):
