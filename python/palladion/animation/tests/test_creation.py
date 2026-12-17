@@ -276,12 +276,24 @@ def test_suspend_mobject_updating_decides_whether_a_followed_property_is_frozen(
     from palladion.ir import schema_fb as fb
     from palladion.timeline.tests.test_suspension import pair, releases
 
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.theme.colors import RED
+
     for suspend, frozen in ((True, [True]), (False, [])):
         a, b = pair()  # `a` follows `b`
         s = Scene(fps=30)
         s.add(a, b)
-        s.timeline = Sequential(Create(a, introducer=False, suspend_mobject_updating=suspend))
+        s.timeline = Sequential(a.animate(suspend_mobject_updating=suspend).set_color(RED))
         assert releases(s, a, fb.PropertyId.Translation) == frozen
+    # Create of a follower told not to suspend, or not to introduce it, is refused by name: its CE rows
+    # are not this build's frames (`play_copies.json` `s_Create`; `copies.PROVED`)
+    for kw in ({"suspend_mobject_updating": False}, {"introducer": False}):
+        a, b = pair()
+        s = Scene(fps=30)
+        s.add(a, b)
+        s.timeline = Sequential(Create(a, **kw))
+        with pytest.raises(DiagnosticError, match="PLAY_COPIES_UNMODELLED"):
+            s.to_wire()
 
 
 def test_remover_takes_the_subject_off_screen_at_its_end(pld_ir, tmp_path) -> None:

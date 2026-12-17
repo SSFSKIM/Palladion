@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import palladion as P
 from palladion import (AnimationGroup, ApplyPointwiseFunction, Circle, Create, Dot, FadeIn, FadeOut, FadeToColor,
                        Indicate, Line, ReplacementTransform, ResumeUpdating, Rotating, Square, SuspendUpdating,
                        ValueTracker, VGroup, Wiggle, Write)
@@ -31,8 +32,9 @@ from palladion.animation import copies
 from palladion.animation.updaters import Attachment, ClearUpdaters, _events
 from palladion.ir.diagnostics import DiagnosticError, registry
 from palladion.theme import constants as C
-from palladion.theme.colors import RED
+from palladion.theme.colors import BLUE, RED, WHITE
 from palladion.timeline import Parallel, Scene, Sequential, Wait
+from palladion.timeline.animation import Animation
 
 from . import golden
 
@@ -804,23 +806,24 @@ def test_a_refused_compile_leaves_nothing_behind(clock):
 
 
 @pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
-def test_a_play_no_frame_shows_past_its_start_builds(clock):
-    """The release draws a play no longer than a frame at its first frame only, from its
-    copies as made, and the frame after it at its end: live and held agree for a 0.025 s
-    shift, one with its input moving in it, and a shift of exactly a frame; a hair over a frame
-    shows a second frame inside the play, where they part (`c_hair_over_a_frame_shift`), and
-    that is refused."""
+def test_a_play_no_frame_shows_past_its_start_is_asked_as_any_other(clock):
+    """A play no longer than a frame builds only by its class's row, as any other play does: the
+    release draws it at its first frame only, from its copies as made, where live and held agree
+    for a 0.025 s shift, one with its input moving in it, and a shift of exactly a frame, but this
+    build does not work out that first frame from CE's copies, so each is refused as a longer play
+    of it is (a loss this build takes where Manim's frames are right); a hair over a frame shows a
+    second frame inside the play, where they part (`c_hair_over_a_frame_shift`)."""
     for case in ("c_brief_shift", "c_brief_moving_input", "c_one_frame_shift"):
         assert apart(release()[case]) <= 1e-9, case
     assert apart(release()["c_hair_over_a_frame_shift"]) >= 0.5
     for run_time in (0.025, 1 / FPS):
         sq, dot = _next_to()
-        scene(dot, sq, clock=clock, timeline=Sequential(sq.animate(run_time=run_time).shift(C.RIGHT),
-                                                        Wait(1 / FPS))).to_wire()
+        refused(scene(dot, sq, clock=clock, timeline=Sequential(sq.animate(run_time=run_time).shift(C.RIGHT),
+                                                                Wait(1 / FPS))))
     sq, dot = mover()
-    scene(dot, sq, clock=clock, timeline=Sequential(Parallel(sq.animate(run_time=0.025).set_color(RED),
-                                                             dot.animate(run_time=0.025).shift(C.RIGHT * 2)),
-                                                    Wait(1 / FPS))).to_wire()
+    refused(scene(dot, sq, clock=clock, timeline=Sequential(Parallel(sq.animate(run_time=0.025).set_color(RED),
+                                                                     dot.animate(run_time=0.025).shift(C.RIGHT * 2)),
+                                                            Wait(1 / FPS))))
     sq, dot = _next_to()
     refused(scene(dot, sq, clock=clock, timeline=Sequential(sq.animate(run_time=1 / FPS + 1e-6).shift(C.RIGHT))))
 
@@ -1071,12 +1074,15 @@ class _MyFade(FadeOut):
     """An author's subclass of FadeOut that changes nothing."""
 
 
-def test_an_authors_subclass_plays_as_its_manim_class_and_is_refused_as_it():
-    """Resolved through the MRO: Manim's subclass of FadeOut draws from FadeOut's copies,
-    which restore a constant opacity each frame (`x_subclass_fadeout`, 0.80)."""
+def test_an_authors_subclass_that_changes_nothing_is_not_its_base():
+    """An author's subclass of FadeOut that changes nothing (`x_subclass_fadeout`: the copies
+    restore a constant opacity each frame, 0.80) is not FadeOut: Manim draws it from what its own
+    code does with the copies, which no CE row records, so it is refused by name, naming FadeOut
+    as the nearest of the SDK's classes it derives from."""
     assert apart(release()["x_subclass_fadeout"]) > 0.5
     sq, _ = opacity_follower(0.8)
-    assert "_MyFade at" in refused(scene(sq, timeline=Sequential(_MyFade(sq, run_time=1))))
+    text = unmodelled(scene(sq, timeline=Sequential(_MyFade(sq, run_time=1))))
+    assert "_MyFade at" in text and "_MyFade is an author's subclass of FadeOut" in text
 
 
 def test_the_sdks_alias_of_apply_matrix_is_refused_as_apply_matrix():
@@ -1095,21 +1101,19 @@ def test_a_class_no_row_places_is_refused_where_its_object_carries_a_follow():
     places is refused by name where its object's family carries an updater, the copies it makes
     being unknown (no release row decides it: none exists), and no form of it builds yet: the
     suspension is not proved to draw as Manim does for a class with no row. An author's own play on the
-    timeline's `Animation`, which draws its `changes()` alone, plays as Manim's base
-    `Animation`, whose starting copy nothing reads (animation.py:205, 354-362): built."""
+    timeline's `Animation`, which draws its `changes()` alone, is not Manim's base `Animation`
+    either (`manim_class`): refused the same way, naming Animation as the nearest SDK class."""
     from palladion.animation._base import ManimAnimation
-    from palladion.timeline.animation import Animation, Change
+    from palladion.timeline.animation import Change
 
     def glow(base):
         return type("Glow", (base,), {"changes": lambda self: [Change(n, "opacity", lambda p, cur: (p,))
                                                                  for n in self.subjects()]})
 
-    sq, _ = opacity_follower(0.8)
-    text = unmodelled(scene(sq, timeline=Sequential(glow(ManimAnimation)(sq, run_time=1))))
-    assert "Glow at" in text and "has no CE record of which copies Glow makes" in text
-    sq, _ = opacity_follower(0.8)
-    assert copies.manim_class(glow(Animation)(sq)) == "Animation"
-    scene(sq, timeline=Sequential(glow(Animation)(sq, run_time=1))).to_wire()
+    for base in (ManimAnimation, Animation):
+        sq, _ = opacity_follower(0.8)
+        text = unmodelled(scene(sq, timeline=Sequential(glow(base)(sq, run_time=1))))
+        assert "Glow at" in text and "Glow is an author's subclass of Animation" in text
 
 
 def test_a_play_nested_in_a_play_is_refused_where_what_it_holds_carries_a_follow():
@@ -1409,38 +1413,376 @@ def test_a_stepped_updater_added_on_the_timeline_is_read_from_the_one_record():
 
 
 def test_a_one_frame_play_reversed_is_refused_as_unrecorded():
-    """Reversed, a FadeOut of one frame draws its first frame at progress 1 (`x_one_frame_reversed_fadeout`:
-    0.8, the follow on the faded copy undone by the reversal), which this build's record of a first
-    frame, at progress 0, does not cover: refused by name, no form of it building yet."""
+    """A play of one frame builds only by its class's row, as any other does: reversed, a FadeOut
+    of one frame draws its first frame at progress 1 (`x_one_frame_reversed_fadeout`: 0.8, the
+    follow on the faded copy undone by the reversal), and FadeOut's row was made unreversed:
+    refused by name, no form of it building yet."""
     want = release()["x_one_frame_reversed_fadeout"]
     assert want["frames"][0][0][1][3] == pytest.approx(0.8, abs=1e-6)
     sq, t = opacity_follower(0.8)
     text = unmodelled(scene(sq, t, timeline=Sequential(FadeOut(sq, run_time=1 / FPS, reverse_rate_function=True))))
-    assert "no frame shows the play past its start, which it plays reversed" in text
+    assert ("FadeOut's copies holds only for reverse_rate_function=False, and this play has "
+            "reverse_rate_function=True") in text
 
 
-def test_an_authors_class_named_as_a_manim_class_plays_as_the_class_it_derives_from():
-    """Classes are resolved by identity along the MRO: an author's `class Create(FadeOut)` plays as
-    FadeOut, its SDK parent, not as Manim's Create it is named after, and is refused as a fade of a
-    constant follower is (`x_subclass_fadeout`, an author's subclass of FadeOut that changes nothing)."""
+class _BackwardsFade(FadeOut):
+    """An author's FadeOut whose rate function defaults to 1 - t (`x_one_frame_backwards_subclass`)."""
+
+    def __init__(self, mobject, rate_func=lambda t: 1 - t, **kwargs):
+        super().__init__(mobject, rate_func=rate_func, **kwargs)
+
+
+def test_a_one_frame_play_of_an_authors_subclass_with_its_own_default_rate_is_refused():
+    """The rate function is the one on the instance, never an author's constructor's default:
+    an author's FadeOut whose rate defaults to 1 - t draws its one frame at progress 1, where the
+    follow's 0.8 stands (`x_one_frame_backwards_subclass`), and is refused by name, as its own
+    class, not FadeOut."""
+    rec = release()["x_one_frame_backwards_subclass"]["frames"][0][0]
+    assert rec[1][3] == pytest.approx(0.8, abs=1e-6)
+    sq, t = opacity_follower(0.8)
+    text = unmodelled(scene(sq, t, timeline=Sequential(_BackwardsFade(sq, run_time=1 / FPS))))
+    assert "_BackwardsFade is an author's subclass of FadeOut" in text
+
+
+def test_a_one_frame_play_at_a_lag_ratio_other_than_its_rows_is_refused():
+    """A one-frame FadeOut of a group at lag ratio -0.5 starts its second member half way
+    (`x_one_frame_negative_lag_fadeout`: that member, following a constant opacity, drawn at
+    0.8): FadeOut's row was made at lag ratio 0, so the play is refused by name."""
+    want = release()["x_one_frame_negative_lag_fadeout"]["frames"][0][0]
+    assert want[1][3] == pytest.approx(0.8, abs=1e-6)
+    a = keyed(Square(0.5).move_to(C.LEFT), "a")
+    b = keyed(Square(0.5).move_to(C.RIGHT), "b")
+    b.always.set_opacity(0.8)
+    g = VGroup(a, b)
+    text = unmodelled(scene(g, timeline=Sequential(FadeOut(g, lag_ratio=-0.5, run_time=1 / FPS))))
+    assert "FadeOut's copies holds only for lag_ratio=0.0, and this play has lag_ratio=-0.5" in text
+
+
+@pytest.mark.parametrize("given", ["rate_func", "lag_ratio", "reverse_rate_function", "suspend_mobject_updating",
+                                   "remover", "introducer"])
+def test_a_keyword_other_than_its_rows_is_refused(given):
+    """Each of Manim's keywords the class's row was made with (`copies.PROVED`), read from the
+    instance: any other value is refused by name, naming it."""
+    from palladion.rate import linear
+
+    value = {"rate_func": linear, "lag_ratio": 0.5, "reverse_rate_function": True,
+             "suspend_mobject_updating": False, "remover": True, "introducer": True}[given]
+    sq, t = opacity_follower(0.8)
+    text = unmodelled(scene(sq, t, timeline=Sequential(Indicate(sq, run_time=1, **{given: value}))))
+    assert "Indicate's copies holds only for" in text
+    assert ("rate.there_and_back, and this play has another, linear" if given == "rate_func"
+            else f"has {given}={value!r}") in text
+
+
+def test_the_proved_keywords_are_the_releases():
+    """`copies.PROVED` is each per-class row's own keywords as the release made it
+    (`play_copies.json` `params`), Write's lag ratio the one counted from its square's one member,
+    and Add's suspension what its begin does (the row's `suspends`), not the flag it reports."""
+    rows = {k: v for k, v in release().items() if "class" in v and k in copies.CE_ROWS}
+    assert set(rows) == set(copies.CE_ROWS)
+    for name, row in rows.items():
+        want = dict(copies.PROVED[name])
+        if want["lag_ratio"] == copies._FROM_LENGTH:
+            want["lag_ratio"] = min(4.0 / max(1.0, 1), 0.2)
+        if name == "Add":
+            assert row["params"]["suspend_mobject_updating"] and not row["suspends"]
+            want["suspend_mobject_updating"] = True
+        assert row["params"] == want, name
+
+
+# the SDK's play of each placed class as its per-class row writes it (GrowArrow's object an Arrow)
+ROW_PLAYS = {
+    "_MethodAnimation": lambda sq: sq.animate.scale(1.5), "Indicate": lambda sq: Indicate(sq),
+    "Rotate": lambda sq: P.Rotate(sq, angle=np.pi / 2, about_point=C.LEFT), "FadeIn": lambda sq: FadeIn(sq, shift=C.UP),
+    "FadeOut": lambda sq: FadeOut(sq, shift=C.UP), "GrowFromCenter": lambda sq: P.GrowFromCenter(sq),
+    "Create": lambda sq: Create(sq), "Uncreate": lambda sq: P.Uncreate(sq), "Write": lambda sq: Write(sq),
+    "DrawBorderThenFill": lambda sq: P.DrawBorderThenFill(sq),
+    "Homotopy": lambda sq: P.Homotopy(lambda x, y, z, t: (x + 0.4 * t * y, y, z), sq),
+    "ApplyWave": lambda sq: P.ApplyWave(sq), "Wiggle": lambda sq: Wiggle(sq),
+    "Rotating": lambda sq: Rotating(sq, angle=np.pi, about_point=C.LEFT, run_time=1),
+    "ApplyPointwiseFunction": lambda sq: ApplyPointwiseFunction(lambda p: p + C.RIGHT, sq),
+    "ApplyMatrix": lambda sq: P.ApplyMatrix([[1.0, 0.4], [0.0, 1.0]], sq),
+    "FadeToColor": lambda sq: FadeToColor(sq, RED), "ScaleInPlace": lambda sq: P.ScaleInPlace(sq, 1.5),
+    "MoveAlongPath": lambda sq: P.MoveAlongPath(sq, Line(C.LEFT, C.RIGHT + C.UP)),
+    "Animation": lambda sq: Animation(sq), "Add": lambda sq: P.Add(sq),
+    "ReplacementTransform": lambda sq: ReplacementTransform(sq, Circle(0.3).shift(C.RIGHT)),
+    "TransformFromCopy": lambda sq: P.TransformFromCopy(Circle(0.3).shift(C.RIGHT), sq),
+    "ClockwiseTransform": lambda sq: P.ClockwiseTransform(sq, Circle(0.3).shift(C.RIGHT)),
+    "CounterclockwiseTransform": lambda sq: P.CounterclockwiseTransform(sq, Circle(0.3).shift(C.RIGHT)),
+    "GrowFromPoint": lambda sq: P.GrowFromPoint(sq, C.LEFT), "GrowFromEdge": lambda sq: P.GrowFromEdge(sq, C.DOWN),
+    "SpinInFromNothing": lambda sq: P.SpinInFromNothing(sq), "ShrinkToCenter": lambda sq: P.ShrinkToCenter(sq),
+    "ApplyComplexFunction": lambda sq: P.ApplyComplexFunction(lambda z: z * 1j, sq),
+    "ComplexHomotopy": lambda sq: P.ComplexHomotopy(lambda z, t: z + 0.4 * t, sq),
+    "PhaseFlow": lambda sq: P.PhaseFlow(lambda p: np.array([1.0, 0.0, 0.0]), sq),
+    "ShowPassingFlash": lambda sq: P.ShowPassingFlash(sq), "Unwrite": lambda sq: P.Unwrite(sq),
+    "FocusOn": lambda sq: P.FocusOn(sq), "GrowArrow": lambda sq: P.GrowArrow(sq),
+    "CyclicReplace": lambda sq: P.CyclicReplace(sq, Circle(0.3).shift(C.RIGHT)),
+    "Swap": lambda sq: P.Swap(sq, Circle(0.3).shift(C.RIGHT))}
+
+
+def test_each_placed_classs_default_keywords_are_its_rows():
+    """The SDK's own classes default to the keywords their rows prove: a play of each, as the row
+    writes it, is admitted (`copies.admits`) outside any group. (The SDK's Transform raises
+    MANIM_IDIOM where it is made: it never plays.)"""
+    sq = keyed(Square(0.5), "sq")
+    arrow = P.Arrow(C.LEFT, C.RIGHT, buff=0)
+    plays = {name: (lambda name, make: lambda: make(arrow if name == "GrowArrow" else sq))(name, make)
+             for name, make in ROW_PLAYS.items()}
+    assert set(plays) == set(copies.CE_ROWS) - {"Transform"}
+    with pytest.raises(DiagnosticError, match="MANIM_IDIOM"):
+        P.Transform(sq, Circle(0.3))
+    wrong = {}
+    for name, make in plays.items():
+        play = make()
+        got = (copies.manim_class(play), copies.admits(object(), play))
+        if got != (name, None):
+            wrong[name] = got
+    assert not wrong, wrong
+
+
+KEYWORD_ROWS = sorted(c["case"] for c in json.loads(GOLDEN.read_text())["cases"]
+                      if c.get("case", "").startswith(("s_", "s2_", "l_", "l2_", "l3_")))
+
+
+def _keyword_row_scene(row):
+    """The SDK's scene of a keyword row (`play_copies.py` `NON_SUSPENDING`, `LINEAR`): the class's row play,
+    told not to suspend (`s_`, `s2_`, `l2_`) or at `rate_func=linear` (`l_`, `l2_`, `l3_`), over a square
+    following a still dot's place, and a constant opacity besides on `s_`; `.animate` with a paint method
+    on the paint shapes, FadeIn and FadeOut with no shift on `l3_`. None where the SDK cannot make it."""
+    from palladion.rate import linear
+
+    shape, name = row.split("_", 1)
+    dot = keyed(Dot(C.LEFT * 2), "dot")
+    sq = keyed(P.Arrow(C.LEFT * 0.5, C.RIGHT * 0.5, buff=0) if name == "GrowArrow" else Square(0.5), "sq")
+    sq.set_fill(WHITE, opacity=0.8)
+    sq.always.move_to(dot)
+    if shape == "s":
+        sq.always.set_opacity(0.8)
+    if name == "Transform":  # the SDK's raises MANIM_IDIOM where it is made: it never plays
+        with pytest.raises(DiagnosticError, match="MANIM_IDIOM"):
+            P.Transform(sq, Circle(0.3))
+        return None
+    if name == "_MethodAnimation" and row != "s__MethodAnimation":
+        play = sq.animate.set_color(RED)
+    elif shape == "l3":
+        play = getattr(P, name)(sq)
+    else:
+        play = ROW_PLAYS[name](sq)
+    if shape in ("s", "s2", "l2"):
+        play.suspend_mobject_updating = False
+    if shape.startswith("l"):
+        play.rate_func = linear
+    more = [m for m in getattr(getattr(play, "group", None), "submobjects", ()) if m is not sq]
+    return name, play, scene(dot, *([] if name == "FadeIn" else [sq]), *more, timeline=Sequential(play, Wait(1 / FPS)))
+
+
+def test_each_keyword_admission_names_a_row_of_the_release():
+    """Every class `NON_SUSPENDING` or `LINEAR` admits names its proving row, one of the release's."""
+    named = {*copies.NON_SUSPENDING.values(), *(r for rows in copies.LINEAR.values() for r in rows.values())}
+    assert named <= set(KEYWORD_ROWS) and set(copies.NON_SUSPENDING) | set(copies.LINEAR) <= copies.CE_ROWS
+
+
+@pytest.mark.parametrize("row", KEYWORD_ROWS)
+def test_a_keyword_a_row_proves_builds_only_where_it_draws_manims_frames(pld_ir, tmp_path, row):
+    """A play told not to suspend (`suspend_mobject_updating=False`, its object's updaters left
+    running on it after each step) or at `rate_func=linear` is admitted only for the classes, and
+    the suspension, this build draws as Manim does on a row (`NON_SUSPENDING`, `LINEAR`): built,
+    every frame and the one after it Manim's, on its proving row, and refused by name or Manim's
+    frames on another; refused by name for every other class."""
+    made = _keyword_row_scene(row)
+    if made is None:
+        return
+    name, play, s = made
+    suspends = getattr(play, "suspend_mobject_updating", True)
+    rows = copies.LINEAR.get(name, {}) if row.startswith("l") else {False: copies.NON_SUSPENDING.get(name)}
+    admitted = rows.get(suspends) is not None
+    if not admitted:
+        assert "holds only for" in unmodelled(s)
+        return
+    try:
+        ev = golden.Evaluated(pld_ir, s, tmp_path)
+    except DiagnosticError as e:
+        assert rows[suspends] != row and e.code != "PLAY_COPIES_UNMODELLED", str(e)
+        return
+    for k, (rec,) in enumerate(release()[row]["frames"]):
+        box, style, present = drawn(ev, "sq", k)
+        assert present == rec[2], k
+        if present:
+            assert box == pytest.approx(rec[0], abs=1e-6), k
+            assert list(style) == pytest.approx(rec[1], abs=1e-4), k
+
+
+@pytest.mark.parametrize("name", ["_MethodAnimation", "FadeIn", "FadeOut"])
+def test_a_play_told_not_to_suspend_over_a_stepped_place_follower_waits_for_v3(name):
+    """The release tests' form, a place followed by an add_updater callback (`s3_<class>`): the
+    emitter's own seam refuses it (the callback writes what the play writes beside it), before
+    any rule of the copies'."""
+    from palladion.animation.updaters import WaitsForV3
+
+    assert f"s3_{name}" in release()
+    dot = keyed(Dot(C.LEFT * 2), "dot")
+    sq = keyed(Square(0.5), "sq")
+    sq.add_updater(lambda m: m.move_to(dot), call_updater=True)
+    play = ROW_PLAYS[name](sq)
+    play.suspend_mobject_updating = False
+    with pytest.raises(WaitsForV3):
+        scene(dot, *([] if name == "FadeIn" else [sq]), timeline=Sequential(play, Wait(1 / FPS))).to_wire()
+
+
+def test_each_placed_class_has_its_arguments_proved():
+    """Every placed class has a row where an argument other than its default writes the channel
+    the follower writes (`SAME_CHANNEL`, each one of the release's rows), or its arguments write
+    nothing of what it draws of the object (`NO_ARGUMENTS`): none but the object, or only
+    FocusOn's Dot of its own, which an author's updater never rides (a FocusOn of a follower in any
+    colour builds)."""
+    parts = [set(copies.SAME_CHANNEL), set(copies.NO_ARGUMENTS)]
+    assert set().union(*parts) == set(copies.CE_ROWS) and not parts[0] & parts[1]
+    assert set(copies.SAME_CHANNEL.values()) == set(SAME) and set(SAME) <= set(release())
+    sq, t = opacity_follower(0.8)
+    scene(sq, t, timeline=Sequential(P.FocusOn(sq, color=RED, opacity=0.5, run_time=1))).to_wire()
+
+
+def _constant_colour():
+    sq = keyed(Square(0.5), "sq")
+    sq.always.set_color(RED)
+    return sq, None
+
+
+def _target():
+    return Circle(radius=0.3).shift(C.UP)
+
+
+def _constant_colour_arrow():
+    arrow = keyed(P.Arrow(C.LEFT * 0.5, C.RIGHT * 0.5, buff=0), "sq")
+    arrow.always.set_color(RED)
+    return arrow, None
+
+
+@pytest.mark.parametrize("cls", ["ShowIncreasingSubsets", "ShowSubmobjectsOneByOne"])
+def test_a_subsets_play_of_a_group_whose_member_follows_its_opacity_is_refused(cls):
+    """The subsets shown are each member's opacity, which a member's constant opacity follow
+    writes over each frame in the release (`w_increasing_subsets_paint`, `w_one_by_one_paint`:
+    0.8 from the first frame, where the subsets alone show it at 0): no row places either class,
+    and its play there is refused by name."""
+    row = {"ShowIncreasingSubsets": "w_increasing_subsets_paint", "ShowSubmobjectsOneByOne": "w_one_by_one_paint"}[cls]
+    assert cls not in copies.CE_ROWS and apart(release()[row]) > 0.5
+    a = keyed(Square(0.5).move_to(C.LEFT), "a")
+    b = keyed(Square(0.5).move_to(C.RIGHT), "b")
+    b.always.set_opacity(0.8)
+    g = VGroup(a, b)
+    text = unmodelled(scene(g, timeline=Sequential(getattr(P, cls)(g, run_time=1))))
+    assert f"this build has no CE record of which copies {cls} makes" in text
+
+
+# the SDK's scene of each `SAME_CHANNEL` row: a still dot's place follower, or a constant colour follower
+SAME = {
+    "w_animate_shift_place": (mover, lambda sq: sq.animate(run_time=1).shift(C.UP)),
+    "w_indicate_colour": (_constant_colour, lambda sq: Indicate(sq, color=BLUE, run_time=1)),
+    "w_rotate_place": (mover, lambda sq: P.Rotate(sq, angle=np.pi, about_point=C.RIGHT, run_time=1)),
+    "w_fadein_shift_place": (mover, lambda sq: FadeIn(sq, shift=C.UP, run_time=1)),
+    "w_fadeout_shift_place": (mover, lambda sq: FadeOut(sq, shift=C.UP, run_time=1)),
+    "w_grow_from_center_colour": (_constant_colour, lambda sq: P.GrowFromCenter(sq, point_color=BLUE, run_time=1)),
+    "w_write_colour": (_constant_colour, lambda sq: Write(sq, stroke_color=BLUE, run_time=1)),
+    "w_unwrite_colour": (_constant_colour, lambda sq: P.Unwrite(sq, stroke_color=BLUE, run_time=1)),
+    "w_draw_border_colour": (_constant_colour, lambda sq: P.DrawBorderThenFill(sq, stroke_color=BLUE, run_time=1)),
+    "w_homotopy_place": (mover, lambda sq: P.Homotopy(lambda x, y, z, t: (x, y + 0.5 * t, z), sq, run_time=1)),
+    "w_apply_wave_place": (mover, lambda sq: P.ApplyWave(sq, amplitude=0.5, run_time=1)),
+    "w_wiggle_place": (mover, lambda sq: Wiggle(sq, scale_value=2, run_time=1)),
+    "y_rotating_still": (mover, lambda sq: Rotating(sq, angle=np.pi / 2, run_time=1)),
+    "w_pointwise_place": (mover, lambda sq: ApplyPointwiseFunction(lambda p: p + C.UP, sq, run_time=1)),
+    "x_apply_matrix_place": (mover, lambda sq: P.ApplyMatrix([[0, -1], [1, 0]], sq, run_time=1)),
+    "w_fade_to_colour": (_constant_colour, lambda sq: FadeToColor(sq, BLUE, run_time=1)),
+    "w_scale_in_place": (mover, lambda sq: P.ScaleInPlace(sq, 2, run_time=1)),
+    "w_move_along_path_place": (mover, lambda sq: P.MoveAlongPath(sq, Line(C.DOWN, C.UP), run_time=1)),
+    "w_transform_place": (mover, lambda sq: P.Transform(sq, _target(), path_arc=np.pi / 2, run_time=1)),
+    "w_replacement_transform_place": (mover, lambda sq: ReplacementTransform(sq, _target(), path_arc=np.pi / 2,
+                                                                            run_time=1)),
+    "w_transform_from_copy_place": (mover, lambda sq: P.TransformFromCopy(sq, _target(), path_arc=np.pi / 2,
+                                                                          run_time=1)),
+    "w_clockwise_transform_place": (mover, lambda sq: P.ClockwiseTransform(sq, _target(), run_time=1)),
+    "w_counterclockwise_transform_place": (mover, lambda sq: P.CounterclockwiseTransform(sq, _target(),
+                                                                                         run_time=1)),
+    "w_grow_from_point_place": (mover, lambda sq: P.GrowFromPoint(sq, C.RIGHT, run_time=1)),
+    "w_grow_from_edge_place": (mover, lambda sq: P.GrowFromEdge(sq, C.UP, run_time=1)),
+    "w_spin_in_place": (mover, lambda sq: P.SpinInFromNothing(sq, angle=np.pi, run_time=1)),
+    "w_complex_function_place": (mover, lambda sq: P.ApplyComplexFunction(lambda z: z + 1, sq, run_time=1)),
+    "w_complex_homotopy_place": (mover, lambda sq: P.ComplexHomotopy(lambda z, t: z + 0.4j * t, sq, run_time=1)),
+    "w_phase_flow_place": (mover, lambda sq: P.PhaseFlow(lambda p: np.array([0.0, 1.0, 0.0]), sq, run_time=1)),
+    "w_passing_flash_place": (mover, lambda sq: P.ShowPassingFlash(sq, time_width=0.5, run_time=1)),
+    "w_grow_arrow_colour": (_constant_colour_arrow, lambda sq: P.GrowArrow(sq, point_color=BLUE, run_time=1)),
+    "w_cyclic_replace_place": (mover, lambda sq: (lambda t: (P.CyclicReplace(sq, t, path_arc=np.pi, run_time=1), t))(
+        _target())),
+    "w_swap_place": (mover, lambda sq: (lambda t: (P.Swap(sq, t, path_arc=np.pi, run_time=1), t))(_target())),
+}
+
+
+# the rows whose play draws a morph's own node, not read point for point (as `BUILT`'s)
+MORPHED = frozenset({"w_replacement_transform_place", "w_transform_from_copy_place", "w_clockwise_transform_place",
+                     "w_counterclockwise_transform_place"})
+
+
+@pytest.mark.parametrize("row", sorted(SAME))
+def test_an_argument_beside_an_updater_on_its_channel_is_refused_or_manims_frames(pld_ir, tmp_path, row):
+    """Where an argument other than the class's default writes the channel the follower's
+    updater writes (`SAME_CHANNEL`), this build refuses the play by name or draws every frame of
+    it and the one after it as Manim does: so any values of the class's arguments build only
+    where they draw Manim's frames."""
+    setup, make = SAME[row]
+    sq, other = setup()
+    try:  # the SDK's Transform raises MANIM_IDIOM where it is made
+        play, *more = (lambda p: p if isinstance(p, tuple) else (p,))(make(sq))  # with the handles it needs on screen
+        s = scene(*(h for h in (other, sq, *more) if h is not None), timeline=Sequential(play, Wait(1 / FPS)))
+        ev = golden.Evaluated(pld_ir, s, tmp_path)
+    except DiagnosticError:
+        return  # refused by name: no frame drawn
+    if row in MORPHED:  # a morph draws a node of its own: built only where the freeze is the release's frame
+        assert apart(release()[row]) <= 1e-9
+        return
+    for k, (rec,) in enumerate(release()[row]["frames"]):
+        box, style, present = drawn(ev, "sq", k)
+        assert present == rec[2], k
+        if present:
+            assert box == pytest.approx(rec[0], abs=1e-6), k
+            assert list(style) == pytest.approx(rec[1], abs=1e-4), k
+
+
+def test_an_authors_class_named_as_a_manim_class_is_none_of_them():
+    """A class is placed by identity alone: an author's class named `Create` is not Create, nor
+    the class it derives from; its name is only the message's. Refused by name, the nearest SDK
+    class named (`x_subclass_fadeout`, an author's subclass of FadeOut that changes nothing)."""
     assert apart(release()["x_subclass_fadeout"]) > 0.5
     Create_ = type("Create", (FadeOut,), {})
     sq, t = opacity_follower(0.8)
     play = Create_(sq, run_time=1)
-    assert copies.manim_class(play) == "FadeOut"
-    refused(scene(sq, t, timeline=Sequential(play)))
+    got = copies.manim_class(play)
+    assert isinstance(got, copies.Unplaced) and got != "Create" and got != "FadeOut"
+    assert (str(got), got.nearest) == ("Create", "FadeOut") and not copies.placed(got)
+    text = unmodelled(scene(sq, t, timeline=Sequential(play)))
+    assert "Create is an author's subclass of FadeOut" in text
+
+
+def test_an_updater_the_timeline_adds_is_named_at_its_items_line():
+    """The refusal names an updater an `AddUpdater` item attaches at that item's line, from the
+    one record of what is attached."""
+    from palladion import AddUpdater
+    from palladion.animation.updaters import _where
+
+    sq = keyed(Square(0.5), "sq")
+    add = AddUpdater(sq, lambda m: m.set_fill(opacity=0.8))
+    text = unmodelled(scene(sq, timeline=Sequential(add, _MyFade(sq, run_time=1))))
+    assert f"attached at {_where(add.site)}:" in text and "<unknown>" not in text
 
 
 def test_a_class_with_a_row_but_no_ce_row_is_refused():
-    """The model's row is not enough: GrowArrow has one (`Transform`'s kin), and no per-class CE row
+    """The model's row is not enough: SpiralIn has one (its starting copy), and no per-class CE row
     pins it, so its play of a follower is refused by name (`CE_ROWS`)."""
-    from palladion import Arrow
-    from palladion.animation import GrowArrow
-
-    assert "GrowArrow" in copies.ROWS and "GrowArrow" not in copies.CE_ROWS
-    arrow = keyed(Arrow(C.LEFT, C.RIGHT), "arrow")
-    arrow.always.set_opacity(0.8)
-    unmodelled(scene(arrow, timeline=Sequential(GrowArrow(arrow, run_time=1))))
+    assert "SpiralIn" in copies.ROWS and "SpiralIn" not in copies.CE_ROWS
+    a = keyed(Square(0.5).move_to(C.LEFT), "a")
+    b = keyed(Square(0.5).move_to(C.RIGHT), "b")
+    b.always.set_opacity(0.8)
+    g = VGroup(a, b)
+    text = unmodelled(scene(g, timeline=Sequential(P.SpiralIn(g, run_time=1))))
+    assert "this build has no CE record of which copies SpiralIn makes" in text
 
 
 def _live_and_constant_fill(span: bool):
@@ -1470,33 +1812,26 @@ def _indicated(rate=None):
     return scene(sq, timeline=Sequential(SuspendUpdating(sq), indicate, ResumeUpdating(sq), Wait(0.5)))
 
 
-def test_a_play_that_ends_on_the_constant_a_resume_puts_back_is_manims_frames(pld_ir, tmp_path):
-    """Indicate comes back to where it began (`there_and_back`), so the red the resume puts back is
-    what it ends on: built, every frame Manim's (`z_indicate_back_to_constant_colour`)."""
-    ev = golden.Evaluated(pld_ir, _indicated(), tmp_path)
-    for k, rec in _frames(release()["z_indicate_back_to_constant_colour"]):
-        box, style, _ = drawn(ev, "sq", k)
-        assert box == pytest.approx(rec[0], abs=1e-6), k
-        assert style[:3] == pytest.approx(rec[1][:3], abs=1e-6), k
+def test_a_play_that_ends_on_the_constant_a_resume_puts_back_is_refused():
+    """Indicate comes back to where it began (`there_and_back`), so Manim's resume puts back the red
+    it ends on (`z_indicate_back_to_constant_colour`: red at the end, every frame drawn), but whether
+    a play ends on the constant is CE's state, which this build does not work out: refused by name
+    as any play of a constant's property between a suspension and a resume is (a loss this build
+    takes where Manim's frames are right)."""
+    want = release()["z_indicate_back_to_constant_colour"]["frames"]
+    assert want[-1][0][1][:3] == pytest.approx(want[0][0][1][:3], abs=1e-6)  # red after the resume
+    coded(_indicated(), "FOLLOW_CONSTANT_RESTORED", CONSTANT_FIX)
 
 
-def test_a_play_that_ends_off_the_constant_is_still_refused():
-    """Played linearly, Indicate ends yellow, which the resume turns red again
-    (`z_constant_restored_at_resume`'s kind): refused."""
-    from palladion.rate import linear
-
-    coded(_indicated(linear), "FOLLOW_CONSTANT_RESTORED", CONSTANT_FIX)
-
-
-def test_a_cleared_follow_whose_outputs_a_later_one_writes_is_not_stopped(pld_ir, tmp_path):
+def test_a_cleared_follow_whose_outputs_a_later_one_writes_is_stopped():
     """Cleared and replaced by a call that writes every output it wrote, the first leaves nothing
-    of its own: built, at the second's 0.5 (`z_constant_overwritten_after_clear`). A later call of
-    another output still leaves the cleared one stopped (`x_cleared_then_new_follow`)."""
+    of its own in Manim (`z_constant_overwritten_after_clear`: the second's 0.5), but this build
+    does not work out that one call's outputs cover another's: refused by name as any cleared
+    follow drawn after its clear is (a loss this build takes where Manim's frames are right)."""
     sq = keyed(Square(0.5), "sq")
     sq.always.set_opacity(0.8)
     sq.clear_updaters()
     sq.always.set_opacity(0.5)
-    ev = golden.Evaluated(pld_ir, scene(sq, timeline=Sequential(Wait(0.5))), tmp_path)
     ((rec,),) = release()["z_constant_overwritten_after_clear"]["frames"]
     assert rec[1][3] == pytest.approx(0.5, abs=1e-6)
-    assert drawn(ev, "sq", len(ev.frames) - 1)[1][3] == pytest.approx(rec[1][3], abs=1e-6)
+    coded(scene(sq, timeline=Sequential(Wait(0.5))), "FOLLOW_STOPPED", registry()["FOLLOW_STOPPED"].fix)
