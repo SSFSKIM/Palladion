@@ -851,6 +851,7 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
     // Metal has no query for it: Apple's feature set tables give 16384 px for Apple7 to Apple9 (cpp/rhi's reading).
     F.limits.maxTextureExtent = 16384;
     for (auto& d : F.limits.maxDispatch) d = kMetalMaxDispatch;  // device_class.h: none tighter confirmed
+    F.limits.maxDrawIndexValue = kMaxDrawIndexValue;  // device_class.h: no query; one below the restart sentinel
     F.limits.timestampsPerSubmission = F.timestamps ? kHeapEntries : 0;
     F.limits.timestampsInFlight = F.timestamps ? kTimestampsInFlight : 0;
     F.limits.memoryBudget = device.recommendedMaxWorkingSetSize;
