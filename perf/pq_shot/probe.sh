@@ -18,14 +18,14 @@ files=()
 includes=()
 if [[ ${1:-shot} != observe_check && ${1:-shot} != joint ]]; then
   helpers=()
-  if [[ ${1:-shot} == atmosphere ]]; then
+  if [[ ${1:-shot} == atmosphere || ${1:-shot} == residual ]]; then
     helpers=(spikes/s1/common/{pdl.h,samples.h} spikes/s1/reference/engine.hpp spikes/s1/proto/src/resolve_cpu.cpp)
   fi
   tar -x -C "$TMPDIR" spikes/s1/data/W-math.pdl spikes/s1/data/W-illus.pdl "${helpers[@]}"
   files=("$TMPDIR/spikes/s1/data/W-math.pdl" "$TMPDIR/spikes/s1/data/W-illus.pdl")
   [[ $(wc -c < "${files[0]}") == 3807260 && $(wc -c < "${files[1]}") == 4878292 ]]
   sha256sum "${files[@]}"
-  if [[ ${1:-shot} == atmosphere ]]; then
+  if [[ ${1:-shot} == atmosphere || ${1:-shot} == residual ]]; then
     # Standalone numerical helpers only, from trusted git archive 5197ba019.
     ref="$TMPDIR/spikes/s1/reference"
     { sed -n '14,17p;20,290p;776,807p' "$ref/engine.hpp"; echo '}'; } > "$ref/sample.h"
@@ -42,7 +42,7 @@ c++ --version | head -1
 guard
 case ${1:-shot} in
   shot|finite|peel|actors|lattice|winding|observe_check|exposure|channel|front|cursor|phase|cut|impact|ranked|joint|field|slab|fraction|replay|camera|atlas|shield|zoom|affine|box|rigid|phases|dwell|eligibility|chains|boundaries) source=${1:-shot} ;;
-  atmosphere) source=atmosphere ;;
+  atmosphere|residual) source=$1 ;;
   *) exit 2 ;;
 esac
 c++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra "${includes[@]}" "perf/pq_shot/$source.cpp" -o "$TMPDIR/probe"

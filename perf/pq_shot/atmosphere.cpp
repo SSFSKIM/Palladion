@@ -241,6 +241,7 @@ struct Repair {
   }
 };
 
+#ifndef RESIDUAL_STUDY
 void run(const Source& s) {
   Counts d,f,post,pre,stored,late,ratio,half;
   Repair rd,rf;
@@ -309,9 +310,12 @@ void run(const Source& s) {
   rd.report("repairDouble"); rf.report("repairFloat");
   assert(rd.wrong>=d.changed && rf.wrong>=f.changed && alphaCollision);
 }
+#endif
 }
+#ifndef RESIDUAL_STUDY
 int main(int argc,char** argv) {
   assert(argc==3 && ::ref::nthreads()==1 && ::ref::NS==256);
   std::cout<<std::unitbuf;
   run(Source(argv[2]));
 }
+#endif
