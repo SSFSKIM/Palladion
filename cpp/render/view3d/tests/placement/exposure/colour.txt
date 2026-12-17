@@ -1,0 +1,7 @@
+held=191.25 split=149.31592 blendedDelta=0.022310226
+phase linear contrast=0.25599395 recovered=0.25599395
+mode=0 hard=149.31592 soft=191.27231 one=191.28113 anchored=191.28113 views=5
+mode=1 hard=187.9724 soft=196.45266 one=204.47967 anchored=204.47967 views=5
+mode=2 hard=136.13355 soft=174.66587 one=204.47967 anchored=159.89559 views=5
+singleOutlier before=255 hard=240.52317 one=243.65432 anchored=219.18958
+streams=32768 views=258029 rangeViolation=0 staticGap=5.6843419e-14 phaseError=4.4408921e-16 worstDecrease=0 worstIncrease=0.055705403 vsRuns=101.23088

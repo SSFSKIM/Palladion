@@ -1,0 +1,4 @@
+streams=16384 constrained=7464 maxLowerBound=0.20290848 maxAnchorExcess=0.26344112 phaseDelta=3.3306691e-16 inkStep=-0.00054472352,0.019543679 worstDoubling=-1.4941619
+case=0 one=204.47967 minimum=204.47967 minimax=204.47967 low=159.89559 high=204.47967 linearBound=0.25599395
+case=1 one=243.65432 minimum=219.18958 minimax=243.65432 low=235.87049 high=243.65432 linearBound=0.063998486
+case=2 one=191.28113 minimum=191.28113 minimax=191.28113 low=191.2605 high=191.28113 linearBound=0.0001260832
