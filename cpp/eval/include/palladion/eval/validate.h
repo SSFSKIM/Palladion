@@ -157,4 +157,13 @@ std::vector<std::string> baked_sink_fields();
 /// Adds SCHEMA_MEMBER_UNIMPLEMENTED with `message`; returns false.
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message);
 
+/// C3's redraw floor (package.fbs PathChoice, SampleMode) until its evaluation lands: a Path2D whose
+/// source is a PathChoice (a redraw slot) and a StepClip whose sample_mode is Hold are
+/// SCHEMA_MEMBER_UNIMPLEMENTED, naming each; a sample_mode SampleMode does not declare is PACKAGE_INVALID
+/// (the container's load refuses it first). Every boundary a package crosses into a reader runs it:
+/// validate_expressions (the build's validation and the scene evaluator's creation), the range
+/// evaluator's creation, and the build's publication (PackageBuild::finish), so a member a stage writes
+/// after validation is refused by name too. True when it adds nothing.
+bool refuse_redraw_members(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
 }  // namespace palladion::eval
