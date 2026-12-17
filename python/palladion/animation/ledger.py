@@ -643,7 +643,7 @@ class Bindings:
         self.item_of = item_of
         self.puts_on = puts_on if puts_on is not None else (lambda clip: None)
         self.places = getattr(trace, "places", {})
-        # (id(a play's item), "begin" or "end") -> each of its branches' edits of the scene's list (`calls._Loop.edits`)
+        # (id(a play's item), "begin", "frame" or "end") -> its animations' edits of the scene's list (`calls._Loop.edits`)
         self.edits = getattr(trace, "edits", None) or {}
         self.leaf: dict = {}  # id(leaf item) -> its BEGIN, INTERPOLATE and FINISH events, in order
         self._serials: dict = {}  # id(leaf item) -> those events' serials, in order (`version`'s bisection)
@@ -702,72 +702,82 @@ class Bindings:
         its top-level animation's); on a play's own item that stands for its branches (a
         `Parallel`'s edge, where presence writes `on`), the branch whose step edited the scene's
         list there (`_edit`). Where the producer's record of the list's edits names the step that
-        made the write's edit (`_edit`), the event of that step: the play's add pass (`ADD_PASS`,
-        before any set-up), a top-level animation's finish (a leaf's `FINISH`; in a `Succession`'s,
-        the set-up of the member it sets up there), else its clean-up or set-up as above. `(None,
-        item)` where none is known."""
+        made the write's edit (`_edit`), the event the producer records executing that step
+        (`_step_event`), or none. `(None, item)` where none is known."""
         if origin == "body":
             from palladion.timeline.animation import played
 
             return self.body.get(id(item)) or self.body.get(id(played(item))), item
         place = self._place(item)
-        by, step = None, None
+        made = None
         if place is not None and not place[1]:  # the play's own item: its branches' places are below it
-            by, step = self._edit(place[0], origin, node, on)
-            item = by
+            made = self._edit(place[0], origin, node, on)
+            item = None if made is None else made[0]
             place = self._place(item) if item is not None else None
         elif place is not None:
-            by, step = self._edit(place[0], origin, node, on, place)
+            made = self._edit(place[0], origin, node, on, place)
         if place is None:
             return None, item
         play, path = place[0], place[1]
-        if step == "add pass":
-            return self.add_pass.get(play), item
+        if made is not None:
+            return self._step_event(play, *made), item
         if origin == "cleanup":
-            if step == "finish":
-                return self._finished(play, self._place(by), node), item
             return self.top.get((play, path[:1]), {}).get("cleanup"), item
         return self.top.get((play, path), {}).get("setup") or self.top.get((play, path[:1]), {}).get("setup"), item
 
-    def _edit(self, play, origin: str, node, on, place=None) -> tuple:
-        """`(the item, the step)` of the edit that put on (`on`) or took off the scene's list the
-        object whose node is `node` at play `play`'s `origin` edge ("cleanup": its end; else its
-        begin), by the producer's record of each animation's edits of the list there
-        (`calls._Loop.edits`, kept under the capture: `(item, object, "add" or "remove", step)`):
-        the edit of the animation at `place` or of the top-level animation above it (whose step a
-        member's set-up runs in), or of any of the play's branches. The record is of edits, not of
-        presence (a restructure adds a dissolved group's other members, drawn all along): only an
-        entry of `node`'s own object in the write's direction names it. `(None, None)` where none or
-        several do, or the direction is not known (a presence tracker's write, whose node is no
-        object's: unmapped)."""
+    def _edit(self, play, origin: str, node, on, place=None):
+        """`(the item, the step, its occurrence)` of the edit that put on (`on`) or took off the
+        scene's list the object whose node is `node` at play `play`'s `origin` edge ("cleanup": its
+        end; else its begin and its frames' hand-offs), by the producer's record of each
+        animation's edits of the list there (`calls._Loop.edits`, kept under the capture: `(item,
+        object, "add" or "remove", step, at)`): the edit of the animation at `place`, of one above it
+        (whose step a member's set-up runs in) or of one below it (a member a group's activation
+        sets up), or of any of the play's branches. The record is of edits, not of presence (a
+        restructure adds a dissolved group's other members, drawn all along): only an entry of
+        `node`'s own object in the write's direction names it. None where none or several do, or
+        the direction is not known (a presence tracker's write, whose node is no object's:
+        unmapped)."""
         add = self.add_pass.get(play)
         if on is None or node is None or add is None:
-            return None, None
-        log = self.edits.get((id(add.anim), "end" if origin == "cleanup" else "begin"), ())
+            return None
+        kinds = ("end",) if origin == "cleanup" else ("begin", "frame")
         op = "add" if on else "remove"
 
-        def above(p) -> bool:  # `p` is `place` or an animation above it in its play
-            return p is place or p is not None and p[0] == place[0] and place[1][:len(p[1])] == p[1]
+        def in_line(p) -> bool:  # `p` is `place`, an animation above it, or one below it, in its play
+            return p is place or p is not None and p[0] == place[0] and (
+                place[1][:len(p[1])] == p[1] or p[1][:len(place[1])] == place[1])
 
-        got = [(by, step) for by, mob, how, step in log if how == op and getattr(mob, "node", None) is node
-               and (place is None or above(self._place(by)))]
-        return got[0] if len(got) == 1 and got[0][0] is not None else (None, None)
+        got = [(by, step, at) for kind in kinds for by, mob, how, step, at in self.edits.get((id(add.anim), kind), ())
+               if how == op and getattr(mob, "node", None) is node and (place is None or in_line(self._place(by)))]
+        return got[0] if len(got) == 1 and got[0][0] is not None else None
 
-    def _finished(self, play, place, node):
-        """The event of the edit of `node`'s object that the top-level animation at `place` made in
-        its finish: a leaf's `FINISH`; a group's, the `SETUP` of the member its finish sets up there
-        whose subject is that object (a `Succession` whose member starts at the play's end). None
-        where none or several are known."""
-        if place is None:
+    def _step_event(self, play, by, step: str, at):
+        """The event the producer records executing animation `by`'s `step` in play `play`, as the
+        list's edit log names the step (`_edit`): the play's `ADD_PASS`; `by`'s `SETUP` at its
+        place, a `Succession` member's at its occurrence (`at`: the Succession's place, then the
+        member's index), which must be `by`'s; a leaf's `FINISH` at its place; a top-level
+        animation's `CLEANUP`. None where the record names no such event: a group's finish (which
+        of its members' finishes made the edit is not recorded)."""
+        if step == "add pass":
+            return self.add_pass.get(play)
+        if at is not None:
+            held = self._place(at[0])
+            path = None if held is None or held[0] != play else held[1] + (at[1],)
+        else:
+            place = self._place(by)
+            path = None if place is None or place[0] != play else place[1]
+        if path is None:
             return None
-        path, item = place[1], place[3]
-        if len(place[2]) == 1 and place[2][0] is item:
-            done = [e for e in self.leaf.get(id(item), ()) if e.kind == "finish"]
-            return done[-1] if done else None
-        got = [kinds["setup"] for (p, sub), kinds in self.top.items()
-               if p == play and len(sub) > len(path) and sub[:len(path)] == path and "setup" in kinds
-               and any(getattr(e.subject, "node", None) is node for e in self.leaf.get(id(kinds["setup"].anim), ()))]
-        return got[0] if len(got) == 1 else None
+        if step == "set-up":
+            e = self.top.get((play, path), {}).get("setup")
+            return e if e is not None and e.anim is by else None
+        if step == "clean-up":
+            e = self.top.get((play, path), {}).get("cleanup")
+            return e if e is not None and e.anim is by else None
+        if step == "finish":
+            done = [e for e in self.leaf.get(id(by), ()) if e.kind == "finish" and e.item == play and e.path == path]
+            return done[0] if len(done) == 1 else None
+        return None
 
     def version(self, frames, clip, origin: str, serial: int, node=None):
         """`clip`'s executed version before stream position `serial`: a `Binding`; None where the

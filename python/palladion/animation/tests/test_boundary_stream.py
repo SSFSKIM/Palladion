@@ -1764,7 +1764,7 @@ def test_m3s_gate_a_foreground_only_edit_makes_no_binding_and_publishes(pld_ir, 
         return
     assert executed["receipts"].unmapped == []
     assert not [b.text() for r in executed["receipts"].out for b in r.bindings if b.node is dot.node]
-    logged = [m for log in (executed["trace"].edits or {}).values() for _, m, _, _ in log]
+    logged = [m for log in (executed["trace"].edits or {}).values() for _, m, _, _, _ in log]
     assert not any(m is dot for m in logged), logged
 
 
@@ -2084,9 +2084,9 @@ def test_a_removal_in_a_clean_up_is_bound_to_that_clean_up(pld_ir, executed, mon
 
 def test_an_object_a_succession_sets_up_in_its_finish_is_bound_to_that_set_up(pld_ir, executed, monkeypatch):
     """A Succession of a one-second fade-in and a zero-length fade-in of a square: the second member's start is the
-    play's end, so the Succession's finish sets it up there (the log's "finish"), and every read of the square's
-    `visible` after the play is bound to that member's `SETUP`, made in the finish (round 5 review, finding 3, V3's
-    split)."""
+    play's end, so the Succession's finish activates it there (the log's "set-up" by that member, at its occurrence),
+    and every read of the square's `visible` after the play is bound to that member's `SETUP`, made in the finish
+    (round 5 review, finding 3, V3's split; the delta review's finding 2: read off the record, not found by subject)."""
     monkeypatch.setattr(ledger, "_SELF_CHECK", True)
     circ, late = P.Circle(), P.Square()
     circ.node.key, late.node.key = "circ", "late"
@@ -2098,6 +2098,27 @@ def test_an_object_a_succession_sets_up_in_its_finish_is_bound_to_that_set_up(pl
     assert setup.serial > max(e.serial for e in events if e.kind == CL.FINISH and e.item == 0.0 and e.path == (0, 0))
     zero = {b for b in _bound_to(executed, late.node) if b[0] == ledger.ZERO}
     assert zero == {(ledger.ZERO, setup.serial, "setup", (0,))}, zero  # the Succession's write, its member's set-up
+
+
+def _setups(executed) -> dict:
+    """The first play's `SETUP` events by their place."""
+    return {e.path: e for e in executed["trace"].events if e.kind == CL.SETUP and e.item == 0.0}
+
+
+def test_the_first_member_a_succession_activates_is_bound_to_its_own_set_up(pld_ir, executed, monkeypatch):
+    """`Succession(FadeIn(a), FadeIn(b))`: the Succession's begin activates its first member, whose set-up puts the
+    circle on; the log records that activation as the member's, at its occurrence, so every read of the circle's
+    `visible` is bound to the member's own `SETUP`, never the Succession's (the delta review's finding 2)."""
+    monkeypatch.setattr(ledger, "_SELF_CHECK", True)
+    circ, sq = P.Circle(), P.Square()
+    circ.node.key, sq.node.key = "circ", "sq"
+    s, seen = _reading(circ, P.Succession(P.FadeIn(circ, run_time=1.0), P.FadeIn(sq, run_time=1.0)))
+    _forced_record(s)
+    assert seen and all(seen), seen
+    setups = _setups(executed)
+    assert setups[(0,)].serial < setups[(0, 0)].serial
+    zero = {b[:3] for b in _bound_to(executed, circ.node) if b[0] == ledger.ZERO}
+    assert zero == {(ledger.ZERO, setups[(0, 0)].serial, "setup")}, (zero, setups[(0,)].serial)
 
 
 def _presence_written(monkeypatch, scene) -> dict:
@@ -2237,8 +2258,9 @@ def _driven(which, edits: bool):
             got = scene.apply_event(ev, 60, edits)
             assert scene._edits is None
             logs.append((ev.kind, None if got is None else
-                         [(names.get(id(i), type(i).__name__), names.get(id(m), type(m).__name__), op, step)
-                          for i, m, op, step in got]))
+                         [(names.get(id(i), type(i).__name__), names.get(id(m), type(m).__name__), op, step,
+                           None if at is None else (names.get(id(at[0]), type(at[0]).__name__), at[1]))
+                          for i, m, op, step, at in got]))
 
     return _outcome(scene, names, marks, produce), logs
 
@@ -2247,26 +2269,28 @@ def _driven(which, edits: bool):
 def test_the_list_edit_log_changes_nothing_the_lists_do(which):
     """With the log as without it: the lists, every write, the marks and each write's event (or the raise) are the
     same; without it the seam returns nothing, and with it, each event's own edits, by the animation that made them and
-    the step where they ran (round 5: the add pass apart from the set-ups, a play's finish apart from its clean-up)."""
+    the step where they ran (round 5: the add pass apart from the set-ups, a play's finish apart from its clean-up; a
+    Succession member's activation by the member, at its occurrence, in its group's begin and finish as at a
+    hand-off)."""
     want, quiet = _driven(which, False)
     got, logs = _driven(which, True)
     assert got == want
     assert all(log is None for _, log in quiet)
     assert all(log is not None for _, log in logs)
     if which == "parallel":  # the fade-out's removal is its clean-up's, not its finish's
-        assert logs == [("begin", []), ("end", [("first", "a", "remove", "clean-up")])], logs
-    if which == "succession":  # the play's one top-level animation makes its begin's and end's edits; none at the hand-off
+        assert logs == [("begin", []), ("end", [("first", "a", "remove", "clean-up", None)])], logs
+    if which == "succession":  # the Succession's add pass and clean-up, its first member's activation; none at the hand-off
         assert [k for k, _ in logs] == ["begin", "frame", "end"] and logs[1][1] == [], logs
-        assert {i for _, log in logs for i, *_ in log} == {"succession"}
         # the add pass lists the Succession's own group (a restructure: the square it holds taken off), the fade-in's
-        # set-up its circle; the group's removal is the clean-up's
-        assert logs[0][1] == [("succession", "a", "remove", "add pass"), ("succession", "Made", "add", "add pass"),
-                              ("succession", "b", "add", "set-up")], logs
-        assert logs[2][1] == [("succession", "Made", "remove", "clean-up")], logs
+        # activation (member 0, in the Succession's begin) its circle; the group's removal is the clean-up's
+        assert logs[0][1] == [("succession", "a", "remove", "add pass", None),
+                              ("succession", "Made", "add", "add pass", None),
+                              ("first", "b", "add", "set-up", ("succession", 0))], logs
+        assert logs[2][1] == [("succession", "Made", "remove", "clean-up", None)], logs
     if which == "add pass":  # the circle no one listed is the add pass's, before either branch's set-up
-        assert logs == [("begin", [("second", "b", "add", "add pass")]), ("end", [])], logs
-    if which == "late":  # the zero-length member's start is the play's end: the Succession's finish sets it up
-        assert logs[-1] == ("end", [("succession", "late", "add", "finish")]), logs
+        assert logs == [("begin", [("second", "b", "add", "add pass", None)]), ("end", [])], logs
+    if which == "late":  # the zero-length member's start is the play's end: the Succession's finish activates it
+        assert logs[-1] == ("end", [("second", "late", "add", "set-up", ("succession", 1))]), logs
 
 
 @pytest.mark.parametrize("readd", [False, True], ids=["removed", "removed and re-added"])
@@ -2304,8 +2328,8 @@ def test_the_list_edit_log_is_each_events_own_and_changes_no_package_byte(pld_ir
     on, off = [r for r in records if r is not None], [r for r in records if r is None]
     assert on and off
     for r in on:
-        ends = [log for (_, kind), log in r.items() if kind == "end" and any(op == "remove" for _, _, op, _ in log)]
-        assert len(ends) == 1 and [(type(i).__name__, op, step) for i, _, op, step in ends[0]] == \
+        ends = [log for (_, kind), log in r.items() if kind == "end" and any(op == "remove" for _, _, op, _, _ in log)]
+        assert len(ends) == 1 and [(type(i).__name__, op, step) for i, _, op, step, _ in ends[0]] == \
             [("FadeOut", "remove", "clean-up")], ends
 
 

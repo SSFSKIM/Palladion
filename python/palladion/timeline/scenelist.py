@@ -231,6 +231,7 @@ class SceneList:
         self.write_events: list[int] = []  # per write of the order applied, the index of its event
         self.applied: _Order | None = None  # the events of the last `run` that marked, and the tree's order of them
         self._edits: list | None = None  # the event's edits of `mobjects`, while `apply_event` logs them, else None
+        self._open: list = []  # the steps open while it logs them (`_listed`), innermost last
 
     # -- the public seam (V5's call producer drives the lists event by event) ------------
     def start_run(self, timeline, *, guard: bool = False, marks: dict | None = None) -> None:
@@ -259,13 +260,16 @@ class SceneList:
         replacement's marks and `write_events` record; the plans are the run's own.
 
         With `edits`, returns the event's edits of `mobjects`, in order: `(item, mobject, "add"
-        or "remove", step)` for each object one animation's step put on the list or took off
+        or "remove", step, at)` for each object one animation's step put on the list or took off
         it, `step` the step that made the edit where it ran: "add pass" (its subject added by
-        `add_mobjects_from_animations`, before any set-up), "set-up" (its set-up and begin, a
-        `Succession` member's activation at a hand-off), "finish" (its finish, a `Succession`
-        member's at a hand-off) or "clean-up" (its `clean_up_from_scene`); `item` that
-        animation's SDK item (the play's top-level animation's, or the member's at a hand-off).
-        The log is the
+        `add_mobjects_from_animations`, before any set-up), "set-up" (its set-up and begin, or a
+        `Succession` member's activation: in the Succession's begin, at a hand-off, or in its
+        finish), "finish" (its finish, a `Succession` member's at a hand-off) or "clean-up" (its
+        `clean_up_from_scene`); `item` that animation's SDK item (the play's top-level
+        animation's, or the member's); `at`, for a member's activation, its occurrence:
+        `(the Succession's item, the member's index)`, else None. An activation inside another
+        step (a Succession's set-up or finish, a member's finish at a hand-off) logs its own
+        edits as its own; that step's, before and after it, are that step's. The log is the
         event's alone: nothing of it stays on the lists after the call. It changes nothing the
         lists do; without `edits`, None. It carries membership, not order: a step that moves an
         object already listed (Manim's `add` takes it out and appends it) logs nothing, so a
@@ -280,25 +284,45 @@ class SceneList:
             _apply(event, self, self._plans, fps)
             return None
         self._edits = log = []
+        self._open = []
         try:
             _apply(event, self, self._plans, fps)
         finally:
-            self._edits = None
+            self._edits, self._open = None, []
         return log
 
-    def _listed(self) -> dict | None:
-        """`mobjects` by id, where `apply_event` logs the event's edits (`_edited`), else None."""
-        return None if self._edits is None else {id(m): m for m in self.mobjects}
+    def _listed(self, by, step: str, at=None) -> list | None:
+        """Opens animation `by`'s `step` (`apply_event`'s `edits`; `at`, a member's occurrence),
+        where `apply_event` logs the event's edits, else None: what `_edited` closes. A step open
+        around it logs what it edited so far, as its own, first."""
+        if self._edits is None:
+            return None
+        now = {id(m): m for m in self.mobjects}
+        if self._open:
+            self._log(self._open[-1], now)
+        opened = [getattr(by, "item", None), step, at, now]
+        self._open.append(opened)
+        return opened
 
-    def _edited(self, before: dict | None, by, step: str) -> None:
-        """Logs what changed on `mobjects` since `before` (`_listed`), as animation `by`'s `step`'s
-        (`apply_event`'s `edits`): its removals, then its additions, each in list order."""
-        if before is None:
+    def _edited(self, opened: list | None) -> None:
+        """Closes step `opened` (`_listed`): logs what changed on `mobjects` since it opened, or since
+        a step inside it closed, as its own; the step open around it goes on from here."""
+        if opened is None:
             return
         now = {id(m): m for m in self.mobjects}
-        item = getattr(by, "item", None)
-        self._edits.extend((item, m, "remove", step) for k, m in before.items() if k not in now)
-        self._edits.extend((item, m, "add", step) for k, m in now.items() if k not in before)
+        self._log(opened, now)
+        if self._open.pop() is not opened:
+            raise AssertionError("internal: a step of the scene list's edit log closed out of its order")
+        if self._open:
+            self._open[-1][3] = now
+
+    def _log(self, opened: list, now: dict) -> None:
+        """What changed on `mobjects` since `opened`'s last state, as its step's: its removals, then
+        its additions, each in list order."""
+        item, step, at, before = opened
+        self._edits.extend((item, m, "remove", step, at) for k, m in before.items() if k not in now)
+        self._edits.extend((item, m, "add", step, at) for k, m in now.items() if k not in before)
+        opened[3] = now
 
     # -- members and families --------------------------------------------------------
     def submobjects(self, m) -> list | tuple:
@@ -424,9 +448,9 @@ class SceneList:
             mob = animation.mobject
             if mob is not None and id(mob) not in curr:
                 self._doing = (animation, "start")
-                before = self._listed()
+                opened = self._listed(animation, "add pass")
                 self.add(mob)
-                self._edited(before, animation, "add pass")
+                self._edited(opened)
                 curr |= self.family(mob)
 
     def remove(self, *mobjects) -> SceneList:
@@ -949,8 +973,10 @@ def _activate(succession: Succession, k: int, scene, plan) -> None:
     plan.active[id(succession)] = k
     member = succession.animations[k]
     _acting(scene, member, None if k == 0 else "set-up")
+    opened = scene._listed(member, "set-up", (getattr(succession, "item", None), k))  # the edit log's (`_edited`)
     member._setup_scene(scene)
     member.begin(scene, plan)
+    scene._edited(opened)
 
 
 class TransformMatchingShapes(AnimationGroup):
@@ -1622,10 +1648,10 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
         scene.add_mobjects_from_animations(co.animations)
         for a in co.animations:
             scene._doing = (a, "start")
-            before = scene._listed()
+            opened = scene._listed(a, "set-up")
             a._setup_scene(scene)
             a.begin(scene, plans[id(co.play_of[id(a)])])
-            scene._edited(before, a, "set-up")
+            scene._edited(opened)
         return
     if ev.kind == "begin":
         plans[id(play)] = plan = _Plan()
@@ -1635,33 +1661,31 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
         scene.add_mobjects_from_animations(play.animations)
         for a in play.animations:
             scene._doing = (a, "start")
-            before = scene._listed()
+            opened = scene._listed(a, "set-up")
             a._setup_scene(scene)
             a.begin(scene, plan)
-            scene._edited(before, a, "set-up")
+            scene._edited(opened)
     elif ev.kind == "frame":
         _, _, succession, k = ev.data
         scene._doing = (succession, "set-up")
         # Manim's `next_animation`: the active member finishes, the next (if any) is set up.
         active = succession.animations[plan.active.get(id(succession), 0)]
-        before = scene._listed()
+        opened = scene._listed(active, "finish")
         active.finish(scene, plan)
-        scene._edited(before, active, "finish")
+        scene._edited(opened)
         if k < len(succession.animations):
-            before = scene._listed()
-            _activate(succession, k, scene, plan)
-            scene._edited(before, succession.animations[k], "set-up")
+            _activate(succession, k, scene, plan)  # logs its own set-up
         else:
             plan.active[id(succession)] = k
     else:
         for a in play.animations:
             scene._doing = (a, "clean-up")
-            before = scene._listed()
+            opened = scene._listed(a, "finish")
             a.finish(scene, plan)
-            scene._edited(before, a, "finish")
-            before = scene._listed()
+            scene._edited(opened)
+            opened = scene._listed(a, "clean-up")
             a.clean_up_from_scene(scene)
-            scene._edited(before, a, "clean-up")
+            scene._edited(opened)
         del plans[id(play)]  # only an open play keeps a plan
 
 
