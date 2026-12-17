@@ -95,7 +95,10 @@ struct Order {
 };
 Z fixed(float v,int bits,int bound) {
   double a=ldexp(double(v),bits);
-  assert(abs(a)<ldexp(1.,bound) && trunc(a)==a);
+  if(!(abs(a)<ldexp(1.,bound) && trunc(a)==a)) {
+    cerr<<"nonrepresentable dyadic: "<<hexfloat<<v<<" bits "<<bits<<" bound "<<bound<<'\n';
+    abort();
+  }
   return Z(a);
 }
 I gcdI(I a,I b) {
@@ -113,7 +116,8 @@ template<size_t N> array<I,N> reduce(array<I,N> x) {
 }
 using Motion=array<I,4>; // denominator, scale numerator, x,y offset numerators
 Motion relative(Matrix a,Matrix b) {
-  I s=fixed(a.a,24,26),t=fixed(b.a,24,26);
+  // Include the 4x equivalent-motion control, still below 2^87 per product.
+  I s=fixed(a.a,24,27),t=fixed(b.a,24,27);
   return reduce(Motion{s,t,s*fixed(b.e,50,60)-t*fixed(a.e,50,60),
                            s*fixed(b.f,50,60)-t*fixed(a.f,50,60)});
 }
