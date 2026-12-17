@@ -15,7 +15,8 @@
 # licensed faces.
 # Vendored and patched, licence beside each: mitex (vendor/mitex) and typst-layout
 # (vendor/typst-layout), Apache-2.0; taffy (vendor/taffy), MIT. Fonts the library embeds itself are not crates: the
-# GUST-licensed Palladion Math and Palladion Text in fonts/, with their change notices.
+# GUST-licensed Palladion Math and Palladion Text in fonts/, with their change notices, and the
+# OFL-licensed Noto Serif, unmodified, with its licence.
 # CRATE-LICENSES.txt beside this file is the second command's output.
 
 [graph]
