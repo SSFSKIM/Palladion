@@ -22,6 +22,7 @@
 #include "../src/scene_impl.h"
 #include "palladion/eval/path_place.h"
 #include "palladion/eval/range.h"
+#include "palladion/eval/validate.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -568,6 +569,61 @@ TEST(RedrawSlotPerf, DISABLED_TenThousandAlternatesChangingEveryFrame) {
   };
   run(false);
   run(true);
+}
+
+/// The validation scan a slot's pool costs at each boundary that runs check_redraw_slots (validation at
+/// load and at build, the build's publication, the range evaluator's creation): `alternates` distinct
+/// polygons of `points` points, timed alone and beside the build and the evaluator's creation it is part of.
+void scan_row(std::uint32_t alternates, std::uint32_t points) {
+  using Clock = std::chrono::steady_clock;
+  auto ms = [](Clock::time_point t0) { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+  Package s;
+  const auto iv = s.frames(4);
+  s.t().root = iv;
+  std::vector<std::vector<std::uint8_t>> data;
+  std::vector<Place> places;
+  std::size_t bytes = 0;
+  for (std::uint32_t k = 0; k < alternates; ++k) {
+    data.push_back(polygon(points, k));
+    bytes += data.back().size();
+    places.push_back({1, 0, 0, 1, 0.001 * k, 0});
+  }
+  const auto n = slot(s, 0, data, places);
+  s.base(n, P::Choice, constant({1}));
+  data.clear();
+  auto t0 = Clock::now();
+  auto b = build(s);
+  const double built = ms(t0);
+  if (!b) return;
+  const PackageResources resources{[&](std::uint32_t r) { return b->container->resource(r); },
+                                   std::uint32_t(b->container->resources.size())};
+  double scan = 1e300;
+  for (int k = 0; k < 3; ++k) {
+    ir::Diagnostics d;
+    t0 = Clock::now();
+    const bool ok = check_redraw_slots(*b->container->package(), d, &resources);
+    scan = std::min(scan, ms(t0));
+    if (!ok) std::printf("refused: %s\n", messages(d).c_str());
+  }
+  double structural = 1e300;
+  for (int k = 0; k < 3; ++k) {
+    ir::Diagnostics d;
+    t0 = Clock::now();
+    check_redraw_slots(*b->container->package(), d, nullptr);
+    structural = std::min(structural, ms(t0));
+  }
+  t0 = Clock::now();
+  ir::Diagnostics d;
+  auto e = SceneEvaluator::create(*b->container, d);
+  const double created = ms(t0);
+  std::printf("pool of %u alternates x %u points (%.1f MB of PathData): scan with points %.2f ms, structural only "
+              "%.2f ms; C++ build %.1f ms; evaluator creation %.1f ms (%s)\n",
+              alternates, points, double(bytes) / 1e6, scan, structural, built, created, e ? "ok" : "refused");
+}
+
+TEST(RedrawSlotPerf, DISABLED_TheValidationScanAtEachBoundary) {
+  scan_row(10'000, 64);     // the 10,000-alternate fixture
+  scan_row(10'000, 1'100);  // about 177 MB of PathData: the largest owner scene's pool (S14_Payoff's fit)
 }
 
 }  // namespace
