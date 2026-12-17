@@ -5576,14 +5576,20 @@ TEST(Successive, IdsAReaderStillRunsMakeTheShadowAgain) {
 /// the first two attempts overflows at B: the first carries A's ids (its shadow production wrote them before B), and
 /// the first retry, whose B reads A's ids, no longer reads X's. On the second retry A and B fuse, and the fused form's
 /// ids fragment writes A's ids again from X's: X's ids must be demanded and written, though A's are carried.
-TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWritten) {
+void fused_retry(bool readback, bool terminal) {
   constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write;
   ExecOptions o;
   o.fused_ids = true;
-  o.wrap = [](const std::string& id, Executable& x) {
+  o.readback_ids = readback;
+  o.wrap = [terminal](const std::string& id, Executable& x) {
     if (id != "t.ids_offset" && id != "t.ids_shared") return;
-    x.plan = [](std::span<const NodeShape> s, const PlanContext& c) {
+    x.plan = [skip = terminal && id == "t.ids_offset"](std::span<const NodeShape> s, const PlanContext& c) {
       Fragment f = generic(s, c);
+      // In this control the offset's ID is its own label. Its input's
+      // ID is also requested, but no GPU pass consumes it.
+      if (skip) std::erase_if(f.passes.front().uses, [](const UseTemplate& u) {
+        return u.slot.space == SlotRef::Space::Input && u.slot.product == Port::Ids;
+      });
       f.slots = {bytes("counter"), bytes("readback", gpu::Memory::Readback)};
       f.passes[0].uses.push_back(use(SlotRef::own(0), W, kC));
       f.passes.push_back(pass("report", gpu::PassKind::Copy,
@@ -5662,6 +5668,7 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
     return false;
   };
   std::deque<Instantiated> made;
+  std::optional<std::uint32_t> first_key;
   phase = 1;
   made.push_back(instantiate(ctx));
   std::cout << "[ fused retry ] works per attempt:";
@@ -5675,6 +5682,32 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
     for (std::uint32_t wk : u.works)
       std::cout << " " << in.works[wk].implementation << (in.works[wk].shadow ? "(shadow)" : "") << (in.works[wk].ids ? "+ids" : "");
     std::cout << " ]";
+    if (readback) {
+      ASSERT_TRUE(p.plan->products[ids_a].root);
+      unsigned roots = 0;
+      for (std::uint32_t sl = 0; sl < u.slots.size(); ++sl) {
+        const auto& site = u.slots[sl];
+        if (site.role != SlotSite::Role::Product || site.index != ids_a || site.shadow) continue;
+        ++roots;
+        const auto& slot = u.graph.slots[sl];
+        ASSERT_EQ(slot.memory, gpu::Memory::Readback);
+        ASSERT_TRUE(slot.kept);
+        if (!attempt) first_key = slot.key;
+        EXPECT_EQ(first_key, slot.key);
+        unsigned reads = 0, writes = 0;
+        for (const auto& use : u.graph.uses) if (use.slot == sl) {
+          reads += use.access != W;
+          writes += use.access != R;
+        }
+        std::cout << " root terminal=" << terminal << " attempt=" << attempt << " key=" << slot.key
+                  << " carried=" << slot.carried << " last=" << site.last_segment
+                  << " reads=" << reads << " writes=" << writes << std::endl;
+        if (terminal) EXPECT_EQ(reads, 0u);
+        if (!attempt) EXPECT_GT(writes, 0u);
+        if (slot.carried) EXPECT_EQ(writes, 0u) << "a held root cannot be written";
+      }
+      EXPECT_EQ(roots, 1u);
+    }
     if (attempt < 2) {
       EXPECT_TRUE(in.chains.empty()) << "A is read: no chain";
       const JudgedSegment* at = nullptr;
@@ -5718,6 +5751,14 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
   }
   std::cout << "\n";
   run.release();
+}
+
+TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWritten) {
+  fused_retry(false, false);
+}
+
+TEST(FusedRetry, CheckCarriedReadbackBeforeChangingTheHoldRule) {
+  for (bool terminal : {false, true}) fused_retry(true, terminal);
 }
 
 }  // namespace

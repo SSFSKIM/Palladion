@@ -444,6 +444,7 @@ void register_exec(Registry& r, const ExecOptions& o) {
   for (const char* k : {"t.ids_shared", "t.ids_offset"}) {
     if (!usual(k)) continue;
     Implementation i = impl(k, k, "", with_ids, generic);
+    if (o.readback_ids && i.kind == "t.ids_shared") i.forms.ids = "t.readback8";
     i.exec.regional = o.regional && regional.count(k);
     if (o.ids_bytes) {
       i.exec.plan = [](std::span<const NodeShape> s, const PlanContext& c) {
