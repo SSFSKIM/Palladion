@@ -38,6 +38,9 @@ for the same reuse:
   [Rigid horizontal exposure](rigid.md) merges the shifted boundary
   knots, then integrates the decoded response of each quadratic.
   Query cost depends on the number of motion legs, not travel length.
+  [Endpoint phases](phases.md) amortize nonlinear evaluation when
+  fractions repeat; identical integer-shifted motion can instead
+  reindex the finished exposure.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
