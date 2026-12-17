@@ -417,7 +417,7 @@ class Bindings:
         self.places = getattr(trace, "places", {})
         self.leaf: dict = {}  # id(leaf item) -> its BEGIN, INTERPOLATE and FINISH events, in order
         self._serials: dict = {}  # id(leaf item) -> those events' serials, in order (`version`'s bisection)
-        self._interpolates: dict = {}  # (id(leaf item), frame) -> its first interpolate there of a frame (`_alpha_at`)
+        self._interpolates: dict = {}  # (id(leaf item), frame) -> its first frame interpolate there, `j` set (`_alpha_at`)
         self.body: dict = {}  # id(item) -> its BODY event
         self.top: dict = {}  # (play, path) -> {kind: event} of SETUP and CLEANUP
         self._producers: dict = {}
