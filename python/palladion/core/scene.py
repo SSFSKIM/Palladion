@@ -557,6 +557,11 @@ class Scene:
         `to_wire` writes. A snapshot of the table as it stands, not a view of later writes."""
         return tuple(self._intervals)
 
+    def constraints(self) -> tuple[T.Constraint, ...]:
+        """The scene's constraints in wire order: element i is constraint i of the timing table
+        `to_wire` writes. A snapshot of the table as it stands, not a view of later writes."""
+        return tuple(self._constraints)
+
     def timing_wire(self) -> bytes:
         """A wire container of this scene's timing alone: its frame rate, and the timing table
         (root, intervals, groups, constraints, weights) and cues `to_wire` writes, in a scene

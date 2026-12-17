@@ -91,6 +91,16 @@ def test_intervals_are_the_wire_order_and_a_snapshot() -> None:
     assert len(s.intervals()) == len(got) + 1 and s.intervals()[:len(got)] == got
 
 
+def test_constraints_are_the_wire_order_and_a_snapshot() -> None:
+    s, (a, b, c, *_) = _timed_scene()
+    got = s.constraints()
+    assert [k.label for k in got] == ["pin", ""]  # in the order made
+    wire = timing_record(s.to_wire())[3]
+    assert [(k.label.encode(), k.lo, k.hi) for k in got] == [(x[4] or b"", x[2], x[3]) for x in wire]
+    s.constrain(a.start, c.end, lo=0)
+    assert len(s.constraints()) == len(got) + 1 and s.constraints()[:len(got)] == got
+
+
 def test_the_timing_wire_refuses_an_interval_that_names_a_node() -> None:
     """The timing wire has no nodes, so an interval's node would be written as none there and
     its table would not be `to_wire`'s: it refuses, naming the interval; `to_wire` is as before."""

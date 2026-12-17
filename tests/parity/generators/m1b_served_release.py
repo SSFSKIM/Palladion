@@ -32,12 +32,19 @@ which prints one JSON line per scene (only the scenes named after it, if any).
   FadeIn of it (linear, one second) between two one-second waits.
 - fade, fade_group: the fill and stroke opacity of a square set to a fill of 0.5, then faded out
   (linear, one second), alone or as the member of a group the fade takes; fade_apart, fade_group_apart: with a
-  one-frame wait between the two plays."""
+  one-frame wait between the two plays.
+- fade_in_smooth, fade_out_smooth: fade_in at the fade's default rate (smooth), and the same square (on the list
+  from the start) faded out at the default rate, between two one-second waits.
+- set_at_once: a tracker at 0, set to 5 in the code between a one-second wait and a 0.1 s wait (a set at once),
+  read by an updater at every call and by the code after the short wait (a `Do`'s place), then a half-second wait.
+- tms_length: the length of a group (a square and a circle) and whether it is on the scene's list, through a
+  TransformMatchingShapes of it into a group of a shifted circle and a square (linear, one second) between two
+  one-second waits."""
 
 import json
 
-from manim import BLUE, DOWN, LEFT, RIGHT, Dot, FadeIn, FadeOut, Indicate, Rectangle, ReplacementTransform, Scene, \
-    Square, ValueTracker, VGroup, Wait, config, linear
+from manim import BLUE, DOWN, LEFT, RIGHT, Circle, Dot, FadeIn, FadeOut, Indicate, Rectangle, ReplacementTransform, \
+    Scene, Square, TransformMatchingShapes, ValueTracker, VGroup, Wait, config, linear
 
 FPS = 10
 
@@ -143,6 +150,52 @@ class FadeInRead(_Recording):
         self.add(m)
         self.segment("wait1", lambda: self.wait(1))
         self.segment("fade_in", lambda: self.play(FadeIn(a), run_time=1, rate_func=linear))
+        self.segment("wait2", lambda: self.wait(1))
+
+
+class FadeInSmooth(_Recording):
+    def construct(self):
+        a, m = Square().set_fill(BLUE, opacity=0.5), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, present=a in self.mobjects, fill=float(a.get_fill_opacity()),
+                                                stroke=float(a.get_stroke_opacity())))
+        self.add(m)
+        self.segment("wait1", lambda: self.wait(1))
+        self.segment("fade_in", lambda: self.play(FadeIn(a), run_time=1))
+        self.segment("wait2", lambda: self.wait(1))
+
+
+class FadeOutSmooth(_Recording):
+    def construct(self):
+        a, m = Square().set_fill(BLUE, opacity=0.5), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, present=a in self.mobjects, fill=float(a.get_fill_opacity()),
+                                                stroke=float(a.get_stroke_opacity())))
+        self.add(a, m)
+        self.segment("wait1", lambda: self.wait(1))
+        self.segment("fade_out", lambda: self.play(FadeOut(a), run_time=1))
+        self.segment("wait2", lambda: self.wait(1))
+
+
+class SetAtOnce(_Recording):
+    def construct(self):
+        t, m = ValueTracker(0.0), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, value=t.get_value()))
+        self.add(m)
+        self.segment("wait1", lambda: self.wait(1))
+        self.segment("set", lambda: t.set_value(5.0))
+        self.segment("wait2", lambda: self.wait(0.1))
+        self.where = "do"
+        self.note(value=t.get_value())
+        self.segment("wait3", lambda: self.wait(0.5))
+
+
+class TmsLength(_Recording):
+    def construct(self):
+        src, m = VGroup(Square(1.0), Circle()), Dot()
+        target = VGroup(Circle().shift(2 * RIGHT), Square(1.0))
+        m.add_updater(lambda mob, dt: self.note(dt=dt, length=len(src), present=src in self.mobjects))
+        self.add(src, m)
+        self.segment("wait1", lambda: self.wait(1))
+        self.segment("tms", lambda: self.play(TransformMatchingShapes(src, target), run_time=1, rate_func=linear))
         self.segment("wait2", lambda: self.wait(1))
 
 
@@ -256,7 +309,9 @@ if __name__ == "__main__":
                       ("fade", Fade), ("fade_group", FadeGroup), ("fade_apart", FadeApart),
                       ("fade_group_apart", FadeGroupApart), ("replaced_never_added", ReplacedNeverAdded),
                       ("add_at_replacement_start", AddAtReplacementStart),
-                      ("add_at_replacement_end", AddAtReplacementEnd), ("fade_in", FadeInRead)):
+                      ("add_at_replacement_end", AddAtReplacementEnd), ("fade_in", FadeInRead),
+                      ("tms_length", TmsLength), ("fade_in_smooth", FadeInSmooth),
+                      ("fade_out_smooth", FadeOutSmooth), ("set_at_once", SetAtOnce)):
         if sys.argv[1:] and name not in sys.argv[1:]:  # the scenes named, if any
             continue
         s = cls()
