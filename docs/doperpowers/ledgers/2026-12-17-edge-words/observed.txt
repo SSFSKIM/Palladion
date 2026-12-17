@@ -1,0 +1,34 @@
+e80e676a75dfa0db65b29e747955197db2c23774
+free_KiB=190144760 available_KiB=63324632 load=0.92
+free_KiB=190144616 available_KiB=63197836 load=0.92
+controls
+pixels 256 unique 4 84 144 24 edges 252 extraTests 372 wrongUniform 238 wrongOverlay 238
+arm 0 poolB 16128 peakB 16128 poolSectors 252 edgeReadB 16128 coldMiss 1 denied 251 productsB 16128 peakProductB 16128 chunkB 16128 plusNodesChunkB 16128
+arm 1 poolB 14112 peakB 14112 poolSectors 441 edgeReadB 14112 coldMiss 1 denied 251 productsB 14336 peakProductB 14336 chunkB 14336 plusNodesChunkB 14336
+arm 2 poolB 11088 peakB 11088 poolSectors 410 edgeReadB 15120 coldMiss 1 denied 251 productsB 11264 peakProductB 11264 chunkB 11264 plusNodesChunkB 11264
+arm 3 poolB 10464 peakB 10464 poolSectors 392 edgeReadB 10464 coldMiss 1 denied 250 productsB 10496 peakProductB 10496 chunkB 10496 plusNodesChunkB 10496
+arm 4 poolB 7008 peakB 7008 poolSectors 333 edgeReadB 11040 coldMiss 1 denied 248 productsB 7168 peakProductB 7168 chunkB 7168 plusNodesChunkB 7168
+groupedDelta 0.00195312
+mixedCaps 336
+W3d width 320 frame 7 U8
+pixels 460800 unique 295101 38691 4394 122614 edges 165699 extraTests 408779 wrongUniform 55269 wrongOverlay 165699
+arm 0 poolB 10604736 peakB 1327104 poolSectors 165699 edgeReadB 10604736 coldMiss 8 denied 136899 productsB 10605312 peakProductB 1327104 chunkB 1441792 plusNodesChunkB 6815744
+arm 1 poolB 9279144 peakB 1161216 poolSectors 289974 edgeReadB 9279144 coldMiss 8 denied 132787 productsB 9280000 peakProductB 1161216 chunkB 1179648 plusNodesChunkB 6815744
+arm 2 poolB 7290756 peakB 912384 poolSectors 269261 edgeReadB 9941940 coldMiss 8 denied 123811 productsB 7291648 peakProductB 912384 chunkB 912384 plusNodesChunkB 6815744
+arm 3 poolB 8788288 peakB 1099420 poolSectors 291901 edgeReadB 8788288 coldMiss 8 denied 134391 productsB 8789248 peakProductB 1099520 chunkB 1179648 plusNodesChunkB 6815744
+arm 4 poolB 6154680 peakB 770008 poolSectors 251386 edgeReadB 8805864 coldMiss 8 denied 122914 productsB 6155264 peakProductB 770048 chunkB 770048 plusNodesChunkB 6291456
+W3d width 320 frame 51 U8
+pixels 460800 unique 289279 45767 5496 120258 edges 171521 extraTests 414305 wrongUniform 62805 wrongOverlay 171521
+arm 0 poolB 10977344 peakB 1374592 poolSectors 171521 edgeReadB 10977344 coldMiss 8 denied 142721 productsB 10978304 peakProductB 1374720 chunkB 1441792 plusNodesChunkB 7864320
+arm 1 poolB 9605176 peakB 1202768 poolSectors 300162 edgeReadB 9605176 coldMiss 8 denied 138609 productsB 9606400 peakProductB 1202944 chunkB 1310720 plusNodesChunkB 7340032
+arm 2 poolB 7546924 peakB 945032 poolSectors 278723 edgeReadB 10291260 coldMiss 8 denied 129633 productsB 7547904 peakProductB 945152 chunkB 945152 plusNodesChunkB 7340032
+arm 3 poolB 8921848 peakB 1117064 poolSectors 300251 edgeReadB 8921848 coldMiss 8 denied 139735 productsB 8922624 peakProductB 1117184 chunkB 1179648 plusNodesChunkB 7340032
+arm 4 poolB 6199496 peakB 776352 poolSectors 257347 edgeReadB 8943832 coldMiss 8 denied 127661 productsB 6200832 peakProductB 776448 chunkB 776448 plusNodesChunkB 6815744
+W3d width 1920 frame 51 U8
+pixels 16588800 unique 12116172 1271511 1085383 2115734 edges 4472628 extraTests 9540891 wrongUniform 1816292 wrongOverlay 4472601
+arm 0 poolB 286248192 peakB 35821248 poolSectors 4472628 edgeReadB 286248192 coldMiss 8 denied 3435828 productsB 286248960 peakProductB 35821312 chunkB 37748736 plusNodesChunkB 167772160
+arm 1 poolB 250467168 peakB 31343592 poolSectors 7827101 edgeReadB 250467168 coldMiss 8 denied 3287716 productsB 250468096 peakProductB 31343616 chunkB 31457280 plusNodesChunkB 167772160
+arm 2 poolB 196795632 peakB 24627108 poolSectors 7268022 edgeReadB 268357680 coldMiss 8 denied 2964556 productsB 196796672 peakProductB 24627200 chunkB 25165824 plusNodesChunkB 150994944
+arm 3 poolB 215389244 peakB 26942712 poolSectors 7559475 edgeReadB 215389244 coldMiss 8 denied 3210380 productsB 215389952 peakProductB 26942720 chunkB 27262976 plusNodesChunkB 150994944
+arm 4 poolB 148168728 peakB 18531524 poolSectors 6508069 edgeReadB 219730776 coldMiss 8 denied 2692894 productsB 148169728 peakProductB 18531584 chunkB 18874368 plusNodesChunkB 150994944
+OK
