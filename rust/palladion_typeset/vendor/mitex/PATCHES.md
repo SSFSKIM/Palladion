@@ -48,9 +48,12 @@ written here (upstream's inherit workspace keys). What changed, and why:
   dropped; it is not compiled.
 
 `../../mitex-specs/` is mitex's Typst scope (`packages/mitex/specs`) at the same commit,
-with its licence and one change: `\pmod`'s definition (`latex/standard.typ`) writes its
-`mod` as `op(#[mod])`, the same operator as Typst's predefined `mod` but made from text
-with a position in the file, so that the library can attribute its letters to the
-command (Typst's predefined operators are detached content); `regen_spec.py` there regenerates the JSON the parser
+with its licence and the library's changes to `latex/standard.typ`. `\pmod`'s definition
+writes its `mod` as `op(#[mod])`, the same operator as Typst's predefined `mod` but made
+from text with a position in the file, so that the library can attribute its letters to the
+command (Typst's predefined operators are detached content). The commands LaTeX sets as
+characters Palladion Math draws at private-use code points map to those (its change 9),
+among them `\not`, a symbol as in LaTeX (the negation slash) where mitex's is a command
+that cancels its argument. `regen_spec.py` there regenerates the JSON the parser
 reads. Two command shapes are overridden at load time in `src/spec.rs` (the extensible
 arrows' optional argument), not in these files.

@@ -96,6 +96,11 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   space, which Typst, seeing an opening delimiter, would omit.
 - A fraction is flanked by `\nulldelimiterspace` (1.2 pt in every style, rule 15e).
 - Long arrows are LaTeX's joined relations (`\relbar\joinrel\rightarrow`, 1.611 em).
+- `\not` is cmsy's negation slash, a relation of no width set before whatever follows
+  (`\not\exists` a thick space apart); `\neq` and `\ne` are `\not=`, and `\notin` is
+  fontmath.ltx's `\c@ncel`, cmmi's slash over `\in` (`\hfil\mkern1mu/\hfil`). A symbol LaTeX
+  builds from several characters is written piece by piece in the order TeX ships them out
+  (the emitter's `composite`), which is Manim's order of glyphs.
 - Script glyphs take the widths of the fonts TeX loads at each size: cmr7, cmmi7, cmsy7
   in scripts, the 5 pt fonts below them (`p_{1\to 2\to 3}` = 3.287 em; the list of corrected
   advances is `fonts/PalladionMath-metrics.tsv`).

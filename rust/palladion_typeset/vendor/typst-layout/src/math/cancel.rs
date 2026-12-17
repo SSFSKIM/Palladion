@@ -42,7 +42,12 @@ pub fn layout_cancel(
 
     // The origin of our line is the very middle of the element.
     let center = body_size.to_point() / 2.0;
-    body.push_frame(center, first_line);
+    // Palladion: the lines go before the body, in the order cancel.sty's \cancel,
+    // \bcancel and \xcancel ship them out (each slash in an \rlap, then the body), so
+    // that the items keep TeX's order where geometry cannot tell it (they are drawn over
+    // the body).
+    let mut lines = Frame::soft(body_size);
+    lines.push_frame(center, first_line);
 
     if item.cross {
         // Draw the second line.
@@ -57,8 +62,9 @@ pub fn layout_cancel(
             props.span,
         )?;
 
-        body.push_frame(center, second_line);
+        lines.push_frame(center, second_line);
     }
+    body.prepend_frame(Point::zero(), lines);
 
     ctx.push(
         FrameFragment::new(props, styles, body)

@@ -118,13 +118,14 @@ its METAFONT sources.
      same region as before; an assembly drawn as one path, its parts
      overlapping where they join, now fills the union of its parts under the
      non-zero rule instead of leaving the overlaps empty.
-  9. 36 glyphs are added for commands that classic LaTeX sets as characters
+  9. 39 glyphs are added for commands that classic LaTeX sets as characters
      of their own where New Computer Modern has none of that design or
      metric, so that the library no longer draws them with another
      command's glyph. Each has the TeX character's width (CHARWD) as its
      advance and the ink box of its Type 1 outline (TeX Live 2026's
-     msam10, msbm10 and cmex10, read with fontTools), drawn with the
-     New Computer Modern glyph of the nearest design mapped onto that box:
+     msam10, msbm10, cmex10 and cmsy10, cmsy7, cmsy5, read with
+     fontTools), drawn with the New Computer Modern glyph of the nearest
+     design mapped onto that box:
        - 18 symbols, at private-use code points U+EB00-U+EB11: \nleqq
          \ngeqq \nleqslant \ngeqslant \nsubseteqq \nsupseteqq (msbm10's
          slashed negations, drawn from uni2266_slash and its kin),
@@ -133,6 +134,15 @@ its METAFONT sources.
          \smallsmile (uni2323), \varpropto (proportional), \thicksim
          (similar), \thickapprox (approxequal), \varnothing (emptyset.alt)
          and \hslash (uni210F);
+       - the negation slash of \not (cmsy10 '066, no width: TeX sets it
+         before the relation it negates, its ink over that relation), at
+         U+EB14 (negationslash, drawn from uni0338), with cmsy7's and
+         cmsy5's at script sizes as its ssty alternates (negationslash.st
+         and negationslash.sts, each the 7 pt or 5 pt character's box in
+         its own em, since Typst draws a script glyph scaled down); its box
+         spans the ink across but the TFM height and depth up and down
+         (CHARHT 0.694445-0.694446, CHARDP 0.194443-0.194446), which TeX places by
+         and which the ink overshoots by 0.02 em;
        - the sizes of / and \backslash that TeX chooses between (cmex10's
          \big to \Bigg: 1.2, 1.8, 2.4 and 3.0 em), each centred on the
          axis as TeX centres it; with the text-size glyph they replace the

@@ -283,7 +283,9 @@
   overset: define-cmd(2, handle: (sup, base) => $limits(base)^(sup)$),
   underset: define-cmd(2, handle: (sub, base) => $limits(base)_(sub)$),
   // Accents
-  "not": define-cmd(1, alias: "mitexnot", handle: it => math.cancel(angle: 20deg, it)),
+  // \not is a symbol, as in LaTeX: cmsy's negation slash, a relation of no width set before
+  // whatever follows (Palladion Math's U+EB14, fonts/README-PalladionMath.txt, change 9)
+  "not": define-sym("\u{EB14}"),
   cancel: define-cmd(1),
   xcancel: define-cmd(1, handle: math.cancel),
   bcancel: define-cmd(1, handle: math.cancel.with(inverted: true)),

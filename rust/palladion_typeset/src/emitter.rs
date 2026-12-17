@@ -1203,14 +1203,20 @@ impl Converter {
 
     /// Symbols LaTeX composes from several characters, emitted as it composes them, every
     /// piece written here so that it keeps the command's span: the ellipses (`texspace`'s
-    /// `Dots`) and the long arrows. Returns Ok(true) when handled.
+    /// `Dots`), the long arrows and the negations built on a slash. Returns Ok(true) when
+    /// handled.
+    ///
+    /// The pieces are written in the order TeX ships them out (the DVI order dvisvgm
+    /// keeps), whatever their places: Manim's glyphs, which authors address by index, are
+    /// in that order, and so are the library's items. A piece TeX sets over another (a
+    /// slash before the relation it crosses) comes first when TeX sets it first.
     fn composite(&mut self, f: &mut Out, name: &str, key: u32) -> Result<bool, ConvertError> {
         if !matches!(self.mode, LaTeXMode::Math) {
             return Ok(false);
         }
         let h = |f: &mut Out, w: f64| if w != 0.0 { write!(f, "#h({w:.6}em) ") } else { Ok(()) };
         let piece = |f: &mut Out, c: char| {
-            let c = if c == '.' { "\\.".to_string() } else { c.to_string() };
+            let c = if matches!(c, '.' | '/') { format!("\\{c}") } else { c.to_string() };
             write!(f, "pldnclass(\"normal\", {c} #none)")
         };
         if let Some(d) = self.tex.dots.get(&key).copied() {
@@ -1230,6 +1236,34 @@ impl Converter {
             // skips are texspace's pads
             f.write_str("pldnclass(\"binary\", ")?;
             write_op(f, "mod", false, self.style(key), None)?;
+            f.write_str(") ")?;
+            return Ok(true);
+        }
+        if matches!(name, "neq" | "ne") {
+            // fontmath.ltx: \neq and \ne are \not=, the slash (no width) then the equals sign
+            f.write_str("pldnclass(\"relation\", ")?;
+            piece(f, NEGATION_SLASH)?;
+            piece(f, '=')?;
+            f.write_str(") ")?;
+            return Ok(true);
+        }
+        if name == "notin" {
+            // fontmath.ltx: \notin is \mathrel{\mathpalette\c@ncel\in}, an \ooalign of two rows
+            // on one baseline: `\hfil\mkern1mu/\hfil` over `\in`, as wide as the wider row. The
+            // first row ships out first, so the slash (cmmi's) comes before the \in.
+            let style = self.style(key);
+            let (in_wd, slash_wd) = notin_widths(style);
+            let mu = style.mu() / 18.0;
+            let wd = in_wd.max(mu + slash_wd);
+            let at = (wd - mu - slash_wd) / 2.0 + mu;
+            f.write_str("pldnclass(\"relation\", ")?;
+            h(f, at)?;
+            piece(f, '/')?;
+            write!(f, " ")?;
+            h(f, -(at + slash_wd))?;
+            piece(f, '\u{2208}')?;
+            write!(f, " ")?;
+            h(f, wd - in_wd)?;
             f.write_str(") ")?;
             return Ok(true);
         }
@@ -1686,14 +1720,11 @@ impl Converter {
             trim_end(f);
             self.after_text = true;
         }
-        // \not and \boxed draw marks (a cancel stroke, a frame) that mitex's definitions
-        // would make with a span in its specification; written here as the same native
-        // calls, the marks keep the command's span (C1 FD13, Y6's Provenance)
-        if matches!(self.mode, LaTeXMode::Math) && matches!(name, "not" | "boxed") && args.len() == 1 {
-            let (open, close) = match name {
-                "not" => ("pldncancel(angle: #20deg, ", ")"),
-                _ => ("pldnbox(stroke: #0.5pt, inset: #6pt, #$", "$)"),
-            };
+        // \boxed draws a frame that mitex's definition would make with a span in its
+        // specification; written here as the same native call, the frame keeps the
+        // command's span (C1 FD13, Y6's Provenance)
+        if matches!(self.mode, LaTeXMode::Math) && name == "boxed" && args.len() == 1 {
+            let (open, close) = ("pldnbox(stroke: #0.5pt, inset: #6pt, #$", "$)");
             f.write_str(open)?;
             self.convert(f, args[0].clone(), spec)?;
             // `#$ x $` would be a block equation (whitespace inside both dollars), which
@@ -2250,6 +2281,21 @@ fn text_edge(elem: &LatexSyntaxElem) -> bool {
         }
     };
     edge(false) || edge(true)
+}
+
+/// Palladion Math's negation slash (cmsy's '066, `\not`): a relation of no width that TeX
+/// sets before the relation it negates (fonts/README-PalladionMath.txt, change 9).
+const NEGATION_SLASH: char = '\u{EB14}';
+
+/// The widths of `\notin`'s two rows' characters in em of the style's size: `\in`
+/// (cmsy '062) and the slash (cmmi '075), CHARWD of cmsy10/cmmi10, cmsy7/cmmi7 and
+/// cmsy5/cmmi5 (`tftopl`, TeX Live 2026), which the face's glyphs take as advances.
+fn notin_widths(style: Style) -> (f64, f64) {
+    match style {
+        Style::D | Style::T => (0.666669, 0.500002),
+        Style::S => (0.769845, 0.58532),
+        Style::SS => (0.944458, 0.73612),
+    }
 }
 
 /// LaTeX's long arrows (fontmath.ltx, amsmath.sty): relations joined by `\joinrel`,

@@ -56,6 +56,6 @@ cmmi	176	a math accent: placed from the MATH table's accent glyph, not this slot
 cmmi	177	a math accent: placed from the MATH table's accent glyph, not this slot
 cmsy	016	\circ: change 3 (cmsy's ring at each size)
 cmsy	060	\prime: change 2 (cmsy7's and cmsy5's widths)
-cmsy	066	\not: the library sets a negated relation as its Unicode character
+cmsy	066	\not: change 9 (a glyph of its own at each size)
 cmsy	067	residue: \mapstochar, a piece of \mapsto; no Unicode character
 cmsy	163	residue: mitex sets \smallint as \int's character, the cmex integral
