@@ -2989,19 +2989,24 @@ class CountingDevice final : public gpu::Device {
   gpu::Serial mark() override { return d_->mark(); }
   gpu::Completion wait(gpu::Serial s) override { return d_->wait(s); }
   gpu::Serial finished() const override { return d_->finished(); }
-  std::shared_ptr<gpu::ResidentRange> allocate(gpu::Budget& b, std::uint64_t n, std::string l) override {
+  std::shared_ptr<gpu::ResidentRange> allocate(gpu::Budget& b, std::uint64_t n, std::string l,
+                                               gpu::Lineage retryOf = {}) override {
     ++created;
-    return d_->allocate(b, n, std::move(l));
+    return d_->allocate(b, n, std::move(l), retryOf);
   }
-  std::shared_ptr<gpu::ResidentRange> allocateTexture(gpu::Budget& b, const gpu::TextureDesc& t, std::string l) override {
+  std::shared_ptr<gpu::ResidentRange> allocateTexture(gpu::Budget& b, const gpu::TextureDesc& t, std::string l,
+                                                      gpu::Lineage retryOf = {}) override {
     ++created;
-    return d_->allocateTexture(b, t, std::move(l));
+    return d_->allocateTexture(b, t, std::move(l), retryOf);
   }
-  std::unique_ptr<gpu::Staged> stage(const std::shared_ptr<gpu::ResidentRange>& r) override { return d_->stage(r); }
+  std::unique_ptr<gpu::Staged> stage(const std::shared_ptr<gpu::ResidentRange>& r, gpu::Lineage retryOf = {}) override {
+    return d_->stage(r, retryOf);
+  }
   gpu::Serial flushUploads() override { return d_->flushUploads(); }
-  std::shared_ptr<gpu::Product> product(gpu::Budget& b, std::vector<gpu::ComponentDesc> c, std::string l) override {
+  std::shared_ptr<gpu::Product> product(gpu::Budget& b, std::vector<gpu::ComponentDesc> c, std::string l,
+                                        gpu::Lineage retryOf = {}) override {
     ++created;
-    return d_->product(b, std::move(c), std::move(l));
+    return d_->product(b, std::move(c), std::move(l), retryOf);
   }
   std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {
     ++created;
