@@ -821,9 +821,10 @@ struct SurfaceAnswer {
 //    "end this frame"); otherwise each waiting placement's ticket is called once and its next call answers
 //    OwnEvent(AHolderEnds), its growths staying registered.
 // The events that can form a stall no refusal's own answer reports, so that a pass must: a maker's exit, a holder's
-// drop (a frame's end, a readback hold's drop). The events that cannot (each stall they could form is reported by a
-// refusal's own answer or a later pass):
-//  - a ticket's registration or a grow: waiting starts at the refusal, and a grow leaves a growth waiter one;
+// drop (a frame's end, a readback hold's drop), and a growth's registration (a grow that registers behind an older
+// growth, or a deficit's grow that no longer fits, forms it at its registration). The events that cannot (each stall
+// they could form is reported by a refusal's own answer or a later pass):
+//  - a ticket's registration: waiting starts at the refusal;
 //  - a pending free's completion: it marks every root and wakes device and gate waiters;
 //  - a limit change: a raise credits its root, and a cut removes no blocker.
 // The caller's contract for AHolderEnds is the action's (Refusal::Action::AHolderEnds), and it rests on fairness: a
@@ -836,8 +837,9 @@ struct SurfaceAnswer {
 // were, or waits with nothing scheduled, which spends only its call; and under pressure each contender makes at most
 // one attempt, alone under the gate, between two such changes. What can still block a request is a closed list: its
 // chain's credit, physical bytes that are not idle (lent, taken, reserved), a busy surface, a waiting growth that
-// comes first, the gate, the device's refusal. First retry wins: the pool keeps no order among waiters, and who may
-// overtake whom, and starvation under endless arrivals, are the caller's policy to gate.
+// comes first, the gate, the device's refusal. Among admissions and placements first retry wins: the pool keeps no
+// order among their waiters, and who may overtake whom, and starvation under endless arrivals, are the caller's policy
+// to gate. Growths keep an order (below): the oldest first, none overtaking an older one on a chain they share.
 // This is what bounds depth in flight on a slow GPU: a frame that does not fit waits.
 //
 // Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
@@ -846,7 +848,8 @@ struct SurfaceAnswer {
 // place, is a growth (Frame::grow(graph)).
 //
 // Growths cannot wait on each other for ever. A growth larger than its budget could ever hold fails by name at once. A
-// growth that waits is served before any new admission on its budget, the oldest frame's first. When every frame that
+// growth that waits is served before any new admission on its budget, the oldest frame's first: a younger growth that
+// would fit registers and waits behind an older one on a chain they share. When every frame that
 // holds memory in a stalled scope waits to grow (Stalls, above), none can release, so the youngest registered growth is
 // refused: done(false) here means "end this frame", the caller's obligation (end it or otherwise release it; a caller
 // that calls again instead waits on its deficit and meets the rule again), unlike a refusal for size (a lowered limit,
