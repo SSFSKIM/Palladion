@@ -1106,6 +1106,9 @@ struct Film : FilmIO {
 };
 
 TEST(JoinedFile, Flight) {
+    if (std::getenv("PQ_HOLDS")) {
+        ASSERT_TRUE(std::getenv("PQ_LAG")) << "PQ_HOLDS requires PQ_LAG";
+    }
     if (std::getenv("PQ_LAG")) {
         ASSERT_TRUE(std::getenv("PQ_WORKER") && std::getenv("PQ_BOUND"));
         ASSERT_FALSE(std::getenv("PQ_BANK") || std::getenv("PQ_ATLAS") || std::getenv("PQ_WORKER_CUT"));
