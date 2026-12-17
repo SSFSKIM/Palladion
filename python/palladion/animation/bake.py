@@ -692,10 +692,7 @@ def _refuse_morphing(compiler, handles) -> None:
         if _not_a_play(it) or not _changes_structure(it):
             continue
         who = _an_attached_updater(compiler, handles)
-        fn = _unwrapped(who[0]) if who is not None else None
-        n = getattr(fn, "__name__", None)
-        name = "an updater" if who is None else \
-            f"the updater '{n}' at {_where(who[1])}" if n and n != "<lambda>" else f"the updater at {_where(who[1])}"
+        name = _who_at(lambda: _updater_name(who[0]), who[1]) if who is not None else "an updater"
         what = "morphs an object" if _morphs(it) else "is a remover in a form this build serves no updater beside"
         # the code's fix (c3.toml) is the refusal's second sentence: no form builds yet in such a scene
         raise _diagnostic("BAKE_UPDATER_BESIDE_MORPH", f"the scene attaches {name} and plays {_play(it)} at "
@@ -2729,6 +2726,18 @@ def _updater_name(fn) -> str:
     return _named(_unwrapped(fn))
 
 
+def _play_named(item) -> str:
+    """A play as the author wrote it, for a refusal: its class, or an `.animate` chain on the object
+    as the messages name objects (`Tracker['t'].animate.shift(...)`), or "the `.animate` play" where
+    that object has no node to name."""
+    if type(item).__name__ != "AnimationBuilder":
+        return type(item).__name__
+    node = getattr(item.mobject, "node", None)
+    if node is None:
+        return "the `.animate` play"
+    return f"{_node_text(node)}.animate" + "".join(f".{n}(...)" for n, _, _ in item._calls)
+
+
 def _node_text(node) -> str:
     return f"{node.type_name}[{node.key!r}]" if getattr(node, "key", None) else node.type_name
 
@@ -3208,7 +3217,7 @@ class _Working:
 
     @staticmethod
     def _played_text(what: str, item) -> str:
-        return (f"{what} holds or is in what {type(item).__name__} at {_where(getattr(item, 'site', None))} plays, a "
+        return (f"{what} holds or is in what {_play_named(item)} at {_where(getattr(item, 'site', None))} plays, a "
                 "play this build serves no read through")
 
     def _played_item(self, nodes):
