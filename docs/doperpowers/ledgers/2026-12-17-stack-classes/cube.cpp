@@ -1,7 +1,10 @@
 #include "classes.h"
 #include <memory>
 
-constexpr double sx[]={.375,.875,.125,.625},sy[]={.125,.375,.875,.625};
+// Both routes depend on these coordinates; agreement between them
+// cannot catch a transcription error in the shared sample grid.
+struct float2 { double x,y; };
+#include "msaa.inc"
 struct Stats {
     I renders=0,holds=0,captures=0,events=0,comparisons=0,programHits=0,probes=0,spanCount=0;
     I wrongPick=0,faces=0;
@@ -25,7 +28,7 @@ struct Event {
 // Emit the integer sample interval for each camera-facing cube side.
 // Parameterize its plane by the screen abscissa at this row.
 void interval(vector<Event>& events,const Shot& view,const Cube& b,int y,int s,int axis){
-    V o=view.offset(sx[s],y+sy[s]),delta=view.right/view.scale;
+    V o=view.offset(kSamplePos4[s].x,y+kSamplePos4[s].y),delta=view.right/view.scale;
     double denom=at(view.back,axis);
     double t=(at(b.c,axis)+copysign(halfBox,denom)-at(o,axis))/denom;
     V v=o+view.back*t-b.c,d=delta-view.back*(at(delta,axis)/denom);
@@ -136,7 +139,7 @@ void verify(const Book& book,const Shot& v,const vector<Cube>& scene,int f,Stats
             double cx=v.width*.5+v.scale*dot(b.c,v.right),pad=halfBox*norm1(v.right)*v.scale+1;
             for(int x=max(0,int(floor(cx-pad)));x<min(v.width,int(ceil(cx+pad)));x++)for(int s=0;s<4;s++){
                 Hit hit;++w.tests;
-                if(!ray(b,v.offset(x+sx[s],y+sy[s]),v.back,hit))continue;
+                if(!ray(b,v.offset(x+kSamplePos4[s].x,y+kSamplePos4[s].y),v.back,hit))continue;
                 auto& lane=row[x][s];
                 assert(lane.count<16);lane.item[lane.count++]=hit;++w.hits;
             }

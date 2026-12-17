@@ -26,6 +26,9 @@ sed '/^struct Film {/,$d' "$s" > "$r/view.inc"
 h=cpp/render/tier1/src/tier1.cpp
 test "$(git hash-object "$h")" = 23373540ae5e0ddc20b3b8bddd1dd5f59ee1782d
 sed -n '184,207p' "$h" > "$r/half.inc"
+m=shaders/common/palladion/msaa.slang
+test "$(git hash-object "$m")" = f8d1cc9798d6c07c4f4dd0f454c61e6d2c307c20
+grep '^static const float2 kSamplePos4' "$m" > "$r/msaa.inc"
 nice -n 18 c++ -std=c++20 -O2 -ffp-contract=off -fno-fast-math -Wall -Wextra -I"$r" "$d/slices.cpp" -o "$r/slices"
 guard
 exec nice -n 18 "$r/slices"

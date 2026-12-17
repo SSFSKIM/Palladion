@@ -155,7 +155,7 @@ void series(int width,int first,int length){
                 array<Key,4> samples{};
                 Moments m4{},m16{};
                 for(int i=0;i<4;i++){
-                    auto key=sample(sx[i],sy[i],i?nullptr:&draw,false);
+                    auto key=sample(kSamplePos4[i].x,kSamplePos4[i].y,i?nullptr:&draw,false);
                     samples[i]=key;
                     if(bin.edges.empty())assert(area.size()==1 && area[0].key==key);
                     auto ix=control.lookup(key);addSample(m4,control.result[ix],.25);
