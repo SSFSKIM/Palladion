@@ -123,6 +123,28 @@ void audit(const Part& p,const Bits& flips,Price& c) {
     }
   }
 }
+struct Pages {
+  std::vector<U> prefix;
+  std::array<U,7> base{};
+  std::array<const std::vector<U>*,6> data{};
+  N redirects=0;
+  void bind(const std::array<Part,3>& parts,bool initial) {
+    redirects=0;
+    for(U i=0;i<6;++i) {
+      auto& p=parts[i/2];
+      auto& v=(i%2?p.mask:p.hybrid).data;
+      check(v.size()<=UINT32_MAX-base[i],"coverage address");
+      base[i+1]=base[i]+U(v.size());
+      data[i]=&v;
+    }
+    if(initial) {
+      auto& f=parts.front();
+      prefix=f.hybrid.commands;
+      for(size_t i=0;i<prefix.size();i+=2)
+        prefix[i]=(prefix[i]&65535)|(f.ordinal.at(prefix[i]>>16)<<16);
+    }
+  }
+};
 struct Mix {
   ThreadPool pool{1};
   StripBuilder stock{pool};
@@ -146,7 +168,7 @@ struct Mix {
     c.partcmd+=p.hybrid.stats.commands+p.mask.stats.commands;
     c.partdata+=p.hybrid.data.size()+p.mask.data.size();
   }
-  StripBuffer assemble(const DisplayList& d,Bits& flips,bool repair,Price& c) {
+  StripBuffer assemble(const DisplayList& d,Bits& flips,bool repair,Price& c,Pages* pages=nullptr) {
     StripBuffer out;
     auto& f=parts[0].hybrid;
     out.width=d.width; out.height=d.height; out.wide_w=64;
@@ -161,6 +183,12 @@ struct Mix {
     U used=0;
     for(size_t i=0;i<d.draws.size();++i)
       if(d.draws[i].color[3]>0 && !d.draws[i].path->empty()) rank[i]=used++;
+    U prefix=pages?U(pages->prefix.size()/2):0;
+    if(pages) {
+      check(d.draws.size()<=65536,"active slots");
+      used=U(d.draws.size());
+      for(U i=0;i<used;++i) rank[i]=i;
+    }
     out.paints.resize(used);
     N storage=0;
     for(auto& p:parts) {
@@ -179,6 +207,20 @@ struct Mix {
     }
     c.bytes=std::max(c.bytes,storage);
     for(size_t t=0;t<flips.size();++t) {
+      if(pages) {
+        bool hot=false;
+        for(U i=1;i<parts.size();++i) {
+          auto& p=parts[i];
+          hot|=(p.map.one[t] | p.hybrid.tiles[4*t+1] | p.mask.tiles[4*t+1])!=0;
+        }
+        if(!hot) {
+          auto h=f.tiles.data()+4*t;
+          std::copy_n(h,4,out.tiles.data()+4*t);
+          (h[3]?out.complex:out.simple).push_back(U(t));
+          continue;
+        }
+        ++pages->redirects;
+      }
       U seen=0,complex=0;
       for(auto& p:parts) {
         auto& m=p.map;
@@ -191,7 +233,7 @@ struct Mix {
       struct Cursor {
         const StripBuffer* src;
         const Part* part;
-        U at,end,base,bits;
+        U at,end,base,bits,page;
       };
       Cursor streams[6];
       int n=0;
@@ -204,7 +246,7 @@ struct Mix {
           if(!bits) return;
           ++c.heads;
           const U* h=b.tiles.data()+4*t;
-          if(h[1]) streams[n++]={&b,&p,h[0],h[0]+h[1],h[2],bits};
+          if(h[1]) streams[n++]={&b,&p,h[0],h[0]+h[1],h[2],bits,U(2*g+(&b==&p.mask))};
         };
         open(p.hybrid,65535u^use);
         open(p.mask,use);
@@ -232,18 +274,23 @@ struct Mix {
           U a=std::countr_zero(take),b=a+std::countr_one(take>>a);
           take&=~((1u<<b)-1);
           out.commands.push_back(command_word(op,4*a,4*b-1,rank[key]));
-          out.commands.push_back(op==kOpFill?0:U(out.data.size()));
-          if(op!=kOpFill) {
+          if(op==kOpFill) out.commands.push_back(0);
+          else {
             U stride=op==kOpMask?8:2;
-            auto start=v.src->data.begin()+v.base+cmd[1]+stride*(4*a-lo);
-            out.data.insert(out.data.end(),start,start+stride*4*(b-a));
+            U firstWord=v.base+cmd[1]+stride*(4*a-lo);
+            if(pages) out.commands.push_back(pages->base[v.page]+firstWord);
+            else {
+              out.commands.push_back(U(out.data.size()));
+              auto start=v.src->data.begin()+firstWord;
+              out.data.insert(out.data.end(),start,start+stride*4*(b-a));
+            }
           }
         }
       }
       U len=U(out.commands.size()/2)-first;
       if(len) {
         auto* h=out.tiles.data()+4*t;
-        h[0]=first; h[1]=len; h[2]=0; h[3]=complex;
+        h[0]=prefix+first; h[1]=len; h[2]=0; h[3]=complex;
       }
       (len && complex?out.complex:out.simple).push_back(U(t));
     }
@@ -332,11 +379,18 @@ void sheet_trial() {
     check(c.flips && c.entries && c.exits && (!edit || c.paired),"no interaction changes");
   }
 }
+#ifdef PQ_STREAM
+#include "stream.h"
+#endif
 }
 int main() {
   try {
     using namespace palladion::render::tier0::point::dual;
+#ifdef PQ_STREAM
+    compare();
+#else
     test();
     sheet_trial();
+#endif
   } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }

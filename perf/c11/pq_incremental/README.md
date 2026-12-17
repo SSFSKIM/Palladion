@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Direct consumption](stream.md): reuse a static command prefix,
+  index coverage at the source, count 256-lane staging and barriers.
 - [Track colour composition](dual.md): which static edges switch
   encoding under moving contacts, and the price of exact repair.
 - [Stroke reach](reach.md): reject distant subpaths before expansion

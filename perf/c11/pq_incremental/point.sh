@@ -12,7 +12,7 @@ target=point
 flags=()
 if [[ ${1:-} == sheet ]]; then target=sheet; flags=(-DPQ_SHEET); fi
 if [[ ${1:-} == reach ]]; then target=reach; flags=(-DPQ_REACH cpp/curve/src/stroke.cpp); fi
-if [[ ${1:-} == dual ]]; then
+if [[ ${1:-} == dual || ${1:-} == stream ]]; then
   target=dual
   flags=(-DPQ_SHEET -DPQ_DUAL)
   sed -n '/^namespace {$/,/^StripBuilder::StripBuilder(/p' "$t/src/strips.cpp" | sed \
@@ -22,6 +22,16 @@ if [[ ${1:-} == dual ]]; then
     -e '/^      if (tmask) {/i\      if(map \&\& !tmask) map->allow(y0/4,tile);' >build/pq-dual.inc
   grep -q 'map->counts' build/pq-dual.inc
   grep -q 'map->allow' build/pq-dual.inc
+fi
+if [[ ${1:-} == stream ]]; then
+  flags+=(-DPQ_STREAM)
+  target=stream
+  r=$t/src/resolve.cpp
+  echo "5b4644483f2641dbb663fd6c10450364619aafb4bc6854c9ccd0ebc2e52dc3c0  $r" | sha256sum --check --status
+  sed -n '13,142p' "$r" >build/pq-pixel.inc
+  sed -n '168,204p' "$r" | sed -e 's/fb.paints\[w0 >> 16\]/paints[ci]/' \
+    -e 's/fb.data\[dbase + off + /data[ci][/g' >build/pq-apply.inc
+  sed -n '206,220p' "$r" >build/pq-store.inc
 fi
 clang++-20 "${flags[@]}" -std=c++23 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -pthread \
   -Icpp/curve/include -I"$t/include" -I"$t/src" -Ibuild "$d/point.cpp" \
