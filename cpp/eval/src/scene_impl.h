@@ -388,6 +388,38 @@ struct FrameSteps {
     if (k == 0 || place.empty()) return StepScene(scenes[k]);
     return StepScene(scenes[k], scenes[0].nodes, place);
   }
+
+  /// `scenes` made `n` long, its scenes' storage kept for reuse: a scene past `n` waits in
+  /// `spare`, and one added takes the spare that last held its index, so step k's node
+  /// vector keeps step k's capacity from one frame to the next. A scene taken holds what it
+  /// held: evaluate_steps overwrites every field it reads. Never between the StepScenes a
+  /// frame makes (they bind to the scenes' addresses).
+  void resize(std::size_t n) {
+    scenes.reserve(n);
+    while (scenes.size() > n) {
+      spare.push_back(std::move(scenes.back()));
+      scenes.pop_back();
+    }
+    while (scenes.size() < n) {
+      if (spare.empty()) {
+        scenes.emplace_back();
+      } else {
+        scenes.push_back(std::move(spare.back()));
+        spare.pop_back();
+      }
+    }
+  }
+  /// Every scene's values dropped, its storage kept (resize): what a frame's steps hold
+  /// between snapshots (Impl::step_scratch). Drops the geometry the nodes share.
+  void release() {
+    for (EvaluatedScene& s : scenes) {
+      s.nodes.clear();
+      s.in_frame.clear();
+    }
+  }
+
+ private:
+  std::vector<EvaluatedScene> spare;  // resize's: the later steps' scenes a shorter frame left
 };
 
 /// The form the writer takes (Switch, the default, decides by the magnitude; Plain and Rebased,
@@ -558,8 +590,26 @@ struct SceneEvaluator::Impl {
   };
   mutable Rebase rebase;
 
+  /// The static path's frame steps, kept between snapshots so that a frame reuses the storage
+  /// of an earlier one's (a deep scene's step is hundreds of MB, which a fresh allocation maps
+  /// and the kernel zeroes every frame). One evaluator takes snapshots from several threads
+  /// (scene.h), so a snapshot takes a FrameSteps of its own (take_steps) and gives it back
+  /// released (give_steps): never two snapshots in one. Held at rest: one per snapshot that
+  /// ran at once, each its largest frame's capacity, until the evaluator goes.
+  struct StepScratch {
+    std::mutex mutex;
+    std::vector<std::unique_ptr<FrameSteps>> free;
+  };
+  mutable StepScratch step_scratch;
+  /// A FrameSteps no other caller holds: a free one, else a new one.
+  std::unique_ptr<FrameSteps> take_steps() const;
+  /// `steps` released (FrameSteps::release) and kept for the next take_steps.
+  void give_steps(std::unique_ptr<FrameSteps> steps) const noexcept;
+
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
   EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
+  /// The same into `scene`, whose storage it reuses (whatever it held is overwritten).
+  void evaluate_into(std::int64_t t, EvaluatedScene& scene) const;
 
   // The static path (K1.e, static_path.cpp): the steps of `order` that may vary
   // within a frame, found at creation.
@@ -584,6 +634,8 @@ struct SceneEvaluator::Impl {
   void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;
+  /// `scene` made blank_scene(t) in place, its storage reused.
+  void blank_into(std::int64_t t, EvaluatedScene& scene) const;
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
   void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation) const;
   /// Node i's transform in its parent's frame at `t` (EvaluatedNode::local) from its

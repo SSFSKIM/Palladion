@@ -33,7 +33,9 @@
 //             g.run.<op>.<form> {p: 8 floats}, form h16 or f32; g.run.mad.h16.shared (shared storage); g.run.filter
 //             {radius} keep; g.run.cpu {p: 8 floats} (CPU work puts p in a stream slot its kernel reads by address):
 //             regional (L8), each recording the rectangle it is handed, the oracle arm's stages; never fused;
-//             registered by register_runs, outside the world (below)
+//             g.rec.table {p: 8 floats}: a Records table of two 16-byte records (form g.rec16); g.run.rec {in, table}:
+//             regional, g.run.cpu's kernel with its operands read from the table; registered by register_runs, outside
+//             the world (below)
 //   stage 7   g.encode: the picture into Readback bytes, by bands; with target_memory 0 through a target and copies
 //   fused     g.fuse.F1 g.mad.h16 > g.over.f32          g.fuse.F2 g.over.u8 > g.lerp.f32
 //             g.fuse.F3 g.lerp.h16 > g.mad.u8 > g.over.f32   g.fuse.F4 g.mad.u8 > g.lerp.h16 > g.mad.f32
@@ -45,6 +47,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -114,9 +117,65 @@ const std::vector<Chain>& chains();
 /// g.layers (moving coverage and ordered over), g.shutter (list resolve), and their singleton fused form.
 void register_shutter(Registry& r);
 
+/// The per-lifetime fill's kinds (InstanceContext::lifetime_fill), an extension of the world like the shutter's:
+///   g.lifetime        {in}: a picture through own scratch declared lifetime-local (SlotTemplate::lifetime_local),
+///                     written whole ("stage", csToBytes), rewritten under a ReadWrite use ("touch") and read back
+///                     ("unstage", csFromBytes); two in one unit share the scratch under reuse
+///   g.lifetime.false  the same with a false declaration: "stage" and "touch" skip the last record, which "unstage"
+///                     reads, so its output depends on what the slot held before its lifetime (the negative control)
+///   g.cutstage        {in}: a picture through undeclared own scratch written by one whole Write the time rule cuts
+///                     into chunks (CutAxis "records"), read back whole: reuse shares it under the cut-Write rule
+void register_lifetime(Registry& r);
+
+/// The recycle arm's kinds (recycle_arm.h), an extension of the world like the lifetime's, over shaders/graph/
+/// recycle.slang, with y10.v1 (register_engine_forms):
+///   g.rview, g.rview.cut  {step, demand}: y10.v1 written whole, its four textures by "render" (the cut kind's render
+///                         heavy and cut on its own axis "pixels") and its store by "resolve", which writes the judged
+///                         report of the capacity "store": `demand` where it exceeds the store's records, else 0.
+///                         Their main product is declared recyclable (Fragment::recyclable) with `declare`.
+///   g.rfold               {views: a list}: regional, a pass per step summing view k into an accumulator, in step order,
+///                         the picture written at the last step
+///   g.rfold.acc           the same in one pass on the Step axis, accumulating into the picture
+///   g.rsep, g.rpost       {gain}: input * gain + 1/8; g.rpost regional, g.rsep not
+void register_recycle(Registry& r, bool declare);
+/// The seed g.rview's kernels take at `step`.
+std::uint32_t recycle_view_seed(std::uint32_t step);
+
 /// L8's regional kinds (g.run.*, above), an extension of the world like the shutter's: outside the warmed class that
-/// graph-cost salts and times (their pipelines repeat module and entry pairs the world already declares).
-void register_runs(Registry& r);
+/// graph-cost salts and times (their pipelines repeat module and entry pairs the world already declares). With them a
+/// Records table (g.rec.table) and its regional reader (g.run.rec). Their regional passes declare the placeholder's
+/// form at `texel_ps` a tap: one tap a pixel, and filter_taps(radius) for g.run.filter (Provisional).
+/// `texel_ps` none (the default) is the declared table: the placeholder's 500 ps a tap (kPlaceholderTexelPs), except
+/// g.run.filter on apple_tile, which declares its Calibrated row (kinds.cpp) under RunCosts::Taps. An explicit
+/// `texel_ps`, 500 included, is the placeholder form on every class: the time-cut arms' raised figure and the chunk
+/// runs' (chunk_runs.h), whose cuts are derived from it.
+/// How register_runs prices g.run.filter (kinds.cpp states each): Taps, its filter_taps(radius) taps a pixel (the Runs
+/// arm's banded and cut lowerings, the timing arm), or on apple_tile at the declared table the Calibrated row;
+/// Reference, the whole-extent oracle's figure, deliberately below the kernel's time so the oracle is never cut
+/// (test-world only; no production implementation may copy it). Sweep (the calibration job,
+/// graph-cost-calibrate-filter): the Taps placeholder form with the lowering's texel count beside it at 0 ps, so a
+/// run's columns hold texels too and the fit can price them; the cut is the placeholder's (test-only: no production
+/// table may hold a zero coefficient).
+enum class RunCosts : std::uint8_t { Taps, Reference, Sweep };
+/// The placeholder's per-tap figure for the regional stages (placeholder_cost's 0.5 ns a texel).
+inline constexpr std::uint64_t kPlaceholderTexelPs = 500;
+/// B, the bracket constant recorded by the calibration that made g.run.filter's Cost Calibrated on `c`
+/// (CostCalibration::bracket_ns), which judge_runs caps its subtraction at (RunJudgeOptions::calibrated_bracket_ns); it
+/// names the same run id as the row's comment in kinds.cpp. apple_tile: 3,083 ns, from run
+/// 20261216-124225-c12-n3-gate-cal-2b2cd1a-30891 with that row. None on every other class, where the Cost is
+/// Provisional.
+constexpr std::optional<std::uint64_t> filter_bracket_ns(gpu::DeviceClass c) {
+  if (c == gpu::DeviceClass::AppleTile) return 3'083;
+  return std::nullopt;
+}
+void register_runs(Registry& r, std::optional<std::uint64_t> texel_ps = std::nullopt, RunCosts costs = RunCosts::Taps);
+/// The placeholder estimate every g.* pass that dispatches or draws declares (kinds.cpp): 10 us a dispatch and 0.5 ns a
+/// texel of the work's raster.
+Cost placeholder_cost();
+/// The texels g.run.filter's kernel (pkgtypes.slang's MaxFilter) reads a pixel at `radius`.
+std::uint64_t filter_taps(std::uint32_t radius);
+/// g.run.filter's largest radius: its parameter is an enumeration of 0 to this (T12 refuses any other by name).
+inline constexpr std::uint32_t kFilterMaxRadius = 4;
 
 /// A seeded value for a link's 8 floats, in the ranges that keep each operation's result in [0, 1).
 std::array<float, 8> link_params(const std::string& kind, std::uint32_t seed);

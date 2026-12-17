@@ -41,6 +41,10 @@ TEST(SceneCorpus, FillAndStroke) {
   auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("fill-and-stroke", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  EXPECT_EQ(o->counts().inexact_nodes, 0u);  // the walk without D19 (Writer::overlay_step_exact)
 }
 
 TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
@@ -70,6 +74,36 @@ TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
   auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("trim-and-dash", *built);
+  // M3d: the worker writes a frame's steps in order on one scene, so its first step cannot know that
+  // a later one draws the resource cut. Played in order at 8 steps, frame 10 alone is written again
+  // from its first step (Writer::run), once; the frames after take the set from the frame before.
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  for (std::uint32_t steps : {1u, 8u}) {
+    Worker w(o);
+    std::vector<std::int64_t> again;
+    for (std::int64_t f = 0; f < o->duration(); ++f) {
+      const std::uint64_t before = w.counts().frames_written_again;
+      ASSERT_TRUE(w.describe(f, steps, d)) << messages(d);
+      if (w.counts().frames_written_again != before) again.push_back(f);
+    }
+    EXPECT_EQ(again, steps == 1 ? std::vector<std::int64_t>{} : std::vector<std::int64_t>{10}) << steps << " steps";
+  }  // The guess decides only whether the frame is written again, never what it says: frame 5 (the
+  // resource by its hash at every step) described cold, and after frame 15 (whose set holds it cut, a
+  // larger guess), gives the same sections and the same digest, the second written again.
+  Worker cold(o), warm(o);
+  const auto a = cold.describe(5, 8, d);
+  ASSERT_TRUE(warm.describe(15, 8, d)) << messages(d);
+  const std::uint64_t before = warm.counts().frames_written_again;
+  const auto b = warm.describe(5, 8, d);
+  ASSERT_TRUE(a && b) << messages(d);
+  EXPECT_EQ(warm.counts().frames_written_again, before + 1);
+  EXPECT_EQ(a->digest, b->digest);
+  EXPECT_EQ(a->view->hash, b->view->hash);
+  EXPECT_EQ(a->scene3->hash, b->scene3->hash);
+  ASSERT_EQ(a->overlay.size(), b->overlay.size());
+  for (std::size_t k = 0; k < a->overlay.size(); ++k) EXPECT_EQ(a->overlay[k]->hash, b->overlay[k]->hash) << k;
 }
 
 TEST(SceneCorpus, AGlyphThatChooses) {
@@ -132,6 +166,10 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
   auto built = build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
   ASSERT_TRUE(built);
   expect_same("view-group", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  EXPECT_GT(o->counts().inexact_nodes, 0u);  // the walk with D19 (Writer::overlay_step)
 }
 
 /// K5.d's re-based form, carried (D11, D18's eighth property). Under a view group that zooms from
@@ -531,7 +569,7 @@ TEST(SceneCorpus, ManyStepClipsOnOneTrackAnswerAsEachClipAlone) {
 
 /// Both step clips: all ten modes, the thread deals over 1, 4 and 16 workers in each deal at 1 and 8
 /// steps, and a contact sheet, each equal to production. A discrete step clip holds inside a frame
-/// (D11), so at 8 steps a frame inside it is one scene; a continuous one is eight.
+/// (D11), so at 8 steps a frame inside it is one step; a continuous one is eight (on one scene: M3d).
 TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
   for (bool discrete : {true, false}) {
     const std::string name = discrete ? "step-clip-visible" : "step-clip-translation";
@@ -560,7 +598,8 @@ TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
     Worker w(o);
     ir::Diagnostics x;
     ASSERT_TRUE(w.describe(discrete ? 3 : 6, 8, x)) << messages(x);
-    EXPECT_EQ(w.counts().scene_copies, discrete ? 1u : 8u) << name;
+    EXPECT_EQ(w.counts().scene_copies, 1u) << name;  // one scene whatever the steps (M3d)
+    EXPECT_EQ(w.state_parts().kept_steps, discrete ? 1u : 8u) << name;
   }
 }
 

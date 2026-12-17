@@ -8,10 +8,10 @@ Population: core scenes 432 [557] (distinct [files with copies]). Units in the r
 |---|---|
 | builds | 0 [0] |
 | refused | 431 [556] |
-| release-error | 1 [1] |
+| rider crash (apchem-u5c01 S07_TempCatalyst: the rider raises, the bare release completes; corrected in place 2026-12-16, see ../../census-all/README.md) | 1 [1] |
 | no-record | 0 [0] |
 
-With every shape-match class switched off: builds 1 [1]; refused 430 [555]; release-error 1 [1]
+With every shape-match class switched off: builds 1 [1]; refused 430 [555]; rider crash 1 [1]
 
 By group (a group switched off whole): `builds with G off` frees the scenes G alone holds; `refused by G alone` counts the scenes still refused with every class outside G switched off and G on: the scenes G blocks by itself.
 
@@ -86,10 +86,10 @@ Updater path (scenes with a record): bake 199 [247]; clause-2 231 [307]; traced 
 |---|---|
 | builds | 0 [0] |
 | refused | 431 [556] |
-| release-error | 1 [1] |
+| rider crash (apchem-u5c01 S07_TempCatalyst: the rider raises, the bare release completes; corrected in place 2026-12-16, see ../../census-all/README.md) | 1 [1] |
 | no-record | 0 [0] |
 
-With every shape-match class switched off: builds 1 [1]; refused 430 [555]; release-error 1 [1]
+With every shape-match class switched off: builds 1 [1]; refused 430 [555]; rider crash 1 [1]
 
 By group (a group switched off whole): `builds with G off` frees the scenes G alone holds; `refused by G alone` counts the scenes still refused with every class outside G switched off and G on: the scenes G blocks by itself.
 

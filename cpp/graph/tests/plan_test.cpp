@@ -785,18 +785,24 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
 
 // ---- Which elements' ids a node reads ------------------------------------------------------------------------
 
-/// The hash of a plan's print without the tuning field `band_bytes` (L8), which a plan lowered before the field existed
-/// did not print: with no regional implementation registered, nothing else of a plan changes with it.
+/// The hash of a plan's print without what a plan lowered before them did not print: the tuning fields `band_bytes`
+/// (L8) and `dispatch_ns`, and each pass's estimate and cut axis (Cost, CutAxis), printed at the end of its line. With
+/// no regional implementation registered and no bound on vulkan_core, nothing else of a plan changes with them.
 std::string hash_before_band_bytes(const Plan& p) {
   std::string s = p.print();
-  const std::size_t at = s.find(" band_bytes=");
-  if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
+  for (const char* field : {" band_bytes=", " dispatch_ns="}) {
+    const std::size_t at = s.find(field);
+    if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
+  }
+  for (const char* tail : {" cost ", " cut "})
+    for (std::size_t at = s.find(tail); at != std::string::npos; at = s.find(tail, at)) s.erase(at, s.find('\n', at) - at);
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).hex().substr(0, 16);
 }
 
 /// The shape's hash and the plan's hash of each graph whose kinds read every element's ids, or whose ports read one
 /// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
-/// which passes there as here (the plan's hash taken without band_bytes, which came later).
+/// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns and the estimates, which came
+/// later).
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   std::vector<std::string> got;
   const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
@@ -829,6 +835,29 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
   EXPECT_EQ(hash_before_band_bytes(*eight.plan), "9ea84dd0e1a344fb");
+}
+
+// A slot declared lifetime-local (SlotTemplate::lifetime_local) is marked in the plan's print, so the plan's hash
+// moves for a graph whose fragments declare one and for no other: today's 2D frame holds no view and plans as before
+// when the stand-in view's "heads" is declared; today's 3D frame, which holds views, prints the mark.
+TEST(LifetimeLocal, ThePlanPrintMarksADeclaredSlotAndOnlyGraphsThatHoldOneMove) {
+  World plain(true);
+  ExecOptions o;
+  o.wrap = lifetime_local("standin.abuf", 5);
+  World flagged(true, gpu::DeviceClass::VulkanCore, o);
+  const ResolvedPreset a = plain.preset(), b = flagged.preset();
+  const Planned d2a = plan_of(built(today_2d(*plain.snapshot())), a, plain.r);
+  const Planned d2b = plan_of(built(today_2d(*flagged.snapshot())), b, flagged.r);
+  const Planned d3a = plan_of(built(today_3d(*plain.snapshot(), 1)), a, plain.r);
+  const Planned d3b = plan_of(built(today_3d(*flagged.snapshot(), 1)), b, flagged.r);
+  for (const Planned* p : {&d2a, &d2b, &d3a, &d3b}) ASSERT_TRUE(p->plan) << p->error;
+  EXPECT_EQ(d2a.plan->print(), d2b.plan->print());
+  EXPECT_EQ(d2a.plan->hash(), d2b.plan->hash());
+  EXPECT_EQ(d3a.plan->print().find("lifetime-local"), std::string::npos);
+  const std::string printed = d3b.plan->print();
+  EXPECT_NE(printed.find("slot 5 heads bytes mem 0 lifetime-local\n"), std::string::npos) << printed;
+  EXPECT_EQ(printed.find("slot 6 nodes bytes mem 0 lifetime-local"), std::string::npos) << "only the declared slot";
+  EXPECT_NE(d3a.plan->hash(), d3b.plan->hash());
 }
 
 /// The ids products of the plan's nodes of `kind`.
@@ -1079,12 +1108,14 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   }
   // Merged with #387 (runs of regional nodes): `band_bytes` joined the tuning (the memo key's tuning part moved, and
   // the plan print's tuning line, so the plan hash is taken as before band_bytes) and the runs kinds joined the
-  // registry (its part moved). The shape hashes and preset parts hold.
+  // registry (its part moved). The shape hashes and preset parts hold. Merged with the bound on one dispatch:
+  // `dispatch_ns` joined the tuning and the registry's tuning names (the memo key's tuning and registry parts moved);
+  // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view f4f088f3d615f1ee key f4f088f3e4aebcc2abe6388f610f0bc9 2592f3e07942f590",
-                     "today 3d at eight steps c67dbe50fc668952 key c67dbe50e4aebcc2abe6388f610f0bc9 9ea84dd0e1a344fb",
-                     "partial repeat 531a2013bb549ff9 key 531a2013e4aebcc2abe6388f610f0bc9 db9f088d8c0f4c7e",
-                     "other frames, still 373907566b37022b key 373907566313b7bdabe6388f557c7d54 839c7032862f8dd7",
+                     "moving overlay, one view f4f088f3d615f1ee key f4f088f3e4aebcc27aa385d3a7bdc828 2592f3e07942f590",
+                     "today 3d at eight steps c67dbe50fc668952 key c67dbe50e4aebcc27aa385d3a7bdc828 9ea84dd0e1a344fb",
+                     "partial repeat 531a2013bb549ff9 key 531a2013e4aebcc27aa385d3a7bdc828 db9f088d8c0f4c7e",
+                     "other frames, still 373907566b37022b key 373907566313b7bd7aa385d35691c4dc 839c7032862f8dd7",
                  }));
 }
 
@@ -1186,6 +1217,38 @@ TEST(GraphPlan, APresetWhoseClassTheLayerDoesNotNameIsRefused) {
   const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), pr, w.r);
   EXPECT_FALSE(p.plan);
   EXPECT_NE(p.error.find("names no class of the layer"), std::string::npos) << p.error;
+}
+
+// Lowering refusals are typed Defect, whatever the text: a preset of no class (no node), a kind the registry does not
+// hold, and an input arriving in a form its group does not read (each naming its node).
+TEST(LoweringRefusals, PresetKindAndFormRefusalsAreDefects) {
+  {
+    World w;
+    ResolvedPreset pr = w.preset();
+    pr.table.device_class = schema::DeviceClass::unset;
+    defect_at(plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), pr, w.r), Refusal::kUnknown, "no class");
+  }
+  {
+    // Built against a registry that holds t.extra, lowered against one that does not.
+    World with, without;
+    NodeKind k = *with.r.kind("t.tint");
+    k.id = "t.extra";
+    with.r.add_kind(k);
+    const Graph g = chain(*with.snapshot(), {{"t.extra", tint(0.1f)}});
+    const Planned p = plan_of(g, without.preset(), without.r);
+    defect_at(p, node_of(p, "t.extra"), "an unregistered kind");
+  }
+  {
+    // t.offset's group reads only t.r32f, and t.tint writes t.rgba16.
+    ExecOptions o;
+    o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.offset") return std::nullopt;
+      return impl("t.offset", "t.offset", "", {"t.rgba16", "", {{"t.r32f"}}}, generic);
+    };
+    World w(false, DeviceClass::VulkanCore, o);
+    const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}}), w.preset(), w.r);
+    defect_at(p, node_of(p, "t.offset"), "an input in a form its group does not read");
+  }
 }
 
 TEST(Registry, TheContentHashCoversAKindsWholeDeclaration) {
@@ -1382,6 +1445,392 @@ TEST(OrderKey, AShapeParameterChangesIt) {
   const Graph a = make(0), b = make(2);
   EXPECT_NE(a.order_key(), b.order_key());
   EXPECT_NE(canonical(a).shape.hash, canonical(b).shape.hash);
+}
+
+
+// ---- Cost provenance (exec.h, Cost::Provenance) and the guard over a plan (Plan::provisional_costs) ---------------
+
+/// fill -> t.tint -> encode, t.tint's implementation replaced by a regional one whose one pass carries `cost` (none:
+/// no Cost), on `cls` under `tuning`: the world, the plan and an instance of it.
+struct Costed {
+  /// With `edit`, the replaced fragment is edited after its one pass's Cost is set.
+  using Edit = std::function<void(Fragment&)>;
+  std::unique_ptr<World> w;
+  Graph g;
+  ResolvedPreset pr;
+  Planned p;
+  std::unique_ptr<FixedResolver> res;
+  Instantiated in;
+  Costed(DeviceClass cls, std::optional<Cost> cost, const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {},
+         Edit edit = {}) {
+    ExecOptions o;
+    o.replace = [cost, edit](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.tint") return std::nullopt;
+      Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [cost, edit](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        f.passes = {pass("tint", gpu::PassKind::Compute,
+                         {use(SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute),
+                          use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
+        f.passes[0].cost = cost;
+        if (edit) edit(f);
+        return f;
+      });
+      i.exec.regional = !edit;
+      return i;
+    };
+    w = std::make_unique<World>(false, cls, o);
+    g = chain(*w->snapshot(), {{"t.tint", tint(0.1f)}});
+    pr = w->preset(tuning);
+    p = plan_of(g, pr, w->r);
+    if (!p.plan) return;
+    res = std::make_unique<FixedResolver>(w->td->device(), Answer::Keep);
+    in = instantiate(w->context(g, p.canonical, *p.plan, pr, *res));
+  }
+  std::uint32_t tint_node() const { return node_of(p, "t.tint"); }
+  /// The guard's entries for t.tint's node.
+  std::vector<ProvisionalCost> tint_entries() const {
+    std::vector<ProvisionalCost> out;
+    for (const ProvisionalCost& c : p.plan->provisional_costs())
+      if (c.node == tint_node()) out.push_back(c);
+    return out;
+  }
+};
+
+Cost tint_cost(Cost::Provenance prov) {
+  Cost c{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+  c.provenance = prov;
+  // A Calibrated Cost carries its swept ranges, run range and provisional figure (check_swept): here every chunk of
+  // the 64 rows is inside them, and the provisional figure is the row's own.
+  if (prov == Cost::Provenance::Calibrated) {
+    c.swept = {{"fixed", 1, 1}, {"unit", 1, 64}};
+    c.swept_run = Cost::RunRange{1, 64};
+    c.provisional = Cost::Terms{1'000'000, 1'000'000, {}};
+  }
+  return c;
+}
+
+/// t.tint's Calibrated row at 1 us and 1 ns a row, swept over `unit` rows a chunk, its provisional figure 1 us and
+/// 1 us a row.
+Cost ranged_tint(std::uint64_t unit_min, std::uint64_t unit_max) {
+  Cost c{1'000'000, 1'000, {}};
+  c.provenance = Cost::Provenance::Calibrated;
+  c.swept = {{"fixed", 1, 1}, {"unit", unit_min, unit_max}};
+  c.swept_run = Cost::RunRange{1, 36};
+  c.provisional = Cost::Terms{1'000'000, 1'000'000, {}};
+  return c;
+}
+
+/// t.tint's work sites in `in`, in pass order: (rows, estimate, status, note).
+std::vector<std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>> tint_sites(const Instantiated& in) {
+  std::vector<std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>> out;
+  if (!in.instance) return out;
+  for (const Unit& u : in.instance->units)
+    for (const PassSite& s : u.passes)
+      if (s.kind == PassSite::Kind::Work && s.estimated && in.instance->works[s.work].implementation == "t.tint")
+        out.push_back({s.units, s.estimate_ps, s.provenance, s.cost_note});
+  return out;
+}
+
+// The guard lists each (node, implementation, pass) whose lowered Cost is provisional, on a class that holds the bound:
+// a planted provisional pass is listed, and once its declaration claims Calibrated it is not. The other nodes' passes
+// (the test kinds' placeholder Costs, provisional) are listed either way.
+TEST(CostProvenance, AProvisionalPassIsListedAndACalibratedOneIsNot) {
+  const Costed provisional(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Provisional));
+  const Costed calibrated(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated));
+  ASSERT_TRUE(provisional.p.plan && calibrated.p.plan) << provisional.p.error << calibrated.p.error;
+  const std::vector<ProvisionalCost> listed = provisional.tint_entries();
+  ASSERT_EQ(listed.size(), 1u);
+  EXPECT_EQ(listed[0], (ProvisionalCost{provisional.tint_node(), "t.tint", false, 0, "tint"}));
+  EXPECT_TRUE(calibrated.tint_entries().empty());
+  EXPECT_EQ(provisional.p.plan->provisional_costs().size(), calibrated.p.plan->provisional_costs().size() + 1);
+  EXPECT_FALSE(calibrated.p.plan->provisional_costs().empty()) << "fill's and encode's placeholders are provisional";
+  // vulkan_core holds the bound only where dispatch_ns is set.
+  const Costed free(DeviceClass::VulkanCore, tint_cost(Cost::Provenance::Provisional));
+  ASSERT_TRUE(free.p.plan) << free.p.error;
+  EXPECT_TRUE(free.p.plan->provisional_costs().empty());
+  const Costed bounded(DeviceClass::VulkanCore, tint_cost(Cost::Provenance::Provisional), {{"dispatch_ns", 1'000'000}});
+  ASSERT_TRUE(bounded.p.plan) << bounded.p.error;
+  EXPECT_EQ(bounded.tint_entries().size(), 1u);
+}
+
+// Lowering treats the two alike: provenance itself is in no print or hash, and cuts nothing differently (here t.tint,
+// 1 us and 1 us a row over 64 rows, cut by rows under 20 us on apple_tile). The Calibrated declaration's print is the
+// Provisional one's with its swept ranges, run range and provisional figure after the cost, so its hash moves.
+TEST(CostProvenance, ProvenanceMovesNoPrintHashOrCut) {
+  const Costed provisional(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Provisional), {{"dispatch_ns", 20'000}});
+  const Costed calibrated(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated), {{"dispatch_ns", 20'000}});
+  ASSERT_TRUE(provisional.p.plan && calibrated.p.plan) << provisional.p.error << calibrated.p.error;
+  std::string want = provisional.p.plan->print();
+  const std::string cost = " cost 1000000+1000000/unit";
+  const std::size_t at = want.find(cost);
+  ASSERT_NE(at, std::string::npos) << want;
+  want.insert(at + cost.size(), " swept fixed[1,1] swept unit[1,64] swept run[1,64] provisional 1000000+1000000/unit");
+  EXPECT_EQ(calibrated.p.plan->print(), want);
+  EXPECT_NE(provisional.p.plan->hash(), calibrated.p.plan->hash()) << "the ranges and the provisional figure enter it";
+  ASSERT_TRUE(provisional.in.instance && calibrated.in.instance) << provisional.in.error << calibrated.in.error;
+  // The instance print shows each chunk of a ranged Cost's status at its rows; less that, the two are the same.
+  std::string ranged = calibrated.in.instance->print();
+  EXPECT_NE(ranged.find(" cost{calibrated, 19 units}"), std::string::npos) << ranged;
+  for (std::size_t at = ranged.find(" cost{"); at != std::string::npos; at = ranged.find(" cost{"))
+    ranged.erase(at, ranged.find('}', at) - at + 1);
+  EXPECT_EQ(provisional.in.instance->print(), ranged);
+  EXPECT_FALSE(provisional.in.instance->units.back().runs.empty()) << "t.tint is cut by rows";
+}
+
+// The guard lists a compute pass with no Cost, as such, where the bound is held and the lowering lets it through:
+// vulkan_core with dispatch_ns set lowers it uncut and reports it (apple_tile refuses it when lowered).
+TEST(CostProvenance, TheGuardListsAComputePassWithNoCost) {
+  const Costed bounded(DeviceClass::VulkanCore, std::nullopt, {{"dispatch_ns", 1'000'000}});
+  ASSERT_TRUE(bounded.p.plan) << bounded.p.error;
+  const std::vector<ProvisionalCost> listed = bounded.tint_entries();
+  ASSERT_EQ(listed.size(), 1u);
+  ProvisionalCost want{bounded.tint_node(), "t.tint", false, 0, "tint"};
+  want.no_cost = true;
+  EXPECT_EQ(listed[0], want);
+  // Where no bound is held, nothing is listed.
+  const Costed free(DeviceClass::VulkanCore, std::nullopt);
+  ASSERT_TRUE(free.p.plan) << free.p.error;
+  EXPECT_TRUE(free.tint_entries().empty());
+}
+
+// The guard skips Copy and Fill templates, whose Cost instantiation never reads, with a Cost or without; a render pass
+// with a provisional Cost stays listed.
+TEST(CostProvenance, TheGuardSkipsCopyAndFillPasses) {
+  const Costed filled(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated), {}, [](Fragment& f) {
+    f.slots = {bytes("scratch")};
+    PassTemplate clear = pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)});
+    clear.cost = tint_cost(Cost::Provenance::Provisional);
+    PassTemplate bare = pass("bare", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)});
+    bare.cost.reset();
+    f.passes.insert(f.passes.begin(), {clear, bare});
+    f.passes.back().uses.push_back(use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCompute));
+  });
+  ASSERT_TRUE(filled.p.plan) << filled.p.error;
+  EXPECT_TRUE(filled.tint_entries().empty()) << filled.tint_entries()[0].name;
+}
+
+// Past its swept maximum a chunk is priced at the larger of the row and the provisional figure, Provisional, and cut on
+// it, with the reason: t.tint's row (1 us and 1 ns a row) swept 1 to 16 rows would hold its 64 rows whole under 20 us,
+// but a chunk of 17 rows or more is priced at the provisional 1 us and 1 us a row, so the cut holds chunks of 19 rows
+// (20 us). The remainder (7 rows) is inside and stays Calibrated, with no special case. The instance's guard lists the
+// pass once, with the reason.
+TEST(CostRanges, PastTheSweptMaximumTheProvisionalFigurePricesAndCuts) {
+  const Costed c(DeviceClass::AppleTile, ranged_tint(1, 16), {{"dispatch_ns", 20'000}});
+  ASSERT_TRUE(c.p.plan) << c.p.error;
+  ASSERT_TRUE(c.in.instance) << c.in.error;
+  const std::string why = "outside the row's swept range: unit 19 units a chunk, swept 1 to 16";
+  using Site = std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>;
+  EXPECT_EQ(tint_sites(c.in), (std::vector<Site>{{19, 20'000'000, Cost::Provenance::Provisional, why},
+                                                 {19, 20'000'000, Cost::Provenance::Provisional, why},
+                                                 {19, 20'000'000, Cost::Provenance::Provisional, why},
+                                                 {7, 1'007'000, Cost::Provenance::Calibrated, ""}}));
+  const std::string print = c.in.instance->print();
+  EXPECT_NE(print.find(" cost{provisional, 19 units, " + why + "}"), std::string::npos) << print;
+  EXPECT_NE(print.find(" cost{calibrated, 7 units}"), std::string::npos) << print;
+  const std::vector<ProvisionalCost> plan_only = c.p.plan->provisional_costs();
+  const std::vector<ProvisionalCost> listed = c.p.plan->provisional_costs(*c.in.instance);
+  ASSERT_EQ(listed.size(), plan_only.size() + 1);
+  ProvisionalCost want{c.tint_node(), "t.tint", false, 0, "tint"};
+  want.outside = why;
+  EXPECT_EQ(listed.back(), want);
+}
+
+// Inside every range the row prices the chunk and it stays Calibrated: swept 1 to 64 rows, the 64 rows whole (1.064 us).
+TEST(CostRanges, InsideTheRangesTheRowStaysCalibrated) {
+  const Costed c(DeviceClass::AppleTile, ranged_tint(1, 64), {{"dispatch_ns", 20'000}});
+  ASSERT_TRUE(c.in.instance) << c.p.error << c.in.error;
+  using Site = std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>;
+  EXPECT_EQ(tint_sites(c.in), (std::vector<Site>{{64, 1'064'000, Cost::Provenance::Calibrated, ""}}));
+  EXPECT_EQ(c.p.plan->provisional_costs(*c.in.instance).size(), c.p.plan->provisional_costs().size());
+}
+
+// Below a term's minimum the term is taken at the minimum and the chunk stays Calibrated, the clamp named: swept 100 to
+// 200 rows, the 64 rows priced as 100 (1.1 us).
+TEST(CostRanges, BelowTheMinimumTheTermIsClampedAndStaysCalibrated) {
+  const Costed c(DeviceClass::AppleTile, ranged_tint(100, 200), {{"dispatch_ns", 20'000}});
+  ASSERT_TRUE(c.in.instance) << c.p.error << c.in.error;
+  using Site = std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>;
+  EXPECT_EQ(tint_sites(c.in),
+            (std::vector<Site>{{64, 1'100'000, Cost::Provenance::Calibrated, "clamped: unit 64 units a chunk up to 100"}}));
+  // The instantiated print names the status and the clamp at the chunk's rows.
+  const std::string print = c.in.instance->print();
+  EXPECT_NE(print.find(" cost{calibrated, 64 units, clamped: unit 64 units a chunk up to 100}"), std::string::npos)
+      << print;
+}
+
+// The fixed term's range is in dispatches a chunk, so its minimum clamps the chunk's total alone: one dispatch is
+// charged the fixed term exactly once. A Calibrated pass of two dispatches a chunk, swept at exactly 2, with a 5 ms
+// fixed term: its chunk is 10 ms and its single dispatch 5 ms, so apple_tile's default 8 ms bound holds it whole.
+TEST(CostRanges, AFixedMinimumAboveOneClampsTheChunkNotTheDispatch) {
+  PassCut c;
+  c.axis = PassCut::Axis::Rows;
+  c.extent = 64;
+  c.fixed_ps = 5'000'000'000;
+  c.unit_ps = 1'000;
+  c.dispatches = 2;
+  c.swept = {{true, 2, 2}, {true, 1, 64}};
+  c.provisional = PassCut::Provisional{5'000'000'000, 1'000, {}};
+  EXPECT_EQ(c.at(64), 10'000'064'000u);
+  EXPECT_EQ(c.single(64), 5'000'064'000u);
+  EXPECT_EQ(c.single(1), 5'000'001'000u);
+  Cost x = ranged_tint(1, 64);
+  x.fixed_ps = 5'000'000'000;
+  x.dispatches = 2;
+  x.swept = {{"fixed", 2, 2}, {"unit", 1, 64}};
+  const Costed costed(DeviceClass::AppleTile, x);
+  ASSERT_TRUE(costed.in.instance) << costed.p.error << costed.in.error;
+  using Site = std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>;
+  EXPECT_EQ(tint_sites(costed.in), (std::vector<Site>{{64, 10'000'064'000, Cost::Provenance::Calibrated, ""}}));
+}
+
+// An instance's outside sites are listed on a class that holds no bound too (vulkan_core with no dispatch_ns), where
+// the declarations' list is empty: t.tint swept 1 to 16 rows, its 64 rows whole and outside.
+TEST(CostRanges, AnUnboundedClassStillListsItsOutsideSites) {
+  const Costed c(DeviceClass::VulkanCore, ranged_tint(1, 16));
+  ASSERT_TRUE(c.in.instance) << c.p.error << c.in.error;
+  EXPECT_TRUE(c.p.plan->provisional_costs().empty());
+  ProvisionalCost want{c.tint_node(), "t.tint", false, 0, "tint"};
+  want.outside = "outside the row's swept range: unit 64 units a chunk, swept 1 to 16";
+  EXPECT_EQ(c.p.plan->provisional_costs(*c.in.instance), std::vector<ProvisionalCost>{want});
+}
+
+// Every declaration of the test kinds' registry lowers on both trace classes (check_declared_costs); a Calibrated
+// Cost lacking its swept ranges, planted on t.tint, is named.
+TEST(CostRanges, EveryTestKindDeclarationLowersOnEveryTraceClass) {
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    World w(false, cls);
+    EXPECT_EQ(check_declared_costs(*w.snapshot(), cls), std::vector<std::string>{});
+  }
+  Cost bare = ranged_tint(1, 16);
+  bare.swept.clear();
+  const Costed planted(DeviceClass::AppleTile, bare);
+  const std::vector<std::string> found = check_declared_costs(*planted.w->snapshot(), DeviceClass::AppleTile);
+  ASSERT_EQ(found.size(), 1u);
+  EXPECT_NE(found[0].find("implementation 't.tint' of 't.tint'"), std::string::npos) << found[0];
+  EXPECT_NE(found[0].find("is Calibrated with no swept ranges (Cost::swept)"), std::string::npos) << found[0];
+}
+
+// The estimate never decreases as any counted term grows, across both edges of every range: the fixed term (dispatches
+// a chunk), the unit term (rows) and two counts (one per dispatch), each swept past its minimum and its maximum with
+// the others held; and in the units, which move every column at once (the cut's halving search relies on it).
+TEST(CostRanges, TheEstimateNeverDecreasesAcrossARangesEdges) {
+  PassCut c;
+  c.axis = PassCut::Axis::Rows;
+  c.extent = 1'000;
+  c.fixed_ps = 100;
+  c.unit_ps = 10;
+  c.terms = {{7, 1'000'000, 50, false}, {3, 40, 40, true}};
+  c.swept = {{true, 1, 2}, {true, 5, 20}, {true, 300, 600}, {true, 10, 30}};
+  c.provisional = PassCut::Provisional{1'000, 100, {{50, 1'000'000, 50, false}, {0, 40, 40, true}}};
+  // Inside (depth at 20): the row, each term below its minimum taken at it.
+  PassCut in = c;
+  in.terms[1] = {3, 20, 20, true};
+  EXPECT_FALSE(in.fit(6).outside);
+  EXPECT_EQ(in.at(6), 100 + 10 * 6 + 7 * 300 + 3 * 20);
+  EXPECT_EQ(in.at(1), 100 + 10 * 5 + 7 * 300 + 3 * 20) << "unit 1 and the count's 50 taken at 5 and 300";
+  EXPECT_EQ(in.fit(1).clamped, (std::vector<std::pair<std::uint32_t, std::uint64_t>>{{1, 1}, {2, 50}}));
+  // Outside (depth 40 above 30): the larger of the row and the provisional figure.
+  EXPECT_TRUE(c.fit(6).outside);
+  EXPECT_EQ(c.fit(6).term, 3u);
+  EXPECT_EQ(c.at(6), std::max<std::uint64_t>(100 + 10 * 6 + 7 * 300 + 3 * 40, 1'000 + 100 * 6 + 50 * 300));
+  const auto non_decreasing = [](PassCut x, auto set, std::uint64_t from, std::uint64_t to, std::uint64_t units,
+                                 const char* what) {
+    std::uint64_t last = 0;
+    for (std::uint64_t v = from; v <= to; ++v) {
+      set(x, v);
+      const std::uint64_t at = x.at(units), single = x.single(units);
+      EXPECT_GE(at, last) << what << " " << v;
+      EXPECT_LE(single, at) << what << " " << v;
+      last = at;
+    }
+  };
+  non_decreasing(in, [](PassCut& x, std::uint64_t v) { x.dispatches = std::uint32_t(v); }, 1, 4, 6, "dispatches");
+  std::uint64_t last = 0;
+  for (std::uint64_t units = 1; units <= 40; ++units) {
+    EXPECT_GE(in.at(units), last) << "units " << units;
+    EXPECT_GE(in.single(units), last) << "units " << units << " (one dispatch)";
+    last = in.at(units);
+  }
+  non_decreasing(in, [](PassCut& x, std::uint64_t v) { x.terms[0].per_unit = v; }, 290, 610, 1, "count");
+  non_decreasing(in, [](PassCut& x, std::uint64_t v) { x.terms[1].total = x.terms[1].per_unit = v; }, 7, 33, 6, "depth");
+}
+
+// A Calibrated Cost lacking its ranges, run range or provisional figure, a range naming a term the Cost does not have,
+// a charged term with no range, a provisional figure whose counts are not the Cost's, and a Provisional Cost carrying
+// any of the three are each refused by name when lowered. The provisional figure's values are never checked.
+TEST(CostRanges, EachRegistrationDefectIsRefusedByName) {
+  const auto refused = [](Cost cost, const std::string& why) {
+    const Costed c(DeviceClass::AppleTile, cost);
+    EXPECT_FALSE(c.p.plan) << why;
+    ASSERT_TRUE(c.p.refusal) << why;
+    EXPECT_EQ(c.p.refusal->kind, Refusal::Kind::Defect) << why;
+    EXPECT_NE(c.p.error.find(why), std::string::npos) << c.p.error;
+  };
+  Cost x = ranged_tint(1, 16);
+  x.swept.clear();
+  refused(x, "is Calibrated with no swept ranges (Cost::swept)");
+  x = ranged_tint(1, 16);
+  x.swept_run.reset();
+  refused(x, "is Calibrated with no swept run range (Cost::swept_run)");
+  x = ranged_tint(1, 16);
+  x.provisional.reset();
+  refused(x, "is Calibrated with no provisional figure (Cost::provisional)");
+  x = ranged_tint(1, 16);
+  x.swept.push_back({"taps", 1, 2});
+  refused(x, "has a swept range for term 'taps', which its Cost does not have");
+  x = ranged_tint(1, 16);
+  x.swept = {{"fixed", 1, 1}};
+  refused(x, "is Calibrated and charges term 'unit', which has no swept range");
+  x = ranged_tint(1, 16);
+  x.swept = {{"unit", 1, 16}};
+  refused(x, "is Calibrated and charges term 'fixed', which has no swept range");
+  x = ranged_tint(1, 16);
+  x.provisional->counts = {{"taps", 1}};
+  refused(x, "names work count 'taps' in its provisional figure, which its Cost does not count");
+  x = ranged_tint(1, 16);
+  x.counts = {{"texels", 1}};
+  x.swept.push_back({"texels", 1, 1'000'000});
+  refused(x, "leaves work count 'texels' out of its provisional figure");
+  Cost p = tint_cost(Cost::Provenance::Provisional);
+  p.swept = {{"fixed", 1, 1}};
+  refused(p, "is Provisional and carries swept ranges (Cost::swept)");
+  p = tint_cost(Cost::Provenance::Provisional);
+  p.swept_run = Cost::RunRange{1, 36};
+  refused(p, "is Provisional and carries a swept run range (Cost::swept_run)");
+  p = tint_cost(Cost::Provenance::Provisional);
+  p.provisional = Cost::Terms{1, 1, {}};
+  refused(p, "is Provisional and carries a provisional figure (Cost::provisional)");
+}
+
+// A missing Cost is still refused by name on a class that holds the bound; provenance is no way around it.
+TEST(CostProvenance, AMissingCostIsStillRefused) {
+  const Costed none(DeviceClass::AppleTile, std::nullopt);
+  EXPECT_FALSE(none.p.plan);
+  ASSERT_TRUE(none.p.refusal);
+  EXPECT_EQ(none.p.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_NE(none.p.error.find("is a compute dispatch with no estimate (Cost)"), std::string::npos) << none.p.error;
+}
+
+// The lowering reads each tuning key through the preset's own accessor (ResolvedPreset::tuning), so the two never
+// disagree: a table holding dispatch_ns twice (8 ms, then 0), which admission refuses, still lowers with the entry the
+// accessor gives, never the smallest.
+TEST(Tuning, TheLoweringReadsATuningKeyAsThePresetsAccessorDoes) {
+  World w(false, DeviceClass::AppleTile);
+  ResolvedPreset pr = w.preset();
+  std::erase_if(pr.table.tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
+  for (const std::uint64_t v : {std::uint64_t(8'000'000), std::uint64_t(0)}) {
+    auto e = std::make_unique<schema::TuningEntryT>();
+    e->name = "dispatch_ns";
+    e->value = v;
+    pr.table.tuning->entries.push_back(std::move(e));
+  }
+  ASSERT_EQ(pr.tuning("dispatch_ns"), std::optional<std::uint64_t>(8'000'000));
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_EQ(p.plan->context.tuning_value("dispatch_ns"), 8'000'000u);
+  std::size_t entries = 0;
+  for (const auto& [name, value] : p.plan->context.tuning) entries += name == "dispatch_ns";
+  EXPECT_EQ(entries, 1u);
 }
 
 }  // namespace

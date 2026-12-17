@@ -35,10 +35,17 @@
 //     of their slots' dependencies: work that no judged point precedes first (so the segments a retry would carry come
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
-//     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken.
-//     With `timed`, program order, with a timestamp before and after each node's passes.
-//     A segment ends after the last write of each judged point's
-//     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
+//     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. In a
+//     recycled group (Recycling) no pass of a product's work is taken before every use of the group's previous product
+//     has been, and a reader in a run of one is emitted a step at a time (each template's bands before the next's), so
+//     the rule never meets the band order; a unit that cannot be ordered so declines the group by name and is ordered
+//     without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
+//     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
+//     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
+//     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
+//     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
+//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent
+//     (in a Producer unit, no later than its product's last write, so the product's last write lies in its
 //     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
 //     consecutive render passes on the same colour and depth targets: a list start inside one moves to the run's end,
 //     and so does a segment's end (the run's later passes then run before the verdict), refused by name where that
@@ -77,9 +84,21 @@
 //     component, and each stage reading the previous one's main product from this unit's own slot (not the store, not
 //     carried). Its stages are then lowered band by band in lagged row bands (RunSite), each pass handed its rectangle,
 //     with no pixel of a product computed twice; the passes of the unit's other works keep their order around the run.
-//     The band height is `band_bytes` (per class, tuning) over the bytes a row of the run's products holds, at least
-//     one row; a band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
-//     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent.
+//     The band height is the smaller of the bytes rule, `band_bytes` (per class, tuning) over the bytes a row of the
+//     run's products holds, and the time rule, the most rows one dispatch of each stage may compute within
+//     `dispatch_ns` (exec.h, Cost), at least one row; the last band's rectangle of a lagged stage is cut again to the
+//     time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
+//     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent, except that a
+//     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
+// The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
+//     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose worst single
+//     dispatch stays within the bound (PassCut::single), at multiples of its finest chunk, each one record call of at
+//     most Cost::dispatches dispatches handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. On apple_tile
+//     a compute dispatch above the bound at its finest cut is refused
+//     by name (Refusal::Kind::DispatchBound: cured only by a cut axis or another preset, never by a retry; the loop
+//     fails the position by name and stops the job); a render pass, or anything on another class, is reported
+//     (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps), which graph-check compares with its
+//     timestamps.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -223,6 +242,8 @@ ir::Hash stored_layout(const std::string& form, std::uint64_t slot_bytes_limit);
 
 // ---- The instance ---------------------------------------------------------------------------------------------
 
+struct Work;
+
 struct InstanceContext {
   const Graph* graph = nullptr;
   const Canonical* canonical = nullptr;
@@ -260,6 +281,115 @@ struct InstanceContext {
   gpu::Device* device = nullptr;
   /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
   bool reuse_scratch = true;
+  /// Test-only (graph-check's case f, dispatch_timing.h): a Timestamp pass before and after each dispatch (every Work
+  /// pass but a Copy or a Fill: each chunk, band and repetition on its own), in place of `timed`'s brackets around a
+  /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no
+  /// plan, so no production path pays for it.
+  bool time_each_dispatch = false;
+  /// Test-only (the stamp-free calibration, dispatch_timing.h's run_times at RunGranularity::Pass): one Timestamp pair
+  /// around each pass template's dispatches within a node (its chunks, every pass but a Copy or a Fill), nothing
+  /// inside, in place of `timed`'s brackets around a node; `timed` still sets the order, and nothing is reordered. Each
+  /// template's dispatches must be consecutive in that order: where they interleave (a run's stages band by band, a
+  /// template repeated per step, passes alternating chunk by chunk) the instance is refused by name. Superseded by
+  /// time_each_dispatch. Off by default; not tuning, in no key, hash or plan.
+  bool time_each_pass = false;
+  /// Test-only (judge_runs and the calibration's B, dispatch_timing.h): one Timestamp pair with nothing between, at the
+  /// start of each unit (Unit::empty_bracket), so a run's bracket and the bracket constant are read in one execution.
+  /// Its stamps count toward a submission's commits (kCalibrationMaxCommits). Off by default; in no key, hash or plan.
+  bool empty_bracket = false;
+  /// Test-only: which works `timed`, time_each_dispatch and time_each_pass bracket (a run's stages together where its
+  /// first pass's work is accepted); empty: every work. It keeps a calibration's run, and its empty pair, within a
+  /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
+  std::function<bool(const Work&)> bracket_only;
+  /// Check-only (graph-check's per-lifetime fill, modelled on time_each_dispatch: off by default, not tuning, in no key,
+  /// hash or plan). Nonzero: with reuse_scratch, a Fill pass (PassSite::Kind::LifetimeFill) goes before the first use
+  /// of each lifetime of every Scratch byte slot that reuse made hold more than one, filling its words with
+  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot); where that use's pass has a timestamp pair
+  /// opening right before it (time_each_dispatch, `timed`), before the opening stamp, so no interval holds a fill. A
+  /// read of a word its own lifetime never
+  /// wrote then depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime. Not at the
+  /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
+  std::uint32_t lifetime_fill = 0;
+  /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
+  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
+  /// Calibrated Cost, other than it: a Calibrated row's chunk records exactly its declared count. It covers
+  /// direct and indirect gpu::PassEncoder calls, not dispatches issued through the raw native() encoder. Off by
+  /// default; it enters no key and no plan, and production counts nothing.
+  bool count_dispatches = false;
+  /// Test-only, with count_dispatches: told, for each record call it counts, its unit, its pass and the dispatches the
+  /// call made (the calibration's recorded count, dispatch_timing.h; the n of a whole-call bracket). Called from the
+  /// recording threads, possibly at once for distinct passes. Empty: nothing is told. In no key, hash or plan.
+  std::function<void(std::uint32_t unit, std::uint32_t pass, std::uint64_t dispatches)> recorded_dispatches;
+};
+
+/// The 32-bit word InstanceContext::lifetime_fill fills lifetime `lifetime` of a reused slot with, under fill `fill`:
+/// different for every lifetime and every fill.
+std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime);
+
+/// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
+/// raster for a regional work, its CutAxis's count otherwise, 1 with no axis) and the most units one chunk may hold.
+struct PassCut {
+  enum class Axis : std::uint8_t { None, Rows, Own };
+  Axis axis = Axis::None;
+  std::uint64_t extent = 1;
+  std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
+  bool estimated = false;   // the template declares a Cost
+  bool over = false;        // above the bound at its finest chunk (refused for a compute pass on apple_tile)
+  /// Its estimate, in picoseconds (Cost): fixed, unit, and per count its coefficient, total and per unit, and whether
+  /// each dispatch does it again (Count::per_dispatch). `dispatches`: the most a chunk's record call makes.
+  std::uint64_t fixed_ps = 0, unit_ps = 0;
+  std::uint32_t dispatches = 1;
+  struct Term {
+    std::uint64_t coefficient = 0, total = 0, per_unit = 0;
+    bool per_dispatch = false;
+    bool operator==(const Term&) const = default;
+  };
+  std::vector<Term> terms;
+  /// A Calibrated Cost's swept ranges (Cost::swept), aligned with the terms by index: 0 the fixed term (dispatches a
+  /// chunk), 1 the unit term (units a chunk), 2 + i `terms[i]` (its count a chunk; a per-dispatch count's, a dispatch).
+  /// Resolved from the names when the work is sized; empty for a Provisional Cost, whose figure is priced as declared.
+  struct Swept {
+    bool ranged = false;  // the Cost has a range for this term
+    std::uint64_t min = 0, max = 0;
+    bool operator==(const Swept&) const = default;
+  };
+  std::vector<Swept> swept;
+  /// The dispatches a run the calibration swept (Cost::swept_run); none for a Provisional Cost. Moves no pricing.
+  std::optional<Cost::RunRange> swept_run;
+  /// The provisional figure a chunk outside the swept ranges is priced with as well (Cost::provisional), its counts
+  /// resolved like `terms`.
+  struct Provisional {
+    std::uint64_t fixed_ps = 0, unit_ps = 0;
+    std::vector<Term> terms;
+    bool operator==(const Provisional&) const = default;
+  };
+  std::optional<Provisional> provisional;
+  /// Where a chunk sits against the swept ranges, from its charged columns at the declared dispatches: inside them
+  /// (each term below its minimum taken at the minimum), or outside, the first term above its maximum named by index
+  /// (as `swept`) with its column. Without ranges every chunk is inside.
+  struct Fit {
+    bool outside = false;
+    std::uint32_t term = 0;   // outside: the term above its maximum
+    std::uint64_t value = 0;  // outside: its column
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> clamped;  // inside: each term below its minimum, its column
+  };
+  Fit fit(std::uint64_t units) const;
+  /// A chunk of `units` units of its axis, every dispatch of its record call: the fixed term and each per-dispatch
+  /// count `dispatches` times, the unit and other count terms once (saturating), each ranged term below its minimum at
+  /// its minimum; outside the ranges (fit) the larger of that and the provisional figure. What the site's estimate,
+  /// and every total built from it, holds. Never decreasing in `units`.
+  std::uint64_t at(std::uint64_t units) const;
+  /// The worst single dispatch of that chunk: the fixed term and each per-dispatch count once, with the unit and other
+  /// count terms (saturating), priced as `at` prices the chunk. What dispatch_ns holds, and a DispatchBound refusal
+  /// names.
+  std::uint64_t single(std::uint64_t units) const;
+  /// The charged columns of that chunk over `times` dispatches (none: the declared `dispatches`), which `at` prices at
+  /// the declared count and `single` at 1: the fixed term's multiplier (`times`), the units (0 with no axis, where the
+  /// unit term is not charged), then per term of `terms` its charged count (min(total, per_unit x units), times `times`
+  /// for a per-dispatch count), saturating. at(units) is the sum of each coefficient times its column at the declared
+  /// count, so a fit over these columns and the site's estimate price a chunk identically; the calibration charges the
+  /// count each chunk recorded instead (dispatch_timing.h, RunTime::columns).
+  std::vector<std::uint64_t> charged(std::uint64_t units, std::optional<std::uint32_t> times = std::nullopt) const;
 };
 
 /// A node of the instance's own lowering, or a fused form's chain.
@@ -280,10 +410,12 @@ struct Work {
   std::vector<std::uint32_t> capacities;  // per fragment capacity: its index in Instance::capacities
   bool warmed = false;                    // its pipelines were found in the instance's set
   std::vector<gpu::Pipeline*> pipelines;  // its declared pipelines, from the set, in order
+  /// Per fragment pass template, how the bound on one dispatch (dispatch_ns) cuts it, made when the work is sized.
+  std::vector<PassCut> cuts;
 };
 
 struct PassSite {
-  enum class Kind : std::uint8_t { Work, HandOff, Timestamp };
+  enum class Kind : std::uint8_t { Work, HandOff, Timestamp, LifetimeFill /* InstanceContext::lifetime_fill */ };
   Kind kind = Kind::Work;
   std::uint32_t work = 0;
   std::uint32_t tmpl = 0, repetition = 0, count = 1;
@@ -293,6 +425,24 @@ struct PassSite {
   Region region;
   std::int32_t run = -1;   // inside a run: its index in Unit::runs
   std::uint32_t band = 0;  // inside a run: its band
+  /// Its range of its template's own cut axis, or a combine's count (RecordContext::chunk).
+  Chunk chunk;
+  /// Its template's estimate of this dispatch's GPU time (Cost), at its rectangle's rows or its chunk's extent, in
+  /// picoseconds; `estimated` false where the template declares none (a Copy or Fill pass declares none).
+  std::uint64_t estimate_ps = 0;
+  bool estimated = false;
+  /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern).
+  std::uint32_t pattern = 0;
+  /// The units of its axis its estimate is taken at (PassCut::at): its rectangle's rows, its chunk's extent, or 1 with
+  /// no axis; 0 where not `estimated`. In no key, print or plan.
+  std::uint64_t units = 0;
+  /// Its estimate's status, where `estimated`: its Cost's provenance (Cost::Provenance), except Provisional for a
+  /// chunk of a Calibrated Cost outside its swept ranges (PassCut::fit). What case (f)'s print says of the figure. In no
+  /// key, print or plan.
+  Cost::Provenance provenance = Cost::Provenance::Provisional;
+  /// Why: outside the swept ranges, "outside the row's swept range: <term> <value> a chunk (a dispatch), swept <min> to
+  /// <max>"; inside them with a term below its minimum, "clamped: <term> <value> ... up to <min>"; else empty.
+  std::string cost_note;
 };
 
 /// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and
@@ -339,12 +489,19 @@ struct UsePart {
 /// (the sum of the vertical reaches of the stages after the first up to k), clipped at the raster; the last band carries
 /// each stage to the raster's end. A pass of an empty rectangle is not made.
 struct RunSite {
-  std::uint32_t run = 0;                // the plan's run
+  /// `run` of a run of one node: a regional work outside any run whose passes the time rule cuts (dispatch_ns), lowered
+  /// rectangle by rectangle as a run's stage is, whatever band_bytes is.
+  static constexpr std::uint32_t kAlone = ~0u;
+  std::uint32_t run = 0;                // the plan's run, or kAlone
   std::vector<std::uint32_t> works;     // its stages, in chain order (a fused form taken inside it is one)
   std::vector<std::uint32_t> reaches;   // per stage: its vertical reach in rows (a fused stage: its links' summed)
   std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first)
   std::uint32_t width = 0, height = 0;  // the stages' raster
   std::uint32_t band_rows = 0, bands = 0;
+  /// Per stage: the most rows one dispatch of it may compute within dispatch_ns (the time rule; the raster's height
+  /// where nothing bounds it). band_rows is at most each; a stage's rectangle of the last band, which carries its lag, is
+  /// cut again into rectangles of at most this many rows.
+  std::vector<std::uint32_t> cut_rows;
   std::vector<std::uint32_t> order;     // of the plan's `order` products this unit writes, those kept in run order
 };
 
@@ -364,6 +521,19 @@ struct StreamWrite {
   Sizes sizes;
   const void* frame = nullptr;
   bool operator==(const StreamWrite&) const = default;
+};
+
+/// What a unit did with the main products its works declare recyclable (Fragment::recyclable). A group is the declared
+/// products one work reads through one list port, in element order (a shutter's views, read by its fold a step at a
+/// time). A group is recycled when every product in it is private with that one reader, written whole first by its own
+/// work, neither it nor its reader fused or a stage of a run of several, and its reader not judged: L4 then takes no
+/// pass of a product's work before every use of the product before it in the group (L4's recycling rule), so that
+/// product is dead before the next is written, and reuse gives it that product's storage. Its slots are then never kept,
+/// so a retry carries nothing of them. Each declared product that is not recycled is named in `declined`, with why.
+struct Recycling {
+  std::uint32_t views = 0;   // declared products recycled
+  std::uint32_t groups = 0;  // the groups they are in
+  std::string declined;      // empty where every declared product was recycled; else each one that was not, and why
 };
 
 struct Unit {
@@ -387,6 +557,19 @@ struct Unit {
   /// apple_tile (L4): the list starts and the judged segment starts this unit moved to the end of a run of render
   /// passes on the same attachments. Counts only: outside every hash and print.
   std::uint32_t moved_lists = 0, moved_judged = 0;
+  /// With InstanceContext::empty_bracket: the opening one of the unit's empty Timestamp pair (the closing one follows
+  /// it); -1 without. Outside every hash and print.
+  std::int32_t empty_bracket = -1;
+  /// Per graph slot, nonzero where the slot holds no bump pool's header, so a record callback's bump naming it is
+  /// refused (record_list): 1, an own slot its fragment declares lifetime-local (SlotTemplate::lifetime_local), or one
+  /// sharing its storage with such a slot; 2, the slot of a Write the time rule cut into chunks (CutAxis) that reuse
+  /// shares with another lifetime (a later chunk's use is a ReadWrite only because of the cut, and the uncut Write
+  /// could not have been bumped). Empty where no slot is either: the unit's callbacks record straight into the layer's
+  /// list and pay nothing. A recycled product's slot (Fragment::recyclable) counts as a declared one: 1.
+  std::vector<std::uint8_t> no_header;
+  /// The products its works declare recyclable: how many it recycled, or why not (Recycling). Printed only where a work
+  /// of the unit declares one, so it moves no instance's print that declares nothing.
+  Recycling recycling;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
@@ -412,6 +595,12 @@ struct Instance {
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
   std::vector<CapacityId> capacities;
+  /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or anything on a class
+  /// other than apple_tile, with no estimate or above dispatch_ns at the finest cut its axis allows.
+  std::vector<std::string> reports;
+  /// The bound on one dispatch its cut held it to, in picoseconds: dispatch_ns as the preset resolved it (on apple_tile
+  /// the class default where the tuning is absent); 0 where none is held. Not printed.
+  std::uint64_t dispatch_bound_ps = 0;
   std::map<CapacityId, std::uint64_t> demands;  // what retries asked for, carried into later retries
   std::shared_ptr<const Pipelines> pipelines;   // the set it was instantiated against (InstanceContext::pipelines)
   /// The registry snapshot it was made against, which its works' executables (their record callbacks and judges) live
@@ -423,9 +612,16 @@ struct Instance {
   std::string print() const;
 };
 
+// Refusal (plan.h): the type of a refusal of the lowering or of an instance.
+
 struct Instantiated {
   std::optional<Instance> instance;
   std::string error;  // "L5.<check>: ..." for a check, else what could not be instantiated
+  /// The refusal's type, by which the loop routes it; none on success, and on a refusal of none of the kinds (the
+  /// caller's own wiring: a context lacking a field or mismatched with its plan, pipelines not warmed for it, the
+  /// resolver's or chooser's answer out of contract (a Read whose split does not describe its product, a product to
+  /// publish into other than the request's), a root with no surface bound; a frame past the slot key's room).
+  std::optional<Refusal> refusal;
 };
 
 Instantiated instantiate(const InstanceContext& ctx);
@@ -455,6 +651,14 @@ bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t lis
 /// Every list of the unit's recording, in order, on this thread; then the recording's state.
 bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, const gpu::Device& device,
             const InstanceContext& ctx, std::string* error = nullptr);
+/// As above, with the refusal's type where it has one: a record callback's context refused (a bump naming a slot that
+/// holds no header, Unit::no_header; a pin with no recording) is a Refusal::Kind::Defect of the pass's node. Untyped
+/// (left as it was) for anything else.
+bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t list, gpu::Recording& recording,
+                 const gpu::Device& device, const InstanceContext& ctx, std::string* error,
+                 std::optional<Refusal>* refusal);
+bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, const gpu::Device& device,
+            const InstanceContext& ctx, std::string* error, std::optional<Refusal>* refusal);
 
 // ---- The verdict ------------------------------------------------------------------------------------------------
 

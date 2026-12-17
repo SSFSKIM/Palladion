@@ -1,0 +1,49 @@
+{
+  "project": "ap2-u14c01-waves-sound-doppler",
+  "scene": "S15_DopplerMovingListener",
+  "scope": "Full visual shot from the owner's AP Physics 2 chapter; development, outside the math panel. Not the repair tree or a clip of the concatenated film.",
+  "origin": {
+    "directory_in_reference_set": "ap2-u14c01-waves-sound-doppler/source/",
+    "chapter": "https://media.opencognita.org/videos/ap-physics-2/ap2-u14c01-waves-sound-doppler.mp4",
+    "producer_revision": "880a274",
+    "manim_ce_image_pin": "0.20.1",
+    "entry": "scenes.py:1363-1453",
+    "dependencies": "style.py:21-23,80-129,220-225,321-386; audio/segments.json:S15_DopplerMovingListener",
+    "sha256": {
+      "scenes.py": "6be79e9a7da2a3bbf29711be670acfc27eb5efc5a3295ffbb626c0efec540a4c",
+      "style.py": "08ac0450653eced2c901e6f6a676601992e90d4d1a686478828be6c2f9f0cf23",
+      "audio/segments.json": "abfbb07988d8dc49ee0a951fe613882f8f13043161d947522e7f1461dc8971ac",
+      "media/videos/scenes/1080p30/S15_DopplerMovingListener.mp4": "300b04b9ed79e13e82949c76a71f479e90f43e9dea20b0511a8e0bec7b8a20ec"
+    }
+  },
+  "fps": 30,
+  "frames": 1110,
+  "size": [1920, 1080],
+  "reference_stream_seconds": 36.998698,
+  "features": [
+    "Expanding sound crests, speed 0.74 and period 0.8 s, fading with radius",
+    "Two moving listeners and one stationary listener; independently decaying flashes",
+    "Three rows of 60 tally strokes; each new stroke coincides with a wave arrival",
+    "Eight fades with narration gaps, two occluding plates, nine live text objects",
+    "Motion and counting continue under the closing explanation"
+  ],
+  "edit": {
+    "change": "WALK_SPEED = 0.30 to WALK_SPEED = 0.24 in scene.py",
+    "intent": "Slow both walkers without changing the emitter, standing listener, captions or duration.",
+    "predicted_from_motion": "First changed travel sample: frame 179. Final counts change from 46/38/31 to 45/38/32; all stationary arrivals stay put."
+  },
+  "alignment": {
+    "reference_method": "CPU decode, zero-based frame numbers. At 960x540, count contiguous bright runs in the green channel over x=[250,735), averaged across seven rows centered at y=28,71,113, threshold >50 after the panel settles. The 115 increase frames are in test_physics.py. Repeats of the wave pattern on rows 218-220 locate the zero-dt boundaries of Manim plays and waits.",
+    "repeat_frames": [30, 76, 100, 422, 443, 549, 570, 600, 618, 792, 813, 834, 855, 875, 896],
+    "checks": [
+      "The port's baked crossing events match all 115 increases. CPU pld-ir snapshots agree with the three row counts both before and on every increase frame. Frames 193, 532 and 1109 show 1/1/0, 21/15/9 and 46/38/31.",
+      "At 960x540 the moving head centers in the decoded frame 532 are approximately x=116 and 676. The evaluated Palladion geometry projects to x=114.7 and 675.0 (centers, not color-mask medians).",
+      "In the 1080p last frame, the first row label spans 390 px and first closing rule is 57 px high (green >60). CPU path extents after font compensation: 389.4 and 56.7 px."
+    ]
+  },
+  "limitations": [
+    "Silent. Narration drives the source timing, but no audio or external media is required. The port uses the nominal frame grid (37 s), not MP4 mux timestamps.",
+    "Palladion Text replaces the producer's Pango face. Size and aspect compensation approximate its ink; spacing, glyphs, antialiasing and exact fade interpolation may differ.",
+    "Redraw state is baked at frame cadence with interpolation between samples, not a sub-frame reference for motion blur. Validation used CPU evaluation, not rasterization, encoding or pixel parity."
+  ]
+}

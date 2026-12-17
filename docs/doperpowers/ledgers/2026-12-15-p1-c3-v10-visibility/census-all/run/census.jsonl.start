@@ -1,0 +1,9 @@
+start at load 0.23, 63G free, Wed Dec 16 16:45:34 UTC 2026, origin/main 9a8847dd8c347706a93fdafa227704cb6f6f717c, mode census, width 8, start script pid 2358688
+driver pid 2358699
+paused Wed Dec 16 18:37:46 UTC 2026 for a host-alone slot: units done 3603; stopped start script 2358688, driver 2358699, jobs 2567773 2567897 2567919 2567934 2568074 2568086 2568089 2568094
+start at load 1.21, 57G free, Wed Dec 16 19:26:18 UTC 2026, origin/main 9a8847dd8c347706a93fdafa227704cb6f6f717c, mode census, width 8, start script pid 2572007
+driver pid 2572018
+paused Wed Dec 16 19:47:57 UTC 2026 for a host-alone slot: units done 4108; stopped start script 2572007, driver 2572018, jobs 30790 31060 32481 32830 33400 33842 36096 4066596
+width change Wed Dec 16 19:47:57 UTC 2026: load 36.85 sustained above 40 (gate), 8 -> 4 workers
+start at load 36.85, 72G free, Wed Dec 16 19:47:57 UTC 2026, origin/main 9a8847dd8c347706a93fdafa227704cb6f6f717c, mode census, width 4, start script pid 39532
+driver pid 39543

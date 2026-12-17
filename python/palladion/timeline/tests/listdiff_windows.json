@@ -9,6 +9,15 @@
  "gen0271": {
   "refused": "ModelStopped"
  },
+ "gen0352": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 1
+ },
  "own0120": {
   "causes": [
    "order: held once"

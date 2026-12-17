@@ -3,12 +3,17 @@
 // their structure holds (the fused forms taken, the splits and cuts, the roots read back), so the structure is proved
 // before a GPU sees it. The trace device runs no kernel: bytes are graph-check's.
 #include <gtest/gtest.h>
+#include <gtest/gtest-spi.h>
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <map>
+#include <random>
+#include <tuple>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <set>
 #include <map>
 #include <string>
@@ -18,8 +23,13 @@
 
 #include "arms.h"
 #include "evidence.h"
+#include "palladion/graph/check/dispatch_timing.h"
 #include "exact.h"
 #include "salt.h"
+#include "calibrate_filter.h"
+#include "calibrate_filter_fit.h"
+#include "palladion/graph/check/calibrate_io.h"
+#include "stamp_gaps.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/shaders/pld_graph_cost_salt_shaders.h"
 #include "palladion/shaders/pld_graph_hw_shaders.h"
@@ -48,6 +58,15 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
   std::unique_ptr<gpu::trace::TraceDevice> td_;
   Exec ex_;
 };
+
+// g.run.filter's declared estimate of one whole dispatch of `pixels` at `radius` (kinds.cpp, the row): on apple_tile
+// the Calibrated row, fixed 8,655,797 ps, 22 ps a tap, 129 ps a texel and 107,229 ps a dispatch for each tap of its
+// depth; elsewhere the placeholder's 10 us and 500 ps a tap.
+std::uint64_t declared_filter_ps(gpu::DeviceClass c, std::uint32_t radius, std::uint64_t pixels) {
+  const std::uint64_t taps = filter_taps(radius);
+  if (c == gpu::DeviceClass::AppleTile) return 8'655'797 + 22 * taps * pixels + 129 * pixels + 107'229 * taps;
+  return 10'000'000 + 500 * taps * pixels;
+}
 
 // graph-cost's threaded warming creates the set from declarations of its own: they are exactly what Pipelines::warm
 // makes (count, and the same modules and entries in the same order as the warmed set holds them), on each class.
@@ -126,6 +145,543 @@ TEST_P(Trace, EntityRule) { entity_arm(ex_); }
 TEST_P(Trace, Tuning) { tuning_arm(ex_); }
 // L8's structure at sizes whose band heights leave a short last band (the bytes are graph-check's, at 1440p and 4K).
 TEST_P(Trace, Runs) { runs_arm(ex_, {{200, 150}, {96, 64}}); }
+// The timestamp case's plumbing on the trace device (which times nothing): under `timed` every node's passes are
+// bracketed, and each single-pass node's bracket carries its pass's estimate: the placeholder's, and the records chain's
+// two filters (radius 1, then 2) their class's declared figure (declared_filter_ps).
+TEST_P(Trace, TimedBracketsCarryTheEstimates) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const Outcome o = execute(rx, run_of(run_chains().back(), "timed.records", 200, 150, {{"band_bytes", 0}, {"timed", 1}}));
+  ASSERT_EQ(o.error, "");
+  std::size_t single = 0;
+  std::vector<std::uint64_t> filters;
+  for (const TimedNode& t : o.timed) {
+    EXPECT_GT(t.passes, 0u) << t.label;
+    if (t.passes == 1 && t.estimated == 1) {
+      ++single;
+      if (t.label.rfind("g.run.filter", 0) == 0)
+        filters.push_back(t.estimate_ps);
+      else
+        EXPECT_EQ(t.estimate_ps, 10'000'000u + 200u * 150u * 500u) << t.label << ": the placeholder at 200 by 150";
+    }
+  }
+  EXPECT_GE(single, 4u) << "g.source and the chain's three stages";
+  std::sort(filters.begin(), filters.end());
+  EXPECT_EQ(filters, (std::vector<std::uint64_t>{declared_filter_ps(GetParam(), 1, 200 * 150),
+                                                 declared_filter_ps(GetParam(), 2, 200 * 150)}));
+}
+// run_structure checks a run's bands as production makes them: the bytes rule (band_bytes over the run's row bytes)
+// clamped by the time rule (each stage's most rows within dispatch_ns). filter2.mad16 at 200 by 150 under band_bytes for
+// one band of 150 rows, and dispatch_ns 120 us, where the filter (26 taps a pixel, 2.6 us a row) is held to 42 rows:
+// the placeholder form (an explicit 500 ps a tap) on every class, whose figures these are.
+TEST_P(Trace, RunStructureChecksTheBandRuleClampedByTheTimeRule) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e, kPlaceholderTexelPs);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[0];
+  ASSERT_EQ(ch.name, "filter2.mad16");
+  RunConfig cfg;
+  for (const RunConfig& c : run_configs(ch, 200, 150, false))
+    if (c.name == "bands1.rows150") cfg = c;
+  ASSERT_EQ(cfg.bands, 1u);
+  cfg.tuning.push_back({"dispatch_ns", 120'000});
+  const Outcome o = execute(rx, run_of(ch, "clamped." + cfg.name, 200, 150, cfg.tuning));
+  ASSERT_EQ(o.error, "");
+  ASSERT_EQ(o.runs.size(), 1u);
+  EXPECT_EQ(o.runs[0].band_rows, 42u) << "the time rule binds";
+  EXPECT_EQ(run_structure(o, ch, cfg, 200, 150), "");
+}
+// The last band carries each stage's lag, so it can be taller than a stage's time rule, which cuts it again: at 1440p
+// under band_bytes for one band and dispatch_ns 8 ms (apple_tile's default, given on both classes), filter1.lerp16.
+// filter2.mad16's bands are clamped to filter2's 240 rows, and filter2's last band (240 rows and its 2-row lag) is two
+// rectangles, of 240 and 2 rows. run_structure takes them as contiguous full-width slices within the time rule. The
+// placeholder form (an explicit 500 ps a tap) on every class, whose figures these are.
+TEST_P(Trace, RunStructureTakesALastBandCutAgainByTheTimeRule) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e, kPlaceholderTexelPs);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[2];
+  ASSERT_EQ(ch.name, "filter1.lerp16.filter2.mad16");
+  const RunConfig cfg{"bands1.dispatch8ms",
+                      {{"band_bytes", run_row_bytes(ch, 2560) * 1440}, {"dispatch_ns", kAppleTileDispatchNs}}, 1440, 1};
+  const Outcome o = execute(rx, run_of(ch, "split." + cfg.name, 2560, 1440, cfg.tuning));
+  ASSERT_EQ(o.error, "");
+  ASSERT_EQ(o.runs.size(), 1u);
+  const RunFigure& f = o.runs[0];
+  EXPECT_EQ(f.band_rows, 240u) << "filter2's time rule binds";
+  ASSERT_EQ(f.rects.size(), 4u);
+  ASSERT_GE(f.rects[2].size(), 2u);
+  EXPECT_EQ(f.rects[2][f.rects[2].size() - 2].height, 240u);
+  EXPECT_EQ(f.rects[2].back().height, 2u) << "filter2's last band, cut again";
+  EXPECT_EQ(run_structure(o, ch, cfg, 2560, 1440), "");
+}
+// The whole-extent oracle stays whole at graph-check's sizes on both classes (apple_tile under its default 8 ms
+// bound): every chain at 1440p with band_bytes 0 over the reference fixture lowers no run and no time cut, where the
+// tap-priced placeholder (an explicit 500 ps a tap) cuts the filters on apple_tile. Structure only.
+TEST_P(Trace, TheWholeExtentOracleIsWholeAt1440p) {
+  std::string e;
+  const Exec reference = runs_exec(ex_, &e, 500, RunCosts::Reference);
+  ASSERT_TRUE(reference.pipelines) << e;
+  const Exec taps = runs_exec(ex_, &e, kPlaceholderTexelPs);
+  ASSERT_TRUE(taps.pipelines) << e;
+  for (const RunChain& ch : run_chains()) {
+    const std::string name = "oracle." + ch.name + ".2560x1440";
+    const Outcome o = reference_run(reference, ch, 2560, 1440, name);
+    ASSERT_EQ(o.error, "") << ch.name;
+    EXPECT_TRUE(o.runs.empty()) << ch.name << ": " << o.runs.size() << " run(s)";
+    EXPECT_EQ(o.time_cuts, 0u) << ch.name;
+    const Outcome priced = execute(taps, run_of(ch, name + ".taps", 2560, 1440, {{"band_bytes", 0}}));
+    ASSERT_EQ(priced.error, "") << ch.name;
+    if (GetParam() == gpu::DeviceClass::AppleTile) EXPECT_GT(priced.time_cuts, 0u) << ch.name << ": the taps fixture";
+  }
+}
+// g.run.filter's declared estimate scales with its taps (kinds.h, filter_taps): MaxFilter reads its centre and a
+// (2r + 1)^2 window, so (2r + 1)^2 + 1 taps a pixel. On apple_tile it is the Calibrated row (fixed, taps, texels, and
+// depth, taps a texel, once a dispatch); on every other class the pointwise stages' 500 ps a tap beside their fixed
+// 10 us, Provisional. Whole (no bound on vulkan_core; under apple_tile's 8 ms at 200 by 150), each radius against its
+// class's formula, and a pointwise stage's placeholder unchanged on both.
+TEST_P(Trace, TheFiltersEstimateIsItsClasssRow) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  for (const std::uint32_t radius : {1u, 2u, 3u, 4u}) {
+    const RunChain ch{"filter" + std::to_string(radius), {{"g.run.filter", radius}, {"g.run.mad.h16"}}};
+    check::Run r = run_of(ch, "estimate." + ch.name, 200, 150, {{"band_bytes", 0}});
+    r.time_each_dispatch = true;
+    std::map<std::string, std::vector<std::uint64_t>> estimates;  // per implementation
+    std::map<std::string, Cost::Provenance> provenance;
+    r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+      for (const DispatchTime& t : dispatch_times(d, I, ui, rec, r.name).dispatches)
+        if (t.estimate_ps) {
+          estimates[I.works[t.work].implementation].push_back(*t.estimate_ps);
+          provenance[I.works[t.work].implementation] = t.provenance;
+        }
+    };
+    const Outcome o = execute(rx, r);
+    ASSERT_EQ(o.error, "") << r.name;
+    const std::uint64_t taps = (2 * radius + 1) * (2 * radius + 1) + 1;
+    EXPECT_EQ(filter_taps(radius), taps);
+    const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
+    const std::uint64_t row = 8'655'797 + 22 * taps * 200 * 150 + 129 * 200 * 150 + 107'229 * taps;
+    EXPECT_EQ(estimates["g.run.filter"], std::vector<std::uint64_t>{apple ? row : 10'000'000 + 500 * taps * 200 * 150})
+        << r.name;
+    EXPECT_EQ(estimates["g.run.mad.h16"], std::vector<std::uint64_t>{10'000'000 + 500 * 200 * 150}) << r.name;
+    EXPECT_EQ(provenance["g.run.filter"], apple ? Cost::Provenance::Calibrated : Cost::Provenance::Provisional)
+        << r.name;
+    EXPECT_EQ(provenance["g.run.mad.h16"], Cost::Provenance::Provisional) << r.name;
+  }
+}
+// The raised arms keep the placeholder form on every class: an explicit texel_ps (the time-cut arms' 20 ns a tap, the
+// chunk runs' derived figure, or 500 itself) prices g.run.filter at that figure a tap and its fixed 10 us, Provisional,
+// on apple_tile as on vulkan_core; only the declared table (no texel_ps) takes the Calibrated row.
+TEST_P(Trace, TheRaisedArmsKeepThePlaceholder) {
+  for (const std::uint64_t texel_ps : {std::uint64_t(500), std::uint64_t(20'000)}) {
+    std::string e;
+    const Exec rx = runs_exec(ex_, &e, texel_ps);
+    ASSERT_TRUE(rx.pipelines) << e;
+    const RunChain ch{"filter2", {{"g.run.filter", 2}, {"g.run.mad.h16"}}};
+    check::Run r =
+        run_of(ch, "raised." + std::to_string(texel_ps), 200, 150, {{"band_bytes", 0}, {"dispatch_ns", 25'000'000}});
+    std::vector<std::pair<std::uint64_t, Cost::Provenance>> filters;
+    r.waited = [&](const gpu::Device&, const Instance& I, std::uint32_t ui, const gpu::Recording&) {
+      for (const PassSite& ps : I.units[ui].passes)
+        if (ps.kind == PassSite::Kind::Work && ps.estimated && I.works[ps.work].implementation == "g.run.filter")
+          filters.push_back({ps.estimate_ps, ps.provenance});
+    };
+    const Outcome o = execute(rx, r);
+    ASSERT_EQ(o.error, "") << r.name;
+    EXPECT_EQ(filters, (std::vector<std::pair<std::uint64_t, Cost::Provenance>>{
+                           {10'000'000 + texel_ps * filter_taps(2) * 200 * 150, Cost::Provenance::Provisional}}))
+        << r.name;
+  }
+}
+// The timestamps arm judges with its class's B (kinds.h, filter_bracket_ns): on apple_tile the row's 3,083 ns and its
+// filter runs calibrated, so judged (the trace device's 2 ns intervals pass); on vulkan_core no B and the filter runs
+// provisional, printed.
+TEST_P(Trace, TheTimestampArmTakesItsClasssBracket) {
+  const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
+  EXPECT_EQ(filter_bracket_ns(GetParam()), apple ? std::optional<std::uint64_t>(3'083) : std::nullopt);
+  ::testing::internal::CaptureStdout();
+  timestamps_arm(ex_, {{200, 150}});
+  const std::string out = ::testing::internal::GetCapturedStdout();
+  std::size_t filters = 0;
+  for (std::size_t at = 0, end; at < out.size(); at = end + 1) {
+    end = out.find('\n', at);
+    if (end == std::string::npos) end = out.size();
+    const std::string line = out.substr(at, end - at);
+    if (line.rfind("runs.", 0) != 0 || line.find(" g.run.filter#") == std::string::npos) continue;
+    ++filters;
+    EXPECT_NE(line.find(apple ? "B 3083 ns" : "B none"), std::string::npos) << line;
+    EXPECT_NE(line.find(apple ? "(calibrated)" : "(provisional)"), std::string::npos) << line;
+    EXPECT_NE(line.find(apple ? ": pass" : ": provisional (printed)"), std::string::npos) << line;
+  }
+  EXPECT_GT(filters, 0u) << out.substr(0, 400);
+}
+// Case (f) per dispatch, on the trace device's timestamps (a dispatch bracketed on its own measures 2 ns there): with
+// Run::time_each_dispatch every dispatch of every unit is compared against its own estimate after the unit's wait, each
+// band of a run included, where `timed` brackets a run's passes as one interval. And the arm itself runs through.
+TEST_P(Trace, EachDispatchIsComparedAgainstItsOwnEstimate) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  for (const RunChain& ch : run_chains())
+    for (const std::uint64_t budget : {std::uint64_t(0), 22 * run_row_bytes(ch, 200)}) {
+      check::Run r = run_of(ch, "each." + ch.name + "." + std::to_string(budget), 200, 150, {{"band_bytes", budget}});
+      r.time_each_dispatch = true;
+      std::size_t compared = 0, estimated = 0, units = 0;
+      std::map<std::uint32_t, std::size_t> per_work;  // the frame unit's
+      r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+        ++units;
+        const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name);
+        EXPECT_EQ(t.error, "") << r.name;
+        compared += t.compared;
+        for (const DispatchTime& x : t.dispatches) {
+          estimated += x.estimate_ps.has_value();
+          EXPECT_EQ(x.measured_ns, std::optional<std::uint64_t>(2)) << x.label;
+          if (ui + 1 == I.units.size()) ++per_work[x.work];
+        }
+      };
+      const Outcome o = execute(rx, r);
+      ASSERT_EQ(o.error, "") << r.name;
+      EXPECT_EQ(units, o.units) << r.name;
+      EXPECT_GT(compared, 0u) << r.name;
+      EXPECT_EQ(compared, estimated) << r.name;
+      std::size_t most = 0;
+      for (const auto& [w, n] : per_work) most = std::max(most, n);
+      if (budget) EXPECT_GT(most, 1u) << r.name << ": a stage's bands, each compared on its own";
+    }
+  timestamps_arm(ex_, {{200, 150}});
+}
+
+// Case (f)'s arm under validation (read from the device) judges nothing and prints that; with no timestamps it reports
+// a vacuous compare by name.
+TEST_P(Trace, TheTimestampArmSaysWhenItDidNotJudge) {
+  td_->setValidationState({true, true, "the trace device, told so"});
+  ::testing::internal::CaptureStdout();
+  timestamps_arm(ex_, {{200, 150}});
+  const std::string validated = ::testing::internal::GetCapturedStdout();
+  td_->setValidationState({});
+  EXPECT_NE(validated.find("not judged: the device validates"), std::string::npos) << validated.substr(0, 400);
+  gpu::DeviceFacts facts = gpu::trace::factsFor(GetParam());
+  facts.timestamps = false;
+  std::unique_ptr<gpu::trace::TraceDevice> dark = gpu::trace::TraceDevice::create(GetParam(), facts, gpu::DeviceOptions{});
+  std::string e;
+  gpu::trace::TraceDevice* td = dark.get();
+  auto x = make_exec(td->device(), false, [td] { td->completeAll(); }, &e);
+  ASSERT_TRUE(x) << e;
+  ::testing::internal::CaptureStdout();
+  timestamps_arm(*x, {{200, 150}});
+  const std::string vacuous = ::testing::internal::GetCapturedStdout();
+  EXPECT_NE(vacuous.find("vacuous: the device reports no timestamps"), std::string::npos) << vacuous;
+  x.reset();
+}
+// Case (f) never compares the first dispatches alone: brackets the device leaves unanswered (Vulkan answers 64 stamps
+// a list) fail the arm, naming how many; here the trace device refuses every stamp.
+TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
+  td_->timestampChecks(false, true);
+  EXPECT_NONFATAL_FAILURE(timestamps_arm(ex_, {{200, 150}}), "brackets; lower the dispatch count");
+  td_->timestampChecks(false, false);
+}
+// GraphCost.CalibrateFilter's arm on the trace device, a small sweep: every point measured (none refused), 1 + 7
+// executions each with its empty bracket, its run of K chunks of one recorded dispatch each; both fits refuse the
+// trace device's timings as ineligible, and the arm says it is not a measurement.
+// Every declaration graph-check lowers (register_check's world, with register_runs' declared table and
+// register_shutter) lowers on both trace classes, checked as lowering checks a fragment (check_declared_costs):
+// g.run.filter's Calibrated row on apple_tile carries its swept ranges and provisional figure.
+TEST(GraphCheck, EveryDeclarationLowersOnEveryTraceClass) {
+  Registry reg(*world());
+  register_runs(reg);
+  register_shutter(reg);
+  const std::shared_ptr<const RegistrySnapshot> all = reg.freeze();
+  for (const gpu::DeviceClass cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    EXPECT_EQ(check_declared_costs(*all, cls), std::vector<std::string>{}) << gpu::className(cls);
+}
+
+// g.run.filter's domain is radius 0 to kFilterMaxRadius (4): radius 4 builds, radius 5 is refused by name (T12).
+TEST(GraphCheck, TheFilterRefusesARadiusAbove4) {
+  Registry reg(*world());
+  register_runs(reg);
+  const std::shared_ptr<const RegistrySnapshot> runs = reg.freeze();
+  const auto built = [&](std::uint32_t radius) {
+    GraphBuilder b(*runs);
+    const NodeRef f = b.add("g.run.filter", {Value::enumeration(radius)}, {{Input::of(b.add("g.source", {Value::u32(7)}))}});
+    b.picture(f);
+    b.root(RootKind::Output, b.add("g.encode", {}, {{Input::of(f)}}));
+    return b.build();
+  };
+  for (std::uint32_t r = 0; r <= kFilterMaxRadius; ++r) {
+    const BuildResult ok = built(r);
+    std::string why;
+    for (const GraphError& e : ok.errors) why += e.to_string() + "\n";
+    EXPECT_TRUE(ok.graph.has_value()) << "radius " << r << ": " << why;
+  }
+  const BuildResult five = built(kFilterMaxRadius + 1);
+  EXPECT_FALSE(five.graph.has_value());
+  std::string said;
+  for (const GraphError& e : five.errors) said += e.to_string() + "\n";
+  EXPECT_NE(said.find("T12"), std::string::npos) << said;
+  EXPECT_NE(said.find("parameter 'radius' holds 5, which is not a listed value"), std::string::npos) << said;
+}
+TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
+  CalibrateFilterConfig cfg;
+  cfg.radii = {1, 2};
+  cfg.tiny = {{64, 2}};
+  cfg.tiny_k = {1, 3};
+  cfg.tiny_radii = {1, 2};
+  cfg.growing = {};
+  cfg.split = {{96, 12}};
+  cfg.split_k = {2, 4};
+  ::testing::internal::CaptureStdout();
+  const CalibrateFilterResult r = calibrate_filter_arm(ex_, cfg);
+  const std::string out = ::testing::internal::GetCapturedStdout();
+  EXPECT_FALSE(r.measured);
+  EXPECT_NE(out.find("calibrate-filter: not a measurement (the trace device)"), std::string::npos) << out.substr(0, 400);
+  // The warm-up repeats the heaviest run (radius 2, 96 x 12 split 2 ways) until two medians agree; the cold arm times
+  // the mid-size run (radius 2, split 4 ways) once, with no idle off a measuring device, and is no point.
+  EXPECT_NE(out.find("calibrate-filter warmup shape=split.96x12.r2 K=2 round=2 "), std::string::npos) << out.substr(0, 2000);
+  EXPECT_NE(out.find("calibrate-filter warmup settled after 2 rounds"), std::string::npos) << out.substr(0, 2000);
+  EXPECT_NE(out.find("calibrate-filter cold shape=split.96x12.r2 K=4 idle_ms=0 first_ns=5 warm_median_ns=5 ratio=1.000 "
+                     "(reported, never fitted)"),
+            std::string::npos)
+      << out;
+  // A warm-up whose round ends past its bound cannot settle, and says so.
+  cfg.warmup_ms = 0;
+  ::testing::internal::CaptureStdout();
+  calibrate_filter_arm(ex_, cfg);
+  const std::string bounded = ::testing::internal::GetCapturedStdout();
+  EXPECT_NE(bounded.find("calibrate-filter warmup not settled (the round ended at "), std::string::npos) << bounded.substr(0, 2000);
+  EXPECT_NE(bounded.find(" ms, past the 0 ms bound) after 1 rounds"), std::string::npos) << bounded.substr(0, 2000);
+  ASSERT_EQ(r.points.size(), 2u * 2u * (2u + 2u));
+  for (const SweepPoint& p : r.points) {
+    EXPECT_EQ(p.refusal, "") << p.shape;
+    EXPECT_EQ(p.samples_ns.size(), kTimingRepeats) << p.shape;
+    EXPECT_EQ(p.chunk_dispatches, std::vector<std::uint32_t>(p.chunks, 1)) << p.shape;
+    EXPECT_EQ(p.median_ps, std::optional<std::uint64_t>(std::uint64_t(p.chunks + 1) * 1000)) << p.shape << ": K chunks in one bracket";
+    EXPECT_EQ(p.empty_median_ps, std::optional<std::uint64_t>(1000)) << p.shape;
+    ASSERT_EQ(p.columns.size(), 5u) << "fixed, unit, taps and the sweep form's texels and depth";
+    EXPECT_EQ(p.columns[0].second, p.chunks);
+    EXPECT_EQ(p.columns[3].first, "texels");
+    EXPECT_EQ(p.columns[4].first, "depth");
+    EXPECT_EQ(p.per_dispatch_columns, (std::vector<std::string>{"fixed", "depth"})) << "depth is paid again by each dispatch";
+  }
+  ASSERT_EQ(r.fits.size(), 2u);
+  for (const auto& [name, c] : r.fits) {
+    EXPECT_TRUE(c.refused) << name;
+    EXPECT_NE(c.refusal.find("ineligible timings"), std::string::npos) << c.refusal;
+  }
+}
+// The arm's artifact (calibrate_io.h). A head that cannot be written stops the arm before its first measurement. A
+// complete sweep ends the artifact, which reads back to the arm's points; a sweep that skips a point (here a split
+// that does not divide) leaves it without its end line, so it never reaches a refit as complete.
+TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
+  CalibrateFilterConfig cfg;
+  cfg.radii = {1};
+  cfg.tiny.reset();
+  cfg.growing = {{64, 2}};
+  cfg.growing_k = {1, 3};
+  cfg.split = {{96, 12}};
+  cfg.split_k = {2};
+  const std::string path = (std::filesystem::temp_directory_path() /
+                            ("pld-calibrate-filter-artifact-" + std::to_string(::getpid()) + "-" +
+                             gpu::className(GetParam()) + ".txt"))
+                               .string();
+  const auto failures = [&](const CalibrateFilterConfig& c, CalibrateFilterResult* r) {
+    ::testing::TestPartResultArray results;
+    {
+      ::testing::ScopedFakeTestPartResultReporter reporter(
+          ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &results);
+      ::testing::internal::CaptureStdout();
+      *r = calibrate_filter_arm(ex_, c);
+      ::testing::internal::GetCapturedStdout();
+    }
+    std::string all;
+    for (int i = 0; i < results.size(); ++i) all += std::string(results.GetTestPartResult(i).message()) + "\n";
+    return all;
+  };
+  CalibrateFilterResult r;
+  cfg.points_file = path;
+  EXPECT_EQ(failures(cfg, &r), "");
+  std::string e;
+  const std::optional<CalibrationArtifact> a = read_calibration_artifact(path, &e);
+  ASSERT_TRUE(a) << e;
+  ASSERT_EQ(a->points.size(), r.points.size());
+  for (std::size_t i = 0; i < r.points.size(); ++i) {
+    EXPECT_EQ(a->points[i].samples_ns, r.points[i].samples_ns);
+    EXPECT_EQ(a->points[i].executor, "trace");
+    EXPECT_FALSE(a->points[i].eligible);
+  }
+  // The sitting's notes: the warm-up's rounds before the points, the cold arm's line after the end.
+  ASSERT_GE(a->notes.size(), 2u);
+  EXPECT_EQ(a->notes.front().rfind("calibrate-filter warmup shape=", 0), 0u) << a->notes.front();
+  EXPECT_EQ(a->notes.back().rfind("calibrate-filter cold shape=", 0), 0u) << a->notes.back();
+  // A split that does not divide skips its point: the artifact is left incomplete, by name.
+  cfg.split_k = {2, 5};
+  std::string said = failures(cfg, &r);
+  EXPECT_NE(said.find("12 rows do not split into 5 equal chunks"), std::string::npos) << said;
+  EXPECT_NE(said.find("left incomplete: 6 of the 8 planned points attempted"), std::string::npos) << said;
+  EXPECT_FALSE(read_calibration_artifact(path, &e));
+  EXPECT_NE(e.find("no end line"), std::string::npos) << e;
+  std::remove(path.c_str());
+  // A head that does not write: nothing is measured.
+  cfg.split_k = {2};
+  cfg.points_file = path + ".no-such-directory/artifact.txt";
+  said = failures(cfg, &r);
+  EXPECT_NE(said.find("does not open for writing"), std::string::npos) << said;
+  EXPECT_TRUE(r.points.empty()) << r.points.size() << " points measured with no artifact to hold them";
+  EXPECT_TRUE(r.fits.empty());
+}
+
+// The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 134 points
+// built by the arm itself (shapes, K, radii, declared D, recorded counts, brackets), given times from a known row
+// (fixed 8 us, taps 0.05 ns, texels 0.2 ns, depth 0.14 us; B 6 us). Noise-free, the final row is exactly the truth x 1.10, rounded
+// up. Perturbed as a sitting is (each pass's work within +-2%, the empty bracket 1 ns off B, whole-ns medians, fixed
+// seeds), and scattered within each pass as well, every term's final figure stays at or above its truth and within 1.5
+// times it, the Cost Calibrated. (vulkan_core is not the sitting's class.)
+TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
+  if (GetParam() != gpu::DeviceClass::AppleTile)
+    GTEST_SKIP() << "the sitting's plan is the mini's (apple_tile); vulkan_core's 65535-group dispatch limit refuses "
+                    "graph-cost's g.encode at 3840 x 2160";
+  ::testing::internal::CaptureStdout();
+  const CalibrateFilterResult r = calibrate_filter_arm(ex_, CalibrateFilterConfig{});
+  ::testing::internal::GetCapturedStdout();
+  ASSERT_EQ(r.points.size(), 134u);
+  std::vector<SweepPoint> plan = r.points;
+  for (SweepPoint& p : plan) {
+    ASSERT_EQ(p.refusal, "") << p.shape;
+    p.eligible = true;  // the trace device's timings are replaced by the synthetic sitting's
+    p.device_class = GetParam();
+  }
+  for (const auto& [name, terms, truth] :
+       {std::tuple<std::string, std::vector<std::string>, std::map<std::string, double>>{
+            std::string(kFilterRowFit), {"fixed", "taps", "texels", "depth"},
+            {{"fixed", 8e6}, {"taps", 50}, {"texels", 200}, {"depth", 140e3}}}}) {
+    CalibrationSpec spec;
+    spec.terms = terms;
+    spec.run_id = "plan";
+    spec.device_class = GetParam();
+    SyntheticSitting exact;
+    exact.truth_ps = truth;
+    const PlanRecovery e = plan_recovery(plan, spec, exact, 1.10 + 1e-9);
+    ASSERT_TRUE(e.ok) << name << ": " << (e.lines.empty() ? "" : e.lines[0]);
+    EXPECT_EQ(e.fit.provenance, Cost::Provenance::Calibrated) << name << ": " << e.fit.refusal;
+    for (const TermRecovery& t : e.terms) {
+      EXPECT_EQ(t.final_ps, std::uint64_t(std::ceil(t.truth_ps * 1.10 - 1e-9))) << name << " " << t.name;
+      std::printf("calibrate-filter plan %s noise-free %s: ratio %.6f (asserted: exactly ceil(truth x 1.10))\n", name.c_str(),
+                  t.name.c_str(), t.ratio);
+    }
+    std::printf("calibrate-filter plan %s noise-free slack %.4f\n", name.c_str(), e.fit.slack);
+    // The swept depth is the kind's whole domain, radius 0 to 4: 2 to 82 taps a texel, a dispatch.
+    for (const SweptRange& r : e.fit.swept)
+      if (r.name == "depth") EXPECT_TRUE(r.per_dispatch && r.min == filter_taps(0) && r.max == filter_taps(kFilterMaxRadius)) << r.min << " to " << r.max;
+    EXPECT_LE(e.fit.slack, 1.5) << name;
+    std::map<std::string, std::pair<double, double>> worst;  // per term, the least and the largest final ratio
+    std::map<std::string, double> amplification;             // per term, the worst |fitted/truth - 1| / the spread
+    std::size_t provisional = 0;
+    std::mt19937 rng(20261215);
+    std::uniform_real_distribution<double> spread(0.98, 1.02);
+    for (int seed = 0; seed < 16; ++seed) {
+      SyntheticSitting s = exact;
+      s.pass_scale = {spread(rng), spread(rng)};
+      s.empty_offset_ns = seed % 2 ? 1 : -1;
+      const PlanRecovery p = plan_recovery(plan, spec, s, 1.5);
+      std::string lines;
+      for (const std::string& l : p.lines) lines += l + "\n";
+      EXPECT_TRUE(p.ok) << name << " draw " << seed << " (pass scales " << s.pass_scale[0] << ", " << s.pass_scale[1]
+                        << ", empty off " << s.empty_offset_ns << " ns):\n" << lines << p.fit.refusal;
+      for (const TermRecovery& t : p.terms) {
+        auto& [lo, hi] = worst.try_emplace(t.name, t.ratio, t.ratio).first->second;
+        lo = std::min(lo, t.ratio), hi = std::max(hi, t.ratio);
+      }
+      // The targets' relative error: the passes' work off 1, or the bracket's 1 ns against the smallest run.
+      const double spread = std::max({std::fabs(s.pass_scale[0] - 1), std::fabs(s.pass_scale[1] - 1), 1e-6});
+      for (const TermFit& f : p.fit.fit) {
+        const double a = std::fabs(f.fitted_ps / truth.at(f.name) - 1) / spread;
+        amplification[f.name] = std::max(amplification[f.name], a);
+      }
+      if (p.fit.provenance != Cost::Provenance::Calibrated) {
+        ++provisional;
+        std::printf("calibrate-filter plan %s perturbed draw %d provisional: %s\n", name.c_str(), seed, p.fit.refusal.c_str());
+      }
+    }
+    for (const auto& [term, range] : worst)
+      std::printf("calibrate-filter plan %s perturbed %s: final ratio %.6f to %.6f (asserted: 1 to 1.5), amplification %.3f\n",
+                  name.c_str(), term.c_str(), range.first, range.second, amplification[term]);
+    EXPECT_EQ(provisional, 0u) << name;
+    // Scattered within each pass too (each point's work within +-1%): long shapes' intercepts spread past B and do
+    // not qualify; the 80 x 2 shape's carry B, and the plan still passes.
+    std::map<std::string, std::pair<double, double>> scattered;
+    std::set<std::string> qualifying;
+    double slack = 0;
+    for (int seed = 0; seed < 8; ++seed) {
+      SyntheticSitting s = exact;
+      s.pass_scale = {spread(rng), spread(rng)};
+      s.empty_offset_ns = seed % 2 ? 1 : -1;
+      s.point_noise = 0.01;
+      s.seed = std::uint32_t(seed + 1);
+      const PlanRecovery p = plan_recovery(plan, spec, s, 1.5);
+      std::string lines;
+      for (const std::string& l : p.lines) lines += l + "\n";
+      EXPECT_TRUE(p.ok) << name << " scattered draw " << seed << ":\n" << lines << p.fit.refusal;
+      EXPECT_EQ(p.fit.provenance, Cost::Provenance::Calibrated) << name << " scattered draw " << seed << ": " << p.fit.refusal;
+      slack = std::max(slack, p.fit.slack);
+      for (const BracketReading& b : p.fit.intercepts)
+        if (b.qualified) qualifying.insert(b.shape.substr(0, b.shape.rfind('.')));
+      for (const TermRecovery& t : p.terms) {
+        auto& [lo, hi] = scattered.try_emplace(t.name, t.ratio, t.ratio).first->second;
+        lo = std::min(lo, t.ratio), hi = std::max(hi, t.ratio);
+      }
+    }
+    std::string shapes;
+    for (const std::string& q : qualifying) shapes += " " + q;
+    for (const auto& [term, range] : scattered)
+      std::printf("calibrate-filter plan %s scattered %s: final ratio %.6f to %.6f (asserted: 1 to 1.5; qualifying shapes:%s)\n",
+                  name.c_str(), term.c_str(), range.first, range.second, shapes.c_str());
+    EXPECT_TRUE(qualifying.count("grow.80x2")) << shapes;
+    std::printf("calibrate-filter plan %s scattered slack at most %.4f\n", name.c_str(), slack);
+  }
+}
+
+// GraphCost.StampGaps's arm on the trace device (no commit times there): every chain cut into K chunks of one recording,
+// every bracket answered, the stamp-free chain's K chunks inside one bracket; and its lines' fixed form.
+TEST_P(Trace, StampGapsChainsHoldTheirShape) {
+  StampGapsConfig cfg;
+  cfg.short_width = 64, cfg.control_width = 96, cfg.control_rows = 3;
+  ::testing::internal::CaptureStdout();
+  stamp_gaps_arm(ex_, cfg, {});
+  const std::string out = ::testing::internal::GetCapturedStdout();
+  const auto count = [&](const std::string& part) {
+    std::size_t n = 0;
+    for (std::size_t at = out.find(part); at != std::string::npos; at = out.find(part, at + 1)) ++n;
+    return n;
+  };
+  const std::size_t executions = kTimingWarmups + kTimingRepeats;
+  EXPECT_EQ(count("stampgaps chain=short repeat="), executions * (60 + 1)) << out.substr(0, 2000);
+  EXPECT_EQ(count("stampgaps chain=control repeat="), executions * (60 + 1));
+  EXPECT_EQ(count("stampgaps chain=stampfree repeat="), executions * 2);
+  EXPECT_EQ(count(" kind=chunk chunk=57 "), executions * 2);
+  EXPECT_EQ(count(" stamps=120 commits=na "), executions * 2) << "60 dispatches bracketed: 120 stamps, one submission";
+  EXPECT_NE(out.find("stampgaps chain=short repeat=3 warmup=0 index=13 serial="), std::string::npos);
+  EXPECT_NE(out.find(" chunks=58 "), std::string::npos);
+  EXPECT_NE(out.find("not a measurement (the device runs no kernels)"), std::string::npos);
+  std::printf("%s", out.substr(0, out.find('\n', out.find("index=2 ")) + 1).c_str());
+}
+TEST(StampGaps, CommitMappingAndGaps) {
+  EXPECT_EQ(commit_mapping_error(120, 120), "");
+  EXPECT_EQ(commit_mapping_error(120, 121), "");
+  EXPECT_NE(commit_mapping_error(120, 119), "");
+  EXPECT_NE(commit_mapping_error(120, 122), "");
+  // Commit 0 ends with stamp 0; the dispatch opened by stamp 0 is commit 1: idle 2 us after commit 0, span 5 us.
+  const std::vector<std::pair<double, double>> t{{1.0, 1.000010}, {1.000012, 1.000017}, {1.000017, 1.0000171}};
+  CommitGap g = commit_gap(t, 0);
+  EXPECT_EQ(g.idle_ns, std::optional<std::int64_t>(2000));
+  EXPECT_EQ(g.commit_ns, std::optional<std::int64_t>(5000));
+  EXPECT_FALSE(commit_gap(t, 2).idle_ns.has_value()) << "past the submission's commits";
+  const std::vector<std::pair<double, double>> unreported{{1.0, 0.0}, {1.000012, 1.000017}};
+  g = commit_gap(unreported, 0);
+  EXPECT_FALSE(g.idle_ns.has_value()) << "Metal reported no end for the commit before";
+  EXPECT_EQ(g.commit_ns, std::optional<std::int64_t>(5000));
+}
 // What graph-cost's runs arm prints, on the trace device: the elided products against their rings, and a dependency
 // per band where the whole lowering has one per stage.
 TEST_P(Trace, RunFiguresForTheCostArm) {
@@ -180,6 +736,16 @@ TEST_P(Trace, RunStructureRefusesPassesOffTheSchedule) {
   Outcome moved = o;
   moved.runs[0].rects[1].back().band -= 1;
   EXPECT_NE(run_structure(moved, ch, cfg, 200, 150), "") << "the last band's pass taken as the band before's";
+  // A band the time rule lets whole, emitted as two full-width halves: every row covered once, one dispatch too many.
+  Outcome split = o;
+  auto& first = split.runs[0].rects[0];
+  ASSERT_FALSE(first.empty());
+  RunFigure::Rect& r = first.front();
+  ASSERT_GE(r.height, 2u);
+  const RunFigure::Rect lower{r.band, r.x, r.y + r.height / 2, r.width, r.height - r.height / 2};
+  r.height /= 2;
+  first.insert(first.begin() + 1, lower);
+  EXPECT_NE(run_structure(split, ch, cfg, 200, 150), "") << "a band split where the time rule takes it whole";
 }
 // The published chain: the Producer unit's run divides band_bytes by its own stages' row bytes (a binary32 filter and
 // the binary16 shared mad: 24 bytes a pixel), the frame's by its own (two binary32 stages: 32), and its passes count
@@ -287,7 +853,111 @@ TEST_P(Trace, TheWholeJobRuns) {
   for (std::size_t i = 0; i < pooled.size(); ++i) EXPECT_EQ(separate[i].size(), pooled[i].size()) << i;
 }
 
-// The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
+// The per-lifetime fill's runs (register_lifetime), which graph-check compares on a GPU: g.lifetime and its negative
+// control g.lifetime.false each plan, instantiate, record and complete under reuse off, and under reuse with no fill
+// and with each of two fills, the two staging slots sharing one under reuse (the trace device runs no kernel: where
+// the fills land is instance_test's
+// LifetimeLocal.TheLifetimeFillGoesBeforeEachLifetimesFirstWrite).
+TEST_P(Trace, TheLifetimeRunsRunUnderEveryFill) {
+  std::string error;
+  Exec ex = lifetime_exec(ex_, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  for (const bool lie : {false, true}) {
+    std::uint32_t separate = 0;
+    for (const auto& [reuse, fill] : {std::pair{false, 0u}, std::pair{true, 0u}, std::pair{true, 1u}, std::pair{true, 2u}}) {
+      ex.reuse_scratch = reuse;
+      ex.lifetime_fill = fill;
+      const check::Run r = lifetime_run(lie);
+      const Outcome o = execute(ex, r);
+      EXPECT_EQ(o.error, "") << r.name << " reuse " << reuse << " fill " << fill;
+      EXPECT_FALSE(o.captures.empty()) << r.name;
+      // Reuse puts both nodes' staging in one slot, whose two lifetimes each begin with a fill under a fill.
+      if (!reuse) separate = o.own_byte_slots;
+      EXPECT_EQ(o.own_byte_slots + (reuse ? 1 : 0), separate) << r.name << " reuse " << reuse;
+      EXPECT_EQ(o.count("lifetime-fill"), fill ? 2u : 0u) << r.name << " fill " << fill;
+    }
+  }
+}
+
+// GraphCheck.Runs' cut-Write arm on the trace device: its structure (each g.cutstage's stage cut into chunks, the two
+// staging slots shared under reuse, a fill per lifetime) and its runs complete; its bytes are a GPU's.
+TEST_P(Trace, TheCutWriteArmRuns) { cut_write_arm(ex_); }
+
+// GraphCheck.Recycle's arm on the trace device: every gpu_subset() cell of the class plans, instantiates, records and
+// completes recycled and staged, recycling every view of the recycled run in one group in each attempt, and an
+// overflow cell is retried once. The trace device runs no kernel, so the hook writes what a view's resolve writes on a
+// GPU, by the same rule as its record callback (kinds.cpp, register_recycle): into the judged report, the view's
+// `demand` where it exceeds the records of the store bound to that resolve pass, else 0. The bytes are a GPU's.
+RecycleHook recycle_hook(gpu::trace::TraceDevice& td) {
+  return [&td](const Instance& I, std::uint32_t unit, std::uint32_t segment, gpu::Recording& rec, std::uint32_t) {
+    const Unit& u = I.units[unit];
+    for (const JudgedSegment& j : u.judged) {
+      if (j.segment != segment) continue;
+      // The store the work's resolve (its template 1) writes: its template use 0, y10.v1's fifth component.
+      std::uint64_t records = 0;
+      for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+        const PassSite& site = u.passes[p];
+        if (site.kind != PassSite::Kind::Work || site.work != j.work || site.tmpl != 1 || site.uses.empty()) continue;
+        for (std::uint32_t k : site.uses[0])
+          records = u.graph.slots[u.graph.uses[u.graph.passes[p].firstUse + k].slot].bytes / 64;
+      }
+      const std::uint32_t asked = I.works[j.work].nodes.front()->params[1].u;
+      const std::uint32_t demand = asked > records ? asked : 0;
+      for (std::uint32_t r : j.readbacks) {
+        std::span<std::byte> b = td.bytes(rec, r);
+        std::memset(b.data(), 0, b.size());
+        if (b.size() >= 4) std::memcpy(b.data(), &demand, 4);
+      }
+    }
+  };
+}
+TEST_P(Trace, TheRecycleArmRuns) { recycle_arm(ex_, recycle_hook(*td_)); }
+
+// The hook writes what the GPU's resolve writes, so a retry that did not grow the overflowing view's store overflows
+// again, as on a GPU: with the verdicts' demands dropped before each retry (the store stays 256 records for a demand of
+// 356), the cell's run never fits; with them, it fits at its second attempt.
+TEST_P(Trace, AnOverflowWhoseStoreDidNotGrowOverflowsAgain) {
+  std::string error;
+  const Exec ex = recycle_exec(ex_, true, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  for (const recycle::GpuCase& g : recycle::gpu_subset()) {
+    if (g.cell.cls != GetParam() || g.overflow < 0) continue;
+    const Recycled grown = recycle_run(ex, g.cell, g.overflow, recycle_hook(*td_));
+    EXPECT_EQ(grown.error, "") << g.cell.name();
+    EXPECT_EQ(grown.recycling.size(), 2u) << g.cell.name();
+    const Recycled held = recycle_run(ex, g.cell, g.overflow, recycle_hook(*td_), [](std::vector<UnitOutcome>& o) {
+      for (UnitOutcome& u : o)
+        for (SegmentOutcome& s : u) s.verdict.count = 0;
+    });
+    EXPECT_NE(held.error.find("still overflowing"), std::string::npos)
+        << g.cell.name() << ": a retry on the store it overflowed fit (" << held.recycling.size() << " attempts) "
+        << held.error;
+  }
+}
+
+// The arm's negative control: with the recycled run's world declaring nothing, the arm fails, in every attempt of every
+// cell of the class (5 cells, 2 of them retried, on apple_tile; 4, 2 retried, on vulkan_core), by recycling's names and
+// nothing else.
+TEST_P(Trace, TheRecycleArmFailsWhenNothingIsRecycled) {
+  ::testing::TestPartResultArray failures;
+  {
+    ::testing::ScopedFakeTestPartResultReporter reporter(
+        ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &failures);
+    recycle_arm(ex_, recycle_hook(*td_), true);
+  }
+  std::size_t applied = 0, groups = 0;
+  for (int i = 0; i < failures.size(); ++i) {
+    const std::string m = failures.GetTestPartResult(i).message();
+    if (m.find("recycling did not apply") != std::string::npos) ++applied;
+    else if (m.find("recycling's groups") != std::string::npos) ++groups;
+    else ADD_FAILURE() << "another failure than recycling's: " << m;
+  }
+  const std::size_t attempts = GetParam() == gpu::DeviceClass::AppleTile ? 7 : 6;
+  EXPECT_EQ(applied, attempts);
+  EXPECT_EQ(groups, attempts);
+}
+
+// The pointwise kinds alone: nine runs among the acceptance runs// The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
 // each planned, run and captured, g.lerp.u8 and g.over.h16 among them. Their words against the model are a GPU's.
 TEST_P(Trace, ThePointwiseKindsAloneRunAmongTheAcceptanceRuns) {
   std::set<std::string> names;

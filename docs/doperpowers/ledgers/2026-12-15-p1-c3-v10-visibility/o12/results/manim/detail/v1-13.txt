@@ -1,0 +1,2 @@
+case v1-13 REFUSED not-implemented:palladion/timeline/compile.py {'file': 'palladion/timeline/compile.py', 'line': 1030, 'qualname': 'Compiler._f1_cowrites', 'type': 'NotImplementedError', 'code': None} ChangeSpeed at <v1-13>:41 under Manim's frame clock (Scene(frame_clock="manim")): this build does not draw a ChangeSpeed under Manim's frame clock; the release's frames for one depend on its speed profile's float rounding and on the return type of its held animation's rate function.
+clock manim

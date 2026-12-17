@@ -1,0 +1,134 @@
+2026-12-17T03:47:06Z cp-dry start, load 1.45
+admit-cp.py f29735f272c672309b677cb7f01d78953dbe4dc7dbc6404d951564e14a0c8045
+2026-12-17T03:47:09Z dry: cp_dry.py under admit-cp.py, exit 0
+2026-12-17T03:47:10Z dry: cp_dry.py under admit-census.py, exit 0
+dry: admit lines with and without the recorder: 34 34 identical (ids normalised): True differing fields: []
+dry: I2Pos error None plays 1 with carrier 1 counts {'I2': 1} apart {} probes 9 errors {}
+    I2 cp_dry.py:14 FadeOut Square main_wrong True ['fill', 'stroke']
+   play 1 cp_dry.py:14 frames 30 all frames {'equal': False, 'frames': 30, 'first_differs': 0, 'max_diff': 0.8} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      FadeOut -> FadeOut library args [] overlap [] rate smooth default True rev False groups [] carriers [('Square', [], False, 'mobject', ['fill', 'stroke'])]
+   resume 0 Square ['stepped'] channels ['fill', 'stroke'] follows [] constant ['fill', 'stroke'] stays False author True
+   stop suspend_updating cp_dry.py:10 Square ['stepped'] drawn False moved False follows [] w_old None w_new None later False checks 0
+dry: I2NegCleared error None plays 1 with carrier 0 counts {} apart {} probes 1 errors {}
+   resume 0 Square ['stepped'] channels ['fill', 'stroke'] follows [] constant ['fill', 'stroke'] stays False author True
+   stop suspend_updating cp_dry.py:21 Square ['stepped'] drawn False moved False follows [] w_old None w_new None later False checks 0
+   stop clear_updaters cp_dry.py:24 Square [] drawn False moved False follows [] w_old None w_new None later False checks 0
+dry: I2NegNoUpdater error None plays 1 with carrier 0 counts {} apart {} probes 0 errors {}
+dry: I3Pos error None plays 1 with carrier 1 counts {'I3': 1} apart {} probes 8 errors {}
+    I3 cp_dry.py:43 FadeIn Square main_wrong True ['fill', 'stroke']
+   play 1 cp_dry.py:43 frames 1 all frames {'equal': False, 'frames': 1, 'first_differs': 0, 'max_diff': 0.8} first {'equal': False, 'max_diff': 0.8} first stripped {'equal': False, 'max_diff': 0.8}
+      FadeIn -> FadeIn library args [] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['always'], False, 'mobject', ['fill', 'stroke'])]
+dry: I3Neg error None plays 1 with carrier 1 counts {'I3': 1} apart {} probes 8 errors {}
+    I3 cp_dry.py:51 _MethodAnimation Square main_wrong True ['points']
+   play 1 cp_dry.py:51 frames 1 all frames {'equal': False, 'frames': 1, 'first_differs': 0, 'max_diff': 1.0} first {'equal': False, 'max_diff': 1.0} first stripped {'equal': False, 'max_diff': 1.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method VMobject.set_color of S', ['unknown'])] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['always'], False, 'mobject', ['translation']), ('Square', [], False, 'target', ['translation'])]
+dry: I4PosAlways error None plays 1 with carrier 1 counts {} apart {"I2 shape without the suspend/resume history (B7's)": 1} probes 7 errors {}
+   play 1 cp_dry.py:59 frames 30 all frames {'equal': False, 'frames': 30, 'first_differs': 0, 'max_diff': 0.8} first {'equal': False, 'max_diff': 0.8} first stripped {'equal': False, 'max_diff': 0.8}
+      FadeTransform -> FadeTransform library args [] overlap [] rate smooth default True rev False groups [] carriers [('Circle', [], False, 'mobject', ['fill', 'stroke'])]
+dry: I4PosSuspended error None plays 1 with carrier 1 counts {} apart {} probes 9 errors {}
+   play 1 cp_dry.py:68 frames 30 all frames {'equal': True, 'frames': 30, 'first_differs': None, 'max_diff': 0.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      FadeTransform -> FadeTransform library args [] overlap [] rate smooth default True rev False groups [] carriers [('Circle', [], True, 'mobject', ['translation'])]
+   resume 1 Circle [] channels ['points'] follows ['points'] constant [] stays False author False
+   resume 1 Circle ['stepped'] channels ['points'] follows ['points'] constant [] stays True author True
+   stop suspend_updating cp_dry.py:67 Circle ['stepped'] drawn True moved True follows ['points'] w_old ['points'] w_new None later False checks 1
+dry: I4Neg error None plays 1 with carrier 0 counts {} apart {} probes 0 errors {}
+dry: I5Pos error None plays 1 with carrier 1 counts {'I5': 1} apart {} probes 8 errors {}
+    I5 cp_dry.py:84 _MethodAnimation Square main_wrong True ['fill']
+   play 1 cp_dry.py:84 frames 30 all frames {'equal': False, 'frames': 30, 'first_differs': 1, 'max_diff': 0.8} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method VMobject.set_fill of Sq', ['unknown'])] overlap [] rate smooth default True rev False groups [('AnimationGroup', 'linear', True, False)] carriers [('Square', ['stepped'], False, 'mobject', ['fill']), ('Square', [], False, 'target', ['fill'])]
+dry: I5NegSuspended error None plays 1 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:93 frames 30 all frames {'equal': True, 'frames': 30, 'first_differs': None, 'max_diff': 0.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method VMobject.set_fill of Sq', ['unknown'])] overlap [] rate smooth default True rev False groups [('AnimationGroup', 'linear', True, False)] carriers [('Square', ['stepped'], True, 'mobject', ['fill']), ('Square', [], True, 'target', ['fill'])]
+   resume 1 Square ['stepped'] channels ['fill'] follows [] constant ['fill'] stays True author False
+   stop suspend_updating cp_dry.py:92 Square ['stepped'] drawn False moved False follows [] w_old None w_new None later False checks 0
+dry: I5NegFlat error None plays 1 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:101 frames 30 all frames {'equal': False, 'frames': 30, 'first_differs': 0, 'max_diff': 0.8} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method VMobject.set_fill of Sq', ['unknown'])] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['stepped'], False, 'mobject', ['fill']), ('Square', [], False, 'target', ['fill'])]
+dry: C1Pos error None plays 2 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:110 frames 30 all frames {'equal': True, 'frames': 30, 'first_differs': None, 'max_diff': 0.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method VMobject.set_opacity of', ['unknown'])] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['always'], True, 'mobject', ['fill', 'stroke']), ('Square', [], True, 'target', ['fill', 'stroke'])]
+   resume 1 Square ['always'] channels ['fill', 'stroke'] follows [] constant ['fill', 'stroke'] stays True author False
+   stop suspend_updating cp_dry.py:109 Square ['always'] drawn False moved False follows [] w_old None w_new None later False checks 0
+dry: C1PosTracker error None plays 2 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:122 frames 30 all frames {'equal': True, 'frames': 30, 'first_differs': None, 'max_diff': 0.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method ValueTracker.set_value ', ['unknown'])] overlap [] rate smooth default True rev False groups [] carriers [('ValueTracker', ['always'], True, 'mobject', ['translation']), ('ValueTracker', [], True, 'target', ['translation'])]
+   resume 1 ValueTracker ['always'] channels ['points'] follows [] constant ['points'] stays True author False
+   stop suspend_updating cp_dry.py:121 ValueTracker ['always'] drawn False moved False follows [] w_old None w_new None later False checks 0
+dry: C1NegFadeOut error None plays 2 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:132 frames 30 all frames {'equal': False, 'frames': 30, 'first_differs': 0, 'max_diff': 0.8} first {'equal': False, 'max_diff': 0.8} first stripped {'equal': False, 'max_diff': 0.8}
+      FadeOut -> FadeOut library args [] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['always'], False, 'mobject', ['fill', 'stroke'])]
+dry: C1NegCleared error None plays 2 with carrier 0 counts {} apart {} probes 4 errors {}
+   stop clear_updaters cp_dry.py:142 Square ['always'] drawn True moved True follows [] w_old ['fill', 'stroke'] w_new None later False checks 4
+dry: C1NegPlace error None plays 2 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:155 frames 30 all frames {'equal': True, 'frames': 30, 'first_differs': None, 'max_diff': 0.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method _set_hook.<locals>.w of', ['unknown'])] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['always'], True, 'mobject', ['translation']), ('Square', [], True, 'target', ['translation'])]
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method _set_hook.<locals>.w of', ['unknown'])] overlap [] rate smooth default True rev False groups [] carriers []
+   resume 1 Square ['always'] channels ['points'] follows ['points'] constant [] stays True author False
+   stop suspend_updating cp_dry.py:154 Square ['always'] drawn False moved False follows [] w_old None w_new None later False checks 0
+dry: C1Stepped error None plays 2 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:166 frames 30 all frames {'equal': True, 'frames': 30, 'first_differs': None, 'max_diff': 0.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method VMobject.set_opacity of', ['unknown'])] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['stepped'], True, 'mobject', ['fill', 'stroke']), ('Square', [], True, 'target', ['fill', 'stroke'])]
+   resume 1 Square ['stepped'] channels ['fill', 'stroke'] follows [] constant ['fill', 'stroke'] stays True author False
+   stop suspend_updating cp_dry.py:165 Square ['stepped'] drawn False moved False follows [] w_old None w_new None later False checks 0
+dry: C6Pos error None plays 1 with carrier 1 counts {'C6': 1} apart {} probes 8 errors {}
+    C6 cp_dry.py:177 _MethodAnimation Square main_wrong True ['points']
+   play 1 cp_dry.py:177 frames 60 all frames {'equal': True, 'frames': 60, 'first_differs': None, 'max_diff': 0.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method _set_hook.<locals>.w of', ['unknown'])] overlap [] rate smooth default True rev False groups [('Succession', 'linear', True, False)] carriers []
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method _set_hook.<locals>.w of', ['unknown'])] overlap [] rate smooth default True rev False groups [('Succession', 'linear', True, False)] carriers [('Square', ['always'], True, 'mobject', ['translation']), ('Square', [], True, 'target', ['translation'])]
+   resume 1 Square ['always'] channels ['points'] follows ['points'] constant [] stays True author False
+   stop suspend_updating cp_dry.py:176 Square ['always'] drawn False moved False follows [] w_old None w_new None later False checks 0
+dry: C6Neg error None plays 1 with carrier 1 counts {'C6': 1} apart {} probes 8 errors {}
+    C6 cp_dry.py:186 _MethodAnimation Square main_wrong True ['points']
+   play 1 cp_dry.py:186 frames 60 all frames {'equal': True, 'frames': 60, 'first_differs': None, 'max_diff': 0.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method VMobject.set_color of D', ['unknown'])] overlap [] rate smooth default True rev False groups [('Succession', 'linear', True, False)] carriers []
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method _set_hook.<locals>.w of', ['unknown'])] overlap [] rate smooth default True rev False groups [('Succession', 'linear', True, False)] carriers [('Square', ['always'], True, 'mobject', ['translation']), ('Square', [], True, 'target', ['translation'])]
+   resume 1 Square ['always'] channels ['points'] follows ['points'] constant [] stays True author False
+   stop suspend_updating cp_dry.py:185 Square ['always'] drawn False moved False follows [] w_old None w_new None later False checks 0
+dry: G1PosGrowArrow error None plays 1 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:194 frames 15 all frames {'equal': True, 'frames': 15, 'first_differs': None, 'max_diff': 0.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      GrowArrow -> GrowArrow library args [('point', [-0.75, 0.0, 0.0], ['translation', 'shape'])] overlap [] rate smooth default True rev False groups [] carriers [('Arrow', ['always'], False, 'mobject', ['fill', 'stroke'])]
+dry: G1PosFadeTransform error None plays 1 with carrier 1 counts {} apart {"I2 shape without the suspend/resume history (B7's)": 1} probes 7 errors {}
+   play 1 cp_dry.py:203 frames 15 all frames {'equal': False, 'frames': 15, 'first_differs': 0, 'max_diff': 1.0000000000000004} first {'equal': False, 'max_diff': 1.0} first stripped {'equal': False, 'max_diff': 1.0}
+      FadeTransform -> FadeTransform library args [] overlap [] rate smooth default True rev False groups [] carriers [('Circle', [], False, 'mobject', ['translation'])]
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method _set_hook.<locals>.w of', ['unknown'])] overlap [] rate smooth default True rev False groups [] carriers []
+   resume 1 Circle [] channels ['points'] follows ['points'] constant [] stays False author False
+dry: G1PosAuthorClass error None plays 1 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:216 frames 15 all frames {'equal': True, 'frames': 15, 'first_differs': None, 'max_diff': 0.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      Glow -> Animation (an author's subclass of Manim's) author args [] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['always'], False, 'mobject', ['fill'])]
+dry: G1Neg error None plays 1 with carrier 0 counts {} apart {} probes 0 errors {}
+dry: G1NegAuthorCreate error None plays 1 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:234 frames 15 all frames {'equal': False, 'frames': 15, 'first_differs': 0, 'max_diff': 0.8} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      AuthorCreate -> FadeOut author args [] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['always'], False, 'mobject', ['fill', 'stroke'])]
+dry: G2PosReversed error None plays 1 with carrier 1 counts {} apart {} probes 8 errors {}
+   play 1 cp_dry.py:242 frames 1 all frames {'equal': False, 'frames': 1, 'first_differs': 0, 'max_diff': 0.8} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': False, 'max_diff': 0.8}
+      FadeOut -> FadeOut library args [] overlap [] rate smooth default True rev True groups [] carriers [('Square', ['always'], False, 'mobject', ['fill', 'stroke'])]
+dry: G2PosStoppedSuccession error None plays 1 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:250 frames 1 all frames {'equal': True, 'frames': 1, 'first_differs': None, 'max_diff': 5.551115123125783e-17} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method _set_hook.<locals>.w of', ['unknown'])] overlap [] rate smooth default True rev False groups [('Succession', '<lambda>', False, False)] carriers []
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method _set_hook.<locals>.w of', ['unknown'])] overlap [] rate smooth default True rev False groups [('Succession', '<lambda>', False, False)] carriers []
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method VMobject.set_fill of Sq', ['unknown'])] overlap [] rate smooth default True rev False groups [('Succession', '<lambda>', False, False)] carriers [('Square', ['always'], False, 'mobject', ['translation']), ('Square', [], False, 'target', ['translation'])]
+   resume 1 Square ['always'] channels ['points'] follows ['points'] constant [] stays True author False
+dry: G2NegDefault error None plays 1 with carrier 1 counts {} apart {} probes 8 errors {}
+   play 1 cp_dry.py:259 frames 1 all frames {'equal': False, 'frames': 1, 'first_differs': 0, 'max_diff': 0.8} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      FadeOut -> FadeOut library args [] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['always'], False, 'mobject', ['fill', 'stroke'])]
+dry: ConstLiveFill error None plays 2 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:269 frames 15 all frames {'equal': True, 'frames': 15, 'first_differs': None, 'max_diff': 0.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      _MethodAnimation -> _MethodAnimation library args [('methods', '[MethodWithArgs(method=<bound method VMobject.set_fill of Sq', ['unknown'])] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['always'], True, 'mobject', ['fill']), ('Square', [], True, 'target', ['fill'])]
+   resume 1 Square ['always'] channels ['fill'] follows [] constant ['fill'] stays True author False
+   stop suspend_updating cp_dry.py:268 Square ['always'] drawn False moved False follows [] w_old None w_new None later False checks 0
+dry: ConstIndicateBack error None plays 2 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:279 frames 15 all frames {'equal': False, 'frames': 15, 'first_differs': 0, 'max_diff': 1.0} first {'equal': True, 'max_diff': 0.0} first stripped {'equal': True, 'max_diff': 0.0}
+      Indicate -> Indicate library args [] overlap [] rate there_and_back default True rev False groups [] carriers [('Square', ['always'], False, 'mobject', ['fill', 'stroke'])]
+dry: StopOverwritten error None plays 2 with carrier 0 counts {} apart {} probes 3 errors {}
+   stop clear_updaters cp_dry.py:290 Square ['always'] drawn True moved True follows [] w_old ['fill', 'stroke'] w_new ['fill', 'stroke'] later True checks 3
+dry: StopOtherProperty error None plays 2 with carrier 0 counts {} apart {} probes 3 errors {}
+   stop clear_updaters cp_dry.py:303 Square ['always'] drawn True moved False follows [] w_old ['fill', 'stroke'] w_new ['points'] later True checks 3
+dry: StopSuspended error None plays 1 with carrier 0 counts {} apart {} probes 3 errors {}
+   stop suspend_updating cp_dry.py:314 Square ['always'] drawn True moved True follows ['points'] w_old ['points'] w_new None later False checks 3
+dry: FactAuthorQuiet error None plays 1 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:326 frames 15 all frames {'equal': False, 'frames': 15, 'first_differs': 0, 'max_diff': 0.8} first {'equal': False, 'max_diff': 0.8} first stripped {'equal': False, 'max_diff': 0.8}
+      Quiet -> FadeIn author args [] overlap [] rate smooth default True rev False groups [] carriers [('Square', ['always'], False, 'mobject', ['fill', 'stroke'])]
+dry: FactShiftOverTranslation error None plays 1 with carrier 1 counts {} apart {} probes 7 errors {}
+   play 1 cp_dry.py:335 frames 15 all frames {'equal': False, 'frames': 15, 'first_differs': 0, 'max_diff': 1.0} first {'equal': False, 'max_diff': 1.0} first stripped {'equal': False, 'max_diff': 1.0}
+      FadeIn -> FadeIn library args [('shift', [0.0, 1.0, 0.0], ['translation'])] overlap ['translation'] rate smooth default True rev False groups [] carriers [('Square', ['stepped'], False, 'mobject', ['translation'])]
+2026-12-17T03:47:10Z cp-dry end
