@@ -85,9 +85,11 @@ void suite() {
 }
 }
 #include "mesh.h"
+#include "repair.h"
 int main(int argc,char** argv) try {
     if(argc==2 && string(argv[1])=="check") plate::check();
     else if(argc==2 && string(argv[1])=="suite") {plate::suite();mesh();}
+    else if(argc==2 && string(argv[1])=="repair") repair();
     else return 2;
 } catch(const exception& e) {
     cerr<<e.what()<<endl;
