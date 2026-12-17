@@ -1,0 +1,151 @@
+# Does a short 60 Hz result predict a longer 30 Hz revision?
+
+This is a **development stress test** of two intentionally simple forecasts,
+not an independent production holdout. [Inputs](inputs.json) are an untimed
+Linux CPU check of every original and revision at `ff98fed29`:
+4,425 positions per version across the four [targeted shots](../confidence.md).
+[Forecast](forecast.json) was frozen before the first validation on
+2026-12-16 (SHA-256 `ec5c0d69eb615b03045621a894c2f5cb542768432dd2e32c2c61e6eb712f4d8e`).
+Only recap and physics were initially booked. No averaging over missing
+shots. Keep device, timing boundary, codec, one-step setting and 1080p
+master preset fixed. The 60 Hz and 30 Hz clips retain their own authored
+cadences, different content and different lengths. This cannot identify
+an effect of frame rate.
+
+```sh
+tools/env python3 -B -m perf.c11.transfer30
+tools/env python3 -B -m perf.c11.transfer30 "$COLLECTED_SITTING"
+```
+
+The first command reproduces the predictions; the second takes the
+directory from one accepted `revision-collect`, **not** a pending set
+of timings or a component benchmark. The decision is redraw (cache off)
+vs reading and writing the disk cache on both invocations. Four takes
+per policy, each a cold daemon and empty frame cache for the original
+then the edit, clocked through file close. Quality is measured separately.
+
+- **Length:** scale the four vertex_form file times by the ratio of
+  requested positions. An equal-cost-per-position baseline should fail
+  where startup or spacing of expensive pictures differs.
+- **Family and work counts:** transfer from vertex_form for recap,
+  Cross-pollination for physics. No analogues for 3D or mixed work.
+  Scale redraw by consecutive key runs (including the first position).
+  Charge each distinct original at the cached original's time divided
+  by distinct originals. Price each shared hit by subtracting that
+  price for each new edit key from the exemplar's cached edit time,
+  then dividing the remainder by observed prior hits. Assume every
+  shared distinct key hits once. No independent startup term. CPU keys
+  are a predictor, not measurements of cache behavior. The inferred
+  prices bundle overlapping work; they do not isolate I/O costs.
+
+Use mirrored estimates of actual original, edit and **both together**,
+the last reduced from per-take sums. Signed error is (predicted − actual)
+divided by actual. Mean absolute relative error weights the two policies
+equally within each endpoint. Regret charges the measured excess time of
+the forecast's choice. If mirrored differences span zero, leave the winner
+and regret unknown. These intervals show the observed spread, not a
+confidence interval.
+
+## Results, 2026-12-16
+
+**Both forecasts chose redraw on both shots. Neither reliably predicted
+how long it would take.** Both reversed the policy advantage previously
+seen on the short 1080p Cross-pollination example; that earlier
+comparison was a separate sitting on a different physical host. The
+two new comparisons ran alone on a second NVIDIA L4, on one boot with
+the same binary, separate validation and timing per shot. Compare
+policies within each sitting. Do not infer a cadence or device effect.
+
+| Shot | Redraw: first + edit (s) | Cache: first + edit (s) | Extra cache seconds, two mirrored blocks |
+|---|---:|---:|---:|
+| [recap](recap.json) | 5.747 + 5.334 | 8.320 + 7.695 | 4.912–4.956 |
+| [physics](physics.json) | 10.137 + 9.553 | 14.273 + 13.766 | 7.994–8.704 |
+
+| Shot, policy | Actual both (s) | Length (s, error) | Family and counts (s, error) |
+|---|---:|---:|---:|
+| recap, redraw | 11.08 | 10.99 (−0.8%) | 6.35 (−42.7%) |
+| recap, cache | 16.01 | 20.30 (+26.8%) | 11.69 (−27.0%) |
+| physics, redraw | 19.69 | 8.48 (−56.9%) | 73.37 (+272.6%) |
+| physics, cache | 28.04 | 15.66 (−44.1%) | 81.99 (+192.4%) |
+
+Length got the **order** of the shots wrong. Physics is shorter but
+requires 1,103 new draws per redraw file vs 776 for recap. The
+count-based forecast got that order right but transferred a much too
+high price per draw from another illustration. Choosing redraw always
+would also have lost zero seconds on these two shots. This is not
+evidence that either predictor has learned a general decision rule.
+
+All 450 and 116 eligible prior keys hit respectively. The cache path
+still read back 758 + 308 pictures on recap and 1,041 + 925 on physics,
+8.84 and 16.31 GB respectively vs zero cache readback on redraw. This
+does not isolate the cost of readback. One extra uncached original each
+took 5.80 and 9.55 s through file close but **34.48 and 39.17 s through
+verification**. Do not add the nested stage clocks or infer a tail
+distribution from one probe.
+
+## Did the files change?
+
+For each version, all eight timed files matched the validation clip
+byte for byte, as did the additional original probe. The [recap](recap.frames.json.gz)
+and [physics](physics.frames.json.gz) series retain the per-position
+K4 measurements (`first`, `edit`) against each version's own pre-encode
+NV12. All 70 and 54 comparison windows respectively passed; the
+overlapping boundary picture is counted once. These are codec errors,
+not fidelity to an independent rendering reference.
+
+- Recap: in each version, 673 adjacent source pairs were identical,
+  ten more than the renderer's 663 reused positions. Decoded luma changed
+  on 664. Original median held change was 0.0051 code values RMS, maximum
+  0.6664 at position 1,140 (zero-based). Its eight largest held changes
+  all fall on multiples of 60. This suggests checking two-second encoder
+  boundaries; it does not establish frame type or visible flicker.
+- Physics: all seven holds changed on decode in both versions. The worst
+  held luma change was at position 600: 0.8172 original, 0.8242 edit.
+
+Run `python3 -m pytest perf/c11/test_screen30.py` in the test environment
+to recompute the scores from the eight takes and check the plane and
+temporal summaries. The extracts preserve run IDs and hashes, not the
+original videos or the full gate records; they cannot recertify isolation
+or rerun the decoder.
+
+The first two shots plus the [prior campaign](../confidence.md) covered
+99.7 of 770.4 development seconds (12.9%) from four math and illustration
+originals. The [native 3D follow-up](#native-3d-follow-up-cube_shell)
+extends that coverage. Mixed delivery remains unmeasured here, as does
+independent production performance.
+
+## Native 3D follow-up: cube_shell
+
+The [transparent relight](cube_shell.json) adds a fifth original and a
+fifth origin group to the two campaigns: 105.7 of 770.4 development
+seconds (13.7%). It is a six-second native 3D example, not a distribution
+of 3D productions. The single-step 1080p30 protocol is unchanged. Its
+only forecast was length: there was no 3D exemplar to transfer from.
+
+| Policy | Original (s) | Edit (s) | Both (s) | Predicted both (s) | Error |
+|---|---:|---:|---:|---:|---:|
+| Redraw | 1.343 | 0.923 | 2.266 | 1.375 | −39.3% |
+| Write-cache | 1.751 | 1.342 | 3.094 | 2.540 | −17.9% |
+
+Redraw won by 0.739–0.916 seconds across the mirror pairs. The cache
+hit its only shared key and read back 121 + 120 frames. A short shot
+also has little room to amortize launch and first-use costs; the
+comparison does not isolate them. An additional uncached original took
+1.334 s to close, 5.259 s through verification.
+
+**Zero CPU frame bytes does not mean zero synchronization.** The probe
+reported zero CPU frame bytes and 124 host visibility barriers alongside
+121 rendered positions. At `8a9ec6b5f`, the [encode job](../../../cpp/daemon/jobs/src/jobs.cpp)
+takes a device counter delta. [Vulkan](../../../cpp/rhi/src/vulkan/device_vk.cpp)
+counts visibility for host-readable writes at submission, including
+[Tier 1](../../../cpp/render/tier1/src/tier1.cpp) build and resolve
+counter readbacks. Neither 124 stalls nor three retries follows from
+that delta. Attributing time would require retry counts and measured waits.
+
+All timed files and the additional probe matched their validation files
+byte for byte. All ten [K4 windows](cube_shell.frames.json.gz) passed.
+In both versions every one of 59 held NV12 transitions changed decoded
+luma. The maximum held change was only 0.1662 code values RMS in each;
+the largest single-sample luma error anywhere rose from 27 to 33 at
+position 123. A per-frame extremum and a whole-plane temporal error
+answer different questions.

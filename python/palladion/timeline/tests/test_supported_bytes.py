@@ -50,7 +50,11 @@ TRUNK = {
     "linux": {
         "foundation_seams": "ed5468fcff24345bb4419bf1ba50cf7ed66ed7ebd269c8c6027ae7fd62f09ddb",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above TRUNK)
-        "vertex_form": "b2a09bec2169d94579d76528236652fca1c486ed0ca09f116dad0c94b4801dfb",
+        # moved by the freeze's hold of a path's following points (#495): two released identity warps
+        # over `stretch_in`, on `drop` and `tangent`, held as the FadeIn starts beside `rider`, whose
+        # place was held already; retaken on the thirty-third landing's tree, which also carries #472's
+        # Computer Modern outlines
+        "vertex_form": "3c9f14aa8ec33b03a70b5dec318520b237f9a0a49a9a36d1b5566d1d9cd643e3",
         "circle_area": "2d1c6ed42ef36e6dc768e4a698d45e80802589828acda9b6c745f52c9cd2fbde",
         "camera_pixels": "675fc99d8a9eef1dc9a8458fcfac33976f60bc3bb627c86d77c78c8ca31971a6",
     },
@@ -67,7 +71,7 @@ MODEL = {
     "linux": {
         "foundation_seams": "ed5468fcff24345bb4419bf1ba50cf7ed66ed7ebd269c8c6027ae7fd62f09ddb",
         "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
-        "vertex_form": "5750140076697918481dd5124cf182e033f0c7d709f8dd3db41056c9536adae4",
+        "vertex_form": "74d3d70995c675b41d1be6e7ca42410bce6c187335136a8f9ce50c94bb7ad20f",  # moved as TRUNK's
         "circle_area": "db4a837f762e2a309b07a7ba609de08a41e5234e5ad6d4eed8fe86ad5e09ccf8",
         "camera_pixels": "d304086212fb9911dfbddff5f170fc0e423177f921463e61e104db6c5db48832",
     },
