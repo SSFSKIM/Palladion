@@ -343,6 +343,7 @@ int track(int variant) {
 int main(int argc,char**argv){
     if(argc!=2)return 2;
     string cmd=argv[1];
+    if(cmd=="circle"||cmd=="mismatch")return glass::turn::compare(cmd=="mismatch");
     if(cmd=="rotation")return glass::turn::test();
     if(cmd=="beam"||cmd=="frozen")return glass::beams(cmd=="frozen");
     if(cmd=="ghost"||cmd=="miss")return glass::ghost(cmd=="miss");

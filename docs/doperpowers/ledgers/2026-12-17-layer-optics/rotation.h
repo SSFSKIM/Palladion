@@ -40,6 +40,7 @@ struct Split {
     }
     void sort(){for(int i=1;i<n;i++)for(int j=i;j>0&&times[j]<times[j-1];j--)swap(times[j],times[j-1]);}
 };
+#include "disk.h"
 struct Sample {V p,d;double w;};
 using Bundle=array<Sample,3>;
 struct Work {
@@ -52,6 +53,8 @@ struct Sweep {
     double cutoff;
     double mid=0,scale=0;
     Work work;
+    bool quartic=false;
+    DiskWork disk;
     array<double,N> z{};
     bool valid=true;
     Sweep(const Input& r,bool line,double bound):in(r),linear(line),cutoff(bound) {
@@ -100,6 +103,7 @@ struct Sweep {
             for(int side:{-1,1})root([&](int j){return f(j)+side*radius;});
         };
         auto circle=[&](double a,double b,double r){
+            if(quartic){circles(split,x,y,a,b,r,disk);return;}
             root([&](int j){return sq(pass[j].p.x-a)+sq(pass[j].p.y-b)-r*r;});
         };
         root([&](int j){return pass[j].p.x-wall;});
@@ -210,4 +214,5 @@ int test() {
     }
     return 0;
 }
+#include "compare.h"
 } // namespace turn

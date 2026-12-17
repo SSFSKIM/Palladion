@@ -248,3 +248,35 @@ point check still uses a cutoff; it is not a better oracle by definition.
 This is a continuous integral for the model, **not** the enumerated
 shutter of the renderer. A rotating camera during exposure breaks
 the constant-direction assumption.
+
+## During-exposure rotation
+
+A change of camera direction breaks affine intersection motion; a
+change of plate orientation also breaks constant angular transport.
+[Rotation probe](rotation.h): use a 0.035 or 0.15 rad yaw sweep alongside
+the translation, add a .004 slope sweep to the middle plate and keep the
+thin moving source and shifted marking. 18 consecutive positions ×
+three fixed site indices (1,7,12). All motion is prescribed, and no
+product integrates a reconstructed pixel or an engine shutter.
+
+For each interface **sequence**, propagate two or three knot rays over
+a shutter subinterval, even if an earlier marking would have blocked
+one of them. Interpolate the **signed distances to events** (squared
+distance minus radius squared for disks) with linear or quadratic
+polynomials and solve the transition times. Split there, classify
+interior points against the interpolated ray position and integrate a
+polynomial for Fresnel throughput on the surviving time intervals.
+This is not guaranteed to catch all topology changes: the classification
+and fitted disk equation need not agree, extrapolated knots can leave
+the model, and orientation changes large enough to introduce TIR or
+reverse axial order invalidate the probe. The small-slope study is
+not a prescription for clamping angles or shipping a fallback.
+
+The reference is a 16-piece quadratic sweep without throughput cuts.
+Compare to eight pieces, also without cuts, and on site 7 to an
+independent 8,191-midpoint world Snell traversal using the 1e−7
+throughput cutoff. All other methods (including the 8 and 64 point
+arms) have that same cutoff. For a bundle, stop only when **all**
+knot weights are below it. Unlike the fixed-normal case, a knot-only
+test does not bound the interior. All approximations need distinct
+numerical identities.
