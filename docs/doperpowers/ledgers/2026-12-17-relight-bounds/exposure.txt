@@ -1,0 +1,35 @@
+capture 51 visible 4413 faces 2009775 refs 316166 hits 229615
+knownMid linearR/codeR 0.3000488281/151.3872336 0.1500244141/119.1900457 0.07501220703/87.35445024
+knownClipped linearR/codeR 1707/250.5718143 853.5/250.5718143 426.75/250.5718143
+display linearR/codeR 0.1800537109/117.6621823 0.1800537109/117.6621823 0.1800537109/117.6621823
+emitterSupport 69 other 4344 solve cosines 459230 lit 415737 folds 3169235 pixelRenders 44367
+linear n 3 -1:-1:-1:-1:-1 0:0:0:0:0 1:1:1:1:1
+bytes n 3 -1:-1:-1:-1:-1 0:0:0:0:0 1:1:1:1:1
+knownSphere n 1 0:0:0:0:0
+knownSky n 1 0:0:0:0:0
+knownCamera n 1 0:0:0:0:0
+knownSphereMasked n 3 -1:-1:-1:-1:0 0:0:0:0:0 1:1:1:1:0
+linearSphereMasked n 3 -1:-1:-1:-1:0 0:0:0:0:0 1:1:1:1:0
+displayPatch n 3 -1:-1:-1:-1:-1 0:0:0:0:0 1:1:1:1:1
+midPatch n 1 0:0:0:0:0
+saturatedPatch n 3 -1:-1:-1:-1:-1 0:0:0:0:0 1:1:1:1:1
+original support 69 nominalUniformDiff 0 nominalHalfDiff 0 verify cosines 459230 lit 415737 folds 2213162 pixelRenders 30891
+scaleAll linearDiff 0 pixelDiff 0 peak 0 RMS 0
+lockEV linearDiff 4413 pixelDiff 4413 peak 35.04989213 RMS 30.12427242
+scaleDirectOnly linearDiff 4413 pixelDiff 4413 peak 27.93350546 RMS 7.1421183
+fixSphere linearDiff 69 pixelDiff 69 peak 26.34196634 RMS 2.280153339
+nominalEV linearDiff 0 pixelDiff 0 peak 0 RMS 0
+capture 171 visible 4312 faces 2018589 refs 303863 hits 224822
+held support 24 nominalUniformDiff 0 nominalHalfDiff 0 verify cosines 449644 lit 199808 folds 2127041 pixelRenders 30184
+scaleAll linearDiff 0 pixelDiff 0 peak 0 RMS 0
+lockEV linearDiff 4312 pixelDiff 4312 peak 33.97669301 RMS 30.84426491
+scaleDirectOnly linearDiff 4312 pixelDiff 4311 peak 31.41281988 RMS 9.807355355
+fixSphere linearDiff 24 pixelDiff 24 peak 24.64847316 RMS 1.078369766
+nominalEV linearDiff 0 pixelDiff 0 peak 0 RMS 0
+unanchored
+reverse n 3 locked 0 pixels 0 gt1 0 width 0 cosines 449644 lit 199808 folds 911589 pixelRenders 12936
+reverse n 3 locked 1 pixels 4312 gt1 4312 width 65.76860337 cosines 449644 lit 199808 folds 911589 pixelRenders 12936
+knownSphere
+reverse n 1 locked 0 pixels 0 gt1 0 width 0 cosines 449644 lit 199808 folds 303863 pixelRenders 4312
+knownSphereMasked
+reverse n 3 locked 0 pixels 24 gt1 24 width 52.624593 cosines 449644 lit 199808 folds 911589 pixelRenders 12936
