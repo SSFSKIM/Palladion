@@ -8,10 +8,61 @@ Keep the current index pull as the whole-draw fallback, including where
 a proof is absent, the residency request does not fit, or the native
 index limit does not admit the template.
 
-Private [CPU probe](rows.cpp) a8b918abb, not yet run.
+Private [CPU probe](rows.cpp), [Linux observations](observed.txt)
+at a8b918abb. The whole template had the same invocation counts as
+the ideal dynamic index source in every reuse model on eligible poses.
 From the root of an authorized Linux checkout:
 `bash docs/doperpowers/ledgers/2026-12-17-index-rows/run.sh`.
 No GPU timing, engine, package build, native parity or production edit.
+
+## Result and recommendation for N4
+
+Compare **whole static vs pull** on a single certified grid first.
+Do not add a general solver just for these two examples. The model
+admits every pose of the authored ripple (0/4,320 whole-draw fallbacks;
+0/540 for openings) and the one bowl (0/1), not arbitrary expression
+graphs. No surface draws in vertex_form. These are rates in a
+formula-specific CPU model; a verified-package recognizer and a
+backend-specific admission proof do not yet exist. Do not let an
+optimization change evaluator identity, live reads or array outputs.
+
+Per pose unless noted. Within each pair: **whole / row**. Perfect
+counts each referenced vertex once per instance.
+
+| grid | resident index B | pull calls | perfect | batch 32 | LRU32 |
+|---|---:|---:|---:|---:|---:|
+| ripple | 143,640 / 1,512 | 35,910 | 6,144 / 12,160 | 12,898 / 12,730 | 12,160 / 12,160 |
+| bowl | 36,504 / 936 | 9,126 | 1,600 / 3,120 | 3,306 / 3,276 | 3,120 / 3,120 |
+| reversed open | 100,224 / 1,728 | 25,056 | 4,307 / 8,468 | 8,932 / 8,932 | 8,468 / 8,468 |
+
+One pinned row saves 142,128 B on the ripple but repeats 6,016
+boundary vertices under perfect sharing, since 95 instances each use
+two rows. Small batches sometimes favor a row because their boundaries
+restart with the row, eliminating batches spanning two distant strips.
+LRU32 has already evicted the start by the next row. Row-local IDs
+without reconstruction would differ on 11,844 of 11,970 ripple
+triangles. The whole form avoids that question. Both still write
+143,640 B of I per leaf step. At 32 triangles per batch the whole
+form reads a modeled 309,552 B of A per view vs 861,840 B for pull;
+all three index sources, including dynamic, still supply 35,910
+indices to the draw. Reusing the template does not make those reads
+free. Actual layout, scheduling, cold acquisition and rendering cost
+decide a native pair.
+
+All 4,320 ripple steps closed V. The 414,720 normal fallbacks (96
+per pose at the pole) cost no position refusals. The reversed open
+control had 59 normal fallbacks and no V closure. All admitted triples
+matched exactly. The moving hole fell back **40/40** including its
+finite opening at time zero, correctly: 51,834 bad positions, 101,712
+dropped triangles and 1,872 changed triangle occurrences vs repeating
+the opening I in each batch. Dynamic indexed would need 317,720
+batch-32 calls over all 40 poses vs 1,048,320 for pull. The universally
+safe indirect template needs 873,600 and still reads I. For that case
+prefer a future dynamic source over a second indirection. In each
+orientation of the exhaustive grid test, 511/512 masks invalidated
+the regular template; the alternate degeneracy changed 3,328 dropped
+triples. There were 20 distinct corner response functions for four
+cells, consistent with the five-per-cell lower bound below.
 
 ## What needs proof
 

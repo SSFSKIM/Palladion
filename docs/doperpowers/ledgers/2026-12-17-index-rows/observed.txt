@@ -1,0 +1,30 @@
+a8b918abb87377affa4f20ecf9aff804fa640042
+free_KiB=196256444 available_KiB=27624384 load=12.09
+free_KiB=196256368 available_KiB=26905380 load=12.09
+masks reversed 0 refused 511 exactClasses 20 alternateDropsDifferent 3328
+masks reversed 1 refused 511 exactClasses 20 alternateDropsDifferent 3328
+expr_surface poses 4320 fallback 0 invalid 0 drops 0 staleTriangles 0 seamV 4320 normalFallback 414720
+wholeB 143640 rowB 1512 instances 95 resetIds 11844 boundaryVS 6016
+staticWhole corners 35910 distinct 6144 batch16 13634 batch32 12898 batch128 12158 lru32 12160
+staticRow corners 35910 distinct 12160 batch16 13490 batch32 12730 batch128 12160 lru32 12160
+indirectRow corners 35910 distinct 29925 batch16 29925 batch32 29925 batch128 29925 lru32 29925
+dynamicOnce corners 35910 distinct 6144 batch16 13634 batch32 12898 batch128 12158 lru32 12160
+foundation_seams poses 1 fallback 0 invalid 0 drops 0 staleTriangles 0 seamV 0 normalFallback 0
+wholeB 36504 rowB 936 instances 39 resetIds 2964 boundaryVS 1520
+staticWhole corners 9126 distinct 1600 batch16 3492 batch32 3306 batch128 2543 lru32 3120
+staticRow corners 9126 distinct 3120 batch16 3432 batch32 3276 batch128 3120 lru32 3120
+indirectRow corners 9126 distinct 7605 batch16 7605 batch32 7605 batch128 7605 lru32 7605
+dynamicOnce corners 9126 distinct 1600 batch16 3492 batch32 3306 batch128 2543 lru32 3120
+reversed poses 1 fallback 0 invalid 0 drops 0 staleTriangles 0 seamV 0 normalFallback 59
+wholeB 100224 rowB 1728 instances 58 resetIds 8208 boundaryVS 4161
+staticWhole corners 25056 distinct 4307 batch16 9396 batch32 8932 batch128 8584 lru32 8468
+staticRow corners 25056 distinct 8468 batch16 9396 batch32 8932 batch128 8584 lru32 8468
+indirectRow corners 25056 distinct 20880 batch16 20880 batch32 20880 batch128 20880 lru32 20880
+dynamicOnce corners 25056 distinct 4307 batch16 9396 batch32 8932 batch128 8584 lru32 8468
+hole poses 40 fallback 40 invalid 51834 drops 101712 staleTriangles 1872 seamV 40 normalFallback 51887
+wholeB 104832 rowB 2016 instances 52 resetIds 8568 boundaryVS 4335
+staticWhole corners 26208 distinct 4505 batch16 9880 batch32 9360 batch128 8970 lru32 8840
+staticRow corners 26208 distinct 8840 batch16 9880 batch32 9360 batch128 8944 lru32 8840
+indirectRow corners 26208 distinct 21840 batch16 21840 batch32 21840 batch128 21840 lru32 21840
+dynamicAll corners 1048320 distinct 179222 batch16 332696 batch32 317720 batch128 306472 lru32 302744
+OK
