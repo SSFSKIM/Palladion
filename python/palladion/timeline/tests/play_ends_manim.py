@@ -189,6 +189,9 @@ CASES = {
                                          lambda: s.play(s.g.animate.scale(0.72).move_to([0, 2.35, 0]))],
     # a point read at the line is a constant, not an operand
     "apart_constant_point": lambda s: [[s.a.animate.move_to(s.c.get_center()), s.b.animate.shift(M.UP)]],
+    # a move along a path beside another animation that touches neither the mover nor the path (main's behaviour,
+    # C3's class 4); "move_along_moving_path" is the refused twin, its path moved by the other animation
+    "apart_move_along_path": lambda s: [[M.MoveAlongPath(s.dot, s.path), M.Create(s.c)]],
     # not apart: a mobject operand, a nested family, a leaf off the list, an end not proved
     "together_operand": lambda s: [[s.a.animate.shift(M.RIGHT), s.b.animate.next_to(s.a, M.UP)]],
     "together_mobject_operand": lambda s: [[s.a.animate.move_to(s.c), s.c.animate.shift(M.UP)]],

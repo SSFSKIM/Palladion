@@ -168,8 +168,9 @@ def _beside() -> frozenset:
     "grow_from_edge", "grow_arrow"), ShowPassingFlash ("apart_flash_fade_out"). TransformFromCopy
     (C3's ruling of 2026-12-17) at its partial end, its source counted with its target
     ("tfc_beside_fade_in", "tfc_beside_write"). Off it: the morphs that leave their source
-    wearing a target (ReplacementTransform, FadeTransform), a move along a path (its path),
-    ShowIncreasingSubsets (a partial end), and `Do`."""
+    wearing a target (ReplacementTransform, FadeTransform), ShowIncreasingSubsets (a partial
+    end), and `Do`. A move along a path stands apart in `ScriptState._apart` with its path counted
+    in its family (C3's class 4, "apart_move_along_path"; "move_along_moving_path" refused)."""
     from palladion.animation.creation import Create, DrawBorderThenFill, Write
     from palladion.animation.fading import FadeIn, FadeOut
     from palladion.animation.growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint, SpinInFromNothing
@@ -270,7 +271,7 @@ def _operands_of(values) -> list:
     return out
 
 
-_CONSTANT = ("Or give it the point it reads, read at this line, instead of the object (`.move_to(c.get_center())`, "
+_CONSTANT = ("Or pass the point it reads, taken at this line, instead of the object (`.move_to(c.get_center())`, "
              "`.next_to(c.get_top(), UP)`): a point read here is a constant, the state Manim's play reads when it builds "
              "its target at this line, so the play stands apart and answers. ")
 _EARLIER = ("This is a read of state an earlier play left unknown: make that play's end known (a read right after it "
@@ -442,7 +443,7 @@ class ScriptState:
         reads, so each ends as it would alone (play_ends_manim.json["apart_moves"],
         ["apart_fade_ins"], ["apart_reveals"], ["apart_indications"], ["apart_turns_and_paint"],
         ["apart_fade_out_grow"], ["apart_succession"], ["apart_flash_fade_out"],
-        ["apart_owner_edit_after"], ["apart_constant_point"], ["siblings_in_one_owner"],
+        ["apart_owner_edit_after"], ["apart_constant_point"], ["apart_move_along_path"], ["siblings_in_one_owner"],
         ["tfc_beside_fade_in"], ["tfc_beside_write"]): each leaf
         is then carried out as alone, so what it leaves visible (a fade's clean-up, a flash's
         remover) is its own end's. A point read at the script's line (`move_to(c.get_center())`)
@@ -452,6 +453,7 @@ class ScriptState:
         "tfc_source_faded_in", "tfc_source_written" and the other plays of several."""
         from palladion.mobject.membership import reachable
 
+        from palladion.animation.movement import MoveAlongPath
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import TransformFromCopy
         from palladion.morph.transform import ReplacementTransform
@@ -462,18 +464,20 @@ class ScriptState:
             item, d = leaf.item, leaf.decision
             name = _written(item)
             copies = type(item) is TransformFromCopy  # its target's points stay refused (a partial end)
+            along = type(item) is MoveAlongPath  # its path is read at its finish: counted with its mover
             if type(item) in (ReplacementTransform, FadeTransform, FadeTransformPieces):
                 return (f"the {name} is a replacement beside other animations (it leaves its source wearing another "
                         "object's state, whose end this build follows only where it plays alone)", "")
-            if type(item) not in beside:
+            if type(item) not in beside and not along:
                 return f"the {name} is not among the animations whose end this build knows beside others", ""
             if d.kind not in (_NOOP, _EDIT) and not (copies and d.kind == _PARTIAL):
                 return (f"the {name} {d.why}" if d.why else f"the {name}'s end is not known here"), ""
-            if d.kind == _EDIT and d.operands:
-                return (f"the {name} is given an object, {d.operands[0]!r}, whose state another animation of the play "
-                        "may write as it reads it (an animation with an object operand)", _CONSTANT)
+            if d.kind == _EDIT and d.operands and not along:
+                return (f"the {name} is given an object, {d.operands[0]!r}, whose state it reads when the play builds "
+                        "its target, while another animation of the same play may change that object (an animation "
+                        "with an object operand)", _CONSTANT)
             try:
-                touched = _touched(item) + ([item.mobject] if copies else [])  # the source it copies at its start
+                touched = _touched(item) + ([item.mobject] if copies else []) + ([item.path] if along else [])
                 family = {id(x) for x in reachable(touched)}
             except ValueError:
                 return f"the {name}'s objects are not known here", ""
@@ -808,7 +812,7 @@ class ScriptState:
             mark = self.unknown.get(id(x))
             if mark is not None:
                 return (f"an earlier play left unknown (the {_written(mark.item)} at "
-                        f"{_where(getattr(mark.item, 'site', None))}), so its end is not known here either")
+                        f"{_where(getattr(mark.item, 'site', None))}), and its end is not known here either")
         return ""
 
     def _marked(self, h) -> bool:

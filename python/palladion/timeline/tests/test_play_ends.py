@@ -191,6 +191,7 @@ CASES = {
                                             lambda: setattr(o, "g", T.VGroup(o.a, o.b)),
                                             lambda: s.play(o.g.animate.scale(0.72).move_to([0, 2.35, 0]))],
     "apart_constant_point": lambda s, o: [[o.a.animate.move_to(o.c.get_center()), o.b.animate.shift(T.UP)]],
+    "apart_move_along_path": lambda s, o: [[T.MoveAlongPath(o.dot, o.path), T.Create(o.c)]],
     "together_operand": lambda s, o: [[o.a.animate.shift(T.RIGHT), o.b.animate.next_to(o.a, T.UP)]],
     "together_mobject_operand": lambda s, o: [[o.a.animate.move_to(o.c), o.c.animate.shift(T.UP)]],
     "together_nested": lambda s, o: [[o.a.animate.shift(T.RIGHT), T.FadeIn(T.VGroup(o.a, o.b), shift=T.UP)]],
@@ -595,5 +596,103 @@ def test_each_live_form_a_refusal_offers_builds(pld_ir, name):
     with pytest.raises(DiagnosticError) as e:
         getattr(sq, name)(*args) if name not in plain_reads.PROPERTIES else getattr(sq, name)
     assert f".live.{script_state._read(name)}`" in str(e.value), str(e.value)
+    r = pld_ir.build(s)
+    assert r.returncode == 0, r.stderr
+
+
+# -- the refusals of the classes a play of several animations leaves to the boundary-execution
+# design (C3's ruling of 2026-12-17: classes 2, 3, 5 and 6 stay refused, each by its own name and
+# fix line), and each fix as worded building and answering.
+
+def _refusal(read) -> str:
+    with pytest.raises(DiagnosticError) as e:
+        read()
+    assert e.value.code == "PLAY_READ_UNKNOWN", e.value.code
+    return str(e.value)
+
+
+def _end_frame(pld_ir, scene, name: str) -> int:
+    r = pld_ir.build(scene, name)
+    assert r.returncode == 0, r.stderr
+    return max(end for _label, _start, end in pld_ir.spans(name))
+
+
+def test_class_2_a_replacement_beside_others_is_refused_and_separate_plays_answer_later(pld_ir):
+    """`s.play(ReplacementTransform(b, c), FadeIn(a))`, then a read of `a`: refused as a
+    replacement beside others, naming separate plays and that the timing changes. The fix as
+    worded answers, and the second animation then begins where the first ends: the scene is
+    one play longer."""
+    s = Scene(fps=10)
+    a, b, c = P.Square().shift(P.LEFT), P.Circle(radius=0.5), P.Triangle().shift(2 * P.DOWN)
+    s.add(a, b)
+    s.play(P.ReplacementTransform(b, c), P.FadeIn(a))
+    said = _refusal(a.get_center)
+    assert "the ReplacementTransform is a replacement beside other animations" in said, said
+    assert "separate s.play calls" in said and "changes the timing" in said, said
+    together = _end_frame(pld_ir, s, "together")
+    s2 = Scene(fps=10)
+    a2, b2, c2 = P.Square().shift(P.LEFT), P.Circle(radius=0.5), P.Triangle().shift(2 * P.DOWN)
+    s2.add(a2, b2)
+    s2.play(P.ReplacementTransform(b2, c2))
+    s2.play(P.FadeIn(a2))
+    assert _close(a2.get_center(), (-1.0, 0.0, 0.0))
+    assert _end_frame(pld_ir, s2, "apart") == together + 10  # one more one-second play at 10 fps
+
+
+def test_class_3_an_object_operand_is_refused_and_the_point_it_reads_answers(pld_ir):
+    """`s.play(a.animate.next_to(b, UP), FadeIn(c))`, then a read of `a`: refused as an
+    animation with an object operand, naming the point form. The point form as worded
+    (`.next_to(b.get_top(), UP)`) stands apart, answers and builds."""
+    s = Scene(fps=10)
+    a, b, c = P.Square(), P.Circle(radius=0.5).shift(2 * P.RIGHT), P.Triangle().shift(2 * P.DOWN)
+    s.add(a, b, c)
+    s.play(a.animate.next_to(b, P.UP), P.FadeIn(c))
+    said = _refusal(a.get_center)
+    assert "is given an object, <Circle>" in said and "an animation with an object operand" in said, said
+    assert "Or pass the point it reads, taken at this line" in said, said
+    s2 = Scene(fps=10)
+    a2, b2, c2 = P.Square(), P.Circle(radius=0.5).shift(2 * P.RIGHT), P.Triangle().shift(2 * P.DOWN)
+    s2.add(a2, b2, c2)
+    s2.play(a2.animate.next_to(b2.get_top(), P.UP), P.FadeIn(c2))
+    assert _close(a2.get_center(), (2.0, 1.75, 0.0))
+    r = pld_ir.build(s2)
+    assert r.returncode == 0, r.stderr
+
+
+def test_class_5_a_read_of_state_an_earlier_play_left_unknown_answers_once_that_end_is_known(pld_ir):
+    """A move under a varying rate leaves `a` unknown; a group holding it then moved leaves
+    `b` unknown too: refused, naming the earlier play. With the earlier play's end made known
+    (its default rate), the same read answers and the scene builds."""
+    s = Scene(fps=10)
+    a, b = P.Square(), P.Circle(radius=0.5).shift(2 * P.RIGHT)
+    s.add(a, b)
+    s.play(a.animate(rate_func=lambda t: 0.5 * t).shift(P.RIGHT))
+    s.play(P.VGroup(a, b).animate.shift(P.UP))
+    said = _refusal(b.get_center)
+    assert "holds an object an earlier play left unknown" in said and "and its end is not known here either" in said
+    assert "make that play's end known" in said and "boundary-execution design" in said, said
+    s2 = Scene(fps=10)
+    a2, b2 = P.Square(), P.Circle(radius=0.5).shift(2 * P.RIGHT)
+    s2.add(a2, b2)
+    s2.play(a2.animate.shift(P.RIGHT))
+    s2.play(P.VGroup(a2, b2).animate.shift(P.UP))
+    assert _close(b2.get_center(), (2.0, 1.0, 0.0)) and _close(a2.get_center(), (1.0, 1.0, 0.0))
+    r = pld_ir.build(s2)
+    assert r.returncode == 0, r.stderr
+
+
+def test_class_6_a_transform_from_copys_points_are_refused_and_its_box_answers(pld_ir):
+    """After `TransformFromCopy(a, b)`, `b.points` and `b.copy()` are refused, naming the box
+    reads; the box reads it names (get_center, width) answer where Manim leaves `b`, and the
+    scene builds."""
+    s = Scene(fps=10)
+    a, b = P.Square(), P.Triangle().shift(2 * P.RIGHT)
+    s.add(a, b)
+    before, width = [float(x) for x in b.get_center()], float(b.width)
+    s.play(P.TransformFromCopy(a, b))
+    for read in (lambda: b.points, b.copy):
+        said = _refusal(read)
+        assert "This is a read of a TransformFromCopy's points" in said and "read those instead" in said, said
+    assert _close(b.get_center(), before) and _close(float(b.width), width)
     r = pld_ir.build(s)
     assert r.returncode == 0, r.stderr
