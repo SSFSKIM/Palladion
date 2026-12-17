@@ -134,7 +134,7 @@ enum class Mutation : std::uint8_t {
   LentSkipsCredit,           // master work lent an edit's class skips the backlog's bound          -> credit
   StagingKeptAfterCarrier,   // a carried copy's staging is still counted after its carrier ends    -> progress
   CoverOwnRangesOnly,        // the winner's resident wait is covered only for ranges it makes       -> progress
-  DisplacedGrowerWaits,      // a growth wait outlives its attempt's place as the winner             -> progress
+  DisplacedGrowerWaits,      // a growth wait outlives its attempt's place as the winner             -> wait-hold (i)
   ReadmitWithoutCover,       // a position that lost to the winner is readmitted without the cover   -> progress
   CoverWaitLatched,          // ... its deferral judged again only when the winner's attempt changes -> cover-wait
   // The medium read's fixes to the rule, reverted (worlds cover-same-stream, cover-child-limited):
@@ -145,6 +145,9 @@ enum class Mutation : std::uint8_t {
   // #455's fourth form's caller contract: a frame that holds memory and waits on no ticket is ended by its owner without
   // any waiting frame progressing (a finished frame kept for in-order delivery is revocable, S4).
   EligibleHeld,              // a finished frame kept for delivery is not revocable                   -> cover
+  // S4's (iii): a queued copy's staging, under a resident wait, is left for a later submission (which needs a pool
+  // admission) rather than flushed.
+  ResidentWaitStrandsDebt,   // the step's flush drops its resident-wait trigger                       -> resident (iii)
 };
 const char* name(Mutation);
 
@@ -635,6 +638,11 @@ class Core {
     return m;
   }
   bool quiescent() const;  // every job finished or failed, nothing held
+  // S4's waits, as a state property (the model judges it after every step): empty while they hold, else the clause
+  // broken. (i) Only the winner waits while holding: no frame of a non-winner has a request of its own outstanding at
+  // the layer while that frame holds memory there. (ii) A parked non-winner holds only what is revocable or what its own
+  // submitted work uses. (iii) While a range waits for resident room, no resident return waits on a pool request.
+  std::string waitHolds() const;
   bool jobDone(JobId) const;
   Failure failure(JobId) const;
   std::string failureText(JobId) const;
