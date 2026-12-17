@@ -184,14 +184,13 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // pending frees left out (before they are acknowledged): a premature never (E43, an early retry). 44 the frame whose
 // growth the circle rule refused still counts as waiting on its growth until it ends (production's setWaiting(false)
 // left out): the rule refuses a second growth while the first frame still holds memory (S13). 45 a lineage value
-// accepted across a different shape or scope (L3, L4); 46, 47, 48 the lineage value leaves out one mark the gate reads:
-// E2, E3, its cohort's recovery. 48 is redundant by construction: a gated entry joins no cohort (np::enter), so the
-// only lineage in a cohort is an exposed record-time refusal's, whose retry tests its fit before its lineage; the mark
-// changes only when its never comes, not whether it is sound. 8 and 10 are retired by ruling: the own-rollback
-// exclusion is gone and never has one judgement, the standing refusal's; 10 restores the old judgement at the refusal,
-// which is sound, and 8 alters only that judgement (a Normal-cohort loser's retry enters the gate, so the standing
-// refusal never meets one). 15, 17 and 19 are redundant by argument (no world can turn them red: the stall they would
-// leave unjudged is reached by a refusal's own answer, a wake or a later hold; the section gives each).
+// accepted across a different shape or scope (L3, L4); 46, 47 the lineage value leaves out one mark the gate reads: E2
+// (X2, B1), E3; 48 (its cohort's recovery left out) is retired: the field is removed (kGateReads says why). 8 and 10
+// are retired by ruling: the own-rollback exclusion is gone and never has one judgement, the standing refusal's; 10
+// restores the old judgement at the refusal, which is sound, and 8 alters only that judgement (a Normal-cohort loser's
+// retry enters the gate, so the standing refusal never meets one). 15, 17 and 19 are redundant by argument (no world
+// can turn them red: the stall they would leave unjudged is reached by a refusal's own answer, a wake or a later hold;
+// the section gives each).
 int gMutBase = 0;              // the mutation asked for (PALLADION_ROOM_MODEL_MUT)
 thread_local int gMut = 0;     // the one this thread runs under
 
@@ -472,16 +471,20 @@ void mark(State& s, const World& w, int r) {
 void markAll(State& s, const World& w) {
     for (int r = 0; r < 3; ++r) mark(s, w, r);
 }
-// ---- The gate form's lineage. The marks the gate's decision reads, stated once (kGateReads): a lineage's value carries
-// each as it was at the request's last gated entry, and a retry presenting the value makes a fresh gated entry only once
-// one of them has moved (gm). Admissions and creations carry the value in their refusal and present it on the retry
-// (the layer keeps no record of them); a frame keeps it in its waiting record. A call presenting no value, or one whose
-// scope or shape does not match it, is an arrival. 46-48: one mark left out of the value.
-enum class GateMark : uint8_t { E2, E3, Cohort };  // a return acknowledged; a credit; its cohort's recovery
-constexpr GateMark kGateReads[] = {GateMark::E2, GateMark::E3, GateMark::Cohort};
+// ---- The gate form's lineage. The marks the gate's decision reads, stated once (kGateReads): a lineage's value
+// carries each as it was at the request's last gated entry, and a retry presenting the value makes a fresh gated entry
+// only once one of them has moved (gm). Admissions and creations carry the value in their refusal and present it on
+// the retry (the layer keeps no record of them); a frame keeps it in its waiting record. A call presenting no value,
+// or one whose scope or shape does not match it, is an arrival. 46, 47: one mark left out of the value.
+// Its cohort's recovery is not in the set (ruled): a gated entry joins no cohort (np::enter), so the only lineage in a
+// cohort is an exposed record-time refusal's, whose retry tests its fit before its lineage; the mark would change only
+// when its never comes, never whether it is sound (48, kept in the table, retired with the field). A change that lets
+// a gated entry join a cohort brings it back.
+// A return acknowledged; a credit under its root; its cohort's recovery.
+enum class GateMark : uint8_t { E2, E3, Cohort };
+constexpr GateMark kGateReads[] = {GateMark::E2, GateMark::E3};
 bool carried(GateMark m) {
-    if ((gMut == 46 && m == GateMark::E2) || (gMut == 47 && m == GateMark::E3) || (gMut == 48 && m == GateMark::Cohort))
-        return false;
+    if ((gMut == 46 && m == GateMark::E2) || (gMut == 47 && m == GateMark::E3)) return false;
     for (GateMark r : kGateReads)
         if (r == m) return true;
     return false;
@@ -2159,6 +2162,17 @@ std::vector<Named> namedWorlds() {
     // lets A's next retry make a fresh entry, and A is served.
     v.push_back({world("X1 a device refusal under one root, a free under another", cre(kR, 2), cre(kD, 1), 2, 4, 4, 4),
                  Form::Fourth, KTerminal, -1});
+    // X2: the same shapes, the room from a free that carries no credit: the pool's trim of an idle chunk (published
+    // once, its credit long given) under the frame root. A's creation is refused by the device, its gated retry too;
+    // the trim's free is acknowledged (E2, the device Normal again); B's refusal gates the device again before A's
+    // next retry, which must make a fresh entry: E2 is the mark that lets it (46: E2 left out, A held back and answered
+    // never though it fits).
+    {
+        World w = world("X2 a device refusal under one root, a free with no credit under another", cre(kR, 2),
+                        adm(3, 0), 2, 4, 4, 4);
+        w.idle0 = 1 << 4 | 1;
+        v.push_back({w, Form::Fourth, KNever, 46});
+    }
     // S13: two frames' local deficits in a growth circle (each holds 1 of a frame root of 2 and needs 1 more). A grows
     // and waits; B's deficit is answered and B grows: every frame waits on a growth, so the circle rule refuses the
     // youngest registered growth (B's) and B stops waiting; B's caller ends B, and that end's own pass serves A's
