@@ -287,8 +287,9 @@ CONSTRUCT = "construct"  # a leaf's construction: the copies its arguments make 
 SETUP = "setup"  # a top-level animation's, or a Succession member's at its hand-off, `_setup_scene`
 COPY = "copy"  # a copy of an object's family born (`subject`: its `CopyRef`)
 BEGIN = "begin"  # a leaf's begin: its starting copies made, its object suspended, its interpolate(0)
-SUSPEND = "suspend"  # a group's suspension of its group's family at its begin
-INTERPOLATE = "interpolate"  # a leaf's interpolate at `alpha` (its own, after every clock above it)
+SUSPEND = "suspend"  # a begin's suspension of its object's family (a leaf's object, a group's group)
+INTERPOLATE = "interpolate"  # a leaf's interpolate at `alpha` (its own, after every clock above it; a fade-out's
+# at 0 inside its clean-up, `j` None)
 FINISH = "finish"  # a leaf's finish: its interpolate(1)
 RESUME = "resume"  # a finish's, or a body item's, resume of a family (its zero-time calls follow)
 CLEANUP = "cleanup"  # a top-level animation's `clean_up_from_scene`, after its finish
@@ -345,6 +346,7 @@ class _Trace:
         self.records: list = loop.records
         self.events: list = loop.stream  # the whole stream, the records' calls among its events
         self.child_frames = loop.child_frames  # index -> first frame (positive children), and the end
+        self.places = loop.places  # id(item) -> (its play's item number, its path, its leaves' items, the item)
         self.total = loop.frame
         self.frames: dict = {}
         by_handle: dict = {}
@@ -485,6 +487,7 @@ class _Loop:
         self.visit = -1  # the serial of the running visit (`VISIT`), or -1 outside one
         self.j = None  # the running frame's index in its play
         self.child_frames: dict = {}
+        self.places: dict = {}  # id(item) -> (play, path, leaf items under it, item): each animation a play built
         self.frame = 0
         self.at = 0
         self.item = -0.5
@@ -666,6 +669,13 @@ class _Loop:
             for i, m in enumerate(a.members):
                 _Loop.place(m, path + (i,))
 
+    def register(self, a) -> tuple:
+        """Each node of a built play's tree in `places`, with the leaf items beneath it."""
+        leaves = tuple(x for m in a.members for x in self.register(m)) if isinstance(a, _Group) else (a.item,)
+        if a.item is not None:
+            self.places.setdefault(id(a.item), (self.item, a.path, leaves, a.item))
+        return leaves
+
     # -- animations ------------------------------------------------------------------------
     def build(self, model):
         """The executed form of a model animation: a `_Group` for a group, a `_Leaf` otherwise,
@@ -747,6 +757,7 @@ class _Loop:
             else:
                 a.copies[attribute] = self.copy(a, a.subject, kind, attribute)
         if a.suspends and a.subject is not None:
+            self.animation(SUSPEND, a, subject=a.subject)
             self.suspend(a.subject)
         self.animation(BEGIN, a, subject=a.subject, alpha=0.0)  # its interpolate(0), after its copies and suspend
 
@@ -842,6 +853,23 @@ class _Loop:
             self.resume(a.subject)
             self.phase = phase
 
+    def cleanup(self, a) -> None:
+        """A top-level animation's `clean_up_from_scene`, then, inside it, each fade-out leaf's
+        interpolate at 0 in the order its groups clean up their members: a `FadeOut` removes its
+        object, then interpolates at 0 from its copies as they now stand (`fading.py:190-192`;
+        `composition.py:110-115`), a value event like any other."""
+        self.animation(CLEANUP, a, subject=getattr(a, "subject", None))
+        self._restore(a)
+
+    def _restore(self, a) -> None:
+        from .fading import FadeOut
+
+        if isinstance(a, _Group):
+            for m in a.members:
+                self._restore(m)
+        elif isinstance(a.item, FadeOut):  # by class, so a subclass restores as the release's does
+            self.animation(INTERPOLATE, a, subject=a.subject, alpha=0.0)
+
     # -- the lists (V3's model) ------------------------------------------------------------
     def lists(self, kind: str, data=None) -> None:
         """One of the play's events on the lists, by the scene-list model (`scenelist._apply`),
@@ -934,6 +962,7 @@ class _Loop:
             anims = [self.build(m) for m in models]
             for k, a in enumerate(anims):
                 self.place(a, (k,))
+                self.register(a)
             for a in anims:
                 self.construct(a)
             # the add pass and every set-up on the lists at once, before the begins (the model's "begin"):
@@ -973,7 +1002,7 @@ class _Loop:
         self.phase, self.side = "finish_resume", "before"
         for a in anims:
             self.finish(a)
-            self.animation(CLEANUP, a, subject=getattr(a, "subject", None))
+            self.cleanup(a)
         self.event(LISTS_END)
         self.lists("end")
         self.phase = "after_loop"

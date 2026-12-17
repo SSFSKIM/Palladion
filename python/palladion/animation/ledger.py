@@ -40,8 +40,9 @@ class Receipt:
     """One call's receipt (the module's docstring): `serial`, its event in the stream; `kind`,
     `DISPATCHED` or `LINE`; `frame`, `phase`, `side`, `bound` (the handle or `CopyRef`), `key`
     (its run's entry), `dt`, `visit` (its visit's serial); `returned`, whether the builder returned
-    from its visit; `reads` and `writes`, the visit's, on the visit's last receipt only
-    (`(id(node), prop) -> (node, components)` for writes); `disposition`, each write's."""
+    from its visit; `reads`, `bindings` (each served read's, `Bound`) and `writes`, the visit's, on
+    the visit's last receipt only (`(id(node), prop) -> (node, components)` for writes);
+    `disposition`, each write's."""
 
     serial: int
     kind: str
@@ -54,6 +55,7 @@ class Receipt:
     visit: int | None
     returned: bool = False
     reads: list = field(default_factory=list)
+    bindings: list = field(default_factory=list)  # the visit's served reads' bindings (`Bound`)
     writes: dict = field(default_factory=dict)
     disposition: dict = field(default_factory=dict)  # (id(node), prop) -> "emitted" or ("superseded", serial)
 
@@ -96,14 +98,16 @@ class Receipts:
                                  f"before the visit of event {self._open[0].serial} returned")
         self._open = [self._receipt(DISPATCHED, c, frame) for c in group]
 
-    def returned(self, writes: dict, reads: list) -> None:
-        """The builder's return from the visit dispatched last, with what it read and wrote."""
+    def returned(self, writes: dict, reads: list, bound=()) -> None:
+        """The builder's return from the visit dispatched last, with what it read (and each served
+        read's bindings) and wrote."""
         if not self._open:
             raise LedgerMismatch("internal: the bake's builder returned from a visit it was not dispatched")
         for r in self._open:
             r.returned = True
         self._open[-1].writes = dict(writes)
         self._open[-1].reads = list(reads)
+        self._open[-1].bindings = list(bound)
         self._open = []
 
     def check(self, trace, history: dict) -> None:
@@ -137,6 +141,12 @@ class Receipts:
             if r.frame != rec.frame:
                 raise LedgerMismatch(f"internal: the call of event {rec.serial} falls at frame {rec.frame}, and its "
                                      f"receipt at frame {r.frame}")
+            if (r.phase, r.side) != (rec.phase, rec.side) or not _same_receiver(r.bound, rec.bound) or \
+                    (r.dt is None) != (rec.dt is None) or (r.dt is not None and _bits(r.dt) != _bits(rec.dt)) or \
+                    r.visit != rec.visit:
+                raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} is "
+                                     f"{_place(rec.phase, rec.side, rec.bound, rec.dt, rec.visit)} in the stream, and "
+                                     f"its receipt's is {_place(r.phase, r.side, r.bound, r.dt, r.visit)}")
             if r.kind == DISPATCHED and not r.returned:
                 raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} was dispatched "
                                      "and never returned")
@@ -169,5 +179,291 @@ class Receipts:
                 later[(r.frame, key)] = r.serial
 
 
+def _same_receiver(a, b) -> bool:
+    """The same receiver: one handle, or equal copy references (`schedule.CopyRef`)."""
+    return a is b or (type(a) is type(b) and type(a).__name__ == "CopyRef" and a == b)
+
+
+def _place(phase, side, bound, dt, visit) -> str:
+    return (f"{phase}, side {side}, on {bound!r}, dt {'none' if dt is None else _bits(dt).hex()}, visit {visit}")
+
+
 def _name(fn) -> str:
     return getattr(fn, "__qualname__", None) or getattr(fn, "__name__", None) or type(fn).__name__
+
+
+
+# -- the bindings: the producer's version each input holds where a read runs (section 3.3) -------------------
+#
+# The executor installs each input's binding at its birth (its base) and replaces it only when it
+# executes a write: a leaf's begin, each interpolate, its finish, a clean-up, a body item, a set-up.
+# A read takes the binding current where it runs, from the executed stream, never from phase, rate,
+# presumed order or agreement of numbers. Until the query of section 3.3 serves reads (M3), the bake
+# records each served read's bindings beside what it served (`bake._Working.bound`); a read whose
+# bindings are not what the served frame shows is a finding for C3, never served differently here.
+
+BASE = "base"  # no executed write of the layer: the base (the absolute layer) or nothing (an additive clip)
+LEAF = "leaf"  # a leaf's begin or interpolate executed: its state at the progress it last executed
+END = "end"  # a leaf's finish executed
+ZERO = "zero"  # a write of no length executed (a body item, a clean-up, a set-up's add)
+UNMAPPED = "unmapped"  # a clip no event of the stream is known to execute (a merged write, one not placed)
+
+
+@dataclass(frozen=True)
+class Binding:
+    """One layer's executed version: `kind`; `clip`, the clip whose write it is (None for `BASE`);
+    for an executed write, `item` (the SDK item, the stream's `Event.anim`), `play` and `path` (its
+    play's release item number and its place there), `alpha` (a leaf's progress: 0 at its begin,
+    each interpolate's, 1 at its finish), `frame`, `serial` and `event` (the producing event's)."""
+
+    kind: str
+    clip: object = None
+    item: object = None
+    play: float | None = None
+    path: tuple = ()
+    alpha: float | None = None
+    frame: int | None = None
+    serial: int = -1
+    event: str | None = None
+
+    def value(self):
+        """What names the value it holds: once begun a leaf's state is a function of the progress it
+        executes (its copies are fixed at its begin), so a begin and an interpolate at one progress
+        hold one value; a finish holds its own (a play's finish can reapply what it animates,
+        `_MethodAnimation.finish`); None (agreeing with nothing) where unmapped."""
+        if self.kind == BASE:
+            return (BASE,)
+        if self.kind == LEAF:
+            return (LEAF, id(self.item), _bits(self.alpha))
+        if self.kind == END:
+            return (END, id(self.item))
+        if self.kind == ZERO:
+            return (ZERO, id(getattr(self.clip, "_clip", self.clip)))
+        return None
+
+    def text(self) -> str:
+        if self.kind == BASE:
+            return "its base"
+        if self.kind == UNMAPPED:
+            return f"{_clip_name(self.clip)}, which no executed event is known to write"
+        at = f" (event {self.serial}, frame {self.frame})" if self.serial >= 0 else ""
+        if self.kind == LEAF:
+            return f"{_clip_name(self.clip)} at progress {self.alpha!r}{at}"
+        return f"{'the finish of' if self.kind == END else 'the write of'} {_clip_name(self.clip)}{at}"
+
+
+@dataclass(frozen=True)
+class TrackBinding:
+    """One track's bindings: `absolute`, its absolute layer's, and `added`, `(clip, Binding)` for each
+    additive clip that writes it (each composes onto the absolute value)."""
+
+    absolute: Binding
+    added: tuple = ()
+
+    def value(self):
+        parts = (self.absolute.value(), *(b.value() for _, b in self.added))
+        return None if any(p is None for p in parts) else parts
+
+    def text(self) -> str:
+        return self.absolute.text() + "".join(f" plus {b.text()}" for _, b in self.added)
+
+
+def _clip_name(c) -> str:
+    prop = getattr(getattr(c, "prop", None), "name", None)
+    return f"the {getattr(c, 'kind', 'clip')} clip of {prop}" if prop else "a clip"
+
+
+class Bindings:
+    """The executed versions of one stream (`calls._Trace`: its events and the places of what its
+    plays built). `item_of(clip)` names the timeline item whose write a clip is (`bake`'s), None
+    where none is known or the build merged several writes into it. A clip of a group's (its
+    progress mapped onto a member's write) is its member leaf's: the one beneath the group whose
+    object is the clip's node or holds it."""
+
+    def __init__(self, trace, item_of):
+        from . import calls as C
+
+        self.item_of = item_of
+        self.places = getattr(trace, "places", {})
+        self.leaf: dict = {}  # id(leaf item) -> its BEGIN, INTERPOLATE and FINISH events, in order
+        self.body: dict = {}  # id(item) -> its BODY event
+        self.top: dict = {}  # (play, path) -> {kind: event} of SETUP and CLEANUP
+        self._producers: dict = {}
+        for e in trace.events:
+            if e.anim is None:
+                continue
+            if e.kind in (C.BEGIN, C.INTERPOLATE, C.FINISH):
+                self.leaf.setdefault(id(e.anim), []).append(e)
+            elif e.kind == C.BODY:
+                self.body.setdefault(id(e.anim), e)
+            elif e.kind in (C.SETUP, C.CLEANUP):
+                self.top.setdefault((e.item, e.path), {}).setdefault(e.kind, e)
+
+    def _place(self, item):
+        from palladion.timeline.animation import played
+
+        return self.places.get(id(item)) or (self.places.get(id(played(item))) if item is not None else None)
+
+    def producer(self, clip, node):
+        """The item whose executed events write `clip` (of `node`): its leaf for a clip of length (a
+        group's resolved to its member leaf, above), its own item for a write of no length; None
+        where none is known."""
+        key = (id(clip), id(node))
+        if key in self._producers:
+            return self._producers[key]
+        item = self.item_of(clip)
+        got = None
+        if item is not None:
+            place = self._place(item)
+            if place is None:
+                got = item
+            else:
+                leaves = place[2]
+                if len(leaves) == 1:
+                    got = leaves[0]
+                else:
+                    mine = [x for x in leaves if _holds(getattr(x, "mobject", None), node)]
+                    got = mine[0] if len(mine) == 1 else None
+        self._producers[key] = got
+        return got
+
+    def _zero_event(self, item, origin: str):
+        """The event that executes a write of no length of `item` at `origin` (`bake`'s `CLEANUP`,
+        `BODY`, `BEGIN`): its body item, its top-level animation's clean-up, or its set-up (its own,
+        a Succession member's at its hand-off, else its top-level animation's)."""
+        if origin == "body":
+            from palladion.timeline.animation import played
+
+            return self.body.get(id(item)) or self.body.get(id(played(item)))
+        place = self._place(item)
+        if place is None:
+            return None
+        play, path = place[0], place[1]
+        if origin == "cleanup":
+            return self.top.get((play, path[:1]), {}).get("cleanup")
+        return self.top.get((play, path), {}).get("setup") or self.top.get((play, path[:1]), {}).get("setup")
+
+    def version(self, frames, clip, origin: str, serial: int, node=None):
+        """`clip`'s executed version before stream position `serial`: a `Binding`; None where the
+        clip has not executed by then."""
+        if isinstance(frames, Exception):
+            return Binding(UNMAPPED, clip)
+        item = self.producer(clip, node)
+        if item is None:
+            return Binding(UNMAPPED, clip)
+        f0, f1 = frames
+        if f0 < f1:
+            evs = self.leaf.get(id(item))
+            if not evs:
+                return Binding(UNMAPPED, clip)
+            done = [e for e in evs if e.serial < serial]
+            if not done:
+                return None
+            e = done[-1]
+            return Binding(END if e.kind == "finish" else LEAF, clip, item, e.item, e.path,
+                           1.0 if e.kind == "finish" else 0.0 if e.kind == "begin" else e.alpha,
+                           e.frame, e.serial, e.kind)
+        e = self._zero_event(item, origin)
+        if e is None:
+            return Binding(UNMAPPED, clip)
+        if e.serial >= serial:
+            return None
+        return Binding(ZERO, clip, item, e.item, e.path, None, e.frame, e.serial, e.kind)
+
+    def of(self, clips, serial: int, node=None) -> TrackBinding:
+        """The bindings of one track (`clips`: `(frames, clip, origin)` of each of `node`'s clips of
+        it) at stream position `serial`: its absolute layer's latest executed write (its base where
+        none has), and each additive clip's own version."""
+        absolute, added = [], []
+        for frames, clip, origin in clips:
+            v = self.version(frames, clip, origin, serial, node)
+            if getattr(clip, "additive", False):
+                added.append((clip, v if v is not None else Binding(BASE, clip)))
+            elif v is not None:
+                absolute.append(v)
+        unmapped = next((v for v in absolute if v.kind == UNMAPPED), None)  # no version known: none is
+        best = unmapped or max(absolute, key=lambda v: v.serial, default=Binding(BASE))
+        return TrackBinding(best, tuple(added))
+
+    def _alpha_at(self, item, frame: int):
+        """`item`'s leaf interpolate at frame `frame` (the frame drawn after it), else None."""
+        for e in self.leaf.get(id(item), ()):
+            if e.kind == "interpolate" and e.frame == frame and e.j is not None:
+                return e
+        return None
+
+    def _shown_clip(self, frames, clip, origin: str, at: int, node):
+        """What frame `at` shows of one clip: `("active", Binding)`, `("ended", Binding)`, or None
+        before it."""
+        if isinstance(frames, Exception):
+            return ("active", Binding(UNMAPPED, clip))
+        f0, f1 = frames
+        item = self.producer(clip, node)
+        if f0 <= at < f1:
+            e = self._alpha_at(item, at) if item is not None else None
+            if e is None:
+                return ("active", Binding(UNMAPPED, clip))
+            return ("active", Binding(LEAF, clip, item, e.item, e.path, e.alpha, e.frame, e.serial, e.kind))
+        if f1 <= at:
+            if item is None:
+                return ("ended", Binding(UNMAPPED, clip))
+            return ("ended", Binding(ZERO if f0 == f1 else END, clip, item))
+        return None
+
+    def shown(self, clips, at: int, node=None) -> TrackBinding:
+        """What the state of frame `at` selects on one track (`eval/captures.h`'s `ClipIndex::select`:
+        the clip of length that spans `at`, else the latest to have ended by it, by end and then
+        start, a write of no length at `at` among them), named as the stream executes it; each
+        additive clip by its own."""
+        active, held, added = None, None, []
+        for k, (frames, clip, origin) in enumerate(clips):
+            got = self._shown_clip(frames, clip, origin, at, node)
+            if getattr(clip, "additive", False):
+                added.append((clip, got[1] if got is not None else Binding(BASE, clip)))
+                continue
+            if got is None:
+                continue
+            if got[0] == "active":
+                active = got[1]
+            else:
+                rank = (frames[1], frames[0], k)
+                if held is None or rank > held[0]:
+                    held = (rank, got[1])
+        absolute = active if active is not None else held[1] if held is not None else Binding(BASE)
+        return TrackBinding(absolute, tuple(added))
+
+
+def _holds(mobject, node) -> bool:
+    """Whether `node` is `mobject`'s node or one of its family's."""
+    if mobject is None or node is None:
+        return False
+    family = getattr(mobject, "get_family", None)
+    for m in (family() if family is not None else [mobject]):
+        if getattr(m, "node", None) is node:
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class Bound:
+    """One served read's bindings beside what was served (`bake._Working.bound`): the call's
+    `serial`, `frame`, `phase`; the track (`node`, `prop`); `at`, the frame whose state was served;
+    `bound`, the bindings at the call; `shown`, what frame `at` selects."""
+
+    serial: int
+    frame: int
+    phase: str | None
+    node: object
+    prop: str
+    at: int
+    bound: TrackBinding
+    shown: TrackBinding
+
+    @property
+    def agrees(self) -> bool:
+        v = self.bound.value()
+        return v is not None and v == self.shown.value()
+
+    def text(self) -> str:
+        return (f"{self.prop} at frame {self.frame} ({self.phase}, event {self.serial}): the execution holds "
+                f"{self.bound.text()}, and the bake served frame {self.at}, which shows {self.shown.text()}")

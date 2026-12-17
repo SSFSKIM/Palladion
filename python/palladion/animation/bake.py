@@ -230,6 +230,7 @@ class _Compiled:
         self._parents = {id(n): n.parent for n in self.order}
         self._bases = {id(n): dict(n._props) for n in self.order}
         self._clips: dict = {}  # (id(node), prop) -> [(frames, or the refusal of a clip not placed, clip, origin)]
+        self._items: dict = {}  # id(clip) -> the timeline item whose write it is (`_clip_item`), or None
         self._facts: dict = {}
         self._animated: set = set()
         self.placed = compiler is not None  # a compile that never reached the bake's emit (no bake) places none
@@ -239,6 +240,7 @@ class _Compiled:
             for c in n.clips():
                 frames, origin = _placed(compiler, core, c, n)
                 self._clips.setdefault((id(n), c.prop.name), []).append((frames, c, origin))
+                self._items[id(c)] = _clip_item(compiler, core, c)
         for (nid, prop), clips in self._clips.items():
             n = self._nodes[nid]
             clips[:] = [(frames, _merged(compiler, c, n, frames), origin) for frames, c, origin in clips]
@@ -261,6 +263,13 @@ class _Compiled:
             got = self._facts[key] = _fact_of(self._bases[id(node)].get(pid, UNSET[pid]),
                                               tuple(self._clips.get(key, ())))
         return got
+
+    def item(self, clip):
+        """The timeline item whose write `clip` (one of `fact`'s) is, else None; None for a merged
+        write (`_Merged`), which is several."""
+        if isinstance(clip, _Merged):
+            return None
+        return self._items.get(id(clip))
 
     def parent(self, node):
         """`node`'s parent in the tree the compile emits (presence and the camera's view group may
@@ -304,6 +313,24 @@ def _placed(compiler, core, c, node):
             return (frames[0], frames[0]), origin
         return frames, origin
     return frames, _origin(frames)
+
+
+def _clip_item(compiler, core, c):
+    """The timeline item whose write clip `c` is: the item whose interval it is (`_item_of`), else,
+    for a clip the compile made after the solve (presence's steps), the item whose interval its
+    start is pinned to (`_anchored`'s constraint); None where neither is found."""
+    from palladion.core import timing as T
+
+    item = _item_of(compiler, c.interval)
+    if item is not None:
+        return item
+    for k in getattr(core, "_constraints", ()):
+        a = k.a.target
+        if k.b.target is c.interval and k.b.kind == 1 and isinstance(a, T.Interval) and a is not c.interval:
+            got = _item_of(compiler, a)
+            if got is not None:
+                return got
+    return None
 
 
 def _held_constant(c) -> bool:
@@ -1424,6 +1451,9 @@ class Builder:
         # id(handle) -> (handle, {name: value}): the undrawn SDK state calls left (`_UNDRAWN`),
         # a working value each later call starts from, as Manim's next call does
         self.carried: dict = {}
+        # a test's reading of the private state each step leaves, `after_step(fn, handle)`, run inside
+        # the call's context after each step (the boundary-execution differential); None in a build
+        self.after_step = None
 
     def call(self, handle, steps, frame: int, place=None, at=None) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
@@ -1455,6 +1485,8 @@ class Builder:
                         fn(handle)
                     else:
                         fn(handle, dt)
+                    if self.after_step is not None:
+                        self.after_step(fn, handle)
                 finally:
                     _CALL.base = None
                 if len(steps) > 1:  # which step made each value, for the refusals that name it
@@ -2648,6 +2680,12 @@ class _Working:
         self._live: dict = {}  # (id(node), prop) -> its `_Fact` from the live node
         self._asked = None
         self._sized = False
+        # under Manim's clock (`ledger`): the execution's bindings, the running call's event in the
+        # stream, and each served read's bindings beside the frame served (`ledger.Bound`)
+        self.bindings = None
+        self.serial = None
+        self.bound: list = []
+        self._bound_at: set = set()
 
     def write(self, node, prop: str, value: tuple, frame: int) -> None:
         key = (id(node), prop)
@@ -2803,11 +2841,35 @@ class _Working:
             self.why[key] = _Why(f"the scene's evaluation gives no {prop} of {_node_text(node)} at frame {at}",
                                  "animated")
             return None
+        if self.bindings is not None and self.serial is not None:
+            self._bind(reach, at)
         side = "right" if at == self.frame and self.phase in (FRAME, FIRST_FRAME, WAIT_ENTRY) else "left"
         self.log.setdefault((pos, prop, self.frame, self.phase, side),
                             Served(pos, _node_text(node), prop, self.frame, self.phase, side, at, got))
         self.reads.setdefault(key, (node, prop, self.frame, self.reader, reach.keys))
         return got
+
+    def item_of(self, clip):
+        """The timeline item whose write `clip` is: the completed compile's (`_Compiled.item`) for a
+        clip of its facts, else this compile's (`_item_of`); None for a merged write."""
+        if isinstance(clip, _Merged):
+            return None
+        got = self.compiled.item(clip) if self.compiled is not None else None
+        return got if got is not None else _item_of(self.compiler, clip.interval)
+
+    def _bind(self, reach: _Reach, at: int) -> None:
+        """Each track of a served read's reach: its bindings where the call runs (the executed
+        stream's, `ledger.Bindings`) beside what frame `at` shows of it, once per call. Recorded,
+        never acted on: a disagreement is a finding for C3 (M1 serves nothing new)."""
+        for n, p in reach.keys.values():
+            mark = (self.serial, id(n), p)
+            if mark in self._bound_at:
+                continue
+            self._bound_at.add(mark)
+            clips = self._fact(n, p).clips
+            self.bound.append(ledger.Bound(self.serial, self.frame, self.phase, n, p, at,
+                                           self.bindings.of(clips, self.serial, n),
+                                           self.bindings.shown(clips, at, n)))
 
     def _at(self, reach: _Reach):
         """The frame whose value at its start the running call reads, given the reach (its clips,
@@ -3170,6 +3232,7 @@ class _Loop:
             from . import calls as producer
 
             self.receipts = ledger.Receipts()
+            self.working.bindings = ledger.Bindings(producer._trace(sched), self.working.item_of)
             for rec in producer._trace(sched).uncovered:  # passed over by `_refuse_unkeyed`: made at the line
                 self.receipts.line_record(rec)
         for k in range(last + 1):
@@ -3300,12 +3363,14 @@ class _Loop:
             tag = "body" if isinstance(where, tuple) and where[0] == "body" else repr(where)
             if self.receipts is not None:
                 self.receipts.dispatch(group, k)
-                served = set(self.working.log)
+                served, bound = set(self.working.log), len(self.working.bound)
+                self.working.serial = c.serial
             writes = self.builder.call(run.handle, steps, k, self.place[id(run)] + (tuple(repr(g.key) for g in group),
                                                                                     tag),
                                        k - self.frames[index[id(run)]][0])
             if self.receipts is not None:
-                self.receipts.returned(writes, [v for key, v in self.working.log.items() if key not in served])
+                self.receipts.returned(writes, [v for key, v in self.working.log.items() if key not in served],
+                                       self.working.bound[bound:])
             self._refuse_held(run, k)  # also where the call wrote nothing
             for key, (node, value) in writes.items():
                 fn = self.builder.origin(key)  # the updater whose step made the value

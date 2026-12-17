@@ -1,0 +1,547 @@
+"""The executed stream against the pinned release (C3 boundary execution, M1: the plan page
+`docs/doperpowers/plans/2026-12-17-p1-c3-boundary-execution.md`, sections 1, 3.3, 3.5 and 5).
+
+Over the 47 cases of the updater-calls golden and the 12 reads of the frame-clock-reads golden
+(the reads' `proxy` pinned with `ValueTracker(t.base)`, as section 5.1 says: the release snapshots
+the number):
+
+- the producer's stream (`calls._Trace.events`) is the release's lifecycle between its calls
+  (`tests/parity/goldens/boundary_stream.json`, recorded by `_lifecycle`), event for event: the add
+  passes, set-ups, suspends and resumes, leaf begins, interpolations (each alpha bit for bit),
+  finishes, clean-ups, the scene's passes (each `dt` bit for bit) and frame writes, each among the
+  calls where the release makes it;
+- the reads' calls are the release's: frame, item, place, updater, role and `dt` bit for bit (the
+  47 are `test_schedule_golden.py`'s);
+- the stepped bake (`bake.forced`) executes that stream: every call receipted once against it
+  (`ledger.Receipts`), the same stream as the traced compile's, the private value each call leaves
+  equal to the release's (within the parity tests' tolerance) where its inputs are private, and each
+  read the bake serves bound to an executed version (`ledger.Bindings`) that is the release's own
+  last write of that animation before the call. A read whose bindings are not what the served frame
+  shows is a finding, recorded here (`FINDINGS`) and reported to C3, not served differently: M1
+  serves nothing new;
+- a dropped, duplicated or reordered event or receipt, a changed write, and a stream that drifts
+  between the recording and playback stop publication.
+"""
+
+from __future__ import annotations
+
+import base64
+import dataclasses
+import json
+import re
+import struct
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.animation import bake, calls as CL, ledger, schedule, updaters
+from palladion.animation.updaters import UpdaterRefused
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.timeline import Scene, Sequential, Wait
+from palladion.timeline import compile as CM
+
+from .test_bake_frame_clock import REFUSED
+from .test_bake_parity import BAKED
+from .test_manim_clock_updaters import FPS, ROWS, _by
+from .test_schedule_golden import BUILDS, PLACE
+
+GOLDENS = Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens"
+STREAM = {c["name"]: c for c in json.loads((GOLDENS / "boundary_stream.json").read_text())["cases"]}
+CALLS = {c["name"]: c for name in ("updater_calls", "manim_clock_reads")
+         for c in json.loads((GOLDENS / f"{name}.json").read_text())["cases"]}
+TOL = 1e-6  # the bake-parity tests' (`test_bake_parity.TOL`)
+
+
+def _proxy(**clock):
+    """Section 5.1's pin of the reads' `proxy`: the release's `ValueTracker(t.get_value())` is a
+    number at the line, the SDK's `t.base`."""
+    x, t = P.ValueTracker(0.0), P.ValueTracker(1.0)
+    proxy = P.ValueTracker(t.base)
+    _by(proxy.get_value, x)
+    s = Scene(fps=FPS, **clock)
+    s.add(x, t, proxy)
+    s.timeline = Sequential(Wait(0.2), t.animate(run_time=0.2, rate_func=lambda p: 1 - p).set_value(2.0), Wait(0.2))
+    return s
+
+
+def _group_rate(**clock):
+    """The release's scene as written: the play's `run_time` is the group's, its member keeps its own
+    second, so the group's clock maps through `max_end_time` 1 (`composition.py:162-195`); a member
+    timed 0.2 s itself would hand it progress an ulp apart."""
+    x, t = P.ValueTracker(0.0), P.ValueTracker(1.0)
+    _by(t.get_value, x)
+    s = Scene(fps=FPS, **clock)
+    s.add(x, t)
+    s.timeline = Sequential(Wait(0.2), P.AnimationGroup(t.animate.set_value(2.0), rate_func=lambda p: 1 - p,
+                                                        run_time=0.2))
+    return s
+
+
+READS = {**ROWS, "proxy": _proxy, "group rate": _group_rate}
+READ_NAMES = {n.split(":")[0]: n for n in CALLS if n.split(":")[0] in READS}
+GOLDEN_XFAIL = {n: w for n, _, w in BUILDS if w}
+# every case: (golden name, a builder of its Manim-clock scene, a builder whose updaters write as the
+# release's generator writes, for the private values; None where the bake does not build it)
+BAKED_BUILD = dict(BAKED)
+CASES = ([(n, b, BAKED_BUILD.get(n)) for n, b, _ in BUILDS] +
+         [(READ_NAMES[k], (lambda f=f: f(frame_clock="manim")), (lambda f=f: f(frame_clock="manim")))
+          for k, f in READS.items()])
+
+
+def _decode(v) -> np.ndarray:
+    return np.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])
+
+
+def _bits(x) -> bytes:
+    return struct.pack("<d", float(x))
+
+
+def _param(name):
+    w = GOLDEN_XFAIL.get(name)
+    return pytest.param(name, marks=[pytest.mark.xfail(strict=True, reason=w)] if w else [], id=name[:70])
+
+
+def _make(name):
+    return next(b for n, b, _ in CASES if n == name)
+
+
+# -- the traced compile's stream -------------------------------------------------------------------
+
+@pytest.fixture
+def traced(monkeypatch):
+    """The producer's trace of the scene the test compiles, as the plan phase builds it, without
+    the admission (`test_schedule_golden.produced`'s patches)."""
+    got: dict = {}
+
+    def plan(compiler, handles):
+        items = [it for it in compiler.items if isinstance(it, updaters._UpdaterItem)]
+        sched = schedule.Schedule(compiler, items, handles)
+        list(sched.produce(handles))
+        got["trace"] = CL._trace(sched)
+
+    monkeypatch.setattr(updaters, "plan", plan)
+    monkeypatch.setattr(updaters, "emit", lambda compiler, handles: None)
+    monkeypatch.setattr(CM.Compiler, "_f1_cowrites", lambda self: None)
+    monkeypatch.setattr(CM.Compiler, "_guard", lambda self: None)
+    return got
+
+
+def _trace_of(traced, name):
+    s = _make(name)()
+    try:
+        s.to_wire()
+    except Exception:  # noqa: BLE001, S110  the trace is read in the plan phase; what the compile refuses later is not its
+        pass
+    assert "trace" in traced, "the compile did not reach the plan phase"
+    return traced["trace"]
+
+
+COMPARED = ("add_pass", "setup", "suspend", "resume", "begin", "interpolate", "finish", "cleanup", "pass", "draw")
+
+
+def _ours(trace) -> list:
+    """The stream as the release's lifecycle record has it (`_lifecycle`'s kinds): each event with
+    its frame, item, path, alpha or dt bits, frame count, and the calls before it. A body item's
+    resume is the calls' (its place), not a lifecycle event."""
+    out, n = [], 0
+    for e in trace.events:
+        if e.kind == CL.CALL:
+            n += 1
+            continue
+        if e.kind not in COMPARED or (e.kind == CL.RESUME and not e.path):
+            continue
+        anim = e.kind in ("setup", "suspend", "resume", "begin", "interpolate", "finish", "cleanup")
+        out.append((e.kind, e.frame, e.item, tuple(e.path) if anim else None,
+                    _bits(e.alpha).hex() if e.kind == "interpolate" else None,
+                    _bits(e.dt).hex() if e.kind == "pass" else None,
+                    e.count if e.kind == "draw" else None, n))
+    return out
+
+
+def _release(name) -> list:
+    ev = STREAM[name]["events"]
+    frame, item, alpha, dt, count, ncalls = (_decode(ev[k]) for k in ("frame", "item", "alpha", "dt", "count", "calls"))
+    out = []
+    for i, kind in enumerate(ev["kind"]):
+        path = ev["path"][i]
+        if kind in ("suspend", "resume") and path is None:  # the body's: the calls' places
+            continue
+        out.append((kind, int(frame[i]), float(item[i]), None if path is None else tuple(path),
+                    _bits(alpha[i]).hex() if kind == "interpolate" else None,
+                    _bits(dt[i]).hex() if kind == "pass" else None,
+                    int(count[i]) if kind == "draw" else None, int(ncalls[i])))
+    return out
+
+
+def _diff(got: list, want: list) -> str:
+    k = next((i for i, (g, w) in enumerate(zip(got, want)) if g != w), min(len(got), len(want)))
+    show = lambda xs: "\n".join(f"  {i}: {x}" for i, x in list(enumerate(xs))[max(0, k - 3):k + 4])  # noqa: E731
+    return f"first difference at {k} (of {len(got)} built, {len(want)} recorded)\nbuilt:\n{show(got)}\nrecorded:\n{show(want)}"
+
+
+def test_every_case_has_a_lifecycle_record():
+    assert {n for n, _, _ in CASES} <= set(STREAM) and len(CASES) == 59
+
+
+@pytest.mark.parametrize("name", [_param(n) for n, _, _ in CASES])
+def test_the_stream_is_the_releases_lifecycle_among_its_calls(traced, name):
+    trace = _trace_of(traced, name)
+    got, want = _ours(trace), _release(name)
+    assert got == want, _diff(got, want)
+
+
+@pytest.mark.parametrize("name", [_param(n) for n, _, _ in CASES])
+def test_the_streams_structure(traced, name):
+    """Serials are the order; the calls are the records; a visit's calls follow it at once; each
+    leaf begins before it interpolates and finishes after; each top-level animation finishes, then
+    is cleaned up, before the next finishes."""
+    trace = _trace_of(traced, name)
+    ev = trace.events
+    assert [e.serial for e in ev] == list(range(len(ev)))
+    calls = [e for e in ev if e.kind == CL.CALL]
+    assert [e.record for e in calls] == trace.records and all(r.serial == e.serial for e, r in zip(calls, trace.records))
+    for e in calls:
+        if e.visit is not None and e.visit >= 0:
+            v = ev[e.visit]
+            assert v.kind == CL.VISIT and v.subject is e.subject or v.subject == e.subject, (e, v)
+            assert all(x.kind == CL.CALL and x.visit == e.visit for x in ev[e.visit + 1:e.serial]), (e, v)
+    leaf: dict = {}
+    for e in ev:
+        if e.kind in (CL.BEGIN, CL.INTERPOLATE, CL.FINISH):
+            leaf.setdefault((e.item, e.path), []).append(e)
+    for evs in leaf.values():
+        kinds = [e.kind for e in evs]
+        assert kinds[0] == CL.BEGIN and kinds.count(CL.BEGIN) == 1 and kinds.count(CL.FINISH) <= 1
+        if CL.FINISH in kinds:  # after its finish only a fade-out's restore inside its clean-up, at 0
+            after = evs[kinds.index(CL.FINISH) + 1:]
+            assert all(e.kind == CL.INTERPOLATE and e.j is None and e.alpha == 0.0 for e in after), after
+            if after:
+                assert any(x.kind == CL.CLEANUP and x.item == after[0].item and x.path == after[0].path[:1]
+                           and evs[kinds.index(CL.FINISH)].serial < x.serial < after[0].serial for x in ev), after
+    last_finish: dict = {}  # (play, top-level index) -> the serial of the last finish beneath it
+    for e in ev:
+        if e.kind == CL.FINISH:
+            last_finish[(e.item, e.path[0])] = e.serial
+        elif e.kind == CL.CLEANUP:
+            mine = last_finish.get((e.item, e.path[0]))
+            assert mine is not None and mine < e.serial, e  # its own finishes first
+            later = [s for (item, k), s in last_finish.items() if item == e.item and k > e.path[0]]
+            assert not later, e  # and before the next top-level animation finishes
+
+
+@pytest.mark.parametrize("key", list(READS))
+def test_the_reads_calls_are_the_releases(traced, key):
+    name = READ_NAMES[key]
+    trace = _trace_of(traced, name)
+    c = CALLS[name]["calls"]
+    want = list(zip(_decode(c["frame"]).astype(int).tolist(), _decode(c["item"]).tolist(), c["place"], c["handle"],
+                    c["role"], _decode(c["dt"]).tolist(), strict=True))
+    got = [(r.frame, r.item, PLACE[r.phase], getattr(r.fn, "__name__", "?"), r.role, r.dt) for r in trace.records]
+    assert len(got) == len(want)
+    for g, w in zip(got, want, strict=True):
+        assert g[:3] == w[:3] and g[4] == w[4], (g, w)
+        assert g[3] == w[3] or g[3] == "<lambda>", (g, w)  # `_by`'s updater is a lambda in the SDK's scene
+        assert (g[5] is None) == np.isnan(w[5]) and (g[5] is None or _bits(g[5]) == _bits(w[5])), (g, w)
+
+
+# -- the stepped bake executes the same stream -------------------------------------------------------
+
+@pytest.fixture
+def executed(monkeypatch):
+    """What the forced bake executes: its receipts and the trace they were checked against, each
+    call's private value after its step (`_value`: `(serial, value, how)`), and the stream's digest."""
+    got: dict = {"values": [], "receipts": None}
+    real_check, real_dispatch, real_init = ledger.Receipts.check, ledger.Receipts.dispatch, bake.Builder.__init__
+
+    def check(self, trace, history):
+        got["receipts"], got["trace"] = self, trace
+        return real_check(self, trace, history)
+
+    def dispatch(self, group, frame):
+        real_dispatch(self, group, frame)
+        got["step"] = 0
+
+    def init(self, source, *a, **k):
+        real_init(self, source, *a, **k)
+
+        def after(fn, handle):
+            receipts = got.get("open")
+            r = receipts._open[got["step"]] if receipts is not None and receipts._open else None
+            got["step"] = got.get("step", 0) + 1
+            if r is not None and isinstance(source, bake._Working):
+                got["values"].append((r.serial, *_value(source, fn, handle)))
+
+        self.after_step = after
+
+    real_receipts_init = ledger.Receipts.__init__
+
+    def wrapped_receipts_init(self):
+        real_receipts_init(self)
+        got["open"] = self
+
+    monkeypatch.setattr(ledger.Receipts, "check", check)
+    monkeypatch.setattr(ledger.Receipts, "dispatch", dispatch)
+    monkeypatch.setattr(ledger.Receipts, "__init__", wrapped_receipts_init)
+    monkeypatch.setattr(bake.Builder, "__init__", init)
+    return got
+
+
+HOLDER = ("halve_a", "place_a")  # the release's value is the holder's first member's x
+
+
+def _value(working, fn, handle):
+    """`(value, how)`: the number the release's write returns after the step (a dot's x, a tracker's
+    value; the first member's x for the holder's updaters), from the private state the step left:
+    `written` by the call so far, `carried` from an earlier call, or the `base` no clip writes; None
+    and `engine` where an animation writes it."""
+    call = bake._CALL.family  # the running call's context
+    target = handle.submobjects[0] if getattr(fn, "__name__", "") in HOLDER else handle
+    node = target.node
+    tracker = isinstance(target, P.ValueTracker)
+    prop = "value" if tracker else "translation"
+    offset = 0.0 if tracker else _OFFSETS.get(id(node), 0.0)  # a dot's x is its translation plus its points' centre
+    key = (id(node), prop)
+    sig = bake._signatures(call).get(key)
+    if sig is not None and all(isinstance(x, float) for x in sig):
+        return sig[0] + offset, "written"
+    got = working._read(node, prop)
+    if got is not None:
+        return got[0] + offset, "carried" if key in working.values else "base"
+    return None, "engine"
+
+
+_OFFSETS: dict = {}  # id(node) -> the x of its points' centre: what a dot's x is beyond its translation
+
+
+def _run_bake(name, build):
+    """The case's scene recorded by the forced bake; each added object's x beyond its translation
+    (`_OFFSETS`) read from the authored state first."""
+    added = []
+    with pytest.MonkeyPatch.context() as mp:
+        real = Scene.add
+        mp.setattr(Scene, "add", lambda self, *ms: (added.extend(ms), real(self, *ms))[1])
+        s = build()
+    _OFFSETS.clear()
+    for h in added:
+        for m in h.get_family():
+            try:
+                _OFFSETS[id(m.node)] = float(m.get_x()) - float(np.ravel(m.node.base("translation"))[0])
+            except Exception:  # noqa: BLE001, S112  an object whose x is not a number here: not one a probe reads
+                continue
+    with bake.forced(s):
+        return s, bake.record(s)
+
+
+# The forced bake's outcome on each of the 12 reads, as the integrated baseline builds them (M1 serves
+# nothing new, so none may change): built, or refused by the named stop.
+READ_REFUSED: dict = {
+    "shift_right": r"Manim calls the updater shift_right once there, at frame 6, and it runs no frame of its own after "
+                   r"that call .* so a bake has no samples to hold what the call writes",
+    "step64": r"BAKE_ANIMATED_READ: the updater step64 reads value of Tracker at frame \d+, a value an animation "
+              r"changes, which an updater's step writes",
+}
+
+
+def _baked_names():
+    return [n for n, _, v in CASES if n not in REFUSED and n not in GOLDEN_XFAIL and
+            READ_REFUSED.get(n.split(":")[0]) is None]
+
+
+@pytest.mark.parametrize("key", list(READS))
+def test_a_reads_forced_bake_keeps_its_outcome(pld_ir, key):
+    name = READ_NAMES[key]
+    s = READS[key](frame_clock="manim")
+    with bake.forced(s):
+        if READ_REFUSED.get(key) is not None:
+            with pytest.raises((UpdaterRefused, DiagnosticError, NotImplementedError)) as err:
+                bake.record(s)
+            assert re.search(READ_REFUSED[key], str(err.value)), str(err.value)
+            return
+        samples = bake.record(s)
+    bake.provide(s, samples)
+    with bake.forced(s):
+        s.to_wire()
+    assert name in STREAM
+
+
+def _plain_trace(name):
+    """The traced compile's trace of the case (`traced`'s patches, applied only around it)."""
+    got: dict = {}
+    with pytest.MonkeyPatch.context() as mp:
+        def plan(compiler, handles):
+            items = [it for it in compiler.items if isinstance(it, updaters._UpdaterItem)]
+            sched = schedule.Schedule(compiler, items, handles)
+            list(sched.produce(handles))
+            got["trace"] = CL._trace(sched)
+
+        mp.setattr(updaters, "plan", plan)
+        mp.setattr(updaters, "emit", lambda compiler, handles: None)
+        mp.setattr(CM.Compiler, "_f1_cowrites", lambda self: None)
+        mp.setattr(CM.Compiler, "_guard", lambda self: None)
+        return _trace_of(got, name)
+
+
+@pytest.mark.parametrize("name", [pytest.param(n, id=n[:70]) for n in _baked_names()])
+def test_the_bake_executes_the_stream_with_the_releases_private_values(pld_ir, executed, name):
+    """Every call receipted once against the stream (the bake publishes only past `Receipts.check`),
+    which is the traced compile's stream; each value a call leaves equal to the release's where
+    its inputs are private (no read served so far: an engine value read is M3's to give)."""
+    build = next(v for n, _, v in CASES if n == name) or _make(name)
+    _run_bake(name, build)
+    receipts, trace = executed["receipts"], executed["trace"]
+    assert receipts is not None, "the bake checked no receipts"
+    assert {r.serial for r in receipts.out} == {rec.serial for rec in trace.records}
+    plain = _plain_trace(name)
+    assert plain.digest() == trace.digest(), "the bake executed another stream than the traced compile's"
+    want = _decode(CALLS[name]["calls"]["value"])
+    index = {rec.serial: i for i, rec in enumerate(trace.records)}
+    served_from = min((r.serial for r in receipts.out if r.reads), default=None)
+    compared, bad = 0, []
+    for serial, value, how in executed["values"]:
+        if how == "engine" or (served_from is not None and serial >= served_from):
+            continue
+        i = index[serial]
+        compared += 1
+        if not np.isclose(value, want[i], atol=TOL, rtol=0):
+            bad.append(f"call {i} (event {serial}, frame {trace.records[i].frame}): built {value!r} ({how}), "
+                       f"release {want[i]!r}")
+    assert not bad, "\n".join(bad)
+
+
+def _release_last(name, call_index: int, play: float, path: tuple):
+    """The release's last lifecycle event of the animation at `path` in play `play` before call
+    `call_index`: `(kind, alpha bits)`, None before its first."""
+    ev = STREAM[name]["events"]
+    item, alpha, ncalls = _decode(ev["item"]), _decode(ev["alpha"]), _decode(ev["calls"])
+    last = None
+    for i, kind in enumerate(ev["kind"]):
+        if ncalls[i] > call_index:
+            break
+        if kind in ("begin", "interpolate", "finish") and float(item[i]) == play and \
+                ev["path"][i] is not None and tuple(ev["path"][i]) == tuple(path):
+            last = (kind, _bits(alpha[i]).hex() if kind == "interpolate" else None)
+    return last
+
+
+# Reads the bake serves whose bindings are not what the served frame shows, by case: reported to C3 as
+# findings (M1 serves nothing new; never fixed silently).
+FINDINGS: dict = {}
+# The cases whose bake serves engine reads (each then carries their bindings): a tracker an animation moves
+# (a leaf's samples and finish), one set at once (a body item), a group's rate mapped onto its member.
+SERVED = ("rate_inc", "zero edit", "group rate", "negative zero")
+
+
+@pytest.mark.parametrize("name", [pytest.param(n, id=n[:70]) for n in _baked_names()])
+def test_each_served_read_is_bound_to_the_releases_last_write(pld_ir, executed, name):
+    build = next(v for n, _, v in CASES if n == name) or _make(name)
+    _run_bake(name, build)
+    receipts, trace = executed["receipts"], executed["trace"]
+    index = {rec.serial: i for i, rec in enumerate(trace.records)}
+    found, bad = [], []
+    for r in receipts.out:
+        for b in r.bindings:
+            if not b.agrees:
+                found.append(b.text())
+            for layer in (b.bound.absolute, *(x for _, x in b.bound.added)):
+                if layer.kind not in (ledger.LEAF, ledger.END):
+                    continue
+                want = _release_last(name, index[b.serial], layer.play, layer.path)
+                kind = {"begin": "begin", "interpolate": "interpolate", "finish": "finish"}[layer.event]
+                got = (kind, _bits(layer.alpha).hex() if kind == "interpolate" else None)
+                if got != want:
+                    bad.append(f"{b.text()}: the release's last write there is {want}")
+    assert not bad, "\n".join(bad)
+    assert found == FINDINGS.get(name, []), "\n".join(found)
+    reads = sum(len(r.reads) for r in receipts.out)
+    bound = [b for r in receipts.out for b in r.bindings]
+    assert (reads > 0) == (name.split(":")[0] in SERVED) and (reads == 0 or len(bound) >= reads), (reads, len(bound))
+
+
+# -- faults stop publication ------------------------------------------------------------------------
+
+FAULT_CASE = "control: the dt updater on the scene's object; a 0.52 s wait"
+
+
+def _refused_and_unpublished(s, match: str):
+    with bake.forced(s):
+        with pytest.raises((ledger.LedgerMismatch, RuntimeError)) as err:
+            bake.record(s)
+    assert re.search(match, str(err.value)), str(err.value)
+    with bake.forced(s), pytest.raises((DiagnosticError, NotImplementedError, UpdaterRefused)) as again:
+        s.to_wire()
+    assert "BAKE_NEEDS_RUNNER" in str(again.value), str(again.value)
+
+
+def _mutate_stream(monkeypatch, mutate):
+    real = CL._Trace.__init__
+
+    def init(self, schedule):
+        real(self, schedule)
+        mutate(self.events)
+
+    monkeypatch.setattr(CL._Trace, "__init__", init)
+
+
+@pytest.mark.parametrize("fault,mutate,match", [
+    ("dropped", lambda ev: ev.pop(len(ev) // 2), r"carries serial"),
+    ("duplicated", lambda ev: ev.insert(len(ev) // 2, ev[len(ev) // 2]), r"carries serial"),
+    ("reordered", lambda ev: ev.insert(len(ev) // 2, ev.pop(len(ev) // 2 + 1)), r"carries serial"),
+])
+def test_a_faulty_stream_publishes_nothing(pld_ir, monkeypatch, fault, mutate, match):
+    _mutate_stream(monkeypatch, mutate)
+    _refused_and_unpublished(_make(FAULT_CASE)(), match)
+
+
+def _receipt_fault(monkeypatch, fault):
+    real = ledger.Receipts.check
+
+    def check(self, trace, history):
+        d = [r for r in self.out if r.kind == ledger.DISPATCHED]
+        if fault == "dropped":
+            self.out.remove(d[len(d) // 2])
+        elif fault == "duplicated":
+            self.out.append(d[len(d) // 2])
+        elif fault == "reordered":
+            i, j = self.out.index(d[1]), self.out.index(d[2])
+            self.out[i], self.out[j] = self.out[j], self.out[i]
+        elif fault == "dt":
+            r = next(r for r in d[len(d) // 2:] if r.dt)
+            r.dt = -r.dt
+        return real(self, trace, history)
+
+    monkeypatch.setattr(ledger.Receipts, "check", check)
+
+
+@pytest.mark.parametrize("fault,match", [("dropped", r"has no receipt"), ("duplicated", r"has two receipts"),
+                                         ("reordered", r"out of the stream's order"), ("dt", r"its receipt's is")])
+def test_a_faulty_receipt_publishes_nothing(pld_ir, monkeypatch, fault, match):
+    _receipt_fault(monkeypatch, fault)
+    _refused_and_unpublished(_make(FAULT_CASE)(), match)
+
+
+def test_a_changed_write_publishes_nothing(pld_ir, monkeypatch):
+    """A write the receipts carry whose emitted value differs (a sign flipped on the way to the
+    samples) is a write no sample accounts for."""
+    real = bake._Working.write
+    seen = []
+
+    def write(self, node, prop, value, frame):
+        seen.append(1)
+        if len(seen) == 3:
+            value = (-value[0], *value[1:]) if value[0] else (1.0, *value[1:])
+        return real(self, node, prop, value, frame)
+
+    monkeypatch.setattr(bake._Working, "write", write)
+    _refused_and_unpublished(_make(FAULT_CASE)(), r"a write no sample accounts for")
+
+
+def test_a_stream_that_drifts_before_playback_publishes_nothing(pld_ir):
+    s = _make(FAULT_CASE)()
+    with bake.forced(s):
+        samples = bake.record(s)
+    assert samples.stream is not None and len(samples.stream) == 64
+    bake.provide(s, dataclasses.replace(samples, stream="0" * 64))
+    with bake.forced(s), pytest.raises(RuntimeError, match=r"another stream of events"):
+        s.to_wire()
