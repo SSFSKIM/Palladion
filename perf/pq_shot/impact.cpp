@@ -147,6 +147,9 @@ static int kind(const Case& t,U flags,int mode,int dx,int dy) {
   return arc(lines,t.x*Q,t.y*Q)?0:1;
 }
 
+#ifdef FIELD_STUDY
+#include "field.h"
+#else
 static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,int h,const char* name) {
   Census c(w,h);
   c.build(art);
@@ -286,6 +289,7 @@ static void witnesses() {
     evaluate(art,{{one24,one24,one24,one24},{0,0,0,one24}},0xff000000,32,16,arc?"w-arc":"w-line");
   }
 }
+#endif
 static void trial(const List& l,const char* name,U frame) {
   Drawing art;vector<Color> colors;
   Stats st;Sweep s(1920,1080,st); vector<Line> lines; s.capture=&lines;
@@ -310,15 +314,19 @@ static void trial(const List& l,const char* name,U frame) {
 } // namespace impact
 int main(int argc,char** argv) {
   assert(argc==3);
+#ifndef FIELD_STUDY
 #ifdef RANKED_STUDY
   impact::seams();
 #endif
   impact::witnesses();
+#endif
   impact::trial(List(argv[1]),"math",51);
   List art(argv[2]);
   impact::trial(art,"parallax",51);
+#ifndef FIELD_STUDY
   impact::trial(art,"opening",0);
   impact::trial(art,"middle",30);
+#endif
   rusage usage{};getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
 }
