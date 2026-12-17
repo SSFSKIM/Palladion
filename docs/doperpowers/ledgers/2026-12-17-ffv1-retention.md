@@ -95,6 +95,15 @@ checked automatic route, not pictures, compressed sizes or synthetic
 substitutes for payloads. Distances are in parts. Illustration is the
 60 Hz producer only, outside the 30 Hz packet fixture.
 
+This CSV replays one frozen result. For its input identities see
+`39794df1d:perf/c11/pq_incremental/description_inputs.tsv` and the
+corresponding ordered keys, as used by the Worker comparisons. A
+historical package needs a reader built for its schema. For a new
+schema or changed text layout, build **both** packages from scripts
+with matching tools and regenerate keys, proofs, schedules and dense
+picture truth together. A matching archived file hash identifies the
+old input; it cannot authorize its masks on the new pair.
+
 The dominance check compares all possible next winners with the
 retained set for every length-four history over seven signatures
 (empty and all one- or two-element binary sequences). The small
