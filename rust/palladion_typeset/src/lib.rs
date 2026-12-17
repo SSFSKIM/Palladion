@@ -35,6 +35,8 @@ mod script_chars_table;
 mod texspace;
 mod text;
 mod textmode;
+mod texpar;
+mod tfm;
 mod world;
 
 pub use math::MAX_SOURCE_BYTES;
@@ -110,12 +112,26 @@ pub struct LayoutNode<'a> {
     pub baseline: Option<f32>,
 }
 
+/// A `Tex`: the author's string set as a paragraph of LaTeX's text mode, in the
+/// environment Manim writes around it (Y6's `PLD_TS_TEX`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TexRequest<'a> {
+    pub source: &'a str,
+    /// `center`, `""` (Manim's `tex_environment=None`), `flushleft`, `flushright` or
+    /// `minipage}{w` (optionally `minipage}[pos]{w`), as Manim writes it.
+    pub environment: &'a str,
+    /// Sorted byte offsets in `source` where Manim puts a group marker (a `\special`): a
+    /// marker ends a control word and no ligature or kern crosses it.
+    pub markers: &'a [u32],
+}
+
 #[derive(Debug, Clone)]
 pub enum Request<'a> {
     /// A LaTeX math body, typeset in display style as Manim's `MathTex` does.
     Math(&'a str),
     Text(TextRequest<'a>),
     Layout(Vec<LayoutNode<'a>>),
+    Tex(TexRequest<'a>),
 }
 
 /// One drawn item: an outline of the batch's table placed by an affine transform.
@@ -143,6 +159,9 @@ pub struct Item {
     /// A glyph's shaped advance in em (kerning included); 0 for a rule or an assembly. Rust-side only,
     /// for the layout measures: not part of the C interface.
     pub advance: f32,
+    /// A `Tex` paragraph's line the item is on, counted from 0 at the top; `NONE` in every
+    /// other request.
+    pub line: u32,
 }
 
 /// Typeset content. Lengths in em; the origin is the left end of the first baseline,
@@ -207,6 +226,8 @@ pub struct Batch {
 pub(crate) enum OutlineRef {
     Glyph(outline::GlyphKey, Arc<outline::Glyph>),
     Shape(Arc<Path>),
+    /// A character of a TeX text font (`tfm`): its font's PostScript name and its code.
+    Text(Arc<str>, u8, Arc<Path>),
 }
 
 /// One request's content with request-local outline indices.
@@ -215,6 +236,9 @@ pub(crate) struct Typeset {
     refs: Vec<OutlineRef>,
     glyphs: HashMap<outline::GlyphKey, u32>,
     shapes: HashMap<outline::ShapeKey, u32>,
+    texts: HashMap<(Arc<str>, u8), u32>,
+    /// an item with ink has been pushed through `push_item`
+    inked: bool,
 }
 
 impl Typeset {
@@ -224,6 +248,83 @@ impl Typeset {
             refs: Vec::new(),
             glyphs: HashMap::new(),
             shapes: HashMap::new(),
+            texts: HashMap::new(),
+            inked: false,
+        }
+    }
+
+    /// The path an outline index of this content draws.
+    fn path_of(&self, outline: u32) -> &Arc<Path> {
+        match &self.refs[outline as usize] {
+            OutlineRef::Glyph(_, g) => &g.path,
+            OutlineRef::Shape(p) | OutlineRef::Text(_, _, p) => p,
+        }
+    }
+
+    /// Adds an item drawing outline `outline` of this content, placed by `transform`.
+    fn push_item(&mut self, outline: u32, rule: bool, transform: [f64; 6], rgba: u32, node: u32, source: (u32, u32), advance: f64, line: u32) {
+        let bounds = frame::item_bounds(self.path_of(outline), &transform).map(|b| b.map(|v| v as f32));
+        if let Some(b) = bounds {
+            let ink = &mut self.content.ink;
+            *ink = if !self.inked {
+                b
+            } else {
+                [ink[0].min(b[0]), ink[1].min(b[1]), ink[2].max(b[2]), ink[3].max(b[3])]
+            };
+            self.inked = true;
+        }
+        self.content.items.push(Item {
+            outline,
+            rule,
+            transform: transform.map(|v| v as f32),
+            rgba,
+            node,
+            source,
+            ink: bounds.unwrap_or([f32::NAN; 4]),
+            advance: advance as f32,
+            line,
+        });
+    }
+
+    /// Adds a character of a TeX text font, drawn with its own outline (`tfm::outline`).
+    pub(crate) fn push_text(&mut self, font: &'static str, ps_name: &Arc<str>, code: u8, path: Arc<Path>, transform: [f64; 6], node: u32, source: (u32, u32), advance: f64, line: u32) {
+        let n = self.refs.len() as u32;
+        let key = (ps_name.clone(), code);
+        let idx = *self.texts.entry(key).or_insert_with(|| {
+            self.refs.push(OutlineRef::Text(ps_name.clone(), code, path));
+            n
+        });
+        let _ = font;
+        self.push_item(idx, false, transform, 0x000000ff, node, source, advance, line);
+    }
+
+    /// Adds `other`'s items, each placed by `other`'s transform, magnified by `scale` and
+    /// moved by (`dx`, `dy`) em, with its node and source mapped and its line set.
+    pub(crate) fn absorb(&mut self, other: &Typeset, dx: f64, dy: f64, scale: f64, node: impl Fn(u32) -> u32, source: impl Fn((u32, u32)) -> (u32, u32), line: u32) {
+        let mut map = Vec::with_capacity(other.refs.len());
+        for r in &other.refs {
+            let n = self.refs.len() as u32;
+            map.push(match r {
+                OutlineRef::Glyph(key, g) => *self.glyphs.entry(*key).or_insert_with(|| {
+                    self.refs.push(OutlineRef::Glyph(*key, g.clone()));
+                    n
+                }),
+                OutlineRef::Shape(path) => *self.shapes.entry(outline::ShapeKey::of(path)).or_insert_with(|| {
+                    self.refs.push(OutlineRef::Shape(path.clone()));
+                    n
+                }),
+                OutlineRef::Text(name, code, path) => *self.texts.entry((name.clone(), *code)).or_insert_with(|| {
+                    self.refs.push(OutlineRef::Text(name.clone(), *code, path.clone()));
+                    n
+                }),
+            });
+        }
+        for it in &other.content.items {
+            let t = it.transform.map(|v| f64::from(v) * scale);
+            let t = [t[0], t[1], t[2], t[3], t[4] + dx, t[5] + dy];
+            let src = if it.source.0 == NONE { it.source } else { source(it.source) };
+            let nd = if it.node == NONE { NONE } else { node(it.node) };
+            self.push_item(map[it.outline as usize], it.rule, t, it.rgba, nd, src, f64::from(it.advance) * scale, line);
         }
     }
 
@@ -267,6 +368,7 @@ impl Typeset {
             source: source.unwrap_or((NONE, NONE)),
             ink: bounds.unwrap_or([f32::NAN; 4]),
             advance: item.advance as f32,
+            line: NONE,
         });
     }
 }
@@ -300,6 +402,7 @@ fn run_one(req: &Request) -> Result<Partial, TsError> {
         Request::Math(tex) => math::typeset(tex).map(Partial::Content),
         Request::Text(t) => text::typeset(t).map(Partial::Content),
         Request::Layout(nodes) => layout::solve(nodes).map(Partial::Layout),
+        Request::Tex(t) => texpar::typeset(t).map(Partial::Content),
     })
 }
 
@@ -338,6 +441,7 @@ fn assemble(partials: Vec<Result<Partial, TsError>>) -> Batch {
     let mut outlines: Vec<Outline> = Vec::new();
     let mut glyphs: HashMap<outline::GlyphKey, u32> = HashMap::new();
     let mut shapes: HashMap<outline::ShapeKey, u32> = HashMap::new();
+    let mut texts: HashMap<(Arc<str>, u8), u32> = HashMap::new();
     let mut finish = |ts: Typeset| -> Content {
         let map: Vec<u32> = ts
             .refs
@@ -349,6 +453,10 @@ fn assemble(partials: Vec<Result<Partial, TsError>>) -> Batch {
                 }),
                 OutlineRef::Shape(path) => *shapes.entry(outline::ShapeKey::of(&path)).or_insert_with(|| {
                     outlines.push(Outline { glyph: None, font: None, path });
+                    outlines.len() as u32 - 1
+                }),
+                OutlineRef::Text(name, code, path) => *texts.entry((name.clone(), code)).or_insert_with(|| {
+                    outlines.push(Outline { glyph: Some(u16::from(code)), font: Some(name), path });
                     outlines.len() as u32 - 1
                 }),
             })

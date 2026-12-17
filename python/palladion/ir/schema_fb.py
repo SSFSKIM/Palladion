@@ -230,6 +230,16 @@ class TexEngine(object):
     Tex = 1
 
 
+# How an Equation's source is set (C1 K3 2b).
+#   - Math: a LaTeX math body in display style, as Manim's MathTex (the typesetting
+#     library's PLD_TS_MATH); `environment` and `markers` are empty.
+#   - TexParagraph: a Manim Tex's string set as LaTeX sets it, a paragraph of text mode
+#     with $...$ mathematics in text style, in `environment` (PLD_TS_TEX).
+class EquationMode(object):
+    Math = 0
+    TexParagraph = 1
+
+
 class FlexDirection(object):
     Row = 0
     Column = 1
@@ -2416,6 +2426,9 @@ def TextEnd(builder):
 
 
 # A LaTeX-syntax equation, typeset at build (`engine` Tex is root I1's opt-in path).
+# Its request is all of (mode, source, environment, markers): the build and every
+# measure of it read the same four fields, so it is never measured as one thing and
+# built as another.
 class Equation(object):
     __slots__ = ['_tab']
 
@@ -2462,8 +2475,55 @@ class Equation(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # Equation
+    def Mode(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # TexParagraph: the environment as Manim writes it ("center", "" for
+    # tex_environment=None, "minipage}{14.5cm", "flushleft", "flushright").
+    # Equation
+    def Environment(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # TexParagraph: the sorted byte offsets in `source` of Manim's group markers (each
+    # part's and each isolated substring's boundary), as the SDK resolved them once. An
+    # input of the result: Tex("fi") and Tex("f", "i") share a source and set different
+    # glyphs.
+    # Equation
+    def Markers(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Equation
+    def MarkersAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Equation
+    def MarkersLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Equation
+    def MarkersIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
 def EquationStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(6)
 
 def EquationAddSource(builder, source):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
@@ -2473,6 +2533,18 @@ def EquationAddStyle(builder, style):
 
 def EquationAddEngine(builder, engine):
     builder.PrependUint8Slot(2, engine, 0)
+
+def EquationAddMode(builder, mode):
+    builder.PrependUint8Slot(3, mode, 0)
+
+def EquationAddEnvironment(builder, environment):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(environment), 0)
+
+def EquationAddMarkers(builder, markers):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(markers), 0)
+
+def EquationStartMarkersVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def EquationEnd(builder):
     return builder.EndObject()
