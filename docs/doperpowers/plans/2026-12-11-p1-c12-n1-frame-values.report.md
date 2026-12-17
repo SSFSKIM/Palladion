@@ -2331,3 +2331,25 @@ N1's own scaling on camera_grid at 1 step went from 5.08× to 10.09× at 16 thre
 At one thread the cost moved by −0.4% to −1.5%. That is not claimed: three seeds cannot resolve it.
 
 What remains at 64 threads, about 1.5×, matches morph_algebra's and w_math's figures in the earlier block.
+
+## WarpClip identity, stage 1 (branch `c12/n1-warp-identity` from main `a4a95c816`; the writer's ruling of 2026-12-16)
+
+The ruled form for every warp is a displacement with no inverse: drawn = F(t) · (q + F0⁺ · (w(F0·q) − F0·q)), q the local start points, F0 the frame at the clip's start, F0⁺ the pseudo-inverse of its linear part. Stage 1 is its zero-displacement case.
+
+- **What was built.** A WarpClip whose map is (x, y) as written (its two outputs are Params 1 and 2 themselves) and that does not smooth its handles is recognised at compile time (`ClipEval::warp_identity`, beside `warp_fixed`), and `warp()` returns its start path as it is. No determinant is read, so a zero, near-singular (a stretch of 1e-9) or edge-on frame at the clip's start holds the path. A non-identity map is unchanged, the empty path at a singular start included. An identity map with smoothing is not a pass-through: `make_smooth` recomputes the handles from the anchors, which moves them, so it stays a warp; stage 2's displacement form serves it.
+- **The verb form, the rule both stages keep.** An identity warp is the path itself in its own verbs: a held polyline stays a polyline, a held quadratic stays quadratic. Checks:
+  - Where a non-identity warp is followed by its held identity, the identity's start is the first warp's result (cubics), so the path does not step (`AnIdentityWarpAfterAWarpHoldsItsResult`, against a twin with no second clip, bit for bit).
+  - Where an identity hold begins on an unwarped path, main switched its verbs to cubics at the clip's start; now they stay the path's. The curves trim and dash address are the same count either way, because the spline counts a close's line as a curve and the warp keeps that count (curve/warp.h, spline.h). The geometry is the same up to the round trip's last bits, so a proportion or arc-length trim and a dash fall where they did.
+  - The curve clip cuts the held polyline at the view, as it cuts that polyline unheld (curve_clip.h, its comment updated). The cut box is 2⁸ frames wide, so nothing visible moves.
+  - A traced plot's partial proportion trim under an identity hold is still refused as PLOT_TRIM_UNDER_WARP (`warped` is set for any warp clip). Main refuses it too; the identity now carries the plot's parameter, so the refusal could be lifted there (residue).
+- **Displacement in curve::warp (decides stage 2's size).** warp never subdivides. It raises lines and quadratics to cubics and turns a close's line into a cubic, maps the anchors, and carries the handles (pulled to 1/100, mapped, pushed back ×100). So every output control point has an image of its own start control point in the same Manim layout, and the displacement (warped − F0·raised q) is a well-defined vector per point, smoothing included: there it is a difference of vectors, not pointwise in the map, but still defined. Stage 2 is a small change in `apply_warp`: raise q in local units first with warp's own raise, map the raised points by F0, warp them (no further raise), and add F0⁺ of the difference to the raised q. warp need not return displacements.
+- **Stage 2 (open, not started): the non-identity displacement form.** "Singular" must be a numerical rule. F0's 2×2 linear part has singular values σ1 ≥ σ2. Options:
+  - The full inverse while σ2 > τ·σ1, and the rank-1 pseudo-inverse (or zero, when σ1 ≤ τ·|F0|) below it.
+  - The pseudo-inverse is discontinuous where the rank changes, so τ decides which side of the jump a near-singular frame lands on. Today a near-singular frame amplifies the displacement by 1/σ2, about 10⁹ at a stretch of 1e-9. A τ such as 2⁻⁴⁰ would keep today's pictures for every frame a scene draws at a sane scale, and would hand the displacement's component along the collapsed axis to the pseudo-inverse, where it is dropped.
+  - The writer picks τ; the identity case is independent of it, since its displacement is exactly 0.
+- **Tests.**
+  - `AnIdentityWarpIsItsStartPathWhateverTheStartTransform`: zero scale (C3's reproduction), a 1e-9 stretch, edge-on (quaternion (0.5, 0.5, 0.5, 0.5)), and a turned and stretched frame. Verbs and points equal the start path exactly at frames 0, 5, 10 and 14, and the bounds are drawn. Red on main: `3e0a9ea39`, pld_eval_paths_test `Warp.*`, 1 failed of 20.
+  - `OnlyAnIdentityMapWithoutSmoothingPassesThrough`: an identity map with smoothing still gives cubics, and so does a map that moves nothing but reads its progress.
+  - `AnIdentityWarpAfterAWarpHoldsItsResult`.
+  - The N1 corpus fixture `AnIdentityWarpOverAScaleThatOpensFromZero` (the worker against production, every mode).
+  - The existing warp tests are unchanged.

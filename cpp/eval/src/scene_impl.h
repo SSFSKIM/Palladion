@@ -98,6 +98,11 @@ struct ClipEval {
   // WarpClip: its map reads neither its progress, time nor a live read, so it gives the
   // same points at every instant of the clip: realized once (fixed_warp).
   bool warp_fixed = false;
+  // WarpClip: its map is (x, y), its two outputs the point's own parameters, without smoothing:
+  // its points are the start path as it is, under the node's transform at any instant, whatever
+  // that transform was at the clip's start (warp()). With smoothing the handles are recomputed
+  // (curve/warp.h), so that is a warp.
+  bool warp_identity = false;
   // Spring, StepClip (C3 AD13): the bake (a StepClip's read by sample_step).
   const S::BakedTrackData* baked = nullptr;
   // A StepClip in the step stage (EvaluatorOptions::step_stage): its samples so far, in

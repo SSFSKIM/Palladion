@@ -327,6 +327,15 @@ class Preparer {
     return true;
   }
 
+  /// Whether a warp's map is the identity as written: its outputs are the point's x and y
+  /// parameters themselves (Params 1 and 2).
+  bool identity_map(std::span<const std::uint32_t> outputs) const {
+    auto param = [&](std::uint32_t o, std::uint32_t index) {
+      return o < e_.graph.nodes.size() && e_.graph.nodes[o].op == ExprOp::Param && e_.graph.nodes[o].index == index;
+    };
+    return outputs.size() == 2 && param(outputs[0], 1) && param(outputs[1], 2);
+  }
+
   /// A Value of `components`: a constant, or an expression evaluated once when it
   /// does not depend on time.
   bool value(S::Value type, const void* v, std::uint32_t components, ValueSource& out, const std::string& what,
@@ -1141,6 +1150,7 @@ bool Preparer::tracks() {
           if (warp) {
             ce.smooth_handles = clip.content_as_WarpClip()->smooth_handles();
             ce.warp_fixed = fixed_map(outputs);
+            ce.warp_identity = !ce.smooth_handles && identity_map(outputs);
           } else {
             auto it = resolved_.find({t, c});
             if (it == resolved_.end())
