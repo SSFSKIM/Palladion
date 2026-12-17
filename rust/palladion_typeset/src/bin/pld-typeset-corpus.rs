@@ -21,7 +21,8 @@
 //!       the layout comparisons read it (layout/score_manim.py, layout/score_lualatex.py):
 //!       the content box; `items`, the items that have ink, in drawing order, each with
 //!       its ink box (the library's own, `Item::ink`), origin (x, y), advance, source
-//!       range, syntax node (index and kind) and font; `all_items`, every item in the typesetter's order, the same fields
+//!       range, syntax node (index and kind), font, and outline (`verbs`, `points`, in
+//!       em, placed by `transform`, a b c d e f); `all_items`, every item in the typesetter's order, the same fields
 //!       with a null ink box for an item that draws nothing; and the syntax tree.
 //!       A line {"id", "text", "family", "weight", "italic"} is a text instead (V6's
 //!       `Text` members): `family` "" is the bundled default, `weight` 0 or 100..900
@@ -485,6 +486,9 @@ fn items() -> i32 {
                             "font": o.font.as_deref(),
                             "gid": o.glyph,
                             "scale": t[0],
+                            "transform": t,
+                            "verbs": o.path.verbs,
+                            "points": o.path.points,
                         })
                     })
                     .collect();

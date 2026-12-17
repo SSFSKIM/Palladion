@@ -1749,3 +1749,98 @@ D19's choice was made once per frame (`Writer::carry_`), once per advance and on
 - **The 8-step gap fell** from +5.8% at the hoist to +2.5%, and the 1-step gap closed. First frames were level with main at both step counts (+0.1%, +0.9%).
 - **The remainder splits by link.** Six of the lever's links ran at main's level (median about 1.175) and six at 1.21–1.25; main had two high links. The walk (+2.8%) and the list hash (+2.4%, whose code is main's exactly) paid alike, and no single function's offset sorts the slow links from the fast. The split alone is weak evidence (one-sided Fisher p ≈ 0.10), and the lever's hot code is larger than main's, which is a real property of the lever.
 - **Ruling (C12's writer):** M3c is accepted with W-math at 8 steps as a named, unresolved row. Two follow-ups are on tracker #2: a retiming under the profile-ordered build, and the hot-code check that rides on it.
+
+## M3d (branch `c12/n1-m3d` from #421's head `45aa06eca`)
+
+### What was built
+
+- **One scene across a frame's shutter steps.** A worker holds one evaluated scene: its owned nodes over the resident scene, copied once. It moves that scene through each frame's shutter instants in order (t_0 … t_{m-1}, then on to the next frame's t_0). Per shutter step it keeps only a `Kept`: the records written at that step and the list over them (`worker.cpp`, `writer.h`).
+- **The scene's `Clock`.** State that describes the scene's instant moves out of the per-step `Kept` into one scene-level `Clock`. That state is the advance counter, `local_at`, `above_at`, the geometry identities and the movers' places. A step that runs stamps its draw slot with the advance number: `Stamp::changed`, or `Stamp::moved` for a step that only moves the draw (`moves_only`).
+- **The keep test.** A kept record holds while `changed <= made_at`. When `moved` is set, it also needs `moved <= seen_at` or `still_holds`. This is the same list as before, read over any run of hops. A record is kept only if none of the steps it reads ran in any advance since it was written, whatever instants the scene passed through on the way.
+  - `seen_at` is per step and per slot, and is written only for a slot that moved. A walk over slots that never move adds no store.
+  - `Kept::Node` stays 176 B.
+- **The writer drives the steps** (`Stepper`). At each step it takes what the frame's sections read: Tier 1's transforms per step, a kernel's parameters, the camera step, and the refusal of each unresolved curve. It then writes that step's overlay. Tier 1, the cards and the lights are read at step 0, and `run()` assembles the sections once the last step is done.
+- **Two fixes to state that assumed every step's scene was alive at once.** Both hold the scene to its current step:
+  - `header_range_` is cleared at each step.
+  - The clip cut now holds its source path as a `shared_ptr`, so the address of a freed path cannot match a later one.
+- **Adoption** (`Writer::adopt`, out of line). When a step's own kept record does not hold, the step takes the step before's record if that record passes the same keep test at this step. For a moved slot this includes `still_holds` at this step's scene. D19's plain form travels with the record, and its stretch's maximum is invalidated. This is what removes a first frame's repeated writes: its later steps write only what moved since the step before.
+- **The inline set.** A resource under path operations goes out by hash only when every step draws it so. The writer guesses the set from the previous frame plus the first step. When a frame finds a different set, in either direction, the frame is written again from its first step with the set it found (`frames_written_again`). The second writing must find the same set or it aborts.
+  - The guess decides only whether the frame is written again, never what it says.
+  - The oracle has no guess, and keeps its own between its two writings.
+
+### Proves (each test red first, or red on the base by the base's own assertion)
+
+- **One scene** (`SceneReads.AWorkerCopiesTheSceneOnceWhateverItsShutterSteps`, which replaces the base's `…OncePerShutterStep`). At 1, 2 and 8 steps the worker makes 1 scene copy, `state_parts().step_scenes` is 1, and `kept_steps` equals the step count. The base's test asserted copies == steps. The stepped-clip test now asserts 1 copy, with `kept_steps` at 1 or 8.
+- **Adoption** (`SceneReads.AStepTakesTheRecordsOfTheStepBeforeWhereItsNodeHeld`, self-check on).
+  - On a first frame at 8 steps: records made + records adopted = 8 × the 1-step frame's records. Adopted = 7 × the held nodes' records. The moving node is written at all eight steps.
+  - On the next frame nothing is adopted, and only the moving node is written.
+- **Adoption refused where the step before's record is valid at its own instant but not at this one** (`SceneCarry.AStepTakesTheStepBeforesRecordOnlyWhereItHoldsAtItsInstant`). The setup is D19 off, a zooming view group, and the square crossing the switch, with each frame described first by a fresh worker under the self-check.
+  - Adoption happens only between two steps that are both below the switch: adopted ≤ the records of such pairs.
+  - A frame wholly below the switch adopts at every later step.
+  - A mixed frame (seven steps past the switch, then one below) adopts nothing.
+- **The inline set** (`SceneCorpus.TrimAndDashIdentityAtOneShutterStepOnly`).
+  - Played in order at 8 steps, frame 10 alone is written again, once. At 1 step no frame is.
+  - Frame 5 described cold, and again after frame 15 (whose larger set comes in as the guess), gives the same digest, view, Tier 1 and every overlay step's hash. The second description is written again.
+  - The first failure here was the oracle's own: with no guess, its second writing took the first's set. That is fixed by keeping the guess inside `run()`.
+- **The state's lists with no varying draw slot** (`SceneCarry.AStepWithNoVaryingDrawSlotStillCountsTheListItKeeps`, from the medium read). The test was shown failing on the old count: kept_steps 0, lists 0.
+
+### Checks (palladion-cpu, untimed, nice 10, own runtime directory)
+
+- At `dfe4dc994`, `eef7b81eb` and `50d683cc5`: release, `ctest -R pld_scene`, 6 of 6 with the self-check off and 6 of 6 with it on (the readers' census in `pld_scene_test`).
+- At `50d683cc5`: the sanitize preset's `pld_scene` tests, 6 of 6 (550 s).
+- At `dcae33086` (the code of `ab530b5a2`, which moves adoption to the exact walk's one write site, plus this report): on palladion-cpu, release `ctest -R pld_scene` passed 6 of 6 with the self-check off (11:54Z) and on (11:57Z), and the sanitize preset's tests passed 6 of 6 (12:11Z). The same suite passed 6 of 6 both ways on the MacBook. Its twelve shuffled links are stamped 11:57:33Z (s1 sha256 `39cd4c1829a3`), and the counts below are unchanged from `50d683cc5`.
+
+### The state, by the counters (`pld-scene cost`, seed 1's link of each head, untimed: counts only)
+
+| package, steps | | M3d (`50d683cc5`) | #421's head (`d385638e4` code) |
+|---|---|---|---|
+| W-math, 8 | scene copies | 1 | 8 |
+| | worker state after the run | 9,017,482 B | 38,476,194 B |
+| | of which evaluated nodes | 3,700,160 (one scene) | 29,601,280 (8 × 3,700,160) |
+| | of which records (blocks) | 1,063,920 | 4,636,608 |
+| | first frame: steps run, records made, adopted | 6,285, 4,247, 14,399 | about 8 × 2,666 steps and 8 × 2,287 records (the 1-step first frame times eight: one scene per step) |
+| | later frames, per frame: steps run, records made | 4,135.3, 2,238.4 (adopted 14,406 over 2,819 frames) | 4,146.0, 2,248.6 |
+| W-math, 1 | state; steps and records per frame | 4,931,218 B; 518.2, 280.4 | 4,879,876 B; 518.2, 280.4 |
+| deep 7,143, 8 (frames 0-30) | copies; state; steps run per frame | 1; 104,076 B; 25.7 | 8; 117,371 B; 25.7 |
+
+- **Later frames.** The one scene makes m hops a frame, as the m scenes made one each, so the Varies queries per frame are the same in number: 8 at 8 steps. One of M3d's hops (t_{m-1} to t_0') spans about a frame, and the other seven span within the shutter. Steps run per frame are equal within 0.3% on W-math and equal on deep.
+- **W-math at 1 step** adds 51 KB of slots: the clock's interleaved u64 stamps replace two byte arrays.
+
+### Disassembly against #421's head (seed 1's links, x86-64, `disasm.py`; shape, not time)
+
+- The exact walk's top body `overlay_step_exact` is 12,567 B against 12,538 B, with 165 calls each and the same call list. The list hash (`Encoder::raw`, blake3) and the per-run lambda are inline, as in main.
+- The walk's recursive lambda (`$_3`, which inlines the per-node emit and `still_holds_exact`) is 5,285 B and 1,194 instructions at `dcae33086`, against 4,966 B and 1,141. Stack stores are 61 against 62 and stack loads 165 against 139. Its call list is main's apart from one call to `Writer::adopt` (and one fewer length-error throw site). The growth is the clock's u64 stamps, read where a byte array was, `seen_at`'s guarded store, and the adoption branch. At `50d683cc5` it was 5,452 B with a second leaf-marking site, which `ab530b5a2` folded into the one. The camera walk's lambda (`$_5`) is 9,075 B against 9,035 B, with main's calls apart from `adopt`.
+- `leaf_group_hash`, `Leaf4Hasher::hash`, `keeps_plain` and `still_holds(_exact)` are byte-identical in size and calls.
+- `Worker::State::advance` is 820 B against 1,532 B: it no longer makes a step scene. `State::run` is 553 B against 540 B.
+
+### The timed comparison: prepared, not run
+
+`cpp/scene/tools/d19/m3d/qslice3.sh`, modelled on M3c's `qslice2.sh`:
+- **The heads.** M3d's 12 shuffled lld links (`shuffle.sh`, M3c's with its logs under `.m3d/`) against #421's head's 12 links of the final comparison. `BASE` names another checkout once #421 merges main.
+- **The rows.** 84 rows, interleaved by seed and mirrored, the host to ourselves, a per-row load gate below 16, and `SLICE_END`. The blocks:
+  - W-math at 8 steps: first and later frames, the row M3d exists for.
+  - W-math at 8 steps `--production-only`: production alone, the first frame's floor.
+  - Deep 7,143 at 8 steps: later frames.
+  - W-math at 1 step: later frames.
+- **Reading.** `table3.py` reads the rows back. A head's figure is the median of its per-seed rows.
+- **Before booking.** The links must be rebuilt at the head that is booked.
+
+### The peer's retime and where its +1.3% went (side branch `c12/n1-m3d-lean`, from `75c226c18`)
+
+The peer's retime of W-math at 8 steps (steady frames, median of 12 plain-lld links per head) put M3d `ab530b5a2` at 1.1848 against the base `aba038f61`'s 1.1698 (+1.3%, p 0.157), and M3c `d385638e4` at 1.2001; first frames 2.14 against 8.61 ms. Its per-phase split (`n1_frame_split_ms`, medians over seeds) put the gap in `varies`: 0.1982 against 0.1720 (#421 0.1658), while list_hash fell 0.018 and the walk 0.004.
+
+- **The lean visit store (`f89c2b9d2`).** A kept step's last walk (`Kept::walked_at`) in place of a stamp per slot it saw: a slot a walk does not visit is hidden, and showing it again runs its paint step (inherited visibility), which stamps it after that walk. The moved stamps are a separate array, sized and read only where the package can move a draw (`Clock::moves`). On W-math the per-slot store never ran (no moves_only draw), so it is a simplification, not the gap.
+- **The varies cut (`eb0fac0e0`).** Counting-only binaries (never committed; MacBook, W-math at 8 steps, 5,642 frames, self-check off) show the query work level: per frame 8.0 `Varies::steps` calls on each head, 21,327 slots scanned against M3c's 21,313, 377 tracks searched (`clips_vary`) on both, 4,134 steps answered against 4,137, no read evaluated; only the spans differ (8 shutter-step hops summing to a frame against 8 frame-long hops), which changes clips_vary's exit for under one track per frame. The difference is order: a worker with a scene per step asked its 8 queries together; the one scene asked each after the walk and hash of the step before, which evict Varies' tables. `Worker::State::plan()` asks every hop of the frame back to back before the writer runs, and `advance()` takes the answer whose (from, to) is its own (a replay's hop to t_0 asks afresh). The counts after the cut equal M3d's by construction; whether `varies` returns to the base's level is the 24-seed retime's to show.
+- **Review.** Medium read of `75c226c18..eb0fac0e0`: no keep-test or hop-selection fault (the equivalence argument, `Clock::moves`, and the planned answers' endpoints all checked); one Important, the worker's state omitted the kept hop answers, fixed in `f3f1f4a73` (its diff-only read: correct).
+- **Checks at `86b0f386a` (the code of `f3f1f4a73` and `lean.sh`), palladion-cpu, untimed:** release `ctest -R pld_scene` 6 of 6 self-check off (12:51Z) and on (12:54Z); the sanitize preset 6 of 6 (13:04Z); twelve shuffled links (13:04Z). MacBook: 6 of 6 both ways at `eb0fac0e0`; at `f3f1f4a73` 6 of 6 off, and on 5 of 6 with `pld_scene_sparse_test` at its own 600 s timeout under a one-minute load of 225 (the x86 run above is the record).
+- **Disassembly (seed 1's links, x86-64; shape, not time):** size B / instructions / stack stores / stack loads.
+
+| function | base `aba038f61` | #421 `d385638e4` | M3d `dcae33086` | lean `86b0f386a` |
+|---|---|---|---|---|
+| the exact walk's per-node lambda (`overlay_step_exact`'s `$_3`) | (no exact walk; the walk's `$_3` 5,794 / 1,377 / 66 / 174) | 4,966 / 1,141 / 62 / 139 | 5,285 / 1,194 / 61 / 165 | 5,227 / 1,176 / 59 / 153 |
+| `overlay_step_exact` | — | 12,538 B | 12,567 / 2,642 / 202 / 416 | 12,554 / 2,640 / 199 / 417 |
+| the camera walk's lambda (`$_5`) | — | 9,035 B | 9,075 / 1,993 / 120 / 226 | 9,056 / 2,001 / 105 / 202 |
+| `Worker::State::advance` | 1,518 / 371 / 27 / 25 | 1,532 B | 820 / 187 / 10 / 12 | 1,136 / 270 / 11 / 17 |
+| `Varies::steps`, `still_holds_exact`, `keeps_plain`, `Leaf4Hasher::hash`, `leaf_group_hash` | | | identical to lean | |
+
+#421's column is from its links of the earlier record (they are gone from palladion-cpu since); `advance` grew by the planned hops' lookup, which runs once per step.

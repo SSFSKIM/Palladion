@@ -1,0 +1,500 @@
+{
+  "device": "vulkan NVIDIA L4",
+  "driver": "NVIDIA 615.71.10 (615.71.10; Vulkan 1.4.351)",
+  "binary": "976c914174d61b6d0724eb71228db8dcb7f543ae2c99992ae486a1ada9c091bc",
+  "commit": "8a9ec6b5f04aab4f5dc03ff50fb0ba33892ffd87",
+  "case": {
+    "name": "cube_shell-master-1080p-1080h",
+    "workload": "cube_shell",
+    "project": "cube-shell",
+    "split": "development",
+    "family": "3d",
+    "asset_family": "indexed-cube",
+    "edit": "light",
+    "suite": "revision",
+    "extent": [
+      1920,
+      1080
+    ],
+    "preset": "master-1080p",
+    "steps": 1,
+    "endpoint": "file",
+    "method": "wall",
+    "sink": "hardware",
+    "cache": "cold-then-revise",
+    "budget": "engine-default",
+    "frames": 180,
+    "rate": [
+      30,
+      1
+    ],
+    "input_sha256": "15d3ed1c2f03be54c0663aa534fb1d902d5ae5b5fcc121c47a77530d0889711f",
+    "verified_original": true
+  },
+  "plan_sha256": "32b5cd4a96ae9a36857bf3af81a23f2adbc9295799ae2d656e177d3e513ae3f5",
+  "quiet_run": "20261216-165610-main-c11-cube-8a9ec6b-67271",
+  "validated_run": "20261216-164605-main-c11-cube-8a9ec6b-79370",
+  "parity_ref": "f035a42b04f5cce0e2e510df7b2de965eeccfaa095c5b3d893bd6849032c7e10",
+  "score": {
+    "workload": "cube_shell",
+    "forecast_sha256": "ec5c0d69eb615b03045621a894c2f5cb542768432dd2e32c2c61e6eb712f4d8e",
+    "observations_sha256": "d528c9e501e4962f64e32d51c4938691bc56845ebfd55f7fb939baf1477fe19f",
+    "original": {
+      "observed_ns": [
+        1343242990.5,
+        1751482874.0
+      ],
+      "winner": "redraw",
+      "difference_range_ns": [
+        -462603631.0,
+        -353876136.0
+      ],
+      "baseline": {
+        "predicted_ns": [
+          761616036.7241379,
+          1374640186.2068965
+        ],
+        "signed_error": [
+          -0.4330020390125848,
+          -0.21515636457950513
+        ],
+        "mean_absolute_error": 0.324079201796045,
+        "choice": "redraw",
+        "regret_ns": 0.0
+      }
+    },
+    "edit": {
+      "observed_ns": [
+        923069019.0,
+        1342207409.25
+      ],
+      "winner": "redraw",
+      "difference_range_ns": [
+        -453162576.5,
+        -385114204.0
+      ],
+      "baseline": {
+        "predicted_ns": [
+          613417340.7758621,
+          1165024117.8448277
+        ],
+        "signed_error": [
+          -0.3354588571931455,
+          -0.13200887596364783
+        ],
+        "mean_absolute_error": 0.23373386657839668,
+        "choice": "redraw",
+        "regret_ns": 0.0
+      }
+    },
+    "both": {
+      "observed_ns": [
+        2266312009.5,
+        3093690283.25
+      ],
+      "winner": "redraw",
+      "difference_range_ns": [
+        -915766207.5,
+        -738990340.0
+      ],
+      "baseline": {
+        "predicted_ns": [
+          1375033377.5,
+          2539664304.0517244
+        ],
+        "signed_error": [
+          -0.39327269513814045,
+          -0.17908256110765466
+        ],
+        "mean_absolute_error": 0.28617762812289754,
+        "choice": "redraw",
+        "regret_ns": 0.0
+      }
+    }
+  },
+  "takes": [
+    {
+      "index": 0,
+      "arm": "redraw",
+      "first_ns": 1364121671,
+      "wall_ns": 919034092,
+      "busy_cpus": 0.01,
+      "file_sha256": [
+        "43492bf774937e1a90feaa42d7c2bd460f94b099f08f0b38c330f3adc9ebe7d7",
+        "f625c9488632529fb1d95c09fb1c4bfd1eeaccc5cf4cf80f4738947afd0186fd"
+      ]
+    },
+    {
+      "index": 1,
+      "arm": "write-cache",
+      "first_ns": 1684391392,
+      "wall_ns": 1298350569,
+      "busy_cpus": 0,
+      "file_sha256": [
+        "43492bf774937e1a90feaa42d7c2bd460f94b099f08f0b38c330f3adc9ebe7d7",
+        "f625c9488632529fb1d95c09fb1c4bfd1eeaccc5cf4cf80f4738947afd0186fd"
+      ]
+    },
+    {
+      "index": 2,
+      "arm": "write-cache",
+      "first_ns": 1721849970,
+      "wall_ns": 1321896624,
+      "busy_cpus": 0.10986267166042447,
+      "file_sha256": [
+        "43492bf774937e1a90feaa42d7c2bd460f94b099f08f0b38c330f3adc9ebe7d7",
+        "f625c9488632529fb1d95c09fb1c4bfd1eeaccc5cf4cf80f4738947afd0186fd"
+      ]
+    },
+    {
+      "index": 3,
+      "arm": "redraw",
+      "first_ns": 1334367419,
+      "wall_ns": 930984693,
+      "busy_cpus": 0,
+      "file_sha256": [
+        "43492bf774937e1a90feaa42d7c2bd460f94b099f08f0b38c330f3adc9ebe7d7",
+        "f625c9488632529fb1d95c09fb1c4bfd1eeaccc5cf4cf80f4738947afd0186fd"
+      ]
+    },
+    {
+      "index": 4,
+      "arm": "write-cache",
+      "first_ns": 1758396070,
+      "wall_ns": 1344128237,
+      "busy_cpus": 0,
+      "file_sha256": [
+        "43492bf774937e1a90feaa42d7c2bd460f94b099f08f0b38c330f3adc9ebe7d7",
+        "f625c9488632529fb1d95c09fb1c4bfd1eeaccc5cf4cf80f4738947afd0186fd"
+      ]
+    },
+    {
+      "index": 5,
+      "arm": "redraw",
+      "first_ns": 1338625853,
+      "wall_ns": 921387673,
+      "busy_cpus": 0.009993753903810118,
+      "file_sha256": [
+        "43492bf774937e1a90feaa42d7c2bd460f94b099f08f0b38c330f3adc9ebe7d7",
+        "f625c9488632529fb1d95c09fb1c4bfd1eeaccc5cf4cf80f4738947afd0186fd"
+      ]
+    },
+    {
+      "index": 6,
+      "arm": "redraw",
+      "first_ns": 1335857019,
+      "wall_ns": 920869618,
+      "busy_cpus": 0,
+      "file_sha256": [
+        "43492bf774937e1a90feaa42d7c2bd460f94b099f08f0b38c330f3adc9ebe7d7",
+        "f625c9488632529fb1d95c09fb1c4bfd1eeaccc5cf4cf80f4738947afd0186fd"
+      ]
+    },
+    {
+      "index": 7,
+      "arm": "write-cache",
+      "first_ns": 1841294064,
+      "wall_ns": 1404454207,
+      "busy_cpus": 0.009993753903810118,
+      "file_sha256": [
+        "43492bf774937e1a90feaa42d7c2bd460f94b099f08f0b38c330f3adc9ebe7d7",
+        "f625c9488632529fb1d95c09fb1c4bfd1eeaccc5cf4cf80f4738947afd0186fd"
+      ]
+    }
+  ],
+  "routes": {
+    "redraw": {
+      "revision_work": {
+        "changed_positions": 149,
+        "prior_keys": 1,
+        "prior_cache_hits": 0
+      },
+      "counters": [
+        {
+          "sources": {
+            "rendered": 121,
+            "reused": 59
+          },
+          "cache_readback_bytes": 0,
+          "readbacks": 0,
+          "distinct_keys": 121,
+          "key_runs": 121
+        },
+        {
+          "sources": {
+            "rendered": 121,
+            "reused": 59
+          },
+          "cache_readback_bytes": 0,
+          "readbacks": 0,
+          "distinct_keys": 121,
+          "key_runs": 121
+        }
+      ]
+    },
+    "write-cache": {
+      "revision_work": {
+        "changed_positions": 149,
+        "prior_keys": 1,
+        "prior_cache_hits": 1
+      },
+      "counters": [
+        {
+          "sources": {
+            "rendered": 121,
+            "reused": 59
+          },
+          "cache_readback_bytes": 1003622400,
+          "readbacks": 121,
+          "distinct_keys": 121,
+          "key_runs": 121
+        },
+        {
+          "sources": {
+            "cached": 1,
+            "reused": 59,
+            "rendered": 120
+          },
+          "cache_readback_bytes": 995328000,
+          "readbacks": 120,
+          "distinct_keys": 121,
+          "key_runs": 121
+        }
+      ]
+    }
+  },
+  "versions": {
+    "first": {
+      "clip": {
+        "device": "vulkan NVIDIA L4",
+        "sink": "hardware",
+        "committed": 180,
+        "drained": true,
+        "review_clip_sha256": "43492bf774937e1a90feaa42d7c2bd460f94b099f08f0b38c330f3adc9ebe7d7",
+        "preset": "master-1080p",
+        "extent": [
+          1920,
+          1080
+        ],
+        "rate": [
+          30,
+          1
+        ],
+        "cache": false,
+        "package_hash": "600a769a0023dfbd36031f1a2e4632d34c95d1297b55d2e447c59de668c500dc",
+        "preset_key": "d8a1776c9b5908172b91ca544e0e72afb8c7dd419f7ad924d7714040983f74da",
+        "render_epoch": "224fdc048f1dccb81f5187323b472b2af610492c4cf3a6c7a967662b67645aad",
+        "codec": "hevc",
+        "decoded_sha256": "a457e8d8afb54f995a5b272d848268898b923314de8bf5759b31415921ef3b35",
+        "file_bytes": 838840,
+        "readbacks": 0,
+        "cache_readback_bytes": 0,
+        "sources": {
+          "rendered": 121,
+          "reused": 59
+        },
+        "distinct_keys": 121,
+        "key_runs": 121,
+        "keys_sha256": "189a2c1e1a96fb6885acb52c9a44e394867bf8995101480bfa0ddf39ad2d93f5"
+      },
+      "source_sha256": "16fc94fcc7291addb0bd48526cac73d2263f1f0c0c3d164706e85aed20334647",
+      "decoded_nv12_sha256": "3a20cdae7fb41521ce45b91014fd5d9bca26f93d8d34918b05e04b1eed05cb80",
+      "window_count": 5,
+      "all_windows_pass": true,
+      "planes": {
+        "Y": {
+          "pooled_db": 54.409746259296874,
+          "identical": 0,
+          "worst_db": 52.870295330474534,
+          "worst_position": 83,
+          "peak_code": 27,
+          "peak_position": 123,
+          "peak_sample": 798125
+        },
+        "U": {
+          "pooled_db": 52.7705955617369,
+          "identical": 0,
+          "worst_db": 51.74506373295675,
+          "worst_position": 84,
+          "peak_code": 17,
+          "peak_position": 139,
+          "peak_sample": 230855
+        },
+        "V": {
+          "pooled_db": 53.17661854158256,
+          "identical": 0,
+          "worst_db": 51.97983511174535,
+          "worst_position": 83,
+          "peak_code": 15,
+          "peak_position": 116,
+          "peak_sample": 229935
+        }
+      },
+      "temporal_planes": {
+        "Y": {
+          "rms": 0.3288944721242398,
+          "worst_rms": 0.7538001718453466,
+          "worst_position": 136
+        },
+        "U": {
+          "rms": 0.3481819603981909,
+          "worst_rms": 0.8979357328043659,
+          "worst_position": 133
+        },
+        "V": {
+          "rms": 0.3286380794658228,
+          "worst_rms": 0.8501009834712376,
+          "worst_position": 132
+        }
+      },
+      "source_holds": 59,
+      "held_drift": 59
+    },
+    "edit": {
+      "clip": {
+        "device": "vulkan NVIDIA L4",
+        "sink": "hardware",
+        "committed": 180,
+        "drained": true,
+        "review_clip_sha256": "f625c9488632529fb1d95c09fb1c4bfd1eeaccc5cf4cf80f4738947afd0186fd",
+        "preset": "master-1080p",
+        "extent": [
+          1920,
+          1080
+        ],
+        "rate": [
+          30,
+          1
+        ],
+        "cache": false,
+        "package_hash": "18958c6871b1949a835a6eb15be857cd99632f3214fab26b50be1f33a1dfb21b",
+        "preset_key": "d8a1776c9b5908172b91ca544e0e72afb8c7dd419f7ad924d7714040983f74da",
+        "render_epoch": "224fdc048f1dccb81f5187323b472b2af610492c4cf3a6c7a967662b67645aad",
+        "codec": "hevc",
+        "decoded_sha256": "c24bc223c2f96a6be756914d18bdc2aa9881392352f96b34e98539918bdd3ae6",
+        "file_bytes": 970176,
+        "readbacks": 0,
+        "cache_readback_bytes": 0,
+        "sources": {
+          "rendered": 121,
+          "reused": 59
+        },
+        "distinct_keys": 121,
+        "key_runs": 121,
+        "keys_sha256": "22ceda80dfa67a2c6f632ff624449032e1ceac0c82cd48e21615f931b2476e5d"
+      },
+      "source_sha256": "ae174711f86b653d3df5d5df18bdd8654615e0548875035a2428130fe3d146e2",
+      "decoded_nv12_sha256": "75cf174d4dfbcb4e8c9f205035b5b06394c4c12bbe0f1cf73aa5397cfa387ec6",
+      "window_count": 5,
+      "all_windows_pass": true,
+      "planes": {
+        "Y": {
+          "pooled_db": 54.186371299710665,
+          "identical": 0,
+          "worst_db": 52.5690586998654,
+          "worst_position": 84,
+          "peak_code": 33,
+          "peak_position": 123,
+          "peak_sample": 798125
+        },
+        "U": {
+          "pooled_db": 52.70391968264728,
+          "identical": 0,
+          "worst_db": 51.57847039780882,
+          "worst_position": 84,
+          "peak_code": 15,
+          "peak_position": 139,
+          "peak_sample": 230855
+        },
+        "V": {
+          "pooled_db": 53.12866404573035,
+          "identical": 0,
+          "worst_db": 51.89219139544242,
+          "worst_position": 86,
+          "peak_code": 15,
+          "peak_position": 139,
+          "peak_sample": 376775
+        }
+      },
+      "temporal_planes": {
+        "Y": {
+          "rms": 0.342749812237056,
+          "worst_rms": 0.7805567912208488,
+          "worst_position": 132
+        },
+        "U": {
+          "rms": 0.35671574780592485,
+          "worst_rms": 0.9086560758601303,
+          "worst_position": 133
+        },
+        "V": {
+          "rms": 0.3384350559904365,
+          "worst_rms": 0.857201024077207,
+          "worst_position": 132
+        }
+      },
+      "source_holds": 59,
+      "held_drift": 59
+    }
+  },
+  "verification": {
+    "file_sha256": "43492bf774937e1a90feaa42d7c2bd460f94b099f08f0b38c330f3adc9ebe7d7",
+    "file_ns": 1333843920,
+    "verified_ns": 5258944754,
+    "stages": {
+      "builder_s": 0.0303,
+      "build_job_s": 0.009764,
+      "build_stages_s": [
+        [
+          "from_wire",
+          0.001083
+        ],
+        [
+          "validate",
+          0.004071
+        ],
+        [
+          "typeset",
+          4e-06
+        ],
+        [
+          "glyph",
+          1e-06
+        ],
+        [
+          "solve",
+          0.000237
+        ],
+        [
+          "resolve",
+          0.001541
+        ],
+        [
+          "layout",
+          0.000213
+        ],
+        [
+          "bake",
+          0.000183
+        ],
+        [
+          "blob",
+          1e-06
+        ],
+        [
+          "entity",
+          1.9e-05
+        ],
+        [
+          "finish",
+          0.001821
+        ]
+      ],
+      "package_write_s": 0.000163,
+      "encode_job_s": 0.826443,
+      "frame_bytes_read_on_cpu": 0,
+      "host_barriers": 124
+    }
+  },
+  "frame_metrics_sha256": "0a7ab931db58b0ecb22166bf834bc0b0e61197a3d6dfa79da3cd9a9403119758"
+}
