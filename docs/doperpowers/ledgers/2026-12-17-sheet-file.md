@@ -78,7 +78,7 @@ Default sheet, F = 4,808,579 bytes, stock floor **19,232,567 B**:
 | 1 | 464,981 | 2,332,800 | 1,618 | 1,617 |
 | 3 | 1,242,581 | 3,499,200 | 74 | 0 |
 
-**Start with three held cells here, not scatter everywhere.** At
+**Among the cell-streaming arms, prefer three held cells here.** At
 28×16,384, holding one reduced 32,752 writes to 22. For eight
 1920×1080 cells not even one fits the 2 MiB cap: both arms did 8,642
 writes. Tiny 40×14 is a counterexample even on memory: stock 6,841 B
@@ -86,6 +86,24 @@ vs at least 65,953 B here. Keep the simple small writer or shrink the
 I/O buffer. Stock can submit the entire PNG in one write. No claim
 that checksum combination, staging, extra copies, I/O or callback
 backpressure are faster without measuring them together.
+
+### Separate the producer and file comparisons
+
+For the producer comparison keep both the full RGB sheet and stock
+PNG publication unchanged. Compare final PNG and actual JSON byte for
+byte alongside transfer measurements. That isolates the new source
+of RGB; this file probe's one-byte metadata marker cannot check JSON.
+
+The **first file-only control** should keep that full sheet too. After
+backend acceptance, stream its rows in order into one IDAT using running
+Adler and CRC states. No live callback, transposition, per-line combine
+or donor book is required. This removes 14,425,247 B of default vector
+payload (R + Z + F) before writer scratch. With a 64 KiB buffer the
+sheet plus buffer alone would be 4,872,856 B. This is a projection,
+not a tested arm. Compare held cells against that simpler stream, not
+just against stock: the remaining gain comes from avoiding the input
+sheet, at the cost of writes during rendering and a longer-lived
+private candidate.
 
 ### Old cell pulls
 
