@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import Add, AddUpdater, Dot, RemoveUpdater, ResumeUpdating, SuspendUpdating, VGroup, VMobject
+from palladion import Add, AddUpdater, ClearUpdaters, Dot, RemoveUpdater, ResumeUpdating, SuspendUpdating, VGroup, VMobject
 from palladion.animation import bake
 from palladion.animation.do import Do
 from palladion.animation.schedule import BODY_RESUME
@@ -27,7 +27,7 @@ from palladion.theme import constants as C
 from palladion.timeline import Scene, Sequential, Wait
 
 from . import golden
-from .test_bake import _Fixed, baked, dot, scene
+from .test_bake import _Fixed, baked, bounce_updater, dot, scene
 
 FPS = 10
 # the code of the bake's refusal of a read that varies with time
@@ -386,6 +386,81 @@ def test_call_updater_with_no_frames_of_its_own_on_the_frame_clock_is_refused(pl
                             Wait(0.2))
     with bake.forced(s), pytest.raises(UpdaterRefused, match=_NO_FRAMES):
         bake.record(s)
+
+
+def test_a_second_attachment_called_at_the_join_and_then_cleared_is_refused(pld_ir):
+    """A function attached twice at one instant, the second time with its call, then cleared and
+    attached once again: Manim calls it there as its second attachment, which no run holds (the
+    run after holds one attachment). The bake has no samples for that call: refused by name."""
+    d = dot("d")
+    d.add_updater(_stateful())
+    count = _stateful()
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d)
+    s.timeline = Sequential(Wait(0.2), AddUpdater(d, count), AddUpdater(d, count, call_updater=True),
+                            ClearUpdaters(d), AddUpdater(d, count), Wait(0.2))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=r"AddUpdater\(<Dot key='d'>, count, "
+                                                             r"call_updater=True\) at test_bake_faithful\.py:\d+: "
+                                                             r"Manim calls the updater count once there, at frame 2"):
+        bake.record(s)
+
+
+def _one_right(m):
+    m.shift(C.RIGHT)
+
+
+_one_right.__name__ = "one_right"
+
+
+def test_a_call_made_at_the_line_and_left_uncovered_does_not_cancel_a_later_resumes_call(pld_ir, tmp_path):
+    """Before the timeline, a function attached, attached again with its call, cleared and
+    attached once more: the call is made at the line, and no run holds it (the run holds one
+    attachment). The timeline's later `ResumeUpdating(d)` calls the same function, and the bake
+    makes that call: the line's call is known by its event, so it cancels no other call. The
+    bounce dot does not trace, so the scene bakes, with the bake on as an author has it.
+
+    CE 0.20.1 at 10 fps on the same script: 10 calls of the updater, at t = 0 (the call at the
+    line), 0, 0, 0.1, 0.2, 0.2 (the resume), 0.2, 0.2, 0.3 and 0.4; its four frames draw d at
+    x = 3, 4, 8 and 9 (without the resume's call: 3, 4, 7, 8)."""
+    d, e = dot("d"), dot("e", 1.0)
+    d.add_updater(_one_right)
+    d.add_updater(_one_right, call_updater=True)
+    d.clear_updaters()
+    d.add_updater(_one_right)
+    e.add_updater(bounce_updater(SimpleNamespace(v=1.0)))
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, e)
+    s.timeline = Sequential(Wait(0.2), ResumeUpdating(d), Wait(0.2))
+    line = d.get_x()  # the call at the line moved d's points; the bake's calls move its translation
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [line + ev.prop("d", "translation", k)[0] for k in range(4)] == pytest.approx([3.0, 4.0, 8.0, 9.0])
+
+
+class _Helper:
+    def right(self, m):
+        m.shift(C.RIGHT)
+
+
+def test_a_line_call_of_a_bound_method_is_not_made_again_for_an_equal_method_attached_later(pld_ir, tmp_path):
+    """Each attribute lookup of `helper.right` makes an equal but distinct bound method: the line's
+    `call_updater=True` call is its own attachment's, and the timeline's `AddUpdater(..., index=0)`
+    of an equal method, placed before it in Manim's list, is another. The bake knows the line's
+    call by that object, not by an equal one, so it does not make it again.
+
+    CE 0.20.1 at 10 fps on the same script draws d at x = 5 and 7 (the line's call, then the wait's
+    entry and first frame, each calling both)."""
+    helper = _Helper()
+    d, e = dot("d"), dot("e", 1.0)
+    d.add_updater(helper.right, call_updater=True)
+    e.add_updater(bounce_updater(SimpleNamespace(v=1.0)))
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, e)
+    s.timeline = Sequential(AddUpdater(d, helper.right, index=0), Wait(0.2))
+    line = d.get_x()  # the call at the line moved d's points; the bake's calls move its translation
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [line + ev.prop("d", "translation", k)[0] for k in range(2)] == pytest.approx([5.0, 7.0])
 
 
 def test_call_updater_while_suspended_on_the_frame_clock_is_refused(pld_ir):
