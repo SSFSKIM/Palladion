@@ -6,9 +6,10 @@
 //! holds the outlines in font units (1000 to the em, integers, y up), each glyph of the
 //! library's faces that LaTeX sets as a Computer Modern character with the character's
 //! outline and its offset in the glyph's em, and the pieces of TeX's extensible delimiters.
-//! The layout is unchanged: the faces' metrics and ink still place every glyph.
+//! The faces' metrics and ink still place every glyph, except that script and limit
+//! placement (TeX's rules 18 and 13a) reads each character's TFM box (`tex_box`).
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use crate::outline::{CLOSE, CUBIC, LINE, MOVE, Path};
 
@@ -151,6 +152,67 @@ pub(crate) fn glyph(face: &str, gid: u16) -> Option<Path> {
         append(&mut out, outline(i), 1.0, f64::from(dx), f64::from(dy));
     }
     Some(out.finish())
+}
+
+/// TeX's box for the glyph `gid` of `font`, its TFM (height, depth) in the glyph's em:
+/// over the Computer Modern characters it is drawn with, at their offsets. None for a
+/// glyph LaTeX sets no Computer Modern character for. Rule 18's script placement reads it
+/// (`typst_layout::TEX_GLYPH_BOX`), as TeX reads boxes where the faces hold ink.
+pub(crate) fn tex_box(font: &typst::text::Font, gid: u16) -> Option<(f64, f64)> {
+    static FACE: OnceLock<Mutex<HashMap<(usize, u32), Option<u8>>>> = OnceLock::new();
+    let key = (font.data().as_ptr() as usize, font.index());
+    let mut faces = FACE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let face = *faces.entry(key).or_insert_with(|| {
+        let name = font.post_script_name().unwrap_or_else(|| font.info().family.clone());
+        FACES.iter().position(|n| *n == name).map(|f| f as u8)
+    });
+    drop(faces);
+    let face = face?;
+    let Some(pieces) = table().glyphs.get(&(face, gid)) else { return large_operator_box(font, face, gid) };
+    pieces.iter().fold(None, |acc, &(i, _, dy)| {
+        let o = outline(i);
+        let (h, d) = (o.height + f64::from(dy), o.depth - f64::from(dy));
+        Some(acc.map_or((h, d), |(h0, d0): (f64, f64)| (h0.max(h), d0.max(d))))
+    })
+}
+
+/// cmex10's large operators that the faces draw with their own outline (the table pairs
+/// none of them), by the face glyph's name: \sum, \prod, \coprod, \bigcup, \bigcap,
+/// \bigoplus, \bigotimes, \bigodot, \bigvee, \bigwedge, \bigsqcup, \biguplus,
+/// \oint. Each one's TFM height plus depth, text size and display size (the `.v1`
+/// variant), from `tftopl cmex10`.
+const LARGE_OPERATORS: [&str; 13] = [
+    "summation", "product", "uni2210", "uni22C3", "uni22C2", "uni2A01", "uni2A02", "uni2A00", "uni22C1",
+    "uni22C0", "uni2A06", "uni2A04", "contourintegral",
+];
+
+/// TeX's box for a large operator of `LARGE_OPERATORS`: TeX centres the box on the axis
+/// where the layout centres the glyph's ink, so the box is the TFM height plus depth about
+/// the ink's centre.
+fn large_operator_box(font: &typst::text::Font, face: u8, gid: u16) -> Option<(f64, f64)> {
+    if face != 0 {
+        return None;
+    }
+    let ttf = ttf_parser::Face::parse(font.data(), font.index()).ok()?;
+    let id = ttf_parser::GlyphId(gid);
+    let name = ttf.glyph_name(id)?;
+    // `.v1` is the display size (cmex10's larger character); `.st` and `.sts` the script
+    // sizes, drawn at 7 and 5 pt, whose cmex7 characters have the text size's proportions
+    let (base, display) = match name.strip_suffix(".v1") {
+        Some(b) => (b, true),
+        None => (name.strip_suffix(".sts").or_else(|| name.strip_suffix(".st")).unwrap_or(name), false),
+    };
+    let i = LARGE_OPERATORS.iter().position(|n| *n == base)?;
+    let total = match (i == LARGE_OPERATORS.len() - 1, display) {
+        (false, false) => 1.000013,
+        (false, true) => 1.600013,
+        (true, false) => 1.111122,
+        (true, true) => 2.222246,
+    };
+    let bbox = ttf.glyph_bounding_box(id)?;
+    let upem = f64::from(ttf.units_per_em());
+    let centre = (f64::from(bbox.y_max) + f64::from(bbox.y_min)) / 2.0 / upem;
+    Some((centre + total / 2.0, total / 2.0 - centre))
 }
 
 #[cfg(test)]
