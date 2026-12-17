@@ -53,6 +53,14 @@ coincident keys and arbitrary list order. The contradictory sign
 fixtures are defensive inputs, not claims that a mesh with constant
 material alpha produces such a pair.
 
+On this builder a mesh's alpha comes from the single material
+record. Each card sub-element has a fixed colour-alpha × opacity,
+multiplied by nonnegative snapped coverage. In particular a −0
+factor doesn't make a positive elsewhere for the same sub-element.
+The online veto is useful precisely because it does not require these
+authoring facts to stay true. It makes no change to the acceptance
+of a faint card: its pre-quantization opacity isn't a pick test.
+
 Full reference sorts each covered lane, elects each distinct winner,
 folds premultiplied colour and coverage front to back and compares
 rounded sample words. A stronger reference sorts **only** sample zero
@@ -61,6 +69,11 @@ uncovered links, but can ignore RG and discard +0 before evaluating
 depth. `visits` counts logical per-lane traversals, not physical
 transactions. Comparisons are CPU sort predicates vs candidate rank
 tests, not the cost of the shader's register pages or tail network.
+For example a full 4,096-link tail has 78 compare stages per sample
+of 2,048 pairs each: 638,976 pair slots over four samples in
+`shaders/view3d/tail.slang`, independent of how many links cover
+sample zero. That path already gathers the links once and reuses
+the permutation. Do not multiply its link traffic by four.
 `grid16` queries x and y multiples of 16, including blank pixels.
 No query upload, readback or timing credit.
 
