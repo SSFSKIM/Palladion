@@ -37,6 +37,7 @@ const char* name(Action::Kind k) {
     case Action::Kind::LoadCalm: return "load-calm";
     case Action::Kind::Wake: return "wake";
     case Action::Kind::FreeDone: return "free-done";
+    case Action::Kind::Spin: return "spin";
   }
   return "?";
 }
@@ -388,6 +389,7 @@ std::vector<Action> World::actions(const Core& core) const {
   for (std::uint32_t i = 0; i < preparing.size(); ++i) v.push_back({Action::Kind::PoolEnd, i});
   for (std::uint32_t i = 0; i < ready.size(); ++i) v.push_back({Action::Kind::Wake, i});
   if (third() && cfg.core.reclaimThread && !freeing.empty()) v.push_back({Action::Kind::FreeDone, 0});
+  if (cfg.spin) v.push_back({Action::Kind::Spin, 0});
   for (std::uint32_t s = 0; s < streamQ.size(); ++s)
     if (!streamQ[s].empty()) v.push_back({Action::Kind::Stream, s});
   // The completion thread: one submission at a time, in serial order (hooks, then the final re-read and onComplete).
@@ -2172,6 +2174,9 @@ void World::apply(Core& core, const Action& a) {
       freeing.clear();
       memoryReturned();
       break;
+    case Action::Kind::Spin:
+      spun = !spun;
+      break;
   }
   // The third form's planner runs at every change, before any callback; what came back is served after it, and the
   // planner runs again on what the service granted.
@@ -2627,7 +2632,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   for (const auto& [r, s] : markTrusts) R(r), w.push_back(s);
   w.insert(w.end(), {usedSubmissionFaults, usedLateFaults, usedRecordingErrors, usedIdle, usedEarly, usedRevokes,
                      usedCancels, usedUncommittable, usedDone, doneWindow, usedJobCancels, usedLoadSpikes, usedSyncGrow,
-                     std::uint64_t(loadHigh)});
+                     std::uint64_t(loadHigh), std::uint64_t(spun)});
   for (const IncidentNote& n : unread) {
     w.insert(w.end(), {0x7777, n.recording, std::uint64_t(n.pendingNext)});
     for (Serial s : n.serials) w.push_back(s);

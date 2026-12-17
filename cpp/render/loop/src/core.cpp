@@ -336,7 +336,7 @@ void Core::liveUp(JobId j) {
 void Core::liveDown(JobId j) {
   auto it = jobs_.find(j);
   if (it == jobs_.end() || it->second.live == 0) return;
-  if (--it->second.live == 0) it->second.lastLive = processed_;
+  if (--it->second.live == 0) it->second.lastLive.set(processed_);
 }
 
 void Core::readCount() {
@@ -2538,7 +2538,7 @@ void Core::attributeInterim(std::uint64_t count, std::uint64_t tag) {
   e.tag = tag;
   std::vector<JobId> suspects;
   for (auto& [id, j] : jobs_)
-    if (j.live > 0 || j.lastLive >= attributedTag_) suspects.push_back(id);
+    if (j.live > 0 || j.lastLive.atOrAfter(attributedTag_)) suspects.push_back(id);
   if (suspects.empty() || config_.mutation == Mutation::SettleWhileLive) {
     pendingNext_ += e.value - attributed_;
     ++pendingGen_;
@@ -3973,7 +3973,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(j.stopped | j.finished << 2);  // a failure is j.failure
     h(std::uint64_t(j.failure));
     h(j.live);
-    h(j.lastLive >= attributedTag_);
+    h(j.lastLive.atOrAfter(attributedTag_));
   }
   for (const Stream& st : streams_) {
     h(st.head);

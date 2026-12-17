@@ -45,6 +45,20 @@ namespace palladion::render::loop {
 using JobId = std::uint32_t;
 using AttemptId = std::uint32_t;  // never reused: an attempt's generation (S13); 0 is none
 using Key = std::uint64_t;        // a product key's dense id (the engine maps ir::Hash to it)
+// When a job was last live: the processed count when its last recording or outstanding submission ended (0: never).
+// Its one read is against an attribution tag (atOrAfter); the model's digest hashes a mark below every tag it can meet
+// as never (tests/model.cpp's World::digest), which is sound only while that is its one read. The type holds it: the
+// value leaves only through rawOf, for the model's rank.
+class LiveMark {
+ public:
+  void set(std::uint64_t processed) { v_ = processed; }
+  bool atOrAfter(std::uint64_t tag) const { return v_ >= tag; }
+  friend std::uint64_t rawOf(LiveMark m) { return m.v_; }
+
+ private:
+  std::uint64_t v_ = 0;
+};
+
 // The token of one request: every answered effect carries one, and its answer names it. Only the core issues one
 // (Core::next, each above every token issued before), and a token is read only by equality, by order and as a map key:
 // the model's digest hashes a token by its rank among the tokens present (tests/model.cpp's hashOf), which is sound only
@@ -612,12 +626,12 @@ class Core {
   // Which pending incident: it changes each time one becomes pending, so the engine's upload lock carries each once
   // (a flush or submit made before the core processed the previous carrier must not carry it again).
   std::uint64_t pendingGeneration() const { return pendingGen_; }
-  // The processed-event counts attribution compares (the model canonicalises event tags against them).
   // The count of request tokens issued (the model's rank check reports a gap above the tokens present).
   std::uint64_t issuedRequests() const { return reqs_; }
+  // The processed-event counts attribution compares (the model canonicalises event tags against them).
   std::vector<std::uint64_t> attributionMarks() const {
     std::vector<std::uint64_t> m{attributedTag_};
-    for (const auto& [id, j] : jobs_) m.push_back(j.lastLive);
+    for (const auto& [id, j] : jobs_) m.push_back(rawOf(j.lastLive));
     return m;
   }
   bool quiescent() const;  // every job finished or failed, nothing held
@@ -786,9 +800,8 @@ class Core {
     Failure failure = Failure::None;
     std::string text;
     std::vector<std::uint32_t> streams;  // indices into streams_
-    std::uint64_t liveSince = 0;   // live (a recording or an outstanding submission) since this processed count
     std::uint32_t live = 0;        // recordings live and submissions outstanding now
-    std::uint64_t lastLive = 0;    // the processed count when it was last live
+    LiveMark lastLive;             // the processed count when it was last live
   };
   struct Range {
     RangeNeed need;

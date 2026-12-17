@@ -147,6 +147,9 @@ struct WorldConfig {
   // count is a lower bound that depends on the order of exploration; a world that asserts a count reached on a path
   // (a directed check) digests it.
   bool digestTally = false;
+  // The checker's test of its cycle rule: an action always enabled that flips one bit of the world and does nothing
+  // else, so a run can go round two states for ever.
+  bool spin = false;
   // Under the coverage run (coverageRun()): this world's budget, when the default does not reach its coverage (0: the
   // default). Raised per world, never the assertion dropped.
   std::uint64_t coverageStates = 0;
@@ -159,6 +162,7 @@ struct Action {
     InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt, AddJob, CancelJob, LoadHigh, LoadCalm, ReturnInWindow,
     Wake,      // the third form: the layer calls a room waiter it can now serve (index into ready)
     FreeDone,  // the third form: the reclaim thread completes the started frees
+    Spin,      // the checker's own test (WorldConfig::spin): flips a bit and nothing else
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -412,6 +416,7 @@ class World {
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
                 usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLoadSpikes = 0, usedSyncGrow = 0;
   bool loadHigh = false;  // the last load sample the world gave was above the ceiling
+  bool spun = false;      // WorldConfig::spin's bit
   bool eagerGuards = true;  // guard writes run with their step when no commit is queued (they commute otherwise)
   // The rank check's record, not state (never digested): with recordEffects, every effect the core emitted since
   // lastEffects was last cleared.

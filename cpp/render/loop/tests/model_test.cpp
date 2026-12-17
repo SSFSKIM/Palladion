@@ -308,6 +308,17 @@ TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
 // revocable holder keeps: the cover check names it before the stall becomes a progress failure.
 TEST(Mutant, EligibleHeld) { expectRed(threePositionsBudget1(), Mutation::EligibleHeld, "cover"); }
 
+// The checker's cycle rule, on its own: a world with no job whose one action flips a bit, so its only run goes round two
+// states for ever. Red as progress ("a run returns to a state it passed"), whatever mutants the suite holds.
+TEST(Checker, ACycleIsAProgressFailure) {
+  WorldConfig w = world("spin", 1);
+  w.spin = true;
+  const Result r = explore(w);
+  std::printf("[model] %-34s -> %s\n", w.name.c_str(), r.ok ? "GREEN" : r.violation.substr(0, r.violation.find('\n')).c_str());
+  EXPECT_FALSE(r.ok);
+  EXPECT_EQ(r.violation.rfind("progress: a run returns to a state it passed", 0), 0u) << r.violation;
+}
+
 TEST(Model, TwoJobsShareOneDevice) {
   WorldConfig w = world("two-jobs", 2);
   w.jobs.push_back(job(1, 1));
