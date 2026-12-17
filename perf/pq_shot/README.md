@@ -25,6 +25,8 @@ for the same reuse:
   scroll is a stronger special case. [Stable visibility packets](atlas.md)
   handle new vertical phases with fewer cold sort comparisons and
   blends on both captures. A one-grid-unit move can change every tile.
+  [Prior occlusion](shield.md) can skip whole packets in dense art;
+  neither rounded alpha nor an equal RGB value proves pick identity.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
