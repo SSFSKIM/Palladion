@@ -90,7 +90,7 @@ int main(int argc,char** argv) {
   controls(); checkChains();
   List l(argv[1]);
   assert(l.h.frames==120);
-  for(auto g:l.groups) assert(identity(g.m) && (g.alpha==0 || g.alpha==1));
+  for(auto g:l.groups) assert(isUnitMatrix(g.m) && (g.alpha==0 || g.alpha==1));
   vector<U> sizes;
   for(auto d:l.draws) sizes.push_back(l.paths[d.path].count);
   array<Walk,3> walks{Walk(1),Walk(2),Walk(3)};

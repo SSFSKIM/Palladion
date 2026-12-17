@@ -6,7 +6,7 @@ using namespace model;
 namespace {
 using I=__int128_t;
 using Z=int64_t;
-bool identity(Matrix m) {
+bool isUnitMatrix(Matrix m) {
   return m.a==1 && m.d==1 && !m.b && !m.c && !m.e && !m.f;
 }
 Group at(const List& l,U f,U g) { return l.groups.at(f*l.h.ng+g); }
@@ -68,7 +68,7 @@ vector<U> tracks(const List& l,bool math) {
       Group q=at(l,f,g); ++cost.trackReads;
       Matrix m=q.m;
       assert(m.a>0 && m.a==m.d && m.b==0 && m.c==0);
-      assert((!math || identity(m)) && (f || identity(m)));
+      assert((!math || isUnitMatrix(m)) && (f || isUnitMatrix(m)));
       assert(q.alpha==1 || (math && q.alpha==0));
       Key k{label[g],{m.a,m.b,m.c,m.d,m.e,m.f,q.alpha}};
       label[g]=ids.emplace(k,ids.size()).first->second;
@@ -241,7 +241,7 @@ template<class Audit> void switches(const List& l,Audit audit) {
   for(P p:l.points) points.push_back({fixed(p.x,27,39),fixed(p.y,27,39)});
   U degenerate=0;
   for(auto d:l.draws) {
-    assert(identity(d.local) && !l.inks[d.paint].kind && d.alpha==1);
+    assert(isUnitMatrix(d.local) && !l.inks[d.paint].kind && d.alpha==1);
     auto p=l.paths[d.path];
     auto v=points.data()+p.p;
     degenerate+=!fit(v,v,p.count)[0];
@@ -482,7 +482,7 @@ void run(const char* file,bool math) {
     bool fixedInk=true,fixedPose=true;
     for(U f=1;f<l.h.frames;++f) {
       auto q=at(l,f,group);
-      fixedPose&=identity(q.m);
+      fixedPose&=isUnitMatrix(q.m);
       fixedInk&=q.alpha==at(l,0,group).alpha;
     }
     if(!fixedInk) changing+=t.n;
