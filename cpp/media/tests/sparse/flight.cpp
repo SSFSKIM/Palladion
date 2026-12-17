@@ -3,6 +3,7 @@
 #ifdef PLD_PRIVATE_BOUND
 #include "bound.h"
 #include "lag.h"
+#include "rate_check.h"
 #endif
 #include "chunks.h"
 #ifdef PLD_PRIVATE_WORKER
@@ -171,8 +172,9 @@ struct FilmIO {
     std::vector<U> edges;
     Files original;
     Keys staged;
-    FilmIO(Device& dev,const Clip& input,U start,U count,U part=cut) : d(dev),clip(input),first(start),n(count) {
-        pq::require(n%cut==0 && (!kernels || !root.empty()),"cut");
+    FilmIO(Device& dev,const Clip& input,U start,U count,U part=cut,bool shortTail=false)
+        : d(dev),clip(input),first(start),n(count) {
+        pq::require(n && (shortTail || n%cut==0) && (!kernels || !root.empty()),"cut");
         for (U i=0;i<n;i+=part) edges.push_back(i);
         edges.push_back(n);
     }
@@ -276,7 +278,9 @@ struct WorkerFilm : FilmIO {
         ASSERT_EQ(n,expected.frames);
         ASSERT_EQ((n+cut-1)/cut,expected.slots.size());
         PQLag* raw=nullptr;
-        const int rc=kernels ? pq_lag_new_depth(&raw,dest.c_str(),225,rgb,46,n,depth) : 0;
+        const int rc=!kernels ? 0 : fast
+            ? pq_lag_new_rate(&raw,dest.c_str(),225,rgb,46,n,depth,clip.rate,1)
+            : pq_lag_new_depth(&raw,dest.c_str(),225,rgb,46,n,depth);
         std::unique_ptr<PQLag,decltype(&pq_lag_drop)> job(raw,pq_lag_drop);
         ASSERT_EQ(rc,0);
         PQLagTotals totals{};
@@ -314,9 +318,10 @@ struct WorkerFilm : FilmIO {
                 const U part=base/cut;
                 Part next;
                 next.number=part;
-                auto freshBook=[] { return std::make_unique<Book>(width,height,cut,1u<<20,16,true); };
+                const U length=std::min(cut,n-base);
+                auto freshBook=[length] { return std::make_unique<Book>(width,height,length,1u<<20,16,true); };
                 next.book=freshBook();
-                for (U k=0;k<cut;++k) {
+                for (U k=0;k<length;++k) {
                     auto& f=frames[k];
                     f=worker.describe(first+base+k,1,diag);
                     ASSERT_TRUE(f);
@@ -330,7 +335,7 @@ struct WorkerFilm : FilmIO {
                 if (back) {
                     ASSERT_EQ(donor.number,part-back);
                     ASSERT_TRUE(donor.book);
-                    for (U k=0;k<cut;++k) {
+                    for (U k=0;k<length;++k) {
                         const auto& f=frames[k];
                         auto& r=batch[k];
                         r=donor.book->witness(k,Reader(*f),get,&donor.keys[k],f->digest,
@@ -354,7 +359,7 @@ struct WorkerFilm : FilmIO {
                 std::cout << "opening=" << first+base << " proposed=" << hint.back
                           << " used=" << back << " active=" << ids.size() << "\n";
                 ASSERT_EQ(mode==PQ_LAG_FULL?225u:ids.size(),expected.slots.at(base/cut)) << base;
-                for (U k=0;k<cut;++k) {
+                for (U k=0;k<length;++k) {
                     auto& f=frames[k];
                     // Only the immediately preceding readback can be staged.
                     // Same byte count is insufficient: the ordered cells must
@@ -418,7 +423,7 @@ struct WorkerFilm : FilmIO {
                     ASSERT_EQ(books,1);
                     if (kernels) {
                         ASSERT_EQ(pq_lag_retire(job.get(),base,hint.dominated,&live),0);
-                        ASSERT_EQ(live.packets,books*cut);
+                        ASSERT_EQ(live.packets,length);  // only this part remains
                         ASSERT_EQ(live.copy_bytes,0);
                     }
                 }
@@ -452,9 +457,20 @@ struct WorkerFilm : FilmIO {
             auto hash=curve::sha256(denseBytes);
             truth.insert(truth.end(),hash.begin(),hash.end());
         }
-        Digest digest{};
         ASSERT_EQ(truth.size(),n*32);
-        ASSERT_EQ(pq_check_positions(dest.c_str(),rgb,truth.data(),digest.data(),n),0);
+        if (fast) {
+            PQRateSeal seal{};
+            Raw receipts(expected.slots.size()*32);
+            ASSERT_EQ(pq_rate_check(dest.c_str(),rgb,n,clip.rate,1,truth.data(),truth.size(),
+                                    receipts.data(),receipts.size(),&seal),0);
+            ASSERT_EQ(seal.end_ms,367);
+            ASSERT_EQ(seal.read_bytes,std::filesystem::file_size(dest));
+            std::cout << "closed at " << seal.end_ms << " ms; verified=" << seal.read_bytes
+                      << " nominal duration differs at " << seal.not_adjacent << " positions\n";
+        } else {
+            Digest digest{};
+            ASSERT_EQ(pq_check_positions(dest.c_str(),rgb,truth.data(),digest.data(),n),0);
+        }
         ASSERT_NO_FATAL_FAILURE(verify_info(dest.string(),width,height,expected.rate,n,rgb));
         const auto full=root/"dense.mkv";
         ASSERT_NO_FATAL_FAILURE(full_encode(dest,full,225));
@@ -1157,7 +1173,7 @@ TEST(JoinedFile, Flight) {
         else if (fast) { start=306; positions=22; }
         else if (holds) { start=48; positions=48; }
         else if (lag) start=12;
-        WorkerFilm test(*d,clip,start,positions,std::getenv("PQ_WORKER_CUT")?12u:cut);
+        WorkerFilm test(*d,clip,start,positions,std::getenv("PQ_WORKER_CUT")?12u:cut,fast);
         if (lag) {
 #ifdef PLD_PRIVATE_BOUND
             ASSERT_TRUE(motion || fast || clip.name=="recap");

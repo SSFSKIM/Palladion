@@ -2,6 +2,7 @@
 // Both inputs are pinned in SCREEN.md. This is NOT a generic FFV1 reader.
 #include "bound.h"
 #include "../delivery/bridge.c"
+#include "rate_check.inc"
 #include "live.c"
 
 struct PQJoin {
