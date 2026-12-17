@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Zero-default Y5](blank.md): store only certified support and read
+  exact dense records on demand; compare lookup and edit relocation.
 - [Whole dense scheduling](schedule.md): exact interval placement, return
   visits, cost-weighted re-emission and the retry capacity penalty.
 - [One dense overlay plus changed records](anchor.md): repeated pose,

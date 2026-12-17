@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 
 namespace {
@@ -144,7 +145,9 @@ struct Scan {
     peak=std::max(peak,mem);
   }
 };
-#ifdef PQ_ANCHOR
+#ifdef PQ_BLANK
+#include "blank.h"
+#elif defined(PQ_ANCHOR)
 #include "anchor.h"
 #else
 void controls() {

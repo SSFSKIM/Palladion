@@ -5,13 +5,14 @@ d=perf/c11/pq_incremental
 target=halves
 source=halves
 if [[ ${1:-} == schedule ]]; then target=schedule; source=schedule; fi
-if [[ ${1:-} == mixed || ${1:-} == anchor ]]; then
+if [[ ${1:-} == mixed || ${1:-} == anchor || ${1:-} == blank ]]; then
   target=$1
   source=mixed
 fi
 args=()
-if [[ ${1:-} == anchor ]]; then
+if [[ $target == anchor || $target == blank ]]; then
   args=(-DPQ_ANCHOR)
+  if [[ $target == blank ]]; then args=(-DPQ_BLANK); fi
   echo "5b4644483f2641dbb663fd6c10450364619aafb4bc6854c9ccd0ebc2e52dc3c0  cpp/render/tier0/src/resolve.cpp" | sha256sum --check --status
   sed -n '15,141p' cpp/render/tier0/src/resolve.cpp >build/pq-fragments.inc
   sed -n '164,216p' cpp/render/tier0/src/resolve.cpp >build/pq-lane.inc
