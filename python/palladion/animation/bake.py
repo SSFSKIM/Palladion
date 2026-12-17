@@ -323,16 +323,18 @@ def _clip_item(compiler, core, c, node=None):
     """The timeline item whose write clip `c` (of `node`) is: the item whose interval it is
     (`_item_of`), else, for a clip the compile made after the solve (presence's steps), the item
     whose interval its start is pinned to (`_anchored`'s constraint); None where neither is found.
-    Never a Parallel: a clip over a Parallel's interval is a branch leaf's that Manim's frame clock
-    stretched over its root child (`Compiler._f1_resolve`), named by the compile's own record of
-    its writers (`_branch_writer`), else None. A clip over a group's interval, the group's own or
-    a branch's, is the writer the compile recorded for it (`_group_writer`)."""
+    A clip over a Parallel's interval is a branch leaf's that Manim's frame clock stretched over
+    its root child (`Compiler._f1_resolve`), named by the compile's own record of its writers
+    (`_branch_writer`), else None; a presence step pinned to a Parallel's edge (`listpresence.
+    _together`) is the Parallel, whose branch the producer's record of the list's edits names
+    (`ledger.Bindings._branch`). A clip over a group's interval, the group's own or a branch's, is
+    the writer the compile recorded for it (`_group_writer`)."""
     from palladion.core import timing as T
     from palladion.timeline.animation import Parallel
     from palladion.timeline.composition import AnimationGroup
 
     def resolved(item, iv, presence=False):
-        if isinstance(item, Parallel):
+        if isinstance(item, Parallel) and not presence:
             item = _branch_writer(compiler, iv, c, node)
         if isinstance(item, AnimationGroup):
             return _group_writer(compiler, item, c, node, presence)
@@ -450,10 +452,10 @@ class _Merged:
     `presence_merged`), which the package holds as one write, the one kept: the clip, proxied,
     with each write there (`events`: `(origin, what it is)`, by origin in Manim's order
     (`_RANK`), then the timeline's; a write the bake cannot place has no origin), and the same
-    writes as the ledger reads them (`folded`: `(origin, item, kept)`, `kept` for the one the
-    compile keeps, by its presence constraint). Whatever the values (an Add's on and a
-    replacement's off at once may leave the property as it was), it is several writes at one
-    instant."""
+    writes as the ledger reads them (`folded`: `(origin, item, kept, on)`, `kept` for the one the
+    compile keeps, by its presence constraint, `on` for one that puts the node on). Whatever the
+    values (an Add's on and a replacement's off at once may leave the property as it was), it is
+    several writes at one instant."""
 
     def __init__(self, clip, events: list, folded: list = ()):
         self._clip, self.events, self.folded = clip, events, list(folded)
@@ -481,15 +483,15 @@ def _merged(compiler, core, c, node, frames):
             span = _frames(compiler, ev.interval, text)
         except UpdaterRefused:
             events.append((len(_RANK), ev.order, None, f"the presence write {label}, which this build cannot place",
-                           ev.item, kept))
+                           ev.item, kept, bool(ev.value)))
             continue
         start = ev.which == "start"
         at = span[0] if start else span[1]
         origin = _edge_origin(compiler, ev.interval, start, span, at, text) if at == frames[0] else BODY
-        events.append((_RANK[origin], ev.order, origin, f"{_WHERE[origin]} {label}", ev.item, kept))
+        events.append((_RANK[origin], ev.order, origin, f"{_WHERE[origin]} {label}", ev.item, kept, bool(ev.value)))
     events.sort(key=lambda e: e[:2])
-    return _Merged(c, [(origin, label) for _, _, origin, label, _, _ in events],
-                   [(origin, item, kept) for _, _, origin, _, item, kept in events])
+    return _Merged(c, [(origin, label) for _, _, origin, label, _, _, _ in events],
+                   [(origin, item, kept, on) for _, _, origin, _, item, kept, on in events])
 
 
 def _root_span(compiler, iv, text):

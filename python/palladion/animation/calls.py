@@ -213,13 +213,14 @@ class _Model:
         sl.start_run(None, guard=True)
         return sl
 
-    def apply(self, kind: str, play, data, sl, index: int, fps: float) -> None:
+    def apply(self, kind: str, play, data, sl, index: int, fps: float, edits: bool = False):
         """One event of a play on the lists (`SceneList.apply_event`): "begin" (the add pass,
         the set-ups and begins), "frame" (a `Succession`'s hand-off, `data` its `(frame,
         order, succession, k)`) or "end" (the finishes and clean-ups). `index` is the event's
         position in the run the lists started (`lists`), which the model records as the event of
-        each write; the run's plans are the lists' own."""
-        sl.apply_event(self.SL.Event(kind, play, play, data, index), fps)
+        each write; the run's plans are the lists' own. With `edits`, the event's edits of the
+        scene's list, each by the animation whose step made it (`apply_event`'s), else None."""
+        return sl.apply_event(self.SL.Event(kind, play, play, data, index), fps, edits)
 
     def between(self, item) -> bool:
         """An `Add` of no length between plays: Manim's `Scene.add`."""
@@ -378,6 +379,7 @@ class _Trace:
             out = self.frames.setdefault(rec.frame, [])
             out.append((run, Call(rec.dt, rec.bound, rec.phase, rec.side, keys[rec.occ], len(out), rec.maker,
                                    rec.event, rec.fn, rec.serial, rec.visit)))
+        self.edits = loop.edits  # under the ledger's capture, each play's edits of the scene's list (`_Loop.edits`)
 
     def _range(self, run) -> tuple[int, int]:
         def index(pt) -> int:
@@ -646,6 +648,11 @@ class _Loop:
         self.lists_stopped = False
         self.ever_on: set = set(self.sl.get_mobject_family_members())  # every object listed so far, by id
         self.events = 0  # the lists' events applied so far in this run: the next event's index
+        from . import ledger
+
+        # under the ledger's capture (`ledger.self_check`): (id(the play's item), "begin" or "end") -> the
+        # event's edits of the scene's list, each by the animation whose step made it (`_Model.apply`)
+        self.edits: dict | None = {} if ledger.self_check() else None
 
     # -- updaters and suspension, on objects and copies ----------------------------------
     def start(self) -> None:
@@ -1043,7 +1050,9 @@ class _Loop:
             return
         try:
             index, self.events = self.events, self.events + 1
-            self.model.apply(kind, self.play, data, self.sl, index, 1.0 / self.T)
+            got = self.model.apply(kind, self.play, data, self.sl, index, 1.0 / self.T, self.edits is not None)
+            if got and kind != "frame":
+                self.edits.setdefault((id(self.play.item), kind), []).extend(got)
         except (SL.ManimRaises, SL.Unmodelled):
             self.stop()
             return

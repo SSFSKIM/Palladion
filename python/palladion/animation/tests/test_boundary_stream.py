@@ -1752,3 +1752,160 @@ def test_an_equal_valued_wrong_version_is_caught_by_the_releases_producer(pld_ir
     _run_bake(name, next(v for n, _, v in CASES if n == name) or _make(name))
     bad = _producer_mismatches(name, executed["receipts"], executed["trace"])
     assert first and bad and all("binds ('base',)" in x and "'interpolate'" in x for x in bad), bad
+
+
+# -- round 4 ------------------------------------------------------------------------------------------------------
+
+def _removal_in_parallel(readd: bool):
+    """`test_bake_served._removal_scene(expr=False)` with its one-second linear fade-out beside an unrelated
+    one-second shift of a square in a Parallel, so the removal sits on the Parallel's end (`listpresence._together`);
+    with `readd`, the dot added back at that instant (`P.Add`), which the compile folds with the removal into one
+    presence write. A reader of the dot's `visible` on another dot, at every call (with `readd`, where `dt` is
+    positive: a read between the removal and the add is refused, `test_bake_served`); then a one-second wait."""
+    from palladion.rate import linear
+    from palladion.timeline import Parallel
+
+    dot, m, sq = P.Dot(), P.Dot(), P.Square()
+    dot.node.key, m.node.key, sq.node.key = "dot", "m", "sq"
+    seen = []
+
+    def look(mob, dt):
+        if dt > 0 or not readd:
+            on = bool(dot.visible)
+            seen.append(on)
+            mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    body = Parallel(P.FadeOut(dot, run_time=1.0, rate_func=linear),
+                    sq.animate(run_time=1.0, rate_func=linear).shift(np.array([1.0, 0.0, 0.0])))
+    tl = [body] + ([P.Add(dot)] if readd else []) + [Wait(1.0)]
+    return _manim_scene(dot, m, sq, timeline=Sequential(*tl), fps=10), seen
+
+
+@pytest.mark.parametrize("on", [False, True], ids=["switch off", "switch on"])
+@pytest.mark.parametrize("readd", [False, True], ids=["removed", "removed and re-added"])
+def test_a_presence_change_on_a_parallels_edge_is_its_branchs_write(pld_ir, executed, monkeypatch, readd, on):
+    """A fade-out's removal on its Parallel's end (`listpresence._together`), alone or folded with an add at that
+    instant: the presence write is the fade's, the branch whose clean-up made it, so every read of the dot's `visible`
+    is bound to an executed version that agrees with the frame served, the scene builds with the switch on as off, and
+    the reads are the release's (the removal's as `test_bake_served`'s without the Parallel, its after-loop read off;
+    once re-added, on at every call of positive `dt`: the fade's frames but its first, and the wait's)."""
+    from .test_bake_served import RELEASE_REMOVAL
+
+    monkeypatch.setattr(ledger, "_SELF_CHECK", on)
+    s, seen = _removal_in_parallel(readd)
+    got = _forced_record(s)
+    assert seen == ([True] * 18 if readd else RELEASE_REMOVAL), seen
+    if not readd:
+        after = next(v for v in got.served if v.phase == "after_loop" and v.frame == 10)
+        assert (after.side, after.at, after.value[0]) == ("left", 10, 0.0), after
+    if on:
+        bound = [b for r in executed["receipts"].out for b in r.bindings if b.prop == "visible"]
+        assert bound
+        bad = [b.text() for b in bound if not b.agrees or b.unmapped]
+        assert not bad, "\n".join(bad)
+    else:
+        assert executed["receipts"] is None
+
+
+# -- the scene-list model's edit log (`SceneList.apply_event`'s `edits`: V3's seam, C3's leave of round 4) -------
+
+def _list_world(which):
+    """A scene list and a timeline tree mapped onto plays (`SL.from_timeline`), with names: V3's `_split_world`
+    ("replace", "matching": a Parallel split into two plays sharing one begin); a fade-out beside a shift in a
+    Parallel ("parallel"); a Succession of a fade-in and a fade-out, whose hand-off is a frame event ("succession")."""
+    from palladion.timeline import Parallel, scenelist as SL
+    from palladion.timeline.tests.test_scenelist import _split_world
+
+    if which in ("replace", "matching"):
+        return _split_world(which)
+    a, b, c = P.Square(), P.Circle(), P.Triangle()
+    scene = SL.SceneList().add(a, c)
+    if which == "parallel":
+        first, second = P.FadeOut(a, run_time=1), c.animate(run_time=1).shift(np.array([1.0, 0.0, 0.0]))
+        tree = SL.from_timeline(Sequential(Parallel(first, second)), scene_adds=True)
+    else:
+        first, second = P.FadeIn(b, run_time=1), P.FadeOut(a, run_time=1)
+        tree = SL.from_timeline(Sequential(succ := P.Succession(first, second)), scene_adds=True)
+    names = {id(a): "a", id(b): "b", id(c): "c", id(first): "first", id(second): "second"}
+    if which == "succession":
+        names[id(succ)] = "succession"
+    return scene, tree, names
+
+
+def _driven(which, edits: bool):
+    """`_list_world(which)` driven event by event through the seam, as the producer drives it, with or without the
+    edit log: what the run leaves (V3's `_outcome`) and each event's log by name, the lists holding no log between
+    events."""
+    from palladion.timeline import scenelist as SL
+    from palladion.timeline.tests.test_scenelist import _outcome
+
+    scene, tree, names = _list_world(which)
+    marks, logs = {}, []
+
+    def produce():
+        scene.start_run(tree, guard=True, marks=marks)
+        for ev in SL._Order(tree, 60).events:
+            assert scene._edits is None
+            got = scene.apply_event(ev, 60, edits)
+            assert scene._edits is None
+            logs.append((ev.kind, None if got is None else
+                         [(names.get(id(i), type(i).__name__), names.get(id(m), type(m).__name__), op)
+                          for i, m, op in got]))
+
+    return _outcome(scene, names, marks, produce), logs
+
+
+@pytest.mark.parametrize("which", ["replace", "matching", "parallel", "succession"])
+def test_the_list_edit_log_changes_nothing_the_lists_do(which):
+    """With the log as without it: the lists, every write, the marks and each write's event (or the raise) are the
+    same; without it the seam returns nothing, and with it, each event's own edits, by the animation that made them."""
+    want, quiet = _driven(which, False)
+    got, logs = _driven(which, True)
+    assert got == want
+    assert all(log is None for _, log in quiet)
+    assert all(log is not None for _, log in logs)
+    if which == "parallel":
+        assert logs == [("begin", []), ("end", [("first", "a", "remove")])], logs
+    if which == "succession":  # the play's one top-level animation makes its begin's and end's edits; none at the hand-off
+        assert [k for k, _ in logs] == ["begin", "frame", "end"] and logs[1][1] == [], logs
+        assert {i for _, log in logs for i, _, _ in log} == {"succession"} and ("succession", "b", "add") in logs[0][1]
+
+
+@pytest.mark.parametrize("readd", [False, True], ids=["removed", "removed and re-added"])
+def test_the_list_edit_log_is_each_events_own_and_changes_no_package_byte(pld_ir, monkeypatch, readd):
+    """`_removal_in_parallel` built twice with the capture on, then once off: no edit log is ever left on the lists
+    between events, the producer's record holds the fade's one removal at the Parallel's end (the first build's not
+    carried into the second), and the package's bytes are the same with the log as without it."""
+    from palladion.timeline import scenelist as SL
+
+    real = SL.SceneList.apply_event
+
+    def apply_event(self, event, fps, edits=False):
+        assert self._edits is None
+        got = real(self, event, fps, edits)
+        assert self._edits is None
+        return got
+
+    monkeypatch.setattr(SL.SceneList, "apply_event", apply_event)
+    wires, records = [], []
+    real_trace = CL._Trace.__init__
+
+    def trace(self, schedule):
+        real_trace(self, schedule)
+        records.append(self.edits)
+
+    monkeypatch.setattr(CL._Trace, "__init__", trace)
+    for on in (True, True, False):
+        monkeypatch.setattr(ledger, "_SELF_CHECK", on)
+        s, _ = _removal_in_parallel(readd)
+        samples = _forced_record(s)
+        bake.provide(s, samples)
+        with bake.forced(s):
+            wires.append(s.to_wire())
+    assert wires[0] == wires[1] == wires[2]
+    on, off = [r for r in records if r is not None], [r for r in records if r is None]
+    assert on and off
+    for r in on:
+        ends = [log for (_, kind), log in r.items() if kind == "end" and any(op == "remove" for _, _, op in log)]
+        assert len(ends) == 1 and [(type(i).__name__, op) for i, _, op in ends[0]] == [("FadeOut", "remove")], ends

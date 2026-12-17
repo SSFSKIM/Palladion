@@ -609,6 +609,20 @@ class TrackBinding:
         return self.absolute.text() + "".join(f" plus {b.text()}" for _, b in self.added)
 
 
+def _puts_on(clip) -> bool | None:
+    """Whether a presence write (a step holding one value, `bake._held_constant`) puts its node on:
+    its first component above one half; None where that is not a number."""
+    v = getattr(clip, "end", None)
+    for _ in range(3):
+        if isinstance(v, (bool, int, float)):
+            return float(v) > 0.5
+        try:
+            v = v[0]
+        except (TypeError, IndexError, KeyError):
+            return None
+    return None
+
+
 def _clip_name(c) -> str:
     prop = getattr(getattr(c, "prop", None), "name", None)
     return f"the {getattr(c, 'kind', 'clip')} clip of {prop}" if prop else "a clip"
@@ -625,6 +639,8 @@ class Bindings:
 
         self.item_of = item_of
         self.places = getattr(trace, "places", {})
+        # (id(a play's item), "begin" or "end") -> each of its branches' edits of the scene's list (`calls._Loop.edits`)
+        self.edits = getattr(trace, "edits", None) or {}
         self.leaf: dict = {}  # id(leaf item) -> its BEGIN, INTERPOLATE and FINISH events, in order
         self._serials: dict = {}  # id(leaf item) -> those events' serials, in order (`version`'s bisection)
         self.body: dict = {}  # id(item) -> its BODY event
@@ -672,21 +688,42 @@ class Bindings:
         self._producers[key] = got
         return got
 
-    def _zero_event(self, item, origin: str):
-        """The event that executes a write of no length of `item` at `origin` (`bake`'s `CLEANUP`,
-        `BODY`, `BEGIN`): its body item, its top-level animation's clean-up, or its set-up (its own,
-        a Succession member's at its hand-off, else its top-level animation's)."""
+    def _zero_event(self, item, origin: str, node=None, on=None) -> tuple:
+        """The event that executes a write of no length of `item` (of `node`) at `origin`
+        (`bake`'s `CLEANUP`, `BODY`, `BEGIN`), and the item it is: its body item, its top-level
+        animation's clean-up, or its set-up (its own, a Succession member's at its hand-off, else
+        its top-level animation's); on a play's own item that stands for its branches (a
+        `Parallel`'s edge, where presence writes `on`), the branch whose step edited the scene's
+        list there (`_branch`). `(None, item)` where none is known."""
         if origin == "body":
             from palladion.timeline.animation import played
 
-            return self.body.get(id(item)) or self.body.get(id(played(item)))
+            return self.body.get(id(item)) or self.body.get(id(played(item))), item
         place = self._place(item)
+        if place is not None and not place[1]:  # the play's own item: its branches' places are below it
+            item = self._branch(item, origin, node, on)
+            place = self._place(item) if item is not None else None
         if place is None:
-            return None
+            return None, item
         play, path = place[0], place[1]
         if origin == "cleanup":
-            return self.top.get((play, path[:1]), {}).get("cleanup")
-        return self.top.get((play, path), {}).get("setup") or self.top.get((play, path[:1]), {}).get("setup")
+            return self.top.get((play, path[:1]), {}).get("cleanup"), item
+        return self.top.get((play, path), {}).get("setup") or self.top.get((play, path[:1]), {}).get("setup"), item
+
+    def _branch(self, item, origin: str, node, on):
+        """The branch of play item `item` whose step at the play's `origin` edge ("cleanup": its
+        end; else its begin) put on (`on`) or took off the scene's list the object whose node is
+        `node`, by the producer's record of each branch's edits of the list (`calls._Loop.edits`,
+        kept under the capture). The record is of edits, not of presence (a restructure adds a
+        dissolved group's other members, drawn all along): only an entry of `node`'s own object in
+        the write's direction names it. None where none or several do, or the direction is not
+        known (a presence tracker's write, whose node is no object's: unmapped)."""
+        if on is None or node is None:
+            return None
+        log = self.edits.get((id(item), "end" if origin == "cleanup" else "begin"), ())
+        op = "add" if on else "remove"
+        got = [by for by, mob, how in log if how == op and getattr(mob, "node", None) is node]
+        return got[0] if len(got) == 1 and got[0] is not None else None
 
     def version(self, frames, clip, origin: str, serial: int, node=None):
         """`clip`'s executed version before stream position `serial`: a `Binding`; None where the
@@ -695,7 +732,7 @@ class Bindings:
             return Binding(UNMAPPED, clip)
         folded = getattr(clip, "folded", None)
         if folded is not None:
-            return self._folded(clip, folded, serial)
+            return self._folded(clip, folded, serial, node)
         f0, f1 = frames
         item = self.producer(clip, node, f0 == f1)
         if item is None:
@@ -715,22 +752,23 @@ class Bindings:
             return Binding(END if end else LEAF, clip, item, e.item, e.path,
                            1.0 if e.kind == "finish" else 0.0 if e.kind == "begin" else e.alpha,
                            e.frame, e.serial, e.kind)
-        e = self._zero_event(item, origin)
+        e, item = self._zero_event(item, origin, node, _puts_on(clip))
         if e is None:
             return Binding(UNMAPPED, clip)
         if e.serial >= serial:
             return None
         return Binding(ZERO, clip, item, e.item, e.path, None, e.frame, e.serial, e.kind)
 
-    def _folded(self, clip, folded, serial: int):
+    def _folded(self, clip, folded, serial: int, node=None):
         """The executed version of a presence write the compile merged at one instant
-        (`bake._Merged.folded`: each write there, `(origin, item, kept)`) before stream position
+        (`bake._Merged.folded`: each write there, `(origin, item, kept, on)`) before stream position
         `serial`: None before any of them executes; once all have, the write the compile keeps,
         where it is the last to execute (a write of no length, `ZERO`); unmapped between them, where
         one's event is not known, or where the last to execute is not the one the package keeps."""
         evs = []
-        for origin, item, kept in folded:
-            e = self._zero_event(item, origin) if origin is not None and item is not None else None
+        for origin, item, kept, on in folded:
+            e, item = self._zero_event(item, origin, node, on) if origin is not None and item is not None else \
+                (None, item)
             if e is None:
                 return Binding(UNMAPPED, clip)
             evs.append((e, item, kept))
