@@ -258,6 +258,9 @@
  "gen0445": {
   "refused": "NotImplementedError"
  },
+ "gen0446": {
+  "refused": "DiagnosticError"
+ },
  "gen0448": {
   "refused": "NotImplementedError"
  },
