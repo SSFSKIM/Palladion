@@ -39,12 +39,27 @@ which prints one JSON line per scene (only the scenes named after it, if any).
   read by an updater at every call and by the code after the short wait (a `Do`'s place), then a half-second wait.
 - tms_length: the length of a group (a square and a circle) and whether it is on the scene's list, through a
   TransformMatchingShapes of it into a group of a shifted circle and a square (linear, one second) between two
-  one-second waits."""
+  one-second waits.
+- shift_separated: tests/parity/goldens/m1b_v13_shift_separated.jsonl's scene (a dot shifted right twice, 0.3 s
+  each at the default rate, a 0.1 s wait between, another dot's updater following its x), its x at each call.
+- set_fill_zero, set_fill_one: a square's fill and stroke opacity at each call through `.animate.set_fill` from a
+  fill of 0.5 to opacity 0 and to 1 (linear, one second), then a half-second wait: the edges of the opacity range.
+- set_value_zero, set_value_negative, set_value_large: a tracker's value at each call through `.animate.set_value`
+  (the default rate, one second) from 1 to 0, from 0 to -3 and from 0 to 1e6, then a half-second wait: the target
+  at zero, below it and far from it.
+
+Each scene's line also holds `plays`: what the release played and called as it ran the scene, read off its own
+objects (tests/parity/generators/_ce_plays.py), the records the served-read admission is derived from."""
 
 import json
+import sys
+from pathlib import Path
 
-from manim import BLUE, DOWN, LEFT, RIGHT, Circle, Dot, FadeIn, FadeOut, Indicate, Rectangle, ReplacementTransform, \
+from manim import BLUE, DOWN, LEFT, RIGHT, UP, Circle, Dot, FadeIn, FadeOut, Indicate, Rectangle, ReplacementTransform, \
     Scene, Square, TransformMatchingShapes, ValueTracker, VGroup, Wait, config, linear
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the release's venv runs this with -I
+from _ce_plays import recording  # noqa: E402
 
 FPS = 10
 
@@ -283,6 +298,58 @@ class FadeGroup(Fade):
     group = True
 
 
+class ShiftSeparated(_Recording):
+    def construct(self):
+        a, b = Dot(), Dot().shift(UP)
+
+        def follow(mob, dt):
+            x = float(a.get_x())
+            mob.set_x(x)
+            self.note(dt=dt, x=x)
+
+        b.add_updater(follow)
+        self.add(a, b)
+        self.segment("shift1", lambda: self.play(a.animate.shift(RIGHT), run_time=0.3))
+        self.segment("gap", lambda: self.wait(0.1))
+        self.segment("shift2", lambda: self.play(a.animate.shift(RIGHT), run_time=0.3))
+
+
+class SetFillEdge(_Recording):
+    opacity = 0.0
+
+    def construct(self):
+        a, m = Square().set_fill(BLUE, opacity=0.5), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, fill=float(a.get_fill_opacity()),
+                                                stroke=float(a.get_stroke_opacity())))
+        self.add(a, m)
+        self.segment("set_fill", lambda: self.play(a.animate.set_fill(opacity=self.opacity), run_time=1,
+                                                   rate_func=linear))
+        self.segment("wait", lambda: self.wait(0.5))
+
+
+class SetFillOne(SetFillEdge):
+    opacity = 1.0
+
+
+class SetValueEdge(_Recording):
+    start, target = 1.0, 0.0
+
+    def construct(self):
+        t, m = ValueTracker(self.start), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, value=float(t.get_value())))
+        self.add(m)
+        self.segment("ramp", lambda: self.play(t.animate.set_value(self.target), run_time=1))
+        self.segment("wait", lambda: self.wait(0.5))
+
+
+class SetValueNegative(SetValueEdge):
+    start, target = 0.0, -3.0
+
+
+class SetValueLarge(SetValueEdge):
+    start, target = 0.0, 1e6
+
+
 class FadeApart(Fade):
     apart = True
 
@@ -292,8 +359,6 @@ class FadeGroupApart(Fade):
 
 
 if __name__ == "__main__":
-    import sys
-
     import manim
 
     config.dry_run = True
@@ -311,9 +376,13 @@ if __name__ == "__main__":
                       ("add_at_replacement_start", AddAtReplacementStart),
                       ("add_at_replacement_end", AddAtReplacementEnd), ("fade_in", FadeInRead),
                       ("tms_length", TmsLength), ("fade_in_smooth", FadeInSmooth),
-                      ("fade_out_smooth", FadeOutSmooth), ("set_at_once", SetAtOnce)):
+                      ("fade_out_smooth", FadeOutSmooth), ("set_at_once", SetAtOnce),
+                      ("shift_separated", ShiftSeparated), ("set_fill_zero", SetFillEdge), ("set_fill_one", SetFillOne),
+                      ("set_value_zero", SetValueEdge), ("set_value_negative", SetValueNegative),
+                      ("set_value_large", SetValueLarge)):
         if sys.argv[1:] and name not in sys.argv[1:]:  # the scenes named, if any
             continue
         s = cls()
-        s.render()
-        print(json.dumps({"scene": name, "release": manim.__version__, "fps": FPS, "calls": s.rec}))
+        with recording(s) as plays:
+            s.render()
+        print(json.dumps({"scene": name, "release": manim.__version__, "fps": FPS, "calls": s.rec, "plays": plays}))
