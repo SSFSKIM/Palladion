@@ -7,8 +7,9 @@ Under `Scene(frame_clock="manim")` every call the producer records gets exactly 
 
 - **dispatched**, when the loop hands it to the builder (one builder call per visit,
   `calls.VISIT`), with its place (frame, serial, phase, side, the receiver or copy, its run's
-  entry, `dt` or none); then, as the builder runs each step (`bake.Builder.step_hook`), the
-  updater object the step actually ran and whether it returned;
+  entry, `dt` or none); then, as the builder runs each step (`bake.Builder.step_hook`), what the
+  step actually invoked (the updater object, the handle, the frame, the `dt` or none), compared
+  with the stream's call before its effects are taken, and whether it returned;
 - **at the line**, when the script's line made it before the timeline (`updaters._call_now`), so
   the loop does not.
 
@@ -48,7 +49,9 @@ class Receipt:
     """One call's receipt (the module's docstring): `serial`, its event in the stream; `kind`,
     `DISPATCHED` or `LINE`; `frame`, `phase`, `side`, `bound` (the handle or `CopyRef`), `key`
     (its run's entry), `dt`, `visit` (its visit's serial); `entries`, its run's (`Run.entries`);
-    `ran`, the updater object the builder's step for it ran (None: no step ran for it);
+    `ran`, the updater object the builder's step for it invoked (None: no step ran for it),
+    `ran_on`, `ran_frame` and `ran_dt` the handle, frame and `dt` (None: none passed) it invoked
+    it with;
     `returned`, whether that step returned (a call at the line: made there); `reads`, the
     values served to its step (`bake.Served`), `bindings`, each served read's (`Bound`), and
     `writes`, what its step changed (`(id(node), prop) -> (node, components)`: the value the
@@ -67,6 +70,9 @@ class Receipt:
     returned: bool = False
     entries: tuple = ()
     ran: object = None
+    ran_on: object = None
+    ran_frame: int | None = None
+    ran_dt: float | None = None
     reads: list = field(default_factory=list)
     bindings: list = field(default_factory=list)  # its step's served reads' bindings (`Bound`)
     writes: dict = field(default_factory=dict)
@@ -84,8 +90,10 @@ class LedgerMismatch(RuntimeError):
 class Receipts:
     """The receipts of one recording loop (`bake._Loop`), in the order they were written."""
 
-    def __init__(self):
+    def __init__(self, trace=None):
         self.out: list = []
+        # the stream's calls by serial (`calls._Trace.records`): what each step's invocation is compared with
+        self._records = {rec.serial: rec for rec in trace.records} if trace is not None else {}
         self._open: list = []  # the receipts of the visit dispatched and not returned yet
         self._ran = 0  # how many of them a step has started for
         self._extra: list = []  # (frame, updater) of each step no dispatched call held
@@ -131,16 +139,17 @@ class Receipts:
             r.entries = tuple(entries)
         self._ran = 0
 
-    def step(self, fn):
-        """The builder starts its next step, which runs `fn` (the updater object itself): the visit's
-        next dispatched call's receipt, which records it; None past the visit's last (a step no
-        dispatched call holds: `check`'s mismatch)."""
+    def step(self, fn, handle=None, frame=None, dt=None):
+        """The builder starts its next step, which invokes `fn` (the updater object itself) on
+        `handle` at `frame` with `dt` (None: no `dt` passed): the visit's next dispatched call's
+        receipt, which records the invocation; None past the visit's last (a step no dispatched
+        call holds: `check`'s mismatch)."""
         if self._ran >= len(self._open):
             self._extra.append((self._open[0].frame if self._open else None, fn))
             return None
         r = self._open[self._ran]
         self._ran += 1
-        r.ran = fn
+        r.ran, r.ran_on, r.ran_frame, r.ran_dt = fn, handle, frame, dt
         return r
 
     def step_returned(self) -> None:
@@ -160,6 +169,10 @@ class Receipts:
             raise LedgerMismatch("internal: the bake's builder returned from a visit it was not dispatched")
         ran = self._open[:self._ran]
         self._open = []
+        for r in ran:  # before its effects are taken: each step's invocation is its stream call's
+            rec = self._records.get(r.serial)
+            if rec is not None:
+                _invocation(r, rec)
         if not ran:  # no step ran for the visit (`check`: never ran)
             return
         if changes is None or len(changes) != len(ran):
@@ -221,10 +234,7 @@ class Receipts:
                 if not r.returned:
                     raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} ran and never "
                                          "returned")
-                if r.ran is not rec.fn:
-                    raise LedgerMismatch(f"internal: the step for the call of event {rec.serial} at frame {rec.frame} "
-                                         f"ran {_name(r.ran)}, and the stream's call runs {_name(rec.fn)} (another "
-                                         "updater object)")
+                _invocation(r, rec)
                 keys = [k for k, f, _ in r.entries if f is rec.fn]
                 if rec.occ >= len(keys) or keys[rec.occ] != r.key:
                     raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} is attachment "
@@ -301,6 +311,22 @@ class Receipts:
                                              f"frame's value is {got!r}: a write no sample accounts for")
                     r.disposition[key] = "emitted"
                 later[(r.frame, key)] = r.serial
+
+
+def _invocation(r: Receipt, rec) -> None:
+    """Refuses a step whose invocation (`Receipt.ran`, `ran_on`, `ran_frame`, `ran_dt`, as the
+    builder made it) is not the stream's call `rec`: its updater object, its receiver, its frame,
+    its `dt` or its absence, bit for bit."""
+    same_dt = (r.ran_dt is None) == (rec.dt is None) and (rec.dt is None or _bits(r.ran_dt) == _bits(rec.dt))
+    if r.ran is rec.fn and r.ran_on is rec.bound and r.ran_frame == rec.frame and same_dt:
+        return
+
+    def what(fn, on, frame, dt):
+        return f"{_name(fn)} on {on!r} at frame {frame} with {'no dt' if dt is None else 'dt ' + _bits(dt).hex()}"
+
+    raise LedgerMismatch(f"internal: the step for the call of event {rec.serial} invoked "
+                         f"{what(r.ran, r.ran_on, r.ran_frame, r.ran_dt)}, and the stream's call runs "
+                         f"{what(rec.fn, rec.bound, rec.frame, rec.dt)}: its effects are not taken")
 
 
 def _same(a, b) -> bool:

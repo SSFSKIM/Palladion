@@ -288,8 +288,8 @@ def executed(monkeypatch):
 
     real_receipts_init = ledger.Receipts.__init__
 
-    def wrapped_receipts_init(self):
-        real_receipts_init(self)
+    def wrapped_receipts_init(self, *a, **k):
+        real_receipts_init(self, *a, **k)
         got["open"] = self
 
     monkeypatch.setattr(ledger.Receipts, "check", check)
@@ -801,7 +801,7 @@ def test_a_call_run_with_another_updater_than_its_event_publishes_nothing(pld_ir
         return out
 
     monkeypatch.setattr(schedule.Schedule, "frame_calls", frame_calls)
-    _refused_and_unpublished(_two_on_one(), r"ran .*, and the stream's call runs|its run's entry")
+    _refused_and_unpublished(_two_on_one(), r"invoked .*, and the stream's call runs|its run's entry")
 
 
 def test_a_step_the_builder_skips_publishes_nothing(pld_ir, monkeypatch):
@@ -816,7 +816,7 @@ def test_a_step_the_builder_skips_publishes_nothing(pld_ir, monkeypatch):
         return real(self, handle, steps, *a, **k)
 
     monkeypatch.setattr(bake.Builder, "call", call)
-    _refused_and_unpublished(_two_on_one(), r"never ran|ran .*, and the stream's call runs")
+    _refused_and_unpublished(_two_on_one(), r"never ran|invoked .*, and the stream's call runs")
     assert done
 
 
@@ -971,3 +971,29 @@ def test_shape_as_later_uses_stay_refused_by_name_on_manims_clock(name):
     e = reuse._refused(reuse._corpus(name, "manim"))
     assert e.file == f"<{name}>" and SHAPE_A[name] in str(e), str(e)
     assert reuse._remedy_of(e).endswith("No form of this builds yet."), str(e)
+
+
+# -- the M1 review's second round, each pinned ---------------------------------------------------------
+
+
+def _one_dt_zeroed(monkeypatch):
+    """A builder that hands one step `dt` 0 where its event carries a positive `dt`."""
+    real = bake.Builder.call
+    done = []
+
+    def call(self, handle, steps, *a, **k):
+        if not done and self.per_frame and any(dt for _, dt in steps):
+            done.append(1)
+            steps = [(fn, 0.0 if dt else dt) for fn, dt in steps]
+        return real(self, handle, steps, *a, **k)
+
+    monkeypatch.setattr(bake.Builder, "call", call)
+    return done
+
+
+def test_a_step_invoked_with_another_dt_than_its_event_publishes_nothing(pld_ir, monkeypatch):
+    """The receipt holds what the builder actually invoked (the handle, the frame, the `dt` or its absence, bit for
+    bit), compared with the stream's call before its effects are taken."""
+    done = _one_dt_zeroed(monkeypatch)
+    _refused_and_unpublished(_make(FAULT_CASE)(), r"invoked .*, and the stream's call")
+    assert done

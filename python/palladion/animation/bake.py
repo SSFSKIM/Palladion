@@ -1480,9 +1480,10 @@ class Builder:
         # a test's reading of the private state each step leaves, `after_step(fn, handle)`, run inside
         # the call's context after each step (the boundary-execution differential); None in a build
         self.after_step = None
-        # the loop's receipts under Manim's clock (`ledger`): `step_hook(edge, fn)`, run inside the call's
-        # context with "start" before each step and "end" once it returns, `fn` the updater object the
-        # step runs; None elsewhere. With it, `step_changes`, after a call of several steps: per step run,
+        # the loop's receipts under Manim's clock (`ledger`): `step_hook(edge, fn, handle, frame, dt)`, run
+        # inside the call's context with "start" before each step and "end" once it returns, with what the
+        # step actually invokes: the updater object, the handle, the call's frame and the `dt` it passes
+        # (None where it passes none); None elsewhere. With it, `step_changes`, after a call of several steps: per step run,
         # `(id(node), prop) -> what it then gave` (`_signatures`) for each property the step changed
         self.step_hook = None
         self.step_changes = None
@@ -1514,7 +1515,7 @@ class Builder:
                 who[0] = fn
                 _STEP.fn = fn
                 if hook is not None:
-                    hook("start", fn)
+                    hook("start", fn, handle, frame, dt)
                 _CALL.base = sys._getframe()
                 try:
                     if dt is None:
@@ -1538,7 +1539,7 @@ class Builder:
                     if changed is not None:
                         changed.append(mine)
                 if hook is not None:
-                    hook("end", fn)
+                    hook("end", fn, handle, frame, dt)
             changes = _lowered(call)  # within the source's lifetime: an owner's frame is read as it serves it
         last = who[0]
         # the updater whose step last changed the value's component `k`, or any of them
@@ -3285,7 +3286,7 @@ class _Loop:
         if self.compiler.frame_clock == "manim":  # the stream's every call gets one receipt (`ledger`)
             from . import calls as producer
 
-            self.receipts = ledger.Receipts()
+            self.receipts = ledger.Receipts(producer._trace(sched))
             self.working.bindings = ledger.Bindings(producer._trace(sched), self.working.item_of)
             for rec in producer._trace(sched).uncovered:  # passed over by `_refuse_unkeyed`: made at the line
                 self.receipts.line_record(rec)
@@ -3459,12 +3460,13 @@ class _Loop:
                 self.writers.setdefault(key, set()).add(index[id(run)])
                 self.sites[key] = _site(fn)
 
-    def _step(self, edge: str, fn) -> None:
-        """The builder's step hook under Manim's clock: each step the builder actually runs, and
-        its return, receipted against the visit's next dispatched call (`ledger.Receipts.step`);
-        what the step reads is its receipt's (`_in_step`)."""
+    def _step(self, edge: str, fn, handle, frame: int, dt) -> None:
+        """The builder's step hook under Manim's clock: each step the builder actually runs (what it
+        invokes: the updater, the handle, the frame, the `dt` or none), and its return, receipted
+        against the visit's next dispatched call (`ledger.Receipts.step`); what the step reads is
+        its receipt's (`_in_step`)."""
         if edge == "start":
-            self._in_step(self.receipts.step(fn))
+            self._in_step(self.receipts.step(fn, handle, frame, dt))
         else:
             self.receipts.step_returned()
 
