@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Single static encoding](patch.md): recover only newly complex edges;
+  includes a matched two-page control and the dense loss boundary.
 - [Resident admission](admit.md): cold content identity, conflicting
   generations and the publication break-even on the same sheet.
 - [Direct consumption](stream.md): reuse a static command prefix,

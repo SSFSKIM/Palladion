@@ -13,14 +13,14 @@ flags=()
 if [[ ${1:-} == sheet ]]; then target=sheet; flags=(-DPQ_SHEET); fi
 if [[ ${1:-} == reach ]]; then target=reach; flags=(-DPQ_REACH cpp/curve/src/stroke.cpp); fi
 libs=()
-if [[ ${1:-} == dual || ${1:-} == stream || ${1:-} == admit ]]; then
+if [[ ${1:-} == patch || ${1:-} == dual || ${1:-} == stream || ${1:-} == admit ]]; then
   target=dual
   flags=(-DPQ_SHEET -DPQ_DUAL)
   sed -n '/^namespace {$/,/^StripBuilder::StripBuilder(/p' "$t/src/strips.cpp" | sed \
     -e '$d' -e 's/StripBuilder::Impl/Observe/' -e 's/explicit Impl(/explicit Observe(/' \
     -e '/^struct Observe {/a\  Map* map=nullptr;' \
     -e '/^    \/\/ pass 2: sweep/i\    if(map) map->counts(R,s.counts);' \
-    -e '/^      if (tmask) {/i\      if(map \&\& !tmask) map->allow(y0/4,tile);' >build/pq-dual.inc
+    -e '/^      if (tmask) {/i\      if(map \&\& !tmask) map->allow(y0/4,tile,it.paint);' >build/pq-dual.inc
   grep -q 'map->counts' build/pq-dual.inc
   grep -q 'map->allow' build/pq-dual.inc
 fi
@@ -30,9 +30,10 @@ if [[ ${1:-} == admit ]]; then
   flags+=(-DPQ_STORE -I"$b3/include")
   libs=("$b3/lib/libblake3.a")
 fi
-if [[ ${1:-} == stream ]]; then
+if [[ ${1:-} == stream || ${1:-} == patch ]]; then
   flags+=(-DPQ_STREAM)
   target=stream
+  if [[ ${1:-} == patch ]]; then target=patch; flags+=(-DPQ_PATCH); fi
   r=$t/src/resolve.cpp
   echo "5b4644483f2641dbb663fd6c10450364619aafb4bc6854c9ccd0ebc2e52dc3c0  $r" | sha256sum --check --status
   sed -n '13,142p' "$r" >build/pq-pixel.inc

@@ -18,7 +18,16 @@ struct Map {
       if(v[t]>=2) two[i]|=1u<<(t%16);
     }
   }
-  void allow(int r,int tile) { exact[r*cols+tile/16]|=1u<<(tile%16); }
+#ifdef PQ_PATCH
+  std::vector<U>* owners=nullptr;
+  bool filterAlt=false;
+#endif
+  void allow(int r,int tile,[[maybe_unused]] U paint) {
+    exact[r*cols+tile/16]|=1u<<(tile%16);
+#ifdef PQ_PATCH
+    if(owners) owners->at(r*cols*16+tile)=paint;
+#endif
+  }
 };
 #include "pq-dual.inc"
 struct Part {
@@ -27,6 +36,9 @@ struct Part {
   std::vector<U> ordinal;
 };
 struct Price {
+#ifdef PQ_PATCH
+  N spanChecks=0,ownerTests=0;
+#endif
   N fresh=0,ordinary=0,second=0,freshcmd=0,partcmd=0,outcmd=0,freshdata=0,partdata=0,outdata=0;
   N eligible=0,flips=0,dynamic=0,entries=0,exits=0,paired=0,union4=0;
   N heads=0,scans=0,skips=0,changed=0,rgb=0,peak=0,bytes=0;
@@ -150,7 +162,7 @@ struct Mix {
   StripBuilder stock{pool};
   Observe observer{pool};
   std::array<Part,3> parts;
-  void build(Part& p,const DisplayList& d,const std::vector<U>& track,U g,Price& c) {
+  void build(Part& p,const DisplayList& d,const std::vector<U>& track,U g,Price& c,bool single=false) {
     DisplayList l{d.width,d.height,{}};
     p.ordinal.clear();
     for(U i=0;i<d.draws.size();++i) if(track[i]==g && d.draws[i].color[3]>0 && !d.draws[i].path->empty()) {
@@ -161,6 +173,12 @@ struct Mix {
     observer.map=&p.map;
     observer.build(l,{},p.hybrid);
     observer.map=nullptr;
+    if(single) {
+      c.ordinary+=p.hybrid.stats.segments;
+      c.partcmd+=p.hybrid.stats.commands;
+      c.partdata+=p.hybrid.data.size();
+      return;
+    }
     stock.build(l,{Mode::Mask64},p.mask);
     check(p.ordinal.size()==p.hybrid.paints.size() && p.hybrid.paints==p.mask.paints,"paint order");
     c.ordinary+=p.hybrid.stats.segments;
@@ -248,7 +266,13 @@ struct Mix {
           const U* h=b.tiles.data()+4*t;
           if(h[1]) streams[n++]={&b,&p,h[0],h[0]+h[1],h[2],bits,U(2*g+(&b==&p.mask))};
         };
-        open(p.hybrid,65535u^use);
+        U keep=65535u^use;
+#ifdef PQ_PATCH
+        // A sparse alternative replaces the edge owner only. Other
+        // static fills can span even a fully promoted wide tile.
+        if(p.map.owners) keep=65535u;
+#endif
+        open(p.hybrid,keep);
         open(p.mask,use);
       }
       const U first=U(out.commands.size()/2);
@@ -267,6 +291,17 @@ struct Mix {
         const U* cmd=&v.src->commands[2*v.at++];
         U op=cmd[0]&15,lo=(cmd[0]>>4)&63,hi=(cmd[0]>>10)&63;
         U take=v.bits & (65535u<<(lo/4)) & ((1u<<(hi/4+1))-1);
+#ifdef PQ_PATCH
+        if(v.part->map.owners && (v.page==0 || v.part->map.filterAlt)) {
+          ++c.spanChecks;
+          for(U m=take&flips[t];m;m&=m-1) {
+            ++c.ownerTests;
+            U x=std::countr_zero(m);
+            bool owner=(*v.part->map.owners)[16*t+x]==(cmd[0]>>16);
+            if(owner!=(v.page==1)) take&=~(1u<<x);
+          }
+        }
+#endif
         if(!take) { ++c.skips; continue; }
         // A per-pixel stream, not a per-command byte match. Preserve
         // paint order on every column and only split at 4-pixel cuts.
@@ -383,6 +418,9 @@ void sheet_trial() {
 #include "admit.h"
 #elif defined(PQ_STREAM)
 #include "stream.h"
+#ifdef PQ_PATCH
+#include "patch.h"
+#endif
 #endif
 }
 int main() {
@@ -390,6 +428,8 @@ int main() {
     using namespace palladion::render::tier0::point::dual;
 #ifdef PQ_STORE
     admit::run();
+#elif defined(PQ_PATCH)
+    patch::test();
 #elif defined(PQ_STREAM)
     compare();
 #else

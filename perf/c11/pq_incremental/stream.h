@@ -128,6 +128,9 @@ struct Consume {
   void frame(const DisplayList& d,const std::vector<U>& track,bool initial) {
     check(d.width%64==0 && d.height%4==0,"partial consumer group");
     for(U g=initial?0:1;g<3;++g) mix.build(mix.parts[g],d,track,g,build);
+    finish(d,initial,false);
+  }
+  void finish(const DisplayList& d,bool initial,bool patch) {
     Bits tmp;
     pages.bind(mix.parts,initial);
     auto view=mix.assemble(d,tmp,true,plan,&pages);
@@ -135,12 +138,13 @@ struct Consume {
     live.redirect+=pages.redirects;
     if(initial) live.prefix+=pages.prefix.size()/2;
     live.entries+=view.commands.size()/2;
-    live.raw+=pages.base[6]-(initial?0:pages.base[2]);
+    live.raw+=pages.base[6]-(initial?0:pages.base[patch?1:2]);
     Overlay got;
     staged(view,pages,got,live);
     // Ordinary full build, then the materialized track control.
     StripBuffer base;
     mix.stock.build(d,{},base);
+    build.fresh+=base.stats.segments;
     stock.count(base);
     check(view.simple==base.simple && view.complex==base.complex,"staging lists");
     // Validation only, AFTER consuming the original pages. Recreate a
