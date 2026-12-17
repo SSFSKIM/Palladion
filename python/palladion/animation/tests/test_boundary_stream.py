@@ -545,3 +545,41 @@ def test_a_stream_that_drifts_before_playback_publishes_nothing(pld_ir):
     bake.provide(s, dataclasses.replace(samples, stream="0" * 64))
     with bake.forced(s), pytest.raises(RuntimeError, match=r"another stream of events"):
         s.to_wire()
+
+# -- the M1 review's findings, each pinned --------------------------------------------------------------
+
+def _manim_scene(*handles, timeline, fps=FPS):
+    s = Scene(fps=fps, frame_clock="manim")
+    s.add(*handles)
+    s.timeline = timeline
+    return s
+
+
+def _forced_record(s):
+    with bake.forced(s):
+        return bake.record(s)
+
+
+def _shifting(name, v):
+    def step(m, dt):
+        m.shift(np.array(v, dtype=float) * dt)
+
+    step.__name__ = step.__qualname__ = name
+    return step
+
+
+def _ends_in_a_body_item():
+    from .test_schedule_golden import counting
+
+    d = P.Dot()
+    d.node.key = "d"
+    d.add_updater(counting("tick"))
+    return _manim_scene(d, timeline=Sequential(Wait(0.2), P.ClearUpdaters(d)))
+
+
+def test_a_stream_cut_at_its_tail_publishes_nothing(pld_ir, monkeypatch):
+    """The stream ends with one sealing event: one cut after the scene's last item (a body item, no call after it)
+    lacks it."""
+    _forced_record(_ends_in_a_body_item())  # it builds
+    _mutate_stream(monkeypatch, lambda ev: ev.pop())
+    _refused_and_unpublished(_ends_in_a_body_item(), r"is not sealed")

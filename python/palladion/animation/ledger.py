@@ -18,7 +18,8 @@ the frame's last write of its key, equal bit for bit to the frame's value; or **
 the later receipt of that frame that writes the key again.
 
 `Receipts.check` stops the recording (an internal error: no samples, so nothing is published)
-on a stream whose serials are not its order, a call with no receipt or two, a receipt for no
+on a stream whose serials are not its order or that is not sealed (one `calls.END`, last), a
+call with no receipt or two, a receipt for no
 event of the stream, receipts out of the stream's order, a dispatch with no return, or a write
 that is neither emitted nor superseded. A mismatch is a defect of the producer or the loop,
 never an author's: it names the event and what is missing.
@@ -117,6 +118,11 @@ class Receipts:
             if e.serial != i:
                 raise LedgerMismatch(f"internal: the stream's event {i} ({e.kind} at frame {e.frame}) carries serial "
                                      f"{e.serial}: an event is missing, repeated or out of order")
+        ends = sum(e.kind == "end" for e in events)
+        if not events or events[-1].kind != "end" or ends != 1:
+            last = f"{events[-1].kind} at frame {events[-1].frame}" if events else "none"
+            raise LedgerMismatch(f"internal: the stream is not sealed: its last event is {last}, and it holds {ends} "
+                                 "end events (one, last): events are missing at its tail or follow its end")
         calls = [e for e in events if e.kind == "call"]
         if len(calls) != len(records) or any(e.record is not r or r.serial != e.serial
                                              for e, r in zip(calls, records, strict=False)):

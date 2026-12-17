@@ -279,7 +279,8 @@ class Record:
 # whatever reads the execution (the schedule's calls, the bake's loop, its binding ledger and its
 # receipts, `ledger`) reads one order. The value events (`BEGIN`, `INTERPOLATE`, `FINISH`,
 # `CLEANUP`, `BODY`, `LINE`) carry what the release does to a value; the structural ones (`SETUP`,
-# `COPY`, `SUSPEND`, `RESUME`, `ADD_PASS`, `LISTS_END`, `PASS`, `VISIT`, `DRAW`) where it stands.
+# `COPY`, `SUSPEND`, `RESUME`, `ADD_PASS`, `LISTS_END`, `PASS`, `VISIT`, `DRAW`) where it stands; `END`
+# seals it, so a stream cut at its tail is told from a whole one (`ledger.Receipts.check`).
 
 LINE = "line"  # a script call before the timeline: add_updater, remove_updater, clear_updaters, suspend, resume
 BODY = "body"  # a root child of no length, at its place among the body's items
@@ -299,8 +300,9 @@ PASS = "pass"  # the scene's update pass (`phase`: frame, after_loop, wait_entry
 VISIT = "visit"  # one `Mobject.update` of one object or copy that makes calls (its calls follow)
 CALL = "call"  # one updater call (`record`)
 DRAW = "draw"  # a frame's picture taken (`count` frames: a frozen wait's block is one)
+END = "end"  # the stream's last event, once: what follows the execution's last event is nothing
 KINDS = (LINE, BODY, ADD_PASS, CONSTRUCT, SETUP, COPY, BEGIN, SUSPEND, INTERPOLATE, FINISH, RESUME, CLEANUP,
-         LISTS_END, PASS, VISIT, CALL, DRAW)
+         LISTS_END, PASS, VISIT, CALL, DRAW, END)
 VALUE_KINDS = frozenset((LINE, BODY, BEGIN, INTERPOLATE, FINISH, CLEANUP))
 
 
@@ -977,6 +979,7 @@ class _Loop:
             self.end(anims)
             n_item += 1
         self.at, self.item = len(self.kids), n_item - 0.5
+        self.event(END)  # sealed: a stream cut short at its tail lacks it
 
     def frames(self, child, anims: list, n: int) -> None:
         last = 0.0
