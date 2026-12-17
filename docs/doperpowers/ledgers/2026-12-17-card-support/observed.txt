@@ -1,0 +1,80 @@
+c1ffc5f451576c7924baa8e905af4b69b7087adf
+free_KiB=195555760 available_KiB=45331160 load=9.62
+free_KiB=195555688 available_KiB=46135012 load=9.62
+origin tiny area 0.118164 mask 0 codes 0 vs 96
+tiny
+path 0 launches 466 integrals 466 records 422 active 441 noLanes 85 partial 356 pickLoss 53 lostArea 20.9043 peak 96 U8peak 51
+path 1 launches 4881 integrals 4881 records 713 active 441 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 2 launches 2361 integrals 2361 records 713 active 441 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 3 launches 1233 integrals 441 records 441 active 441 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 4 launches 832 integrals 441 records 441 active 441 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+origin regular area 1 mask 15 codes 255 vs 255
+regular
+path 0 launches 38361 integrals 38361 records 22673 active 20449 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 1 launches 38361 integrals 38361 records 22673 active 20449 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 2 launches 30881 integrals 30881 records 22673 active 20449 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 3 launches 26777 integrals 21025 records 20449 active 20449 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 4 launches 22722 integrals 20449 records 20449 active 20449 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+origin shear area 0.731771 mask 15 codes 222 vs 222
+shear
+path 0 launches 9425 integrals 9425 records 8435 active 5871 noLanes 144 partial 5454 pickLoss 389 lostArea 592.245 peak 60 U8peak 59
+path 1 launches 9425 integrals 9425 records 8435 active 5871 noLanes 144 partial 5454 pickLoss 389 lostArea 592.245 peak 60 U8peak 59
+path 2 launches 36407 integrals 36407 records 9047 active 5871 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 3 launches 21777 integrals 9121 records 5871 active 5871 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 4 launches 10400 integrals 7263 records 5871 active 5871 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+origin diagonal area 0.9375 mask 15 codes 248 vs 248
+diagonal
+path 0 launches 23506 integrals 23506 records 11129 active 8517 noLanes 0 partial 3278 pickLoss 127 lostArea 90.8438 peak 25 U8peak 17
+path 1 launches 68319 integrals 68319 records 11129 active 8517 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 2 launches 18391 integrals 18391 records 10723 active 8517 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 3 launches 14751 integrals 9149 records 8517 active 8517 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+path 4 launches 31922 integrals 29241 records 8517 active 8517 noLanes 0 partial 0 pickLoss 0 lostArea 0 peak 0 U8peak 0
+supportOK
+controls black 0 white 188 product 137 hidden 0.01
+width 320 subdivisions 12
+pixels 368640 occupied 32960 mixed4 2254 edge 17133 partialBoth 17133 missed4 8782 hidden 1674 openingPick 1957 zeroJointPick 0
+noLane 14879 visibleNoLane 8782 clearMiss 0 poses 1920 hullVertices 11520 maxVertices 6
+glyphVisits 48530852 work4quarter 3591993 classify 579392 extraRare 2471747 preclip 2133434 rasterHidden 25434615 eagerPixel 2867528 agreement 2.60902e-15 range 8.88178e-16
+arm 0 codes 46080 rms 8.26978 peak 109 over1 1512 adjacentRms 9.79509 jump 175
+arm 1 codes 46080 rms 10.376 peak 154 over1 3303 adjacentRms 13.7936 jump 207
+arm 2 codes 46080 rms 6.29803 peak 83 over1 2076 adjacentRms 8.34263 jump 120
+arm 3 codes 46080 rms 7.52326 peak 100 over1 1350 adjacentRms 8.90092 jump 173
+arm 4 codes 46080 rms 7.01724 peak 92 over1 1243 adjacentRms 7.20646 jump 92
+arm 5 codes 46080 rms 0 peak 0 over1 0 adjacentRms 0 jump 0
+productWitness glyph 37 tick 4 x -1 y -53
+width 320 subdivisions 36
+pixels 368640 occupied 32972 mixed4 2256 edge 17136 partialBoth 17136 missed4 8784 hidden 1677 openingPick 1958 zeroJointPick 0
+noLane 14880 visibleNoLane 8784 clearMiss 0 poses 1920 hullVertices 11520 maxVertices 6
+glyphVisits 141489225 work4quarter 8583087 classify 579560 extraRare 5397428 preclip 6252254 rasterHidden 71420814 eagerPixel 6986148 agreement 2.60902e-15 range 1.27676e-15
+arm 0 codes 46080 rms 8.27594 peak 109 over1 1512 adjacentRms 9.79995 jump 175
+arm 1 codes 46080 rms 10.4009 peak 154 over1 3311 adjacentRms 13.8217 jump 206
+arm 2 codes 46080 rms 6.29787 peak 83 over1 2076 adjacentRms 8.3396 jump 120
+arm 3 codes 46080 rms 7.52847 peak 100 over1 1351 adjacentRms 8.90343 jump 173
+arm 4 codes 46080 rms 7.02178 peak 92 over1 1243 adjacentRms 7.20615 jump 92
+arm 5 codes 46080 rms 0 peak 0 over1 0 adjacentRms 0 jump 0
+productWitness glyph 37 tick 4 x -1 y -53
+refinement maxLinear 0.0058841 maxCodes 3
+width 1920 subdivisions 12
+pixels 2304000 occupied 382922 mixed4 37552 edge 37669 partialBoth 27174 missed4 96 hidden 5165 openingPick 16736 zeroJointPick 177
+noLane 225338 visibleNoLane 0 clearMiss 96 poses 1920 hullVertices 11520 maxVertices 6
+glyphVisits 117709559 work4quarter 10779672 classify 7558736 extraRare 1854583 preclip 2133434 rasterHidden 72628631 eagerPixel 10668640 agreement 5.68434e-14 range 5.68434e-14
+arm 0 codes 288000 rms 2.99281 peak 70 over1 5359 adjacentRms 4.83109 jump 92
+arm 1 codes 288000 rms 3.73362 peak 118 over1 15932 adjacentRms 5.01767 jump 132
+arm 2 codes 288000 rms 3.0351 peak 70 over1 4703 adjacentRms 4.84282 jump 93
+arm 3 codes 288000 rms 2.28599 peak 101 over1 4406 adjacentRms 3.15671 jump 113
+arm 4 codes 288000 rms 0.0554965 peak 9 over1 36 adjacentRms 0.062047 jump 9
+arm 5 codes 288000 rms 0 peak 0 over1 0 adjacentRms 0 jump 0
+productWitness glyph 12 tick 0 x -6 y -307
+width 1920 subdivisions 36
+pixels 2304000 occupied 383252 mixed4 37565 edge 37683 partialBoth 27160 missed4 97 hidden 5156 openingPick 16752 zeroJointPick 175
+noLane 225497 visibleNoLane 0 clearMiss 97 poses 1920 hullVertices 11520 maxVertices 6
+glyphVisits 306406329 work4quarter 13787287 classify 7564572 extraRare 2186698 preclip 6252254 rasterHidden 177529140 eagerPixel 14228820 agreement 5.68434e-14 range 5.68434e-14
+arm 0 codes 288000 rms 2.99458 peak 70 over1 5368 adjacentRms 4.83346 jump 93
+arm 1 codes 288000 rms 3.79002 peak 118 over1 15958 adjacentRms 5.07625 jump 125
+arm 2 codes 288000 rms 3.03535 peak 70 over1 4713 adjacentRms 4.84219 jump 93
+arm 3 codes 288000 rms 2.29181 peak 101 over1 4397 adjacentRms 3.16375 jump 113
+arm 4 codes 288000 rms 0.0544544 peak 9 over1 36 adjacentRms 0.0608818 jump 9
+arm 5 codes 288000 rms 0 peak 0 over1 0 adjacentRms 0 jump 0
+productWitness glyph 12 tick 0 x -6 y -307
+refinement maxLinear 0.056862 maxCodes 12
+OK

@@ -4,10 +4,45 @@ A scalar coverage filter can be correct inside the fragment and miss
 the pixel entirely. This is **upstream** of [card × blocker correlation](../2026-12-17-card-joint/README.md)
 and does not require occlusion, a perspective camera, animation or
 a shader precision failure. It also affects the opening entity.
-Private CPU [probe](support.cpp), c1ffc5f45, authored, awaiting check.
+Private CPU [probe](support.cpp), [observations](observed.txt) at c1ffc5f45.
 In a permitted Linux checkout, run
 `bash docs/doperpowers/ledgers/2026-12-17-card-support/run.sh`.
 This also runs the separate card/box study in the same process.
+
+**Compare the inverse-axis support with the current proxy, not just
+an uncapped pad.** In 256 phases the tiny square lost all samples 85
+times and at least one on every other positive pixel. Centre placement
+was code 0 vs 96. The shear case lost 60 codes even with the cap removed.
+Both inverse bounds and the screen rectangle got full support on every
+active pixel. No test of a changed rendering default. A native comparison
+must report the intentional colour *and* ID changes as well as check the
+cases expected to be unchanged. Do not silently switch picking rules.
+
+| square bases in px | positive pixel-poses | no lanes / partial now | opening ID misses | peak now / 8-step | peak uncapped |
+|---|---:|---:|---:|---:|---:|
+| 11/32 on each axis | 441 | 85 / 356 | 53 | 96 / 51 | 0 |
+| 8 on each axis | 20,449 | 0 / 0 | 0 | 0 / 0 | 0 |
+| (8,0), (7.875,.75) | 5,871 | 144 / 5,454 | 389 | 60 / 59 | 60 |
+| (9,9), (−.75,.75) | 8,517 | 0 / 3,278 | 127 | 25 / 17 | 0 |
+
+Coverage evaluations in the same sweep:
+
+| case | current | uncapped | inverse, full | inverse, one | rectangle, one |
+|---|---:|---:|---:|---:|---:|
+| tiny | 466 | 4,881 | 2,361 | 441 | 441 |
+| regular | 38,361 | 38,361 | 30,881 | 21,025 | 20,449 |
+| shear | 9,425 | 9,425 | 36,407 | 9,121 | 7,263 |
+| diagonal | 23,506 | 68,319 | 18,391 | 9,149 | 29,241 |
+
+Correctness can increase raster work. On shear, one owner per inverse
+proxy still launches 21,777 triangle/pixel pairs for its 9,121 integrals.
+The screen rectangle launches 10,400, but wastes more work on diagonals.
+The regular inverse one-owner arm emits 20,449 records instead of
+22,673: one logical card layer need not take two physical slots at a
+quad diagonal. These counts omit vertex and early-return costs. A first
+native test should use the full bound on flat, unclipped affine geometry,
+then isolate ownership. Changing proxy location can change a lit
+varying, and reducing physical links can change overflow behavior.
 
 ## A case independent of the coverage integrator
 

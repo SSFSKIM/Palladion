@@ -10,9 +10,41 @@ give ¼ white, code 137, in both cases. The actual areas are zero and
 does not fix that. A blocker between samples can also hide ink when
 all four point tests pass.
 
-Private CPU [probe](joint.cpp), [geometry](geometry.h) b87474eab,
-authored, not yet verified. From an assigned Linux checkout:
+Private CPU [probe](joint.cpp), [geometry](geometry.h), verified as
+part of [c1ffc5f45](../2026-12-17-card-support/observed.txt) after
+renaming a classifier that collided with C++20 std::relation at
+b87474eab. From an assigned Linux checkout run just this study:
 `bash docs/doperpowers/ledgers/2026-12-17-card-joint/run.sh`.
+
+**A partial sample mask is not a safe work generator.** At width
+320, 8,784 cases had visible ink greater than 10⁻⁶ despite every sample
+being blocked. At 1920 the opposite miss appeared: 97 cases with all
+four clear and some hidden ink. The conservative boundary test matched
+the preclipped control on every packed code at both subdivisions and
+sizes. At 1920, 175 of 16,752 opening pick proxies saw effectively zero
+joint area. This is a diagnostic, not authority to change selecting.
+
+At 36 chords per cubic, peak / RMS / adjacent RMS in integer sRGB8
+codes over 46,080 and 288,000 output pixels respectively:
+
+| arm | 320 | 1920 |
+|---|---:|---:|
+| whole × four | 109 / 8.28 / 9.80 | 70 / 2.99 / 4.83 |
+| four point | 154 / 10.40 / 13.82 | 118 / 3.79 / 5.08 |
+| exact marginal product on polygons | 83 / 6.30 / 8.34 | 70 / 3.04 / 4.84 |
+| quadrant areas | 100 / 7.53 / 8.90 | 101 / 2.29 / 3.16 |
+| joint only if mask mixed | 92 / 7.02 / 7.21 | 9 / .054 / .061 |
+| joint by hull | 0 / 0 / 0 | 0 / 0 / 0 |
+
+At 1920 this used 7,564,572 corner tests and 2,186,698 additional
+clipping visits vs 14,228,820 eager visits, **after** forming the
+pixel ink. Of 383,252 occupied, 37,683 needed a blocker intersection,
+27,160 of those also partial glyph clipping. At 320 per-pixel eager
+was 6,986,148 visits vs 579,560 tests and 5,397,428 extra visits.
+All 1,920 glyph poses at a size used six hull vertices. No claim
+that the extra branch wins. 12 → 36 chords moved reference codes by
+as much as 3 (320) and 12 (1920): exact agreement on the same
+polygons is not an error bar for the original cubics.
 
 ## Experiment
 
