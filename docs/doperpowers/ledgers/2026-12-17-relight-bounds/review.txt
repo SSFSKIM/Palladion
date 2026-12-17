@@ -1,0 +1,44 @@
+glint edit 1
+spread 0 2 5 7 9 11 14 16 18 20 23 25
+open source peak 1 rms 0.07336174 changed 30 gt1 0 ge8 0/1920 frames8 0/1 reduced peak 1 rms 0.06454972 changed 6 gt1 0 ge8 0/480 frames8 0/1
+all source peak 86 rms 9.881315 changed 2873 gt1 2407 ge8 1974/49920 frames8 21/26 reduced peak 86 rms 9.827204 changed 737 gt1 617 ge8 503/12480 frames8 21/26
+twelve source peak 86 rms 9.883699 changed 1304 gt1 1098 ge8 902/23040 frames8 10/12 reduced peak 86 rms 9.828939 changed 334 gt1 280 ge8 231/5760 frames8 10/12
+f20 source peak 86 rms 14.13233 changed 136 gt1 136 ge8 130/1920 frames8 1/1 reduced peak 86 rms 14.02891 changed 35 gt1 35 ge8 33/480 frames8 1/1
+insertions 670 onlyHold 180 no8Source 260 no8Reduced 260 noPeakGrowth 220
+least source peak 1 rms 0.07336174 changed 360 gt1 0 ge8 0/23040 frames8 0/12 reduced peak 1 rms 0.06454972 changed 72 gt1 0 ge8 0/5760 frames8 0/12
+best source peak 86 rms 3.505931 changed 477 gt1 136 ge8 109/23040 frames8 1/12 reduced peak 86 rms 3.456367 changed 104 gt1 35 ge8 28/5760 frames8 1/12
+glint edit 0
+spread 0 2 5 7 9 11 14 16 18 20 23 25
+open source peak 1 rms 0.1692508 changed 105 gt1 0 ge8 0/1920 frames8 0/1 reduced peak 1 rms 0.1624466 changed 25 gt1 0 ge8 0/480 frames8 0/1
+all source peak 43 rms 5.766447 changed 3354 gt1 2539 ge8 2043/49920 frames8 22/26 reduced peak 43 rms 5.738245 changed 856 gt1 649 ge8 514/12480 frames8 22/26
+twelve source peak 43 rms 5.755461 changed 1540 gt1 1158 ge8 940/23040 frames8 10/12 reduced peak 43 rms 5.727073 changed 393 gt1 296 ge8 234/5760 frames8 10/12
+f20 source peak 43 rms 7.651831 changed 136 gt1 135 ge8 123/1920 frames8 1/1 reduced peak 43 rms 7.552639 changed 35 gt1 34 ge8 31/480 frames8 1/1
+insertions 670 onlyHold 180 no8Source 240 no8Reduced 240 noPeakGrowth 200
+least source peak 1 rms 0.1692508 changed 1260 gt1 0 ge8 0/23040 frames8 0/12 reduced peak 1 rms 0.1624466 changed 300 gt1 0 ge8 0/5760 frames8 0/12
+best source peak 43 rms 1.89891 changed 1302 gt1 136 ge8 102/23040 frames8 1/12 reduced peak 43 rms 1.89581 changed 312 gt1 35 ge8 26/5760 frames8 1/12
+ridge scale 1 quarterPitch 16 space 1
+halfPeriodMismatches 0
+spread 0 4 9 13 17 21 26 30 34 38 43 47
+open source peak 51 rms 50.33554 changed 1920 gt1 1920 ge8 1920/1920 frames8 1/1 reduced peak 0 rms 0 changed 0 gt1 0 ge8 0/480 frames8 0/1
+all source peak 135 rms 81.96118 changed 89280 gt1 89280 ge8 77760/92160 frames8 48/48 reduced peak 0 rms 0 changed 0 gt1 0 ge8 0/23040 frames8 0/48
+twelve source peak 135 rms 78.2212 changed 23040 gt1 23040 ge8 20160/23040 frames8 12/12 reduced peak 0 rms 0 changed 0 gt1 0 ge8 0/5760 frames8 0/12
+ridge scale 1 quarterPitch 16 space 32
+halfPeriodMismatches 0
+rate 1
+spread 0 4 9 13 17 21 26 30 34 38 43 47
+open source peak 98 rms 96.67471 changed 1920 gt1 1920 ge8 1920/1920 frames8 1/1 reduced peak 0 rms 0 changed 0 gt1 0 ge8 0/480 frames8 0/1
+all source peak 122 rms 90.23713 changed 89280 gt1 89280 ge8 89280/92160 frames8 48/48 reduced peak 0 rms 0 changed 0 gt1 0 ge8 0/23040 frames8 0/48
+twelve source peak 121 rms 91.41534 changed 23040 gt1 23040 ge8 23040/23040 frames8 12/12 reduced peak 0 rms 0 changed 0 gt1 0 ge8 0/5760 frames8 0/12
+ridge scale 2 quarterPitch 16 space 32
+halfPeriodMismatches 0
+rate 0
+spread 0 4 9 13 17 21 26 30 34 38 43 47
+open source peak 122 rms 86.03972 changed 3840 gt1 3840 ge8 3840/3840 frames8 1/1 reduced peak 0 rms 0 changed 0 gt1 0 ge8 0/480 frames8 0/1
+all source peak 133 rms 85.52479 changed 178560 gt1 178560 ge8 155520/184320 frames8 48/48 reduced peak 0 rms 0 changed 0 gt1 0 ge8 0/23040 frames8 0/48
+twelve source peak 133 rms 85.51945 changed 45120 gt1 45120 ge8 38400/46080 frames8 12/12 reduced peak 0 rms 0 changed 0 gt1 0 ge8 0/5760 frames8 0/12
+ridge scale 1 quarterPitch 17 space 32
+rate 1
+spread 0 4 9 13 17 21 26 30 34 38 43 47
+open source peak 123 rms 89.90516 changed 1807 gt1 1807 ge8 1807/1920 frames8 1/1 reduced peak 10 rms 6.495084 changed 452 gt1 452 ge8 169/480 frames8 1/1
+all source peak 124 rms 89.91044 changed 89449 gt1 89449 ge8 84028/92160 frames8 48/48 reduced peak 10 rms 6.464374 changed 22363 gt1 22363 ge8 7455/23040 frames8 48/48
+twelve source peak 124 rms 89.91017 changed 22362 gt1 22362 ge8 21008/23040 frames8 12/12 reduced peak 10 rms 6.464826 changed 5592 gt1 5592 ge8 1864/5760 frames8 12/12
