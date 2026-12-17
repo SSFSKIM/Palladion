@@ -41,6 +41,8 @@ for the same reuse:
   [Endpoint phases](phases.md) amortize nonlinear evaluation when
   fractions repeat; identical integer-shifted motion can instead
   reindex the finished exposure.
+  [Square-law acceleration](dwell.md) tests what changes when the
+  time spent per unit of distance is no longer uniform.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
