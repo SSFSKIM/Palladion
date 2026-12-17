@@ -61,6 +61,7 @@ struct Result : frame::CpuFrame {
   regions::ProducerCounts work;
   U attempts = 0, fitted = 0, views = 0;
   A initial_bytes = 0, charge = 0;
+  A forced_nodes = 0, retry_bytes = 0;  // the one deliberately undersized view
   A pages = 0, active_pages = 0;
   U readmissions = 0, early_mask = 0;
   std::array<std::array<A, 4>, steps> early_tickets{};
@@ -656,6 +657,7 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
     ASSERT_EQ(verdict.count, 1u);
     ASSERT_EQ(verdict.demands[0].first, w.capacities.front());
     ASSERT_GT(verdict.demands[0].second, 1u);
+    result.forced_nodes = verdict.demands[0].second;
   }
   ASSERT_LT(first, steps);
   if (!cycle.history) ASSERT_EQ(bad, 1u);
@@ -663,6 +665,7 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
   ASSERT_TRUE(retrying.instance) << retrying.error;
   ASSERT_EQ(retrying.instance->units.size(), 1u);
   const auto& next = retrying.instance->units.front();
+  if (!cycle.history) result.retry_bytes = next.reservation.total();
   ASSERT_EQ(next.continues, 0u);
   const U prefix = cycle.enabled ? 0 : first;
   ASSERT_EQ(next.judged.size(), steps - prefix);
@@ -1115,6 +1118,12 @@ void check_indexed(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       EXPECT_EQ(indexed.work.view_triangles, pulled.work.view_triangles);
       EXPECT_EQ(indexed.work.view_stream_bytes, pulled.work.view_stream_bytes);
       EXPECT_EQ(indexed.initial_bytes, pulled.initial_bytes);
+      EXPECT_EQ(indexed.forced_nodes, pulled.forced_nodes);
+      EXPECT_EQ(indexed.retry_bytes, pulled.retry_bytes);
+      if (recycle) {
+        EXPECT_GT(indexed.forced_nodes, 1u);
+        EXPECT_GT(indexed.retry_bytes, 0u);
+      }
     }
   }
 }
