@@ -9,14 +9,19 @@
 #     which picks the executors). A failure here stops the run.
 #  2. unvalidated: the same cases on the same executors without validation (Metal's switches cleared; Vulkan's layer
 #     switches cleared and its implicit layers disabled), one process each, under the battery's pid lock.
-#  3. the fuzz arm, a third of the direct draws natively indexed (PALLADION_DIFFERENTIAL_INDEXED=33): gpu-fuzz's warmed
-#     window, then gpu-fuzz-fresh-par's fresh-memory window, as those jobs run them (each under validation).
+#  3. the fuzz arm, a third of the direct draws natively indexed (PALLADION_DIFFERENTIAL_INDEXED=33), under validation:
+#     gpu-fuzz's warmed window (25..1024) over the cases that take the share (DerivedEqualsOracleOnOneThread,
+#     OnManyThreads, IndexedDerivedEqualsOracleAndItsPlainTwin), then gpu-fuzz-fresh's fresh-memory window (1..1024) as
+#     that job runs it. gpu-fuzz's other two cases, SuccessiveGraphsGiveTheBytesOfOneGraph and
+#     AProductsReadersGiveTheSameBytesInEachState, are not run here: they build their graphs without the share, so they
+#     repeat the base's work seed for seed (gpu-fuzz runs them), and over the window they cost an L4 more than an hour.
 # A step passes only when its lines show what it ran: in steps 1 and 2, each executor's repeated same-submission case
 # compared under the validation the step asks for with no round mismatched (so a battery that selected no indexed case,
-# or a device whose validation is not what the step asks, fails it); in step 3, the indexed share and indexed draws.
+# or a device whose validation is not what the step asks, fails it); in step 3, each executor's indexed share, and in the
+# warmed window its non-zero count of indexed draws (the fresh-memory case prints no count).
 # The exit is the first non-zero step's. PALLADION_BATTERY_EXECUTORS selects executors as for run_battery.sh (lavapipe
 # on a host with no GPU). PALLADION_INDEXED_WARM_SEEDS and PALLADION_INDEXED_FRESH_SEEDS shorten step 3's windows (the
-# jobs' 1000 seeds from 25 and 1024 from 1 by default), for a check of the script itself.
+# jobs' 1000 seeds from 25 and 1024 from 1 by default; the fresh chunk is min(64, seeds)), for a check of the script.
 set -uo pipefail
 bin="${1:?usage: run_indexed.sh <pld_gpu_battery> <out>}"
 out="${2:?usage: run_indexed.sh <pld_gpu_battery> <out>}"
@@ -38,7 +43,7 @@ step() {
   shift
   echo "=== gpu-indexed $name, head $head: $*"
   "$@" > "$log" 2>&1 || status=$?
-  grep -E '\[indexed\]|\[gpu-battery\] [a-z-]+: (device |[0-9]+% of direct draws)|\[gpu-battery\] [a-z-]+(, [a-z ]+)?: validation|\[gpu-battery\] [a-z-]+, indexed|FAIL seed|^(\[[^]]*\] )?== |run_battery\.sh:|run_fuzz_parallel\.sh:|run_indexed\.sh:|\[  (PASSED|FAILED) ' "$log"
+  grep -E '\[indexed\]|\[gpu-battery\] [a-z-]+: (device |[0-9]+% of direct draws)|\[gpu-battery\] [a-z-]+(, [a-z ]+)?: validation|\[gpu-battery\] [a-z-]+, indexed|\[gpu-fuzz\] [a-z-]+: fresh-memory, seeds|FAIL seed|^(\[[^]]*\] )?== |run_battery\.sh:|run_fuzz_parallel\.sh:|run_indexed\.sh:|\[  (PASSED|FAILED) ' "$log"
   echo "=== gpu-indexed $name: exit $status (head $head; log <out>/$name.log)"
   [ "$status" = 0 ] || failed "$status"
   return "$status"
@@ -125,19 +130,31 @@ unvalidated() {
 step unvalidated unvalidated
 compared unvalidated 'off;' $executors
 
-# 3. The fuzz arm, validated, in n2.toml's order: gpu-fuzz's warmed window, then gpu-fuzz-fresh-par's.
-indexedShare() {
-  grep -qE '\[gpu-battery\] [a-z-]+: 33% of direct draws natively indexed' "$out/$1.log" && return 0
-  echo "run_indexed.sh: $1: no line shows a third of the direct draws indexed"
-  failed
-  return 1
+# 3. The fuzz arm, validated, in n2.toml's order: gpu-fuzz's warmed window over the cases that take the share, then
+# gpu-fuzz-fresh's line.
+# shown <step> <what> <pattern>: each executor's line of the pattern (its "@" the executor) is in the step's log.
+shown() {
+  local name="$1" what="$2" pattern="$3" e ok=0
+  for e in $executors; do
+    grep -qE "${pattern//@/$e}" "$out/$name.log" && continue
+    echo "run_indexed.sh: $name: no line shows $e's $what"
+    ok=1
+  done
+  [ "$ok" = 0 ] || failed
+  return "$ok"
 }
-step fuzz-warm "${validated[@]}" PALLADION_DIFFERENTIAL_INDEXED=33 GTEST_FILTER="Differential.*" \
+share='\[gpu-battery\] @: 33% of direct draws natively indexed'
+step fuzz-warm "${validated[@]}" PALLADION_DIFFERENTIAL_INDEXED=33 \
+  GTEST_FILTER="Differential.DerivedEqualsOracle*:Differential.IndexedDerivedEqualsOracleAndItsPlainTwin" \
   PALLADION_DIFFERENTIAL_FIRST_SEED=25 PALLADION_DIFFERENTIAL_SEEDS="${PALLADION_INDEXED_WARM_SEEDS:-1000}" \
   "$here/run_battery.sh" "$bin" "$out/fuzz-warm"
-indexedShare fuzz-warm
-step fuzz-fresh "${validated[@]}" PALLADION_DIFFERENTIAL_INDEXED=33 PALLADION_FUZZ_BOUND_S=2400 \
-  "$here/run_fuzz_parallel.sh" "$bin" "$out/fuzz-fresh" 1 "${PALLADION_INDEXED_FRESH_SEEDS:-1024}" 16
-indexedShare fuzz-fresh
+shown fuzz-warm "indexed share" "$share"
+shown fuzz-warm "count of indexed draws, above zero" '\[gpu-battery\] @, indexed: [1-9][0-9]* indexed draws over the window'
+fresh="${PALLADION_INDEXED_FRESH_SEEDS:-1024}"
+step fuzz-fresh "${validated[@]}" PALLADION_DIFFERENTIAL_INDEXED=33 GTEST_FILTER="Differential.FreshMemory" \
+  PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1 PALLADION_DIFFERENTIAL_SEEDS="$fresh" \
+  PALLADION_DIFFERENTIAL_CHUNK="$((fresh < 64 ? fresh : 64))" "$here/run_battery.sh" "$bin" "$out/fuzz-fresh"
+shown fuzz-fresh "indexed share" "$share"
+shown fuzz-fresh "fresh-memory window with no failing graph" '\[gpu-fuzz\] @: fresh-memory, seeds [0-9]+\.\.[0-9]+: [0-9]+ graphs, 0 failing'
 echo "=== gpu-indexed: exit $rc (head $head)"
 exit "$rc"
