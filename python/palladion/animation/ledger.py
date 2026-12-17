@@ -416,6 +416,8 @@ class Bindings:
         self.item_of = item_of
         self.places = getattr(trace, "places", {})
         self.leaf: dict = {}  # id(leaf item) -> its BEGIN, INTERPOLATE and FINISH events, in order
+        self._serials: dict = {}  # id(leaf item) -> those events' serials, in order (`version`'s bisection)
+        self._interpolates: dict = {}  # (id(leaf item), frame) -> its first interpolate there of a frame (`_alpha_at`)
         self.body: dict = {}  # id(item) -> its BODY event
         self.top: dict = {}  # (play, path) -> {kind: event} of SETUP and CLEANUP
         self._producers: dict = {}
@@ -424,6 +426,9 @@ class Bindings:
                 continue
             if e.kind in (C.BEGIN, C.INTERPOLATE, C.FINISH):
                 self.leaf.setdefault(id(e.anim), []).append(e)
+                self._serials.setdefault(id(e.anim), []).append(e.serial)
+                if e.kind == C.INTERPOLATE and e.j is not None:
+                    self._interpolates.setdefault((id(e.anim), e.frame), e)
             elif e.kind == C.BODY:
                 self.body.setdefault(id(e.anim), e)
             elif e.kind in (C.SETUP, C.CLEANUP):
@@ -486,10 +491,10 @@ class Bindings:
             evs = self.leaf.get(id(item))
             if not evs:
                 return Binding(UNMAPPED, clip)
-            done = [e for e in evs if e.serial < serial]
+            done = bisect.bisect_left(self._serials[id(item)], serial)  # its events before `serial`
             if not done:
                 return None
-            e = done[-1]
+            e = evs[done - 1]
             # a fade-out's restore inside its clean-up (an interpolate at 0 after its finish, `j` None) holds the
             # clip's end: the SDK lowers it into the clip's terminal value (`fading`'s `finish`); the event and its
             # progress stay the release's own
@@ -521,10 +526,7 @@ class Bindings:
 
     def _alpha_at(self, item, frame: int):
         """`item`'s leaf interpolate at frame `frame` (the frame drawn after it), else None."""
-        for e in self.leaf.get(id(item), ()):
-            if e.kind == "interpolate" and e.frame == frame and e.j is not None:
-                return e
-        return None
+        return self._interpolates.get((id(item), frame))
 
     def _shown_clip(self, frames, clip, origin: str, at: int, node):
         """What frame `at` shows of one clip: `("active", Binding)`, `("ended", Binding)`, or None
