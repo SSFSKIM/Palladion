@@ -1682,13 +1682,11 @@ WorldConfig stagingReturnedAtCompletion() {
   w.jobs.push_back(e);
   return w;
 }
-// Bounded by design: its mutant turns red within the unit bound, which is what shows the case is reached.
+// Closes at the unit bound once tokens are hashed by rank (93,730 states); its mutant turns red within it.
 TEST(Classes, StagingReturnedAtCompletion) {
-  WorldConfig w = stagingReturnedAtCompletion();
-  w.name += " (bounded by design)";
-  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
-  const Result r = run(w);
+  const Result r = run(stagingReturnedAtCompletion());
   ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
 }
 
