@@ -143,6 +143,8 @@ fn lowercase_greek_under_bold_stays_math_italic() {
                 &[(r"\alpha", 0.0, 0.0), ("+", 0.86562, 0.0), (r"\Gamma", 1.86562, 0.0), ("x", 2.55728, 0.0)],
             ),
             (r"\mathbf{\theta}_1", &[(r"\theta", 0.0, 0.0), ("1", 0.46944, -0.15)]),
+            // in the bold math version the math italic is cmmib10's
+            (r"\mathbf{\boldsymbol{\alpha}}x", &[(r"\alpha", 0.0, 0.0), ("x", 0.76064, 0.0)]),
         ],
         TOL,
     );
