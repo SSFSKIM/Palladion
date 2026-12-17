@@ -581,11 +581,11 @@ def test_a_family_only_ever_removed_is_refused() -> None:
     _readd_refused(s, why="is not on screen before the play")
 
 
-def test_the_readd_pass_reads_declarations_through_the_compiles_answers() -> None:
+def test_the_readd_pass_reads_declarations_through_the_compiles_answers(monkeypatch) -> None:
     """M7: where the model stops, the re-add pass reads a remover's declaration (`flags`) through
-    presence's one answer per item (`of`): its author method is called as often as on the tree's
-    arm, which runs no re-add pass."""
-    from palladion.timeline import listpresence as LP
+    presence's one answer per item (`of`): its author method is called as often as with the pass
+    left out."""
+    import palladion.timeline.presence as PR
 
     class Gone(TL.Animation):
         calls = [0]
@@ -594,10 +594,21 @@ def test_the_readd_pass_reads_declarations_through_the_compiles_answers() -> Non
             Gone.calls[0] += 1
             return (self.mobject,)
 
-    def count(arm) -> int:
+    ran = [0]
+    real = PR.PresenceMixin._readds
+
+    def counted(self, *a, **k):
+        ran[0] += 1
+        return real(self, *a, **k)
+
+    def count() -> int:
         Gone.calls[0] = 0
         x = P.Square(key="x")
-        _stopped(Gone(x), P.Indicate(x), add=(x,), arm=arm)
+        _stopped(Gone(x), P.Indicate(x), add=(x,))
         return Gone.calls[0]
 
-    assert count(None) == count(LP.TREE) > 0
+    monkeypatch.setattr(PR.PresenceMixin, "_readds", counted)
+    with_pass = count()
+    assert ran[0] == 1
+    monkeypatch.setattr(PR.PresenceMixin, "_readds", lambda self, *a, **k: None)
+    assert with_pass == count() > 0

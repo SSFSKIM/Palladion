@@ -879,6 +879,9 @@ class PresenceMixin:
                         return item
             return None
 
+        # a removal by a play under one frame is no evidence of presence before it (C3, pending: AD14)
+        sub_frame = {id(x) for x in self.__dict__.get("_sub_frame", ())}
+
         def taken(h) -> bool:
             """Whether a scene.remove before the timeline took off `h` or a handle of its family."""
             todo, seen = [h], set()
@@ -900,8 +903,8 @@ class PresenceMixin:
                 off = [n for n in nodes if not proved_on(n, probe) and not brought(n, a)]
                 if not off:
                     continue  # on screen (a tracker has no presence)
-                if not any(id(n) in ever_on or any(e[0] == "out" for e in real.get(id(n), ())) for n in nodes) \
-                        and not taken(h):
+                if not any(id(n) in ever_on or any(e[0] == "out" and id(source[id(e)][0]) not in sub_frame
+                                                   for e in real.get(id(n), ())) for n in nodes) and not taken(h):
                     continue  # never on, never taken off: the play brings it on as its subject (Manim's add)
 
                 subject = _name(tops[0]) if len(tops) == 1 else \
