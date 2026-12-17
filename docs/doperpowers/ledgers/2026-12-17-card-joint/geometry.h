@@ -107,7 +107,8 @@ int winding(const Shape& g,P p){
 }
 // A pin-specific reader for the existing licensed coverage outlines.
 // Preserve the local y-up orientation; do not take the fixture's line placement.
-vector<Shape> readGlyphs(int pieces){
+using Curve4=array<P,4>;
+vector<Shape> readGlyphs(int pieces,vector<vector<Curve4>>* curves=nullptr){
     ifstream file("tests/reference/fixtures/f_coverage_glyphs.json");
     string s;
     vector<Shape> out;
@@ -123,11 +124,13 @@ vector<Shape> readGlyphs(int pieces){
         };
         auto point=[&](){return P{number(),number()};};
         Shape g;
+        if(curves)curves->emplace_back();
         for(auto op:verbs){
             if(op=='0')g.push_back({point()});
             else if(op=='1')g.back().push_back(point());
             else if(op=='3'){
                 auto a=g.back().back(),b=point(),c=point(),d=point();
+                if(curves)curves->back().push_back({a,b,c,d});
                 for(int j=1;j<=pieces;j++){
                     double t=double(j)/pieces,u=1-t;
                     g.back().push_back(a*(u*u*u)+b*(3*u*u*t)+c*(3*u*t*t)+d*(t*t*t));
