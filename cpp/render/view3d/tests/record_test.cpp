@@ -565,6 +565,7 @@ TEST(View3dRecord, OpaqueViewsDropOnlyUnwritablePools) {
             EXPECT_EQ(w.sizes.output_bytes.at(0).at(4), pixels / 8 * 64ull);
             if (!writers) {
               EXPECT_LE(bytes, 32u);
+              for (U q = 0; q < 4; ++q) EXPECT_EQ(w.sizes.counts.at(q).total, 0u);
               EXPECT_EQ(w.sizes.bands, 1u);
             } else {
               EXPECT_EQ(bytes, (learned ? 64ull : 32ull) * pixels);
