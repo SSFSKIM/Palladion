@@ -1387,13 +1387,15 @@ Serial VkBackend::free(const Allocation& a) {
             std::lock_guard<std::mutex> l(m);
             auto it = textures.find(a.texture);
             if (it == textures.end()) return 0;
+            // Pinned: nothing released. The core asks again with the same Allocation (its speculative bit with it)
+            // after the serial is delivered, so the bit is not stored here.
             if (const Serial s = std::max(pinnedImage(it->second->image), pinnedMemory(it->second->own))) return s;
             t = std::move(it->second);
             textures.erase(it);
             std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t->image; });
         }
         destroyTexture(*t);
-        releasedHere(a.bytes);
+        releasedHere(a.bytes, a.speculative);
         return 0;
     }
     VkBuf b;
@@ -1412,7 +1414,7 @@ Serial VkBackend::free(const Allocation& a) {
         buffers.erase(it);
     }
     destroyBuffer(b);
-    releasedHere(a.bytes);
+    releasedHere(a.bytes, a.speculative);
     return 0;
 }
 
