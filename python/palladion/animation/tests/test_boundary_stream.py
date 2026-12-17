@@ -1879,6 +1879,87 @@ def test_a_presence_write_on_a_node_authored_invisible_is_bound_by_its_recorded_
         {(ledger.ZERO, setup.serial, "setup")}
 
 
+def _reading(target, body, *listed):
+    """A reader of `target`'s `visible` on a dot, at every call, over `body` then a half-second wait, `listed` on the
+    scene from the start (Manim's frame clock, 10 fps); what it saw."""
+    m = P.Dot()
+    m.node.key = "m"
+    seen = []
+
+    def look(mob, dt):
+        on = bool(target.visible)
+        seen.append(on)
+        mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    return _manim_scene(m, *listed, timeline=Sequential(body, Wait(0.5)), fps=10), seen
+
+
+def _bound_to(executed, node) -> set:
+    """`(kind, serial, event, place path)` of the absolute binding of every read of `node`'s `visible`, each read agreeing
+    and none unmapped."""
+    bound = [b for r in executed["receipts"].out for b in r.bindings if b.prop == "visible" and b.node is node]
+    assert bound
+    bad = [b.text() for b in bound if not b.agrees or b.unmapped]
+    assert not bad, "\n".join(bad)
+    places = executed["trace"].places
+    return {(b.bound.absolute.kind, b.bound.absolute.serial, b.bound.absolute.event,
+             (places.get(id(b.bound.absolute.item)) or (None, None))[1]) for b in bound}
+
+
+def test_an_object_the_add_pass_lists_is_bound_to_the_add_pass(pld_ir, executed, monkeypatch):
+    """A circle no one listed, shifted in a Parallel's second branch beside a shift of a square: Manim's add pass lists
+    it before either branch's set-up, so every read of its `visible` is bound to the play's `ADD_PASS` (its producer
+    serial, before the first branch's set-up), attributed to the second branch (round 5 review, finding 3)."""
+    from palladion.rate import linear
+    from palladion.timeline import Parallel
+
+    monkeypatch.setattr(ledger, "_SELF_CHECK", True)
+    sq, circ = P.Square(), P.Circle()
+    sq.node.key, circ.node.key = "sq", "circ"
+    right = np.array([1.0, 0.0, 0.0])
+    body = Parallel(sq.animate(run_time=1.0, rate_func=linear).shift(right),
+                    circ.animate(run_time=1.0, rate_func=linear).shift(right))
+    s, seen = _reading(circ, body, sq)
+    _forced_record(s)
+    assert seen and all(seen), seen
+    events = executed["trace"].events
+    add = next(e for e in events if e.kind == CL.ADD_PASS and e.item == 0.0)
+    assert add.serial < min(e.serial for e in events if e.kind == CL.SETUP and e.item == 0.0)
+    assert _bound_to(executed, circ.node) == {(ledger.ZERO, add.serial, "add_pass", (1,))}
+
+
+def test_a_removal_in_a_clean_up_is_bound_to_that_clean_up(pld_ir, executed, monkeypatch):
+    """`_removal_in_parallel`'s fade-out removes its dot in its clean-up (the log's "clean-up", not its finish's): every
+    read of the dot's `visible` after it is bound to the fade-out's `CLEANUP` (round 5 review, finding 3, V3's split)."""
+    monkeypatch.setattr(ledger, "_SELF_CHECK", True)
+    s, _ = _removal_in_parallel(False)
+    _forced_record(s)
+    events = executed["trace"].events
+    clean = next(e for e in events if e.kind == CL.CLEANUP and e.item == 0.0 and e.path == (0,))
+    dot = next(b.node for r in executed["receipts"].out for b in r.bindings if getattr(b.node, "key", None) == "dot")
+    zero = {b for b in _bound_to(executed, dot) if b[0] == ledger.ZERO}
+    assert zero == {(ledger.ZERO, clean.serial, "cleanup", (0,))}, zero
+
+
+def test_an_object_a_succession_sets_up_in_its_finish_is_bound_to_that_set_up(pld_ir, executed, monkeypatch):
+    """A Succession of a one-second fade-in and a zero-length fade-in of a square: the second member's start is the
+    play's end, so the Succession's finish sets it up there (the log's "finish"), and every read of the square's
+    `visible` after the play is bound to that member's `SETUP`, made in the finish (round 5 review, finding 3, V3's
+    split)."""
+    monkeypatch.setattr(ledger, "_SELF_CHECK", True)
+    circ, late = P.Circle(), P.Square()
+    circ.node.key, late.node.key = "circ", "late"
+    s, seen = _reading(late, P.Succession(P.FadeIn(circ, run_time=1.0), P.FadeIn(late, run_time=0)))
+    _forced_record(s)
+    assert seen and seen[-1], seen
+    events = executed["trace"].events
+    setup = next(e for e in events if e.kind == CL.SETUP and e.item == 0.0 and e.path == (0, 1))
+    assert setup.serial > max(e.serial for e in events if e.kind == CL.FINISH and e.item == 0.0 and e.path == (0, 0))
+    zero = {b for b in _bound_to(executed, late.node) if b[0] == ledger.ZERO}
+    assert zero == {(ledger.ZERO, setup.serial, "setup", (0,))}, zero  # the Succession's write, its member's set-up
+
+
 def _presence_written(monkeypatch, scene) -> dict:
     """`scene` compiled with a `presence_written` dict put on its compiler before presence runs, as the bake puts one
     under the capture: the dict and `presence_merged` as the wire was written, and for each written step its node's
