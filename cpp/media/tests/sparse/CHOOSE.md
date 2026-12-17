@@ -164,3 +164,26 @@ and clocks are checked, then the ordered packet hashes are compared
 to a fresh dense encode. Container identity is not required. Only a
 complete pass with no validation errors may expose the result as
 `cold.mkv`.
+
+## Closed files, `ba387b242`
+
+All four passed on validated software Vulkan (Mesa 25.3.6). No
+consecutive holds. Reductions refer to new raw readback before
+verification, not end-to-end speed. The same fresh full-frame work is
+still charged separately to the independent oracle. Figures in bytes:
+
+| Clip | Input | Dense readback | Actual readback | Peak ring buffers | Final file | Fresh encode |
+|---|---|---:|---:|---:|---:|---:|
+| Recap | NV12 | 55,987,200 | 19,574,784 | 141,950 | 386,381 | 386,419 |
+| Recap | RGBA | 149,299,200 | 52,199,424 | 161,695 | 428,413 | 428,459 |
+| Physics | NV12 | 186,624,000 | 85,266,432 | 3,253,121 | 8,126,092 | 8,126,130 |
+| Physics | RGBA | 497,664,000 | 227,377,152 | 3,567,302 | 8,915,883 | 8,915,929 |
+
+Recap produced 6 dense packets and 30 small-group packets. Physics
+produced 24 dense packets and 120 small-group packets. Final packet
+payloads were identical to the controls, not smaller. The ring column
+is the maximum sum of unique compressed backing buffer sizes after a
+packet, **not** peak process memory, transient assembly workspace,
+encoder contexts or staging. Both files in each comparison were
+discarded after the checks. Retain both layout controls for timing
+on a suitable lane, not a default change.
