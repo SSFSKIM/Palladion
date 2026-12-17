@@ -1177,6 +1177,30 @@ def test_two_instances_of_one_factory_swapped_before_playback_publish_nothing(pl
                 s.to_wire()
 
 
+@pytest.mark.parametrize("on", [False, True], ids=["switch off", "switch on"])
+def test_an_updater_that_changes_its_own_closure_plays_its_recording(pld_ir, monkeypatch, on):
+    """A dt updater on a tracker counting its calls in a closure cell it changes (`nonlocal`), over a live wait: the
+    recording runs it, so the cell holds another value when the playing compile traces the scene. The digest names
+    each updater by its instance's state as its first trace read it (`calls._instance_once`), so the same object
+    plays its recording, with the switch on as off (round 4 review, finding 1)."""
+    monkeypatch.setattr(ledger, "_SELF_CHECK", on)
+    made = 0
+
+    def count(m, dt):
+        nonlocal made
+        made += 1
+        m.set_value(float(made))
+
+    t = P.ValueTracker(0.0, key="t")
+    t.add_updater(count)
+    s = _manim_scene(t, timeline=Sequential(Wait(0.3)))
+    samples = _forced_record(s)
+    assert made > 0
+    bake.provide(s, samples)
+    with bake.forced(s):
+        s.to_wire()
+
+
 def test_a_frame_call_receipted_at_the_line_publishes_nothing(pld_ir, monkeypatch):
     """A call the loop passes over as made at the script's line must be one the line made (its event, receiver and
     updater, once): a frame's call passed over is no call the line completed."""

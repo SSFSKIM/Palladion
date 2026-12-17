@@ -364,11 +364,11 @@ class _Trace:
         self.child_frames = loop.child_frames  # index -> first frame (positive children), and the end
         self.places = loop.places  # id(item) -> (its play's item number, its path, its leaves' items, the item)
         self._labels = _labels(compiler, loop)  # id(object) -> its name across fresh runs of the script (`digest`)
-        # id(updater) -> its instance's state (`_instance`), taken before any call runs, as every compile takes it
+        # id(updater) -> its instance's state as its first trace read it (`_instance_once`), before any call ran
         self._instances: dict = {}
         for rec in loop.records:
             if id(rec.fn) not in self._instances:
-                self._instances[id(rec.fn)] = _instance(rec.fn)
+                self._instances[id(rec.fn)] = _instance_once(rec.fn)
         self.total = loop.frame
         self.frames: dict = {}
         by_handle: dict = {}
@@ -408,7 +408,7 @@ class _Trace:
         fresh run of the script (`_labels`: a node by its place in the trees the compile writes, an
         animation by its place in its play, an item by its place among the compile's), else by
         their first appearance in it, and each call's updater by its definition (`_callback`) and
-        its instance's state (`_instance`, taken when the trace is built, before any call runs):
+        its instance's state (`_instance_once`: as the object's first trace read it, before any call ran):
         two compiles of one scene that execute the same events on the same objects give the same
         digest, and one whose updater moved to another object, or whose two lambdas, or two
         instances of one factory, swapped, does not. The bake's samples carry it, so the compile
@@ -487,6 +487,28 @@ def _callback(fn) -> str:
     if code is None:
         return type(f).__qualname__
     return _definition(code)
+
+
+# id(updater) -> (a weak reference to it, its `_instance` as the first trace that met it read it), while it lives
+_INSTANCES: dict = {}
+
+
+def _instance_once(fn) -> str:
+    """`fn`'s instance state (`_instance`) as the first trace that met this object read it, before
+    any of its calls ran: the compile that plays a recording names each updater as the recording
+    did, though the recording's steps changed what its closure holds (a counter it keeps), and
+    another object (a swap) is named by its own. An object no weak reference reaches is read at
+    every trace."""
+    got = _INSTANCES.get(id(fn))
+    if got is not None and got[0]() is fn:
+        return got[1]
+    state = _instance(fn)
+    try:
+        ref = weakref.ref(fn, lambda _, key=id(fn): _INSTANCES.pop(key, None))
+    except TypeError:
+        return state
+    _INSTANCES[id(fn)] = (ref, state)
+    return state
 
 
 def _instance(fn) -> str:
