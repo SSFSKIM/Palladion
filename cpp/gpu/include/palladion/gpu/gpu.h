@@ -410,6 +410,29 @@ private:
     uint64_t frameGen_ = 0;        // a placement's (not a Frame ticket's): its frame's usable-local-change generation
 };
 
+// A request's lineage at the gate (Release, "Room"): what a refusal of an admission or a creation hands back
+// (Refusal::lineage) and its retry presents (Reservation::retryOf; the trailing `retryOf` of Device::allocate,
+// allocateTexture, stage, product and Product::resize), so that the layer can tell a retry of the same request from an
+// independent equal one, and keeps no record of either. It carries the marks the gate's decision read at the request's
+// last gated entry (the device's non-speculative return generation, and its root's credits: a credit anywhere on the
+// chain it is charged along), the device and the root, and a digest of the request's shape (the operation, its parts'
+// kinds and exact bytes or descriptions, the loan policy). Empty unless a gated entry was made. A call presenting none,
+// or one whose device, root or shape does not match the call, is an arrival, not an error. A frame keeps its own lineage
+// (its placements: record, Frame::stream) in the layer, with no argument.
+class Lineage {
+public:
+    Lineage() = default;
+    explicit operator bool() const { return entered_; }
+
+private:
+    friend struct detail::TicketAccess;
+    bool entered_ = false;
+    uint64_t device_ = 0;
+    const void* root_ = nullptr;
+    uint64_t shape_ = 0;
+    uint64_t returnGen_ = 0, credits_ = 0;
+};
+
 // Why a call did not get what it asked for: the one vocabulary of every refusing entry, returned with the refusal
 // itself (an accessor on the answer object, or a member of the answer struct), never side state.
 // Which states each entry answers (callers rely on it):
@@ -463,12 +486,15 @@ public:
     bool never() const { return state_ == State::Never; }
     const RoomTicket& ticket() const { return ticket_; }  // Wait: the token; empty otherwise
     Action action() const { return action_; }             // OwnEvent: the event; None otherwise
+    // An admission's or a creation's: what its retry presents (Lineage). Empty when no gated entry was made.
+    const Lineage& lineage() const { return lineage_; }
 
 private:
     friend struct detail::TicketAccess;
     State state_ = State::None;
     Action action_ = Action::None;
     RoomTicket ticket_;
+    Lineage lineage_;
 };
 
 // A budget for one class of memory. A device has one per class (resident, derived, frame, surface); a budget may be
@@ -622,7 +648,7 @@ public:
     //    resize in flight: its exit has ended by then;
     //  - Never: the product is Complete or Refused, the component is not a byte component, the size is zero, more
     //    than the budget can ever hold, or the device's final refusal.
-    virtual Refusal resize(size_t component, uint64_t bytes) = 0;
+    virtual Refusal resize(size_t component, uint64_t bytes, Lineage retryOf = {}) = 0;
 };
 
 // An encoder surface (NX5): memory an encoder also reads, with planes in the encoder's own format (NV12 as an R8 and an
@@ -790,6 +816,8 @@ struct Reservation {
     // a unit replayed first that borrowed the chunk its sibling's room needs would borrow it again. The pool keeps no
     // state for it.
     bool noLoan = false;
+    // A retry of a refused admission presents its refusal's lineage (Admission::refused.lineage()); empty: an arrival.
+    Lineage retryOf;
     uint64_t total() const { return scratch + stream + readback + textures; }
 };
 
@@ -1583,16 +1611,19 @@ public:
 
     // Resident memory: a byte range (mapped where the device maps it) or a table entry. Always a range; Refused when
     // the budget or the device refused it, or it has no bytes (a texture of no texels among them).
-    virtual std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label) = 0;
-    virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label) = 0;
+    // `retryOf`, on every creation: a retry presents its refusal's lineage (Refusal::lineage); empty, an arrival.
+    virtual std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label, Lineage retryOf = {}) = 0;
+    virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
+                                                           Lineage retryOf = {}) = 0;
     // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes).
-    virtual std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&) = 0;
+    virtual std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&, Lineage retryOf = {}) = 0;
     // Submits the queued copies alone and returns the serial that covers them (a mark() when none is queued): an owner
     // with no frame to ride, and a close, call it.
     virtual Serial flushUploads() = 0;
 
     // A product of these components under `budget` (normally the derived budget or a child of it).
-    virtual std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label) = 0;
+    virtual std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
+                                             Lineage retryOf = {}) = 0;
     // Encoder surfaces are made by the encoder's session (Metal: imported from its pool; Vulkan: an exportable
     // allocation) and, for tests, by testing::surfaces (M5) and the trace device (trace.h).
 

@@ -315,6 +315,19 @@ struct TicketAccess {
     static uint64_t frame(const RoomTicket& t) { return t.frame_; }
     static uint64_t bytes(const RoomTicket& t) { return t.bytes_; }
     static uint64_t frameGen(const RoomTicket& t) { return t.frameGen_; }
+    // Lineage (gpu.h): an admission's or a creation's gated entry, and what its retry presents.
+    static Lineage lineage(uint64_t device, const void* root, uint64_t shape, uint64_t returnGen, uint64_t credits) {
+        Lineage l;
+        l.entered_ = true, l.device_ = device, l.root_ = root, l.shape_ = shape;
+        l.returnGen_ = returnGen, l.credits_ = credits;
+        return l;
+    }
+    static bool matches(const Lineage& l, uint64_t device, const void* root, uint64_t shape) {
+        return l.entered_ && l.device_ == device && l.root_ == root && l.shape_ == shape;
+    }
+    static uint64_t returnGen(const Lineage& l) { return l.returnGen_; }
+    static uint64_t credits(const Lineage& l) { return l.credits_; }
+    static void setLineage(Refusal& r, const Lineage& l) { r.lineage_ = l; }
     // A placement's ticket (not a Frame ticket, which samples the generation itself): its frame's identity and its
     // usable-local-change generation at the refusal, so a slot coming back to the frame calls it.
     static void placement(Refusal& r, uint64_t frame, uint64_t gen) {
@@ -340,6 +353,7 @@ struct TicketAccess {
 // The ticket's form (gpu.h, RoomTicket): plain ids and generations.
 static_assert(std::is_trivially_copyable_v<RoomTicket> && std::is_trivially_destructible_v<RoomTicket>);
 static_assert(std::is_trivially_copyable_v<Refusal> && std::is_trivially_destructible_v<Refusal>);
+static_assert(std::is_trivially_copyable_v<Lineage> && std::is_trivially_destructible_v<Lineage>);
 static_assert(std::is_trivially_destructible_v<Frame::StreamAnswer>);
 
 namespace {
@@ -368,12 +382,31 @@ struct Growth {
 
 using Deferred = std::vector<std::function<void()>>;
 
+// An admission's or a creation's call on this thread (DeviceImpl::LineageScope, gpu.h Lineage): the lineage its retry
+// presented, its root and its shape. A callback runs outside it (LineageOutside): a call it makes is its own.
+struct LineageCall {
+    bool active = false;
+    Lineage presented;
+    const BudgetImpl* root = nullptr;
+    uint64_t shape = 0;
+};
+thread_local LineageCall tlLineage;
+struct LineageOutside {
+    LineageCall prev = tlLineage;
+    LineageOutside() { tlLineage = {}; }
+    ~LineageOutside() { tlLineage = prev; }
+    LineageOutside(const LineageOutside&) = delete;
+    LineageOutside& operator=(const LineageOutside&) = delete;
+};
+
 // A call's own callbacks, made under the lock and run by the call after unlocking. A callback does not throw (gpu.h):
 // a throw terminates here, at the throw.
 void runAll(Deferred& d) noexcept {
     // The threading model's own check, on in every build with assertions (the sanitize presets): a callback, and the
     // destruction of what it captured, run with no lock of the layer's held on this thread.
     assert((d.empty() || layerLocksHeld() == 0) && "a callback ran under a lock of the layer's");
+    if (d.empty()) return;
+    LineageOutside outside;
     for (auto& f : d) f();
     d.clear();
 }
@@ -381,6 +414,7 @@ void runAll(Deferred& d) noexcept {
 template <class F, class... A>
 void callOut(F& f, A&... a) noexcept {
     assert(layerLocksHeld() == 0 && "a callback ran under a lock of the layer's");
+    LineageOutside outside;
     f(a...);
 }
 static_assert(noexcept(runAll(std::declval<Deferred&>())), "a callback's throw terminates at the throw");
@@ -989,7 +1023,7 @@ public:
     size_t components() const override { return comps_.size(); }
     const ComponentDesc& component(size_t i) const override { return comps_[i]; }
     Location location(size_t i) const override;
-    Refusal resize(size_t component, uint64_t bytes) override;
+    Refusal resize(size_t component, uint64_t bytes, Lineage retryOf = {}) override;
 
     DeviceImpl* dev_;
     BudgetImpl* budget_;
@@ -1458,11 +1492,13 @@ public:
     Serial mark() override;
     Completion wait(Serial) override;
     Serial finished() const override;
-    std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label) override;
-    std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label) override;
-    std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&) override;
+    std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label, Lineage retryOf = {}) override;
+    std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
+                                                   Lineage retryOf = {}) override;
+    std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&, Lineage retryOf = {}) override;
     Serial flushUploads() override;
-    std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label) override;
+    std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
+                                     Lineage retryOf = {}) override;
     bool reserveProduct(ProductImpl& p, BudgetImpl* b, Budget& budget, uint64_t& total);
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
@@ -1478,7 +1514,7 @@ public:
     void raise(Incident e) override;
     void raiseUnscoped(Incident e) override;
     IncidentRead errors(uint64_t sinceId) const override;
-    detail::SurfaceAnswer makeSurface(std::vector<PlaneDesc>, std::string label) override;
+    detail::SurfaceAnswer makeSurface(std::vector<PlaneDesc>, std::string label, Lineage retryOf = {}) override;
     std::span<std::byte> slotBytes(Recording&, uint32_t slot) override;
 
     // Under the lock.
@@ -1593,26 +1629,74 @@ public:
     // The answers (gpu.h, Refusal), under the refusing hold. A room ticket samples its root's marks now; a Device
     // ticket the maker's samples at its commit and its cohort; a Gate ticket the return generation now; a Frame ticket
     // the frame's generation now.
+    // An admission's or a creation's call, on its thread (gpu.h, Lineage): the lineage its retry presented, its root and
+    // its shape. A presented value that matches is handed back by a refusal that made no gated entry; a refusal after a
+    // gated entry hands back a new one (deviceWait), carrying the marks the gate's decision read then (kGateReads: E2,
+    // the device's non-speculative return generation; E3, the root's credits).
+    struct LineageScope {
+        LineageCall prev;
+        LineageScope(const Lineage& l, uint64_t shape) : prev(tlLineage) { tlLineage = {true, l, nullptr, shape}; }
+        void at(const BudgetImpl* b) { tlLineage.root = b ? b->root() : nullptr; }
+        ~LineageScope() { tlLineage = prev; }
+        LineageScope(const LineageScope&) = delete;
+        LineageScope& operator=(const LineageScope&) = delete;
+    };
+    static uint64_t shapeMix(uint64_t h, uint64_t v) {
+        h = (h ^ v) * 0x100000001b3ull;
+        return h ^ (h >> 31);
+    }
+    static uint64_t textureShape(uint64_t h, const TextureDesc& t) {
+        for (uint64_t v : {uint64_t(t.format), uint64_t(t.width), uint64_t(t.height), uint64_t(t.layers),
+                           uint64_t(t.levels), uint64_t(t.samples), uint64_t(t.usage)})
+            h = shapeMix(h, v);
+        return h;
+    }
+    bool presentedMatches() const {
+        return tlLineage.active && tlLineage.root &&
+               TA::matches(tlLineage.presented, id_, tlLineage.root, tlLineage.shape);
+    }
+    // While the device is Gated, a presented lineage with nothing the gate reads moved since its entry is held back.
+    bool presentedHeld() const {
+        return presentedMatches() && lineageHeld(true, TA::returnGen(tlLineage.presented),
+                                                 TA::credits(tlLineage.presented), tlLineage.root);
+    }
+    Refusal handBack(Refusal r) const {
+        if (r.waits() && !r.lineage() && presentedMatches()) TA::setLineage(r, tlLineage.presented);
+        return r;
+    }
+    // The standing refusal for an admission's or a creation's retry held back at the gate (no entry); `what` names it.
+    Refusal standingForValue(BudgetImpl* b, uint64_t bytes, std::string& why, const std::string& what) {
+        Refusal r = handBack(standingRefusal(b, bytes, nullptr));
+        why = r.never() ? deviceFinal(what + " was")
+                        : what + ": the device refused its last attempt under memory pressure and nothing it waits on "
+                                 "has moved since";
+        return r;
+    }
     Refusal roomWait(needplan::Obstacle o, BudgetImpl* b, uint64_t bytes, uint64_t marks) const {
-        return TA::wait(TA::ticket(needplan::roomToken(o, marks), id_, b, 0, bytes));
+        return handBack(TA::wait(TA::ticket(needplan::roomToken(o, marks), id_, b, 0, bytes)));
     }
     Refusal roomWait(needplan::Obstacle o, BudgetImpl* b, uint64_t bytes) const {
         return roomWait(o, b, bytes, b->marksLocked());
     }
     Refusal gateWait(BudgetImpl* b, uint64_t bytes) const {
-        return TA::wait(TA::ticket(needplan::gateToken(pressureState_), id_, b, 0, bytes));
+        return handBack(TA::wait(TA::ticket(needplan::gateToken(pressureState_), id_, b, 0, bytes)));
     }
     Refusal deviceWait(const needplan::Entry& e, const AtCommit& at, BudgetImpl* b, uint64_t bytes, FrameImpl* f) {
         if (f) nameFrame(*f);
-        return TA::wait(TA::ticket(needplan::deviceToken(e, at.returnGen, at.credits), id_, b, f ? f->seq_ : 0, bytes));
+        Refusal r = TA::wait(TA::ticket(needplan::deviceToken(e, at.returnGen, at.credits), id_, b, f ? f->seq_ : 0, bytes));
+        // An admission's or a creation's gated entry, refused: a new lineage, with the marks it read at its entry.
+        if (!f && e.gated && tlLineage.active && tlLineage.root)
+            TA::setLineage(r, TA::lineage(id_, tlLineage.root, tlLineage.shape, at.returnGen, at.credits));
+        return handBack(r);
     }
     Refusal frameWait(FrameImpl& f);
-    // A device refusal's answer for a maker, in its exit hold after its rollback and needplan::leave: never only for a
-    // gated call that met no E2 or E3 since its commit, with nothing but its own rollback (and a placement's own
-    // frame) able to come back; else a Device ticket on its commit's samples.
+    // A device refusal's answer for a maker, in its exit hold after its rollback and needplan::leave: a Device ticket on
+    // its commit's samples, never Never (gpu.h, "Room": Never is the standing refusal's, on a retry that made no entry;
+    // a gated entry's refusal hands back a new lineage, deviceWait).
     Refusal deviceAnswer(const needplan::Entry& e, const AtCommit& at, BudgetImpl* b, uint64_t bytes, size_t ownEntries,
                          FrameImpl* f) {
-        if (needplan::deviceNever(e, returnedSince(at, b), !nothingBack(ownEntries, f))) return TA::never();
+        // Never has one judgement, the standing refusal's on the retry (gpu.h, "Room"): a device refusal itself waits.
+        (void)ownEntries;
         return deviceWait(e, at, b, bytes, f);
     }
     // A device refusal no fresh make caused (record's placed texture, a pass's attachment view): every device refusal
@@ -3330,7 +3414,7 @@ Location ProductImpl::location(size_t i) const {
     return i < mem.size() ? Location{mem[i]->a.buffer, 0} : Location{};
 }
 
-Refusal ProductImpl::resize(size_t i, uint64_t bytes) {
+Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
     // Reserved under the lock, made outside it, published under it (the threading model), as a maker (gpu.h, "Room").
     // Meanwhile the product is marked resizing (a second resize waits on the root's marks, which this one's exit moves
     // whatever way it leaves) and its component is unchanged; what changed in between (a recording that bound it, or
@@ -3339,6 +3423,9 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes) {
     bool wasHeld = false;
     needplan::Entry entry;
     DeviceImpl::AtCommit at;
+    DeviceImpl::LineageScope lineage(retryOf, DeviceImpl::shapeMix(DeviceImpl::shapeMix(
+                                                  DeviceImpl::shapeMix(9, reinterpret_cast<uintptr_t>(this)), i), alignUp(bytes)));
+    lineage.at(budget_);
     {
         DeviceLock l(dev_->m_);
         if (i >= comps_.size() || comps_[i].kind != SlotKind::Bytes || bytes == 0) return TA::never();
@@ -3365,6 +3452,10 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes) {
             return dev_->roomWait(needplan::Obstacle::Budget, budget_, now);
         }
         if (!dev_->gateAvailable()) return dev_->gateWait(budget_, now);
+        if (dev_->presentedHeld()) {
+            std::string why;
+            return dev_->standingForValue(budget_, now, why, "product '" + label_ + "''s resize");
+        }
         budget_->charge(now);  // reserved; the old generation's charge goes with it (OwnedAlloc)
         resizing_ = true;
         entry = dev_->enterMaker(), at = dev_->atCommit(budget_);
@@ -5075,6 +5166,10 @@ Reservation DeviceImpl::need(const PassGraph& g) {
 Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
     RoleScope role_(Role::Admitting);
     BudgetImpl* b = ours(budget);
+    uint64_t shape = shapeMix(shapeMix(3, r.noLoan), r.surfaces.size());
+    for (uint64_t v : {r.scratch, r.stream, r.readback, r.textures}) shape = shapeMix(shape, v);
+    LineageScope lineage(r.retryOf, shape);
+    lineage.at(b);
     if (!b) {
         Admission out;
         out.refused = TA::never();
@@ -5290,6 +5385,12 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         out.what = "the device is under memory pressure and another call is making memory: the admission waits for "
                    "the gate";
         return wait(needplan::Obstacle::Gate, false);
+    }
+    // A retry with nothing the gate reads moved since its lineage's refusal makes no entry: the standing refusal.
+    if (fresh && presentedHeld()) {
+        out.refused = standingForValue(b, total, out.what, "the admission's memory");
+        noteAnswer(root, out.refused.waits());
+        return out;
     }
     // The commit, atomic under this hold: exact chunks and loans taken, fresh bytes reserved in the pool's held bytes,
     // the charge on every ancestor, the surfaces held. Only the makes are left. What can throw (the frame and its
@@ -6541,8 +6642,10 @@ struct DeviceImpl::CreationGuard {
 
 // Reserved under the lock, made outside it, published under it (the threading model); nothing sees the range before it
 // is returned. A kept range of the size (the steady loop's) is taken under the lock, with no driver call.
-std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label) {
+std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label,
+                                                    Lineage retryOf) {
     const uint64_t size = alignUp(bytes);
+    LineageScope lineage(retryOf, shapeMix(4, size));
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     CreationGuard guard{this, nullptr, size, {}};
@@ -6551,6 +6654,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
         DeviceLock l(m_);
         b = ours(budget);
         r = std::make_shared<RangeImpl>(this, b ? b : resident_.get(), bytes, std::move(label), false);
+        lineage.at(b);
         auto refuse = [&](std::string why, Refusal a) {
             r->state_ = RangeState::Refused;
             r->refusal_ = std::move(why);
@@ -6576,6 +6680,11 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
             return refuse("the device is under memory pressure and another call is making memory: range '" +
                               r->label_ + "' waits for the gate",
                           gateWait(b, size));
+        if (presentedHeld()) {
+            std::string why;
+            Refusal a = standingForValue(b, size, why, "range '" + r->label_ + "'");
+            return refuse(std::move(why), a);
+        }
         b->charge(size);  // a reservation: made outside the lock, then kept (the range's charge) or rolled back
         guard.b = b, guard.entry = enterMaker(), guard.active = true;
         at = atCommit(b);
@@ -6600,8 +6709,10 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
 }
 
 // As allocate: reserved, made (the texture and its table entry) with no lock held, published.
-std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const TextureDesc& t, std::string label) {
+std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const TextureDesc& t, std::string label,
+                                                           Lineage retryOf) {
     const uint64_t bytes = textureBytes(t), size = alignUp(bytes);
+    LineageScope lineage(retryOf, textureShape(5, t));
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     std::vector<Allocation> made;
@@ -6611,6 +6722,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         DeviceLock l(m_);
         b = ours(budget);
         r = std::make_shared<RangeImpl>(this, b ? b : resident_.get(), bytes, std::move(label), true);
+        lineage.at(b);
         r->desc_ = t;
         auto refuse = [&](std::string why, Refusal a) {
             r->state_ = RangeState::Refused;
@@ -6632,6 +6744,11 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
             return refuse("the device is under memory pressure and another call is making memory: texture '" +
                               r->label_ + "' waits for the gate",
                           gateWait(b, size));
+        if (presentedHeld()) {
+            std::string why;
+            Refusal a = standingForValue(b, size, why, "texture '" + r->label_ + "'");
+            return refuse(std::move(why), a);
+        }
         b->charge(size);  // a reservation: made outside the lock, then kept (the range's charge) or rolled back
         guard.b = b, guard.entry = enterMaker(), guard.active = true;
         at = atCommit(b);
@@ -6667,9 +6784,11 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
     return r;
 }
 
-std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& range) {
+std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& range, Lineage retryOf) {
     RoleScope role_(Role::Committing);
     auto r = std::static_pointer_cast<RangeImpl>(range);
+    LineageScope lineage(retryOf, shapeMix(6, r ? charges::staging(r->bytes_) : 0));
+    lineage.at(resident_.get());
     auto s = std::make_unique<StagedImpl>(this, r);
     uint64_t size = 0, charge = 0;
     CreationGuard guard{this, resident_.get(), 0, {}};
@@ -6704,6 +6823,11 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
             return refuse("the device is under memory pressure and another call is making memory: the staging "
                           "memory waits for the gate",
                           gateWait(resident_.get(), charge));
+        if (presentedHeld()) {
+            std::string why;
+            Refusal a = standingForValue(resident_.get(), charge, why, "the staging memory");
+            return refuse(std::move(why), a);
+        }
         resident_->charge(charge);  // a reservation: made outside the lock, then kept or rolled back
         s->charged = charge;
         guard.charge = charge, guard.entry = enterMaker(), guard.active = true;
@@ -6788,7 +6912,12 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
 
 // Reserved under the lock, made with no lock held, published under it (the threading model); nothing sees the product
 // before it is returned.
-std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<ComponentDesc> comps, std::string label) {
+std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<ComponentDesc> comps, std::string label,
+                                             Lineage retryOf) {
+    uint64_t shape = 7;
+    for (const ComponentDesc& c : comps)
+        shape = c.kind == SlotKind::Bytes ? shapeMix(shapeMix(shape, 1), c.bytes) : textureShape(shapeMix(shape, 2), c.texture);
+    LineageScope lineage(retryOf, shape);
     std::shared_ptr<ProductImpl> p;
     BudgetImpl* b = nullptr;
     uint64_t total = 0;
@@ -6798,6 +6927,7 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     {
         DeviceLock l(m_);
         b = ours(budget);
+        lineage.at(b);
         p = std::make_shared<ProductImpl>(this, b ? b : derived_.get(), std::move(comps), std::move(label));
         if (!reserveProduct(*p, b, budget, total)) return p;
         guard.b = b, guard.charge = total, guard.entry = enterMaker(), guard.active = true;
@@ -6861,13 +6991,23 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
         return refuse("the device is under memory pressure and another call is making memory: product '" + p->label_ +
                           "' waits for the gate",
                       gateWait(b, total));
+    if (presentedHeld()) {
+        std::string why;
+        Refusal a = standingForValue(b, total, why, "product '" + p->label_ + "'");
+        return refuse(std::move(why), a);
+    }
     b->charge(total);  // a reservation, kept or rolled back by product, its one caller
     return true;
 }
 
 // Reserved under the lock, made with no lock held, published under it (the threading model).
-detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label) {
+detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf) {
     detail::SurfaceAnswer out;
+    uint64_t shape = 8;
+    for (const PlaneDesc& p : planes)
+        shape = p.kind == SlotKind::Bytes ? shapeMix(shapeMix(shape, 1), p.bytes) : textureShape(shapeMix(shape, 2), p.texture);
+    LineageScope lineage(retryOf, shape);
+    lineage.at(surface_.get());
     uint64_t total = 0;
     for (const PlaneDesc& p : planes) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
     std::vector<Allocation> made;
@@ -6886,6 +7026,11 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
         }
         if (!gateAvailable()) {
             out.refused = gateWait(sb, total);
+            return out;
+        }
+        if (presentedHeld()) {
+            std::string why;
+            out.refused = standingForValue(sb, total, why, "surface '" + label + "'");
             return out;
         }
         sb->charge(total);  // a reservation: made outside the lock, then kept or rolled back

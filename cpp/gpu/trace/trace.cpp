@@ -686,8 +686,8 @@ std::vector<std::shared_ptr<Surface>> TraceDevice::surfaces(Format format, uint3
     return out;
 }
 
-detail::SurfaceAnswer TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label) {
-    return backend_->core->makeSurface(std::move(planes), std::move(label));
+detail::SurfaceAnswer TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf) {
+    return backend_->core->makeSurface(std::move(planes), std::move(label), retryOf);
 }
 
 std::vector<Serial> TraceDevice::submitted() const {

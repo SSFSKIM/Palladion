@@ -96,7 +96,7 @@ public:
     std::vector<std::shared_ptr<Surface>> surfaces(Format format, uint32_t width, uint32_t height, uint32_t count);
     // A surface of these planes, or why it was refused (a Wait's ticket is what to pass to the surface budget's
     // whenRoom).
-    detail::SurfaceAnswer surface(std::vector<PlaneDesc> planes, std::string label);
+    detail::SurfaceAnswer surface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf = {});
 
     // Every submission made, in the order made (marks are none: they reach no backend).
     std::vector<Serial> submitted() const;

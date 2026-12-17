@@ -2283,7 +2283,7 @@ public:
                             "(1) an admission left waiting");
             // A creation still waiting, its retry made now with the device's cap as it was when it began: memory came
             // back after it began (nothing else lets a retry through), and its waiter was not called (D2).
-            if (s.wait == Wait::Room && !admits(i) && capOp_ < s.since && retryMakes(i))
+            if (s.wait == Wait::Room && !admits(i) && capOp_ < std::min(s.since, s.capSince) && retryMakes(i))
                 return fail(w_.agents[i].name + "'s creation still waits, uncalled, though its retry is made",
                             "(1) a creation left waiting while its retry is made");
         }
@@ -2372,7 +2372,14 @@ private:
         enum class Held : uint8_t { Admit, Range, Product, Surface } heldKind = Held::Admit;
         std::shared_ptr<Product> heldProduct;
         std::shared_ptr<Surface> heldSurface;
-        RoomTicket heldTicket;  // a held surface creation's
+        Refusal heldRefused;  // a held surface creation's
+        // Its last refusal's lineage, which its next attempt presents (gpu.h, Lineage: the caller's contract); empty
+        // after a grant. The drain's attempts present none (arrivals). `linOp`: the operation its lineage began in. A
+        // retry held back at the gate is answered by that entry's state (a cap lifted since is no event, gpu.h), so
+        // the checks against the device's cap date such an answer from there (`capSince`, `neverSince`).
+        Lineage lin;
+        int linOp = -1;
+        int capSince = -1;
         int heldOp = -1;
         std::thread th;
         Admission heldAnswer;
@@ -2453,15 +2460,28 @@ private:
         calls_.push_back({i, c});
     }
 
+    // The lineage an attempt that began in `since` presented, and the one its answer hands back: the operation its
+    // answer is dated from against the device's cap.
+    int lineageAnswer(St& s, Lineage back, int since) {
+        const bool presented = bool(s.lin);
+        s.lin = back;
+        const int from = presented && s.linOp >= 0 ? std::min(since, s.linOp) : since;
+        if (!back) s.linOp = -1;
+        else if (!presented || s.linOp < 0) s.linOp = since;
+        s.capSince = from;
+        return from;
+    }
+
     void answer(int i, Admission a, int since) {
         St& s = st_[i];
+        const int from = lineageAnswer(s, a.frame ? Lineage{} : a.refused.lineage(), since);
         if (a.frame) {
             s.frame = a.frame, s.released = false, s.finished = false, s.pending = 0;
             reached("an admission granted");
             return;
         }
         if (a.refused.never()) {
-            s.neverOp = op_, s.neverSince = since, s.neverWhat = a.what;
+            s.neverOp = op_, s.neverSince = from, s.neverWhat = a.what;
             reached("an admission answered never");
             return;
         }
@@ -2478,11 +2498,12 @@ private:
         St& s = st_[i];
         s.neverOp = -1;
         s.called = false;
-        if (!hold) return answer(i, d().admit(budgetOf(i), reservation(i)), op_);
+        Reservation r = reservation(i);
+        r.retryOf = s.lin;
+        if (!hold) return answer(i, d().admit(budgetOf(i), r), op_);
         detail::Core& core = detail::coreOf(d());
         core.armPark(at);
         s.heldDone->store(false);
-        const Reservation r = reservation(i);
         auto done = s.heldDone;
         Admission* out = &s.heldAnswer;
         Budget* budget = &budgetOf(i);
@@ -2511,7 +2532,7 @@ private:
             s.held = false;
             if (s.heldKind == St::Held::Product) return productAnswer(i, std::move(s.heldProduct), s.heldOp, true);
             if (s.heldKind == St::Held::Surface)
-                return surfaceAnswer(i, std::move(s.heldSurface), s.heldTicket, s.heldOp, true);
+                return surfaceAnswer(i, std::move(s.heldSurface), s.heldRefused, s.heldOp, true);
             return rangeAnswer(i, std::move(s.heldRange), s.heldOp, true);
         }
         const uint64_t made = t_->framePool().made;
@@ -2622,8 +2643,9 @@ private:
     // Held at `at`: Create, its reservation held before the driver call; Made, its answer held after it.
     void range(int i, bool hold, detail::Core::ParkPoint at = detail::Core::ParkPoint::Create) {
         St& s = st_[i];
-        if (!hold) return rangeAnswer(i, d().allocate(d().residentBudget(), w_.agents[i].range, w_.agents[i].name),
-                                      op_, false);
+        if (!hold)
+            return rangeAnswer(i, d().allocate(d().residentBudget(), w_.agents[i].range, w_.agents[i].name, s.lin), op_,
+                               false);
         detail::Core& core = detail::coreOf(d());
         core.armPark(at);
         s.heldDone->store(false);
@@ -2632,8 +2654,9 @@ private:
         Device* dev = &d();
         const uint64_t bytes = w_.agents[i].range;
         const std::string label = w_.agents[i].name;
-        s.th = std::thread([dev, bytes, label, out, done] {
-            *out = dev->allocate(dev->residentBudget(), bytes, label);
+        const Lineage lin = s.lin;
+        s.th = std::thread([dev, bytes, label, lin, out, done] {
+            *out = dev->allocate(dev->residentBudget(), bytes, label, lin);
             done->store(true);
         });
         bool parked = false;
@@ -2651,6 +2674,7 @@ private:
 
     void rangeAnswer(int i, std::shared_ptr<ResidentRange> r, int since, bool wasHeld) {
         St& s = st_[i];
+        lineageAnswer(s, r->state() == RangeState::Refused ? r->refused().lineage() : Lineage{}, since);
         if (r->state() != RangeState::Refused) {
             s.range = std::move(r);
             return;
@@ -2690,21 +2714,24 @@ private:
         return true;
     }
 
-    std::shared_ptr<Product> makeProduct(int i) {
+    std::shared_ptr<Product> makeProduct(int i, Lineage lin) {
         ComponentDesc c;
         c.kind = SlotKind::Bytes, c.bytes = w_.agents[i].product, c.label = "c";
-        return d().product(d().derivedBudget(), {c, c}, w_.agents[i].name);
+        return d().product(d().derivedBudget(), {c, c}, w_.agents[i].name, lin);
     }
     void product(int i, bool hold) {
         St& s = st_[i];
-        if (!hold) return productAnswer(i, makeProduct(i), op_, false);
+        const Lineage lin = s.lin;
+        if (!hold) return productAnswer(i, makeProduct(i, lin), op_, false);
         std::shared_ptr<Product>* out = &s.heldProduct;
-        if (!holdAt(i, detail::Core::ParkPoint::Made, St::Held::Product, [this, i, out] { *out = makeProduct(i); }))
+        if (!holdAt(i, detail::Core::ParkPoint::Made, St::Held::Product,
+                    [this, i, lin, out] { *out = makeProduct(i, lin); }))
             return productAnswer(i, std::move(s.heldProduct), op_, false);
         reached("a product's answer held after its first driver call");
     }
     void productAnswer(int i, std::shared_ptr<Product> p, int since, bool wasHeld) {
         St& s = st_[i];
+        lineageAnswer(s, p->state() == ProductState::Refused ? p->refused().lineage() : Lineage{}, since);
         if (p->state() != ProductState::Refused) {
             s.product = std::move(p);
             return;
@@ -2717,25 +2744,29 @@ private:
         d().derivedBudget().whenRoom(p->refused().ticket(), [this, i] { logCall(i, Call::Room); });
     }
 
-    std::shared_ptr<Surface> createSurface(int i, RoomTicket* ticket) {
+    std::shared_ptr<Surface> createSurface(int i, Lineage lin, Refusal* refused) {
         PlaneDesc pl;
         pl.kind = SlotKind::Bytes, pl.bytes = w_.agents[i].planes;
-        detail::SurfaceAnswer a = t_->surface({pl, pl}, w_.agents[i].name);
-        *ticket = a.refused.ticket();
+        detail::SurfaceAnswer a = t_->surface({pl, pl}, w_.agents[i].name, lin);
+        *refused = a.refused;
         return std::move(a.surface);
     }
     void makeSurface(int i, bool hold) {
         St& s = st_[i];
-        RoomTicket ticket;
-        if (!hold) return surfaceAnswer(i, createSurface(i, &ticket), ticket, op_, false);
+        const Lineage lin = s.lin;
+        Refusal refused;
+        if (!hold) return surfaceAnswer(i, createSurface(i, lin, &refused), refused, op_, false);
         std::shared_ptr<Surface>* out = &s.heldSurface;
-        RoomTicket* t = &s.heldTicket;
-        if (!holdAt(i, detail::Core::ParkPoint::Made, St::Held::Surface, [this, i, out, t] { *out = createSurface(i, t); }))
-            return surfaceAnswer(i, std::move(s.heldSurface), s.heldTicket, op_, false);
+        Refusal* t = &s.heldRefused;
+        if (!holdAt(i, detail::Core::ParkPoint::Made, St::Held::Surface,
+                    [this, i, lin, out, t] { *out = createSurface(i, lin, t); }))
+            return surfaceAnswer(i, std::move(s.heldSurface), s.heldRefused, op_, false);
         reached("a surface's answer held after its first driver call");
     }
-    void surfaceAnswer(int i, std::shared_ptr<Surface> sf, const RoomTicket& ticket, int since, bool wasHeld) {
+    void surfaceAnswer(int i, std::shared_ptr<Surface> sf, const Refusal& refused, int since, bool wasHeld) {
         St& s = st_[i];
+        const RoomTicket& ticket = refused.ticket();
+        lineageAnswer(s, sf ? Lineage{} : refused.lineage(), since);
         if (sf) {
             s.surface = std::move(sf);
             return;
@@ -2772,11 +2803,12 @@ private:
         // The fourth form's bounded events since the last settle (gpu.h, "Room"): a cohort's recovery (E5), the gate
         // made available (E4) and nothing able to come back (E6) call Device and Gate tickets with no memory returned.
         // Each is bounded by attempts, so it counts as a rollback does: no real return, and the rollback-only bound
-        // below still applies.
+        // below still applies. E6 is a state, not only an edge: a refusal while it holds is a Wait whose ticket is
+        // called at once, for the retry that presents its lineage and is answered Never (the standing refusal).
         {
             const detail::PressureView p = detail::pressureView(d());
             if (pressureSeen_ && (p.cohort != pressure_.cohort || (p.available && !pressure_.available) ||
-                                  (p.nothingBack && !pressure_.nothingBack)))
+                                  p.nothingBack))
                 returns_.push_back({op_, Root::All, -1, 0, false, true, false});
             pressure_ = p, pressureSeen_ = true;
         }
@@ -3458,12 +3490,15 @@ TEST(Pressure, D12AnAdmissionsOwnChunksAreNoProgress) {
             ended = true;
             break;
         }
+        r.retryOf = a.refused.lineage();  // its retry presents its lineage (gpu.h, Lineage)
         d.frameBudget().whenRoom(a.refused.ticket(), [&] { ++calls; });
         d.reclaim();  // the owner's reclaim step, under the pressure the refusal marked
         ended = calls.load() == before;  // a wait nothing called: its owner waits for a real return
     }
+    // At most two calls: the first refusal's cohort recovery, and the gated retry's ticket once nothing can come back
+    // (E6), for the retry that presents its lineage and is answered Never.
     EXPECT_TRUE(ended) << "the admission was called back and refused again " << calls.load() << " times";
-    EXPECT_LE(calls.load(), 1);
+    EXPECT_LE(calls.load(), 2);
 }
 
 // D3: a reservation is checked whole before any surface's state is: one naming a busy surface of its device and then

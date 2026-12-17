@@ -849,7 +849,7 @@ public:
     // An encoder surface of these planes in memory the backend allocates (the trace device's; M5's testing::surfaces).
     // Refused (null): Wait (the surface budget or the device refused it: the ticket its caller passes to whenRoom) or
     // Never (more than the surface budget can ever hold, or the device's final refusal).
-    virtual SurfaceAnswer makeSurface(std::vector<PlaneDesc>, std::string label) = 0;
+    virtual SurfaceAnswer makeSurface(std::vector<PlaneDesc>, std::string label, Lineage retryOf = {}) = 0;
     // The CPU's view of a frame-local, product or surface slot of a recording (mapped memory; the trace device's
     // memory is all mapped): where a test writes what the GPU would have.
     virtual std::span<std::byte> slotBytes(Recording&, uint32_t slot) = 0;

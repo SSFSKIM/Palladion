@@ -4370,9 +4370,22 @@ TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhat
     EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().idleFrees, 1u);
     EXPECT_EQ(f.t->badFrees(), 0u);
     {
+        // Gated: a fresh gated entry the device refuses waits (a device refusal itself never answers Never) and hands
+        // back its lineage; its ticket is called at once, nothing being able to come back (E6), and its retry presenting
+        // the lineage, with nothing moved, gets the standing refusal: Never.
         Admission a = f.d().admit(f.d().frameBudget(), r);
         EXPECT_FALSE(a.frame);
-        EXPECT_TRUE(a.refused.never()) << "gated, with nothing under the budget, and nothing idle, to come back";
+        ASSERT_TRUE(a.refused.waits()) << a.what;
+        ASSERT_TRUE(a.refused.lineage()) << "a refusal after a gated entry handed back no lineage";
+        int called = 0;
+        f.d().frameBudget().whenRoom(a.refused.ticket(), [&] { ++called; });
+        EXPECT_EQ(called, 1) << "nothing can come back, and the ticket was not called for its retry";
+        Reservation retry = r;
+        retry.retryOf = a.refused.lineage();
+        a = f.d().admit(f.d().frameBudget(), retry);
+        EXPECT_FALSE(a.frame);
+        EXPECT_TRUE(a.refused.never()) << "gated, with nothing under the budget, and nothing idle, to come back: "
+                                       << a.what;
     }
     EXPECT_EQ(f.t->liveAllocations(), before);
     // With a frame held, a wait, woken when that frame's memory returns.
@@ -4765,13 +4778,22 @@ TEST(FramePool, ARefusedGrowthCallsTheAdmissionBesideItAndItsGrowerOnlyByItsReco
     int growerCalls = 0;
     if (!grown.refused.never()) f.d().frameBudget().whenRoom(grown.refused.ticket(), [&] { ++growerCalls; });
     EXPECT_EQ(growerCalls, 1) << "the refused grower's cohort recovery did not call it once";
+    // The grower's retry, gated (its first refusal made no gated entry, so it presents no lineage): a fresh gated entry
+    // the device refuses, a Wait with a new lineage. Nothing returned to it and nothing can come back (E6): its ticket
+    // is called at once, for the retry that presents the lineage, which gets the standing refusal (Never).
     Reservation r;
     r.scratch = 56 * KiB;
-    const Admission retry = f.d().admit(f.d().frameBudget(), r);  // gated
+    r.retryOf = grown.refused.lineage();
+    EXPECT_FALSE(r.retryOf) << "a refusal of a call that reserved in Normal handed back a lineage";
+    const Admission retry = f.d().admit(f.d().frameBudget(), r);
     ASSERT_FALSE(retry.frame);
+    ASSERT_TRUE(retry.refused.waits()) << retry.what;
     int retryCalls = 0;
-    if (retry.refused.waits()) f.d().frameBudget().whenRoom(retry.refused.ticket(), [&] { ++retryCalls; });
-    EXPECT_EQ(retryCalls, 0) << "the grower's gated retry was called at once with nothing returned to it";
+    f.d().frameBudget().whenRoom(retry.refused.ticket(), [&] { ++retryCalls; });
+    EXPECT_EQ(retryCalls, 1) << "nothing can come back, and the gated retry's ticket was not called for its retry";
+    r.retryOf = retry.refused.lineage();
+    const Admission last = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_TRUE(last.refused.never()) << "the retry presenting its lineage, nothing moved: " << last.what;
     EXPECT_EQ(growerCalls, 1);
     f.t->capMemory(~uint64_t(0));
 }
@@ -6605,14 +6627,17 @@ TEST(Room, EachNeverTextSaysWhyTheAnswerIsFinal) {
         << st->refusal();
     EXPECT_TRUE(st->bytes().empty());
     // The device's final refusal: nothing on the device, a cap at nothing. The first refusal, under no pressure,
-    // waits for its recovery; its retry, gated, meets nothing that can come back.
+    // waits for its recovery; its retry, gated, is refused by the device and waits too (a device refusal itself never
+    // answers Never); the retry presenting that refusal's lineage, nothing moved, meets nothing that can come back.
     published.reset(), large.reset(), foreign.reset();
     st.reset();
     f.d().reclaim();
     f.t->capMemory(f.t->liveBytes());
     auto first = f.d().allocate(rb, 4 * KiB, "first");
     ASSERT_TRUE(first->refused().waits()) << first->refusal();
-    auto last = f.d().allocate(rb, 4 * KiB, "last");
+    auto gated = f.d().allocate(rb, 4 * KiB, "last");
+    ASSERT_TRUE(gated->refused().waits()) << gated->refusal();
+    auto last = f.d().allocate(rb, 4 * KiB, "last", gated->refused().lineage());
     ASSERT_TRUE(last->refused().never()) << last->refusal();
     EXPECT_NE(last->refusal().find("refused by the device, and nothing the device holds can come back"),
               std::string::npos)
@@ -6663,7 +6688,8 @@ TEST(Delivery, AReadbackHoldItsBudgetCannotChargeAnswersReadsInHook) {
 // exit; meanwhile no other call reserves beside it (its never-judgement rests on meeting no other maker). The device
 // refuses a first range (it is gated); a second range enters under the gate and is held in its make; the derived
 // budget's limit is raised (a credit under another root); a product then waits on the gate instead of reserving. The
-// gated range is refused for good (nothing else can come back); the product's ticket is called as it leaves.
+// gated range is refused (a Wait: a device refusal itself never answers Never); the product's ticket is called as it
+// leaves.
 TEST(Room, G1ACreditUnderAGatedCallIsOwedToItsExit) {
     Fixture f;
     auto& core = detail::coreOf(f.d());
@@ -6688,7 +6714,7 @@ TEST(Room, G1ACreditUnderAGatedCallIsOwedToItsExit) {
     maker.join();
     ASSERT_TRUE(parked);
     ASSERT_TRUE(beside.waits()) << "a call reserved beside a gated call after a credit under another root";
-    EXPECT_TRUE(gated->refused().never()) << gated->refusal();
+    EXPECT_TRUE(gated->refused().waits()) << gated->refusal();
     EXPECT_EQ(called, 1) << "the gate waiter was not called as the gated call left";
 }
 
@@ -6935,7 +6961,8 @@ TEST(FramePool, R2ADeviceWaiterThatBecomesPoolBoundIsCalled) {
 // worlds; mutation 8 there). A's 1 MiB scratch admission is held before its make; B's 1 MiB stream admission is refused
 // by the device beside A's reservation (which might yet be made), so B waits on the device, and the device is gated.
 // Then A's make is refused: A and B were both of the cohort B's refusal closed, so its recovery, complete as A leaves,
-// calls each once; their retries are gated, nothing can come back, and each is answered never.
+// calls each once; their retries are gated, nothing can come back, and each is answered never on the retry that
+// presents its gated refusal's lineage.
 TEST(FramePool, TwoAdmissionsACappedDeviceRefusesEndInNever) {
     DeviceOptions o;
     o.budgets.frame = 8 * MiB;
@@ -6968,12 +6995,26 @@ TEST(FramePool, TwoAdmissionsACappedDeviceRefusesEndInNever) {
     int aCalls = 0;
     fb.whenRoom(a.refused.ticket(), [&] { ++aCalls; });
     EXPECT_EQ(aCalls, 1) << "the completed recovery did not call A once";
-    b = f.d().admit(fb, rb);
-    EXPECT_TRUE(b.refused.never()) << "B's retry: " << b.what;
+    // Each retry, gated, makes a fresh gated entry (neither earlier refusal was one: no lineage to present); the device
+    // refuses it, a Wait with a lineage, its ticket called at once (nothing can come back, E6); the retry presenting
+    // it gets the standing refusal, Never.
+    auto finalRetry = [&](Reservation r, const char* who) {
+        EXPECT_FALSE(r.retryOf) << who << ": a refusal of a call that made no gated entry handed back a lineage";
+        Admission x = f.d().admit(fb, r);
+        ASSERT_TRUE(x.refused.waits()) << who << "'s gated retry: " << x.what;
+        int called = 0;
+        fb.whenRoom(x.refused.ticket(), [&] { ++called; });
+        EXPECT_EQ(called, 1) << who << "'s ticket was not called for its retry";
+        r.retryOf = x.refused.lineage();
+        x = f.d().admit(fb, r);
+        EXPECT_TRUE(x.refused.never()) << who << "'s retry presenting its lineage: " << x.what;
+    };
+    rb.retryOf = b.refused.lineage();
+    finalRetry(rb, "B");
     Reservation ra;
     ra.scratch = 1 * MiB;
-    a = f.d().admit(fb, ra);
-    EXPECT_TRUE(a.refused.never()) << "A's retry: " << a.what;
+    ra.retryOf = a.refused.lineage();
+    finalRetry(ra, "A");
     EXPECT_EQ(calls.load(), 1);
 }
 
