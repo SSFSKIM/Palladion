@@ -473,6 +473,124 @@ void check_pressure(U draws, U sheets, bool learned, bool sparse = false) {
   }, sparse);
 }
 
+// A transparent shot's high-water marks must not displace an opaque shot.
+// Both card glyphs and translucent meshes can write lists; keep each as
+// the sole writer in turn. Opaque MSAA boundaries still need edge records.
+TEST(View3dRecord, OpaqueViewsDropOnlyUnwritablePools) {
+  const perf::w3d::Workload workload;
+  ir::Diagnostics diagnostics;
+  const auto source = scene::describe_snapshot(workload.snapshot(17), diagnostics);
+  ASSERT_TRUE(source && source->scene3 && source->view);
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> {
+    return workload.resources().at(h);
+  };
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    auto& d = trace->device();
+    TestStore store(d);
+    Registry r;
+    register_today_kinds(r);
+    register_engine_forms(r);
+    register_graph_tuning(r);
+    register_view3d(r, ViewStorage::Stored, CountLinks::Requested);
+    regions::register_composite(r);
+    const auto registry = r.freeze();
+    const auto impl = view_implementation(cls, CountLinks::Requested);
+    for (U width : {320u, 3840u}) {
+      auto preset = builtin_preset("preview", *registry);
+      ASSERT_TRUE(preset);
+      auto& s = *preset->settings;
+      s.output_width = width;
+      s.output_height = width * 9 / 16;
+      s.shutter_steps = 8;
+      s.samples_3d = 4;
+      const auto pixels = width * s.output_height;
+      std::string why;
+      const auto resolved = resolve_preset(*preset, *registry, cls, d.facts(), &why);
+      ASSERT_TRUE(resolved) << why;
+      const CapacityId nodes{"engine.view3d", impl, "nodes", resolved->key};
+      LocalCapacityTable history;
+      history.learn(nodes, 2 * pixels);
+      history.learn({"engine.view3d", impl, "tail32", resolved->key}, pixels / 8);
+      for (int writers : {0, 1, 2}) {
+        SCOPED_TRACE(writers);
+        scene::DescriptionBuilder b;
+        b.view(*source->view);
+        for (const auto& draw : source->scene3->draws)
+          if (!draw.translucent || writers == 1) b.draw3(draw);
+        if (writers == 2)
+          for (const auto& card : source->scene3->cards)
+            b.card(card.plane, card.domain, card.content->draws, card.entity);
+        b.overlay_step({});
+        const auto desc = b.finish();
+        ASSERT_FALSE(scene::validate_description(*desc, 8).has_errors());
+        regions::Producers data;
+        data.view = std::make_shared<const FrameData>(desc, s, resources, store);
+        const auto& v = data.view->view3d;
+        ASSERT_FALSE(v.opaque.empty());
+        ASSERT_EQ(!v.translucent.empty(), writers == 1);
+        ASSERT_EQ(!v.glyphs.empty(), writers == 2);
+        const regions::FrameContext frame(desc, s, resources, data);
+        const auto built = build_today(*desc, *registry, {.outputs = {}, .cache_write = false, .ids = true});
+        ASSERT_TRUE(built.graph);
+        const auto canon = canonical(*built.graph);
+        const auto plan = lower(canon.shape, *resolved, *registry);
+        ASSERT_TRUE(plan.plan) << plan.error;
+        LocalResolver resolver(d, d.derivedBudget());
+        resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
+        InstanceContext ctx;
+        ctx.graph = &*built.graph;
+        ctx.canonical = &canon;
+        ctx.plan = plan.plan.get();
+        ctx.registry = registry;
+        ctx.preset = &*resolved;
+        ctx.resolver = &resolver;
+        ctx.device = &d;
+        ctx.frame = frame.context();
+        ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+        ASSERT_TRUE(ctx.pipelines) << why;
+        for (bool learned : {false, true}) {
+          ctx.capacities = learned ? &history : nullptr;
+          ctx.demands[{"engine.view3d", impl, "edges", resolved->key}] = pixels / 8;
+          auto made = instantiate(ctx);
+          ASSERT_TRUE(made.instance) << made.error;
+          const auto& unit = made.instance->units.at(0);
+          ASSERT_EQ(unit.judged.size(), 8u);
+          for (const auto& j : unit.judged) {
+            const auto& w = made.instance->works.at(j.work);
+            const auto& slots = w.fragment->slots;
+            const auto it = std::ranges::find_if(slots, [](const auto& slot) { return slot.role == "nodes"; });
+            ASSERT_NE(it, slots.end());
+            const auto bytes = w.sizes.slots.at(it - slots.begin());
+            EXPECT_EQ(w.sizes.output_bytes.at(0).at(4), pixels / 8 * 64ull);
+            if (!writers) {
+              EXPECT_LE(bytes, 32u);
+              EXPECT_EQ(w.sizes.bands, 1u);
+            } else {
+              EXPECT_EQ(bytes, (learned ? 64ull : 32ull) * pixels);
+              if (learned) EXPECT_EQ(w.sizes.counts.at(0).total, pixels / 8);
+            }
+          }
+          std::cout << "pool-test " << gpu::className(cls) << " width=" << width << " writers=" << writers
+                    << " learned=" << learned << " scratch=" << unit.reservation.scratch
+                    << " total=" << unit.reservation.total() << "\n";
+          if (width == 320 && !writers) {
+            auto a = d.admit(d.frameBudget(), unit.reservation);
+            ASSERT_TRUE(a.frame) << a.what;
+            ASSERT_TRUE(prepare(*made.instance, 0, *a.frame, ctx, &why)) << why;
+            auto rec = d.record(a.frame, unit.graph, unit.bindings, unit.labels);
+            EXPECT_TRUE(record(*made.instance, 0, *rec, d, ctx, &why)) << why << rec->refusal();
+            rec->drop();
+            a.frame->release();
+          }
+        }
+        ctx.demands[nodes] = UINT64_MAX;
+        EXPECT_FALSE(instantiate(ctx).instance);  // terminal verdict, not history
+      }
+    }
+  }
+}
+
 TEST(View3dRecord, OnlyRealDemandForAnUnaffordableGroupRefusesTheStep) {
   auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile);
   testing::with_pressure(trace->device(), 320, 180, 1, 1, false, 100'000, [&](InstanceContext& ctx) {
