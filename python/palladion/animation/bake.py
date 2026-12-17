@@ -374,21 +374,25 @@ def _served_play(item) -> bool:
     - `FadeOut` without shift, target position or scale: its removal and readded_apart
       (RELEASE_REMOVAL, RELEASE_READDED_APART) and tests/parity/goldens/
       m1b_served_release_fade_apart.jsonl (fade_apart, fade_group_apart);
+    - `FadeIn` without shift, target position or scale: tests/parity/goldens/
+      m1b_served_release_fade_in.jsonl (fade_in);
     - `.animate` of a `ValueTracker` whose every method is `set_value`:
       tests/parity/goldens/m1b_cloud.jsonl and m1b_cloud_wait065.jsonl (ramp_b, ramp_f), and
       m1b_served_release.py's between_frozen and time_left (RELEASE_BETWEEN_FROZEN, the
       time_left rows);
     - `.animate` whose every method is `set_fill(opacity=...)`:
-      m1b_served_release_fade_apart.jsonl (fade_apart, fade_group_apart)."""
+      m1b_served_release_fade_apart.jsonl (fade_apart, fade_group_apart);
+    - `.animate` whose every method is `shift` by a constant vector, at the default rate:
+      tests/parity/goldens/m1b_v13_shift_separated.jsonl (shift_join, separated)."""
     from palladion.animation.add import Add
-    from palladion.animation.fading import FadeOut
+    from palladion.animation.fading import FadeIn, FadeOut
     from palladion.mobject.animate import AnimationBuilder
     from palladion.mobject.tracker import ValueTracker
 
     t = type(item)
     if t is Add:
         return True
-    if t is FadeOut:
+    if t is FadeOut or t is FadeIn:
         return item.shift_vector is None and item.target_position is None and item.scale_factor == 1
     if t is AnimationBuilder:
         calls = list(item._calls)
@@ -396,8 +400,40 @@ def _served_play(item) -> bool:
             return False
         if all(n == "set_value" for n, _, _ in calls) and type(item.mobject) is ValueTracker:
             return True
+        if all(n == "shift" and len(a) == 1 and not kw and _constant_vector(a[0]) for n, a, kw in calls):
+            from palladion.rate import smooth
+
+            return item.rate_func is smooth and getattr(item, "lag_ratio", 0) == 0
         return all(n == "set_fill" and not a and set(kw) == {"opacity"} for n, a, kw in calls)
     return False
+
+
+def _constant_vector(v) -> bool:
+    import numpy as np
+
+    try:
+        a = np.asarray(v, dtype=float)
+    except (TypeError, ValueError):
+        return False
+    return a.shape in ((2,), (3,)) and bool(np.isfinite(a).all())
+
+
+def _changes_structure(item) -> bool:
+    """Whether `item` changes what its subject is made of or whether it is on the screen in a way
+    the bake's reads of the base cannot follow (C3's ruling): the Transform family, the matching
+    transforms, the fading transforms, and a remover not on the allow-list."""
+    from palladion.morph.fade import FadeTransform
+    from palladion.morph.matching import TransformMatchingShapes
+    from palladion.morph.morphing import Morphing
+    from palladion.timeline.animation import manim_flags
+
+    if isinstance(item, (Morphing, TransformMatchingShapes, FadeTransform)):
+        return True
+    try:
+        remover = manim_flags(item)[1]
+    except Exception:  # an item whose subject cannot be asked: judged a remover, so its reads are refused
+        remover = True
+    return remover and not _served_play(item)
 
 
 def _not_a_play(item) -> bool:
@@ -2083,6 +2119,7 @@ _REMEDIES = {
                             "dt reaches an updater for, so one that adds up its dt falls a frame behind it for good; "
                             "a plain one-frame Wait would call it three times there)."),
     "played": (None, "No form of this read builds yet."),
+    "unproven": (None, "No form of this read builds yet."),
     "unplaced": (None, "Animate the value with a play on the timeline's own frames (a ValueTracker's animate)."),
     "undrawn": (None, "Add the object to the scene, so that the build draws it (an object with points then shows)."),
     "fade-write": (None, "Fade the object only where no updater writes its paint (the fade then leaves that paint "
@@ -2557,6 +2594,21 @@ class _Reach:
 
 
 DO = "do"  # the phase of a `Do`'s call, beside the schedule's (`schedule.PHASES`)
+# (the call's phase, the kind of the one write at its frame to what it reads) where a read is served (C3's ruling),
+# each with the Manim CE 0.20.1 record that proves it: tests/parity/goldens/m1b_cloud.jsonl and m1b_cloud_wait065
+# (cloud); tests/parity/generators/m1b_served_release.py's removal, presence and time_left (test_bake_served's
+# RELEASE_REMOVAL, RELEASE_PRESENCE, RELEASE_TIME_LEFT_U and _DO); tests/parity/goldens/
+# m1b_served_release_fade_apart.jsonl (fade_apart, fade_group_apart). Any other pair is refused ("unproven").
+_PROVEN = {
+    ("after_loop", "cleanup"),  # cloud, removal, fade_apart
+    ("after_loop", "begin"),  # cloud, fade_apart, time_left
+    ("after_loop", "body"),  # presence
+    ("wait_entry", "cleanup"),  # cloud, removal, fade_apart
+    ("wait_entry", "body"),  # presence
+    ("frame", "begin"),  # cloud, fade_apart
+    ("frame", "cleanup"),  # cloud
+    ("do", "begin"),  # time_left (the code between the wait and the play)
+}
 _PAINT_OPACITY = ("fill_opacity", "stroke_opacity")  # a paint Manim's fade writes, which a node's opacity multiplies
 _BODY = (CALL_UPDATER, BODY_RESUME, DO)
 
@@ -2586,7 +2638,8 @@ class _Working:
     holds several writes to the reach (or a finish or clean-up where the call is a finish's
     resume, among the play's finishes), no call there is served (C3's ruling). A read of what a
     play outside the allow-list plays (`_served_play`), anywhere in the timeline, is neither
-    served nor read from a base (`_played`). Every served read is logged (`log`), for
+    served (`_played`), and a base is not read for what a play that changes its make-up or its
+    presence plays (`_changes_structure`). Every served read is logged (`log`), for
     `verify` and for the loop's check that no bake writes into a served reach (`_Loop.run`).
     Its successor is the stage's read table under Y, whose rows these are a subset of.
 
@@ -2632,7 +2685,7 @@ class _Working:
         self.values[key], self.last[key], self.after[key] = value, frame, self.side
 
     def read(self, node, prop: str):
-        if (id(node), prop) not in self.values and self._played_refused(node, prop):
+        if (id(node), prop) not in self.values and self._played_refused(node, prop, structural=True):
             return None
         got = self._read(node, prop)
         if got is None or prop not in _PAINT_OPACITY:
@@ -2772,14 +2825,15 @@ class _Working:
         it is refused where a play outside the allow-list plays it, a member of it or a group
         that holds it (`_played`); else None."""
         nodes = [m.node for m in h.get_family() if m.node is not None]
-        item = self._played_item(nodes, [h, *h.get_family()])
+        item = self._played_item(nodes, [h, *h.get_family()], structural=True)
         return None if item is None else self._played_text(repr(h), item)
 
-    def _played_refused(self, node, prop: str) -> bool:
-        """Whether `prop` of `node` is refused because a play outside the allow-list plays the
-        node, a node it holds or one that holds it, anywhere in the timeline (`_played`), its
-        reason in `why`."""
-        item = self._played_item([node], ())
+    def _played_refused(self, node, prop: str, structural: bool = False) -> bool:
+        """Whether `prop` of `node` is refused because a play outside the allow-list (with
+        `structural`, one that changes its make-up or presence: a base's read) plays the node, a
+        node it holds or one that holds it, anywhere in the timeline (`_played`), its reason in
+        `why`."""
+        item = self._played_item([node], (), structural)
         if item is None:
             return False
         self.why[(id(node), prop)] = _Why(self._played_text(_node_text(node), item), "played")
@@ -2790,10 +2844,11 @@ class _Working:
         return (f"{what} holds or is in what {type(item).__name__} at {_where(getattr(item, 'site', None))} plays, a "
                 "play this build serves no read through")
 
-    def _played_item(self, nodes, handles):
-        """The first play outside the allow-list that plays one of `nodes`, a node under one or
-        above one, or one of `handles`; else None."""
-        by_node, by_handle = self._played()
+    def _played_item(self, nodes, handles, structural: bool = False):
+        """The first play outside the allow-list (with `structural`, the first that changes its
+        subject's make-up or presence) that plays one of `nodes`, a node under one or above one,
+        or one of `handles`; else None."""
+        by_node, by_handle = self._played()[2:] if structural else self._played()[:2]
         if not by_node and not by_handle:
             return None
         for h in handles:
@@ -2822,26 +2877,29 @@ class _Working:
         return self.compiled.parent(n) if self.compiled is not None else n.parent
 
     def _played(self) -> tuple:
-        """`(id(node) -> item, id(handle) -> item)`: every node and handle in the family of a
-        handle a play outside the allow-list names (`_handles`; its subject, its target, the
-        groups it makes), the first such play in the timeline's order kept."""
+        """`(id(node) -> item, id(handle) -> item)` twice: every node and handle in the family of
+        a handle a play outside the allow-list names (`_handles`; its subject, its target, the
+        groups it makes), then of one a play that changes its subject's make-up or presence
+        names (`_changes_structure`), the first such play in the timeline's order kept."""
         got = self.__dict__.get("_played_by")
         if got is not None:
             return got
-        by_node, by_handle = {}, {}
+        by_node, by_handle, s_node, s_handle = {}, {}, {}, {}
         comp = self.compiler
         items = [*getattr(comp, "items", ()), *getattr(comp, "__dict__", {}).get("_wrappers", ())]
         for item in items:
             if _not_a_play(item) or _served_play(item):
                 continue
+            maps = [(by_node, by_handle), *([(s_node, s_handle)] if _changes_structure(item) else [])]
             for h in item._handles():
                 if h is None:
                     continue
                 for m in h.get_family():
-                    by_handle.setdefault(id(m), item)
-                    if m.node is not None:
-                        by_node.setdefault(id(m.node), item)
-        got = self._played_by = (by_node, by_handle)
+                    for nodes, handles in maps:
+                        handles.setdefault(id(m), item)
+                        if m.node is not None:
+                            nodes.setdefault(id(m.node), item)
+        got = self._played_by = (by_node, by_handle, s_node, s_handle)
         return got
 
     def _serve(self, node, prop: str):
@@ -2906,6 +2964,17 @@ class _Working:
         merged = self._merged_why(reach)
         if merged is not None:
             return self._unserved(*merged)
+        got = self._one_write(reach)
+        writes = self._instant(reach) if got is not None else ()
+        if writes and (phase, writes[0][0]) not in _PROVEN:  # served only beside a write a release record proves
+            return self._unserved(f"at frame {k} Manim makes a write to what it follows ({writes[0][1]}), and this "
+                                  "build has no release record of a call where this one stands beside such a write",
+                                  "unproven")
+        return got
+
+    def _one_write(self, reach: _Reach):
+        """`_at`'s frame where at most one write at the running call's frame reaches what it reads."""
+        k, phase = self.frame, self.phase
         if phase in (FRAME, FIRST_FRAME):
             return k
         starts = [(c, n) for (a, b), c, n, _ in reach.clips if a == k < b]

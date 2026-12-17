@@ -93,6 +93,11 @@ def served(w, node, prop="value"):
     return None if got is None else got[0] - 100.0  # the frame whose value it is
 
 
+def unproven(w, node, prop="value") -> bool:
+    """Whether the read is refused for standing beside a write no release record proves (`bake._PROVEN`)."""
+    return w.serve(node, prop) is None and w.why[(id(node), prop)].cause == "unproven"
+
+
 def test_a_call_at_a_frames_own_calls_reads_the_frames_value(frames):
     t = tracker("t", (0, 10))
     w = working(t, frame=5)
@@ -101,15 +106,20 @@ def test_a_call_at_a_frames_own_calls_reads_the_frames_value(frames):
     assert (v.node, v.prop, v.frame, v.phase, v.side, v.at, v.value) == (0, "value", 5, FRAME, "right", 5, (105.0, 0.0))
 
 
-def test_the_first_frames_call_where_a_clip_starts_reads_after_its_begin(frames):
+def test_the_first_frames_call_where_a_clip_starts_is_unproven(frames):
+    """A first frame's call beside a play's begin there: no release record holds one (the exact clock's first frame)."""
     t = tracker("t", (5, 10))
-    assert served(working(t, frame=5, phase=FIRST_FRAME), t) == 5
+    assert unproven(working(t, frame=5, phase=FIRST_FRAME), t)
 
 
 @pytest.mark.parametrize("phase", [AFTER_LOOP, FINISH_RESUME])
 def test_a_call_before_the_body_where_the_next_clip_starts_reads_the_held_value(frames, phase):
+    """The after-loop call (the release's cloud); a finish's resume there has no release record."""
     t = tracker("t", (0, 10), (20, 30))
     w = working(t, frame=20, phase=phase)
+    if phase == FINISH_RESUME:
+        assert unproven(w, t)
+        return
     assert served(w, t) == 19  # left(20): nothing moves it over (19, 20)
     assert [(v.side, v.at) for v in w.log.values()] == [("left", 19)]
 
@@ -166,8 +176,10 @@ def test_a_body_call_at_a_change_at_once_is_not_served(frames, phase):
 
 @pytest.mark.parametrize("phase", [AFTER_LOOP, FINISH_RESUME])
 def test_a_call_before_the_body_reads_the_value_before_a_change_at_once(frames, phase):
+    """The after-loop call (the release's presence); a finish's resume there has no release record."""
     t = tracker("t", (15, 15))
-    assert served(working(t, frame=15, phase=phase), t) == 14
+    w = working(t, frame=15, phase=phase)
+    assert unproven(w, t) if phase == FINISH_RESUME else served(w, t) == 14
 
 
 def test_the_waits_entry_reads_the_frames_value_after_a_change_at_once(frames):
@@ -245,6 +257,9 @@ def test_a_call_after_a_plays_clean_up_reads_the_value_after_it(frames, phase):
     after-loop call and before the body: those calls read the frame's own value, the clean-up's."""
     t, facts = _at_end_of_a_play()
     w = _judged(t, facts, phase)
+    if phase != AFTER_LOOP:  # a body call or a Do beside a clean-up: no release record holds one
+        assert unproven(w, t)
+        return
     assert served(w, t) == 10
     assert [(v.side, v.at) for v in w.log.values()] == [("left", 10)]
 
@@ -283,7 +298,7 @@ def test_a_body_call_reads_the_value_before_the_next_plays_begin(frames, phase):
     t = tracker("t", (0, 10), (15, 15))
     w = working(t, frame=15, phase=phase)
     w.compiled = _Facts({id(t.clips("value")[1]): bake.BEGIN})
-    assert served(w, t) == 14
+    assert served(w, t) == 14 if phase == bake.DO else unproven(w, t)  # a Do: the release's time_left
 
 
 # Presence writes the compile merges at one instant (`bake._Merged`): Manim CE 0.20.1 makes a play's clean-ups first
@@ -549,6 +564,10 @@ def _ramps(gap: bool, clock: str = "manim", first: float = 1.0, wait: float = 1.
 
 @pytest.mark.parametrize("clock", ["manim", "exact"])
 def test_a_scene_reading_an_animated_tracker_builds_and_draws_the_served_value(pld_ir, tmp_path, clock):
+    if clock == "exact":  # the exact clock's first frame calls beside the ramp's begin: no release record holds it
+        with bake.forced(s := _ramps(gap=True, clock=clock)), pytest.raises(DiagnosticError, match="no release record"):
+            bake.record(s)
+        return
     got, ev = _built(pld_ir, _ramps(gap=True, clock=clock), tmp_path)
     assert got.served and {v.key for v in got.served} == {"Tracker['t']"}
     for k in range(len(ev.frames)):  # the frame's last call reads the frame's value, and draws it
@@ -598,7 +617,7 @@ def _do_at_a_set(apart: bool):
     t = ValueTracker(0.0, key="t")
     d = Dot()
     d.node.key = "d"
-    d.add_updater(_follower(t))
+    d.add_updater(lambda m, dt: m.set_x(0.0))  # reads nothing: the Do's read is the one judged
     seen = []
     tl = [Wait(1.0), t.animate(run_time=0).set_value(5.0)] + ([Wait(0.1)] if apart else []) + \
         [Do(lambda: seen.append(float(t.get_value()))), Wait(0.5)]
@@ -639,7 +658,7 @@ def test_a_box_of_an_animated_object_stays_refused_and_its_remedy_builds(pld_ir,
     d2 = Dot()
     d2.node.key = "d"
     d2.add_updater(lambda m, dt: m.set_y(t.get_value()))
-    _built(pld_ir, _scene(d2, timeline=Sequential(t.animate(run_time=1.0).set_value(1.0), Wait(0.5)),
+    _built(pld_ir, _scene(d2, timeline=Sequential(Wait(0.5), t.animate(run_time=1.0).set_value(1.0), Wait(0.5)),
                           clock="exact"), tmp_path)
 
 
@@ -1119,6 +1138,94 @@ def test_every_accessor_of_a_handles_members_is_guarded():
     assert not missing, f"accessors of a handle's members with no guard: {missing}"
     assert "__contains__" not in vars(handle.Mobject) and "__reversed__" not in vars(handle.Mobject) and \
         "__bool__" not in vars(handle.Mobject)  # `in`, reversed() and truth go through __iter__, __len__, __getitem__
+
+
+def _release_rows(name: str) -> list:
+    """The rows (after the provenance line) of tests/parity/goldens/<name>."""
+    lines = (ROOT / "tests" / "parity" / "goldens" / name).read_text().splitlines()
+    return [json.loads(x) for x in lines[1:]]
+
+
+def _shift_join(separated: bool):
+    """tests/parity/goldens/m1b_v13_shift_separated.jsonl's scene: a dot shifted right twice (0.3 s each, the default
+    rate; `separated`: a 0.1 s wait between), another dot's updater following its x."""
+    from palladion.theme import constants as C
+
+    a, b = Dot(), Dot()
+    a.node.key, b.node.key = "a", "b"
+    b.shift(C.UP)
+    seen = []
+
+    def follow(m, dt):
+        x = float(a.get_x())
+        m.set_x(x)
+        seen.append(x)
+
+    b.add_updater(follow)
+    tl = [a.animate(run_time=0.3).shift(C.RIGHT), *([Wait(0.1)] if separated else []),
+          a.animate(run_time=0.3).shift(C.RIGHT)]
+    return _scene(a, b, timeline=Sequential(*tl)), seen
+
+
+@pytest.mark.parametrize("separated", [True, False], ids=["separated", "joined"])
+def test_a_read_of_a_shifted_objects_position_is_a_box_read(pld_ir, separated):
+    """A shift by a constant vector at the default rate is on the allow-list (the release's shift_join, separated:
+    tests/parity/goldens/m1b_v13_shift_separated.jsonl), but what the follower reads of the dot is its box, which this
+    build serves for no object an animation moves: refused as a box read, not as a play off the list, in either
+    form."""
+    s, seen = _shift_join(separated)
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater follow at test_bake_served\.py:\d+ .*reads the anchor box "
+                        r"of Dot\['a'\], a box or position of an object an animation moves\. Read a ValueTracker that "
+                        r"the same animation moves, with get_value\(\), not the object's box or position\." + _FIX,
+                        str(e.value), re.S), str(e.value)
+    assert not seen
+    row = _release_rows("m1b_v13_shift_separated.jsonl")[0]
+    assert row["case"] == "separated" and len(row["calls"]) == 11
+
+
+def _fade_in():
+    """tests/parity/goldens/m1b_served_release_fade_in.jsonl's scene: a square (fill 0.5) faded in (linear, one
+    second) between two one-second waits, another object's updater reading whether it shows and its paint."""
+    from palladion import FadeIn, Square
+    from palladion.rate import linear
+
+    a, m = Square().set_fill(opacity=0.5), Dot()
+    a.node.key, m.node.key = "a", "m"
+    seen = []
+
+    def look(mob, dt):
+        seen.append((bool(a.visible), float(a.get_fill_opacity()), float(a.get_stroke_opacity())))
+        mob.set_x(0.0)
+
+    m.add_updater(look)
+    return _scene(m, timeline=Sequential(Wait(1.0), FadeIn(a, run_time=1.0, rate_func=linear), Wait(1.0))), seen
+
+
+def test_a_read_through_a_fade_in_is_served_and_matches_the_release(pld_ir, tmp_path):
+    """FadeIn (without shift, target position or scale) is on the allow-list by its release row
+    (tests/parity/goldens/m1b_served_release_fade_in.jsonl): whether the square shows, and its fill and stroke
+    opacity, read at every call through the wait before it, the fade and the wait after, as the release reads them."""
+    s, seen = _fade_in()
+    _built(pld_ir, s, tmp_path)
+    row = _release_rows("m1b_served_release_fade_in.jsonl")[0]["calls"]
+    assert len(seen) == len(row)
+    for k, (ours, c) in enumerate(zip(seen, row, strict=True)):
+        assert ours == pytest.approx((c["present"], c["fill"], c["stroke"]), abs=1e-12), (k, ours, c)
+
+
+def test_a_call_beside_one_write_of_a_kind_no_release_record_proves_is_refused(frames):
+    """At a frame where the one write to what a body call reads is a clean-up (a play's end), no release record holds
+    a body call beside it (`bake._PROVEN`): refused by name."""
+    t = tracker("t", (0, 10))
+    w = working(t, frame=10, phase=CALL_UPDATER)
+    assert w.serve(t, "value") is None
+    why = w.why[(id(t), "value")]
+    assert why.cause == "unproven", why
+    assert re.fullmatch(r"at frame 10 Manim makes a write to what it follows \(the end of the animation of value of "
+                        r"Tracker\['t'\] at .*\), and this build has no release record of a call where this one "
+                        r"stands beside such a write", why), why
 
 
 # -- a call at an instant of several changes: refused only where its writes touch what Manim changes there --------
