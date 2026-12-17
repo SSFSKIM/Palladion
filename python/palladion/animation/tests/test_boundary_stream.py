@@ -18,8 +18,9 @@ the number):
   private value each step leaves equal to the release's (within the parity tests' tolerance) where
   nothing it follows was served, and each read the bake serves bound to an executed version
   (`ledger.Bindings`) that is the release's own last write of that animation before the call and,
-  for the served witnesses (their calls, reads and bindings pinned, `SERVED_CALLS`), names the
-  value the release read. A read whose bindings are not what the served frame shows is a finding,
+  for the served witnesses (their calls, reads and bindings pinned, `SERVED_CALLS`), is the
+  release's producer there (kind, path and occurrence, a base and a set at once included) and
+  names the value the release read. A read whose bindings are not what the served frame shows is a finding,
   recorded here (`FINDINGS`) and reported to C3, not served differently: M1 serves nothing new;
 - a dropped, duplicated or reordered event or receipt, a stream cut at its tail, a step run with
   another updater, receiver or `dt`, or skipped, a visit split over builder calls, a write no
@@ -27,8 +28,10 @@ the number):
   an unmapped version, a sample no receipt settled, and a stream that drifts between the
   recording and playback (another receiver or callback included, or no digest) stop publication.
 
-The M1 reviews' findings are pinned at the end, each by its own scene, round 1 then round 2; then
-shape A's pending rows.
+The faults the ledger stops are catalogued in `ledger`'s module docstring, each with the test here
+that pins it. The M1 reviews' findings are pinned at the end, each by its own scene, rounds 1 to 3;
+the ledger's capture runs under its switch (`ledger.self_check`), which the suite's conftest turns
+on.
 """
 
 from __future__ import annotations
