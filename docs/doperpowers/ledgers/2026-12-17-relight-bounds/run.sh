@@ -25,6 +25,7 @@ if [[ $1 = build ]]; then
     flags=()
     if [[ ${2:-} = ramp ]]; then flags+=(-DRAMP); fi
     if [[ ${2:-} = many ]]; then flags+=(-DMANY); fi
+    if [[ ${2:-} = block ]]; then flags+=(-DMANY -DBLOCK); fi
     exec nice -n 18 c++ -std=c++20 -O3 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic "${flags[@]}" -I"$TMPDIR" "$d/bounds.cpp" -o "$TMPDIR/bounds"
 fi
 exec nice -n 18 "$TMPDIR/bounds" "$@"

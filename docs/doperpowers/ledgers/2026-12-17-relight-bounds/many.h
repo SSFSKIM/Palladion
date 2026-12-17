@@ -228,6 +228,9 @@ void run(World& w,int frame,int width,int x0,int y0,int nx,int ny,bool flash){
     series.print();
 }
 } // namespace many
+#ifdef BLOCK
+#include "block.h"
+#else
 int main(int argc,char** argv){
     if(argc!=2||string(argv[1])!="many")return 2;
     World w;
@@ -235,3 +238,4 @@ int main(int argc,char** argv){
     many::run(w,17,1920,768,336,192,144,false);
     many::run(w,83,320,0,0,320,180,true);
 }
+#endif
