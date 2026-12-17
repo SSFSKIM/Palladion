@@ -1898,7 +1898,7 @@ TEST(Mutant, StagingKeptAfterCarrier) {
   expectRed(stagingReturnedAtCompletion(), Mutation::StagingKeptAfterCarrier, "progress");
 }
 TEST(Mutant, CoverOwnRangesOnly) { expectRed(editOnSharedRange(), Mutation::CoverOwnRangesOnly, "progress"); }
-// Caught on S4's (i), a safety red, within the unit bound: 392,286 states, the exploration at depth 109 (its progress
+// Caught on S4's (i), a safety red, within the unit bound: 392,286 states, a trace of 45 actions (its progress
 // failure was not reached in 150M transitions). No smaller form closes: with the edit there from the start no growth is
 // displaced, and the clean world does not close in 20M transitions.
 TEST(Mutant, DisplacedGrowerWaits) {
