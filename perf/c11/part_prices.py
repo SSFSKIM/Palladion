@@ -72,13 +72,13 @@ def current_only(work, price, startup, reset=0):
     return Plan(cost, frames, starts, opens)
 
 
-def survey(cut, price, startup, decisions, reset=0):
+def survey(cut, price, startup, panel, reset=0):
     price = Fraction(price)
     unit = _unit(price, startup, reset)
     shots = {}
-    for name, (a, b) in parts.inputs().items():
+    for name, (a, b, decisions) in panel.items():
         work = []
-        row = parts.replay(a, b, cut=cut, slots=0, admissions=decisions[name], savings=work)
+        row = parts.replay(a, b, cut=cut, slots=0, admissions=decisions, savings=work)
         dense = 8100*(row["piped"]-row["holds"])
         parts.require(dense - sum(n for _, n in work) == row["readback_bytes"]//384,
                       "readback and part trace disagree")
@@ -107,5 +107,5 @@ if __name__ == "__main__":
     p.add_argument("--reset", type=int, default=0)
     p.add_argument("--producer", choices=parts.PRODUCERS, required=True)
     args = p.parse_args()
-    result = survey(args.cut, args.price, args.startup, parts._decisions(args.producer), args.reset)
+    result = survey(args.cut, args.price, args.startup, parts.producer_inputs(args.producer), args.reset)
     print(json.dumps(dict(producer=args.producer, **result), indent=2))

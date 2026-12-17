@@ -34,6 +34,16 @@ and foundation_seams changed staged source hashes. For vertex_form,
 circle_area, unit_circle, experiment, mvt and standing_wave the sources
 alone would not reveal the change.
 
+For the 16 development 2D pairs, the independently rebuilt
+[parts archive](../../part-keys.json.gz) agrees with the catalog
+on all 32 ordered key digests. Against the [earlier archive](../../part-keys-ff98fed29.json.gz)
+both digests changed on 15 shots (all but illustration), yet **all**
+within-shot equality labels stayed identical across 21,407 positions
+per version. The same 11,326 changed positions do not justify copying
+the old route decisions: the pixels to patch may have changed. The
+[conditioned studies](../../parts.md) read only the earlier keys
+authenticated by the corresponding producer archives.
+
 ## Predictions before measurement
 
 Only **recap and physics** enter this [forecast](forecast.json).
