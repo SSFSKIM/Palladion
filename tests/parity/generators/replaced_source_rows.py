@@ -20,7 +20,10 @@ admit all of them (own0281, own0297, own0330, own0408, own0453, own0510, own0710
 own0774 (a member of the source on the scene in its own right), and gen0076 (a member of
 the source morphed again). The scenes of its own are listed in `SCENES`, each with what
 it shows; where a case has a predicate it is stated before it was recorded, and the
-remedy's pair is refused unless it draws the case as written, order and all.
+remedy's pair is refused unless it draws the case as written, order and all. Among them,
+the position grid (`GRID`) varies which member of the source differs from its pair (first,
+middle, last), which handle of a later item reaches it and in what order, which end of a
+pair a clip moves, and which members are listed on their own.
 """
 
 from __future__ import annotations
@@ -240,6 +243,113 @@ def order(sc, remedy: bool):
     sc.play(M.Indicate(later))
 
 
+# -- the position grid (C3's read of the boundary) -------------------------------------------------
+def _three():
+    return [M.Square().shift(M.RIGHT * (3 * i - 3)) for i in range(3)]
+
+
+def clip_grid(sc, k: int, end: str, use: str):
+    """Three squares replaced by copies of themselves, member `k` of the source (`end`
+    "source"), of the target ("target", on screen for its move) or of both moved up first;
+    then the source (`use` "all") or its middle member ("middle") faded out."""
+    xs = _three()
+    ys = [x.copy() for x in xs]
+    g, t = M.VGroup(*xs), M.VGroup(*ys)
+    moved = {"source": [xs[k]], "target": [ys[k]], "both": [xs[k], ys[k]]}[end]
+    sc.add(g, *([t] if end != "source" else []))
+    sc.play(*(m.animate.shift(M.UP) for m in moved))
+    sc.play(M.ReplacementTransform(g, t))
+    sc.play(M.FadeOut(g if use == "all" else xs[1]))
+
+
+def _unlike_at(k: int):
+    """Three squares and their copies, but member `k`'s pair a circle."""
+    xs = _three()
+    ys = [x.copy() for x in xs]
+    ys[k] = M.Circle().shift(M.RIGHT * (3 * k - 3))
+    return xs, ys
+
+
+def operand_grid(sc, k: int, first: str):
+    """Then one member of the source replaced by another: the unlike one as its source
+    (`first` "unlike") or as its target ("alike"), or two alike members ("neither")."""
+    xs, ys = _unlike_at(k)
+    o, p = (k + 1) % 3, (k + 2) % 3
+    later = {"unlike": (xs[k], xs[o]), "alike": (xs[o], xs[k]), "neither": (xs[o], xs[p])}[first]
+    g = M.VGroup(*xs)
+    sc.add(g)
+    sc.play(M.ReplacementTransform(g, M.VGroup(*ys)))
+    sc.play(M.ReplacementTransform(*later))
+
+
+def listed_grid(sc, k: int, listed: tuple):
+    """With the members `listed` on the lists on their own as well (`add(g, *listed)`), then a wait."""
+    xs, ys = _unlike_at(k)
+    g = M.VGroup(*xs)
+    sc.add(g, *(xs[i] for i in listed))
+    sc.play(M.ReplacementTransform(g, M.VGroup(*ys)))
+    sc.wait(1)
+
+
+def reviewed(sc, which: str):
+    """The read's three scenes: a source moved before its replacement by a copy made as it was
+    (C1); a member of a replaced group replaced by another member, whose pair is a circle (C2);
+    two members listed on their own, the second's pair a circle (C3)."""
+    if which == "C1":
+        a = M.Square()
+        b = a.copy()
+        sc.add(a)
+        sc.play(a.animate.shift(3 * M.RIGHT))
+        sc.play(M.ReplacementTransform(a, b))
+        sc.play(M.FadeOut(a))
+    elif which == "C2":
+        a, b = M.Square(), M.Triangle().shift(M.RIGHT * 3)
+        g = M.VGroup(a, b)
+        sc.add(g)
+        sc.play(M.ReplacementTransform(g, M.VGroup(a.copy(), M.Circle().shift(M.RIGHT * 3))))
+        sc.play(M.ReplacementTransform(a, b))
+    else:
+        x0, x1 = M.Square(), M.Triangle().shift(M.RIGHT * 3)
+        g = M.VGroup(x0, x1)
+        sc.add(g, x0, x1)
+        sc.play(M.ReplacementTransform(g, M.VGroup(x0.copy(), M.Circle().shift(M.RIGHT * 3))))
+        sc.wait(1)
+
+
+def lagged(sc, lag: float):
+    """Two circles replaced by squares under a rate that ends at 0, p**2 (1 - p)**2, lagged or not:
+    with a lag of 0.5 the first pair's sub-alpha at the finish is 1.5, so it ends at 0.5625."""
+    g = M.VGroup(M.Circle(), M.Circle().shift(M.RIGHT * 3))
+    sc.add(g)
+    sc.play(M.ReplacementTransform(g, M.VGroup(M.Square(), M.Square().shift(M.RIGHT * 3)), lag_ratio=lag,
+                                   rate_func=lambda p: p * p * (1 - p) * (1 - p)))
+    sc.play(M.FadeOut(g))
+
+
+def push_faded_up(sc):
+    """A push onto an equal member, then the source faded out moving up."""
+    a = M.Square()
+    b = a.copy()
+    sc.add(a)
+    sc.play(M.ReplacementTransform(a, M.VGroup(b)))
+    sc.play(M.FadeOut(a, shift=M.UP))
+
+
+GRID = {
+    **{f"clip on {end} {k}, {use} faded": (lambda sc, k=k, end=end, use=use: clip_grid(sc, k, end, use))
+       for end in ("source", "target", "both") for k in range(3) for use in ("all", "middle")
+       if use == "all" or end == "source"},
+    **{f"operand {first}, unlike {k}": (lambda sc, k=k, first=first: operand_grid(sc, k, first))
+       for first in ("unlike", "alike", "neither") for k in range(3)},
+    **{f"listed {''.join(map(str, listed))}, unlike {k}": (lambda sc, k=k, listed=listed: listed_grid(sc, k, listed))
+       for listed in ((0, 1, 2), (2, 1, 0), (1,)) for k in range(3) if len(listed) == 3 or k < 2},
+    **{f"read's {w}": (lambda sc, w=w: reviewed(sc, w)) for w in ("C1", "C2", "C3")},
+    "lagged 0.5, rate ending at 0": lambda sc: lagged(sc, 0.5),
+    "unlagged, rate ending at 0": lambda sc: lagged(sc, 0.0),
+    "push alike, faded moving up": push_faded_up,
+}
+
+
 SCENES = {
     "u2 not alike": lambda sc: u2_listed(sc, False),
     "u2 alike": lambda sc: u2_listed(sc, True),
@@ -259,6 +369,7 @@ SCENES = {
     "push, then its start read": push_get_start,
     "order as written": lambda sc: order(sc, False),
     "order with the remedy": lambda sc: order(sc, True),
+    **GRID,
 }
 
 
