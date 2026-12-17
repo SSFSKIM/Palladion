@@ -11,8 +11,7 @@ struct Sequence {
         cam.collect(x,y,p.faces);
         Counter work;
         auto lines=bins[y*320+x];
-        if(depth) depth->add(cam,x,y,p.faces,lines);
-        auto pieces=lines.empty()?lanes:partitionPixel(x,y,lines);
+        auto pieces=lines.empty()?lanes:depth?depth->solve(cam,x,y,p.faces,lines):partitionPixel(x,y,lines);
         auto beauty=p.sample(cam,x,y,pieces,work).beauty;
         corrected.add(beauty,1./8);
         if(j%2) reused.add(beauty,1./4);
@@ -49,8 +48,9 @@ struct Sequence {
         corrected=reused=jitter=mid=jitterMid={};
     }
 };
-void quality(const Topology& topo,int frame,vector<Sequence> sites,bool depth=false) {
+void quality(const Topology& topo,int frame,vector<Sequence> sites,bool depth=false,bool finite=false) {
     Crossings crossing;
+    crossing.finite=finite;
     for(int f=frame-2;f<=frame+2;f++) {
         for(int j=0;j<8;++j) {
             Camera cam(topo.world,320,f+.5*j/8);

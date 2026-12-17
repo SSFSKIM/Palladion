@@ -1,10 +1,12 @@
 #pragma once
 #include "cells.h"
+#include "ribbons.h"
 
 // For a pinhole ray r, each face supplies an affine reciprocal
 // camera depth dot(r, (u+v+w)/det). Restrict the equal-depth line
 // to both projected triangles before extending it in the partition.
 struct Crossings {
+    bool finite=false;
     I pairs=0,lines=0,cuts=0,sites=0;
     array<array<I,14>,14> byDraw{};
     void add(const Camera& cam,int x,int y,const vector<Face>& faces,vector<Line>& bins) {
@@ -39,14 +41,22 @@ struct Crossings {
                 }
                 if(high-low<=1e-9) continue;
                 Point offset{double(x),double(y)};
-                bins.push_back({offset+start,offset+end});
+                if(finite) bins.push_back({offset+start+(end-start)*low,offset+start+(end-start)*high});
+                else bins.push_back({offset+start,offset+end});
                 ++cuts;
                 ++byDraw[a.draw->id][b.draw->id];
-                if(bins.size()>8) break;
+                if(bins.size()>(finite?32u:8u)) break;
             }
-            if(bins.size()>8) break;
+            if(bins.size()>(finite?32u:8u)) break;
         }
         sites+=bins.size()!=starting;
+    }
+    vector<Piece> solve(const Camera& cam,int x,int y,const vector<Face>& faces,
+                        vector<Line>& lines,I* spills=nullptr) {
+        auto n=lines.size();
+        add(cam,x,y,faces,lines);
+        if(finite && n!=lines.size()) return ribbons(x,y,lines,spills);
+        return partitionPixel(x,y,lines,spills);
     }
     void report() const {
         cout<<"opaqueTrans pairs="<<pairs<<" lines="<<lines<<" cuts="<<cuts<<" sites="<<sites<<endl;

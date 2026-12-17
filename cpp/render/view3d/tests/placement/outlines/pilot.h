@@ -7,9 +7,10 @@ struct Change {
     I jobs=0;
 };
 
-void pilot(const Topology& topo,int frame,bool depth=false) {
+void pilot(const Topology& topo,int frame,bool depth=false,bool finite=false) {
     Stats stats;
     Crossings cross;
+    cross.finite=finite;
     Counter base,extra;
     Pixel pixel;
     I groups=0,hidden=0,maxCuts=0,maxCells=0,spills=0;
@@ -23,8 +24,7 @@ void pilot(const Topology& topo,int frame,bool depth=false) {
             ++groups;
             int x=p%320,y=p/320;
             cam.collect(x,y,pixel.faces);
-            if(depth) cross.add(cam,x,y,pixel.faces,lines);
-            auto pieces=partitionPixel(x,y,lines,&spills);
+            auto pieces=depth?cross.solve(cam,x,y,pixel.faces,lines,&spills):partitionPixel(x,y,lines,&spills);
             auto a=pixel.sample(cam,x,y,lanes,base);
             auto b=pixel.sample(cam,x,y,pieces,extra);
             maxCuts=max(maxCuts,I(lines.size()));

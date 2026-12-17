@@ -20,6 +20,12 @@ void check() {
     auto grid=partitionPixel(0,0,cuts,&spills);
     if(spills!=1 || grid.size()!=16 || grid.front().centre.x!=.125)
         throw runtime_error("partial fallback");
+    // Two connected finite segments form a roof. Below it the area is
+    // 1/2 and the y moment 1/6; supporting lines would split both sides.
+    auto roof=ribbons(0,0,{{{0,0},{.5,1}},{{.5,1},{1,0}}},nullptr);
+    a=m=0;
+    for(auto [p,w]:roof) if(p.y<1-abs(2*p.x-1)) {a+=w;m+=w*p.y;}
+    if(abs(a-.5)>1e-12 || abs(m-1./6)>1e-12) throw runtime_error("finite roof mass");
     if(contour(1,1,-1,false) || !contour(1,-1,-1,false) || contour(1,-1,1,false)
        || !contour(1,1,1,false) || !contour(-1,0,0,false) || contour(-1,0,0,true))
         throw runtime_error("projected incidence classification");
@@ -30,6 +36,15 @@ int main(int argc,char** argv) {
     string job=argv[1];
     try {
         if(job=="check") check();
+        else if(job=="ribbons") {
+            World world;
+            Topology topo(world,true);
+            pilot(topo,17,true,true);
+            quality(topo,17,{{159,77},{160,75}},true,true);
+            quality(topo,31,{{159,31},{188,121}},true,true);
+            quality(topo,51,{{241,140},{116,63}},true,true);
+            quality(topo,83,{{251,82},{265,88}},true,true);
+        }
         else if(job=="depth") {
             World world;
             Topology topo(world,true);
