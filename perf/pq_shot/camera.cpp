@@ -66,6 +66,7 @@ struct Source {
   }
 };
 struct Work {
+  bool unanimous=false;
   L edgeRows=0,cross=0,tests=0,direct=0,records=0,sorts=0,blends=0,intervals=0,visits=0;
 };
 struct Crossing {
@@ -251,6 +252,8 @@ static Sums compose(const Snapshot& s,const Active& live,Work& c) {
     }
   }
   Sums sum{};
+  c.unanimous=true;
+  for(int k=1;k<n;++k) c.unanimous&=parts[k].rgb==parts[0].rgb;
   for(int k=0;k<n;++k) for(int j=0;j<3;++j)
     sum[j]+=L(popcount(parts[k].bits))*parts[k].rgb[j];
   return sum;
@@ -262,9 +265,10 @@ struct Fresh {
   vector<array<int,64>> winding;
   vector<L> masks;
   vector<Sums> row;
+  vector<uint8_t> same;
   Fresh(const Source& source,const Directions& atlas,Camera m)
       :s(source),proj(atlas,m,s.w,s.h,s.edges.size(),s.grid),at(s.w+1),
-       winding(s.odd.size()),masks(s.odd.size()),row(s.w){}
+       winding(s.odd.size()),masks(s.odd.size()),row(s.w),same(s.w){}
   void run(int y) {
     for(auto [id,bits]:s.bands[y]) {
       auto [l,d]=s.edges[id];
@@ -297,6 +301,7 @@ struct Fresh {
       if(last!=x) {
         auto v=compose(s.snap,live,proj.z);
         fill(row.begin()+last,row.begin()+x,v);
+        fill(same.begin()+last,same.begin()+x,proj.z.unanimous);
         ++proj.z.intervals;
       }
       for(auto [d,col,dir,v]:at[x]) {

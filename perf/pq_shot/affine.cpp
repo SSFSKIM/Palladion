@@ -153,7 +153,8 @@ static L range(int lo,int hi,int row,int den) {
   };
   return low(first(hi))&~low(first(lo));
 }
-static void query(const Source& s,const Planar& mesh,const Directions& atlas,Affine m,bool witness) {
+static Pixels query(const Source& s,const Planar& mesh,const Directions& atlas,Affine m,bool witness,
+                    vector<uint8_t>* same=nullptr) {
   int w=s.w,h=s.h;
   Source moved(w,h);moved.grid=m.den;moved.snap=s.snap;moved.odd=s.odd;
   for(auto e:s.all) moved.insert(m.map(e.l),e.draw);
@@ -181,6 +182,7 @@ static void query(const Source& s,const Planar& mesh,const Directions& atlas,Aff
   L visits=0,peak=0,leak=0,saturated=0,raw=0,capRecords=0;
   for(int y=0;y<h;++y) {
     fresh.run(y);
+    if(same) copy(fresh.same.begin(),fresh.same.end(),same->begin()+y*w);
     active.insert(active.end(),starts[y].begin(),starts[y].end());
     peak=max<L>(peak,active.size());
     fill(delta.begin(),delta.end(),Total{});
@@ -239,7 +241,9 @@ static void query(const Source& s,const Planar& mesh,const Directions& atlas,Aff
   missing.show("omit");mirror.show("orientation");
   fresh.proj.report("fresh");emit.report("jump");
   cout<<" blends="<<fresh.proj.z.blends<<" outputB="<<dest.size()*4<<endl;
+  return dest;
 }
+#ifndef BOX_STUDY
 static void studyAffine(const Source& s,const char* name,bool tiny=false) {
   cout<<"case="<<name<<endl;
   // The compiler and its ordered scratch must not contribute to
@@ -272,3 +276,6 @@ int main(int argc,char** argv) {
   rusage usage{};getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
 }
+#else
+} // namespace cam
+#endif
