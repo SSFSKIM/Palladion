@@ -1137,3 +1137,37 @@ def test_the_ledgers_hooks_change_no_value_and_no_package_byte(pld_ir, monkeypat
         without = run()
     assert with_hooks[0].tracks == without[0].tracks and with_hooks[0].served == without[0].served
     assert with_hooks[1] == without[1]
+
+
+def test_a_wait_entry_and_its_first_frame_far_apart_in_one_frame_build(pld_ir):
+    """1e308 at a wait's entry, then -1e308 from its first frame, in one frame: no two samples differ by an overflow
+    (the frame's sample is the last write), so it builds, as it did when the two were one builder call."""
+    x = P.ValueTracker(0.0)
+    n = [0]
+
+    def far(m, dt):
+        n[0] += 1
+        m.set_value(1e308 if n[0] == 1 else -1e308)
+
+    x.add_updater(far)
+    s = _manim_scene(x, timeline=Sequential(Wait(0.3)))
+    samples = _forced_record(s)
+    assert any(t.prop == "value" and t.values[0][0] == -1e308 for t in samples.tracks), samples.tracks
+
+
+def test_neighbouring_frames_far_apart_are_refused_by_the_later_frames_updater(pld_ir):
+    """1e308 at one frame and -1e308 at the next: the two samples' difference overflows, refused at the later frame
+    by the updater that made it."""
+    x = P.ValueTracker(0.0)
+    n = [0]
+
+    def far(m, dt):
+        n[0] += 1
+        m.set_value(1e308 if n[0] <= 2 else -1e308)
+
+    x.add_updater(far)
+    s = _manim_scene(x, timeline=Sequential(Wait(0.3)))
+    with pytest.raises(DiagnosticError, match=r"STEP_NOT_FINITE.*far writes -1e\+308 to component 0 of value .* at "
+                                              r"frame 1 \(a value whose change from the frame before overflows; the "
+                                              r"frame before: 1e\+308\)"):
+        _forced_record(s)

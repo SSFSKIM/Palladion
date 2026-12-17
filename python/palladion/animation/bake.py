@@ -3285,6 +3285,8 @@ class _Loop:
         self.window_of: dict = {}  # (id(node), prop) -> the window of the run that last wrote it
         self.receipts = None  # under Manim's clock, every call's receipt (`ledger.Receipts`)
         self.fills: dict = {}  # (id(node), prop) -> {frame: the value it holds before its first write} (`_first_write`)
+        self.made: dict = {}  # ((id(node), prop), frame) -> (node, the updater that made each component): its last write
+        self.wrote: set = set()  # (id(node), prop) a step wrote at the running frame
         w = self.working
         w.written = self.writers
         w.evaluation = getattr(_RECORDING, "evaluation", None)
@@ -3338,6 +3340,11 @@ class _Loop:
             self.builder.settle(k)
             for key, v in self.working.values.items():
                 self.history.setdefault(key, {})[k] = v
+            # both samples in the writing run's window, so one track's: refused at the frame, before later steps run
+            self._refuse_overflow((key, k) for key in self.wrote if k > self.window_of[key][0])
+            self.wrote.clear()
+        self._refuse_overflow((key, k) for key, runs in self.writers.items()  # every track's every neighbour
+                              for f0, f1, *_ in self._stretches(runs) for k in range(f0 + 1, f1 + 1))
         for _, refusal in self.overlaps.values():  # the step clip holds its value over the whole window
             raise refusal
         self._refuse_served_cycle()
@@ -3477,7 +3484,9 @@ class _Loop:
                 pending = self.overlaps.get(key)
                 if pending is not None and k >= pending[0]:
                     raise pending[1]
-                self._check_finite(lambda i, key=key: self.builder.origin(key, i), node, key[1], value, k)
+                made = self.made[(key, k)] = (node, tuple(self.builder.origin(key, i) for i in range(len(value))))
+                self.wrote.add(key)
+                self._check_finite(made[1], node, key[1], value, k)
                 if id(node) not in self.p.nodes:
                     raise UpdaterRefused(f"{_updater_name(fn)} writes {key[1]} of {_node_text(node)}, a node "
                                          "on no tree the compile writes, so nothing draws it.")
@@ -3564,20 +3573,49 @@ class _Loop:
             if j not in hist:
                 hist[j] = fill[j] = before
 
-    def _check_finite(self, fn_of, node, prop, value, k) -> None:
-        prev = self.working.values.get((id(node), prop))
+    def _check_finite(self, fns, node, prop, value, k) -> None:
+        """A write of a number that is not finite, refused at the write (`fns`: the updater that made
+        each component). Neighbouring differences are the samples' (`_refuse_overflow`)."""
         for c, x in enumerate(value):
-            before = prev[c] if prev is not None else None
-            if math.isfinite(x) and (before is None or math.isfinite(x - before)):
+            if not math.isfinite(x):
+                _not_finite(fns[c], node, prop, x, c, k, "a value that is not finite", None)
+
+    def _refuse_overflow(self, pairs) -> None:
+        """Of `pairs` (`(key, k)`: a track's samples at frames k - 1 and k), the earliest whose
+        difference overflows, refused by the updater that made the later sample: a baked table holds
+        finite numbers whose neighbouring differences are finite. The samples are each frame's
+        settled value (its last write, or before the first the fill, `_first_write`), never two
+        visits of one frame."""
+        worst = None
+        for key, k in pairs:
+            if worst is not None and k >= worst[0]:
                 continue
-            fn = fn_of(c)
-            site = _site(fn)
-            what = "a value that is not finite" if not math.isfinite(x) else "a value whose change from the frame " \
-                "before overflows"
-            raise _diagnostic("STEP_NOT_FINITE",
-                              f"{_updater_name(fn)} writes {x!r} to component {c} of {prop} of {_node_text(node)} at "
-                              f"frame {k} ({what}; the frame before: {before!r}); a baked table holds finite numbers "
-                              "whose neighbouring differences are finite.", site)
+            hist = self.history[key]
+            a, b = hist[k - 1], hist[k]
+            c = next((c for c, (x, y) in enumerate(zip(a, b, strict=True)) if not math.isfinite(y - x)), None)
+            if c is not None:
+                worst = (k, key, c, a[c], b[c])
+        if worst is None:
+            return
+        k, key, c, before, x = worst
+        made = sorted(j for kk, j in self.made if kk == key)
+        j = next((j for j in reversed(made) if j <= k), made[0])  # the write the sample at k holds
+        node, fns = self.made[(key, j)]
+        _not_finite(fns[c], node, key[1], x, c, k, "a value whose change from the frame before overflows", before)
+
+    def _stretches(self, runs) -> list:
+        """The union of the windows of `runs` (a key's writers), each connected stretch one track:
+        `(f0, f1, first run, last run, place)`."""
+        p = self.p
+        spans = sorted((self.frames[i], i) for i in runs)
+        groups: list = []
+        for (f0, f1), i in spans:
+            if groups and f0 <= groups[-1][1]:
+                g = groups[-1]
+                groups[-1] = (g[0], max(g[1], f1), g[2], i if f1 >= g[1] else g[3], max(g[4], p.runs[i].place))
+            else:
+                groups.append((f0, f1, i, i, p.runs[i].place))
+        return groups
 
     def _held(self, run):
         """`(frame, refusal)` for a run whose handle a play suspends within its window, raised at
@@ -3714,17 +3752,8 @@ class _Loop:
         p = self.p
         tracks = []
         for key, runs in self.writers.items():
-            spans = sorted((self.frames[i], i) for i in runs)
-            # the union of the writers' windows, each connected stretch one track
-            groups: list = []
-            for (f0, f1), i in spans:
-                if groups and f0 <= groups[-1][1]:
-                    g = groups[-1]
-                    groups[-1] = (g[0], max(g[1], f1), g[2], i if f1 >= g[1] else g[3], max(g[4], p.runs[i].place))
-                else:
-                    groups.append((f0, f1, i, i, p.runs[i].place))
             hist = self.history.get(key, {})
-            for f0, f1, a, b, place in groups:
+            for f0, f1, a, b, place in self._stretches(runs):
                 values = tuple(_canon(hist[k]) for k in range(f0, f1 + 1))
                 tracks.append(Track(p.nodes[key[0]], key[1], a, b, place, (f0, f1), values, self.sites.get(key)))
         tracks.sort(key=lambda t: (t.place, t.node, t.prop, t.frames))
@@ -3735,6 +3764,13 @@ class _Loop:
 
             stream = producer._trace(p.sched).digest()
         return Samples(tuple(tracks), tuple(served), stream)
+
+
+def _not_finite(fn, node, prop, x, c, k, what, before):
+    raise _diagnostic("STEP_NOT_FINITE",
+                      f"{_updater_name(fn)} writes {x!r} to component {c} of {prop} of {_node_text(node)} at frame "
+                      f"{k} ({what}; the frame before: {before!r}); a baked table holds finite numbers whose "
+                      "neighbouring differences are finite.", _site(fn))
 
 
 def _varies(v) -> bool:
