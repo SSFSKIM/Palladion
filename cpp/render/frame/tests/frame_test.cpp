@@ -297,8 +297,57 @@ TEST(ShutterSeam, EqualPrefixesCanSplitAfterAUniformVeil) {
 namespace {
 namespace sc = palladion::scene;
 using Rows = std::vector<bool>;
-Rows exception_rows(const sc::FrameDescription&, int, int height) {
-  return Rows(height, true);  // general path
+// Price one conservative interval, not a readback-derived mask. Any
+// unsupported tail, even in an intermediate step, takes the general form.
+Rows exception_rows(const sc::FrameDescription& d, int width, int height) {
+  namespace curve = palladion::curve;
+  const auto dense = [height] { return Rows(height, true); };
+  if (!d.view || !(d.view->frame_size[0] > 0) || d.overlay.empty()) return dense();
+  for (const auto& step : d.overlay)
+    if (!step || step->header) return dense();
+
+  // Compare by N1 colour value in paint order. IDs are read in full at
+  // opening, never reconstructed here. Geometry retains N1 hash semantics.
+  const auto first = d.overlay.front()->draws;
+  size_t prefix = first.size();
+  for (const auto& step : d.overlay) prefix = std::min(prefix, step->draws.size());
+  for (size_t i = 0; i < prefix; ++i) {
+    const auto ref = sc::draw2_encoding(*first[i]);
+    for (size_t k = 1; k < d.overlay.size(); ++k) {
+      if (sc::draw2_encoding(*d.overlay[k]->draws[i]) == ref) continue;
+      prefix = i;
+      break;
+    }
+  }
+
+  const float scale = float(width) / d.view->frame_size[0];
+  const curve::Affine pixels{scale, 0, 0, -scale, width * .5f, height * .5f};
+  int lo = height, hi = 0;
+  for (const auto& step : d.overlay) {
+    for (const auto* item : step->draws.subspan(prefix)) {
+      if (item->place != sc::Place::Direct || item->stroke || !item->geometry.path) return dense();
+      const auto& path = *item->geometry.path;
+      for (auto v : path.verbs)
+        if (v != uint8_t(curve::Verb::Line) && v != uint8_t(curve::Verb::Move) &&
+            v != uint8_t(curve::Verb::Close)) return dense();
+      const auto& m = item->transform;
+      const auto map = pixels * curve::Affine{m[0], m[1], m[2], m[3], m[4], m[5]};
+      // Same float placement as overlay_lists. A closed line path has
+      // no flattened vertex outside these endpoints. bucket_all includes
+      // floor(max Y), even at an exact horizontal edge. Expand to whole
+      // 8-row bands, which also contain the 4-row complexity decisions.
+      for (const auto& xy : path.points) {
+        const float y = map.apply({xy[0], xy[1]}).y;
+        if (!std::isfinite(y)) return dense();
+        const int start = int(std::clamp(y, 0.f, float(height))) / 8 * 8;
+        lo = std::min(lo, start);
+        hi = std::max(hi, std::min(height, start + 8));
+      }
+    }
+  }
+  Rows result(height);
+  if (lo < hi) std::fill(result.begin() + lo, result.begin() + hi, true);
+  return result;
 }
 }  // namespace
 
@@ -320,6 +369,39 @@ TEST(ShutterSeam, AProgressBarDoesNotNeedFullSizeRunHistory) {
   EXPECT_LT(bytes, stock.run_bytes());
   EXPECT_LE(bytes, 256ull << 20);
   EXPECT_TRUE(rows.at(2080) && rows.at(2095));
+}
+
+TEST(ShutterSeam, ReturningInkAndDisappearingInkNeedAllReachedRows) {
+  sc::View view;
+  view.frame_size = {32, 31};
+  sc::Draw2 box;
+  box.transform = {1, 0, 0, 1, 0, 0};
+  box.color = {1, 0, 0, 1};
+  box.opacity = 1;
+  box.geometry = sc::GeometryRef::generated(sc::make_path32(
+      {0, 1, 1, 1, 4}, {{0, 10}, {1, 10}, {1, 8}, {0, 8}}));
+  auto mid = box;
+  mid.transform[5] = -22;
+  auto check = [&](const sc::Draw2& other) {
+    sc::DescriptionBuilder build;
+    build.view(view);
+    build.overlay_step({box});
+    build.overlay_step({other});
+    build.overlay_step({box});
+    return exception_rows(*build.finish(), 32, 31);
+  };
+  const auto moving = check(mid);
+  EXPECT_TRUE(moving.at(6) && moving.at(28) && moving.at(30));
+  mid = box;
+  mid.stroke = sc::Stroke{1.f};
+  EXPECT_EQ(check(mid), Rows(31, true));
+  sc::DescriptionBuilder gone;
+  gone.view(view);
+  gone.overlay_step({box});
+  gone.overlay_step({});
+  const auto lost = exception_rows(*gone.finish(), 32, 31);
+  EXPECT_TRUE(lost.at(6));
+  EXPECT_FALSE(lost.at(30));
 }
 
 // No 3D work. Count the actual runs and a transform ceiling (W' unknown).
