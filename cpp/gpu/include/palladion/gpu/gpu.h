@@ -1451,6 +1451,10 @@ struct Pin {
     uint64_t handle = 0;  // a table entry's DescriptorHandle value
     TableIndex index = kNoTableIndex;
     Location location;
+    // On a pin of a ResidentUsage::Index range, the id of the recording that took it (Recording::id), which an indexed
+    // draw checks: a kept buffer can come back to another range, so the buffer alone does not say whose pin it is. 0 on
+    // every other pin.
+    uint64_t recording = 0;
     bool ok() const { return address != 0 || index != kNoTableIndex; }
 };
 
@@ -1458,7 +1462,8 @@ struct Pin {
 // the source. One form with two kinds of source, each a declared use of the pass:
 //  - Pinned (built): `pin`, a pin this recording took (Recording::pin) of a range allocated ResidentUsage::Index, in a
 //    pass flagged kPassIndexPinned. The layer finds the range by the pin's location (its buffer) among the recording's
-//    pins and takes the address and extent from the range itself, never from the Pin's fields. The read is ordered
+//    pins, checks the pin names this recording (Pin::recording), and takes the address and extent from the range
+//    itself, never from the Pin's other fields. The read is ordered
 //    after the range's upload, and the pin keeps the range until the recording's last submitted segment completes.
 //  - Slot (not built; refused by name): `use`, the pass's use of a byte slot at kStageIndex, which a kernel of the same
 //    frame wrote. It would be ordered after that writer as any read of a slot is (gpu.h, "Synchronisation").
