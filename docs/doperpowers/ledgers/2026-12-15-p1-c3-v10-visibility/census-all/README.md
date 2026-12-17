@@ -611,6 +611,70 @@ Every census-family rider runs CE once per scene at 30 fps (admit.py's settle())
   route split (`routes-own-fps.jsonl`) is unchanged, bake 3 [5], traced 9 [14], none 781 [1,013]. The 30 fps census
   stands for the 793 at their own frame rates. Scenes outside the 793 were not rerun.
 
+### M1b's play tuples and the copies recorder at own fps (`items/m1bf/`, `items/cpf/`)
+
+C3 asked for the narrowing to be decided on own-fps traces. Both CE-side recorders were therefore rerun over the 793 at
+each scene's own fps. `mkriderfps.py` builds the rider as before but takes settle()'s `config.frame_rate` from each
+unit's FPS: fps793-map.json, and for the read rider's five files `fps793-files-map.json`. Both items started at
+origin/main 2b85ce409. Neither recorder decides anything.
+
+**M1b leaf facts and play tuples, measured (census mirror)** (queue item m1bf, 2026-12-17 03:38:28-03:44:53Z, exit 0).
+The leaf rider ran at width 8 and the read rider at width 2 (admit-m1bf.py 6a2c55a2…, admit-m1bxf.py 5e40a35f…).
+- **The hooks.** `m1b_hooks.py` here is the 30 fps hooks plus one play tuple per leaf: the play's class; the subject's
+  exact-class tree (at most 400 nodes); the rate, and whether it is the class default; the author's constructor
+  arguments, bound by signature (self, the mobject and methods left out); lag_ratio, reverse, suspension and run_time;
+  the remover and introducer flags; and any methods. The narrowing is matched offline against the derived records of
+  the head V5 names.
+- **Admit lines** are identical to the own-fps rerun's (`rfps.jsonl`) for all 793, ids normalised.
+- **M1b at 64d96ec8a's predicate** (`m1bf-summary.md`): every count is the one in the 30 fps section above. Against
+  `items/m1b/summary.md` the only differences are the clock sentence and the order of two tied rows.
+- **The tuples** (`tuples.jsonl.zst`, and `tuples.md` by route): 15,560 leaves of Add, FadeIn, FadeOut and
+  _MethodAnimation in 759 scenes.
+- **The dry** (`m1bdry.log`, 03:37Z): admit lines are identical under admit-census, the leaf rider and the read rider
+  (23/23, ids normalised), and the leaf facts are identical between the two riders. The log ends with each dry case's
+  tuples.
+
+**Copies facts recorder, CE-side; no SDK head, at own fps** (queue item cpf, 03:47:19-03:53:21Z, width 8, exit 0, 793
+units, admit-cpf.py 4bcc1fd0…).
+- **The hooks.** `cp_hooks.py` here adds three facts to the 30 fps recorder:
+  - for each leaf of a play over a carrier, the subject and target trees (exact classes, `*` on members with updaters,
+    " (scene)" on the author's classes);
+  - each carrier's index path in its tree;
+  - at each author stop, the stopped object's tree.
+- **The dry** (`cpdry.log`): admit lines are identical with and without the recorder (34/34, ids normalised).
+- **The facts summary** (`cpf-facts-summary.md`): the same as `items/cp/summary.md` except for each play's frame count
+  and the total number of plays. The comparisons, maxima, carriers, resumes and stops are the same.
+- **Plays over a carrier:** the same 5 [6 leaves] in 4 [6] scenes as at 30 fps, and none at only one rate. Every
+  carrier is the root of its subject's tree ([]).
+- **The subject table for V5** (`cpf-subjects.md`): ValueTracker 2 [2], Dot 1 [3] and Text 1 [1], all inside the 589.
+  The author stops are a VGroup of seven Circles, 1 [2] in the 589 (S10_YourTurn), and a Dot, 1 [1] in the rest
+  (S07_SineArch).
+- **Plays per scene** (`plays_by_rate.py`, `plays-by-rate.md`): 21,239 plays at 30 fps and 21,230 at own fps. 16 [16]
+  scenes differ, and none of them has a play over a carrier.
+  - Each of the 16 reads the scene clock (`renderer.time` or `self.time`) in its video's sources; the table lists the
+    lines.
+  - In the one read in full, calcab-u1c02's repair/beat.py:70, a helper waits until a narration time:
+    `if t > self.renderer.time: self.wait(t - self.renderer.time)`. CE advances renderer.time one frame at a time, so
+    how many such waits a scene plays depends on its frame rate.
+
+**Tables rewritten from their records** (queue items regen-tables and regen-tables2, `items/regen-tables.sh`, no CE run).
+- `exposure.md` and `cpf-subjects.md` now give each group its own column. The old two-column header made a Markdown
+  renderer drop the 605 and rest cells.
+- `m1bf-summary.md` now names the own-fps clock; its first write said 30 fps.
+- Every .jsonl these scripts write came out unchanged, byte for byte.
+- `m1b_summary.py` takes the clock from M1B_CLOCK, which defaults to 30 fps.
+
+**Raw records on palladion-cpu** (`~/c1/c3-v10-m1/`), kept until C3 has scanned them. Each `.zst` here decompresses to
+the sha256 given:
+
+| record | sha256 |
+|---|---|
+| m1bf.jsonl | 28236163… |
+| m1bxf.jsonl | c9102dde… |
+| tuples.jsonl | 5937df18… |
+| m1bf-scenes.jsonl | cdabb6f1… |
+| cpf.jsonl | c0f2575c… |
+
 ## Run
 
 - **Host and settings:** palladion-cpu, `~/c1/c3-v10-m1/`, the pinned env of `~/c1/c3-v10-suspension/` (read

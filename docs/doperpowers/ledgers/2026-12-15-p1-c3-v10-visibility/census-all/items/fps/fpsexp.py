@@ -141,11 +141,11 @@ L = ["# The 30 fps caveat, sized statically (a static exposure; census.jsonl's 3
      "the 605, outside the 589 | the rest of the 793.", "",
      f"Own fps not 30: {split(not30)}.", "",
      f"**Own fps not 30 and the 30 fps record carries an event in a frame-moving class: {split(anyc)}.**", "",
-     "| class | scenes [files]: 589 \\| 605 \\| rest |", "|---|---|"]
+     "| class | 589 | 605 less the 589 | rest of the 793 |", "|---|---|---|---|"]
 for c, s in sorted(by_cls.items(), key=lambda x: -len(x[1])):
     L.append(f"| {c} | {split(s)} |")
 L += ["", f"Thin evidence (own fps not 30), counted apart: {split(anyt)}.", "",
-      "| sign | scenes [files]: 589 \\| 605 \\| rest |", "|---|---|"]
+      "| sign | 589 | 605 less the 589 | rest of the 793 |", "|---|---|---|---|"]
 for c, s in sorted(by_thin.items(), key=lambda x: -len(x[1])):
     L.append(f"| {c} | {split(s)} |")
 L += ["", "A 30 fps record cannot show a class that would fire only at 15 or 60 (its sampled leaf writes and near-misses "

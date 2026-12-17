@@ -6,8 +6,8 @@ Own fps not 30: 342 [464] | 14 [16] | 88 [118].
 
 **Own fps not 30 and the 30 fps record carries an event in a frame-moving class: 8 [12] | 0 [0] | 0 [0].**
 
-| class | scenes [files]: 589 \| 605 \| rest |
-|---|---|
+| class | 589 | 605 less the 589 | rest of the 793 |
+|---|---|---|---|
 | admission:clause-5 (reads_own_write / together_stateful) | 5 [7] | 0 [0] | 0 [0] |
 | BAKE_ANIMATED_READ | 2 [4] | 0 [0] | 0 [0] |
 | bake:live-copy | 2 [4] | 0 [0] | 0 [0] |
@@ -17,8 +17,8 @@ Own fps not 30: 342 [464] | 14 [16] | 88 [118].
 
 Thin evidence (own fps not 30), counted apart: 2 [4] | 0 [0] | 0 [0].
 
-| sign | scenes [files]: 589 \| 605 \| rest |
-|---|---|
+| sign | 589 | 605 less the 589 | rest of the 793 |
+|---|---|---|---|
 | a write seen on 2 calls or fewer | 2 [4] | 0 [0] | 0 [0] |
 
 A 30 fps record cannot show a class that would fire only at 15 or 60 (its sampled leaf writes and near-misses are not stored): every scene of own fps not 30 is exposed to that, 342 [464] | 14 [16] | 88 [118].

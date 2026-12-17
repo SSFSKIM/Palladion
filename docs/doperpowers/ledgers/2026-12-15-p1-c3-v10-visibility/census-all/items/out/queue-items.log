@@ -84,3 +84,19 @@
 2026-12-17T03:26:45Z rfpssmoke: end exit 0 load 0.06
 2026-12-17T03:26:54Z rfps: start at load 0.05
 2026-12-17T03:32:56Z rfps: end exit 0 load 5.79
+2026-12-17T03:37:26Z m1bdry3: start at load 1.05
+2026-12-17T03:37:29Z m1bdry3: end exit 0 load 1.13
+2026-12-17T03:38:28Z m1bf: start at load 1.05
+2026-12-17T03:44:53Z m1bf: end exit 0 load 4.45
+2026-12-17T03:47:06Z cpdry3: start at load 1.45
+2026-12-17T03:47:10Z cpdry3: end exit 0 load 1.49
+2026-12-17T03:47:19Z cpf: start at load 1.42
+2026-12-17T03:53:21Z cpf: end exit 0 load 6.03
+2026-12-17T03:58:19Z regen-tables: start at load 1.03
+2026-12-17T03:58:37Z regen-tables: end exit 0 load 1.25
+2026-12-17T04:00:33Z regen-tables2: start at load 1.03
+2026-12-17T04:00:53Z regen-tables2: end exit 0 load 1.38
+2026-12-17T04:01:29Z plays-by-rate: start at load 1.21
+2026-12-17T04:01:29Z plays-by-rate: end exit 0 load 1.21
+2026-12-17T04:01:46Z plays-by-rate2: start at load 1.15
+2026-12-17T04:01:46Z plays-by-rate2: end exit 0 load 1.15

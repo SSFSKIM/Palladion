@@ -6,13 +6,17 @@ lane's predicate as its code states it (bake.py:546-627, _served_play's fade_out
 
 Population: the 793 [1,032] exact-pass scenes; the baked route is P1's outcome()[3] == "bake" on the exact clock
 (m1b-routes.jsonl, from item 5's ratio.jsonl). CE traces are CE's clock at 30 fps (admit's settle()). Counts are
-measured (census mirror): distinct scenes first, files in brackets.
+measured (census mirror): distinct scenes first, files in brackets. M1B_CLOCK names the rate CE ran at when it is not 30
+(the own-fps item sets it).
 
     python3 m1b_summary.py LEAVES.jsonl READS.jsonl m1b-routes.jsonl census-verdicts.jsonl s605 s589 population.json OUT.md OUT.jsonl
     python3 m1b_summary.py --dry DRY.jsonl          (every scene taken as baked; prints each scene's decisions)"""
 import collections as C
 import json
+import os
 import sys
+
+CLOCK = os.environ.get("M1B_CLOCK", "30 fps (CE's clock)")  # the rate CE ran at, as the item set it
 
 DRY = sys.argv[1] == "--dry"
 OTHER = ("FadeToColor", "ScaleInPlace", "ShrinkToCenter", "ApplyMatrix", "ApplyPointwiseFunction", "CyclicReplace",
@@ -232,8 +236,8 @@ L = ["# M1b's per-scene rule on the owner's scenes (a run of the mirror; head c3
      "mirror of the full narrowing at that head, over the 793, split into the 589, the 605 and the rest. Each leaf's "
      "subject here (exact class, module, Manim MRO and its family's classes) is kept in m1b-scenes.jsonl, so that mirror "
      "runs offline from this record once the classes are named. Counts are measured (census mirror), distinct scenes "
-     "first, files in brackets. Clock: the route is P1's exact-clock outcome()[3]; CE ran once per scene at 30 fps (CE's "
-     "clock). Every hit is keyed by its predicate, (M) a morph or (R) a remover off the list, with the play's class and "
+     "first, files in brackets. Clock: the route is P1's exact-clock outcome()[3]; CE ran once per scene at " + CLOCK
+     + ". Every hit is keyed by its predicate, (M) a morph or (R) a remover off the list, with the play's class and "
      "line; a play's number counts the scene's waits.", "",
      f"**Population:** the 793 [1,032] exact-pass scenes, {sf(dec)} with leaf records (none missing: "
      f"{len(no_leaf) == 0}). Baked route: {r3(baked)}. Static floor: 2 [3].", "",
