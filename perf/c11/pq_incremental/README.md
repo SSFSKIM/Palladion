@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Moving stroke windows](reveal.md): generate caps at both changing
+  ends, retain exact interior joins, price both sparse and poor cases.
 - [Encoder-wide allocation check](wide.md) and [site lifetimes](sites.md):
   private M4 follow-up; include the cost outside Path32.
 - [Path32 allocation price](narrow.md): separate M4 engine pin, actual
