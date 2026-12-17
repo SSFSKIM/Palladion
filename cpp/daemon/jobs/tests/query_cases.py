@@ -200,3 +200,8 @@ if __name__ == "__main__":
     case(2, 1, read_record(2, C.World, 0, 12), "BAKE_ANIMATED_READ", selector(bindings=[base(0)]))
     case(3, 1, read_record(2, C.World, 0, 12), "BAKE_ANIMATED_READ", selector(bindings=[*mixed_inputs, base(2)]))
     run("direct")
+    # A self-framed square needs no placement, even before the marked
+    # translation publishes. An unused declaration must not change the cut.
+    for variant in ("local-declared", "local"):
+        case(1, 0, read_record(2, C.PointsBox, 0, 3, 2), 1, selector([b]))
+        run(variant)

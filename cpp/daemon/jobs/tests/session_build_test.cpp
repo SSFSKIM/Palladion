@@ -616,9 +616,9 @@ Bytes mixed_starts(bool perturb) {
   return s.wire();
 }
 
-// No Composition.reads at all: the two translations are direct
-// structural dependencies, not leaves of any expression.
-Bytes direct_world() {
+// The two translations are structural dependencies, not expression leaves.
+// In the local variants the child's placement is unpublished at frame 0.
+Bytes direct_world(std::string_view variant) {
   et::Package s(10);
   using P = S::PropertyId;
   const auto move = s.frames(2), later = s.frames(1), whole = s.frames(3);
@@ -626,7 +626,21 @@ Bytes direct_world() {
   auto parent = s.group();
   auto child = s.path(parent, et::unit_square());
   s.tween(parent, P::Translation, move, et::constant({0, 0, 0}), et::constant({10, 0, 0}));
-  s.tween(child, P::Translation, move, et::constant({2, 0, 0}), et::constant({4, 0, 0}));
+  if (variant == "direct") {
+    s.tween(child, P::Translation, move, et::constant({2, 0, 0}), et::constant({4, 0, 0}));
+  } else {
+    s.step(child, P::Translation, whole, {}, 7);
+    auto& placement = *s.track(child, P::Translation).clips[0]->content.AsStepClip();
+    placement.source = S::StepSource::Marked;
+    placement.step.reset();
+    if (variant == "local-declared") {
+      auto r = std::make_unique<S::ReadT>();
+      r->node = r->frame = child;
+      r->channel = S::ReadChannel::PointsBox;
+      r->component = 3;
+      s.pkg->composition->reads.push_back(std::move(r));
+    }
+  }
   s.tween(child, P::Scale, later, et::constant({1, 1, 1}), et::constant({2, 2, 2}));
   S::NodeKindUnion k;
   S::TrackerT tracker;
@@ -653,7 +667,7 @@ struct Script final : ev::StepCallout {
   const S::Composition* comp = nullptr;
   ir::Diagnostics diagnostics;
   ev::StepReply call(const ev::StepRequest& r, ev::StepQuery& q) override {
-    if (r.frame == 0 && comp->reads()) {
+    if (r.frame == 0 && comp->reads() && comp->reads()->size() > 1) {
       EXPECT_EQ(r.reads.size(), 3u);
       for (const auto& v : r.reads) EXPECT_EQ(v.value, v.state == ev::ReadState::Shown ? 6 : 3);
     }
@@ -672,8 +686,12 @@ struct Script final : ev::StepCallout {
       }
     }
     ev::StepReply reply;
-    for (const auto& due : r.due)
-      reply.values.push_back(due.heartbeat ? std::vector<double>{double(r.frame), 0} : std::vector<double>{0.5});
+    for (const auto& due : r.due) {
+      if (due.heartbeat) reply.values.push_back({double(r.frame), 0});
+      else if (comp->tracks()->Get(due.track)->property() == S::PropertyId::Translation)
+        reply.values.push_back({2, 0, 0});
+      else reply.values.push_back({0.5});
+    }
     return reply;
   }
 };
@@ -682,7 +700,8 @@ TEST(Session, InjectedSourceThroughTheSession) {
   const char* package = std::getenv("PLD_QUERY_PACKAGE");
   if (!package) GTEST_SKIP() << "run by pld_daemon_session_query with query_cases.py";
   const std::string variant = std::getenv("PLD_QUERY_VARIANT") ? std::getenv("PLD_QUERY_VARIANT") : "";
-  const auto input = variant == "direct" ? direct_world() : mixed_starts(variant == "perturb");
+  const auto input = variant.empty() || variant == "perturb" ? mixed_starts(variant == "perturb")
+                                                             : direct_world(variant);
   std::map<int, std::vector<std::pair<std::int64_t, Turn>>> cases;
   std::map<int, std::vector<std::string>> want;
   int group;

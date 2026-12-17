@@ -219,7 +219,7 @@ struct BuildQueries::Impl {
   std::optional<ReadInputs> inputs;
   TrailReach trails;
   std::set<std::tuple<ReadRecord, std::string, Bytes>> asked;
-  step_stage::StateScene scene, live;
+  step_stage::StateScene live;
   using Positions = std::set<Index>;
   std::map<std::tuple<Index, S::ReadChannel, S::PropertyId, Index>, Positions> sources;
   std::vector<Index> warp_frame;
@@ -278,7 +278,7 @@ struct BuildQueries::Impl {
     }
   }
 
-  Activation begin(const Leave& leave) {
+  void begin(const Leave& leave) {
     for (auto [t, c] : dirty) e.tracks[t].clips[c].memo = std::make_shared<ClipMemo>();
     dirty.clear();
     e.step_defect = {};
@@ -286,7 +286,6 @@ struct BuildQueries::Impl {
     cut.admitted.clear();
     for (Pair p : leave.starts) cut.admitted.push_back(&clip(p));
     std::sort(cut.admitted.begin(), cut.admitted.end(), std::less<>{});
-    return leave.shows ? Activation{} : Activation{e.grid.frame_start(leave.at), nullptr, leave.steps, cut.admitted};
   }
 
   void available(Pair p, std::int64_t at) const {
@@ -390,43 +389,6 @@ struct BuildQueries::Impl {
     sc.done[std::size_t(s)] = 1;
     sc.ran.push_back(Index(s));
     e.run_step(*sc.scene, std::size_t(s), sc.scene->time, activation);
-  }
-
-  double materialise(const ReadKey& r, const Leave& leave) {
-    const auto activation = begin(leave);
-    scene.reset(e, leave.at);
-    const auto& graph = e.clip_graph;
-    if (graph && !graph->steps().position.empty()) {
-      std::vector<Index> positions;
-      for (auto dep : read_dependencies(comp, r.node, r.channel, r.property, r.frame, e.children, graph->steps().unplaced))
-        positions.push_back(graph->steps().position[dep]);
-      std::sort(positions.begin(), positions.end());
-      const auto w = graph->walk_of({}, leave, {}, std::move(positions));
-      if (w) {
-        check_walk(w.get(), leave, nullptr);
-        prepare(w->needs);
-        for (Index pos : *w->steps) run(scene, pos, activation);
-      }
-    } else {
-      // Packages without Read leaves, warps, morphs or external steps keep
-      // only natural order. Their ad hoc reads have no expression edges.
-      if (r.channel == S::ReadChannel::Property) {
-        producer(r, leave);  // checks for a tie
-        run(scene, Index(step_index(r.node, EvalStep::Kind::Property, r.property)), activation);
-      } else {
-        for (const auto& src : read_sources(comp, {r.node, r.channel, r.property, r.frame})) {
-          if (src.property) {
-            const auto t = e.nodes[src.node].track[std::size_t(*src.property)];
-            if (t >= 0) require_unambiguous(Index(t), leave);
-          }
-        }
-        for (Index pos = 0; pos < e.order_of.size(); ++pos) run(scene, pos, activation);
-      }
-    }
-    if (r.channel == S::ReadChannel::Property && r.property == S::PropertyId::Geometry) return 0;
-    const auto v = e.read_value(Entry{r.node, r.channel, r.property, r.component, false, r.frame}, *scene.scene, activation);
-    if (e.step_defect.set || !std::isfinite(v)) throw Refusal{"unavailable or non-finite operand"};
-    return v;
   }
 
   Pair require_unambiguous(Index t, const Leave& leave, const Memo* reader = nullptr) const {
@@ -598,17 +560,18 @@ struct BuildQueries::Impl {
   Pin pin(Index t, const Version& v, const Leave& at) {
     const auto& tr = e.tracks[t];
     const ReadKey key{tr.node, S::ReadChannel::Property, tr.property};
-    if (v.inputs.empty()) materialise(key, at);
-    else mixed(key, {at, v.inputs, {}, t});
-    auto& sc = v.inputs.empty() ? *scene.scene : *live.scene;
+    materialise(key, {at, v.inputs, {}, t});
+    auto& sc = *live.scene;
     Pin out{at, sc.nodes[tr.node].properties[std::size_t(tr.property)], {}, {}};
     if (tr.property == S::PropertyId::Geometry) {
       if (v.clip == ~0u) {
         const auto& graph = e.clip_graph->steps();
         const auto& geometry = graph.order[graph.position[step_index(tr.node, EvalStep::Kind::Geometry)]];
-        if (!v.inputs.empty()) e.take_reads(geometry, sc, Activation{sc.time, nullptr, false, cut.admitted});
-        for (Index r : geometry.reads)
-          out.raw.emplace_back(r, v.inputs.empty() ? materialise(key_of(e.read_entries[r]), at) : sc.reads[r]);
+        e.take_reads(geometry, sc, Activation{sc.time, nullptr, false, cut.admitted});
+        for (Index r : geometry.reads) {
+          if (e.step_defect.set || !std::isfinite(sc.reads[r])) throw Refusal{"unavailable or non-finite operand"};
+          out.raw.emplace_back(r, sc.reads[r]);
+        }
         return out;
       }
       const auto& c = tr.clips[v.clip];
@@ -619,7 +582,7 @@ struct BuildQueries::Impl {
   }
 
   bool bound(Scope& scope, Walk& walk, Index t, const Memo* reader) {
-    if (t == scope.root || (reader && reader->track == t)) return false;
+    if (scope.versions.empty() || t == scope.root || (reader && reader->track == t)) return false;
     const auto& clips = e.tracks[t].clips;
     const auto time = e.grid.frame_start(walk.at.at);
     const auto it = scope.versions.find(t);
@@ -798,7 +761,8 @@ struct BuildQueries::Impl {
     return activation;
   }
 
-  double mixed(const ReadKey& root, Scope scope) {
+  // Uniform cuts and pins use the same frame-relative sources as mixed cuts.
+  double materialise(const ReadKey& root, Scope scope) {
     Walk outer{scope.at, {}, {}, {}};
     Positions pending = dependencies(root);
     if (root.property == S::PropertyId::Geometry && producer(root, scope.at) == kBase) {
@@ -843,7 +807,7 @@ struct BuildQueries::Impl {
       todo.push_back({m, true});
       push(it->second.needs);
     }
-    canonical(scope);
+    if (!scope.versions.empty()) canonical(scope);
     // Nested Recorded materialisations have all returned. Reuse the
     // workspace for this scope, executing each memo's own dependency plan.
     begin(scope.at);
@@ -860,7 +824,7 @@ struct BuildQueries::Impl {
     if (root.channel == S::ReadChannel::Property && root.property == S::PropertyId::Geometry) return 0;
     const auto value = e.read_value({root.node, root.channel, root.property, root.component, false, root.frame},
                                     *live.scene, activation);
-    if (!std::isfinite(value) || e.step_defect.set) throw Refusal{"unavailable or non-finite mixed operand"};
+    if (!std::isfinite(value) || e.step_defect.set) throw Refusal{"unavailable or non-finite operand"};
     return value;
   }
 
@@ -894,10 +858,10 @@ struct BuildQueries::Impl {
     }
     if (!asked.emplace(encode_read(r), tag, std::move(bytes)).second)
       throw Refusal{"identical query twice in one call", &ir::code("STEP_REPLY_INVALID")};
-    if (selector && !s.versions.empty()) return mixed(r, {{k, false, false, false, s.starts}, s.versions, {}});
     if (tag == "shown_before" && k == 0) throw Refusal{"no frame before 0", &ir::code("STEP_EXTERNAL_REFUSED")};
-    return materialise(r, {k - (tag == "shown_before"), tag == "left", false,
-                           tag == "shown" || tag == "shown_before", s.starts});
+    const Leave at{k - (tag == "shown_before"), tag == "left", false,
+                   tag == "shown" || tag == "shown_before", s.starts};
+    return materialise(r, {at, s.versions, {}});
   }
 };
 
