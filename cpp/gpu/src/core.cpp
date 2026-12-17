@@ -367,6 +367,12 @@ class ProductImpl;
 class SurfaceImpl;
 class RangeImpl;
 class BudgetImpl;
+// A maker's entry (needplan::enter) and where it is charged: the budget whose chain it is charged along, and whether it
+// places or admits in that root's frame pool (the stall's scopes, DeviceImpl::outsideThing).
+struct MakerEntry : needplan::Entry {
+    BudgetImpl* on = nullptr;
+    bool pool = false;
+};
 
 // A chunk the frame pool has to make before a call can go on: made outside the device's lock (NX3), then the call is
 // retried and takes it.
@@ -813,10 +819,18 @@ public:
         holding_ += uint64_t(delta);
         for (BudgetImpl* b = this; b; b = b->parent_) b->subtreeHolding_ += uint64_t(delta);
     }
-    // Readback holds alive on frames under this budget (a stall's outside holders, by scope). Under the lock.
+    // Readback holds alive on frames under this budget, and makers charged along a chain through it (`poolMakers`, a
+    // root's: those placing or admitting in its frame pool): a stall's outside things, by scope. Under the lock.
     uint64_t subtreeHolds() const { return subtreeHolds_; }
     void holdsChangedLocked(int64_t delta) {
         for (BudgetImpl* b = this; b; b = b->parent_) b->subtreeHolds_ += uint64_t(delta);
+    }
+    uint64_t subtreeMakers() const { return subtreeMakers_; }
+    uint64_t poolMakers() const { return poolMakers_; }
+    void makersChangedLocked(int64_t delta, bool pool) {
+        BudgetImpl* top = this;
+        for (BudgetImpl* b = this; b; b = b->parent_) b->subtreeMakers_ += uint64_t(delta), top = b;
+        if (pool) top->poolMakers_ += uint64_t(delta);
     }
     FramePool pool;  // a root's: the memory of the frames admitted under it
 
@@ -828,7 +842,7 @@ private:
     uint64_t lim() const { return limit_.load(std::memory_order_relaxed); }
     BudgetImpl* parent_;
     uint64_t used_ = 0;
-    uint64_t holding_ = 0, subtreeHolding_ = 0, subtreeHolds_ = 0;
+    uint64_t holding_ = 0, subtreeHolding_ = 0, subtreeHolds_ = 0, subtreeMakers_ = 0, poolMakers_ = 0;
     std::vector<std::unique_ptr<BudgetImpl>> children_;
     // A root's marked changes (gpu.h, "Room"): every credit, and every other change a room ticket may wait on (a
     // reservation released, a chunk going idle, a free completed, device memory released, a lowered limit, a surface
@@ -1159,6 +1173,7 @@ public:
     // came). `waitRec_`: what its refusal met and sampled; `waitNeed_`: the credit its chain refused.
     bool roomWaiting_ = false;
     bool deficitWaiting_ = false;  // on a frame-local deficit: its caller's grow answers it, as a growth waiter's does
+    uint64_t deficitNeed_ = 0;     // that deficit: the growth its placement needs
     bool told_ = false;
     RoomSample waitRec_;
     uint64_t waitNeed_ = 0;
@@ -1737,8 +1752,15 @@ public:
     // Gate ticket), its entry, and its exit in the one hold that also rolls back, retires its speculative bytes (`spec`),
     // builds its answer and detaches the callbacks.
     bool gateAvailable() const { return needplan::gateAvailable(pressureState_); }
-    needplan::Entry enterMaker() { return needplan::enter(pressureState_); }
-    void leaveMaker(const needplan::Entry& e, needplan::Exit x, uint64_t spec) {
+    MakerEntry enterMaker(BudgetImpl* on, bool pool) {
+        MakerEntry m;
+        static_cast<needplan::Entry&>(m) = needplan::enter(pressureState_);
+        m.on = on, m.pool = pool;
+        if (on) on->makersChangedLocked(1, pool);
+        return m;
+    }
+    void leaveMaker(const MakerEntry& e, needplan::Exit x, uint64_t spec) {
+        if (e.on) e.on->makersChangedLocked(-1, e.pool);
         needplan::leave(pressureState_, e, x, spec, gateWaiters_ != 0);
         m_.changed();
     }
@@ -1934,7 +1956,7 @@ public:
     // built in the exit hold, after the call has left.
     struct Call {
         bool entered = false;
-        needplan::Entry entry;
+        MakerEntry entry;
         AtCommit at;
         Growth pending;  // a Fresh reservation not yet taken by makeChunk: given back at an exceptional exit
         enum class Met : uint8_t { None, Device, Cut } met = Met::None;
@@ -2056,7 +2078,7 @@ public:
     struct Took {
         AllocFail fail = AllocFail::None;
         bool ownMaker = false;
-        needplan::Entry entry;
+        MakerEntry entry;
         AtCommit at;
         FrameImpl* frame = nullptr;  // in: the placement's frame, the lineage's record
     };
@@ -2097,7 +2119,7 @@ public:
         uint64_t growing = 0;       // of its fresh parts, those not yet made (counted in the pool's `growing`)
         bool undone = false;        // rolled back (rollBackCommit)
         bool maker = false;         // entered as a maker (fresh parts), not yet left
-        needplan::Entry entry;      // its entry
+        MakerEntry entry;           // its entry
         AtCommit at;                // sampled at the commit (a Device ticket's)
         uint64_t marks = 0;         // its root's marks at the commit (a limit cut's undo waits on them: the cut moved them)
     };
@@ -2478,7 +2500,7 @@ void DeviceImpl::startWaiting(FrameImpl& f, const Refusal& r, bool deficit) {
     const RoomTicket& t = r.ticket();
     f.waitRec_ = {TA::token(t), static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t))), TA::bytes(t),
                   TA::frameGen(t)};
-    f.waitNeed_ = TA::bytes(t) > f.reserved_ ? TA::bytes(t) - f.reserved_ : 0;
+    f.waitNeed_ = deficit ? f.deficitNeed_ : TA::bytes(t) > f.reserved_ ? TA::bytes(t) - f.reserved_ : 0;
     f.told_ = false;
     setRoomWaiting(f, true);
     f.deficitWaiting_ = deficit;
@@ -2499,12 +2521,17 @@ std::vector<DeviceImpl::WaitingFrame> DeviceImpl::waitingFrames() const {
         if (f->waiting) {  // a registered growth
             w.growth = true;
             nodes(f->waitBytes);
-            // Refused nowhere now and not yet served: behind an older growth on its chain (growths first), its room
-            // charged through its own budget.
-            if (w.obstacles.empty()) w.obstacles.push_back({K::Node, f->budget_});
-        } else if (f->deficitWaiting_) {  // its caller's grow answers it, charged through its own budget first
+            // Refused nowhere now and not served by this pass's serveGrowths: behind an older growth on its chain
+            // (growths first, none overtakes an older one it shares a chain with), whose obstacles are its own.
+            if (w.obstacles.empty())
+                for (const auto& [gs, g] : waiting_) {
+                    if (g->seq_ >= f->seq_ || !g->budget_->sharesChain(f->budget_)) continue;
+                    for (const BudgetImpl* b = g->budget_; b; b = b->parent())
+                        if (b->usedLocked() + g->waitBytes > b->limit()) w.obstacles.push_back({K::Node, b});
+                }
+        } else if (f->deficitWaiting_) {  // its caller's grow answers it: stuck only where that grow would not fit now
             w.growth = true;
-            w.obstacles.push_back({K::Node, f->budget_});
+            nodes(f->waitNeed_);
         } else {
             const RoomSample& r = f->waitRec_;
             // Room came back for it and its wake is not yet delivered (no waiter registered): not waiting. A frame told
@@ -2540,20 +2567,21 @@ uint64_t DeviceImpl::holdingIn(const StallObstacle& o) const {
 }
 
 bool DeviceImpl::outsideThing(const StallObstacle& o) const {
-    // Makers and frees in progress are counted device-wide (no scope is recorded for them): a stall they hide is judged
-    // by the pass their end runs.
-    if (pressureState_.makers || freesInProgress_) return true;
-    if (o.kind == StallObstacle::Kind::Device) {
-        if (!retired_.empty() || !spare_.empty() || readbackHolds_) return true;
-        for (const BudgetImpl* r : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
-            if (r->pool.idle.size()) return true;  // idle memory the pressure step retires first
-        return false;
+    // By scope (the model's obstacle table, beside kGateReads): a free in progress gives memory, never credit; a maker
+    // is charged along its chain and, placing or admitting, takes its root's pool; idle memory is the pool's and the
+    // device's; a readback hold is its frame's chain's.
+    switch (o.kind) {
+        case StallObstacle::Kind::Node: return o.b->subtreeMakers() || o.b->subtreeHolds();
+        case StallObstacle::Kind::Pool:
+            return o.b->poolMakers() || o.b->pool.retiring || o.b->pool.idle.size() || o.b->subtreeHolds();
+        case StallObstacle::Kind::Device:
+            if (pressureState_.makers || freesInProgress_ || !retired_.empty() || !spare_.empty() || readbackHolds_)
+                return true;
+            for (const BudgetImpl* r : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
+                if (r->pool.idle.size()) return true;  // idle memory the pressure step retires first
+            return false;
     }
-    const BudgetImpl* root = o.b->root();
-    for (const Retired& r : retired_)
-        if (r.pool == root) return true;
-    if (o.kind == StallObstacle::Kind::Pool && root->pool.idle.size()) return true;  // a batch may retire it
-    return o.b->subtreeHolds() != 0;
+    return true;
 }
 
 std::vector<DeviceImpl::StallGroup> DeviceImpl::stalledGroups(const std::vector<WaitingFrame>& ws) const {
@@ -2855,6 +2883,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
         }
         why = "the frame has " + std::to_string(reserved_ - used_) + " bytes free and needs " + std::to_string(size) +
               " (grow it: Frame::grow)";
+        deficitNeed_ = used_ + size - reserved_;  // what its caller's grow asks its chain for (a stall's obstacle)
         return failed(AllocFail::Reservation, dev_->frameWait(*this));
     }
     auto b = std::make_unique<Block>();
@@ -3502,7 +3531,7 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
     // began producing it) is read again before the new memory is published.
     uint64_t now = 0;
     bool wasHeld = false;
-    needplan::Entry entry;
+    MakerEntry entry;
     DeviceImpl::AtCommit at;
     DeviceImpl::LineageScope lineage(retryOf, DeviceImpl::shapeMix(DeviceImpl::shapeMix(
                                                   DeviceImpl::shapeMix(9, reinterpret_cast<uintptr_t>(this)), i), alignUp(bytes)));
@@ -3539,7 +3568,7 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
         }
         budget_->charge(now);  // reserved; the old generation's charge goes with it (OwnedAlloc)
         resizing_ = true;
-        entry = dev_->enterMaker(), at = dev_->atCommit(budget_);
+        entry = dev_->enterMaker(budget_, false), at = dev_->atCommit(budget_);
     }
     // An exceptional exit leaves as a refusal does: the reservation back (the root marked), the maker gone.
     // What it made goes to its free, speculative (a throw after the make: the publication's own allocation).
@@ -3547,7 +3576,7 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
     struct Guard {
         ProductImpl* p;
         uint64_t now;
-        const needplan::Entry& e;
+        const MakerEntry& e;
         Allocation& made;
         bool done = false;
         ~Guard() {
@@ -4755,7 +4784,9 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
             }
             if (!inSpan && took.frame && pressureState_.gated) frameEntered(*took.frame, key);
             if (need && call) {
-                if (!inSpan) call->entered = true, call->entry = enterMaker(), call->at = atCommit(root);
+                if (!inSpan)
+                    call->entered = true, call->entry = enterMaker(took.frame ? took.frame->budget_ : root, true),
+                    call->at = atCommit(root);
                 p.held += size;  // counted from now: no other call takes the room while this one is made
                 ++p.growing;
                 *need = {root, kind, size, root->marksLocked()};
@@ -4764,7 +4795,9 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
             }
             // The in-lock fallback (another call took this one's made chunks each time): a maker whose entry and exit
             // are this hold, or, within the call's maker span, part of it.
-            if (!inSpan) took.ownMaker = true, took.entry = enterMaker(), took.at = atCommit(root);
+            if (!inSpan)
+                took.ownMaker = true, took.entry = enterMaker(took.frame ? took.frame->budget_ : root, true),
+                took.at = atCommit(root);
             parkAt(ParkPoint::Growth);
             const bool ok = alloc(kind, size, out);  // refused: pressure is marked
             if (ok) p.held += size, ++p.chunks, ++p.made, p.textureMade += kind == MemKind::Textures;
@@ -5523,7 +5556,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         out.frame = finishCommit(c);  // nothing to make: served under this hold
         return out;
     }
-    c.maker = true, c.entry = enterMaker(), c.at = atCommit(b);  // a maker from this hold to its exit
+    c.maker = true, c.entry = enterMaker(b, true), c.at = atCommit(b);  // a maker from this hold to its exit
     return out;
 }
 
@@ -6707,7 +6740,7 @@ struct DeviceImpl::CreationGuard {
     DeviceImpl* d;
     BudgetImpl* b;
     uint64_t charge;
-    needplan::Entry entry;
+    MakerEntry entry;
     std::vector<Allocation>* made = nullptr;
     bool active = false;
     ~CreationGuard() {
@@ -6771,7 +6804,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
             return refuse(std::move(why), a);
         }
         b->charge(size);  // a reservation: made outside the lock, then kept (the range's charge) or rolled back
-        guard.b = b, guard.entry = enterMaker(), guard.active = true;
+        guard.b = b, guard.entry = enterMaker(b, false), guard.active = true;
         at = atCommit(b);
     }
     Allocation a;
@@ -6835,7 +6868,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
             return refuse(std::move(why), a);
         }
         b->charge(size);  // a reservation: made outside the lock, then kept (the range's charge) or rolled back
-        guard.b = b, guard.entry = enterMaker(), guard.active = true;
+        guard.b = b, guard.entry = enterMaker(b, false), guard.active = true;
         at = atCommit(b);
     }
     Allocation a;
@@ -6915,7 +6948,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
         }
         resident_->charge(charge);  // a reservation: made outside the lock, then kept or rolled back
         s->charged = charge;
-        guard.charge = charge, guard.entry = enterMaker(), guard.active = true;
+        guard.charge = charge, guard.entry = enterMaker(resident_.get(), false), guard.active = true;
         at = atCommit(resident_.get());
     }
     // A size the pool has none of idle: made outside the lock, and the pool's from now.
@@ -7015,7 +7048,7 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
         lineage.at(b);
         p = std::make_shared<ProductImpl>(this, b ? b : derived_.get(), std::move(comps), std::move(label));
         if (!reserveProduct(*p, b, budget, total)) return p;
-        guard.b = b, guard.charge = total, guard.entry = enterMaker(), guard.active = true;
+        guard.b = b, guard.charge = total, guard.entry = enterMaker(b, false), guard.active = true;
         at = atCommit(b);
     }
     for (const ComponentDesc& c : p->comps_) {
@@ -7119,7 +7152,7 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
             return out;
         }
         sb->charge(total);  // a reservation: made outside the lock, then kept or rolled back
-        guard.entry = enterMaker(), guard.active = true;
+        guard.entry = enterMaker(surface_.get(), false), guard.active = true;
         at = atCommit(sb);
     }
     for (const PlaneDesc& p : planes) {
