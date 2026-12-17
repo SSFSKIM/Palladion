@@ -167,8 +167,11 @@ static void query(const Source& s,const Planar& mesh,const Directions& atlas,Aff
     if(l.a.y==l.b.y) {++horizontal;continue;}
     int lo=m.ceiling(p,l,mesh.get(arc.lo)),hi=m.ceiling(p,l,mesh.get(arc.hi));
     if(lo>hi) swap(lo,hi);
-    if(lo==hi || hi<=0 || lo>=h*Q*m.den) {++absent;continue;}
-    starts[max(0,down(lo,Q*m.den))].push_back({i,lo,hi});++binned;
+    // Clip the query support, not the carrier equation. In particular,
+    // all entries must retire by the last visible row even after rotation.
+    lo=max(lo,0);hi=min(hi,h*Q*m.den);
+    if(lo>=hi) {++absent;continue;}
+    starts[down(lo,Q*m.den)].push_back({i,lo,hi});++binned;
   }
   for(auto& v:starts) binCapacity+=sizeof(Target)*v.capacity();
   vector<Target> active;
