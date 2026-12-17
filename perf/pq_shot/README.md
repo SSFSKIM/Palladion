@@ -35,6 +35,9 @@ for the same reuse:
   [Box integration](box.md) evaluates continuous spatial coverage
   from the same boundaries; equal point colours don't prove
   uniform coverage. Linked row bins preserve accumulation order.
+  [Rigid horizontal exposure](rigid.md) merges the shifted boundary
+  knots, then integrates the decoded response of each quadratic.
+  Query cost depends on the number of motion legs, not travel length.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
