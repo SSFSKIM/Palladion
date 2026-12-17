@@ -264,3 +264,39 @@ def test_no_cut_where_none_is_defined() -> None:
     assert flat.manim_dash_cut() is None
     many = G.DashedVMobject(G.Line(), num_dashes=(1 << 20) + 1)  # past the engine's limit, not expanded
     assert many.manim_dash_cut() is None
+
+
+def test_a_plot_is_dashed_by_manims_control_points_and_one_that_varies_is_refused_by_name() -> None:
+    """`DashedVMobject(ax.plot(...))`, `DashedVMobject(FunctionGraph(...))`: Manim cuts the dashes
+    from the plot's control points (`get_subcurve` of them), so the dashed shape holds those
+    points and the plot's style, and builds. A plot that reads a value that varies has no points
+    to cut: refused by name, and the form it names (the value as a number) builds."""
+    from palladion import Axes, DashedVMobject, FunctionGraph, ValueTracker
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.animation import Create
+    from palladion.timeline import Scene, Sequential
+
+    ax = Axes(x_range=(0, 4, 1), y_range=(0, 2, 1))
+    plot = ax.plot(lambda x: np.sqrt(x), x_range=(0, 4), color="#FFD43B")
+    dashed = DashedVMobject(plot, num_dashes=260)
+    assert np.array_equal(dashed.points, plot.points)
+    assert dashed.node.dash.count == 260 and dashed.get_stroke_color() == plot.get_stroke_color()
+    graph = DashedVMobject(FunctionGraph(lambda x: x * x, x_range=(-1, 1)), num_dashes=12)
+    assert len(graph.get_dash_pieces()) == 12
+    s = Scene(fps=30)
+    s.add(ax, dashed, graph)
+    s.timeline = Sequential(Create(dashed))
+    s.to_wire()
+
+    t = ValueTracker(1.0)
+    moving = ax.plot(lambda x: t.get_value() * np.sqrt(x), x_range=(0, 4))
+    with pytest.raises(DiagnosticError, match=r"MANIM_FORM_UNSUPPORTED.*DashedVMobject\(ax\.plot\(lambda x: f\(x, v\)\)\)") \
+            as info:
+        DashedVMobject(moving)
+    assert info.value.line is not None
+    v = t.base  # the remedy as worded: the value as a number where the dashes are made
+    ax2 = Axes(x_range=(0, 4, 1), y_range=(0, 2, 1))  # a shape is on one scene
+    fixed = DashedVMobject(ax2.plot(lambda x: v * np.sqrt(x), x_range=(0, 4)))
+    s2 = Scene(fps=30)
+    s2.add(ax2, fixed)
+    s2.to_wire()

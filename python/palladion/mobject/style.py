@@ -166,13 +166,23 @@ class StyleMixin:
             call.set_paint(self, name, value)
         elif self._paints():
             apply_style(self.node, **{name: value})
+            self._paint_written([name])
         elif self._material():
             self._set_material(name, value)
+            self._paint_written(["opacity"] if name == "fill_opacity" else [])
         elif self.node is not None and not self._owns_members():
             raise NotImplementedError(f"{type(self).__name__}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")
         else:
             self._style[name] = value
+
+    def _paint_written(self, props) -> None:
+        """Tells `edits` that this setter wrote `props` of the node's paint, where an item names
+        this handle (its edit is named at its own line, so the node's change is not named again)."""
+        if props and self.__dict__.get("_named") and "_real" not in self.__dict__:
+            from .edits import paint_written
+
+            paint_written(self.node, props)
 
     def _set_material(self, name: str, value) -> None:
         node = self.node
