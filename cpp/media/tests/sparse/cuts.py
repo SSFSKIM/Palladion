@@ -36,25 +36,26 @@ def cuts(name, rows):
         dominated = sum(1 << (j - i - 1) for i, old in history.items() if hint[:len(old)] == old)
         check(dominated == int(row["dominated"]), "incorrect prefix mask")
         used = back if row["reason"] == "proved" else 0
-        yield base, len(part), back, used, row["slots"], dominated, holds
+        same = int(base > 0 and row["shape"] == rows[base - 1]["shape"])
+        yield base, len(part), back, used, row["slots"], dominated, holds, same
         # Retire only after this part, even if the current donor is dominated.
         live = {i: sig for i, sig in live.items()
                 if j - i < 4 and not dominated & (1 << (j - i - 1))}
         history.pop(j - 4, None)
         history[j] = live[j] = hint
-    print(name, "live prior parts at opening", dict(sorted(occupancy.items())))
+    print(name, "live prior parts at opening", dict(sorted(occupancy.items())), file=sys.stderr)
 
 
 def main(folder, video):
     report(folder, video)
+    print("schedule begin")
+    print("shot,start,length,proposed,used,slots,dominated,holds,same")
     for name in ("physics", "illustration", "recap"):
         with (folder / (name + ".csv")).open() as f:
             rows = list(csv.DictReader(f))
-        print(name + " begin")
-        print("start,length,proposed,used,slots,dominated,holds")
         for cut in cuts(name, rows):
-            print(*cut, sep=",")
-        print(name + " end")
+            print(name, *cut, sep=",")
+    print("schedule end")
 
 
 if __name__ == "__main__":

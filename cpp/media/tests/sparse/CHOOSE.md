@@ -82,3 +82,30 @@ proof. No packet may be copied merely on the score. Next connect the
 proved distance (zero on full fallback) to the bounded transport;
 include the cost of four sets of compressed buffers. Retain the
 one-part control for a direct test of that tradeoff.
+
+## Online retention
+
+Use `cuts.py "$out" "$video"` after the three automatic runs. After the shot name the
+first two columns are zero-based opening frame and length. Proposed
+and used distances count **parts**, not frames: zero proposed only on
+the first part, zero used for every full fallback. Slots is 225 for
+full, 0 for clean. Bit d−1 of dominated refers to the part d back,
+including expired-at-end d=4. Holds bit k compares phase k's digest to
+the immediately preceding frame, even across part boundaries. Same
+compares the current exact ordered slot list to the preceding part's,
+not merely its width. For a hold at phase zero, still charge the full
+current cells unless same is set. Later phases always have the same
+shape within the part.
+
+The scoring loop already has the exact comparison count that matters:
+if the number of matching ordinals equals the old signature length,
+the entire old hint is a prefix of the new one. Every future comparison
+must then score the newer candidate at least as highly, it wins ties,
+and it expires later. This holds even when that newer candidate's
+proof fails: there is no second attempt. Retire the older packet set
+**after** this cut, not before: it can still supply the current cut.
+The audit reconstructs these masks from raw hints, and re-scores at
+each opening with only the retained sources. Digest equality is used
+for hint selection and retention only, never to omit the damage proof.
+The same-shape bit is for this route only: selecting a different sparse
+donor needs new ordinals. These counts do not measure live packet bytes.
