@@ -176,6 +176,45 @@ layout and needs new visibility queries; it is not an ordinary MSAA pass.
   per pixel (6 bits each in principle, ints here) plus routing state.
   I would not pay that price as a general replacement.
 
+## What survives the W3d orbit?
+
+[Mesh control](mesh.h), [measurements](mesh.txt): frames 0–95 at 320×180
+with the authored W3d materials, camera and motion, all mesh layers and the
+AgX film from the [glint study](../cones/README.md). The first six sites
+come from earlier contrast or silhouette probes; the last two are additional
+controls. Apply three vertical sections of the static H stems separately
+at each site, plus no overlay. These are local overlays at the pixel under
+test, not a single label covering all eight sites simultaneously.
+
+Stock and joint **agree on the sampled full alphas** here. Independent
+direct intersections use 610 shifted spatial points × 32 temporal midpoints,
+normalize each stem's exposed points per time, and use exact ink area.
+Changing to 233 points or 16 times moves reference RGB RMS by at most
+.059 or .013 respectively; corresponding peak changes reach .78 and .40.
+Compare RMS and sustained changes, not fine differences in individual peaks.
+The run counts are not necessarily view invocations (zero scene weight).
+
+Each pair below gives RMS / adjacent signed error RMS over the 768
+pixel-frames. `rank` sorts point labels by x **only for run comparison**;
+the actual pose weights and radiance are untouched. Like `field`, this
+is a diagnostic alternative, not an allowed implementation shortcut.
+
+- No overlay: stock 6.24 / 3.88 → joint 1.53 / 1.48; all keys agree.
+- 75.5% ink: stock 1.61 / 1.66, active 1.42 / 1.21, field and rank
+  1.24 / 1.10. Exactly one lane is exposed at every step. Its native
+  bit changes (4,2,2,4,2,4,4,2), so the current key gives **six runs**
+  where the other two give one. Active vs field differs by up to 11.12.
+  In the separate permutation witness with spatially uniform radiance
+  changing over time, simply changing lane names costs 47.59 codes.
+- 69.5% ink: stock 2.07 / 2.06, active 1.70 / 1.30, rank 1.58 / 1.25,
+  field 1.35 / .95. The actual exposed count changes. Rank reduces seven
+  runs to four, not one. The field does not always reduce flicker:
+  at (217,61), adjacent RMS increases from 1.56 active to 1.70 field.
+- 10.5% ink: stock 5.76 / 3.35, active 1.67 / 1.50, rank 1.67 / 1.46,
+  field 1.61 / 1.46. The field gives a worse peak (22.34 vs active
+  19.59). Comparing identical active rays directly between the two
+  exposure rules gives a 14.41-code maximum difference.
+
 ## Replay and output names
 
 Use the pinned sources in an admitted Linux CPU checkout. From the root
@@ -198,3 +237,6 @@ including the unchanged Tier 0 pattern generator and has no engine target.
 - `conditional.txt` (06a7d0262): `check conditional`, active versus
   field, sample reassignment and whole-run normalization. See
   [classes.h](classes.h) and [conditional.h](conditional.h).
+- `mesh.txt` (1d8857c67): `check mesh`. Per-site pairs and run counts
+  follow the summary mode order. `exposed` uses bit 1 for a clear point,
+  opposite the ink membership bits in the comb study.
