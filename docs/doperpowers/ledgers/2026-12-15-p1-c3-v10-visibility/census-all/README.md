@@ -514,6 +514,15 @@ writer are counted apart.
   play, frame and channels of each pair, not the member's id, so whether a member was made during the play is not
   recorded.
 
+### The 605 and 589 lists (`items/lists/`)
+
+The per-scene lists behind 605 [801] and 589 [783], one line per scene (`{"scene": "video|file|Scene", "files": n}`,
+sorted), by `mklists.py`: the 793 [1,032] (census-verdicts.jsonl, exact == builds), less item 5's run-time mirror
+refusals (ratio_summary.py's DECIDED on each scene's ratio line, P1's outcome() on its admit line), then less
+refuse_lagged_glyphs (ratio_summary.lag_refused), the same logic the summaries use, loaded from them by AST. The totals
+are asserted. `s605.jsonl` 605 lines, sha256 bb20e2c368f8cd7981c41ef6095a356c02609d4191bef75c65d56a6bbb8e36db;
+`s589.jsonl` 589 lines, sha256 1f499979a45d8046885c7b2be079a887238a499b5dd2097d0b5442cb9a158477.
+
 ## Run
 
 - **Host and settings:** palladion-cpu, `~/c1/c3-v10-m1/`, the pinned env of `~/c1/c3-v10-suspension/` (read
