@@ -1,0 +1,19 @@
+shutter mass=0.055555556,0.055555556 exact=0.055555556
+duration=0.5 centre=0.140625 radius=0.0078125 xy=37,8 mass=0.03125 gap=66.548945 lowerBound=33.274473 factorAbs=0.29369683
+left=8 distinct=1 changed=0 denseSpaceError=66.548945
+left=16 distinct=1 changed=0 denseSpaceError=66.548945
+left=32 distinct=2 changed=1 denseSpaceError=6.9273455
+left=64 distinct=2 changed=1 denseSpaceError=18.433119
+left=128 distinct=4 changed=3 denseSpaceError=4.2918474
+duration=1 centre=0.140625 radius=0.0078125 xy=37,8 mass=0.015625 gap=42.679401 lowerBound=21.339701 factorAbs=0.22599611
+left=8 distinct=1 changed=0 denseSpaceError=42.679401
+left=16 distinct=1 changed=0 denseSpaceError=42.679401
+left=32 distinct=1 changed=0 denseSpaceError=42.679401
+left=64 distinct=2 changed=1 denseSpaceError=5.4364254
+left=128 distinct=2 changed=1 denseSpaceError=13.565339
+duration=1 centre=0.28125 radius=0.015625 xy=37,8 mass=0.03125 gap=66.548945 lowerBound=33.274473 factorAbs=0.29369683
+left=8 distinct=1 changed=0 denseSpaceError=66.548945
+left=16 distinct=1 changed=0 denseSpaceError=66.548945
+left=32 distinct=2 changed=1 denseSpaceError=6.9273455
+left=64 distinct=2 changed=1 denseSpaceError=18.433119
+left=128 distinct=3 changed=3 denseSpaceError=4.2918474
