@@ -7,7 +7,9 @@ export TMPDIR="$PALLADION_RUNTIME_DIR"
 guard() {
   cat /proc/loadavg
   df -Pk .
-  awk '$1>=12{exit 75}' /proc/loadavg
+  awk 'NR==1 && $1<28 { ok=1 } END { if(!ok) exit 75 }' /proc/loadavg
+  awk '$1=="MemAvailable:" { print; ok=($2>=8388608 && $3=="kB") }
+       END { if(!ok) exit 75 }' /proc/meminfo
   df -Pk . | awk 'NR==2 && $4<2097152{exit 75}'
 }
 guard
