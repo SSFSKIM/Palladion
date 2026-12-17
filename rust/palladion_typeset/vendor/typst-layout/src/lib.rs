@@ -37,8 +37,9 @@ pub static TEX_GLYPH_BOX: std::sync::OnceLock<TexGlyphBox> = std::sync::OnceLock
 
 /// Palladion: a glyph drawn as one Computer Modern character, as TeX sets that character:
 /// its TFM width, italic correction, height and depth, where its reference point sits in
-/// the glyph, and its skew (its kern with its font's skew character, by which TeX moves an
-/// accent over it, tex.web §741), all in the glyph's em, y up.
+/// the glyph, its skew (its kern with its font's skew character, by which TeX moves an
+/// accent over it, tex.web §741), and its font's x-height (σ5, where the library holds the
+/// font's parameters), all in the glyph's em, y up.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TexChar {
     pub width: f64,
@@ -48,6 +49,7 @@ pub struct TexChar {
     pub dx: f64,
     pub dy: f64,
     pub skew: f64,
+    pub x_height: Option<f64>,
 }
 
 /// Palladion: the character a glyph is drawn as, None for a glyph drawn otherwise (the

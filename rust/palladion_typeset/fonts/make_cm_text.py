@@ -2,7 +2,8 @@
 the Computer Modern fonts LaTeX's OT1 encoding loads for text, byte for byte as TeX Live
 ships them, and cm-text-outlines.bin, every character of those fonts as dvisvgm draws it.
 cm-tfm.bin also holds the TFM files of the math fonts whose metrics the math layout reads
-(MATH_FONTS: an accent's skew, from a character's kern with the font's skew character).
+(MATH_FONTS: an accent's skew, from a character's kern with the font's skew character, and
+the x-height of an accent's font).
 
 usage: make_cm_text.py [--check]
 
@@ -19,7 +20,8 @@ each path dvisvgm writes with the table's, point for point.
 The fonts are those LaTeX's ot1cmr.fd and ot1cmtt.fd name at the 10pt class's sizes (5 to
 24.88pt): cmr, cmbx, cmti, cmbxti, cmsl, cmbxsl, cmcsc and cmtt at their design sizes. The
 math fonts (TFM files alone, their outlines being cm-outlines.bin's) are the letters and
-symbol fonts fontmath.ltx, amsmath and \boldsymbol load at 5, 7 and 10 pt, and cmex.
+symbol fonts fontmath.ltx, amsmath and \boldsymbol load at 5, 7 and 10 pt, cmex, and msbm
+(whose wide accents amsfonts.sty takes).
 
 Needs fontTools and freetype-py, and TeX Live's kpsewhich (latex and dvisvgm for --check).
 The output is reproducible.
@@ -44,7 +46,7 @@ FONTS = (
     "cmtt8", "cmtt9", "cmtt10", "cmtt12",
 )
 MATH_FONTS = ("cmmi5", "cmmi7", "cmmi10", "cmmib5", "cmmib7", "cmmib10", "cmsy5", "cmsy7", "cmsy10",
-              "cmbsy5", "cmbsy7", "cmbsy10", "cmex7", "cmex10")
+              "cmbsy5", "cmbsy7", "cmbsy10", "cmex7", "cmex10", "msbm5", "msbm7", "msbm10")
 TFM_MAGIC = b"PLDTFM\x00\x01"
 OUTLINE_MAGIC = b"PLDCMT\x00\x01"
 

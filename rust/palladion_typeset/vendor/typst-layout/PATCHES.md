@@ -54,7 +54,7 @@ marked `Palladion:` in the source.
   height less its depth, back 10 mu), where Typst added the index's depth and kept the
   sign from hanging left. An accent (rule 12) drawn as a Computer Modern character is
   centred by boxes and moved by the base's skew (tex.web §741), and its box sits on the
-  base's TeX height less min(h, x-height); Typst centred the faces' attachment points
+  base's TeX height less min(h, x-height), the accent font's x-height (`TexChar`); Typst centred the faces' attachment points
   and set it by ink and AccentBaseHeight. An overline (rule 9) sets its rule 3θ above
   the base's TeX height, an underline (rule 10) 3θ below its TeX depth, across the
   base's whole width, θ being the style's; Typst read the ink and the MATH table and cut

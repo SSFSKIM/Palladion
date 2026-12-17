@@ -8,9 +8,10 @@ corrections, ligature and kern programs and parameters, scaled as TeX scales the
 (src/tfm.rs), and draws each character with its own Type 1 outline.
 
 The bundle also holds the TFM files of the math fonts LaTeX loads at 5, 7 and 10 pt
-(cmmi, cmmib, cmsy, cmbsy) and cmex7 and cmex10, without outlines (cm-outlines.bin draws
-their characters): the math layout reads metrics from them that the faces lack, such as
-the kern with a font's skew character by which TeX skews an accent (src/cm.rs).
+(cmmi, cmmib, cmsy, cmbsy, and msbm for its wide accents) and cmex7 and cmex10, without
+outlines (cm-outlines.bin draws their characters): the math layout reads metrics from them
+that the faces lack, such as the kern with a font's skew character by which TeX skews an
+accent, and an accent font's x-height (src/cm.rs).
 
 Files
   make_cm_text.py        writes both files from TeX Live 2026 (kpsewhich); --check runs

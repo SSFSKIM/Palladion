@@ -10,7 +10,7 @@ use typst_library::introspection::Tag;
 use typst_library::layout::{Abs, Corner, Em, Frame, FrameItem, Point, Size};
 use typst_library::math::MathSize;
 use typst_library::math::ir::MathProperties;
-use typst_library::text::{FontInstance, TextElem};
+use typst_library::text::{FontInstance, TextElem, TextItem};
 use typst_library::visualize::{FixedStroke, Paint};
 use unicode_math_class::MathClass;
 
@@ -20,7 +20,8 @@ use crate::modifiers::{FrameModifiers, FrameModify};
 
 /// Palladion: a glyph's Computer Modern character as TeX sets it (`crate::TexChar`), in
 /// absolute lengths: its TFM width, italic correction, height and depth, its reference
-/// point in the fragment's frame (`x` from the left, `y` down from the top) and its skew.
+/// point in the fragment's frame (`x` from the left, `y` down from the top), its skew and
+/// its font's x-height.
 #[derive(Debug, Clone, Copy)]
 pub struct TexCharAt {
     pub width: Abs,
@@ -30,6 +31,7 @@ pub struct TexCharAt {
     pub x: Abs,
     pub y: Abs,
     pub skew: Abs,
+    pub x_height: Option<Abs>,
 }
 
 #[derive(Debug, Clone)]
@@ -156,33 +158,36 @@ impl MathFragment {
     /// fragment's width lacks (a styled letter's face has no MATH table to add it). Zero
     /// for any other fragment, as TeX skews no accent over a box.
     pub fn tex_accent_base(&self) -> (Abs, Abs) {
+        /// The skew and the lacking italic correction of a text item's first glyph.
+        fn of(text: &TextItem) -> Option<(Abs, Abs)> {
+            let g = text.glyphs.first()?;
+            let c = crate::TEX_GLYPH_CHAR.get()?(&text.font, g.id)?;
+            // the advance is the width rounded to the face's units, with the italic
+            // correction where the face's MATH table adds it
+            let lacking = if c.italic > 0.0 {
+                (c.width + c.italic - g.x_advance.get()).clamp(0.0, c.italic)
+            } else {
+                0.0
+            };
+            Some((Em::new(c.skew).at(text.size), Em::new(lacking).at(text.size)))
+        }
+        fn find(frame: &Frame) -> Option<(Abs, Abs)> {
+            frame.items().find_map(|(_, item)| match item {
+                FrameItem::Text(text) => of(text),
+                FrameItem::Group(group) => find(&group.frame),
+                _ => None,
+            })
+        }
         match self {
-            Self::Glyph(glyph) => (glyph.tex_char().map_or(Abs::zero(), |c| c.skew), Abs::zero()),
+            Self::Glyph(glyph) if glyph.item.glyphs.len() == 1 => of(&glyph.item),
             // an accented letter is an accent noad's box in TeX, and a number's digits
             // are several characters
             Self::Frame(fragment) if fragment.is_tex_char() && !fragment.number && !fragment.is_accented() => {
-                fn find(frame: &Frame) -> Option<(Abs, Abs)> {
-                    frame.items().find_map(|(_, item)| match item {
-                        FrameItem::Text(text) => {
-                            let g = text.glyphs.first()?;
-                            let c = crate::TEX_GLYPH_CHAR.get()?(&text.font, g.id)?;
-                            // the advance is the width rounded to the face's units, with or
-                            // without the italic correction
-                            let lacking = if c.italic > 0.0 {
-                                (c.width + c.italic - g.x_advance.get()).clamp(0.0, c.italic)
-                            } else {
-                                0.0
-                            };
-                            Some((Em::new(c.skew).at(text.size), Em::new(lacking).at(text.size)))
-                        }
-                        FrameItem::Group(group) => find(&group.frame),
-                        _ => None,
-                    })
-                }
-                find(&fragment.frame).unwrap_or_default()
+                find(&fragment.frame)
             }
-            _ => (Abs::zero(), Abs::zero()),
+            _ => None,
         }
+        .unwrap_or_default()
     }
 
     pub fn is_text_like(&self) -> bool {

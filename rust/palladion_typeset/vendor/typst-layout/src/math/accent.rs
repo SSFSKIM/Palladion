@@ -43,14 +43,15 @@ pub fn layout_accent(
     //   kern with the skew character of its font when TeX sets the base as one character
     //   (`tex_accent_base`, tex.web §741);
     // - up, the accent's box sits on the base's TeX height h (`tex_box`) less
-    //   δ = min(h, x-height), the accent font's x-height being σ5 of the style's symbol
-    //   font (cmr, cmmi and cmex have cmsy's at each size, `tftopl`).
+    //   δ = min(h, x-height), the x-height being the accent font's (msbm's wide accents
+    //   0.462964 em, where cmr, cmmi and cmex have cmsy's 0.430555), else σ5 of the
+    //   style's symbol font.
     let tex = (top_accent && !item.exact_frame_width)
         .then(|| accent.tex_char())
         .flatten()
         .map(|c| {
             let math_size = styles.get(EquationElem::size);
-            let x_height = Em::new(CMSY[cmsy_level(math_size)].x_height).at(size);
+            let x_height = c.x_height.unwrap_or_else(|| Em::new(CMSY[cmsy_level(math_size)].x_height).at(size));
             let (height, _) = tex_box(&base);
             let (skew, lacking) = base.tex_accent_base();
             let shift = skew + (base.width() + lacking - c.width - c.italic) / 2.0;

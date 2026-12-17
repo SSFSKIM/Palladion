@@ -182,8 +182,9 @@ fn face_of(font: &typst::text::Font) -> Option<u8> {
 
 /// The Computer Modern character the glyph `gid` of `font` is drawn as, as TeX sets it
 /// (`typst_layout::TEX_GLYPH_CHAR`): its TFM width, italic correction, height and depth,
-/// its reference point in the glyph, and its skew, its kern with the skew character LaTeX
+/// its reference point in the glyph, its skew, its kern with the skew character LaTeX
 /// gives its font (`'177` for cmmi and cmmib, `'060` for cmsy and cmbsy; tex.web §741),
+/// and its font's x-height (`\fontdimen5`, None for a font whose TFM the library lacks),
 /// in the glyph's em. None for a glyph drawn with the face's outline or with several
 /// characters. Rules 9 to 12 (overlines, underlines, radicals, accents) read it.
 pub(crate) fn tex_char(font: &typst::text::Font, gid: u16) -> Option<typst_layout::TexChar> {
@@ -210,6 +211,7 @@ pub(crate) fn tex_char(font: &typst::text::Font, gid: u16) -> Option<typst_layou
         dx: f64::from(*dx),
         dy: f64::from(*dy),
         skew,
+        x_height: tfm.map(|t| em(t.param(5))),
     })
 }
 
