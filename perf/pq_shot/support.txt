@@ -1,0 +1,70 @@
+case nested pose 0
+rect paths 7 points 28 segments 28 itemRows 110 rays 19200 endpoints 36352 sort 523 cmds 183 peakCmdB 192 offers 163 cmp 0 merged 338 lists 451 empty 113 retainedB 73756
+rect init 4464 root 1645 resolve 4464 paint 585 child 2679 skip 1826 expanded 77 lanes 16001 H 3102 V 3290 accZero 16262 taps 120937 blocks 1260 srcRows 1294 out 4324 occupied 2498 clip 2666
+canvas paths 7 points 28 segments 28 itemRows 149 rays 19456 endpoints 36352 sort 523 cmds 222 peakCmdB 384 offers 206 cmp 0 merged 490 lists 490 empty 0 retainedB 110320
+canvas init 6580 root 1645 resolve 6580 paint 585 child 4935 skip 4082 expanded 77 lanes 16001 H 4935 V 4935 accZero 29610 taps 348030 blocks 2586 srcRows 2586 out 6580 occupied 2498 clip 2854
+boxes paths 7 points 28 segments 28 itemRows 110 rays 16640 endpoints 31232 sort 443 cmds 189 peakCmdB 384 offers 657 cmp 818 merged 304 lists 451 empty 185 retainedB 45048
+boxes init 1950 root 1645 resolve 1950 paint 585 child 860 skip 7 expanded 77 lanes 16001 H 615 V 1132 accZero 3235 taps 16099 blocks 854 srcRows 982 out 2505 occupied 2498 clip 1806
+hull paths 7 points 28 segments 28 itemRows 110 rays 16384 endpoints 30720 sort 435 cmds 172 peakCmdB 192 offers 612 cmp 0 merged 260 lists 451 empty 191 retainedB 46296
+hull init 1996 root 1645 resolve 1996 paint 585 child 971 skip 118 expanded 77 lanes 16001 H 612 V 1235 accZero 3281 taps 16466 blocks 736 srcRows 955 out 2616 occupied 2498 clip 1720
+span paths 7 points 28 segments 28 itemRows 110 rays 16384 endpoints 30720 sort 435 cmds 188 peakCmdB 384 offers 673 cmp 867 merged 298 lists 451 empty 191 retainedB 44912
+span init 1939 root 1645 resolve 1939 paint 585 child 853 skip 0 expanded 77 lanes 16001 H 591 V 1117 accZero 3142 taps 15452 blocks 814 srcRows 955 out 2498 occupied 2498 clip 1720
+matched 4 rootPixels 1645 hash 13435729621250937755
+case islands pose 0
+rect paths 9 points 36 segments 36 itemRows 231 rays 3840 endpoints 4608 sort 30 cmds 231 peakCmdB 384 offers 859 cmp 0 merged 1296 lists 1296 empty 0 retainedB 2669760
+rect init 165888 root 82944 resolve 165888 paint 15 child 82944 skip 82365 expanded 12 lanes 1536 H 82944 V 82944 accZero 165888 taps 2131344 blocks 5574 srcRows 5574 out 165888 occupied 83523 clip 0
+canvas paths 9 points 36 segments 36 itemRows 231 rays 3840 endpoints 4608 sort 30 cmds 231 peakCmdB 384 offers 859 cmp 0 merged 1296 lists 1296 empty 0 retainedB 2669760
+canvas init 165888 root 82944 resolve 165888 paint 15 child 82944 skip 82365 expanded 12 lanes 1536 H 82944 V 82944 accZero 165888 taps 2131344 blocks 5574 srcRows 5574 out 165888 occupied 83523 clip 0
+boxes paths 9 points 36 segments 36 itemRows 231 rays 3840 endpoints 4608 sort 30 cmds 96 peakCmdB 384 offers 693 cmp 464 merged 630 lists 1296 empty 799 retainedB 1351648
+boxes init 82969 root 82944 resolve 82969 paint 15 child 637 skip 58 expanded 12 lanes 1536 H 145 V 841 accZero 986 taps 1632 blocks 339 srcRows 400 out 83581 occupied 83523 clip 0
+hull paths 9 points 36 segments 36 itemRows 231 rays 3840 endpoints 4608 sort 30 cmds 38 peakCmdB 384 offers 502 cmp 0 merged 488 lists 1296 empty 808 retainedB 1480692
+hull init 84096 root 82944 resolve 84096 paint 15 child 8772 skip 8193 expanded 12 lanes 1536 H 1152 V 10368 accZero 11520 taps 25218 blocks 66 srcRows 348 out 91716 occupied 83523 clip 0
+span paths 9 points 36 segments 36 itemRows 231 rays 3840 endpoints 4608 sort 30 cmds 86 peakCmdB 384 offers 612 cmp 258 merged 602 lists 1296 empty 808 retainedB 1350528
+span init 82959 root 82944 resolve 82959 paint 15 child 579 skip 0 expanded 12 lanes 1536 H 87 V 783 accZero 870 taps 927 blocks 198 srcRows 348 out 83523 occupied 83523 clip 0
+matched 2 rootPixels 82944 hash 5344117131060952212
+case crowded pose 0
+rect paths 3388 points 13552 segments 13552 itemRows 3604 rays 867328 endpoints 433664 sort 6776 cmds 3604 peakCmdB 6144 offers 859 cmp 0 merged 1296 lists 1296 empty 0 retainedB 2659392
+rect init 165240 root 82944 resolve 165240 paint 3388 child 82296 skip 1828 expanded 3388 lanes 216832 H 82944 V 82944 accZero 165888 taps 2126160 blocks 5574 srcRows 5574 out 165240 occupied 163412 clip 0
+canvas paths 3388 points 13552 segments 13552 itemRows 3604 rays 867328 endpoints 433664 sort 6776 cmds 3604 peakCmdB 6144 offers 859 cmp 0 merged 1296 lists 1296 empty 0 retainedB 2669760
+canvas init 165888 root 82944 resolve 165888 paint 3388 child 82944 skip 2476 expanded 3388 lanes 216832 H 82944 V 82944 accZero 165888 taps 2131344 blocks 5574 srcRows 5574 out 165888 occupied 163412 clip 0
+boxes paths 3388 points 13552 segments 13552 itemRows 3604 rays 867328 endpoints 433664 sort 6776 cmds 3676 peakCmdB 6144 offers 11365 cmp 93794 merged 4368 lists 1296 empty 348 retainedB 2697152
+boxes init 86332 root 82944 resolve 86332 paint 3388 child 80468 skip 0 expanded 3388 lanes 216832 H 16896 V 82944 accZero 99840 taps 257876 blocks 44602 srcRows 3338 out 163412 occupied 163412 clip 0
+hull paths 3388 points 13552 segments 13552 itemRows 3604 rays 867328 endpoints 433664 sort 6776 cmds 3600 peakCmdB 6144 offers 4677 cmp 0 merged 948 lists 1296 empty 348 retainedB 2634960
+hull init 99708 root 82944 resolve 99708 paint 3388 child 80772 skip 304 expanded 3388 lanes 216832 H 16896 V 82944 accZero 99840 taps 431016 blocks 1130 srcRows 3338 out 163716 occupied 163412 clip 0
+span paths 3388 points 13552 segments 13552 itemRows 3604 rays 867328 endpoints 433664 sort 6776 cmds 3676 peakCmdB 6144 offers 11365 cmp 93794 merged 4368 lists 1296 empty 348 retainedB 2697152
+span init 86332 root 82944 resolve 86332 paint 3388 child 80468 skip 0 expanded 3388 lanes 216832 H 16896 V 82944 accZero 99840 taps 257876 blocks 44602 srcRows 3338 out 163412 occupied 163412 clip 0
+matched 2 rootPixels 82944 hash 13731593617956115328
+case compound pose 0
+rect paths 1 points 8 segments 8 itemRows 430 rays 55040 endpoints 2048 sort 8 cmds 219 peakCmdB 48 offers 858 cmp 0 merged 1293 lists 1295 empty 2 retainedB 2663604
+rect init 165074 root 82944 resolve 165074 paint 8 child 82560 skip 82462 expanded 0 lanes 0 H 82560 V 82944 accZero 165504 taps 2120481 blocks 5554 srcRows 5561 out 165504 occupied 83042 clip 0
+canvas paths 1 points 8 segments 8 itemRows 431 rays 55040 endpoints 2048 sort 8 cmds 220 peakCmdB 48 offers 859 cmp 0 merged 1296 lists 1296 empty 0 retainedB 2669760
+canvas init 165888 root 82944 resolve 165888 paint 8 child 82944 skip 82846 expanded 0 lanes 0 H 82944 V 82944 accZero 165888 taps 2131344 blocks 5574 srcRows 5574 out 165888 occupied 83042 clip 0
+boxes paths 1 points 8 segments 8 itemRows 430 rays 55040 endpoints 2048 sort 8 cmds 219 peakCmdB 48 offers 4047 cmp 5297 merged 1293 lists 1295 empty 2 retainedB 2666008
+boxes init 165074 root 82944 resolve 165074 paint 8 child 82552 skip 82454 expanded 0 lanes 0 H 82560 V 82944 accZero 165504 taps 2120481 blocks 5554 srcRows 5561 out 165496 occupied 83042 clip 0
+hull paths 1 points 8 segments 8 itemRows 430 rays 55040 endpoints 2048 sort 8 cmds 18 peakCmdB 48 offers 488 cmp 0 merged 471 lists 1295 empty 824 retainedB 1341800
+hull init 82952 root 82944 resolve 82952 paint 8 child 98 skip 0 expanded 0 lanes 0 H 38 V 162 accZero 200 taps 377 blocks 84 srcRows 231 out 83042 occupied 83042 clip 0
+span paths 1 points 8 segments 8 itemRows 430 rays 55040 endpoints 2048 sort 8 cmds 18 peakCmdB 48 offers 488 cmp 32 merged 471 lists 1295 empty 824 retainedB 1341824
+span init 82952 root 82944 resolve 82952 paint 8 child 98 skip 0 expanded 0 lanes 0 H 38 V 162 accZero 200 taps 377 blocks 84 srcRows 231 out 83042 occupied 83042 clip 0
+matched 2 rootPixels 82944 hash 6739541119982015708
+case slits pose 0
+rect paths 384 points 1536 segments 1536 itemRows 83160 rays 21233664 endpoints 21233664 sort 165888 cmds 83160 peakCmdB 24576 offers 859 cmp 0 merged 1296 lists 1296 empty 0 retainedB 2669760
+rect init 165888 root 82944 resolve 165888 paint 82944 child 82944 skip 0 expanded 82944 lanes 10616832 H 82944 V 82944 accZero 165888 taps 2131344 blocks 5574 srcRows 5574 out 165888 occupied 165888 clip 0
+canvas paths 384 points 1536 segments 1536 itemRows 83160 rays 21233664 endpoints 21233664 sort 165888 cmds 83160 peakCmdB 24576 offers 859 cmp 0 merged 1296 lists 1296 empty 0 retainedB 2669760
+canvas init 165888 root 82944 resolve 165888 paint 82944 child 82944 skip 0 expanded 82944 lanes 10616832 H 82944 V 82944 accZero 165888 taps 2131344 blocks 5574 srcRows 5574 out 165888 occupied 165888 clip 0
+boxes paths 384 points 1536 segments 1536 itemRows 83160 rays 21233664 endpoints 21233664 sort 165888 cmds 83160 peakCmdB 24576 offers 86785 cmp 769514 merged 1296 lists 1296 empty 0 retainedB 2672292
+boxes init 165888 root 82944 resolve 165888 paint 82944 child 82944 skip 0 expanded 82944 lanes 10616832 H 82944 V 82944 accZero 165888 taps 2131344 blocks 5574 srcRows 5574 out 165888 occupied 165888 clip 0
+hull paths 384 points 1536 segments 1536 itemRows 83160 rays 21233664 endpoints 21233664 sort 165888 cmds 83160 peakCmdB 24576 offers 86785 cmp 0 merged 1296 lists 1296 empty 0 retainedB 2669760
+hull init 165888 root 82944 resolve 165888 paint 82944 child 82944 skip 0 expanded 82944 lanes 10616832 H 82944 V 82944 accZero 165888 taps 2131344 blocks 5574 srcRows 5574 out 165888 occupied 165888 clip 0
+span paths 384 points 1536 segments 1536 itemRows 83160 rays 21233664 endpoints 21233664 sort 165888 cmds 83160 peakCmdB 24576 offers 86785 cmp 769514 merged 1296 lists 1296 empty 0 retainedB 2672292
+span init 165888 root 82944 resolve 165888 paint 82944 child 82944 skip 0 expanded 82944 lanes 10616832 H 82944 V 82944 accZero 165888 taps 2131344 blocks 5574 srcRows 5574 out 165888 occupied 165888 clip 0
+matched 2 rootPixels 82944 hash 14071149010199463039
+case original pose 51
+rect paths 10057 points 430635 segments 3316786 itemRows 243514 rays 59168000 endpoints 124768724 sort 3540348 cmds 1065249 peakCmdB 49152 offers 23819 cmp 0 merged 50094 lists 177910 empty 127816 retainedB 198678544
+rect init 10776280 root 2073600 resolve 10776280 paint 15537555 child 10247242 skip 3683619 expanded 364298 lanes 174846717 H 8727802 V 9839545 accZero 28735145 taps 1641321296 blocks 1042860 srcRows 1155182 out 12320842 occupied 8637223 clip 1832006
+boxes paths 10057 points 430635 segments 3316786 itemRows 243514 rays 59168000 endpoints 124768724 sort 3540348 cmds 1075616 peakCmdB 49152 offers 984549 cmp 4254391 merged 87297 lists 177910 empty 128052 retainedB 156117816
+boxes init 7766044 root 2073600 resolve 7766044 paint 15537555 child 7560117 skip 996494 expanded 364298 lanes 174846717 H 5953382 V 7148241 accZero 20105675 taps 1338400386 blocks 1483774 srcRows 1152940 out 9633717 occupied 8637223 clip 1832006
+hull paths 10057 points 430635 segments 3316786 itemRows 243451 rays 59168000 endpoints 124768724 sort 3540348 cmds 1065186 peakCmdB 49152 offers 1599845 cmp 0 merged 49600 lists 177910 empty 128310 retainedB 166710604
+hull init 8053066 root 2073600 resolve 8053066 paint 15537555 child 8249293 skip 1685670 expanded 364298 lanes 174846717 H 6074262 V 7866814 accZero 21147367 taps 1231716297 blocks 1033600 srcRows 1148221 out 10322893 occupied 8637223 clip 1832006
+span paths 10057 points 430635 segments 3316786 itemRows 243451 rays 59168000 endpoints 124768724 sort 3540348 cmds 1078941 peakCmdB 49152 offers 1937266 cmp 12852224 merged 103757 lists 177910 empty 128310 retainedB 141779848
+span init 6592805 root 2073600 resolve 6592805 paint 15537555 child 6653392 skip 89769 expanded 364298 lanes 174846717 H 5016818 V 6279859 accZero 17422437 taps 1094794832 blocks 1854339 srcRows 1148221 out 8726992 occupied 8637223 clip 1832006
+matched 53 rootPixels 2073600 hash 5693529382174023232

@@ -53,6 +53,9 @@ for the same reuse:
   alone changes shutter boundaries, even at identical point alpha.
   [Byte residuals](residual.md) recover exact output via bounds and
   replay; sparse exceptions still need almost all horizontal work.
+  [Layer scratch](support.md) executes the original isolated geometry,
+  gradients, clip and filters using transformed row support, against
+  separately cropped stage rectangles.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
