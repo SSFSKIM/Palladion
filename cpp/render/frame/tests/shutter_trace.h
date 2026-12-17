@@ -1,0 +1,150 @@
+// CPU-only size comparison. Instantiate, never admit, record or execute.
+// Actual W-3d view sizes and motion composite. The sizing fixture for
+// screen ink accounts for two streams from the stock width-64 builder.
+#include <iostream>
+#include <map>
+
+#include "palladion/gpu/trace.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/instance.h"
+#include "palladion/graph/today.h"
+#include "palladion/render/view3d/view.h"
+#include "../../view3d/tests/store.h"
+
+namespace {
+
+TEST(ShutterSeam, DISABLED_TraceCharge) {
+  using namespace palladion;
+  using namespace graph;
+  namespace rg = render::regions;
+  namespace v3 = render::view3d;
+  namespace t0 = render::tier0;
+  constexpr uint32_t w = 3840, h = 2160;
+  const perf::w3d::Workload shot;
+  const auto bytes = shot.snapshot(17);
+  ir::Diagnostics diagnostics;
+  const auto desc = sc::describe_snapshot(bytes, diagnostics);
+  ASSERT_TRUE(desc);
+  const auto rows = exception_rows(*desc, w, h);
+  const auto first = std::find(rows.begin(), rows.end(), true);
+  const auto end = std::find(first, rows.end(), false);
+  ASSERT_EQ(std::find(end, rows.end(), true), rows.end());
+  const rg::OverlayRows band{rg::U(first - rows.begin()), rg::U(end - rows.begin())};
+  ASSERT_EQ(band.end - band.first, 24u);
+  const rg::ResourceFn lookup = [&](const ir::Hash& hash) -> std::span<const uint8_t> {
+    return shot.resources().at(hash);
+  };
+  t0::OverlayLists lists;
+  t0::overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data()), w, h,
+                    [&](const schema::Hash256& s) {
+                      ir::Hash hash;
+                      std::memcpy(hash.bytes.data(), s.bytes()->data(), 32);
+                      return lookup(hash);
+                    }, t0::kFlattenTolerance, lists);
+  t0::ThreadPool pool(1);
+  t0::StripBuilder builder(pool);
+  std::map<ir::Hash, std::vector<uint64_t>> sizes;
+  ASSERT_EQ(lists.steps.size(), desc->overlay.size());
+  for (size_t i = 0; i < lists.steps.size(); ++i) {
+    t0::StripBuffer b;
+    builder.build(lists.steps[i], {}, b);
+    const auto words = b.tiles.size() + b.commands.size() + b.data.size() + b.simple.size() + b.complex.size();
+    sizes[desc->overlay[i]->hash] = {4 * words, sizeof(t0::Paint) * b.paints.size()};
+  }
+  ASSERT_EQ(sizes.size(), 8u);
+  for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    auto& d = trace->device();
+    v3::TestStore store(d);
+    for (bool recycle : {false, true}) {
+      Registry r;
+      register_today_kinds(r);
+      register_engine_forms(r);
+      register_graph_tuning(r);
+      rg::register_composite(r);
+      v3::register_view3d(r, recycle ? v3::ViewStorage::Recyclable : v3::ViewStorage::Stored);
+      Implementation ink;
+      ink.id = "fixture.shutter.strips";
+      ink.kind = "engine.overlay2d";
+      ink.forms = {rg::kOverlay, kIds, {}};
+      ink.classes = {cls};
+      ink.exec.plan = [](std::span<const NodeShape> shape, const PlanContext&) {
+        Fragment part;
+        part.slots = {{"words", gpu::SlotKind::Bytes, gpu::Memory::Stream},
+                      {"paints", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+        PassTemplate pass;
+        pass.name = "overlay size only";
+        pass.cost.emplace();  // Same provisional charge as the motion fixture, never timed.
+        pass.cost->fixed_ps = 6'500'000;
+        pass.cost->counts.emplace_back(std::string(kTexels), 200);
+        for (unsigned k : {0u, 1u}) pass.uses.push_back({SlotRef::own(k), gpu::Access::Read, gpu::kStageCompute});
+        pass.uses.push_back({SlotRef::output(), gpu::Access::Write, gpu::kStageCompute});
+        if (shape[0].ids) pass.uses.push_back({SlotRef::output(Port::Ids), gpu::Access::Write, gpu::kStageCompute});
+        part.passes.push_back(pass);
+        return part;
+      };
+      ink.exec.sizes = [&](const SizeContext& c) {
+        Sizes s;
+        s.slots = sizes.at(c.nodes[0]->params[0].hash);
+        return s;
+      };
+      std::string why;
+      ASSERT_TRUE(r.add_implementation(ink, &why)) << why;
+      ASSERT_TRUE(r.prefer(ink.kind, cls, {ink.id}, &why)) << why;
+      const auto reg = r.freeze();
+      auto preset = builtin_preset("preview", *reg);
+      ASSERT_TRUE(preset);
+      auto& s = *preset->settings;
+      s.output_width = w;
+      s.output_height = h;
+      s.samples_3d = 4;
+      s.shutter_steps = 8;
+      s.view_transform = "AgX";
+      const auto resolved = resolve_preset(*preset, *reg, cls, d.facts(), &why);
+      ASSERT_TRUE(resolved) << why;
+      const auto built = build_today(*desc, *reg, {.outputs = {}, .cache_write = false, .ids = true});
+      ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
+      const auto canon = canonical(*built.graph);
+      const auto plan = graph::lower(canon.shape, *resolved, *reg);
+      ASSERT_TRUE(plan.plan) << plan.error;
+      rg::Producers producers;
+      producers.view = std::make_shared<const v3::FrameData>(desc, s, lookup, store);
+      gpu::Reservation original;
+      for (bool mixed : {false, true}) {
+        const rg::FrameContext frame(desc, s, lookup, producers, {}, mixed);
+        LocalResolver resolver(d, d.derivedBudget());
+        resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
+        InstanceContext ctx;
+        ctx.graph = &*built.graph;
+        ctx.canonical = &canon;
+        ctx.plan = plan.plan.get();
+        ctx.registry = reg;
+        ctx.preset = &*resolved;
+        ctx.resolver = &resolver;
+        ctx.device = &d;
+        ctx.frame = frame.context();
+        const auto made = instantiate(ctx);
+        ASSERT_TRUE(made.instance) << made.error;
+        ASSERT_EQ(made.instance->units.size(), 1u);
+        const auto& unit = made.instance->units.front();
+        ASSERT_EQ(unit.judged.size(), 8u);
+        ASSERT_EQ(unit.recycling.views, recycle ? 8u : 0u) << unit.recycling.declined;
+        ASSERT_EQ(std::ranges::count(made.instance->works, ink.id, &Work::implementation), 8);
+        const auto& q = unit.reservation;
+        std::cout << gpu::className(cls) << " recycle=" << recycle << " mixed=" << mixed
+                  << " scratch=" << q.scratch << " stream=" << q.stream << " textures=" << q.textures
+                  << " readback=" << q.readback << " total=" << q.total() << " charge=" << d.frameCharge(q) << '\n';
+        if (!mixed) original = q;
+        else {
+          EXPECT_EQ(q.scratch + 32ull * w * (h - (band.end - band.first)), original.scratch);
+          EXPECT_EQ(q.textures, original.textures);
+          EXPECT_EQ(q.readback, original.readback);
+          EXPECT_EQ(q.stream, original.stream);
+          EXPECT_LE(d.frameCharge(q), d.frameCharge(original));
+        }
+      }
+    }
+  }
+}
+
+}  // namespace

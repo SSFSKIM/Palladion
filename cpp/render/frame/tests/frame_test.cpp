@@ -514,3 +514,5 @@ TEST(ShutterSeam, AShortPulseDoesNotShareTheTwoStepSaturationLevel) {
   poses.back() = step(b, 96);
   EXPECT_EQ(code_of(cf::resolve(poses, tm)[1]), 39);
 }
+
+#include "shutter_trace.h"
