@@ -1,0 +1,68 @@
+fit n 164 truth rough 0.23999999 power 0.25/0.5/3
+restored 0 budget 44217 pixelTests 7251588 kernels 4428
+free domain scene rough 0.2 power 1.75/2/0 ties 1 rms 0.0002580422
+trueR domain scene rough 0.23999999 power 1.75/2/0 ties 1 rms 0.0018274121
+priorR domain scene rough 0.34999999 power 2.25/0.5/0 ties 1 rms 0.0041831451
+free domain rgb8 rough 0.2 power 1.75/2/0 ties 1 rms 0.2510142
+trueR domain rgb8 rough 0.23999999 power 1.75/2/0 ties 1 rms 0.65797175
+priorR domain rgb8 rough 0.34999999 power 2.25/0.5/0 ties 1 rms 1.3785523
+restored 1 budget 44217 pixelTests 7251588 kernels 4428
+free domain scene rough 0.23999999 power 0.25/0.5/3 ties 1 rms 0
+trueR domain scene rough 0.23999999 power 0.25/0.5/3 ties 1 rms 0
+priorR domain scene rough 0.34999999 power 0.75/0/2.5 ties 1 rms 0.0020561659
+free domain rgb8 rough 0.23999999 power 0.25/0.5/3 ties 1 rms 0
+trueR domain rgb8 rough 0.23999999 power 0.25/0.5/3 ties 1 rms 0
+priorR domain rgb8 rough 0.34999999 power 0.75/0/2.5 ties 1 rms 0.7570804
+fit n 164 truth rough 0.34999999 power 0.25/0.5/3
+restored 0 budget 44217 pixelTests 7251588 kernels 4428
+free domain scene rough 0.28 power 1.75/2/0 ties 1 rms 0.0010151452
+trueR domain scene rough 0.34999999 power 2/1.25/0 ties 1 rms 0.0026765901
+priorR domain scene rough 0.34999999 power 2/1.25/0 ties 1 rms 0.0026765901
+free domain rgb8 rough 0.28 power 1.75/2/0 ties 1 rms 0.57910781
+trueR domain rgb8 rough 0.34999999 power 2/1.25/0 ties 1 rms 0.90840699
+priorR domain rgb8 rough 0.34999999 power 2/1.25/0 ties 1 rms 0.90840699
+restored 1 budget 44217 pixelTests 7251588 kernels 4428
+free domain scene rough 0.34999999 power 0.25/0.5/3 ties 1 rms 0
+trueR domain scene rough 0.34999999 power 0.25/0.5/3 ties 1 rms 0
+priorR domain scene rough 0.34999999 power 0.25/0.5/3 ties 1 rms 0
+free domain rgb8 rough 0.34999999 power 0.25/0.5/3 ties 1 rms 0
+trueR domain rgb8 rough 0.34999999 power 0.25/0.5/3 ties 1 rms 0
+priorR domain rgb8 rough 0.34999999 power 0.25/0.5/3 ties 1 rms 0
+validation rough 0.23999999
+probe20 missingScene specX 429/482 spec 3.1790329/4.8314762 redX 429/482 red 234.15949/240.86979 ratePeak 0.011523017
+still missingScene n 164 rel 0.0019265053 byteRms 0.2510142 rms 0.083060561 peak 0.32050552 wrong 30 gt1 0
+motion missingScene n 3639 rel 1.3083543 byteRms 36.598269 rms 36.594174 peak 86.176438 wrong 2843 gt1 2407 adjacent 5.7669503 maxDx 57 frame 14 displaced8 12/12
+probe20 knownScene specX 429/482 spec 3.1790329/2.3369277 redX 429/482 red 234.15949/228.14877 ratePeak 0.008965101
+still knownScene n 164 rel 0.013643191 byteRms 0.65797175 rms 0.54195507 peak 1.8327421 wrong 82 gt1 10
+motion knownScene n 3639 rel 0.93458077 byteRms 31.817722 rms 31.819442 peak 77.45673 wrong 3335 gt1 2795 adjacent 4.7717166 maxDx 56 frame 14 displaced8 12/12
+probe20 missingRGB8 specX 429/482 spec 3.1790329/4.8314762 redX 429/482 red 234.15949/240.86979 ratePeak 0.011523017
+still missingRGB8 n 164 rel 0.0019265053 byteRms 0.2510142 rms 0.083060561 peak 0.32050552 wrong 30 gt1 0
+motion missingRGB8 n 3639 rel 1.3083543 byteRms 36.598269 rms 36.594174 peak 86.176438 wrong 2843 gt1 2407 adjacent 5.7669503 maxDx 57 frame 14 displaced8 12/12
+probe20 knownRGB8 specX 429/482 spec 3.1790329/2.3369277 redX 429/482 red 234.15949/228.14877 ratePeak 0.008965101
+still knownRGB8 n 164 rel 0.013643191 byteRms 0.65797175 rms 0.54195507 peak 1.8327421 wrong 82 gt1 10
+motion knownRGB8 n 3639 rel 0.93458077 byteRms 31.817722 rms 31.819442 peak 77.45673 wrong 3335 gt1 2795 adjacent 4.7717166 maxDx 56 frame 14 displaced8 12/12
+probe20 restoredScene specX 429/429 spec 3.1790329/3.1790329 redX 429/429 red 234.15949/234.15949 ratePeak 0.008965101
+still restoredScene n 164 rel 0 byteRms 0 rms 0 peak 0 wrong 0 gt1 0
+motion restoredScene n 3639 rel 0 byteRms 0 rms 0 peak 0 wrong 0 gt1 0 adjacent 0 maxDx 0 frame 0 displaced8 0/12
+probe20 restoredRGB8 specX 429/429 spec 3.1790329/3.1790329 redX 429/429 red 234.15949/234.15949 ratePeak 0.008965101
+still restoredRGB8 n 164 rel 0 byteRms 0 rms 0 peak 0 wrong 0 gt1 0
+motion restoredRGB8 n 3639 rel 0 byteRms 0 rms 0 peak 0 wrong 0 gt1 0 adjacent 0 maxDx 0 frame 0 displaced8 0/12
+validation rough 0.34999999
+probe20 missingScene specX 431/482 spec 0.74444681/1.2685124 redX 431/482 red 198.5478/213.52933 ratePeak 0.013652627
+still missingScene n 164 rel 0.0073585166 byteRms 0.57910781 rms 0.34428516 peak 0.55911976 wrong 105 gt1 0
+motion missingScene n 3639 rel 0.76012329 byteRms 21.357352 rms 21.345543 peak 42.297651 wrong 3249 gt1 2539 adjacent 2.9635552 maxDx 58 frame 16 displaced8 12/12
+probe20 knownScene specX 431/374 spec 0.74444681/0.46601231 redX 431/375 red 198.5478/183.51607 ratePeak 0.013707385
+still knownScene n 164 rel 0.019401887 byteRms 0.90840699 rms 0.80893304 peak 2.5827388 wrong 132 gt1 13
+motion knownScene n 3639 rel 0.45398998 byteRms 16.150028 rms 16.140977 peak 36.656032 wrong 3494 gt1 2738 adjacent 1.7959256 maxDx 57 frame 16 displaced8 12/12
+probe20 missingRGB8 specX 431/482 spec 0.74444681/1.2685124 redX 431/482 red 198.5478/213.52933 ratePeak 0.013652627
+still missingRGB8 n 164 rel 0.0073585166 byteRms 0.57910781 rms 0.34428516 peak 0.55911976 wrong 105 gt1 0
+motion missingRGB8 n 3639 rel 0.76012329 byteRms 21.357352 rms 21.345543 peak 42.297651 wrong 3249 gt1 2539 adjacent 2.9635552 maxDx 58 frame 16 displaced8 12/12
+probe20 knownRGB8 specX 431/374 spec 0.74444681/0.46601231 redX 431/375 red 198.5478/183.51607 ratePeak 0.013707385
+still knownRGB8 n 164 rel 0.019401887 byteRms 0.90840699 rms 0.80893304 peak 2.5827388 wrong 132 gt1 13
+motion knownRGB8 n 3639 rel 0.45398998 byteRms 16.150028 rms 16.140977 peak 36.656032 wrong 3494 gt1 2738 adjacent 1.7959256 maxDx 57 frame 16 displaced8 12/12
+probe20 restoredScene specX 431/431 spec 0.74444681/0.74444681 redX 431/431 red 198.5478/198.5478 ratePeak 0.013652627
+still restoredScene n 164 rel 0 byteRms 0 rms 0 peak 0 wrong 0 gt1 0
+motion restoredScene n 3639 rel 0 byteRms 0 rms 0 peak 0 wrong 0 gt1 0 adjacent 0 maxDx 0 frame 0 displaced8 0/12
+probe20 restoredRGB8 specX 431/431 spec 0.74444681/0.74444681 redX 431/431 red 198.5478/198.5478 ratePeak 0.013652627
+still restoredRGB8 n 164 rel 0 byteRms 0 rms 0 peak 0 wrong 0 gt1 0
+motion restoredRGB8 n 3639 rel 0 byteRms 0 rms 0 peak 0 wrong 0 gt1 0 adjacent 0 maxDx 0 frame 0 displaced8 0/12
