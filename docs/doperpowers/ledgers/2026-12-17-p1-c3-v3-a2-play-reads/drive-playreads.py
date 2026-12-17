@@ -1,6 +1,8 @@
 """C3 V3 (a2) wave, 2026-12-17: V10/M1's drive-census.py with one mode added, `playreads` (playreads.py, the
 script state's two rules mirrored over the release), and two guards before each unit starts: a PAUSE file beside
-the driver (a host-alone START) and half the workers above a load of 40; nothing else changed.
+the driver (a host-alone START) and half the workers above a load of 40; nothing else changed. Since run 5, where
+ROWSLOCK names a lock file, each unit takes it for its own run alone (so other short rows interleave), and where
+HOLDCHECK names a copy of tools/lib/host_hold.py, a unit starts only while `check HOLDHOST` finds no hold.
 
 The whole-set census (M1 for V10, 2026-12-16): P1's drive-admit.py with three changes, nothing else changed:
 mode `census` runs admit-census.py (mode `plain`, plain.py: the bare release for the rider's errors); a PICK entry may name any copy of a file, not only the first file with its bytes
@@ -16,7 +18,7 @@ WIDTH at a time, each in the owner-set driver's sandbox (V10, local; not committ
     <manim venv>/bin/python -I drive.py REPO OUT.jsonl MODE WIDTH [LIMIT] [PICK.json]
 
 PICK.json, if given, is a list of [video, file, [scene, ...]]: only those, one unit per entry."""
-import concurrent.futures as CF, hashlib, json, os, random, re, shutil, sys, threading, time
+import concurrent.futures as CF, fcntl, hashlib, json, os, random, re, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 REPO = Path(sys.argv[1]); OUTF = Path(sys.argv[2]); MODE = sys.argv[3]; WIDTH = int(sys.argv[4])
@@ -87,21 +89,38 @@ DFMIN = float(os.environ.get("DFMIN_GB", "50")) * 1024 ** 3  # the host's disk f
 
 PAUSE = HERE / "PAUSE"  # a host-alone START: while it exists no unit starts (those in flight finish)
 active = [0]
+ROWSLOCK, HOLDCHECK = os.environ.get("ROWSLOCK"), os.environ.get("HOLDCHECK")
+
+
+def held():
+    """Whether a host hold is in force (tools/lib/host_hold.py `check`, exit 0 to go on)."""
+    if not HOLDCHECK:
+        return False
+    return subprocess.run(["/usr/bin/python3", HOLDCHECK, "check", os.environ.get("HOLDHOST", "palladion-cpu")],
+                          capture_output=True).returncode != 0
 
 
 def run(u):
     v, rel, h, only = u
+    rows = None
     while True:
-        # start nothing while the host is loaded past the cap, the disk is under the floor, a pause is asked,
-        # or, above a load of 40, while half the workers already run
+        # the rows lock for this unit alone, then: start nothing while a hold is on, the host is loaded past the cap,
+        # the disk is under the floor, a pause is asked, or, above a load of 40, while half the workers already run
+        if ROWSLOCK:
+            rows = open(ROWSLOCK, "a")
+            fcntl.flock(rows, fcntl.LOCK_EX)
         load = os.getloadavg()[0]
+        hold = held()
         with lock:
-            ok = not PAUSE.exists() and not (LOADMAX and load > LOADMAX) and shutil.disk_usage(HERE).free >= DFMIN \
-                and not (load > 40 and active[0] >= max(1, WIDTH // 2))
+            ok = not hold and not PAUSE.exists() and not (LOADMAX and load > LOADMAX) \
+                and shutil.disk_usage(HERE).free >= DFMIN and not (load > 40 and active[0] >= max(1, WIDTH // 2))
             if ok:
                 active[0] += 1
                 box = free.pop()
                 break
+        if rows is not None:
+            rows.close()
+            rows = None
         time.sleep(15)
     try:
         shutil.rmtree(box, ignore_errors=True)
@@ -167,6 +186,8 @@ def run(u):
         with lock:
             free.append(box)
             active[0] -= 1
+        if rows is not None:
+            rows.close()
 
 
 with CF.ThreadPoolExecutor(WIDTH) as ex:

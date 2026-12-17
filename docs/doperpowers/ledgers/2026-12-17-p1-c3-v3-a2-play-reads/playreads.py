@@ -10,15 +10,24 @@ play, its updaters and the release's own reads inside a read) is judged by both:
   reading what it moves as it began, innermost scope only). Its answer is mirrored: a shadow per object (a copy taken
   at the object's first play, then the old rule's edits replayed on it with the release's own methods), so a read
   the old rule answered can be compared with the release's value at the same read.
-- new: the proved list (`ScriptState._decide`, `_settle`, `_several`) as cut for the 34th landing (C3's ruling of
-  2026-12-16): a play of one acting animation answers where its class, argument shape and rate end are on the list,
-  propagating through its subject's family and its operands; a play of several acting animations marks every object
-  they touch unknown (its paint alone where each animation touching it writes paint alone); a mark may leave a kind
-  of read answered (`_category`: paint, box, points).
+- new, in two forms scored in one run: `cut`, the proved list (`ScriptState._decide`, `_settle`, `_several`) as cut
+  (C3's ruling of 2026-12-16): a play of one acting animation answers where its class, argument shape and rate end
+  are on the list, propagating through its subject's family and its operands; a play of several acting animations
+  marks every object they touch unknown (its paint alone where each animation touching it writes paint alone); a
+  mark may leave a kind of read answered (`_category`: paint, box, points). `opt1`, the same but a play of several
+  that stand apart (`ScriptState._apart`, C3's ruling of 2026-12-17: each on the list of classes proved beside
+  others at a proved end, no edit reading another object, no two touching a shared object) answers leaf by leaf.
+  `opt1`'s answers are mirrored too, on shadows of its own (`nshadow`: made when an edit first reaches an object, with
+  its outermost owner's family, members keeping the state they had), so a read `opt1` answers where `cut` refuses is
+  compared with the release's value.
 
-One line per scene: the first read each rule refuses, and for each read the new rule refuses that the old one
-answered, the release's value and the old answer, and whether they differ beyond 1 px at 1080p (1/135 unit): a
-wrong read (the refusal is justified) or a right read (an AD14 loss: the list is missing that shape).
+One line per scene. For each form: the first read it refuses; each read it refuses that the old rule answered, with
+the release's value, the old answer and whether they differ beyond 1 px at 1080p (1/135 unit): a wrong read (the
+refusal is justified) or a right read (an AD14 loss); and, for `opt1`, each read it answers where `cut` refuses,
+with its own answer against the release's. Each read carries its site: `author` (the scene's own line), `checker`
+(the bundled QA checker, scene_checks.py, which translations do not carry), `author-call` (inside the release, under
+a call the scene's line made to an object, e.g. `next_to`), `compiled` (inside the release, under an animation's
+constructor or the scene's own method, which the SDK compiles without a read) or `library` (no scene frame).
 
     <pinned venv>/bin/python -I -B playreads.py WORK MEDIA MODULE OUT MODE [SCENE ...]
 
@@ -138,6 +147,23 @@ def _caller_is_author(depth: int) -> tuple | None:
     return (file, f.f_lineno) if file.startswith(WORK) else None
 
 
+def _site(depth: int) -> dict:
+    """Where a read is made: the nearest scene frame below it, and what that frame called (module docstring)."""
+    f, below = sys._getframe(depth), None
+    while f is not None and not f.f_code.co_filename.startswith(WORK):
+        f, below = f.f_back, f
+    if f is None:
+        return {"kind": "library", "at": None, "via": None}
+    at = f"{os.path.relpath(f.f_code.co_filename, WORK)}:{f.f_lineno}"
+    if "scene_checks" in f.f_code.co_filename:
+        return {"kind": "checker", "at": at, "via": None}
+    if below is None:
+        return {"kind": "author", "at": at, "via": None}
+    me = below.f_locals.get("self")
+    via = f"{type(me).__name__}.{below.f_code.co_name}" if me is not None else below.f_code.co_name
+    return {"kind": "compiled" if isinstance(me, (M.Animation, M.Scene)) else "author-call", "at": at, "via": via}
+
+
 def _wrap(name, fn):
     def read(self, *a, **k):
         st = CURRENT[0]
@@ -145,7 +171,7 @@ def _wrap(name, fn):
             return fn(self, *a, **k)
         st.busy += 1
         try:
-            st.read(self, name, fn, a, k, _caller_is_author(2))
+            st.read(self, name, fn, a, k, _caller_is_author(2), _site(2))
         except Exception as e:  # noqa: BLE001 - the instrument's own fault is recorded, never the scene's
             st.faults.append(f"{name}: {type(e).__name__}: {e}"[:300])
         finally:
@@ -294,6 +320,11 @@ def _paints_only(a):
 
 
 COVERED = {"FadeToColor": (0.0, 1.0), "ScaleInPlace": (1.0,)}  # the rest of RECORDED: (0.0,)
+# `script_state._beside`: the classes whose proved end holds beside animations touching nothing of theirs (by identity)
+BESIDE = {"_MethodAnimation", "Rotate", "Rotating", "FadeToColor", "ScaleInPlace", "Indicate", "GrowFromPoint",
+          "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing", "FadeIn", "FadeOut", "Create", "Write",
+          "DrawBorderThenFill", "Wiggle", "ApplyWave", "ShowPassingFlash"}
+RULES = ("cut", "opt1")
 
 
 def new_decide(a, end):
@@ -405,15 +436,21 @@ class State:
         self.busy = 0
         self.in_play = 0
         self.faults = []
-        self.new_unknown = {}  # id -> why (the leaf that left it so)
+        self.unk = {r: {} for r in RULES}  # rule -> id -> (why, reads)
         self.old_unknown = {}
+        self.nshadow = {}  # opt1's shadows: id(real) -> copy
+        self.nfrozen = {}
         self.shadow = {}  # id(real) -> the old rule's shadow (a copy)
         self.pinned = []
         self.parents = {}  # id(child) -> [parent]
         self.played_on = set()  # ids of mobjects on the scene during a play (an updater on one refuses both)
         self.reads = 0
-        self.first_new = self.first_old = None
-        self.newly = []  # reads the new rule refuses and the old answered
+        self.first_old = None
+        self.first = {r: None for r in RULES}
+        self.newly = {r: [] for r in RULES}  # reads the rule refuses and the old answered (capped per site kind)
+        self.counts = {r: {} for r in RULES}  # rule -> site kind -> reads newly refused
+        self.answers = []  # reads opt1 answers where cut refuses, against the release (capped per site kind)
+        self.answer_counts = {}
         self.pending = None
         self.frozen = {}
         self.closed = False  # construct returned: what the renderer reads after it is not the script's
@@ -449,15 +486,88 @@ class State:
             table.setdefault(id(x), why)
             self.pinned.append(x)
 
-    def mark_new(self, h, why, reads=None):
+    def mark_new(self, rule, h, why, reads=None):
         """The SDK's `mark_unknown`: a mark refusing every read stands over one refusing some; two partial ones join."""
+        table = self.unk[rule]
         for x in list(h.get_family()) + self.owners(h):
-            cur = self.new_unknown.get(id(x))
+            cur = table.get(id(x))
             if cur is None or (cur[1] is not None and reads is None):
-                self.new_unknown[id(x)] = (why, reads)
+                table[id(x)] = (why, reads)
             elif cur[1] is not None and not set(reads) <= set(cur[1]):
-                self.new_unknown[id(x)] = (cur[0], set(cur[1]) | set(reads))
+                table[id(x)] = (cur[0], set(cur[1]) | set(reads))
             self.pinned.append(x)
+
+    # opt1's shadows: made when an edit first reaches an object, with its outermost owner's family; a member that has
+    # a shadow already keeps its state in the new copy (the SDK's `touch` reuses it through its memo)
+    def ntouch(self, h):
+        top = h
+        while self.parents.get(id(top)):
+            top = self.parents[id(top)][0]
+        if id(top) not in self.nshadow or id(h) not in self.nshadow:
+            c = top.copy()
+            for real, mine in zip(top.get_family(), c.get_family()):
+                had = self.nshadow.get(id(real))
+                if had is not None:
+                    mine.points = had.points.copy()
+                    if hasattr(mine, "match_style"):
+                        mine.match_style(had, family=False)
+                self.nshadow[id(real)] = mine
+                self.pinned.append(real)
+            if id(h) not in self.nshadow:
+                self.nshadow[id(h)] = h.copy()
+                self.pinned.append(h)
+        return self.nshadow[id(h)]
+
+    def nview(self, h):
+        got = self.nshadow.get(id(h))
+        if got is not None:
+            return got
+        fam = h.get_family()
+        if not any(id(x) in self.nshadow for x in fam):
+            return h
+        c = h.copy()
+        for real, mine in zip(fam, c.get_family()):
+            s = self.nshadow.get(id(real))
+            if s is not None and real is not h:
+                mine.points = s.points.copy()
+                mine.match_style(s, family=False) if hasattr(mine, "match_style") else None
+        return c
+
+    def _new_arg(self, v):
+        if isinstance(v, M.Mobject):
+            got = self.nfrozen.get(id(v))
+            return got if got is not None else self.nview(v)
+        if isinstance(v, (list, tuple)):
+            return type(v)(self._new_arg(x) for x in v)
+        return v
+
+    def _replay_new(self, a, d, h):
+        """opt1's replay of a leaf it carries out, on its own shadows (`script_state._decide`'s edits)."""
+        n = _cname(a)
+        if d[0] == "replace":
+            worn = self.nfrozen.get(id(a.target_mobject))
+            self.nshadow[id(h)] = (worn if worn is not None else self.nview(a.target_mobject)).copy()
+            return
+        s = self.ntouch(h)
+        if n == "_MethodAnimation":
+            for m in a.methods:
+                m.method.__func__(s, *[self._new_arg(x) for x in m.args],
+                                  **{k: self._new_arg(v) for k, v in m.kwargs.items()})
+        elif n in ("Rotate", "Rotating"):
+            r = 1.0 if n == "Rotate" else _new_ends(a, 1.0, rate_only=True)
+            kw = {"axis": a.axis}
+            if a.about_point is not None:
+                kw["about_point"] = a.about_point
+            elif getattr(a, "about_edge", None) is not None and n == "Rotating":
+                kw["about_edge"] = a.about_edge
+            s.rotate(r * a.angle, **kw)
+        elif n in ("FadeToColor", "ScaleInPlace"):
+            a.method.__func__(s, *a.method_args)
+        elif n == "MoveAlongPath":
+            r = _new_ends(a, 1.0, rate_only=True)
+            s.move_to(self._new_arg(a.path).point_from_proportion(r))
+        else:
+            raise ValueError(f"no replay for {n}")
 
     def updated(self, h):
         return any(x.updaters and id(x) in self.played_on for x in list(h.get_family()) + self.owners(h))
@@ -515,6 +625,14 @@ class State:
         for a, _, _ in old:
             if getattr(a, "mobject", None) is not None:
                 self.touch(a.mobject)
+        # opt1's shadows of every subject an edit may reach, as they stood before this play, and its operands then
+        self.nfrozen = {}
+        for a, d in new:
+            if d[0] in ("edit", "replace") and getattr(a, "mobject", None) is not None:
+                for op in d[1]:
+                    if id(op) not in self.nfrozen:
+                        self.nfrozen[id(op)] = self.nview(op).copy()
+                self.ntouch(a.mobject)
         # the old rule's parallel snapshot (one scope a play): operands it reads as the play began
         self.frozen = {}
         self.pending = (new, old)
@@ -527,22 +645,48 @@ class State:
     def after(self):
         new, old = self.pending
         self.pending = None
-        self._settle_new(new)
+        for rule in RULES:
+            self._settle_new(rule, new)
         self._apply_old(old)
         self.frozen = {}
+        self.nfrozen = {}
 
-    def _settle_new(self, leaves):
+    def _apart(self, acting):
+        """`script_state._apart`: why a play of several is not answered leaf by leaf, or None."""
+        seen = []
+        for a, d in acting:
+            n = _cname(a)
+            if n not in BESIDE:
+                return f"{n} not beside others"
+            if d[0] not in ("noop", "edit"):
+                return f"{n} end not proved"
+            if d[0] == "edit" and d[1]:
+                return f"{n} reads another object"
+            h = getattr(a, "mobject", None)
+            if h is None:
+                return f"{n} has no subject"
+            fam, above = self.own(h), {id(x) for x in self.owners(h)}
+            for other, f2, a2 in seen:
+                if fam & f2 or fam & a2 or f2 & above:
+                    return f"{n} and {other} share an object"
+            seen.append((n, fam, above))
+        return None
+
+    def _settle_new(self, rule, leaves):
         acting = [(a, d) for a, d in leaves if _cname(a) not in NON_WRITERS]
         base = {"play_at": getattr(self, "play_at", None), "leaves": getattr(self, "play_leaves", None)}
         if len(acting) > 1:
-            for a, d in acting:
-                h = getattr(a, "mobject", None)
-                if h is None:
-                    continue
-                paint = _paints_only(a) or (d[0] == "partial" and set(d[1]) == {"paint"})
-                why = dict(base, leaf=_shape_of(a), subject=id(h) % 100000, why="several animations in one play")
-                self.mark_new(h, why, {"paint"} if paint else None)
-            return
+            reason = self._apart(acting) if rule == "opt1" else "several animations in one play"
+            if reason is not None:
+                for a, d in acting:
+                    h = getattr(a, "mobject", None)
+                    if h is None:
+                        continue
+                    paint = _paints_only(a) or (d[0] == "partial" and set(d[1]) == {"paint"})
+                    why = dict(base, leaf=_shape_of(a), subject=id(h) % 100000,
+                               why="several animations in one play" + ("" if rule == "cut" else f": {reason}"))
+                    self.mark_new(rule, h, why, {"paint"} if paint else None)
+                return
         for a, d in acting:
             if d[0] == "noop":
                 continue
@@ -551,32 +695,41 @@ class State:
             if d[0] == "unknown":
                 why["why"] = d[1]
                 if h is not None:
-                    self.mark_new(h, why)
+                    self.mark_new(rule, h, why)
                 continue
             if d[0] == "partial":
                 why["why"] = f"partial {sorted(d[1])}"
                 for x in d[2]:
-                    self.mark_new(x, why, set(d[1]))
+                    self.mark_new(rule, x, why, set(d[1]))
                 continue
+            table = self.unk[rule]
             bad = None
-            if any(id(x) in self.new_unknown for x in list(h.get_family()) + self.owners(h)):
+            if any(id(x) in table for x in list(h.get_family()) + self.owners(h)):
                 bad = "subject holds an unknown object"
             for op in (d[1] if bad is None else ()):
-                if any(id(x) in self.new_unknown for x in list(op.get_family()) + self.owners(op)) or self.updated(op):
+                if any(id(x) in table for x in list(op.get_family()) + self.owners(op)) or self.updated(op):
                     bad = "unknown operand"
                     break
             if bad is not None:
                 why["why"] = bad
-                self.mark_new(h, why)
-            elif d[0] == "replace":  # the SDK's `_replaced`: members and owners unknown, the source's points
+                self.mark_new(rule, h, why)
+                continue
+            if rule == "opt1":
+                try:
+                    self._replay_new(a, d, h)
+                except Exception as e:  # noqa: BLE001 - a replay the mirror cannot make: unknown to opt1
+                    why["why"] = f"opt1 replay {type(e).__name__}"
+                    self.mark_new(rule, h, why)
+                    continue
+            if d[0] == "replace":  # the SDK's `_replaced`: members and owners unknown, the source's points
                 for x in h.get_family()[1:] + self.owners(h):
-                    self.new_unknown.setdefault(id(x), (dict(why, why="replaced members"), None))
+                    table.setdefault(id(x), (dict(why, why="replaced members"), None))
                     self.pinned.append(x)
-                cur = self.new_unknown.get(id(h))
+                cur = table.get(id(h))
                 if cur is None:
-                    self.new_unknown[id(h)] = (dict(why, why="replaced points"), {"points"})
+                    table[id(h)] = (dict(why, why="replaced points"), {"points"})
                 elif cur[1] is not None:
-                    self.new_unknown[id(h)] = (cur[0], set(cur[1]) | {"points"})
+                    table[id(h)] = (cur[0], set(cur[1]) | {"points"})
                 self.pinned.append(h)
 
     def _apply_old(self, leaves):
@@ -642,30 +795,62 @@ class State:
             self.shadow[id(h)] = worn
 
     # a read
-    def read(self, h, name, fn, a, k, site):
+    CAP = 12  # events kept per rule and site kind
+
+    def read(self, h, name, fn, a, k, site, where):
         self.reads += 1
         if self.updated(h):
-            return  # an updater moves it: both rules refuse
+            return  # an updater moves it: every rule refuses
         fam = list(h.get_family()) + self.owners(h)
-        new = next((self.new_unknown[id(x)][0] for x in fam
-                    if id(x) in self.new_unknown and _refuses(self.new_unknown[id(x)][1], name)), None)
+        marks = {r: next((self.unk[r][id(x)][0] for x in fam
+                          if id(x) in self.unk[r] and _refuses(self.unk[r][id(x)][1], name)), None) for r in RULES}
         old = next((self.old_unknown[id(x)] for x in fam if id(x) in self.old_unknown), None)
         at = f"{os.path.relpath(site[0], WORK)}:{site[1]}" if site else None
-        if new is not None and self.first_new is None:
-            self.first_new = {"read": name, "obj": _cname(h), "at": at, "why": new, "play": self.plays,
-                              "play_at": getattr(self, "play_at", None), "leaves": getattr(self, "play_leaves", None)}
+        kind = where["kind"]
+        for r in RULES:
+            if marks[r] is not None and self.first[r] is None:
+                self.first[r] = {"read": name, "obj": _cname(h), "at": at, "site": where, "why": marks[r],
+                                 "play": self.plays}
         if old is not None and self.first_old is None:
-            self.first_old = {"read": name, "obj": _cname(h), "at": at, "why": old, "play": self.plays}
-        if new is None or old is not None or len(self.newly) >= 20:
-            return
-        ev = {"read": name, "obj": _cname(h), "at": at, "why": new, "play": self.plays}
+            self.first_old = {"read": name, "obj": _cname(h), "at": at, "site": where, "why": old, "play": self.plays}
+        judged = None
+        if old is None:
+            for r in RULES:
+                if marks[r] is None:
+                    continue
+                c = self.counts[r]
+                c[kind] = c.get(kind, 0) + 1
+                if c[kind] > self.CAP:
+                    continue
+                if judged is None:
+                    judged = self._judge(fn, h, a, k, self.view, self._old_arg)
+                self.newly[r].append(dict(judged, read=name, obj=_cname(h), at=at, site=where, why=marks[r],
+                                          play=self.plays))
+        if marks["cut"] is not None and marks["opt1"] is None:
+            c = self.answer_counts
+            c[kind] = c.get(kind, 0) + 1
+            if c[kind] <= self.CAP:
+                ev = self._judge(fn, h, a, k, self.nview, self._new_arg)
+                self.answers.append(dict(ev, read=name, obj=_cname(h), at=at, site=where, play=self.plays,
+                                         cut_why=marks["cut"]))
+
+    def _judge(self, fn, h, a, k, view, arg):
+        """The release's value of the read against a rule's answer (its view of `h`, its arguments as it holds them)."""
         try:
             ce = fn(h, *a, **k)
-            was = fn(self.view(h), *[self._old_arg(x) for x in a], **k)
-            ev.update(_compare(ce, was))
         except Exception as e:  # noqa: BLE001
-            ev["kind"], ev["error"] = "error", f"{type(e).__name__}: {e}"[:200]
-        self.newly.append(ev)
+            ce = e
+        try:
+            was = fn(view(h), *[arg(x) for x in a], **k)
+        except Exception as e:  # noqa: BLE001
+            was = e
+        if isinstance(ce, Exception) or isinstance(was, Exception):
+            same = type(ce) is type(was)
+            return {"kind": "raises", "wrong": not same, "error": f"ce {type(ce).__name__}, rule {type(was).__name__}"}
+        try:
+            return _compare(ce, was)
+        except Exception as e:  # noqa: BLE001
+            return {"kind": "error", "wrong": None, "error": f"{type(e).__name__}: {e}"[:200]}
 
 
 def _compare(ce, was):
@@ -785,7 +970,9 @@ def run_scene(cls, name):
     finally:
         CURRENT[0] = None
     return {"t": "playreads", "scene": name, "error": err, "plays": st.plays, "reads": st.reads,
-            "new_refused": st.first_new, "old_refused": st.first_old, "newly": st.newly, "faults": st.faults[:10]}
+            "old_refused": st.first_old, "faults": st.faults[:10],
+            "rules": {r: {"refused": st.first[r], "newly": st.newly[r], "counts": st.counts[r]} for r in RULES},
+            "opt1_answers": st.answers, "opt1_answer_counts": st.answer_counts}
 
 
 # -- planted validation scenes -----------------------------------------------------------------------------------
@@ -863,7 +1050,7 @@ class PlantedLagged(M.Scene):  # expected: newly refused, wrong read (a lagged g
         d.get_center()
 
 
-class PlantedSeveral(M.Scene):  # expected: newly refused, right read (two moves in one play, cut)
+class PlantedSeveral(M.Scene):  # expected: cut refuses, right read; opt1 answers (two moves apart)
     def construct(self):
         a, b = M.Square(), M.Circle().shift(2 * M.LEFT)
         self.add(a, b)
@@ -871,17 +1058,48 @@ class PlantedSeveral(M.Scene):  # expected: newly refused, right read (two moves
         a.get_center()
 
 
-PLANTED = {"PlantedWrong": "wrong", "PlantedRight": "right", "PlantedFamily": "wrong", "PlantedOperand": "wrong",
-           "PlantedProved": "answered", "PlantedCovered": "answered", "PlantedComposed": "answered",
-           "PlantedSuccession": "right", "PlantedLagged": "wrong", "PlantedSeveral": "right"}
+class PlantedApartOperand(M.Scene):  # expected: both forms refuse, right read (b reads a, which the play moves)
+    def construct(self):
+        a, b = M.Square(), M.Circle().shift(3 * M.LEFT)
+        self.add(a, b)
+        self.play(a.animate.shift(M.RIGHT), b.animate.next_to(a, M.UP))
+        b.get_center()
 
 
-def verdict(rec):
-    if rec["new_refused"] is None:
+class PlantedNested(M.Scene):  # expected: both forms refuse, wrong read (the fade, listed later, undoes the shift)
+    def construct(self):
+        a, b = M.Square(), M.Circle().shift(3 * M.LEFT)
+        self.add(a, b)
+        self.play(a.animate.shift(M.RIGHT), M.FadeIn(M.VGroup(a, b), shift=M.UP))
+        a.get_center()
+
+
+class PlantedOwnerAfter(M.Scene):  # expected: cut refuses, wrong read (old shadows stale); opt1 answers, right
+    def construct(self):
+        a, b = M.Square(), M.Circle().shift(3 * M.LEFT)
+        self.add(a, b)
+        self.play(M.FadeIn(a), M.FadeIn(b))
+        g = M.VGroup(a, b)
+        self.play(g.animate.scale(0.72).move_to([0, 2.35, 0]))
+        a.get_center()
+
+
+# per form: (cut, opt1)
+PLANTED = {"PlantedWrong": ("wrong", "wrong"), "PlantedRight": ("right", "right"), "PlantedFamily": ("wrong", "wrong"),
+           "PlantedOperand": ("wrong", "wrong"), "PlantedProved": ("answered", "answered"),
+           "PlantedCovered": ("answered", "answered"), "PlantedComposed": ("answered", "answered"),
+           "PlantedSuccession": ("right", "right"), "PlantedLagged": ("wrong", "wrong"),
+           "PlantedSeveral": ("right", "answered"), "PlantedApartOperand": ("right", "right"),
+           "PlantedNested": ("wrong", "wrong"), "PlantedOwnerAfter": ("wrong", "answered")}
+
+
+def verdict(rec, rule):
+    got = rec["rules"][rule]
+    if got["refused"] is None:
         return "answered"
     if rec["old_refused"] is not None:
         return "both"
-    first = rec["newly"][0] if rec["newly"] else None
+    first = got["newly"][0] if got["newly"] else None
     if first is None or first.get("wrong") is None:
         return "unclassified"
     return "wrong" if first["wrong"] else "right"
@@ -891,7 +1109,7 @@ out = open(OUT, "a")
 if MODE == "planted":
     for name, want in PLANTED.items():
         rec = run_scene(globals()[name], name)
-        rec["want"], rec["got"] = want, verdict(rec)
+        rec["want"], rec["got"] = list(want), [verdict(rec, r) for r in RULES]
         out.write(json.dumps(rec) + "\n")
     sys.exit(0)
 os.chdir(WORK)
@@ -920,6 +1138,6 @@ for name in names:
         rec = run_scene(cls, name)
     except BaseException:  # noqa: BLE001
         rec = {"t": "playreads", "scene": name, "error": "instrument " + traceback.format_exc()[-300:]}
-    rec["got"] = verdict(rec) if "new_refused" in rec else "error"
+    rec["got"] = {r: verdict(rec, r) for r in RULES} if "rules" in rec else "error"
     out.write(json.dumps(rec) + "\n")
     out.flush()

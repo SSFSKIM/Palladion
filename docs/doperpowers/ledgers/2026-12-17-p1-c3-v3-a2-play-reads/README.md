@@ -40,6 +40,10 @@ parent, VGroups included.
 - `split.py`, `author-refused.json`: run 4's newly refused scenes, split by where the
   refused reads are made.
 - `run3-*`: run 3, the final run before the cut.
+- `start-playreads5.sh`, `score.py`, `run5-*`: run 5, the cut and option 1 scored in one run.
+  `run5-playreads.jsonl` keeps, per form, the first refused read, the counts by site, and
+  the first judged read; for option 1, the count of its answers judged and any judged wrong.
+  `run5-summary.txt` and `run5-exposure.json` were made from the full record on the host.
 - `run2-playreads.jsonl`, `run2-summary.txt`: the run before the ordered co-write rows
   (7 newly refused, all right-read). It is kept because the rows were added for its cases.
 
@@ -102,3 +106,48 @@ parent, VGroups included.
    - 73 is a lower bound: each scene's record keeps 20 refused reads, and the checker's
      reads can crowd a scene read out. The mirror does not build on the SDK, so whether main
      builds these scenes on the exact clock is not established here.
+5. **Run 5 (option 1 beside the cut)**, 00:08:14–00:50:13Z on 2026-12-17, SDK rule at
+   9c8e0be35 (C3's option 1, ruled 2026-12-17). The mirror scores both forms in one run.
+   - The cut (`cut`) is as in run 4.
+   - Option 1 (`opt1`) answers a play of several animations leaf by leaf where they stand
+     apart (`script_state._apart`): each is on `_beside` at a proved end, no edit reads
+     another object, and no two touch a shared object.
+   - Option 1's answers are mirrored on shadows of their own. These are made when an edit
+     first reaches an object, and members keep their state, as the SDK's memo does. Every
+     read option 1 answers where the cut refuses is judged against CE.
+   - Each read carries its site (`playreads.py`'s docstring). The exposure counts the
+     scene's own lines (`author`) and reads under a call a scene line made to an object
+     (`author-call`, e.g. `next_to`, `SurroundingRectangle(x)`). It excludes the checker,
+     animation constructors and scene methods (`compiled`), and reads with no scene frame.
+   - The lock and hold are checked per step, and the driver takes the lock per unit.
+   - This directory's `playreads.py`, `drive-playreads.py`, `score.py` and
+     `start-playreads5.sh` are byte-identical to the host's copies. The CE record is
+     identical to `timeline/tests/play_ends_manim.json` (90 rows).
+   - Totals: 792 of 792 recorded, 0 errors, planted 13/13. The planted scenes include the
+     S12 shape (`PlantedOwnerAfter`), whose option-1 answers were each judged right.
+   - **cut**: newly refused 697 (wrong-read 12, right-read 685, unclassified 0), the same as
+     run 4. Exposure: 318 scenes in 173 files (owed 31, right 287).
+   - **opt1**: newly refused 180 (wrong-read 20, right-read 160). Exposure: **59 scenes in 45
+     files**. 34 are owed (a judged scene read is wrong on main), and **25 are right**: the
+     AD14 exposure.
+   - **Option 1's answers where the cut refuses**: 13,712 reads judged in 732 scenes, **0
+     wrong**.
+   - The cut's 12 wrong-read scenes:
+     - 11 (TransformFromCopy library reads) stay refused under option 1.
+     - ap chem u4c04 S12_Payoff is answered, and its 24 judged answers are right: main-wrong,
+       now right. The old rule's member shadows went stale when an owner made after them was
+       edited. The new rule's do not; the SDK test
+       `test_apchem_s12s_owner_edit_after_two_apart_fades_answers_the_releases_ends` and the
+       CE row `apart_owner_edit_after` pin it.
+   - Run 4's 1 unclassified scene is classified: CE and the old rule raise the same exception
+     (`get_end` of a Text with no points), so it reads right.
+   - The 25 right scenes, by class:
+     - TransformFromCopy beside others, its source and target touched by no other leaf: 13.
+     - ReplacementTransform beside others: 4. FadeTransform beside others: 1.
+     - `.animate` with a mobject operand in a play of several: 3.
+     - MoveAlongPath beside a reveal of another object: 1.
+     - Single plays whose subject holds an object left unknown earlier: 3.
+     - A single TransformFromCopy points read under `next_to` (a likely mirror over-count:
+       CE's `next_to` reads boundary points where the SDK's reads the box): 1.
+     - AddTextLetterByLetter, which has no SDK class: 1.
+   - Each scene with its file is in `run5-exposure.json` (`opt1.exposure`, less `opt1.owed`).
