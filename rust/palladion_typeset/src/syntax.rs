@@ -82,6 +82,27 @@ impl Tree {
     }
 }
 
+impl Tree {
+    /// The node of a glyph set for the characters at CST range [start, end) (a text box's,
+    /// `math::place_text_box`), and its source range: the character's node or the cluster
+    /// a ligature makes (`cluster`), the token a punctuation character is, or else the
+    /// innermost node holding the range.
+    pub(crate) fn glyph(&self, start: u32, end: u32) -> Option<(u32, (u32, u32))> {
+        if let Some(c) = self.cluster(start, end) {
+            return Some(c);
+        }
+        let mut best: Option<(u32, u32)> = None;
+        for (&(s, e, _), &n) in &self.index {
+            if s <= start && end <= e && best.is_none_or(|(w, _)| e - s < w) {
+                best = Some((e - s, n));
+            }
+        }
+        let (_, n) = best?;
+        let node = &self.nodes[n as usize];
+        Some((n, (node.start, node.end)))
+    }
+}
+
 /// Kinds that carry no ink and no structure.
 fn skipped(k: K) -> bool {
     matches!(

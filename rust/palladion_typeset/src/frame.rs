@@ -71,13 +71,29 @@ pub(crate) fn rgba(paint: &Paint) -> u32 {
     }
 }
 
+/// A text box's place (`emitter::Converted::text_boxes`): the box by index, the transform
+/// from its origin (pt, y down, on its baseline at its left) to the output, its text's
+/// colour, and how many items came before it, for its glyphs to keep their place in the
+/// drawing order.
+pub(crate) struct Mark {
+    pub index: usize,
+    pub transform: Affine,
+    pub rgba: u32,
+    pub at: usize,
+}
+
 /// Collect the ink of `frame` (placed at page transform `ts`) into `out`. A character
 /// that no linked face has a glyph for (the layout engine draws `.notdef`, glyph 0, in
 /// its place) fails the request with `ErrorKind::Glyph`, naming every such character.
 pub(crate) fn collect(frame: &Frame, ts: Affine, to_out: &Output, out: &mut Vec<RawItem>) -> Result<(), TsError> {
+    collect_marked(frame, ts, to_out, out, &mut Vec::new())
+}
+
+/// `collect`, with the text boxes' places in `marks`.
+pub(crate) fn collect_marked(frame: &Frame, ts: Affine, to_out: &Output, out: &mut Vec<RawItem>, marks: &mut Vec<Mark>) -> Result<(), TsError> {
     let out_affine = to_out.affine();
     let mut missing = Vec::new();
-    timed(Phase::Walk, || walk(frame, ts, &out_affine, to_out.tex, out, &mut 0, &mut missing));
+    timed(Phase::Walk, || walk(frame, ts, &out_affine, to_out.tex, out, &mut 0, &mut missing, marks));
     if missing.is_empty() {
         return Ok(());
     }
@@ -139,17 +155,65 @@ fn tex_extensible(parts: &[RawItem], top: f64, bottom: f64, origin: (f64, f64)) 
     Some(path.finish())
 }
 
-fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec<RawItem>, runs: &mut u32, missing: &mut Vec<char>) {
+/// The text box a box's frame is (`emitter::TEXT_BOX_KEY`): its index and colour. The box
+/// holds its metadata and no ink.
+fn text_box_mark(frame: &Frame, depth: u32) -> Option<(usize, u32)> {
+    fn inkless(frame: &Frame) -> bool {
+        frame.items().all(|(_, it)| match it {
+            FrameItem::Group(g) => inkless(&g.frame),
+            FrameItem::Tag(_) | FrameItem::Link(..) => true,
+            _ => false,
+        })
+    }
+    if !inkless(frame) {
+        return None;
+    }
+    use typst::foundations::Value;
+    use typst::introspection::{MetadataElem, Tag};
+    for (_, item) in frame.items() {
+        match item {
+            FrameItem::Tag(Tag::Start(elem, _)) => {
+                if let Some(m) = elem.to_packed::<MetadataElem>()
+                    && let Value::Array(a) = &m.value
+                    && let [Value::Str(k), Value::Int(i), fill] = a.as_slice()
+                    && k.as_str() == crate::emitter::TEXT_BOX_KEY
+                {
+                    let rgba = match fill {
+                        Value::Color(c) => rgba(&Paint::Solid(c.clone())),
+                        _ => 0x0000_00ff,
+                    };
+                    return Some((*i as usize, rgba));
+                }
+            }
+            FrameItem::Group(g) if depth > 0 => {
+                if let Some(m) = text_box_mark(&g.frame, depth - 1) {
+                    return Some(m);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec<RawItem>, runs: &mut u32, missing: &mut Vec<char>, marks: &mut Vec<Mark>) {
     for (pos, item) in frame.items() {
         let at = ts * Affine::translate((pos.x.to_pt(), pos.y.to_pt()));
         match item {
+            // a text box (emitter.rs `tfm_text`): its glyphs are the caller's, at its origin
+            FrameItem::Group(g) if text_box_mark(&g.frame, 2).is_some() => {
+                let (index, rgba) = text_box_mark(&g.frame, 2).expect("a text box");
+                let origin = at * to_affine(&g.transform) * Affine::translate((0.0, g.frame.baseline().to_pt()));
+                marks.push(Mark { index, transform: *out_affine * origin, rgba, at: out.len() });
+            }
             // A glyph assembly (a stretched delimiter, arrow or brace, built from its
             // parts) is one item: its parts' contours in one path, placed relative to the
             // first part's origin (which the item's transform carries, as a glyph's does,
             // so the f32 outline holds no large offset), with the provenance its parts share.
             FrameItem::Group(g) if g.label.is_some_and(|l| l.resolve().as_str() == typst_layout::ASSEMBLY_LABEL) => {
                 let mut parts = Vec::new();
-                walk(&g.frame, at * to_affine(&g.transform), out_affine, tex, &mut parts, runs, missing);
+                walk(&g.frame, at * to_affine(&g.transform), out_affine, tex, &mut parts, runs, missing, marks);
                 let Some((e0, f0)) = parts.first().map(|p| (p.transform[4], p.transform[5])) else { continue };
                 // the group holds the parts' text item at its origin, and a vertical assembly's
                 // baseline is its bottom (it has none of its own, vendor/typst-layout
@@ -170,7 +234,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec
                 let first = parts.into_iter().next().expect("a part");
                 out.push(RawItem { ink: Ink::Assembly(Arc::new(path)), transform: [1.0, 0.0, 0.0, 1.0, e0, f0], advance: 0.0, ..first });
             }
-            FrameItem::Group(g) => walk(&g.frame, at * to_affine(&g.transform), out_affine, tex, out, runs, missing),
+            FrameItem::Group(g) => walk(&g.frame, at * to_affine(&g.transform), out_affine, tex, out, runs, missing, marks),
             FrameItem::Text(t) => {
                 let size = t.size.to_pt();
                 let mut x = 0.0;
@@ -406,7 +470,7 @@ mod tests {
         let page = &doc.pages()[0].frame;
         let to_out = Output { origin: Point::zero(), em: 10.0, tex: true }.affine();
         let mut merged = Vec::new();
-        walk(page, Affine::IDENTITY, &to_out, true, &mut merged, &mut 0, &mut Vec::new());
+        walk(page, Affine::IDENTITY, &to_out, true, &mut merged, &mut 0, &mut Vec::new(), &mut Vec::new());
         let mut parts = Vec::new();
         fn find(frame: &Frame, ts: Affine, to_out: &Affine, out: &mut Vec<Vec<RawItem>>) {
             for (pos, item) in frame.items() {
@@ -415,7 +479,7 @@ mod tests {
                     let inner = at * to_affine(&g.transform);
                     if g.label.is_some_and(|l| l.resolve().as_str() == typst_layout::ASSEMBLY_LABEL) {
                         let mut p = Vec::new();
-                        walk(&g.frame, inner, to_out, true, &mut p, &mut 0, &mut Vec::new());
+                        walk(&g.frame, inner, to_out, true, &mut p, &mut 0, &mut Vec::new(), &mut Vec::new());
                         out.push(p);
                     } else {
                         find(&g.frame, inner, to_out, out);
@@ -565,7 +629,7 @@ mod tests {
             let doc = math::compile(&w).expect(tex);
             let to_out = Output { origin: Point::zero(), em: 10.0, tex: true }.affine();
             let mut items = Vec::new();
-            walk(&doc.pages()[0].frame, Affine::IDENTITY, &to_out, true, &mut items, &mut 0, &mut Vec::new());
+            walk(&doc.pages()[0].frame, Affine::IDENTITY, &to_out, true, &mut items, &mut 0, &mut Vec::new(), &mut Vec::new());
             let mut inks: Vec<[f64; 4]> = items.iter().map(|it| path(&it.ink).bounds_through(it.transform).expect(tex)).collect();
             assert_eq!(inks.len(), 2, "{tex}");
             inks.sort_by(|a, b| a[0].total_cmp(&b[0]));

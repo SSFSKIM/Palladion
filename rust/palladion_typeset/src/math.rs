@@ -97,14 +97,19 @@ pub(crate) fn typeset_in(tex: &str, inline: bool) -> Result<Typeset, TsError> {
     let (eq, eq_pos) = find_eq_frame(page);
     let origin = Point::new(eq_pos.x, eq_pos.y + eq.baseline());
     let mut raw = Vec::new();
-    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT, tex: true }, &mut raw)?;
+    let mut marks = Vec::new();
+    frame::collect_marked(page, Affine::IDENTITY, &Output { origin, em: EM_PT, tex: true }, &mut raw, &mut marks)?;
 
     Ok(timed(Phase::Provenance, || {
         let spans = span_table(&w);
         let index = MapIndex::new(&conv.map);
         let mut ts = Typeset::new(eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT);
         let mut owners: HashMap<Span, Option<u32>> = HashMap::new();
-        for item in raw {
+        let mut marks = marks.iter().peekable();
+        for (k, item) in raw.into_iter().enumerate() {
+            while let Some(m) = marks.next_if(|m| m.at == k) {
+                place_text_box(&mut ts, m, &conv.text_boxes, &tree);
+            }
             let (node, src) = match text_glyph(&w, &item, off, &index, &spans, &tree) {
                 Some((node, src)) => (node, src),
                 None => {
@@ -119,9 +124,30 @@ pub(crate) fn typeset_in(tex: &str, inline: bool) -> Result<Typeset, TsError> {
             };
             ts.push(item, node, Some(src));
         }
+        for m in marks {
+            place_text_box(&mut ts, m, &conv.text_boxes, &tree);
+        }
         ts.content.syntax = tree.nodes;
         ts
     }))
+}
+
+/// A text box's glyphs (`emitter::Converted::text_boxes`) where the walk found its box,
+/// each drawn with its character's own outline and attributed to the characters it sets
+/// (one, or the cluster a ligature makes).
+fn place_text_box(ts: &mut Typeset, m: &frame::Mark, boxes: &[(u32, crate::texpar::TextBox)], tree: &syntax::Tree) {
+    let (base, b) = &boxes[m.index];
+    let [a, bb, ..] = m.transform.as_coeffs();
+    let scale = a.hypot(bb);
+    for g in &b.glyphs {
+        let path = crate::tfm::outline(g.font.font.name, g.code).expect("every character of a bundled font has its outline");
+        let size = g.font.size as f64 / crate::tfm::UNITY as f64;
+        let t = m.transform * Affine::new([size, 0.0, 0.0, -size, g.x, -g.y]);
+        let (s, e) = (base + g.source.0, base + g.source.1);
+        let (node, src) = tree.glyph(s, e).unwrap_or((NONE, (NONE, NONE)));
+        let advance = g.font.width(g.code) as f64 / crate::tfm::UNITY as f64 * scale;
+        ts.push_text(g.font.font.name, &g.font.font.ps_name, g.code, path, t.as_coeffs(), m.rgba, node, src, advance, 0);
+    }
 }
 
 /// The library's error for a conversion that failed.

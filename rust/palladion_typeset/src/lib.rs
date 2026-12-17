@@ -287,7 +287,8 @@ impl Typeset {
     }
 
     /// Adds a character of a TeX text font, drawn with its own outline (`tfm::outline`).
-    pub(crate) fn push_text(&mut self, font: &'static str, ps_name: &Arc<str>, code: u8, path: Arc<Path>, transform: [f64; 6], node: u32, source: (u32, u32), advance: f64, line: u32) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_text(&mut self, font: &'static str, ps_name: &Arc<str>, code: u8, path: Arc<Path>, transform: [f64; 6], rgba: u32, node: u32, source: (u32, u32), advance: f64, line: u32) {
         let n = self.refs.len() as u32;
         let key = (ps_name.clone(), code);
         let idx = *self.texts.entry(key).or_insert_with(|| {
@@ -295,7 +296,7 @@ impl Typeset {
             n
         });
         let _ = font;
-        self.push_item(idx, false, transform, 0x000000ff, node, source, advance, line);
+        self.push_item(idx, false, transform, rgba, node, source, advance, line);
     }
 
     /// Adds `other`'s items, each placed by `other`'s transform, magnified by `scale` and

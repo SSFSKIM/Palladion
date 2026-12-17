@@ -1718,7 +1718,7 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
                 let k = pt(font.size) / EM;
                 let s = (orig(source.0), orig(source.1));
                 let node = holder(s.0, s.1);
-                ts.push_text(font.font.name, &font.font.ps_name, code, path, [k, 0.0, 0.0, k, ex, ey], node, s, pt(font.width(code)) / EM, line as u32);
+                ts.push_text(font.font.name, &font.font.ps_name, code, path, [k, 0.0, 0.0, k, ex, ey], 0x0000_00ff, node, s, pt(font.width(code)) / EM, line as u32);
             }
             Leaf::Math(i) => {
                 let f = &ctx.formulas[i];
@@ -1746,4 +1746,81 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
     }
     ts.content.syntax = nodes;
     Ok(ts)
+}
+
+/// A run of text in mathematics (`\text{…}`, `\mbox{…}`, `\textbf{…}`), set as LaTeX sets
+/// it: amstext's `\hbox` in the text font at the math style's size, its characters,
+/// ligatures, kerns and spaces from the font's TFM file (`tfm`), as a Tex paragraph sets
+/// its text. Lengths in pt; each glyph's source is a range of `src`.
+pub(crate) struct TextBox {
+    pub w: f64,
+    pub h: f64,
+    pub d: f64,
+    pub glyphs: Vec<TextGlyph>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TextGlyph {
+    pub font: Sized,
+    pub code: u8,
+    pub source: (u32, u32),
+    /// from the box's origin (its left end on its baseline), y up, in pt
+    pub x: f64,
+    pub y: f64,
+}
+
+/// LaTeX's text sizes a math style sets `\text` at (amstext's `\textdef@`: the text size,
+/// `\sf@size` and `\ssf@size` of the 10pt class), as indices of `SIZES`.
+pub(crate) const TEXT_SIZE: usize = NORMAL;
+pub(crate) const SCRIPT_SIZE: usize = 1;
+pub(crate) const SCRIPTSCRIPT_SIZE: usize = 0;
+
+/// `src` (a text command's argument, its braces included) set as a box by `command` (`text`,
+/// `textbf`, `mbox`, …) at the text size `size` (an index of `SIZES`). Refused, for the
+/// caller to set the run otherwise, when the run holds what this box does not set: a formula,
+/// a symbol LaTeX takes from a math font, a paragraph box, a line break, or a character
+/// outside the OT1 fonts.
+pub(crate) fn text_box(command: &str, src: &str, size: usize) -> Result<TextBox, TsError> {
+    let mut style = Style { size, ..Style::normal() };
+    match command {
+        "text" | "mbox" | "hbox" => {}
+        c => text_style(c).ok_or_else(|| refuse(format!("\\{c} is not a text command")))?(&mut style),
+    }
+    let read = Prepared::new(src, &[]);
+    let spec = crate::spec::spec();
+    let (root, origins) = mitex_parser::parse_limited(&read.text, spec.clone())
+        .map_err(|l| crate::math::convert_error(crate::emitter::ConvertFailure::Limit(l)))?;
+    let om = OffsetMap::new(&read.text, &root, &origins);
+    let mut ctx = Ctx {
+        read: &read,
+        om: &om,
+        markers: vec![],
+        formulas: vec![],
+        boxes: vec![],
+        cmds: vec![],
+        pending_param: None,
+        skip_next_space: false,
+    };
+    let mut outer = Coll::new(style, Params::default());
+    let b = ctx.hbox(&mut outer, root.children_with_tokens().collect())?;
+    if let Some((name, _)) = ctx.pending_param.take() {
+        return Err(refuse(format!("\\{name} needs a value")));
+    }
+    if !ctx.formulas.is_empty() {
+        return Err(refuse("a formula in a run of text is set by the math layout"));
+    }
+    // a paragraph box (`\parbox`, `minipage`) is a box the emitter sets and reports
+    if src.contains("\\parbox") || ctx.cmds.iter().any(|c| c.2 != "ItemCmd") {
+        return Err(refuse("a box in a run of text is set by the math layout"));
+    }
+    let hb = &ctx.boxes[b];
+    let glyphs = hb
+        .leaves
+        .iter()
+        .map(|&(l, x, y)| match l {
+            Leaf::Glyph { font, code, source, .. } => Ok(TextGlyph { font, code, source: (read.orig(source.0), read.orig(source.1)), x, y }),
+            Leaf::Math(_) => Err(refuse("a formula in a run of text is set by the math layout")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(TextBox { w: hb.m.w, h: hb.m.h, d: hb.m.d, glyphs })
 }
