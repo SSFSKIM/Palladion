@@ -215,9 +215,11 @@ void series(int width,int first,int length){
     assert(disagreement<1e-7);
 }
 }
+#ifndef STACK_JUMPS
 int main(){
     measure::series(320,75,1);
     measure::series(320,120,31);
     measure::series(1920,0,1);
     cout<<"OK"<<endl;
 }
+#endif
