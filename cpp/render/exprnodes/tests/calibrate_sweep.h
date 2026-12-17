@@ -11,7 +11,8 @@
 // chunk holds exactly its units.
 //  - rows (the evaluate pass): one step of a 64 x (K k) grid, chunks of k rows (k groups, one dispatch each), over the
 //    surfaces of kRowsSurfaces (sqrt edge, S5 E09, S5 E15, epicycles 200: the corpus's range of operations) and
-//    k in {2, 8, the largest power of two to 256 within the cap}. Its columns K [1, k, 64 k ops, ops] vary the fixed,
+//    k in {2, 8, the largest power of two to 256 within the cap}, and Kernel's epicycles 200 also at production's own
+//    chunks, k in kWideRowsK. Its columns K [1, k, 64 k ops, ops] vary the fixed,
 //    unit, sample-operation and depth terms independently across surfaces and k. Its K = 1 runs record one dispatch:
 //    the single check's points.
 //  - steps (the fix-up and flags passes): K steps of one grid of the time-dependent sqrt edge, chunks of one step (its
@@ -49,6 +50,14 @@ inline constexpr std::uint32_t kSweepK[] = {1, 2, 4, 8};
 /// design's 8 ms (the coordinator's ruling, 2026-12-16 14:23Z: every steps chunk under 8 ms at the design's price; the
 /// rows design's cap unchanged, since raising it moves epicycles' k from 8 to 32, unruled).
 inline constexpr std::uint64_t kRowsCapPs = 6'000'000'000ull;
+/// The rows design's widening to production's own chunks (the coordinator's ruling, 2026-12-17: widen the sweep, never
+/// narrow production). At apple_tile's 8 ms bound, production lowers Kernel's epicycles 200 frames of 64 x 512 and
+/// 64 x 2,048 rows as one chunk each (form C's diagnostic on sitting 20261217-115602: kernel.evaluate 2 of 6 chunks
+/// past the swept 256 units and 69,009,408 evaluations a chunk). So Kernel's rows design also sweeps that surface at
+/// k = 512 and 2,048 (K = 1, 2, 4, 8, under kRowsCapPs like every k), which carries the unit range to 2,048 and the
+/// evaluations range to 552,075,264 a chunk: the most any Kernel surface of the design reaches at those units.
+inline constexpr std::uint32_t kWideRowsK[] = {512, 2048};
+inline constexpr char kWideRowsSurface[] = "epicycles 200 (a loop)";
 inline constexpr std::uint64_t kStepsCapPs = 8'000'000'000ull;
 /// B is read only from tiny growing shapes (the coordinator's ruling): a shape's K = 8 run under about 200 us. Under
 /// per-pass noise of 1 to 2% on the work, a large chunk's intercept at K -> 0 spreads by tens of microseconds against

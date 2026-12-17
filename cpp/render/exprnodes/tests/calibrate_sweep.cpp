@@ -298,6 +298,21 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
         if (std::find(feasible.begin(), feasible.end(), want) != feasible.end()) ks.insert(want);
       if (!feasible.empty()) ks.insert(feasible.back());
       if (ks.empty() && !feasible.empty()) ks.insert(feasible.front());
+      // Production's own chunks (kWideRowsK): Kernel's widest surface, each k within the same cap at every K, else
+      // dropped by name.
+      if (ev == Evaluator::Kernel && std::string(n) == kWideRowsSurface)
+        for (std::uint32_t k : kWideRowsK) {
+          bool all = true;
+          for (std::uint32_t K : kSweepK) {
+            std::string why;
+            if (!chunks_fit(streams_layout(64, K * k, 1), *ops, k, kRowsCapPs, &why)) {
+              dropped += "wide k " + std::to_string(k) + " K " + std::to_string(K) + ": " + why + "; ";
+              all = false;
+              break;
+            }
+          }
+          if (all) ks.insert(k);
+        }
       std::string listed;
       for (std::uint32_t k : ks) listed += (listed.empty() ? "" : ",") + std::to_string(k);
       d.manifest.push_back(std::string("calibrate-expr manifest evaluator=") + evaluator_name(ev) + " design=rows surface=\"" +
