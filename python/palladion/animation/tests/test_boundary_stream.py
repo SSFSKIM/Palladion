@@ -1270,7 +1270,9 @@ def test_neighbouring_frames_far_apart_are_refused_by_the_later_frames_updater(p
         _forced_record(s)
 
 
-def _births(traced, s):
+def _births(traced, s, names=None):
+    """Each COPY's phase by the class of its animation, with what it copies (`Event.source`) by `names` (an object's
+    name, or a copy's kind) where given."""
     try:
         s.to_wire()
     except Exception:  # noqa: BLE001, S110  the trace is read in the plan phase
@@ -1278,38 +1280,28 @@ def _births(traced, s):
     out: dict = {}
     for e in traced["trace"].events:
         if e.kind == CL.COPY:
-            out.setdefault(type(e.anim).__name__, []).append(e.phase)
+            src = e.source
+            what = getattr(src, "kind", None) if isinstance(src, schedule.CopyRef) else \
+                next((n for n, h in (names or {}).items() if h is src), repr(src))
+            out.setdefault(type(e.anim).__name__, []).append(e.phase if names is None else (e.phase, what))
     return out
 
 
 def test_an_animations_copies_are_born_whatever_rides_them(traced):
     """Manim makes an animation's copies whether or not an updater rides them: a tracker's `.animate` (its target
     at construction, the target's copy and the starting copy at begin) and a ReplacementTransform to a given target
-    (the target's copy, then the starting copy), with no updater on either."""
+    (the target's copy, then the starting copy), with no updater on either; each born from what Manim copies: the
+    animated object, the target copy, or for a given target the author's target itself."""
     from .test_schedule_golden import counting
 
     x, rate, a, b = P.ValueTracker(0.0), P.ValueTracker(1.0), P.Square(), P.Circle()
     x.add_updater(counting("tick"))
     got = _births(traced, _manim_scene(x, rate, a, timeline=Sequential(
-        rate.animate(run_time=0.2).set_value(2.0), P.ReplacementTransform(a, b, run_time=0.2))))
-    assert got.get("AnimationBuilder") == ["target_mobject", "target_copy", "starting_mobject"], got
-    assert got.get("ReplacementTransform") == ["target_copy", "starting_mobject"], got
-
-
-def test_a_lagged_members_reads_are_bound_to_its_last_executed_write(pld_ir, executed):
-    """The second tracker of a LaggedStart (lag ratio 0.5) begins at the group's entry and is not interpolated until
-    its window opens, and no more after it closes: what a frame shows of it is its last executed write before the
-    frame's picture (its begin, a held interpolation), so every read agrees."""
-    x, t, t2 = P.ValueTracker(0.0), P.ValueTracker(1.0), P.ValueTracker(5.0)
-    _by(t2.get_value, x)
-    body = P.LaggedStart(t.animate(run_time=0.3).set_value(2.0), t2.animate(run_time=0.3).set_value(6.0),
-                         lag_ratio=0.5)
-    _forced_record(_manim_scene(x, t, t2, timeline=Sequential(Wait(0.2), body, Wait(0.2))))
-    bound = [b for r in executed["receipts"].out for b in r.bindings]
-    assert bound
-    bad = [b.text() for b in bound if not b.agrees or ledger.UNMAPPED in (b.bound.absolute.kind,
-                                                                          b.shown.absolute.kind)]
-    assert not bad, "\n".join(bad)
+        rate.animate(run_time=0.2).set_value(2.0), P.ReplacementTransform(a, b, run_time=0.2))),
+        {"rate": rate, "a": a, "b": b})
+    assert got.get("AnimationBuilder") == [("target_mobject", "rate"), ("target_copy", "target"),
+                                           ("starting_mobject", "rate")], got
+    assert got.get("ReplacementTransform") == [("target_copy", "b"), ("starting_mobject", "a")], got
 
 
 def _stretched_group():

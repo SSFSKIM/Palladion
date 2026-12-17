@@ -322,7 +322,9 @@ class Event:
     it acts on; `j`, the frame's index in its play; `alpha`, the progress handed to a leaf's
     interpolate (the release's double, before the leaf's own rate function); `dt`, a call's or a
     pass's `dt`; `record`, a call's `Record`; `visit`, a call's visit (`Record.visit`); `count`,
-    the frames a `DRAW` covers; `maker`, a body item's or line call's root child index."""
+    the frames a `DRAW` covers; `maker`, a body item's or line call's root child index; `source`,
+    for a `COPY`, what Manim copies: the object, or the copy's `CopyRef` (a target's copy is the
+    target's, the author's for a given target)."""
 
     serial: int
     kind: str
@@ -341,6 +343,7 @@ class Event:
     visit: int | None = None
     count: int = 1
     maker: int | None = None
+    source: object = None
 
 
 class _Trace:
@@ -421,7 +424,7 @@ class _Trace:
             call = "" if r is None else f"{_callback(r.fn)}/{r.occ}/{r.role}/{ref(r.handle)}"
             h.update((f"{e.serial}|{e.kind}|{e.frame}|{e.at}|{bits(e.item)}|{e.phase}|{e.side}|{ref(e.anim)}|"
                       f"{e.path}|{ref(e.subject)}|{e.j}|{bits(e.alpha)}|{bits(e.dt)}|{e.visit}|{e.count}|{e.maker}|"
-                      f"{call}\n").encode())
+                      f"{ref(e.source)}|{call}\n").encode())
         return h.hexdigest()
 
     def _covering(self, runs, rec):
@@ -716,12 +719,13 @@ class _Loop:
         """Whether an updater is attached anywhere in `obj`'s family now."""
         return any(self.ups.get(i) for i in self.sl.family(obj))
 
-    def born(self, leaf: _Leaf, kind: str, attribute: str) -> None:
+    def born(self, leaf: _Leaf, kind: str, attribute: str, source) -> None:
         """The birth of a copy of `leaf`'s whose family no updater rides: its `COPY` event, as Manim
-        makes it, with no receiver to call."""
+        makes it from `source` (the object, or the copy's `CopyRef`), with no receiver to call."""
         from .schedule import CopyRef
 
-        self.animation(COPY, leaf, subject=CopyRef(leaf.item, leaf.member, kind, None), phase=attribute)
+        self.animation(COPY, leaf, subject=CopyRef(leaf.item, leaf.member, kind, None), phase=attribute,
+                       source=source)
 
     def copy(self, leaf: _Leaf, obj, kind: str, attribute: str, path=()):
         """A play's copy of `obj` (its family copied whole) and its members' that an updater rides,
@@ -731,7 +735,7 @@ class _Loop:
 
         if not self.carries(obj):
             if not path:
-                self.born(leaf, kind, attribute)
+                self.born(leaf, kind, attribute, obj)
             return None
         name = LC.manim_name(leaf.item)
         own = path[leaf.strip:]
@@ -739,24 +743,24 @@ class _Loop:
         kids = [k for k in (self.copy(leaf, m, kind, attribute, path + (i,)) for i, m in enumerate(self.members(obj)))
                 if k is not None]
         bound = CopyRef(leaf.item, leaf.member, kind, own or None)
-        birth = self.animation(COPY, leaf, subject=bound, phase=attribute).serial
+        birth = self.animation(COPY, leaf, subject=bound, phase=attribute, source=obj).serial
         return _Copy(obj, list(self.ups.get(id(obj), ())), bool(self.susp.get(id(obj))), kids, bound, role, birth)
 
-    def recopy(self, leaf: _Leaf, cp: _Copy | None, kind: str, attribute: str, path=()):
-        """A copy of a copy (Manim's `target_copy`, `target_mobject.copy()`): the same updaters and
-        suspended flags, bound as the new copy; None, born all the same (`born`), where no updater
-        rides the copied one."""
+    def recopy(self, leaf: _Leaf, cp: _Copy | None, kind: str, attribute: str, path=(), source=None):
+        """A copy of a copy (Manim's `target_copy`, `target_mobject.copy()`, `source` the copied
+        one's `CopyRef`): the same updaters and suspended flags, bound as the new copy; None, born
+        all the same (`born`), where no updater rides the copied one."""
         from .schedule import CopyRef
 
         if cp is None:
             if not path:
-                self.born(leaf, kind, attribute)
+                self.born(leaf, kind, attribute, source)
             return None
         role = f"{LC.manim_name(leaf.item)}.{attribute}" + (" member" if path else "")
         kids = [self.recopy(leaf, k, kind, attribute, path + k.bound.path[len(path):len(path) + 1])
                 for k in cp.kids]
         bound = CopyRef(leaf.item, leaf.member, kind, path or None)
-        birth = self.animation(COPY, leaf, subject=bound, phase=attribute).serial
+        birth = self.animation(COPY, leaf, subject=bound, phase=attribute, source=cp.bound).serial
         return _Copy(cp.source, list(cp.fns), cp.suspended, kids, bound, role, birth)
 
     # -- the scene's pass ------------------------------------------------------------------
@@ -859,10 +863,13 @@ class _Loop:
         # is the author's, which carries no updater (`build`), and the copy begin makes of it is born so
         made_at_begin = [c for c in a.row.copies if c[2] == "begin" or c[1:] == ("target_copy", "given")]
         for attribute, kind, made in sorted(made_at_begin, key=lambda c: c[0] == "starting_mobject"):
-            if made == "given":
-                self.born(a, kind, attribute)
+            if made == "given":  # Manim's `target_mobject.copy()` of the author's target
+                self.born(a, kind, attribute, self._target(a.model))
             elif kind == "target_copy" and "target_mobject" in a.copies:  # Manim's `target_mobject.copy()`
-                a.copies[attribute] = self.recopy(a, a.copies["target_mobject"], kind, attribute)
+                from .schedule import CopyRef
+
+                target = CopyRef(a.item, a.member, "target", None)
+                a.copies[attribute] = self.recopy(a, a.copies["target_mobject"], kind, attribute, source=target)
             else:
                 a.copies[attribute] = self.copy(a, a.subject, kind, attribute)
         if a.suspends and a.subject is not None:
