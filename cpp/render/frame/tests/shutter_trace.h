@@ -111,7 +111,8 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
       producers.view = std::make_shared<const v3::FrameData>(desc, s, lookup, store);
       gpu::Reservation original;
       for (bool mixed : {false, true}) {
-        const rg::FrameContext frame(desc, s, lookup, producers, {}, mixed);
+        const rg::FrameContext frame(desc, s, lookup, producers, {}, true,
+                                     mixed ? std::optional{band} : std::nullopt);
         LocalResolver resolver(d, d.derivedBudget());
         resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
         InstanceContext ctx;
@@ -129,7 +130,8 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
         const auto& unit = made.instance->units.front();
         ASSERT_EQ(unit.judged.size(), 8u);
         ASSERT_EQ(unit.recycling.views, recycle ? 8u : 0u) << unit.recycling.declined;
-        ASSERT_EQ(std::ranges::count(unit.works, ink.id, [&](auto i) { return made.instance->works.at(i).implementation; }), 8);
+        const auto impl = [&](auto i) -> const auto& { return made.instance->works.at(i).implementation; };
+        ASSERT_EQ(std::ranges::count(unit.works, ink.id, impl), 8);
         const auto& q = unit.reservation;
         std::cout << gpu::className(cls) << " recycle=" << recycle << " mixed=" << mixed
                   << " scratch=" << q.scratch << " stream=" << q.stream << " textures=" << q.textures
