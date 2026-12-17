@@ -1,0 +1,283 @@
+{
+  "shots": [
+    {
+      "name": "recap",
+      "family": "math",
+      "project": "calcab-u7c03-separation",
+      "asset_family": "typeset-text",
+      "split": "development",
+      "features": [
+        "badges",
+        "equations",
+        "write",
+        "indicate",
+        "dim",
+        "holds"
+      ],
+      "frames": 1439,
+      "fps": 30,
+      "script": "perf/c11/library/recap/scene.py",
+      "inputs": {
+        "perf/c11/library/recap/scene.py": "f722ec1c677fca4d309fb53da98d336268940ad187f59330edc914c0b996e676"
+      },
+      "input_sha256": "395a91cf202c1bd13c3832df066d665ba3afa721bb792f4d0fce7884dcded894",
+      "edit": "gloss",
+      "edit_sha256": "0f761c5ba1a1ef3b359076673667407a5bfe0f453b51d4a3d849950fac1cf2ce",
+      "visual_match": null,
+      "cpu": {
+        "first": {
+          "package_hash": "3e0a8378cb67aba9d4410a12d91bd7ed972d37337eb5e6d9a796cea0b942a0f4",
+          "positions": 1439,
+          "nodes": {
+            "Group": 1,
+            "Text": 12,
+            "Glyph": 292,
+            "Path2D": 5,
+            "Equation": 11
+          },
+          "blobs": 0,
+          "key_digest": "69679f3e03e3e747ba8406e2cb46d12584da9e2fbf1ac32f4b493543a17ab21f",
+          "distinct": 756,
+          "runs": 776
+        },
+        "edit": {
+          "package_hash": "61f47fd3a2b64286b895d39820160925cff0d779f82cebd16c2dda98b13cbbed",
+          "positions": 1439,
+          "nodes": {
+            "Group": 1,
+            "Text": 12,
+            "Glyph": 294,
+            "Path2D": 5,
+            "Equation": 11
+          },
+          "blobs": 0,
+          "key_digest": "d626f9b64a9a3857fe7fb8dff575501c2590ac3280786a6eda2f7682e36445e8",
+          "distinct": 756,
+          "runs": 776
+        },
+        "revision": {
+          "changed": 762,
+          "first": 677,
+          "last": 1438,
+          "shared_distinct": 450,
+          "new_distinct": 306
+        }
+      }
+    },
+    {
+      "name": "physics",
+      "family": "illustration",
+      "project": "ap2-u14c01-waves-sound-doppler",
+      "asset_family": "doppler",
+      "split": "development",
+      "features": [
+        "science",
+        "wavefronts",
+        "flashes",
+        "live-tallies",
+        "text"
+      ],
+      "frames": 1110,
+      "fps": 30,
+      "script": "perf/c11/library/physics/scene.py",
+      "inputs": {
+        "perf/c11/library/physics/scene.py": "83c21884de0687340c8c3b5cb44f26cf309149495ebd5cf9984d00fd642a45de"
+      },
+      "input_sha256": "34a4ce81bac4ba6b5f5d2de16fb885d98c3ffb4746dda2707337884b1bca897a",
+      "edit": "walk",
+      "edit_sha256": "5384b376e41846f231b67d7a695267b12e34becd6b9edc7dd906ee25c4a973b8",
+      "visual_match": null,
+      "cpu": {
+        "first": {
+          "package_hash": "2731f1ae08bf57feefd633697a37f674137aa6afb2d588e2dc3517bd9ad94760",
+          "positions": 1110,
+          "nodes": {
+            "Group": 1,
+            "Path2D": 258,
+            "Text": 9,
+            "Tracker": 368
+          },
+          "blobs": 0,
+          "key_digest": "53d0e06bfa7fcf8a632830ee68d62a85ddf9d25be85eb001846e100382a0eea9",
+          "distinct": 1041,
+          "runs": 1103
+        },
+        "edit": {
+          "package_hash": "ddc7b7aff906ad9724d8aeace4de47011f0f850e54ccec25817fe518e86d20da",
+          "positions": 1110,
+          "nodes": {
+            "Group": 1,
+            "Path2D": 258,
+            "Text": 9,
+            "Tracker": 368
+          },
+          "blobs": 0,
+          "key_digest": "57a0b7c14414fdf8fd58ebe8b284cb33d771dbaaaec48fe08bdc0db1e5fd8cbe",
+          "distinct": 1041,
+          "runs": 1103
+        },
+        "revision": {
+          "changed": 931,
+          "first": 179,
+          "last": 1109,
+          "shared_distinct": 116,
+          "new_distinct": 925
+        }
+      }
+    },
+    {
+      "name": "cube_shell",
+      "family": "3d",
+      "project": "cube-shell",
+      "asset_family": "indexed-cube",
+      "split": "development",
+      "features": [
+        "shared-mesh",
+        "transparency",
+        "relight",
+        "local-motion",
+        "orbit"
+      ],
+      "frames": 180,
+      "fps": 30,
+      "script": "perf/c11/library/cube_shell/scene.py",
+      "inputs": {
+        "perf/c11/library/cube_shell/scene.py": "645291cffade7a63a9cc3db62582bf4fee5dade54f3a7fb03c62f2cc514b171e"
+      },
+      "input_sha256": "2dd4c63f8d0bf4c8db3fd1d80271c7b2c405955222587c4b42b72368785e4388",
+      "edit": "light",
+      "edit_sha256": "15d3ed1c2f03be54c0663aa534fb1d902d5ae5b5fcc121c47a77530d0889711f",
+      "visual_match": null,
+      "cpu": {
+        "first": {
+          "package_hash": "600a769a0023dfbd36031f1a2e4632d34c95d1297b55d2e447c59de668c500dc",
+          "positions": 180,
+          "nodes": {
+            "Group": 1,
+            "Surface": 216,
+            "Light": 2,
+            "Tracker": 1,
+            "Camera": 1
+          },
+          "blobs": 0,
+          "key_digest": "be2ff48824e96f10db2381b2f0a195927725c78a5c355ea0350958ab27e9f965",
+          "distinct": 121,
+          "runs": 121
+        },
+        "edit": {
+          "package_hash": "18958c6871b1949a835a6eb15be857cd99632f3214fab26b50be1f33a1dfb21b",
+          "positions": 180,
+          "nodes": {
+            "Group": 1,
+            "Surface": 216,
+            "Light": 2,
+            "Tracker": 1,
+            "Camera": 1
+          },
+          "blobs": 0,
+          "key_digest": "f5d79958f173afbe2fd060ac5434c5f3b9e05718bd4e473efd6f500c6b52921e",
+          "distinct": 121,
+          "runs": 121
+        },
+        "revision": {
+          "changed": 149,
+          "first": 31,
+          "last": 179,
+          "shared_distinct": 1,
+          "new_distinct": 120
+        }
+      }
+    },
+    {
+      "name": "foundation_seams",
+      "family": "mixed",
+      "project": "examples",
+      "asset_family": "analytic-surfaces",
+      "split": "development",
+      "features": [
+        "locked-narration",
+        "cues",
+        "world-card",
+        "overlay",
+        "spring",
+        "lighting"
+      ],
+      "frames": 1696,
+      "fps": 30,
+      "script": "examples/foundation_seams/scene.py",
+      "inputs": {
+        "examples/foundation_seams/scene.py": "a15ac9be3ead649a555e8957ff42367e50d6d72a87b06c94e27735429fbca9bf",
+        "examples/palladion.json": "093958e2414df68ca639e510a730346fb39ac0ed65a7075e11777130b7349bc4",
+        "examples/foundation_seams/scene.lock/assets/narr/seams.json": "2911f20346f650659c6d10f9e2db0a59b6cdfef02fb61f088d36ad1b77d7ece0",
+        "examples/foundation_seams/scene.lock/lock.json": "13b6583a24ce1da2b71fecbf78284fc1fe437f13e8b62c301ffa7056d6b0f7e4"
+      },
+      "input_sha256": "75a40fd172a97051a6c487b643b1c88f296aabc10bb139b6e50f32fd794496d9",
+      "edit": "key-light",
+      "edit_sha256": "04aa5b53268a8ec75244b95ea3b1f26249ffa14000102872d4dd362b8426ca66",
+      "visual_match": null,
+      "cpu": {
+        "first": {
+          "package_hash": "68a6c3adfa20ba53393ed08606282b24d585f239fb6a8636c7cedd490f93cea1",
+          "positions": 1696,
+          "nodes": {
+            "Group": 3,
+            "Path2D": 16,
+            "Text": 3,
+            "Camera": 1,
+            "Light": 2,
+            "GridContainer": 1,
+            "Equation": 12,
+            "FlexContainer": 1,
+            "Surface": 1
+          },
+          "blobs": 1,
+          "key_digest": "c6a855b4ed5dba9e8e64d6146739677cf8e254d2260ab1d7fcb89ac6eddeed75",
+          "distinct": 343,
+          "runs": 343
+        },
+        "edit": {
+          "package_hash": "2d86cd463a783c7237d8065f136c04ff4085fb5b08ddea9c20459d00ea400775",
+          "positions": 1696,
+          "nodes": {
+            "Group": 3,
+            "Path2D": 16,
+            "Text": 3,
+            "Camera": 1,
+            "Light": 2,
+            "GridContainer": 1,
+            "Equation": 12,
+            "FlexContainer": 1,
+            "Surface": 1
+          },
+          "blobs": 1,
+          "key_digest": "365a97c55aabd693a8420c1f9ffe82bb4dd23b0247f67c8e8b5a874954d3c0f7",
+          "distinct": 343,
+          "runs": 343
+        },
+        "revision": {
+          "changed": 468,
+          "first": 1228,
+          "last": 1695,
+          "shared_distinct": 268,
+          "new_distinct": 75
+        }
+      }
+    }
+  ],
+  "gaps": {},
+  "projects": 4,
+  "asset_families": 4,
+  "by_family": {
+    "math": 1,
+    "illustration": 1,
+    "3d": 1,
+    "mixed": 1
+  },
+  "positions": 4425,
+  "missing_families": [
+    "cinematic",
+    "character",
+    "production"
+  ],
+  "provenance": "CPU inputs only; no rendering, visual match or delivery timing"
+}
