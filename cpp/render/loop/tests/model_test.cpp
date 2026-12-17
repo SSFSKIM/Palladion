@@ -236,6 +236,8 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
   if (r.witness.displacedUnwinds) std::printf("  (displaced growers unwound)");
   if (r.witness.lostReadmitsRevoked) std::printf("  (lost readmits revoked %llu)", (unsigned long long)r.witness.lostReadmitsRevoked);
   if (r.witness.staleReadmitsRevoked) std::printf("  (stale readmits revoked %llu)", (unsigned long long)r.witness.staleReadmitsRevoked);
+  if (r.witness.coverLostAsksTogether > 1)
+    std::printf("  (lost asks in flight together %llu)", (unsigned long long)r.witness.coverLostAsksTogether);
   if (rankCheckRun())
     std::printf("  (rank check: merges %llu, renamed %llu, (a) none beside tokens %llu, (b) issued past retired %llu)",
                 (unsigned long long)r.rankMerges, (unsigned long long)r.rankRenamed,
