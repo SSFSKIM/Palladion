@@ -19,6 +19,12 @@ export TMPDIR="$PALLADION_RUNTIME_DIR"
 p=cpp/media/tests/delivery
 prefix="$(dirname "$(dirname "$(readlink -f "$PALLADION_INSTALL/bin/ffmpeg")")")"
 test -f "$prefix/include/libavformat/avformat.h"
+if [[ ${1-} == --retention ]]; then
+    test -f "$p/schedule.csv"
+    guard
+    python3 -IB "$p/retention.py" "$p/schedule.csv"
+    exit
+fi
 source=(-include "$p/borrow.c" "$p/bridge.c")
 driver=exercise
 if [[ ${1-} == --grid ]]; then
