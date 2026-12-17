@@ -66,6 +66,109 @@ void check() {
     demand(local.read(1,77,36)==3./256,"lost narrow excursion");
     cout<<"check passed\n";
 }
+// Ordered membership on a ray changes when a vertical edge first
+// passes it. The two arms of a tent are tick reflections; if the first
+// changed tick is f, the last changed tick is 2*center-f (inclusive).
+Plan group(const Scene& s,const Tile& k,const Plan& p,const Times& prefix,Bill& b) {
+    Times events{T};
+    for(int i:k.ids) {
+        auto a=s[i];
+        auto t=switches(a);
+        I speed=9*S/(t[2]-t[1]);
+        for(int side:{0,18}) for(int u=1;u<8*B;u+=2) {
+            ++b.pieces;
+            I d=a.sign*((k.x-a.x-side)*S+u*S/8);
+            if(d<=0 || d>=9*S) continue; // endpoints are integral, rays never are
+            // Membership includes the left edge and excludes the right.
+            I f=t[1]+(a.sign>0?d/speed+1:(d+speed-1)/speed);
+            events.push_back(f);
+            events.push_back(2*t[2]-f+1);
+            b.roots+=2;
+        }
+    }
+    canonical(events);
+    b.cuts+=events.size();
+    size_t first=0;
+    Plan out;
+    for(I end:events) {
+        auto it=lower_bound(p.begin()+first,p.end(),end,[&](Pose a,I bound) {
+            ++b.busy;
+            return a.tick<bound;
+        });
+        size_t last=it-p.begin();
+        if(last>first) out.push_back({p[first].tick,prefix[last]-prefix[first]});
+        first=last;
+        if(first==p.size()) break;
+    }
+    return out;
+}
+// Independent range check: every original sample sees precisely the
+// same ordered membership, not just the same number of front hits.
+void validate(const Scene& s,const Tile& k,const Plan& p,const Plan& q) {
+    size_t j=0;
+    for(auto [t,w]:q) {
+        demand(j<p.size() && t==p[j].tick,"representative not first key");
+        while(w>0) {
+            demand(j<p.size(),"excess group weight");
+            auto a=p[j++];
+            w-=a.weight;
+            if(a.tick==t) continue;
+            for(int i:k.ids) {
+                I l=s[i].at(t),r=s[i].at(a.tick);
+                for(int u=1;u<8*B;u+=2) {
+                    I x=k.x*S+u*S/8;
+                    demand((l<=x && x<l+18*S)==(r<=x && x<r+18*S),"point changed in group");
+                }
+            }
+        }
+        demand(!w,"partial pose");
+    }
+    demand(j==p.size(),"lost poses");
+}
+void ties() {
+    for(int sign:{-1,1}) {
+        Scene s{{40,24,96,96,sign}};
+        Tile k{sign==1?40:32,24,{0}};
+        I t=S/8/3,rev=192*U-t;
+        Plan p;
+        Times prefix{0};
+        for(I a:{t-1,t,t+1,rev-1,rev,rev+1}) {
+            p.push_back({a,1});
+            prefix.push_back(prefix.back()+1);
+        }
+        Bill b;
+        validate(s,k,p,group(s,k,p,prefix,b));
+    }
+}
+void points(string title,const Scene& s,const Image& global,const Image& baseline) {
+    Bill scratch;
+    auto tiles=bin(s,scratch);
+    Times all;
+    for(auto& k:tiles) {
+        auto t=discover(s,k,true,scratch);
+        all.insert(all.end(),t.begin(),t.end());
+    }
+    canonical(all);
+    for(bool uniform:{false,true}) {
+        auto p=uniform?uniformEight():quadrature(all);
+        Times prefix{0};
+        for(auto a:p) prefix.push_back(prefix.back()+a.weight);
+        Image out(s.size());
+        Bill b;
+        for(auto& k:tiles) {
+            auto q=group(s,k,p,prefix,b);
+            validate(s,k,p,q);
+            draw(s,k,q,out,b);
+        }
+        out.check();
+        auto& target=uniform?baseline:global;
+        demand(out.four==target.four,"point ownership mismatch");
+        b.report(uniform?"runs8":"runs");
+        cout<<"candidates="<<b.pieces<<" changes="<<b.roots<<" cuts="<<b.cuts
+            <<" searchComparisons="<<b.busy<<" areaLoss="<<delta(out,target)<<endl;
+        if(title=="wide" && !uniform) demand(b.records*3<N*p.size(),"no point savings under sustained motion");
+    }
+}
 void run(string title,const Scene& s) {
     Bill g,h,l,u,m;
     auto global=render(s,Global,g);
@@ -108,8 +211,10 @@ void run(string title,const Scene& s) {
         <<" controls="<<sites.size()<<" refine="<<refine<<" direct="<<peak<<endl;
     demand(peak<1e-6 && refine<3e-6,"continuous control mismatch");
     if(title=="wide") demand(point>0,"no point-sampling falsifier");
+    points(title,s,global,baseline);
 }
 void suite() {
+    ties();
     Scene sparse,staggered,wide,locked,crowd;
     for(int j=0;j<12;j++) {
         int x=1+32*(j%4),y=1+24*(j/4);
