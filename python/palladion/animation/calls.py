@@ -752,9 +752,12 @@ class _Loop:
             for m in a.members:
                 self.begin(m)
             return
-        for attribute, kind, made in a.row.copies:
-            if made != "begin":  # "given": the author's target, which carries no updater (`build`)
-                continue
+        # born in the order the release's `begin` makes them (`live_copies`' table: a transform's target and
+        # its copy, a write's outline, a fade-transform's ending copy, then `Animation.begin`'s starting
+        # copy), whatever order its `update_mobjects` later calls them in (the table's); a "given" copy is
+        # the author's target, which carries no updater (`build`)
+        made_at_begin = [c for c in a.row.copies if c[2] == "begin"]
+        for attribute, kind, made in sorted(made_at_begin, key=lambda c: c[0] == "starting_mobject"):
             if kind == "target_copy" and "target_mobject" in a.copies:  # Manim's `target_mobject.copy()`
                 a.copies[attribute] = self.recopy(a, a.copies["target_mobject"], kind, attribute)
             else:

@@ -583,3 +583,31 @@ def test_a_stream_cut_at_its_tail_publishes_nothing(pld_ir, monkeypatch):
     _forced_record(_ends_in_a_body_item())  # it builds
     _mutate_stream(monkeypatch, lambda ev: ev.pop())
     _refused_and_unpublished(_ends_in_a_body_item(), r"is not sealed")
+
+
+def test_a_leafs_copies_made_at_its_begin_are_born_before_its_starting_copy(traced):
+    """`Transform.begin` makes its target and the target's copy, then `Animation.begin` the starting copy
+    (`live_copies`): the stream's copy events of a fade-out's begin end with the starting copy's."""
+    from .test_schedule_golden import counting
+
+    d = P.Dot()
+    d.add_updater(counting("tick"))
+    s = _manim_scene(d, timeline=Sequential(Wait(0.1), P.FadeOut(d, run_time=0.2)))
+    try:
+        s.to_wire()
+    except Exception:  # noqa: BLE001, S110  the trace is read in the plan phase
+        pass
+    ev = traced["trace"].events
+    checked = 0
+    for e in ev:
+        if e.kind != CL.BEGIN:
+            continue
+        k, mine = e.serial - 1, []
+        while k >= 0 and ev[k].kind in (CL.COPY, CL.SUSPEND) and ev[k].anim is e.anim and ev[k].path == e.path:
+            mine.append(ev[k])
+            k -= 1
+        made = [x.phase for x in reversed(mine) if x.kind == CL.COPY]
+        if "starting_mobject" in made and len(set(made)) > 1:
+            checked += 1
+            assert all(p == "starting_mobject" for p in made[made.index("starting_mobject"):]), made
+    assert checked
