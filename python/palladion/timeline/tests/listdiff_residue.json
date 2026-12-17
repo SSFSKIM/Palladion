@@ -152,6 +152,9 @@
  "gen0271": {
   "refused": "NotImplementedError"
  },
+ "gen0273": {
+  "refused": "NotImplementedError"
+ },
  "gen0279": {
   "refused": "ModelStopped"
  },
@@ -221,6 +224,9 @@
  "gen0404": {
   "refused": "ModelStopped"
  },
+ "gen0406": {
+  "refused": "NotImplementedError"
+ },
  "gen0410": {
   "refused": "ModelStopped"
  },
@@ -240,12 +246,7 @@
   "refused": "NotImplementedError"
  },
  "gen0429": {
-  "causes": [
-   "order: held once",
-   "order: held several"
-  ],
-  "order": 2,
-  "presence": 0
+  "refused": "NotImplementedError"
  },
  "gen0434": {
   "refused": "ModelStopped"
@@ -338,11 +339,7 @@
   "refused": "NotImplementedError"
  },
  "gen0562": {
-  "causes": [
-   "Manim draws: another entry"
-  ],
-  "order": 0,
-  "presence": 1
+  "refused": "NotImplementedError"
  },
  "gen0568": {
   "refused": "NotImplementedError"
@@ -535,6 +532,9 @@
  },
  "own0182": {
   "refused": "ModelStopped"
+ },
+ "own0183": {
+  "refused": "NotImplementedError"
  },
  "own0184": {
   "refused": "ModelStopped"
@@ -1085,6 +1085,9 @@
  "own0731": {
   "refused": "ValueError"
  },
+ "own0733": {
+  "refused": "NotImplementedError"
+ },
  "own0735": {
   "refused": "NotImplementedError"
  },
@@ -1102,6 +1105,12 @@
  },
  "own0753": {
   "refused": "ModelStopped"
+ },
+ "own0758": {
+  "refused": "NotImplementedError"
+ },
+ "own0759": {
+  "refused": "NotImplementedError"
  },
  "own0760": {
   "refused": "NotImplementedError"
