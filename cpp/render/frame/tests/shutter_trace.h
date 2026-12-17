@@ -45,11 +45,14 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
   t0::ThreadPool pool(1);
   t0::StripBuilder builder(pool);
   std::map<ir::Hash, std::vector<uint64_t>> sizes;
+  std::map<ir::Hash, uint64_t> groups;
   ASSERT_EQ(lists.steps.size(), desc->overlay.size());
   for (size_t i = 0; i < lists.steps.size(); ++i) {
     t0::StripBuffer b;
     builder.build(lists.steps[i], {}, b);
     const auto words = b.tiles.size() + b.commands.size() + b.data.size() + b.simple.size() + b.complex.size();
+    ASSERT_EQ(b.wide_w, 64);  // one wide tile per group
+    groups[desc->overlay[i]->hash] = b.simple.size() + b.complex.size();
     sizes[desc->overlay[i]->hash] = {4 * words, sizeof(t0::Paint) * b.paints.size()};
   }
   ASSERT_EQ(sizes.size(), 8u);
@@ -77,9 +80,12 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
                       {"paints", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
         PassTemplate pass;
         pass.name = "overlay size only";
-        pass.cost.emplace();  // Same provisional charge as the motion fixture, never timed.
-        pass.cost->fixed_ps = 6'500'000;
-        pass.cost->counts.emplace_back(std::string(kTexels), 200);
+        // Provisional 0.2 ms + 5 us/group as in daceae61d's cut model;
+        // this graph revision takes ps, not the new fs representation.
+        pass.cut = CutAxis{"groups", 1, std::nullopt};
+        pass.cost.emplace();
+        pass.cost->fixed_ps = 200'000'000;
+        pass.cost->unit_ps = 5'000'000;
         for (unsigned k : {0u, 1u}) pass.uses.push_back({SlotRef::own(k), gpu::Access::Read, gpu::kStageCompute});
         pass.uses.push_back({SlotRef::output(), gpu::Access::Write, gpu::kStageCompute});
         if (shape[0].ids) pass.uses.push_back({SlotRef::output(Port::Ids), gpu::Access::Write, gpu::kStageCompute});
@@ -88,7 +94,9 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
       };
       ink.exec.sizes = [&](const SizeContext& c) {
         Sizes s;
-        s.slots = sizes.at(c.nodes[0]->params[0].hash);
+        const auto hash = c.nodes[0]->params[0].hash;
+        s.slots = sizes.at(hash);
+        s.counts = {{"groups", groups.at(hash), std::nullopt}};
         return s;
       };
       std::string why;
