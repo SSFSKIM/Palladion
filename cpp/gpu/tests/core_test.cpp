@@ -7110,6 +7110,56 @@ TEST(Room, AFrameWhoseGrowWouldFitIsNotStuckAndNoOtherIsToldAHolderEnds) {
     B.frame->release();
 }
 
+// S12's gap (the ruling on the device loan rule; the model's S12, mutation 28 beside it): a frame that still holds a
+// loan never gets Never, whatever the loan's size against the chunk the device refused. F holds a 1 MiB scratch chunk
+// lent at the pool's bound for its 512 KiB part, with no block in it, and asks a 1.5 MiB stream region; the device has
+// 768 KiB free, so the loan's chunk and the free room together would hold it. The refusal waits; the retry it is called
+// for, with nothing moved and nothing but F's own chunks on the device (E6), would be Never: instead the loan is given
+// back and the request decided again (a Wait). Once the pressure step frees the loan, the redo without it fits.
+TEST(Room, S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    auto z = f.admit(2 * MiB + 768 * KiB);  // holds the pool near its bound while F is admitted
+    ASSERT_TRUE(z);
+    {
+        auto x = f.admit(1 * MiB);
+        ASSERT_TRUE(x);
+        x->release();  // an idle 1 MiB scratch chunk
+    }
+    auto F = f.admit(512 * KiB);  // at the bound: lent the idle 1 MiB chunk, charged 512 KiB
+    ASSERT_TRUE(F);
+    z->release();
+    z.reset();
+    ASSERT_EQ(F->grow(kWholeFrame, 1536 * KiB, nullptr), Grow::Granted);  // reserved 2 MiB
+    Frame::StreamAnswer a = F->stream(1, 1536 * KiB);  // at the bound: Z's idle chunk to its free (a batch)
+    ASSERT_TRUE(a.bytes.empty());
+    f.d().reclaim();
+    ASSERT_EQ(detail::poolView(f.d(), fb).held, 1 * MiB) << "only F's loan in the pool";
+    f.t->capMemory(f.t->liveBytes() + 768 * KiB);
+    a = F->stream(1, 1536 * KiB);  // the device refuses it (under no pressure: it gates the device)
+    ASSERT_TRUE(a.bytes.empty());
+    ASSERT_TRUE(a.refused.waits()) << "a device refusal itself answered other than a wait";
+    a = F->stream(1, 1536 * KiB);  // gated: a fresh gated entry the device refuses
+    ASSERT_TRUE(a.refused.waits());
+    std::atomic<int> calls{0};
+    fb.whenRoom(a.refused.ticket(), [&] { ++calls; });
+    ASSERT_EQ(calls.load(), 1) << "nothing but F's own chunks can come back: its ticket is called for its retry";
+    a = F->stream(1, 1536 * KiB);  // the standing refusal, nothing moved
+    EXPECT_FALSE(a.refused.never()) << "a frame still holding a loan was answered Never";
+    EXPECT_TRUE(a.refused.waits()) << "the loan, with no block in it, was not given back and the request decided again";
+    const detail::PoolView v = detail::poolView(f.d(), fb);
+    EXPECT_EQ(v.idle.size() + v.retiringChunks.size(), 1u) << "F's loan was not given back";
+    std::atomic<int> after{0};
+    fb.whenRoom(a.refused.ticket(), [&] { ++after; });
+    f.d().reclaim();  // the pressure step frees the given-back loan (published memory: E2)
+    EXPECT_EQ(after.load(), 1) << "the waiter was not called when the loan's memory came back";
+    a = F->stream(1, 1536 * KiB);
+    EXPECT_FALSE(a.bytes.empty()) << "the redo without the loan did not fit: " << int(a.refused.state());
+    F->release();
+}
+
 // G2 on trace: a placement's never-judgement leaves out the memory its target frame holds for itself, which comes back
 // only when the waiting caller gives the frame up. A frame holds a 1 MiB scratch chunk, the device can hold nothing
 // more, and a stream region needs a new 1 MiB chunk. Its first refusal (under no pressure) waits for its recovery; its
