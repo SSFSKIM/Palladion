@@ -45,7 +45,6 @@ reads the base in Manim too, and no rule here tells that one from a read after i
 from __future__ import annotations
 
 import functools
-import itertools
 import sys
 import warnings
 import weakref
@@ -54,16 +53,17 @@ import numpy as np
 
 from palladion.expr import _internal
 
-from . import stepping as _stepping
+# Each import here names a module, never the package (`from . import x` waits on the package's
+# init): a thread may run this body while another holds that init, which needs this module.
+from .making_order import SEQ  # noqa: F401  (the making order; edits takes it from there)
+from .stepping import register as _register
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
-_stepping.register(globals())
+_register(globals())
 
 CODE = "PLAIN_READ_IS_BASE"
 # Root I1's tolerance: 1 px at 1080p, at 135 px per unit (a frame 8 units high).
 TOLERANCE = 1 / 135
-# One count orders reads and `.animate` chains by when the script made them.
-SEQ = itertools.count()
 # The methods and properties that read a handle's geometry, as `Placement` names them
 # (a subclass's override of one is recorded too, `install`).
 READS = ("get_critical_point", "get_edge_center", "get_corner", "get_center", "get_bounding_box",
