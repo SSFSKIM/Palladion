@@ -22,7 +22,7 @@ static double covered(double a,double b,int right) {
   double l=max(a,double(right-1)),r=min(b,double(right));
   return (max(0.,right-1-a)+(r-l)*(right-.5*(l+r)))/(b-a);
 }
-template<class T> static Side<T> project(const Planar& p,const Arc& arc,Affine m,int axis) {
+template<class T> static Side<T> project(const Planar& p,const Arc& arc,Affine m,int axis,bool onlyY=false) {
   Line src=p.lines[arc.id],dst=m.map(src);
   if(axis) {swap(dst.a.x,dst.a.y);swap(dst.b.x,dst.b.y);}
   auto xy=[&](int token) {
@@ -35,7 +35,7 @@ template<class T> static Side<T> project(const Planar& p,const Arc& arc,Affine m
     auto resolve=[&](int a,int b) {
       return T(Exact(a)*den+t*(b-a))/T(den*m.den*Q);
     };
-    return pair(resolve(dst.a.x,dst.b.x),resolve(dst.a.y,dst.b.y));
+    return pair(onlyY?T(0):resolve(dst.a.x,dst.b.x),resolve(dst.a.y,dst.b.y));
   };
   auto [x0,y0]=xy(arc.lo);auto [x1,y1]=xy(arc.hi);
   int sign=m.sign()*(axis?-1:1);
@@ -44,17 +44,23 @@ template<class T> static Side<T> project(const Planar& p,const Arc& arc,Affine m
   for(int& k:jump) k*=sign;
   return {x0,y0,x1,y1,jump};
 }
-template<bool transpose,class T,class Sink>
+template<bool transpose,class T,bool compact=false,class Sink>
 static BoxWork sweepBox(const Planar& p,Affine m,int width,int height,vector<uint8_t>& hit,Sink sink) {
   int w=transpose?height:width,h=transpose?width:height;
   BoxWork c;
-  vector<vector<Side<T>>> starts(h);
-  for(auto& arc:p.arcs) {
-    auto v=project<T>(p,arc,m,transpose);
+  vector<vector<Side<T>>> starts(compact?0:h);
+  vector<U> head(compact?h:0,UINT32_MAX),next(compact?p.arcs.size():0);
+  // A reverse pass prepends indices in original order, so each row
+  // sees exactly the same floating accumulation sequence.
+  for(U k=0;k<p.arcs.size();++k) {
+    U i=compact?U(p.arcs.size()-1-k):k;
+    auto& arc=p.arcs[i];
+    auto v=project<T>(p,arc,m,transpose,compact);
     if(v.y1==v.y0) {
       // Diagnostic guard only. A horizontal edge changes no row
       // derivative directly but can separate two colours in a pixel.
       if constexpr(!transpose) if(v.y0>0 && v.y0<h && v.y0!=floor(v.y0)) {
+        if constexpr(compact) v=project<T>(p,arc,m,transpose);
         for(int x=max(0,int(floor(min(v.x0,v.x1))));x<w && x<max(v.x0,v.x1);++x)
           hit[int(v.y0)*w+x]|=2;
       }
@@ -62,14 +68,20 @@ static BoxWork sweepBox(const Planar& p,Affine m,int width,int height,vector<uin
     }
     ++c.active;
     if(v.y0>=h || v.y1<=0) continue;
-    starts[max(0,int(floor(v.y0)))].push_back(v);++c.bins;
+    int index=max(0,int(floor(v.y0)));
+    if constexpr(compact) {next[i]=head[index];head[index]=i;}
+    else starts[index].push_back(v);
+    ++c.bins;
   }
+  c.bytes=(head.capacity()+next.capacity())*sizeof(U);
   for(auto& bucket:starts) c.bytes+=bucket.capacity()*sizeof(Side<T>);
   vector<Side<T>> live;
   vector<array<T,3>> diff(w+1);
   for(int y=0;y<h;++y) {
     fill(diff.begin(),diff.end(),array<T,3>{});
-    live.insert(live.end(),starts[y].begin(),starts[y].end());
+    if constexpr(compact) {
+      for(U i=head[y];i!=UINT32_MAX;i=next[i]) live.push_back(project<T>(p,p.arcs[i],m,transpose));
+    } else live.insert(live.end(),starts[y].begin(),starts[y].end());
     c.peak=max<L>(c.peak,live.size());
     size_t keep=0;
     for(auto v:live) {
@@ -150,21 +162,27 @@ static void boxTest(const Source& s,const Planar& p,const Directions& atlas,Affi
   auto primary=sweepBox<false,double>(p,m,s.w,s.h,hit,[&](int i,Values v){
     check[i]=v;dest[i]=encode(v);
   });
+  vector<uint8_t> support(n);
+  auto linked=sweepBox<false,double,true>(p,m,s.w,s.h,support,[&](int i,Values v){
+    for(int j=0;j<3;++j) assert(bit_cast<L>(v[j])==bit_cast<L>(check[i][j]));
+    assert(encode(v)==dest[i]);
+  });
+  assert(support==hit);
   Diff vsPoint,unanimous,orthogonal,outside,onlySide;
   double worst=0,bound=0;L equalLanes=0,tie=0,unanimousEdge=0;
   auto control=sweepBox<true,long double>(p,m,s.w,s.h,hit,[&](int i,auto v){
     U word=encode(v);
-    bool half=false;
+    bool half=true;
     for(int j=0;j<3;++j) {
       worst=max(worst,double(abs(check[i][j]-v[j])*255/one));
       bound=max(bound,double(max(-v[j],v[j]-one)*255/one));
       long double u=v[j]*255/one;
-      half|=abs(u-floor(u)-.5L)<1e-6;
+      if(((word^dest[i])>>(8*j))&255) half&=abs(u-floor(u)-.5L)<1e-6;
     }
     tie+=(word!=dest[i] && half);
     orthogonal.add(dest[i],word);
     vsPoint.add(dest[i],point[i]);
-    if(same[i]) {++equalLanes;unanimousEdge+=hit[i];unanimous.add(dest[i],point[i]);}
+    if(same[i]) {++equalLanes;unanimousEdge+=hit[i]!=0;unanimous.add(dest[i],point[i]);}
     if(!hit[i]) outside.add(dest[i],point[i]);
     if(hit[i]==2) onlySide.add(dest[i],point[i]);
     if(thin) {
@@ -175,7 +193,9 @@ static void boxTest(const Source& s,const Planar& p,const Directions& atlas,Affi
       assert(dest[i]==(i<s.w?0xff030303u:0xff000000u));
     }
   });
-  primary.show("box");control.show("transposed");
+  assert(unanimousEdge<=primary.contact);
+  if(thin) assert(unanimousEdge==L(s.w) && onlySide.changed==L(s.w));
+  primary.show("box");linked.show("linked");control.show("transposed");
   cout<<"checked="<<n<<" worstCodes="<<worst<<" outsideCodes="<<bound<<" nearHalf="<<tie
       <<" same="<<equalLanes<<" sameEdge="<<unanimousEdge;
   orthogonal.show("axis");vsPoint.show("pointError");unanimous.show("unanimous");outside.show("noEdge");
