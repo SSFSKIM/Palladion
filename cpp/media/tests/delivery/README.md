@@ -17,6 +17,10 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
+* **Full frame PNG and cache.** [One source, two writers](../../../../docs/doperpowers/ledgers/2026-12-17-frame-file.md)
+  separates producer holds, tight CPU copies, encoder scratch and
+  delayed publication. Stock-identical PNG and decoded pixels do not
+  guarantee identical compressed cache entries.
 * **Entity readback.** [Pick batches](../../../../docs/doperpowers/ledgers/2026-12-17-pick-readback.md)
   compare legacy copy spans against compact gathers and dense readback.
   The standalone C++ model is not a C12 transfer saving: its ID root

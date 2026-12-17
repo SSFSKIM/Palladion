@@ -1,0 +1,105 @@
+zstd 1.6.0 blake3 1.8.9
+frame 1x1 mode=2 RGBA=4 PNG=73 entry=145 scratch=195
+shared late=0 fault=0 PNG=73 cache=145 stock_cache=same held_disk=4194304+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=26479 raw_hashed=4 warned=0
+shared late=1 fault=0 PNG=73 cache=145 stock_cache=same held_disk=4194304+0 held_tail=4194304+0 detached=0 png_reread=0 extra_raw=0 cctx=26479 raw_hashed=4 warned=0
+detached late=0 fault=0 PNG=73 cache=145 stock_cache=same held_disk=0+4 held_tail=0+0 detached=4 png_reread=0 extra_raw=0 cctx=26479 raw_hashed=4 warned=0
+detached late=1 fault=0 PNG=73 cache=145 stock_cache=same held_disk=0+4 held_tail=0+4 detached=4 png_reread=0 extra_raw=0 cctx=26479 raw_hashed=4 warned=0
+early late=0 fault=0 PNG=73 cache=145 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=26479 raw_hashed=4 warned=0
+early late=1 fault=0 PNG=73 cache=145 stock_cache=same held_disk=4194304+0 held_tail=4194304+0 detached=0 png_reread=0 extra_raw=0 cctx=26479 raw_hashed=4 warned=0
+tee late=0 fault=0 PNG=73 cache=145 stock_cache=same held_disk=4194304+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=26555 raw_hashed=4 warned=0
+tee late=1 fault=0 PNG=73 cache=145 stock_cache=same held_disk=4194304+0 held_tail=4194304+0 detached=0 png_reread=0 extra_raw=0 cctx=26555 raw_hashed=4 warned=0
+replay late=0 fault=0 PNG=73 cache=145 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=73 extra_raw=0 cctx=26555 raw_hashed=150 warned=0
+replay late=1 fault=0 PNG=73 cache=145 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=146 extra_raw=4 cctx=26555 raw_hashed=223 warned=0
+hit=1 cache_read=145 PNG=73 decoded=4 dctx=95984
+frame 64x255 mode=2 RGBA=65280 PNG=65603 entry=65422 scratch=65695
+shared late=0 fault=0 PNG=65603 cache=65422 stock_cache=same held_disk=4194304+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=663656 raw_hashed=65280 warned=0
+shared late=1 fault=0 PNG=65603 cache=65422 stock_cache=same held_disk=4194304+0 held_tail=4194304+0 detached=0 png_reread=0 extra_raw=0 cctx=663656 raw_hashed=65280 warned=0
+detached late=0 fault=0 PNG=65603 cache=65422 stock_cache=same held_disk=0+65280 held_tail=0+0 detached=65280 png_reread=0 extra_raw=0 cctx=663656 raw_hashed=65280 warned=0
+detached late=1 fault=0 PNG=65603 cache=65422 stock_cache=same held_disk=0+65280 held_tail=0+65280 detached=65280 png_reread=0 extra_raw=0 cctx=663656 raw_hashed=65280 warned=0
+early late=0 fault=0 PNG=65603 cache=65422 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=663656 raw_hashed=65280 warned=0
+early late=1 fault=0 PNG=65603 cache=65422 stock_cache=same held_disk=4194304+0 held_tail=4194304+0 detached=0 png_reread=0 extra_raw=0 cctx=663656 raw_hashed=65280 warned=0
+tee late=0 fault=0 PNG=65603 cache=65422 stock_cache=same held_disk=4194304+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=859784 raw_hashed=65280 warned=0
+tee late=1 fault=0 PNG=65603 cache=65422 stock_cache=same held_disk=4194304+0 held_tail=4194304+0 detached=0 png_reread=0 extra_raw=0 cctx=859784 raw_hashed=65280 warned=0
+replay late=0 fault=0 PNG=65603 cache=65422 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=65603 extra_raw=0 cctx=859784 raw_hashed=196486 warned=0
+replay late=1 fault=0 PNG=65603 cache=65422 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=131206 extra_raw=65280 cctx=859784 raw_hashed=262089 warned=0
+hit=1 cache_read=65422 PNG=65603 decoded=65280 dctx=95984
+frame 512x64 mode=1 RGBA=131072 PNG=131214 entry=112214 scratch=131712
+shared late=0 fault=0 PNG=131214 cache=112214 stock_cache=same held_disk=4194304+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=910376 raw_hashed=131072 warned=0
+shared late=1 fault=0 PNG=131214 cache=112214 stock_cache=same held_disk=4194304+0 held_tail=4194304+0 detached=0 png_reread=0 extra_raw=0 cctx=910376 raw_hashed=131072 warned=0
+detached late=0 fault=0 PNG=131214 cache=112214 stock_cache=same held_disk=0+131072 held_tail=0+0 detached=131072 png_reread=0 extra_raw=0 cctx=910376 raw_hashed=131072 warned=0
+detached late=1 fault=0 PNG=131214 cache=112214 stock_cache=same held_disk=0+131072 held_tail=0+131072 detached=131072 png_reread=0 extra_raw=0 cctx=910376 raw_hashed=131072 warned=0
+early late=0 fault=0 PNG=131214 cache=112214 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=910376 raw_hashed=131072 warned=0
+early late=1 fault=0 PNG=131214 cache=112214 stock_cache=same held_disk=4194304+0 held_tail=4194304+0 detached=0 png_reread=0 extra_raw=0 cctx=910376 raw_hashed=131072 warned=0
+tee late=0 fault=0 PNG=131214 cache=112214 stock_cache=same held_disk=4194304+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=1304105 raw_hashed=131072 warned=0
+tee late=1 fault=0 PNG=131214 cache=112214 stock_cache=same held_disk=4194304+0 held_tail=4194304+0 detached=0 png_reread=0 extra_raw=0 cctx=1304105 raw_hashed=131072 warned=0
+replay late=0 fault=0 PNG=131214 cache=112214 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=131214 extra_raw=0 cctx=1304105 raw_hashed=393500 warned=0
+replay late=1 fault=0 PNG=131214 cache=112214 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=262428 extra_raw=131072 cctx=1304105 raw_hashed=524714 warned=0
+hit=1 cache_read=112214 PNG=131214 decoded=131072 dctx=358128
+frame 1919x1079 mode=2 RGBA=8282404 PNG=8284181 entry=8282738 scratch=8314885
+shared late=0 fault=0 PNG=8284181 cache=8282738 stock_cache=same held_disk=10485760+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8282404 warned=0
+shared late=1 fault=0 PNG=8284181 cache=8282738 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8282404 warned=0
+detached late=0 fault=0 PNG=8284181 cache=8282738 stock_cache=same held_disk=0+8282404 held_tail=0+0 detached=8282404 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8282404 warned=0
+detached late=1 fault=0 PNG=8284181 cache=8282738 stock_cache=same held_disk=0+8282404 held_tail=0+8282404 detached=8282404 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8282404 warned=0
+early late=0 fault=0 PNG=8284181 cache=8282738 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8282404 warned=0
+early late=1 fault=0 PNG=8284181 cache=8282738 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8282404 warned=0
+tee late=0 fault=0 PNG=8284181 cache=8282738 stock_cache=same held_disk=10485760+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=3663401 raw_hashed=8282404 warned=0
+tee late=1 fault=0 PNG=8284181 cache=8282738 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=3663401 raw_hashed=8282404 warned=0
+replay late=0 fault=0 PNG=8284181 cache=8282738 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=8284181 extra_raw=0 cctx=3663401 raw_hashed=24850766 warned=0
+replay late=1 fault=0 PNG=8284181 cache=8282738 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=16568362 extra_raw=8282404 cctx=3663401 raw_hashed=33134947 warned=0
+hit=1 cache_read=8282738 PNG=8284181 decoded=8282404 dctx=2586416
+frame 1920x1080 mode=0 RGBA=8294400 PNG=8296178 entry=22155 scratch=8326928
+shared late=0 fault=0 PNG=8296178 cache=22155 stock_cache=same held_disk=10485760+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+shared late=1 fault=0 PNG=8296178 cache=22155 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+detached late=0 fault=0 PNG=8296178 cache=22155 stock_cache=same held_disk=0+8294400 held_tail=0+0 detached=8294400 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+detached late=1 fault=0 PNG=8296178 cache=22155 stock_cache=same held_disk=0+8294400 held_tail=0+8294400 detached=8294400 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+early late=0 fault=0 PNG=8296178 cache=22155 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+early late=1 fault=0 PNG=8296178 cache=22155 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+tee late=0 fault=0 PNG=8296178 cache=22155 stock_cache=same held_disk=10485760+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=3663401 raw_hashed=8294400 warned=0
+tee late=1 fault=0 PNG=8296178 cache=22155 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=3663401 raw_hashed=8294400 warned=0
+replay late=0 fault=0 PNG=8296178 cache=22155 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=8296178 extra_raw=0 cctx=3663401 raw_hashed=24886756 warned=0
+replay late=1 fault=0 PNG=8296178 cache=22155 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=16592356 extra_raw=8294400 cctx=3663401 raw_hashed=33182934 warned=0
+hit=1 cache_read=22155 PNG=8296178 decoded=8294400 dctx=2586416
+hit=0 cache_read=22155 PNG=8258083 decoded=8257536 dctx=2586416
+hit=0 cache_read=22155 PNG=8296158 decoded=8294400 dctx=2586416
+hit=0 cache_read=128 PNG=0 decoded=0 dctx=0
+hit=0 cache_read=22156 PNG=8296158 decoded=8294400 dctx=2586416
+hit=0 cache_read=0 PNG=0 decoded=0 dctx=0
+shared late=1 fault=1 PNG=8296178 cache=11013 stock_cache=- held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=1
+shared late=1 fault=2 PNG=8296178 cache=22155 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+shared late=1 fault=3 PNG=8296178 cache=22155 stock_cache=- held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+shared late=1 fault=4 PNG=8296178 cache=22155 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+shared late=1 fault=5 PNG=65583 cache=0 stock_cache=- held_disk=0+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=0 raw_hashed=0 warned=0
+detached late=1 fault=1 PNG=8296178 cache=11013 stock_cache=- held_disk=0+8294400 held_tail=0+8294400 detached=8294400 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=1
+detached late=1 fault=2 PNG=8296178 cache=22155 stock_cache=same held_disk=0+8294400 held_tail=0+8294400 detached=8294400 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+detached late=1 fault=3 PNG=8296178 cache=22155 stock_cache=- held_disk=0+8294400 held_tail=0+8294400 detached=8294400 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+detached late=1 fault=4 PNG=8296178 cache=22155 stock_cache=same held_disk=0+8294400 held_tail=0+8294400 detached=8294400 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+detached late=1 fault=5 PNG=65583 cache=0 stock_cache=- held_disk=0+0 held_tail=0+0 detached=8294400 png_reread=0 extra_raw=0 cctx=0 raw_hashed=0 warned=0
+early late=1 fault=1 PNG=8296178 cache=11013 stock_cache=- held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=1
+early late=1 fault=2 PNG=8296178 cache=22155 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+early late=1 fault=3 PNG=8296178 cache=22155 stock_cache=- held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+early late=1 fault=4 PNG=8296178 cache=22155 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+early late=1 fault=5 PNG=65583 cache=0 stock_cache=- held_disk=0+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=0 raw_hashed=0 warned=0
+tee late=1 fault=1 PNG=8296178 cache=196 stock_cache=- held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=3663401 raw_hashed=131072 warned=1
+tee late=1 fault=2 PNG=8296178 cache=22155 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=3663401 raw_hashed=8294400 warned=0
+tee late=1 fault=3 PNG=8296178 cache=22155 stock_cache=- held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=3663401 raw_hashed=8294400 warned=0
+tee late=1 fault=4 PNG=8296178 cache=22155 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=3663401 raw_hashed=8294400 warned=0
+tee late=1 fault=5 PNG=65583 cache=0 stock_cache=- held_disk=0+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=0 raw_hashed=65536 warned=0
+replay late=1 fault=1 PNG=8296178 cache=196 stock_cache=- held_disk=0+0 held_tail=0+0 detached=0 png_reread=16592356 extra_raw=8294400 cctx=3663401 raw_hashed=25085113 warned=1
+replay late=1 fault=2 PNG=8296178 cache=22155 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=16592356 extra_raw=8294400 cctx=3663401 raw_hashed=33182934 warned=0
+replay late=1 fault=3 PNG=8296178 cache=22155 stock_cache=- held_disk=0+0 held_tail=0+0 detached=0 png_reread=16592356 extra_raw=8294400 cctx=3663401 raw_hashed=33182934 warned=0
+replay late=1 fault=4 PNG=8296178 cache=22155 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=16592356 extra_raw=8294400 cctx=3663401 raw_hashed=33182934 warned=0
+replay late=1 fault=5 PNG=65583 cache=0 stock_cache=- held_disk=0+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=0 raw_hashed=0 warned=0
+replay late=1 fault=6 PNG=8296178 cache=22028 stock_cache=- held_disk=0+0 held_tail=0+0 detached=0 png_reread=8296178 extra_raw=0 cctx=3663401 raw_hashed=24886756 warned=0
+frame 1920x1080 mode=1 RGBA=8294400 PNG=8296178 entry=7086768 scratch=8326928
+shared late=0 fault=0 PNG=8296178 cache=7086768 stock_cache=same held_disk=10485760+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+shared late=1 fault=0 PNG=8296178 cache=7086768 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+detached late=0 fault=0 PNG=8296178 cache=7086768 stock_cache=same held_disk=0+8294400 held_tail=0+0 detached=8294400 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+detached late=1 fault=0 PNG=8296178 cache=7086768 stock_cache=same held_disk=0+8294400 held_tail=0+8294400 detached=8294400 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+early late=0 fault=0 PNG=8296178 cache=7086768 stock_cache=same held_disk=0+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+early late=1 fault=0 PNG=8296178 cache=7086768 stock_cache=same held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=1303592 raw_hashed=8294400 warned=0
+tee late=0 fault=0 PNG=8296178 cache=7089185 stock_cache=different held_disk=10485760+0 held_tail=0+0 detached=0 png_reread=0 extra_raw=0 cctx=3663401 raw_hashed=8294400 warned=0
+tee late=1 fault=0 PNG=8296178 cache=7089185 stock_cache=different held_disk=10485760+0 held_tail=10485760+0 detached=0 png_reread=0 extra_raw=0 cctx=3663401 raw_hashed=8294400 warned=0
+replay late=0 fault=0 PNG=8296178 cache=7089185 stock_cache=different held_disk=0+0 held_tail=0+0 detached=0 png_reread=8296178 extra_raw=0 cctx=3663401 raw_hashed=24886756 warned=0
+replay late=1 fault=0 PNG=8296178 cache=7089185 stock_cache=different held_disk=0+0 held_tail=0+0 detached=0 png_reread=16592356 extra_raw=8294400 cctx=3663401 raw_hashed=33182934 warned=0
+hit=1 cache_read=7086768 PNG=8296178 decoded=8294400 dctx=2586416
+frame-file checks pass
