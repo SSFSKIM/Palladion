@@ -1481,8 +1481,12 @@ TEST(RedrawFloor, APathOperationOrAWarpOnASlotIsRefused) {
   }
   {  // a trim base off its default; at its default it states nothing
     SlotPkg p;
-    p.base_of(1, S::PropertyId::TrimStart, p.b.constant(0.0));
-    p.base_of(1, S::PropertyId::TrimEnd, p.b.constant(1.0));
+    for (const auto& [id, v] : {std::pair{S::PropertyId::TrimStart, 0.0}, std::pair{S::PropertyId::TrimEnd, 1.0}}) {
+      auto prop = std::make_unique<S::PropertyT>();
+      prop->id = id;
+      prop->value = constant(v);
+      p.pkg->composition->nodes[1]->properties.push_back(std::move(prop));
+    }
     EXPECT_TRUE(p.validate().items().empty()) << all(p.validate());
     SlotPkg q;
     q.base_of(1, S::PropertyId::TrimEnd, q.b.constant(0.5));

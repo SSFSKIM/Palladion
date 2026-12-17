@@ -14,12 +14,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <string>
 #include <vector>
 
 #include "../src/scene_impl.h"
 #include "palladion/eval/path_place.h"
+#include "palladion/eval/range.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -195,7 +197,8 @@ TEST(RedrawSlot, EachFrameDrawsTheAlternateItsChoiceSelects) {
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  const auto& tri = *flatbuffers::GetRoot<S::PathData>(triangle().data());
+  const auto tri_bytes = triangle();
+  const auto& tri = *flatbuffers::GetRoot<S::PathData>(tri_bytes.data());
   const auto cur_bytes = curve();
   const auto& cur = *flatbuffers::GetRoot<S::PathData>(cur_bytes.data());
   const EvaluatedPath placed_b = placed_path(tri, place_b), placed_c = placed_path(cur, place_c);
@@ -378,6 +381,41 @@ TEST(RedrawSlot, AHeldPoseIsOnePerFrameAtAnyShutterStepCount) {
 
 // ------------------------------------------------------------------ refused with the resources
 
+/// `later` writes the package after the build's validation, as a later stage would: the build's
+/// publication (finish) refuses it with `message`, and so does loading the package closed without
+/// finish's checks (closed_so_far), the scene evaluator's creation and the range evaluator's alike.
+void expect_refused_after_validation(Package& s, const std::function<void(ir::PackageBuild&)>& later,
+                                     const std::string& message) {
+  const std::vector<std::uint8_t> wire = s.wire();
+  ir::Diagnostics d;
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+              ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d))
+      << messages(d);
+  later(*pb);
+  {
+    ir::Diagnostics f;
+    EXPECT_FALSE(pb->finish(f));
+    EXPECT_NE(messages(f).find(message), std::string::npos) << messages(f);
+  }
+  auto so_far = pb->closed_so_far(d);
+  ASSERT_TRUE(so_far) << messages(d);
+  Built b;
+  b.file = std::move(so_far->file);
+  b.container = ir::parse_container(b.file, ir::Verify::Full, d);
+  ASSERT_TRUE(b.container) << messages(d);
+  {
+    ir::Diagnostics e;
+    EXPECT_FALSE(SceneEvaluator::create(*b.container, e));
+    EXPECT_NE(messages(e).find(message), std::string::npos) << messages(e);
+  }
+  {
+    ir::Diagnostics r;
+    EXPECT_FALSE(RangeEvaluator::create(*b.container, r));
+    EXPECT_NE(messages(r).find(message), std::string::npos) << messages(r);
+  }
+}
+
 TEST(RedrawSlot, WhatTheResourcesShowIsRefusedAtBuildAndAtLoad) {
   // An alternate with no points, a point that is not finite: at build (the validate stage) and at load
   // (a package written after it). A Choice sample that selects no alternate: at load (the bake is a
@@ -400,20 +438,17 @@ TEST(RedrawSlot, WhatTheResourcesShowIsRefusedAtBuildAndAtLoad) {
       EXPECT_FALSE(ir::build_package(s.wire(), d));
       EXPECT_NE(messages(d).find(empty ? empty_message : nan_message), std::string::npos) << messages(d);
     }
-    {  // at load
+    {  // written after validation, as a later stage would: refused by the build's publication, and at load
       Package s;
       s.t().root = s.frames(2);
       const auto n = slot(s, 0, {triangle(), triangle()}, {kIdentity, kIdentity});
-      auto b = build(s, [&](ir::PackageBuild& pb) {
+      auto later = [&](ir::PackageBuild& pb) {
         const auto bytes = empty ? path_data({}, {}) : path_data({V::MoveTo}, {nan, 0});
         const std::uint32_t r = pb.add_resource(std::vector<std::uint8_t>(bytes));
         pb.object().composition->nodes[n]->kind.AsPath2D()->source.AsPathChoice()->alternates[1] =
             S::PathAlt(S::ResourceRef(r), S::Affine2d(flatbuffers::span<const double, 6>(kIdentity)));
-      });
-      ASSERT_TRUE(b);
-      ir::Diagnostics d;
-      EXPECT_FALSE(SceneEvaluator::create(*b->container, d));
-      EXPECT_NE(messages(d).find(empty ? empty_message : nan_message), std::string::npos) << messages(d);
+      };
+      expect_refused_after_validation(s, later, empty ? empty_message : nan_message);
     }
   }
   for (const double v : {4.0, 1.5, nan}) {
@@ -423,18 +458,13 @@ TEST(RedrawSlot, WhatTheResourcesShowIsRefusedAtBuildAndAtLoad) {
     s.t().root = iv;
     const auto n = slot(s, 0, {triangle(), triangle(), curve()}, {kIdentity, kIdentity, kIdentity});
     choice_step(s, n, iv);
-    auto b = build(s, [&](ir::PackageBuild& pb) { add_bakes(pb, {hand_bake(s, 0, {1, 2, v, 3})}); });
-    ASSERT_TRUE(b);
-    ir::Diagnostics d;
-    EXPECT_FALSE(SceneEvaluator::create(*b->container, d));
     char text[32];
     const std::string shown_v = std::isnan(v) ? "nan" : std::string(text, std::to_chars(text, text + 32, v).ptr);
-    EXPECT_NE(messages(d).find("PACKAGE_INVALID: Slot (node 1): Composition.tracks[0].clips[0]'s sample 2 is " +
-                               shown_v +
-                               ", which selects no alternate: a redraw slot's Choice sample is an integer from 0 "
-                               "(none) to 3, the number of its alternates (C3's redraw floor)"),
-              std::string::npos)
-        << messages(d);
+    expect_refused_after_validation(
+        s, [&](ir::PackageBuild& pb) { add_bakes(pb, {hand_bake(s, 0, {1, 2, v, 3})}); },
+        "PACKAGE_INVALID: Slot (node 1): Composition.tracks[0].clips[0]'s sample 2 is " + shown_v +
+            ", which selects no alternate: a redraw slot's Choice sample is an integer from 0 (none) to 3, the number "
+            "of its alternates (C3's redraw floor)");
   }
 }
 
