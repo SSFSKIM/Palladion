@@ -4614,6 +4614,32 @@ TEST(Budget, WaitingGrowthsAreServedOldestFirstAndACircleRefusesTheYoungest) {
     EXPECT_EQ(older->grow(2, 128 * KiB, {}), Grow::Refused);
 }
 
+// Growth order (gpu.h: a growth that waits is served before any new admission on its budget, the oldest frame's
+// first): an older growth that does not fit is not overtaken by younger growths that arrive after it on a chain they
+// share and would fit; each registers and waits. A non-waiting holder keeps the scope open (no stall, so no circle
+// refusal); its release is the room, and the older growth is served first. Holds the model's mutation 56, which no
+// finite world can show (the order guards against starvation under unbounded arrival).
+TEST(Budget, AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit) {
+    Fixture f;  // a frame budget of 64 KiB
+    auto older = f.admit(16 * KiB), y1 = f.admit(8 * KiB), y2 = f.admit(8 * KiB);
+    auto holder = f.admit(24 * KiB);  // holds memory and never waits: the scope stays open
+    ASSERT_TRUE(older && y1 && y2 && holder);
+    ASSERT_EQ(f.d().frameBudget().used(), 56 * KiB);
+    std::vector<std::string> order;
+    auto note = [&](const char* who) {
+        return [&order, who](bool ok, const std::string&) { order.push_back(std::string(who) + (ok ? "" : " refused")); };
+    };
+    EXPECT_EQ(older->grow(1, 16 * KiB, note("older")), Grow::Waiting);  // 8 KiB free: it does not fit
+    EXPECT_EQ(y1->grow(1, 4 * KiB, note("y1")), Grow::Waiting) << "a younger growth that fits overtook the older one";
+    EXPECT_EQ(y2->grow(1, 4 * KiB, note("y2")), Grow::Waiting) << "a younger growth that fits overtook the older one";
+    EXPECT_TRUE(order.empty()) << "a growth was served or refused before room came";
+    holder->release();  // the room
+    ASSERT_FALSE(order.empty());
+    EXPECT_EQ(order.front(), "older") << "a younger growth was served before the older one";
+    EXPECT_EQ(order, (std::vector<std::string>{"older", "y1", "y2"}));
+    older->release(), y1->release(), y2->release();
+}
+
 TEST(Budget, AWaitingGrowthIsServedBeforeANewAdmission) {
     Fixture f;
     auto a = f.admit(30 * KiB), b = f.admit(30 * KiB);
