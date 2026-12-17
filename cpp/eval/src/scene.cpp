@@ -996,8 +996,10 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.trail = std::make_shared<const TrailPrep>(std::move(*trail));
       return true;
     }
+    case S::PathSource::PathChoice:  // C3's redraw floor (package.fbs PathChoice); validation refuses it first
+      return unsupported(name + ": a redraw slot (PathChoice) is not evaluated yet", std::int32_t(i));
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::StepTrail, "Preparer::source: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "Preparer::source: a new PathSource member");
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
 }
