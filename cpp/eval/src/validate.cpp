@@ -427,46 +427,6 @@ std::string node_named(const schema::Composition& comp, std::uint32_t i) {
   return s + " (node " + std::to_string(i) + ")";
 }
 
-/// The redraw floor's members (C3; package.fbs PathChoice, SampleMode), refused by name until their
-/// evaluation lands, so no package is drawn half-understood: a Path2D whose source is a PathChoice (a
-/// redraw slot) and a StepClip held (sample_mode Hold) are SCHEMA_MEMBER_UNIMPLEMENTED, a sample_mode
-/// SampleMode does not declare is PACKAGE_INVALID (the container's load refuses it first).
-bool refuse_redraw_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
-  bool ok = true;
-  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
-    if (p.source_type() != schema::PathSource::PathChoice) return;
-    ir::Diagnostic& x = d.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
-                              node_named(*pkg.composition(), i) + ": a redraw slot (PathChoice) is not evaluated yet");
-    Context ctx;
-    ctx.node = i;
-    locate(x, pkg, ctx);
-    ok = false;
-  });
-  const auto* tracks = pkg.composition() ? pkg.composition()->tracks() : nullptr;
-  for (std::uint32_t t = 0; tracks && t < tracks->size(); ++t) {
-    const schema::Track& tr = *tracks->Get(t);
-    for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
-      const schema::Clip& clip = *tr.clips()->Get(c);
-      const schema::StepClip* step = clip.content_as_StepClip();
-      if (step == nullptr || step->sample_mode() == schema::SampleMode::Mix) continue;
-      const std::string at = "Composition.tracks[" + std::to_string(t) + "].clips[" + std::to_string(c) + "]: ";
-      const bool hold = step->sample_mode() == schema::SampleMode::Hold;
-      ir::Diagnostic& x =
-          hold ? d.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
-                       at + "a held StepClip (sample_mode Hold) is not evaluated yet")
-               : d.add(ir::code("PACKAGE_INVALID"), at + "a StepClip's sample_mode is " +
-                                                        std::to_string(unsigned(step->sample_mode())) +
-                                                        ", not a member of SampleMode");
-      Context ctx;
-      ctx.node = tr.node();
-      ctx.provenance = reinterpret_cast<const flatbuffers::Table*>(clip.provenance());
-      locate(x, pkg, ctx);
-      ok = false;
-    }
-  }
-  return ok;
-}
-
 /// The shortest form of `v` that reads back as it, nan and inf included.
 std::string shortest(double v) {
   char out[32];
@@ -1120,6 +1080,42 @@ ReadRule read_rule(const schema::Composition& comp, std::uint32_t node, schema::
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message) {
   diagnostics.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"), std::move(message));
   return false;
+}
+
+bool refuse_redraw_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  bool ok = true;
+  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
+    if (p.source_type() != schema::PathSource::PathChoice) return;
+    ir::Diagnostic& x = d.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
+                              node_named(*pkg.composition(), i) + ": a redraw slot (PathChoice) is not evaluated yet");
+    Context ctx;
+    ctx.node = i;
+    locate(x, pkg, ctx);
+    ok = false;
+  });
+  const auto* tracks = pkg.composition() ? pkg.composition()->tracks() : nullptr;
+  for (std::uint32_t t = 0; tracks && t < tracks->size(); ++t) {
+    const schema::Track& tr = *tracks->Get(t);
+    for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
+      const schema::Clip& clip = *tr.clips()->Get(c);
+      const schema::StepClip* step = clip.content_as_StepClip();
+      if (step == nullptr || step->sample_mode() == schema::SampleMode::Mix) continue;
+      const std::string at = "Composition.tracks[" + std::to_string(t) + "].clips[" + std::to_string(c) + "]: ";
+      const bool hold = step->sample_mode() == schema::SampleMode::Hold;
+      ir::Diagnostic& x =
+          hold ? d.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
+                       at + "a held StepClip (sample_mode Hold) is not evaluated yet")
+               : d.add(ir::code("PACKAGE_INVALID"), at + "a StepClip's sample_mode is " +
+                                                        std::to_string(unsigned(step->sample_mode())) +
+                                                        ", not a member of SampleMode");
+      Context ctx;
+      ctx.node = tr.node();
+      ctx.provenance = reinterpret_cast<const flatbuffers::Table*>(clip.provenance());
+      locate(x, pkg, ctx);
+      ok = false;
+    }
+  }
+  return ok;
 }
 
 namespace {

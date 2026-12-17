@@ -25,6 +25,7 @@
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
+#include "palladion/eval/range.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -2786,10 +2787,13 @@ TEST(BuildStages, AnExpressionPathWhoseVerbsAndPointsDisagreeIsRefusedByTheBuild
       << messages(d);
 }
 
-TEST(SceneEvaluation, TheRedrawFloorsMembersAreRefusedByNameAtBuildAndAtLoad) {
+TEST(SceneEvaluation, TheRedrawFloorsMembersAreRefusedByNameAtEveryBoundary) {
   // C3's redraw floor (package.fbs PathChoice, SampleMode) until its evaluation lands: a redraw slot
-  // and a held StepClip are refused by the build's validation, and at load in a package written past
-  // it; with neither (the StepClip mixing, the default) the package builds and evaluates as before.
+  // and a held StepClip are refused by name by the build's validation; written by a stage after it,
+  // by the build's publication (finish); and in a package closed without that check (closed_so_far),
+  // by the range evaluator's creation and the scene evaluator's alike (validate.h
+  // refuse_redraw_members). With neither (the StepClip mixing, the default) the package builds and
+  // evaluates as before.
   enum class Member { None, Slot, Hold };
   auto scene = [](Package& s) {  // a square whose x steps on by the frame period each frame
     const auto a = s.path(0, unit_square());
@@ -2817,21 +2821,43 @@ TEST(SceneEvaluation, TheRedrawFloorsMembersAreRefusedByNameAtBuildAndAtLoad) {
             ? "SCHEMA_MEMBER_UNIMPLEMENTED: Path (node 1): a redraw slot (PathChoice) is not evaluated yet"
             : "SCHEMA_MEMBER_UNIMPLEMENTED: Composition.tracks[0].clips[0]: a held StepClip (sample_mode Hold) is "
               "not evaluated yet";
-    {  // by the build
+    {  // by the build's validation
       Package s;
       use(*s.pkg, scene(s), m);
       ir::Diagnostics d;
       EXPECT_FALSE(ir::build_package(s.wire(), d));
       EXPECT_NE(messages(d).find(named), std::string::npos) << messages(d);
     }
-    {  // at load: written after the build's validation
-      Package s;
-      const auto a = scene(s);
-      auto b = build(s, [&](ir::PackageBuild& pb) { use(pb.object(), a, m); });
-      ASSERT_TRUE(b);
-      ir::Diagnostics d;
-      EXPECT_FALSE(SceneEvaluator::create(*b->container, d));
-      EXPECT_NE(messages(d).find(named), std::string::npos) << messages(d);
+    // Written after validation, as a later stage would.
+    Package s;
+    const auto a = scene(s);
+    const std::vector<std::uint8_t> wire = s.wire();
+    ir::Diagnostics d;
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+                ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d))
+        << messages(d);
+    use(pb->object(), a, m);
+    {  // by the build's publication
+      ir::Diagnostics f;
+      EXPECT_FALSE(pb->finish(f));
+      EXPECT_NE(messages(f).find(named), std::string::npos) << messages(f);
+    }
+    auto so_far = pb->closed_so_far(d);  // closed without finish's checks
+    ASSERT_TRUE(so_far) << messages(d);
+    Built b;
+    b.file = std::move(so_far->file);
+    b.container = ir::parse_container(b.file, ir::Verify::Full, d);
+    ASSERT_TRUE(b.container) << messages(d);
+    {  // by the range evaluator's creation
+      ir::Diagnostics r;
+      EXPECT_FALSE(RangeEvaluator::create(*b.container, r));
+      EXPECT_NE(messages(r).find(named), std::string::npos) << messages(r);
+    }
+    {  // by the scene evaluator's creation
+      ir::Diagnostics e;
+      EXPECT_FALSE(SceneEvaluator::create(*b.container, e));
+      EXPECT_NE(messages(e).find(named), std::string::npos) << messages(e);
     }
   }
   // Neither: sample i at frame i's start, and inside a frame sample i mixed with sample i + 1.
@@ -2839,6 +2865,8 @@ TEST(SceneEvaluation, TheRedrawFloorsMembersAreRefusedByNameAtBuildAndAtLoad) {
   const auto a = scene(s);
   auto b = build(s);
   ASSERT_TRUE(b);
+  ir::Diagnostics r;
+  EXPECT_TRUE(RangeEvaluator::create(*b->container, r)) << messages(r);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const double period = double(s.frame) / 705'600'000.0;
