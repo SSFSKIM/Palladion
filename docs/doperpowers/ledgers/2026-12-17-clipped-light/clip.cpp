@@ -292,8 +292,12 @@ void run(Kind k){
     if(k==Constant)assert(err[Reuse].top<1e-7&&err[Centroid].top<1e-7);
     if(k==Horizon)assert(work.dark>0&&work.cross>0);
 }
+#ifdef BOUNDARY
+#include "boundary.h"
+#else
 int main(int argc,char** argv){
     if(argc!=2||string(argv[1])!="clip")return 2;
     cout<<setprecision(9);
     for(Kind k:{Constant,ViewOnly,Broad,Gloss,Horizon})run(k);
 }
+#endif

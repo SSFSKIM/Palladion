@@ -18,6 +18,10 @@ if [[ $1 = build ]]; then
     w=perf/tools/w3d/src/w3d.cpp
     test "$(git hash-object "$w")" = 55da1ea0c2c92259df459bdbf7563c612a9e3ca3
     sed -n '22,32p' "$w" > "$TMPDIR/geometry.inc"
+    if [[ ${2:-} = boundary ]]; then
+        exec nice -n 18 c++ -std=c++20 -O3 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic -DBOUNDARY -I"$TMPDIR" "$d/clip.cpp" -o "$TMPDIR/boundary"
+    fi
     exec nice -n 18 c++ -std=c++20 -O3 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic -I"$TMPDIR" "$d/clip.cpp" -o "$TMPDIR/clip"
 fi
+if [[ $1 = boundary ]]; then exec nice -n 18 "$TMPDIR/boundary" "$@"; fi
 exec nice -n 18 "$TMPDIR/clip" "$@"
