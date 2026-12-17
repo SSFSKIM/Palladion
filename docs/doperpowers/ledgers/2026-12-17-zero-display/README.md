@@ -191,3 +191,17 @@ is unchanged. This is not a new trace.
 | 8 | recycled | 1,695,671,552 / 1,695,054,848 | 1,664 → 1,536 | 83,066 / 82,463 |
 | 1 | stored | 998,941,952 / 998,325,248 | 960 → 896 | 58,026 / 57,423 |
 | 1 | recycled | 766,698,752 / 766,082,048 | 768 → 704 | 27,834 / 27,231 |
+
+**What a tighter card bound would need to buy at f17.** The floor-only
+set has 64,748 tiles and contains the 1,440 bar tiles (the stricter
+plane test already contained all of them). That leaves 63,308. No
+display-card proof alone can cross the eight-plane recycled-view
+threshold. For the other three rows, testing the union of actual padded
+display proxy footprints against these floor tiles could lose at most
+15,586 / 16,189 tiles (eight planes, stored), 5,282 / 5,885 (one,
+stored), or 35,474 / 36,077 (one, recycled), respectively Vulkan /
+Apple, to still reach the preceding class. These are thresholds, not
+measured footprints. A split interval or more general directory must
+also pay its own addressing and storage costs. Test the **padded**
+four-corner proxy over every step with clipping and rounding guards;
+neither the baseline anchor nor a visible glyph box suffices.
