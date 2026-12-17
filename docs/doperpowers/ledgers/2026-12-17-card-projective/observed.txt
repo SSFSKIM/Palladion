@@ -1,0 +1,39 @@
+55a974fbca3278db03b7197a3b66b7cd1d4429a1
+free_KiB=195616160 available_KiB=55847856 load=8.33
+free_KiB=195616096 available_KiB=55504604 load=8.22
+tiny status 0 minW 1 minD 1 half 0 r 0.5
+active 121 maxRadius 0.5 maxFilterDelta 4.16334e-17
+method 0 launches 98 filters 98 nonempty 98 missCenter 96 noLaunch 33 partial 88 miss0 96
+method 1 launches 329 filters 329 nonempty 187 missCenter 0 noLaunch 0 partial 96 miss0 41
+method 2 launches 329 filters 121 nonempty 121 missCenter 41 noLaunch 0 partial 96 miss0 0
+method 3 launches 617 filters 617 nonempty 193 missCenter 0 noLaunch 0 partial 0 miss0 0
+method 4 launches 224 filters 121 nonempty 121 missCenter 0 noLaunch 0 partial 0 miss0 0
+method 5 launches 249 filters 249 nonempty 177 missCenter 40 noLaunch 0 partial 112 miss0 58
+shear status 0 minW 1 minD 1 half 0 r 0.5
+active 1437 maxRadius 0.5 maxFilterDelta 1.11022e-15
+method 0 launches 2461 filters 2461 nonempty 2105 missCenter 694 noLaunch 36 partial 1318 miss0 763
+method 1 launches 5587 filters 5587 nonempty 2233 missCenter 0 noLaunch 0 partial 642 miss0 321
+method 2 launches 5587 filters 2363 nonempty 1437 missCenter 321 noLaunch 0 partial 720 miss0 0
+method 3 launches 9277 filters 9277 nonempty 2233 missCenter 0 noLaunch 0 partial 0 miss0 0
+method 4 launches 2800 filters 2025 nonempty 1437 missCenter 0 noLaunch 0 partial 0 miss0 0
+method 5 launches 4453 filters 4453 nonempty 2233 missCenter 126 noLaunch 0 partial 924 miss0 462
+moderate status 0 minW 0.935 minD 0.672778 half 0.00527778 r 0.503953
+active 8541 maxRadius 0.503953 maxFilterDelta 0.00156857
+method 0 launches 13648 filters 13648 nonempty 9328 missCenter 0 noLaunch 0 partial 0 miss0 0
+method 1 launches 10624 filters 10624 nonempty 9326 missCenter 0 noLaunch 0 partial 975 miss0 251
+method 2 launches 10624 filters 8674 nonempty 8541 missCenter 279 noLaunch 0 partial 1021 miss0 0
+method 3 launches 11985 filters 11985 nonempty 9327 missCenter 0 noLaunch 0 partial 0 miss0 0
+method 4 launches 11648 filters 10864 nonempty 8541 missCenter 0 noLaunch 0 partial 0 miss0 0
+method 5 launches 10132 filters 10132 nonempty 9317 missCenter 311 noLaunch 0 partial 1386 miss0 508
+tilting status 0 minW 0.73 minD 0.279896 half 0.0116146 r 0.521646
+active 16460 maxRadius 0.521646 maxFilterDelta 0.00554527
+method 0 launches 28530 filters 28530 nonempty 17655 missCenter 0 noLaunch 0 partial 11 miss0 0
+method 1 launches 20320 filters 20320 nonempty 17575 missCenter 0 noLaunch 0 partial 896 miss0 235
+method 2 launches 20335 filters 17367 nonempty 16460 missCenter 503 noLaunch 0 partial 1505 miss0 0
+method 3 launches 22753 filters 22753 nonempty 17503 missCenter 0 noLaunch 0 partial 0 miss0 0
+method 4 launches 22304 filters 21056 nonempty 16460 missCenter 0 noLaunch 0 partial 0 miss0 0
+method 5 launches 19448 filters 19448 nonempty 17597 missCenter 172 noLaunch 0 partial 1668 miss0 642
+grazing status 2 minW 0.8 minD -48.6 half 0.8 r 0
+near-zero-w status 1 minW 0.00012207 minD 1e+30 half 0 r 0
+cross-camera status 1 minW -0.05 minD 1e+30 half 0 r 0
+OK

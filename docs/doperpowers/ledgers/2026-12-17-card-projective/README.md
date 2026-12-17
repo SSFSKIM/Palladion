@@ -7,8 +7,40 @@ projected overlap of the square with that pixel. Test the filter's
 support, not the true polygon as its proxy. This is a private CPU
 geometry comparison, not a rendering change.
 
-[Probe](projective.cpp) 6dc4fb056, authored. In a permitted Linux checkout:
+[Probe](projective.cpp) 6dc4fb056, [observations](observed.txt) run
+at 55a974fbc (same probe). In a permitted Linux checkout:
 `bash docs/doperpowers/ledgers/2026-12-17-card-projective/run.sh`.
+
+**Guaranteeing a launch is not enough.** All three support predicates
+(centre, any, owner) avoided a zero-lane mask on every positive pixel
+but each still produced partial masks. A specific owner, followed by
+four independent depth tests, can reduce duplicate work. For the
+existing mask intersection use the **four** bound instead.
+
+| case | positive | stock no launch / partial | centre partial | any partial | owner missing lane 0 | four partial |
+|---|---:|---:|---:|---:|---:|---:|
+| tiny | 121 | 33 / 88 | 96 | 112 | 0 | 0 |
+| shear | 1,437 | 36 / 1,318 | 642 | 924 | 0 | 0 |
+| moderate | 8,541 | 0 / 0 | 975 | 1,386 | 0 | 0 |
+| tilting | 16,460 | 0 / 11 | 896 | 1,668 | 0 | 0 |
+
+The any arm also missed the *centre* of 172 positive tilting pixels
+despite always launching. The centre arm missed lane zero on 235.
+The owner arm emitted 16,460 nonempty records, one per positive pixel,
+with 17,367 filter evaluations in 20,335 triangle launches. Any spent
+19,448 evaluations, four 22,753 and stock 28,530. On shear, four
+needed **9,277** evaluations vs 2,461 stock, 2,363 owner (5,587
+launches) and 2,025 one-owner rectangle. Do not assume that tighter
+correct support reduces work over a clipped baseline.
+
+The moderate and tilting radii were .503953 and .521646 pixels; the
+linearized footprint differed from true projected square area by up to
+.001569 and .005546 respectively. The grazing map had W≥.8 over the
+shape but minimum inverse D=−48.6 over the viewport centres. The
+other two refusals had minimum forward W=.00012207 and −.05; the
+logged D=1e30 is the unvisited sentinel, not an estimate. No paid
+fallback was run. A real selector must retain a defined fallback and
+price the frequency of these refusals over real poses.
 
 ## From a tangent to a finite screen bound
 
