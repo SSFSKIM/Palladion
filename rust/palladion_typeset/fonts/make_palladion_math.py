@@ -237,6 +237,12 @@ OWN = {  # glyph: (New Computer Modern glyph drawn, TeX font, position, code poi
     "varnothing": ("emptyset.alt", "msbm10", 0o077, 0xEB10),
     "hslash": ("uni210F", "msbm10", 0o175, 0xEB11),
 }
+# \not is cmsy's negation slash ('066): a relation of no width, which TeX sets before the
+# relation it negates (`\not=`, `\neq`), its ink over that relation. New Computer Modern
+# draws negations precomposed and has the slash only as a combining mark (uni0338), so it
+# gets a glyph of its own at each style size, from cmsy10, cmsy7 and cmsy5 (SIZES), the
+# script sizes as its `ssty` alternates.
+OWN_SIZED = {"negationslash": ("uni0338", "cmsy", 0o066, 0xEB14)}  # as OWN, the TeX family
 OWN_DELIMITERS = {  # base glyph: [(glyph, New Computer Modern glyph drawn, cmex10 position)]
     "slash": [("slash.big", "slash.v1", 0o016), ("slash.Big", "slash.v2", 0o056),
               ("slash.bigg", "slash.v3", 0o036), ("slash.Bigg", "slash.v4", 0o054)],
@@ -262,6 +268,9 @@ PFB_SHA256 = {
     "cmex10": "791b31aa1db8608d0144b3a40fc0fe53383a60f6b00d0e8fd9f06ac4a11df8cb",
     "msam10": "f2e3b470b988a46272125e917531690d3c4d03ac7238f112b07337f972a537fa",
     "msbm10": "d2121de7e7c14490a2d352e3b62e62882d6c300235464bfa577e6055696e6e62",
+    "cmsy10": "62ee8cef552017551cd3e026a483e700730103eceaad959c87b7730017f59cff",
+    "cmsy7": "583b65bd1857bffc2ab184fcb4aad4e70e12eb05c9ca9f1c58c9a00a86c8bccf",
+    "cmsy5": "46da57e5a06866efa9a20f3dd350811b5d3279a5ae789af63e530f1f570e3c7f",
 }
 
 CMEX_OPS = {0o106: 0x2A06, 0o110: 0x222E, 0o112: 0x2A00, 0o114: 0x2A01, 0o116: 0x2A02,
@@ -290,7 +299,7 @@ SLOTS = {
              0o176: _ACCENT, 0o177: _ACCENT},
     "cmsy": {0o016: "\\circ: change 3 (cmsy's ring at each size)",
              0o060: "\\prime: change 2 (cmsy7's and cmsy5's widths)",
-             0o066: "\\not: the library sets a negated relation as its Unicode character",
+             0o066: "\\not: change 9 (a glyph of its own at each size)",
              0o067: "residue: \\mapstochar, a piece of \\mapsto; no Unicode character",
              0o163: "residue: mitex sets \\smallint as \\int's character, the cmex integral"},
 }
@@ -662,10 +671,10 @@ def own_variants(font):
         construction.VariantCount = len(records)
 
 
-def own_glyphs(font):
-    """Change 9, second half: the glyphs of OWN, OWN_DELIMITERS and OWN_ACCENTS, made at the
-    end of the glyph order (every earlier glyph keeps its id), their code points and the
-    accents' constructions."""
+def own_glyphs(font, ssty):
+    """Change 9, second half: the glyphs of OWN, OWN_SIZED, OWN_DELIMITERS and OWN_ACCENTS,
+    made at the end of the glyph order (every earlier glyph keeps its id), their code points,
+    OWN_SIZED's script alternates and the accents' constructions."""
     math_table = font["MATH"].table
     tables = math_table.MathVariants
     axis = math_table.MathConstants.AxisHeight.Value
@@ -716,6 +725,21 @@ def own_glyphs(font):
         horizontal.append(first[0])
         tables.HorizGlyphConstruction.append(construction)
         cmap[point] = first[0]
+    # last, so that the glyphs made before them keep their ids
+    for glyph, (source, family, code, point) in OWN_SIZED.items():
+        sized_glyphs = []
+        for suffix, size in SIZES:
+            # a script glyph is drawn at the script scale-down: the 7 pt and 5 pt characters
+            # in their own em are its box; across, the ink's extent, and up and down the
+            # TFM's height and depth, which TeX places by (the slash's ink reaches past them,
+            # and a script holding it would drop lower than TeX drops it)
+            wd, ht, dp, _ = tfm(family + size)[code]
+            x0, _, x1, _ = type1_ink(ink, family + size, code)
+            box = (x0, -dp * 1000, x1, ht * 1000)
+            add_glyph(font, glyph + suffix, round(wd * 1000), onto(font, source, box))
+            sized_glyphs.append(glyph + suffix)
+        cmap[point] = sized_glyphs[0]
+        ssty[sized_glyphs[0]] = sized_glyphs[1:]
     tables = [t for t in font["cmap"].tables if t.isUnicode() and t.format in (4, 12)]
     assert not any(set(cmap) & set(t.cmap) for t in tables), "a private-use code point the font already maps"
     for table in tables:
@@ -784,7 +808,7 @@ def main(src, dst, record_path, kerns_path):
     ssty = {base: list(alts) for base, alts in ssty.items()}
     widths, rows = script_metrics(font, ssty)
     italics.update(widths)
-    own_glyphs(font)
+    own_glyphs(font, ssty)
     set_ssty(font, ssty)
     sort_math(font)
     set_italics(font, italics)

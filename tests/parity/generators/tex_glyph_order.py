@@ -106,6 +106,12 @@ CASES = [
     # Where Manim's own output loses glyphs that LaTeX sets: \choose at the top of the
     # equation, and a degree sign typed as its character.
     ("fraction", r"n \choose k"), ("symbols", "90°"),
+    # Negations as LaTeX builds them: \ne is \not=, \notin cmmi's slash centred over \in,
+    # \not before any relation and before an ordinary atom, in a script too; and a cancel's
+    # strokes, which LaTeX sets before what they cross.
+    ("overlay", r"x \ne y"), ("overlay", r"x \notin A"), ("overlay", r"x \not\equiv y"),
+    ("overlay", r"\not\exists x"), ("overlay", r"\sum_{i \neq j} a_{ij}"),
+    ("overlay", r"\cancel{y} + \bcancel{z}", "cancel"),
 ]
 
 

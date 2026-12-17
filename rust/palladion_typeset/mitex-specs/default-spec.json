@@ -3289,15 +3289,8 @@
    "kind": "alias-sym"
   },
   "not": {
-   "alias": "mitexnot",
-   "args": {
-    "kind": "right",
-    "pattern": {
-     "kind": "fixed-len",
-     "len": 1
-    }
-   },
-   "kind": "cmd"
+   "alias": "\ueb14",
+   "kind": "alias-sym"
   },
   "notag": {
    "alias": "",
