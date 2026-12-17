@@ -274,3 +274,47 @@ def test_a_group_that_rebuilds_its_changes_gives_its_members_its_whole_footprint
     t = M.Mobject(Tracker(key="t"))
     named = _nested_named(TL.Sequential(TL.Parallel(Rebuilt(Reach(t, sq)), P.FadeIn(sq)), TL.Wait(0.5)), sq, t)
     assert len(named) == 1, named
+
+
+def test_a_group_that_overrides_changes_keeping_by_gives_every_member_the_union(monkeypatch) -> None:
+    """The override alone is enough to fall back: a group subclass whose changes() keeps a valid
+    `by` still gives each of its two members, writing distinct objects, the union of both."""
+    M, Tracker, Reach = _custom()
+
+    class Kept(P.AnimationGroup):
+        def changes(self):
+            return list(super().changes())
+
+    seen: list = []
+    warn = cowrites.warn_composed
+
+    def capture(compiler):
+        seen.append(compiler)
+        return warn(compiler)
+
+    monkeypatch.setattr(cowrites, "warn_composed", capture)
+    a, b = P.Square(), P.Circle()
+    t, u = M.Mobject(Tracker(key="t")), M.Mobject(Tracker(key="u"))
+    first, second = Reach(t, a), Reach(u, b)
+    s = TL.Scene(fps=30)
+    s.add(a, b, t, u)
+    s.timeline = TL.Sequential(Kept(first, second))
+    s.to_wire()
+    rec = seen[-1].changes_of
+    union = {id(n) for n in a.family_nodes()} | {id(n) for n in b.family_nodes()}
+    assert set(rec[id(first)]) == set(rec[id(second)]) == union, (len(rec[id(first)]), len(union))
+
+
+def test_a_flash_beside_a_fade_of_another_object_is_not_warned() -> None:
+    """Flash's members are its lines' flashes, attributed line by line: beside a FadeIn of a
+    square in one group, no line is counted as writing the square."""
+    sq = P.Square()
+    assert not _nested_named(TL.Sequential(P.AnimationGroup(P.Flash(P.ORIGIN), P.FadeIn(sq)), TL.Wait(0.5)), sq)
+
+
+def test_a_flash_does_not_take_the_plays_warning_from_a_real_pair() -> None:
+    """The play's one warning is the shift and the fade of the square, not a flash line."""
+    sq = P.Square()
+    play = TL.Parallel(P.AnimationGroup(P.Flash(P.ORIGIN), sq.animate.shift(P.UP)), P.FadeIn(sq))
+    named = _nested_named(TL.Sequential(play, TL.Wait(0.5)), sq)
+    assert len(named) == 1 and ".animate at " in named[0] and "FadeIn at " in named[0], named
