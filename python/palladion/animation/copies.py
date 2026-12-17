@@ -385,7 +385,6 @@ SAME_CHANNEL = {
 # or (FocusOn) only a Dot of its own, which carries no author's updater
 NO_ARGUMENTS = frozenset({"Animation", "Add", "Create", "Uncreate", "ShrinkToCenter", "FocusOn"})
 
-# the SDK's groups, which play at their class's default rate (linear, as Manim's) unless told otherwise
 # The classes this build draws as Manim does at `rate_func=linear`, by the suspension the play has, each to
 # the CE row that proves it (`play_copies.json`), over a follower of a still dot's place: `l_<class>` at the
 # class's own suspension (`l3_` for FadeIn and FadeOut with no shift; `.animate` with a paint method),
@@ -402,6 +401,7 @@ LINEAR = {
     "CyclicReplace": {False: "l2_CyclicReplace"}, "Swap": {False: "l2_Swap"},
 }
 
+# the SDK's groups, which play at their class's default rate (linear, as Manim's) unless told otherwise
 _GROUPS = frozenset({"AnimationGroup", "Succession", "LaggedStart", "LaggedStartMap"})
 
 
@@ -1131,27 +1131,6 @@ _GROUP_FORMS = (" In Manim, .animate makes this target at its line, before the g
                 "object, so Manim's own frame follows during the play, and the remedy freezes it there. Written as "
                 "ApplyMethod, the target is made as the group begins, once it has suspended the object, so Manim's "
                 "frame is the play alone already, and the remedy leaves it so.")
-
-
-def _inside(compiler, item) -> bool:
-    """Whether a frame falls inside `item`, past its start: Manim draws a play at the frames
-    of `np.arange(0, run_time, 1 / fps)` from its start (on this build's Manim clock, the
-    same), so one no longer than a frame shows only its first, at progress 0; on the default
-    clock, whether a frame of the scene's grid falls strictly inside it. True where the tree
-    does not fix its times."""
-    import math
-
-    from .schedule import _Clock, _Pt
-
-    clock = _Clock(compiler)
-    s, e = clock.time(_Pt(item, "start")), clock.time(_Pt(item, "end"))
-    if s is None or e is None:
-        return True
-    period = clock._frame()
-    if getattr(compiler, "frame_clock", "exact") == "manim":
-        return e - s > period
-    k = math.floor(s / period) + 1
-    return k * period < e
 
 
 def _restates_number(f, carrier) -> bool:
