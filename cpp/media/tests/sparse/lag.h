@@ -32,6 +32,11 @@ int pq_lag_new(PQLag **out, const char *path, int grid, int rgb, int capacity, i
 int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capacity,
                      int positions, int depth);
 
+// Explicit private clock profile, verified with rate_check.h. Unlike
+// legacy 30 Hz, the end is rounded from the next absolute boundary.
+int pq_lag_new_rate(PQLag **out, const char *path, int grid, int rgb, int capacity,
+                    int positions, int depth, int num, int den);
+
 // Optional before the first packet: join directly into independent
 // packet storage. No separate bank-to-ring payload copy.
 int pq_lag_direct(PQLag *job);

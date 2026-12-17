@@ -1,7 +1,9 @@
 // Private cold FFV1 experiment. Compile alongside packet_bank.c.
 #include "lag.h"
+#include "rate_check.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -11,6 +13,8 @@
 
 struct PQLag {
     int fd, rgb, positions, next, mode, blocked;
+    AVRational rate;
+    int explicit_rate;
     int64_t dense;
     AVFormatContext *mux;
     AVIOContext *io;
@@ -61,15 +65,23 @@ int pq_lag_new(PQLag **out, const char *path, int grid, int rgb, int capacity, i
     return pq_lag_new_depth(out,path,grid,rgb,capacity,positions,1);
 }
 
-int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capacity,
-                     int positions, int depth) {
+static int64_t lag_tick(int position, AVRational rate) {
+    return av_rescale_q(position,av_inv_q(rate),(AVRational){1,1000});
+}
+
+static int lag_create(PQLag **out, const char *path, int grid, int rgb, int capacity,
+                      int positions, int depth, int num, int den, int explicit_rate) {
     LAG_NEED(out);
+    *out = NULL;
+    LAG_NEED(pq_rate_valid(num,den));
     PQLag *j = *out = calloc(1,sizeof(*j));
     LAG_NEED(j);
     j->fd = -1;
     j->blocked = 1;
     LAG_NEED(depth >= 1 && depth <= 4);
     j->depth = depth;
+    j->rate = (AVRational){num,den};
+    j->explicit_rate = explicit_rate;
     LAG_NEED(path && !pq_bank_new(&j->bank,grid,rgb,capacity,positions));
     j->positions = positions;
     j->rgb = rgb;
@@ -82,7 +94,7 @@ int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capac
     c->height = f->height = 1080;
     c->pix_fmt = rgb ? AV_PIX_FMT_BGRA : AV_PIX_FMT_YUV420P;
     f->format = c->pix_fmt;
-    c->time_base = (AVRational){1,30};
+    c->time_base = av_inv_q(j->rate);
     c->gop_size = 6;
     c->level = 3;
     c->slices = grid;
@@ -116,7 +128,12 @@ int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capac
     AVStream *s = avformat_new_stream(j->mux,NULL);
     LAG_NEED(s && !avcodec_parameters_from_context(s->codecpar,c));
     s->time_base = (AVRational){1,1000};
-    s->avg_frame_rate = (AVRational){30,1};
+    s->avg_frame_rate = j->rate;
+    if (explicit_rate) {
+        char tag[48];
+        snprintf(tag,sizeof(tag),"v1:%d/%d",num,den);
+        LAG_NEED(!av_dict_set(&s->metadata,"PQ_RATE",tag,0));
+    }
     AVDictionary *opts = NULL;
     av_dict_set(&opts,"cluster_time_limit","199",0);
     av_dict_set(&opts,"cluster_size_limit","1048576",0);
@@ -126,6 +143,16 @@ int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capac
     LAG_NEED(!rc && !unused && !av_cmp_q(s->time_base,((AVRational){1,1000})));
     j->blocked = 0;
     return 0;
+}
+
+int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capacity,
+                     int positions, int depth) {
+    return lag_create(out,path,grid,rgb,capacity,positions,depth,30,1,0);
+}
+
+int pq_lag_new_rate(PQLag **out, const char *path, int grid, int rgb, int capacity,
+                    int positions, int depth, int num, int den) {
+    return lag_create(out,path,grid,rgb,capacity,positions,depth,num,den,1);
 }
 
 int pq_lag_direct(PQLag *j) {
@@ -286,8 +313,8 @@ int pq_lag_packet_from(PQLag *j, int position, int mode, int back, int active,
         row->copied = p->size;
     }
     LAG_NEED(p->buf && !!(p->flags & AV_PKT_FLAG_KEY) == (position%6 == 0));
-    p->pts = p->dts = (1000LL*position+15)/30;
-    p->duration = 33;
+    p->pts = p->dts = lag_tick(position,j->rate);
+    p->duration = j->explicit_rate ? lag_tick(position+1,j->rate)-p->pts : 33;
     LAG_NEED(!av_write_frame(j->mux,p));
     j->origin[target] = position;
     lag_count(j);
