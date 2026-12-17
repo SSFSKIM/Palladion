@@ -55,7 +55,9 @@ for the same reuse:
   replay; sparse exceptions still need almost all horizontal work.
   [Layer scratch](support.md) executes the original isolated geometry,
   gradients, clip and filters using transformed row support, against
-  separately cropped stage rectangles.
+  separately cropped stage rectangles. [Direct emission](push.md)
+  avoids retaining the root's filtered children by preserving partial
+  sample state at the parent. Capacity and traffic can diverge.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
