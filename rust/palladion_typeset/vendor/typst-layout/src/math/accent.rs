@@ -120,7 +120,10 @@ pub fn layout_accent(
     let baseline = base_pos.y + base.ascent();
 
     let base_text_like = !item.exact_frame_width && base.is_text_like();
-    let base_italics_correction = base.italics_correction();
+    // the italic correction the TeX box's width holds over the base's own (a script after
+    // the accented letter goes on the character, tex.web §738)
+    let base_italics_correction =
+        base.italics_correction() + tex.map_or(Abs::zero(), |(.., lacking)| lacking);
     let base_ascent = base.base_ascent();
     let base_descent = base.base_descent();
 
