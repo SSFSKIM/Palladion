@@ -7,9 +7,12 @@ comparison use the resulting unit's scratch charge, not the run slot
 alone. The reduction can save 0, 256, 320 or 512 MiB in the cases below.
 
 Source analysis at 395378acd; the graph, GPU charging and regions code
-are unchanged at the row trial 355f466a8. Costs below assume a correct
-exception set, not a proof of which rows change. No engine run, device
-grant, renderer change or timing. MiB = 2²⁰ bytes.
+are unchanged at the row trial f3d194fb8. That trial's author reported
+24 rows on W-3d f17/51/83 at 4K and eight at 320×180, with no changed
+CPU mirror record outside the chosen rows (all 120 preview frames).
+The independent calculation here prices those row counts. It does not
+re-run the mirror or establish device equivalence. No engine run,
+device grant, renderer change or timing here. MiB = 2²⁰ bytes.
 
 ## Which bytes are in the slot?
 
@@ -50,6 +53,14 @@ The slot reduction vs general is **262,471,680 B**. Traffic multiplies
 by 14 (seven writes and seven reads across boundaries), assuming all
 exception records are visited, excluding inputs, directory, IDs and
 output. It is neither a physical bandwidth nor a speed estimate.
+
+At 320×180 the eight-row control needs 32 × 320 × 188 = 1,925,120 B,
+or 1.875 MiB in isolation, the same class as base only. The 64 B
+control needs 3,686,400 B, or 3.75 MiB in isolation. No whole-tile
+padding of the dense plane is implicit here. For a clipped final
+row block the exception extent must agree with the addressing rule:
+either clamp to in-bounds rows and do not touch padding, or reserve
+and initialize the padded records too.
 
 ## The three thresholds
 
