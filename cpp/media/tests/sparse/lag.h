@@ -32,6 +32,23 @@ int pq_lag_new(PQLag **out, const char *path, int grid, int rgb, int capacity, i
 int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capacity,
                      int positions, int depth);
 
+// Optional before the first packet: join directly into independent
+// packet storage. No separate bank-to-ring payload copy.
+int pq_lag_direct(PQLag *job);
+
+typedef struct {
+    int packets, buffers;
+    int64_t logical, unique; // ring after retirement
+    int64_t workspace_peak;  // unique ring + join buffer, including overlap
+    int64_t copy_bytes;      // bank-to-ring payload copies only
+} PQLagLive;
+
+// Optional after a completed cut starting at first, including a short
+// tail. Bit d-1 retires the prior part d cuts before THIS cut. A set
+// bit for an expired or previously dropped part has no effect. Caller
+// owns the future-use proof. Later access to a dropped origin fails.
+int pq_lag_retire(PQLag *job, int first, uint32_t mask, PQLagLive *live);
+
 // Caller owns all input through return. One mode through each interval.
 // FULL first or fallback: tight full RGBA or NV12, zero active/cells.
 // SPARSE: packet_bank.h strip and mapping; nonempty, through the whole

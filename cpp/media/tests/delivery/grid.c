@@ -16,6 +16,14 @@ static void pattern(AVFrame *f, int i, int version, int rgb, int n, int ox, int 
                 int j = v/(1080/(n/cols))*cols + u/(1920/cols);
                 int t = i;
                 int changed = version == 10 || (version == 11 && (j*13+7)%n < peak);
+                if (version == 15) {
+                    const int part = i/6, phase = i%6;
+                    changed = 1;
+                    t = phase;
+                    if ((part == 2 || part == 3) && (13*j+41)%225 < 25) t = 12+phase;
+                    if (part == 3 && (13*j+58)%225 < 17) t = 18+phase;
+                    if (part == 4 && (13*j+75)%225 < 46) t = 24+phase;
+                }
                 if (version == 14) {
                     // Independent dense oracle. A..D at cuts 0..3. Then
                     // update A,B,C; alias A'; overwrite A' in the oldest

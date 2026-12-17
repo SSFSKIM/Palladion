@@ -8,8 +8,8 @@ df -Pk .
 df -Pk . | awk 'NR==2 {exit !($4 > 1048576)}'
 ulimit -v 1048576
 guard() {
-    awk '/MemAvailable:/ {print; ok=$2 > 2097152} END {exit !ok}' /proc/meminfo || exit 75
-    awk '{print; exit !($1 < 18)}' /proc/loadavg || exit 75
+    awk '/MemAvailable:/ {print; ok=($2 >= 8388608)} END {exit !ok}' /proc/meminfo || exit 75
+    awk '{print; exit !($1 < 28)}' /proc/loadavg || exit 75
 }
 guard
 export PALLADION_RUNTIME_DIR
@@ -45,6 +45,9 @@ elif [[ ${1-} == --lag ]]; then
 elif [[ ${1-} == --phase ]]; then
     source=("$p/lag_test.c")
     driver=phase
+elif [[ ${1-} == --retire ]]; then
+    source=("$p/lag_test.c")
+    driver=retire
 elif [[ ${1-} == --verify ]]; then
     source=("$p/verify.c")
     driver=verify

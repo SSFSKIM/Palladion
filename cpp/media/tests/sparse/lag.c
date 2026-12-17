@@ -18,6 +18,9 @@ struct PQLag {
     AVFrame *frame;
     int depth, back, origin[24];
     AVPacket *phase[24];
+    AVPacket *joined;
+    int64_t bank_bytes;
+    PQLagLive live;
     PQBank *bank;
     PQLagTotals totals;
 };
@@ -49,6 +52,7 @@ void pq_lag_drop(PQLag *j) {
     pq_bank_drop(j->bank);
     avcodec_free_context(&j->encoder);
     av_frame_free(&j->frame);
+    av_packet_free(&j->joined);
     for (int i = 0; i < j->depth*6; ++i) av_packet_free(&j->phase[i]);
     free(j);
 }
@@ -124,6 +128,65 @@ int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capac
     return 0;
 }
 
+int pq_lag_direct(PQLag *j) {
+    LAG_NEED(j && !j->blocked);
+    j->blocked = 1;
+    LAG_NEED(!j->next && !j->joined);
+    j->joined = av_packet_alloc();
+    LAG_NEED(j->joined);
+    j->blocked = 0;
+    return 0;
+}
+
+static void lag_peak(PQLag *j, int64_t extra) {
+    int64_t total = j->live.unique+j->bank_bytes+extra;
+    if (total > j->live.workspace_peak) j->live.workspace_peak = total;
+}
+
+static void lag_count(PQLag *j) {
+    PQLagLive *s = &j->live;
+    s->packets = s->buffers = 0;
+    s->logical = s->unique = 0;
+    for (int i = 0; i < 6*j->depth; ++i) {
+        AVBufferRef *ref = j->phase[i]->buf;
+        if (!ref) continue;
+        ++s->packets;
+        s->logical += j->phase[i]->size;
+        int k = 0;
+        while (k < i && (!j->phase[k]->buf || j->phase[k]->buf->buffer != ref->buffer)) ++k;
+        if (k == i) {
+            ++s->buffers;
+            s->unique += ref->size;
+        }
+    }
+    lag_peak(j,0);
+}
+
+int pq_lag_retire(PQLag *j, int first, uint32_t mask, PQLagLive *live) {
+    LAG_NEED(j && !j->blocked);
+    j->blocked = 1;
+    LAG_NEED(live && first >= 0 && first%6 == 0 && first < j->next);
+    LAG_NEED(j->next-first == 6 || (j->next == j->positions && j->next-first < 6));
+    int prior = first/6 < j->depth ? first/6 : j->depth;
+    LAG_NEED(!(mask >> prior));
+    for (int i = 0; i < 6*j->depth; ++i) {
+        // The oldest part may have been partially overwritten at EOF.
+        // A modulo slot number alone would retire new generations too.
+        int at = j->origin[i];
+        if (at < 0 || at >= first) continue;
+        int distance = first/6-at/6;
+        LAG_NEED(distance <= j->depth);
+        if (mask & (1u << (distance-1))) {
+            av_packet_unref(j->phase[i]);
+            j->origin[i] = -1;
+        }
+    }
+    lag_count(j);
+    *live = j->live;
+    j->blocked = 0;
+    return 0;
+}
+
 static int lag_dense(PQLag *j, AVPacket *p, const uint8_t *input) {
     AVFrame *f = j->frame;
     LAG_NEED(!av_frame_make_writable(f));
@@ -189,14 +252,28 @@ int pq_lag_packet_from(PQLag *j, int position, int mode, int back, int active,
     } else if (mode == PQ_LAG_SPARSE) {
         LAG_NEED(active > 0);
         const uint8_t *payload = NULL;
-        int rc = pq_bank_packet(j->bank,position,old->data,old->size,active,ids,source,
-                                cells,input,bytes,&payload,&row->bank);
+        int rc = j->joined
+            ? pq_bank_owned(j->bank,position,old->data,old->size,active,ids,source,
+                            cells,input,bytes,j->joined,&row->bank)
+            : pq_bank_packet(j->bank,position,old->data,old->size,active,ids,source,
+                             cells,input,bytes,&payload,&row->bank);
         if (rc) return rc;
         row->copied = row->bank.copied;
         row->replaced = row->bank.replaced;
-        av_packet_unref(p);
-        LAG_NEED(!av_new_packet(p,(int)(row->copied+row->replaced)));
-        memcpy(p->data,payload,p->size);
+        j->bank_bytes = row->bank.buffer_capacity;
+        // old may be p. Complete the join before releasing its backing.
+        if (j->joined) {
+            LAG_NEED(j->joined->buf);
+            lag_peak(j,j->joined->buf->size);
+            av_packet_unref(p);
+            av_packet_move_ref(p,j->joined);
+        } else {
+            lag_peak(j,0);
+            av_packet_unref(p);
+            LAG_NEED(!av_new_packet(p,(int)(row->copied+row->replaced)));
+            memcpy(p->data,payload,p->size);
+            j->live.copy_bytes += p->size;
+        }
         p->flags = position%6 ? 0 : AV_PKT_FLAG_KEY;
     } else {
         LAG_NEED(!bytes && !cells && !active);
@@ -208,19 +285,14 @@ int pq_lag_packet_from(PQLag *j, int position, int mode, int back, int active,
         }
         row->copied = p->size;
     }
-    LAG_NEED(!!(p->flags & AV_PKT_FLAG_KEY) == (position%6 == 0));
+    LAG_NEED(p->buf && !!(p->flags & AV_PKT_FLAG_KEY) == (position%6 == 0));
     p->pts = p->dts = (1000LL*position+15)/30;
     p->duration = 33;
     LAG_NEED(!av_write_frame(j->mux,p));
     j->origin[target] = position;
-    for (int i = 0; i < capacity; ++i) {
-        row->ring_bytes += j->phase[i]->size;
-        AVBufferRef *ref = j->phase[i]->buf;
-        if (!ref) continue;
-        int k = 0;
-        while (k < i && (!j->phase[k]->buf || j->phase[k]->buf->buffer != ref->buffer)) ++k;
-        if (k == i) row->ring_buffer_bytes += ref->size;
-    }
+    lag_count(j);
+    row->ring_bytes = j->live.logical;
+    row->ring_buffer_bytes = j->live.unique;
     if (row->ring_bytes > j->totals.ring_peak) j->totals.ring_peak = row->ring_bytes;
     if (row->ring_buffer_bytes > j->totals.ring_buffer_peak)
         j->totals.ring_buffer_peak = row->ring_buffer_bytes;
