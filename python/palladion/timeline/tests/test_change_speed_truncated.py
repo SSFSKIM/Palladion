@@ -180,21 +180,23 @@ def test_a_held_successions_finish_finishes_its_members():
 @pytest.mark.parametrize("name", list(CASES))
 def test_this_builds_side_of_executed_is_what_this_build_draws(name, pld_ir, tmp_path, monkeypatch):
     """Every case, the refused ones built with the refusal taken out: on each frame of the play
-    (exact clock, the play from 0) and after it, each member's x is `executed`'s second value,
-    so a refusal fires only where this build draws otherwise than the release."""
+    and after it, each member's x is `executed`'s second value at the alpha this build draws
+    that frame at, so a refusal fires only where this build draws otherwise than the release.
+    The exact clock plays the ChangeSpeed over whole frames (its length rounded to the grid,
+    the wait's start here: a named difference of that clock), so frame f is at f / frames."""
     monkeypatch.setattr(speedmodifier, "check_released", lambda compiler: None)
     s, cs, members = _scene(name, frame_clock="exact")
     ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
-    n, run = _count(cs), float(cs.run_time)
+    n, frames = _count(cs), ev.spans["Wait"][0]
+    assert frames == round(float(cs.run_time) * 10)
     for f in range(len(ev.frames)):
-        t = f / 10
         for i, m in enumerate(members):
             got = float(ev.points(m.node.key, f).mean(axis=0)[0])
             if name == "succession_end":  # its member's own clip; after the play, the group's end
-                if t >= run:
+                if f >= frames:
                     assert abs(got - END) < 1e-6, (name, f)
                 continue
-            want = _x(name, executed(cs, 1 if t >= run else t / run, i, n)[1])
+            want = _x(name, executed(cs, 1 if f >= frames else f / frames, i, n)[1])
             assert abs(got - want) < 1e-6, (name, f, i, got, want)
 
 

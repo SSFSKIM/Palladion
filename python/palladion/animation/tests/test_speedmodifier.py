@@ -95,7 +95,10 @@ def test_two_change_speeds_in_one_timeline_build() -> None:
     sq = Square()
     scene = Scene()
     scene.add(sq)
-    scene.timeline = Sequential(ChangeSpeed(Rotate(sq), {0.5: 0.5}), ChangeSpeed(Rotate(sq), {0.5: 2}))
+    # rate_func=linear: under the held Rotate's smooth these profiles land short of 1 and the release
+    # draws them back at their start (CHANGE_SPEED_TRUNCATED, test_change_speed_truncated.py)
+    scene.timeline = Sequential(ChangeSpeed(Rotate(sq), {0.5: 0.5}, rate_func=linear),
+                                ChangeSpeed(Rotate(sq), {0.5: 2}, rate_func=linear))
     scene.to_wire()
 
 
@@ -114,7 +117,7 @@ def test_the_held_copy_is_set_up_at_the_scenes_own_hand_over() -> None:
     sq = Square()
     scene = Scene()
     scene.add(sq)
-    held = ChangeSpeed(Rotate(sq), {0.5: 2})
+    held = ChangeSpeed(Rotate(sq), {0.5: 2}, rate_func=linear)  # lands where the release does (as above)
     scene.timeline = Sequential(held)
     scene.to_wire()
     again = held.copy()

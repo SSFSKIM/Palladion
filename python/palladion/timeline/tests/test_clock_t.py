@@ -236,7 +236,9 @@ def test_a_wrapper_does_not_hide_a_simultaneous_writer(wrap):
     item = {"Parallel": lambda: Parallel(a, b),
             "AnimationGroup": lambda: P.AnimationGroup(a, b),
             "LaggedStart": lambda: P.LaggedStart(a, b, lag_ratio=.5),
-            "ChangeSpeed": lambda: Parallel(P.ChangeSpeed(a, speedinfo={.5: 2.}), b)}[wrap]()
+            # rate_func=linear: under smooth this profile lands short of 1 and the release draws the
+            # held animation back at its start (CHANGE_SPEED_TRUNCATED, test_change_speed_truncated.py)
+            "ChangeSpeed": lambda: Parallel(P.ChangeSpeed(a, speedinfo={.5: 2.}, rate_func=P.linear), b)}[wrap]()
     s.timeline = Sequential(item)
     _check_clock(s)
 
