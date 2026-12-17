@@ -591,15 +591,24 @@ class Mobject(Placement, StyleMixin):
         Both spellings of copy in this SDK already copy the whole family.
         Discard the last target first: the next pose must not copy its history.
         """
-        self.target = None
-        self.target = self.copy()
+        self._save_pose("target")
         return self.target
 
     def save_state(self) -> Mobject:
         """Save an independent pose for Restore and return the original handle."""
-        self.saved_state = None
-        self.saved_state = self.copy()
+        self._save_pose("saved_state")
         return self
+
+    def _save_pose(self, slot: str) -> None:
+        # Keep the old pose out of the new copy, but don't lose it if the
+        # play form refuses the read (PLAY_READ_UNKNOWN).
+        previous = getattr(self, slot)
+        setattr(self, slot, None)
+        try:
+            setattr(self, slot, self.copy())
+        except BaseException:
+            setattr(self, slot, previous)
+            raise
 
     def deepcopy(self) -> Mobject:
         return self.copy()

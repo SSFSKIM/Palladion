@@ -234,11 +234,53 @@ def test_play_form_does_not_snapshot_the_base_when_the_played_pose_is_unknown(me
 
     s = P.Scene(fps=10)
     a, b = P.Square(), P.Circle()
+    a.save_state()
+    saved, target = a.saved_state, a.generate_target()
     s.add(a, b)
-    s.play(a.animate.shift(P.RIGHT), b.animate.shift(P.LEFT))
+    s.play(P.TransformFromCopy(b, a))  # the target's aligned points are not known
     with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
         getattr(a, method)()
+    assert a.saved_state is saved and a.target is target
+    assert P.Restore(a).target_mobject is saved
     np.testing.assert_allclose(a.base.copy().get_center(), P.ORIGIN)
+    assert s.to_wire()
+
+
+@pytest.mark.parametrize("before", [False, True])
+def test_played_copy_preserves_current_independent_snapshots(before, pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a = P.Square()
+    if before:
+        a.save_state()
+        a.generate_target().shift(P.UP)
+    s.add(a)
+    s.play(a.animate.shift(P.RIGHT))
+    a.save_state()
+    target = a.generate_target().shift(P.UP)
+    assert target.target is None and a.saved_state.saved_state is None
+    b = a.copy()
+    assert b.saved_state is not a.saved_state and b.target is not target
+    np.testing.assert_allclose(b.saved_state.get_center(), P.RIGHT)
+    np.testing.assert_allclose(b.target.get_center(), P.RIGHT + P.UP)
+    b.target.shift(P.UP)
+    np.testing.assert_allclose(target.get_center(), P.RIGHT + P.UP)
+    b.shift(P.RIGHT)
+    s.play(P.Restore(b, key="restore"))
+    s.wait(0.1)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    np.testing.assert_allclose(ev.points("restore.morph", 20)[:, 0].mean(), 1, atol=golden.TOL)
+
+
+def test_a_played_member_keeps_its_new_saved_pose_in_a_group_copy():
+    s = P.Scene(fps=10)
+    a = P.Square()
+    g = P.VGroup(a, P.Circle())
+    s.add(g)
+    s.play(g.animate.shift(P.RIGHT))
+    a.save_state()
+    saved = g.copy()[0].saved_state
+    assert saved is not a.saved_state
+    np.testing.assert_allclose(saved.get_center(), P.RIGHT)
     assert s.to_wire()
 
 

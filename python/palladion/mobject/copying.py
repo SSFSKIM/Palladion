@@ -67,6 +67,10 @@ def _copy_value(v, memo: dict):
 _NODES_FIRST = "palladion: nodes copied"  # a memo key no id can equal
 
 
+class ShadowMemo(dict):
+    """A play-form scene's persistent copies, not an author's independent snapshot."""
+
+
 def copy_handle(handle, memo: dict):
     if _IN_CALL and (call := CALL.get()) is not None:  # a baked call or a Do, whatever route reached the copy
         call.refuse_copy(handle)
@@ -79,7 +83,21 @@ def copy_handle(handle, memo: dict):
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
-    for name, v in list(vars(handle).items()):
+    fields = vars(handle)
+    if isinstance(memo, ShadowMemo):
+        # A play updates geometry on the shadow. Saves and target edits happen
+        # on the original, even after first touch. Don't freeze those slots or
+        # enrol their off-screen objects in the scene's shadow memo.
+        new.__dict__["_pose_source"] = weakref.ref(handle)
+        fields = {k: v for k, v in fields.items() if k not in ("target", "saved_state")}
+    elif "_pose_source" in fields:
+        # Copy out each member's current pose slots with the same deep-copy
+        # memo as the geometry, preserving sharing within the new family.
+        fields = fields.copy()
+        source = fields.pop("_pose_source")()
+        if source is not None:
+            fields.update(target=source.target, saved_state=source.saved_state)
+    for name, v in list(fields.items()):
         if name == "_members_view":  # the copy makes its own when read
             continue
         if name in ("_taken_by", "_read_only", "_named", "_edits"):  # a copy is a new handle: not taken, named
