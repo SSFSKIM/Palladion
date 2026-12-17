@@ -19,6 +19,11 @@ for the same reuse:
 
 ## Follow-ups, with distinct numerical domains
 
+* [Camera transport](camera.md) — carry already-composited colour
+  jumps through affine x motion, not pixels or retained drawing masks.
+  Exact on a fixed sample-row grid, expensive to compile. Integer
+  scroll is a stronger special case.
+
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
   do not use global sample-mask identity as a hybrid reuse proof.
