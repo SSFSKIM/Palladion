@@ -374,16 +374,23 @@ class PresenceMixin:
         # Each top node's own introductions and removals (an owner brought on as a frame only
         # is not introduced), in authored order, to tell whether an introduction finds it on
         # screen (`_on_screen`): (kind, the item whose interval it is at, its edge, order).
+        readds: dict[int, tuple] = {}  # id(item) -> (the play's begin interval, the subjects added again)
+
+        def changes_at(item: Item, start_iv, end_iv, start_order: int, end_order: int) -> list:
+            swaps = of(item, "replaces")  # at the start, the source off and the handle on in its slot
+            again = readds.get(id(item))
+            return [("out", "start", start_iv, start_order, [source for _, source in swaps]),
+                    ("in", "start", start_iv, start_order, [h for h, _ in swaps]),
+                    ("in", "start", start_iv, start_order, of(item, "introduces")),
+                    *([("in", "start", again[0], start_order, again[1])] if again else []),
+                    ("in", "end", end_iv, end_order, [h for h, _ in of(item, "introduces_at_end")]),
+                    ("out", "end", end_iv, end_order, of(item, "removes"))]
+
+        self._readds(readds, changes_at, of, brings_on)
         changes_of: dict[int, list] = {}
         frames_of: dict[int, list] = {}  # top node id -> its members' introductions (for `on_screen_at` alone)
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
-            swaps = of(item, "replaces")  # at the start, the source off and the handle on in its slot
-            for kind, edge, iv, order, hs in (
-                    ("out", "start", start_iv, start_order, [source for _, source in swaps]),
-                    ("in", "start", start_iv, start_order, [h for h, _ in swaps]),
-                    ("in", "start", start_iv, start_order, of(item, "introduces")),
-                    ("in", "end", end_iv, end_order, [h for h, _ in of(item, "introduces_at_end")]),
-                    ("out", "end", end_iv, end_order, of(item, "removes"))):
+            for kind, edge, iv, order, hs in changes_at(item, start_iv, end_iv, start_order, end_order):
                 for h in hs:
                     for n in self._nodes_at(item, h):
                         if n.parent is None or n.parent is self.core.root:
@@ -446,6 +453,10 @@ class PresenceMixin:
                 introduce(h, item, start_iv, "start", start_order, source)
             for h in of(item, "introduces"):
                 introduce(h, item, start_iv, "start", start_order)
+            if id(item) in readds:  # Manim's play adds a non-introducer's subject not on its lists (`_readds`)
+                play_iv, subjects = readds[id(item)]
+                for h in subjects:
+                    introduce(h, item, play_iv, "start", start_order)
             for h, source in of(item, "introduces_at_end"):
                 group = self.item_of.get(id(end_iv))
                 if end_iv is not self.intervals.get(id(item)) and group is not None:  # a cleanup deferred
@@ -516,6 +527,78 @@ class PresenceMixin:
             self.paint_order(slots, after)
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def _readds(self, readds: dict, changes_at, of, brings_on) -> None:
+        """Manim's `Scene.add_mobjects_from_animations` (scene.py:523-533 of the pinned 0.20.1),
+        on the tree's presence: at a play's begin, each animation that is not an introducer and
+        whose mobject is not among the scene's family members is added, with its family. Fills
+        `readds` (`id(item)` -> the interval whose start is the play's begin, and the subjects
+        added): a leaf at its own start, or a member of a group at the outermost group's start
+        (the group's mobject, a `Group` of its non-introducers' mobjects made when the group is,
+        is never on the lists, so Manim adds it whole at the play's begin).
+
+        A subject is on the lists when every node an introduction of it would bring on
+        (`brings_on`: not a member a pose has yet to adopt, nor one released from its container
+        before) is on screen at that instant as the tree proves it (`_verdict_at` over each
+        node's own introductions and removals): Manim's `Scene.remove` of a member dissolves
+        every collection above it, so a collection whose member was taken off is not on the
+        lists, and a member taken out of the collection between the two is not in the family
+        the play adds. An introducer adds itself (`introduces`), and a morph's source is
+        swapped in its slot (`replaces`), so neither is read here. Two cases are left as they
+        were: a subject whose top node was never on screen (never added nor introduced: the
+        never-on-screen refusal names it), and a family with a node that a replacement took
+        off (its source drawn as made, not as Manim's morph left it)."""
+        from palladion.mobject.handle import Mobject
+
+        from .animation import Animation
+
+        node_changes: dict[int, list] = {}  # every node's own introductions and removals, with its family's
+        replaced: set[int] = set()
+        for item, start_iv, end_iv, start_order, end_order in self.presence_items:
+            for kind, edge, iv, order, hs in changes_at(item, start_iv, end_iv, start_order, end_order):
+                for h in hs:
+                    for top in self._nodes_at(item, h):
+                        for n in _subtree(top):
+                            node_changes.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge, order))
+            for _, source in of(item, "replaces"):
+                for top in self._nodes_at(item, source):
+                    replaced.update(id(n) for n in _subtree(top))
+
+        def on_lists(n, probe) -> bool:
+            return self._verdict_at(id(n) in self.present, node_changes.get(id(n), []), probe)
+
+        def seen(top, probe) -> bool:  # on screen at some instant before the probe: added, or introduced
+            return any(id(n) in self.present or any(e[0] == "in" and self._instant_order(e, probe) < 0
+                                                    for e in node_changes.get(id(n), ()))
+                       for n in _subtree(top))
+
+        for item, start_iv, _, start_order, _ in self.presence_items:
+            if not isinstance(item, Animation) or isinstance(item, AnimationGroup) or of(item, "introduces") \
+                    or of(item, "introduces_at_end") or of(item, "replaces"):
+                continue
+            play, x = item, self.places[id(item)].parent if id(item) in self.places else None
+            while isinstance(x, AnimationGroup):
+                play, x = x, self.places[id(x)].parent if id(x) in self.places else None
+            play_iv = self.intervals[id(play)] if play is not item else start_iv
+            probe = ("in", self.item_of[id(play_iv)], "start", start_order)
+            subjects = []
+            for h in getattr(item, "mobjects", ()):
+                if not isinstance(h, Mobject):
+                    continue
+                tops = self._nodes_at(item, h)
+                off = [n for top in tops for n in _subtree(top) if brings_on(top, n, item) and not on_lists(n, probe)]
+                if not off or any(id(n) in replaced for n in off):
+                    continue
+                if not all(seen(top, probe) for top in tops):
+                    continue  # never on screen before the play's begin: not this rule's to draw
+                subjects.append(h)
+            if subjects:
+                readds[id(item)] = (play_iv, subjects)
+                for h in subjects:
+                    for top in self._nodes_at(item, h):
+                        for n in _subtree(top):
+                            node_changes.setdefault(id(n), []).append(
+                                ("in", self.item_of[id(play_iv)], "start", start_order))
 
     def classify_sub_frame_plays(self) -> None:
         """Once per compile, before the declaration pass and every `on_lists` answer on either
