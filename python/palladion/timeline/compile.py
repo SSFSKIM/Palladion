@@ -1171,29 +1171,31 @@ class Compiler(PresenceMixin):
                         f"{who} in {play}, on two of its branches: {clock_text} this build has no order between "
                         "animations on two branches of a play, so it does not draw an object both write.")
 
-    def _cowrite_units(self, x, out: list, chain: tuple = ()) -> None:
+    def _cowrite_units(self, x, out: list, chain: tuple = (), written: bool = False) -> None:
         """Each leaf under `x` (a root child, a play): its footprint (`_footprint`) and the
-        containers above it from the play down (a Parallel's branches are at its own level)."""
+        containers above it from the play down (a Parallel's branches are at its own level).
+        `written`: after the checks, where the nodes its clips wrote stand for its changes,
+        which are not called again."""
         p = played(x)
         if isinstance(p, Parallel):
             for c in p.items:
-                self._cowrite_units(c, out, chain)
+                self._cowrite_units(c, out, chain, written)
             return
         if isinstance(p, Sequential):
             for c in p.items:
-                self._cowrite_units(c, out, chain + (p,))
+                self._cowrite_units(c, out, chain + (p,), written)
             return
         if not isinstance(p, Animation):
             return
         if isinstance(p, AnimationGroup):  # a Succession too
             for m in p.animations:
-                self._cowrite_units(m, out, chain + (p,))
+                self._cowrite_units(m, out, chain + (p,), written)
             return
         if isinstance(p, Wait):
             return
-        # After the checks: the nodes its clips wrote stand for its changes, which are not called again.
-        out.append({"x": p, "fp": {**self._footprint(p, changes=False), **self.written_by.get(id(p), {})},
-                    "chain": chain})
+        fp = ({**self._footprint(p, changes=False), **self.written_by.get(id(p), {})} if written
+              else self._footprint(p))
+        out.append({"x": p, "fp": fp, "chain": chain})
 
     @staticmethod
     def _cowrite_family(u: dict, w: dict):
@@ -1275,7 +1277,7 @@ class Compiler(PresenceMixin):
             if not self._positive(child) or id(played(child)) in skip:
                 continue
             us: list = []
-            self._cowrite_units(child, us)
+            self._cowrite_units(child, us, written=True)
             if len(us) < 2:
                 continue
             spans = self._play_spans(child)
