@@ -1321,11 +1321,14 @@ impl Ctx<'_> {
 
     /// Whether a full stop or comma follows the element (LaTeX's `\nocorrlist`).
     fn next_is_stop(&self, elem: &Elem) -> bool {
-        match elem.next_sibling_or_token() {
-            Some(e) if matches!(e.kind(), K::TokenWord | K::TokenComma) => {
-                let t = text_of(&e);
-                t.starts_with('.') || t.starts_with(',')
-            }
+        // the next token, the first of a run of text the parser groups (`, otherwise`)
+        let next = match elem.next_sibling_or_token() {
+            Some(Elem::Node(n)) => n.first_token(),
+            Some(Elem::Token(t)) => Some(t),
+            None => None,
+        };
+        match next {
+            Some(t) if matches!(t.kind(), K::TokenWord | K::TokenComma) => t.text().starts_with('.') || t.text().starts_with(','),
             _ => false,
         }
     }
