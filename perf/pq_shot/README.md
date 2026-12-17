@@ -34,6 +34,9 @@ for the same reuse:
   tested placements, including multi-segment paths. Reject its
   full-band scans as a fast construction. A [local winding trace](trace.md)
   reconstructs both point and area inputs without those scans.
+  A [fractional colour coordinate](fraction.md) gets closer to joint
+  area, but constructing it also needs marginal area and can invent
+  overlaps. Keep the joint integral as the quality reference.
 
 * [Strict winding compiler](winding.md) — an end-to-end alternative using
   [the sample lattice](lattice.md) to emit a sparse derivative instead of
