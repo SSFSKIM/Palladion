@@ -83,3 +83,79 @@ must survive its last read even if a budget denies admission to its
 replacement. Dropping the new payload from retention cannot drop it
 from the current output. Compressed reads, writes and closed checks
 are not removed by this study.
+
+## Reproduction and controls
+
+Use `d9c02a0eb:cpp/media/tests/sparse/schedule.csv` (Git blob
+`95bd661dedfb79cc7347b638584908dbaf77cbbb`) as the disposable input
+`cpp/media/tests/delivery/schedule.csv` to the serial guest probe
+`nice -n18 bash cpp/media/tests/delivery/probe.sh --retention`.
+No other input files. The 485 rows export the advisor's independently
+checked automatic route, not pictures, compressed sizes or synthetic
+substitutes for payloads. Distances are in parts. Illustration is the
+60 Hz producer only, outside the 30 Hz packet fixture.
+
+The dominance check compares all possible next winners with the
+retained set for every length-four history over seven signatures
+(empty and all one- or two-element binary sequences). The small
+budget oracle independently enumerates voluntary dense substitutions
+and spans each aliased packet set to its last use. It prices staging
+one position at a time using explicit shape labels. In particular
+three successive 17-slice cuts have shapes A, A, H. The opening holds
+of the latter two cost 0 and 612 cells respectively, even though the
+widths are equal. Check all budgets from zero through four against
+this independent enumeration; on the films check dense staged cells,
+automatic staged cells, codec cells and the availability of every
+proposal with and without retirement.
+
+## Results
+
+The assigned single serial CPU guest at `4dc07ca05` (analyzer
+unchanged from `46ebd4e9c`) passed all controls, including 2,401
+four-hint histories and the 485 real openings. Four-set retirement
+preserved every proposal and reproduced 6,607,548 staged and
+6,861,456 codec cells across 2,909 positions. Compare 17,536,500 and
+23,562,900 with only immediate full-frame staging. Those differences
+are benefits of the original sparse route, **not** of retirement.
+
+| At openings, summed over the shot | Logical before | Unique before | Logical after | Unique after | Peak unique before / after |
+|---|---:|---:|---:|---:|---:|
+| Physics (185) | 730 | 730 | 730 | 730 | 4 / 4 |
+| Illustration (60) | 230 | 206 | 179 | 179 | 4 / 4 |
+| Recap (240) | 950 | 689 | 254 | 254 | 4 / 4 |
+
+Each unit represents six phase slots. With retirement the recap has
+one prior set at 232 openings, but still four at three. Reducing 689
+to 254 distinct set observations does **not** imply the same ratio of
+bytes, especially if clean copies are smaller. Physics keeps every
+set. Its proved uses were all at distance four.
+
+Below, staged cells / previously admitted parts lost. All caps count
+distinct backing sets, not a FIFO horizon. The hindsight column allows
+deliberate dense substitution, not just eviction. The other two take
+every available success.
+
+| Input | Cap | Newest | Protect incumbent | Hindsight |
+|---|---:|---:|---:|---:|
+| Physics | 1 | 8,934,300 / 123 | 7,573,716 / 93 | 7,373,700 / 88 |
+| Physics | 2 | 8,934,300 / 123 | 6,228,036 / 63 | 6,009,876 / 58 |
+| Physics | 3 | 8,934,300 / 123 | 4,826,412 / 32 | 4,656,636 / 28 |
+| Physics | 4 | 3,396,060 / 0 | 3,396,060 / 0 | 3,396,060 / 0 |
+| Illustration | 1–4 | 2,028,492 / 0 | 2,028,492 / 0 | 2,020,392 / 4 |
+| Recap | 1 | 1,182,996 / 0 | 1,402,920 / 6 | 1,182,996 / 0 |
+| Recap | 2 | 1,182,996 / 0 | 1,276,308 / 2 | 1,182,996 / 0 |
+| Recap | 3 | 1,182,996 / 0 | 1,229,436 / 1 | 1,182,996 / 0 |
+| Recap | 4 | 1,182,996 / 0 | 1,182,996 / 0 | 1,182,996 / 0 |
+
+The illustration hindsight minimum saves 8,100 staged cells, but
+codec cells rise from 2,074,464 to 2,268,864 (+24 full inputs).
+It spends four clean parts maintaining dense staging. That's a reason
+to keep codec cells separate, not a recommendation to do it.
+
+**Keep the four-set envelope.** Retire dominated descriptors without
+changing the source or falling back. Neither dropping all but the
+newest nor protecting incumbents is a general replacement for the
+fourth slot. If the available bytes truly force a lower cap, protecting
+incumbents salvages much of the periodic case at a measurable cost to
+nearby reuse. Price that on real packets before picking a policy.
+No wall-clock, allocator or actual memory saving is claimed here.
