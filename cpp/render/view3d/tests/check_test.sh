@@ -34,7 +34,7 @@ export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels cycle learn forecast capacity policy requested colour; do
+  for job in pixels cycle learn forecast capacity policy requested colour indexed; do
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -52,6 +52,10 @@ CASES
         elif [[ $job == colour ]]; then
           diff -u - calls <<'CASES'
 ViewControl.LargeColour
+CASES
+        elif [[ $job == indexed ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.IndexedMeshes
 CASES
         elif [[ $job == requested ]]; then
           diff -u - calls <<'CASES'

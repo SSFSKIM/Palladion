@@ -105,6 +105,21 @@ TEST(View3dMesh, SwitchingFetchNeverAliasesTheResidentUsage) {
   EXPECT_EQ(acquire_mesh(cache, hash, {}).entry, indexed.entry);
 }
 
+TEST(View3dMesh, IndexedLimitUsesPackedCornersOnMissAndHit) {
+  auto trace = TraceDevice::create(DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  // Four source positions but six packed corners: the last index is 5.
+  const auto bytes = mesh({0,0,0, 0,1,0, 1,1,0, 1,0,0}, {2,0,1, 2,3,0});
+  const auto hash = ir::blake3(bytes);
+  const auto made = trace->allocationsMade();
+  EXPECT_THROW(acquire_mesh(cache, hash, resource(bytes)), std::runtime_error);
+  EXPECT_EQ(trace->allocationsMade(), made);
+  const auto indexed = acquire_mesh(cache, hash, resource(bytes));
+  EXPECT_EQ(indexed.index_offset, 6 * 24u);
+  EXPECT_THROW(acquire_mesh(cache, hash, {}), std::runtime_error);
+  EXPECT_EQ(acquire_mesh(cache, hash, {}).entry, indexed.entry);
+}
+
 TEST(View3dMesh, FlatFacesUseDoublePositionsBeforePackingAndSplitSharedCorners) {
   auto trace = TraceDevice::create(DeviceClass::VulkanCore);
   TestStore cache(trace->device());
