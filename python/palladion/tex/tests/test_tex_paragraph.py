@@ -618,3 +618,15 @@ def test_a_first_match_query_takes_the_first_occurrence_holding_glyphs(daemon) -
     assert [g.item.source for g in b.get_part_by_tex("f")] == [(0, 1)]
     with pytest.raises(ValueError, match="cuts the glyph 'ffi'"):
         Tex("office").get_part_by_tex("ff")._submobjects
+
+
+def test_a_words_repeated_letters_pair_across_a_split(daemon) -> None:
+    """`Tex("book")` into `Tex("bo ok")`: no part or word is shared, and each o pairs with an
+    o by reading order (the atom fallback), so nothing fades."""
+    src, tgt = Tex("book"), Tex("bo ok")
+    src.declare_glyphs(), tgt.declare_glyphs()
+    m = match_tex(MatchSide.of(src), MatchSide.of(tgt))
+    a, b = src._structure.items, tgt._structure.items
+    assert not m.fade_out and not m.fade_in
+    assert sorted((a[p.source].source, b[p.target].source) for p in m.pairs) == [
+        ((0, 1), (0, 1)), ((1, 2), (1, 2)), ((2, 3), (3, 4)), ((3, 4), (4, 5))]
