@@ -813,6 +813,11 @@ public:
         holding_ += uint64_t(delta);
         for (BudgetImpl* b = this; b; b = b->parent_) b->subtreeHolding_ += uint64_t(delta);
     }
+    // Readback holds alive on frames under this budget (a stall's outside holders, by scope). Under the lock.
+    uint64_t subtreeHolds() const { return subtreeHolds_; }
+    void holdsChangedLocked(int64_t delta) {
+        for (BudgetImpl* b = this; b; b = b->parent_) b->subtreeHolds_ += uint64_t(delta);
+    }
     FramePool pool;  // a root's: the memory of the frames admitted under it
 
 private:
@@ -823,7 +828,7 @@ private:
     uint64_t lim() const { return limit_.load(std::memory_order_relaxed); }
     BudgetImpl* parent_;
     uint64_t used_ = 0;
-    uint64_t holding_ = 0, subtreeHolding_ = 0;
+    uint64_t holding_ = 0, subtreeHolding_ = 0, subtreeHolds_ = 0;
     std::vector<std::unique_ptr<BudgetImpl>> children_;
     // A root's marked changes (gpu.h, "Room"): every credit, and every other change a room ticket may wait on (a
     // reservation released, a chunk going idle, a free completed, device memory released, a lowered limit, a surface
@@ -1571,19 +1576,31 @@ public:
     void setRoomWaiting(FrameImpl& f, bool on);
     // A placement's refusal `r` (a Wait) leaves its frame waiting; `deficit`: a frame-local one.
     void startWaiting(FrameImpl& f, const Refusal& r, bool deficit);
-    // A waiting frame as a stall sees it: the budget whose room its refusal needs (`blocker`), or the device's memory.
+    // A waiting frame's obstacle, judged against the state now (not its token's kind): a budget node whose limit refuses
+    // its request (every node of its chain is checked), its root's pool (a placement refused at the pool's bound), or
+    // the device's memory. Its scope is what is charged through it: the node's subtree, the root's pool, every frame.
+    struct StallObstacle {
+        enum class Kind : uint8_t { Node, Pool, Device } kind = Kind::Device;
+        const BudgetImpl* b = nullptr;  // the node, or the pool's root
+    };
+    // A waiting frame as a stall sees it: its obstacles (none: nothing refuses it now), and whether it waits to grow (a
+    // registered growth, or an answered frame-local deficit, whose caller's grow answers it).
     struct WaitingFrame {
         FrameImpl* f = nullptr;
-        const BudgetImpl* blocker = nullptr;
-        bool device = false, growth = false;
+        bool growth = false;
+        std::vector<StallObstacle> obstacles;
     };
     std::vector<WaitingFrame> waitingFrames() const;
-    static const BudgetImpl* blockerOf(const FrameImpl& f, uint64_t need);
-    // A scope's holders (needplan::Scope): budget `s`'s subtree, or the device (nullptr). `stuck` gets its waiting frames.
-    needplan::Scope scopeOf(const BudgetImpl* s, const std::vector<WaitingFrame>& ws, std::vector<FrameImpl*>* stuck) const;
-    // The frames judged stalled now, and their needplan::Scope (for growthCircle): the one place the scope rule lives
-    // (which frames' ends could give a waiting frame room). Empty: no stall.
-    std::vector<FrameImpl*> stalledFrames(const std::vector<WaitingFrame>& ws, needplan::Scope* scope) const;
+    bool inScope(const FrameImpl& f, const StallObstacle& o) const;
+    uint64_t holdingIn(const StallObstacle& o) const;   // frames holding memory charged through it
+    bool outsideThing(const StallObstacle& o) const;    // a maker, a pending free, idle memory or a readback hold there
+    // A linked group of stalled frames, and its needplan::Scope (needplan::stalled, needplan::growthCircle read it).
+    struct StallGroup {
+        std::vector<FrameImpl*> frames;
+        needplan::Scope scope;
+    };
+    // The frames judged stalled now, by linked group: the one place the stall's scope rule lives (gpu.h, "Room").
+    std::vector<StallGroup> stalledGroups(const std::vector<WaitingFrame>& ws) const;
     // Whether `self` (waiting, counted) is among the frames judged stalled: a refusal's own answer (AHolderEnds).
     bool stalledWith(FrameImpl& self) const;
     // The one stall judgement, level-triggered, at the end of every pass (decide): a stall all on growths refuses the
@@ -2467,100 +2484,164 @@ void DeviceImpl::startWaiting(FrameImpl& f, const Refusal& r, bool deficit) {
     f.deficitWaiting_ = deficit;
 }
 
-const BudgetImpl* DeviceImpl::blockerOf(const FrameImpl& f, uint64_t need) {
-    for (const BudgetImpl* b = f.budget_; b; b = b->parent())
-        if (b->usedLocked() + need > b->limit()) return b;
-    return f.budget_;  // nowhere now (behind an older growth, or room came back): its own budget
-}
-
 std::vector<DeviceImpl::WaitingFrame> DeviceImpl::waitingFrames() const {
+    using K = StallObstacle::Kind;
     std::vector<WaitingFrame> out;
     for (const auto& [seq, f] : frames_) {
         if (!f->roomWaiting_ || f->finished_ || f->released_ || !f->reserved_) continue;
         WaitingFrame w;
         w.f = f;
-        if (f->waiting) {  // a registered growth: blocked where its chain cannot hold it
-            w.growth = true, w.blocker = blockerOf(*f, f->waitBytes);
-        } else if (f->deficitWaiting_) {
-            w.growth = true, w.blocker = f->budget_;
+        // Every node of its chain whose limit refuses `need` now (each node has its own limit: fits checks them all).
+        auto nodes = [&](uint64_t need) {
+            for (const BudgetImpl* b = f->budget_; b; b = b->parent())
+                if (b->usedLocked() + need > b->limit()) w.obstacles.push_back({K::Node, b});
+        };
+        if (f->waiting) {  // a registered growth
+            w.growth = true;
+            nodes(f->waitBytes);
+            // Refused nowhere now and not yet served: behind an older growth on its chain (growths first), its room
+            // charged through its own budget.
+            if (w.obstacles.empty()) w.obstacles.push_back({K::Node, f->budget_});
+        } else if (f->deficitWaiting_) {  // its caller's grow answers it, charged through its own budget first
+            w.growth = true;
+            w.obstacles.push_back({K::Node, f->budget_});
         } else {
             const RoomSample& r = f->waitRec_;
             // Room came back for it and its wake is not yet delivered (no waiter registered): not waiting. A frame told
             // (AHolderEnds, or called at a stall's edge) waits until its own next call.
-            if (!f->told_ && wakesOf(r.token, r.budget, r.bytes, seq, r.frameGen)) continue;
-            if (r.token.obstacle == needplan::Obstacle::Device) w.device = true;
-            else if (r.token.obstacle == needplan::Obstacle::Bound) w.blocker = f->budget_->root();
-            else w.blocker = blockerOf(*f, f->waitNeed_);
+            const bool woken = wakesOf(r.token, r.budget, r.bytes, seq, r.frameGen);
+            if (!f->told_ && woken) continue;
+            nodes(f->waitNeed_);
+            // The pool's bound and the device are judged by the refusal's own ticket (their decision is not re-run
+            // here): an obstacle while it does not wake.
+            if (!woken && r.token.obstacle == needplan::Obstacle::Device) w.obstacles.push_back({K::Device, nullptr});
+            if (!woken && r.token.obstacle == needplan::Obstacle::Bound)
+                w.obstacles.push_back({K::Pool, f->budget_->root()});
         }
-        out.push_back(w);
+        out.push_back(std::move(w));
     }
     return out;
 }
 
-needplan::Scope DeviceImpl::scopeOf(const BudgetImpl* s, const std::vector<WaitingFrame>& ws,
-                                    std::vector<FrameImpl*>* stuck) const {
-    needplan::Scope c;
-    const BudgetImpl* roots[] = {resident_.get(), derived_.get(), frame_.get(), surface_.get()};
-    if (s) c.frames = s->subtreeHolding();
-    else
-        for (const BudgetImpl* r : roots) c.frames += r->subtreeHolding();
-    bool device = false;
-    for (const WaitingFrame& w : ws) {
-        // In a budget's scope: its frames whose refusal needs room there (a frame waiting on the device, or on a budget
-        // above, could be served from outside it).
-        if (s && (!s->holds(w.f->budget_) || w.device || !s->holds(w.blocker))) continue;
-        ++c.waiting, c.growths += w.growth, device |= w.device;
-        if (stuck) stuck->push_back(w.f);
+bool DeviceImpl::inScope(const FrameImpl& f, const StallObstacle& o) const {
+    switch (o.kind) {
+        case StallObstacle::Kind::Node: return o.b->holds(f.budget_);
+        case StallObstacle::Kind::Pool: return f.budget_->root() == o.b;
+        case StallObstacle::Kind::Device: return true;
     }
-    c.makers = pressureState_.makers;
-    c.pending = retired_.size() + freesInProgress_;
-    if (device) {  // idle memory the pressure step retires first is on its way back
-        for (const BudgetImpl* r : roots) c.pending += r->pool.idle.size();
-        c.pending += spare_.size();
-    }
-    c.others = readbackHolds_;
-    return c;
+    return false;
 }
 
-std::vector<FrameImpl*> DeviceImpl::stalledFrames(const std::vector<WaitingFrame>& ws, needplan::Scope* scope) const {
-    // Provisional scope rule (the ruling on scopes across roots is open): the device's memory, then each waiting frame's
-    // blocker and the budgets above it; the first scope stalled by needplan::stalled.
-    std::vector<const BudgetImpl*> scopes{nullptr};
-    for (const WaitingFrame& w : ws)
-        for (const BudgetImpl* b = w.device ? nullptr : w.blocker; b; b = b->parent())
-            if (std::find(scopes.begin(), scopes.end(), b) == scopes.end()) scopes.push_back(b);
-    for (const BudgetImpl* s : scopes) {
-        std::vector<FrameImpl*> stuck;
-        const needplan::Scope c = scopeOf(s, ws, &stuck);
-        if (!needplan::stalled(c)) continue;
-        if (scope) *scope = c;
-        return stuck;
+uint64_t DeviceImpl::holdingIn(const StallObstacle& o) const {
+    if (o.kind != StallObstacle::Kind::Device) return o.b->subtreeHolding();
+    uint64_t n = 0;
+    for (const BudgetImpl* r : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) n += r->subtreeHolding();
+    return n;
+}
+
+bool DeviceImpl::outsideThing(const StallObstacle& o) const {
+    // Makers and frees in progress are counted device-wide (no scope is recorded for them): a stall they hide is judged
+    // by the pass their end runs.
+    if (pressureState_.makers || freesInProgress_) return true;
+    if (o.kind == StallObstacle::Kind::Device) {
+        if (!retired_.empty() || !spare_.empty() || readbackHolds_) return true;
+        for (const BudgetImpl* r : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
+            if (r->pool.idle.size()) return true;  // idle memory the pressure step retires first
+        return false;
     }
-    return {};
+    const BudgetImpl* root = o.b->root();
+    for (const Retired& r : retired_)
+        if (r.pool == root) return true;
+    if (o.kind == StallObstacle::Kind::Pool && root->pool.idle.size()) return true;  // a batch may retire it
+    return o.b->subtreeHolds() != 0;
+}
+
+std::vector<DeviceImpl::StallGroup> DeviceImpl::stalledGroups(const std::vector<WaitingFrame>& ws) const {
+    // The closure (gpu.h, "Room"): the greatest set of waiting frames in which each frame has an obstacle that is
+    // closed (every frame holding memory in its scope is in the set, and nothing else there can give room) and in whose
+    // scope another member holds. A frame needs room at every obstacle that refuses it, so one closed obstacle keeps it;
+    // it is dropped only when each has something outside, and its drop can open its members' obstacles in turn.
+    const size_t n = ws.size();
+    std::vector<char> in(n, 1);
+    std::vector<std::vector<char>> open(n);
+    for (size_t i = 0; i < n; ++i) {
+        open[i].resize(ws[i].obstacles.size());
+        for (size_t k = 0; k < ws[i].obstacles.size(); ++k) open[i][k] = outsideThing(ws[i].obstacles[k]);
+    }
+    auto members = [&](const StallObstacle& o) {
+        uint64_t m = 0;
+        for (size_t j = 0; j < n; ++j) m += in[j] && inScope(*ws[j].f, o);
+        return m;
+    };
+    auto closed = [&](size_t i, size_t k) {
+        if (open[i][k]) return false;
+        const StallObstacle& o = ws[i].obstacles[k];
+        const uint64_t m = members(o);
+        return m >= 2 && m == holdingIn(o);
+    };
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (size_t i = 0; i < n; ++i) {
+            if (!in[i]) continue;
+            bool stays = false;
+            for (size_t k = 0; k < ws[i].obstacles.size() && !stays; ++k) stays = closed(i, k);
+            if (!stays) in[i] = 0, changed = true;
+        }
+    }
+    // Linked groups: members joined through a closed obstacle where both hold. Two frames not linked are not one stall.
+    std::vector<size_t> up(n);
+    for (size_t i = 0; i < n; ++i) up[i] = i;
+    auto find = [&](size_t i) {
+        while (up[i] != i) i = up[i] = up[up[i]];
+        return i;
+    };
+    for (size_t i = 0; i < n; ++i) {
+        if (!in[i]) continue;
+        for (size_t k = 0; k < ws[i].obstacles.size(); ++k) {
+            if (!closed(i, k)) continue;
+            for (size_t j = 0; j < n; ++j)
+                if (in[j] && inScope(*ws[j].f, ws[i].obstacles[k])) up[find(j)] = find(i);
+        }
+    }
+    std::vector<StallGroup> out;
+    std::vector<size_t> at(n, SIZE_MAX);
+    for (size_t i = 0; i < n; ++i) {
+        if (!in[i]) continue;
+        const size_t r = find(i);
+        if (at[r] == SIZE_MAX) at[r] = out.size(), out.emplace_back();
+        StallGroup& g = out[at[r]];
+        g.frames.push_back(ws[i].f);
+        ++g.scope.frames, ++g.scope.waiting, g.scope.growths += ws[i].growth;
+    }
+    // Each group is fed to needplan::stalled (its members hold, all wait, nothing else is in its closed scopes).
+    out.erase(std::remove_if(out.begin(), out.end(), [](const StallGroup& g) { return !needplan::stalled(g.scope); }),
+              out.end());
+    return out;
 }
 
 bool DeviceImpl::stalledWith(FrameImpl& self) const {
-    if (roomWaitingCount_ < 2) return false;  // the fast path: one waiting frame is never a stall to report
-    const std::vector<FrameImpl*> stuck = stalledFrames(waitingFrames(), nullptr);
-    return std::find(stuck.begin(), stuck.end(), &self) != stuck.end();
+    // The fast path, a necessary condition for a non-empty closure: fewer than two frames waiting on anything (one
+    // device-wide count, not waiters per obstacle) is never a stall.
+    if (roomWaitingCount_ < 2) return false;
+    for (const StallGroup& g : stalledGroups(waitingFrames()))
+        if (std::find(g.frames.begin(), g.frames.end(), &self) != g.frames.end()) return true;
+    return false;
 }
 
 void DeviceImpl::judgeStall(Deferred& d) {
-    if (roomWaitingCount_ < 2) return;  // the fast path
+    if (roomWaitingCount_ < 2) return;  // the fast path (stalledWith)
     const std::vector<WaitingFrame> ws = waitingFrames();
     if (ws.size() < 2) return;
-    needplan::Scope c;
-    const std::vector<FrameImpl*> stuck = stalledFrames(ws, &c);
-    if (stuck.empty()) return;
-    {
-        if (needplan::growthCircle(c)) {
+    for (const StallGroup& g : stalledGroups(ws)) {
+        if (needplan::growthCircle(g.scope)) {
             // The one place the layer picks (a growth waiter waits on its grow's callback, with no call AHolderEnds could
-            // answer): the youngest registered growth is refused; that frame stops waiting, still holds its memory and
-            // owes its end, its caller's own step. With none registered yet, the deficits' grows are their answer.
+            // answer): the youngest registered growth of the group is refused; that frame stops waiting, still holds its
+            // memory and owes its end, its caller's own step. With none registered yet, the deficits' grows are their
+            // answer.
             FrameImpl* youngest = nullptr;
-            for (FrameImpl* f : stuck)
+            for (FrameImpl* f : g.frames)
                 if (f->waiting && (!youngest || f->seq_ > youngest->seq_)) youngest = f;
-            if (!youngest) return;
+            if (!youngest) continue;
             youngest->setWaiting(false);
             std::string why = "every frame holding memory on budget '" + youngest->budget_->name() +
                               "' and the budgets it shares room with waits to grow: the youngest's growth is refused "
@@ -2568,10 +2649,10 @@ void DeviceImpl::judgeStall(Deferred& d) {
             if (youngest->waitDone)
                 d.push_back([done = std::move(youngest->waitDone), why = std::move(why)] { done(false, why); });
             youngest->waitDone = nullptr;
-            return;
+            continue;
         }
         // Every waiter there not on a growth or a frame-local deficit is called once; their frames stay waiting, told.
-        for (FrameImpl* f : stuck) {
+        for (FrameImpl* f : g.frames) {
             if (f->waiting || f->deficitWaiting_) continue;
             f->told_ = true;
             for (size_t i = 0; i < waiters_.size();) {
@@ -3809,8 +3890,9 @@ std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
 // The hold's drop (its destructor): from any thread, as a range's release (RangeImpl's destructor).
 class ReadbackHoldImpl final : public ReadbackHold {
 public:
-    ReadbackHoldImpl(DeviceImpl* d, std::shared_ptr<ChunkHold> h, std::span<const std::byte> b, uint32_t slot)
-        : dev_(d), hold_(std::move(h)), bytes_(b), slot_(slot) {}
+    ReadbackHoldImpl(DeviceImpl* d, std::shared_ptr<ChunkHold> h, std::span<const std::byte> b, uint32_t slot,
+                     BudgetImpl* budget)
+        : dev_(d), hold_(std::move(h)), bytes_(b), slot_(slot), budget_(budget) {}
     ~ReadbackHoldImpl() override;
     std::span<const std::byte> bytes() const override { return bytes_; }
     uint32_t slot() const override { return slot_; }
@@ -3820,6 +3902,7 @@ private:
     std::shared_ptr<ChunkHold> hold_;
     std::span<const std::byte> bytes_;
     uint32_t slot_;
+    BudgetImpl* budget_;  // its frame's: the scopes the hold is counted in (a budget lives as long as its device)
 };
 
 Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
@@ -3868,8 +3951,9 @@ Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
         a.hold->frame = frame.get();
     }
     ++a.hold->holds;
-    ++dev->readbackHolds_;  // a stall's other holder while it lives
-    out.hold = std::make_unique<ReadbackHoldImpl>(dev, a.hold, b, slot);
+    ++dev->readbackHolds_;  // a stall's other holder while it lives, in the scopes its frame is charged through
+    frame->budget_->holdsChangedLocked(1);
+    out.hold = std::make_unique<ReadbackHoldImpl>(dev, a.hold, b, slot, frame->budget_);
     out.refused = {};
     return out;
 }
@@ -3879,6 +3963,7 @@ ReadbackHoldImpl::~ReadbackHoldImpl() {
     {
         DeviceLock l(dev_->m_);
         --dev_->readbackHolds_;
+        budget_->holdsChangedLocked(-1);
         dev_->m_.changed();  // a holder dropped: a pass judges the stall
         // The last drop of a chunk whose frame has finished: the chunk goes to its pool and its charge to the budget,
         // a real return (its waiters are answered as this hold ends, on this thread). While the frame lives, the
