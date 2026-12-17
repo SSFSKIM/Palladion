@@ -233,6 +233,11 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
   std::printf("  ends:");
   for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
   if (r.walks) std::printf("  (coverage: walks seeded 1..%u)", r.walks);
+  if (r.witness.displacedUnwinds) std::printf("  (displaced growers unwound)");
+  if (rankCheckRun())
+    std::printf("  (rank check: merges %llu, renamed %llu, (a) none beside tokens %llu, (b) issued past retired %llu)",
+                (unsigned long long)r.rankMerges, (unsigned long long)r.rankRenamed,
+                (unsigned long long)r.rankSentinel, (unsigned long long)r.rankRetired);
   // A reported witness, not asserted: a lost waiter's re-ask deferred after a Wait, and of those, after the winner's
   // forecast changed while it waited (the long stage reports it; the unit bound does not reach it: see cover-same-stream).
   if (r.witness.coverReasks)
@@ -302,6 +307,17 @@ TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
 // on no ticket is ended by its owner without any waiting frame progressing). Held instead, the winner waits on bytes a
 // revocable holder keeps: the cover check names it before the stall becomes a progress failure.
 TEST(Mutant, EligibleHeld) { expectRed(threePositionsBudget1(), Mutation::EligibleHeld, "cover"); }
+
+// The checker's cycle rule, on its own: a world with no job whose one action flips a bit, so its only run goes round two
+// states for ever. Red as progress ("a run returns to a state it passed"), whatever mutants the suite holds.
+TEST(Checker, ACycleIsAProgressFailure) {
+  WorldConfig w = world("spin", 1);
+  w.spin = true;
+  const Result r = explore(w);
+  std::printf("[model] %-34s -> %s\n", w.name.c_str(), r.ok ? "GREEN" : r.violation.substr(0, r.violation.find('\n')).c_str());
+  EXPECT_FALSE(r.ok);
+  EXPECT_EQ(r.violation.rfind("progress: a run returns to a state it passed", 0), 0u) << r.violation;
+}
 
 TEST(Model, TwoJobsShareOneDevice) {
   WorldConfig w = world("two-jobs", 2);
@@ -1677,13 +1693,11 @@ WorldConfig stagingReturnedAtCompletion() {
   w.jobs.push_back(e);
   return w;
 }
-// Bounded by design: its mutant turns red within the unit bound, which is what shows the case is reached.
+// Closes at the unit bound once tokens are hashed by rank (93,730 states); its mutant turns red within it.
 TEST(Classes, StagingReturnedAtCompletion) {
-  WorldConfig w = stagingReturnedAtCompletion();
-  w.name += " (bounded by design)";
-  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
-  const Result r = run(w);
+  const Result r = run(stagingReturnedAtCompletion());
   ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
 }
 
@@ -1836,7 +1850,7 @@ TEST(Mutant, CoverOwnRangesOnly) { expectRed(editOnSharedRange(), Mutation::Cove
 TEST(Mutant, DisplacedGrowerWaits) {
   if (!longRun()) GTEST_SKIP() << "the long job runs it (red within 40M transitions)";
   WorldConfig w = displacedGrower();
-  w.maxStates = 40'000'000;
+  w.maxStates = std::max<std::uint64_t>(w.maxStates, 40'000'000);  // the long stage's bound when it is larger
   expectRed(w, Mutation::DisplacedGrowerWaits, "progress");
 }
 
@@ -2028,9 +2042,11 @@ TEST(Mutant, CoverWaitLatched) { expectRed(bindRefusedWaits(false), Mutation::Co
 // refused at bind while the head holds nothing. The head (position 0) and position 1 both read K; whichever claims it
 // produces it, and the head, waiting on position 1's admitted claim, has no round of its own. Position 1's record-time
 // charge of two meets job 2's frame in a budget of four and is refused: the room was not the winner's (its stream's
-// frames at or before the head, or its asks), so the refusal is no loss and no readmission of it is deferred. The
-// revert that counts the refused attempt's own frames as the winner's (lost-on-own-stream) defers it. Bounded: the
-// world does not close in minutes; the revert defers past a million transitions, so it runs at four.
+// frames at or before the head, or its asks), so the refusal is taken for no loss. The revert that counts the refused
+// attempt's own frames as the winner's (lost-on-own-stream) takes it for one. Asserted on the losses a refused bind
+// marks, not on deferrals: deeper runs (reached within the bound once tokens are hashed by rank) revoke job 2's frame by
+// the pool fallback, a loss by revocation whose readmission the rule rightly defers. Bounded: the world does not close
+// in minutes; the revert's loss comes within a million transitions, so it runs at four.
 // Not reached at the unit bound (reported by the long stage: cover re-asks): a lost waiter's ask answered Wait, then a
 // rise of the winner's forecast before the wake, which needs a third job's grant the layer has made and the core not.
 WorldConfig coverSameStream() {
@@ -2050,16 +2066,16 @@ TEST(Review4, CoverSameStream) {
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.bindRefusals, 0u);
-  EXPECT_EQ(r.witness.coverDeferrals, 0u) << "a refusal the winner's room did not cause was taken for a loss";
+  EXPECT_EQ(r.witness.lossesAtBind, 0u) << "a refusal the winner's room did not cause was taken for a loss";
   if (coverageRun()) return;
   WorldConfig m = coverSameStream();
   m.core.mutation = Mutation::LostOnOwnStream;
   m.name += "/lost-on-own-stream";
   const Result rm = explore(m);
   ASSERT_TRUE(rm.ok) << rm.violation;
-  std::printf("[mutant] %-48s -> witness: cover deferrals %llu\n", m.name.c_str(),
-              (unsigned long long)rm.witness.coverDeferrals);
-  EXPECT_GT(rm.witness.coverDeferrals, 0u) << "the revert of the read's first finding went unseen";
+  std::printf("[mutant] %-48s -> witness: losses at bind %llu\n", m.name.c_str(),
+              (unsigned long long)rm.witness.lossesAtBind);
+  EXPECT_GT(rm.witness.lossesAtBind, 0u) << "the revert of the read's first finding went unseen";
 }
 
 // cover-child-limited (the medium read of the cover rule, its third finding): a master frame refused at bind by the
