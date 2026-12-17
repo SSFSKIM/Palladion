@@ -47,6 +47,9 @@ TEST(ShutterProbe, SampleAgreementCannotCertifyAContinuousHold) {
       // Expected intersections of the authored open intervals with
       // the grid. No request for a new preset or a 256-step renderer.
       const bool seen = f == 3 || (f == 1 && n >= 32) || (f == 2 && n >= 64);
+      // The variation analysis sees a Time leaf even on frame 0;
+      // the final digest, unlike this upstream warning, sees only samples.
+      EXPECT_FALSE(o->holds_between(f, f, n));
       const auto reference = o->evaluator().snapshot(f, n, d);
       ASSERT_TRUE(reference) << messages(d);
       EXPECT_EQ(*reference == *hold, !seen);
