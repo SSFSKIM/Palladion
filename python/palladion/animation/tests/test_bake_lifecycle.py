@@ -173,6 +173,8 @@ else:
     import pytest
     import palladion as p
     from palladion.animation import bake
+    from palladion.animation.updaters import UpdaterRefused
+    from palladion.ir.diagnostics import DiagnosticError
     from palladion.theme import constants as c
     from palladion.timeline import Scene, Sequential, Wait
 
@@ -208,6 +210,12 @@ else:
             bake.provide(sc, bake.record(sc))
             ev = golden.Evaluated(pld_ir, sc, tmp_path)
         want = json.loads(VALUES.read_text())[name]
+        if sc.frame_clock == "exact":
+            # The advancing step at the first window's end still runs.
+            # Neither later waits nor a resume make an extra step.
+            want = {"line": [0., .1, .2], "item": [0., .1, .2],
+                    "line_resume": [0., 0., 0., .1], "item_resume": [0., .1, .2, .2, .2, .3],
+                    "stateful": [1 / 32, .1 + 3 / 32, .2 + 6 / 32]}[name]
         assert len(ev.frames) == len(want) + 1
         np.testing.assert_allclose([ev.prop("c", "translation", k)[0] for k in range(len(want))],
                                    want, rtol=0, atol=1e-9)
@@ -238,18 +246,14 @@ else:
         assert wires[0] == wires[1]
 
     @pytest.mark.parametrize("name", CASES)
-    @pytest.mark.parametrize("clock", [{}, {"frame_clock": "manim"}], ids=["default", "manim"])
-    def test_release_values(pld_ir, tmp_path, name, clock):
+    def test_release_values(pld_ir, tmp_path, name):
+        clock = {"frame_clock": "manim"}
         s, _ = _scene(name, clock)
         samples = bake.record(s)
         s, watched = _scene(name, clock)
         bake.provide(s, _handoff(samples))
         ev = golden.Evaluated(pld_ir, s, tmp_path)
         for k, want in json.loads(VALUES.read_text())[name].items():
-            if not clock and name in ("fade_out", "detach", "detach_offset"):
-                # CE's static wait counts int(0.3 / 0.1) = 2. The default
-                # clock's 3 frames show one more copy of that frozen frame.
-                want.append(want[-1])
             assert len(ev.frames) == len(want) + 1  # package endpoint isn't rendered
             for f, row in enumerate(want):
                 got = _state(ev, [(watched[k], k)], f)
@@ -257,6 +261,38 @@ else:
                     assert not got[-1]
                 else:
                     np.testing.assert_allclose(got, row, rtol=0, atol=1e-6, err_msg=f"{k} in {name} at {f}")
+
+
+    @pytest.mark.parametrize("name", CASES)
+    def test_exact_uses_its_runs_instead_of_play_and_copy_calls(pld_ir, tmp_path, name):
+        s, _ = _scene(name, {})
+        if name in ("write", "skip", "scratch", "read"):
+            # No release row proves a first_frame read at the shift's begin.
+            with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+                bake.record(s)
+            return
+        if name not in ("group", "detach", "detach_offset"):
+            with pytest.raises(UpdaterRefused, match="suspends it within its window"):
+                bake.record(s)
+            return
+        samples = bake.record(s)
+        s, _ = _scene(name, {})
+        bake.provide(s, _handoff(samples))
+        ev = golden.Evaluated(pld_ir, s, tmp_path)
+        if name == "group":
+            xs = {"b": [k / FPS for k in range(8)], "d": [k / FPS for k in range(8)]}
+        else:
+            # One zero call then four advances, all before the shift
+            # begins. With _rate even the shift's first frame moves a.
+            before = [.25, .60, .95, 1.30]
+            rate = _rate if name == "detach_offset" else p.smooth
+            xs = {"a": before + [1.65 + 2 * rate(k / 5) for k in range(5)] + [3.65] * 3,
+                  "b": before + [1.65] * 8}
+        for key, values in xs.items():
+            assert len(ev.frames) == len(values) + 1
+            for k, x in enumerate(values):
+                pts = ev.points(key, k)[:, 0]
+                assert (min(pts) + max(pts)) / 2 == pytest.approx(x, abs=1e-9)
 
 
     # CE 0.20.1 at 10 fps. The grouped pair moves beside an unrelated
@@ -322,6 +358,10 @@ else:
 
     def _compare_group(name, clock, owned, pld_ir, tmp_path):
         scene = _group_scene(name, clock, owned=owned)
+        if name == "member" and clock == "exact":
+            with bake.forced(scene), pytest.raises(UpdaterRefused, match="suspends it within its window"):
+                bake.record(scene)
+            return
         with bake.forced(scene):
             samples = bake.record(scene)
         scene = _group_scene(name, clock, owned=owned)
@@ -361,11 +401,10 @@ else:
                 golden.Evaluated(pld_ir, scene, tmp_path)
 
 
-    @pytest.mark.parametrize("clock", ["exact", "manim"])
-    def test_the_package_checks_a_shift_read_even_without_a_baked_writer(clock, pld_ir, tmp_path):
+    def test_the_package_checks_a_shift_read_even_without_a_baked_writer(pld_ir, tmp_path):
         from palladion.ir.diagnostics import DiagnosticError
 
-        options = {"frame_clock": clock}
+        options = {"frame_clock": "manim"}
         scene, _ = _scene("read", options)
         with bake.forced(scene):
             samples = bake.record(scene)
@@ -405,7 +444,7 @@ else:
 
         d, e = p.Dot(), p.Dot(c.UP if name == "branch" else c.ORIGIN)
         d.node.key, e.node.key = "d", "e"
-        sc = Scene(fps=FPS)
+        sc = Scene(fps=FPS, frame_clock="manim")
         if name == "branch":
             def follow(m, dt):
                 if e.get_x() > .5:
@@ -553,14 +592,14 @@ else:
             assert ev.prop("a", "translation", k)[1] == pytest.approx(y)
 
 
-    def _unrelated_fade(clock, scale, trailing):
+    def _unrelated_fade(clock, scale, trailing, *, traceable=False):
         a, b = p.Dot(key="a"), p.Dot(key="b")
 
         def step(m, dt):
             if m.get_y() < 2:  # a real bake, not a forced version of a trace
                 m.shift(c.UP * dt)
 
-        b.add_updater(step)
+        b.add_updater((lambda m, dt: m.shift(c.UP * dt)) if traceable else step)
         scene = Scene(fps=FPS, frame_clock=clock)
         scene.add(a, b)
         tail = [p.Rotate(p.Dot(c.UP), angle=.5, run_time=.3)] if trailing else []
@@ -573,8 +612,9 @@ else:
     def test_a_scaled_fade_refuses_even_an_unrelated_updater(clock, pld_ir):
         from palladion.ir.diagnostics import DiagnosticError
 
-        with pytest.raises(DiagnosticError, match="BAKE_UPDATER_BESIDE_MORPH"):
-            bake.record(_unrelated_fade(clock, .5, False))
+        scene = _unrelated_fade(clock, .5, False, traceable=True)
+        with bake.forced(scene), pytest.raises(DiagnosticError, match="BAKE_UPDATER_BESIDE_MORPH"):
+            bake.record(scene)
 
 
     @pytest.mark.parametrize("clock", ["exact", "manim"])
@@ -602,6 +642,10 @@ else:
         # The entering group isn't on the scene list during Create, so its
         # release motion is the same eight samples, starting five frames later.
         scene = _group_scene("member", clock, lead=True)
+        if clock == "exact":
+            with bake.forced(scene), pytest.raises(UpdaterRefused, match="suspends it within its window"):
+                bake.record(scene)
+            return
         with bake.forced(scene):
             bake.provide(scene, bake.record(scene))
             ev = golden.Evaluated(pld_ir, scene, tmp_path)
@@ -655,6 +699,12 @@ else:
         with bake.forced(scene), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as error:
             bake.record(scene)
         message = str(error.value)
+        if clock == "exact":
+            assert "frame 0" in message and "Dot['a']" in message
+            scene, _ = make(Wait(1 / FPS))
+            with bake.forced(scene), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+                bake.record(scene)
+            return
         assert "follow" in message and "frame 3" in message and "Dot['a']" in message
         assert "Wait(1 / fps)" in message and "one frame longer" in message
 

@@ -146,12 +146,12 @@ def _num(v):
     return float(v) if isinstance(v, (int, float)) else float.fromhex(v)
 
 
-def run(rp, case, pld_ir, baked: bool = False, *, same_index=False):
+def run(rp, case, pld_ir, baked: bool = False, *, frame_clock="exact"):
     """('match', the largest gap within TOL) | ('admission', "clause N") | ('refused',
     reason) | ('differs', text) | ('error', text). With `baked`, a scene the Python stepped
     bake takes is built as a bake scene is, from two compiles (`bake.record`, then
-    `bake.provide`), and a refusal of the bake's by its code is a refusal by name. Use same_index only when the
-    adapter makes the release's zero steps and places every drawn sample at the release's own frame."""
+    `bake.provide`), and a refusal of the bake's by its code is a refusal by name. On the Manim
+    clock compare each sample at its own frame, without the exact clock's alignment."""
     from palladion.animation import bake
     from palladion.animation.updaters import Inadmissible, UpdaterRefused
     from palladion.ir.diagnostics import DiagnosticError
@@ -159,6 +159,7 @@ def run(rp, case, pld_ir, baked: bool = False, *, same_index=False):
 
     try:
         s, objs = build_scene(rp, case)
+        s.frame_clock = frame_clock
         off = {k: h.get_x() - float(h.node.base("translation")[0]) for k, h in objs.items()}
         if baked:
             bake.provide(s, bake.record(s))
@@ -195,7 +196,7 @@ def run(rp, case, pld_ir, baked: bool = False, *, same_index=False):
     def y_x(j):
         return _num(frames[j][ids["y"]]["properties"]["translation"][0]) + off["y"]
 
-    if same_index:
+    if frame_clock == "manim":
         return _same_index(rp.rows(case), [value(j) for j in range(len(frames))],
                            [y_x(j) for j in range(len(frames))])
     bstep = [any(a < j <= b for a, b in held) for j in range(len(frames))]

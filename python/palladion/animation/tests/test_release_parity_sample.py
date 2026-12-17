@@ -63,12 +63,9 @@ def test_a_sampled_case_refuses_as_pinned(name):
 # ("match"), or the one refusal by name expected of it, from the phase that raises it. Every
 # other outcome fails, an admission refusal among them (the bake takes every case the
 # admission refuses), and the bake's own `BAKE_NEEDS_RUNNER` (its samples dropped).
-# A copied position can now be stepped. Paint on a copy still refuses by channel.
+# Exact has no copy passes and keeps its hold refusal.
 BAKED = {name: ("refused", "UpdaterRefused at _refuse_held") for name in REFUSED}
 BAKED.update({
-    "FadeIn top-level 1.5 s | step": ("match", None),
-    "FadeOut top-level 1.5 s | stroke": ("refused", "UpdaterRefused at _targets"),
-    "2 .animate on x d=1 | stroke": ("refused", "UpdaterRefused at _targets"),
     "6 H, its Wait frozen_frame=True d=1 | step": ("refused", "ValueError at _check_frame_clock"),  # before the bake
     "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | step": ("refused", "UpdaterRefused at _refuse_return"),
 })
@@ -79,11 +76,20 @@ BAKED.update({
 def test_a_sampled_case_the_bake_takes_draws_the_releases_frames_or_is_refused_as_pinned(name, pld_ir, bake_on):
     """The same scenes with the bake on: each builds from its two compiles and draws the pinned
     release's frames, or is refused by name as pinned (`BAKED`)."""
-    # This FadeIn runs the release loop, including the zero update at the wait boundary.
-    kind, why = G.run(RP, _case(name), pld_ir=pld_ir, baked=True,
-                      same_index=name == "FadeIn top-level 1.5 s | step")
+    kind, why = G.run(RP, _case(name), pld_ir=pld_ir, baked=True)
     want, reason = BAKED[name]
     assert kind == want and (reason is None or why == reason), (kind, why)
+
+
+@needs_grid
+@pytest.mark.parametrize("name", ["FadeIn top-level 1.5 s | step", "FadeOut top-level 1.5 s | stroke",
+                                   "2 .animate on x d=1 | stroke"])
+def test_copy_positions_step_but_their_paint_stops_on_the_manim_clock(name, pld_ir, bake_on):
+    kind, why = G.run(RP, _case(name), pld_ir=pld_ir, baked=True, frame_clock="manim")
+    if name.endswith("| step"):
+        assert kind == "match", why
+    else:
+        assert (kind, why) == ("refused", "UpdaterRefused at _targets")
 
 
 def test_the_alignment_holds_y_at_every_frame_it_compares():

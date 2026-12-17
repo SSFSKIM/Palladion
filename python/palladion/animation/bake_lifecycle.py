@@ -447,6 +447,10 @@ class _Loop(bake._Loop):
         return live_copies.TABLE[live_copies.manim_name(item)].copies
 
     def _bound(self, run, c, steps, frame):
+        if self.exact is not None:
+            # There is no copy pass on exact. Keep its hold stop before
+            # even asking a held updater for values on a moving subject.
+            self._refuse_held(run, frame)
         if c.bound is run.handle:
             return run.handle, steps
         if c.bound.play not in self.moves:

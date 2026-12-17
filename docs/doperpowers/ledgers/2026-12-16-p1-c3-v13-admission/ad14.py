@@ -1,6 +1,7 @@
 """Compare unforced AD14 outcomes on main and the fixed-family head.
 
 Run once per checkout via tools/env, with its matching PALLADION_PLD_IR.
+Each exemption runs on both clocks. The tracer control uses Manim's.
 Use each branch's normal admission; never force the bake. The evaluator on
 branches with verification calls bake.accept before reading any frames.
 Pass this script on stdin to use it against a checkout that predates it.
@@ -30,11 +31,12 @@ def evaluate(make, tmp):
     return golden.Evaluated(os.environ["PALLADION_PLD_IR"], scene, tmp)
 
 
-def exemption(rp, case, tmp):
+def exemption(rp, case, clock, tmp):
     offset = {}
 
     def make():
         sc, objects = grid.build_scene(rp, case)
+        sc.frame_clock = clock
         offset.update({k: h.get_x() - float(h.node.base("translation")[0]) for k, h in objects.items()})
         return sc
 
@@ -87,7 +89,8 @@ def check(tag, fn, *args):
 
 if __name__ == "__main__":
     rp = grid.grid()
-    for i, case in enumerate(rp.cases("release_parity_exemption")):
-        check(str(i), exemption, rp, case)
+    for clock in ("exact", "manim"):
+        for i, case in enumerate(rp.cases("release_parity_exemption")):
+            check(f"{clock}-{i}", exemption, rp, case, clock)
     row, builder, _ = next(t for t in BUILDS if t[0].startswith("resume_counts: a single .animate on P with suspend"))
     check("clock", traced, row, builder)
