@@ -32,6 +32,12 @@ if [[ $1 = build ]]; then
     if [[ ${2:-} = active ]]; then flags+=(-DMANY -DFIT -DPALETTE -DACTIVE); fi
     if [[ ${2:-} = exposure ]]; then flags+=(-DMANY -DFIT -DPALETTE -DEXPOSURE); fi
     if [[ ${2:-} = glint ]]; then flags+=(-DMANY -DGLINT); fi
+    if [[ ${2:-} = review ]]; then
+        flags+=(-DMANY -DGLINT -DREVIEW)
+        j=cpp/daemon/jobs/src/jobs.cpp
+        test "$(git hash-object "$j")" = f42a5bbfc19df8253b296470a2400887512e51f8
+        sed -n '364,369p;623,639p' "$j" > "$TMPDIR/sheet.inc"
+    fi
     if [[ ${2:-} = origin ]]; then
         flags+=(-DMANY -DORIGIN)
         test "$(git hash-object cpp/eval/src/frame_snapshot.cpp)" = 13563875271a19ec5909da3b99b7ef70dbfcb477

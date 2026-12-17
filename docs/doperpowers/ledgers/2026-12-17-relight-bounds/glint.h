@@ -195,6 +195,9 @@ void test(Rig truth,const Candidate& fit){
         <<" displaced8 "<<displaced<<"/12"<<endl;
 }
 } // namespace glint
+#ifdef REVIEW
+#include "review.h"
+#else
 int main(int argc,char** argv){
     if(argc!=2||string(argv[1])!="glint")return 2;
     cout<<setprecision(8);
@@ -205,3 +208,4 @@ int main(int argc,char** argv){
         for(auto& candidate:(t==&edit?a:b))glint::test(*t,candidate);
     }
 }
+#endif
