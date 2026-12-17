@@ -2,7 +2,7 @@
 
 The question is how much work can disappear **through a checked file**,
 not how many cells can be skipped before paying for an encoder. These
-are isolated studies on the pinned FFmpeg build, not a production sink,
+are isolated studies, not a production sink,
 C11 policy, hardware speedup or general-purpose bitstream parser.
 
 **First comparison to take forward:** a staged dense baseline versus
@@ -17,6 +17,11 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
+* **Review sheets.** [Bounded PNG assembly](../../../../docs/doperpowers/ledgers/2026-12-17-sheet-file.md)
+  compares the stock encoder against cell bundles, scatter writes and
+  verified old-cell pulls. The single-TU C++ probe uses synthetic RGB,
+  not a daemon job. It matches the producer's input shape, not its
+  synthetic colours. The video studies below use the pinned FFmpeg build.
 * **Real scene inputs, selected excerpts.** The advisor's
   `8ef988915:cpp/media/tests/sparse/CHOOSE.md` reports the software
   Vulkan crossings and exact pins. The 2,909-position census is

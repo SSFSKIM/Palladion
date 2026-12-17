@@ -1,0 +1,39 @@
+default 1940x826 raw=4808146 budget=0 stock_floor=19232567 scratch=76181 stage=0 fresh=4665600 old=0/0 hash=4665600 png=4808579/3238 jump=3237 audit=4808579 stock=1
+default 1940x826 raw=4808146 budget=400000 stock_floor=19232567 scratch=464981 stage=2332800 fresh=4665600 old=0/0 hash=4665600 png=4808579/1618 jump=1617 audit=4808579 stock=1
+default 1940x826 raw=4808146 budget=2097152 stock_floor=19232567 scratch=1242581 stage=3499200 fresh=4665600 old=0/0 hash=4665600 png=4808579/74 jump=0 audit=4808579 stock=1
+short_io bytes=4808579 writes=9908
+edit 1940x826 raw=4808146 budget=2097152 stock_floor=19232567 scratch=1242581 stage=3499200 fresh=388800 old=4276800/3036 hash=4665600 png=4808579/74 jump=0 audit=4808579 stock=1
+reverse 1940x826 raw=4808146 budget=2097152 stock_floor=19232567 scratch=1242581 stage=3499200 fresh=0 old=4665600/3312 hash=4665600 png=4808579/74 jump=0 audit=4808579 stock=1
+repeat 1940x826 raw=4808146 budget=2097152 stock_floor=19232567 scratch=1242549 stage=3110400 fresh=0 old=4276800/3036 hash=4276800 png=4808579/74 jump=0 audit=4808579 stock=1
+pull_edit 1940x826 raw=4808146 budget=-1 stock_floor=19232567 scratch=137821 stage=0 fresh=388800 old=4677195/75 hash=4665600 png=4808579/74 jump=0 audit=4808579 stock=1
+pull_reverse 1940x826 raw=4808146 budget=-1 stock_floor=19232567 scratch=137821 stage=0 fresh=0 old=4713495/75 hash=4665600 png=4808579/74 jump=0 audit=4808579 stock=1
+pull_repeat 1940x826 raw=4808146 budget=-1 stock_floor=19232567 scratch=137789 stage=0 fresh=0 old=4468127/73 hash=4276800 png=4808579/74 jump=0 audit=4808579 stock=1
+scatter_striped 1940x826 raw=4808146 budget=2097152 stock_floor=19232567 scratch=1242581 stage=3499200 fresh=0 old=4665600/3312 hash=4665600 png=4808579/74 jump=0 audit=4808579 stock=1
+pull_striped 1940x826 raw=4808146 budget=-1 stock_floor=19232567 scratch=137821 stage=0 fresh=0 old=4665600/3312 hash=4665600 png=4808579/74 jump=0 audit=4808579 stock=1
+bad mapping refused old=4713495 wrote=4784128
+boundary 1560x14 raw=65534 budget=0 stock_floor=262201 scratch=70465 stage=0 fresh=27936 old=0/0 hash=27936 png=65602/2 jump=0 audit=65602 stock=1
+boundary 1560x14 raw=65534 budget=2097152 stock_floor=262201 scratch=70465 stage=0 fresh=27936 old=0/0 hash=27936 png=65602/2 jump=0 audit=65602 stock=1
+boundary 428x51 raw=65535 budget=0 stock_floor=262168 scratch=67661 stage=0 fresh=54180 old=0/0 hash=54180 png=65603/2 jump=0 audit=65603 stock=1
+boundary 428x51 raw=65535 budget=2097152 stock_floor=262168 scratch=67661 stage=0 fresh=54180 old=0/0 hash=54180 png=65603/2 jump=0 audit=65603 stock=1
+boundary 341x64 raw=65536 budget=0 stock_floor=262169 scratch=67608 stage=0 fresh=55944 old=0/0 hash=55944 png=65609/2 jump=0 audit=65609 stock=1
+boundary 341x64 raw=65536 budget=2097152 stock_floor=262169 scratch=67608 stage=0 fresh=55944 old=0/0 hash=55944 png=65609/2 jump=0 audit=65609 stock=1
+boundary 428x153 raw=196605 budget=0 stock_floor=786366 scratch=69293 stage=0 fresh=182700 old=0/0 hash=182700 png=196683/4 jump=0 audit=196683 stock=1
+boundary 428x153 raw=196605 budget=2097152 stock_floor=786366 scratch=69293 stage=0 fresh=182700 old=0/0 hash=182700 png=196683/4 jump=0 audit=196683 stock=1
+boundary 40x14 raw=1694 budget=0 stock_floor=6841 scratch=65953 stage=0 fresh=120 old=0/0 hash=120 png=1762/1 jump=0 audit=1762 stock=1
+boundary 40x14 raw=1694 budget=2097152 stock_floor=6841 scratch=66001 stage=72 fresh=120 old=0/0 hash=120 png=1762/1 jump=0 audit=1762 stock=1
+boundary 3754x1063 raw=11972569 budget=0 stock_floor=47891112 scratch=83047 stage=0 fresh=11053179 old=0/0 hash=11053179 png=11973547/5931 jump=5930 audit=11973547 stock=1
+boundary 3754x1063 raw=11972569 budget=2097152 stock_floor=47891112 scratch=2033608 stage=7152057 fresh=11053179 old=0/0 hash=11053179 png=11973547/2092 jump=2091 audit=11973547 stock=1
+boundary 28x16384 raw=1392640 budget=0 stock_floor=5554465 scratch=327821 stage=0 fresh=786048 old=0/0 hash=786048 png=1392813/32752 jump=32751 audit=1392813 stock=1
+boundary 28x16384 raw=1392640 budget=2097152 stock_floor=5554465 scratch=720845 stage=393024 fresh=786048 old=0/0 hash=786048 png=1392813/22 jump=0 audit=1392813 stock=1
+boundary 676x420 raw=852180 budget=0 stock_floor=3408509 scratch=100597 stage=0 fresh=470016 old=0/0 hash=470016 png=852313/9185 jump=9184 audit=852313 stock=1
+boundary 676x420 raw=852180 budget=2097152 stock_floor=3408509 scratch=114826 stage=455328 fresh=470016 old=0/0 hash=470016 png=852313/14 jump=0 audit=852313 stock=1
+boundary 7700x2172 raw=50175372 budget=0 stock_floor=200707045 scratch=106293 stage=0 fresh=49766400 old=0/0 hash=49766400 png=50179265/8642 jump=8638 audit=50179265 stock=1
+boundary 7700x2172 raw=50175372 budget=2097152 stock_floor=200707045 scratch=106293 stage=0 fresh=49766400 old=0/0 hash=49766400 png=50179265/8642 jump=8638 audit=50179265 stock=1
+limit 16384x4096 raw=201330688 budget=2097152 stock_floor=805349455 scratch=180249 stage=0 fresh=200835264 old=0/0 hash=200835264 png=201346116/3073 jump=0 audit=201346116 stock=0
+refused 1 old=46080 fresh=0 hashed=46080 wrote=66922
+refused 2 old=4276800 fresh=388800 hashed=4665600 wrote=4808579
+refused 3 old=4276800 fresh=388800 hashed=4665600 wrote=4808579
+refused 4 old=4276800 fresh=388800 hashed=4665600 wrote=4808579
+refused 5 old=4276800 fresh=388800 hashed=4665600 wrote=4808579
+refused 0 old=4276800 fresh=388800 hashed=4665600 wrote=4783806
+sheet checks pass
