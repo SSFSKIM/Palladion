@@ -192,16 +192,19 @@ def test_a_second_window_an_animation_of_its_property_overlaps_is_refused(pld_ir
         bake.record(s)
 
 
-def test_the_ending_updater_leaves_the_start_of_the_next_shift(pld_ir, tmp_path):
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_the_ending_updater_leaves_the_start_of_the_next_shift(clock, pld_ir, tmp_path):
     d = dot("d")
     d.add_updater(shift_right)
     s = scene(d, timeline=Sequential(Wait(0.2), RemoveUpdater(d, shift_right), d.animate(run_time=0.2).shift(C.UP)))
+    s.frame_clock = clock
     with bake.forced(s):
         baked(s)
         ev = golden.Evaluated(pld_ir, s, tmp_path)
     # CE 0.20.1: release_boundaries.py, "detach" (test_bake_lifecycle._FRAMES).
-    # Last wait step, then dt=0, detach, begin: no extra step at frame 2.
-    assert [ev.prop("d", "translation", k)[0] for k in range(4)] == pytest.approx([0., .1, .1, .1])
+    # Only exact makes the advancing step at frame 2 before detach.
+    end = .2 if clock == "exact" else .1
+    assert [ev.prop("d", "translation", k)[0] for k in range(4)] == pytest.approx([0., .1, end, end])
 
 
 # -- the author's objects: state, saved methods, identity ---------------------------------------
