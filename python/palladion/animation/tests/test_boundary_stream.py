@@ -1205,7 +1205,7 @@ def test_the_ledgers_hooks_change_no_value_and_no_package_byte(pld_ir, monkeypat
         mp.setattr(callform.Call, "log_write", lambda self, h, prop: None)
         for name in ("check", "reconcile"):
             mp.setattr(ledger.Receipts, name, lambda self, *a, **k: None)
-        mp.setattr(ledger.Receipts, "returned", lambda self, writes, touched=None: setattr(self, "_open", []))
+        mp.setattr(ledger.Receipts, "returned", lambda self, *a: setattr(self, "_open", []))
         without = run()
     assert with_hooks[0].tracks == without[0].tracks and with_hooks[0].served == without[0].served
     assert with_hooks[1] == without[1]
@@ -1472,3 +1472,29 @@ def test_a_call_the_line_completed_made_again_by_the_loop_publishes_nothing(pld_
     _refused_and_unpublished(READS["count"](frame_clock="manim"), r"the script's line made .* and no receipt at the "
                                                                   r"line consumed it")
     assert forced
+
+
+@pytest.mark.parametrize("fault", ["dropped", "changed"])
+def test_a_return_that_is_not_the_journals_record_publishes_nothing(pld_ir, monkeypatch, fault):
+    """A builder whose return drops a key its journal wrote, or changes a value's bits: the return is compared with
+    the journal's own record of the call before it is taken."""
+    real = bake.Builder.call
+    done = []
+
+    def call(self, *a, **k):
+        got = real(self, *a, **k)
+        if not done and got:
+            done.append(1)
+            key = next(iter(got))
+            if fault == "dropped":
+                del got[key]
+            else:
+                node, value = got[key]
+                got[key] = (node, (value[0] + 1.0, *value[1:]))
+        return got
+
+    monkeypatch.setattr(bake.Builder, "call", call)
+    match = r"did not return .* which its journal's operations wrote" if fault == "dropped" else \
+        r"returned .* as .*, and its journal's operations gave"
+    _refused_and_unpublished(_make(FAULT_CASE)(), match)
+    assert done

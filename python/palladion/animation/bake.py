@@ -1528,10 +1528,13 @@ class Builder:
         # step actually invokes: the updater object, the handle, the call's frame and the `dt` it passes
         # (None where it passes none); None elsewhere. With it, `step_changes`, after the call: per step run,
         # `(id(node), prop) -> what it then gave` (`_signatures`) for each property its journal's operations
-        # wrote (`callform.Call.log`), an equal value included; `calls_made`, how many calls it has entered,
-        # so a step names the call (one `Mobject.update`) it runs in
+        # wrote (`callform.Call.log`), an equal value included; `step_final`, the call's journal as its
+        # operations left it, `(id(node), prop) -> (node, what it gave)`, taken apart from what the call
+        # returns; `calls_made`, how many calls it has entered, so a step names the call (one
+        # `Mobject.update`) it runs in
         self.step_hook = None
         self.step_changes = None
+        self.step_final = None
         self.calls_made = 0
 
     def call(self, handle, steps, frame: int, place=None, at=None) -> dict:
@@ -1590,6 +1593,8 @@ class Builder:
                     ops.append(call.log[mark:])
                     sigs.append(now if len(steps) > 1 else None)
                     hook("end", fn, handle, frame, dt)
+            if hook is not None:  # the journal's own record of the call's result, taken apart from its return
+                self.step_final = _signatures(call, nodes=True)
             changes = _lowered(call)  # within the source's lifetime: an owner's frame is read as it serves it
         last = who[0]
         # the updater whose step last changed the value's component `k`, or any of them
@@ -1597,8 +1602,8 @@ class Builder:
         if self.targets is not None:  # the loop's refusals that hold whatever the values are: first
             self.targets({(id(c.node), c.prop): c.node for _, cs in changes for c in cs}, self.origin)
         written = _written(call, changes, self.origin, frame)
-        if hook is not None:  # what each step's journal wrote: the last step's values are the call's own
-            final = {k: value for k, (_, value) in written.items()}
+        if hook is not None:  # what each step's journal wrote: the last step's values are the journal's final ones
+            final = {k: sig for k, (_, sig) in self.step_final.items()}
             touched.extend(_touched(call, o, final if i == len(ops) - 1 else sigs[i]) for i, o in enumerate(ops))
         call.check_unserved()
         _merge(self.carried, call.carry)  # once nothing more refuses the call
@@ -2133,10 +2138,11 @@ def _lowered(call) -> list:
     return call.lowered()
 
 
-def _signatures(call) -> dict:
+def _signatures(call, nodes: bool = False) -> dict:
     """`(id(node), prop) -> what the call's change of it now gives` (each component a number,
-    or the text of a value that varies), compared from step to step of one call to tell which
-    updater made each value; a component that cannot be taken is new at every step."""
+    or the text of a value that varies; with `nodes`, `(node, that)`), compared from step to
+    step of one call to tell which updater made each value; a component that cannot be taken is
+    new at every step. Every change the lowering makes is here, as `_written` returns every one."""
     out = {}
     with call.bakes_own():
         for c, s in _before(call, call.changes()):
@@ -2144,7 +2150,7 @@ def _signatures(call) -> dict:
                 sig = tuple(x._shown() if running.varies(x) else float(x) for x in _components(c, s))
             except Exception:
                 sig = tuple(object() for _ in range(c.node._prop(c.prop).components))
-            out[(id(c.node), c.prop)] = sig
+            out[(id(c.node), c.prop)] = (c.node, sig) if nodes else sig
     return out
 
 
@@ -3531,7 +3537,7 @@ class _Loop:
                     self.builder.step_hook = None
                     self._in_step(None)
             if self.receipts is not None:
-                self.receipts.returned(writes, self.builder.step_changes)
+                self.receipts.returned(writes, self.builder.step_changes, self.builder.step_final)
             self._refuse_held(run, k)  # also where the call wrote nothing
             for key, (node, value) in writes.items():
                 fn = self.builder.origin(key)  # the updater whose step made the value

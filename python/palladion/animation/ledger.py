@@ -181,14 +181,18 @@ class Receipts:
         if 0 < self._ran <= len(self._open):
             self._open[self._ran - 1].returned = True
 
-    def returned(self, writes: dict, changes=None) -> None:
+    def returned(self, writes: dict, changes=None, final=None) -> None:
         """The builder's return from the visit dispatched last, with what it wrote (`(id(node), prop)
-        -> (node, components)`) and what each step run wrote (`changes`: per step, `(id(node), prop)
-        -> what it then gave`, from its journal's operations, `bake.Builder.step_changes`). A
-        written value is the receipt's of the last step whose journal wrote it, settled against the
-        frame's value; each earlier step that wrote the key carries what it gave, superseded by the
-        next step's write (`_settle`); a value no step's journal wrote is refused. Each step's reads
-        and their bindings are already on its receipt (`bake._Loop._in_step`)."""
+        -> (node, components)`), what each step run wrote (`changes`: per step, `(id(node), prop)
+        -> what it then gave`, from its journal's operations, `bake.Builder.step_changes`) and the
+        journal's own record of the call's result (`final`: `(id(node), prop) -> (node, what it
+        gave)`, `bake.Builder.step_final`, every change the lowering makes: none is elided). The
+        return must be that record, both ways: its keys, each key's node, each component bit for
+        bit. A written value is then the receipt's of the last step whose journal wrote it,
+        settled against the frame's value; each earlier step that wrote the key carries what it
+        gave, superseded by the next step's write (`_settle`); a value no step's journal wrote is
+        refused. Each step's reads and their bindings are already on its receipt
+        (`bake._Loop._in_step`)."""
         if not self._open:
             raise LedgerMismatch("internal: the bake's builder returned from a visit it was not dispatched")
         ran = self._open[:self._ran]
@@ -203,6 +207,7 @@ class Receipts:
             n = 0 if changes is None else len(changes)
             raise LedgerMismatch(f"internal: the builder returned the writes of {n} steps for the visit of event "
                                  f"{ran[0].serial} at frame {ran[0].frame}, which ran {len(ran)}")
+        _returned_is_journal(ran[0], writes, final)
         for key, (node, value) in writes.items():
             who = [i for i, ch in enumerate(changes) if key in ch]
             if not who:
@@ -375,6 +380,27 @@ class Receipts:
                                              f"frame's value is {got!r}: a write no sample accounts for")
                     r.disposition[key] = "emitted"
                 later[(r.frame, key)] = r.serial
+
+
+def _returned_is_journal(r: Receipt, writes: dict, final) -> None:
+    """Refuses a visit's return (`writes`) that is not its journal's record of the call (`final`,
+    `Receipts.returned`): another key set, another node for a key, or a component whose bits
+    differ."""
+    where = f"the visit of event {r.serial} at frame {r.frame}"
+    if final is None:
+        raise LedgerMismatch(f"internal: {where} returned with no record of its journal's result")
+    for key in sorted(set(writes) ^ set(final), key=lambda k: (k[1], k[0])):
+        node = (writes.get(key) or final.get(key))[0]
+        said = "returned" if key in writes else "did not return"
+        raise LedgerMismatch(f"internal: {where} {said} {key[1]} of {node!r}, which its journal's operations "
+                             f"{'did not write' if key in writes else 'wrote'}: nothing is published")
+    for key, (node, value) in writes.items():
+        jn, sig = final[key]
+        same = len(sig) == len(value) and all(isinstance(x, float) and _bits(x) == _bits(y)
+                                              for x, y in zip(sig, value, strict=False))
+        if jn is not node or not same:
+            raise LedgerMismatch(f"internal: {where} returned {key[1]} of {node!r} as {tuple(value)!r}, and its "
+                                 f"journal's operations gave {tuple(sig)!r} of {jn!r}: nothing is published")
 
 
 def _invocation(r: Receipt, rec) -> None:
