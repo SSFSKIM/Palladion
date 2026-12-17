@@ -49,6 +49,8 @@ for the same reuse:
   [Original layer boundaries](boundaries.md) preserve the globe’s
   clip-local rejection and, conditionally, a shadow derived from the
   clip mask. They do not permit transporting filtered pixels through zoom.
+  [Atmosphere arithmetic](atmosphere.md) shows when filtering alpha
+  alone changes shutter boundaries, even at identical point alpha.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
