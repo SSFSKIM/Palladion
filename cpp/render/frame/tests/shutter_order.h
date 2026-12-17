@@ -1,0 +1,144 @@
+// Lifetime checks on the final CPU pass graph, after L4 ordering and slot
+// remapping. Never bind, submit or publish these hand-constructed outcomes.
+namespace shutter_order {
+using namespace palladion;
+using namespace graph;
+using Id = std::uint32_t;
+
+struct Counts {
+  Id screen = 0, scene = 0, carried_screen = 0, carried_scene = 0, pick = 0, folds = 0;
+};
+
+::testing::AssertionResult verify(const Instance& in, const Plan& plan, bool screen_cycle, bool scene_cycle,
+                                  Counts& counts, const Unit* prior = nullptr, Id cut = 0) {
+  const auto& unit = in.units.at(0);
+  const auto& g = unit.graph;
+  const auto& picture = plan.nodes.at(plan.picture);
+  std::vector<Id> owner(g.slots.size(), UINT32_MAX);
+  std::array<Id, 8> rows{};
+  for (Id i = 0; i < g.slots.size(); ++i) {
+    const auto& slot = unit.slots.at(i);
+    if (slot.role != SlotSite::Role::Product) continue;
+    const auto& product = plan.products.at(slot.index);
+    const auto& d = g.slots[i];
+    if (product.root && !d.kept) return ::testing::AssertionFailure() << "unkept root";
+    if (d.carried) {
+      if (!prior || !d.kept) return ::testing::AssertionFailure() << "unexpected carry";
+      const auto& old = prior->graph.slots;
+      const auto it = std::ranges::find(old, d.key, &gpu::SlotDecl::key);
+      if (it == old.end() || !it->kept || prior->slots.at(it - old.begin()).last_segment >= int(cut))
+        return ::testing::AssertionFailure() << "carry crosses cutoff";
+      owner[i] = slot.node;
+    }
+    if (picture.ids && slot.index == *picture.ids) counts.pick += d.carried;
+    const bool screen = product.form == render::regions::kOverlay;
+    if (!screen && product.form != kY10) continue;
+    ++(screen ? counts.screen : counts.scene);
+    (screen ? counts.carried_screen : counts.carried_scene) += d.carried;
+    if ((screen ? screen_cycle : scene_cycle) &&
+        (d.kept || d.carried || product.root || d.own != gpu::Ownership::FrameLocal))
+      return ::testing::AssertionFailure() << "non-private slot reused";
+  }
+  // The diagnostic name of a merged slot belongs to its first producer.
+  // Look through actual writes instead. Each full-width composite band
+  // must still see the logical producer of its own input at both ports.
+  for (Id i = 0; i < unit.passes.size(); ++i) {
+    const auto& site = unit.passes[i];
+    if (site.kind != PassSite::Kind::Work) continue;
+    const auto& work = in.works.at(site.work);
+    const bool fold = work.node == plan.picture;
+    const auto& pass = g.passes.at(i);
+    Id mask = 0;
+    for (Id j = 0; j < pass.useCount; ++j) {
+      const auto& use = g.uses.at(pass.firstUse + j);
+      const auto& slot = unit.slots.at(use.slot);
+      if (slot.role != SlotSite::Role::Product) continue;
+      const auto& product = plan.products.at(slot.index);
+      const bool screen = product.form == render::regions::kOverlay;
+      if (!screen && product.form != kY10) continue;
+      auto& actual = owner[use.slot];
+      if (fold) {
+        const auto expected = picture.wiring.at(screen ? 1 : 0).at(site.tmpl).node;
+        if (use.access != gpu::Access::Read || actual != expected)
+          return ::testing::AssertionFailure() << "stale " << product.form << " at step " << site.tmpl;
+        mask |= screen ? 32u : (1u << slot.component);
+      } else if (use.access != gpu::Access::Read) {
+        if (actual != work.node && use.access != gpu::Access::Write)
+          return ::testing::AssertionFailure() << "lifetime starts with read-modify-write";
+        actual = work.node;
+      } else if (actual != work.node) {
+        return ::testing::AssertionFailure() << "unexpected producer read";
+      }
+    }
+    if (!fold) continue;
+    ++counts.folds;
+    auto& next = rows.at(site.tmpl);
+    if (mask != (32u | 0b10111u) || site.region.x || site.region.width != 3840 || site.region.y != next)
+      return ::testing::AssertionFailure() << "missing input or band";
+    next += site.region.height;
+  }
+  if (!std::ranges::all_of(rows, [](Id n) { return n == 2160; }))
+    return ::testing::AssertionFailure() << "incomplete exposure";
+  return ::testing::AssertionSuccess();
+}
+
+// Negative control: the second overlay writes before the last consumer of
+// the first. Only rearrange the diagnostic copy, never run it.
+void poison(Instance copy, const Plan& plan, bool scene_cycle) {
+  auto& unit = copy.units.at(0);
+  const auto second = plan.nodes.at(plan.picture).wiring.at(1).at(1).node;
+  Id last = UINT32_MAX;
+  for (Id p = 0; p < unit.passes.size(); ++p) {
+    const auto& site = unit.passes[p];
+    if (site.kind != PassSite::Kind::Work) continue;
+    const Id node = copy.works.at(site.work).node;
+    if (node == plan.picture && site.tmpl == 0) last = p;
+    if (node != second) continue;
+    ASSERT_LT(last, p);
+    std::swap(unit.passes[last], unit.passes[p]);
+    std::swap(unit.graph.passes[last], unit.graph.passes[p]);
+    Counts bad;
+    const auto result = verify(copy, plan, true, scene_cycle, bad);
+    ASSERT_FALSE(result);
+    EXPECT_NE(std::string(result.message()).find("stale motion.overlay"), std::string::npos) << result.message();
+    return;
+  }
+  FAIL() << "no second screen write";
+}
+
+void replay(const Instance& in, const InstanceContext& ctx, bool screen_cycle, bool scene_cycle) {
+  const auto& unit = in.units.at(0);
+  const auto& plan = *ctx.plan;
+  for (Id k : {0u, 3u, 7u}) {
+    const Id source = plan.nodes.at(plan.picture).wiring.at(0).at(k).node;
+    const auto j = std::ranges::find_if(unit.judged, [&](const auto& judge) {
+      return in.works.at(judge.work).node == source;
+    });
+    ASSERT_NE(j, unit.judged.end());
+    UnitOutcome out(unit.graph.segments.size());
+    auto& v = out.at(j->segment).verdict;
+    const Id index = in.works.at(j->work).capacities.at(1);
+    ASSERT_EQ(in.capacities.at(index).role, "edges");
+    v.retry = true;
+    v.count = 1;
+    v.demands[0] = {index, 3840ull * 2160 / 8};  // twice cold edge capacity
+    const auto again = retry(in, std::span(&out, 1), ctx);
+    ASSERT_TRUE(again.instance) << again.error;
+    ASSERT_EQ(again.instance->units.size(), 1u);
+    const auto& u = again.instance->units.at(0);
+    ASSERT_EQ(u.continues, 0u);
+    EXPECT_EQ(u.recycling.groups, unsigned(screen_cycle) + unsigned(scene_cycle)) << u.recycling.declined;
+    Counts c;
+    ASSERT_TRUE(verify(*again.instance, plan, screen_cycle, scene_cycle, c, &unit, j->segment));
+    EXPECT_EQ(c.screen, screen_cycle ? 1u : 8u);
+    EXPECT_EQ(c.scene, scene_cycle ? 5u : 40u);
+    EXPECT_EQ(c.carried_scene + 5 * u.judged.size(), 40u);
+    const auto writes = std::ranges::count_if(u.works, [&](Id i) {
+      return again.instance->works.at(i).implementation == "fixture.shutter.strips";
+    });
+    EXPECT_EQ(c.carried_screen + writes, 8);
+    std::cout << "retry step=" << k << " cut=" << j->segment << " y5=" << writes << " y10=" << u.judged.size()
+              << " carriedPick=" << c.pick << " foldPasses=" << c.folds << " scratch=" << u.reservation.scratch << '\n';
+  }
+}
+}  // namespace shutter_order

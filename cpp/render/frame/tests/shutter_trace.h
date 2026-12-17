@@ -10,6 +10,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/view3d/view.h"
 #include "../../view3d/tests/store.h"
+#include "shutter_order.h"
 
 namespace {
 
@@ -135,6 +136,11 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
         EXPECT_EQ(unit.recycling.groups, unsigned(recycle) + unsigned(cycle_ink));
         const auto impl = [&](auto i) -> const auto& { return made.instance->works.at(i).implementation; };
         ASSERT_EQ(std::ranges::count(unit.works, ink.id, impl), 8);
+        shutter_order::Counts seen;
+        ASSERT_TRUE(shutter_order::verify(*made.instance, *ctx.plan, cycle_ink, recycle, seen));
+        EXPECT_EQ(seen.screen, cycle_ink ? 1u : 8u);
+        EXPECT_EQ(seen.scene, recycle ? 5u : 40u);
+        if (cycle_ink && mixed) ASSERT_NO_FATAL_FAILURE(shutter_order::poison(*made.instance, *ctx.plan, recycle));
         const auto& q = unit.reservation;
         auto& ref = baseline[recycle][mixed];
         if (!cycle_ink) ref = q;
@@ -154,6 +160,7 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
           EXPECT_EQ(q.readback, original.readback);
           EXPECT_EQ(q.stream, original.stream);
           EXPECT_LE(d.frameCharge(q), d.frameCharge(original));
+          ASSERT_NO_FATAL_FAILURE(shutter_order::replay(*made.instance, ctx, cycle_ink, recycle));
         }
       }
     }
