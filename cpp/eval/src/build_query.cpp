@@ -466,14 +466,53 @@ struct BuildQueries::Impl {
     return leave;
   }
 
+  // A Read leaf is an explicit version boundary. Follow structural edges
+  // (world, frame-relative placement, geometry, morph style) in this scene,
+  // but send expression edges back to the binding ledger. A step can wait
+  // on a property both ways, hence the multiset subtraction, not a filter.
+  void follow(const ReadKey& r, const Leave& outer, std::set<Index>& steps,
+              std::vector<Index>& leaves, std::vector<Memo>& needs) const {
+    const auto& g = *e.clip_graph;
+    const auto& graph = g.steps();
+    std::vector<Index> pending;
+    for (auto dep : read_dependencies(comp, r.node, r.channel, r.property, r.frame, e.children, graph.unplaced))
+      pending.push_back(graph.position[dep]);
+    while (!pending.empty()) {
+      const auto pos = pending.back();
+      pending.pop_back();
+      if (!steps.insert(pos).second) continue;
+      const auto& step = graph.order[pos];
+      std::map<Index, std::size_t> expression;
+      for (Index read : step.reads)
+        for (Index dep : graph.read_steps[read]) ++expression[dep];
+      for (Index dep : graph.waits[pos]) {
+        auto it = expression.find(dep);
+        if (it == expression.end()) pending.push_back(dep);
+        else if (--it->second == 0) expression.erase(it);
+      }
+      if (!expression.empty()) throw Refusal{"cannot separate the read's structural and expression dependencies"};
+
+      const auto t = step.kind == EvalStep::Kind::Property ? g.track_of(step.node, step.property) : -1;
+      if (t < 0) {
+        for (Index read : step.reads) leaves.push_back(read + 1);
+      } else {
+        const auto selected = require_unambiguous(Index(t), outer);
+        if (selected != kBase && clip(selected).end > e.grid.frame_start(outer.at)) available(selected, outer.at);
+        std::vector<Index> edges;
+        g.in_force(Index(t), outer, nullptr, &needs, edges, nullptr);
+        for (Index read : edges) leaves.push_back(read + 1);
+      }
+    }
+  }
+
   double mixed(std::int64_t k, const ReadKey& root, const Selector& selector) {
     const Leave outer{k, false, false, false, selector.starts};
     // Discover only live expression edges of the selected values, in the
     // package graph. A materialised value ends that branch: its inputs are
     // evaluated at its own cut, not the caller's.
     std::set<Index> reached;
-    std::map<std::pair<Index, S::PropertyId>, const Version*> by_property;
-    std::set<Index> bases;
+    std::map<std::tuple<Index, S::ReadChannel, S::PropertyId, Index>, const Version*> components;
+    std::set<Index> steps;
     std::vector<Memo> needs;
     std::vector<Index> todo{0};
     live.reset(e, k);
@@ -486,10 +525,8 @@ struct BuildQueries::Impl {
       if (it == selector.versions.end()) throw Refusal{"missing binding for leaf " + std::to_string(leaf)};
       const Version& v = it->second;
       const auto r = leaf == 0 ? root : key_of(e.read_entries[leaf - 1]);
-      if (r.channel == S::ReadChannel::Property) {
-        const auto [old, fresh] = by_property.emplace(std::pair(r.node, r.property), &v);
-        if (!fresh && *old->second != v) throw Refusal{"components disagree on the producer version"};
-      }
+      const auto [old, fresh] = components.emplace(std::tuple(r.node, r.channel, r.property, r.frame), &v);
+      if (!fresh && *old->second != v) throw Refusal{"components disagree on the producer version"};
       if (v.kind != Kind::Base) {
         const double value = materialise(r, producing_cut(r, k, v));
         if (leaf == 0) result = value;
@@ -499,27 +536,20 @@ struct BuildQueries::Impl {
         }
         continue;
       }
-      if (r.channel != S::ReadChannel::Property || producer(r, outer) != kBase)
+      if (producer(r, outer) != kBase)
         throw Refusal{"base is not in force at leaf " + std::to_string(leaf)};
-      if (e.nodes[r.node].morph && is_morph_style(r.property))
-        throw Refusal{"a morph style requires a capture"};
-      const auto dep = step_index(r.node, EvalStep::Kind::Property, r.property);
-      const bool natural = !e.clip_graph || e.clip_graph->steps().position.empty();
-      const auto pos = natural ? Index(dep) : e.clip_graph->steps().position[dep];
-      if (!bases.insert(pos).second || natural) continue;
-      std::vector<Index> edges;
-      const auto t = e.clip_graph->track_of(r.node, r.property);
-      if (t >= 0)
-        e.clip_graph->in_force(Index(t), outer, nullptr, &needs, edges, nullptr);
-      else
-        edges = e.clip_graph->steps().order[pos].reads;
-      for (Index edge : edges) todo.push_back(edge + 1);
+      if (!e.clip_graph || e.clip_graph->steps().position.empty()) {
+        // Natural order packages have no expression edges or nested leaves.
+        result = materialise(r, outer);
+      } else {
+        follow(r, outer, steps, todo, needs);
+      }
     }
     if (reached.size() != selector.versions.size()) throw Refusal{"a binding names an unreached leaf"};
     if (result) return *result;
     const auto activation = begin(outer);
     prepare(needs);
-    for (Index pos : bases) run(live, pos, activation);
+    for (Index pos : steps) run(live, pos, activation);
     return e.read_value({root.node, root.channel, root.property, root.component, false, root.frame},
                         *live.scene, activation);
   }

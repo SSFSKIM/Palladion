@@ -108,6 +108,14 @@ case(86, 0, read_record(13, C.Property, P.Opacity), 1, selector([a, (9, 0)]))
 case(87, 2, tracker(2), 2, selector(bindings=[end(0, b)]))
 case(87, 3, tracker(2), "BAKE_ANIMATED_READ", selector(bindings=[end(0, b)]))
 
+# The world transform waits for the live translation proxy. The box
+# additionally consumes geometry driven directly by a and b.
+line = selector(bindings=[base(0), base(6), sample(1, a, 1), sample(2, b, 0)])
+for channel, component, expected in ((C.World, 12, 5.5), (C.AnchorBox, 0, 5.5),
+                                     (C.PointsBox, 3, 7), (C.PointsBox, 4, 2)):
+    case(88, 1, read_record(13, channel, 0, component), expected, line)
+case(89, 1, read_record(13, C.World, 0, 12), "BAKE_ANIMATED_READ", ab)
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         package = Path(tmp) / "witness.pldn"

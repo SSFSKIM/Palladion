@@ -6,7 +6,8 @@
 //   version:u8 = 1, starts, count, count bindings
 //   starts  := count, count (track, clip) pairs in strictly increasing order
 //   binding := leaf, kind:u8, suffix:
-//      0 Base      (no suffix): live base at k; bind its inputs recursively
+//      0 Base      (no suffix): live base or world/box reduction at k;
+//                  bind its expression inputs recursively
 //      1 Capture   (track, clip), starts: materialised capture at k, including
 //                  those starts; (~0,~0) for the base or a box/world reduction
 //      2 Sample    (track, clip), j:u64: as shown at start+j, inside the span
