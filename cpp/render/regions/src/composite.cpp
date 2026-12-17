@@ -126,7 +126,10 @@ void upload(const CpuContext& c) {
   if (lut_bytes) std::memcpy(stream + sizeof background, kOcio.table, lut_bytes);
   const auto tile_bytes = f.local() ? f.tiles().size_bytes() : sizeof(U);
   if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), tile_bytes);
-  else std::memset(c.stream[1].data(), 0, tile_bytes);
+  else {
+    const U rows = f.row_interval();
+    std::memcpy(c.stream[1].data(), &rows, sizeof rows);
+  }
   if (auto* counts = CounterScope::current())
     counts->composite_stream_bytes += sizeof background + lut_bytes + tile_bytes;
 }
@@ -183,7 +186,7 @@ void record(RecordContext& c) {
     p.ids = addr(next);
   }
   if (f.local()) p.flags |= Local;
-  auto* pipeline = c.pipelines[f.single_run() ? 1 : 0];
+  auto* pipeline = c.pipelines[f.row_interval() ? 2 : f.single_run() ? 1 : 0];
   if (compact) {
     const U limit = c.device.facts().limits.maxDispatch[0];
     const U cols = groups(c.width);
@@ -210,7 +213,7 @@ void record(RecordContext& c) {
 }  // namespace
 
 CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s,
-                               const Footprint& bounds, bool restrict)
+                               const Footprint& bounds, bool restrict, std::optional<OverlayRows> changing)
     : width_(s.output_width), height_(s.output_height), steps_(s.shutter_steps), view_(0) {
   if (!width_ || !height_ || !steps_ || s.samples_3d != 4 || Address(width_) * height_ > UINT32_MAX)
     throw std::invalid_argument("motion composite requires a nonempty 4x raster and exposure");
@@ -231,6 +234,13 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   // With a held screen overlay every pixel has exactly one run, even with
   // camera motion. This changes storage, not the number or order of adds.
   single_run_ = restrict && steps_ > 1 && d.overlay.size() <= 1;
+  if (restrict && steps_ > 1 && !single_run_ && changing && height_ <= UINT16_MAX) {
+    const auto [first, end] = *changing;
+    // The packed shader addresses the whole slot in 32-byte records.
+    if (first < end && end <= height_ && end - first < height_ &&
+        Address(width_) * (height_ + end - first) <= UINT32_MAX)
+      rows_ = first | (end << 16);
+  }
   if (!single_run_ || steps_ < 3) return;
 
   // A compact list drives the middle passes. Its inverse maps first/last passes to run slots,
@@ -258,6 +268,10 @@ std::uint64_t CompositeFrame::run_bytes() const {
   if (steps_ == 1) return 0;
   // Even a fully held exposure has one initialized dummy record in the common fragment.
   const Address pixels = local() ? std::max<Address>(1, Address(active_) * kGroup * kGroup) : Address(width_) * height_;
+  if (rows_) {
+    const U extra = (rows_ >> 16) - (rows_ & 0xffffu);
+    return 32 * (pixels + Address(extra) * width_);
+  }
   return run_stride(single_run_) * pixels;
 }
 
@@ -289,7 +303,8 @@ void register_composite(graph::Registry& r) {
   auto module = shaders::motion();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id},
-                      gpu::ComputePipelineDesc{module, "csSingleRun", i.id + ".single"}};
+                      gpu::ComputePipelineDesc{module, "csSingleRun", i.id + ".single"},
+                      gpu::ComputePipelineDesc{module, "csRowRuns", i.id + ".rows"}};
   i.exec.plan = plan;
   i.exec.sizes = sizes;
   i.exec.cpu = upload;

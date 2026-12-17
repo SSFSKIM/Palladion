@@ -114,6 +114,27 @@ TEST(Composite, SingletonOnlyNeedsContiguousBuffersForPresentProducts) {
   EXPECT_TRUE(fits(16385, 1, false, false));
 }
 
+TEST(Composite, FullMotionWithAChangingOverlayBand) {
+  scene::FrameDescription d;
+  d.overlay.resize(8);
+  schema::PresetSettingsT p;
+  p.output_width = 65;
+  p.output_height = 33;
+  p.shutter_steps = 8;
+  p.samples_3d = 4;
+  auto bytes = [&](U first, U end, bool enable = true) {
+    return CompositeFrame(d, p, {}, enable, OverlayRows{first, end}).run_bytes();
+  };
+  EXPECT_EQ(bytes(8, 16), 32u * 65 * (33 + 8));
+  EXPECT_EQ(bytes(32, 33), 32u * 65 * (33 + 1));
+  EXPECT_EQ(bytes(0, 33), 64u * 65 * 33);
+  EXPECT_EQ(bytes(8, 16, false), 64u * 65 * 33);
+  EXPECT_EQ(bytes(8, 7), 64u * 65 * 33);
+  EXPECT_EQ(bytes(8, 34), 64u * 65 * 33);
+  p.shutter_steps = 1;
+  EXPECT_EQ(bytes(8, 16), 0u);
+}
+
 TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   scene::FrameDescription d;
   auto v = std::make_shared<scene::View>();

@@ -13,6 +13,10 @@ inline constexpr char kOverlay[] = "motion.overlay.v1";
 inline constexpr char kPicture[] = "motion.display-linear.v1";  // RGBA32Float
 inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readback
 
+// A producer proof: Y5 is identical across all poses outside [first,end).
+// Not a scissor. Every opening ID and every 3D contribution is still read.
+struct OverlayRows { U first, end; };
+
 class CompositeFrame {
  public:
   virtual ~CompositeFrame() = default;
@@ -21,19 +25,21 @@ class CompositeFrame {
   // overlays even if the view changes everywhere. Bounds are optional and
   // only valid for local primary visibility.
   CompositeFrame(const scene::FrameDescription&, const schema::PresetSettingsT&,
-                 const Footprint& bounds = {}, bool restrict = false);
+                 const Footprint& bounds = {}, bool restrict = false,
+                 std::optional<OverlayRows> changing = {});
   U width() const { return width_; }
   U height() const { return height_; }
   U steps() const { return steps_; }
   U view() const { return view_; }
   bool single_run() const { return single_run_; }
   bool local() const { return !tiles_.empty(); }
+  U row_interval() const { return rows_; }  // packed 16-bit endpoints, or zero for ordinary layouts
   U active() const { return active_; }
   std::uint64_t run_bytes() const;
   std::span<const U> tiles() const { return tiles_; }
 
  private:
-  U width_, height_, steps_, view_, active_ = 0;
+  U width_, height_, steps_, view_, active_ = 0, rows_ = 0;
   bool single_run_ = false;
   std::vector<U> tiles_;  // one-based run slots by tile, then compact tile indices
 };

@@ -107,8 +107,8 @@ void contribution(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
     }
 }
 
-void storeRun<let single : bool>(uint slot, Run run) {
-    if (single) {
+void storeRun(uint slot, Run run, bool openOnly) {
+    if (openOnly) {
         OpenRun r;
         r.ow = run.ow;
         r.s = run.s;
@@ -118,7 +118,7 @@ void storeRun<let single : bool>(uint slot, Run run) {
     }
 }
 
-void compose<let single : bool>(uint3 tid, uint3 gid) {
+void compose<let single : bool, let rowMode : bool>(uint3 tid, uint3 gid) {
     bool first = (g.flags & FIRST) != 0u, last = (g.flags & LAST) != 0u;
     bool sparse = (g.flags & LOCAL) != 0u;
     bool compact = (g.flags & COMPACT) != 0u;
@@ -142,9 +142,21 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
         held = block == 0u;
         slot = held ? 0u : (block - 1u) * 64u + (xy.y % 8u) * 8u + xy.x % 8u;
         if (first && ((!held && any(xy >= g.extent)) || ((g.flags & EMPTY) != 0u && all(xy == 0u))))
-            storeRun<single>(slot, (Run)0);
+            storeRun(slot, (Run)0, single);
     }
     if (any(xy >= g.extent)) return;
+    bool openOnly = single;
+    if (rowMode) {
+        // General records first. The other rows follow in their original
+        // order, measured in 32-byte records. Indices are frame-global,
+        // even when two dispatches share the same boundary workgroup.
+        uint rows = g.tiles[0];
+        uint beginRow = rows & 0xffffu, endRow = rows >> 16u;
+        uint count = (endRow - beginRow) * g.extent.x;
+        openOnly = xy.y < beginRow || xy.y >= endRow;
+        if (openOnly) slot = i + (xy.y < beginRow ? count * 2u : count);
+        else slot = i - beginRow * g.extent.x;
+    }
     if (first && (g.flags & IDS) != 0u) {
         uint id = 0u;
         if ((g.flags & HAS_OVERLAY) != 0u) id = g.overlayIds.Load(int3(xy, 0));
@@ -170,7 +182,7 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
             run.ow += ow;
             run.s += float4(s, 1);
         }
-    } else if (!first && single) {
+    } else if (!first && openOnly) {
         OpenRun open = ((OpenRun*)g.runs)[slot];
         run.ow = open.ow + ow;
         run.s = open.s + float4(s, 1);
@@ -188,18 +200,24 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
         float3 color = run.closed.xyz + (run.s.w / float(g.count)) * closeRun(run.ow, run.s, ov);
         g.picture[xy] = float4(color, 1);
     } else {
-        storeRun<single>(slot, run);
+        storeRun(slot, run, openOnly);
     }
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
-    compose<false>(tid, gid);
+    compose<false, false>(tid, gid);
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csSingleRun(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
-    compose<true>(tid, gid);
+    compose<true, false>(tid, gid);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csRowRuns(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
+    compose<false, true>(tid, gid);
 }
