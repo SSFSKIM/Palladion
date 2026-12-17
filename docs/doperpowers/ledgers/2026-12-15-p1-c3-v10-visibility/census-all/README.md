@@ -560,6 +560,32 @@ Measured (census mirror); every scene here is in the 589 unless stated:
 - The dry (`cpdry.log`): P1's admit lines are identical with and without the recorder (34/34, ids normalised). It runs
   the 5b5a44630 rows as fact cases, plus one case per added fact (`FactAuthorQuiet`, `FactShiftOverTranslation`).
 
+### M1b's per-scene rule (`items/m1b/`), measured (census mirror)
+
+The measured head is c3/v5-m1b-r7 at 64d96ec8a (V5's mirror-spec.md): a baked scene is refused if any play, a group's
+members each on its own, is (M) a morph or (R) a remover that is not the listed FadeOut. The next head narrows all six
+served entries (add, fade_in, fade_out, set_value, set_fill, shift) to the exact subject classes their CE rows exercise
+(C3's ruling). Counts under it are pending a mirror of that narrowing over the 793 (589 / 605 / rest); each leaf's
+subject class, module, Manim MRO and family classes are kept in `m1b-scenes.jsonl.zst`, so that mirror runs offline.
+Run 2026-12-17 03:03-03:15Z, origin/main db8e4943f; CE at 30 fps; the route is P1's exact-clock outcome()[3].
+- **Route over the 793** (`m1b_routes.py`, from item 5's ratio.jsonl): bake 3 [5], traced 9 [14], no updater route
+  781 [1,013]. The baked 3 [5] is the static floor 2 [3] (S10_YourTurn; regress-g2 G, Wait only) plus
+  rescue-escalated-calcab-u4c01 S03_Velocity [2], outside the 605.
+- **Hits: 2 [4]; in the 605 and the 589: 1 [2].** S10_YourTurn: first (M) TransformFromCopy at repair/scenes.py:1065,
+  9 (M) plays, 0 (R). S03_Velocity: first (M) ReplacementTransform at repair/scenes.py:263, 6 (M) plays.
+- **§4 CE-term split; main's frames not compared:** main right 1 [2], S10_YourTurn, whose updater reads no member of
+  any played family (918 reads, both files agree); main wrong 0 [0]; not comparable 1 [2], S03_Velocity (main does not
+  build it). **S10_YourTurn [2], inside the 589, is the single accepted AD14 loss so far**, under the per-scene rule
+  that refuses whatever the updaters read; admitting it would need a read-set predicate the rule does not allow.
+- Narrowing of the removal entry (lag, reverse, suspension, rate): 0 [0]. A FadeOut whose only departure is scale:
+  13 [15] over the 793 (589: 9 [11]), 0 [0] baked, 0 [0] losses. Every baked scene with a play is already a hit, so no
+  narrowing of the served list can add an M1b hit on this population.
+- A CE fact: in CE 0.20.1 ShrinkToCenter is not a remover (is_remover() is False), so it is no (R) hit on CE's side.
+- The dry (`m1bdry.log`): admit lines identical under admit-census, the leaf rider and the read rider (23/23, ids
+  normalised); the spec's §6 rows read as designed. The read run first reached 1 of the 5 baked files (its pick used
+  population.json's group key); item m1bx2 resumed it over all 5. `a5_hooks.py` is A's sketch, used here only as the
+  read and phase recorder under `m1b_reads.py`.
+
 ## Run
 
 - **Host and settings:** palladion-cpu, `~/c1/c3-v10-m1/`, the pinned env of `~/c1/c3-v10-suspension/` (read

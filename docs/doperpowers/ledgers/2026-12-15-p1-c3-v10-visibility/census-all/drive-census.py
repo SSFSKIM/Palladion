@@ -170,12 +170,12 @@ def run(u):
                   else [str(HERE / "admit-fp.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "fp"
                   else [str(HERE / "admit-unita.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "unita"
                   else [str(HERE / "admit-morph.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "morph"
-                  else [str(HERE / f"admit-{MODE}.py"), str(work), str(media), rel, str(res), "full", *only] if MODE in ("stale", "stale2", "sa", "a5", "nc", "cp", "m1b")
+                  else [str(HERE / f"admit-{MODE}.py"), str(work), str(media), rel, str(res), "full", *only] if MODE in ("stale", "stale2", "sa", "a5", "nc", "cp", "m1b", "m1bx")
                   else [str(HERE / "plain.py"), str(work), str(media), rel, str(res), *only] if MODE == "plain"
                   else [str(HERE / "playlist.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "playlist"
                   else [str(HERE / "instrument.py"), str(work), str(media), rel, str(res), MODE, *only])]
         BM = float(os.environ.get("BUDGET_MULT", "1"))  # the reads modes' budget scale (the diagnostic's write log is slower)
-        budget = ({"processor": 5400.0 * BM, "deadline": time.monotonic() + 9000 * BM} if MODE in ("reads", "reads3", "reads4", "reads5", "redraw", "held", "held3", "held4", "admit", "census", "plain", "ratio", "fp", "unita", "morph", "stale", "stale2", "sa", "a5", "nc", "cp", "m1b")
+        budget = ({"processor": 5400.0 * BM, "deadline": time.monotonic() + 9000 * BM} if MODE in ("reads", "reads3", "reads4", "reads5", "redraw", "held", "held3", "held4", "admit", "census", "plain", "ratio", "fp", "unita", "morph", "stale", "stale2", "sa", "a5", "nc", "cp", "m1b", "m1bx")
                   else {"processor": 900.0, "deadline": time.monotonic() + 2700} if MODE == "playlist" and os.environ.get("DT0") == "1"
                   else {"processor": 300.0, "deadline": time.monotonic() + 900} if MODE in ("census", "lists", "waits", "leaves", "removes", "playlist")
                   else {"processor": 1800.0, "deadline": time.monotonic() + 3600})
