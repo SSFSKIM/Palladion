@@ -235,13 +235,17 @@ Sizes sizes(const SizeContext& c, bool apple) {
     return s;
   }
   const Bytes pixels = Bytes(c.width) * c.height;
-  const Bytes nodes = c.learned[0].value_or(pixels);
+  // Match the two emit sites in Build. With neither writer, cleared
+  // heads cannot produce a tail ticket. The judge still requires one
+  // addressable node, and opaque sample differences still need edges.
+  const bool lists = !v.translucent.empty() || !v.glyphs.empty();
+  const Bytes nodes = lists ? c.learned[0].value_or(pixels) : 1;
   const Bytes edges = edge_records(c);
   // Capacities are in records at the graph boundary and words at the GPU boundary.
   auto fits = [](Bytes count, U words) {
     return count && count <= (UINT32_MAX - gpu::kBumpInFlight * words) / words;
   };
-  if (nodes == UINT64_MAX) {
+  if (c.learned[0] == UINT64_MAX) {
     s.error = "transparency list exceeded its walk limit";
     return s;
   }
@@ -262,6 +266,7 @@ Sizes sizes(const SizeContext& c, bool apple) {
       // typed finest-unit refusal, not another replay of identical work.
       impossible = std::max(impossible, cost.group[k]);
     }
+    if (!lists) continue;
     const U initial = tail::initial(cost, c.dispatch_bound_ps, limit, pixels, k);
     requested[k] = U(std::min(pixels, demand && demand != UINT64_MAX ? demand : initial));
   }
