@@ -1,0 +1,113 @@
+"""Golden: a restoring remover that the structure ends with the play, through the pinned release's own scene loop
+(C3 V3, for the clean-up refusal's structural admission, `Compiler._ends_the_play`). Runs under the pinned
+release's venv, never in a test:
+
+    <pinned venv>/bin/python -I tests/parity/generators/clean_up_single.py
+
+Manim runs every member's `clean_up_from_scene` when the play ends (`AnimationGroup.clean_up_from_scene`); a
+member that finishes before then stays in the play as it left it. `Succession.interpolate` hands off only when
+`rate_func(alpha) * max_end_time` reaches the active member's end, so under linear or smooth the last member is
+still unfinished at the play's last frame and `finish()` ends it when the play does: no frame falls between the
+remover's end and the clean-up. The cases hold that for
+
+- a default `Circumscribe` (a `Succession` of one `ShowPassingFlash`, whose clean-up removes the frame and leaves
+  it whole), played at top level and inside a one-member `AnimationGroup`;
+- `Succession(Indicate(a), FadeOut(b))` at top level, under `linear` and under `smooth`;
+
+each at 15, 30 and 60 fps; and, as evidence of the case the rule refuses, a top-level Circumscribe under
+`squish_rate_func(linear, 0, 0.5)`, where the flash ends at half the play and Manim draws it ended (nothing) until
+the clean-up.
+
+Each case watches the remover's object (the flash's frame, or `b`) and records, per read, its points, style and
+presence (`_scene_loop.record` with `clock`). Each `expect` was stated before the cases were first recorded, save
+that the first read of a flash (alpha 0, an empty partial) was read off the release.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import manim  # noqa: E402
+from _golden import write  # noqa: E402
+from _scene_loop import record  # noqa: E402
+
+LINE = "C3 V3: the clean-up refusal admits a restoring remover the structure ends with the play"
+
+
+def circ_squish(m):
+    """`Circumscribe(m, rate_func=squish_rate_func(linear, 0, 0.5))` (a rate of a rate has no program form)."""
+    return manim.Circumscribe(m, rate_func=manim.rate_functions.squish_rate_func(manim.rate_functions.linear, 0, 0.5))
+
+
+EXTRA = {"CircSquish": circ_squish}
+FRAME = "c.animations.0.mobject"  # the flash's frame (the Circumscribe's own group is empty: it leaves a remover out)
+SUBJECTS = [["new", "a", "Square", {"side_length": 1.0}], ["do", "a", "move_to", [{"point": [1.0, 0.5, 0.0]}]],
+            ["new", "b", "Square", {"side_length": 1.0, "fill_opacity": 1.0}],
+            ["do", "b", "move_to", [{"point": [-1.5, -0.5, 0.0]}]]]
+
+
+def extent(r, p, name, k) -> float:
+    x0, y0, x1, y1 = r.box(p, name, k)
+    return max(x1 - x0, y1 - y0)
+
+
+def ok(**conds):
+    bad = [k for k, v in conds.items() if not v]
+    return True if not bad else "fails: " + ", ".join(bad)
+
+
+def drawn_through(r):
+    """The frame is in the play at every frame read and drawn (a flash of some length) at each after the first
+    (alpha 0 draws an empty partial), the last included, and gone after."""
+    pres = r.present(0, FRAME)
+    n = len(pres) - 1
+    return ok(present=all(pres[:n]), gone=not pres[n],
+              drawn=all(extent(r, 0, FRAME, k) > 1e-9 for k in range(1, n)))
+
+
+def fading_through(r):
+    """`b` is in the play at every frame read, still drawn (fill opacity above 0) at the last, and gone after."""
+    pres, op = r.present(0, "b"), r.opacity(0, "b")
+    n = len(pres) - 1
+    return ok(present=all(pres[:n]), gone=not pres[n], drawn_last=op[n - 1] > 0.0)
+
+
+def ended_half_way(r):
+    """Under the squish the flash ends at half the play: drawn early on, nothing (an empty partial) from the read
+    whose alpha reaches 1 to the play's last frame, and gone after the clean-up."""
+    pres = r.present(0, FRAME)
+    n = len(pres) - 1
+    late = [k for k in range(n) if k / n >= 0.5]
+    early = [k for k in range(1, n) if (k / n) * 2 * 1.3 < 1.0]
+    return ok(present=all(pres[:n]), gone=not pres[n], late=bool(late),
+              empty_late=all(extent(r, 0, FRAME, k) <= 1e-9 for k in late),
+              drawn_early=all(extent(r, 0, FRAME, k) > 1e-9 for k in early))
+
+
+def case(name, steps, play, watch, expect, fps, **kw):
+    return {"name": name, "line": LINE, "steps": SUBJECTS + steps, "plays": [[play]], "watch": [watch],
+            "add": ["a", "b"], "expect": expect, "fps": fps, "clock": True, **kw}
+
+
+CASES = []
+for fps in (15, 30, 60):
+    CASES.append(case(f"circumscribe top, {fps} fps", [["new", "c", "Circumscribe", "$a"]], "c", FRAME,
+                      drawn_through, fps))
+    CASES.append(case(f"circumscribe nested, {fps} fps: AnimationGroup(Circumscribe(a))",
+                      [["new", "c", "Circumscribe", "$a"], ["new", "g", "AnimationGroup", "$c"]], "g", FRAME,
+                      drawn_through, fps))
+    for rate in ("linear", "smooth"):
+        CASES.append(case(f"succession {rate}, {fps} fps: Succession(Indicate(a), FadeOut(b))",
+                          [["new", "rf", f"rate_{rate}"], ["new", "i", "Indicate", "$a"], ["new", "f", "FadeOut", "$b"],
+                           ["new", "s", "Succession", "$i", "$f", {"rate_func": "$rf"}]], "s", "b",
+                          fading_through, fps))
+CASES.append(case("circumscribe squish, 30 fps: Circumscribe(a, rate_func=squish_rate_func(linear, 0, 0.5))",
+                  [["new", "c", "CircSquish", "$a"]], "c", FRAME, ended_half_way, 30, extra=EXTRA))
+
+if __name__ == "__main__":
+    out = write("clean_up_single", [record(**c) for c in CASES], __file__)
+    print(f"{out.name}: {len(CASES)} cases, {out.stat().st_size} bytes")
