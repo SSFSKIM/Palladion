@@ -17,6 +17,9 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
+* **Terminal graph.** [Regional output vs shutter recycling](../../../../docs/doperpowers/ledgers/2026-12-17-terminal-runs.md)
+  distinguishes the planned byte sinks from actual capture fixtures
+  and hardware surfaces. This is graph source analysis only.
 * **RGBA plus NV12.** [Sharing the CPU source](../../../../docs/doperpowers/ledgers/2026-12-17-dual-readback.md)
   requires matching the conversion's normalization and summation order.
   Reusing GPU-bound hardware surfaces is a different problem.
