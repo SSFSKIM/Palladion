@@ -56,13 +56,15 @@ Jobs fresh(const Layout& layout,const Shot& s,int x,int y,int f,double phase=0,c
 struct Bill {
     I runs=0,views=0,mixed=0,reads=0,zero=0;
 };
-enum Rule {Exact,Detached,Pool,Mass};
-double resolve(const Shot& s,const Jobs& jobs,Rule rule=Exact,Bill* bill=nullptr) {
+enum Rule {Exact,Detached,Pool,Mass,Field32};
+using Field=array<uint32_t,8>;
+double resolve(const Shot& s,const Jobs& jobs,Rule rule=Exact,Bill* bill=nullptr,const Field* keys=nullptr) {
     double total=0;
     for(int first=0,last;first<8;first=last) {
         auto start=jobs[first];
         last=first+1;
-        while(last<8 && jobs[last].n==start.n && (rule==Pool || rule==Mass || jobs[last].b==start.b))
+        while(last<8 && jobs[last].n==start.n &&
+              (rule==Field32?keys->at(last)==keys->at(first):rule==Pool || rule==Mass || jobs[last].b==start.b))
             ++last;
         double a=s.opacity*start.n/64.;
         if(bill) {++bill->runs;bill->views+=a!=1;}

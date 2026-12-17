@@ -6,6 +6,7 @@ namespace t0=palladion::render::tier0;
 #include "layout.h"
 #include "field.h"
 #include "motion.h"
+#include "classes.h"
 
 int main(int argc,char** argv) {
     cout<<setprecision(8);
@@ -27,6 +28,7 @@ int main(int argc,char** argv) {
         }
         else if(cmd=="patterns") patterns();
         else if(cmd=="motion") series();
+        else if(cmd=="cache") classes();
         else return 2;
     } catch(const exception& e) {cerr<<e.what()<<endl;return 1;}
 }

@@ -17,6 +17,7 @@ double reference(const Shot& s,int x,int y,int frame,int n=48) {
     if(!s.move) return inkIntegral(s,x,y,s.ink(x,y,frame),frame,frame+.5);
     vector<double> times={double(frame),frame+.5};
     for(auto r:s.label) {
+        if(s.bars) break; // periodic wrap, no stationary mask
         if(r.b+1.107<=y || r.t+1.107>=y+1) continue;
         for(double v:{r.l,r.r}) for(int j:{x,x+1}) {
             double t=(j-3.245-v)/s.move;

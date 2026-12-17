@@ -20,6 +20,7 @@ struct Ink {
 struct Shot {
     const char* name;
     double speed,slope,width,wall,opacity,move;
+    bool bars=false;
     static constexpr double period=4.375,phase=.173,dark=.015625;
     static constexpr Rect label[]={
         {0,0,.86,9.8},{5.06,0,5.92,9.8},{.86,4.21,5.06,4.96},
@@ -29,6 +30,14 @@ struct Shot {
         {12.62,.87,13.49,8.93},{18.08,.87,18.95,8.93}};
     Ink ink(int x,int y,double time)const {
         Ink out;
+        if(bars) {
+            double a=move*time+1./256;
+            a-=floor(a);
+            out.pieces.push_back({a,0,min(1.,a+.25),1});
+            if(a>.75) out.pieces.push_back({0,0,a-.75,1});
+            out.area=.25;
+            return out;
+        }
         double dx=3.245+move*time-x,dy=1.107-y;
         for(auto p:label) {
             Rect q{max(0.,p.l+dx),max(0.,p.t+dy),min(1.,p.r+dx),min(1.,p.b+dy)};
