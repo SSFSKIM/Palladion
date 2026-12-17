@@ -174,10 +174,10 @@ def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_
     a, b, t = P.Square(), P.Circle(), P.Triangle()
     s.add(a, b)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.ReplacementTransform(a, t, run_time=1)))
-    assert _stop_of(s) is None
     _refused_at_clean_up(s, "Circle")  # b's FadeOut ends before the play's clean-up (`_check_clean_ups`)
     # `a`'s presence does not depend on what plays `b`: an Indicate in the FadeOut's place
     s.timeline = TL.Sequential(P.Succession(P.Indicate(b, run_time=1), P.ReplacementTransform(a, t, run_time=1)))
+    assert _stop_of(s) is None
     wire = pld_ir.tmp / "m.wire"
     wire.write_bytes(A.wire(s, A.MODEL))
     built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pld_ir.tmp / "scene.pldn")],
@@ -390,10 +390,10 @@ def test_a_nested_successions_later_member_takes_its_source_off_at_its_own_set_u
     t = P.Triangle()
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.Succession(
         P.FadeOut(c, run_time=1), P.ReplacementTransform(a, t, run_time=1))))
-    assert _stop_of(s) is None
     _refused_at_clean_up(s, "Circle")
     s.timeline = TL.Sequential(P.Succession(P.Indicate(b, run_time=1), P.Succession(
         P.Indicate(c, run_time=1), P.ReplacementTransform(a, t, run_time=1))))
+    assert _stop_of(s) is None
     shown = _shown(pld_ir, s)[:90]
     assert _runs(shown) == [[3, 60], [3, 30]]  # a until 60, then the morph in its place
     assert (0.0, 1.0) in shown[59] and shown[59] != shown[60]
@@ -621,11 +621,11 @@ def test_a_member_a_succession_sets_up_only_in_its_finish_leaves_its_source_draw
     a, b, t = P.Square(), P.Circle(), P.Triangle()
     s.add(a, b)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=23 / 30), P.ReplacementTransform(a, t, run_time=1 / 30)))
-    assert _stop_of(s) is None
     assert "on frames 23 to 23" in _refused_at_clean_up(s, "Circle")
     # `a`'s presence does not depend on what plays `b`: an Indicate in the FadeOut's place
     s.timeline = TL.Sequential(P.Succession(P.Indicate(b, run_time=23 / 30),
                                             P.ReplacementTransform(a, t, run_time=1 / 30)))
+    assert _stop_of(s) is None
     wire = pld_ir.tmp / "m.wire"
     wire.write_bytes(A.wire(s, A.MODEL))
     built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pld_ir.tmp / "scene.pldn")],

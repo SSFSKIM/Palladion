@@ -18,8 +18,9 @@ from . import listdiff as LD
 Edge, Span, OnLists = LP.Edge, LP.Span, LP.OnLists
 
 
-def _lists(monkeypatch, scene, *handles):
-    """`on_lists` of each handle, asked from the emitter's planning hook."""
+def _lists(monkeypatch, scene, *handles, refused: str | None = None):
+    """`on_lists` of each handle, asked from the emitter's planning hook; where `refused`,
+    the compile refuses after it with a message matching it."""
     got: dict = {}
 
     def plan(compiler, _reached) -> None:
@@ -27,7 +28,11 @@ def _lists(monkeypatch, scene, *handles):
             got[id(h)] = compiler.on_lists(h)
 
     monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(plan))
-    scene.to_wire()
+    if refused is None:
+        scene.to_wire()
+    else:
+        with pytest.raises(NotImplementedError, match=refused):
+            scene.to_wire()
     return [got[id(h)] for h in handles]
 
 
@@ -76,7 +81,9 @@ def test_a_groups_remover_member_goes_off_at_the_groups_end_as_manim_cleans_memb
     succession = P.Succession(P.FadeOut(a, run_time=1), P.FadeIn(b, run_time=1))
     lagged = P.LaggedStart(P.FadeOut(c), P.FadeIn(d), lag_ratio=0.5)
     s.timeline = TL.Sequential(succession, lagged)
-    on_a, on_c = _lists(monkeypatch, s, a, c)
+    # the FadeOut of `a` ends before the Succession's clean-up, drawn otherwise than Manim between (refused
+    # after the lists are read, `Compiler._check_clean_ups`)
+    on_a, on_c = _lists(monkeypatch, s, a, c, refused="Manim cleans it up only when the play ends")
     assert on_a.spans[0].off == Edge(succession, succession, "end")
     assert on_c.spans[0].off == Edge(lagged, lagged, "end")
 
