@@ -139,7 +139,8 @@ table Query {
   index: uint32;
   read: [ubyte];
   state: string;
-  selector: [ubyte];  // session.build's query-only "selected" state; absent on every earlier tag
+  selector: [ubyte];  // session.build's query-only "selected" state; absent on every earlier tag.
+                      // Provisional until C3's M3 design binds it (main's ruling, 2026-12-17).
 }
 
 // Client to daemon: the client's turn in call `call`, a query when `query` is present,

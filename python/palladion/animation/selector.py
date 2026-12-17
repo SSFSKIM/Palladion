@@ -2,6 +2,10 @@
 
 The track and clip numbers are indices in the compile being served. A
 Recorded binding scopes its inputs (including captures) to its own cut.
+
+Provisional (main's ruling, 2026-12-17): these records and the "selected"
+state stand until C3's boundary-execution M3 design binds them; M3, their
+only consumer, is being redesigned.
 """
 from collections.abc import Iterable
 from struct import pack

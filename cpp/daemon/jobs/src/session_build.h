@@ -5,8 +5,9 @@
 // The daemon's core reads only a session's envelope; this layer gives the rest its meaning:
 //   - a query's read is the canonical read record (jobs.fbs, before SessionBuildRequest),
 //     decoded, validated as a declared read is, and encoded again; anything that does not
-//     encode back to itself is refused by name. Only "selected" takes a selector; the
-//     core compares the full (read, state, selector) identity by bytes;
+//     encode back to itself is refused by name. Only "selected" takes a selector
+//     (provisional until C3's M3 design binds it, main's ruling 2026-12-17); the core
+//     compares the full (read, state, selector) identity by bytes;
 //   - a query's state is a tag of the stage's closed set, refused by name when the set does
 //     not hold it, and the read refused by name when the stage cannot serve it in that state;
 //   - an answer is a StepAnswer, a kind from a closed set of three, mapped as C3 ruled: writes

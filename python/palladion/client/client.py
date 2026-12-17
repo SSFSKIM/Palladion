@@ -170,7 +170,9 @@ class SessionCall:
         encoding of what is read, `state` a tag of its closed set; the returned value echoes
         both, and one that does not ends the session. Whatever ends the session here (the
         daemon's Result, a lost or stalled connection, the deadline) ends the handler too: it
-        is raised as a BaseException the handler cannot swallow, and reported by the call."""
+        is raised as a BaseException the handler cannot swallow, and reported by the call.
+        `selector`, with the "selected" state, is provisional until C3's boundary-execution M3
+        design binds it (main's ruling, 2026-12-17): M3, its only consumer, is being redesigned."""
         if self.answered:
             raise DaemonError(f"call {self.number} of job {self._job} is answered: it takes no more queries")
         if not read or not state:

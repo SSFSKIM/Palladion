@@ -1,5 +1,8 @@
 // Build-only reads. Nothing here is a package field or a playback operation.
 //
+// Provisional (main's ruling, 2026-12-17): this grammar and the "selected" tag stand until
+// C3's boundary-execution M3 design binds them; M3, their only consumer, is being redesigned.
+//
 // A selector is present iff the tag is "selected". Reject an empty selector
 // (no bytes, or neither starts nor bindings). Within a call, reject duplicates
 // by the exact triple (jobs.fbs's 15-byte read record, tag, selector bytes).
