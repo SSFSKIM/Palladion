@@ -1,0 +1,58 @@
+021e6b72abf81cbf385f2084108bdeaa07e544df
+free_KiB=195233456 available_KiB=55113728 load=2.30
+free_KiB=195233360 available_KiB=55008096 load=2.30
+case 0 width 320 tests 4128 groups 65 freshGroup 520 freshGroupLeaf 0 sweptItems 0 perPose 0 off 0 hidden 0 hostVisible 4128 live 4045 coveredCulled 0
+stable 516 transient 0 union 516 maskRuns 1 sameList 7 unculledTriangles 20536 short 8 backupCalls 1296 hostTriangles 20536 staleLoss 0 endpointLoss 0
+samples 225601 mirrored 65820 twoSided 48268 picks 6389 renamed 6313 localIdWrong 515 tieWinner 441 reorderedPickLoss 210 ignoreMirror 1991 inkPixels 13000
+direct calls 2200 triangles 20536 plannedInstances 4128 plannerVisits 6320 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+stride calls 1296 triangles 20536 plannedInstances 4128 plannerVisits 5416 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+hybrid calls 272 triangles 20536 plannedInstances 4128 plannerVisits 4392 tableRuns 120 tableBytes 6144 peakTable 768 pullMapReads 46080
+flags calls 96 triangles 20536 plannedInstances 4128 plannerVisits 4216 tableRuns 32 tableBytes 6144 peakTable 768 pullMapReads 46080
+union calls 272 triangles 20536 plannedInstances 516 plannerVisits 549 tableRuns 120 tableBytes 768 peakTable 768 pullMapReads 46080
+noCull calls 272 triangles 20536 plannedInstances 516 plannerVisits 549 tableRuns 120 tableBytes 768 peakTable 768 pullMapReads 46080
+case 1 width 320 tests 16416 groups 257 freshGroup 2056 freshGroupLeaf 8688 sweptItems 1744 perPose 11832 off 4348 hidden 2136 hostVisible 9932 live 8710 coveredCulled 2136
+stable 792 transient 862 union 1654 maskRuns 560 sameList 0 unculledTriangles 81976 short 8 backupCalls 3455 hostTriangles 50054 staleLoss 1402 endpointLoss 488
+samples 379396 mirrored 118108 twoSided 85409 picks 10814 renamed 10690 localIdWrong 1223 tieWinner 420 reorderedPickLoss 220 ignoreMirror 3576 inkPixels 53576
+direct calls 5384 triangles 50054 plannedInstances 9932 plannerVisits 15308 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+stride calls 3455 triangles 50054 plannedInstances 9932 plannerVisits 13379 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+hybrid calls 872 triangles 50054 plannedInstances 9932 plannerVisits 10796 tableRuns 526 tableBytes 17066 peakTable 2192 pullMapReads 131856
+flags calls 262 triangles 50054 plannedInstances 9932 plannerVisits 10186 tableRuns 227 tableBytes 19724 peakTable 2512 pullMapReads 149082
+union calls 912 triangles 67592 plannedInstances 1654 plannerVisits 1767 tableRuns 480 tableBytes 2608 peakTable 2608 pullMapReads 160944
+noCull calls 1008 triangles 81976 plannedInstances 2052 plannerVisits 2177 tableRuns 488 tableBytes 3072 peakTable 3072 pullMapReads 184320
+case 2 width 320 tests 16416 groups 257 freshGroup 2056 freshGroupLeaf 16384 sweptItems 2048 perPose 11832 off 4348 hidden 2136 hostVisible 9932 live 8715 coveredCulled 2136
+stable 792 transient 862 union 1654 maskRuns 1651 sameList 0 unculledTriangles 81976 short 8 backupCalls 7322 hostTriangles 50054 staleLoss 1403 endpointLoss 487
+samples 378558 mirrored 117374 twoSided 85228 picks 10824 renamed 10710 localIdWrong 1214 tieWinner 420 reorderedPickLoss 220 ignoreMirror 3539 inkPixels 53566
+direct calls 8374 triangles 50054 plannedInstances 9932 plannerVisits 18298 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+stride calls 7322 triangles 50054 plannedInstances 9932 plannerVisits 17246 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+hybrid calls 6794 triangles 50054 plannedInstances 9932 plannerVisits 16718 tableRuns 513 tableBytes 3652 peakTable 548 pullMapReads 27246
+flags calls 4988 triangles 50054 plannedInstances 9932 plannerVisits 14912 tableRuns 921 tableBytes 7100 peakTable 1000 pullMapReads 54978
+union calls 9336 triangles 67592 plannedInstances 1654 plannerVisits 2820 tableRuns 344 tableBytes 260 peakTable 260 pullMapReads 16752
+noCull calls 11312 triangles 81976 plannedInstances 2052 plannerVisits 3465 tableRuns 688 tableBytes 516 peakTable 516 pullMapReads 29232
+case 3 width 320 tests 16416 groups 257 freshGroup 2056 freshGroupLeaf 8688 sweptItems 1744 perPose 11832 off 4348 hidden 2136 hostVisible 9932 live 8734 coveredCulled 2136
+stable 792 transient 862 union 1654 maskRuns 560 sameList 0 unculledTriangles 81976 short 7 backupCalls 8473 hostTriangles 49592 staleLoss 1408 endpointLoss 489
+samples 376733 mirrored 116682 twoSided 0 picks 10777 renamed 10651 localIdWrong 1209 tieWinner 420 reorderedPickLoss 220 ignoreMirror 3633 inkPixels 53548
+direct calls 9932 triangles 49592 plannedInstances 9932 plannerVisits 19856 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+stride calls 9686 triangles 49592 plannedInstances 9932 plannerVisits 19610 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+hybrid calls 9669 triangles 49592 plannedInstances 9932 plannerVisits 19593 tableRuns 17 tableBytes 102 peakTable 24 pullMapReads 900
+flags calls 9669 triangles 49592 plannedInstances 9932 plannerVisits 19593 tableRuns 17 tableBytes 102 peakTable 24 pullMapReads 900
+union calls 13040 triangles 65912 plannedInstances 1654 plannerVisits 3283 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+noCull calls 16416 triangles 81976 plannedInstances 2052 plannerVisits 4103 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+case 4 width 320 tests 16416 groups 257 freshGroup 2056 freshGroupLeaf 5320 sweptItems 2048 perPose 16384 off 0 hidden 7552 hostVisible 8864 live 7575 coveredCulled 7552
+stable 92 transient 1960 union 2052 maskRuns 608 sameList 0 unculledTriangles 81976 short 8 backupCalls 3130 hostTriangles 44330 staleLoss 3376 endpointLoss 1713
+samples 276927 mirrored 83234 twoSided 53505 picks 8909 renamed 8818 localIdWrong 1224 tieWinner 420 reorderedPickLoss 220 ignoreMirror 3059 inkPixels 31491
+direct calls 4883 triangles 44330 plannedInstances 8864 plannerVisits 13739 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+stride calls 3130 triangles 44330 plannedInstances 8864 plannerVisits 11986 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+hybrid calls 762 triangles 44330 plannedInstances 8864 plannerVisits 9618 tableRuns 479 tableBytes 15718 peakTable 2080 pullMapReads 118272
+flags calls 288 triangles 44330 plannedInstances 8864 plannerVisits 9144 tableRuns 256 tableBytes 17664 peakTable 2442 pullMapReads 132822
+union calls 1008 triangles 81976 plannedInstances 2052 plannerVisits 2177 tableRuns 488 tableBytes 3072 peakTable 3072 pullMapReads 184320
+noCull calls 1008 triangles 81976 plannedInstances 2052 plannerVisits 2177 tableRuns 488 tableBytes 3072 peakTable 3072 pullMapReads 184320
+case 1 width 960 tests 16416 groups 257 freshGroup 2056 freshGroupLeaf 8208 sweptItems 1744 perPose 11648 off 4487 hidden 2205 hostVisible 9724 live 8744 coveredCulled 2205
+stable 776 transient 867 union 1643 maskRuns 563 sameList 0 unculledTriangles 81976 short 8 backupCalls 3393 hostTriangles 48888 staleLoss 1454 endpointLoss 505
+samples 3411739 mirrored 1061712 twoSided 767427 picks 96914 renamed 95887 localIdWrong 1209 tieWinner 3844 reorderedPickLoss 1891 ignoreMirror 31905 inkPixels 474307
+direct calls 5276 triangles 48888 plannedInstances 9724 plannerVisits 14992 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+stride calls 3393 triangles 48888 plannedInstances 9724 plannerVisits 13109 tableRuns 0 tableBytes 0 peakTable 0 pullMapReads 0
+hybrid calls 868 triangles 48888 plannedInstances 9724 plannerVisits 10584 tableRuns 524 tableBytes 16720 peakTable 2136 pullMapReads 128856
+flags calls 260 triangles 48888 plannedInstances 9724 plannerVisits 9976 tableRuns 226 tableBytes 19332 peakTable 2480 pullMapReads 145872
+union calls 912 triangles 67128 plannedInstances 1643 plannerVisits 1756 tableRuns 504 tableBytes 2686 peakTable 2686 pullMapReads 166704
+noCull calls 1008 triangles 81976 plannedInstances 2052 plannerVisits 2177 tableRuns 488 tableBytes 3072 peakTable 3072 pullMapReads 184320
+OK
