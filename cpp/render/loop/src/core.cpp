@@ -59,6 +59,8 @@ const char* name(Mutation m) {
     case Mutation::ReplayMayBorrow: return "replay-may-borrow";
     case Mutation::EligibleHeld: return "eligible-held";
     case Mutation::CoverWaitLatched: return "cover-wait-latched";
+    case Mutation::CoverReadsHeldOnly: return "cover-reads-held-only";
+    case Mutation::CoverAsksCountedTwice: return "cover-asks-counted-twice";
     case Mutation::DisplacedGrowerWaits: return "displaced-grower-waits";
     case Mutation::ResidentWaitStrandsDebt: return "resident-wait-strands-debt";
   }
@@ -616,6 +618,12 @@ void Core::kill(Attempt& a, Death d) {
   if (d == Death::Revoked) {
     tally_.add(&CoreCounters::revocations);
     tally_.job(a.job, &JobCounts::revoked);
+    bool recorded = false;
+    if (!a.rounds.empty())
+      for (const Unit& u : a.rounds.back().units) recorded |= u.recorded;
+    tally_.revoked(a.id, recorded);
+  } else if (d != Death::None) {
+    tally_.staleOutcome(a.id, 3);
   }
   maybeGone(a);
 }
@@ -1158,6 +1166,7 @@ void Core::onAdmitted(const Event& e) {
   if (pit == pending_.end()) return;
   const Pending pd = pit->second;
   pending_.erase(pit);
+  tally_.coverAnswered(e.req);
   const bool early = earlyRoom_.erase(e.req) > 0;
   Attempt* a = attempt(pd.att);
   if (e.answer == Answer::Granted) {
@@ -1217,6 +1226,7 @@ void Core::onAdmitted(const Event& e) {
     return;
   }
   // Wait.
+  tally_.staleOutcome(a->id, 2);
   u.req = e.req;
   if (early || u.roomSeen) {
     u.roomSeen = false;
@@ -1421,7 +1431,8 @@ void Core::lostToWinner(Attempt& a) {
       }
 }
 
-std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at) const {
+std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at, AttemptId* from) const {
+  if (from) *from = 0;
   // What a round has still to take, at the loop's forecast: units not admitted, growths not granted.
   const auto remainder = [](const std::vector<Unit>& units) {
     std::uint64_t need = 0;
@@ -1441,7 +1452,10 @@ std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::
     if (!f) return std::nullopt;
     return f;
   }
-  if (const std::uint64_t need = remainder(w->rounds.back().units)) return need;
+  if (const std::uint64_t need = remainder(w->rounds.back().units)) {
+    if (from) *from = w->id;
+    return need;
+  }
   // Its round holds all it takes: its next need is its stream's next position's, at the loop's forecast (its own
   // instantiated round; else what the capacity table learned for it, at least the winner's own round, the frame its
   // stream makes). None after the stream's last position: the winner's end re-evaluates.
@@ -1450,16 +1464,19 @@ std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::
   const Position& np = st.positions[next];
   if (at) *at = {wh->first, next};
   if (const Attempt* n = attempt(np.current);
-      n && n->death == Death::None && !n->rounds.empty() && n->phase >= Phase::Admitting)
+      n && n->death == Death::None && !n->rounds.empty() && n->phase >= Phase::Admitting) {
+    if (from) *from = n->id;
     return remainder(n->rounds.back().units);
+  }
   std::uint64_t round = 0;
   for (const Unit& u : w->rounds.back().units) round += u.spec.bytes;
   return std::max(round, np.learned);
 }
 
-bool Core::coverMet(const Attempt& a) const {
+bool Core::coverMet(const Attempt& a, bool countAsks, bool exclude) const {
   std::pair<std::uint32_t, std::uint32_t> at{~0u, ~0u};
-  const std::optional<std::uint64_t> wn = winnerNextNeed(&at);
+  AttemptId from = 0;
+  const std::optional<std::uint64_t> wn = winnerNextNeed(&at, &from);
   if (!wn) return false;  // the winner's forecast is not known yet: its instantiation re-evaluates
   // The forecast may be its own position's (the winner's stream's next, a window over one): one need, not two.
   const bool same = at.first == a.stream && at.second == a.pos;
@@ -1474,12 +1491,29 @@ bool Core::coverMet(const Attempt& a) const {
       const auto ln = p.lostNeeds.find(i);
       own += std::max(u.spec.bytes, ln == p.lostNeeds.end() ? 0 : ln->second);
     }
-  const std::uint64_t held = heldBytes();
+  // The room is what the layer may still place: the frames held, and every other attempt's admission or growth asked
+  // and not answered yet (outstanding from its send to its first answer: Unit::wait is Admit or Grow, and any answer
+  // moves it, a Wait to Room or GrowDone, which hold nothing), as the learned need reads the winner's asks. Not this
+  // attempt's own (its need counts them), nor those of the attempt whose round the forecast is the remainder of (`from`:
+  // the forecast counts them).
+  std::uint64_t asked = 0, askedC = 0;
+  if (countAsks) {
+    for (const auto& [id, o] : attempts_) {
+      if (id == a.id || o.rounds.empty()) continue;
+      if (id == from && exclude) continue;
+      for (const Unit& x : o.rounds.back().units)
+        if (x.wait == Unit::Wait::Admit || x.wait == Unit::Wait::Grow) {
+          asked += x.spec.bytes;
+          if (x.onChild) askedC += x.spec.bytes;
+        }
+    }
+  }
+  const std::uint64_t held = heldBytes() + asked;
   const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
   if (free < (same ? std::max(own, *wn) : own + *wn)) return false;
   if (effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None) {
     // Both on the master class's child: its room must cover both there too (a winner off it needs none there).
-    std::uint64_t childHeld = 0;
+    std::uint64_t childHeld = askedC;
     for (const auto& [id, f] : frames_)
       if (f.child) childHeld += f.bytes;
     const Attempt* w = attempt(winnerAttempt());
@@ -1611,7 +1645,35 @@ void Tally::coverPassed(AttemptId a, bool isWinner, AttemptId winner, std::uint6
   else ++c_.coverEndsRoom;
 }
 
-void Tally::coverAsked(AttemptId a, std::uint64_t needSeen) {
+void Tally::coverStalePass(AttemptId a) {
+  Cover& c = cover_[a];
+  ++c_.coverStalePasses;
+  c.stale = true;
+  c.resolved = false;
+}
+
+void Tally::staleOutcome(AttemptId a, int what) {
+  const auto it = cover_.find(a);
+  if (it == cover_.end() || !it->second.stale || it->second.resolved) return;
+  it->second.resolved = true;
+  ++(what == 1 ? c_.staleRecorded : what == 2 ? c_.staleWaited : c_.staleOther);
+}
+
+void Tally::revoked(AttemptId a, bool recorded) {
+  const auto it = cover_.find(a);
+  if (it == cover_.end()) return;
+  if (it->second.asked) ++c_.lostReadmitsRevoked;
+  if (it->second.stale && !it->second.resolved && !recorded) {
+    it->second.resolved = true;
+    ++c_.staleRevoked;
+  }
+}
+
+void Tally::coverAnswered(Req r) { lostAsks_.erase(r); }
+
+void Tally::coverAsked(AttemptId a, std::uint64_t needSeen, Req r) {
+  lostAsks_.insert(r);
+  c_.coverLostAsksTogether = std::max<std::uint64_t>(c_.coverLostAsksTogether, lostAsks_.size());
   Cover& c = cover_[a];
   c.asked = true;
   c.askNeed = needSeen;
@@ -1856,7 +1918,10 @@ void Core::onRecorded(const Event& e) {
     u.recLive = false;  // no recording was made
     liveDown(a->job);
   }
-  if (e.refusal == Refusal::None) u.recorded = true;
+  if (e.refusal == Refusal::None) {
+    u.recorded = true;
+    tally_.staleOutcome(a->id, 1);
+  }
   if (a->death != Death::None) {
     // A refusal met by work that lost its attempt meanwhile is pressure its job met all the same: counted once.
     if (e.refusal == Refusal::Bind) tally_.job(a->job, &JobCounts::bindRefusals);
@@ -3134,6 +3199,10 @@ bool Core::admitUnits(Attempt& a, bool winner) {
           return changed;
         }
         tally_.coverPassed(a.id, winner, winnerAttempt(), needSeen);
+        // The record's mark, at the decision itself: a pass that holds on the held-only read and not counting the asks
+        // in flight (never under the rule, which reads the latter; the CoverReadsHeldOnly mutant's stale pass).
+        if (!winner && coverMet(a, false, true) && !coverMet(a, true, true)) tally_.coverStalePass(a.id);
+        if (!winner && coverMet(a, true, true) && !coverMet(a, true, false)) tally_.add(&CoreCounters::coverExclusionPasses);
       }
       if (!winner) {
         // Head of the line: while an attempt ahead of this one waits for room, it asks for none.
@@ -3148,7 +3217,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       u.wait = Unit::Wait::Admit;
       if (lp.lostToWinner) {
         const std::optional<std::uint64_t> wn = winnerNextNeed();
-        tally_.coverAsked(a.id, wn ? *wn + 1 : 0);
+        tally_.coverAsked(a.id, wn ? *wn + 1 : 0, u.req);
       }
       if (underEdit) tally_.add(&CoreCounters::masterAdmitsUnderEdit);
       tally_.add(effClass(a) == Class::Edit ? &CoreCounters::editAdmits : &CoreCounters::masterAdmits);

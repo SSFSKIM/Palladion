@@ -234,6 +234,16 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
   for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
   if (r.walks) std::printf("  (coverage: walks seeded 1..%u)", r.walks);
   if (r.witness.displacedUnwinds) std::printf("  (displaced growers unwound)");
+  if (r.witness.lostReadmitsRevoked) std::printf("  (lost readmits revoked %llu)", (unsigned long long)r.witness.lostReadmitsRevoked);
+  if (r.witness.coverStalePasses)
+    std::printf("  (stale passes %llu: recorded %llu, revoked %llu, wait %llu, other %llu)",
+                (unsigned long long)r.witness.coverStalePasses, (unsigned long long)r.witness.staleRecorded,
+                (unsigned long long)r.witness.staleRevoked, (unsigned long long)r.witness.staleWaited,
+                (unsigned long long)r.witness.staleOther);
+  if (r.witness.coverExclusionPasses)
+    std::printf("  (exclusion passes %llu)", (unsigned long long)r.witness.coverExclusionPasses);
+  if (r.witness.coverLostAsksTogether > 1)
+    std::printf("  (lost asks in flight together %llu)", (unsigned long long)r.witness.coverLostAsksTogether);
   if (rankCheckRun())
     std::printf("  (rank check: merges %llu, renamed %llu, (a) none beside tokens %llu, (b) issued past retired %llu)",
                 (unsigned long long)r.rankMerges, (unsigned long long)r.rankRenamed,
@@ -470,6 +480,22 @@ TEST(NamedCase, ParkInPrepareAndAfterGrant) {
   expectComplete(r);
   EXPECT_GT(r.witness.revokedWhilePreparing, 0u);
   EXPECT_GT(r.witness.revokedAfterGrant, 0u);
+  // S4's cover, condition 4: a lost position passes on the room its own ask in flight will take, which the winner's
+  // forecast already counts once (the exclusion); counting it again as held would have deferred it.
+  if (!coverageRun()) EXPECT_GT(r.witness.coverExclusionPasses, 0u);
+}
+// The same world counting the excluded ask twice: the pass the exclusion makes defers instead (0 by construction: the
+// counter is the pass the rule makes and this read refuses; not evidence on its own, the clean run's count above is).
+TEST(Mutant, CoverAsksCountedTwice) {
+  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
+  WorldConfig m = parks();
+  m.core.mutation = Mutation::CoverAsksCountedTwice;
+  m.name += "/cover-asks-counted-twice";
+  const Result r = explore(m);
+  ASSERT_TRUE(r.ok) << r.violation;
+  std::printf("[mutant] %-48s -> witness: exclusion passes %llu, cover deferrals %llu\n", m.name.c_str(),
+              (unsigned long long)r.witness.coverExclusionPasses, (unsigned long long)r.witness.coverDeferrals);
+  EXPECT_EQ(r.witness.coverExclusionPasses, 0u);
 }
 TEST(NamedCase, ParksWhenEffectsDoNotReadTheMark) {
   WorldConfig w = parks();
@@ -1270,7 +1296,28 @@ TEST(Classes, EditBeforeMasterUnderOneFrame) {
     expectClosed(r, late);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
     if (late) EXPECT_GT(r.witness.lateJobs, 0u);
+    // Both master positions lost to the edit, their asks in flight at once: each counts the other's as held only until
+    // its answer, which is an event at which every deferral is judged again, so neither holds the other (S4's cover).
+    if (late && !coverageRun()) EXPECT_GE(r.witness.coverLostAsksTogether, 2u);
+    // A stale pass answered Wait: 0 by construction under the rule (its read counts the asks in flight, so the pass the
+    // frames-held-only read would make defers instead); not evidence on its own. The pre-fix read reaches one here.
+    if (!late) EXPECT_EQ(r.witness.staleWaited, 0u);
   }
+}
+// The pre-fix read (frames held only) in two-classes: the edit's attempt releases and master position 1's admission is
+// asked; in that window lost position 0's retry passes cover on the byte that ask will take, asks, and is answered Wait
+// (a wasted ask, its Wait and a room waiter: under the stacked commit's head of line, a Wait that holds back the first
+// asks behind it).
+TEST(Mutant, CoverReadsHeldOnly) {
+  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
+  WorldConfig m = twoClasses(false);
+  m.core.mutation = Mutation::CoverReadsHeldOnly;
+  m.name += "/cover-reads-held-only";
+  const Result r = explore(m);
+  ASSERT_TRUE(r.ok) << r.violation;
+  std::printf("[mutant] %-48s -> witness: stale passes answered Wait %llu\n", m.name.c_str(),
+              (unsigned long long)r.witness.staleWaited);
+  EXPECT_GT(r.witness.staleWaited, 0u) << "the pre-fix read went unseen";
 }
 TEST(Mutant, MasterAdmitUnderEdit) { expectRed(twoClasses(false), Mutation::MasterAdmitUnderEdit, "class"); }
 TEST(Mutant, MasterSubmitUnderEdit) {

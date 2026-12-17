@@ -137,6 +137,8 @@ enum class Mutation : std::uint8_t {
   DisplacedGrowerWaits,      // a growth wait outlives its attempt's place as the winner             -> wait-hold (i)
   ReadmitWithoutCover,       // a position that lost to the winner is readmitted without the cover   -> progress
   CoverWaitLatched,          // ... its deferral judged again only when the winner's attempt changes -> cover-wait
+  CoverReadsHeldOnly,        // ... its room read from frames held only, asks the layer may have placed not counted
+  CoverAsksCountedTwice,     // ... the asks the winner's forecast already counts counted again as held -> witness
   // The medium read's fixes to the rule, reverted (worlds cover-same-stream, cover-child-limited):
   LostOnOwnStream,           // any frame of the winner's stream (its own, a later sibling's) is lost-evidence -> witness
   LearnRootRoom,             // a refused bind's need learned from the root's room, not the limiting budget -> cover-need
@@ -211,6 +213,19 @@ struct CoreCounters {
   // rise before the wake): reported by the long stage, not asserted (cover-same-stream's comment says why).
   std::uint64_t coverReasksNeed = 0;
   std::uint64_t coverNeedsAbove = 0;  // a refused bind's learned need above its budget's limit: stays zero
+  // Revocations, by any path, of an attempt whose readmission was asked while its position was lost (any cause: the
+  // winner's cover, the pool fallback, an Eligible frame the head waits behind; reported, not asserted).
+  std::uint64_t lostReadmitsRevoked = 0;
+  // Stale passes: a lost position's readmission let through at its cover decision by the frames-held-only read that
+  // counting the asks in flight would have deferred (0 by construction under the rule; CoverReadsHeldOnly's), and what
+  // each readmission met next: recorded; revoked (any path) before recording; answered Wait (a wasted ask, its Wait and
+  // a room waiter); its attempt ended some other way. Reported; two-classes asserts the Wait column.
+  std::uint64_t coverStalePasses = 0, staleRecorded = 0, staleRevoked = 0, staleWaited = 0, staleOther = 0;
+  // Passes the forecast's exclusion decides: the rule's read (the asks of the attempt the forecast is the remainder of
+  // counted once, in the forecast) passes where counting them again as held would defer (CoverAsksCountedTwice's).
+  std::uint64_t coverExclusionPasses = 0;
+  // The most lost positions' asks in flight at once (S4's cover rule: each counts the others' as held until answered).
+  std::uint64_t coverLostAsksTogether = 0;
   std::uint64_t displacedUnwinds = 0;  // a grower the winner's place passed from, unwound cold (S4)
   std::uint64_t lossesAtBind = 0;  // a refused bind taken for a loss to the winner (S4's cover rule)
   std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
@@ -234,18 +249,24 @@ class Tally {
   // rule passed without deferring (how a deferral ended, counted once); an ask made while its position was lost.
   void coverDeferred(AttemptId a, JobId j, AttemptId winner, std::uint64_t needSeen);
   void coverPassed(AttemptId a, bool isWinner, AttemptId winner, std::uint64_t needSeen);
-  void coverAsked(AttemptId a, std::uint64_t needSeen);
+  void coverAsked(AttemptId a, std::uint64_t needSeen, Req r);
+  void coverAnswered(Req r);  // an admission's first answer: a lost position's ask is no longer in flight
+  // A lost position's readmission passed on a stale read (marked at its cover decision); an attempt revoked (any path).
+  void coverStalePass(AttemptId a);
+  void staleOutcome(AttemptId a, int what);  // 1 recorded, 2 answered Wait, 3 ended otherwise
+  void revoked(AttemptId a, bool recorded);
 
  private:
   friend class TallyView;
   struct Cover {
-    bool counted = false, waiting = false, asked = false, reasked = false;
+    bool counted = false, waiting = false, asked = false, reasked = false, stale = false, resolved = false;
     AttemptId latch = 0;
     std::uint64_t needSeen = 0, askNeed = 0;
   };
   CoreCounters c_;
   std::map<JobId, JobCounts> jobs_;
   std::map<AttemptId, Cover> cover_;
+  std::set<Req> lostAsks_;  // lost positions' asks in flight (CoreCounters::coverLostAsksTogether)
   std::set<AttemptId> parked_;
 };
 
@@ -665,7 +686,9 @@ class Core {
   // table entry, else its stream's last round. None only when neither exists (a first frame of a new shape); 0 with no
   // winner.
   // `at`, when given, is set to the position the forecast is for (stream index, position).
-  std::optional<std::uint64_t> winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at = nullptr) const;
+  // `from`: the attempt whose round the forecast is the remainder of (its asks in flight are in it), 0 for none.
+  std::optional<std::uint64_t> winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at = nullptr,
+                                              AttemptId* from = nullptr) const;
   // Attempts the cover rule defers whose deferral no longer holds (the room covers both, it is the winner, or its
   // position no longer lost): none, ever, after a step (the model's cover-wait check: no waiter sleeps past its end).
   std::vector<AttemptId> staleCoverDeferrals() const;
@@ -878,7 +901,13 @@ class Core {
   std::set<AttemptId> lentEdit() const;             // masters an edit depends on through a claim (Inherit)
   std::uint32_t editUnsubmitted() const;           // edit attempts whose current round is not yet submitted
   bool editAdmissible() const;
-  bool coverMet(const Attempt& a) const;
+  // `countAsks`: the room read counts the asks in flight (the rule); false is the held-only read (CoverReadsHeldOnly's).
+  // `exclude`: the asks of the attempt the forecast is the remainder of are left out of the held (the forecast counts
+  // them); false counts them twice (CoverAsksCountedTwice's).
+  bool coverMet(const Attempt& a, bool countAsks, bool exclude) const;
+  bool coverMet(const Attempt& a) const {
+    return coverMet(a, config_.mutation != Mutation::CoverReadsHeldOnly, config_.mutation != Mutation::CoverAsksCountedTwice);
+  }
   void lostToWinner(Attempt& a);                   // S4's cover rule: its position lost to the winner           // the cover rule's room: the winner's next need and its own                     // an edit attempt with a unit not yet admitted or grown
   bool unitSubmittedOrSubmitting(const Attempt& p, Key key) const;
   void editClaims();                               // Takeover: an edit takes over a master's unsubmitted claim
