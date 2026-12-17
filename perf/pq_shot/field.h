@@ -171,6 +171,9 @@ struct Comparison {
 #ifdef SLAB_STUDY
 #include "slab.h"
 #endif
+#ifdef FRACTION_STUDY
+#include "fraction.h"
+#endif
 static void compare(const Site& s,const vector<Color>& colors,U bg,Charge& cost,
                     Order& order,Comparison (&cmp)[2]) {
 #ifdef SLAB_STUDY
@@ -214,6 +217,9 @@ static void compare(const Site& s,const vector<Color>& colors,U bg,Charge& cost,
   for(auto [key,w]:adjusted) if(!areas.count(key)) { ++cost.overlaps;break; }
   for(auto [key,w]:points) if(!areas.count(key)) { ++cost.nested;break; }
   if(s.e.size()==2 && areas.size()==4) ++cost.cross;
+#ifdef FRACTION_STUDY
+  auto fractions=fraction::build(s,areas);
+#endif
   for(int edit=0;edit<2;++edit) {
     auto resolveWord=[&](L m,L& blends) {
       Color v{};
@@ -243,6 +249,15 @@ static void compare(const Site& s,const vector<Color>& colors,U bg,Charge& cost,
     // near Q24 half ties separately from geometric weight disagreement.
     cost.packedTies+=result(fresh,unused)!=ref;
     U ep=difference(p,ref),er=difference(r,ref);
+#ifdef FRACTION_STUDY
+    for(int j=0;j<3;++j) {
+      auto& stats=fraction::arm[j];
+      auto d=difference(result(fractions[j],edit?unused:stats.blends),ref);
+      stats.errors[edit].record(d);
+      stats.better[edit]+=d<ep;
+      stats.worse[edit]+=d>ep;
+    }
+#endif
     auto& c=cmp[edit];
     c.point.record(ep);c.pinned.record(er);
     c.better+=er<ep;c.worse+=er>ep;
@@ -350,6 +365,9 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
       <<" open="<<open<<" centerAll="<<center<<" rowEdges="<<rowEdges<<" rayTerms="<<cost.rawPoint<<endl;
   Order order;
   Comparison cmp[2];
+#ifdef FRACTION_STUDY
+  fraction::reset();
+#endif
 #ifdef SLAB_STUDY
   slab::stress();
   for(auto& s:sites) if(!s.reject) for(auto& e:s.e) slab::reduce(e,s.x*Q,s.y*Q,slab::trace);
@@ -366,4 +384,7 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
   cout<<name<<" rankRefused="<<cost.noSide<<" plainLabelChange="<<cost.labels
       <<" absentPoint="<<cost.nested<<" absentRank="<<cost.overlaps<<endl;
   for(int j=0;j<2;++j) cmp[j].show(name,j);
+#ifdef FRACTION_STUDY
+  fraction::report(name);
+#endif
 }
