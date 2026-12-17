@@ -661,17 +661,32 @@ def _refused_live(s, path: str, play: str):
         s.to_wire()
 
 
-def test_a_captured_write_of_the_object_under_an_indicate_is_the_holds_refusal(pld_ir):
+def _holding(x, play: str):
+    """A play of `x` that suspends its updating: a dot's set_fill, which a release row runs
+    (m1b_served_release_edges.jsonl's set_fill_dot_smooth), or `Indicate`, which no row runs, so
+    every read of `x` is refused by name before the hold is met (C3's ruling)."""
+    return x.animate(run_time=0.3).set_fill(opacity=0.2) if play == "set_fill" else Indicate(x)
+
+
+_HOLD = r"suspends it within its window: a bake does not step around a hold yet\."
+_PLAYED_INDICATE = r"BAKE_ANIMATED_READ: .*Dot\['{}'\] holds or is in what Indicate at test_bake\.py:\d+ plays"
+
+
+@pytest.mark.parametrize("play", ["set_fill", "Indicate"])
+def test_a_captured_write_of_the_object_under_a_play_is_the_holds_refusal(pld_ir, play):
     """The object's own updater writes the object through a captured name: the argument is
     the object itself (`m is x`, as Manim's call outside a play gives it), so the write is
-    the call's own, and under a live `Indicate` the hold's refusal stands, from the play's
-    first frame."""
+    the call's own, and under a live play of the object the hold's refusal stands, from the
+    play's first frame."""
     x = dot("x")
     x.add_updater(lambda m: x.set_x(1.0))
-    s = scene(x, timeline=Sequential(Wait(0.2), Indicate(x), Wait(0.2)))
-    with pytest.raises(UpdaterRefused, match=r"steps <Dot key='x'> in Python, and Indicate at test_bake\.py:\d+ "
-                                             r"suspends it within its window: a bake does not step around a hold "
-                                             r"yet\."):
+    s = scene(x, timeline=Sequential(Wait(0.2), _holding(x, play), Wait(0.2)))
+    if play == "Indicate":
+        with pytest.raises(DiagnosticError, match=_PLAYED_INDICATE.format("x")):
+            bake.record(s)
+        return
+    with pytest.raises(UpdaterRefused, match=r"steps <Dot key='x'> in Python, and .*\.set_fill\(\.\.\.\) at "
+                                             r"test_bake\.py:\d+ " + _HOLD):
         bake.record(s)
 
 
@@ -694,7 +709,8 @@ def test_the_same_writes_outside_the_play_build(pld_ir, tmp_path):
     assert [x_ for x_ in (ev.prop("x", "translation", k)[0] for k in range(4))] == [1.0] * 4
 
 
-def test_a_write_through_the_argument_under_the_play_is_the_holds_refusal(pld_ir):
+@pytest.mark.parametrize("play", ["set_fill", "Indicate"])
+def test_a_write_through_the_argument_under_the_play_is_the_holds_refusal(pld_ir, play):
     """The same write through the argument reaches the play's copies in Manim, which this
     bake does not draw yet: the hold's refusal, not the live object's, from the play's first
     frame (the calls before it run)."""
@@ -706,10 +722,13 @@ def test_a_write_through_the_argument_under_the_play_is_the_holds_refusal(pld_ir
 
     y = dot("y")
     y.add_updater(step)
-    s = scene(y, timeline=Sequential(Wait(0.2), Indicate(y), Wait(0.2)))
-    with pytest.raises(UpdaterRefused, match=r"the updater step steps <Dot key='y'> in Python, and Indicate at "
-                                             r"test_bake\.py:\d+ suspends it within its window: a bake does not "
-                                             r"step around a hold yet\."):
+    s = scene(y, timeline=Sequential(Wait(0.2), _holding(y, play), Wait(0.2)))
+    if play == "Indicate":
+        with pytest.raises(DiagnosticError, match=_PLAYED_INDICATE.format("y")):
+            bake.record(s)
+        return
+    with pytest.raises(UpdaterRefused, match=r"the updater step steps <Dot key='y'> in Python, and .*\.set_fill"
+                                             r"\(\.\.\.\) at test_bake\.py:\d+ " + _HOLD):
         bake.record(s)
     assert st.k == 3  # frames 0 and 1, then the call at frame 2 that met the hold
 
