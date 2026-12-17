@@ -413,3 +413,70 @@ def test_a_morph_from_an_object_never_added_in_a_scene_that_avoids_counts_an_obs
                                   rf"holds a value that follows {re.escape(what)}", dot.node.site)
     assert form in message
     assert_built(pld_ir.build(case(True)[0]), "avoid")
+
+
+def _never_added_layout(remedy: bool, case: str):
+    """A row never added whose own layout varies (`case`: its gap follows time, read through its member `b` by
+    an added `d2`, or `b` morphed from; or `label`, never added, avoids `x`, read by `d2`). `remedy`: that layout
+    made fixed where its node is made, as worded (the gap the number it holds then; the avoid left out).
+    Returns the scene, the reader (or the source) and what the refusal names: the node read and the one
+    whose layout varies."""
+    from contextlib import nullcontext
+
+    from palladion import expr as X
+    from palladion.layout import Flex
+    from palladion.layout.measure import RecordedLayout, layout_request
+    from palladion.layout.tests.test_vocabulary import rect
+    from palladion.mobject import using_measure_provider
+
+    s = Scene(fps=30)
+    if case == "avoid":
+        x, label, d2 = Square(key="x"), Dot(key="label").shift(RIGHT * 2), Dot(key="d2")
+        if not remedy:
+            label.node.set_avoid([(2, 0), (2, 2)], [x.node], clearance=0.1)
+        d2.always.next_to(label, UP)
+        s.add(x, d2)
+        s.timeline = Sequential(Wait(1))
+        return s, d2, label, label
+    a, b = rect(key="a"), rect(key="b")
+    row = Flex(a, b, gap=0.3 if remedy else 0.3 + 0.1 * X.time(), key="row")
+    boxes = [(-1.15, -0.5, 1.15, 0.5, 0, 0, -0.5), (-1.15, -0.5, -0.15, 0.5, -0.65, 0, -0.5),
+             (0.15, -0.5, 1.15, 0.5, 0.65, 0, -0.5)]
+    with using_measure_provider(RecordedLayout({layout_request(row): boxes})) if remedy else nullcontext():
+        if case == "morph":  # from the member: a container has no points to morph
+            s.timeline = Sequential(Wait(1), TransformFromCopy(b, Circle(key="target").shift(DOWN * 2)))
+            return s, b, b, row
+        d2 = Dot(key="d2")
+        d2.always.next_to(b, UP)
+        s.add(d2)
+        s.timeline = Sequential(Wait(1))
+        return s, d2, b, row
+
+
+@pytest.mark.parametrize("case", ["read", "morph", "avoid"])
+def test_a_tree_kept_off_whose_own_layout_varies_names_that_layout_fixed_where_it_is_made(case, pld_ir) -> None:
+    """Manim never lays out again an object it never added: a row it never adds stands as made, and so does
+    the member a reader follows. Kept off here, the build would lay it out at every frame, so a layout of its
+    own that varies is refused, at the reader's line (a morph's source, at its own), naming that layout made
+    fixed where its node is made; written so, it builds, and the reader stands still (each frame the same)."""
+    s, reader, read, laid = _never_added_layout(False, case)
+    verb = "morphs from" if case == "morph" else "reads"
+    held = "" if read is laid else f", which {_name_of(laid)} lays out"
+    why, fix = {"avoid": ("it avoids, and the layout stage places it by its obstacles",
+                          "leave out its avoid (its `set_avoid(...)`)")}.get(
+        case, ("its gap is an expression", "`gap=` the number it holds when it is made, in place of the expression"))
+    site = laid.node.site
+    message = _refused(s.to_wire, re.escape(f"this scene {verb} {_name_of(read)}, which nothing puts on screen{held}, "
+                                            f"and the layout of {_name_of(laid)} varies ({why})"), reader.node.site)
+    assert message.split(" Fix:")[0].endswith(
+        f": Manim never lays out again an object it never added, so {_name_of(read)} stands where that layout put it "
+        f"when made, and kept off here it would move. Fix that layout where {_name_of(laid)} is made, at "
+        f"{site[0]}:{site[1]}, which every read of it then takes: {fix}"), message
+    frames = _frames(pld_ir, _never_added_layout(True, case)[0], "fixed")  # built as worded
+    if case != "morph":  # `d2`, which reads it, is drawn standing throughout
+        assert frames[0] == frames[1] == frames[2] and frames[0]["steps"][0].get("draws"), frames[0]
+
+
+def _name_of(handle) -> str:
+    n = handle.node
+    return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"

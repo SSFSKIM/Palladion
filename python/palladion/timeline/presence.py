@@ -1543,9 +1543,10 @@ class PresenceMixin:
 
     def _check_following_kept(self) -> None:
         """Refuses each tree kept off (a morph's source, a read's node: `_following`) whose family
-        follows what changes (`_refuse_following`), asked once every kept tree is attached, so
-        that what the movement model reads of the scene (its poses, avoids and layout lengths)
-        is everything the build lays out, whatever keeps a tree."""
+        follows what changes (`_refuse_following`), or whose own layout varies (`_refuse_laid_out`),
+        asked once every kept tree is attached, so that what the movement model reads of the
+        scene (its poses, avoids and layout lengths) is everything the build lays out, whatever
+        keeps a tree."""
         pending = self.__dict__.pop("_following", [])
         if not pending:
             return
@@ -1556,6 +1557,48 @@ class PresenceMixin:
                  "avoids": any(x.avoid is not None for x in attached)}
         for n, top, role in pending:
             self._refuse_following(n, top, role, scene)
+            self._refuse_laid_out(n, top, role, poses)
+
+    def _refuse_laid_out(self, n: Node, top: Node, role: str, poses) -> None:
+        """Refuses keeping `top` off (for `n`, read or a morph's source) where a layout of its
+        own family varies (`_own_layout`): Manim never lays out again an object it never added,
+        so `n` stands where its layout put it when made, and kept here the build would move it.
+        At the reader's line (`_reader_site`; a morph's source, at its own), naming that layout
+        made fixed where its node is made."""
+        own = _own_layout(top, poses)
+        if own is None:
+            return
+        x, why, fix = own
+        site = n.site if role != "read" else self._reader_site(top, n)
+        verb = "reads" if role == "read" else "morphs from"
+        held = "" if x is n else f", which {_name(x)} lays out"
+        raise ReadRefused(
+            "MANIM_FORM_UNSUPPORTED",
+            f"this scene {verb} {_name(n)}, which nothing puts on screen{held}, and the layout of {_name(x)} varies "
+            f"({why}): Manim never lays out again an object it never added, so {_name(n)} stands where that layout "
+            f"put it when made, and kept off here it would move. Fix that layout where {_name(x)} is made, at "
+            f"{x.site[0]}:{x.site[1]}, which every read of it then takes: {fix}", *site[:2])
+
+    def _reader_site(self, top: Node, n: Node) -> tuple:
+        """The line of what reads into `top`'s family: the first node, in the scene's order, whose
+        values do, else the first clip that does (an updater's); `n`'s own where none is found."""
+        from palladion.expr import Expr
+
+        ours = {id(x) for x in _subtree(top)}
+
+        def reads(exprs) -> bool:
+            return any(id(t.node) in ours for t in _read_targets(exprs))
+
+        others = [x for x in _subtree(self.core.root) if id(x) not in ours]
+        for x in others:
+            if reads(_stated_exprs(x)):
+                return x.site
+        for x in others:
+            for c in x.clips():
+                values = [v for w in (c.start, c.end, c.rate, *c.expr) for v in (w if isinstance(w, tuple) else (w,))]
+                if reads([v for v in values if isinstance(v, Expr)]):
+                    return c.site
+        return n.site
 
     def _keep_read_node(self, n: Node, view, kept: set) -> None:
         """A node the scene reads that nothing puts on it (`d2.always.next_to(d1, UP)` of a `d1`
@@ -1773,6 +1816,39 @@ def _layout_lengths_vary(nodes) -> bool:
         if any(isinstance(v, Expr) and v.op != Op.Const for v in values):
             return True
     return False
+
+
+def _own_layout(top: Node, poses) -> tuple | None:
+    """(the node, why, the form that fixes it) of a layout in `top`'s family that varies: a node
+    that avoids, a container a pose re-arranges (`poses`), or a layout length that is an
+    expression and not a constant (a container's table, an item's); None where none does."""
+    from palladion.core import nodes as N
+    from palladion.expr import Expr, Op
+
+    def varies(v) -> bool:
+        if isinstance(v, (tuple, list)):
+            return any(varies(y) for y in v)
+        if isinstance(v, dict):
+            return any(varies(y) for y in v.values())
+        return isinstance(v, Expr) and v.op != Op.Const
+
+    posed = {id(p.container): p for p in poses}
+    for x in _subtree(top):
+        if x.avoid is not None:
+            return x, "it avoids, and the layout stage places it by its obstacles", \
+                "leave out its avoid (its `set_avoid(...)`)"
+        if id(x) in posed:
+            p = posed[id(x)]
+            return x, f"a layout pose at {p.site[0]}:{p.site[1]} re-arranges it", \
+                f"leave out the layout pose at {p.site[0]}:{p.site[1]}"
+        members = list((x.layout_item or {}).items())
+        if isinstance(x, N._Container):
+            members += [(m, getattr(x, m)) for m in N.LAYOUT_TABLES[x.TABLE]]
+        for member, v in members:
+            if varies(v):
+                return x, f"its {member} is an expression", \
+                    f"`{member}=` the number it holds when it is made, in place of the expression"
+    return None
 
 
 def _varies(e, memo: dict):
