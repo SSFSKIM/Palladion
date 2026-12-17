@@ -1,0 +1,89 @@
+2026-12-17T04:15:44Z rr-dry start, load 1.23
+admit-rr.py 07eb29ae95791245b166b4f9014bb0e0a396d1059c639e235749bc111498ebde
+2026-12-17T04:15:44Z dry: rr_dry.py under admit-rr.py, exit 0
+2026-12-17T04:15:45Z dry: rr_dry.py under admit-census.py, exit 0
+dry: admit lines with and without the recorder: 9 9 identical (ids normalised): True differing fields: []
+# A restoring remover inside a group, with the gap used (measured (census mirror), own fps)
+
+## `dry|rr_dry.py|SiblingAfter` (dry): meets
+
+Plays 2; nested leaves of a listed class 1; restoring 1; ending before their outermost group 1; meeting (a) 1, (b) 0; error None; recorder errors none.
+
+  - play 0 at rr_dry.py:10 (scene frame 0, 30 frames at 30 fps, 1.0000 s): FadeOut of Square (family 1), built at rr_dry.py:10, path [0, 0], is_remover True; real interval 0.0000-0.5000 s, play frames 0-15 (scene frames 0-15)
+    groups: AnimationGroup (rr_dry.py:10; 0.0000-1.0000 s, rate linear, lag 0.0); outermost group ends 1.0000 s, its own group 1.0000 s; play frames after its end and before the outermost group's end: 14 (play frames 16-29, scene frames 16-29)
+    (a) Indicate of Square at rr_dry.py:10 (same; common group AnimationGroup), real 0.0000-1.0000 s, play frames 0-29 (scene frames 0-29); starts after its end: False
+
+## `dry|rr_dry.py|LaterPlay` (dry): meets
+
+Plays 2; nested leaves of a listed class 2; restoring 2; ending before their outermost group 1; meeting (a) 0, (b) 1; error None; recorder errors none.
+
+  - play 0 at rr_dry.py:18 (scene frame 0, 45 frames at 30 fps, 1.5000 s): FadeOut of Square (family 1), built at rr_dry.py:18, path [0, 0], is_remover True; real interval 0.0000-1.0000 s, play frames 0-30 (scene frames 0-30)
+    groups: LaggedStart (rr_dry.py:18; 0.0000-1.5000 s, rate linear, lag 0.5); outermost group ends 1.5000 s, its own group 1.5000 s; play frames after its end and before the outermost group's end: 14 (play frames 31-44, scene frames 31-44)
+    (b) first later play: play 1 at rr_dry.py:19 (scene frame 45), FadeIn of Square built at rr_dry.py:19 (same); later plays using it: 1
+  - play 0 at rr_dry.py:18 (scene frame 0, 45 frames at 30 fps, 1.5000 s): FadeOut of Circle (family 1), built at rr_dry.py:18, path [0, 1], is_remover True; real interval 0.5000-1.5000 s, play frames 15-44 (scene frames 15-44)
+    groups: LaggedStart (rr_dry.py:18; 0.0000-1.5000 s, rate linear, lag 0.5); outermost group ends 1.5000 s, its own group 1.5000 s; play frames after its end and before the outermost group's end: 0
+
+## `dry|rr_dry.py|LaterAddHolder` (dry): meets
+
+Plays 2; nested leaves of a listed class 2; restoring 2; ending before their outermost group 1; meeting (a) 0, (b) 1; error None; recorder errors none.
+
+  - play 0 at rr_dry.py:26 (scene frame 0, 45 frames at 30 fps, 1.5000 s): FadeOut of Square (family 1), built at rr_dry.py:26, path [0, 0], is_remover True; real interval 0.0000-1.0000 s, play frames 0-30 (scene frames 0-30)
+    groups: LaggedStart (rr_dry.py:26; 0.0000-1.5000 s, rate linear, lag 0.5); outermost group ends 1.5000 s, its own group 1.5000 s; play frames after its end and before the outermost group's end: 14 (play frames 31-44, scene frames 31-44)
+    (b) later author add at rr_dry.py:27 (scene frame 45, after play 0, in a play: False): VGroup (holds it)
+  - play 0 at rr_dry.py:26 (scene frame 0, 45 frames at 30 fps, 1.5000 s): FadeOut of Circle (family 1), built at rr_dry.py:26, path [0, 1], is_remover True; real interval 0.5000-1.5000 s, play frames 15-44 (scene frames 15-44)
+    groups: LaggedStart (rr_dry.py:26; 0.0000-1.5000 s, rate linear, lag 0.5); outermost group ends 1.5000 s, its own group 1.5000 s; play frames after its end and before the outermost group's end: 0
+
+## `dry|rr_dry.py|NoLaterUse` (dry): does not meet
+
+Plays 2; nested leaves of a listed class 2; restoring 2; ending before their outermost group 1; meeting (a) 0, (b) 0; error None; recorder errors none.
+
+  - play 0 at rr_dry.py:35 (scene frame 0, 45 frames at 30 fps, 1.5000 s): FadeOut of Square (family 1), built at rr_dry.py:35, path [0, 0], is_remover True; real interval 0.0000-1.0000 s, play frames 0-30 (scene frames 0-30)
+    groups: LaggedStart (rr_dry.py:35; 0.0000-1.5000 s, rate linear, lag 0.5); outermost group ends 1.5000 s, its own group 1.5000 s; play frames after its end and before the outermost group's end: 14 (play frames 31-44, scene frames 31-44)
+  - play 0 at rr_dry.py:35 (scene frame 0, 45 frames at 30 fps, 1.5000 s): FadeOut of Circle (family 1), built at rr_dry.py:35, path [0, 1], is_remover True; real interval 0.5000-1.5000 s, play frames 15-44 (scene frames 15-44)
+    groups: LaggedStart (rr_dry.py:35; 0.0000-1.5000 s, rate linear, lag 0.5); outermost group ends 1.5000 s, its own group 1.5000 s; play frames after its end and before the outermost group's end: 0
+
+## `dry|rr_dry.py|EndsWithGroup` (dry): does not meet
+
+Plays 2; nested leaves of a listed class 1; restoring 1; ending before their outermost group 0; meeting (a) 0, (b) 0; error None; recorder errors none.
+
+  - play 0 at rr_dry.py:43 (scene frame 0, 30 frames at 30 fps, 1.0000 s): FadeOut of Square (family 1), built at rr_dry.py:43, path [0, 0], is_remover True; real interval 0.0000-1.0000 s, play frames 0-29 (scene frames 0-29)
+    groups: AnimationGroup (rr_dry.py:43; 0.0000-1.0000 s, rate linear, lag 0.0); outermost group ends 1.0000 s, its own group 1.0000 s; play frames after its end and before the outermost group's end: 0
+
+## `dry|rr_dry.py|SmoothGroup` (dry): meets
+
+Plays 2; nested leaves of a listed class 2; restoring 2; ending before their outermost group 1; meeting (a) 0, (b) 1; error None; recorder errors none.
+
+  - play 0 at rr_dry.py:51 (scene frame 0, 45 frames at 30 fps, 1.5000 s): FadeOut of Square (family 1), built at rr_dry.py:51, path [0, 0], is_remover True; real interval 0.0000-0.8525 s, play frames 0-25 (scene frames 0-25)
+    groups: LaggedStart (rr_dry.py:51; 0.0000-1.5000 s, rate smooth, lag 0.5); outermost group ends 1.5000 s, its own group 1.5000 s; play frames after its end and before the outermost group's end: 19 (play frames 26-44, scene frames 26-44)
+    (b) first later play: play 1 at rr_dry.py:52 (scene frame 45), Indicate of Square built at rr_dry.py:52 (same); later plays using it: 1
+  - play 0 at rr_dry.py:51 (scene frame 0, 45 frames at 30 fps, 1.5000 s): FadeOut of Circle (family 1), built at rr_dry.py:51, path [0, 1], is_remover True; real interval 0.6475-1.5000 s, play frames 20-44 (scene frames 20-44)
+    groups: LaggedStart (rr_dry.py:51; 0.0000-1.5000 s, rate smooth, lag 0.5); outermost group ends 1.5000 s, its own group 1.5000 s; play frames after its end and before the outermost group's end: 0
+
+## `dry|rr_dry.py|MapAndMember` (dry): meets
+
+Plays 2; nested leaves of a listed class 3; restoring 3; ending before their outermost group 2; meeting (a) 0, (b) 1; error None; recorder errors none.
+
+  - play 0 at rr_dry.py:59 (scene frame 0, 60 frames at 30 fps, 2.0000 s): FadeOut of Square (family 1), built at rr_dry.py:59, path [0, 0], is_remover True; real interval 0.0000-1.0000 s, play frames 0-30 (scene frames 0-30)
+    groups: LaggedStartMap (rr_dry.py:59; 0.0000-2.0000 s, rate linear, lag 0.5); outermost group ends 2.0000 s, its own group 2.0000 s; play frames after its end and before the outermost group's end: 29 (play frames 31-59, scene frames 31-59)
+    (b) first later play: play 1 at rr_dry.py:60 (scene frame 60), FadeIn of Square built at rr_dry.py:60 (same); later plays using it: 1
+  - play 0 at rr_dry.py:59 (scene frame 0, 60 frames at 30 fps, 2.0000 s): FadeOut of Circle (family 1), built at rr_dry.py:59, path [0, 1], is_remover True; real interval 0.5000-1.5000 s, play frames 15-45 (scene frames 15-45)
+    groups: LaggedStartMap (rr_dry.py:59; 0.0000-2.0000 s, rate linear, lag 0.5); outermost group ends 2.0000 s, its own group 2.0000 s; play frames after its end and before the outermost group's end: 14 (play frames 46-59, scene frames 46-59)
+  - play 0 at rr_dry.py:59 (scene frame 0, 60 frames at 30 fps, 2.0000 s): FadeOut of Triangle (family 1), built at rr_dry.py:59, path [0, 2], is_remover True; real interval 1.0000-2.0000 s, play frames 30-59 (scene frames 30-59)
+    groups: LaggedStartMap (rr_dry.py:59; 0.0000-2.0000 s, rate linear, lag 0.5); outermost group ends 2.0000 s, its own group 2.0000 s; play frames after its end and before the outermost group's end: 0
+
+## `dry|rr_dry.py|FlashBeside` (dry): does not meet
+
+Plays 2; nested leaves of a listed class 1; restoring 1; ending before their outermost group 1; meeting (a) 0, (b) 0; error None; recorder errors none.
+
+  - play 0 at rr_dry.py:67 (scene frame 0, 30 frames at 30 fps, 1.0000 s): ShowPassingFlash of Square (family 1), built at rr_dry.py:67, path [0, 0], is_remover True; real interval 0.0000-0.5000 s, play frames 0-15 (scene frames 0-15)
+    groups: AnimationGroup (rr_dry.py:67; 0.0000-1.0000 s, rate linear, lag 0.0); outermost group ends 1.0000 s, its own group 1.0000 s; play frames after its end and before the outermost group's end: 14 (play frames 16-29, scene frames 16-29)
+
+## `dry|rr_dry.py|ChangeSpeedFade` (dry): does not meet
+
+Plays 2; nested leaves of a listed class 1; restoring 0; ending before their outermost group 0; meeting (a) 0, (b) 0; error None; recorder errors none.
+
+  - play 0 at rr_dry.py:76 (scene frame 0, 60 frames at 30 fps, 2.0000 s): ChangeSpeed over FadeOut of Square (family 1), built at rr_dry.py:76, path [0, 0], is_remover False; real interval 0.0000-0.5833 s, play frames 0-17 (scene frames 0-17)
+    groups: AnimationGroup (rr_dry.py:76; 0.0000-2.0000 s, rate linear, lag 0.0); outermost group ends 2.0000 s, its own group 2.0000 s; play frames after its end and before the outermost group's end: 42 (play frames 18-59, scene frames 18-59)
+
+
+2026-12-17T04:15:45Z rr-dry end

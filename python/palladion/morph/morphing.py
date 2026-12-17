@@ -171,7 +171,7 @@ class Morphing(ManimAnimation):
     def _families(self) -> list[tuple[End, End]]:
         """The aligned pairs (source end, target end), in Manim's order."""
         what = type(self).__name__
-        return align(tree(self.mobject, what), tree(self.target_mobject, what), what)
+        return align(tree(self.mobject, what, self.site), tree(self.target_mobject, what, self.site), what)
 
     def _replaced(self):
         """The handle the drawn node replaces at the start (off screen there; the drawn

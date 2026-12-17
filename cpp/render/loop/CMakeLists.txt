@@ -13,14 +13,59 @@ add_library(pld_loop_model OBJECT tests/model.cpp)
 target_link_libraries(pld_loop_model PUBLIC pld_loop)
 target_compile_options(pld_loop_model PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
 
-# The model's worlds, its named cases and its mutants (M1).
-pld_test(pld_loop_model_test SOURCES tests/model_test.cpp DEPS pld_loop_model)
-# The model explores every world to its unit bound (a million transitions each): under ASan that took 1674 s on
-# palladion-cpu at b8916f4ca, close to the sanitize build's 1800 s default, and the ring worlds since add three more.
+# The model's worlds, its named cases and its mutants (M1). One binary (hand runs and the long job run it whole), run by
+# ctest as shards: gtest's own sharding (GTEST_TOTAL_SHARDS, GTEST_SHARD_INDEX) gives each test, a world with its
+# mutants and named cases, to exactly one shard, so the preset's ctest jobs run them across cores. Whole on one core the
+# ASan model took 3383 s on palladion-eng3 at de0135ebf and 1871 s of the hosted gate's unit-sanitize. Each shard names
+# its filter (`*`), so a GTEST_FILTER left in the environment cannot drop tests from it. pld_loop_model_shards_cover
+# reads the shards as ctest registered them and fails unless they are indices 0 to N-1 of N, each once, each running
+# this binary over every test: under gtest's sharding every test then runs in exactly one. It runs no shard and reads
+# no shard's output, so it holds on a runner that runs only some of them (the hosted lanes split ctest's entries).
+add_executable(pld_loop_model_test tests/model_test.cpp)
+target_compile_options(pld_loop_model_test PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
+target_link_libraries(pld_loop_model_test PRIVATE pld_loop_model GTest::gtest_main)
+# Under ASan the mutants are skipped (each still runs in its shard, as skipped): a mutant shows that a check catches a
+# planted fault, a property of the checker that the release run shows, and ASan is here for memory errors on the
+# worlds' own paths. Release runs every mutant.
 if(PALLADION_SANITIZE)
-  set_tests_properties(pld_loop_model_test PROPERTIES TIMEOUT 3600)
+  target_compile_definitions(pld_loop_model_test PRIVATE PLD_LOOP_MODEL_SKIP_MUTANTS=1)
 endif()
-target_compile_options(pld_loop_model_test PRIVATE ${_pld_loop_prefix_map})
+set(_pld_loop_model_shards 17)
+# The count and each shard's cap, from the times measured on palladion-eng3 (16 vCPUs, alone, the preset's 8 ctest
+# jobs) at 6303975cc. gtest deals the tests to shards in their order, round robin, so the count is the one whose
+# slowest shard is the slowest test, simulated from every test's measured time: the floor is release's
+# Mutant.WinnerWaitsOnParked (67 s) and, with the sanitize build skipping mutants, NamedCase.RingCancelRevokeBounded
+# (399 s under ASan; the next are NamedCase.CrossInstanceReader 257 s and NamedCase.CancelThenStale 199 s). 17 shards
+# reach both floors. Measured at that count (cc0fa5a50): release 364 s over the shards, the slowest 78 s; ASan 2671 s,
+# the slowest 412 s (shard 8: RingCancelRevokeBounded and its deal). Each shard's COST is its measured seconds, so ctest
+# starts the long ones first (a fresh build has no cost data, and by test number the longest started last: 552 s of
+# ASan wall). A test added ahead of these deals them again: remeasure when the slowest shard moves off its floor (the
+# cover check holds whatever the deal; a stale COST costs only order). The caps leave about ten times the slowest
+# release shard and three times the slowest ASan one for gate load.
+if(PALLADION_SANITIZE)
+  set(_pld_loop_shard_timeout 1200)
+  set(_pld_loop_shard_costs 131 5 5 207 120 217 156 9 412 11 89 328 173 312 111 14 380)
+else()
+  set(_pld_loop_shard_timeout 800)
+  set(_pld_loop_shard_costs 15 1 1 22 14 23 17 1 44 78 8 37 19 36 12 2 41)
+endif()
+math(EXPR _pld_loop_last_shard "${_pld_loop_model_shards} - 1")
+foreach(i RANGE ${_pld_loop_last_shard})
+  add_test(NAME pld_loop_model_test_shard_${i} COMMAND pld_loop_model_test --gtest_filter=*)
+  set_tests_properties(pld_loop_model_test_shard_${i} PROPERTIES
+    ENVIRONMENT "GTEST_TOTAL_SHARDS=${_pld_loop_model_shards};GTEST_SHARD_INDEX=${i}"
+    TIMEOUT ${_pld_loop_shard_timeout})
+  list(LENGTH _pld_loop_shard_costs _pld_loop_costs)
+  if(i LESS _pld_loop_costs)
+    list(GET _pld_loop_shard_costs ${i} _pld_loop_cost)
+    set_tests_properties(pld_loop_model_test_shard_${i} PROPERTIES COST ${_pld_loop_cost})
+  endif()
+endforeach()
+add_test(NAME pld_loop_model_shards_cover
+  COMMAND ${CMAKE_COMMAND} -DCTEST=${CMAKE_CTEST_COMMAND} -DBUILD=${CMAKE_BINARY_DIR}
+          -DBIN=$<TARGET_FILE:pld_loop_model_test> -DDIR=${CMAKE_CURRENT_BINARY_DIR}
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/shards_cover.cmake)
+set_tests_properties(pld_loop_model_shards_cover PROPERTIES TIMEOUT 120)
 
 # The production driver (engine.h): the core on threads against the layer and N3's instances.
 find_package(Threads REQUIRED)

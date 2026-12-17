@@ -30,6 +30,7 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
 from . import manim_math as mm
+from . import plain_reads
 from .frame import add, affine_vector, matmul3, mul
 from .membership import member_read, owner_of, scene_affine, scene_linear, to_scene
 from . import stepping as _stepping
@@ -79,6 +80,10 @@ def plain_scale(scale):
 
 class Placement:
     """Manim's reads and base edits, on the primitives of `handle.Mobject`."""
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        plain_reads.install(cls)  # a subclass's own read is recorded as `Placement`'s are
 
     # -- what reads reduce ---------------------------------------------------------------
     def _has_own_points(self) -> bool:
@@ -603,6 +608,8 @@ class Placement:
             mob = mobject_or_point
             target_aligner = mob[index_of_submobject_to_align] if index_of_submobject_to_align is not None else mob
             target_point = target_aligner.get_critical_point(np_aligned_edge + np_direction)
+            plain_reads.note(target_aligner, "get_critical_point", (np_aligned_edge + np_direction,), {},
+                             target_point, 2)
         else:
             target_point = as_point(mobject_or_point, "next_to")
         if submobject_to_align is not None:
@@ -679,6 +686,7 @@ class Placement:
         aligned_edge = _direction(aligned_edge)
         if isinstance(point_or_mobject, Placement):
             target = point_or_mobject.get_critical_point(aligned_edge)
+            plain_reads.note(point_or_mobject, "get_critical_point", (aligned_edge,), {}, target, 2)
         else:
             target = as_point(point_or_mobject, "move_to")
         with _own_reads_against(target):
@@ -791,6 +799,7 @@ class Placement:
         direction = _direction(direction)
         if isinstance(mobject_or_point, Placement):
             p = mobject_or_point.get_critical_point(direction)
+            plain_reads.note(mobject_or_point, "get_critical_point", (direction,), {}, p, 2)
         else:
             p = as_point(mobject_or_point, "align_to")
         for dim in range(3):
@@ -989,6 +998,9 @@ class Placement:
             setattr(self, attr, value)
         return self
 
+
+
+plain_reads.install(Placement)
 
 
 class _Empty:

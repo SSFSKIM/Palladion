@@ -388,9 +388,15 @@ def test_a_family_holding_one_drawable_twice_is_refused_and_a_copy_in_the_second
     raises at `begin` (`zip() argument 3 is longer than arguments 1-2`); expanded twice, `x`
     would morph twice, drawn by two pairs. The message names the copy as the form to write."""
     m, source = _twice(cls, side, remedy=False)
-    with pytest.raises(ValueError, match=rf"{cls}: .* is in the family of .* twice \(as its member \[0\] and as "
-                                         r"\[1\]\[0\]\).*put a copy of it in the second place \(`\.copy\(\)`\)"):
+    with pytest.raises(ValueError, match=rf"MORPH_DUPLICATE_MEMBER: {cls}: .* is in the family of .* twice \(as its "
+                                         r"member \[0\] and as \[1\]\[0\]\).*put a copy of it in the second place "
+                                         r"\(`\.copy\(\)`\), building the group with `x\.copy\(\)` where it holds x as "
+                                         r"\[1\]\[0\]") as info:
         _wire(m, adds=[source])
+    from palladion.morph.family import DuplicateMember
+
+    assert isinstance(info.value, DuplicateMember) and info.value.code == "MORPH_DUPLICATE_MEMBER"
+    assert (info.value.file, info.value.line) == tuple(m.site[:2])  # the animation's own line
     m, source = _twice(cls, side, remedy=True)
     ev = built(m, adds=[source])
     assert "m.morph.0" in ev.ids

@@ -51,6 +51,7 @@ from fractions import Fraction
 
 from palladion.compat import idioms
 from palladion.expr import call_site
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear, smooth
 
 
@@ -97,13 +98,47 @@ def _point(point, item, what: str):
     return point
 
 
+def _stamping(init):
+    """`init` that gives the item its place in the making order when the outermost
+    constructor of that item returns (`Item`)."""
+
+    @functools.wraps(init)
+    def __init__(self, /, *args, **kwargs):  # `self` positional-only: a keyword may be named "self" (`**extra`)
+        d = self.__dict__
+        outer = not d.get("_making")
+        if outer:
+            d["_making"] = True
+        try:
+            init(self, *args, **kwargs)
+        finally:
+            if outer:
+                d.pop("_making", None)
+        if outer:
+            from palladion.mobject import edits
+            from palladion.mobject.plain_reads import SEQ
+
+            d["_made_seq"] = next(SEQ)
+            edits.snapshot(self)
+
+    __init__._stamps = True
+    return __init__
+
+
 class Item:
-    """A node of the timeline tree: an animation, a narration, or a group."""
+    """A node of the timeline tree: an animation, a narration, or a group. Each takes its
+    place in the making order the script's base edits share (`_made_seq`, `mobject.edits`) when
+    its construction ends, so an edit its own constructor makes is before it."""
 
     def __init__(self):
         self._at = None
         self._until = None
         self.site = call_site()
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        init = cls.__dict__.get("__init__")
+        if init is not None and not getattr(init, "_stamps", False):
+            cls.__init__ = _stamping(init)
 
     def _prepare(self) -> None:
         """Asked of every item at the hand-over, after the scene's tree is settled and
@@ -556,7 +591,9 @@ def _stand_in(item, held):
 
 
 def _handles_only(mobjects, what: str) -> None:
+    """Refuses what is not a handle; an item names the handles it is given (`edits.name`)."""
     from palladion.core import Node
+    from palladion.mobject.edits import name
     from palladion.mobject.handle import Mobject
 
     for m in mobjects:
@@ -564,6 +601,7 @@ def _handles_only(mobjects, what: str) -> None:
             if isinstance(m, Node):
                 raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
             raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
+    name(mobjects)
 
 
 # Manim's per-frame and lifecycle methods of an animation raise MANIM_IDIOM (compat/).
@@ -599,7 +637,9 @@ class Hold(Animation):
 
 
 class _Group(Item):
-    def __init__(self, *items):
+    def __init__(self, *items, **manim_kwargs):
+        if manim_kwargs:
+            _refuse_group_arguments(type(self).__name__, manim_kwargs)
         super().__init__()
         self.items: list[Item] = []
         self._sites: list = []  # where each item was placed: the group's line, or its .add()'s
@@ -628,6 +668,46 @@ class _Group(Item):
         for it in items:
             _take_tree(it)
         return self
+
+
+class GroupArgumentRefused(DiagnosticError, TypeError):
+    """Manim's play-level arguments given to a `Sequential` or `Parallel` (MANIM_IDIOM); a
+    TypeError too, as any keyword the group does not take."""
+
+
+# What each timeline group is in Manim's vocabulary: the animation group that takes the arguments.
+_GROUP_FORMS = {"Parallel": "AnimationGroup", "Sequential": "Succession"}
+
+
+def _refuse_group_arguments(name: str, kwargs: dict) -> None:
+    """`Parallel(a, b, run_time=2)`: Manim's `play(a, b, run_time=2)` gives every animation of the
+    play that run time; a timeline group takes no arguments. Its animation-group form scales its
+    members (Manim's `AnimationGroup`: the group's run time over the members' own timings)."""
+    known = ("run_time", "rate_func", "lag_ratio")
+    unknown = sorted(k for k in kwargs if k not in known)
+    if unknown:
+        raise TypeError(f"{name}() got unexpected keyword argument(s) {unknown}: it takes animations and groups only")
+
+    def shown(k):
+        v = kwargs[k]
+        return getattr(v, "__name__", None) or repr(v) if k == "rate_func" else repr(v)
+
+    given = ", ".join(f"{k}={shown(k)}" for k in known if k in kwargs)
+    if name == "Parallel":
+        why = (f"a timeline group takes no arguments, and Manim's `play(a, b, {given})`, which it stands for, gives "
+               "each animation of the play those arguments")
+        own = f"`Parallel(FadeIn(a, {given}), FadeIn(b, {given}))`"
+        plays = "together"
+    else:
+        why = "a timeline group takes no arguments: each item keeps its own run time and rate function"
+        own = f"`Sequential(FadeIn(a, {given}), FadeIn(b, {given}))`"
+        plays = "one after another"
+    group = _GROUP_FORMS[name]
+    file, line = call_site()
+    raise GroupArgumentRefused(
+        "MANIM_IDIOM",
+        f"`{name}(..., {given})`: {why}. Write `{group}(..., {given})`, Manim's group that plays its animations "
+        f"{plays} and scales their timings to its run time, or give each animation its own: {own}", file, line)
 
 
 def _take_tree(item: Item) -> None:
