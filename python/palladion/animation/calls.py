@@ -235,6 +235,7 @@ class _Model:
 # -- the trace: one per schedule ----------------------------------------------------------------
 
 _TRACES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_SNAPSHOTS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # schedule -> its `snapshot`
 _DOUBLE = struct.Struct("<d")  # a float's bits in the digest (`_Trace.digest`, `_state`)
 
 
@@ -243,6 +244,16 @@ def _trace(schedule) -> _Trace:
     if got is None:
         got = _TRACES[schedule] = _Trace(schedule)
     return got
+
+
+def snapshot(schedule, states: dict) -> None:
+    """Has `schedule`'s trace name each updater by the instance state (`_instance`) that `states`
+    holds for that very object (`id(updater) -> (updater, state)`), and read and add the state of
+    one it holds none for: the compiles of one recording and the compile that plays it share
+    the states the recording read before any of its steps ran (`bake.record`, `bake.Samples`),
+    so a step that changes what its closure holds (a counter) plays its recording. Given before
+    anything traces the schedule; a trace of a schedule given none reads every state afresh."""
+    _SNAPSHOTS[schedule] = states
 
 
 @dataclass(frozen=True)
@@ -364,11 +375,17 @@ class _Trace:
         self.child_frames = loop.child_frames  # index -> first frame (positive children), and the end
         self.places = loop.places  # id(item) -> (its play's item number, its path, its leaves' items, the item)
         self._labels = _labels(compiler, loop)  # id(object) -> its name across fresh runs of the script (`digest`)
-        # id(updater) -> its instance's state as its first trace read it (`_instance_once`), before any call ran
+        # id(updater) -> its instance's state (`_instance`): the recording's, read before any of its steps ran,
+        # for the very object it read (`snapshot`), else read now
+        states = _SNAPSHOTS.get(schedule)
+        states = {} if states is None else states
         self._instances: dict = {}
         for rec in loop.records:
             if id(rec.fn) not in self._instances:
-                self._instances[id(rec.fn)] = _instance_once(rec.fn)
+                got = states.get(id(rec.fn))
+                if got is None or got[0] is not rec.fn:
+                    got = states[id(rec.fn)] = (rec.fn, _instance(rec.fn))
+                self._instances[id(rec.fn)] = got[1]
         self.total = loop.frame
         self.frames: dict = {}
         by_handle: dict = {}
@@ -408,7 +425,7 @@ class _Trace:
         fresh run of the script (`_labels`: a node by its place in the trees the compile writes, an
         animation by its place in its play, an item by its place among the compile's), else by
         their first appearance in it, and each call's updater by its definition (`_callback`) and
-        its instance's state (`_instance_once`: as the object's first trace read it, before any call ran):
+        its instance's state (`_instance`, as its recording read it before any of its steps ran: `snapshot`):
         two compiles of one scene that execute the same events on the same objects give the same
         digest, and one whose updater moved to another object, or whose two lambdas, or two
         instances of one factory, swapped, does not. The bake's samples carry it, so the compile
@@ -487,28 +504,6 @@ def _callback(fn) -> str:
     if code is None:
         return type(f).__qualname__
     return _definition(code)
-
-
-# id(updater) -> (a weak reference to it, its `_instance` as the first trace that met it read it), while it lives
-_INSTANCES: dict = {}
-
-
-def _instance_once(fn) -> str:
-    """`fn`'s instance state (`_instance`) as the first trace that met this object read it, before
-    any of its calls ran: the compile that plays a recording names each updater as the recording
-    did, though the recording's steps changed what its closure holds (a counter it keeps), and
-    another object (a swap) is named by its own. An object no weak reference reaches is read at
-    every trace."""
-    got = _INSTANCES.get(id(fn))
-    if got is not None and got[0]() is fn:
-        return got[1]
-    state = _instance(fn)
-    try:
-        ref = weakref.ref(fn, lambda _, key=id(fn): _INSTANCES.pop(key, None))
-    except TypeError:
-        return state
-    _INSTANCES[id(fn)] = (ref, state)
-    return state
 
 
 def _instance(fn) -> str:

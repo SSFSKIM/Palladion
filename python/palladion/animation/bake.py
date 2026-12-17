@@ -117,11 +117,14 @@ class Samples:
     """What one scene's bakes wrote (`record`), for the compile that plays it (`provide`), and
     the values the loop served its steps (`served`), which `verify` checks against the
     finished package; under Manim's clock, `stream`, the digest of the execution the recording
-    ran (`calls._Trace.digest`), which the playing compile's own must equal (`_begin`)."""
+    ran (`calls._Trace.digest`), which the playing compile's own must equal (`_begin`), and
+    `instances`, the updaters' states that digest names them by, read before any step ran
+    (`calls.snapshot`): the playing compile names the same objects by them, in this process alone."""
 
     tracks: tuple
     served: tuple = ()
     stream: str | None = None  # under Manim's clock, the digest of the stream the recording executed
+    instances: dict | None = field(default=None, compare=False, repr=False)  # id(updater) -> (it, its state)
 
 
 # scene -> its samples, until the compile that plays them takes them (the interim hand-over)
@@ -129,7 +132,8 @@ _SAMPLES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _RECORDING = threading.local()  # .scene: the scene `record` compiles, whose bakes run; .evaluation: what serves;
 # .compiled: the compile without the bakes, completed (`_Compiled`), whose facts every read of the loop is judged by
 _PLAIN = threading.local()  # .scene: the scene compiled with its bakes emitting nothing (`_without_bakes`);
-# .compiler: that compile's compiler, from its emit phase (`emit`)
+# .compiler: that compile's compiler, from its emit phase (`emit`); .instances: the recording's updater states
+# (`calls.snapshot`), as `_RECORDING.instances`
 _COMPILING = threading.local()  # .open: the `_Holder` of each compile `compiled` runs, innermost last
 _FORCED = threading.local()  # .scenes: scenes a test makes bake scenes whatever traces (`forced`)
 
@@ -152,21 +156,27 @@ def record(scene) -> Samples:
     `I2`'s (6b)); where a step reads a value another clip animates, that wire is built and
     evaluated (`_Evaluation`), once, and the loop serves the value from it (`_Working.serve`).
     This is the interim form of the root `I1` exception for the bake ("as the finished package
-    evaluates it, verified at build": `verify`); the stage's read table, under Y, replaces it."""
-    compiled = _without_bakes(scene)
+    evaluates it, verified at build": `verify`); the stage's read table, under Y, replaces it.
+
+    Under Manim's clock both compiles name each updater by its state as this recording first
+    read it, before any step ran, and the samples carry those states to the compile that plays
+    them (`calls.snapshot`, `Samples.instances`); another recording reads its own afresh."""
+    states: dict = {}
+    compiled = _without_bakes(scene, states)
     evaluation = _Evaluation(compiled.wire, _stem(scene), compiled.order)
     _RECORDING.scene, _RECORDING.evaluation, _RECORDING.compiled = scene, evaluation, compiled
+    _RECORDING.instances = states
     try:
         scene.to_wire()
     except _Recorded as r:
         return r.samples
     finally:
-        _RECORDING.scene = _RECORDING.evaluation = _RECORDING.compiled = None
+        _RECORDING.scene = _RECORDING.evaluation = _RECORDING.compiled = _RECORDING.instances = None
         evaluation.close()
     raise UpdaterRefused(f"the scene {_stem(scene)} has no Python stepped bake: every updater traces, or it has none")
 
 
-def _without_bakes(scene) -> "_Compiled":
+def _without_bakes(scene, states: dict | None = None) -> "_Compiled":
     """The scene compiled with every bake emitting nothing (its properties get no clips from
     it), before any step or `Do` runs: the package `record` serves animated values from, as
     the completed compile (`_Compiled`): its wire; the nodes it emits, in the package's order
@@ -179,7 +189,8 @@ def _without_bakes(scene) -> "_Compiled":
     adopted fresh (a layout container taking the members a posed call names) is let go once
     its results are taken, so the loop's compile adopts them again and its own outcome, a
     refusal included, decides whether they stay (`timeline.scene.Scene._to_wire`, which keeps
-    the adoptions of a compile that returns)."""
+    the adoptions of a compile that returns). `states`: the recording's updater states
+    (`record`), which its trace reads and adds to (`calls.snapshot`)."""
     from palladion.core import scene as core_scene
 
     got: list = []
@@ -193,12 +204,12 @@ def _without_bakes(scene) -> "_Compiled":
             undo[:] = [(it, {k: it.__dict__[k] for k in ("_members_before", "_layout_undo") if k in it.__dict__})
                        for it in fresh if getattr(it, "_adopted", None) is not None]
 
-    _PLAIN.scene, _PLAIN.compiler = scene, None
+    _PLAIN.scene, _PLAIN.compiler, _PLAIN.instances = scene, None, states
     core_scene.WRITTEN_CHECKS.append(emitted)
     try:
         wire = scene.to_wire()
     finally:
-        _PLAIN.scene = _PLAIN.compiler = None
+        _PLAIN.scene = _PLAIN.compiler = _PLAIN.instances = None
         core_scene.WRITTEN_CHECKS.remove(emitted)
     for it, state in undo:
         it.__dict__.update(state)
@@ -1188,6 +1199,16 @@ def _begin(compiler, handles, items, dos, cause) -> None:
                              "(Scene(frame_clock=\"manim\")), where this build does not yet place a Do among a "
                              "frame's updater calls. Build the scene on the default clock.")
     sched = Schedule(compiler, items, handles)
+    scene = compiler.s
+    plain = getattr(_PLAIN, "scene", None) is scene
+    recording = not plain and getattr(_RECORDING, "scene", None) is scene
+    if manim:  # before anything traces it: the recording's updater states, or those of the samples it plays
+        from . import calls
+
+        states = getattr(_PLAIN if plain else _RECORDING, "instances", None) if plain or recording else \
+            getattr(_SAMPLES.get(scene), "instances", None)
+        if states is not None:
+            calls.snapshot(sched, states if plain or recording else dict(states))
     for d in dos:
         _placed(sched.clock, d)
     runs = list(sched.produce(handles))
@@ -1195,9 +1216,6 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     cuts = None if manim else _cuts(sched, runs)
     if manim:
         _refuse_unkeyed(sched, items)
-    scene = compiler.s
-    plain = getattr(_PLAIN, "scene", None) is scene
-    recording = not plain and getattr(_RECORDING, "scene", None) is scene
     if manim and plain and ledger.self_check():  # each presence write's direction, for the bindings (`_Compiled`)
         compiler.__dict__["presence_written"] = {}
     samples = None if recording or plain else _SAMPLES.pop(scene, None)
@@ -3886,7 +3904,7 @@ class _Loop:
             from . import calls as producer
 
             stream = producer._trace(p.sched).digest()
-        return Samples(tuple(tracks), tuple(served), stream)
+        return Samples(tuple(tracks), tuple(served), stream, getattr(_RECORDING, "instances", None))
 
 
 def _not_finite(fn, node, prop, x, c, k, what, before):

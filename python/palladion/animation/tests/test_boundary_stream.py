@@ -1192,8 +1192,9 @@ def test_two_instances_of_one_factory_swapped_before_playback_publish_nothing(pl
 def test_an_updater_that_changes_its_own_closure_plays_its_recording(pld_ir, monkeypatch, on):
     """A dt updater on a tracker counting its calls in a closure cell it changes (`nonlocal`), over a live wait: the
     recording runs it, so the cell holds another value when the playing compile traces the scene. The digest names
-    each updater by its instance's state as its first trace read it (`calls._instance_once`), so the same object
-    plays its recording, with the switch on as off (round 4 review, finding 1)."""
+    each updater by its instance's state as its recording read it before any step ran, which the samples carry
+    (`calls.snapshot`), so the same object plays its recording, with the switch on as off (round 4 review, finding
+    1)."""
     monkeypatch.setattr(ledger, "_SELF_CHECK", on)
     made = 0
 
@@ -1210,6 +1211,50 @@ def test_an_updater_that_changes_its_own_closure_plays_its_recording(pld_ir, mon
     bake.provide(s, samples)
     with bake.forced(s):
         s.to_wire()
+
+
+@pytest.mark.parametrize("case", ["swapped", "fresh in its place"])
+def test_an_updater_traced_before_its_closure_changed_is_named_by_what_each_recording_reads(pld_ir, case):
+    """A factory's instance, traced holding 1 (an earlier recording), then set to hold 2, then recorded again beside
+    a fresh instance holding 1: each recording names an updater by its state as that recording read it (`calls.
+    snapshot`), never by what an earlier one read. So the two swapped before playback is another stream (round 5
+    review, finding 1: a process-wide memo named both by 1, and the swap published); and a fresh instance holding
+    2 in its place at playback, as the runner's second process holds it, is the same stream."""
+    def make(v):
+        def step(m, dt):
+            m.set_value(v)
+
+        def set_to(x):
+            nonlocal v
+            v = x
+
+        step.set_to = set_to
+        return step
+
+    f = make(1.0)
+    first = P.ValueTracker(0.0, key="first")
+    first.add_updater(f)
+    earlier = _manim_scene(first, timeline=Sequential(Wait(0.2)))
+    _forced_record(earlier)  # f read holding 1
+    f.set_to(2.0)
+    t = P.ValueTracker(0.0, key="t")
+    t.add_updater(f)
+    t.add_updater(make(1.0))
+    s = _manim_scene(t, timeline=Sequential(Wait(0.2)))
+    samples = _forced_record(s)
+    log = t.__dict__[updaters._LOG]
+    (e0, own0), (e1, own1) = log
+    if case == "swapped":
+        log[:] = [(dataclasses.replace(e0, fn=e1.fn), own0), (dataclasses.replace(e1, fn=e0.fn), own1)]
+    else:
+        log[0] = (dataclasses.replace(e0, fn=make(2.0)), own0)
+    bake.provide(s, samples)
+    with bake.forced(s):
+        if case == "swapped":
+            with pytest.raises(RuntimeError, match=r"another stream of events"):
+                s.to_wire()
+        else:
+            s.to_wire()
 
 
 def test_a_frame_call_receipted_at_the_line_publishes_nothing(pld_ir, monkeypatch):
