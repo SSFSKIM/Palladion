@@ -354,10 +354,26 @@ def _apart(a, b) -> float:
 
 
 def _paint_off(got, want) -> list:
-    """The paint components off by more than 1/255 where Manim's paint shows (fill RGBA,
-    stroke RGBA, stroke width)."""
-    shown = [k for k in range(9) if not ((k < 4 and want[3] == 0) or (4 <= k < 9 and want[7] == 0))]
-    return [k for k in shown if abs(got[k] - want[k]) > 1 / 255]
+    """The paint components (fill RGBA, stroke RGBA, stroke width) off by more than 1/255:
+    the fill's opacity always, at 0 too, and its colour where either side's fill shows; the
+    stroke's opacity and width where either side's stroke has a width, and its colour where
+    either side's stroke shows."""
+    keys = [3, *((0, 1, 2) if want[3] > 0 or got[3] > 0 else ())]
+    if want[8] > 0 or got[8] > 0:
+        keys += [7, 8, *((4, 5, 6) if want[7] > 0 and want[8] > 0 or got[7] > 0 and got[8] > 0 else ())]
+    return [k for k in sorted(keys) if abs(got[k] - want[k]) > 1 / 255]
+
+
+def test_paint_at_opacity_0_on_one_side_differs() -> None:
+    """Manim's fill held at 0 while the build's ramps to 0.35 (the shape of a row the comparator
+    once scored as a match): a difference, as is a stroke shown on one side only; paint that
+    shows on neither side is not compared."""
+    shown = [1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 4.0]
+    assert _paint_off([1.0, 1.0, 1.0, 0.35, *shown[4:]], shown) == [3]
+    assert _paint_off(shown, [1.0, 1.0, 1.0, 0.35, *shown[4:]]) == [3]
+    assert _paint_off([*shown[:7], 0.0, 4.0], shown) == [7]
+    assert _paint_off([*shown[:8], 0.0], shown) == [8]
+    assert _paint_off([0.0, 0.5, 0.0, 0.0, *shown[4:]], shown) == []  # a fill at 0 on both: its colour unseen
 
 
 def _painted(ev, frame: int) -> list:
@@ -813,3 +829,164 @@ def test_a_recorded_case_main_draws_alike_is_refused_by_name(name, clock, use, f
     assert e.file == f"<{name}>" and use in text, text
     assert all(f in _cannot(text) for f in facts) and (facts or not _cannot(text)), text
     assert _remedy_of(e).endswith(ending), text
+
+
+# The position grid: every handle of a use, every member listed after the clean-up and every
+# property a clip writes on either end of a pair, wherever it stands; each variant refused or
+# admitted as its row in the golden shows Manim drawing it (the names are the rows').
+def _three():
+    return [Square().shift(RIGHT * (3 * i - 3)) for i in range(3)]
+
+
+def _clip_grid(clock, k: int, end: str, use: str):
+    """Three squares replaced by copies of themselves, member `k` of the source (`end`
+    "source"), of the target ("target", on screen for its move) or of both moved up first;
+    then the source (`use` "all") or its middle member ("middle") faded out."""
+    xs = _three()
+    ys = [x.copy() for x in xs]
+    g, t = VGroup(*xs), VGroup(*ys)
+    moved = {"source": [xs[k]], "target": [ys[k]], "both": [xs[k], ys[k]]}[end]
+    s = _scene(clock, g, *([t] if end != "source" else []))
+    moves = [m.animate.shift(UP) for m in moved]
+    s.timeline = Sequential(moves[0] if len(moves) == 1 else Parallel(*moves), ReplacementTransform(g, t),
+                            FadeOut(g if use == "all" else xs[1]))
+    return s
+
+
+def _unlike_at(k: int):
+    """Three squares and their copies, but member `k`'s pair a circle."""
+    xs = _three()
+    ys = [x.copy() for x in xs]
+    ys[k] = Circle().shift(RIGHT * (3 * k - 3))
+    return xs, ys
+
+
+def _operand_grid(clock, k: int, first: str):
+    """Then one member of the source replaced by another: the unlike one as its source
+    (`first` "unlike") or as its target ("alike"), or two alike members ("neither")."""
+    xs, ys = _unlike_at(k)
+    o, p = (k + 1) % 3, (k + 2) % 3
+    later = {"unlike": (xs[k], xs[o]), "alike": (xs[o], xs[k]), "neither": (xs[o], xs[p])}[first]
+    g = VGroup(*xs)
+    s = _scene(clock, g)
+    s.timeline = Sequential(ReplacementTransform(g, VGroup(*ys)), ReplacementTransform(*later))
+    return s
+
+
+def _listed_grid(clock, k: int, listed: tuple):
+    """With the members `listed` on the lists on their own as well (`add(g, *listed)`), then a wait."""
+    xs, ys = _unlike_at(k)
+    g = VGroup(*xs)
+    s = _scene(clock, g, *(xs[i] for i in listed))
+    s.timeline = Sequential(ReplacementTransform(g, VGroup(*ys)), Wait(1))
+    return s
+
+
+def _reviewed(clock, which: str):
+    """The read's three scenes: a source moved before its replacement by a copy made as it was
+    (C1); a member of a replaced group replaced by another member, whose pair is a circle (C2);
+    two members listed on their own, the second's pair a circle (C3)."""
+    if which == "C1":
+        a = Square()
+        b = a.copy()
+        s = _scene(clock, a)
+        s.timeline = Sequential(a.animate.shift(3 * RIGHT), ReplacementTransform(a, b), FadeOut(a))
+    elif which == "C2":
+        a, b = Square(), Triangle().shift(RIGHT * 3)
+        g = VGroup(a, b)
+        s = _scene(clock, g)
+        s.timeline = Sequential(ReplacementTransform(g, VGroup(a.copy(), Circle().shift(RIGHT * 3))),
+                                ReplacementTransform(a, b))
+    else:
+        x0, x1 = Square(), Triangle().shift(RIGHT * 3)
+        g = VGroup(x0, x1)
+        s = _scene(clock, g, x0, x1)
+        s.timeline = Sequential(ReplacementTransform(g, VGroup(x0.copy(), Circle().shift(RIGHT * 3))), Wait(1))
+    return s
+
+
+def _lagged(clock, lag: float):
+    """Two circles replaced by squares under a rate that ends at 0, p²(1-p)², lagged or not:
+    with a lag of 0.5 the first pair's sub-alpha at the finish is 1.5, so it ends at 0.5625."""
+    g = VGroup(Circle(), Circle().shift(RIGHT * 3))
+    s = _scene(clock, g)
+    s.timeline = Sequential(ReplacementTransform(g, VGroup(Square(), Square().shift(RIGHT * 3)), lag_ratio=lag,
+                                                rate_func=lambda p: p * p * (1 - p) * (1 - p)), FadeOut(g))
+    return s
+
+
+def _push_faded_up(clock):
+    """A push onto an equal member, then the source faded out moving up."""
+    a = Square()
+    b = a.copy()
+    s = _scene(clock, a)
+    s.timeline = Sequential(ReplacementTransform(a, VGroup(b)), FadeOut(a, shift=UP))
+    return s
+
+
+GRID = {  # row name: (build, refused)
+    **{f"clip on {end} {k}, {use} faded": (lambda c, k=k, end=end, use=use: _clip_grid(c, k, end, use),
+                                           end != "both" and (use == "all" or k == 1))
+       for end in ("source", "target", "both") for k in range(3) for use in ("all", "middle")
+       if use == "all" or end == "source"},
+    **{f"operand {first}, unlike {k}": (lambda c, k=k, first=first: _operand_grid(c, k, first), first != "neither")
+       for first in ("unlike", "alike", "neither") for k in range(3)},
+    **{f"listed {''.join(map(str, listed))}, unlike {k}": (lambda c, k=k, listed=listed: _listed_grid(c, k, listed),
+                                                           k in listed)
+       for listed in ((0, 1, 2), (2, 1, 0), (1,)) for k in range(3) if len(listed) == 3 or k < 2},
+    **{f"read's {w}": (lambda c, w=w: _reviewed(c, w), True) for w in ("C1", "C2", "C3")},
+    "lagged 0.5, rate ending at 0": (lambda c: _lagged(c, 0.5), True),
+    "unlagged, rate ending at 0": (lambda c: _lagged(c, 0.0), False),
+    "push alike, faded moving up": (_push_faded_up, False),
+}
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+@pytest.mark.parametrize("name", list(GRID))
+def test_the_grid_refuses_or_admits_as_its_row_shows(name, clock) -> None:
+    build, refused = GRID[name]
+    if refused:
+        _refused(build(clock))
+    else:
+        build(clock).to_wire()
+
+
+def test_a_wait_stretched_past_the_play_is_a_frame_after_its_clean_up() -> None:
+    """An elastic hold pinned past the replacement's end (its preferred length 0) shows frames
+    after the clean-up (refused, a member listed on its own and unlike); pinned to the end, none."""
+    from palladion.timeline import Hold
+
+    for until, refused in ((2, True), (1, False)):
+        x0, x1 = Square(), Triangle().shift(RIGHT * 2)
+        g = VGroup(x0, x1)
+        s = _scene("exact", g, x0)
+        s.timeline = Sequential(ReplacementTransform(g, VGroup(Circle(), Triangle().shift(RIGHT * 2))),
+                                Hold().until(until))
+        if refused:
+            e = str(_refused(s))  # the listing refused: still drawn, or the model cannot say whether it is
+            assert re.search(r"is still drawn after that play|is put on Manim's lists apart from", e), e
+        else:
+            s.to_wire()
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_a_lagged_pair_past_its_rates_end_is_refused_with_no_copy(clock) -> None:
+    e = _refused(_lagged(clock, 0.5))
+    assert not _cannot(str(e)) and _remedy_of(e) == "No form of this builds yet.", str(e)
+
+
+@pytest.mark.parametrize("name", list(GRID))
+def test_the_grid_draws_manims_frames_where_admitted_and_as_made_would_not_where_refused(name, pld_ir, tmp_path,
+                                                                                      monkeypatch) -> None:
+    """Admitted: the build draws Manim's frames. Refused: built with the refusal taken out, the
+    build draws a frame of its own (the source as made, where Manim draws it otherwise)."""
+    build, refused = GRID[name]
+    if not refused:
+        _like_manim(golden.Evaluated(pld_ir, build("manim"), tmp_path), ROWS[name])
+        return
+    from palladion.morph import reuse
+
+    monkeypatch.setattr(reuse, "refuse", lambda compiler, r: None)
+    monkeypatch.setattr(reuse, "check", lambda compiler, r: None)
+    with pytest.raises(AssertionError, match=r"px apart|paths drawn, Manim"):
+        _like_manim(golden.Evaluated(pld_ir, build("manim"), tmp_path), ROWS[name])

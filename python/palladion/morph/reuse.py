@@ -28,15 +28,17 @@ The last two are uses only where a frame follows the play's clean-up.
 A use is admitted only where the morph is an identity for what it reaches: the two
 families have one shape (no push, no padding: Manim's alignment changes nothing), neither
 end was aligned by an earlier morph (Manim keeps an alignment; `TransformFromCopy`'s
-source is a copy), and each pair the use reaches has the same points and the same paint
-and placement when the play begins (`Compiler.held` where a clip writes them); or where
-the terminal alpha is proved 0 at every member and the alignment leaves the source's own
-points as they are. What the build cannot prove is named in the refusal.
+source is a copy), and each pair the use reaches (every one, for every handle of the use
+that reaches the source) has the same points, and the same paint, placement and value of
+every property a clip writes on either end when the play begins (`Compiler.held`, a node
+no clip writes giving its base), unless that pair's terminal alpha (`get_sub_alpha` at 1,
+lag and reversal included) is proved 0 and the alignment leaves its source's own points as
+they are. What the build cannot prove is named in the refusal.
 
 The remedy is a copy of the target made before the timeline, given in place of the
 source, only where Manim leaves the source drawn as the target was when the play began
-(terminal alpha 1, neither end aligned before), the use names the source itself and
-nothing changes the target before the play; elsewhere no form builds yet.
+(every pair's terminal alpha 1, neither end aligned before), the use names the source
+itself and nothing changes the target before the play; elsewhere no form builds yet.
 """
 
 from __future__ import annotations
@@ -168,18 +170,18 @@ def _removes_only(x) -> bool:
 
 
 def _uses(compiler, r):
-    """`(item, handle, role, order)` of each item that names `r`'s source or a member of
-    it, in authored order, whose order against `r` is not "before or with it"."""
+    """`(item, handle, role, order)` for every handle of each item that reaches `r`'s source
+    or a member of it (an item naming several gives each), in authored order, whose order
+    against `r` is not "before or with it"."""
     family = _family_ids(r.mobject)
     for x in compiler.items:
         if x is r or not isinstance(x, Animation) or _removes_only(x):
             continue
-        hit = next(((h, role) for h, role in _named(x) if _family_ids(h) & family), None)
-        if hit is None:
-            continue
-        order = _order(compiler, r, x)
+        hits = [(h, role) for h, role in _named(x) if _family_ids(h) & family]
+        order = _order(compiler, r, x) if hits else None
         if order is not None:
-            yield x, hit[0], hit[1], order
+            for h, role in hits:
+                yield x, h, role, order
 
 
 # -- order -------------------------------------------------------------------------------
@@ -261,12 +263,23 @@ def _play(compiler, r):
 
 
 def _observed_after(compiler, play) -> bool:
-    """Whether a frame follows `play`'s clean-up: an item with a duration that runs past
-    it (a later one, or a branch beside it that ends later)."""
+    """Whether a frame follows `play`'s clean-up. On the default clock, by the solved frames:
+    the timeline ends after the play does. Where they cannot say (Manim's frame clock, or no
+    frame proved), an item that may run past it (a later one, or a branch beside it that ends
+    later) with a duration, or with an elastic one, which counts as reaching past it."""
+    from palladion.timeline import solve
+
+    if not compiler._manim_clock():
+        try:
+            return compiler.solved_frame(compiler.root_item, "end") > compiler.solved_frame(play, "end")
+        except solve.NoSolverAnswered:
+            raise
+        except (solve.SolverMissing, ValueError, KeyError):
+            pass
     for x in compiler.items:
         if x is play or not isinstance(x, Animation) or isinstance(x, AnimationGroup):
             continue
-        if (x.run_time or 0) > 0 and _past(compiler, play, x, "end"):
+        if ((x.run_time or 0) > 0 or x.length[0] == "elastic") and _past(compiler, play, x, "end"):
             return True
     return False
 
@@ -396,36 +409,30 @@ def _pushed(compiler, r, a, b, use, held: bool) -> _Why | None:
     import numpy as np
 
     push = _push_text(r)
-    for e in (a, b):
-        owner = _owner_node(e.node)
-        if owner is not None:
-            return _Why(False, f"{_handle(e)} is drawn inside {owner.type_name}, an owner with a node of its own, "
-                        "whose place this build does not compare")
+    owned = _owned(a, b)
+    if owned is not None:
+        return owned
     moved = _updated(compiler, r.mobject)
     if moved is not None:
         return _Why(False, f"{push}, and {_handle(moved)} carries an updater, which Manim's push copies into that new "
                     "member, so Manim's update runs it there too")
-    try:
-        pa, pb = np.asarray(a.points), np.asarray(b.points)
-    except Exception:  # noqa: BLE001  a value the compile cannot read now (a layout, a provider)
-        return _Why(False, f"the points of {_handle(a)} or {_handle(b)}")
-    if pa.dtype == object or pb.dtype == object:
-        return _Why(False, f"the points of {_handle(a)} or {_handle(b)}")
-    same = pa.shape == pb.shape and np.array_equal(pa, pb) and _kept_paint(a) == _kept_paint(b)
-    va, vb = _values(compiler, r, a.node, held), _values(compiler, r, b.node, held)
-    for p in dict.fromkeys([*va, *vb]):
-        x, y = va.get(p), vb.get(p)
-        if x is None and p in va or y is None and p in vb:
-            if not held and (_touched_before(compiler, r, r.mobject) or _touched_before(compiler, r, r.target_mobject)):
-                return None  # the check reads the values the clips leave
-            return _Why(False, f"{push}, and the {p} of {_handle(a if x is None and p in va else b)} when that play "
-                        "begins")
-        same = same and x == y
-    if not same:
-        return _Why(True) if _terminal(r) == 1.0 else _Why(False, push)
+    got = _points(a, b)
+    if isinstance(got, _Why):
+        return got
+    pa, pb = got
+    touched = not held and (_touched_before(compiler, r, r.mobject) is not None
+                            or _touched_before(compiler, r, r.target_mobject) is not None)
+    if touched:
+        return None  # the check reads the values the clips leave
+    unlike = pa.shape != pb.shape or not np.array_equal(pa, pb) or _unlike(compiler, r, a, b, held)
+    if unlike is True:
+        return _Why(True) if _all_one(r) else _Why(False, push)
     if not (use == "listed" or type(use).__name__ == "FadeOut" or getattr(use, "channel", None) in _BOX):
+        # refused whatever the values are
         return _Why(False, f"{push}, and this use may read the points, members or paint that the push changes "
                     "(only drawing it, a fade-out or a read of its box is proved alike)")
+    if unlike:
+        return _Why(False, f"{push}, and {_unread(unlike, ' when that play begins')}")
     return None
 
 
@@ -457,15 +464,37 @@ def _aligned_before(compiler, r):
     return None
 
 
-def _terminal(r):
-    """The terminal alpha of every member of `r`'s morph (Manim's `get_sub_alpha` at 1 is the
-    rate function at 1 for each member, at 0 where reversed), or None where it is not a
-    number this build knows."""
+def _count(r) -> int | None:
+    """How many aligned pairs `r`'s morph has (Manim's `get_sub_alpha` count), else None."""
     try:
-        v = r.rate_func(0.0 if r.reverse_rate_function else 1.0)
-        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-    except Exception:  # noqa: BLE001  a rate reading a tracker or the time
+        return len(r._families())
+    except ValueError:
         return None
+
+
+def _alphas(r, n: int | None) -> list:
+    """The terminal alpha of each of `r`'s `n` aligned pairs: Manim's finish interpolates at 1,
+    and pair `i` takes `get_sub_alpha(1, i, n)`, which a lag puts past the rate function's
+    end for every pair but the last, unclipped, and a reversed rate reads from the other end
+    (`ManimAnimation.alpha`); each None where it is not a number this build knows."""
+    from numbers import Real
+
+    if n is None:
+        return [None]
+    out = []
+    for i in range(n):
+        try:
+            v = r._progress(1.0, i, n)
+        except Exception:  # noqa: BLE001  a rate reading a tracker or the time
+            v = None
+        out.append(float(v) if isinstance(v, Real) and not isinstance(v, bool) else None)
+    return out
+
+
+def _all_one(r) -> bool:
+    """Whether every pair of `r`'s morph ends at alpha 1 (where Manim copies the aligned
+    target's points and style exactly)."""
+    return all(a == 1.0 for a in _alphas(r, _count(r)))
 
 
 def _owner_node(node):
@@ -478,22 +507,70 @@ def _owner_node(node):
     return p
 
 
-def _values(compiler, r, node, held: bool) -> dict | None:
-    """`prop -> components` of the drawn properties of `node` when `r` begins: the paint, and
-    every property a clip writes; None for a value the build cannot read there."""
+_PLACE = ("translation", "rotation", "angle", "scale", "stroke_scale", "trim_start", "trim_end", "dash_offset")
+
+
+def _unlike(compiler, r, a, b, held: bool):
+    """Whether the aligned members `a` and `b` are drawn otherwise when `r` begins, by their
+    values: the paint and the placement, and every property a clip writes on either node,
+    each read on both (a node no clip writes it on gives its base), at the check as the clips
+    leave it (`Compiler.held`), at the plan as made; and the paint each keeps in Python.
+    True or False; else `(prop, handle, other)` for the first value this build cannot read
+    there: not a number (`other` None), or a property `other`'s node has none of."""
     from .transform import _clipped
 
-    names = list(_DRAW) + [p for p in _clipped(node) if p not in _DRAW and p not in _NOT_DRAWN]
-    out = {}
-    for p in names:
-        if not hasattr(type(node), p):
+    na, nb = a.node, b.node
+    at = r.__dict__.get("_held_at") or r
+    unlike = _kept_paint(a) != _kept_paint(b)
+    for p in dict.fromkeys([*_DRAW, *_PLACE, *_clipped(na), *_clipped(nb)]):
+        has = hasattr(type(na), p), hasattr(type(nb), p)
+        if p in _NOT_DRAWN or has == (False, False):
             continue
-        if held:
-            got = compiler.held(node, p, at=r.__dict__.get("_held_at") or r)
-        else:
-            got = _numbers(node.base(p))
-        out[p] = got
-    return out
+        if has != (True, True):
+            return (p, a, b) if has[0] else (p, b, a)
+        x, y = ((compiler.held(n, p, at=at) if held else _numbers(n.base(p))) for n in (na, nb))
+        if x is None or y is None:
+            return p, a if x is None else b, None
+        unlike = unlike or x != y
+    return unlike
+
+
+def _unread(u, when: str) -> str:
+    """The words for `_unlike`'s unread value `u`, `when` after a value not a number."""
+    p, who, other = u
+    if other is not None:
+        return f"the {p} of {_handle(who)}, which {_handle(other)} has none of"
+    return f"the {p} of {_handle(who)}{when}"
+
+
+def _owned(a, b) -> _Why | None:
+    """Why not, where `a` or `b` is drawn inside an owner with a node of its own."""
+    for e in (a, b):
+        owner = _owner_node(e.node)
+        if owner is not None:
+            return _Why(False, f"{_handle(e)} is drawn inside {owner.type_name}, an owner with a node of its own, "
+                        "whose place this build does not compare")
+    return None
+
+
+def _points(a, b):
+    """`(points of a, points of b)` as numbers, else why not."""
+    import numpy as np
+
+    try:
+        pa, pb = np.asarray(a.points), np.asarray(b.points)
+    except Exception:  # noqa: BLE001  a value the compile cannot read now (a layout, a provider)
+        return _Why(False, f"the points of {_handle(a)} or {_handle(b)}")
+    if pa.dtype == object or pb.dtype == object:
+        return _Why(False, f"the points of {_handle(a)} or {_handle(b)}")
+    return pa, pb
+
+
+def _reached(s, h, pairs) -> list:
+    """`(index, source end, target end)` of every aligned pair whose source member the use's
+    handle `h` reaches: every pair where `h` holds the source, else each of a member `h` holds."""
+    reached = _family_ids(s) if id(_real(s)) in _family_ids(h) else _family_ids(h)
+    return [(i, a, b) for i, (a, b) in enumerate(pairs) if a.handle is not None and id(a.handle) in reached]
 
 
 def _identity(compiler, r, h, *, held: bool, use=None) -> _Why | None:
@@ -526,55 +603,40 @@ def _identity(compiler, r, h, *, held: bool, use=None) -> _Why | None:
     if shape == "pad":
         return _Why(True)
     pairs = r._families()
-    reached = _family_ids(s) if id(_real(s)) in _family_ids(h) else _family_ids(h)
+    alphas = _alphas(r, len(pairs))
     touched = held or _touched_before(compiler, r, s) is not None or _touched_before(compiler, r, t) is not None
-    alpha = _terminal(r)
-    same = True
-    for a, b in pairs:
-        if a.handle is None or id(a.handle) not in reached:
-            continue
+    unlike = []  # the terminal alpha of each pair reached whose two ends are drawn otherwise
+    for i, a, b in _reached(s, h, pairs):
         if a.faded or a.point or b.handle is None or b.faded or b.point:
             return _Why(True)
-        for e in (a.handle, b.handle):
-            owner = _owner_node(e.node)
-            if owner is not None:
-                return _Why(False, f"{_handle(e)} is drawn inside {owner.type_name}, an owner with a node of its own, "
-                            "whose place this build does not compare")
-        try:
-            pa, pb = np.asarray(a.handle.points), np.asarray(b.handle.points)
-        except Exception:  # noqa: BLE001  a value the compile cannot read now (a layout, a provider)
-            return _Why(False, f"the points of {_handle(a.handle)} or {_handle(b.handle)}")
-        if pa.dtype == object or pb.dtype == object:
-            return _Why(False, f"the points of {_handle(a.handle)} or {_handle(b.handle)}")
-        if alpha == 0.0:  # Manim's morph ends where it began: its source stays, unless its points are subdivided
+        why = _owned(a.handle, b.handle)
+        got = why or _points(a.handle, b.handle)
+        if isinstance(got, _Why):
+            return got
+        pa, pb = got
+        if alphas[i] == 0.0:  # Manim's morph leaves this member where it began, unless its points are subdivided
             if len(pa) < len(pb):
                 return _Why(False, f"Manim's alignment adds curves to {_handle(a.handle)} (its pair has more), which "
                             "a later morph of it reads")
             continue
         if pa.shape != pb.shape or not np.array_equal(pa, pb):
-            same = False
+            unlike.append(alphas[i])
             continue
-        va, vb = _values(compiler, r, a.handle.node, held), _values(compiler, r, b.handle.node, held)
-        for p in dict.fromkeys([*va, *vb]):
-            x, y = va.get(p), vb.get(p)
-            if x is None and p in va or y is None and p in vb:
-                if held:
-                    who = a.handle if x is None and p in va else b.handle
-                    return _Why(False, f"the {p} of {_handle(who)} when that play begins (an expression, a spring, "
-                                "or a clip the timeline does not order against it)")
-                who = a.handle if x is None and p in va else b.handle
-                if touched:
-                    return None
-                return _Why(False, f"the {p} of {_handle(who)}, which is not a number this build knows")
-            if x is not None and y is not None and x != y:
-                same = False
-        if _kept_paint(a.handle) != _kept_paint(b.handle):
-            same = False
-    if alpha == 0.0 or same:
+        u = _unlike(compiler, r, a.handle, b.handle, held)
+        if isinstance(u, tuple):
+            if held:
+                return _Why(False, _unread(u, " when that play begins (an expression, a spring, or a clip the "
+                                              "timeline does not order against it)"))
+            if touched:
+                return None  # the check reads the values the clips leave
+            return _Why(False, _unread(u, ", which is not a number this build knows"))
+        if u:
+            unlike.append(alphas[i])
+    if not unlike:
         return None
     if touched and not held:
         return None  # the check reads the values the clips leave
-    if alpha is None:
+    if None in unlike:
         return _Why(False, f"where Manim's morph leaves its source: the rate function of {_item(r)} at its end is not "
                     "a number this build knows")
     return _Why(True)
@@ -602,35 +664,36 @@ def _touched_before(compiler, r, h):
 
 
 # -- on the lists after the clean-up ----------------------------------------------------------
-def _listed_after(compiler, r, play):
-    """`(handle, entry)` of `r`'s source, or a member of it, on Manim's lists after `play`'s
-    clean-up (`entry` the words naming how), as the scene-list model plays the timeline;
-    `(handle, None)` where the model cannot say (it stopped first, or runs only with the
-    solve) and something put that handle on the lists apart from the source before."""
+def _listed_after(compiler, r, play) -> list:
+    """`(handle, entry)` of `r`'s source and of every member of it on Manim's lists after
+    `play`'s clean-up (`entry` the words naming how), as the scene-list model plays the
+    timeline; `(handle, None)` where the model cannot say (it stopped first, or runs only with
+    the solve) and something put that handle on the lists apart from the source before."""
     from palladion.timeline import listpresence as LP
 
     s = r.mobject
-    family = _family_list(s)
     known = compiler.__dict__.get("_declaration_begun") and compiler.model_reached(play, "end")
-    for m in family:
+    out = []
+    for m in _family_list(s):
         if not known:
             if _apart(compiler, r, m):
-                return [(m, None)]
+                out.append((m, None))
             continue
-        lists = compiler.on_lists(m)
-        for span in lists.spans:
+        for span in compiler.on_lists(m).spans:
             if not _by_end(compiler, play, span.on):
                 continue
             off = span.off
             if off is LP.STOPPED:
                 if _apart(compiler, r, m):
-                    return [(m, None)]
+                    out.append((m, None))
+                    break
                 continue
             if off is not None and (off.item is play and off.at == "end" or not compiler.before(play, off.item)):
                 continue
-            how = "listed twice (the foreground too)" if m is s else "on the lists on its own or in another group"
-            return [(m, how)]
-    return []
+            out.append((m, "listed twice (the foreground too)" if m is s else
+                        "on the lists on its own or in another group"))
+            break
+    return out
 
 
 def _by_end(compiler, play, edge) -> bool:
@@ -782,10 +845,10 @@ def _cannot(why: _Why | None) -> str:
 
 def _copy_stands(compiler, r) -> bool:
     """Whether a copy of `r`'s target made before the timeline draws what Manim leaves of
-    the source: the terminal alpha is 1 (Manim's `interpolate` there copies the aligned
-    target's points and style exactly, and the padding its alignment adds is faded), neither
-    end was aligned before, and nothing changes the target before the play."""
-    return (_terminal(r) == 1.0 and _aligned_before(compiler, r) is None
+    the source: the terminal alpha of every pair is 1 (Manim's `interpolate` there copies the
+    aligned target's points and style exactly, and the padding its alignment adds is faded),
+    neither end was aligned before, and nothing changes the target before the play."""
+    return (_all_one(r) and _aligned_before(compiler, r) is None
             and _touched_before(compiler, r, r.target_mobject) is None)
 
 
