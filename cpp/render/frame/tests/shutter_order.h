@@ -275,7 +275,8 @@ void poison_replay(Instance copy, const Plan& plan, Instance prior, Id cut, Id s
   FAIL() << "no later edge write";
 }
 
-void replay(const Instance& in, const InstanceContext& ctx, bool screen_cycle, bool scene_cycle) {
+void replay(const Instance& in, const InstanceContext& ctx, bool screen_cycle, bool scene_cycle,
+            const std::function<void(const Instance&)>& check = {}) {
   const auto& unit = in.units.at(0);
   const auto& plan = *ctx.plan;
   for (Id k : {0u, 3u, 7u}) {
@@ -301,6 +302,7 @@ void replay(const Instance& in, const InstanceContext& ctx, bool screen_cycle, b
     ASSERT_TRUE(verify(*again.instance, plan, screen_cycle, scene_cycle, c, &in, j->segment));
     if (!screen_cycle && !scene_cycle && k == 3)
       poison_replay(*again.instance, plan, in, j->segment, source);
+    if (check) ASSERT_NO_FATAL_FAILURE(check(*again.instance));
     EXPECT_EQ(c.screen, screen_cycle ? 1u : 8u);
     EXPECT_EQ(c.scene, scene_cycle ? 5u : 40u);
     EXPECT_EQ(c.carried_scene + 5 * u.judged.size(), 40u);

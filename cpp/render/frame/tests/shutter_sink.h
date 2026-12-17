@@ -21,7 +21,16 @@ void add(Registry& r, gpu::DeviceClass cls, bool video) {
   if (video) out.exec.outputs = [](const SizeContext& c) {
     return std::vector<std::vector<uint64_t>>{{uint64_t(c.width) * c.height * 3 / 2}};
   };
-  out.exec.regional = true;
+  // The terminal owns its cuts. A video unit is one pair of luma
+  // rows and its chroma row, never half a 2x2 block.
+  out.exec.sizes = [video](const SizeContext& c) {
+    Sizes s;
+    const unsigned stride = video ? 2 : 1;
+    if (video && ((c.width | c.height) & 1u)) s.error = "even raster required for packed 4:2:0";
+    s.counts = {{"stripes", c.height / stride, 1},
+                {"pixels", uint64_t(c.width) * c.height, uint64_t(c.width) * stride}};
+    return s;
+  };
   out.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment part;
     PassTemplate pass;
@@ -30,7 +39,8 @@ void add(Registry& r, gpu::DeviceClass cls, bool video) {
     // from view3d/tests/pixels.cpp. Not a calibrated output estimate.
     pass.cost.emplace();
     pass.cost->fixed_ps = 6'500'000;
-    pass.cost->counts.emplace_back(std::string(kTexels), 1000);
+    pass.cut = CutAxis{"stripes", 1, std::nullopt};
+    pass.cost->counts.emplace_back("pixels", 1000);
     pass.uses.push_back({SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute});
     pass.uses.push_back({SlotRef::output(), gpu::Access::Write, gpu::kStageCompute});
     part.passes.push_back(pass);
@@ -83,6 +93,7 @@ void covered(const Instance& in, const Plan& plan, bool video, bool cache, bool 
     ASSERT_EQ(hi % stride, 0u) << "2x2 chroma straddles exclusive boundary " << hi;
     ASSERT_EQ(ready, 2160u);
     ASSERT_EQ(dst.access, lo ? gpu::Access::ReadWrite : gpu::Access::Write);
+    ASSERT_TRUE(pass.estimated);
     if (bounded) ASSERT_LE(pass.estimate_ps, 8'000'000'000ull);
     rows[pair] = hi;
     ++roots[pair];
@@ -119,6 +130,10 @@ void placement(InstanceContext c, const scene::FrameDescription& desc, bool scre
   ASSERT_TRUE(shutter_order::verify(*made.instance, *c.plan, screen, scene, seen));
   EXPECT_EQ(seen.screen, screen ? 1u : 8u);
   EXPECT_EQ(seen.scene, scene ? 5u : 40u);
+  if (screen && scene) {
+    const auto check = [&](const Instance& again) { covered(again, *c.plan, video, cache, bounded); };
+    ASSERT_NO_FATAL_FAILURE(shutter_order::replay(*made.instance, c, screen, scene, check));
+  }
   const auto& q = unit.reservation;
   std::cout << gpu::className(d.deviceClass()) << " terminal ink=" << screen << " view=" << scene
             << " video=" << video << " cache=" << cache << " ids=" << ids << " folds=" << seen.folds
