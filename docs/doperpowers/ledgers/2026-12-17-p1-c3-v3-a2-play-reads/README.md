@@ -44,6 +44,9 @@ parent, VGroups included.
   `run5-playreads.jsonl` keeps, per form, the first refused read, the counts by site, and
   the first judged read; for option 1, the count of its answers judged and any judged wrong.
   `run5-summary.txt` and `run5-exposure.json` were made from the full record on the host.
+- `start-playreads6.sh`, `pick-opt1-refused.json`, `run6-*`: run 6, option 1 with
+  TransformFromCopy beside others, over the scenes run 5's option 1 refused a read in. The
+  record is slimmed as run 5's. `score.py` reads the forms from the record.
 - `run2-playreads.jsonl`, `run2-summary.txt`: the run before the ordered co-write rows
   (7 newly refused, all right-read). It is kept because the rows were added for its cases.
 
@@ -151,3 +154,69 @@ parent, VGroups included.
        CE's `next_to` reads boundary points where the SDK's reads the box): 1.
      - AddTextLetterByLetter, which has no SDK class: 1.
    - Each scene with its file is in `run5-exposure.json` (`opt1.exposure`, less `opt1.owed`).
+6. **Run 6 (option 1 with TransformFromCopy, `opt1t`)**, 00:59:31–01:15:04Z on 2026-12-17,
+   SDK rule at b012d9c02 (C3's class 1). It covers the 225 scenes in 139 units where run 5's
+   option 1 refused a read; elsewhere option 1 already answers, and `opt1t` answers more.
+   - It scores `cut`, `opt1` and `opt1t`, and judges `opt1t`'s answers where the cut refuses.
+   - **Runs 5 and 6 are not like for like.** Run 5's committed exposure counts (and run 4's)
+     include the release's reads nested inside an author's read; run 6's do not. In runs 4
+     and 5, `_wrap` released its busy count before making the read itself, so a read such as
+     `get_points_defining_boundary` inside `get_center`, which the SDK never makes, counted as
+     the scene's. The docstring excludes those. A launch at 00:58:28Z stopped at its planted
+     gate on this.
+   - Effect on runs 4 and 5: 11 of their 12 cut wrong-read scenes (the TransformFromCopy
+     ones) read right on their first refused read. Their wrong reads were nested. All 11 stay
+     refused, by checker or author-call reads.
+   - This directory's `playreads.py`, `score.py`, `drive-playreads.py`, `start-playreads6.sh`
+     and `pick-opt1-refused.json` are byte-identical to the host's copies (sha256). The CE
+     record then held 95 rows; `together_off_list` was re-recorded afterwards with a
+     ReplacementTransform, which changes no `opt1t` decision the run scored.
+   - Totals: 225 of 225 recorded, 0 errors, planted 14/14.
+   - Exposure: cut 107 scenes in 84 files (owed 8, right 99); opt1 45 in 38 (owed 11, right
+     34); **opt1t 29 in 26 (owed 11, right 18)**.
+   - `opt1t`'s answers where the cut refuses: 3,630 judged in 217 scenes, **0 wrong**.
+   - CE row `tfc_then_next_to` settles class 6's suspected over-count: Manim's `next_to` of a
+     TransformFromCopy's target lands where its box puts it, so the SDK's box read is right.
+     Class 6 now holds reads of the target's points or a `copy`, where Manim's points are
+     aligned to the source's (another count, the same shape).
+   - `opt1t`'s exposure by class (`run6-exposure.json`, `table`). A scene counts in each class
+     its judged scene reads fall in; main-wrong means one of them is wrong. C3's rulings of
+     2026-12-17 are in the last column.
+
+     | Class | Main-wrong | Main-right | C3's ruling |
+     |---|---|---|---|
+     | 2, ReplacementTransform or FadeTransform beside others | 2 [2 files] | 7 [7] | refused until BX; BX rows |
+     | 3, an animation with an object operand in a play of several | 1 [1] | 3 [3] | the same |
+     | 4, MoveAlongPath beside others | 0 | 1 [1] | main's behaviour, on a CE row; a BX row |
+     | 5, a read of state an earlier play left unknown | 1 [1] | 4 [3] | refused until BX; BX rows |
+     | 6, a TransformFromCopy target's points or copy | 7 [6] | 2 [2] | the same |
+     | 7, AddTextLetterByLetter (no SDK class) | 0 | 1 [1] | nothing to admit; a BX row |
+
+   - Classes 2, 3, 5 and 6 together: 16 distinct right-read scenes [22 copies] in 14 files
+     and 11 distinct wrong-read scenes [13] in 10 files, none in both, all inside exact's 793.
+   - The 5 wrong-read scenes: 4 in class 6, and 1 in a shared-object play of several (ranal
+     u1c01 S12_Payoff, a checker read after its two paint writers, refused).
+   - **Inside the 589 [783], an upper bound on SDK builds** (V10's census-all "builds today"
+     list `s589.jsonl`, sha256 1f499979a45d8046885c…: exact's 793 [1,032] passes less item 5's
+     run-time mirror refusals and V5's lag PR): classes 2, 3, 5 and 6 refuse **7 right-read
+     scenes [11 copies] in 7 files** (the regression) and catch **4 wrong-read scenes [4] in 4
+     files** (the silent frames removed). The 11 are acceptance rows for the
+     boundary-execution design (BX):
+
+     | Scene (video, file, scene) | Class | Row |
+     |---|---|---|
+     | amc10-u3c03-overcounting, repair/scenes.py, S19_VanDerange | 3 | given back by BX |
+     | amc10-u4c02-step-by-step, scenes.py, S02_Journey | 5 | given back by BX |
+     | apchem-u4c01-evidence-equations-particulate, repair/scenes.py, S10_Choose | 3 | given back by BX |
+     | calcab-u6c03-ftc-accumulation, scenes.py, S07_Apply | 5 | given back by BX |
+     | local-lucmp2-u1c03-lu, S03_TangledE.py, S03_TangledE | 2 | given back by BX |
+     | scratch-kube23-assembled, S07_StableName.py, S07_StableName | 3 | given back by BX |
+     | scratch-kube23-assembled, S19_Namespaces.py, S19_Namespaces | 2 | given back by BX |
+     | ap1-u4c02-momentum-conservation-collisions, scenes.py, S02_ThirdLawPair | 6 | main-wrong, removed |
+     | ap1-u5c01-rotational-kinematics, scenes.py, S08b_TheAnswer | 6 | main-wrong, removed |
+     | ap2-u9c01-kinetic-theory-ideal-gas, scenes.py, S10_Moles | 6 | main-wrong, removed |
+     | regress-g2-w7-eval933-ctvinm, scene.py, S07_MeltCheck | 2 | main-wrong, removed |
+
+   - Not yet pinned: class 4's CE row (MoveAlongPath beside another animation, answered as
+     main does) and its test. Class 7 has nothing to admit: AddTextLetterByLetter has no SDK
+     class.

@@ -17,7 +17,8 @@ play, its updaters and the release's own reads inside a read) is judged by both:
   mark may leave a kind of read answered (`_category`: paint, box, points). `opt1`, the same but a play of several
   that stand apart (`ScriptState._apart`, C3's ruling of 2026-12-17: each on the list of classes proved beside
   others at a proved end, no edit reading another object, no two touching a shared object) answers leaf by leaf.
-  `opt1`'s answers are mirrored too, on shadows of its own (`nshadow`: made when an edit first reaches an object, with
+  `opt1t` (run 6) is `opt1` with TransformFromCopy beside others at its partial end, its source counted with its
+  target. `opt1t`'s answers are mirrored too (run 5: `opt1`'s), on shadows of its own (`nshadow`: made when an edit first reaches an object, with
   its outermost owner's family, members keeping the state they had), so a read `opt1` answers where `cut` refuses is
   compared with the release's value.
 
@@ -169,14 +170,15 @@ def _wrap(name, fn):
         st = CURRENT[0]
         if st is None or st.busy or st.in_play or st.closed or not st.plays:
             return fn(self, *a, **k)
-        st.busy += 1
+        st.busy += 1  # held through the read itself too: the release's own reads inside it are not the scene's
         try:
-            st.read(self, name, fn, a, k, _caller_is_author(2), _site(2))
-        except Exception as e:  # noqa: BLE001 - the instrument's own fault is recorded, never the scene's
-            st.faults.append(f"{name}: {type(e).__name__}: {e}"[:300])
+            try:
+                st.read(self, name, fn, a, k, _caller_is_author(2), _site(2))
+            except Exception as e:  # noqa: BLE001 - the instrument's own fault is recorded, never the scene's
+                st.faults.append(f"{name}: {type(e).__name__}: {e}"[:300])
+            return fn(self, *a, **k)
         finally:
             st.busy -= 1
-        return fn(self, *a, **k)
 
     read._playreads = True
     return read
@@ -324,7 +326,7 @@ COVERED = {"FadeToColor": (0.0, 1.0), "ScaleInPlace": (1.0,)}  # the rest of REC
 BESIDE = {"_MethodAnimation", "Rotate", "Rotating", "FadeToColor", "ScaleInPlace", "Indicate", "GrowFromPoint",
           "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing", "FadeIn", "FadeOut", "Create", "Write",
           "DrawBorderThenFill", "Wiggle", "ApplyWave", "ShowPassingFlash"}
-RULES = ("cut", "opt1")
+RULES = ("cut", "opt1", "opt1t")  # opt1t: option 1 with TransformFromCopy beside others (C3's class 1, run 6)
 
 
 def new_decide(a, end):
@@ -651,14 +653,16 @@ class State:
         self.frozen = {}
         self.nfrozen = {}
 
-    def _apart(self, acting):
-        """`script_state._apart`: why a play of several is not answered leaf by leaf, or None."""
+    def _apart(self, acting, copies=False):
+        """`script_state._apart`: why a play of several is not answered leaf by leaf, or None. `copies`: with
+        TransformFromCopy beside others (its source, Manim's `target_mobject`, counted with its target)."""
         seen = []
         for a, d in acting:
             n = _cname(a)
-            if n not in BESIDE:
+            tfc = copies and n == "TransformFromCopy"
+            if n not in BESIDE and not tfc:
                 return f"{n} not beside others"
-            if d[0] not in ("noop", "edit"):
+            if d[0] not in ("noop", "edit") and not (tfc and d[0] == "partial"):
                 return f"{n} end not proved"
             if d[0] == "edit" and d[1]:
                 return f"{n} reads another object"
@@ -666,6 +670,9 @@ class State:
             if h is None:
                 return f"{n} has no subject"
             fam, above = self.own(h), {id(x) for x in self.owners(h)}
+            if tfc:
+                src = a.target_mobject
+                fam, above = fam | self.own(src), above | {id(x) for x in self.owners(src)}
             for other, f2, a2 in seen:
                 if fam & f2 or fam & a2 or f2 & above:
                     return f"{n} and {other} share an object"
@@ -676,7 +683,8 @@ class State:
         acting = [(a, d) for a, d in leaves if _cname(a) not in NON_WRITERS]
         base = {"play_at": getattr(self, "play_at", None), "leaves": getattr(self, "play_leaves", None)}
         if len(acting) > 1:
-            reason = self._apart(acting) if rule == "opt1" else "several animations in one play"
+            reason = ("several animations in one play" if rule == "cut" else
+                      self._apart(acting, copies=rule == "opt1t"))
             if reason is not None:
                 for a, d in acting:
                     h = getattr(a, "mobject", None)
@@ -714,11 +722,11 @@ class State:
                 why["why"] = bad
                 self.mark_new(rule, h, why)
                 continue
-            if rule == "opt1":
+            if rule == "opt1t":
                 try:
                     self._replay_new(a, d, h)
                 except Exception as e:  # noqa: BLE001 - a replay the mirror cannot make: unknown to opt1
-                    why["why"] = f"opt1 replay {type(e).__name__}"
+                    why["why"] = f"opt1t replay {type(e).__name__}"
                     self.mark_new(rule, h, why)
                     continue
             if d[0] == "replace":  # the SDK's `_replaced`: members and owners unknown, the source's points
@@ -826,7 +834,7 @@ class State:
                     judged = self._judge(fn, h, a, k, self.view, self._old_arg)
                 self.newly[r].append(dict(judged, read=name, obj=_cname(h), at=at, site=where, why=marks[r],
                                           play=self.plays))
-        if marks["cut"] is not None and marks["opt1"] is None:
+        if marks["cut"] is not None and marks["opt1t"] is None:
             c = self.answer_counts
             c[kind] = c.get(kind, 0) + 1
             if c[kind] <= self.CAP:
@@ -972,7 +980,7 @@ def run_scene(cls, name):
     return {"t": "playreads", "scene": name, "error": err, "plays": st.plays, "reads": st.reads,
             "old_refused": st.first_old, "faults": st.faults[:10],
             "rules": {r: {"refused": st.first[r], "newly": st.newly[r], "counts": st.counts[r]} for r in RULES},
-            "opt1_answers": st.answers, "opt1_answer_counts": st.answer_counts}
+            "opt1_answers": st.answers, "opt1_answer_counts": st.answer_counts, "answers_form": "opt1t"}
 
 
 # -- planted validation scenes -----------------------------------------------------------------------------------
@@ -1074,6 +1082,14 @@ class PlantedNested(M.Scene):  # expected: both forms refuse, wrong read (the fa
         a.get_center()
 
 
+class PlantedTfcBeside(M.Scene):  # expected: cut and opt1 refuse, right read; opt1t answers the target's box
+    def construct(self):
+        a, b, c = M.Square(), M.Circle().shift(3 * M.LEFT), M.Triangle().shift(2 * M.DOWN)
+        self.add(a, b, c)
+        self.play(M.TransformFromCopy(a, b), M.FadeIn(c))
+        b.get_center()
+
+
 class PlantedOwnerAfter(M.Scene):  # expected: cut refuses, wrong read (old shadows stale); opt1 answers, right
     def construct(self):
         a, b = M.Square(), M.Circle().shift(3 * M.LEFT)
@@ -1084,13 +1100,14 @@ class PlantedOwnerAfter(M.Scene):  # expected: cut refuses, wrong read (old shad
         a.get_center()
 
 
-# per form: (cut, opt1)
-PLANTED = {"PlantedWrong": ("wrong", "wrong"), "PlantedRight": ("right", "right"), "PlantedFamily": ("wrong", "wrong"),
-           "PlantedOperand": ("wrong", "wrong"), "PlantedProved": ("answered", "answered"),
-           "PlantedCovered": ("answered", "answered"), "PlantedComposed": ("answered", "answered"),
-           "PlantedSuccession": ("right", "right"), "PlantedLagged": ("wrong", "wrong"),
-           "PlantedSeveral": ("right", "answered"), "PlantedApartOperand": ("right", "right"),
-           "PlantedNested": ("wrong", "wrong"), "PlantedOwnerAfter": ("wrong", "answered")}
+# per form: (cut, opt1, opt1t)
+PLANTED = {"PlantedWrong": ("wrong",) * 3, "PlantedRight": ("right",) * 3, "PlantedFamily": ("wrong",) * 3,
+           "PlantedOperand": ("wrong",) * 3, "PlantedProved": ("answered",) * 3,
+           "PlantedCovered": ("answered",) * 3, "PlantedComposed": ("answered",) * 3,
+           "PlantedSuccession": ("right",) * 3, "PlantedLagged": ("wrong",) * 3,
+           "PlantedSeveral": ("right", "answered", "answered"), "PlantedApartOperand": ("right",) * 3,
+           "PlantedNested": ("wrong",) * 3, "PlantedOwnerAfter": ("wrong", "answered", "answered"),
+           "PlantedTfcBeside": ("right", "right", "answered")}
 
 
 def verdict(rec, rule):
