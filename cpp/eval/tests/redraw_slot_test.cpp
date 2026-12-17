@@ -702,7 +702,7 @@ void eval_row(std::uint32_t alternates, std::uint32_t points, std::uint32_t fram
 }
 
 TEST(RedrawSlotPerf, DISABLED_TenThousandAlternatesChangingEveryFrame) {
-  // The 10,000-alternate fixture (64-point polygons), and a pool at S14_Payoff's scale (10,000 x 1,100
+  // The 10,000-alternate fixture (64-point polygons), and a pool at the largest owner scene's scale (10,000 x 1,100
   // points, about 177 MB of PathData), each uncapped and at the default cap (64 MiB), a Choice that walks
   // every alternate in order and one that revisits eight.
   eval_row(0, 64, 10'000, 0, SIZE_MAX);
@@ -769,7 +769,7 @@ void scan_row(std::uint32_t alternates, std::uint32_t points) {
 
 TEST(RedrawSlotPerf, DISABLED_TheValidationScanAtEachBoundary) {
   scan_row(10'000, 64);     // the 10,000-alternate fixture
-  scan_row(10'000, 1'100);  // about 177 MB of PathData: the largest owner scene's pool (S14_Payoff's fit)
+  scan_row(10'000, 1'100);  // about 177 MB of PathData: the largest owner scene's pool (the fingerprint run's fit)
 }
 
 }  // namespace
