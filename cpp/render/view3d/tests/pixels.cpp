@@ -384,13 +384,14 @@ struct Cycle {
   U fail = UINT32_MAX;  // force just this view's node overflow
   LocalCapacityTable* history = nullptr;  // instead, start cold and learn across frames
   std::array<A, 6>* previous = nullptr;
-  U position = UINT32_MAX;  // finite only in the first-encounter comparison
+  U position = UINT32_MAX;  // finite when collecting the per-step reports
   U horizon = 1;
   bool capacity_only = false;
   bool compare_policy = false, candidate = false;
   bool early_test = false, requested = false;
   bool capture_large = false;
   U group_limit = 0;
+  bool opaque_edges = false;
 };
 
 A node_capacity(const Work& w) {
@@ -406,6 +407,18 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
   for (const auto& j : inst.units.front().judged) {
     const auto& w = inst.works[j.work];
     const U step = w.nodes.front()->params[2].u;
+    if (cycle.opaque_edges) {
+      // Trace only: each vertical edge covers 112 split pixels.
+      // Use the actual output extent so a stale retry still overflows.
+      const U capacity = U(w.sizes.output_bytes.at(0).at(4) / 4);
+      const U used = std::min(capacity, 2u * 112 * 16);
+      std::array<U, 26> report{0, U(8 * node_capacity(w)), 0, 0, used, capacity, 2 * 112 * 16 - used};
+      for (U i = 0; i < 4; ++i) report[11 + 4 * i] = U(2 * w.sizes.counts.at(i).total);
+      auto b = trace.bytes(rec, j.readbacks.at(0));
+      ASSERT_EQ(b.size(), sizeof report);
+      std::memcpy(b.data(), report.data(), b.size());
+      continue;
+    }
     const bool prefix = cycle.position != UINT32_MAX && step == 0;
     if (!prefix && step != (cycle.history ? 3 : cycle.fail)) continue;
     const U nodes = U(node_capacity(w)), need = cycle.history ? count + 100 : 101;
@@ -1080,7 +1093,7 @@ void check_opaque(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   for (bool recycle : {false, true}) {
     SCOPED_TRACE(recycle);
     LocalCapacityTable history;
-    Cycle c{.enabled = recycle, .requested = true};
+    Cycle c{.enabled = recycle, .position = 0, .requested = true, .opaque_edges = true};
     Result control, tight, learned;
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, full, resources, cache, shapes, {}, control,
                                       Fold::Whole, Arithmetic::Pinned, false, false, c));
