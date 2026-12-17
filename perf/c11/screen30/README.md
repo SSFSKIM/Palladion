@@ -1,5 +1,9 @@
 # Does a short 60 Hz result predict a longer 30 Hz revision?
 
+These four shots are the **original** screen, before the Text change.
+The [Noto Serif repeat](noto/README.md) has its own package identities,
+forecast and observations. Do not pool the repeats as new scenes.
+
 **Length picked the faster two-file policy on all four shots, but its
 mean absolute relative time error was 61.1%.** Always redrawing would
 have made the same choices. [Full screen and limits](#what-transferred).
