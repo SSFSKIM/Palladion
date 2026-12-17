@@ -93,7 +93,7 @@ def _built() -> dict:
 
 def test_the_default_wire_is_the_models_arms_wire_in_every_case(built) -> None:
     wires = [w for w in built.values() if w is not None]
-    assert len(wires) >= 398  # 398 cases build since the clean-up refusal's (a)-and-(b) cut (C3 V3)
+    assert len(wires) >= 390  # 390 cases build since the clean-up refusal's (a)-and-(b) cut over every group (C3 V3)
     assert [n for n, w in built.items() if w is not None and w[1] != w[2]] == []
 
 
@@ -573,6 +573,37 @@ def test_a_remover_in_a_succession_inside_a_group_is_refused_with_rule_text(pld_
     assert pld_ir.build(s).returncode == 0
     s.timeline = TL.Sequential(P.AnimationGroup(P.Succession(P.FadeOut(b), TL.Wait(1)), P.Add(b, run_time=2)))
     _refused_at_clean_up(s, "Circle", "AnimationGroup")
+
+
+@pytest.mark.parametrize("group", ["AnimationGroup", "LaggedStart"])
+def test_a_remover_ending_before_a_group_without_a_succession_is_refused(pld_ir, group) -> None:
+    """C3's condition 2, recorded on palladion-cpu (the pinned release, 30 fps): a FadeOut of
+    1 s beside a member of 3 s writing `b`, then Add(b). The release keeps `b` in the play
+    as the FadeOut leaves it until the clean-up, so the later writer draws it (the shift,
+    whole) from frame 30 to the play's end, and the clean-up's `interpolate(0)` puts it back
+    where it began, as the Add shows it; the base drew it faded from frame 30 and shifted
+    after the Add. So a group with no Succession is held to the same condition: refused,
+    the FadeOut played after the play, which builds. The LaggedStart form (lag_ratio 0.25)
+    is the same."""
+    s, a, b, c = _three()
+    G = getattr(P, group)
+    kw = {"lag_ratio": 0.25} if group == "LaggedStart" else {}
+    s.timeline = TL.Sequential(G(P.FadeOut(b, run_time=1), b.animate(run_time=3).shift(P.UP), **kw), P.Add(b),
+                               TL.Wait(1))
+    msg = _refused_at_clean_up(s, "Circle", group)
+    assert "take it out of the " in msg
+    s.timeline = TL.Sequential(G(b.animate(run_time=3).shift(P.UP), **kw), P.FadeOut(b, run_time=1), P.Add(b),
+                               TL.Wait(1))
+    assert pld_ir.build(s).returncode == 0
+
+
+def test_a_later_lagged_member_playing_a_removers_object_is_refused() -> None:
+    """`LaggedStart(FadeOut(b), Indicate(b), lag_ratio=1)`, recorded on palladion-cpu: the
+    release draws `b` whole through the Indicate (frames 30 to 59), the FadeOut's object
+    kept in the play, where the base drew nothing: refused, as in a Succession."""
+    s, a, b, c = _three()
+    s.timeline = TL.Sequential(P.LaggedStart(P.FadeOut(b), P.Indicate(b), lag_ratio=1), P.Add(b), TL.Wait(1))
+    _refused_at_clean_up(s, "Circle", "LaggedStart")
 
 
 def test_a_remover_before_a_morph_of_its_object_is_refused() -> None:

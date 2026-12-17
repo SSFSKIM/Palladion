@@ -2760,12 +2760,14 @@ class Compiler(PresenceMixin):
         return removed
 
     def _check_clean_ups(self) -> None:
-        """Refuses, by name, a remover with a `Succession` between it and the outermost group
-        whose Manim clean-up restores its object and which ends before that group does (C3's
-        (a)∧(b) ruling). Manim finishes a Succession's member at its hand-off and runs every
-        member's `clean_up_from_scene` only when the play ends (`AnimationGroup.clean_up_from_scene`):
-        until then the object stays in the play as the remover leaves it, and a later member
-        draws it from there; this build restores it and takes it off at the remover's own end.
+        """Refuses, by name, a remover inside a group (`AnimationGroup`, `LaggedStart`,
+        `Succession`) whose Manim clean-up restores its object and which ends before the
+        outermost group does (C3's (a)∧(b) ruling, and its condition 2: the same predicate
+        for any enclosing group). Manim finishes a group's member at its end (a Succession's
+        at its hand-off) and runs every member's `clean_up_from_scene` only when the play ends
+        (`AnimationGroup.clean_up_from_scene`): until then the object stays in the play as the
+        remover leaves it, and a later writer of it draws from there; this build restores it
+        and takes it off at the remover's own end.
         Refused where both hold: (a) the remover's class restores at clean-up
         (`restores.restores`: a closed list by class identity, a class on none taken as
         restoring); (b) its end frame is earlier than the outermost group's (`solved_frame` on
@@ -2773,9 +2775,9 @@ class Compiler(PresenceMixin):
         has no gap, and a frame that does not answer counts as a gap). Nothing is evaluated and
         nothing is matched by subject, so a scene whose two draws agree anyway (a restore equal
         to the end state, an object never listed) is refused too: the accepted fail-closed
-        cost. A group with no Succession between (an AnimationGroup or LaggedStart member
-        ending early) is not held to it. Each leaf's path and families are read once per
-        compile."""
+        cost, here wider than within a Succession: a LaggedStart of FadeOuts whose objects
+        nothing writes after them is refused too. Each leaf's path and families are read once
+        per compile."""
         from .restores import restores
 
         found: dict = {}  # id(outermost group) -> (group, [(leaf, path, frames)])
@@ -2790,9 +2792,7 @@ class Compiler(PresenceMixin):
                     break
                 path.append((parent, place.index))
                 x = parent
-            if not any(isinstance(g, Succession) for g, _ in path):
-                continue  # no hand-off between the remover and the play's clean-up
-            if not self._remover_families(leaf) or not restores(leaf):
+            if not path or not self._remover_families(leaf) or not restores(leaf):
                 continue
             frames = self._clean_up_gap(leaf, path)
             if frames is False:
