@@ -54,7 +54,7 @@ Result left(const Spin& s,bool pack){
     assert(splits==1);
     return resolve(part[0],part[1]);
 }
-Result integral(const Spin& s,int n){
+Result exposureIntegral(const Spin& s,int n){
     // Independently integrate each half before the nonlinear transform.
     auto half=[&](int k){
         V sum{};
@@ -77,17 +77,18 @@ void run(double r,double base){
     int n=0,m=0;
     for(int i=0;i<=64;i++){
         Spin s{r,base,i/64.};
-        auto u=left(s,true),d=left(s,false),a=integral(s,1024),b=integral(s,8192);
+        auto u=left(s,true),d=left(s,false),a=exposureIntegral(s,1024),b=exposureIntegral(s,8192);
         delta=max({delta,abs(a.joined-b.joined),abs(a.split-b.split)});
         rate=max(rate,abs(d.gap()-b.gap()));
         pack=max(pack,abs(u.gap()-d.gap()));
         if(abs(b.gap())>high){high=abs(b.gap());phase=s.crossing;}
         low=min(low,b.gap());n+=abs(b.quant())>=8;m+=abs(u.quant())>=8;
         if(abs(u.gap())>peakU){peakU=abs(u.gap());offset=s.crossing;}
-        if(i==8||i==12||i==32||i==56){
+        if(i==8||i==12||i==28||i==32||i==56){
             cout<<"phase "<<s.crossing<<" redL "<<s.light(0).x<<"/"<<s.light(.5).x<<"/"<<s.light(1).x;
             row("U8",u);row("continuous",b);cout<<endl;
         }
+        if(i==28)assert(abs(u.gap())<1e-8); // symmetry of the eight left times
         if(i==32)assert(abs(b.gap())<1e-8);
     }
     cout<<"maxGap "<<high<<" phase "<<phase<<" minSigned "<<low<<" rounded8 "<<n
