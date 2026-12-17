@@ -556,15 +556,14 @@ void opaque_pools(ViewStorage storage, bool project) {
                                 resolved->tuning("dispatch_limit").value_or(0), cls == gpu::DeviceClass::AppleTile};
         std::uint64_t fresh_charge = 0;
         for (bool learned : {false, true}) {
-          ctx.capacities = learned ? &history : nullptr;
           LocalCapacityTable table = history;
           if (project && learned) {
             // The stream is new but the device already saw a deep stack.
             // The loop must not turn it into an edge request on this shot.
             const auto hint = testing::edge_hint(limits, {}, {previous, 0, pixels / 8});
             if (hint) table.learn(edges, hint);
-            ctx.capacities = &table;
           }
+          ctx.capacities = learned ? &table : nullptr;
           if (!project) ctx.demands[edges] = pixels / 8;
           auto made = instantiate(ctx);
           ASSERT_TRUE(made.instance) << made.error;
