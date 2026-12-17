@@ -130,7 +130,7 @@ enum class Mutation : std::uint8_t {
   ReplayMayBorrow,           // the replay admits as any admission does, a loan allowed               -> progress
   // #455's fourth form's caller contract: a frame that holds memory and waits on no ticket is ended by its owner without
   // any waiting frame progressing (a finished frame kept for in-order delivery is revocable, S4).
-  EligibleHeld,              // a finished frame kept for delivery is not revocable                   -> progress
+  EligibleHeld,              // a finished frame kept for delivery is not revocable                   -> cover
 };
 const char* name(Mutation);
 
