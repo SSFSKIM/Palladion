@@ -23,6 +23,22 @@ marked `Palladion:` in the source.
   thicknesses), the subscript alone moves down to close the gap, and if the superscript's
   bottom is then below `SuperscriptBottomMaxWithSubscript` (4/5 of the x-height), both
   move up by the difference. Typst moved the superscript first and split the rest.
+- **`src/math/scripts.rs`, `src/math/fragment/mod.rs`, `src/math/text.rs`, `src/lib.rs`,
+  `src/math/radical.rs`, `src/math/line.rs`: rules 18 and 13a on TeX's boxes.** TeX sizes the nucleus and the scripts by their
+  characters' TFM heights and depths, where Typst sizes a fragment by its glyphs' ink:
+  cmsy7's minus is 0.8333 pt deep with no ink below the baseline, so in `E_{21}^{-1}`
+  rule 18e did not fire and the scripts sat 0.015 and 0.019 em off. `tex_box` measures a
+  fragment's box from its frame, each glyph counting the box `TEX_GLYPH_BOX` gives (set by
+  the library that draws Computer Modern; unset, the ink), shapes their extent and a
+  frame that draws nothing its size, and rules 18a–e and 13a read it. `src/math/radical.rs`
+  and `src/math/line.rs` put the clearance TeX keeps beyond a radical's, an overline's and
+  an underline's rule into their frames as such an empty box. σ5 (the x-height) and θ come from the style's fonts (cmex7's θ in both script
+  styles, as amsmath sets it) instead of the MATH table's cmsy10 values, and the limit
+  spacings are cmex10's and cmex7's ξ9–ξ12. Rule 18a's test is TeX's: a nucleus is one
+  character unless it is a text-like frame of several glyphs that is not a number, or
+  draws a shape, or is an accent over several glyphs (`FrameFragment::is_tex_char`), so an
+  operator name, a text, an overline or a wide accent takes its box's height
+  less `sup_drop` and depth plus `sub_drop` (`\log_2` drops its 2 below the g).
 - **`src/math/scripts.rs`: the italic correction and `\scriptspace` (rules 17 and 18;
   tex.web §752, §749, §756).** A character nucleus carries its italic correction δ into
   its width only when no subscript follows, and an operator whose scripts are not limits
