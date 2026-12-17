@@ -65,6 +65,11 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   closer than TeX's `\lineskip` puts them.
 - `cases`: `\arraystretch` 1.2 struts with abutting rows, a quad between the columns
   (one row: 11.5 pt up, 6.5 pt down, as LaTeX).
+- A `+` or `-` first in a row, a cell or a group is ordinary (rule 5), and its class is
+  always written out, since what Typst sees before it (a row's strut, the cell or group
+  before) is outside the list. The second column of each pair in the aligned family starts
+  with amsmath's `{}`, so a binary operator first there stays binary and a space or a
+  relation there is spaced from it (`tests/row_starts.rs`).
 - Primes are TeX's `^{\prime}` (LaTeX's `\prime@s`): one superscript of the primes and any
   `^{…}` after them, with a subscript before or after belonging to the same nucleus
   (`x_0'` = `x'_0`), stepping by cmsy7's prime width (0.2306 em).
