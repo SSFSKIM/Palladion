@@ -33,7 +33,7 @@ and shaders/regions/compose.slang, **not** the older frame kernel.
 The current overlay is a dense input (or absent); the previous raw
 record is in general run state, not a second read of the prior Y5 slot.
 A single screen overlay can be broadcast. Each of eight passes still
-consumes its current input. Never charge eight retained dense products
+has access to its current input. Never charge eight retained dense products
 as the only alternative:
 
 * All-fresh: eight full resolves, 265,420,800 bytes of output writes.
@@ -90,8 +90,10 @@ validation of the alternatives are not a proposed memory layout.
 ## Three consumption costs
 
 The following compare alternatives; **do not add them together**.
-Each still serves 16 bytes per requested pixel, eight D in a full
-exposure with all inputs present. Costs in addition to that:
+Each still serves 16 bytes per requested pixel. Eight D assumes
+full-raster consumption every step. A broadcast with local dispatch
+can skip the overlay load for held tiles until the last step
+(compose.slang:154). Costs in addition to the requested loads:
 
 1. **Direct lookup** requires a different private reader. For each
    nonempty patch, consult the directory, test the bit and XOR the
