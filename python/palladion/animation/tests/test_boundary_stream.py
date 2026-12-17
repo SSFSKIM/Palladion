@@ -766,3 +766,32 @@ def test_a_reads_place_is_its_run_of_calls_at_one_place_not_its_visit(pld_ir):
     with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
     assert "BAKE_ANIMATED_READ" in str(e.value) and "Manim makes 2 writes in turn" in str(e.value), str(e.value)
+
+
+def _two_at_the_line():
+    """Two updaters called at the script's line (`call_updater=True`), the second removed before the first play: a call
+    no run holds (`calls._Trace.uncovered`), receipted before the loop starts, after the first's in the stream."""
+    from .test_schedule_golden import counting
+
+    d = P.Dot()
+    d.node.key = "d"
+    g = counting("second")
+    d.add_updater(counting("first"), call_updater=True)
+    d.add_updater(g, call_updater=True)
+    d.remove_updater(g)
+    return _manim_scene(d, timeline=Sequential(Wait(0.2)))
+
+
+def test_the_receipts_of_calls_at_the_line_take_the_streams_order(pld_ir, monkeypatch):
+    _forced_record(_two_at_the_line())  # it builds
+    real = ledger.Receipts.check
+
+    def check(self, trace, history):
+        line = [i for i, r in enumerate(self.out) if r.kind == ledger.LINE]
+        assert len(line) == 2, line
+        i, j = line
+        self.out[i], self.out[j] = self.out[j], self.out[i]
+        return real(self, trace, history)
+
+    monkeypatch.setattr(ledger.Receipts, "check", check)
+    _refused_and_unpublished(_two_at_the_line(), r"out of the stream's order")

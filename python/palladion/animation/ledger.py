@@ -22,7 +22,7 @@ the later receipt of that frame that writes the key again.
 `Receipts.check` stops the recording (an internal error: no samples, so nothing is published)
 on a stream whose serials are not its order or that is not sealed (one `calls.END`, last), a
 call with no receipt or two, a receipt for no
-event of the stream, receipts out of the stream's order, a dispatched call whose step never ran
+event of the stream, receipts out of the stream's order (a call's at the line among them), a dispatched call whose step never ran
 or never returned, a step that ran another updater than its call's (the stream's updater object,
 by identity, and its occurrence among its run's entries), a step no dispatched call holds, or a
 write that is neither emitted nor superseded. A mismatch is a defect of the producer or the loop,
@@ -86,22 +86,35 @@ class Receipts:
         self._open: list = []  # the receipts of the visit dispatched and not returned yet
         self._ran = 0  # how many of them a step has started for
         self._extra: list = []  # (frame, updater) of each step no dispatched call held
+        # the receipts of calls made at the script's line, written as the loop comes to them (those no
+        # run holds before it starts): each joins `out` in the stream's order, before the first dispatch
+        # of a later call (`_flush`), the rest at `check`
+        self._pending: list = []
 
-    def _receipt(self, kind: str, call, frame: int) -> Receipt:
-        r = Receipt(call.serial if call.serial is not None else -1, kind, frame, call.phase, call.side, call.bound,
-                    call.key, call.dt, call.visit)
-        self.out.append(r)
-        return r
+    @staticmethod
+    def _receipt(kind: str, call, frame: int) -> Receipt:
+        return Receipt(call.serial if call.serial is not None else -1, kind, frame, call.phase, call.side, call.bound,
+                       call.key, call.dt, call.visit)
 
     def line(self, call, frame: int) -> None:
         """A call the script's line made (the loop passes over it, `bake._Loop._due`)."""
-        self._receipt(LINE, call, frame).returned = True
+        r = self._receipt(LINE, call, frame)
+        r.returned = True
+        self._pending.append(r)
 
     def line_record(self, rec) -> None:
         """A call no run holds that the script's line made (`calls._Trace.uncovered`, passed over
         by `bake._refuse_unkeyed`)."""
-        self.out.append(Receipt(rec.serial, LINE, rec.frame, rec.phase, rec.side, rec.bound, None, rec.dt, rec.visit,
-                                True))
+        self._pending.append(Receipt(rec.serial, LINE, rec.frame, rec.phase, rec.side, rec.bound, None, rec.dt,
+                                     rec.visit, True))
+
+    def _flush(self, before=None) -> None:
+        """The pending receipts of calls at the line with a serial below `before` (all where None)
+        into `out`, in the stream's order."""
+        due = sorted((r for r in self._pending if before is None or r.serial < before), key=lambda r: r.serial)
+        if due:
+            self._pending = [r for r in self._pending if not (before is None or r.serial < before)]
+            self.out.extend(due)
 
     def dispatch(self, group, frame: int, entries=()) -> None:
         """A visit's calls handed to the builder, in order (`entries`: their run's)."""
@@ -109,6 +122,8 @@ class Receipts:
             raise LedgerMismatch(f"internal: the bake dispatched the call of event {group[0].serial} at frame {frame} "
                                  f"before the visit of event {self._open[0].serial} returned")
         self._open = [self._receipt(DISPATCHED, c, frame) for c in group]
+        self._flush(self._open[0].serial)
+        self.out.extend(self._open)
         for r in self._open:
             r.entries = tuple(entries)
         self._ran = 0
@@ -155,6 +170,7 @@ class Receipts:
 
     def check(self, trace, history: dict) -> None:
         """Matches the receipts to the stream (the module's docstring); raises `LedgerMismatch`."""
+        self._flush()
         events, records = trace.events, trace.records
         for i, e in enumerate(events):
             if e.serial != i:
@@ -215,14 +231,13 @@ class Receipts:
             frame, fn = self._extra[0]
             raise LedgerMismatch(f"internal: the builder ran a step of {_name(fn)} at frame {frame} that no dispatched "
                                  "call holds")
-        last = -1
-        for r in self.out:
-            if r.kind != DISPATCHED:
-                continue
-            if r.serial < last:
-                raise LedgerMismatch(f"internal: the bake made the call of event {r.serial} at frame {r.frame} after "
-                                     f"the call of event {last}, out of the stream's order")
-            last = r.serial
+        last = None
+        for r in self.out:  # every receipt, a call's at the line among them
+            if last is not None and r.serial < last.serial:
+                raise LedgerMismatch(f"internal: the bake receipted the call of event {r.serial} at frame {r.frame} "
+                                     f"({r.kind}) after the call of event {last.serial} ({last.kind}), out of the "
+                                     "stream's order")
+            last = r
         self._settle(history)
 
     def _settle(self, history: dict) -> None:
