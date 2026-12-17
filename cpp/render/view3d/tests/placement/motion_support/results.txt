@@ -1,0 +1,26 @@
+frame=0 intervals=1 mean=0
+frame=2 intervals=4 mean=0.01171875
+frame=1 intervals=4 mean=0.01171875
+frame=3 intervals=4 mean=0.01171875
+square f=0 nodes=26 input=0 bounds=0,0 pairs=18 scratchB=832 spans=1 range=0,0 equal8=1 directDelta=0 referenceDelta=4.4408921e-16 alpha77=0 left77=0 peak8=2.22044605e-16 eventCalls=1 peakEvent=0
+square f=1 nodes=26 input=0 bounds=0,1 pairs=27 scratchB=1216 spans=4 range=0,1 equal8=1 directDelta=2.44249065e-15 referenceDelta=1.98682152e-08 alpha77=0.01171875 left77=0 peak8=0.0221354167 eventCalls=10 peakEvent=0.00130208333
+square f=2 nodes=26 input=0 bounds=0,1 pairs=27 scratchB=1216 spans=4 range=0,1 equal8=1 directDelta=2.0206059e-14 referenceDelta=1.98682153e-08 alpha77=0.01171875 left77=0 peak8=0.0221354167 eventCalls=10 peakEvent=0.00130208333
+square f=3 nodes=26 input=0 bounds=0,1 pairs=24 scratchB=1120 spans=4 range=0,1 equal8=0 directDelta=2.0206059e-14 referenceDelta=1.98682153e-08 alpha77=0.01171875 left77=0.125 peak8=0.123697917 eventCalls=10 peakEvent=0.00130208333
+overlap f=17 nodes=26 input=76 bounds=-0.55,2 pairs=40 scratchB=1792 spans=7 range=0,1.075 equal8=1 directDelta=3.55271368e-15 referenceDelta=1.86382778e-08 alpha77=0.0245535714 left77=0 peak8=0.0385711186 eventCalls=22 peakEvent=0.00115056114
+overlap f=17 nodes=26 input=64 bounds=-0.55,2 pairs=40 scratchB=1792 spans=7 range=0,1.075 equal8=0 directDelta=4.4408921e-15 referenceDelta=1.86382779e-08 alpha77=0.0245535714 left77=0.125 peak8=0.110677083 eventCalls=22 peakEvent=0.00115056114
+overlap f=17 nodes=26 input=258.5 bounds=-0.0916666667,0.166666667 pairs=20 scratchB=992 spans=2 range=0,0.075 equal8=1 directDelta=8.52096171e-15 referenceDelta=4.4408921e-16 alpha77=0 left77=0 peak8=0.000659179688 eventCalls=5 peakEvent=1.11022302e-16
+cancel f=17 nodes=22 input=76 bounds=-2,2 pairs=32 scratchB=1280 spans=1 range=0,0 equal8=1 directDelta=0 referenceDelta=4.4408921e-16 alpha77=0 left77=0 peak8=2.22044605e-16 eventCalls=1 peakEvent=0
+fold f=0 nodes=22 input=0 bounds=0,1 pairs=190 scratchB=8192 spans=64 range=0,1 equal8=1 directDelta=7.10542736e-15 referenceDelta=6.3578288e-07 alpha77=0.5 left77=1 peak8=0.944444444 eventCalls=256 peakEvent=0.0555555556
+fold f=0 nodes=25 input=0 bounds=0,1 pairs=351 scratchB=12288 refused=capacity
+product f=0 nodes=4 input=0 bounds=0,1 pairs=2 scratchB=96 refused=nonaffine
+turn f=0 nodes=4 input=0 bounds=-1,1 pairs=1 scratchB=96 refused=unsupported
+far f=0 nodes=5 input=0 bounds=1e+16,1e+16 pairs=1 scratchB=128 refused=magnitude
+poses=5 pixel77=0.01171875
+square joint=0 separate=0 knots=10 pairs=20 inverse=10 poses=5 ideal=8.18338453e-14 snapped=1.09268707e-05 offset=0.00130208333 grid64=0.00260416667 offset64=0.00162760417 lamp=0.703125
+square joint=0 separate=1 knots=10 pairs=18 inverse=10 poses=7 ideal=1.15532584e-15 snapped=8.50340143e-08 offset=0.00130208333 grid64=2.03450521e-05 offset64=0.00130208333 lamp=0.01171875
+overlap joint=0 separate=0 knots=11 pairs=52 inverse=19 poses=6 ideal=1.57512892e-15 snapped=9.48028052e-08 offset=0.00173042741 grid64=0.00378689236 offset64=0.00248274223 lamp=0.690104167
+fold joint=0 separate=0 knots=10 pairs=576 inverse=5 poses=5 ideal=3.55271368e-15 snapped=1.81405896e-06 offset=0.0555555556 grid64=0.000868055556 offset64=0.0555555556 lamp=0.703125
+square joint=1 separate=0 knots=19 pairs=38 inverse=20 poses=10 ideal=8.91509089e-14 snapped=1.20110544e-05 offset=8.91509089e-14 grid64=0.000651041667 offset64=0.000651041667 lamp=0.703125
+square joint=1 separate=1 knots=19 pairs=36 inverse=20 poses=12 ideal=6.21898366e-16 snapped=2.1258504e-08 offset=6.51388665e-16 grid64=1.0172526e-05 offset64=1.0172526e-05 lamp=0.01171875
+overlap joint=1 separate=0 knots=21 pairs=102 inverse=34 poses=11 ideal=4.42007542e-15 snapped=4.60387984e-06 offset=4.5519144e-15 grid64=0.0011785921 offset64=0.0011785921 lamp=0.693967014
+fold joint=1 separate=0 knots=19 pairs=1152 inverse=10 poses=10 ideal=3.60822483e-15 snapped=9.07029481e-07 offset=4.60742555e-15 grid64=0.000434027778 offset64=0.000434027778 lamp=0.703125
