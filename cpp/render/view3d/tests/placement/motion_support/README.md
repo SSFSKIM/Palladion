@@ -91,6 +91,15 @@ Use the first branch containing that position to recover a sample time.
   .00260. Keeping the two exact hold intervals outside the fit (seven
   evaluations total) brings that to .0000204. `grid64` is this idealized
   point-count test, not a Tier 0 shader or full strip rasterization.
+- Explicit geometry control: in units of 1/768 of the shutter, the
+  knot masses are 751 at zero (750 stationary), 2 at each of the eight
+  interior knots, and 1 at the end. In order, use translations
+  (2/6777, 5/18, 1/2, 13/18, 25/27) with weights (753, 4, 4, 4, 3)/768.
+  The first inverse is at normalized time (76−3+3x)/256 in frame 2.
+  For seven evaluations replace the first translation by 2/27 with
+  weight 3/768 and retain both holds at zero (73/256 and 177/256).
+  Exact agreement on mean coverage does not imply agreement on any
+  nonlinear transform of that coverage.
 - The same poses do not integrate a second square offset by half a
   pixel. Unioning the knot sets restores the continuous result, now
   with 19 knots and 10 poses, or 12 with separate holds. The pairing
