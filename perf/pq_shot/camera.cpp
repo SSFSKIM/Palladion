@@ -10,6 +10,7 @@ using Total=array<I,3>;
 struct Camera {
   I a,b,t; // X'=(a X + b (Y-mid) + t)/Q, Y'=Y. Grid units.
   const char* name;
+  int shiftY=0; // apply before X, geometry and carriers shifted by caller
 };
 struct EdgeData {Line l;U draw;};
 struct Piece {U id;L lanes;};
@@ -18,11 +19,17 @@ struct Source {
   Snapshot snap;
   vector<bool> odd;
   vector<EdgeData> edges;
+#ifdef ATLAS_STUDY
+  vector<EdgeData> all;
+#endif
   vector<vector<Piece>> bands;
   L incidence=0;
   Source(int width,int height):w(width),h(height),bands(h) {}
   void insert(Line l,U d) {
     auto [a,b]=l;
+#ifdef ATLAS_STUDY
+    all.push_back({l,d});
+#endif
     if(a.y==b.y) return;
     if(a.y>b.y) swap(a,b);
     U id=edges.size();
@@ -324,17 +331,22 @@ struct Metrics {
     I den=m.a*Q;
     int i=down(n,den);
     I f=n-I(i)*den;
-    if(i<0 || i+bool(f)>=w) {++edge;return;}
+    if(i<0 || i+bool(f)>=w || (m.shiftY && !y)) {++edge;return;}
     ++interior;
     auto a=get(i),b=get(i+bool(f));
     U z=0xff000000u;
-    for(int j=0;j<24;j+=8)
-      z|=U(((den-f)*((a>>j)&255)+f*((b>>j)&255)+den/2)/den)<<j;
-    near.add(out,f*2>=den?b:a);linear.add(out,z);
-    if(!f && m.a==Q && m.b==0) {assert(a==out);++aligned;}
+    auto top=[&](int k){return base[(y-int(m.shiftY!=0))*w+k];};
+    U c=top(i),d=top(i+bool(f));
+    for(int j=0;j<24;j+=8) {
+      auto blend=[&](U u,U v){return (den-f)*((u>>j)&255)+f*((v>>j)&255);};
+      I value=blend(a,b)*(Q-m.shiftY)+blend(c,d)*m.shiftY;
+      z|=U((value+den*Q/2)/(den*Q))<<j;
+    }
+    near.add(out,m.shiftY*2>Q?(f*2>=den?d:c):(f*2>=den?b:a));linear.add(out,z);
+    if(!m.shiftY && !f && m.a==Q && m.b==0) {assert(a==out);++aligned;}
   }
 };
-static Pixels render(const Source& s,const Film& film,const Directions& atlas,Camera cam,const Pixels& base) {
+static Pixels render(const Source& s,const auto& film,const Directions& atlas,Camera cam,const Pixels& base) {
   Project emit(atlas,cam,s.w,s.h,film.lines.size());
   Fresh fresh(s,atlas,cam);
   Metrics stats(s.w,s.h);
@@ -381,6 +393,7 @@ static Pixels render(const Source& s,const Film& film,const Directions& atlas,Ca
   cout<<endl;
   return out;
 }
+#ifndef ATLAS_STUDY
 static void study(const Source& s,const char* label,bool tiny=false) {
   cout<<"study="<<label<<" w="<<s.w<<" h="<<s.h<<endl;
   Directions atlas;
@@ -422,3 +435,6 @@ int main(int argc,char** argv) {
   rusage usage{};getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
 }
+#else
+} // namespace cam
+#endif
