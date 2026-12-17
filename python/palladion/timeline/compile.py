@@ -2939,7 +2939,8 @@ class Compiler(PresenceMixin):
         if all(k is not top for k in kids):
             return f"the {G} at {_line(top)} is not a play of its own"
         if type(top) not in (AnimationGroup, Succession, LaggedStart):
-            return f"the {G} at {_line(top)} is a library animation, whose members are not the author's to move"
+            return (f"the {G} at {_line(top)} is not a plain group (AnimationGroup, Succession or LaggedStart), "
+                    "so its members are not moved out")
         wrapped = self._wrapped()
         for leaf, path in movers:
             _, at = self._moved_unit_at(leaf, path)

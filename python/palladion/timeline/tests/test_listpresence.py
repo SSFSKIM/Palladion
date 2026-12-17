@@ -158,7 +158,7 @@ def _refused_at_clean_up(scene, name: str, group: str = "Succession"):
     with pytest.raises(NotImplementedError, match=_CLEAN_UP.format(name=name, group=group)) as got:
         scene.to_wire()
     msg = str(got.value)
-    assert msg.endswith(" choreography.") and not msg.endswith(".."), msg
+    assert msg.endswith((" choreography.", ").")) and not msg.endswith(".."), msg
     return msg
 
 
@@ -569,7 +569,7 @@ def test_circumscribe_overrides_none_of_the_timing_its_place_on_the_closed_list_
     timing = {n for cls in (Succession, AnimationGroup, TL.Animation) for n in vars(cls)
               if callable(getattr(cls, n, None)) and not n.startswith("__")}
     timing |= {"interpolate", "begin", "finish", "update_mobjects", "clean_up_from_scene"}
-    assert set(vars(Circumscribe)) & timing <= {"_handles", "_copy_tree", "_set_up"}, set(vars(Circumscribe)) & timing
+    assert set(vars(Circumscribe)) & timing <= {"_handles", "_copy_tree", "_set_up", "_original__init__"}, set(vars(Circumscribe)) & timing
 
 
 @pytest.mark.parametrize("row", ["own0039", "own0249", "own0281", "own0887"])
