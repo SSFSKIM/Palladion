@@ -234,7 +234,7 @@ def _tree(*items, add=None, given=None, tail=()):
     ("fade_transform", "a FadeTransform's source beside a copy of its target"),
     ("replacement", "the replacement of"),
     ("later", "is not on screen before the play"),
-    ("unordered", "runs beside other plays"),
+    ("nested", "not a top-level animation of a play"),
 ])
 def test_each_case_the_tree_cannot_follow_is_refused_and_its_remedy_builds(form, why) -> None:
     x1, x0, x3, g0 = given = _g()
@@ -244,7 +244,7 @@ def test_each_case_the_tree_cannot_follow_is_refused_and_its_remedy_builds(form,
         "fade_transform": ([P.FadeOut(x0)], P.FadeTransform(x0, sq), None),
         "replacement": ([P.ReplacementTransform(x0, sq)], P.Indicate(x0), None),
         "later": ([], x0.animate.shift(P.RIGHT), (x1, x3)),
-        "unordered": ([TL.Parallel(P.FadeOut(g0), P.FadeIn(x0))], P.Indicate(g0), None),
+        "nested": ([TL.Parallel(TL.Sequential(TL.Wait(1), P.FadeOut(g0)), P.FadeIn(sq))], P.Indicate(g0), None),
     }[form]
     with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN") as e:
         _tree(*lead, play, add=add, given=given, tail=[P.FadeIn(x0)] if form == "later" else ())
@@ -256,7 +256,7 @@ def test_each_case_the_tree_cannot_follow_is_refused_and_its_remedy_builds(form,
         "fade_transform": ([P.FadeOut(x0)], P.FadeTransform(x0, sq), x0, None),
         "replacement": ([P.ReplacementTransform(x0, sq)], P.Indicate(x0), x0, None),
         "later": ([], x0.animate.shift(P.RIGHT), x0, (x1, x3)),
-        "unordered": ([TL.Parallel(P.FadeOut(g0), P.FadeIn(x0))], P.Indicate(g0), g0, None),
+        "nested": ([TL.Parallel(TL.Sequential(TL.Wait(1), P.FadeOut(g0)), P.FadeIn(sq))], P.Indicate(g0), g0, None),
     }[form]
     _tree(*lead, Add(subject), play, add=add, given=given)  # the fix the refusal names builds
     assert "Fix: Put Add(x), for the subject this message names, before the play" in str(e.value)
@@ -420,19 +420,52 @@ def test_a_raise_at_a_frame_judges_what_begins_before_its_play_ends() -> None:
 
 
 def test_a_play_beside_others_is_asked_at_its_own_start_and_refused() -> None:
-    """C3: an animation in a Parallel starts at its own time (`.at(2)`), and is not the closed
-    shape (a play of its own): refused."""
+    """C3: an animation in a Parallel starts at its own time (`.at(2)`), after its play's begin
+    where Manim's play adds: not the closed shape, refused."""
     x, y = P.Square(key="x"), P.Circle(key="y")
     _readd_refused([P.FadeOut(x), TL.Parallel(P.Indicate(x).at(2), P.Indicate(y, run_time=3))], add=(x, y),
-                   why="runs beside other plays")
+                   why="begins after its play")
 
 
-def test_a_play_beside_an_introducer_is_refused() -> None:
+ORDER = json.loads((Path(__file__).parent / "group_readd_ce.json").read_text())["order"]
+
+
+def _painted(items, add, keys) -> list:
+    """The tree's paint order (bottom to top) of the shapes keyed `keys` after the scene's last
+    play, the model stopped (`_stopped`): what `group_readd_ce.json`'s `order` holds."""
+    from . import listdiff as LD
+    from .wiremodel import Model
+
+    m = Model(_stopped(*items, add=add))
+    read = LD.Read(m, LD.solve(m, 30))
+    return [k for k in read.drawn(read.starts()[-1] - 1) if k in keys]
+
+
+def _squares(*keys):
+    return [P.Square(key=k).shift(P.RIGHT * 0.25 * i) for i, k in enumerate(keys)]
+
+
+def test_a_play_beside_an_introducer_adds_before_the_introducer_sets_up(pld_ir) -> None:
     """I4: Manim adds the non-introducers' subjects first, then the introducers' set-up adds
-    theirs (scene.py:523, begin_animations): a re-add beside an introducer is not the closed
-    shape."""
-    x, y = P.Square(key="x"), P.Circle(key="y")
-    _readd_refused([P.FadeOut(x), TL.Parallel(P.FadeIn(y), P.Indicate(x))], add=(x,), why="runs beside other plays")
+    theirs (scene.py:523, begin_animations): x, played after the FadeIn of y, paints below it."""
+    x, y = _squares("x", "y")
+    got = _painted([P.FadeOut(x), TL.Parallel(P.FadeIn(y), P.Indicate(x))], (x,), ("x", "y"))
+    assert got == ORDER["phase_order"] == ["x", "y"]
+
+
+@pytest.mark.parametrize("row", ["group_reslot", "group_named", "group_as_itself"])
+def test_a_group_not_in_the_lists_as_itself_puts_its_members_on_top(pld_ir, row) -> None:
+    """Manim's play adds a group subject not in its lists as itself (a fresh one, or one whose
+    members were added one by one), which puts its members on top in its order; one added as
+    itself stays where it is."""
+    if row == "group_reslot":
+        a, c = _squares("a", "c")
+        got = _painted([P.Indicate(P.VGroup(a))], (a, c), ("a", "c"))
+    else:
+        a, b, c = _squares("a", "b", "c")
+        g = P.VGroup(a, b)
+        got = _painted([P.Indicate(g)], (a, b, c) if row == "group_named" else (g, c), ("a", "b", "c"))
+    assert got == ORDER[row]
 
 
 def test_the_closed_shape_paints_the_object_back_on_top(pld_ir) -> None:
