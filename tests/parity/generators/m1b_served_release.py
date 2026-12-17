@@ -28,14 +28,16 @@ which prints one JSON line per scene (only the scenes named after it, if any).
   at x = -2 into one at x = 2 between two one-second waits: the source never added; added at once just before the
   transform (the same instant as its begin); added before it and added back at once just after it (the same
   instant as its clean-up). The frame drawn is the one after the frame loop's updater calls (scene.py:1366-1367).
+- fade_in: whether a square (its fill 0.5) is on the scene's list, and its fill and stroke opacity, through a
+  FadeIn of it (linear, one second) between two one-second waits.
 - fade, fade_group: the fill and stroke opacity of a square set to a fill of 0.5, then faded out
   (linear, one second), alone or as the member of a group the fade takes; fade_apart, fade_group_apart: with a
   one-frame wait between the two plays."""
 
 import json
 
-from manim import BLUE, DOWN, LEFT, RIGHT, Dot, FadeOut, Indicate, Rectangle, ReplacementTransform, Scene, Square, \
-    ValueTracker, VGroup, Wait, config, linear
+from manim import BLUE, DOWN, LEFT, RIGHT, Dot, FadeIn, FadeOut, Indicate, Rectangle, ReplacementTransform, Scene, \
+    Square, ValueTracker, VGroup, Wait, config, linear
 
 FPS = 10
 
@@ -131,6 +133,17 @@ class AddAtReplacementStart(_Drawn):
 
 class AddAtReplacementEnd(_Drawn):
     mode = "end"
+
+
+class FadeInRead(_Recording):
+    def construct(self):
+        a, m = Square().set_fill(BLUE, opacity=0.5), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, present=a in self.mobjects, fill=float(a.get_fill_opacity()),
+                                                stroke=float(a.get_stroke_opacity())))
+        self.add(m)
+        self.segment("wait1", lambda: self.wait(1))
+        self.segment("fade_in", lambda: self.play(FadeIn(a), run_time=1, rate_func=linear))
+        self.segment("wait2", lambda: self.wait(1))
 
 
 class FinishOrder(_Recording):
@@ -243,7 +256,7 @@ if __name__ == "__main__":
                       ("fade", Fade), ("fade_group", FadeGroup), ("fade_apart", FadeApart),
                       ("fade_group_apart", FadeGroupApart), ("replaced_never_added", ReplacedNeverAdded),
                       ("add_at_replacement_start", AddAtReplacementStart),
-                      ("add_at_replacement_end", AddAtReplacementEnd)):
+                      ("add_at_replacement_end", AddAtReplacementEnd), ("fade_in", FadeInRead)):
         if sys.argv[1:] and name not in sys.argv[1:]:  # the scenes named, if any
             continue
         s = cls()
