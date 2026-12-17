@@ -18,6 +18,6 @@ case "$1" in
   build)
     exec nice -n 18 tools/env c++ -std=c++20 -O3 -Wall -Wextra -Wpedantic -fno-fast-math \
       -ffp-contract=off "$d/main.cpp" -o "$r/flow" ;;
-  check|suite|local) exec nice -n 18 tools/env "$r/flow" "$1" ;;
+  check|suite|local|storage) exec nice -n 18 tools/env "$r/flow" "$1" ;;
   *) exit 2 ;;
 esac

@@ -27,11 +27,13 @@ void check() {
 }
 #include "suite.h"
 #include "local.h"
+#include "retained.h"
 int main(int argc,char** argv) try {
     cout<<setprecision(10);
     if(argc==2 && string(argv[1])=="check") check();
     else if(argc==2 && string(argv[1])=="suite") suite();
     else if(argc==2 && string(argv[1])=="local") {localCheck();compareLocal();}
+    else if(argc==2 && string(argv[1])=="storage") retained::check();
     else return 2;
 } catch(const exception& e) {
     cerr<<e.what()<<endl;
