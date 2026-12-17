@@ -498,21 +498,6 @@ def test_the_bake_executes_the_stream_with_the_releases_private_values(pld_ir, e
     assert {why: sorted(v) for why, v in out.items()} == ({"served": list(served)} if served else {}), out
 
 
-def _release_last(name, call_index: int, play: float, path: tuple):
-    """The release's last lifecycle event of the animation at `path` in play `play` before call
-    `call_index`: `(kind, alpha bits)`, None before its first."""
-    ev = STREAM[name]["events"]
-    item, alpha, ncalls = _decode(ev["item"]), _decode(ev["alpha"]), _decode(ev["calls"])
-    last = None
-    for i, kind in enumerate(ev["kind"]):
-        if ncalls[i] > call_index:
-            break
-        if kind in ("begin", "interpolate", "finish") and float(item[i]) == play and \
-                ev["path"][i] is not None and tuple(ev["path"][i]) == tuple(path):
-            last = (kind, _bits(alpha[i]).hex() if kind == "interpolate" else None)
-    return last
-
-
 # Reads the bake serves whose bindings are not what the served frame shows, by case: reported to C3 as
 # findings (M1 serves nothing new; never fixed silently).
 FINDINGS: dict = {}
@@ -526,10 +511,71 @@ SERVED_CALLS = {"rate_inc": range(0, 15), "zero edit": range(7, 16), "group rate
 # base, its edit of no length, and its leaf's start, end and rate (the SDK's, the release's own); the
 # negative zero's read is the sign of t (`math.copysign(1.0, t)`), its value from the release's
 # `(1 - a) * start + a * end`.
-WITNESS = {"rate_inc": {"base": 1.0, "start": 1.0, "end": 2.0, "rate": R.linear},
-           "zero edit": {"base": 1.0, "edit": 2.0},
-           "group rate": {"base": 1.0, "start": 1.0, "end": 2.0, "rate": R.smooth},
-           "negative zero": {"base": -0.0, "start": -0.0, "end": 1.0, "rate": R.smooth, "sign": True}}
+WITNESS = {"rate_inc": {"base": 1.0, "start": 1.0, "end": 2.0, "rate": R.linear, "writer": (0.0, (0,))},
+           "zero edit": {"base": 1.0, "edit": 2.0, "edit_before": 1.0},
+           "group rate": {"base": 1.0, "start": 1.0, "end": 2.0, "rate": R.smooth, "writer": (1.0, (0, 0))},
+           "negative zero": {"base": -0.0, "start": -0.0, "end": 1.0, "rate": R.smooth, "sign": True,
+                             "writer": (1.0, (0,))}}
+# (each witness's writer of t in the release: `writer`, the leaf at (play, path) whose begin, interpolations and
+# finish write it; `edit_before`, the script's set at once just before that play's add pass)
+
+
+def _release_producer(name, call_index: int):
+    """What the release's last write of the witness's t before call `call_index` is, from the witness's writer and
+    the release's lifecycle record alone: `("base",)` before any; `("leaf", kind, play, path, calls before it, alpha
+    bits)` for a begin or an interpolation; `("end", "finish", play, path, calls before it)`; `("zero", calls before
+    it)` for the set at once."""
+    w = WITNESS[name.split(":")[0]]
+    ev = STREAM[name]["events"]
+    item, alpha, ncalls = _decode(ev["item"]), _decode(ev["alpha"]), _decode(ev["calls"])
+    if "edit_before" in w:
+        cut = next(int(ncalls[i]) for i, k in enumerate(ev["kind"]) if k == "add_pass" and
+                   float(item[i]) == w["edit_before"])
+        return ("zero", cut) if call_index >= cut else ("base",)
+    play, path = w["writer"]
+    last = ("base",)
+    for i, kind in enumerate(ev["kind"]):
+        if ncalls[i] > call_index:
+            break
+        if kind in ("begin", "interpolate", "finish") and float(item[i]) == play and \
+                ev["path"][i] is not None and tuple(ev["path"][i]) == path:
+            n = int(ncalls[i])
+            last = ("end", kind, play, path, n) if kind == "finish" else \
+                ("leaf", kind, play, path, n, _bits(alpha[i]).hex() if kind == "interpolate" else None)
+    return last
+
+
+def _bound_producer(layer, calls_before: dict):
+    """A binding's layer in `_release_producer`'s terms (`calls_before`: an event's serial -> the calls before it)."""
+    if layer.kind == ledger.BASE:
+        return ("base",)
+    n = calls_before.get(layer.serial)
+    if layer.kind == ledger.ZERO:
+        return ("zero", n)
+    if layer.kind == ledger.END:
+        return ("end", layer.event, layer.play, tuple(layer.path), n)
+    if layer.kind == ledger.LEAF:
+        return ("leaf", layer.event, layer.play, tuple(layer.path), n,
+                _bits(layer.alpha).hex() if layer.event == "interpolate" else None)
+    return (layer.kind,)
+
+
+def _producer_mismatches(name, receipts, trace) -> list:
+    """Each served read's binding at its call against the release's producer of t there (`_release_producer`):
+    kind, path and occurrence (the calls before the producing event), base and set at once included."""
+    index = {rec.serial: i for i, rec in enumerate(trace.records)}
+    calls_before, n = {}, 0
+    for e in trace.events:
+        calls_before[e.serial] = n
+        n += e.kind == CL.CALL
+    bad = []
+    for r in receipts.out:
+        for b in r.bindings:
+            want = _release_producer(name, index[b.serial])
+            got = _bound_producer(b.bound.absolute, calls_before)
+            if got != want:
+                bad.append(f"{b.text()}: binds {got}, and the release's producer there is {want}")
+    return bad
 
 
 def _bound_value(w: dict, layer):
@@ -554,19 +600,9 @@ def test_each_served_read_is_bound_to_the_releases_last_write(pld_ir, executed, 
     _run_bake(name, build)
     receipts, trace = executed["receipts"], executed["trace"]
     index = {rec.serial: i for i, rec in enumerate(trace.records)}
-    found, bad = [], []
-    for r in receipts.out:
-        for b in r.bindings:
-            if not b.agrees:
-                found.append(b.text())
-            for layer in (b.bound.absolute, *(x for _, x in b.bound.added)):
-                if layer.kind not in (ledger.LEAF, ledger.END):
-                    continue
-                want = _release_last(name, index[b.serial], layer.play, layer.path)
-                kind = {"begin": "begin", "interpolate": "interpolate", "finish": "finish"}[layer.event]
-                got = (kind, _bits(layer.alpha).hex() if kind == "interpolate" else None)
-                if got != want:
-                    bad.append(f"{b.text()}: the release's last write there is {want}")
+    found = [b.text() for r in receipts.out for b in r.bindings if not b.agrees]
+    bad = _producer_mismatches(name, receipts, trace) if name.split(":")[0] in WITNESS else \
+        [b.text() for r in receipts.out for b in r.bindings]  # no other case binds (`SERVED_CALLS`)
     witness = WITNESS.get(name.split(":")[0])
     if witness is not None:  # what the binding names is what the release read (`x`'s change at the call)
         want = _decode(CALLS[name]["calls"]["value"])
@@ -1536,3 +1572,26 @@ def test_a_store_that_does_not_hold_the_recorded_write_publishes_nothing(pld_ir,
     _refused_and_unpublished(_manim_scene(x, timeline=Sequential(Wait(0.3))),
                              r"the working values hold value of .* and the write the call of event \d+ recorded")
     assert done
+
+
+def test_an_equal_valued_wrong_version_is_caught_by_the_releases_producer(pld_ir, executed, monkeypatch):
+    """rate_inc's first interpolation (progress 0: the tracker's base value) bound as its base wherever it is the
+    version: the values agree, the served frame shows the same, and the witness's read is the same number; only the
+    release's producer there (its kind and occurrence) tells them apart."""
+    name = next(n for n in _baked_names() if n.startswith("rate_inc"))
+    real = ledger.Bindings.version
+    first = []
+
+    def version(self, frames, clip, origin, serial, node=None):
+        v = real(self, frames, clip, origin, serial, node)
+        if v is not None and v.kind == ledger.LEAF and v.event == "interpolate":
+            if not first:
+                first.append(v.serial)
+            if v.serial == first[0]:
+                return ledger.Binding(ledger.BASE)
+        return v
+
+    monkeypatch.setattr(ledger.Bindings, "version", version)
+    _run_bake(name, next(v for n, _, v in CASES if n == name) or _make(name))
+    bad = _producer_mismatches(name, executed["receipts"], executed["trace"])
+    assert first and bad and all("binds ('base',)" in x and "'interpolate'" in x for x in bad), bad
