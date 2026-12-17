@@ -197,6 +197,13 @@ CASES = {
     "together_off_list": lambda s, o: [[o.a.animate.shift(T.RIGHT), T.TransformFromCopy(o.b, o.c)]],
     "together_unknown_end": lambda s, o: [[T.FadeIn(o.a, shift=T.UP, rate_func=there_and_back),
                                            o.b.animate.shift(T.UP)]],
+    # a TransformFromCopy beside others where no other one touches its source or target; refused where one does
+    "tfc_beside_fade_in": lambda s, o: [[T.TransformFromCopy(o.a, o.b), T.FadeIn(o.c, shift=T.UP)]],
+    "tfc_beside_write": lambda s, o: [[T.TransformFromCopy(o.a, o.b), T.Write(o.c)]],
+    "tfc_source_faded_in": lambda s, o: [[T.TransformFromCopy(o.a, o.b), T.FadeIn(o.a, shift=T.UP)]],
+    "tfc_source_written": lambda s, o: [[T.TransformFromCopy(o.a, o.b), T.Write(o.a)]],
+    # a box read of a TransformFromCopy's target through next_to, on an object off the timeline
+    "tfc_then_next_to": lambda s, o: [[T.TransformFromCopy(o.a, o.b)], lambda: o.arr.next_to(o.b, T.UP)],
 }
 
 # One-animation plays refused because their end is not known here, by case: the objects whose
@@ -233,6 +240,8 @@ SEVERAL = {
     "together_nested": ("a", "b"),  # the fade's family holds a: Manim's fade, listed later, undoes the shift
     "together_off_list": ("a", "c"),  # a morph is off the list of ends known beside others
     "together_unknown_end": ("a", "b"),  # the fade's end is not proved
+    "tfc_source_faded_in": ("a", "b"),  # another animation touches the source the copy is taken from
+    "tfc_source_written": ("a", "b"),
 }
 PAINT_ONLY = {"two_paint_writers", "two_paint_writers_keys_differ"}
 PAINT_FIELDS = {"fill_opacity", "stroke_opacity", "stroke_color"}

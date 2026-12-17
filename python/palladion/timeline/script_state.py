@@ -165,9 +165,11 @@ def _beside() -> frozenset:
     "apart_indications" (Indicate, Wiggle, ApplyWave), "apart_succession", and the
     single-animation cases of each other class, whose leaves read nothing beside their own
     family: Rotating ("rotating"), GrowFromPoint, GrowFromEdge, GrowArrow ("grow_from_point",
-    "grow_from_edge", "grow_arrow"), ShowPassingFlash ("apart_flash_fade_out"). Off it: the morphs,
-    which read a second object (TransformFromCopy, ReplacementTransform, FadeTransform), a
-    move along a path (its path), ShowIncreasingSubsets (a partial end), and `Do`."""
+    "grow_from_edge", "grow_arrow"), ShowPassingFlash ("apart_flash_fade_out"). TransformFromCopy
+    (C3's ruling of 2026-12-17) at its partial end, its source counted with its target
+    ("tfc_beside_fade_in", "tfc_beside_write"). Off it: the morphs that leave their source
+    wearing a target (ReplacementTransform, FadeTransform), a move along a path (its path),
+    ShowIncreasingSubsets (a partial end), and `Do`."""
     from palladion.animation.creation import Create, DrawBorderThenFill, Write
     from palladion.animation.fading import FadeIn, FadeOut
     from palladion.animation.growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint, SpinInFromNothing
@@ -176,10 +178,11 @@ def _beside() -> frozenset:
     from palladion.animation.rotation import Rotate, Rotating
     from palladion.animation.transform import FadeToColor, ScaleInPlace
     from palladion.mobject.animate import AnimationBuilder
+    from palladion.morph.kin import TransformFromCopy
 
     return frozenset({AnimationBuilder, Rotate, Rotating, FadeToColor, ScaleInPlace, Indicate, GrowFromPoint,
                       GrowFromCenter, GrowFromEdge, GrowArrow, SpinInFromNothing, FadeIn, FadeOut, Create, Write,
-                      DrawBorderThenFill, Wiggle, ApplyWave, ShowPassingFlash})
+                      DrawBorderThenFill, Wiggle, ApplyWave, ShowPassingFlash, TransformFromCopy})
 
 
 def _number(v) -> float | None:
@@ -415,34 +418,39 @@ class ScriptState:
         """Why a play of several animations is not answered leaf by leaf, or None where its
         animations stand apart (C3's ruling of 2026-12-17, option 1): each is on the list of
         those proved beside others (`_beside`, by class identity) and at an end the proved list
-        knows (a noop or an edit), no edit reads another object, and no two touch a shared
-        object: neither one's family (as identities, at the play's line) meets the other's or an
-        owner above it. Manim then begins and finishes each on objects no other one writes or
+        knows (a noop or an edit; a TransformFromCopy's partial end, its target's points refused),
+        no edit reads another object, and no two touch a shared object: neither one's family
+        (as identities, at the play's line; a TransformFromCopy's source with its target) meets
+        the other's or an owner above it. Manim then begins and finishes each on objects no other one writes or
         reads, so each ends as it would alone (play_ends_manim.json["apart_moves"],
         ["apart_fade_ins"], ["apart_reveals"], ["apart_indications"], ["apart_turns_and_paint"],
         ["apart_fade_out_grow"], ["apart_succession"], ["apart_flash_fade_out"],
-        ["apart_owner_edit_after"], ["apart_constant_point"], ["siblings_in_one_owner"]): each leaf
+        ["apart_owner_edit_after"], ["apart_constant_point"], ["siblings_in_one_owner"],
+        ["tfc_beside_fade_in"], ["tfc_beside_write"]): each leaf
         is then carried out as alone, so what it leaves visible (a fade's clean-up, a flash's
         remover) is its own end's. A point read at the script's line (`move_to(c.get_center())`)
         is a constant, not an operand; a mobject argument is one. Two siblings share only an
         owner above both, whose reads span ends each proved. Refused cases: "together_operand", "together_nested",
-        "together_mobject_operand", "together_off_list", "together_unknown_end" and the other
-        plays of several."""
+        "together_mobject_operand", "together_off_list", "together_unknown_end",
+        "tfc_source_faded_in", "tfc_source_written" and the other plays of several."""
         from palladion.mobject.membership import reachable
+
+        from palladion.morph.kin import TransformFromCopy
 
         beside = _beside()
         seen: list[tuple[str, set, set]] = []
         for leaf in leaves:
             item, d = leaf.item, leaf.decision
             name = type(item).__name__
+            copies = type(item) is TransformFromCopy  # its target's points stay refused (a partial end)
             if type(item) not in beside:
                 return f"the {name} is not among the animations whose end this build knows beside others"
-            if d.kind not in (_NOOP, _EDIT):
+            if d.kind not in (_NOOP, _EDIT) and not (copies and d.kind == _PARTIAL):
                 return f"the {name} {d.why}" if d.why else f"the {name}'s end is not known here"
             if d.kind == _EDIT and d.operands:
                 return f"the {name} reads {d.operands[0]!r}, which another animation of the play may write"
             try:
-                touched = _touched(item)
+                touched = _touched(item) + ([item.mobject] if copies else [])  # the source it copies at its start
                 family = {id(x) for x in reachable(touched)}
             except ValueError:
                 return f"the {name}'s objects are not known here"

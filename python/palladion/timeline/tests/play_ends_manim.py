@@ -195,6 +195,13 @@ CASES = {
     "together_nested": lambda s: [[s.a.animate.shift(M.RIGHT), M.FadeIn(M.VGroup(s.a, s.b), shift=M.UP)]],
     "together_off_list": lambda s: [[s.a.animate.shift(M.RIGHT), M.TransformFromCopy(s.b, s.c)]],
     "together_unknown_end": lambda s: [[M.FadeIn(s.a, shift=M.UP, rate_func=there_and_back), s.b.animate.shift(M.UP)]],
+    # a TransformFromCopy beside others where no other one touches its source or target; refused where one does
+    "tfc_beside_fade_in": lambda s: [[M.TransformFromCopy(s.a, s.b), M.FadeIn(s.c, shift=M.UP)]],
+    "tfc_beside_write": lambda s: [[M.TransformFromCopy(s.a, s.b), M.Write(s.c)]],
+    "tfc_source_faded_in": lambda s: [[M.TransformFromCopy(s.a, s.b), M.FadeIn(s.a, shift=M.UP)]],
+    "tfc_source_written": lambda s: [[M.TransformFromCopy(s.a, s.b), M.Write(s.a)]],
+    # a box read of a TransformFromCopy's target through next_to, on an object off the timeline
+    "tfc_then_next_to": lambda s: [[M.TransformFromCopy(s.a, s.b)], lambda: s.arr.next_to(s.b, M.UP)],
 }
 
 for name, body in CASES.items():
