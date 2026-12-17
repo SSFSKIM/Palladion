@@ -58,6 +58,8 @@ for the same reuse:
   separately cropped stage rectangles. [Direct emission](push.md)
   avoids retaining the root's filtered children by preserving partial
   sample state at the parent. Capacity and traffic can diverge.
+  [Filtered blanks](blank.md) bound every contribution before
+  certifying a zero RGBA8 output, not individual kernel terms.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
