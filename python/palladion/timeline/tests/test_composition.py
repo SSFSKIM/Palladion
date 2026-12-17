@@ -1633,8 +1633,12 @@ def test_a_member_a_stopped_succession_never_reaches_begins_only_at_its_end() ->
 def test_a_stopped_succession_suspends_each_member_over_its_own_window() -> None:
     """`a` follows `b`; b moves first, an unrelated object second, a's fill third, rate
     p/2: Manim keeps a's updater running (a at b's x throughout, 0.75 at halfway), and
-    the fill lands at the end. No hold of a's translation is written."""
-    from .test_suspension import pair, releases
+    the fill lands at the end. Refused: a's fill, a play of a follower that no frame shows
+    past its start under its group's rate p/2, is a first frame the copies rule has no CE
+    record for (PLAY_COPIES_UNMODELLED); the rule's admitted form is the next test's."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    from .test_suspension import pair
 
     a, b = pair()
     from .test_animate import square
@@ -1645,7 +1649,34 @@ def test_a_stopped_succession_suspends_each_member_over_its_own_window() -> None
     g, _ = _stopped([b.animate.shift(1.5 * C.RIGHT), d.animate.shift(C.RIGHT), a.animate.set_fill(opacity=1.0)],
                     rate_func=lambda p: p / 2)
     s.timeline = g
+    with pytest.raises(DiagnosticError) as got:
+        s.to_wire()
+    assert got.value.code == "PLAY_COPIES_UNMODELLED", str(got.value)
+
+
+def test_a_stopped_succession_suspends_its_members_not_a_follower() -> None:
+    """`a` follows `b` and is no member: b moves first, an unrelated object second, rate p/2.
+    Manim keeps a's updater running, so a is at b's x at every frame (b 0.75 along at
+    halfway), and no hold of a's translation is written."""
+    from .test_animate import square
+    from .test_suspension import pair, releases
+
+    a, b = pair()
+    d = square(at=(0.0, -3.0))
+    s = TL.Scene(fps=10)
+    s.add(a, b, d)
+    g, keys = _stopped([b.animate.shift(1.5 * C.RIGHT), d.animate.shift(C.RIGHT)], rate_func=lambda p: p / 2)
+    s.timeline = g
     assert releases(s, a, P.Translation) == []
+    pl = Played(s, *keys).watch(a, b)
+
+    def x(h, k):
+        pts = pl.points(h, k)
+        return (pts.min(axis=0)[0] + pts.max(axis=0)[0]) / 2
+
+    for k in (0, 9, 20):  # 20: the last frame, at the play's end
+        assert x(a, k) == pytest.approx(x(b, k), abs=1e-9), k
+    assert x(b, 10) - x(b, 0) == pytest.approx(0.75, abs=1e-9)
 
 
 def test_a_lagged_succession_whose_rate_stops_short_builds_as_manims() -> None:
