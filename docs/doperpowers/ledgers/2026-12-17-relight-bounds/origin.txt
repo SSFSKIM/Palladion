@@ -1,0 +1,42 @@
+ORIGIN1 frame 51 width 320 origin 0 0 extent 320 180 rows 3+8j
+absolute lastEyeNorm 8.15414005 eyeError 3.82605578e-07 modelRecords 41
+opening lastEyeNorm 0.0859024546 eyeError 8.53047332e-10 modelRecords 41
+step lastEyeNorm 0 eyeError 0 modelRecords 104
+farAbsolute lastEyeNorm 1769.83884 eyeError 7.86814146e-05 modelRecords 41
+farOpening lastEyeNorm 0.0859024546 eyeError 8.53026329e-10 modelRecords 41
+moving8 lastEyeNorm 7.92032086 eyeError 3.25322553e-07 modelRecords 104
+moving1024 lastEyeNorm 1023.92026 eyeError 3.06164187e-05 modelRecords 104
+movingStep lastEyeNorm 0 eyeError 0 modelRecords 104
+pixels 4413 unsafe 1 visits 2009775 hits 229615 inside 44029 lit 1201364 baryCheck 2.42960986e-09
+absolute groups 101831 HF 604018 rmsUr 0.0390009396 peakUr 7.53786069 insidePeakUr 0.134457735 wrongHalf 27 step0Wrong 3 insideWrong 0 vsOpenHalf 29 rgb8 0 peakCode 0.000962432815 vsOpenRGB8 0 vsOpenPeak 0.000985426778 sunHalf 13 sunRGB8 0 sunPeak 0.000966120762 sunVsOpenRGB8 0
+opening groups 114588 HF 667979 rmsUr 0.0524477394 peakUr 8.31796762 insidePeakUr 0.102176846 wrongHalf 18 step0Wrong 2 insideWrong 0 vsOpenHalf 0 rgb8 0 peakCode 0.000985426778 vsOpenRGB8 0 vsOpenPeak 0 sunHalf 12 sunRGB8 0 sunPeak 0.000959013083 sunVsOpenRGB8 0
+step groups 112281 HF 654760 rmsUr 0.0524085824 peakUr 8.34330115 insidePeakUr 0.101235054 wrongHalf 22 step0Wrong 2 insideWrong 1 vsOpenHalf 12 rgb8 0 peakCode 0.000985426778 vsOpenRGB8 0 vsOpenPeak 0.000832139512 sunHalf 11 sunRGB8 0 sunPeak 0.000959013083 sunVsOpenRGB8 0
+farAbsolute groups 190154 HF 985725 rmsUr 27.3834786 peakUr 7770.45558 insidePeakUr 35.2146739 wrongHalf 6717 step0Wrong 840 insideWrong 391 vsOpenHalf 6716 rgb8 0 peakCode 0.0053651525 vsOpenRGB8 0 vsOpenPeak 0.0053651525 sunHalf 3631 sunRGB8 0 sunPeak 0.00465571228 sunVsOpenRGB8 0
+farOpening groups 114588 HF 667979 rmsUr 0.0524477394 peakUr 8.31796762 insidePeakUr 0.102176846 wrongHalf 18 step0Wrong 2 insideWrong 0 vsOpenHalf 0 rgb8 0 peakCode 0.000985426778 vsOpenRGB8 0 vsOpenPeak 0 sunHalf 12 sunRGB8 0 sunPeak 0.000959013083 sunVsOpenRGB8 0
+moving8 groups 142585 HF 801949 rmsUr 0.0864433495 peakUr 8.36947905 insidePeakUr 0.213036715 wrongHalf 36 step0Wrong 2 insideWrong 3 vsOpenHalf 30 rgb8 0 peakCode 0.0010485608 vsOpenRGB8 0 vsOpenPeak 0.0010485608 sunHalf 23 sunRGB8 0 sunPeak 0.00126390682 sunVsOpenRGB8 0
+moving1024 groups 196054 HF 1033088 rmsUr 7.71046145 peakUr 652.008812 insidePeakUr 28.5716494 wrongHalf 2716 step0Wrong 2 insideWrong 124 vsOpenHalf 2708 rgb8 0 peakCode 0.00536557082 vsOpenRGB8 0 vsOpenPeak 0.00536557082 sunHalf 1699 sunRGB8 0 sunPeak 0.00401562703 sunVsOpenRGB8 0
+movingStep groups 112281 HF 654760 rmsUr 0.0524085824 peakUr 8.34330115 insidePeakUr 0.101235054 wrongHalf 22 step0Wrong 2 insideWrong 1 vsOpenHalf 12 rgb8 0 peakCode 0.000985426778 vsOpenRGB8 0 vsOpenPeak 0.000832139512 sunHalf 11 sunRGB8 0 sunPeak 0.000959013083 sunVsOpenRGB8 0
+openingPoint groups 80629 HF 502968 rmsUr 0.0232147743 peakUr 0.110601941 insidePeakUr 0.103506551 wrongHalf 16 step0Wrong 1 insideWrong 0 vsOpenHalf 14 rgb8 0 peakCode 0.000985426778 vsOpenRGB8 0 vsOpenPeak 0.000938380138 sunHalf 12 sunRGB8 0 sunPeak 0.000944869964 sunVsOpenRGB8 0
+ray32 groups 35211 HF 228130 rmsUr 0.0138186489 peakUr 0.0445504387 insidePeakUr 0.0445504387 wrongHalf 14 step0Wrong 1 insideWrong 0 vsOpenHalf 18 rgb8 0 peakCode 0.0010485608 vsOpenRGB8 0 vsOpenPeak 0.0010485608 sunHalf 6 sunRGB8 0 sunPeak 0.000944869964 sunVsOpenRGB8 0
+ray64 groups 35211 HF 228130 rmsUr 1.49277196e-10 peakUr 4.99600361e-10 insidePeakUr 4.99600361e-10 wrongHalf 0 step0Wrong 0 insideWrong 0 vsOpenHalf 18 rgb8 0 peakCode 0 vsOpenRGB8 0 vsOpenPeak 0.000985426778 sunHalf 0 sunRGB8 0 sunPeak 0 sunVsOpenRGB8 0
+ORIGIN1 frame 17 width 1920 origin 768 336 extent 192 144 rows 3+8j
+absolute lastEyeNorm 8.15414005 eyeError 2.75153225e-07 modelRecords 41
+opening lastEyeNorm 0.0859024546 eyeError 4.51577027e-09 modelRecords 41
+step lastEyeNorm 0 eyeError 0 modelRecords 104
+farAbsolute lastEyeNorm 1773.78231 eyeError 8.40633315e-05 modelRecords 41
+farOpening lastEyeNorm 0.0859024546 eyeError 4.51576452e-09 modelRecords 41
+moving8 lastEyeNorm 7.9251039 eyeError 2.96236595e-07 modelRecords 104
+moving1024 lastEyeNorm 1023.92499 eyeError 2.91081728e-05 modelRecords 104
+movingStep lastEyeNorm 0 eyeError 0 modelRecords 104
+pixels 3338 unsafe 0 visits 560847 hits 174665 inside 71068 lit 782619 baryCheck 1.19759951e-08
+absolute groups 85125 HF 453327 rmsUr 0.0276900788 peakUr 1.31109515 insidePeakUr 0.0899455948 wrongHalf 16 step0Wrong 1 insideWrong 4 vsOpenHalf 26 rgb8 0 peakCode 0.00139321847 vsOpenRGB8 0 vsOpenPeak 0.00139321847 sunHalf 5 sunRGB8 0 sunPeak 0.0023682049 sunVsOpenRGB8 0
+opening groups 94096 HF 485174 rmsUr 0.0321342056 peakUr 2.32914212 insidePeakUr 0.135090513 wrongHalf 16 step0Wrong 4 insideWrong 3 vsOpenHalf 0 rgb8 0 peakCode 0.000706801274 vsOpenRGB8 0 vsOpenPeak 0 sunHalf 3 sunRGB8 0 sunPeak 0.00180602619 sunVsOpenRGB8 0
+step groups 92499 HF 479125 rmsUr 0.0304211309 peakUr 2.32914212 insidePeakUr 0.109950686 wrongHalf 20 step0Wrong 4 insideWrong 6 vsOpenHalf 16 rgb8 0 peakCode 0.00137870354 vsOpenRGB8 0 vsOpenPeak 0.00137870354 sunHalf 1 sunRGB8 0 sunPeak 0.000404908321 sunVsOpenRGB8 0
+farAbsolute groups 119660 HF 526751 rmsUr 12.0455523 peakUr 916.491116 insidePeakUr 35.4150428 wrongHalf 3868 step0Wrong 513 insideWrong 1494 vsOpenHalf 3872 rgb8 4 peakCode 0.00710412873 vsOpenRGB8 4 vsOpenPeak 0.00710412873 sunHalf 1314 sunRGB8 0 sunPeak 0.00546748209 sunVsOpenRGB8 0
+farOpening groups 94096 HF 485174 rmsUr 0.0321342056 peakUr 2.32914212 insidePeakUr 0.135090513 wrongHalf 16 step0Wrong 4 insideWrong 3 vsOpenHalf 0 rgb8 0 peakCode 0.000706801274 vsOpenRGB8 0 vsOpenPeak 0 sunHalf 3 sunRGB8 0 sunPeak 0.00180602619 sunVsOpenRGB8 0
+moving8 groups 96175 HF 493142 rmsUr 0.0354069144 peakUr 1.19467674 insidePeakUr 0.125228217 wrongHalf 20 step0Wrong 4 insideWrong 7 vsOpenHalf 20 rgb8 0 peakCode 0.0010115401 vsOpenRGB8 0 vsOpenPeak 0.0010115401 sunHalf 3 sunRGB8 0 sunPeak 0.00119271969 sunVsOpenRGB8 0
+moving1024 groups 147655 HF 673762 rmsUr 4.49142116 peakUr 177.137059 insidePeakUr 20.7206044 wrongHalf 1417 step0Wrong 4 insideWrong 527 vsOpenHalf 1413 rgb8 2 peakCode 0.00463442696 vsOpenRGB8 2 vsOpenPeak 0.00463442696 sunHalf 385 sunRGB8 0 sunPeak 0.00538707293 sunVsOpenRGB8 0
+movingStep groups 92499 HF 479125 rmsUr 0.0304211309 peakUr 2.32914212 insidePeakUr 0.109950686 wrongHalf 20 step0Wrong 4 insideWrong 6 vsOpenHalf 16 rgb8 0 peakCode 0.00137870354 vsOpenRGB8 0 vsOpenPeak 0.00137870354 sunHalf 1 sunRGB8 0 sunPeak 0.000404908321 sunVsOpenRGB8 0
+openingPoint groups 82633 HF 441427 rmsUr 0.0235356467 peakUr 0.107670555 insidePeakUr 0.105637131 wrongHalf 19 step0Wrong 2 insideWrong 2 vsOpenHalf 13 rgb8 0 peakCode 0.00137870354 vsOpenRGB8 0 vsOpenPeak 0.00137870354 sunHalf 2 sunRGB8 0 sunPeak 0.00229037026 sunVsOpenRGB8 0
+ray32 groups 26593 HF 172512 rmsUr 0.011916174 peakUr 0.0285348316 insidePeakUr 0.0285348316 wrongHalf 17 step0Wrong 2 insideWrong 3 vsOpenHalf 19 rgb8 0 peakCode 0.00137870354 vsOpenRGB8 0 vsOpenPeak 0.00137870354 sunHalf 3 sunRGB8 0 sunPeak 0.00119271969 sunVsOpenRGB8 0
+ray64 groups 26593 HF 172512 rmsUr 1.61736484e-10 peakUr 5.03440543e-10 insidePeakUr 5.03440543e-10 wrongHalf 0 step0Wrong 0 insideWrong 0 vsOpenHalf 16 rgb8 0 peakCode 0 vsOpenRGB8 0 vsOpenPeak 0.000706801274 sunHalf 0 sunRGB8 0 sunPeak 0 sunVsOpenRGB8 0

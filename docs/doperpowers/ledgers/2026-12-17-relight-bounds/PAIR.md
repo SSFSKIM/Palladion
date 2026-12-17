@@ -23,6 +23,11 @@ last stress translates both positions by (1024,−1024,1024) metres
 **only before these rounding operations**; no change to geometry,
 coverage or lighting. Not a second rendered shot.
 
+**Scope:** Tier 1 and W3d already use the opening camera as origin.
+See [ORIGIN1](ORIGIN.md) for that policy, actual residual motion and
+the rounded model/view path. The absolute translation stress below
+does not describe the existing frame of reference.
+
 ## Separate the terms, not the fragment
 
 - With these dielectric materials, the half-vector H and Schlick F
