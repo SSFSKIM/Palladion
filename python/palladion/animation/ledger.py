@@ -16,9 +16,9 @@ receipt: **dispatched** when the loop hands it to the builder (one builder call 
 script's line made it before the timeline (`updaters._call_now`), each consuming one call the
 line recorded making. Each field is the record of the operation that made it, compared with the
 stream and never taken from it: the invocation as the builder made it, the reads as the serving
-path served them (its own log, `bake._Working.served_by`), the writes as the journal's
-operations wrote them (`bake.Builder.step_changes`, `step_final`), the store as the loop
-committed it. Each write is then **emitted** (the frame's last write of its key, equal bit for
+path served them (its own log, by the builder's own ordinal of the step, `bake._Working.served_by`),
+the writes as the journal's operations wrote them (`bake.Builder.step_changes`, `step_final`), the
+store as the loop committed it. Each write is then **emitted** (the frame's last write of its key, equal bit for
 bit to the frame's value) or **superseded** by the later receipt of that frame that writes it
 again. Each served read carries its bindings (`Bindings`): the version of each input the
 execution holds where the call runs, beside the one the served frame shows (the last executed
@@ -52,6 +52,7 @@ turns it on), so the faults below stop publication only there
 - a write changed on its way to the store and the samples: `test_a_changed_write_publishes_nothing`
 - a sample no receipt settled: `test_a_sample_no_receipt_settled_publishes_nothing`
 - a served read and its binding kept off their receipt: `test_a_served_read_and_its_binding_left_off_a_receipt_publish_nothing`
+- a served read in a step whose receipt was never installed: `test_a_served_read_in_a_step_whose_receipt_was_never_installed_publishes_nothing`
 - a served read through an unmapped version: `test_an_unmapped_binding_on_a_served_read_stops_publication`
 - the same, its binding kept off its receipt: `test_an_unmapped_binding_left_off_its_receipt_still_stops_publication`
 - a binding or substitution inferred where a record is missing: `test_a_group_members_clip_with_no_writer_record_is_unmapped_not_its_sole_member`
@@ -107,7 +108,8 @@ class Receipt:
     (its run's entry), `dt`, `visit` (its visit's serial); `entries`, its run's (`Run.entries`);
     `ran`, the updater object the builder's step for it invoked (None: no step ran for it),
     `ran_on`, `ran_frame` and `ran_dt` the handle, frame and `dt` (None: none passed) it invoked
-    it with, `ran_in` the builder call (one visit's) the step ran in;
+    it with, `ran_in` the builder call (one visit's) the step ran in, `ran_step` the builder's
+    ordinal of the step (`bake.Builder.steps_made`, which the serving path logs by);
     `returned`, whether that step returned (a call at the line: made there); `reads`, the
     values served to its step (`bake.Served`), `bindings`, each served read's (`Bound`), and
     `writes`, what its step changed (`(id(node), prop) -> (node, components)`: the value the
@@ -130,6 +132,7 @@ class Receipt:
     ran_frame: int | None = None
     ran_dt: float | None = None
     ran_in: int | None = None
+    ran_step: int | None = None
     reads: list = field(default_factory=list)
     bindings: list = field(default_factory=list)  # its step's served reads' bindings (`Bound`)
     writes: dict = field(default_factory=dict)
@@ -205,18 +208,18 @@ class Receipts:
             r.entries = tuple(entries)
         self._ran = 0
 
-    def step(self, fn, handle=None, frame=None, dt=None, within=None):
+    def step(self, fn, handle=None, frame=None, dt=None, within=None, ordinal=None):
         """The builder starts its next step, which invokes `fn` (the updater object itself) on
         `handle` at `frame` with `dt` (None: no `dt` passed) inside its call `within` (the
-        builder's count of its calls): the visit's next dispatched call's receipt, which records
-        the invocation; None past the visit's last (a step no dispatched call holds: `check`'s
-        mismatch)."""
+        builder's count of its calls), its `ordinal`-th step: the visit's next dispatched call's
+        receipt, which records the invocation; None past the visit's last (a step no dispatched
+        call holds: `check`'s mismatch)."""
         if self._ran >= len(self._open):
             self._extra.append((self._open[0].frame if self._open else None, fn))
             return None
         r = self._open[self._ran]
         self._ran += 1
-        r.ran, r.ran_on, r.ran_frame, r.ran_dt, r.ran_in = fn, handle, frame, dt, within
+        r.ran, r.ran_on, r.ran_frame, r.ran_dt, r.ran_in, r.ran_step = fn, handle, frame, dt, within, ordinal
         return r
 
     def step_returned(self) -> None:
@@ -282,8 +285,9 @@ class Receipts:
 
     def check(self, trace, history: dict, served=None, bound=None) -> None:
         """Matches the receipts to the stream (the module's docstring), and to the serving path's own
-        log of what it served (`served`: serial -> [`bake.Served`], `bake._Working.served_by`) and
-        bound (`bound`: every `Bound`, `bake._Working.bound`); raises `LedgerMismatch`."""
+        log of what it served (`served`: the builder's step ordinal -> [`bake.Served`],
+        `bake._Working.served_by`) and bound (`bound`: step ordinal -> [`Bound`], `bake._Working.bound`),
+        each step's receipt by its `ran_step`; raises `LedgerMismatch`."""
         self._flush()
         events, records = trace.events, trace.records
         for r in self.out:
@@ -368,14 +372,15 @@ class Receipts:
             n, h, f = completed[0]
             raise LedgerMismatch(f"internal: the script's line made {_name(f)} on {h!r} (script event {n}), and no "
                                  "receipt at the line consumed it: the loop made the call again, or never receipted it")
-        logged = list(bound) if bound is not None else [b for r in self.out for b in r.bindings]
+        logged = [b for bs in bound.values() for b in bs] if bound is not None else \
+            [b for r in self.out for b in r.bindings]
         for b in logged:  # a read through a version no executed event names is never served
             if b.unmapped:
                 raise LedgerMismatch(f"the call of event {b.serial} at frame {b.frame} reads {b.text()}: a version "
                                      "the execution does not name agrees with nothing, so the read is not served and "
                                      "nothing is published")
         if served is not None:
-            _reads_receipted(self.out, served, logged)
+            _reads_receipted(self.out, served, bound or {})
         if self._extra:
             frame, fn = self._extra[0]
             raise LedgerMismatch(f"internal: the builder ran a step of {_name(fn)} at frame {frame} that no dispatched "
@@ -449,25 +454,24 @@ class Receipts:
                 later[(r.frame, key)] = r.serial
 
 
-def _reads_receipted(out: list, served: dict, bound: list) -> None:
+def _reads_receipted(out: list, served: dict, bound: dict) -> None:
     """Refuses a receipt whose reads or bindings are not what the serving path logged serving its
-    call (`Receipts.check`), and a call served that no receipt holds."""
-    by = {r.serial: r for r in out}
-    logged: dict = {}
-    for b in bound:
-        logged.setdefault(b.serial, []).append(b)
-    for s in sorted(set(served) | set(logged)):
+    step (`Receipts.check`: both logs keyed by the builder's ordinal of the step, which the receipt
+    records as `ran_step`, apart from what the loop installed for the step), and a step served
+    that no receipt holds."""
+    by = {r.ran_step: r for r in out if r.ran_step is not None}
+    for s in sorted(set(served) | set(bound)):
         r = by.get(s)
-        reads, binds = served.get(s, []), logged.get(s, [])
+        reads, binds = served.get(s, []), bound.get(s, [])
         if r is None:
-            raise LedgerMismatch(f"internal: the serving path served the call of event {s} {len(reads)} reads and "
-                                 f"{len(binds)} bindings, and no receipt holds that call: nothing is published")
+            raise LedgerMismatch(f"internal: the serving path served the builder's step {s} {len(reads)} reads and "
+                                 f"{len(binds)} bindings, and no receipt holds that step: nothing is published")
         if sorted(map(id, r.reads)) != sorted(map(id, reads)) or sorted(map(id, r.bindings)) != sorted(map(id, binds)):
-            raise LedgerMismatch(f"internal: the serving path served the call of event {s} at frame {r.frame} "
+            raise LedgerMismatch(f"internal: the serving path served the call of event {r.serial} at frame {r.frame} "
                                  f"{len(reads)} reads and {len(binds)} bindings, and its receipt holds {len(r.reads)} "
                                  f"and {len(r.bindings)}, not the same: nothing is published")
     for r in out:
-        if (r.reads or r.bindings) and r.serial not in served and r.serial not in logged:
+        if (r.reads or r.bindings) and r.ran_step not in served and r.ran_step not in bound:
             raise LedgerMismatch(f"internal: the receipt of the call of event {r.serial} at frame {r.frame} holds "
                                  f"reads the serving path never served it: nothing is published")
 

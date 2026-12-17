@@ -661,6 +661,27 @@ def test_a_served_read_and_its_binding_left_off_a_receipt_publish_nothing(pld_ir
                                 r"bindings, and its receipt holds 0 and 0")
 
 
+def test_a_served_read_in_a_step_whose_receipt_was_never_installed_publishes_nothing(pld_ir, monkeypatch):
+    """The same witness with its third step's receipt never installed at all (no running event, no lists): the
+    serving path logs what it served by the builder's own ordinal of the step, not by what the loop installed, so the
+    read served with no receipt context is refused (round 4)."""
+    name = next(n for n in _baked_names() if n.startswith("rate_inc"))
+    real = bake._Loop._in_step
+    seen = [0]
+
+    def in_step(self, r):
+        if r is not None:
+            seen[0] += 1
+            if seen[0] == 3:
+                return
+        real(self, r)
+
+    monkeypatch.setattr(bake._Loop, "_in_step", in_step)
+    s = (next(v for n, _, v in CASES if n == name) or _make(name))()
+    _refused_and_unpublished(s, r"the serving path served the call of event \d+ at frame \d+ 1 reads and 0 "
+                                r"bindings, and its receipt holds 0 and 0")
+
+
 def test_an_unmapped_binding_left_off_its_receipt_still_stops_publication(pld_ir, monkeypatch):
     """`test_an_unmapped_binding_on_a_served_read_stops_publication`'s doubled writer record, with every step's
     bindings kept off its receipt: the unmapped read is found in the serving path's log, and refused by name."""

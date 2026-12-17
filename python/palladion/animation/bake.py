@@ -1531,11 +1531,13 @@ class Builder:
         # wrote (`callform.Call.log`), an equal value included; `step_final`, the call's journal as its
         # operations left it, `(id(node), prop) -> (node, what it gave)`, taken apart from what the call
         # returns; `calls_made`, how many calls it has entered, so a step names the call (one
-        # `Mobject.update`) it runs in
+        # `Mobject.update`) it runs in; `steps_made`, how many steps it has started, the running one's
+        # its ordinal (`_STEP.n` while it runs), which the serving path logs what it serves by
         self.step_hook = None
         self.step_changes = None
         self.step_final = None
         self.calls_made = 0
+        self.steps_made = 0
 
     def call(self, handle, steps, frame: int, place=None, at=None) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
@@ -1567,6 +1569,8 @@ class Builder:
             for fn, dt in steps:
                 who[0] = fn
                 _STEP.fn = fn
+                self.steps_made += 1
+                _STEP.n = self.steps_made
                 if hook is not None:  # each step's reads reach the source, a value an earlier step read too
                     call.reads.fresh()
                     hook("start", fn, handle, frame, dt)
@@ -1718,7 +1722,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True, key=(
         CALL.reset(token)
         _active(-1)  # after the reset
         _CALL.family = None
-        _STEP.fn = None
+        _STEP.fn = _STEP.n = None
         try:
             written = watch.end(call, own + [r._real for r in call.views.values()], whole)  # on an exception too
             _carry_records(call)
@@ -2070,7 +2074,7 @@ def _refuse_sdk_writes(written, who) -> None:
                              "change of it from call to call.")
 
 
-_STEP = threading.local()  # .fn: the updater running in a baked call
+_STEP = threading.local()  # .fn: the updater running in a baked call; .n: its step's ordinal (`Builder.steps_made`)
 
 
 def _refuse_nested() -> None:
@@ -2810,11 +2814,12 @@ class _Working:
         self._sized = False
         # under Manim's clock (`ledger`): the execution's bindings, the running call's event in the
         # stream, and each served read's bindings beside the frame served (`ledger.Bound`); the serving
-        # path's own log of what it served each call, by its event (`served_by`: serial -> [`Served`]),
-        # kept apart from the receipts the reads join
+        # path's own log of what it served and bound each step, by the builder's own ordinal of the step
+        # (`served_by`: step -> [`Served`]; `bound`: step -> [`Bound`]; `_STEP.n`), kept apart from the
+        # receipts the reads join and from what the loop installs for the step (`_Loop._in_step`)
         self.bindings = None
         self.serial = None
-        self.bound: list = []
+        self.bound: dict = {}
         self._bound_at: set = set()
         self.served_by: dict = {}
         # the running step's own (`ledger.Receipt`: its phase, its served reads, its reads' bindings), set
@@ -2977,15 +2982,16 @@ class _Working:
             self.why[key] = _Why(f"the scene's evaluation gives no {prop} of {_node_text(node)} at frame {at}",
                                  "animated")
             return None
-        if self.bindings is not None and self.serial is not None:
-            self._bind(reach, at)
+        step = getattr(_STEP, "n", None) if self.bindings is not None else None
+        if step is not None and self.serial is not None:  # no step installed: the log below still holds the read
+            self._bind(reach, at, step)
         side = "right" if at == self.frame and self.phase in (FRAME, FIRST_FRAME, WAIT_ENTRY) else "left"
         place = (pos, prop, self.frame, self.phase, side)
         served = self.log.get(place)
         if served is None:
             served = self.log[place] = Served(pos, _node_text(node), prop, self.frame, self.phase, side, at, got)
-        if self.bindings is not None and self.serial is not None:
-            mine = self.served_by.setdefault(self.serial, [])
+        if step is not None:
+            mine = self.served_by.setdefault(step, [])
             if not any(x is served for x in mine):
                 mine.append(served)
         if self.call_reads is not None and not any(x is served for x in self.call_reads):
@@ -3003,19 +3009,20 @@ class _Working:
             return self.compiled.item(clip)
         return _item_of(self.compiler, clip.interval)
 
-    def _bind(self, reach: _Reach, at: int) -> None:
+    def _bind(self, reach: _Reach, at: int, step: int) -> None:
         """Each track of a served read's reach: its bindings where the call runs (the executed
-        stream's, `ledger.Bindings`) beside what frame `at` shows of it, once per call. Recorded,
-        never acted on: a disagreement is a finding for C3 (M1 serves nothing new)."""
+        stream's, `ledger.Bindings`) beside what frame `at` shows of it, once per step (`step`, the
+        builder's ordinal of it). Recorded, never acted on: a disagreement is a finding for C3 (M1
+        serves nothing new)."""
         for n, p in reach.keys.values():
-            mark = (self.serial, id(n), p)
+            mark = (step, id(n), p)
             if mark in self._bound_at:
                 continue
             self._bound_at.add(mark)
             clips = self._fact(n, p).clips
             b = ledger.Bound(self.serial, self.frame, self.call_phase or self.phase, n, p, at,
                              self.bindings.of(clips, self.serial, n), self.bindings.shown(clips, at, n))
-            self.bound.append(b)
+            self.bound.setdefault(step, []).append(b)
             if self.call_bound is not None:
                 self.call_bound.append(b)
 
@@ -3575,7 +3582,7 @@ class _Loop:
         against the visit's next dispatched call (`ledger.Receipts.step`); what the step reads is
         its receipt's (`_in_step`)."""
         if edge == "start":
-            self._in_step(self.receipts.step(fn, handle, frame, dt, self.builder.calls_made))
+            self._in_step(self.receipts.step(fn, handle, frame, dt, self.builder.calls_made, self.builder.steps_made))
         else:
             self.receipts.step_returned()
 
