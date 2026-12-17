@@ -401,17 +401,192 @@ LINEAR = {
     "CyclicReplace": {False: "l2_CyclicReplace"}, "Swap": {False: "l2_Swap"},
 }
 
+# Arguments a same-channel row does not prove, refused over a carrier other than at their default: a fade's
+# scale (its row proves a shift), which this build composes with a stepped follower's place about another point
+# than the copy Manim scales (`o_FadeIn_dot`: a Dot at 0.4 drawn at x = -0.8 where Manim draws it at -2)
+UNPROVED_ARGUMENTS = {"FadeIn": {"scale_factor": ("scale", 1, "o_FadeIn_dot")},
+                      "FadeOut": {"scale_factor": ("scale", 1, "o_FadeIn_dot")}}
+
+# The point functions, refused over a follower of the object's place (its points) whatever else holds: the
+# suspension remedy draws the frame after the play where the function left the object, off the follow Manim's
+# finish resumes (`q2_<class>`, over a square; `d2_<class>`, over a Dot), so no form of it builds yet
+POINT_FUNCTIONS = frozenset({"ApplyComplexFunction", "ApplyPointwiseFunction", "ComplexHomotopy"})
+
 # the SDK's groups, which play at their class's default rate (linear, as Manim's) unless told otherwise
 _GROUPS = frozenset({"AnimationGroup", "Succession", "LaggedStart", "LaggedStartMap"})
+
+# The objects each class's rows played (`play_copies.json`, each row's `played`), by shape: a class and its
+# members' shapes, as Manim names them (`shape`). A play is admitted over these alone, as `(subject, target)`,
+# the target where the class takes one of the author's (Manim's order: TransformFromCopy's object is the target
+# it animates). The class rows play a square (an Arrow for GrowArrow, FocusOn its own Dot, CyclicReplace and
+# Swap the group of the square and a circle, the morphs into a circle); FadeIn and FadeOut, which the owner's
+# scenes play over other carriers, have rows over a Dot (`d_`), a Text (`t_`), a VGroup of squares (`v_`) and a
+# Group of a square and a ValueTracker (`g_`), each refused on its copies as the square is and its remedy drawn
+# as Manim's held frames.
+_SQUARE, _CIRCLE, _DOT = ("Square", ()), ("Circle", ()), ("Dot", ())
+_ARROW = ("Arrow", (("ArrowTriangleFilledTip", ()),))
+_TEXT = ("Text", (("VMobjectFromSVGPath", ()),))
+_PAIR = ("Group", (_CIRCLE, _SQUARE))
+_MORPHS = frozenset({"Transform", "ReplacementTransform", "TransformFromCopy", "ClockwiseTransform",
+                     "CounterclockwiseTransform"})
+SUBJECTS = {name: {({"FocusOn": _DOT, "GrowArrow": _ARROW, "CyclicReplace": _PAIR, "Swap": _PAIR}.get(name, _SQUARE),
+                    _CIRCLE if name in _MORPHS else None): (name,)} for name in CE_ROWS}
+for _name in ("FadeIn", "FadeOut"):
+    SUBJECTS[_name].update({(_DOT, None): (f"d_{_name}", f"d2_{_name}"), (_TEXT, None): (f"t_{_name}", f"t2_{_name}"),
+                            (("VGroup", (_SQUARE,)), None): (f"v_{_name}", f"v2_{_name}"),
+                            (("Group", (_SQUARE, ("ValueTracker", ()))), None): (f"g_{_name}",)})
+# the owner's carrier plays as they run (V10): a Text of three letters, a stepped follower, under FadeIn; a
+# ValueTracker, a stepped follower, under FadeOut
+SUBJECTS["FadeIn"][(_TEXT, None)] += ("o_FadeIn_text",)
+SUBJECTS["FadeOut"][(("ValueTracker", ()), None)] = ("o_FadeOut_tracker",)
+# a ValueTracker under `.animate`, following a constant or a still dot (`vt_`, `vt2_`)
+SUBJECTS["_MethodAnimation"][(("ValueTracker", ()), None)] = ("vt__MethodAnimation", "vt2__MethodAnimation")
+# a number following a still value (its digits Text members in the rows, which `_SlotGlyph` stands for) under its
+# own fades and reveal (`n_num_*`; the reveal refused on its outline) and the changes made to it as a whole
+# (`c_number_*`; a change off that list refused on the method)
+_NUMBER = ("DecimalNumber", (("Text", (("VMobjectFromSVGPath", ()),)),))
+SUBJECTS["FadeIn"][(_NUMBER, None)] = ("n_num_fadein",)
+SUBJECTS["FadeOut"][(_NUMBER, None)] = ("n_num_fadeout",)
+SUBJECTS["Write"][(_NUMBER, None)] = ("n_num_write",)
+SUBJECTS["Indicate"][(_NUMBER, None)] = ("c_number_indicate",)
+SUBJECTS["FadeToColor"][(_NUMBER, None)] = ("c_number_FadeToColor",)
+SUBJECTS["_MethodAnimation"][(_NUMBER, None)] = (
+    "c_number_shift", *(f"c_number_{c}" for c in (
+        "move_to", "next_to", "align_to", "to_edge", "to_corner", "set_x", "set_y", "set_z", "scale", "set_color",
+        "set_fill", "set_stroke", "set_opacity", "fade")))
+# the SDK's classes Manim names otherwise: a Text's glyph; and those Manim makes of more parts: a number's digit,
+# a Text of one path in Manim (the rows' numbers, `mob_class=Text`)
+_MANIM_NAMES = {"TextGlyph": "VMobjectFromSVGPath"}
+_MANIM_TREES = {"_SlotGlyph": ("Text", (("VMobjectFromSVGPath", ()),))}
+
+# The leaves: this build's own classes, by identity, of one path with no members, whose copies and their
+# updates are class-generic (`GENERALISATIONS`' "leaves"): none defines VMobject's copy, interpolation, become or
+# family methods (`LEAF_METHODS`), here or in the pinned release (`play_copies.json` `leaves`). A leaf subject
+# stands for its class row's square where that class's rows over a second leaf, a Dot (`d_<class>`,
+# `d2_<class>`), draw Manim's frames as the square's do (`LEAF_CLASSES`).
+LEAF_NAMES = ("VMobject", "Polygram", "Polygon", "Rectangle", "Square", "Triangle", "RegularPolygon", "Arc", "Circle",
+              "Dot", "Ellipse", "Line")
+LEAF_METHODS = ("copy", "__deepcopy__", "interpolate", "interpolate_color", "become", "get_family",
+                "family_members_with_points", "add", "remove", "add_to_back", "align_family", "align_points",
+                "pointwise_become_partial", "set_submobjects")
+# every class with Dot rows (a morph's also of a Dot into a square, `d3_<class>`, for its leaf target) but those
+# whose Dot rows Manim draws otherwise: the point functions, whose remedy draws the frame after the play off by
+# the function's displacement, over the Dot as over the square (`q2_<class>`). No Dot row runs for GrowArrow
+# (an arrow's own) or Transform (the SDK never plays it); CyclicReplace and Swap play a group, never a leaf
+# (their Dot rows play a Group of it and a circle, refused as that tree).
+LEAF_CLASSES = frozenset(CE_ROWS) - {"ApplyComplexFunction", "ApplyPointwiseFunction", "ComplexHomotopy",
+                                     "GrowArrow", "Transform", "CyclicReplace", "Swap"}
+
+
+def leaf_classes() -> dict:
+    """`LEAF_NAMES`' classes of this build, by identity: `{class: name}`."""
+    from palladion.geometry import arc, line, polygram
+    from palladion.mobject.vmobject import VMobject
+
+    where = {"VMobject": VMobject, "Line": line.Line, **{n: getattr(polygram, n) for n in (
+        "Polygram", "Polygon", "Rectangle", "Square", "Triangle", "RegularPolygon")},
+        **{n: getattr(arc, n) for n in ("Arc", "Circle", "Dot", "Ellipse")}}
+    return {where[n]: n for n in LEAF_NAMES}
+
+
+def _leaf(x) -> bool:
+    """Whether `x` is a leaf: one of `LEAF_NAMES`' classes exactly, holding no member."""
+    from palladion.mobject.membership import members_now
+
+    try:  # declaring nothing, so no author's state changes under the emitter's trace
+        return type(x) in leaf_classes() and not members_now(x)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def shape(x) -> tuple:
+    """`x`'s shape as the rows record a subject: its class as Manim names it, and its members' shapes, each
+    kind once, sorted (how many members, and in what order, are not read: `GENERALISATIONS`), the members
+    the object holds now, declaring none (a Text whose letters are not declared yet is Manim's Text of
+    letter paths). A class
+    not the SDK's own (an author's, even a subclass of one), or an object whose members cannot be read
+    (a Text with no typesetting provider), is named as such, and so matches no row."""
+    cls = type(x)
+    module = getattr(cls, "__module__", "")
+    own = module.startswith("palladion.") and ".tests" not in module
+    name = _MANIM_NAMES.get(cls.__name__, cls.__name__) if own else f"{cls.__name__} (an author's class)"
+    from palladion.mobject.membership import members_now
+    from palladion.text.text import Text
+
+    try:  # what is there, declaring nothing (a Text's letters are declared on demand)
+        members = tuple(members_now(x)) if hasattr(x, "_submobjects") else ()
+    except Exception:  # noqa: BLE001 - its members unreadable here: no row is known to match it
+        return (f"{name} (its members unread)", ())
+    if own and cls is Text and not members and getattr(x, "_glyphs", None) is None:
+        return _TEXT  # its letters not declared yet: in Manim, its members, one path each
+    if own and not members and cls.__name__ in _MANIM_TREES:
+        return _MANIM_TREES[cls.__name__]
+    return (name, tuple(sorted({shape(m) for m in members})))
+
+
+def _subject(name, x):
+    """The object a play of class `name` draws, in Manim's role (TransformFromCopy's is its target)."""
+    return getattr(x, "target_mobject" if name == "TransformFromCopy" else "mobject", None)
+
+
+def _as_leaves(name, x, drawn) -> tuple:
+    """`drawn` with a leaf subject read as its class row's square, and a morph's leaf target as its circle
+    (`LEAF_NAMES`): the rows over a second leaf, a Dot (`d_`, `d2_`) and a Dot into a square (`d3_`), stand
+    behind them."""
+    obj = getattr(x, "target_mobject" if name == "TransformFromCopy" else "mobject", None)
+    target = getattr(x, "mobject" if name == "TransformFromCopy" else "target_mobject", None)
+    return (_SQUARE if obj is not None and _leaf(obj) else drawn[0],
+            (_CIRCLE if _leaf(target) else drawn[1]) if name in _MORPHS and target is not None else drawn[1])
+
+
+def _played_shape(name, x) -> tuple:
+    """The `(subject, target)` a play of class `name` draws, in Manim's roles."""
+    obj, target = getattr(x, "mobject", None), getattr(x, "target_mobject", None)
+    if name == "TransformFromCopy":
+        obj, target = target, obj
+    return (None if obj is None else shape(obj), shape(target) if name in _MORPHS and target is not None else None)
+
+
+# What the admission does not read, each with its reason and the test that holds it (`test_play_copies.py`)
+GENERALISATIONS = {
+    "run time and name": ("A play's run time and name decide when it draws, not which copies its class makes "
+                          "or what they run; the rows' plays run one second.",
+                          "test_a_plays_run_time_and_name_are_not_read_by_its_admission"),
+    "argument values": ("A class's arguments are free where its same-channel row puts an argument other than its "
+                        "default on the very channel the follower's updater writes (`SAME_CHANNEL`), the one place "
+                        "an argument changes what the copies run against, or where its arguments write nothing of "
+                        "what it draws of the object (`NO_ARGUMENTS`).",
+                        "test_an_argument_beside_an_updater_on_its_channel_is_refused_or_manims_frames"),
+    "any follow": ("The follow's own function is checked per call by the emitter's trace comparison (its "
+                   "argument as the object against it as a copy), and where it writes what the play writes, the "
+                   "same-channel rows prove the channel's overlap. Of the three kinds of updater whose calls "
+                   "differ under copies, one without dt builds as Manim draws it under FadeIn, FadeOut and "
+                   "Animation (`k_plain_`); one taking dt (`k_dt_`) and one keeping its state outside the object, "
+                   "advanced once per live copy (`k_state_`), are excluded by name: the emitter refuses each "
+                   "first (BAKE_NEEDS_RUNNER), so neither reaches the copies' admission.",
+                   "test_each_kind_of_updater_builds_as_manim_draws_it_or_the_emitter_refuses_it"),
+    "leaves": ("Copies and their updates are class-generic for a leaf with no members: a leaf (`LEAF_NAMES`, "
+               "this build's own classes by identity, never an author's subclass) defines none of VMobject's copy, "
+               "interpolation, become or family methods, here or in the release, so its class row's square stands "
+               "for it, for each class whose rows over a second leaf, a Dot, draw Manim's frames (`LEAF_CLASSES`).",
+               "test_each_leaf_defines_none_of_vmobjects_copy_interpolation_become_or_family_methods"),
+    "member count": ("A subject's members are read by kind, not by number or order: Manim copies every member "
+                     "alike, and the copies' rule reads each member's updaters on its own, so a Text of two "
+                     "letters and one of twenty make the same kind of copies.",
+                     "test_a_subject_is_its_class_and_its_members_kinds"),
+}
+
+
 
 
 def admits(compiler, item) -> tuple | None:
     """None where a play of `item` over an object or target that carries an updater is the one
-    its class's CE row records: `item` is exactly one of the SDK's classes that has a row
+    its class's CE rows record: `item` is exactly one of the SDK's classes that has a row
     (`placed`), plays the keywords that row was made with (`PROVED`) and arguments its rows
-    prove (`SAME_CHANNEL`, `NO_ARGUMENTS`), and every group above it plays at its class's default
-    rate, not reversed. Else `(why, detail)`: "subclass" (detail: the nearest SDK class, or
-    None), "class", a keyword's name, or "group" (detail: the group)."""
+    prove (`SAME_CHANNEL`, `NO_ARGUMENTS`), over a subject (and target) of a shape its rows
+    played (`SUBJECTS`), and every group above it plays at its class's default rate, not reversed. Else
+    `(why, detail)`: "subclass" (detail: the nearest SDK class, or None), "class", a keyword's
+    name, "subject" (detail: the `(subject, target)` shape), or "group" (detail: the group)."""
     from palladion import rate
     from palladion.timeline.animation import played
 
@@ -436,6 +611,12 @@ def admits(compiler, item) -> tuple | None:
             ok = _same(got, want)
         if not ok:
             return (key, None)
+    for attr, (_, default, _) in UNPROVED_ARGUMENTS.get(name, {}).items():
+        if not _same(getattr(x, attr, default), default) and getattr(x, attr, default) != default:
+            return ("argument", attr)
+    drawn = _played_shape(name, x)
+    if drawn not in SUBJECTS[name] and not (name in LEAF_CLASSES and _as_leaves(name, x, drawn) in SUBJECTS[name]):
+        return ("subject", drawn)
     places = getattr(compiler, "places", {})
     place = places.get(id(item)) or places.get(id(x))
     g = place.parent if place is not None else None
@@ -811,14 +992,21 @@ class _Replay(calls._Loop):
         it = played(a.item)
         nested = isinstance(it, (Parallel, Sequential))  # a container inside a play: its leaves are not placed
         why = None if nested else admits(self.c, a.item)
-        if not nested and why is None:
+        point = not nested and why is None and manim_class(it) in POINT_FUNCTIONS
+        if not nested and why is None and not point:
             return
+        if point:  # admitted, but no form of it over a follower of its place builds (`POINT_FUNCTIONS`)
+            why = ("point", None)
         stack = [x for leaf in (_items(it) if nested else [it])
                  for x in (getattr(leaf, "mobject", None), getattr(leaf, "target_mobject", None)) if x is not None]
         while stack:
             x = stack.pop(0)
             stack.extend(self.members(x))
-            if nested:  # the members' copies are suspended with them: the remedy's
+            if point:  # a follow that writes its points, or one whose writes this build cannot read
+                f = next((f for f in self.ups.get(id(x), ())
+                          if getattr(f, "writes", None) is None
+                          or any(channel(prop) == "points" for _, prop, _ in f.writes)), None)
+            elif nested:  # the members' copies are suspended with them: the remedy's
                 if self.susp.get(id(x)):
                     continue
                 f = next((f for f in self.ups.get(id(x), ()) if _expr_form(f)), None)
@@ -1376,7 +1564,7 @@ def _birth_text(b: CopyBirth, f, hit, parent=None) -> str:
     play = _play(item)
     whose = f"{member!r}" if member is not None else "its object"
     reads = (f"which {play} reads from that copy (its {_channels(b.reads)})" if b.recorded else
-             f"and this build has no record of which channels {play} reads from that copy")
+             f"and this build does not know which channels {play} reads from that copy")
     made = _MADE[b.made] if parent is None or parent.made != "construction" else \
         f"made as the play begins from its target, which was {_MADE[parent.made]}"
     return (f"{play} at {_where(item.site)} draws {whose} from its {_ROLE[b.role]}, {made}, which is not "
@@ -1424,8 +1612,8 @@ def _unmodelled_text(w: Unmodelled) -> str:
     if w.nested:
         return (f"{play} at {_where(item.site)} draws {member!r} from copies Manim makes of it, which are not "
                 f"suspended then and carry {shown}, attached at {_where(w.site)}: Manim runs it on those copies "
-                f"every frame of the play. This build has no record of the copies the plays inside "
-                f"{type(played(item)).__name__} make, and does not run a follow on a play's copies.")
+                f"every frame of the play. This build has not compared the copies the plays inside "
+                f"{type(played(item)).__name__} make with Manim CE, and does not run a follow on a play's copies.")
     head = (f"{play} at {_where(item.site)} draws {member!r}, which carries {shown}, attached at {_where(w.site)}: "
             "Manim draws the play from copies of its object and its target that it makes and updates each frame, "
             "suspended or not, and ")
@@ -1433,17 +1621,33 @@ def _unmodelled_text(w: Unmodelled) -> str:
     name = manim_class(x)
     if w.why == "subclass":
         if w.detail is None:
-            return head + f"{name} is none of this build's own classes, and no CE row records the copies it makes."
+            return head + (f"{name} is none of this build's own classes, and this build has not compared the copies "
+                           "it makes with Manim CE.")
         return head + (f"{name} is an author's subclass of {w.detail}, which this build does not take for "
                        f"{w.detail}, even where it changes nothing: Manim draws it from what its own code does with "
-                       "those copies, which no CE row records.")
+                       "those copies, which this build has not compared with Manim CE.")
     if w.why == "class":
-        return head + f"this build has no CE record of which copies {name} makes."
+        return head + f"this build has not compared the copies {name} makes with Manim CE."
+    if w.why == "point":
+        return head + (f"{member!r}'s follow writes its place, and this build draws the frame after a {name} "
+                       "with the object where the function left it, off the follow Manim's finish resumes there, "
+                       "with or without a suspension around the play.")
+    if w.why == "argument":
+        shown, default, _row = UNPROVED_ARGUMENTS[name][w.detail]
+        return head + (f"this build has compared {name} beside an updater with Manim CE only at {shown}={default!r} "
+                       f"(at another {shown} it draws the play's {shown} about another point than Manim's copy), "
+                       f"and this play has {shown}={getattr(x, w.detail, None)!r}.")
+    if w.why == "subject":
+        kinds = " or ".join(_shown(o, t) for o, t in SUBJECTS[name])
+        if name in LEAF_CLASSES and any(o == _SQUARE for o, _ in SUBJECTS[name]):
+            kinds = f"a leaf of one path with no members ({', '.join(LEAF_NAMES)}) or " + kinds
+        return head + (f"this build has compared {name}'s copies with Manim CE only over {kinds}, and this play "
+                       f"draws {_shown(*w.detail)}.")
     if w.why == "group":
         g = w.detail
         return head + (f"it plays inside {_play(g)} at {_where(g.site)}, whose rate function is not that group's "
-                       f"default or which is reversed, where this build's CE record of {name}'s copies holds only "
-                       "inside groups at their default rate, not reversed.")
+                       f"default or which is reversed, where this build has compared {name}'s copies with Manim CE "
+                       "only inside groups at their default rate, not reversed.")
     want, got = PROVED[name][w.why], getattr(x, w.why, None)
     if w.why == "rate_func":
         proved, given = f"its own rate function, rate.{want}", f"another, {getattr(got, '__name__', repr(got))}"
@@ -1451,7 +1655,19 @@ def _unmodelled_text(w: Unmodelled) -> str:
         proved, given = "the lag ratio counted from its members", f"lag_ratio={got!r}"
     else:
         proved, given = f"{w.why}={want!r}", f"{w.why}={got!r}"
-    return head + f"this build's CE record of {name}'s copies holds only for {proved}, and this play has {given}."
+    return head + (f"this build has compared {name}'s copies with Manim CE only for {proved}, and this play has "
+                   f"{given}.")
+
+
+def _shown(obj, target=None) -> str:
+    """A `(subject, target)` shape in this build's names."""
+    sdk = {v: k for k, v in _MANIM_NAMES.items()}
+
+    def one(s) -> str:
+        name, members = s
+        name = sdk.get(name, name)
+        return name + (f" of {' and '.join(one(m) for m in members)}" if members else "")
+    return ("nothing" if obj is None else f"a {one(obj)}") + (f" into a {one(target)}" if target else "")
 
 
 def _stopped_text(w: Stopped) -> str:

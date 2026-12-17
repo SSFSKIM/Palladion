@@ -12,7 +12,7 @@ import re
 import numpy as np
 import pytest
 
-from palladion.animation import bake, updaters
+from palladion.animation import bake
 from palladion.animation.updaters import UpdaterRefused
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -27,6 +27,9 @@ READ = (r"BAKE_ANIMATED_READ: the updater \w+ at \S+\.py:\d+ writes translation 
 GROUP = r"this build does not draw an object two members of one group write"
 BUILDERS = r"are two \.animate builders of Square in the play"
 NESTING = r"holds the Succession at .*: this build does not yet draw this nesting under Manim's frame clock"
+# A holder with a member, played: a tree whose copies no row of the release's has drawn
+# (`animation/copies.py` `SUBJECTS`), refused before the bake's own stages.
+TREE = r"PLAY_COPIES_UNMODELLED: .* this play draws a Square of Square( of Dot)?\. Fix"
 # The bake's refusals of a member's updaters while a holder above it stays suspended, which rest on
 # reading Manim's `Mobject.update` as returning at a suspended object before its members: the
 # release updates the members (`mobject.py:932-941`; the golden's row 12).
@@ -44,15 +47,15 @@ REFUSED = {
        for k in ("without", "with") for n in ("wait", "FadeIn")},
     "attach set_x where the ending play shifts x: dt": READ.replace(r"\w+", "set_x"),
     "attach set_x where the ending play shifts x: no dt": READ.replace(r"\w+", "set_x"),
-    "suspend and resume a two-level holder between plays: the holder animated while suspended": HOLD,
-    "resume_counts: a single .animate on P; P and its child C each have a dt updater (two levels)": COPY,
-    "resume_counts: the same with three levels (P > C > G)": COPY,
+    "suspend and resume a two-level holder between plays: the holder animated while suspended": TREE,
+    "resume_counts: a single .animate on P; P and its child C each have a dt updater (two levels)": TREE,
+    "resume_counts: the same with three levels (P > C > G)": TREE,
     "resume_counts: AnimationGroup(P.animate.shift, C.animate.shift), P the parent of C": GROUP,
     "resume_counts: Succession(P.animate.shift(RIGHT), P.animate.shift(UP)), each 0.1 s": BUILDERS,
-    "resume_counts: a single .animate on P with suspend_mobject_updating=False (two levels)": COPY,
+    "resume_counts: a single .animate on P with suspend_mobject_updating=False (two levels)": TREE,
     "resume_counts: a non-dt updater listed before a dt updater on one mobject P (no child)": COPY,
     "resume_counts: a non-dt updater listed before a dt updater on a holder P, whose child C has a dt updater; "
-    "a single .animate on P": COPY,
+    "a single .animate on P": TREE,
     "forked number: n += dt under FadeOut": HOLD,
     "forked number: n += dt under .animate.shift": HOLD,
     "member of a suspended holder: AnimationGroup(Indicate(P), Succession(Indicate(C), Wait)), 0.3, 0.1 and 0.1 s: "

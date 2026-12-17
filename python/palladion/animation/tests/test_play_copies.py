@@ -29,7 +29,7 @@ from palladion import (AnimationGroup, ApplyPointwiseFunction, Circle, Create, D
                        Indicate, Line, ReplacementTransform, ResumeUpdating, Rotating, Square, SuspendUpdating,
                        ValueTracker, VGroup, Wiggle, Write)
 from palladion.animation import copies
-from palladion.animation.updaters import Attachment, ClearUpdaters, _events
+from palladion.animation.updaters import Attachment, ClearUpdaters, UpdaterRefused, _events
 from palladion.ir.diagnostics import DiagnosticError, registry
 from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, RED, WHITE
@@ -41,13 +41,23 @@ from . import golden
 CODE = "FOLLOW_ON_PLAY_COPY"
 FPS, MID = 30, 15
 CLOCKS = [None, "manim"]
-GOLDEN = Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens" / "play_copies.json"
+GOLDENS = [Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens" / f"{name}.json"
+           for name in ("play_copies", "play_copies_keywords", "play_copies_subjects")]  # the generator's `FILES`
+GOLDEN = GOLDENS[0]
+
+
+def _cases() -> list:
+    """Every entry of the golden's three files, in order."""
+    out = []
+    for path in GOLDENS:
+        doc = json.loads(path.read_text())
+        assert doc["manim"] == "0.20.1" and doc["fps"] == FPS and doc["frame"] == MID
+        out += doc["cases"]
+    return out
 
 
 def release() -> dict:
-    doc = json.loads(GOLDEN.read_text())
-    assert doc["manim"] == "0.20.1" and doc["fps"] == FPS and doc["frame"] == MID
-    return {c.get("class") or c["case"]: c for c in doc["cases"]}
+    return {c.get("class") or c["case"]: c for c in _cases()}
 
 
 def keyed(m, key):
@@ -269,8 +279,15 @@ def test_finding_6_an_opacity_follow_under_a_fade_is_refused(fade):
                                   lambda sq: ApplyPointwiseFunction(lambda p: p + C.RIGHT, sq, run_time=1)],
                          ids=["Rotating", "Wiggle", "ApplyPointwiseFunction"])
 def test_findings_8_and_9_a_place_follow_under_a_turn_a_wiggle_or_a_pointwise_function_is_refused(play):
+    """Refused on the copies' rule; a point function with no form at all, as its suspension would
+    draw the frame after it off the follow (`POINT_FUNCTIONS`, the `q2_` rows)."""
     sq, dot = mover()
-    text = refused(scene(dot, sq, timeline=Sequential(play(sq))))
+    p = play(sq)
+    s = scene(dot, sq, timeline=Sequential(p))
+    if isinstance(p, ApplyPointwiseFunction):
+        assert "with the object where the function left it" in unmodelled(s)
+        return
+    text = refused(s)
     assert "translation" in text
 
 
@@ -899,23 +916,25 @@ def _s06(cleared: bool, moving: bool = False, clock=None):
 
 @pytest.mark.parametrize("cleared,clock", [(True, None), (False, None), (False, "manim")],
                          ids=["cleared", "running", "running-manim"])  # no updater item on Manim's clock
-def test_a_still_following_number_morphed_builds(cleared, clock):
+def test_a_still_following_number_morphed_builds_cleared_and_is_refused_running(cleared, clock):
     """As the owner's scene writes it (its numbers' updaters cleared before the morph), the
     release draws the play as the freeze does (`c_number_*_s06_cleared`: live and held agree,
-    every frame and after it). With the updaters left running it cannot draw it at all: each
-    start copy's `set_value` re-lays the digits the morph aligned to its target, and the
-    interpolation raises (`c_number_*_s06`). Builds either way; the tracker moving over the
-    morph is refused (ii)."""
+    every frame and after it), and it builds. With the updaters left running the release cannot
+    draw it at all: each start copy's `set_value` re-lays the digits the morph aligned to its
+    target, and the interpolation raises (`c_number_*_s06`). No row draws a number morphed into
+    a MathTex, so it is refused by name, the tracker still or moving over the morph."""
     rows = release()
     for name in ("transform", "replacement"):
         assert apart(rows[f"c_number_{name}_s06_cleared"]) <= 1e-9
         assert rows[f"c_number_{name}_s06"]["raises"].startswith("ValueError: operands could not be broadcast")
-    with _numbers():
-        _s06(cleared, clock=clock).to_wire()
-    if not cleared:
+    if cleared:
         with _numbers():
-            text = refused(_s06(False, moving=True, clock=clock))
-        assert "The follow reads " in text and "writes while the play may run" in text
+            _s06(True, clock=clock).to_wire()
+        return
+    for moving in (False, True):
+        with _numbers():
+            text = unmodelled(_s06(False, moving=moving, clock=clock))
+        assert "ReplacementTransform's copies" in text and "this play draws a DecimalNumber of" in text, text
 
 
 GROUP_FORMS = ("In Manim, .animate makes this target at its line, before the group begins and suspends the object, so "
@@ -984,7 +1003,7 @@ def test_a_fade_transform_of_a_follower_is_refused_until_a_row_places_it(cls, ca
     row = release()[f"x_{'fade_transform' if cls == 'FadeTransform' else 'fade_transform_pieces'}_target_follows"]
     assert apart(row) > 0.1
     text = unmodelled(_fade_transform_scene(cls, carrier, remedy=remedy))
-    assert f"{cls} at" in text and f"has no CE record of which copies {cls} makes" in text
+    assert f"{cls} at" in text and f"has not compared the copies {cls} makes with Manim CE" in text
 
 
 @pytest.mark.parametrize("cls", ["FadeTransform", "FadeTransformPieces"])
@@ -1421,7 +1440,7 @@ def test_a_one_frame_play_reversed_is_refused_as_unrecorded():
     assert want["frames"][0][0][1][3] == pytest.approx(0.8, abs=1e-6)
     sq, t = opacity_follower(0.8)
     text = unmodelled(scene(sq, t, timeline=Sequential(FadeOut(sq, run_time=1 / FPS, reverse_rate_function=True))))
-    assert ("FadeOut's copies holds only for reverse_rate_function=False, and this play has "
+    assert ("FadeOut's copies with Manim CE only for reverse_rate_function=False, and this play has "
             "reverse_rate_function=True") in text
 
 
@@ -1455,7 +1474,7 @@ def test_a_one_frame_play_at_a_lag_ratio_other_than_its_rows_is_refused():
     b.always.set_opacity(0.8)
     g = VGroup(a, b)
     text = unmodelled(scene(g, timeline=Sequential(FadeOut(g, lag_ratio=-0.5, run_time=1 / FPS))))
-    assert "FadeOut's copies holds only for lag_ratio=0.0, and this play has lag_ratio=-0.5" in text
+    assert "FadeOut's copies with Manim CE only for lag_ratio=0.0, and this play has lag_ratio=-0.5" in text
 
 
 @pytest.mark.parametrize("given", ["rate_func", "lag_ratio", "reverse_rate_function", "suspend_mobject_updating",
@@ -1469,7 +1488,7 @@ def test_a_keyword_other_than_its_rows_is_refused(given):
              "suspend_mobject_updating": False, "remover": True, "introducer": True}[given]
     sq, t = opacity_follower(0.8)
     text = unmodelled(scene(sq, t, timeline=Sequential(Indicate(sq, run_time=1, **{given: value}))))
-    assert "Indicate's copies holds only for" in text
+    assert "Indicate's copies with Manim CE only for" in text
     assert ("rate.there_and_back, and this play has another, linear" if given == "rate_func"
             else f"has {given}={value!r}") in text
 
@@ -1540,7 +1559,7 @@ def test_each_placed_classs_default_keywords_are_its_rows():
     assert not wrong, wrong
 
 
-KEYWORD_ROWS = sorted(c["case"] for c in json.loads(GOLDEN.read_text())["cases"]
+KEYWORD_ROWS = sorted(c["case"] for c in _cases()
                       if c.get("case", "").startswith(("s_", "s2_", "l_", "l2_", "l3_")))
 
 
@@ -1548,8 +1567,9 @@ def _keyword_row_scene(row):
     """The SDK's scene of a keyword row (`play_copies.py` `NON_SUSPENDING`, `LINEAR`): the class's row play,
     told not to suspend (`s_`, `s2_`, `l2_`) or at `rate_func=linear` (`l_`, `l2_`, `l3_`), over a square
     following a still dot's place, and a constant opacity besides on `s_`; `.animate` with a paint method
-    on the paint shapes, FadeIn and FadeOut with no shift on `l3_`. None where the SDK cannot make it."""
-    from palladion.rate import linear
+    on the paint shapes, FadeIn and FadeOut with no shift on `l3_`; each at the suspension and rate the
+    release's play of the row had (its `played`). None where the SDK cannot make it."""
+    from palladion import rate
 
     shape, name = row.split("_", 1)
     dot = keyed(Dot(C.LEFT * 2), "dot")
@@ -1568,12 +1588,91 @@ def _keyword_row_scene(row):
         play = getattr(P, name)(sq)
     else:
         play = ROW_PLAYS[name](sq)
-    if shape in ("s", "s2", "l2"):
-        play.suspend_mobject_updating = False
-    if shape.startswith("l"):
-        play.rate_func = linear
+    played = release()[row]["played"][0]  # the keywords the release played the row with
+    play.suspend_mobject_updating = played["suspend_mobject_updating"]
+    play.rate_func = getattr(rate, played["rate_func"])
     more = [m for m in getattr(getattr(play, "group", None), "submobjects", ()) if m is not sq]
     return name, play, scene(dot, *([] if name == "FadeIn" else [sq]), *more, timeline=Sequential(play, Wait(1 / FPS)))
+
+
+def _shape(tree) -> tuple:
+    """A row's `played` tree (`[class, [members]]`) as `copies.shape` reads a subject."""
+    return (tree[0], tuple(sorted({_shape(m) for m in tree[1]})))
+
+
+def _as_played(name, row) -> dict:
+    """The keywords the release played `row` of class `name` with, Add's suspension read as what
+    its begin does (`copies.PROVED`), and Write's counted lag ratio as the copies' marker."""
+    got = {k: v for k, v in row.items() if k in copies._BASE_KEYWORDS}
+    if name == "Add":
+        got["suspend_mobject_updating"] = False
+    if copies.PROVED[name]["lag_ratio"] == copies._FROM_LENGTH and got["lag_ratio"] == min(4.0 / max(1.0, 1), 0.2):
+        got["lag_ratio"] = copies._FROM_LENGTH
+    return got
+
+
+def test_each_admission_is_a_row_as_manim_played_it():
+    """Every tuple the copies' admission takes, a class at a suspension and a rate over a subject
+    (`PROVED`, `NON_SUSPENDING`, `LINEAR`, `SAME_CHANNEL`, `SUBJECTS`), is a row of the release
+    whose `played`, read off the animation the release began, is that very tuple."""
+    rows, wrong = release(), []
+
+    def check(row, name, subject=None, **keywords):
+        played = rows[row]["played"][:1]  # the carrier's play first (an owner's play has others beside it)
+        want = {**copies.PROVED[name], **keywords}
+        got = (played[0]["class"], _as_played(name, played[0]))
+        if got != (name, want):
+            wrong.append((row, got, want))
+        if subject is not None:
+            obj, target = subject
+            drew = (_shape(played[0]["subject"]),
+                    _shape(played[0]["target"]) if name in copies._MORPHS else None)
+            if drew != (obj, target):
+                wrong.append((row, drew, subject))
+
+    for name in copies.CE_ROWS:
+        check(name, name)
+    for name, row in copies.NON_SUSPENDING.items():
+        check(row, name, suspend_mobject_updating=False)
+    for name, by in copies.LINEAR.items():
+        for suspends, row in by.items():
+            check(row, name, rate_func="linear", suspend_mobject_updating=suspends)
+    for name, row in copies.SAME_CHANNEL.items():
+        check(row, name)
+    for name, subjects in copies.SUBJECTS.items():
+        for subject, named in subjects.items():
+            for row in named:
+                check(row, name, subject)
+    assert not wrong, wrong
+
+
+def test_no_admission_is_broader_than_its_rows():
+    """Asked of each placed class's play at its row's rate, at linear and at another, each told to
+    suspend and not, the admission (`copies.admits`) takes only a play a proving row of the release
+    (its class row, or one `NON_SUSPENDING` or `LINEAR` names, each built as the release draws it,
+    `test_a_keyword_a_row_proves_builds_only_where_it_draws_manims_frames`) played at that rate and
+    suspension; the subjects it takes are those `SUBJECTS` names, each a
+    row's (`test_each_admission_is_a_row_as_manim_played_it`)."""
+    from palladion import rate
+
+    rows = release()
+    proving = {*copies.CE_ROWS, *copies.NON_SUSPENDING.values(),
+               *(r for by in copies.LINEAR.values() for r in by.values())}  # each built as the release, its own test
+    proved = set()
+    for row in proving:
+        (p,) = rows[row]["played"]
+        k = _as_played(p["class"], p)
+        proved.add((p["class"], k["rate_func"], k["suspend_mobject_updating"]))
+    sq, arrow, wide = keyed(Square(0.5), "sq"), P.Arrow(C.LEFT, C.RIGHT, buff=0), []
+    for name, make in ROW_PLAYS.items():
+        own = copies.PROVED[name]["rate_func"]
+        for r in dict.fromkeys((own, "linear", "there_and_back" if own != "there_and_back" else "smooth")):
+            for suspends in (True, False):
+                play = make(arrow if name == "GrowArrow" else sq)
+                play.rate_func, play.suspend_mobject_updating = getattr(rate, r), suspends
+                if copies.admits(object(), play) is None and (name, r, suspends) not in proved:
+                    wide.append((name, r, suspends))
+    assert not wide, wide
 
 
 def test_each_keyword_admission_names_a_row_of_the_release():
@@ -1597,7 +1696,7 @@ def test_a_keyword_a_row_proves_builds_only_where_it_draws_manims_frames(pld_ir,
     rows = copies.LINEAR.get(name, {}) if row.startswith("l") else {False: copies.NON_SUSPENDING.get(name)}
     admitted = rows.get(suspends) is not None
     if not admitted:
-        assert "holds only for" in unmodelled(s)
+        assert "copies with Manim CE only for" in unmodelled(s)
         return
     try:
         ev = golden.Evaluated(pld_ir, s, tmp_path)
@@ -1671,7 +1770,7 @@ def test_a_subsets_play_of_a_group_whose_member_follows_its_opacity_is_refused(c
     b.always.set_opacity(0.8)
     g = VGroup(a, b)
     text = unmodelled(scene(g, timeline=Sequential(getattr(P, cls)(g, run_time=1))))
-    assert f"this build has no CE record of which copies {cls} makes" in text
+    assert f"this build has not compared the copies {cls} makes with Manim CE" in text
 
 
 # the SDK's scene of each `SAME_CHANNEL` row: a still dot's place follower, or a constant colour follower
@@ -1782,7 +1881,7 @@ def test_a_class_with_a_row_but_no_ce_row_is_refused():
     b.always.set_opacity(0.8)
     g = VGroup(a, b)
     text = unmodelled(scene(g, timeline=Sequential(P.SpiralIn(g, run_time=1))))
-    assert "this build has no CE record of which copies SpiralIn makes" in text
+    assert "this build has not compared the copies SpiralIn makes with Manim CE" in text
 
 
 def _live_and_constant_fill(span: bool):
@@ -1835,3 +1934,448 @@ def test_a_cleared_follow_whose_outputs_a_later_one_writes_is_stopped():
     ((rec,),) = release()["z_constant_overwritten_after_clear"]["frames"]
     assert rec[1][3] == pytest.approx(0.5, abs=1e-6)
     coded(scene(sq, timeline=Sequential(Wait(0.5))), "FOLLOW_STOPPED", registry()["FOLLOW_STOPPED"].fix)
+
+
+# -- subjects, and the kinds of updater --------------------------------------------------------
+
+# the number's rows (`copies._NUMBER`) are drawn by the number tests above, each against its row
+NUMBER_ROWS = sorted(r for subjects in copies.SUBJECTS.values() for r in subjects.get((copies._NUMBER, None), ()))
+SUBJECT_ROWS = sorted(r for subjects in copies.SUBJECTS.values() for rows in subjects.values() for r in rows
+                      if r not in copies.CE_ROWS and r not in NUMBER_ROWS)
+
+
+def _subject_row_scene(row, remedy=False):
+    """The SDK's scene of a subject row (`play_copies.py` `SUBJECTS`): FadeIn or FadeOut over a Dot
+    (`d_`), a Text (`t_`) or a VGroup of two squares whose first follows (`v_`), each following a
+    still dot's place and a constant opacity (the place alone on `d2_`, `t2_`, `v2_`, and a Dot into
+    a square, `d3_`), or a Group of a square and a ValueTracker (`g_`), the tracker following the
+    dot's x and the square the tracker; a ValueTracker under `.animate` (`vt_`, `vt2_`); with
+    `remedy`, its carriers suspended before the play (`SuspendUpdating`), as the release's held run
+    does."""
+    if row.startswith(("o_", "om_", "os_")):
+        return _owner_row_scene(row, remedy)
+    kind, name = row.split("_", 1)
+    dot, more = keyed(Dot(C.LEFT * 2), "dot"), []
+    if kind in ("vt", "vt2"):  # a ValueTracker under `.animate`, its value following a constant (`vt_`) or the
+        t, sq = ValueTracker(0.8), keyed(Square(0.5), "sq")  # still dot's x (`vt2_`), a square's opacity the value
+        sq.set_fill(WHITE, opacity=0.8)
+        t.always.set_value(0.8 if kind == "vt" else -dot.live.get_x() / 4)
+        sq.always.set_opacity(t.live.get_value())
+        hold, back = ([SuspendUpdating(t)], [ResumeUpdating(t)]) if remedy else ([], [])
+        return scene(dot, t, sq, timeline=Sequential(*hold, t.animate.set_value(0.0), *back, Wait(1 / FPS)))
+    if kind == "g":
+        sq, t = keyed(Square(0.5), "sq"), ValueTracker(0)
+        sq.set_fill(WHITE, opacity=0.8)
+        t.always.set_value(dot.live.get_x())
+        sq.always.set_x(t.live.get_value())
+        s, more = P.Group(sq, t), [t]
+    else:
+        if kind[0] == "d":
+            s = sq = keyed(Dot(C.RIGHT), "sq")
+        elif kind[0] == "q":
+            s = sq = keyed(Square(0.5), "sq")
+            sq.set_fill(WHITE, opacity=0.8)
+        elif kind[0] == "t":
+            s = sq = keyed(P.Text("ab", font_size=48), "sq")
+        else:
+            sq, b = keyed(Square(0.5), "sq"), keyed(Square(0.5).shift(C.RIGHT * 2), "b")
+            for m in (sq, b):
+                m.set_fill(WHITE, opacity=0.8)
+            s = VGroup(sq, b)
+        sq.always.move_to(dot)
+        if not kind.endswith(("2", "3")):  # the place alone on the second and third forms
+            sq.always.set_opacity(0.8)
+    hold = [SuspendUpdating(c) for c in (sq, *more)] if remedy else []
+    back = [ResumeUpdating(c) for c in (sq, *more)] if remedy else []
+    if kind == "d3":  # the Dot into a square (`d3_`): Manim's TransformFromCopy animates the Dot from the square
+        into = Square(0.5).shift(C.RIGHT * 2)
+        play = P.TransformFromCopy(into, s) if name == "TransformFromCopy" else getattr(P, name)(s, into)
+    else:
+        play = ROW_PLAYS[name](s)
+    if name == "Add":  # no length alone: the release's row plays it beside a half-second wait
+        play = Sequential(play, Wait(0.5))
+    others = [m for m in getattr(getattr(play, "group", None), "submobjects", ()) if m is not s]
+    if name == "TransformFromCopy":  # the source it copies, a node of the scene
+        others.append(play.mobject)
+    return scene(dot, *([] if name == "FadeIn" else [s]), *others,
+                 timeline=Sequential(*hold, play, *back, Wait(1 / FPS)))
+
+
+def _owner_row_scene(row, remedy=False, clock=None):
+    """The owner's carrier plays as they run (`play_copies.py` `OWNER_SUBJECTS`, V10's measured
+    table): FadeIn at scale 0.4 of a Dot, or FadeIn of a Text of three letters beside a scaled
+    FadeIn of a square that carries nothing, each carrier with a stepped updater writing its
+    place, following a still dot or (`om_`) one moving beside the play; FadeOut of a ValueTracker
+    carrying a stepped updater writing its value. `os_` (no row: S03_TwoParticleCM's sibling
+    form) is `om_` with the input brought in by a FadeIn at scale 0.5 beside the play and the
+    follower on its top."""
+    kind, name, subject = row.split("_")
+    dot = keyed(Dot(C.LEFT * 2), "dot")
+    if subject == "tracker":
+        t = keyed(ValueTracker(0), "t")
+        t.add_updater(lambda m: m.set_value(dot.get_x()), call_updater=True)
+        hold, back = ([SuspendUpdating(t)], [ResumeUpdating(t)]) if remedy else ([], [])
+        return scene(dot, t, clock=clock, timeline=Sequential(*hold, FadeOut(t), *back, Wait(1 / FPS)))
+    sq = keyed(Dot(C.RIGHT) if subject == "dot" else P.Text("abc", font_size=48), "sq")
+    if kind == "os":
+        sq.add_updater(lambda m: m.move_to(dot.get_top()), call_updater=True)
+    else:
+        sq.add_updater(lambda m: m.move_to(dot), call_updater=True)
+    # the play's members in the row's order (one Parallel: Manim's clock draws no nesting of them yet)
+    members = [FadeIn(sq), FadeIn(Square(0.5).shift(C.DOWN * 2), scale=0.4)] if subject == "text" else \
+        [FadeIn(sq, scale=0.4)]  # the Text beside a scaled FadeIn of a square that carries nothing
+    members += {"om": lambda: [dot.animate.shift(C.UP)], "os": lambda: [FadeIn(dot, scale=0.5)]}.get(kind, list)()
+    play = Parallel(*members) if len(members) > 1 else members[0]
+    hold, back = ([SuspendUpdating(sq)], [ResumeUpdating(sq)]) if remedy else ([], [])
+    return scene(*([] if kind == "os" else [dot]), clock=clock,
+                 timeline=Sequential(*hold, play, *back, Wait(1 / FPS)))
+
+
+def _subject_evaluated(built, tmp_path, row, remedy):
+    """The row's scene built through the daemon (a Text's glyphs are bound by its typeset stage)."""
+    from palladion import runner
+    from palladion.glyphs.structure import TypesetToolProvider
+    from palladion.mobject.typeset import using_measure_provider
+
+    with using_measure_provider(TypesetToolProvider(built[1])):  # a Text placed at its line is measured there
+        s = _subject_row_scene(row, remedy)
+    out = tmp_path / "out"
+    assert runner.run(s, ["--build", "--out", str(out)], script=tmp_path / "subject.py") == runner.EXIT_OK, \
+        (out / "report.json").read_text()
+    return golden.Evaluated(built[0], None, tmp_path, package=out / "subject.pldn")
+
+
+def test_the_subject_rows_are_the_releases():
+    """`SUBJECTS` names every subject row of the release but the Dot rows of the classes whose
+    leaves it does not generalise (`LEAF_CLASSES`) and the owner's forms it does not admit, and
+    only rows of the release."""
+    rows = {r for r in release() if re.match(r"^(d2?|t2?|v2?|g|om?|vt2?)_", r)}
+    assert set(SUBJECT_ROWS) <= rows
+    assert rows - set(SUBJECT_ROWS) == set(DOT_ROWS) - set(SUBJECT_ROWS) | set(UNCOVERED_OWNER_ROWS)
+
+
+DOT_ROWS = sorted(r for r in release() if re.match(r"^d2?_", r))
+# the owner's carrier plays (V10) not admitted as the release draws them: S13's scaled FadeIn of a Dot, still
+# or with its input moving (its scale drawn about another point than Manim's copy, `UNPROVED_ARGUMENTS`),
+# refused; and S03's Text with its input moving, which builds on the default clock at true time, a frame
+# ahead of the release's own clock (`test_a_stepped_follower_of_an_input_its_play_moves_builds_at_true_time`)
+REFUSED_OWNER_ROWS = ("o_FadeIn_dot", "om_FadeIn_dot")
+UNCOVERED_OWNER_ROWS = (*REFUSED_OWNER_ROWS, "om_FadeIn_text")
+
+
+def _passes(built, tmp_path, row) -> None:
+    """The row's scene draws the release's frames as written, or the copies' own rule refuses it
+    (`FOLLOW_ON_PLAY_COPY`) and its remedy, as the refusal words it, draws the release's held
+    frames, or another rule refuses it by name (no frame drawn): box (a Text's centre, its glyphs
+    set in another font), paint and presence, every frame and the one after it. A morph draws a
+    node of its own: built only where the release draws it as its freeze (`MORPHED`)."""
+    from palladion.glyphs.structure import TypesetToolProvider
+    from palladion.mobject.typeset import using_measure_provider
+
+    want = release()[row]
+    with using_measure_provider(TypesetToolProvider(built[1])):
+        try:
+            _subject_row_scene(row).to_wire()
+        except DiagnosticError as e:
+            assert e.code != "PLAY_COPIES_UNMODELLED", str(e)
+            if e.code != "FOLLOW_ON_PLAY_COPY":
+                return  # refused by name by another rule: no frame drawn
+            frames, remedy = want["held"], True
+        else:
+            frames, remedy = want["frames"], False
+            if row.split("_", 1)[1] in copies._MORPHS:
+                assert apart(want) <= 1e-9
+                return
+        ev = _subject_evaluated(built, tmp_path, row, remedy)
+    for k, recs in enumerate(frames):
+        for key, rec in zip(want["watch"], recs, strict=True):
+            if ev.node(key, k)["geometry"]["kind"] not in ("Path", "PathResource"):
+                # a ValueTracker, no path (no paint in the row): its value, Manim's one point's x, while on
+                assert not any(rec[1])
+                if rec[2]:
+                    assert ev.prop(key, "value", k)[0] == pytest.approx(rec[0][0], abs=1e-6), (k, key, remedy)
+                continue
+            box, style, present = drawn(ev, key, k)
+            assert present == rec[2], (k, key, remedy)
+            if not present:
+                continue
+            if "_text" in row or row.startswith(("t_", "t2_")):
+                box, rec_box = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], \
+                    [(rec[0][0] + rec[0][2]) / 2, (rec[0][1] + rec[0][3]) / 2]
+            else:
+                rec_box = rec[0]
+            assert box == pytest.approx(rec_box, abs=1e-6), (k, key, remedy)
+            assert list(style)[:8] == pytest.approx(rec[1][:8], abs=1e-4), (k, key, remedy)
+
+
+@pytest.mark.parametrize("row", DOT_ROWS)
+def test_a_dot_row_draws_manims_frames_where_leaves_are_generalised_and_is_refused_by_name_elsewhere(
+        built, tmp_path, row):
+    """A leaf's admission rests, per class, on two leaves (`LEAF_CLASSES`): its class row's square
+    and a Dot, whose rows (`d_<class>`, `d2_<class>`) this build draws as Manim does (or refuses on
+    the copies' own rule, its remedy drawn as Manim's held frames); for a class whose Dot rows do
+    not, a Dot (and every leaf but the square) is refused by name."""
+    name = row.split("_", 1)[1]
+    if not copies._leaf(copies._subject(name, played_of(row))):  # CyclicReplace, Swap: the group of the Dot and
+        assert "this play draws a Group of" in unmodelled(_subject_row_scene(row))  # a circle, a tree no row ran
+    elif name in copies.LEAF_CLASSES:
+        _passes(built, tmp_path, row)
+    else:
+        assert "this play draws a Dot" in unmodelled(_subject_row_scene(row))
+
+
+D3_ROWS = sorted(r for r in release() if r.startswith("d3_"))
+
+
+def test_each_class_whose_leaves_are_generalised_has_its_dot_rows():
+    """`LEAF_CLASSES` stands on rows: each class in it has both Dot rows, and a morph its Dot
+    into a square too (a leaf target read as its row's circle, `copies._as_leaves`)."""
+    dot, square = ("Dot", ()), ("Square", ())
+    for name in copies.LEAF_CLASSES:
+        for row in (f"d_{name}", f"d2_{name}"):
+            (played, *_) = release()[row]["played"]
+            assert (played["class"], _shape(played["subject"])) == (name, dot), row
+        assert name not in copies._MORPHS or f"d3_{name}" in release(), name
+    assert {r.split("_", 1)[1] for r in D3_ROWS} == copies._MORPHS & copies.LEAF_CLASSES
+    for row in D3_ROWS:
+        (played, *_) = release()[row]["played"]
+        assert (_shape(played["subject"]), _shape(played["target"])) == (dot, square), row
+
+
+@pytest.mark.parametrize("row", D3_ROWS)
+def test_a_dot_morphed_into_a_square_draws_manims_frames_or_its_remedy_does(built, tmp_path, row):
+    """A morph of a leaf into a leaf is admitted as its class row's square into a circle: the Dot
+    into a square, each following the still dot's place, draws the release's frames, or the
+    copies' rule refuses it and its remedy draws the held frames (`_passes`, which never takes the
+    copies' refusal of an unmodelled play)."""
+    _passes(built, tmp_path, row)
+
+
+@pytest.mark.parametrize("row", ["q2_ApplyComplexFunction", "q2_ApplyPointwiseFunction", "q2_ComplexHomotopy"])
+def test_a_point_function_over_a_follower_of_its_place_is_refused_with_no_form(row):
+    """A point function's play over a square following a still dot's place (`POINT_FUNCTIONS`):
+    the suspension remedy would draw the frame after the play with the square where the function
+    left it, off the dot, where Manim's resumed follow puts it back (the release's held frames,
+    `q2_<class>`; the Dot's rows show the same, so a leaf is not generalised for these classes):
+    refused by name, as no form, with or without a suspension around it."""
+    name = row.split("_", 1)[1]
+    assert row in release()
+    for remedy in (False, True):
+        text = unmodelled(_subject_row_scene(row, remedy))
+        assert f"draws the frame after a {name} with the object where the function left it" in text
+        assert "CE row" not in text and "with or without a suspension around the play" in text
+
+
+def played_of(row):
+    """The SDK's play of a Dot row, outside any scene."""
+    name = row.split("_", 1)[1]
+    return ROW_PLAYS[name](Dot(C.RIGHT))
+
+
+@pytest.mark.parametrize("row", ["o_FadeIn_dot", "om_FadeIn_dot", "o_FadeIn_text", "o_FadeOut_tracker"])
+def test_each_owner_carrier_play_is_admitted_as_manim_draws_it(built, tmp_path, row):
+    """Each of the owner's carrier plays as it runs (V10's measured table), admitted by its
+    subject (`SUBJECTS`): built as Manim draws it, or refused on the copies' own rule with its
+    remedy drawn as Manim's held frames; or refused by name (`REFUSED_OWNER_ROWS`)."""
+    from palladion.glyphs.structure import TypesetToolProvider
+    from palladion.mobject.typeset import using_measure_provider
+
+    if row in REFUSED_OWNER_ROWS:  # refused by name: the copies' own refusal
+        with using_measure_provider(TypesetToolProvider(built[1])), pytest.raises(Exception) as got:
+            _owner_row_scene(row).to_wire()
+        assert type(got.value).__name__ == "UnmodelledRefused", got.value
+        assert "only at scale=1" in str(got.value), got.value
+        return
+    _passes(built, tmp_path, row)
+
+
+@pytest.mark.parametrize("row", ["om_FadeIn_text", "os_FadeIn_text"])
+def test_a_stepped_follower_of_an_input_its_play_moves_builds_at_true_time(built, tmp_path, row):
+    """A stepped place follower under its own FadeIn, its input moved in the same play by the
+    input's `.animate` (`om_`) or brought in by a FadeIn at scale 0.5 (`os_`, S03_TwoParticleCM's
+    sibling form, the follower on its top): on the default clock, true time, it builds with the
+    follower on its input every frame. The release, on its own frame clock, runs the follow on the
+    FadeIn's copies before the input's animation moves it that frame, so it draws the follower a
+    frame behind (`om_FadeIn_text`: its frame k + 1 is the input's frame k; y 0, 0.00266, 0.41631, 1.0
+    at frames 1, 2, 15, 30, where this build draws 0.00266, 0.00635, 0.5, 1.0): a default-clock
+    difference, as C3 rules. On Manim's clock the form is refused
+    (`test_an_owner_carrier_on_manims_clock_is_refused_by_name`)."""
+    ev = _subject_evaluated(built, tmp_path, row, False)
+
+    def at(key, k, top=False) -> float:
+        p = ev.points(key, k)
+        return float(p[:, 1].max()) if top else float((p[:, 1].min() + p[:, 1].max()) / 2)
+
+    top = row.startswith("os_")
+    for k in range(1 if top else 0, FPS + 1):  # the sibling form's first frame: `FIRST_FRAME_BEFORE_THE_PLAY`
+        assert at("sq", k) == pytest.approx(at("dot", k, top), abs=1e-6), k
+    ce = [(r[0][0][1] + r[0][0][3]) / 2 for r in release()[row]["frames"]]
+    assert ce[0] == pytest.approx(at("dot", 0, top), abs=1e-6)  # the release's follower on the input's first frame
+    for k in range(FPS - 1):  # and then a frame behind it
+        assert ce[k + 1] == pytest.approx(at("dot", k, top), abs=1e-6), k
+
+
+# On the default clock the sibling form's first frame draws the follower where its call at its line left it, on
+# the input's top before the input's FadeIn scales it (0.08), where the input's first frame and the release's
+# follower are at its scaled top (0.04, `os_FadeIn_text`); main draws the same.
+FIRST_FRAME_BEFORE_THE_PLAY = pytest.mark.xfail(strict=True, reason="the first frame's step reads the input as "
+                                                                    "before the play, as on main")
+
+
+@FIRST_FRAME_BEFORE_THE_PLAY
+def test_a_stepped_follower_on_its_plays_first_frame_reads_the_input_as_the_play_starts_it(built, tmp_path):
+    """The sibling form's first frame: the follower on its input's top as the input's FadeIn
+    starts it, as the release draws it (`os_FadeIn_text`, frame 0: 0.04)."""
+    ev = _subject_evaluated(built, tmp_path, "os_FadeIn_text", False)
+    ce = release()["os_FadeIn_text"]["frames"][0][0][0]
+    p = ev.points("sq", 0)
+    assert float((p[:, 1].min() + p[:, 1].max()) / 2) == pytest.approx((ce[1] + ce[3]) / 2, abs=1e-6)
+
+
+@pytest.mark.parametrize("remedy", [False, True], ids=["as written", "suspended"])
+@pytest.mark.parametrize("row", ["o_FadeIn_text", "om_FadeIn_text", "os_FadeIn_text", "o_FadeOut_tracker"])
+def test_an_owner_carrier_on_manims_clock_is_refused_by_name(built, row, remedy):
+    """On Manim's frame clock a traced stepped updater is refused by name (the emitter's
+    frame-clock refusal, as on main), still input or moving, and so is its suspension remedy:
+    the clock under which the release draws the follower a frame behind its input builds none
+    of these forms."""
+    from palladion.glyphs.structure import TypesetToolProvider
+    from palladion.mobject.typeset import using_measure_provider
+
+    with using_measure_provider(TypesetToolProvider(built[1])), pytest.raises(UpdaterRefused) as got:
+        _owner_row_scene(row, remedy, clock="manim").to_wire()
+    assert "would run under Manim's frame clock (frame_clock='manim')" in str(got.value), got.value
+
+
+def test_each_leaf_defines_none_of_vmobjects_copy_interpolation_become_or_family_methods():
+    """A leaf (`copies.LEAF_NAMES`) is this build's own class, by identity, of one path with no
+    members, and neither it nor any class between it and VMobject defines one of VMobject's copy,
+    interpolation, become or family methods (`LEAF_METHODS`): here, and in the pinned release, as
+    the generator read it off the release's classes (`play_copies.json` `leaves`)."""
+    from palladion.mobject.vmobject import VMobject
+
+    release_leaves = json.loads(GOLDEN.read_text())["leaves"]
+    assert set(release_leaves) == set(copies.LEAF_NAMES) and not any(release_leaves.values()), release_leaves
+    defined = {}
+    for cls, name in copies.leaf_classes().items():
+        mro = cls.__mro__[:cls.__mro__.index(VMobject)]
+        assert cls.__name__ == name and issubclass(cls, VMobject)
+        defined[name] = sorted({m for c in mro for m in copies.LEAF_METHODS if m in vars(c)})
+    assert not any(defined.values()), defined
+
+    class Mine(Square):
+        pass
+
+    assert not copies._leaf(Mine()) and copies._leaf(Square()) and not copies._leaf(VGroup(Square()))
+
+
+@pytest.mark.parametrize("row", SUBJECT_ROWS)
+def test_a_subject_row_draws_manims_frames_or_its_remedy_does(built, tmp_path, row):
+    """A play over a subject its rows played is admitted (`SUBJECTS`): it draws the release's
+    frames as written, or the copies' own rule refuses it (`FOLLOW_ON_PLAY_COPY`), as it does
+    over a square, and its remedy draws the release's held frames (`_passes`)."""
+    _passes(built, tmp_path, row)
+
+
+@pytest.mark.parametrize("subject", ["Arrow", "MathTex", "an author's Dot", "VGroup of Dots"])
+def test_a_subject_no_row_played_is_refused_by_name(subject):
+    """FadeIn over a follower of a shape no row of its class played (`SUBJECTS`), nor a leaf
+    (`LEAF_NAMES`, by identity: an author's Dot is not one), is refused by name, the shapes its
+    rows played listed, before the copies' own rule is asked."""
+    from palladion.tex.tests.conftest import FakeStructures
+    from palladion.mobject.typeset import using_measure_provider
+
+    class Dotted(Dot):
+        pass
+
+    with using_measure_provider(FakeStructures()):  # a MathTex's members are read through it
+        dot = keyed(Dot(C.LEFT * 2), "dot")
+        m = {"Arrow": lambda: P.Arrow(C.LEFT, C.RIGHT, buff=0), "MathTex": lambda: P.MathTex("x"),
+             "an author's Dot": lambda: Dotted(), "VGroup of Dots": lambda: VGroup(Dot(), Dot(C.RIGHT))}[subject]()
+        follower = m[0] if subject == "VGroup of Dots" else m
+        follower.always.move_to(dot)
+        text = unmodelled(scene(dot, timeline=Sequential(FadeIn(m), Wait(1 / FPS))))
+    assert "this build has compared FadeIn's copies with Manim CE only over a leaf of one path with no members" \
+        in text
+    drew = {"Arrow": "a Arrow of ArrowTriangleFilledTip", "MathTex": "a MathTex",
+            "an author's Dot": "a Dotted (an author's class)", "VGroup of Dots": "a VGroup of Dot"}[subject]
+    assert f"and this play draws {drew}" in text
+
+
+def test_a_subject_is_its_class_and_its_members_kinds(built):
+    """`copies.shape` reads a subject's class and the kinds of its members, not how many or in
+    what order (`GENERALISATIONS`): a Text of two letters and of five, a VGroup of two squares and
+    of three, are one shape each; a VGroup of a square and a circle is another."""
+    from palladion.glyphs.structure import TypesetToolProvider
+    from palladion.mobject.typeset import using_measure_provider
+
+    with using_measure_provider(TypesetToolProvider(built[1])):
+        assert copies.shape(P.Text("ab")) == copies.shape(P.Text("hello")) == copies._TEXT
+    assert copies.shape(VGroup(Square(), Square())) == copies.shape(VGroup(*(Square() for _ in range(3)))) \
+        == ("VGroup", (copies._SQUARE,))
+    assert copies.shape(VGroup(Circle(), Square())) == ("VGroup", (copies._CIRCLE, copies._SQUARE)) \
+        == copies.shape(VGroup(Square(), Circle(), Square()))
+
+
+def test_a_plays_run_time_and_name_are_not_read_by_its_admission():
+    """A play's run time and name are not the copies' (`GENERALISATIONS`): a placed class's play at
+    any run time, named or not, is admitted as its row's."""
+    sq = keyed(Square(0.5), "sq")
+    for run_time in (1 / FPS, 0.5, 3.0):
+        for play in (FadeIn(sq, run_time=run_time), Indicate(sq, run_time=run_time, name="flash"),
+                     sq.animate(run_time=run_time).shift(C.UP)):
+            assert copies.admits(object(), play) is None
+
+
+KIND_ROWS = sorted(r for r in release() if r.startswith("k_"))
+
+
+def _kind_row_scene(row):
+    """The SDK's scene of a kind row: a square's own updater, taking dt (`k_dt_`), taking none
+    (`k_plain_`, the still dot's place), or keeping a count outside the square (`k_state_`), under
+    FadeIn, FadeOut or Animation at their own keywords."""
+    _, kind, name = row.split("_", 2)
+    dot, sq = keyed(Dot(C.LEFT * 2), "dot"), keyed(Square(0.5), "sq")
+    sq.set_fill(WHITE, opacity=0.8)
+    if kind == "dt":
+        sq.add_updater(lambda m, dt: m.shift(C.RIGHT * 0.5 * dt))
+    elif kind == "plain":
+        sq.add_updater(lambda m: m.move_to(dot), call_updater=True)
+    else:
+        n = [0]
+
+        def count(m):
+            n[0] += 1
+            m.set_opacity(max(0.0, 0.8 - 0.01 * n[0]))
+        sq.add_updater(count)
+    return scene(dot, *([] if name == "FadeIn" else [sq]), timeline=Sequential(ROW_PLAYS[name](sq), Wait(1 / FPS)))
+
+
+@pytest.mark.parametrize("row", KIND_ROWS)
+def test_each_kind_of_updater_builds_as_manim_draws_it_or_the_emitter_refuses_it(pld_ir, tmp_path, row):
+    """Of the kinds of updater whose calls differ under copies (`GENERALISATIONS`' "any follow"):
+    one taking no dt builds, every frame and the one after it Manim's; one taking dt, and one
+    advancing a state kept outside the object on each call, are refused by the emitter
+    (`BAKE_NEEDS_RUNNER`) before the copies' admission is asked."""
+    assert len(KIND_ROWS) == 9
+    if not row.startswith("k_plain_"):
+        with pytest.raises(DiagnosticError) as got:
+            golden.Evaluated(pld_ir, _kind_row_scene(row), tmp_path)
+        assert got.value.code == "BAKE_NEEDS_RUNNER", str(got.value)
+        return
+    ev = golden.Evaluated(pld_ir, _kind_row_scene(row), tmp_path)
+    for k, (rec,) in enumerate(release()[row]["frames"]):
+        box, style, present = drawn(ev, "sq", k)
+        assert present == rec[2], k
+        if present:
+            assert box == pytest.approx(rec[0], abs=1e-6), k
+            assert list(style) == pytest.approx(rec[1], abs=1e-4), k
+
+
+def test_each_generalisation_states_its_reason_and_the_test_that_holds_it():
+    """What the admission does not read is declared in one place (`copies.GENERALISATIONS`), each
+    with its reason and a test of this module."""
+    assert set(copies.GENERALISATIONS) == {"run time and name", "argument values", "any follow", "leaves",
+                                           "member count"}
+    for reason, test in copies.GENERALISATIONS.values():
+        assert reason and callable(globals().get(test)), test
