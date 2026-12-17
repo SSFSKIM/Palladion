@@ -184,8 +184,6 @@ class Mobject(Placement, StyleMixin):
         Internal code reads `_submobjects`. A handle whose members are declared on demand
         (an equation) declares them here, asking its typeset provider; `members_now(h)` in
         `membership` reads what is there without declaring."""
-        if _IN_CALL and (call := CALL.get()) is not None:
-            call.structure(self, "the members")
         members = self._submobjects  # read each time: a view's members catch up with its handle's
         view = self.__dict__.get("_members_view")
         if view is None or view._handle is not self:  # none yet, or a copy's original's
@@ -344,29 +342,21 @@ class Mobject(Placement, StyleMixin):
     def split(self) -> list:
         """Manim's: itself when it has points of its own, then its members. An owner's
         points are its members' (a group's), so an owner lists only its members."""
-        if _IN_CALL and (call := CALL.get()) is not None:
-            call.structure(self, "the members")
         own = self._has_own_points() and not self._owns_members()
         return ([self] if own else []) + list(self._submobjects)
 
     def __getitem__(self, value):
         # Indexing, `len` and iteration read `split()`, which may declare an equation's
         # glyphs; `membership.members_now(h)` never does.
-        if _IN_CALL and (call := CALL.get()) is not None:
-            call.structure(self, "a member")
         parts = self.split()
         if isinstance(value, slice):
             return self.get_group_class()(*parts[value])
         return parts[value]
 
     def __iter__(self):
-        if _IN_CALL and (call := CALL.get()) is not None:
-            call.structure(self, "the members")
         return iter(self.split())
 
     def __len__(self) -> int:
-        if _IN_CALL and (call := CALL.get()) is not None:
-            call.structure(self, "the length")
         return len(self.split())
 
     def get_group_class(self):
@@ -375,13 +365,9 @@ class Mobject(Placement, StyleMixin):
         return Group
 
     def get_family(self, recurse: bool = True) -> list:
-        if _IN_CALL and (call := CALL.get()) is not None:
-            call.structure(self, "the family")
         return mm.remove_list_redundancies([self] + [m for s in self._submobjects for m in s.get_family()])
 
     def family_members_with_points(self) -> list:
-        if _IN_CALL and (call := CALL.get()) is not None:
-            call.structure(self, "the family")
         return [m for m in self.get_family() if m._has_own_points()]
 
     def sort(self, point_to_num_func=lambda p: p[0], submob_func=None) -> Mobject:

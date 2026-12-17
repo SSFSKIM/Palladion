@@ -961,8 +961,7 @@ _PLAYED = (r" holds or is in what {cls} at test_bake_served\.py:\d+ plays, a pla
 def _played_message(what: str, receiver: str, cls: str) -> str:
     """The refusal of a read `what` of an object (`receiver` holds or is in what `cls` plays): the call, the read,
     the play that puts it outside the allow-list, and that no form builds."""
-    return (r".*(test_bake_served|author_helper)\.py:\d+: BAKE_ANIMATED_READ: the updater look at "
-            r"(test_bake_served|author_helper)\.py:\d+ "
+    return (r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ "
             r"(uses .* as a number \(\w+\(\)\) while it steps, which )?reads " + what + ", " + receiver
             + _PLAYED.format(cls=cls) + _FIX)
 
@@ -995,7 +994,7 @@ def _dots(*xs):
 
 
 def _case(name):
-    """`(scene, read text, receiver text, play class)` of each refused case."""
+    """`(scene, play class)` of each scene refused for a play that morphs or removes an object."""
     from palladion import Add, Circle, FadeOut, Square, Triangle, VGroup
     from palladion.animation import ReplacementTransform, Uncreate
     from palladion.morph import Transform, TransformFromCopy
@@ -1003,144 +1002,113 @@ def _case(name):
     from palladion.rate import linear
     from palladion.timeline import AnimationGroup
 
-    from .m1b import author_helper
-
     lin = {"run_time": 1.0, "rate_func": linear}
     vis = (lambda x: bool(x.visible))
     if name == "a replacement's source, read before its play":
         a, b = _dots(-2.0, 2.0)
-        s, _ = _reading(a, vis, [Wait(1.0), ReplacementTransform(a, b, **lin), Wait(1.0)])
-        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "ReplacementTransform"
+        return _reading(a, vis, [Wait(1.0), ReplacementTransform(a, b, **lin), Wait(1.0)])[0], "ReplacementTransform"
     if name == "a replacement's source never added":
         a, b = _dots(-2.0, 2.0)
         s, _ = _reading(a, vis, [Wait(1.0), ReplacementTransform(a, b, **lin), Wait(1.0)], added=False)
-        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "ReplacementTransform"
+        return s, "ReplacementTransform"
     if name == "a source added back at its replacement's clean-up":
         a, b = _dots(-2.0, 2.0)
         s, _ = _reading(a, vis, [Wait(1.0), ReplacementTransform(a, b, **lin), Add(a), Wait(1.0)], at=23)
-        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "ReplacementTransform"
-    if name in ("a group's visibility at its replacement's clean-up", "a group's length after its alignment",
-                "a group's members after its alignment", "a group's length through an author's helper"):
+        return s, "ReplacementTransform"
+    if name in ("a group's length after its alignment", "a group's members after its alignment"):
         src = VGroup(Square(1.0), Circle())
         target = VGroup(Triangle(), Circle(0.3), Square(0.4))
-        g = r"VGroup\(<Square>, <Circle>\)"
-        if "visibility" in name:
-            s, _ = _reading(src, vis, [Wait(1.0), ReplacementTransform(src, target, **lin), Wait(1.0)], at=23)
-            return s, "visible of " + g, g, "ReplacementTransform"
-        read, what = {"length": (len, "the length"), "members": (lambda x: [m for m in x], "the members"),
-                      "helper": (author_helper.count, "the length")}[next(k for k in ("helper", "length", "members")
-                                                                          if k in name)]
-        s, _ = _reading(src, read, [Wait(1.0), Transform(src, target, **lin), Wait(1.0)], at=23)
-        return s, what + " of " + g, g, "Transform"
-    if name == "a paint during a fill morph":
-        a, b = Square(1.0).set_fill(opacity=1.0), Square(1.0).set_fill(opacity=0.25)
-        a.node.key, b.node.key = "a", "b"
-        s, _ = _reading(a, lambda x: float(x.get_fill_opacity()), [Wait(1.0), Transform(a, b, **lin), Wait(1.0)])
-        return s, r"fill_opacity of Square\['a'\]", r"Square\['a'\]", "Transform"
+        read = len if "length" in name else (lambda x: [m for m in x])
+        return _reading(src, read, [Wait(1.0), Transform(src, target, **lin), Wait(1.0)], at=23)[0], "Transform"
+    if name == "an updater that reads nothing the play touches":
+        a, b = _dots(-2.0, 2.0)
+        t = ValueTracker(0.0, key="t")
+        s, _ = _reading(t, lambda x: float(x.get_value()), [Wait(1.0), Transform(a, b, **lin), Wait(1.0)])
+        s.add(a)
+        return s, "Transform"
     if name == "TransformFromCopy":
         a, b = _dots(-2.0, 2.0)
-        s, _ = _reading(a, vis, [Wait(1.0), TransformFromCopy(a, b, **lin), Wait(1.0)])
-        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "TransformFromCopy"
-    if name == "a mixed AnimationGroup":
+        return _reading(a, vis, [Wait(1.0), TransformFromCopy(a, b, **lin), Wait(1.0)])[0], "TransformFromCopy"
+    if name == "a Transform inside an AnimationGroup":
         a, b, c, d = _dots(-3.0, -1.0, 1.0, 3.0)
-        s, _ = _reading(a, vis, [Wait(1.0), AnimationGroup(Transform(a, b, **lin), ReplacementTransform(c, d, **lin)),
-                                 Wait(1.0)])
-        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "AnimationGroup"
-    if name == "Transform(remover=True)":
-        a, b = _dots(-2.0, 2.0)
-        s, _ = _reading(a, vis, [Wait(1.0), Transform(a, b, remover=True, **lin), Wait(1.0)])
-        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "Transform"
+        s, _ = _reading(c, vis, [Wait(1.0), AnimationGroup(FadeOut(c, **lin), Transform(a, b, **lin)), Wait(1.0)])
+        return s, "Transform"
     if name == "Uncreate":
         a = Square(1.0)
         a.node.key = "a"
-        s, _ = _reading(a, vis, [Wait(1.0), Uncreate(a, **lin), Wait(1.0)])
-        return s, r"visible of Square\['a'\]", r"Square\['a'\]", "Uncreate"
+        return _reading(a, vis, [Wait(1.0), Uncreate(a, **lin), Wait(1.0)])[0], "Uncreate"
     if name == "TransformMatchingShapes":
         src, target = VGroup(Square(1.0), Circle()), VGroup(Circle().shift([2.0, 0.0, 0.0]), Square(1.0))
-        s, _ = _reading(src, len, [Wait(1.0), TransformMatchingShapes(src, target, **lin), Wait(1.0)])
-        g = r"VGroup\(<Square>, <Circle>\)"
-        return s, "the length of " + g, g, "TransformMatchingShapes"
+        return _reading(src, len, [Wait(1.0), TransformMatchingShapes(src, target, **lin), Wait(1.0)])[0], \
+            "TransformMatchingShapes"
+    if name == "a fade out with a shift":
+        (a,) = _dots(0.0)
+        return _reading(a, vis, [Wait(1.0), FadeOut(a, shift=[1.0, 0.0, 0.0], **lin), Wait(1.0)])[0], "FadeOut"
+    if name == "a fade in made a remover":
+        from palladion import FadeIn
+
+        (a,) = _dots(0.0)
+        return _reading(a, vis, [Wait(1.0), FadeIn(a, remover=True, **lin), Wait(1.0)])[0], "FadeIn"
     if name == "an author's subclass of FadeOut":
         class _MyFadeOut(FadeOut):
             pass
 
         (a,) = _dots(0.0)
-        s, _ = _reading(a, vis, [Wait(1.0), _MyFadeOut(a, **lin), Wait(1.0)])
-        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "_MyFadeOut"
+        return _reading(a, vis, [Wait(1.0), _MyFadeOut(a, **lin), Wait(1.0)])[0], "_MyFadeOut"
     raise AssertionError(name)
 
 
 _CASES = ["a replacement's source, read before its play", "a replacement's source never added",
-          "a source added back at its replacement's clean-up", "a group's visibility at its replacement's clean-up",
-          "a group's length after its alignment", "a group's members after its alignment",
-          "a group's length through an author's helper", "a paint during a fill morph", "TransformFromCopy",
-          "a mixed AnimationGroup", "Transform(remover=True)", "Uncreate", "TransformMatchingShapes",
-          "an author's subclass of FadeOut"]
+          "a source added back at its replacement's clean-up", "a group's length after its alignment",
+          "a group's members after its alignment", "an updater that reads nothing the play touches",
+          "TransformFromCopy", "a Transform inside an AnimationGroup", "Uncreate", "TransformMatchingShapes",
+          "a fade out with a shift", "a fade in made a remover", "an author's subclass of FadeOut"]
 
 
 @pytest.mark.parametrize("name", _CASES)
+def test_a_scene_with_a_play_that_morphs_or_removes_an_object_is_refused_whatever_its_updaters_read(pld_ir, name):
+    """A scene whose updaters step in Python is refused by name where a play morphs an object or removes one off the
+    allow-list (the Transform family, the matching and fading transforms, a remover not on the list: C3's ruling),
+    whatever its updaters read and wherever in the timeline: Python holds an object's members, points and presence as
+    the author made them, and no read can be shown to follow such a play. The message names the updater and the
+    play, and no form builds."""
+    s, cls = _case(name)
+    with bake.forced(s), pytest.raises(UpdaterRefused) as e:
+        bake.record(s)
+    assert re.fullmatch(r"the updater look at test_bake_served\.py:\d+ runs each frame in a scene where " + cls +
+                        r" at test_bake_served\.py:\d+ morphs or removes an object\. No form of this updater builds "
+                        r"yet in a scene that morphs or removes an object\.", str(e.value)), str(e.value)
+
+
+def _off_the_list(name):
+    """`(scene, read text, receiver text, play class)` of each read refused for a play off the allow-list that
+    morphs nothing and removes nothing."""
+    from palladion import FadeIn
+    from palladion.rate import linear
+
+    lin = {"run_time": 1.0, "rate_func": linear}
+    if name == "an .animate of increment_value":
+        t = ValueTracker(0.0, key="t")
+        s, _ = _reading(t, lambda x: float(x.get_value()), [Wait(1.0), t.animate(**lin).increment_value(1.0),
+                                                            Wait(1.0)])
+        return s, r"value of Tracker\['t'\]", r"Tracker\['t'\]", "AnimationBuilder"
+    if name == "a fade in with a shift":
+        (a,) = _dots(0.0)
+        s, _ = _reading(a, lambda x: bool(x.visible), [Wait(1.0), FadeIn(a, shift=[1.0, 0.0, 0.0], **lin), Wait(1.0)],
+                        added=False)
+        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "FadeIn"
+    raise AssertionError(name)
+
+
+@pytest.mark.parametrize("name", ["an .animate of increment_value", "a fade in with a shift"])
 def test_a_read_of_what_a_play_outside_the_allow_list_plays_is_refused(pld_ir, name):
     """A baked updater's read is served only where every play in the timeline that plays the object read, a member
-    of it or a group that holds it, is on the allow-list (`bake._served_play`, classes by identity): anywhere else,
-    whatever the read's accessor (a property, a group's visibility, its length, its members, a paint) and wherever
-    in the timeline it falls, it is refused by name, naming the play, and no form builds."""
-    s, what, receiver, cls = _case(name)
+    of it or a group that holds it, is on the allow-list (`bake._served_play`, classes by identity): anywhere else it
+    is refused by name, naming the play, and no form builds."""
+    s, what, receiver, cls = _off_the_list(name)
     with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
     assert re.fullmatch(_played_message(what, receiver, cls), str(e.value), re.S), str(e.value)
-
-
-# The handle's public and dunder methods that reach its members but need no guard, one line each with why.
-_STRUCTURE_UNGUARDED = {
-    "visible": "its getter goes through Call.visible (refuse_played for a handle without a node); its setter is an "
-               "edit, refused in a call",
-    "add": "a change of membership: refused in a call by _set_members (Call.refuse_members)",
-    "insert": "a change of membership: refused in a call by _set_members",
-    "add_to_back": "a change of membership: refused in a call by _set_members",
-    "remove": "a change of membership: refused in a call by _set_members",
-    "replace_submobject": "a change of membership: refused in a call by _set_members",
-    "sort": "a change of membership order: refused in a call by _set_members",
-    "shuffle": "a change of membership order: refused in a call by _set_members",
-    "invert": "a change of membership order: refused in a call by _set_members",
-    "arrange_submobjects": "an edit of the members' placement, refused in a call as an edit",
-    "sort_submobjects": "a change of membership order: refused in a call by _set_members",
-    "shuffle_submobjects": "a change of membership order: refused in a call by _set_members",
-    "__setstate__": "unpickling, which no call makes",
-}
-_STRUCTURE_MARKS = ("_submobjects", "split()", "get_family(", "family_members_with_points(", "submobjects")
-
-
-def test_every_accessor_of_a_handles_members_is_guarded():
-    """Each public or dunder method of the handle whose body reaches its members (its family, its split, its
-    `submobjects`) either reports the read to the call (`call.structure`, so the allow-list decides) or is listed
-    above with why it needs none: an accessor added later cannot read members past the gate unseen. Private methods
-    are the SDK's own, which the gate does not judge (only an author's read is one)."""
-    import ast
-    import inspect
-
-    from palladion.mobject import handle
-
-    src = inspect.getsource(handle)
-    tree = ast.parse(src)
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Mobject")
-    missing = []
-    for f in cls.body:
-        if not isinstance(f, ast.FunctionDef):
-            continue
-        name = f.name
-        if name.startswith("_") and not (name.startswith("__") and name.endswith("__")):
-            continue
-        if any(isinstance(d, ast.Attribute) and d.attr == "setter" for d in f.decorator_list):
-            continue  # a setter is an edit, refused in a call (refuse_edit, refuse_members)
-        body = ast.get_source_segment(src, f)
-        if not any(m in body for m in _STRUCTURE_MARKS):
-            continue
-        if "call.structure(" in body or name in _STRUCTURE_UNGUARDED:
-            continue
-        missing.append(name)
-    assert not missing, f"accessors of a handle's members with no guard: {missing}"
-    assert "__contains__" not in vars(handle.Mobject) and "__reversed__" not in vars(handle.Mobject) and \
-        "__bool__" not in vars(handle.Mobject)  # `in`, reversed() and truth go through __iter__, __len__, __getitem__
 
 
 def _release_rows(name: str) -> list:
@@ -1530,7 +1498,7 @@ def test_a_paint_read_beside_two_plays_on_its_object_is_refused_though_its_reach
         bake.record(s)
     assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads "
                         r"stroke_opacity of Square\['a'\], at frame 10 Manim makes 2 writes in turn to what it follows "
-                        r"\(the end of Square\['a'\]\.animate\.set_fill\(\.\.\.\) at test_bake_served\.py:\d+; the "
+                        r"\(the end of .*\.animate\.set_fill\(\.\.\.\) at test_bake_served\.py:\d+; the "
                         r"start of the animation of opacity of .* at test_bake_served\.py:\d+\), and this call stands "
                         r"among them; this build runs no call between two writes at one frame\. " + _WAIT + _FIX,
                         str(e.value), re.S), str(e.value)
