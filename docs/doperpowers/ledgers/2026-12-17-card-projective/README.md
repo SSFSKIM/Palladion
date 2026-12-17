@@ -79,6 +79,22 @@ small pad in lieu of these refusals. Production would also have to
 account for clip/depth planes, W normalization, rounding and mirrored
 axes. No guarantee for a proxy cut by clipping or for changed MSAA sites.
 
+**Relevance to the actual orbit (analytic, not a replay).** In
+[W-3d](../../../../perf/tools/w3d/src/w3d.cpp) all nine vertical
+billboards face the horizontal camera direction; even the sphere's
+label translates without changing this relation. Let y be measured
+downward from centre, H the image height, f = H/(2 tan 20°). The
+horizontal inward component of a camera ray is proportional to
+7.5 − 2y/f (eye radius 7.5, eye-to-target height 2). Each plane
+normal is radial, and every anchor's horizontal radius is below 3.7.
+So the inverse denominator is proportional to that same quantity
+with positive scale. Over the viewport the ratio h/m is bounded by
+2 tan(20°) / [H (7.5 − 2 tan(20°))]. The required radii are at most
+.500299, .500050 and .500025 at heights 180, 1080 and 2160. Thus
+the inverse horizon guard itself need not exclude these poses. This
+does **not** certify finite projected glyph boxes, native matrix
+roundings, clipping or forward W on the expanded quads.
+
 ## What the six paths guarantee
 
 For a positive scalar filter value, measured independently by mapping
