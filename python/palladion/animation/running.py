@@ -75,6 +75,16 @@ class ConcreteReads:
             self._read[key] = v
         return self._read[key]
 
+    def fresh(self) -> None:
+        """Forgets what this call has read (the memos above), so the next read asks the source
+        again; nothing else. The bake's ledger calls it at each step of a call, whose reads it
+        receipts step by step (a value a step reads that another step of the call read before
+        included). The source does not change while a call runs, so no value changes."""
+        self._read.clear()
+        self._held.clear()
+        self._locals.clear()
+        self._boxes.clear()
+
     def _own(self, node, prop: str):
         key = (id(node), prop)
         if key not in self._held:

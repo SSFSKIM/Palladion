@@ -38,13 +38,13 @@ from .updaters import UpdaterRefused, _where
 class _Record:
     """One handle's journal in a call, shaped as the lowering and the box algebra read an
     `.animate` view's record: `_real` the handle, `_vs` the call, `_ops` its moves and linear
-    maps in order, `_turned`, `_paint` drawn paint in node units, `_values` a tracker's
+    maps in order (each logged on the call as it is made, `Call.log`), `_turned`, `_paint` drawn paint in node units, `_values` a tracker's
     components, `_drawn_whole` the paint its own node draws; `style` and `background` its
     own undrawn style, copied when first edited."""
 
     def __init__(self, call, handle):
         self._real, self._vs = handle, call
-        self._ops: list = []
+        self._ops: list = _Ops(call, handle)
         self._turned = False
         self._paint: dict = {}
         self._values: dict = {}
@@ -82,6 +82,7 @@ class Call:
         self.order = itertools.count()
         self.lowering = False  # the bake's own lowering of the call's changes (`lowered`)
         self.carry: dict = {}  # id(handle) -> (handle, {name: value}): undrawn state left for later calls
+        self.log: list | None = None  # the journal's write operations, where a reader asks for them (`log_write`)
 
     # -- the journal --------------------------------------------------------------------
     def view(self, h) -> _Record:
@@ -228,6 +229,7 @@ class Call:
                                            "draw; the bake records the paint of an object that draws itself."))
             r._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
             r._drawn_whole.add(name)
+            self.log_write(h, name)
         elif h.node is not None and not h._owns_members():
             raise NotImplementedError(f"{type(h).__name__}: a {h.node.type_name} node has no {name} the package "
                                       "draws: paint the shapes it holds instead")
@@ -268,6 +270,7 @@ class Call:
         from palladion.mobject.values import fold
 
         self.view(h)._values["value"] = tuple(fold(c) for c in components)
+        self.log_write(h, "value")
 
     def z_index(self, h):
         if h.node is None:
@@ -472,6 +475,30 @@ class Call:
             if got:
                 out.append((r._real, got))
         return out
+
+    def log_write(self, h, prop: str) -> None:
+        """One write operation of the journal, as it is made: `(h, prop)` on `log` where a reader
+        set it to a list (the bake's ledger: which step wrote what), `prop` a node property or
+        `PLACEMENT` (a move or linear map, `_Ops`, which writes the object's placement whole).
+        It records and changes nothing."""
+        if self.log is not None:
+            self.log.append((h, prop))
+
+
+PLACEMENT = "placement"  # `Call.log`'s name for a write of an object's placement: a move or linear map
+
+
+class _Ops(list):
+    """`_Record._ops`: a record's moves and linear maps, each append logged on its call
+    (`Call.log_write`, as `PLACEMENT`) and otherwise a list."""
+
+    def __init__(self, call, handle):
+        super().__init__()
+        self._call, self._handle = call, handle
+
+    def append(self, op) -> None:
+        self._call.log_write(self._handle, PLACEMENT)
+        super().append(op)
 
 
 # the object's method that reaches what a node's property holds, where Manim has one
