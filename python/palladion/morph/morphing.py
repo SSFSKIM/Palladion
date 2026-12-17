@@ -375,9 +375,21 @@ class Morphing(ManimAnimation):
                      f"{forms[side]} in its place, x being {h!r}" for side, h in bare]
             nested = any(not forms[side].endswith(".submobjects)") for side, _ in bare)
             how = "the shapes they hold instead, shape by shape" if nested else "the items instead, item by item"
-            message = (f"{names} {'is a' if one else 'are'} {kinds} node{'' if one else 's'} holding items, with no "
-                       f"control points of {'its' if one else 'their'} own for the morph to interpolate; morph {how}: "
-                       f"give {' and '.join(given)}")
+            nodes = f"{names} {'is a' if one else 'are'} {kinds} node{'' if one else 's'} holding items"
+            held = f"control points of {'its' if one else 'their'} own for the morph to interpolate"
+            message = f"{nodes}, with no {held}; morph {how}: give {' and '.join(given)}"
+            source = next((h for side, h in bare if side == "source"), None)
+            if source is not None and self._replaced() is self.mobject:
+                # the form's source holds the container's items, which Manim's add at the play's begin takes
+                # out of it: the morph's later picture is the scene-list model's to tell, which does not
+                # follow a member of a layout container (`reuse.py`'s refusal of the form)
+                parts = (f"the shapes {'it holds' if one else 'they hold'}" if nested else
+                         f"{'its' if one else 'their'} items")
+                by = "shape by shape" if nested else "item by item"
+                message = (f"{nodes}, with no {held}. A morph of {parts} instead, {by}, adds "
+                           f"the source's {'shapes' if nested else 'items'} to Manim's scene apart from the "
+                           f"{source.node.type_name}, and this build cannot tell what Manim draws of them after the "
+                           "play. No form of this builds yet")
         return DiagnosticError(NO_GEOMETRY, f"{what}: {message}.", *self.site)
 
     def _end_root(self, side: str):

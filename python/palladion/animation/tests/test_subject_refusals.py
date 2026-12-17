@@ -89,7 +89,10 @@ def test_a_morph_between_subjects_with_no_control_points_is_refused_at_its_line_
         name, kind, pld_ir, tmp_path) -> None:
     """A container's node, or a surface's, has no control points the bake can align, which
     the build refuses late (PACKAGE_INVALID). Refused at the author's line,
-    naming the form that builds: the items morphed item by item, or, for a surface, a fade."""
+    naming the form that builds: the items morphed item by item, or, for a surface, a fade. A
+    container replaced in place (every class here but TransformFromCopy) names no form: its
+    items morphed in a VGroup are added to Manim's scene apart from the container, a use of
+    the replaced source this build refuses (REPLACED_SOURCE_REUSED)."""
     cls = getattr(palladion, name)
     line = _here() + 1
     message = _refused(_played(kind, lambda a, b: cls(a, b)), "SUBJECT_GEOMETRY_UNAVAILABLE", line)
@@ -101,9 +104,16 @@ def test_a_morph_between_subjects_with_no_control_points_is_refused_at_its_line_
             assert "fade from one to the other instead: AnimationGroup(FadeOut(source), FadeIn(target))" in message
             form = lambda a, b: AnimationGroup(FadeOut(a), FadeIn(b))  # noqa: E731
     else:
+        form = lambda a, b: cls(VGroup(*a.submobjects), VGroup(*b.submobjects))  # noqa: E731
+        if name != "TransformFromCopy":
+            assert ("A morph of their items instead, item by item, adds the source's items to Manim's scene apart "
+                    f"from the {kind.capitalize()}, and this build cannot tell what Manim draws of them after the "
+                    "play. No form of this builds yet.") in message, message
+            with pytest.raises(DiagnosticError, match="REPLACED_SOURCE_REUSED"):
+                _played(kind, form).to_wire()
+            return
         assert ("morph the items instead, item by item: give VGroup(*source.submobjects) as the source and "
                 "VGroup(*target.submobjects) as the target") in message
-        form = lambda a, b: cls(VGroup(*a.submobjects), VGroup(*b.submobjects))  # noqa: E731
     _builds(_played(kind, form), pld_ir, tmp_path)
 
 
@@ -214,8 +224,10 @@ def test_a_warp_of_a_layout_whose_members_a_vgroup_does_not_take_names_its_shape
 
 
 @pytest.mark.parametrize("kind", ["row", "group"])
-def test_a_morph_between_layouts_whose_members_a_vgroup_does_not_take_names_their_shapes_and_that_form_builds(
+def test_a_morph_between_layouts_whose_members_a_vgroup_does_not_take_names_no_form(
         kind, pld_ir, tmp_path) -> None:
+    """The shapes form of a nested layout, replaced in place, would be added to Manim's scene
+    apart from the layout (refused as a use of the replaced source): the refusal names no form."""
     def played(make) -> Scene:
         a, b = _nested(kind=kind), _nested(up=True, kind=kind)
         scene = Scene(fps=30)
@@ -225,9 +237,11 @@ def test_a_morph_between_layouts_whose_members_a_vgroup_does_not_take_names_thei
 
     line = _here() + 1
     message = _refused(played(lambda a, b: palladion.ReplacementTransform(a, b)), NO, line)
-    assert (f"give {_SHAPES.format('source.family_members_with_points()')} as the source and "
-            f"{_SHAPES.format('target.family_members_with_points()')} as the target") in message
-    _builds(played(lambda a, b: palladion.ReplacementTransform(_shapes(a), _shapes(b))), pld_ir, tmp_path)
+    assert ("A morph of the shapes they hold instead, shape by shape, adds the source's shapes to Manim's scene "
+            "apart from the Flex, and this build cannot tell what Manim draws of them after the play. No form of "
+            "this builds yet.") in message, message
+    with pytest.raises(DiagnosticError, match="REPLACED_SOURCE_REUSED"):
+        played(lambda a, b: palladion.ReplacementTransform(_shapes(a), _shapes(b))).to_wire()
 
 
 def test_a_warp_of_a_layout_that_holds_no_shapes_says_so_and_warping_a_shape_builds(pld_ir, tmp_path) -> None:
