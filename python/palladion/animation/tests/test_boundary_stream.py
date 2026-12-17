@@ -940,3 +940,29 @@ def test_a_sample_no_receipt_settled_publishes_nothing(pld_ir, monkeypatch):
     monkeypatch.setattr(bake._Loop, "_samples", samples)
     _refused_and_unpublished(_make(FAULT_CASE)(), r"no receipt settled")
 
+
+# -- shape A's refused later uses, on Manim's clock (pending) -----------------------------------------
+#
+# C3's request: shape A's four later uses of a replaced source, refused today, as Manim-clock rows of this
+# differential, their outcomes fixed before they are wired in. They are V5's recorded cases
+# (`test_transform_reuse.py` on c3/v5-shape-a, its `_corpus`); until shape A lands on main the module is
+# absent and the rows skip. Each stays refused by name at its use, with no form that builds yet; a refusal
+# the clock makes first for another reason would have to be named here as its own row (section 4).
+SHAPE_A = {
+    "gen0096": "the FadeTransform at <gen0096>:17 uses the VGroup made at <gen0096>:8",  # as FadeTransform source
+    "own0281": "the ReplacementTransform at <own0281>:20 uses the Square 'x2' made at <own0281>:6 after that play, "
+               "as its target",
+    "own0453": "the FadeIn at <own0453>:15 uses the VGroup made at <own0453>:8 after that play, as what it "
+               "animates",
+    "own0510": "the ReplacementTransform at <own0510>:14 uses the Circle 'x2' made at <own0510>:6, a member of the "
+               "VGroup made at <own0510>:9, after that play, as its source",
+}
+
+
+@pytest.mark.parametrize("name", list(SHAPE_A))
+def test_shape_as_later_uses_stay_refused_by_name_on_manims_clock(name):
+    reuse = pytest.importorskip("palladion.animation.tests.test_transform_reuse",
+                                reason="shape A's rows wait for c3/v5-shape-a to land on main")
+    e = reuse._refused(reuse._corpus(name, "manim"))
+    assert e.file == f"<{name}>" and SHAPE_A[name] in str(e), str(e)
+    assert reuse._remedy_of(e).endswith("No form of this builds yet."), str(e)
