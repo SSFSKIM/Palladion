@@ -166,14 +166,15 @@ static int bank_split(const uint8_t *p, int end, int n, Fragment *parts) {
     return 0;
 }
 
-int pq_bank_packet(PQBank *b, int position, const uint8_t *seed, int size,
+static int bank_join(PQBank *b, int position, const uint8_t *seed, int size,
                    int active, const uint32_t *ids, const uint32_t *source,
                    int source_count, const uint8_t *strip, int bytes,
-                   const uint8_t **out, PQBankRow *row) {
+                   const uint8_t **out, AVPacket *packet, PQBankRow *row) {
     REQUIRE_BANK(b && !b->blocked);
     b->blocked = 1;
-    REQUIRE_BANK(out && row && seed);
-    *out = NULL;
+    REQUIRE_BANK((out || packet) && row && seed);
+    if (out) *out = NULL;
+    if (packet) REQUIRE_BANK(!packet->data && !packet->buf && !packet->side_data_elems);
     *row = (PQBankRow){b->grid,b->cap,b->count,b->resident,position,active,0,0,0,0,0};
     REQUIRE_BANK(position == b->next && position < b->positions);
     REQUIRE_BANK(active >= 0 && active <= b->cap);
@@ -243,14 +244,17 @@ int pq_bank_packet(PQBank *b, int position, const uint8_t *seed, int size,
     }
     int64_t need = row->copied+row->replaced;
     REQUIRE_BANK(row->relocated == active && need <= INT_MAX);
-    if (need > b->capacity) {
+    if (packet) {
+        REQUIRE_BANK(!av_new_packet(packet,(int)need));
+    } else if (need > b->capacity) {
         uint8_t *larger = realloc(b->joined,need);
         REQUIRE_BANK(larger);
         b->joined = larger;
         b->capacity = (int)need;
     }
     row->buffer_capacity = b->capacity;
-    uint8_t *dst = b->joined;
+    uint8_t *start = packet ? packet->data : b->joined;
+    uint8_t *dst = start;
     for (int i = 0; i < b->grid; ++i) {
         if (!residual[i].data) {
             memcpy(dst,old[i].data,old[i].bytes);
@@ -266,7 +270,7 @@ int pq_bank_packet(PQBank *b, int position, const uint8_t *seed, int size,
         for (int j = 0; j < 4; ++j) dst[len+4+j] = crc>>(8*j);
         dst += len+8;
     }
-    REQUIRE_BANK(dst-b->joined == need);
+    REQUIRE_BANK(dst-start == need);
     for (int i = 0; i < b->count; ++i) {
         Group *g = &b->groups[i];
         if (!g->pkt->data) continue;
@@ -275,8 +279,22 @@ int pq_bank_packet(PQBank *b, int position, const uint8_t *seed, int size,
     }
     b->blocked = 0;
     ++b->next;
-    *out = b->joined;
+    if (out) *out = b->joined;
     return 0;
+}
+
+int pq_bank_packet(PQBank *b, int position, const uint8_t *seed, int size,
+                   int active, const uint32_t *ids, const uint32_t *source,
+                   int source_count, const uint8_t *strip, int bytes,
+                   const uint8_t **out, PQBankRow *row) {
+    return bank_join(b,position,seed,size,active,ids,source,source_count,strip,bytes,out,NULL,row);
+}
+
+int pq_bank_owned(PQBank *b, int position, const uint8_t *seed, int size,
+                  int active, const uint32_t *ids, const uint32_t *source,
+                  int source_count, const uint8_t *strip, int bytes,
+                  AVPacket *out, PQBankRow *row) {
+    return bank_join(b,position,seed,size,active,ids,source,source_count,strip,bytes,NULL,out,row);
 }
 
 int pq_bank_skip_part(PQBank *b, int first) {

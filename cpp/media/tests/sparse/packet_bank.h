@@ -33,6 +33,14 @@ int pq_bank_packet(PQBank *bank, int position, const uint8_t *seed, int size,
                    int source_count, const uint8_t *strip, int bytes,
                    const uint8_t **out, PQBankRow *row);
 
+// Alternate destination: an empty, independent AVPacket descriptor.
+// Caller releases the packet even on failure. Never point it at the seed.
+struct AVPacket;
+int pq_bank_owned(PQBank *bank, int position, const uint8_t *seed, int size,
+                  int active, const uint32_t *ids, const uint32_t *source,
+                  int source_count, const uint8_t *strip, int bytes,
+                  struct AVPacket *out, PQBankRow *row);
+
 // Must succeed before publication; drops no resources. The terminal
 // short cut is not a source of reusable encoder contexts.
 int pq_bank_finish(PQBank *bank);
