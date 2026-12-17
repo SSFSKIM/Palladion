@@ -1,0 +1,17 @@
+2026-12-16T21:41:24Z item 3 start, origin/main 7d49f32a92987dd62e3b1a0dabea70083346c08c, load 30.73
+admit-fp.py 7c02a2f476bc2f284223e9cc179ce243d7a8f24651034f938753a316087bb162
+admit-ratio.py 9a0db3640221b7b100699de14303896b9b8084f01382271d434b960a51c45fff
+2026-12-16T21:41:27Z dry: fingerprint, synthetic scenes, exit 0
+2026-12-16T21:41:27Z dry: become_diff self-test, exit 0
+2026-12-16T21:41:29Z dry: KEPT/WRITTEN against live __dict__, exit 0
+2026-12-16T21:41:31Z dry: the same scenes under admit-census.py, exit 0
+dry: admit lines with and without the fingerprint hooks 11 11 identical (ids normalised): False
+2026-12-16T21:41:57Z dry: label box, exit 0
+2026-12-16T21:41:57Z dry: the repo's palladion (ir.container, ir.schema_fb) into the pinned env, exit 1
+2026-12-16T21:42:17Z dry: ratio rider on S10/S13, done
+2026-12-16T21:42:37Z dry: fingerprint rider on 3 real scenes, done
+2026-12-16T21:45:59Z record: T/B/U split (redraw.py), exit 0
+2026-12-16T21:47:47Z record: become-in-updater scan, exit 0
+2026-12-16T21:47:48Z record: fade rows, exit 0
+2026-12-16T21:48:00Z record: label box, exit 0
+2026-12-16T21:48:00Z item 3 done, load 2.94

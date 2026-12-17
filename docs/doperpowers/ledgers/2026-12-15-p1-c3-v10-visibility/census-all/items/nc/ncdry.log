@@ -1,0 +1,14 @@
+2026-12-17T01:13:40Z nc-dry start, load 4.63
+admit-nc.py c2c5a4075aa64a255e0f4267e05904b5213d560db6b2129f600b1e88c99eb5e7
+2026-12-17T01:13:40Z dry: nc_dry.py under admit-nc.py, exit 0
+2026-12-17T01:13:41Z dry: nc_dry.py under admit-census.py, exit 0
+dry: admit lines with and without the recorder: 6 6 identical (ids normalised): True differing fields: []
+dry: TriplesFadeInLast error None plays 2 flagged 1 flat 0 points_only 0 errors {}
+   play 1 nc_dry.py:13 pairs 9 dominated True {'writers': [['_MethodAnimation', 'Square', 0.0, 0.590909, 0, True, 'LaggedStart'], ['FadeIn', 'VGroup', 0.0, 1.3, 9, False, '']], 'relation': 'member', 'dominated': True}
+dry: TriplesFadeInFirst error None plays 2 flagged 1 flat 0 points_only 0 errors {}
+   play 1 nc_dry.py:21 pairs 9 dominated False {'writers': [['FadeIn', 'VGroup', 0.0, 1.3, 0, False, ''], ['_MethodAnimation', 'Square', 0.0, 0.590909, 1, True, 'LaggedStart']], 'relation': 'member', 'dominated': False}
+dry: FlatPair error None plays 1 flagged 0 flat 1 points_only 0 errors {}
+dry: PointsOnly error None plays 1 flagged 0 flat 0 points_only 1 errors {}
+dry: SequentialSuccession error None plays 1 flagged 0 flat 0 points_only 0 errors {}
+dry: Disjoint error None plays 1 flagged 0 flat 0 points_only 0 errors {}
+2026-12-17T01:13:41Z nc-dry end

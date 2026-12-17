@@ -49,11 +49,9 @@ def rise(m, dt):
     m.set_value(m.get_value() + dt)
 
 
-# A dot's `.animate` at once (`run_time=0`) is a play no release row runs (bake._admitting), so every read of the dot
-# is refused by name (C3's ruling): the instant edits below are a tracker's set at once, which a row runs
-# (m1b_served_release_set_at_once.jsonl), on a tracker stepped as `shift_right` steps a dot; each test pins the
-# dot's form as that refusal.
-PLAYED = r"BAKE_ANIMATED_READ: .* holds or is in what Dot\['d'\]\.animate\.\w+\(\.\.\.\) at test_bake_faithful\.py:\d+ plays"
+# The instant edits below run on a dot (`.animate(run_time=0).set_x`, which a release record runs as Mobject.set_x
+# called at once: m1b_release_at_once.jsonl) and on a tracker (its set at once: m1b_served_release_set_at_once.jsonl),
+# stepped as `shift_right` steps a dot.
 
 
 def stepped(kind: str):
@@ -863,12 +861,12 @@ def test_a_read_after_an_instant_edit_of_a_baked_property_is_refused(pld_ir, clo
         bake.record(s)
 
 
-def test_a_read_after_an_instant_edit_of_another_property_is_refused_as_a_play_off_the_list(pld_ir):
-    """A dot's fill set at once (`.animate(run_time=0).set_fill`) is no play a release row runs, and no form that a row
-    runs edits another property of the object read at once, so every read of the dot is refused by name."""
+def test_a_read_after_an_instant_edit_of_another_property_builds(pld_ir):
     s = _instant(lambda d: d.animate(run_time=0).set_fill(opacity=0.2))
-    with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED):
-        bake.record(s)
+    with bake.forced(s):
+        got = baked(s)
+    (t,) = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 3]
+    assert [v[1] for v in t.values] == pytest.approx([0.2, 0.2, 0.2])
 
 
 def _instant_and_call(edit_first, kind="tracker"):
@@ -900,10 +898,6 @@ def test_a_call_an_item_makes_after_an_instant_edit_of_what_it_reads_is_refused(
 @pytest.mark.parametrize("kind", ["tracker", "dot"])
 def test_a_call_an_item_makes_before_an_instant_edit_reads_the_value_before_it(pld_ir, kind):
     s = _instant_and_call(edit_first=False, kind=kind)
-    if kind == "dot":
-        with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED):
-            bake.record(s)
-        return
     with bake.forced(s):
         got = baked(s)
     (d_v,) = stepped_track(got, kind)
@@ -926,7 +920,7 @@ def test_a_resume_after_an_instant_edit_is_not_one_call_with_the_frames_call_bef
     s.add(d, e)
     s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, step), Wait(0.2, frozen_frame=False),
                             edited(d, kind), ResumeUpdating(e), Wait(0.2, frozen_frame=True))
-    with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED if kind == "dot" else ANIMATED_READ):
+    with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ):
         bake.record(s)
 
 
@@ -958,10 +952,6 @@ def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_callin
     s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, step), SuspendUpdating(e), Wait(0.2),
                             ResumeUpdating(e), edited(d, kind),
                             AddUpdater(f, tick, call_updater=True), Wait(0.2))
-    if kind == "dot":
-        with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED):
-            bake.record(s)
-        return
     with bake.forced(s):
         got = baked(s)
     d_v = stepped_track(got, kind)
@@ -1007,10 +997,6 @@ def test_a_group_resume_calls_its_member_twice_both_at_the_resume_item(pld_ir, t
     s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, step), SuspendUpdating(g), Wait(0.2),
                             ResumeUpdating(g), edited(d, kind),
                             AddUpdater(f, tick, call_updater=True), Wait(0.2))
-    if kind == "dot":
-        with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED):
-            bake.record(s)
-        return
     with bake.forced(s):
         got = baked(s)
     assert [c[1:] for c in trace if c[0] is e][4:6] == [(4, BODY_RESUME)] * 2
@@ -1040,10 +1026,6 @@ def test_two_resumes_around_an_instant_edit_keep_their_own_places(pld_ir, trace,
     s.add(d, e)
     s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, step), SuspendUpdating(e), Wait(0.2),
                             ResumeUpdating(e), edited(d, kind), ResumeUpdating(e), Wait(0.2))
-    if kind == "dot":
-        with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED):
-            bake.record(s)
-        return
     with bake.forced(s):
         if reader == 6:
             with pytest.raises(DiagnosticError, match=ANIMATED_READ):

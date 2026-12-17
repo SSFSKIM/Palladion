@@ -393,21 +393,24 @@ _WHERE = {CLEANUP: "the clean-up's", BODY: "the body's", BEGIN: "the begin's"}
 
 
 def _served_play(item) -> bool:
-    """Whether a read of what `item` plays is served (C3's ruling): only where one release record,
-    what Manim CE 0.20.1 played or called as it ran a golden's row (`_records`), has `item`'s whole
-    form (`_form`: its class, its subject and members, its rate and every parameter), generalised
-    only as `_GENERALISED` declares. A pairing no single row ran stays off."""
+    """Whether a scene with a baked updater may play `item` (C3's whole-scene rule,
+    `_refuse_unrecorded`): only where one release record, what Manim CE 0.20.1 played or called as
+    it ran a golden's row (`_records`), has `item`'s whole form (`_form`: its class, its subject and
+    members, its rate and every parameter; a container's members each whole), generalised only as
+    `_GENERALISED` declares. A pairing no single row ran stays off."""
     return _admitting(item) is not None
 
 
 # The goldens whose rows' `plays` are the records: what the release played and called as it ran each
-# row, read off its own objects (tests/parity/generators/_ce_plays.py). A test checks that each test
-# comparing this build's reads with a row's values reads one of these files.
+# row, read off its own objects (tests/parity/generators/_ce_plays.py); a `.json` golden's cases by
+# name. A test checks that each test comparing this build's reads with a row's values reads one of
+# these files.
 _RECORD_FILES = ("m1b_served_release_rows.jsonl", "m1b_served_release_edges.jsonl",
                  "m1b_served_release_fade_apart.jsonl", "m1b_served_release_fade_in.jsonl",
                  "m1b_served_release_fade_smooth.jsonl", "m1b_served_release_replacement.jsonl",
                  "m1b_served_release_set_at_once.jsonl", "m1b_served_release_tms_length.jsonl",
-                 "m1b_cloud.jsonl", "m1b_cloud_wait065.jsonl")
+                 "m1b_cloud.jsonl", "m1b_cloud_wait065.jsonl", "m1b_release_holds.jsonl",
+                 "m1b_release_at_once.jsonl", "updater_calls.json")
 _GOLDENS = Path(__file__).resolve().parents[3] / "tests" / "parity" / "goldens"
 
 # The values a record's form stands for beyond its own (C3's ruling), each with its reason, and
@@ -421,6 +424,8 @@ _GENERALISED = {
                  "edges: 0, -3 and 1e6)",
     "set_fill": "an `.animate.set_fill`'s opacity: any number in [0, 1] (the edges: 0 and 1)",
 }
+# (a container's form, its members' with it, is never generalised: a group's run time retimes its
+# members, which no row proves)
 
 
 def _names() -> dict:
@@ -434,15 +439,24 @@ def _names() -> dict:
     from palladion import Dot, Square, VGroup
     from palladion import rate
     from palladion.animation.add import Add
+    from palladion.animation.creation import Create
     from palladion.animation.fading import FadeIn, FadeOut
+    from palladion.animation.indication import Indicate
+    from palladion.geometry.line import Line
+    from palladion.geometry.polygram import Triangle
     from palladion.mobject.animate import AnimationBuilder
     from palladion.mobject.tracker import ValueTracker
+    from palladion.timeline.animation import Wait
+    from palladion.timeline.composition import AnimationGroup
 
     got = _RELEASE["names"] = {
-        "play": {"FadeOut": FadeOut, "FadeIn": FadeIn, "_MethodAnimation": AnimationBuilder},
-        "call": {"Scene.add": Add, "ValueTracker.set_value": ValueTracker.set_value},
-        "class": {"Dot": Dot, "Square": Square, "VGroup": VGroup, "ValueTracker": ValueTracker},
-        "rate": {"linear": rate.linear, "smooth": rate.smooth},
+        "play": {"FadeOut": FadeOut, "FadeIn": FadeIn, "_MethodAnimation": AnimationBuilder, "Create": Create,
+                 "Add": Add, "AnimationGroup": AnimationGroup, "Wait": Wait, "Indicate": Indicate},
+        "call": {"Scene.add": Add, "ValueTracker.set_value": ValueTracker.set_value, "Mobject.set_x": Dot.set_x,
+                 "Mobject.move_to": Dot.move_to, "VMobject.set_fill": Dot.set_fill},
+        "class": {"Dot": Dot, "Square": Square, "VGroup": VGroup, "ValueTracker": ValueTracker, "Line": Line,
+                  "Triangle": Triangle},
+        "rate": {"linear": rate.linear, "smooth": rate.smooth, "there_and_back": rate.there_and_back},
         "method": {"set_value": ValueTracker.set_value, "set_fill": Square.set_fill, "shift": Dot.shift}}
     return got
 
@@ -465,14 +479,18 @@ def _admitting(item, records=None):
 
 
 def _records() -> tuple:
-    """`(file, row, record)` for every record of `_RECORD_FILES`, in their order."""
+    """`(file, row, record)` for every record of `_RECORD_FILES`, in their order: a `.jsonl`
+    golden's lines after its provenance line, by scene; a `.json` golden's cases, by name."""
     got = _RELEASE.get("all")
     if got is None:
         out = []
         for f in _RECORD_FILES:
-            for line in (_GOLDENS / f).read_text(encoding="utf-8").splitlines()[1:]:
-                row = json.loads(line)
-                out.extend((f, row.get("scene", "counts"), rec) for rec in row.get("plays", ()))
+            text = (_GOLDENS / f).read_text(encoding="utf-8")
+            if f.endswith(".json"):
+                rows = [(c["name"], c) for c in json.loads(text)["cases"]]
+            else:
+                rows = [(r.get("scene", "counts"), r) for r in map(json.loads, text.splitlines()[1:])]
+            out.extend((f, name, rec) for name, row in rows for rec in row.get("plays", ()))
         got = _RELEASE["all"] = tuple(out)
     return got
 
@@ -493,13 +511,24 @@ _RELEASE: dict = {}
 def _form(item):
     """`item` in its records' terms (tests/parity/generators/_ce_plays.py's), each name through
     `_names()`; None where it has none (a class, rate or method the table does not name, a run time
-    that is not fixed, or a parameter that cannot be read)."""
+    that is not fixed, or a parameter that cannot be read). A container's subject is its `group`
+    (Manim's, given; a group Manim makes of the members' objects is no record's) and its form holds
+    each member's (`members`); a `Wait`'s subject is the empty `Mobject` Manim's makes for it."""
     from palladion.mobject.animate import AnimationBuilder
+    from palladion.timeline.animation import Wait
+    from palladion.timeline.composition import AnimationGroup
 
     p = _parameters(item)
     if p is None or p["flags"] is None:
         return None
-    subjects = [_named_shape(s) for s in p["subject"]]
+    if type(item) is Wait:
+        if item.frozen_frame is not None:  # a parameter no record holds
+            return None
+        subjects = [["Mobject", []]]
+    elif isinstance(item, AnimationGroup):
+        subjects = [None if item.group is None else _named_shape(_shape(item.group))]
+    else:
+        subjects = [_named_shape(s) for s in p["subject"]]
     if any(s is None for s in subjects):
         return None
     call = _call_form(item, p, subjects)
@@ -512,9 +541,15 @@ def _form(item):
          "lag_ratio": _json(p["lag_ratio"]), "reverse_rate_function": _json(p["reverse_rate_function"]),
          "suspend_mobject_updating": _json(p["suspend_mobject_updating"]), "introducer": bool(p["flags"][0]),
          "remover": bool(p["flags"][1])}
+    if play == "Add":  # Manim's Add keeps the base suspend_mobject_updating (True), which its empty begin never acts
+        d["suspend_mobject_updating"] = True  # on; this build's sets False, which nothing acts on either (add.py)
     if "shift" in p:  # a fade's own: Manim keeps no shift as the origin, and a target position as a point target
         d.update(shift=[0.0, 0.0, 0.0] if p["shift"] is None else _json(p["shift"]),
                  point_target=p["target_position"] is not None, scale=_json(p["scale"]))
+    if "scale_factor" in p:  # Indicate's own (played backwards: a parameter no record holds)
+        if p["backwards"]:
+            return None
+        d.update(scale_factor=_json(p["scale_factor"]), color=p["color"])
     if type(item) is AnimationBuilder:
         methods = []
         for (name, _, _), (args, kw) in zip(item._calls, p["calls"], strict=True):
@@ -522,35 +557,52 @@ def _form(item):
                 return None
             methods.append([name, _json(list(args)), _json(dict(kw))])
         d["methods"] = methods
+    if isinstance(item, AnimationGroup):
+        members = [_form(a) for a in item.animations]
+        if any(m is None for m in members):
+            return None
+        d["members"] = members
     return d
 
 
 def _call_form(item, p: dict, subjects: list):
     """The form of a record's call outside any play (`_names()`' calls) where `item` is how this
-    build writes it: `Add` (Manim's `Scene.add`), or one `.animate(run_time=0).set_value` (Manim's
-    `ValueTracker.set_value` at once), each with every other parameter its class's own when nothing
-    is given (`_references`); else None."""
+    build writes it: `Add` (Manim's `Scene.add`), or one `.animate(run_time=0).<method>` whose
+    method the subject's class resolves to a call the table names (Manim's same method called at
+    once: `ValueTracker.set_value`, `Mobject.set_x`...), each with every other parameter its class's
+    own when nothing is given (`_references`); else None. The arguments are the call's as given,
+    so a record holds them as given too."""
     from palladion.animation.add import Add
     from palladion.mobject.animate import AnimationBuilder
 
     ref = _references()
     if type(item) is Add:
-        if {k: v for k, v in p.items() if k != "subject"} == ref["Scene.add"]:
+        if _same_parameters({k: v for k, v in p.items() if k != "subject"}, ref["Scene.add"]):
             return {"call": "Scene.add", "subjects": subjects}
         return None
-    if type(item) is AnimationBuilder and len(item._calls) == 1 and item._calls[0][0] == "set_value" and \
-            _ce_name("call", getattr(type(item.mobject), "set_value", None)) == "ValueTracker.set_value" and \
-            {k: v for k, v in p.items() if k not in ("subject", "calls")} == ref["ValueTracker.set_value"]:
-        args, kw = p["calls"][0]
-        return {"call": "ValueTracker.set_value", "subjects": subjects, "args": _json(list(args)),
-                "kwargs": _json(dict(kw))}
+    if type(item) is AnimationBuilder and len(item._calls) == 1:
+        method = item._calls[0][0]
+        call = _ce_name("call", getattr(type(item.mobject), method, None))
+        if call is not None and call.rpartition(".")[2] == method and _same_parameters(
+                {k: v for k, v in p.items() if k not in ("subject", "calls")}, ref["at once"]):
+            args, kw = p["calls"][0]
+            return {"call": call, "subjects": subjects, "args": _json(list(args)), "kwargs": _json(dict(kw))}
     return None
+
+
+def _same_parameters(p: dict, ref: dict) -> bool:
+    """Whether parameters `p` are `ref`'s: the same names, a function (a rate) the same object, and
+    every other value the same as a record holds it (`_json`: a bool is not a number)."""
+    return p.keys() == ref.keys() and all(
+        p[k] is ref[k] if callable(ref[k]) else _json(p[k]) == _json(ref[k]) for k in ref)
 
 
 def _references() -> dict:
     """The parameters (but the subject and the calls) of this build's `Add` and of its
-    `.animate(run_time=0).set_value`, each with nothing else given: read off objects built here, in
-    a context of their own (no scene's, no call's), not listed by hand. A test pins them."""
+    `.animate(run_time=0)` (one method's, which are every method's), each with nothing else given:
+    read off objects built here, in a context of their own (no scene's, no call's), each class's
+    original constructor in place of any defaults a script set (`set_default`, `_originals`), not
+    listed by hand. A test pins them."""
     got = _RELEASE.get("references")
     if got is None:
         import contextvars
@@ -560,13 +612,41 @@ def _references() -> dict:
             from palladion.animation.add import Add
             from palladion.mobject.tracker import ValueTracker
 
-            add = _parameters(Add(Dot()))
-            at_once = _parameters(ValueTracker(0.0).animate(run_time=0).set_value(0.0))
+            with _originals():
+                add = _parameters(Add(Dot()))
+                at_once = _parameters(ValueTracker(0.0).animate(run_time=0).set_value(0.0))
             return {"Scene.add": {k: v for k, v in add.items() if k != "subject"},
-                    "ValueTracker.set_value": {k: v for k, v in at_once.items() if k not in ("subject", "calls")}}
+                    "at once": {k: v for k, v in at_once.items() if k not in ("subject", "calls")}}
 
         got = _RELEASE["references"] = contextvars.Context().run(build)
     return got
+
+
+@contextlib.contextmanager
+def _originals():
+    """Every animation and object class's original constructor (Manim's `set_default`'s
+    `_original__init__`) in place while it is open, each class's own `__init__` as it was after."""
+    from palladion.mobject.handle import Mobject
+    from palladion.timeline.animation import Animation
+
+    classes, stack = [], [Animation, Mobject]
+    while stack:
+        c = stack.pop()
+        if c not in classes:
+            classes.append(c)
+            stack.extend(c.__subclasses__())
+    missing = object()
+    was = [(c, c.__dict__.get("__init__", missing)) for c in classes if "_original__init__" in c.__dict__]
+    try:
+        for c, _ in was:
+            c.__init__ = c.__dict__["_original__init__"]
+        yield
+    finally:
+        for c, init in was:
+            if init is missing:
+                del c.__init__
+            else:
+                c.__init__ = init
 
 
 def _named_shape(shape):
@@ -578,19 +658,27 @@ def _named_shape(shape):
 
 def _json(v):
     """`v` as a record holds it (tests/parity/generators/_ce_plays.py's `value`): numbers as floats,
-    vectors and sequences as lists, anything else (an expression among them) by its type's name, so
-    that it equals no record. Judged before anything converts it: converting an expression asks for
-    its value at build."""
+    vectors and sequences as lists, an expression bound at Constant (the IR's binding time: no time,
+    read or runtime-input leaf, nor a parameter or loop leaf) as the number it folds to, and anything
+    else (an expression bound later among them) by its type's name, so that it equals no record.
+    Judged before anything converts it: converting an expression bound later asks for its value at
+    build."""
     import numbers
+
+    from palladion.expr import Expr
 
     if v is None or isinstance(v, str):
         return v
+    if isinstance(v, Expr):
+        if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+            return {"opaque": "Expr"}
+        return _json(float(v))
     if isinstance(v, (bool, np.bool_)):
         return bool(v)
     if isinstance(v, numbers.Real):
         return float(v)
-    if isinstance(v, np.ndarray) and v.dtype.kind in "iuf":
-        return [_json(x) for x in v.tolist()]
+    if isinstance(v, np.ndarray) and v.dtype.kind in "biufO":  # a 0-d array is its one value, as float() takes it
+        return _json(v.item()) if v.ndim == 0 else [_json(x) for x in v.tolist()]
     if isinstance(v, (list, tuple)):
         return [_json(x) for x in v]
     if isinstance(v, dict):
@@ -599,8 +687,11 @@ def _json(v):
 
 
 def _general(form: dict) -> str:
-    """`form` with each value `_GENERALISED` declares put as its range, as one comparable string."""
+    """`form` with each value `_GENERALISED` declares put as its range, as one comparable string; a
+    container's whole, as it is."""
     f = dict(form)
+    if "members" in f:
+        return json.dumps(f, sort_keys=True)
     rt = f.get("run_time")
     if type(rt) is float and math.isfinite(rt) and rt > 0:
         f["run_time"] = _GENERALISED["run_time"]
@@ -626,9 +717,10 @@ def _general_method(name: str, args: list, kw: dict) -> list:
 
 def _parameters(item):
     """Every parameter of `item` that can change what it draws, by name: Manim's base keywords,
-    the fade's own, and for `.animate` each method's arguments as a tuple of `(args, kwargs)`
-    (`calls`); None where one cannot be read. A test checks that every keyword the named
+    the fade's own, Indicate's own, and for `.animate` each method's arguments as a tuple of
+    `(args, kwargs)` (`calls`); None where one cannot be read. A test checks that every keyword the named
     classes take is one of these."""
+    from palladion.animation.indication import Indicate
     from palladion.mobject.animate import AnimationBuilder
 
     try:
@@ -640,6 +732,10 @@ def _parameters(item):
             out["calls"] = tuple((tuple(a), tuple(sorted(kw.items()))) for _, a, kw in item._calls)
         elif hasattr(item, "shift_vector"):  # a fade's own
             out.update(shift=item.shift_vector, target_position=item.target_position, scale=item.scale_factor)
+        elif isinstance(item, Indicate):  # its own: the scale and the colour, by its hex code as Manim writes it
+            from palladion.theme.colors import ManimColor
+
+            out.update(scale_factor=item.scale_factor, color=ManimColor(item.color).to_hex(), backwards=item.backwards)
     except Exception:  # a parameter that cannot be read is not one a record has
         return None
     return out
@@ -663,41 +759,69 @@ def _flags(item):
         return None
 
 
-def _changes_structure(item) -> bool:
-    """Whether `item` changes what its subject is made of or whether it is on the screen in a way
-    no read in Python follows (C3's ruling): the Transform family, the matching transforms, the
-    fading transforms, and a remover not on the allow-list (`_refuse_morphing`)."""
-    from palladion.timeline.animation import manim_flags
+def _refuse_unrecorded(compiler, handles, whole: bool = True) -> None:
+    """C3's whole-scene rule, on the bake's own path (`_begin`; a scene the tracer takes never
+    reaches it): in a scene that attaches an updater run in Python (all of them are, where one
+    is), every play is one a release record ran whole (`_served_play`; a container with its own
+    parameters and its members whole, which stand for their members), or the whole scene is
+    refused by name, whatever its updaters read: a play that morphs an object
+    (`BAKE_UPDATER_BESIDE_MORPH`, wherever it is), any other (`BAKE_UPDATER_BESIDE_UNRECORDED_PLAY`).
+    A wait and a play with no subject are exempt. The records, this build's reference forms and
+    what the plays touch (`_touching`) are read here first, before any call runs. Not `whole`: a
+    compile that builds no package (no samples: `BAKE_NEEDS_RUNNER`), where only a morph refuses."""
+    from palladion.timeline.composition import AnimationGroup
 
-    if _morphs(item):
-        return True
-    try:
-        remover = manim_flags(item)[1]
-    except Exception:  # an item whose subject cannot be asked: judged a remover, so its reads are refused
-        remover = True
-    return remover and not _served_play(item)
-
-
-def _refuse_morphing(compiler, handles) -> None:
-    """A scene that attaches an updater run in Python (all of them are, where one is) beside a play
-    that morphs an object or removes one in a form off the allow-list (`_changes_structure`),
-    refused by name (`BAKE_UPDATER_BESIDE_MORPH`), whatever its updaters read (C3's ruling):
-    Python holds the object's members, its points and its presence as the author made them, and
-    no read the call makes can be shown to follow such a play. The allow-list's records and this
-    build's reference forms are read here first, before any call runs (`_record_keys`,
-    `_references`)."""
     from .updaters import _play
 
-    _record_keys(), _references()
-    for it in [*compiler.items, *compiler.__dict__.get("_wrappers", ())]:
-        if _not_a_play(it) or not _changes_structure(it):
-            continue
+    _record_keys(), _references(), _touching(compiler)
+    plays = [it for it in [*compiler.items, *compiler.__dict__.get("_wrappers", ())] if not _not_a_play(it)]
+
+    def unrecorded(it) -> bool:
+        place = compiler.places.get(id(it))
+        if place is not None and isinstance(place.parent, AnimationGroup):
+            return False  # a member: its container's form holds it whole
+        if not getattr(it, "mobjects", ()) and getattr(it, "group", None) is None:
+            return False  # no subject
+        return not _served_play(it)
+
+    it = next((x for x in plays if _morphs(x)), None) or \
+        (next((x for x in plays if unrecorded(x)), None) if whole else None)
+    if it is not None:
+        morphs = _morphs(it)
         who = _an_attached_updater(compiler, handles)
         name = _who_at(lambda: _updater_name(who[0]), who[1]) if who is not None else "an updater"
-        what = "morphs an object" if _morphs(it) else "is a remover in a form this build serves no updater beside"
-        # the code's fix (c3.toml) is the refusal's second sentence: no form builds yet in such a scene
-        raise _diagnostic("BAKE_UPDATER_BESIDE_MORPH", f"the scene attaches {name} and plays {_play(it)} at "
-                          f"{_where(it.site)}, which {what}.", who[1] if who is not None else None)
+        # each code's fix (c3.toml) is the refusal's second sentence: no form builds yet in such a scene
+        code, what = ("BAKE_UPDATER_BESIDE_MORPH", "which morphs an object") if morphs else \
+            ("BAKE_UPDATER_BESIDE_UNRECORDED_PLAY", "in a form this build has not compared with Manim CE")
+        raise _diagnostic(code, f"the scene attaches {name} and plays {_play(it)} at {_where(it.site)}, {what}.",
+                          who[1] if who is not None else None)
+
+
+_TOUCHED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # compiler -> `_touching`'s
+
+
+def _touching(compiler) -> dict:
+    """`id(handle) -> (handle, item)`: each handle in the family of an object a play names
+    (`_handles`: its subject, its target, the groups it makes; a wait, an updater item, a `Do`
+    and an `Add`, which changes no object, name none), the first such play in the timeline's
+    order kept: what the reads' checkpoint (`callform.Call.unanswered`) asks. Walked through
+    `_submobjects`, which makes no view, so it can be asked inside a call."""
+    got = _TOUCHED.get(compiler)
+    if got is None:
+        from palladion.animation.add import Add
+
+        got = {}
+        for item in [*compiler.items, *compiler.__dict__.get("_wrappers", ())]:
+            if _not_a_play(item) or isinstance(item, Add):
+                continue
+            stack = [h for h in item._handles() if h is not None]
+            while stack:
+                h = stack.pop()
+                if id(h) not in got:
+                    got[id(h)] = (h, item)
+                    stack.extend(h._submobjects)
+        _TOUCHED[compiler] = got
+    return got
 
 
 def _an_attached_updater(compiler, handles):
@@ -1466,7 +1590,10 @@ def takes(compiler, handles, error) -> bool:
 def _begin(compiler, handles, items, dos, cause) -> None:
     from .schedule import Schedule, _placed
 
-    _refuse_morphing(compiler, handles)
+    s = compiler.s  # a compile that steps the bake (`record`'s, its plain one's, or one given samples), whose
+    # package is built: a compile given none refuses below as it did, needing the runner's two (BAKE_NEEDS_RUNNER)
+    _refuse_unrecorded(compiler, handles, whole=getattr(_PLAIN, "scene", None) is s or
+                       getattr(_RECORDING, "scene", None) is s or s in _SAMPLES)
     manim = compiler.frame_clock == "manim"
     if manim and dos:  # its place among the frame's calls is not read under that clock yet
         d = dos[0]
@@ -2298,6 +2425,11 @@ class _BakesOwn:
         serve = getattr(self.source, "serve", None)
         return None if serve is None else self._outside(serve, node, prop)
 
+    def touched(self, h):
+        """The source's `touched` (the reads' checkpoint, `Call.unanswered`), else None."""
+        touched = getattr(self.source, "touched", None)
+        return None if touched is None else touched(h)
+
     @staticmethod
     def _outside(fn, node, prop: str):
         from palladion.core.nodes import _STEPPING as STEPPING
@@ -2948,13 +3080,10 @@ class _Working:
     read the value after it, the frame's, where nothing else changes there. Where the frame
     holds several writes to the reach (or a finish or clean-up where the call is a finish's
     resume, among the play's finishes), no call there is served (C3's ruling); a play that
-    begins or ends on the object read there is one of those writes (`_object_edges`). A read
-    whose reach holds what a play outside the allow-list plays (`_served_play`), anywhere in the
-    timeline, is not served (`_played`), and no read of an object such a play touches is given at
-    all, its own constant value included (`read`): the play may change it where the package holds
-    no clip of it (a shift of a tracker, whose value Manim keeps in its point). (A scene with a play that changes what an object is
-    made of or whether it is on the screen bakes nothing: `_refuse_morphing`.) Every served
-    read is logged (`log`), for
+    begins or ends on the object read there is one of those writes (`_object_edges`). Every play
+    of a scene that bakes is one a release record ran whole (`_refuse_unrecorded`), and a read the
+    nodes do not answer, of an object a play touches, is refused at the call's checkpoint
+    (`callform.Call.unanswered`, asking `touched`). Every served read is logged (`log`), for
     `verify` and for the loop's check that no bake writes into a served reach (`_Loop.run`).
     Its successor is the stage's read table under Y, whose rows these are a subset of.
 
@@ -2999,9 +3128,22 @@ class _Working:
         key = (id(node), prop)
         self.values[key], self.last[key], self.after[key] = value, frame, self.side
 
+    def touched(self, h):
+        """The first play that touches `h`'s family (a play on `h`, on an object in its family, or
+        on one whose family holds it: `_touching`), else None (and with no compile, which plays nothing)."""
+        if self.compiler is None:
+            return None
+        got = _touching(self.compiler)
+        stack = [h]
+        while stack:
+            x = stack.pop()
+            hit = got.get(id(x))
+            if hit is not None and hit[0] is x:
+                return hit[1]
+            stack.extend(x._submobjects)
+        return None
+
     def read(self, node, prop: str):
-        if self._played_item([node]) is not None:
-            return None  # what a play outside the allow-list touches: no read of it is given, `serve` refuses it by name
         got = self._read(node, prop)
         if got is None or prop not in _PAINT_OPACITY:
             return got
@@ -3089,8 +3231,6 @@ class _Working:
         """`prop` of `node` as the package without the bakes evaluates it for the running call
         (the class's docstring), or None, with the reason in `why`; a paint composed with the
         opacities above it."""
-        if self._played_refused(node, prop):
-            return None
         if prop not in _PAINT_OPACITY:
             return self._serve(node, prop)
         key = (id(node), prop)
@@ -3130,75 +3270,11 @@ class _Working:
                 r = self._reach(n, p)
             except UpdaterRefused:
                 return None
-            played = self._reach_played(r, (id(node), prop))
-            if played is not None:
-                return played
             for kk, v in r.keys.items():
                 keys.setdefault(kk, v)
             clips.extend(c for c in r.clips if c not in clips)
             timed = timed or r.timed
         return self._merged_why(_Reach(keys, clips, None, timed), node)
-
-    def _played_refused(self, node, prop: str) -> bool:
-        """Whether `prop` of `node` is refused because a play outside the allow-list plays the
-        node, a node it holds or one that holds it, anywhere in the timeline (`_played`), its
-        reason in `why`."""
-        item = self._played_item([node])
-        if item is None:
-            return False
-        self.why[(id(node), prop)] = _Why(self._played_text(_node_text(node), item), "played")
-        return True
-
-    @staticmethod
-    def _played_text(what: str, item) -> str:
-        return (f"{what} holds or is in what {_play_named(item)} at {_where(getattr(item, 'site', None))} plays, a "
-                "play this build serves no read through")
-
-    def _played_item(self, nodes):
-        """The first play outside the allow-list that plays one of `nodes`, a node under one or
-        above one; else None."""
-        by_node = self._played()
-        if not by_node:
-            return None
-        for n in nodes:
-            if self._parent(n) is None:  # the scene's root holds everything and is no object of the author's
-                continue
-            stack, seen = [n], set()
-            while stack:  # the node and every node under it
-                x = stack.pop()
-                if id(x) in seen:
-                    continue
-                seen.add(id(x))
-                if id(x) in by_node:
-                    return by_node[id(x)]
-                stack.extend(getattr(x, "children", ()) or ())
-            x = self._parent(n)
-            while x is not None and self._parent(x) is not None:  # every node above it, the scene's root aside
-                if id(x) in by_node:
-                    return by_node[id(x)]
-                x = self._parent(x)
-        return None
-
-    def _parent(self, n):
-        return self.compiled.parent(n) if self.compiled is not None else n.parent
-
-    def _played(self) -> dict:
-        """`id(node) -> item`: every node in the family of a handle a play outside the
-        allow-list names (`_handles`; its subject, its target, the groups it makes), the first
-        such play in the timeline's order kept."""
-        got = self.__dict__.get("_played_by")
-        if got is not None:
-            return got
-        got = self._played_by = {}
-        comp = self.compiler
-        for item in [*getattr(comp, "items", ()), *getattr(comp, "__dict__", {}).get("_wrappers", ())]:
-            if _not_a_play(item) or _served_play(item):
-                continue
-            for h in item._handles():
-                for m in (h.get_family() if h is not None else ()):
-                    if m.node is not None:
-                        got.setdefault(id(m.node), item)
-        return got
 
     def _serve(self, node, prop: str):
         if self.evaluation is None:
@@ -3216,10 +3292,6 @@ class _Working:
             reach = self._reach(node, prop)
         except UpdaterRefused as e:  # a clip of the reach the bake cannot place on the frames: not served
             self.why[key] = _Why(str(e).rstrip("."), "unplaced")
-            return None
-        played = self._reach_played(reach, key)
-        if played is not None:
-            self.why[key] = _Why(*played)
             return None
         if reach.blocker is not None:
             self.why[key] = _Why(f"its value follows {reach.blocker}, which a step is not given as a number",
@@ -3389,19 +3461,6 @@ class _Working:
             return None
         got = self.compiled.item(clip) if self.compiled is not None else None
         return got if got is not None else _item_of(self.compiler, clip.interval)
-
-    def _reach_played(self, reach: _Reach, key):
-        """`(why, cause)` where a key of `reach` other than `key`, the one asked, is of a node a
-        play outside the allow-list plays, holds or is in (`_played_item`): the value follows
-        what that play changes. Else None."""
-        for kk, (n, p) in reach.keys.items():
-            if kk == key:
-                continue
-            item = self._played_item([n])
-            if item is not None:
-                return (f"its value follows {p} of {_node_text(n)}, and " + self._played_text(_node_text(n), item),
-                        "played")
-        return None
 
     def _instant(self, reach: _Reach) -> list:
         """The writes Manim makes at the running call's frame k to what the reach follows, each

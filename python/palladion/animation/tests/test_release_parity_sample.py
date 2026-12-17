@@ -69,6 +69,15 @@ BAKED.update({
     "6 H, its Wait frozen_frame=True d=1 | step": ("refused", "ValueError at _check_frame_clock"),  # before the bake
     "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | step": ("refused", "UpdaterRefused at _refuse_return"),
 })
+# A play no release record ran whole (a container no record holds: a LaggedStart, a Succession, a group with no
+# `group=` or over a VGroup, a hold shorter than any recorded) refuses the whole scene first (C3's whole-scene rule);
+# trunk refuses each of these at `_refuse_held`.
+BAKED.update({name: ("refused", "BAKE_UPDATER_BESIDE_UNRECORDED_PLAY at _refuse_unrecorded") for name in (
+    "L Succession last d=1 + M bare d=1 | argument", "1 LaggedStartMap of Indicate over VGroup(x, z) d=2 | argument",
+    "3 a holder over x's group d=1 | step", "5 a hold too short to take a frame | step",
+    "7 L in a group in a Succession in a group d=2 | argument",
+    "9w retimed AnimationGroup over H with y's move inside d=1 | step",
+    "4 an introducer member with no group= d=1 | step")})
 
 
 @needs_grid

@@ -367,9 +367,10 @@ TEST(SceneReads, ReadsInAFrameFollowKeyPosesAndTravels) {
                      {traveller, Kind::Transform});
 }
 
-// The worker copies the resident scene once per shutter-step scene it needs, whatever the number
-// of frames with a varying step.
-TEST(SceneReads, AWorkerCopiesTheSceneOncePerShutterStep) {
+// A worker holds one scene whatever its shutter steps (M3d): it copies the resident scene's owned
+// nodes once, moves that scene through each frame's shutter steps, and keeps per step only the
+// records it wrote there. (Before M3d it copied the scene once per shutter step it needed.)
+TEST(SceneReads, AWorkerCopiesTheSceneOnceWhateverItsShutterSteps) {
   Package s;
   Spans span{s, {}};
   const auto t = late_tracker(s, span);
@@ -387,9 +388,58 @@ TEST(SceneReads, AWorkerCopiesTheSceneOncePerShutterStep) {
       ir::Diagnostics d;
       ASSERT_TRUE(w.describe(f, steps, d)) << messages(d);
     }
-    EXPECT_EQ(w.counts().scene_copies, steps) << steps << " steps";
+    EXPECT_EQ(w.counts().scene_copies, 1u) << steps << " steps";
     EXPECT_EQ(w.counts().frames, std::uint64_t(o->duration()));
+    const Worker::StateParts p = w.state_parts();
+    EXPECT_EQ(p.step_scenes, 1u) << steps << " steps";
+    EXPECT_EQ(p.kept_steps, steps) << steps << " steps: the tween's frames vary within the frame";
   }
+}
+
+// A shutter step takes the step before's record of a node that did not move between their instants
+// (M3d, Writer::adopt): on a first frame at 8 steps, a node held through the frame is written once and
+// taken by the seven steps after, and a node that moves is written at every step; the descriptions
+// equal production's and the oracle's under the self-check (this binary's tests run with it on).
+TEST(SceneReads, AStepTakesTheRecordsOfTheStepBeforeWhereItsNodeHeld) {
+  Package s;
+  Spans span{s, {}};
+  const auto t = late_tracker(s, span);
+  const auto moving = s.path(0, unit_square());
+  styled(s, moving);
+  s.base(moving, P::Translation, expr({bend(s, t).id, s.b.constant(0).id, s.b.constant(0).id}));
+  std::vector<std::uint32_t> held;
+  for (int x = 0; x < 3; ++x) {  // each varies early, and holds through the tracker's frames
+    const auto h = s.path(0, unit_square());
+    styled(s, h);
+    s.tween(h, P::Translation, span(2 + x, 10), constant({0, 0, 0}), constant({double(x) + 2, 1, 0}));
+    held.push_back(h);
+  }
+  span.finish(kTotal);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  const std::int64_t f = kFrom + 3;
+  ir::Diagnostics d;
+  Worker one(o);
+  ASSERT_TRUE(one.describe(f, 1, d)) << messages(d);
+  const std::uint64_t made1 = one.counts().records_made;
+  Worker eight(o);
+  ASSERT_TRUE(eight.describe(f, 8, d)) << messages(d);
+  const std::uint64_t made8 = eight.counts().records_made, adopted8 = eight.counts().records_adopted;
+  EXPECT_EQ(made8 + adopted8, 8 * made1) << "every step's list holds every node's records";
+  EXPECT_GT(adopted8, 0u);
+  // The moving node's records at all eight steps, the held nodes' once.
+  ASSERT_EQ((made8 - made1) % 7, 0u) << made8 << " " << made1;
+  const std::uint64_t moving_draws = (made8 - made1) / 7;
+  EXPECT_GT(moving_draws, 0u);
+  EXPECT_EQ(adopted8, 7 * (made1 - moving_draws));
+  EXPECT_EQ(eight.counts().scene_copies, 1u);
+  // The next frame keeps the held nodes' records at every step and takes nothing from a step before.
+  const WorkerCounts before = eight.counts();
+  ASSERT_TRUE(eight.describe(f + 1, 8, d)) << messages(d);
+  EXPECT_EQ(eight.counts().records_adopted, before.records_adopted);
+  EXPECT_EQ(eight.counts().records_made - before.records_made, 8 * moving_draws);
 }
 
 }  // namespace

@@ -38,7 +38,7 @@ void report(const char* arm, const testkit::DriverCounts& c, const testkit::Recl
 
 DeviceOptions steadyOptions() {
     DeviceOptions o = testkit::options();
-    o.reclaimIdleMs = 300;  // longer than any gap between the loop's frames, shorter than the test's patience
+    o.reclaimIdleMs = 300;  // the idle point after the held frame's release comes due within the test's patience
     return o;
 }
 
@@ -49,6 +49,8 @@ TEST(SteadyFrame, APipelinedLoopAfterABurstFreesAndCreatesNothingOnAFramesPath) 
     ASSERT_TRUE(mix);
     Loop L(*d, *mix);
     const Shape A;
+    std::shared_ptr<Frame> open = holdOpen(*d);  // no idle point before the loop's counts are read (flow.h)
+    ASSERT_TRUE(open);
     L.burst(A, 8);
     L.run({A}, 8, kDepth);  // the warm-up
     ASSERT_FALSE(L.failed) << L.why;
@@ -65,6 +67,8 @@ TEST(SteadyFrame, APipelinedLoopAfterABurstFreesAndCreatesNothingOnAFramesPath) 
     EXPECT_EQ(after.pressureFrees, before.pressureFrees) << "frees made to relieve pressure in the steady loop";
 
     // The idle point: the pools read back at their bound.
+    open->release();
+    open.reset();
     ASSERT_TRUE(reclaimedSince(*d, after.runs)) << "the reclaim step did not run at the idle point";
     const testkit::FramePool p = testkit::framePool(*d);
     const testkit::Reclaim idle = testkit::reclaim(*d);
@@ -106,6 +110,8 @@ TEST(SteadyFrame, TwoAlternatingShapesFreeAndCreateNothingOnceBothAreWarm) {
     Loop L(*d, *mix);
     Shape A, B;
     B.format = Format::RGBA8Unorm, B.width = 96, B.height = 40, B.scratchWords = kN / 2;
+    const std::shared_ptr<Frame> open = holdOpen(*d);  // no idle point while the counts are made and read (flow.h)
+    ASSERT_TRUE(open);
     L.burst(A, 4);
     L.burst(B, 4);
     L.run({A, B}, 12, kDepth);  // both warm

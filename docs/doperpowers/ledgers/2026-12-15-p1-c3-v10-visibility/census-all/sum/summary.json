@@ -2,24 +2,24 @@
  "by_verdict": {
   "default": {
    "builds": [
-    792,
-    1031
+    793,
+    1032
    ],
    "refused": [
     3365,
     4551
    ],
    "release-error": [
-    0,
-    0
+    61,
+    78
    ],
    "release-error?": [
-    73,
-    90
+    12,
+    12
    ],
    "crash": [
-    2,
-    2
+    1,
+    1
    ],
    "not-a-scene": [
     0,
@@ -32,24 +32,24 @@
   },
   "manim": {
    "builds": [
-    783,
-    1017
+    784,
+    1018
    ],
    "refused": [
     3374,
     4565
    ],
    "release-error": [
-    0,
-    0
+    61,
+    78
    ],
    "release-error?": [
-    73,
-    90
+    12,
+    12
    ],
    "crash": [
-    2,
-    2
+    1,
+    1
    ],
    "not-a-scene": [
     0,
@@ -62,24 +62,24 @@
   },
   "a2": {
    "builds": [
-    792,
-    1031
+    793,
+    1032
    ],
    "refused": [
     3365,
     4551
    ],
    "release-error": [
-    0,
-    0
+    61,
+    78
    ],
    "release-error?": [
-    73,
-    90
+    12,
+    12
    ],
    "crash": [
-    2,
-    2
+    1,
+    1
    ],
    "not-a-scene": [
     0,
