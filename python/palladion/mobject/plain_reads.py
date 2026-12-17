@@ -71,6 +71,7 @@ READS = ("get_critical_point", "get_edge_center", "get_corner", "get_center", "g
          "get_left", "get_zenith", "get_nadir", "length_over_dim", "get_width", "get_height", "get_depth",
          "get_coord", "get_x", "get_y", "get_z", "get_start", "get_end", "get_start_and_end")
 PROPERTIES = ("width", "height", "depth")
+SNAPSHOTS = ("copy", "generate_target", "save_state")
 _PLACING = ("translation", "rotation", "angle", "scale")  # a node above the handle moves it by these
 _SHAPING = _PLACING + ("geometry",)  # a node of its family by these and its points
 
@@ -153,8 +154,10 @@ def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> Non
     caller = sys._getframe(depth)
     if _internal(caller.f_code.co_filename):
         return
-    number = _number(value)
-    if number is None:
+    # A snapshot is a read of the whole pose, not a number. Never
+    # retain its result here: save_state returns the handle itself.
+    number = None if name in SNAPSHOTS else _number(value)
+    if number is None and name not in SNAPSHOTS:
         return
     entry = _READS.get(id(handle))
     if entry is None or entry[0]() is not handle:
@@ -176,7 +179,7 @@ def _recorded(name: str, fn):
 
 def install(cls) -> None:
     """Records the reads `cls` itself defines (`Placement`, and each subclass overriding one)."""
-    for name in READS:
+    for name in READS + SNAPSHOTS:
         fn = cls.__dict__.get(name)
         if callable(fn) and not getattr(fn, "plain_read", False):
             setattr(cls, name, _recorded(name, fn))
@@ -199,7 +202,7 @@ class Base:
         h = object.__getattribute__(self, "_handle")
         if name in PROPERTIES:
             return getattr(h, name)  # read here: its caller is this module, so it is not recorded
-        if name in READS:
+        if name in READS or name in SNAPSHOTS:
             method = getattr(h, name)
             return lambda *args, **kwargs: method(*args, **kwargs)  # called from here: not recorded
         raise AttributeError(f"`.base` reads where {h!r} is before the timeline: {', '.join(READS[:12])}, ... "
@@ -445,6 +448,38 @@ def _call(read: Read) -> str:
     return f"{read.name}({', '.join(parts)})" if read.name not in PROPERTIES else read.name
 
 
+def _pose_writers(compiler, h, writers):
+    """The same movement proof as for a geometry read, plus what a snapshot's pose
+    holds that does not move the base node: paint, held Transform results, and an
+    owner replacement (Manim's clean-up writes the target into the owner's member
+    list, so `group.copy()` after it copies the target while the SDK copies the
+    authored member). Each is an item that may change the copy, ordered by the
+    making order as any writer is."""
+    from .edits import PAINT
+
+    changed = {k: w for k, w in writers.items() if not _within(compiler, h, w)}
+    lens = compiler.__dict__.get("lens")
+    for member in h.get_family():
+        if lens is not None:
+            for version in lens._versions.get(id(member), ()):
+                changed[id(version.play)] = version.play
+        if member.node is not None:
+            for prop in PAINT:
+                for leaf, by, end, _ in compiler.written.get((id(member.node), prop), ()):
+                    if _moves(compiler, member.node, prop, leaf, end):
+                        for author in by or (leaf,):
+                            changed[id(author)] = author
+    owners = compiler.__dict__.get("_owners")
+    if owners is not None and owners.edges:
+        family = {id(m.__dict__.get("_real", m)) for m in h.get_family()}
+        for edge in owners.edges:
+            if id(edge.owner) in family:
+                item = edge.item if edge.item is not None else owners.play_item(edge)
+                if item is not None:
+                    changed[id(item)] = item
+    return changed.values()
+
+
 def check(compiler) -> None:
     """Names, at its line, each recorded read of a handle the scene reaches that an
     animation made before it moves (the module's docstring)."""
@@ -468,11 +503,23 @@ def check(compiler) -> None:
                         moving.add(id(leaf))
                         for a in by or (leaf,):
                             writers.setdefault(id(a), a)
-        if not writers:
-            continue
+        poses = None
         for read in entry[1]:
             key = (read.site, id(h), read.name)
             if key in named:
+                continue
+            if read.name in SNAPSHOTS:
+                if poses is None:
+                    poses = _pose_writers(compiler, h, writers)
+                previous = next((w for w in poses if _made_before(w, read)), None)
+                if previous is not None:
+                    named.add(key)
+                    call = _call(read)
+                    message = (f"{h!r}.{call} copies the authored pose. {_name(previous)} may move it, change its "
+                               "paint or replace a member before this point in Manim. Make the copy before "
+                               f"constructing that animation, or write {h!r}.base.{call} to copy the authored "
+                               "pose on purpose.")
+                    warnings.warn_explicit(PlainReadWarning(CODE, message), PlainReadWarning, *read.site)
                 continue
             made = [w for w in writers.values() if _made_before(w, read)]
             if not made:

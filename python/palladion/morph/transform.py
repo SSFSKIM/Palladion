@@ -1,4 +1,4 @@
-"""`ReplacementTransform` (C3 AD8; V5 M3), on the morph form of `morphing.py`.
+"""`ReplacementTransform` and `Transform` (C3 AD8, AD15), on the morph form of `morphing.py`.
 
 Ported from `manim/animation/transform.py` of Manim CE 0.20.1 (MIT; licences and what
 changed in NOTICE.md beside this file).
@@ -69,6 +69,35 @@ class ReplacementTransform(Morphing):
         return [(self.mobject, self.target_mobject, "play_and_after")]
 
 
+def _transform_options(mobject, target_mobject, path_func, path_arc, path_arc_axis, path_arc_centers, *,
+                       introducer=False, _on_finish=None, use_override=True):
+    from palladion.expr import call_site
+    from palladion.ir.diagnostics import DiagnosticError
+
+    def refuse(option, difference):
+        raise DiagnosticError("MANIM_FORM_UNSUPPORTED", f"Transform: {option} is not supported in this build. "
+                              f"Use Transform(a, b) instead; {difference}.", *call_site())
+
+    if mobject is None or target_mobject is None:
+        refuse("mobject=None" if mobject is None else "target_mobject=None",
+               "supply two drawable objects rather than an empty endpoint")
+    if path_func is not None:
+        refuse("path_func", "the points travel straight instead of following the custom path")
+    if path_arc_centers is not None:
+        refuse("path_arc_centers", "the points travel straight instead of circling the supplied centres")
+    if path_arc_axis is not OUT:
+        try:
+            arc_about_out(path_arc, path_arc_axis, "Transform")
+        except NotImplementedError:
+            refuse("path_arc_axis", "the points travel straight instead of swinging out of the plane")
+    if introducer:
+        refuse("introducer=True", "add a to the scene first instead of introducing it during the play")
+    if _on_finish is not None:
+        refuse("_on_finish", "no Python callback runs when the play finishes")
+    if not use_override:
+        refuse("use_override=False", "the picture is unchanged for objects without a custom Transform override")
+
+
 class Transform(Morphing):
     """Morph a persistent display without replacing its Python handle.
 
@@ -77,16 +106,39 @@ class Transform(Morphing):
     item should instead address the target's original family.
     """
 
-    def __new__(cls, *args, replace_mobject_with_target_in_scene: bool = False, **kwargs):
-        if replace_mobject_with_target_in_scene:  # Manim's ReplacementTransform, which it is
-            return ReplacementTransform(*args, **kwargs)
+    def __new__(cls, mobject=None, target_mobject=None, path_func=None, path_arc=0, path_arc_axis=OUT,
+                path_arc_centers=None, replace_mobject_with_target_in_scene=False, **kwargs):
+        if cls is Transform and replace_mobject_with_target_in_scene:
+            _transform_options(mobject, target_mobject, path_func, path_arc, path_arc_axis, path_arc_centers,
+                               _on_finish=kwargs.pop("_on_finish", None), use_override=kwargs.pop("use_override", True),
+                               introducer=kwargs.get("introducer", False))
+            return ReplacementTransform(mobject, target_mobject, path_arc=path_arc, path_arc_axis=path_arc_axis,
+                                        **kwargs)
         return super().__new__(cls)
 
-    def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
-                 path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, run_time=1.0,
+    def __init__(self, mobject, target_mobject=None, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
+                 path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, *, run_time=1.0,
                  rate_func=smooth, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
                  name: str | None = None, remover: bool = False, suspend_mobject_updating: bool = True,
-                 introducer: bool = False, key: str | None = None):
+                 introducer: bool = False, _on_finish=None, use_override=True, key: str | None = None):
+        _transform_options(mobject, target_mobject, path_func, path_arc, path_arc_axis, path_arc_centers,
+                           introducer=introducer, _on_finish=_on_finish, use_override=use_override)
+        if replace_mobject_with_target_in_scene:
+            # Only plain Transform dispatches to ReplacementTransform in __new__.
+            # CE 0.20.1: pose_replacements in tests/parity/generators/v12_transform_public.py.
+            from palladion.expr import call_site
+            from palladion.ir.diagnostics import DiagnosticError
+
+            if isinstance(self, Restore):
+                form = ("ReplacementTransform(a, a.saved_state). This puts the saved object itself "
+                        "on screen, not the copy Manim creates when Restore begins.")
+            elif isinstance(self, MoveToTarget):
+                form = "ReplacementTransform(a, a.target). The target replaces a, as in Manim."
+            else:
+                form = "ReplacementTransform(a, b) to put b on screen instead of a."
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED", f"{type(self).__name__}: replace_mobject_with_target_in_scene=True "
+                f"needs an explicit replacement. Write {form}", *call_site())
         super().__init__(mobject, target_mobject, path_func=path_func, path_arc=path_arc,
                          path_arc_axis=path_arc_axis, path_arc_centers=path_arc_centers, run_time=run_time,
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
@@ -129,12 +181,37 @@ class Transform(Morphing):
                 for s, t in align(source, target, what)]
 
     def _end_node(self, end: End):
+        from palladion.core import Group as CoreGroup
+
         if isinstance(end.handle, _FadedCopy):
             node = end.handle.node
             if node.parent is None:
                 self._hidden().node.add(node)
             return node
+        node = None if end.point or end.handle is None else end.handle.node
+        if isinstance(node, CoreGroup) and node.type_name != "Morphs":
+            raise self._owner_without_points(end.handle)
         return super()._end_node(end)
+
+    def _refuse_no_points(self, bare):
+        # The usual VGroup(*layout.submobjects) still has the layout as the
+        # members' node parent, which cannot hold a persistent result (_refuse_inner).
+        from palladion.core import Flex, Grid
+
+        for _, handle in bare:
+            if isinstance(handle.node, (Flex, Grid)):
+                return self._owner_without_points(handle)
+        return super()._refuse_no_points(bare)
+
+    def _owner_without_points(self, owner):
+        from palladion.ir.diagnostics import DiagnosticError
+
+        return DiagnosticError(
+            "SUBJECT_GEOMETRY_UNAVAILABLE",
+            f"{type(self).__name__}: {owner!r} draws its members through its own node, which has "
+            "no control points to morph. To morph the shapes without their owner's placement, use "
+            "a VGroup of fresh shapes (for example VGroup(Square(), Circle())) instead of that owner "
+            "from the outset.", *self.site)
 
     def _replaced(self):
         if not hasattr(self, "_source"):
@@ -147,6 +224,7 @@ class Transform(Morphing):
         axes) is refused: that node does not parent the results. A plain group has no node,
         so its members are the scene's; the source's own nodes (a text's, over its glyphs)
         are its own."""
+        from palladion.ir.diagnostics import DiagnosticError
         from palladion.mobject.membership import _is_root
 
         nodes = [m.handle.node for m in _walk(source) if getattr(m.handle, "node", None) is not None]
@@ -154,11 +232,13 @@ class Transform(Morphing):
         for n in nodes:
             p = n.parent
             if p is not None and not _is_root(p) and id(p) not in ids and p.type_name != "Morphs":
-                raise NotImplementedError(
-                    f"{type(self).__name__}{at(self)}: {_name(n)}, of its source {self.mobject!r}, is drawn inside "
+                raise DiagnosticError(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{type(self).__name__}: {_name(n)}, of its source {self.mobject!r}, is drawn inside "
                     f"{_name(p)}, an owner with a node of its own (a part or letter of an equation or text, a member "
-                    "of a card, a layout container or axes), which would not parent the results. Write "
-                    "ReplacementTransform(a, b).")
+                    "of a card, a layout container or axes), which would not parent the results. For a letter "
+                    "or part, morph the whole text or equation instead: every glyph then morphs, not just "
+                    "the selection. No form keeps the result on just that member inside its owner yet.", *self.site)
 
     def _refuse_followers(self, source) -> None:
         """A drawable of the source, or a group of it with a node, that follows something
@@ -406,4 +486,48 @@ def _top(node):
     return node
 
 
-__all__ = ["ReplacementTransform", "Transform", "arc_about_out", "child_key"]
+class MoveToTarget(Transform):
+    """Morph to the target held at construction, even if a later call regenerates it."""
+
+    def __init__(self, mobject, **kwargs):
+        from palladion.expr import call_site
+        from palladion.ir.diagnostics import DiagnosticError
+
+        target = getattr(mobject, "target", None)
+        if target is None:
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED", "MoveToTarget needs a target. Call a.generate_target(), edit "
+                "a.target (for example a.target.shift(RIGHT)), then play MoveToTarget(a).", *call_site())
+        super().__init__(mobject, target, **kwargs)
+
+
+class Restore(Transform):
+    """Morph back to the pose a prior save_state kept for this object."""
+
+    def __init__(self, mobject, **kwargs):
+        from palladion.expr import call_site
+        from palladion.ir.diagnostics import DiagnosticError
+
+        if isinstance(text := getattr(type(mobject), "_idiom_restore", None), str):
+            raise DiagnosticError("MANIM_IDIOM", text, *call_site())
+        saved = getattr(mobject, "saved_state", None)
+        if saved is None:
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED", "Restore needs a saved pose. Call a.save_state() before changing "
+                "a (for example a.shift(RIGHT)), then play Restore(a).", *call_site())
+        super().__init__(mobject, saved, **kwargs)
+
+    def _prepare(self):
+        # Manim builds its target at begin. The SDK declares the target at
+        # hand-over, so a new save must not silently leave a stale target.
+        if self.mobject.saved_state is not self.target_mobject:
+            from palladion.ir.diagnostics import DiagnosticError
+
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED", "Restore: another save_state replaced the saved pose. "
+                "Construct Restore(a) after the last a.save_state() to restore the latest pose, "
+                "which is what Manim draws.", *self.site)
+        super()._prepare()
+
+
+__all__ = ["ReplacementTransform", "Transform", "MoveToTarget", "Restore", "arc_about_out", "child_key"]

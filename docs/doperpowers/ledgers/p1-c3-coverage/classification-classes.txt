@@ -246,12 +246,12 @@ Rotate | same | C3 | Rotate |
 # -- specialized
 Broadcast | same | C3 | Broadcast | its copies are of the object as it was before the timeline, where Manim copies it as it stands when the line runs: a scale, turn or change of paint given on the timeline before is not in them (an earlier move makes no difference, each copy going to `focal_point`). As in Manim, a member added after the constructor is in no copy
 # -- transforms
-Transform | general | C3 | morph | the same picture as `ReplacementTransform`, with Manim's point correspondence. In Manim the first object stays, wearing the second's shape, which is the confusion root I1 names; here a node never becomes another, so `ReplacementTransform(a, b)` is the morph and `b` is what is on screen after it. `Transform` raises the diagnostic that says so
+Transform | same | C3 | Transform | the source stays on screen as aligned morph paths; later plays read the result through the original handle. For an actual replacement, use `ReplacementTransform`. Custom paths and out-of-plane arcs are refused
 ReplacementTransform | same | C3 | ReplacementTransform | the morph arrives where the target is at its end: Manim copies the target when the morph begins, so a target that moves during it is morphed toward where it was and pops. Manim's source is the object that morphs, so what follows the source follows the morph; here the source stands still, off screen, while the morph's node draws, and a follower is written against the target or against the morph's node, the read-only handle `rt.morph`
 TransformFromCopy | same | C3 | TransformFromCopy |
 ClockwiseTransform | same | C3 | ClockwiseTransform | with `ReplacementTransform`'s meaning for the handles
 CounterclockwiseTransform | same | C3 | CounterclockwiseTransform | with `ReplacementTransform`'s meaning for the handles
-MoveToTarget | general | C3 | tween | `mob.generate_target()`, edits to `mob.target`, then `MoveToTarget(mob)`: the edits are written once as `mob.animate.<...>`
+MoveToTarget | same | C3 | MoveToTarget | `mob.generate_target()` makes an independent copy, edited through `mob.target`. The play uses the target held at construction, even after another generation
 ApplyMethod | general | C3 | tween | `ApplyMethod(mob.shift, UP)` is `mob.animate.shift(UP)`
 ApplyPointwiseFunction | same | C3 | ApplyPointwiseFunction | the function is traced
 ApplyPointwiseFunctionToCenter | same | C3 | ApplyPointwiseFunctionToCenter |
@@ -261,7 +261,7 @@ ApplyMatrix | same | C3 | ApplyMatrix | also under root I1's name `MatrixTransfo
 FadeToColor | same | C3 | FadeToColor |
 ScaleInPlace | same | C3 | ScaleInPlace |
 ShrinkToCenter | same | C3 | ShrinkToCenter |
-Restore | general | C3 | tween | `save_state` and `Restore` raise MANIM_IDIOM. Keep the values to come back to and animate `mob` back to them by the properties the scene changed (`mob.animate.move_to(p).scale_to_fit_width(w).set_color(c)`, with `p`, `w` and `c` the kept centre, width and colour), so `mob` stays on screen, as Manim's `Restore`, a transform of `mob` itself, keeps it. A copy holds `mob`'s state before the timeline, not a pose an animation reached: `saved = mob.copy()` where `save_state()` was serves only for a pose set before the timeline, and a pose reached by animation is kept as its values, written out. A morph back to a copy (`ReplacementTransform`) replaces `mob`, which is not what `Restore` does
+Restore | same | C3 | Restore | `Restore(mob)` morphs the object back to its saved pose. Make the animation after the last `mob.save_state()`. A camera frame still has its own diagnostic
 CyclicReplace | same | C3 | CyclicReplace |
 Swap | same | C3 | Swap |
 TransformAnimations | general | C3 | morph | undocumented in the pinned release and used in neither corpus. Read from its source: it morphs the object one animation is animating into the object another is animating while both run. Here that is a morph between the two nodes whose own animations run in parallel with it

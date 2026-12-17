@@ -210,13 +210,18 @@ def check(scene) -> None:
         return
     items = scene._timeline_items()
     found: dict = {}  # (edit line, id(item)) -> (edit, handle, item), in making order
-    for e, h, item in sorted(_after(items), key=lambda x: (x[0].seq, x[2]._made_seq)):
+    first, private = _uses(scene, items)
+    for e, h, item in sorted(_after(first), key=lambda x: (x[0].seq, x[2]._made_seq)):
+        if id(h) in private:
+            continue
         found.setdefault((e.site, id(item)), (e, h, item))
     for e, h, item in found.values():
         _warn(e, h, item)
     said = set()
     for item in sorted((it for it in items if "_paint_at_made" in it.__dict__), key=lambda it: it._made_seq):
         for h, node, before, declared in item.__dict__["_paint_at_made"]:
+            if id(h) in private:
+                continue
             if _declared(h) != declared:  # its glyphs declared since: the SDK moved its paint onto its node
                 continue
             now = _paint(node)
@@ -229,20 +234,54 @@ def check(scene) -> None:
                     _warn_node(h, node, name, item)
 
 
-def _after(items):
-    """(edit, handle, item) for each edit recorded on a handle an item of `items` names, made
-    after the earliest such item, which is the item named: one pass over the items, in making
-    order, finds each handle's earliest, then each handle's edits are read once."""
+def _identities(family):
+    for h in family:
+        yield id(h)
+        if (node := h.__dict__.get("node")) is not None:
+            yield id(node)  # a second handle can draw the same node
+
+
+def _uses(scene, items):
+    """The earliest item naming each edited handle, and any private destination poses.
+
+    MoveToTarget and Restore read their copy at play time in Manim too: editing it after
+    making the item changes the destination, not the first frame. Only exempt a whole
+    pose that neither the scene nor any item uses otherwise, even through a member. A group
+    or wrapper uses what it names itself, not what its members name (each is an item here).
+    """
+    from palladion.morph.transform import MoveToTarget, Restore
+    from palladion.timeline.composition import AnimationGroup
+    from palladion.timeline.owners import _operands
+
+    poses = {id(it): _family([it.target_mobject]) for it in items if isinstance(it, (MoveToTarget, Restore))}
+    exposed = set(_identities(_family(scene._handles))) if poses else set()
     first: dict = {}  # id(handle) -> (handle, the earliest item naming it)
     for item in sorted((it for it in items if it.__dict__.get("_made_seq") is not None), key=lambda it: it._made_seq):
         try:
             family = _family(_flat(list(item._handles())))
         except Exception:  # noqa: BLE001 - an item that cannot name its handles: it names none
+            poses.clear()  # cannot prove exclusive use
             continue
+        if poses:
+            if id(item) in poses:
+                used = _family(item.mobjects)  # the source
+            elif isinstance(item, AnimationGroup):
+                used = _family([item.group, *_operands(item)])  # e.g. Circumscribe's subject
+            elif item._stands_for() is not None:
+                used = []  # ChangeSpeed delegates to the held animation
+            else:
+                used = family
+            exposed.update(_identities(used))
         for h in family:
             if h.__dict__.get("_edits"):
                 first.setdefault(id(h), (h, item))
-    for h, item in first.values():
+    private = {id(h) for pose in poses.values() if exposed.isdisjoint(_identities(pose)) for h in pose}
+    return first.values(), private
+
+
+def _after(first):
+    """Edits after a handle's earliest item, reading each handle's edits once."""
+    for h, item in first:
         for e in h.__dict__["_edits"]:
             if e.seq > item._made_seq:
                 yield e, h, item

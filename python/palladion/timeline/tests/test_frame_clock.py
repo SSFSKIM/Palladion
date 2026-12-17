@@ -2378,6 +2378,8 @@ def test_a_move_along_a_path_beside_a_create_of_the_path_meets_the_older_refusal
 
 def _exported_fixtures(a, b, line, arrow):
     """One of each exported class: name -> animation, on `a` (and `b`, `line`, `arrow` where it takes them)."""
+    a.save_state()
+    a.generate_target().shift(P.UP)
     return {
         "Add": P.Add(a, b, run_time=1.0), "Create": P.Create(a), "Uncreate": P.Uncreate(a),
         "DrawBorderThenFill": P.DrawBorderThenFill(a), "Write": P.Write(a), "Unwrite": P.Unwrite(a),
@@ -2405,6 +2407,7 @@ def _exported_fixtures(a, b, line, arrow):
         "FadeTransformPieces": P.FadeTransformPieces(a, b), "TransformFromCopy": P.TransformFromCopy(b, a),
         "ClockwiseTransform": P.ClockwiseTransform(a, b), "CounterclockwiseTransform": P.CounterclockwiseTransform(a, b),
         "TransformMatchingShapes": P.TransformMatchingShapes(a, b),
+        "Transform": P.Transform(a, b), "MoveToTarget": P.MoveToTarget(a), "Restore": P.Restore(a),
         "ReplacementTransform": P.ReplacementTransform(a, b),
         "Wait": TL.Wait(1.0), "Hold": TL.Hold(),
         "SmoothedVectorizedHomotopy": P.SmoothedVectorizedHomotopy(lambda x, y, z, t: (x, y, z), a),
@@ -2454,6 +2457,8 @@ _RECEIVERS = {
     "Add": ("a", "b"),  # puts both on
     "GrowArrow": ("arrow",),
     "TransformFromCopy": ("a", "own"),  # made as (b, a): the release's Transform(a, b.copy()) backwards
+    # The destination is only read. Persistent morphs create their result nodes later, in _plan.
+    "Transform": _A_, "MoveToTarget": _A_, "Restore": _A_,
     "ReplacementTransform": ("a", "b", "own"),  # writes a, then puts b on in its place
     "ClockwiseTransform": ("a", "b", "own"),  # the release's Transform(a, b) copies b; this build puts b on
     "CounterclockwiseTransform": ("a", "b", "own"),

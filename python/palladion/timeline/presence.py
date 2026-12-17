@@ -530,8 +530,13 @@ class PresenceMixin:
             self.__dict__["_model_drew"] = True
             self._model_presence(model, arm, events, own, targets, removed, after, band_of)
         else:  # the tree's: a scene the model does not decide (a stop) is drawn by it throughout
+            # A stopped list model has no off-times. Keep the tree's
+            # proof of a sole departure for live owner reads (no return).
+            departures = self.__dict__["_tree_departures"] = {}
             for nid in own:
-                self.write_presence(targets[nid], events[nid].events, nid in removed)
+                kept = self.write_presence(targets[nid], events[nid].events, nid in removed)
+                if len(kept) == 1 and not kept[0][0].value:
+                    departures[nid] = self.item_of.get(id(kept[0][0].interval))
             self._band(band_of)
             self.paint_order(slots, after)
             self.placement_ranks(placements)
