@@ -2802,8 +2802,8 @@ class Compiler(PresenceMixin):
         build writes the restore at the remover's end. Refused only where both hold, each
         evaluated: the remover's state at its progress 1 differs from its clean-up's (both from
         the property's value when the item starts, `held`); and a frame is drawn between the
-        item's end and the outermost group's (the tree's proved frames). Either unknown counts
-        as holding: the refusal fails closed."""
+        item's end and the outermost group's (`solved_frame`). Either unknown counts as
+        holding: the refusal fails closed."""
         for item, c, leaf, top in self.__dict__.pop("_clean_ups", ()):
             n = getattr(type(c.node), c.prop).components
             own = c if not c.by else self._own_change(leaf, c)
@@ -2818,10 +2818,9 @@ class Compiler(PresenceMixin):
                     end = restored = None
             if end is not None and restored is not None and all(abs(u - v) <= 1e-9 for u, v in zip(end, restored)):
                 continue
-            try:
-                frames = (self._windows_frame(item, self.intervals[id(item)], "end"),
-                          self._windows_frame(top, self.intervals[id(top)], "end"))
-            except (solve.SolverMissing, KeyError):
+            try:  # the solve's frames where a solver answers, else the tree's proved ones (`solved_frame`)
+                frames = (self.solved_frame(item, "end"), self.solved_frame(top, "end"))
+            except (solve.SolverMissing, ValueError, RuntimeError):
                 frames = None
             if frames is not None and frames[0] >= frames[1]:
                 continue  # no frame is drawn between the hand-off and the clean-up
