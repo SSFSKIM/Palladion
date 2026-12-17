@@ -5576,11 +5576,15 @@ TEST(Successive, IdsAReaderStillRunsMakeTheShadowAgain) {
 /// the first two attempts overflows at B: the first carries A's ids (its shadow production wrote them before B), and
 /// the first retry, whose B reads A's ids, no longer reads X's. On the second retry A and B fuse, and the fused form's
 /// ids fragment writes A's ids again from X's: X's ids must be demanded and written, though A's are carried.
-void fused_retry(bool readback, bool terminal) {
+// Compare the original chain with the same graph using the already
+// registered individual producers. The non-root arm still demands A's
+// ids through B; it never exports A to a CPU consumer.
+void fused_retry(bool readback, bool terminal, bool root, bool fusion) {
   constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write;
   ExecOptions o;
   o.fused_ids = true;
   o.readback_ids = readback;
+  o.fusions = fusion;
   o.wrap = [terminal](const std::string& id, Executable& x) {
     if (id != "t.ids_offset" && id != "t.ids_shared") return;
     x.plan = [skip = terminal && id == "t.ids_offset"](std::span<const NodeShape> s, const PlanContext& c) {
@@ -5620,7 +5624,7 @@ void fused_retry(bool readback, bool terminal) {
   const NodeRef bn = b.add("t.ids_offset", amount(0.5f), {{Input::of(a)}});
   b.picture(bn);
   b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(bn)}}));
-  b.root(RootKind::Ids, a);
+  if (root) b.root(RootKind::Ids, a);
   b.root(RootKind::Ids, bn);
   const Graph g = built(b.build());
   const Planned p = plan_of(g, pr, w.r);
@@ -5639,7 +5643,7 @@ void fused_retry(bool readback, bool terminal) {
   ASSERT_TRUE(nx && nb);
   bool chain = false;
   for (const PlanChain& c : p.plan->chains) chain |= c.id == "t.fuse.ids_shared_offset" && c.with_ids;
-  ASSERT_TRUE(chain) << "the plan has no match of t.fuse.ids_shared_offset with ids";
+  ASSERT_EQ(chain, fusion);
   const std::uint32_t ids_x = *p.plan->nodes[*nx].ids, ids_a = *p.plan->nodes[*na].ids;
 
   int phase = 0;  // 0: publish A; 1, 2: read it; 3: keep it
@@ -5683,12 +5687,12 @@ void fused_retry(bool readback, bool terminal) {
       std::cout << " " << in.works[wk].implementation << (in.works[wk].shadow ? "(shadow)" : "") << (in.works[wk].ids ? "+ids" : "");
     std::cout << " ]";
     if (readback) {
-      ASSERT_TRUE(p.plan->products[ids_a].root);
-      unsigned roots = 0;
+      ASSERT_EQ(p.plan->products[ids_a].root, root);
+      unsigned pieces = 0;
       for (std::uint32_t sl = 0; sl < u.slots.size(); ++sl) {
         const auto& site = u.slots[sl];
         if (site.role != SlotSite::Role::Product || site.index != ids_a || site.shadow) continue;
-        ++roots;
+        ++pieces;
         const auto& slot = u.graph.slots[sl];
         ASSERT_EQ(slot.memory, gpu::Memory::Readback);
         ASSERT_TRUE(slot.kept);
@@ -5699,14 +5703,18 @@ void fused_retry(bool readback, bool terminal) {
           reads += use.access != W;
           writes += use.access != R;
         }
-        std::cout << " root terminal=" << terminal << " attempt=" << attempt << " key=" << slot.key
+        std::cout << " readback root=" << root << " fusion=" << fusion << " terminal=" << terminal << " attempt=" << attempt << " key=" << slot.key
                   << " carried=" << slot.carried << " last=" << site.last_segment
-                  << " reads=" << reads << " writes=" << writes << std::endl;
-        if (terminal) EXPECT_EQ(reads, 0u);
+                  << " reads=" << reads << " writes=" << writes << " passes=" << u.graph.passes.size()
+                  << " segments=" << u.graph.segments.size() << " reserved=" << u.reservation.total() << std::endl;
+        EXPECT_EQ(slot.carried, attempt > 0);
+        EXPECT_EQ(reads > 0, !terminal && (attempt < 2 || !fusion));
         if (!attempt) EXPECT_GT(writes, 0u);
-        if (slot.carried) EXPECT_EQ(writes, 0u) << "a held root cannot be written";
+        // Characterize the counterexample; the carried readback must
+        // remain untouched in the unfused control even with no reader.
+        if (attempt) EXPECT_EQ(writes > 0, fusion && attempt == 2);
       }
-      EXPECT_EQ(roots, 1u);
+      EXPECT_EQ(pieces, 1u);
     }
     if (attempt < 2) {
       EXPECT_TRUE(in.chains.empty()) << "A is read: no chain";
@@ -5737,12 +5745,12 @@ void fused_retry(bool readback, bool terminal) {
       continue;
     }
     // The second retry: A kept, so A and B fuse; the fused form writes A's ids again from X's, which X writes.
-    ASSERT_EQ(in.chains.size(), 1u) << in.print();
+    ASSERT_EQ(in.chains.size(), unsigned(fusion)) << in.print();
     EXPECT_TRUE(carried_q(u, ids_a)) << in.print();
     bool x_ids = false;
     for (std::uint32_t wk : u.works)
       if (in.works[wk].node == *nx) x_ids = in.works[wk].ids;
-    EXPECT_TRUE(x_ids) << "X's work writes its ids\n" << in.print();
+    EXPECT_EQ(x_ids, fusion) << in.print();
     run.before = nullptr;
     const std::vector<UnitOutcome> out = run.run(in, ctx, &e);
     ASSERT_EQ(out.size(), 1u) << e;
@@ -5754,11 +5762,15 @@ void fused_retry(bool readback, bool terminal) {
 }
 
 TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWritten) {
-  fused_retry(false, false);
+  fused_retry(false, false, true, true);
 }
 
 TEST(FusedRetry, CheckCarriedReadbackBeforeChangingTheHoldRule) {
-  for (bool terminal : {false, true}) fused_retry(true, terminal);
+  for (bool fusion : {true, false}) {
+    fused_retry(true, false, true, fusion);
+    fused_retry(true, true, true, fusion);
+    fused_retry(true, false, false, fusion);
+  }
 }
 
 }  // namespace
