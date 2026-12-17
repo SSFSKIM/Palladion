@@ -2,8 +2,10 @@
 #include "plane.h"
 struct Pattern {
     array<int,8> u{},v{}; // signed units of 1/64 pixel
+    unsigned mirror=0;
     Point at(int j,int i) const {
         auto p=lanes[i].centre;
+        if(mirror & (1u<<j)) p.x=1-p.x;
         return {p.x+u[j]/64.,p.y+v[j]/64.};
     }
     int moved() const {
@@ -25,7 +27,7 @@ struct Pattern {
     void print() const {
         cout<<"u=";for(auto x:u) cout<<x<<",";
         cout<<" v=";for(auto x:v) cout<<x<<",";
-        cout<<" moved="<<moved()<<endl;
+        cout<<" moved="<<moved()<<" mirror="<<mirror<<endl;
     }
 };
 const Pattern original{},prior{{-5,5,-1,1,7,-7,3,-3},{1,-5,7,-3,-7,3,-1,5}};
@@ -79,7 +81,7 @@ vector<Plane> directions(bool test,bool stationary) {
     }
     return out;
 }
-Pattern optimize(bool wrap) {
+Pattern optimize(bool wrap,bool reflect=false) {
     auto train=directions(false,false),stat=directions(false,true);
     train.insert(train.end(),stat.begin(),stat.end());
     mt19937 rng(194614);
@@ -87,6 +89,7 @@ Pattern optimize(bool wrap) {
     double score=measure(cloud(best,.5),train).score();
     for(int trial=0;trial<2048;++trial) {
         Pattern p=prior;
+        if(reflect) p.mirror=rng()&255;
         for(auto values:{&p.u,&p.v}) {
             for(int j=7;j>0;--j) swap((*values)[j],(*values)[rng()%(j+1)]);
             if(wrap) for(int& k:*values) k=(k+32+16*int(rng()%4))%64-32;
@@ -120,9 +123,9 @@ void strips(const Cloud& c) {
         <<" adjacent="<<sqrt(adj/(shots*8))<<" deltaPeak="<<delta<<endl;
 }
 void search() {
-    auto plain=optimize(false),wrap=optimize(true);
+    auto plain=optimize(false),wrap=optimize(true),mirror=optimize(false,true);
     auto test=directions(true,false),still=directions(true,true);
-    for(auto p:{original,prior,plain,wrap}) {
+    for(auto p:{original,prior,plain,wrap,mirror}) {
         p.print();
         measure(cloud(p,.5),still).print("static");
         for(double phase:{0.,.5}) {

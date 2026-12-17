@@ -2,6 +2,7 @@
 #include <random>
 #include "plane.h"
 #include "search.h"
+#include "scene.h"
 void check() {
     for(double z:{.25,.5,.75}) {
         double a=Plane(1,0,0).cdf(z),b=Plane(1,1,0).cdf(z),c=Plane(1,1,1).cdf(z);
@@ -18,6 +19,7 @@ int main(int argc,char** argv) {
         string cmd=argv[1];
         if(cmd=="check") check();
         else if(cmd=="search") search();
+        else if(cmd=="scene") scene();
         else return 2;
     } catch(const exception& e) {cerr<<e.what()<<endl;return 1;}
 }
