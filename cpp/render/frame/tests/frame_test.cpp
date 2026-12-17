@@ -270,7 +270,7 @@ TEST(ShutterSeam, EqualPrefixesCanSplitAfterAUniformVeil) {
   // gives a constant overlay, so the two radiances are pooled.
   for (const char* view : {"test:reinhard-w4", "AgX", "ACES 2.1"}) {
     const auto tm = cf::tone_map(view, 0);
-    for (double light : {3., 12.}) {
+    for (double light : {0., 0.03, 0.12, 0.3, 1., 3., 6., 12., 24., 96.}) {
       const auto start = step(c, 0);
       const int joined = code_of(cf::resolve({start, step(c, light)}, tm)[1]);
       const int separate = code_of(cf::resolve({start, step(d, light)}, tm)[1]);

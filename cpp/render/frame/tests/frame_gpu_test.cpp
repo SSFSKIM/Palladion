@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "closedform_render.h"
+#include "palladion/perf/w3d.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/reference/closedform_kit.h"
 #include "palladion/reference/exact.h"
@@ -3276,3 +3277,5 @@ TEST_P(FrameGpuTest, HalfDecodeIsTheExactValueOfEveryHalf) {
 INSTANTIATE_TEST_SUITE_P(Backends, FrameGpuTest, ::testing::ValuesIn(params()),
                          [](const auto& info) { return std::string(rhi::backendName(info.param.backend)) + "_" + info.param.variant; });
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(FrameGpuTest);
+
+#include "shutter_stock.h"
