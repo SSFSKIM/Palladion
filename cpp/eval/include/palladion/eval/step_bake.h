@@ -33,6 +33,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -101,8 +102,8 @@ void set_step_groups_reversed(bool on);
 // value. A cut (a frame where a heartbeat piece ends and the next starts: a play boundary) gets
 // two callouts, the ending one first, split immediately before the next item's begin (F2); frame
 // 0 gets a starting callout only; every other frame of the heartbeat gets one ordinary callout.
-// Each read the builder declares or queries is served in one of four states (ReadState), or
-// refused by name.
+// A declaration names one of four ReadStates. Queries can also take a
+// build-only selected cut (build_query.h). Refusals are by name.
 
 /// A read's state (the stage page's head rule 3; package.fbs ReadState, fixed once shipped).
 using ReadState = schema::ReadState;
@@ -158,13 +159,18 @@ struct StepReply {
   std::string code, text;                   // Refusal: its diagnostic code and message
 };
 
-/// A read the builder meets during a call: served under the same rules as a declared read, in
-/// its state as it stood when the call opened. Nothing when refused (the stage records why and
-/// fails the build once the call returns).
+/// Absent for a declared state; otherwise the canonical bytes of build_query.h.
+using QuerySelector = std::optional<std::span<const std::uint8_t>>;
+
+/// A read the builder meets during a call, served as of call open. Nothing
+/// when refused (the stage records why and fails the build after the call).
 class StepQuery {
  public:
   virtual ~StepQuery() = default;
   virtual std::optional<double> query(const ReadKey& read, ReadState state) = 0;
+  /// Query-only states have no package ReadState. An old recording proxy cannot
+  /// record their identity and must not pass them through as ordinary reads.
+  virtual std::optional<double> query(const ReadKey& read, std::string_view tag, QuerySelector selector = {});
 };
 
 /// The builder, as the stage calls it (the jobs layer's adapter over the session's wire, a
@@ -186,8 +192,10 @@ struct ExternalOutcome {
     std::int64_t frame = 0;
     StepRequest::Kind kind = StepRequest::Kind::Ordinary;
     ReadKey read;
-    ReadState state = ReadState::Shown;
+    std::optional<ReadState> state = ReadState::Shown;  // absent for "selected"
     double value = 0;
+    // Non-empty for "selected", in place of state (build_query.h).
+    std::vector<std::uint8_t> selector{};
   };
   std::vector<Query> queries;  // every query served, with its tag, beside the writes
 };

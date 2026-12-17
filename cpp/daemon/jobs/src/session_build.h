@@ -5,8 +5,8 @@
 // The daemon's core reads only a session's envelope; this layer gives the rest its meaning:
 //   - a query's read is the canonical read record (jobs.fbs, before SessionBuildRequest),
 //     decoded, validated as a declared read is, and encoded again; anything that does not
-//     encode back to itself is refused by name, so the core's byte comparison of (read,
-//     state) is a comparison of reads;
+//     encode back to itself is refused by name. Only "selected" takes a selector; the
+//     core compares the full (read, state, selector) identity by bytes;
 //   - a query's state is a tag of the stage's closed set, refused by name when the set does
 //     not hold it, and the read refused by name when the stage cannot serve it in that state;
 //   - an answer is a StepAnswer, a kind from a closed set of three, mapped as C3 ruled: writes
@@ -27,35 +27,16 @@
 #include <vector>
 
 #include "palladion/daemon/core/jobs.h"
+#include "palladion/eval/build_query.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::daemon::jobs {
 
-/// The canonical read record's size: node u32, channel u8, property u16, component u32,
-/// frame u32, little-endian.
-inline constexpr std::size_t kReadRecordSize = 15;
-
-/// What a query reads: the package's Read without `captured` (the state tag carries it).
-struct StepRead {
-  std::uint32_t node = 0;
-  schema::ReadChannel channel = schema::ReadChannel::Property;
-  schema::PropertyId property = schema::PropertyId::Translation;
-  std::uint32_t component = 0;
-  std::uint32_t frame = 0xFFFFFFFFu;  // the world
-  bool operator==(const StepRead&) const = default;
-};
-
-/// The record of `read`, as written: no check.
-std::array<std::uint8_t, kReadRecordSize> encode_read(const StepRead& read);
-
-/// The read a record names in `composition`, or why it names none: a record of another
-/// length; a channel or property outside its enum; a property other than Translation on a
-/// channel other than Property; a frame on a Property read; a component outside the
-/// channel's; a node that does not exist; a frame that is neither the world nor the node or
-/// an ancestor of it (as validation refuses a declared read, eval's facts_through_reads); a
-/// record that does not encode back to its own bytes.
-std::variant<StepRead, std::string> decode_read(std::span<const std::uint8_t> record,
-                                                const schema::Composition& composition);
+// Shared with the batch tool: the jobs.fbs record has one codec.
+using StepRead = eval::ReadKey;
+using eval::kReadRecordSize;
+using eval::encode_read;
+using eval::decode_read;
 
 /// The step stage's side of a query, which the stage page fills at integration (V1).
 class StepStage {
@@ -67,9 +48,23 @@ class StepStage {
   /// renderer, frame state or another job's lock, or names what the job cannot serve), or
   /// nothing when it can.
   virtual std::optional<std::string> unservable(const StepRead& read, std::string_view state) const = 0;
-  /// The value a declared read of (`read`, `state`) would have carried with this call: the
-  /// stage page's payload.
-  virtual Bytes value(const StepRead& read, std::string_view state) = 0;
+  /// The stage's value: as declared for the original states, or at the selected cut.
+  virtual Bytes value(const StepRead& read, std::string_view state, eval::QuerySelector selector) = 0;
+};
+
+/// Adapter for a call opened by run_external_steps. The stage records a
+/// refusal in diagnostics before returning no value. A value's payload is
+/// its eight double bytes, little endian.
+class QueryStage final : public StepStage {
+ public:
+  QueryStage(eval::StepQuery& query, ir::Diagnostics& diagnostics) : query_(query), diagnostics_(diagnostics) {}
+  bool knows(std::string_view state) const override;
+  std::optional<std::string> unservable(const StepRead&, std::string_view) const override { return {}; }
+  Bytes value(const StepRead& read, std::string_view state, eval::QuerySelector selector) override;
+
+ private:
+  eval::StepQuery& query_;
+  ir::Diagnostics& diagnostics_;
 };
 
 /// Thrown by Callout::call when the builder answers Rebuild: the job ends with the named

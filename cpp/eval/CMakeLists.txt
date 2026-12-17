@@ -13,9 +13,14 @@ pld_library(pld_eval
           src/frame_of.cpp
           src/lattice_lines.cpp
           src/step_bake.cpp
-          src/external_step.cpp
+          src/external_step.cpp src/build_query.cpp
           src/trail.cpp
   PUBLIC_DEPS pld_ir pld_curve)
+
+add_executable(pld-eval-query tools/eval_query.cpp)
+target_compile_options(pld-eval-query PRIVATE -Wall -Wextra)
+target_link_libraries(pld-eval-query PRIVATE pld_eval)
+set_target_properties(pld-eval-query PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
 pld_library(pld_eval_testing SOURCES testing/reference_exprs.cpp PUBLIC_DEPS pld_eval)

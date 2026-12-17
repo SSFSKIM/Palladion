@@ -1,6 +1,6 @@
 // The external step stage (step_bake.h, "the external step"; the stage page, section 4): every
 // external StepClip's samples, one per frame, answered by the builder at callouts the stage
-// makes, with the reads it declares or queries served in one of four states or refused by name.
+// makes. A query can also take a build-only selected cut (build_query.h).
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -10,6 +10,7 @@
 #include <string>
 #include <tuple>
 
+#include "palladion/eval/build_query.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/step_bake.h"
@@ -436,9 +437,15 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     return v;
   };
 
+  std::optional<BuildQueries> selected;
   struct Query final : StepQuery {
     std::function<std::optional<double>(const ReadKey&, ReadState)> f;
+    std::function<std::optional<double>(const ReadKey&, std::string_view, QuerySelector)> other;
     std::optional<double> query(const ReadKey& read, ReadState state) override { return f(read, state); }
+    std::optional<double> query(const ReadKey& read, std::string_view tag, QuerySelector selector) override {
+      if (const auto state = declared_state(tag); state && !selector) return f(read, *state);
+      return other(read, tag, selector);
+    }
   };
 
   // Refusal 4's walk: whether computing `m` (at instant k) selects track `t`.
@@ -705,6 +712,17 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
         }
         out.queries.push_back({k, kind, key, st, *v});
         return v;
+      };
+      if (selected) selected->open_call();
+      q.other = [&](const ReadKey& key, std::string_view tag, QuerySelector selector) -> std::optional<double> {
+        if (!selected) selected.emplace(evaluator);
+        const auto v = selected->query(k, key, tag, selector, d);
+        if (!v) {
+          query_refused = true;
+          return {};
+        }
+        out.queries.push_back({k, kind, key, std::nullopt, *v, {selector->begin(), selector->end()}});
+        return *v;
       };
       StepReply reply = callout.call(req, q);
       if (query_refused) return out;

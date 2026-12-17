@@ -613,7 +613,7 @@ bool Preparer::run(std::span<const double> inputs) {
     const auto* sv = baked ? baked->solved() : nullptr;
     const auto solved_span = sv && sv->size() ? std::span<const S::SolvedInterval>(sv->Get(0), sv->size())
                                               : std::span<const S::SolvedInterval>{};
-    e_.clip_graph.emplace(pkg, e_.graph, std::move(*graph), solved_span, preds);
+    e_.clip_graph = std::make_shared<ClipGraph>(pkg, e_.graph, std::move(*graph), solved_span, preds);
     if (!e_.clip_graph->check(pkg, d_)) return false;
   }
   e_.children.resize(count);
@@ -1523,7 +1523,8 @@ void SceneEvaluator::Impl::step_value(const TrackEval& tr, const ClipEval& c, st
   const std::int64_t i = local / F, r = local - i * F;
   const PropertyInfo* info = property_info(tr.property);
   const std::int64_t need = r == 0 || (info && info->discrete) ? i : i + 1;  // the last sample it reads
-  const StepSamples& s = step_samples[std::size_t(c.store)];
+  const auto& samples = query_cut ? *query_cut->samples : step_samples;
+  const StepSamples& s = samples[std::size_t(c.store)];
   const std::int64_t written = std::int64_t(s.values.size() / dims);
   if (need < written) {
     sample_step(s.values, dims, F, tr.property, local, out);

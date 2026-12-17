@@ -8,6 +8,12 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <bit>
+#include <cstdlib>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <sstream>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -24,6 +30,8 @@
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/daemon/wire/daemon_generated.h"
+#include "palladion/eval/step_bake.h"
 #include "palladion/ir/build.h"
 #include "scene_build.h"
 #include "session_build.h"
@@ -122,6 +130,7 @@ struct Turn {
   Bytes read;
   std::string state;
   Bytes answer;  // the answer when `read` is empty
+  std::optional<Bytes> selector = std::nullopt;
 };
 Turn ask(Bytes read, std::string state) { return {std::move(read), std::move(state), {}}; }
 Turn answer(Bytes bytes) { return {{}, {}, std::move(bytes)}; }
@@ -143,7 +152,7 @@ class FakeSession final : public d::Session {
     std::uint32_t index = 0;
     for (const Turn& t : script[payloads.size() - 1]) {
       if (t.read.empty() && t.state.empty()) return t.answer;
-      values.push_back(serve(d::SessionQuery{index++, t.read, t.state, {}}));
+      values.push_back(serve(d::SessionQuery{index++, t.read, t.state, {}, t.selector}));
       ++served.back();
     }
     throw d::SessionEnded("the builder's script ends without an answer");
@@ -166,7 +175,7 @@ class FakeStage final : public j::StepStage {
     if (s == "after" && r.channel == S::ReadChannel::World) return "a World read after the step needs frame state";
     return std::nullopt;
   }
-  Bytes value(const j::StepRead& r, std::string_view s) override {
+  Bytes value(const j::StepRead& r, std::string_view s, palladion::eval::QuerySelector) override {
     const std::string v = "value " + std::to_string(r.node) + " " + std::string(s);
     return {v.begin(), v.end()};
   }
@@ -504,6 +513,198 @@ TEST(SessionRebuildIsNamed, ARefusalOrADeadBuilderIsAFailureNotTheOutcome) {
   }
   EXPECT_TRUE(fs::is_empty(dir));
   fs::remove_all(dir);
+}
+
+// ------------------------------------------------------------------ 16. One script, three forms
+namespace ev = palladion::eval;
+
+Bytes mixed_starts() {
+  et::Package s(10);
+  using P = S::PropertyId;
+  const auto span = s.frames(2), restore = s.frames(0), whole = s.frames(4);
+  s.t().root = s.par({s.seq({span, s.frames(1), restore}), whole});
+  auto tracker = [&](S::ValueUnion value, bool beat = false) {
+    S::NodeKindUnion kind;
+    S::TrackerT t;
+    t.heartbeat = beat;
+    kind.Set(std::move(t));
+    const auto n = s.add(std::move(kind), 0, "Tracker");
+    s.base(n, P::Value, std::move(value));
+    return n;
+  };
+  auto read = [&](std::uint32_t node, bool captured = false) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = node;
+    r->property = P::Value;
+    r->captured = captured;
+    s.pkg->composition->reads.push_back(std::move(r));
+    return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+  };
+  const auto a = tracker(et::constant({1, 0})), b = tracker(et::constant({1, 0}));
+  const auto ra = read(a), rb = read(b);
+  const auto proxy = tracker(et::expr({(ra + 2.0 * rb).id, s.b.constant(0).id}));
+  tracker(et::constant({-0.0, 0}));
+  const auto released = tracker(et::constant({1, 0}));
+  const auto x = tracker(et::constant({6, 0})), y = tracker(et::constant({7, 0}));
+  const auto square = s.path(0, et::unit_square());
+  const auto hb = tracker(et::constant({0, 0}), true);
+  // CE's group has rate 1-p while interpolating; finish finishes the member at 1.
+  const auto p = s.b.param(0), one = s.b.constant(1);
+  const auto rate = select(lt(p, one), 1.0 - p, one);
+  for (auto n : {a, b, released})
+    s.tween(n, P::Value, span, et::constant({1, 0}), et::constant({2, 0}), S::ClipMode::Absolute, 0, rate.id);
+  s.tween(a, P::Value, restore, et::constant({2, 0}), et::constant({9, 0}));
+  s.track(released, P::Value).clips[0]->release = true;
+  // Neither AD7 capture sees the other. Admitting both starts must find the cycle.
+  for (auto n : {x, y}) {
+    S::ProgressClipT pc;
+    pc.value = std::make_unique<S::ExprRefT>();
+    pc.value->outputs = {read(n == x ? y : x, true).id, s.b.constant(0).id};
+    S::ClipContentUnion u;
+    u.Set(std::move(pc));
+    s.clip(n, P::Value, span, std::move(u));
+  }
+  for (auto mode : {S::ClipMode::Absolute, S::ClipMode::Additive}) {
+    const double v = mode == S::ClipMode::Absolute ? 1 : 2;
+    s.tween(square, P::Translation, span, et::constant({v, 0, 0}), et::constant({v, 0, 0}), mode);
+  }
+  s.step(hb, P::Value, whole, {}, 7);
+  auto& step = *s.track(hb, P::Value).clips[0]->content.AsStepClip();
+  step.source = S::StepSource::Marked;
+  step.step.reset();
+  // The fixed warp's memo contains the captured tracker. It must not
+  // survive a change of admitted starts, or contaminate ordinary AD7.
+  S::WarpClipT warp;
+  warp.map = std::make_unique<S::ExprRefT>();
+  warp.map->outputs = {(s.b.param(1) + read(a, true)).id, s.b.param(2).id};
+  S::ClipContentUnion warp_content;
+  warp_content.Set(std::move(warp));
+  s.clip(square, P::Geometry, span, std::move(warp_content));
+  const auto declared = std::uint32_t(s.pkg->composition->reads.size());
+  const auto rp = read(proxy);
+  // Both proxies use the same live Read. Time belongs to the consumer:
+  // a sampled producer takes time at j; the live proxy takes time at k.
+  const auto timed = tracker(et::constant({0, 0}));
+  s.expr_clip(timed, P::Value, span, {(rp + s.b.time()).id, s.b.constant(0).id});
+  tracker(et::expr({(rp + s.b.time()).id, s.b.constant(0).id}));
+  const auto imaginary = read(a);
+  s.pkg->composition->reads.back()->component = 1;
+  tracker(et::expr({(ra + imaginary).id, s.b.constant(0).id}));
+  for (auto tag : {ev::ReadState::Left, ev::ReadState::Capture, ev::ReadState::Shown})
+    step.reads.emplace_back(declared, tag);
+  return s.wire();
+}
+
+std::string bits(double v) {
+  std::ostringstream out;
+  out << std::hex << std::setw(16) << std::setfill('0') << std::bit_cast<std::uint64_t>(v);
+  return out.str();
+}
+
+struct Script final : ev::StepCallout {
+  std::map<std::int64_t, std::vector<Turn>> turns;
+  std::vector<std::string> got;
+  FakeSession* wire = nullptr;
+  const S::Composition* comp = nullptr;
+  ir::Diagnostics diagnostics;
+  ev::StepReply call(const ev::StepRequest& r, ev::StepQuery& q) override {
+    if (r.frame == 0) {
+      EXPECT_EQ(r.reads.size(), 3u);
+      for (const auto& v : r.reads) EXPECT_EQ(v.value, v.state == ev::ReadState::Shown ? 6 : 3);
+    }
+    if (wire) {
+      auto& call = wire->script.emplace_back(turns[r.frame]);
+      call.push_back(answer(step_answer(W::StepAnswerKind::Writes, "")));
+      j::QueryStage stage(q, diagnostics);
+      j::Callout(*wire, *comp, stage).call({});
+    } else {
+      for (const auto& turn : turns[r.frame]) {
+        const auto decoded = j::decode_read(turn.read, *comp);
+        if (std::holds_alternative<std::string>(decoded)) throw d::JobError("STEP_READ_INVALID");
+        const auto v = q.query(std::get<j::StepRead>(decoded), turn.state, turn.selector);
+        if (!v) break;
+        got.push_back(bits(*v));
+      }
+    }
+    ev::StepReply reply;
+    reply.values.push_back({double(r.frame), 0});
+    return reply;
+  }
+};
+
+TEST(Session, InjectedSourceThroughTheSession) {
+  const char* package = std::getenv("PLD_QUERY_PACKAGE");
+  if (!package) GTEST_SKIP() << "run by pld_daemon_session_query with query_cases.py";
+  const auto input = mixed_starts();
+  std::map<int, std::vector<std::pair<std::int64_t, Turn>>> cases;
+  std::map<int, std::vector<std::string>> want;
+  int group;
+  std::int64_t k;
+  std::string hex, expected;
+  while (std::cin >> group >> k >> hex >> expected) {
+    Bytes bytes;
+    for (std::size_t i = 0; i < hex.size(); i += 2)
+      bytes.push_back(std::uint8_t(std::stoul(hex.substr(i, 2), nullptr, 16)));
+    ASSERT_GT(bytes.size(), 8u);
+    flatbuffers::Verifier v(bytes.data() + 8, bytes.size() - 8);
+    ASSERT_TRUE(d::wire::VerifyMessageBuffer(v));
+    const auto& q = *d::wire::GetMessage(bytes.data() + 8)->body_as_Turn()->query();
+    auto turn = ask(Bytes(q.read()->begin(), q.read()->end()), q.state()->str());
+    if (q.selector()) turn.selector.emplace(q.selector()->begin(), q.selector()->end());
+    cases[group].emplace_back(k, std::move(turn));
+    want[group].push_back(expected);
+  }
+  ASSERT_FALSE(cases.empty());
+  Bytes golden;
+  cases[-1] = {};  // no queries: same package as with every admitted query
+  for (const auto& [id, rows] : cases) {
+    for (bool wire : {false, true}) {
+      SCOPED_TRACE(std::to_string(id) + (wire ? " wire" : " in-process"));
+      FakeSession session;
+      Script builder;
+      for (const auto& [frame, turn] : rows) builder.turns[frame].push_back(turn);
+      JobRun run{{}, {input}, request(fs::path(package).parent_path() / "not-published.pldn")};
+      auto stage = [&](d::Session&, const S::ScenePackage& scene) {
+        builder.comp = scene.composition();
+        builder.wire = wire ? &session : nullptr;
+        auto built = ir::build_package(input, builder.diagnostics, {.step_callout = &builder});
+        if (!built) {
+          ASSERT_FALSE(builder.diagnostics.items().empty());
+          throw d::JobError(et::messages(builder.diagnostics));
+        }
+        if (golden.empty()) golden = built->file;
+        EXPECT_EQ(golden, built->file);
+        // No V1 callout in the registered job yet. The hook ran the real step stage;
+        // end this session at the hook, before the job could run a second build.
+        if (wire) throw j::RebuildAsked({});
+      };
+      std::string error;
+      try {
+        if (wire)
+          j::detail::session_build(run.q(session), stage);
+        else {
+          auto pb = ir::PackageBuild::from_wire(input, builder.diagnostics);
+          ASSERT_TRUE(pb);
+          stage(session, pb->view());
+        }
+      } catch (const d::JobError& e) {
+        error = e.what();
+      }
+      for (const auto& val : session.values) {
+        ASSERT_EQ(val.size(), 8u);
+        std::uint64_t n = 0;
+        for (int i = 7; i >= 0; --i) n = (n << 8) | val[i];
+        builder.got.push_back(bits(std::bit_cast<double>(n)));
+      }
+      if (id == 31) EXPECT_NE(error.find("cycle"), std::string::npos) << error;
+      if (id == 81) EXPECT_NE(error.find("use capture"), std::string::npos) << error;
+      if (id == 82) EXPECT_NE(error.find("use shown"), std::string::npos) << error;
+      if (!error.empty()) builder.got.push_back(error.substr(0, error.find(':')));
+      ASSERT_EQ(builder.got, want[id]) << error;
+    }
+  }
+  std::string why;
+  ASSERT_TRUE(ir::write_file_atomic(package, golden, why)) << why;
 }
 
 // ------------------------------------------------------------------ 10. Publish.OverlapOneDestination

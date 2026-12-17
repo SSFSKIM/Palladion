@@ -797,8 +797,9 @@ TEST(ExternalStep, AnExternalTrackMixesItsSamplesAsATweenAndHoldsADiscreteOne) {
 
 TEST(ExternalStep, AReadThatCarriesARuntimeInputIsRefusedInEveryState) {
   // G follows a slider. A declared read of it (how 0); a query in shown_before of K, which follows
-  // G's read (1, through it); K following a constant instead is served (2).
-  for (int how : {0, 1, 2}) {
+  // G's read (1, through it); K following a constant instead is served (2);
+  // a selected live chain through both bases (3) must not bake the default.
+  for (int how : {0, 1, 2, 3}) {
     SCOPED_TRACE(how);
     CutScene s;
     const auto g = s.f.tracker(0, "G"), k = s.f.tracker(0, "K");
@@ -809,8 +810,13 @@ TEST(ExternalStep, AReadThatCarriesARuntimeInputIsRefusedInEveryState) {
     if (how == 0) mk.reads[{s.f.track(s.y), 0}] = {{rg, ReadState::Shown}};
     Fake fake;
     fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
-      if (how != 0 && r.frame == 3)
-        q.query({k, S::ReadChannel::Property, P::Value, 0, kWorldFrame}, ReadState::ShownBefore);
+      const ReadKey key{k, S::ReadChannel::Property, P::Value, 0, kWorldFrame};
+      if (how == 3 && r.frame == 3) {
+        const std::vector<std::uint8_t> cut{1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0};
+        q.query(key, "selected", cut);
+      } else if (how != 0 && r.frame == 3) {
+        q.query(key, ReadState::ShownBefore);
+      }
       return std::nullopt;
     };
     Stage r;
@@ -1215,6 +1221,35 @@ TEST(ExternalStepSchema, AQueryIsServedInAPackageThatDeclaresNoRead) {
   const ExternalOutcome o = run_external_steps(*e, plan_external(*b->container->package()), fake, d);
   ASSERT_EQ(o.kind, ExternalOutcome::Kind::Baked) << messages(d);
   EXPECT_EQ(got, std::vector<double>{3});
+}
+
+TEST(ExternalStepSchema, ASelectedReadCannotTakeTheUnpublishedZeroSampleThroughALiveInput) {
+  Ext f;
+  const auto hb = f.heartbeat(), input = f.tracker(11), proxy = f.tracker();
+  f.follow(proxy, 2.0 * f.read(f.read_index(input)));
+  f.source_piece(input, 0, 2, S::StepSource::Marked);
+  f.source_piece(hb, 0, 2, S::StepSource::Marked);
+  f.finish();
+  auto b = before_steps(f);
+  ASSERT_TRUE(b);
+  auto e = stage_evaluator(*b);
+  ASSERT_TRUE(e);
+  Fake fake;
+  fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
+    EXPECT_EQ(r.frame, 0);
+    const ReadKey read{proxy, S::ReadChannel::Property, P::Value};
+    EXPECT_EQ(q.query(read, ReadState::Capture), 22.0);
+    // One start, (track 0, clip 0), no bindings.
+    const std::vector<std::uint8_t> cut{1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    EXPECT_FALSE(q.query(read, "selected", cut));
+    return std::nullopt;
+  };
+  ir::Diagnostics d;
+  auto o = run_external_steps(*e, plan_external(*b->container->package()), fake, d);
+  EXPECT_EQ(o.kind, ExternalOutcome::Kind::Refused);
+  EXPECT_TRUE(o.bakes.empty());
+  EXPECT_TRUE(d.contains("BAKE_ANIMATED_READ")) << messages(d);
+  EXPECT_NE(messages(d).find("sample 0 is not published"), std::string::npos) << messages(d);
 }
 
 TEST(ExternalStepSchema, TheBuildWithNoBuilderRefusesAnExternalPiece) {

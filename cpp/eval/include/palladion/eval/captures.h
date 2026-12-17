@@ -170,11 +170,20 @@ class ClipGraph {
   /// those of positive length (state 2); and the reading clip, when `self`. With
   /// `shows`, none: state 3 at `at`, what a frame shows (a read the step stage takes
   /// at a frame; no computation of the header reads it).
+  using Start = std::pair<std::uint32_t, std::uint32_t>;
   struct Leave {
     std::int64_t at = 0;
     bool steps = false;
     bool self = false;
     bool shows = false;
+    std::span<const Start> starts{};  // admitted positive starts, build queries only
+    bool excludes(std::uint32_t t, std::uint32_t k, const Clip& c, const Memo* reader = nullptr) const {
+      if (shows) return false;
+      if (self && reader && reader->track == t && reader->clip == k) return true;
+      if (c.start != at) return false;
+      return steps || (c.end > c.start && (starts.empty() ||
+                                          !std::binary_search(starts.begin(), starts.end(), Start{t, k})));
+    }
   };
   /// The part of one state a set of reads takes: the steps to run (positions in
   /// `steps().order`, ascending), found through what is in force in that state (a
@@ -197,7 +206,7 @@ class ClipGraph {
     Leave leave;
     std::vector<Memo> needs;
   };
-  Plan plan(const Memo& m) const;
+  Plan plan(const Memo& m, const Leave* cut = nullptr) const;
 
   /// The walk of a set of live reads in the state `leave` names, `reader` reading them
   /// (for the step stage, step_bake.h: the steps a read of a step clip's step waits for).

@@ -78,6 +78,7 @@ struct Activation {
   std::int64_t before = std::numeric_limits<std::int64_t>::min();
   const ClipEval* self = nullptr;
   bool steps = false;
+  std::span<const ClipEval* const> admitted{};
   bool leaves_out(const ClipEval& c) const;
 };
 
@@ -125,7 +126,10 @@ struct ClipEval {
 };
 
 inline bool Activation::leaves_out(const ClipEval& c) const {
-  return &c == self || (c.start == before && (steps || c.end > c.start));
+  if (&c == self) return true;
+  if (c.start != before) return false;
+  return steps || (c.end > c.start && (admitted.empty() ||
+                                       !std::binary_search(admitted.begin(), admitted.end(), &c, std::less<>{})));
 }
 
 struct TrackEval {
@@ -514,7 +518,15 @@ struct SceneEvaluator::Impl {
   // Captures (captures.h): the clips with the read graph's steps, and each of its
   // steps' position in `order` (-1 for a property step evaluation drops). Set when
   // the package has reads or a Geometry track.
-  std::optional<ClipGraph> clip_graph;
+  std::shared_ptr<const ClipGraph> clip_graph;
+  // Only an isolated build-query workspace sets this. Its graph (including
+  // structural walks) is shared, but no memo or ensured flag may migrate.
+  struct QueryCut {
+    ClipGraph::Leave leave;
+    std::vector<const ClipEval*> admitted;
+    const std::vector<StepSamples>* samples = nullptr;
+  };
+  const QueryCut* query_cut = nullptr;
   std::vector<std::int32_t> order_of;
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -46,19 +47,6 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr auto kDefaultCallTimeout = std::chrono::seconds(30);  // Y8's default per call
-
-template <class T>
-void put(std::uint8_t*& at, T v) {
-  for (std::size_t i = 0; i < sizeof(T); ++i) *at++ = static_cast<std::uint8_t>(std::uint64_t(v) >> (8 * i));
-}
-
-template <class T>
-T get(const std::uint8_t*& at) {
-  std::uint64_t v = 0;
-  for (std::size_t i = 0; i < sizeof(T); ++i) v |= std::uint64_t(*at++) << (8 * i);
-  return static_cast<T>(v);
-}
-
 
 // A name of this job's own for the staged package, beside `out` (so the rename that publishes
 // stays on one file system): this process, a counter and a random word.
@@ -100,74 +88,27 @@ bool printable_utf8(std::span<const std::uint8_t> s) {
   }
   return true;
 }
-std::string node_label(const S::Composition& c, std::uint32_t n) {
-  std::string s = "node " + std::to_string(n);
-  if (c.nodes() && n < c.nodes()->size()) {
-    const S::Node& node = *c.nodes()->Get(n);
-    if (node.type_name()) s += " (" + node.type_name()->str() + (node.key() ? "[" + node.key()->str() + "]" : "") + ")";
-  }
-  return s;
-}
 
 }  // namespace
 
-std::array<std::uint8_t, kReadRecordSize> encode_read(const StepRead& r) {
-  std::array<std::uint8_t, kReadRecordSize> out{};
-  std::uint8_t* at = out.data();
-  put<std::uint32_t>(at, r.node);
-  put<std::uint8_t>(at, static_cast<std::uint8_t>(r.channel));
-  put<std::uint16_t>(at, static_cast<std::uint16_t>(r.property));
-  put<std::uint32_t>(at, r.component);
-  put<std::uint32_t>(at, r.frame);
-  return out;
+bool QueryStage::knows(std::string_view state) const {
+  return state == "selected" || eval::declared_state(state).has_value();
 }
 
-std::variant<StepRead, std::string> decode_read(std::span<const std::uint8_t> record, const S::Composition& comp) {
-  if (record.size() != kReadRecordSize) {
-    return "a read record of " + std::to_string(record.size()) + " bytes, where the canonical record has " +
-           std::to_string(kReadRecordSize);
-  }
-  const std::uint8_t* at = record.data();
-  StepRead r;
-  r.node = get<std::uint32_t>(at);
-  const auto channel = get<std::uint8_t>(at);
-  const auto property = get<std::uint16_t>(at);
-  r.component = get<std::uint32_t>(at);
-  r.frame = get<std::uint32_t>(at);
-  if (channel > static_cast<std::uint8_t>(S::ReadChannel::MAX)) return "channel " + std::to_string(channel) + " is not one";
-  if (property > static_cast<std::uint16_t>(S::PropertyId::MAX)) {
-    return "property " + std::to_string(property) + " is not one";
-  }
-  r.channel = static_cast<S::ReadChannel>(channel);
-  r.property = static_cast<S::PropertyId>(property);
-  // As validation refuses a declared read (eval's facts_through_reads), in its words.
-  const std::uint32_t nodes = comp.nodes() ? comp.nodes()->size() : 0;
-  if (r.channel != S::ReadChannel::Property && r.property != S::PropertyId::Translation) {
-    return "only a Property read names a property (Translation otherwise)";
-  }
-  const std::uint32_t n = eval::read_components(r.channel, r.property);
-  if (r.component >= n) return "component " + std::to_string(r.component) + " of " + std::to_string(n);
-  if (r.node >= nodes) return "node " + std::to_string(r.node) + " does not exist";
-  if (r.frame != eval::kWorldFrame) {
-    if (r.channel == S::ReadChannel::Property) {
-      return "a Property read of " + node_label(comp, r.node) + " names a frame (" + std::to_string(r.frame) +
-             "); only a World or box read answers in a frame";
+Bytes QueryStage::value(const StepRead& read, std::string_view state, eval::QuerySelector selector) {
+  const auto before = diagnostics_.items().size();
+  const auto result = query_.query(read, state, selector);
+  if (!result) {
+    if (diagnostics_.items().size() > before) {
+      const auto& diag = diagnostics_.items()[before];
+      throw JobError(std::string(diag.code->code) + ": " + diag.message);
     }
-    if (r.frame >= nodes) return "its frame, node " + std::to_string(r.frame) + ", does not exist";
-    bool ancestor = false;
-    std::int32_t m = std::int32_t(r.node);
-    for (std::uint32_t steps = 0; m >= 0 && std::uint32_t(m) < nodes && steps <= nodes && !ancestor; ++steps) {
-      ancestor = std::uint32_t(m) == r.frame;
-      m = comp.nodes()->Get(std::uint32_t(m))->parent();
-    }
-    if (!ancestor) {
-      return "its frame (" + node_label(comp, r.frame) + ") is not " + node_label(comp, r.node) + " or an ancestor of it";
-    }
+    throw JobError("STEP_QUERY_UNSERVABLE: the stage refused the query");
   }
-  // The one canonical form: what does not encode back to its own bytes names no read.
-  const auto again = encode_read(r);
-  if (!std::equal(again.begin(), again.end(), record.begin())) return "the record is not the canonical form of its read";
-  return r;
+  Bytes out;
+  const auto bits = std::bit_cast<std::uint64_t>(*result);
+  for (int i = 0; i < 8; ++i) out.push_back(std::uint8_t(bits >> (8 * i)));
+  return out;
 }
 
 Callout::Callout(Session& session, const S::Composition& composition, StepStage& stage)
@@ -190,10 +131,12 @@ Bytes Callout::serve(const SessionQuery& q) {
     throw JobError("STEP_STATE_UNKNOWN: " + at + " names state \"" + std::string(q.state) +
                    "\", which is not a tag of the stage's set");
   }
+  if (const auto why = eval::selector_mismatch(q.state, q.selector))
+    throw JobError("BAKE_ANIMATED_READ: " + at + ": " + *why);
   if (const auto why = stage_.unservable(read, q.state)) {
     throw JobError("STEP_QUERY_UNSERVABLE: " + at + " (state \"" + std::string(q.state) + "\"): " + *why);
   }
-  return stage_.value(read, q.state);
+  return stage_.value(read, q.state, q.selector);
 }
 
 Bytes answer_of(std::span<const std::uint8_t> answer, std::uint32_t call) {

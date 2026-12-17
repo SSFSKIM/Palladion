@@ -76,6 +76,18 @@ pld_test(pld_daemon_session_build_test SOURCES tests/session_build_test.cpp
   DEPS pld_daemon_session_build_job pld_daemon_build pld_ir_build pld_eval)
 target_include_directories(pld_daemon_session_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # session_build.h
+add_dependencies(pld_daemon_session_build_test pld-eval-query)
+add_test(NAME pld_daemon_session_query
+  COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/query_cases.py"
+          $<TARGET_FILE:pld_daemon_session_build_test> $<TARGET_FILE:pld-eval-query>)
+set_tests_properties(pld_daemon_session_query PROPERTIES ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
+
+# The transport is opaque: drive it with the existing session-test job so
+# this exercises SessionCall, the socket and the real duplicate check.
+add_test(NAME pld_daemon_query_transport
+  COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/query_transport.py")
+set_tests_properties(pld_daemon_query_transport PROPERTIES ENVIRONMENT
+  "PALLADION_DAEMON=$<TARGET_FILE:pld-session-testd>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python:${CMAKE_SOURCE_DIR}/cpp/daemon/core/tests/session;LSAN_OPTIONS=suppressions=${CMAKE_SOURCE_DIR}/cpp/daemon/core/tests/lsan.supp")
 
 # The jobs in process: refusals that come before a device (jobs_test) and the render-side ones
 # (jobs_gpu_test, on this host's device).
