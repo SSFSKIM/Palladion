@@ -105,18 +105,6 @@ def solve(model: Model, fps: int) -> dict[int, tuple[int, int]]:
 
     lay(t.Root(), 0)
     cons = [t.Constraints(i) for i in range(t.ConstraintsLength())]
-    # an interval outside the tree pinned exactly at both ends by intervals of it (a remover's
-    # hold to its play's clean-up, `Compiler._restore_at_clean_up`) spans between the two
-    pins: dict[int, dict] = {}
-    for c in cons:
-        a, b = c.A(), c.B()
-        if a.Index() in spans and b.Index() not in spans and c.Lo() == c.Hi() and a.Kind() in (_START, _END) \
-                and b.Kind() in (_START, _END):
-            pins.setdefault(b.Index(), {})[b.Kind()] = \
-                spans[a.Index()][0 if a.Kind() == _START else 1] + round(c.Lo() / frame)
-    for i, got in pins.items():
-        if _START in got and _END in got and got[_START] <= got[_END]:
-            spans[i] = (got[_START], got[_END])
     pending = list(cons)
     while pending:
         rest = []

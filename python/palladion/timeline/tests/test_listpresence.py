@@ -359,83 +359,160 @@ def test_a_succession_holding_a_succession_is_decided_by_the_model() -> None:
             assert _stop_of(_nested(inner, first)) is None, (inner, first)
 
 
+_CLEAN_UP = r"takes the {name} off, and inside {group} at .* Manim cleans it up only when the play ends: "
+
+
+def _refused_at_clean_up(scene, name: str, group: str = "Succession"):
+    """`scene` refused by `Compiler._check_clean_ups`; returns the message."""
+    with pytest.raises(NotImplementedError, match=_CLEAN_UP.format(name=name, group=group)) as got:
+        scene.to_wire()
+    return str(got.value)
+
+
+def _three(fps: int = 30):
+    s = TL.Scene(fps=fps)
+    a, b, c = P.Square(), P.Circle(), P.Dot()
+    s.add(a, b, c)
+    return s, a, b, c
+
+
 def test_a_nested_successions_later_member_takes_its_source_off_at_its_own_set_up(pld_ir) -> None:
     """The reader's case: the outer Succession's second member is a Succession whose own
     later member replaces `a`; Manim draws `a` until that member's set-up at frame 60, not
-    from the inner Succession's set-up at frame 30. Both FadeOuts' objects stay faded until
-    the play's clean-up (V5's shape A row `reader`, the pinned release on palladion-cpu)."""
-    s = TL.Scene(fps=30)
-    a, b, c, t = P.Square(), P.Circle(), P.Dot(), P.Triangle()
-    s.add(a, b, c)
+    from the inner Succession's set-up at frame 30 (V5's shape A row `reader`, the pinned
+    release on palladion-cpu). The row's two FadeOuts end before the play's clean-up, which
+    this build refuses (`_check_clean_ups`); `a`'s presence is the same with Indicates in
+    their place, which this build draws."""
+    s, a, b, c = _three()
+    t = P.Triangle()
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.Succession(
         P.FadeOut(c, run_time=1), P.ReplacementTransform(a, t, run_time=1))))
     assert _stop_of(s) is None
+    _refused_at_clean_up(s, "Circle")
+    s.timeline = TL.Sequential(P.Succession(P.Indicate(b, run_time=1), P.Succession(
+        P.Indicate(c, run_time=1), P.ReplacementTransform(a, t, run_time=1))))
     shown = _shown(pld_ir, s)[:90]
-    assert _runs(shown) == [[3, 30], [2, 30], [1, 30]]
-    assert shown[45] == [(0.0, 1.0), (0.5, 0.5)]  # a, and c fading
-    assert shown[59] == [(0.0, 0.0), (0.0, 1.0)]  # a, still drawn
-    assert shown[75] == [(0.0, 1.0)]  # the morph alone
+    assert _runs(shown) == [[3, 60], [3, 30]]  # a until 60, then the morph in its place
+    assert (0.0, 1.0) in shown[59] and shown[59] != shown[60]
 
 
-def test_a_succession_members_remover_keeps_its_object_faded_until_the_plays_clean_up(pld_ir) -> None:
+def test_a_succession_members_remover_before_the_plays_clean_up_is_refused_with_a_split_that_builds(pld_ir) -> None:
     """Manim's FadeOut restores its object (`interpolate(0)`) in its `clean_up_from_scene`,
     after taking it off; a Succession's member is finished at its hand-off and cleaned up
-    only when the play ends, so `b` stays faded out, not drawn whole, until then (the
-    reader's row shows it for a FadeOut ending at frame 30 of 90)."""
-    s = TL.Scene(fps=30)
-    a, b, c = P.Square(), P.Circle(), P.Dot()
-    s.add(a, b, c)
+    only when the play ends, so Manim keeps `b` faded out until then (the reader's row, and
+    handoff_restore.out), where this build draws it restored: refused by name, with the
+    split after the FadeOut, which builds as worded."""
+    s, a, b, c = _three()
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b), P.Indicate(a)))
-    shown = _shown(pld_ir, s)
-    assert _runs(shown[:60]) == [[3, 30], [2, 30]]  # b faded out from frame 30 on
-    assert shown[45] == [(0.0, 1.0), (1.0, 1.0)]
+    msg = _refused_at_clean_up(s, "Circle")
+    assert "on frames 30 to 59" in msg and "opacity" in msg
+    assert "play Indicate at " in msg and "as the next item of the Sequential" in msg
+    assert "That changes what Manim draws" in msg
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b)), P.Indicate(a))
+    assert pld_ir.build(s).returncode == 0
 
 
-def test_a_remover_in_a_succession_inside_a_group_is_cleaned_up_at_the_groups_end(pld_ir) -> None:
-    """The Succession ends at frame 60 of the group's 90: Manim cleans up its FadeOut when
-    the play ends, so `b` stays faded out from 60 to 90."""
-    s = TL.Scene(fps=30)
-    a, b, c = P.Square(), P.Circle(), P.Dot()
-    s.add(a, b, c)
-    s.timeline = TL.Sequential(P.AnimationGroup(P.Succession(P.Indicate(c), P.FadeOut(b)),
-                                                P.Indicate(a, run_time=3)))
-    shown = _shown(pld_ir, s)
-    assert _runs(shown[:90]) == [[3, 60], [2, 30]]
-    assert shown[75] == [(0.0, 1.0), (1.0, 1.0)]
+def test_the_split_moves_every_member_after_the_remover(pld_ir) -> None:
+    """The high read's I9: `Succession(FadeOut(b), Indicate(b), FadeIn(b))`. Moving the
+    Indicate alone would leave `Succession(FadeOut(b), FadeIn(b))`, refused in turn: the
+    remedy names every member after the remover, as one Succession, and the scene it
+    describes builds."""
+    s, a, b, c = _three()
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b), P.Indicate(b), P.FadeIn(b)))
+    msg = _refused_at_clean_up(s, "Circle")
+    assert "play Succession(Indicate at " in msg and ", FadeIn at " in msg
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b)), P.Succession(P.Indicate(b), P.FadeIn(b)))
+    assert pld_ir.build(s).returncode == 0
 
 
 def test_a_later_member_playing_a_removers_object_before_the_clean_up_is_refused(pld_ir) -> None:
     """The pinned release keeps `b` in the play at FadeOut's end state until the play's
     clean-up, so the FadeIn after it fades `b` in to that state and draws nothing (the
     row `excl_fadein`, recorded on palladion-cpu); this build would fade it in whole. The
-    refusal's remedy, the FadeIn as the next item of the Sequential, builds."""
-    s = TL.Scene(fps=30)
-    a, b = P.Square(), P.Circle()
-    s.add(a, b)
+    same evaluated condition refuses it: no rule of its own. The FadeIn as the next item
+    of the Sequential builds."""
+    s, a, b, c = _three()
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b), P.FadeIn(b)))
-    with pytest.raises(NotImplementedError, match=r"plays the Circle that FadeOut at .* took off, in the same play: "
-                       r"Manim keeps it in the play at FadeOut's end state until the play's clean-up.*"
-                       r"move it out of the group, as the next item of the Sequential"):
-        s.to_wire()
+    assert "play FadeIn at " in _refused_at_clean_up(s, "Circle")
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b)), P.FadeIn(b))
     assert pld_ir.build(s).returncode == 0
 
 
-def test_another_group_member_playing_a_removers_object_keeps_the_restore_at_the_removers_end(pld_ir) -> None:
-    """`Indicate(b)` beside the Succession rewrites `b`'s whole style from its own start
-    every frame, so the pinned release draws `b` whole after the FadeOut's end (the row
-    `excl_group`): the restore stays at the remover's end, as before, and from frame 30
-    `b` draws whole, as the release does. (Before frame 30 the release draws `b` whole as
-    well, the Indicate writing over the FadeOut: a composition of two writers in one play,
-    which this build draws as the fade.)"""
-    s = TL.Scene(fps=30)
-    a, b, c = P.Square(), P.Circle(), P.Dot()
-    s.add(a, b, c)
+@pytest.mark.parametrize("case", ["there_and_back", "lag_ratio=0"])
+def test_a_remover_whose_end_and_clean_up_agree_or_draw_no_frame_between_builds(pld_ir, case) -> None:
+    """The high read's C8: a FadeOut under there_and_back ends where its clean-up restores
+    (both whole), so Manim's FadeIn after it starts from the whole circle as this build's
+    does; under lag_ratio=0 both members start at the play's begin and end with it, so no
+    frame falls between the FadeOut's end and the clean-up. Both build."""
+    s, a, b, c = _three()
+    if case == "there_and_back":
+        s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, rate_func=P.there_and_back), P.FadeIn(b)))
+    else:
+        s.timeline = TL.Sequential(P.Succession(P.FadeOut(b), P.FadeIn(b), lag_ratio=0))
+    assert pld_ir.build(s).returncode == 0
+
+
+def test_a_zero_frame_window_builds(pld_ir) -> None:
+    """The high read's C7: under lag_ratio=0 the members of `Succession(Wait(1), FadeOut(b),
+    Wait(1))` all end at frame 30, the play's end: nothing to refuse, and nothing written
+    that the engine rejects."""
+    s, a, b, c = _three()
+    s.timeline = TL.Sequential(P.Succession(TL.Wait(1), P.FadeOut(b), TL.Wait(1), lag_ratio=0))
+    assert pld_ir.build(s).returncode == 0
+
+
+def test_a_group_members_remover_is_judged_by_its_own_finish() -> None:
+    """The high read's C1: the group's rate (there_and_back) does not reach its FadeOut's
+    finish: Manim's Succession finishes the group, which finishes the FadeOut at its own
+    progress 1, faded out, until the clean-up: refused. A turn kept at the clean-up
+    restores nothing, so `Rotate(..., remover=True)` in its place builds, as on main."""
+    s, a, b, c = _three()
+    s.timeline = TL.Sequential(P.Succession(P.AnimationGroup(P.FadeOut(b), rate_func=P.there_and_back), TL.Wait(1)))
+    _refused_at_clean_up(s, "Circle")
+    s.timeline = TL.Sequential(P.Succession(P.AnimationGroup(P.Rotate(a, angle=P.PI / 4, remover=True),
+                                                             rate_func=P.there_and_back), TL.Wait(1)))
+    s.to_wire()
+
+
+def test_a_remover_in_a_succession_inside_a_group_is_refused_with_rule_text(pld_ir) -> None:
+    """The Succession ends at frame 60 of the group's 90: Manim cleans its FadeOut up when
+    the play ends, keeping `b` faded out from 60 to 89, where this build draws it restored.
+    No split keeps the group's timing (a member beside it runs on), so the remedy is the
+    FadeOut in a play of its own, which builds. The high read's C2 (a sibling Add of `b`)
+    is refused the same way: a subject named by a sibling decides nothing."""
+    s, a, b, c = _three()
+    s.timeline = TL.Sequential(P.AnimationGroup(P.Succession(P.Indicate(c), P.FadeOut(b)),
+                                                P.Indicate(a, run_time=3)))
+    msg = _refused_at_clean_up(s, "Circle", "AnimationGroup")
+    assert "on frames 60 to 89" in msg and "play FadeOut in a play of its own after this one" in msg
+    s.timeline = TL.Sequential(P.AnimationGroup(P.Succession(P.Indicate(c)), P.Indicate(a, run_time=3)), P.FadeOut(b))
+    assert pld_ir.build(s).returncode == 0
+    s.timeline = TL.Sequential(P.AnimationGroup(P.Succession(P.FadeOut(b), TL.Wait(1)), P.Add(b, run_time=2)))
+    _refused_at_clean_up(s, "Circle", "AnimationGroup")
+
+
+def test_a_remover_before_a_morph_of_its_object_is_refused() -> None:
+    """The high read's C3: `Succession(FadeOut(b), ReplacementTransform(a, b), Wait(1))`.
+    Manim's morph copies `b` as the FadeOut left it, faded out; this build would read it
+    restored: refused."""
+    s, a, b, c = _three()
+    b2 = P.Circle()
+    s.add(b2)
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b2), P.ReplacementTransform(b, b2), TL.Wait(1)))
+    _refused_at_clean_up(s, "Circle")
+
+
+def test_another_group_member_playing_a_removers_object_is_refused() -> None:
+    """The row `excl_group`: `Indicate(b)` beside the Succession rewrites `b`'s style every
+    frame, so the pinned release draws `b` whole from frame 30; the FadeOut's own end
+    (faded out) differs from its clean-up, and a frame falls between, so the evaluated
+    condition refuses it: no subject match exempts it. (Before frame 30 the release draws
+    `b` whole as well, where this build draws the fade: a composition of two writers, the
+    pre-existing difference logged on issue #2.)"""
+    s, a, b, c = _three()
     s.timeline = TL.Sequential(P.AnimationGroup(P.Succession(P.FadeOut(b), P.Indicate(c)),
                                                 P.Indicate(b, run_time=3)))
-    shown = _shown(pld_ir, s)
-    for k in (30, 45, 60, 89):
-        assert shown[k] == [(0.0, 1.0), (0.0, 1.0), (1.0, 1.0)], k
+    _refused_at_clean_up(s, "Circle", "AnimationGroup")
 
 
 @pytest.mark.parametrize("inner,first", [("indicate", "fade_out"), ("fade_transform", "indicate"),
@@ -465,6 +542,33 @@ def test_a_later_fade_transforms_copy_of_its_target_draws_from_the_plays_begin(p
     assert _runs(shown) == [[2, 31], [3, 29], [2, 1], [3, 29]]
     assert shown[45] == [(0.5, 0.5), (1.0, 1.0), (1.0, 1.0)]  # x1 fading in beside x0 and the copy
     assert shown[75] == [(0.5, 0.5), (0.5, 0.5), (1.0, 1.0)]
+
+
+def test_a_later_fade_transforms_owned_target_draws_whole_from_the_plays_begin(pld_ir) -> None:
+    """The high read's I4: a target that is an owner (`golden.Owned`) has a group node over
+    its painted member; Manim's copy draws as made from the play's begin, so its member is
+    on during the Wait before the FadeTransform, not only its group node."""
+    from palladion.animation.tests import golden
+
+    s = TL.Scene(fps=30)
+    a = P.Square()
+    s.add(a)
+    target = golden.Owned(P.Circle())
+    s.timeline = TL.Sequential(P.Succession(TL.Wait(1), P.FadeTransform(a, target)))
+    shown = _shown(pld_ir, s)
+    assert shown[15] == [(0.0, 1.0), (0.0, 1.0)]  # the square, and the copy's circle
+
+
+def test_a_fade_copy_the_given_group_leaves_out_is_never_drawn(pld_ir) -> None:
+    """The high read's I5: `group=VGroup(a)` replaces Manim's group, which then never holds
+    the FadeTransform's copy, and the fade, no introducer, does not add it: Manim draws the
+    source fading and no copy (its clean-up adds the target at the end)."""
+    s = TL.Scene(fps=30)
+    a, t = P.Square(), P.Circle().shift(P.RIGHT * 3)
+    s.add(a)
+    s.timeline = TL.Sequential(P.Succession(TL.Wait(1), P.FadeTransform(a, t), group=P.VGroup(a)))
+    shown = _shown(pld_ir, s)
+    assert len(shown[15]) == 1 and len(shown[45]) == 1  # the square alone, fading from 30
 
 
 def _paint_order(pld_ir, scene, names: dict) -> list:

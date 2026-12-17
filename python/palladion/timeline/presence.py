@@ -565,8 +565,10 @@ class PresenceMixin:
         for nid in own:
             if nid in named:
                 continue
-            ids = copy_ids.get(nid)
-            if ids is not None:
+            got = copy_ids.get(nid)
+            writes = events[nid].events
+            if got is not None:
+                ids, is_top, fade = got
                 evs, cur = [], False
                 for s in model.steps:
                     v = any(i in s.copies for i in ids)
@@ -574,12 +576,18 @@ class PresenceMixin:
                         evs.append(_Event(1.0 if v else 0.0, self.intervals[id(s.item)], s.edge, s.item, s.index,
                                           span=v))
                         cur = v
-                on = next((e for e in events[nid].events if e.value == 1.0), None)
-                # only where the lists bring it on before its fade's own set-up (a later member's): a
-                # fade set up at its play's begin keeps the tree's writes, the same instants
-                if evs and on is not None and self.canonical(evs[0]) != self.canonical(on):
-                    events[nid].events = evs  # the order's intro and outro read them (`_model_order`)
-            self.write_presence(targets[nid], events[nid].events, nid in removed)
+                on = next((e for e in writes if e.value == 1.0), None)
+                if not evs and fade:
+                    # the lists never hold the copy (a group given that leaves it out): Manim never
+                    # draws it, and the fade, no introducer, does not add it at its set-up
+                    writes = [e for e in writes if e.value != 1.0]
+                elif evs and on is not None and self.canonical(evs[0]) != self.canonical(on):
+                    # only where the lists bring it on before its fade's own set-up (a later member's):
+                    # a fade set up at its play's begin keeps the tree's writes, the same instants
+                    writes = evs
+                if is_top:
+                    events[nid].events = writes  # the order's intro and outro read a top node's (`_model_order`)
+            self.write_presence(targets[nid], writes, nid in removed)
         drawn = [{id(n) for n in s.drawn} for s in model.steps]
 
         def sources(items) -> set:  # the top nodes `items` replace
@@ -655,18 +663,29 @@ class PresenceMixin:
         arm.write_order(self, self._model_order(model, events, named, after, band_of or {}))
 
     def _copy_ids(self) -> dict:
-        """`id(a fade's copy's top node) -> the ids its fade's SDK item goes by`, the keys of a
-        model step's `copies` (`listpresence._drawn_and_copies`)."""
+        """`id(a node of a fade's copy) -> (the ids its fade's SDK item goes by, whether it is
+        the copy's top node, whether the model plays the fade as Manim's FadeTransform)`: the
+        ids are the keys of a model step's `copies` (`listpresence._drawn_and_copies`). Every
+        node under the copy's top is mapped, an owner's members included (each has visibility
+        writes of its own, `introduce`), so the whole copy draws when its top does."""
         from palladion.mobject.handle import family_nodes
+
+        from . import scenelist as SL
 
         root, out = self.core.root, {}
         for it in self.items:
             copies = getattr(it, "_copies", None)
             if copies is None or getattr(it, "mobject", None) is None:
                 continue
+            try:
+                fade = isinstance(SL.animation_of(it), SL.FadeTransform)
+            except Exception:  # noqa: BLE001 (a class the model does not name: the tree's writes stand)
+                fade = False
+            ids = (id(it), id(played(it)))
             for top in family_nodes(list(copies()), type(it).__name__):
                 if top.parent is root:
-                    out.setdefault(id(top), (id(it), id(played(it))))
+                    for z in _subtree(top):
+                        out.setdefault(id(z), (ids, z is top, fade))
         return out
 
     def _model_order(self, model, events: dict, named: dict, after: dict, band_of: dict | None = None) -> ModelOrder:

@@ -1969,28 +1969,22 @@ def test_a_succession_remover_before_its_last_member_is_refused(name, shape) -> 
         f": under {CLOCK} this build does not yet draw a remover inside a Succession the way the release does") + ".*")
 
 
-def test_a_remover_at_a_succession_hand_off_keeps_its_end_state_on_the_default_clock(pld_ir) -> None:
+def test_a_remover_at_a_succession_hand_off_is_refused_on_the_default_clock() -> None:
     """handoff_restore.out: Succession(FadeOut(a, 0.5 s), Wait(0.5)) at 10 fps, a a red square of side 1 at (0, 0)
     on the scene, then a 0.1 s marker play. The release holds a at opacity 0 on frames 5-9 and takes it off at
-    frame 10; on the default clock this build now draws it so too: the remover's restore is written at the
-    play's clean-up (`Compiler._restore_at_clean_up`; issue #2, comment 7649985243)."""
+    frame 10; this build writes the FadeOut's restore at its own end, so it would draw a at 1 there (issue #2,
+    comment 7649985243): refused by name on the default clock (`Compiler._check_clean_ups`), the frames named."""
     want = [(m.group(1) == "on", float(m.group(2))) for m in re.finditer(
         r"^  frame \d+: a (on|off) opacity (\S+)$", (RUNS / "handoff_restore.out").read_text(), re.M)]
-    assert len(want) == 11
+    assert [op if on else None for on, op in want][5:10] == [0.0] * 5
     s = TL.Scene(fps=10)
     z, a = _sq_at(G, 0, 3), P.Square(side_length=1, color=R, **SOLID)
     s.add(z, a)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(a, run_time=0.5), TL.Wait(0.5)),
                                z.animate(run_time=0.1).shift(P.UP))
-    p = pld_ir.build(s)
-    assert p.returncode == 0, p.stderr
-    assert _solved_bounds(pld_ir) == (10, 11)
-    evaluated, _, _, _ = _parity()
-    got = []
-    for k in range(11):
-        ds = [d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["colour"] == "red"]
-        got.append(max((d["opacity"] for d in ds), default=0.0))
-    assert got == pytest.approx([op if on else 0.0 for on, op in want], abs=2e-5)
+    with pytest.raises(NotImplementedError, match=r"FadeOut at .* takes the Square off, .* on frames 5 to 9 Manim "
+                       r"draws the Square's \w+ as FadeOut leaves it at its end"):
+        s.to_wire()
 
 
 @pytest.mark.parametrize("case", ["zero-length member", "ease_in_sine"])
@@ -3055,12 +3049,17 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     for line in out.stdout.splitlines():
         name, digest = line[len("now "):].rsplit(": ", 1)
         here[name] = digest
-    # a remover's restore before its play's clean-up moved to the clean-up (`Compiler._restore_at_clean_up`): the
-    # base drew these restored in between, where the release keeps the remover's end state
-    moved = {"a Succession with a remover before its last member", "Circumscribe in an AnimationGroup"}
-    assert set(here) == set(base) and {k: v for k, v in here.items() if k not in moved} == \
-        {k: v for k, v in base.items() if k not in moved}
+    # a remover before its Succession's last member, whose end differs from its clean-up with a frame between, is
+    # refused on the default clock too (`Compiler._check_clean_ups`; C3's route 2, 2026-12-17): the base drew it
+    # restored in between, where the release keeps the remover's end state
+    refused = "a Succession with a remover before its last member"
+    assert here.pop(refused).startswith("refused: NotImplementedError")
+    assert here == {k: v for k, v in base.items() if k != refused}
     for name, s in runpy.run_path(str(RUNS / "refused_default.py"))["shapes"]():
+        if name == refused:
+            with pytest.raises(NotImplementedError, match="Manim cleans it up only when the play ends"):
+                s.to_wire()
+            continue
         s.to_wire()  # builds on the default clock, on the default arm
         s.frame_clock = "manim"
         with pytest.raises(NotImplementedError):
