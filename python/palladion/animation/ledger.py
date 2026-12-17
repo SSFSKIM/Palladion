@@ -60,6 +60,7 @@ turns it on), so the faults below stop publication only there
 - a stream digest that drifts before playback: `test_a_stream_that_drifts_before_playback_publishes_nothing`
 - an updater moved to another object before playback: `test_an_updater_moved_to_another_object_before_playback_publishes_nothing`
 - two lambdas swapped before playback: `test_two_lambdas_swapped_before_playback_publish_nothing`
+- two instances of one factory swapped before playback: `test_two_instances_of_one_factory_swapped_before_playback_publish_nothing`
 - samples without a digest played on Manim's clock: `test_samples_without_a_stream_digest_publish_nothing_on_manims_clock`
 - samples recorded on one clock played on the other: `test_a_recording_on_one_clock_given_to_the_other_publishes_nothing`
 

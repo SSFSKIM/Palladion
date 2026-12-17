@@ -1150,6 +1150,32 @@ def test_two_lambdas_swapped_before_playback_publish_nothing(pld_ir):
         s.to_wire()
 
 
+@pytest.mark.parametrize("values", [(1.0, 2.0), (1.0, 1.0)], ids=["two values", "one value twice"])
+def test_two_instances_of_one_factory_swapped_before_playback_publish_nothing(pld_ir, values):
+    """`test_two_lambdas_swapped_before_playback_publish_nothing` with the two updaters one factory's instances on a
+    tracker (one definition, each its first attachment): the digest names each by its closure's values as well, so
+    `make(1)` and `make(2)` swapped is another stream, and two instances holding one value swapped is the same
+    (round 4)."""
+    def make(v):
+        return lambda m, dt: m.set_value(v)
+
+    t = P.ValueTracker(0.0, key="t")
+    t.add_updater(make(values[0]))
+    t.add_updater(make(values[1]))
+    s = _manim_scene(t, timeline=Sequential(Wait(0.2)))
+    samples = _forced_record(s)
+    log = t.__dict__[updaters._LOG]
+    (e0, own0), (e1, own1) = log
+    log[:] = [(dataclasses.replace(e0, fn=e1.fn), own0), (dataclasses.replace(e1, fn=e0.fn), own1)]
+    bake.provide(s, samples)
+    with bake.forced(s):
+        if values[0] == values[1]:
+            s.to_wire()
+        else:
+            with pytest.raises(RuntimeError, match=r"another stream of events"):
+                s.to_wire()
+
+
 def test_a_frame_call_receipted_at_the_line_publishes_nothing(pld_ir, monkeypatch):
     """A call the loop passes over as made at the script's line must be one the line made (its event, receiver and
     updater, once): a frame's call passed over is no call the line completed."""

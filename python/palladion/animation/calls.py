@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import struct
 import types
 import weakref
 from dataclasses import dataclass
@@ -359,6 +360,8 @@ class _Trace:
         self.child_frames = loop.child_frames  # index -> first frame (positive children), and the end
         self.places = loop.places  # id(item) -> (its play's item number, its path, its leaves' items, the item)
         self._labels = _labels(compiler, loop)  # id(object) -> its name across fresh runs of the script (`digest`)
+        # id(updater) -> its instance's state (`_instance`), taken before any call runs, as every compile takes it
+        self._instances = {id(rec.fn): _instance(rec.fn) for rec in loop.records}
         self.total = loop.frame
         self.frames: dict = {}
         by_handle: dict = {}
@@ -396,13 +399,12 @@ class _Trace:
         """The stream as the bytes of its events' places (`Event`), objects by names that survive a
         fresh run of the script (`_labels`: a node by its place in the trees the compile writes, an
         animation by its place in its play, an item by its place among the compile's), else by
-        their first appearance in it, and each call's updater by its definition (`_callback`): two
-        compiles of one scene that execute the same events on the same objects give the same
-        digest, and one whose updater moved to another object, or whose two lambdas swapped, does
-        not. The bake's samples carry it, so the compile that plays them can check that it
+        their first appearance in it, and each call's updater by its definition (`_callback`) and
+        its instance's state (`_instance`, taken when the trace is built, before any call runs):
+        two compiles of one scene that execute the same events on the same objects give the same
+        digest, and one whose updater moved to another object, or whose two lambdas, or two
+        instances of one factory, swapped, does not. The bake's samples carry it, so the compile that plays them can check that it
         executes what the recording executed (`bake._begin`)."""
-        import struct
-
         seen: dict = {}
 
         def ref(x) -> str:
@@ -421,7 +423,7 @@ class _Trace:
         h = hashlib.sha256()
         for e in self.events:
             r = e.record
-            call = "" if r is None else f"{_callback(r.fn)}/{r.occ}/{r.role}/{ref(r.handle)}"
+            call = "" if r is None else f"{_callback(r.fn)}/{self._instances[id(r.fn)]}/{r.occ}/{r.role}/{ref(r.handle)}"
             h.update((f"{e.serial}|{e.kind}|{e.frame}|{e.at}|{bits(e.item)}|{e.phase}|{e.side}|{ref(e.anim)}|"
                       f"{e.path}|{ref(e.subject)}|{e.j}|{bits(e.alpha)}|{bits(e.dt)}|{e.visit}|{e.count}|{e.maker}|"
                       f"{ref(e.source)}|{call}\n").encode())
@@ -458,6 +460,52 @@ def _callback(fn) -> str:
     if code is None:
         return type(f).__qualname__
     return _definition(code)
+
+
+def _instance(fn) -> str:
+    """What tells two instances of one definition apart (`_callback` names the definition): the
+    values a function's closure cells, defaults and keyword defaults hold, and a partial's
+    arguments and keywords, each layer from the outside in (a bound method's function's: its
+    receiver is the call's own, named apart). A bool, int, float (its bits), str, bytes or None,
+    or a tuple of those, by value; anything else by its type's qualified name alone, never by
+    its identity or its repr, so fresh runs of one script give the same text."""
+    parts = []
+    f = getattr(fn, "__func__", fn)
+    while isinstance(f, functools.partial):
+        parts.append(f"p({','.join(map(_state, f.args))};"
+                     f"{','.join(k + '=' + _state(v) for k, v in sorted(f.keywords.items()))})")
+        f = f.func
+    f = getattr(f, "__func__", f)
+    cells = []
+    for c in getattr(f, "__closure__", None) or ():
+        try:
+            cells.append(_state(c.cell_contents))
+        except ValueError:  # a cell not yet bound
+            cells.append("<empty>")
+    defaults = getattr(f, "__defaults__", None) or ()
+    kw = getattr(f, "__kwdefaults__", None) or {}
+    parts.append(f"c({','.join(cells)});d({','.join(map(_state, defaults))});"
+                 f"k({','.join(k + '=' + _state(v) for k, v in sorted(kw.items()))})")
+    return "|".join(parts)
+
+
+def _state(v) -> str:
+    """One value of an instance's state (`_instance`)."""
+    if v is None:
+        return "None"
+    if isinstance(v, bool):
+        return "T" if v else "F"
+    if isinstance(v, int):
+        return f"i{int(v)}"
+    if isinstance(v, float):
+        return "f" + struct.pack("<d", float(v)).hex()
+    if isinstance(v, str):
+        return "s" + str(v).encode("utf-8", "surrogatepass").hex()
+    if isinstance(v, bytes):
+        return "b" + bytes(v).hex()
+    if isinstance(v, tuple):
+        return "(" + ",".join(map(_state, v)) + ")"
+    return "<" + type(v).__qualname__ + ">"
 
 
 @functools.cache
