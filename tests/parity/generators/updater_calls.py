@@ -531,7 +531,10 @@ CASES = (
 )
 
 
+
 def run(build, extra):
+    from _ce_plays import recording
+
     reset({}, extra)
 
     class Case(Scene):
@@ -542,7 +545,9 @@ def run(build, extra):
     with tempfile.TemporaryDirectory() as media, tempconfig({
             "frame_rate": FPS, "pixel_width": 160, "pixel_height": 90, "dry_run": True, "disable_caching": True,
             "media_dir": media, "verbosity": "ERROR", "progress_bar": "none"}):
-        Case().render()
+        case = Case()
+        with recording(case) as plays:
+            case.render()
     calls = R["calls"]
     col = lambda i: [c[i] for c in calls]  # noqa: E731
     out = {"frames": R["frames"], "items": [[k, f64([rt])] for k, rt in R["items"]], "writes": f64(R["writes"]),
@@ -552,6 +557,9 @@ def run(build, extra):
                      "objects": {n: f64(rows) for n, rows in R["rows"].items()}}}
     if extra:
         out["extra_columns"] = list(extra)
+    # what the release played and called as it ran the case (_ce_plays.py): records the bake admits a play by
+    # (python/palladion/animation/bake.py, `_RECORD_FILES`)
+    out["plays"] = plays
     return out
 
 

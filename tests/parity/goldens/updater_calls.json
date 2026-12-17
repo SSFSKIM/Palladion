@@ -115,6 +115,95 @@
     ]
    ],
    "name": "dt-off-scene: the only dt updater on an object off the scene; a 0.52 s wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.52,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 1,
    "state": {
     "frame": {
@@ -449,6 +538,95 @@
     ]
    ],
    "name": "control: the dt updater on the scene's object; a 0.52 s wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.52,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 1,
    "state": {
     "frame": {
@@ -699,6 +877,118 @@
     ]
    ],
    "name": "dt-faded-out: the dt holder faded out and removed; a 0.52 s wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "FadeOut",
+     "point_target": false,
+     "rate_func": "smooth",
+     "remover": true,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "scale": 1.0,
+     "shift": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.52,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 2,
    "state": {
     "frame": {
@@ -876,6 +1166,95 @@
     ]
    ],
    "name": "boundary counts: static",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 3,
    "state": {
     "frame": {
@@ -1134,6 +1513,95 @@
     ]
    ],
    "name": "boundary counts: non-static",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 3,
    "state": {
     "frame": {
@@ -1359,6 +1827,127 @@
     ]
    ],
    "name": "boundary counts: static after a play that leaves no time-based updater",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "FadeOut",
+     "point_target": false,
+     "rate_func": "smooth",
+     "remover": true,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "scale": 1.0,
+     "shift": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 3,
    "state": {
     "frame": {
@@ -1516,6 +2105,62 @@
     ]
    ],
    "name": "body op: d.remove_updater, without the keeper, then a wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -1653,6 +2298,69 @@
     ]
    ],
    "name": "body op: d.remove_updater, without the keeper, then a FadeIn",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": true,
+     "lag_ratio": 0.0,
+     "play": "FadeIn",
+     "point_target": false,
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "scale": 1.0,
+     "shift": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -1817,6 +2525,71 @@
     ]
    ],
    "name": "body op: d.remove_updater, with the keeper, then a wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -1985,6 +2758,78 @@
     ]
    ],
    "name": "body op: d.remove_updater, with the keeper, then a FadeIn",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": true,
+     "lag_ratio": 0.0,
+     "play": "FadeIn",
+     "point_target": false,
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "scale": 1.0,
+     "shift": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -2129,6 +2974,62 @@
     ]
    ],
    "name": "body op: d.clear_updaters, without the keeper, then a wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -2266,6 +3167,69 @@
     ]
    ],
    "name": "body op: d.clear_updaters, without the keeper, then a FadeIn",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": true,
+     "lag_ratio": 0.0,
+     "play": "FadeIn",
+     "point_target": false,
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "scale": 1.0,
+     "shift": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -2430,6 +3394,71 @@
     ]
    ],
    "name": "body op: d.clear_updaters, with the keeper, then a wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -2598,6 +3627,78 @@
     ]
    ],
    "name": "body op: d.clear_updaters, with the keeper, then a FadeIn",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": true,
+     "lag_ratio": 0.0,
+     "play": "FadeIn",
+     "point_target": false,
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "scale": 1.0,
+     "shift": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -2724,6 +3825,62 @@
     ]
    ],
    "name": "body op: d.add_updater, without the keeper, then a wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -2840,6 +3997,69 @@
     ]
    ],
    "name": "body op: d.add_updater, without the keeper, then a FadeIn",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": true,
+     "lag_ratio": 0.0,
+     "play": "FadeIn",
+     "point_target": false,
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "scale": 1.0,
+     "shift": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -2986,6 +4206,71 @@
     ]
    ],
    "name": "body op: d.add_updater, with the keeper, then a wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -3133,6 +4418,78 @@
     ]
    ],
    "name": "body op: d.add_updater, with the keeper, then a FadeIn",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": true,
+     "lag_ratio": 0.0,
+     "play": "FadeIn",
+     "point_target": false,
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "scale": 1.0,
+     "shift": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 4,
    "state": {
     "frame": {
@@ -3286,6 +4643,79 @@
     ]
    ],
    "name": "attach: before the first play",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 5,
    "state": {
     "frame": {
@@ -3417,6 +4847,79 @@
     ]
    ],
    "name": "attach: between plays, then a play",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 5,
    "state": {
     "frame": {
@@ -3581,6 +5084,95 @@
     ]
    ],
    "name": "attach: between plays, then a non-static wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 5,
    "state": {
     "frame": {
@@ -3728,6 +5320,95 @@
     ]
    ],
    "name": "attach: between plays, then a static wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 5,
    "state": {
     "frame": {
@@ -3899,6 +5580,95 @@
     ]
    ],
    "name": "attach set_x where the ending play shifts x: dt",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 6,
    "state": {
     "frame": {
@@ -4046,6 +5816,95 @@
     ]
    ],
    "name": "attach set_x where the ending play shifts x: no dt",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 6,
    "state": {
     "frame": {
@@ -4235,6 +6094,87 @@
     ]
    ],
    "name": "suspend and resume a two-level holder between plays: waits",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 7,
    "state": {
     "frame": {
@@ -4416,6 +6356,113 @@
     ]
    ],
    "name": "suspend and resume a two-level holder between plays: .animates",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         -1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 7,
    "state": {
     "frame": {
@@ -4645,6 +6692,145 @@
     ]
    ],
    "name": "suspend and resume a two-level holder between plays: a wait and an .animate",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         -1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 7,
    "state": {
     "frame": {
@@ -4855,6 +7041,105 @@
     ]
    ],
    "name": "suspend and resume a two-level holder between plays: the holder animated while suspended",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 7,
    "state": {
     "frame": {
@@ -4994,6 +7279,95 @@
     ]
    ],
    "name": "call_updater=True between plays: static boundary, then a wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 8,
    "state": {
     "frame": {
@@ -5145,6 +7519,102 @@
     ]
    ],
    "name": "call_updater=True between plays: static boundary, then a FadeIn",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": true,
+     "lag_ratio": 0.0,
+     "play": "FadeIn",
+     "point_target": false,
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "scale": 1.0,
+     "shift": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 8,
    "state": {
     "frame": {
@@ -5299,6 +7769,95 @@
     ]
    ],
    "name": "call_updater=True between plays: non-static boundary, then a wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 8,
    "state": {
     "frame": {
@@ -5450,6 +8009,102 @@
     ]
    ],
    "name": "call_updater=True between plays: non-static boundary, then a FadeIn",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": true,
+     "lag_ratio": 0.0,
+     "play": "FadeIn",
+     "point_target": false,
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "scale": 1.0,
+     "shift": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 8,
    "state": {
     "frame": {
@@ -5619,6 +8274,59 @@
     ]
    ],
    "name": "follower: a counter and its follower",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "color": "#FFFF00",
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Indicate",
+     "rate_func": "there_and_back",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "scale_factor": 1.2,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 9,
    "state": {
     "frame": {
@@ -5804,6 +8512,63 @@
     ]
    ],
    "name": "follower: three handles",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "color": "#FFFF00",
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Indicate",
+     "rate_func": "there_and_back",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "scale_factor": 1.2,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 9,
    "state": {
     "frame": {
@@ -5969,6 +8734,59 @@
     ]
    ],
    "name": "follower: the follower listed first",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Dot",
+       []
+      ]
+     ]
+    },
+    {
+     "color": "#FFFF00",
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Indicate",
+     "rate_func": "there_and_back",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "scale_factor": 1.2,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 9,
    "state": {
     "frame": {
@@ -6166,6 +8984,85 @@
     ]
    ],
    "name": "resume_counts: a single .animate on P; P and its child C each have a dt updater (two levels)",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Triangle",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 10,
    "state": {
     "frame": {
@@ -6414,6 +9311,95 @@
     ]
    ],
    "name": "resume_counts: the same with three levels (P > C > G)",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         [
+          [
+           "Dot",
+           []
+          ]
+         ]
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         [
+          [
+           "Dot",
+           []
+          ]
+         ]
+        ]
+       ]
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Triangle",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 10,
    "state": {
     "frame": {
@@ -6639,6 +9625,146 @@
     ]
    ],
    "name": "resume_counts: AnimationGroup(P.animate.shift, C.animate.shift), P the parent of C",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "members": [
+      {
+       "introducer": false,
+       "lag_ratio": 0.0,
+       "methods": [
+        [
+         "shift",
+         [
+          [
+           1.0,
+           0.0,
+           0.0
+          ]
+         ],
+         {}
+        ]
+       ],
+       "play": "_MethodAnimation",
+       "rate_func": "smooth",
+       "remover": false,
+       "reverse_rate_function": false,
+       "run_time": 1.0,
+       "subjects": [
+        [
+         "Square",
+         [
+          [
+           "Square",
+           []
+          ]
+         ]
+        ]
+       ],
+       "suspend_mobject_updating": true
+      },
+      {
+       "introducer": false,
+       "lag_ratio": 0.0,
+       "methods": [
+        [
+         "shift",
+         [
+          [
+           0.0,
+           1.0,
+           0.0
+          ]
+         ],
+         {}
+        ]
+       ],
+       "play": "_MethodAnimation",
+       "rate_func": "smooth",
+       "remover": false,
+       "reverse_rate_function": false,
+       "run_time": 1.0,
+       "subjects": [
+        [
+         "Square",
+         []
+        ]
+       ],
+       "suspend_mobject_updating": true
+      }
+     ],
+     "play": "AnimationGroup",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Group",
+       [
+        [
+         "Square",
+         [
+          [
+           "Square",
+           []
+          ]
+         ]
+        ],
+        [
+         "Square",
+         []
+        ]
+       ]
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Triangle",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 10,
    "state": {
     "frame": {
@@ -6899,6 +10025,147 @@
     ]
    ],
    "name": "resume_counts: Succession(P.animate.shift(RIGHT), P.animate.shift(UP)), each 0.1 s",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 1.0,
+     "members": [
+      {
+       "introducer": false,
+       "lag_ratio": 0.0,
+       "methods": [
+        [
+         "shift",
+         [
+          [
+           1.0,
+           0.0,
+           0.0
+          ]
+         ],
+         {}
+        ]
+       ],
+       "play": "_MethodAnimation",
+       "rate_func": "smooth",
+       "remover": false,
+       "reverse_rate_function": false,
+       "run_time": 0.1,
+       "subjects": [
+        [
+         "Square",
+         [
+          [
+           "Square",
+           []
+          ]
+         ]
+        ]
+       ],
+       "suspend_mobject_updating": true
+      },
+      {
+       "introducer": false,
+       "lag_ratio": 0.0,
+       "methods": [
+        [
+         "shift",
+         [
+          [
+           0.0,
+           1.0,
+           0.0
+          ]
+         ],
+         {}
+        ]
+       ],
+       "play": "_MethodAnimation",
+       "rate_func": "smooth",
+       "remover": false,
+       "reverse_rate_function": false,
+       "run_time": 0.1,
+       "subjects": [
+        [
+         "Square",
+         [
+          [
+           "Square",
+           []
+          ]
+         ]
+        ]
+       ],
+       "suspend_mobject_updating": true
+      }
+     ],
+     "play": "Succession",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Group",
+       [
+        [
+         "Square",
+         [
+          [
+           "Square",
+           []
+          ]
+         ]
+        ]
+       ]
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Triangle",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 10,
    "state": {
     "frame": {
@@ -7108,6 +10375,85 @@
     ]
    ],
    "name": "resume_counts: a single .animate on P with suspend_mobject_updating=False (two levels)",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ]
+     ],
+     "suspend_mobject_updating": false
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Triangle",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 10,
    "state": {
     "frame": {
@@ -7302,6 +10648,75 @@
     ]
    ],
    "name": "resume_counts: a non-dt updater listed before a dt updater on one mobject P (no child)",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Triangle",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 10,
    "state": {
     "frame": {
@@ -7537,6 +10952,85 @@
     ]
    ],
    "name": "resume_counts: a non-dt updater listed before a dt updater on a holder P, whose child C has a dt updater; a single .animate on P",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Triangle",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 10,
    "state": {
     "frame": {
@@ -7725,6 +11219,89 @@
     ]
    ],
    "name": "forked number: n += dt under FadeOut",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "FadeOut",
+     "point_target": false,
+     "rate_func": "smooth",
+     "remover": true,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "scale": 1.0,
+     "shift": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 11,
    "state": {
     "frame": {
@@ -7938,6 +11515,82 @@
     ]
    ],
    "name": "forked number: n += dt under .animate.shift",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Dot",
+       []
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.2,
+     "subjects": [
+      [
+       "Dot",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 11,
    "state": {
     "frame": {
@@ -8175,6 +11828,167 @@
     ]
    ],
    "name": "member of a suspended holder: AnimationGroup(Indicate(P), Succession(Indicate(C), Wait)), 0.3, 0.1 and 0.1 s: C resumed by its Indicate's finish while P's Indicate runs",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "members": [
+      {
+       "color": "#FFFF00",
+       "introducer": false,
+       "lag_ratio": 0.0,
+       "play": "Indicate",
+       "rate_func": "there_and_back",
+       "remover": false,
+       "reverse_rate_function": false,
+       "run_time": 0.3,
+       "scale_factor": 1.2,
+       "subjects": [
+        [
+         "Square",
+         [
+          [
+           "Square",
+           []
+          ]
+         ]
+        ]
+       ],
+       "suspend_mobject_updating": true
+      },
+      {
+       "introducer": false,
+       "lag_ratio": 1.0,
+       "members": [
+        {
+         "color": "#FFFF00",
+         "introducer": false,
+         "lag_ratio": 0.0,
+         "play": "Indicate",
+         "rate_func": "there_and_back",
+         "remover": false,
+         "reverse_rate_function": false,
+         "run_time": 0.1,
+         "scale_factor": 1.2,
+         "subjects": [
+          [
+           "Square",
+           []
+          ]
+         ],
+         "suspend_mobject_updating": true
+        },
+        {
+         "introducer": false,
+         "lag_ratio": 0.0,
+         "play": "Wait",
+         "rate_func": "linear",
+         "remover": false,
+         "reverse_rate_function": false,
+         "run_time": 0.1,
+         "subjects": [
+          [
+           "Mobject",
+           []
+          ]
+         ],
+         "suspend_mobject_updating": true
+        }
+       ],
+       "play": "Succession",
+       "rate_func": "linear",
+       "remover": false,
+       "reverse_rate_function": false,
+       "run_time": 0.2,
+       "subjects": [
+        [
+         "Group",
+         [
+          [
+           "Square",
+           []
+          ],
+          [
+           "Mobject",
+           []
+          ]
+         ]
+        ]
+       ],
+       "suspend_mobject_updating": true
+      }
+     ],
+     "play": "AnimationGroup",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.3,
+     "subjects": [
+      [
+       "Group",
+       [
+        [
+         "Square",
+         [
+          [
+           "Square",
+           []
+          ]
+         ]
+        ],
+        [
+         "Group",
+         [
+          [
+           "Square",
+           []
+          ],
+          [
+           "Mobject",
+           []
+          ]
+         ]
+        ]
+       ]
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 12,
    "state": {
     "frame": {
@@ -8382,6 +12196,105 @@
     ]
    ],
    "name": "member of a suspended holder: ResumeUpdating(C, recursive=False) with P suspended, then a play of P with suspend_mobject_updating=False and a wait",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         1.0,
+         0.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ]
+     ],
+     "suspend_mobject_updating": false
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 12,
    "state": {
     "frame": {
@@ -8578,6 +12491,87 @@
     ]
    ],
    "name": "member of a suspended holder: SuspendUpdating(P, recursive=False), a wait, ResumeUpdating(P, recursive=False), a wait: C never suspended",
+   "plays": [
+    {
+     "call": "Scene.add",
+     "subjects": [
+      [
+       "Square",
+       [
+        [
+         "Square",
+         []
+        ]
+       ]
+      ],
+      [
+       "Square",
+       []
+      ]
+     ]
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "methods": [
+      [
+       "shift",
+       [
+        [
+         0.0,
+         1.0,
+         0.0
+        ]
+       ],
+       {}
+      ]
+     ],
+     "play": "_MethodAnimation",
+     "rate_func": "smooth",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Square",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    },
+    {
+     "introducer": false,
+     "lag_ratio": 0.0,
+     "play": "Wait",
+     "rate_func": "linear",
+     "remover": false,
+     "reverse_rate_function": false,
+     "run_time": 0.1,
+     "subjects": [
+      [
+       "Mobject",
+       []
+      ]
+     ],
+     "suspend_mobject_updating": true
+    }
+   ],
    "row": 12,
    "state": {
     "frame": {
