@@ -17,7 +17,7 @@ PALLADION_RUNTIME_DIR="$(mktemp -d "$PWD/runtime.XXXXXXXX")"
 trap 'rm -rf -- "$PALLADION_RUNTIME_DIR"' EXIT
 export TMPDIR="$PALLADION_RUNTIME_DIR"
 p=cpp/media/tests/delivery
-if [[ ${1-} == --frame-file ]]; then
+if [[ ${1-} == --frame-file || ${1-} == --stable-file ]]; then
     # Standalone codec oracles only. No generated schema, writer pool or engine.
     IFS=: read -ra roots <<< "$CMAKE_PREFIX_PATH"
     flags=()
@@ -47,7 +47,7 @@ if [[ ${1-} == --frame-file ]]; then
     c++ -std=c++20 -O1 -Wall -Wextra -Werror -I"$PALLADION_RUNTIME_DIR" \
         "$p/frame_file.cpp" "${flags[@]}" -lz -o "$PALLADION_RUNTIME_DIR/frame-file"
     guard
-    "$PALLADION_RUNTIME_DIR/frame-file"
+    "$PALLADION_RUNTIME_DIR/frame-file" "$1"
     exit
 fi
 if [[ ${1-} == --pick ]]; then

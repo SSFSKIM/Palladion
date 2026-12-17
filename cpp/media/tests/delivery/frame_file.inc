@@ -4,7 +4,7 @@ struct Cost {
   size_t chunk=0,live=0,cpu=0,copied=0,onDisk=0,onDiskCPU=0,atTail=0,atTailCPU=0;
   size_t png=0,cache=0,old=0,extra=0,cctx=0,hashed=0,input=0,decoded=0,dctx=0;
   int reads=0;
-  bool disk=false,tail=false,warned=false,checked=false;
+  bool disk=false,tail=false,warned=false,checked=false,firstWasFinal=false;
   void pause() {
     if (disk) return;
     disk=true;
@@ -243,11 +243,21 @@ class Store {
       return;
     }
     bool last=consumed==f.size();
+    // Stable: one immutable span, same address, size and position
+    // across all output drains until zstd acknowledges the frame end.
+    if (done) {
+      require(part.size()==f.size());
+      zcheck(ZSTD_CCtx_setParameter(ctx.get(),ZSTD_c_stableInBuffer,1));
+    }
     ZSTD_inBuffer in{part.data(),part.size(),0};
     do {
       ZSTD_outBuffer dest{buf.data(),buf.size(),0};
       auto n=ZSTD_compressStream2(ctx.get(),&dest,&in,last?ZSTD_e_end:ZSTD_e_continue);
       zcheck(n);
+      if (done && n==0 && in.pos==in.size) {
+        c.firstWasFinal=!c.disk;
+        done->reset();
+      }
       body(dest.pos);
       if (c.warned || (in.pos==in.size && (!last || !n))) break;
     } while (true);
@@ -272,7 +282,7 @@ static void candidate(const Truth& t,Path route,bool late,Fault fault,Cost& c) {
     c.copied=raw;
   }
   auto second=late && route!=Replay?src:std::shared_ptr<Owned>{};
-  auto writer=route==Shared || route==Detached || route==Early?src:std::shared_ptr<Owned>{};
+  auto writer=route==Shared || route==Detached || route==Early || route==Stable?src:std::shared_ptr<Owned>{};
   Temp png("p.tmp",c.png),cache("z.tmp",c.cache);
   Digest seal;
   {
@@ -290,9 +300,11 @@ static void candidate(const Truth& t,Path route,bool late,Fault fault,Cost& c) {
   }
   src.reset(); // release PNG reader; only independent owners remain
   if (writer) {
-    Store delayed(f,cache,c,fault,false);
-    delayed.append(Data(writer->v).first(raw),route==Early?&writer:nullptr);
-    delayed.end();
+    {
+      Store delayed(f,cache,c,fault,route==Stable);
+      delayed.append(Data(writer->v).first(raw),route==Early || route==Stable?&writer:nullptr);
+      delayed.end();
+    } // even an interrupted stable-input session is over before releasing the source
     writer.reset(); // delayed write/close over
   } else if (route==Replay) {
     c.hashed+=c.png;
