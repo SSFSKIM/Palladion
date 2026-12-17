@@ -859,9 +859,12 @@ class PresenceMixin:
             change since. None where a change of a node is unordered against the probe."""
             since = added_by.get(id(h))
             for n in nodes:
-                latest, unordered = at(n, probe)
+                _, unordered = at(n, probe)
                 if unordered:
                     return None
+                # the node's own latest changes before the probe (other asks' probes left out)
+                before = [e for e in real.get(id(n), ()) if self._instant_order(e, probe) < 0]
+                latest = [e for e in before if not any(f is not e and self._instant_order(e, f) < 0 for f in before)]
                 if since is not None and all(self._instant_order(e, ("in", since, "start", 0)) < 0 for e in latest):
                     continue
                 if not latest:
