@@ -170,8 +170,8 @@ def square_probe(o) -> list:
 
 # -- consumption: one row per class ----------------------------------------------------------
 
-def _follower(scene):
-    sq = manim.Square(0.5)
+def _follower(scene, shape=None):
+    sq = manim.Square(0.5) if shape is None else shape()
     sq.set_fill(manim.WHITE, opacity=0.8)
     sq.set_stroke(opacity=0.8)
     dot = manim.Dot(LEFT * 2)
@@ -206,7 +206,10 @@ CLASSES = {
     "Add": lambda sq: manim.Add(sq),
     "Transform": lambda sq: manim.Transform(sq, manim.Circle(radius=0.3).shift(RIGHT)),
     "ReplacementTransform": lambda sq: manim.ReplacementTransform(sq, manim.Circle(radius=0.3).shift(RIGHT)),
-    "TransformFromCopy": lambda sq: manim.TransformFromCopy(sq, manim.Circle(radius=0.3).shift(RIGHT)),
+    # the square as the target, which Manim's TransformFromCopy animates (transform.py:310: `Transform(target,
+    # source)`), from a copy of the circle: the square given as the source is copied and not drawn, so its own
+    # follow is all the square probe would read (`w_transform_from_copy_place` plays that form)
+    "TransformFromCopy": lambda sq: manim.TransformFromCopy(manim.Circle(radius=0.3).shift(RIGHT), sq),
     "ClockwiseTransform": lambda sq: manim.ClockwiseTransform(sq, manim.Circle(radius=0.3).shift(RIGHT)),
     "CounterclockwiseTransform": lambda sq: manim.CounterclockwiseTransform(sq, manim.Circle(radius=0.3).shift(RIGHT)),
     "GrowFromPoint": lambda sq: manim.GrowFromPoint(sq, LEFT),
@@ -222,7 +225,16 @@ CLASSES = {
     "ShowPassingFlash": lambda sq: manim.ShowPassingFlash(sq),
     "Unwrite": lambda sq: manim.Unwrite(sq),
     "FocusOn": lambda sq: manim.FocusOn(sq),
+    # the classes the model has a row for that were left without a CE row (V10's dry run)
+    "GrowArrow": lambda sq: manim.GrowArrow(sq),
+    "CyclicReplace": lambda sq: manim.CyclicReplace(sq, manim.Circle(radius=0.3).shift(RIGHT)),
+    "Swap": lambda sq: manim.Swap(sq, manim.Circle(radius=0.3).shift(RIGHT)),
+    # (ShowIncreasingSubsets and ShowSubmobjectsOneByOne have none: a square has no members for them to show,
+    # and over a group whose member follows its opacity the release runs that follow over the subsets' opacity,
+    # `w_increasing_subsets_paint`, `w_one_by_one_paint`, which this build does not)
 }
+# the object a class's row plays on where a square is not one it takes
+SHAPES = {"GrowArrow": lambda: manim.Arrow(LEFT * 0.5, RIGHT * 0.5, buff=0)}
 
 
 def consumption(name: str, make) -> dict:
@@ -230,13 +242,19 @@ def consumption(name: str, make) -> dict:
 
     # whether its begin leaves the square it is given suspended (`Animation.begin` does where its
     # `suspend_mobject_updating` says so; `Add`'s begin does nothing, `FocusOn` plays a Dot of its own)
-    given = manim.Square()
+    shape = SHAPES.get(name)
+    given = manim.Square() if shape is None else shape()
     given.add_updater(lambda m: None)
-    prepare_animation(make(given)).begin()
-    out = {"class": name, "suspends": bool(given.updating_suspended)}
+    anim = prepare_animation(make(given))
+    # the keywords of Manim's `Animation` the row is made with (`animation/copies.py` `PROVED`)
+    params = {"rate_func": anim.rate_func.__name__, "lag_ratio": float(anim.lag_ratio),
+              **{k: bool(getattr(anim, k)) for k in ("reverse_rate_function", "suspend_mobject_updating", "remover",
+                                                     "introducer")}}
+    anim.begin()
+    out = {"class": name, "params": params, "suspends": bool(given.updating_suspended)}
     for how in ("live", "held"):
         def setup(scene):
-            o = _follower(scene)
+            o = _follower(scene, shape)
             scene.add(o["dot"], o["t"])
             if name != "FadeIn":
                 scene.add(o["sq"])
@@ -636,6 +654,23 @@ class _MyFade(manim.FadeOut):
     """An author's subclass of FadeOut that changes nothing."""
 
 
+class _BackwardsFade(manim.FadeOut):
+    """An author's subclass of FadeOut whose rate function defaults to 1 - t."""
+
+    def __init__(self, mobject, rate_func=lambda t: 1 - t, **kwargs):
+        super().__init__(mobject, rate_func=rate_func, **kwargs)
+
+
+def _second_follows(scene):
+    """Two squares in a group, the second (`b`) following a constant opacity."""
+    a = manim.Square(0.5).move_to(LEFT)
+    b = manim.Square(0.5).move_to(RIGHT)
+    b.add_updater(lambda m: m.set_opacity(0.8), call_updater=True)
+    g = manim.VGroup(a, b)
+    scene.add(g)
+    return {"a": a, "b": b, "g": g}
+
+
 def _constant_opacity(scene):
     return _opacity_follower(scene, 0.8)
 
@@ -702,6 +737,14 @@ FAIL_CLOSED = {
     # a FadeOut of one frame, reversed, of a constant opacity follower: its first frame is at progress 1
     "x_one_frame_reversed_fadeout": (_constant_opacity, lambda o: [(None, lambda: [manim.FadeOut(
         o["sq"], run_time=1 / FPS, reverse_rate_function=True)], None)], ["sq"], "sq"),
+    # a one-frame play of an author's FadeOut whose rate function defaults to 1 - t, on a constant opacity
+    # follower: its first frame is at progress 1
+    "x_one_frame_backwards_subclass": (_constant_opacity, lambda o: [(None, lambda: [_BackwardsFade(
+        o["sq"], run_time=1 / FPS)], None)], ["sq"], "sq"),
+    # a one-frame FadeOut of a group at a negative lag ratio, its second member following a constant opacity:
+    # that member's first frame is past its start
+    "x_one_frame_negative_lag_fadeout": (_second_follows, lambda o: [(None, lambda: [manim.FadeOut(
+        o["g"], lag_ratio=-0.5, run_time=1 / FPS)], None)], ["b"], "b"),
     # the group member's stepped fill, the callback added on the timeline (no call at the line)
     "x_group_member_added_stepped_fill": (_plain_square, lambda o: [(lambda: o["sq"].add_updater(
         lambda m: m.set_fill(opacity=0.8)), lambda: [manim.AnimationGroup(o["sq"].animate.set_fill(opacity=0))],
@@ -765,6 +808,161 @@ MODEL_ROWS = {
     "z_constant_overwritten_after_clear": (_overwritten_after_clear, lambda o: [(None, lambda: [manim.Wait(0.5)],
                                                                                  None)], ["sq"], "sq"),
 }
+
+# Per class with arguments, one where an argument other than its default writes the channel the
+# follower's updater writes (`animation/copies.py` `SAME_CHANNEL`): a still dot's place follower
+# (`_mover`), or a constant colour follower (`_constant_colour`), under one play.
+def _constant_colour_arrow(scene):
+    sq = manim.Arrow(LEFT * 0.5, RIGHT * 0.5, buff=0)
+    sq.always.set_color(RED)
+    scene.add(sq)
+    return {"sq": sq}
+
+
+def _one(make):
+    return lambda o: [(None, lambda: [make(o["sq"])], None)]
+
+
+_TARGET = lambda: manim.Circle(radius=0.3).shift(UP)  # noqa: E731
+SAME_CHANNEL = {name: (setup, _one(make), ["sq"], "sq") for name, (setup, make) in {
+    "w_animate_shift_place": (_mover, lambda sq: sq.animate.shift(UP)),
+    "w_indicate_colour": (_constant_colour, lambda sq: manim.Indicate(sq, color=BLUE)),
+    "w_rotate_place": (_mover, lambda sq: manim.Rotate(sq, angle=PI, about_point=RIGHT)),
+    "w_fadein_shift_place": (_mover, lambda sq: manim.FadeIn(sq, shift=UP)),
+    "w_fadeout_shift_place": (_mover, lambda sq: manim.FadeOut(sq, shift=UP)),
+    "w_grow_from_center_colour": (_constant_colour, lambda sq: manim.GrowFromCenter(sq, point_color=BLUE)),
+    "w_write_colour": (_constant_colour, lambda sq: manim.Write(sq, stroke_color=BLUE)),
+    "w_unwrite_colour": (_constant_colour, lambda sq: manim.Unwrite(sq, stroke_color=BLUE)),
+    "w_draw_border_colour": (_constant_colour, lambda sq: manim.DrawBorderThenFill(sq, stroke_color=BLUE)),
+    "w_homotopy_place": (_mover, lambda sq: manim.Homotopy(lambda x, y, z, t: (x, y + 0.5 * t, z), sq)),
+    "w_apply_wave_place": (_mover, lambda sq: manim.ApplyWave(sq, amplitude=0.5)),
+    "w_wiggle_place": (_mover, lambda sq: manim.Wiggle(sq, scale_value=2)),
+    "w_pointwise_place": (_mover, lambda sq: manim.ApplyPointwiseFunction(lambda p: p + UP, sq)),
+    "w_fade_to_colour": (_constant_colour, lambda sq: manim.FadeToColor(sq, BLUE)),
+    "w_scale_in_place": (_mover, lambda sq: manim.ScaleInPlace(sq, 2)),
+    "w_move_along_path_place": (_mover, lambda sq: manim.MoveAlongPath(sq, manim.Line(DOWN, UP))),
+    "w_transform_place": (_mover, lambda sq: manim.Transform(sq, _TARGET(), path_arc=PI / 2)),
+    "w_replacement_transform_place": (_mover, lambda sq: manim.ReplacementTransform(sq, _TARGET(), path_arc=PI / 2)),
+    "w_transform_from_copy_place": (_mover, lambda sq: manim.TransformFromCopy(sq, _TARGET(), path_arc=PI / 2)),
+    "w_clockwise_transform_place": (_mover, lambda sq: manim.ClockwiseTransform(sq, _TARGET())),
+    "w_counterclockwise_transform_place": (_mover, lambda sq: manim.CounterclockwiseTransform(sq, _TARGET())),
+    "w_grow_from_point_place": (_mover, lambda sq: manim.GrowFromPoint(sq, RIGHT)),
+    "w_grow_from_edge_place": (_mover, lambda sq: manim.GrowFromEdge(sq, UP)),
+    "w_spin_in_place": (_mover, lambda sq: manim.SpinInFromNothing(sq, angle=PI)),
+    "w_complex_function_place": (_mover, lambda sq: manim.ApplyComplexFunction(lambda z: z + 1, sq)),
+    "w_complex_homotopy_place": (_mover, lambda sq: manim.ComplexHomotopy(lambda z, t: z + 0.4j * t, sq)),
+    "w_phase_flow_place": (_mover, lambda sq: manim.PhaseFlow(lambda p: np.array([0.0, 1.0, 0.0]), sq)),
+    "w_passing_flash_place": (_mover, lambda sq: manim.ShowPassingFlash(sq, time_width=0.5)),
+    "w_grow_arrow_colour": (_constant_colour_arrow, lambda sq: manim.GrowArrow(sq, point_color=BLUE)),
+    "w_cyclic_replace_place": (_mover, lambda sq: manim.CyclicReplace(sq, _TARGET(), path_arc=PI)),
+    "w_swap_place": (_mover, lambda sq: manim.Swap(sq, _TARGET(), path_arc=PI)),
+}.items()}
+# the subsets shown (their `int_func` counts them, set as each member's opacity) beside a member following a
+# constant opacity: no row places either class
+SAME_CHANNEL.update({name: (_second_follows, lambda o, cls=cls, f=f: [(None, lambda: [cls(o["g"], int_func=f)], None)],
+                            ["b"], "b")
+                     for name, cls, f in (("w_increasing_subsets_paint", manim.ShowIncreasingSubsets, np.ceil),
+                                          ("w_one_by_one_paint", manim.ShowSubmobjectsOneByOne, np.floor))})
+
+
+# Per placed class whose row suspends, its row's play told not to suspend (`suspend_mobject_updating=False`)
+# over a still follower: the square's place follows a still dot and its opacity is a constant 0.8, so its own
+# updaters run each frame on it after the play's step (`animation/copies.py` `NON_SUSPENDING`)
+def _still_follower(shape=None, added=True, paint=True, stepped=False):
+    """`paint`: the opacity follow beside the place's; `stepped`: the place followed by an add_updater
+    callback, not `.always`."""
+    def setup(scene):
+        sq = manim.Square(0.5) if shape is None else shape()
+        sq.set_fill(manim.WHITE, opacity=0.8)
+        dot = manim.Dot(LEFT * 2)
+        if stepped:
+            sq.add_updater(lambda m: m.move_to(dot), call_updater=True)
+        else:
+            sq.always.move_to(dot)
+        if paint:
+            sq.add_updater(lambda m: m.set_opacity(0.8), call_updater=True)
+        scene.add(dot, *([sq] if added else []))
+        return {"sq": sq, "dot": dot}
+    return setup
+
+
+def _not_suspending(make):
+    def plays(o):
+        def anims():
+            from manim.animation.animation import prepare_animation
+
+            anim = prepare_animation(make(o["sq"]))  # `.animate`'s builder made into its play first
+            anim.suspend_mobject_updating = False
+            return [anim]
+        return [(None, anims, None)]
+    return plays
+
+
+def _non_suspending_rows() -> dict:
+    out = {}
+    for name, make in CLASSES.items():
+        if name in ("MoveAlongPath", "PhaseFlow", "Add"):  # rows made not suspending already
+            continue
+        out[f"s_{name}"] = (_still_follower(SHAPES.get(name), added=name != "FadeIn"), _not_suspending(make), ["sq"],
+                            "sq")
+    return out
+
+
+NON_SUSPENDING = _non_suspending_rows()
+# the same plays over a follower of the still dot's place alone, sharing no channel with what most of them
+# write (`s2_<class>`), and, for the forms the release tests write, a place followed by an add_updater callback
+# (`s3_<class>`)
+_PLACE_ONLY = ("_MethodAnimation", "Indicate", "Rotate", "FadeIn", "FadeOut", "GrowFromCenter", "Write", "Unwrite",
+               "DrawBorderThenFill", "Homotopy", "ApplyWave", "Wiggle", "Rotating", "ApplyPointwiseFunction",
+               "ApplyMatrix", "FadeToColor", "ScaleInPlace", "GrowFromPoint", "GrowFromEdge", "SpinInFromNothing",
+               "ApplyComplexFunction", "ComplexHomotopy", "GrowArrow", "ShrinkToCenter")
+NON_SUSPENDING.update({f"s2_{name}": (_still_follower(SHAPES.get(name), added=name != "FadeIn", paint=False),
+                                      _not_suspending(CLASSES[name]), ["sq"], "sq") for name in _PLACE_ONLY})
+# `.animate` with a method that writes paint alone (its methods are its arguments), so it too shares no channel
+# with the place follow
+NON_SUSPENDING["s2__MethodAnimation"] = (_still_follower(paint=False), _not_suspending(
+    lambda sq: sq.animate.set_color(RED)), ["sq"], "sq")
+NON_SUSPENDING.update({f"s3_{name}": (_still_follower(added=name != "FadeIn", paint=False, stepped=True),
+                                      _not_suspending(CLASSES[name]), ["sq"], "sq")
+                       for name in ("_MethodAnimation", "FadeIn", "FadeOut")})
+
+
+# Per placed class not linear already, its row's play at `rate_func=linear` over a follower of a still dot's
+# place (`l_<class>`), and told not to suspend besides for the classes admitted so (`l2_<class>`); `.animate`
+# with a paint method (`animation/copies.py` `LINEAR`)
+def _at_linear(make, suspends=True):
+    def plays(o):
+        def anims():
+            from manim.animation.animation import prepare_animation
+
+            anim = prepare_animation(make(o["sq"]))
+            anim.rate_func = manim.linear
+            if not suspends:
+                anim.suspend_mobject_updating = False
+            return [anim]
+        return [(None, anims, None)]
+    return plays
+
+
+def _linear_rows() -> dict:
+    out = {}
+    for name, make in CLASSES.items():
+        if name in ("Write", "Unwrite", "Rotating", "PhaseFlow", "Add"):  # linear in their own rows; Add has no length
+            continue
+        make = (lambda sq: sq.animate.set_color(RED)) if name == "_MethodAnimation" else make
+        setup = _still_follower(SHAPES.get(name), added=name != "FadeIn", paint=False)
+        out[f"l_{name}"] = (setup, _at_linear(make), ["sq"], "sq")
+        if name in ("Animation", "CyclicReplace", "Swap", "FocusOn", "FadeIn", "FadeOut", "FadeToColor",
+                    "_MethodAnimation", "MoveAlongPath"):
+            out[f"l2_{name}"] = (setup, _at_linear(make, suspends=False), ["sq"], "sq")
+    return out
+
+
+LINEAR = _linear_rows()
+# FadeIn and FadeOut with no shift, which writes the followed place
+LINEAR.update({f"l3_{name}": (_still_follower(added=name != "FadeIn", paint=False), _at_linear(make), ["sq"], "sq")
+               for name, make in (("FadeIn", lambda sq: manim.FadeIn(sq)), ("FadeOut", lambda sq: manim.FadeOut(sq)))})
+
 
 # every frame of each play: the remedy's span split at the object's own play, and a constant
 # follow restored at the resume
@@ -842,7 +1040,8 @@ def main() -> None:
     namesake in the existing golden, every other entry kept as it is."""
     only = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--cases=")), None)
     if only:
-        named = {*CLASSES, *NARROWING, *CENSUS, *AFTER, *FAIL_CLOSED, *MODEL_ROWS, *REMEDY_ROWS}
+        named = {*CLASSES, *NARROWING, *CENSUS, *AFTER, *FAIL_CLOSED, *MODEL_ROWS, *SAME_CHANNEL, *NON_SUSPENDING,
+                 *LINEAR, *REMEDY_ROWS}
         if set(only) - named:
             sys.exit(f"no such case: {sorted(set(only) - named)}")
     with tempfile.TemporaryDirectory() as media:
@@ -851,7 +1050,8 @@ def main() -> None:
         cases = [] if only else [{"case": name, "mid": run(*spec)} for name, spec in CASES.items()]
         cases += [] if only else [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
         for table, own, every in ((NARROWING, False, False), (CENSUS, True, False), (AFTER, True, True),
-                                  (FAIL_CLOSED, True, False), (MODEL_ROWS, True, False), (REMEDY_ROWS, True, True)):
+                                  (FAIL_CLOSED, True, False), (MODEL_ROWS, True, False), (SAME_CHANNEL, True, False),
+                                  (NON_SUSPENDING, True, False), (LINEAR, True, False), (REMEDY_ROWS, True, True)):
             if only:
                 table = {k: v for k, v in table.items() if k in only}
             cases += [{"case": name, "watch": watch,
