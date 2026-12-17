@@ -1,20 +1,12 @@
 // Private CPU proof of a rolling support book. Packet counts are a model.
 #include "worker/study.h"
+#include "worker/hint.h"
 #include <iostream>
 #include <numeric>
 
 namespace palladion::direct_rows {
 namespace {
 constexpr unsigned cut=6, grid=225, cap=46;
-// Only the experimental colour comparator may match a replacement
-// entity. Keep the ordinary ConsumerBook as a distinct type and domain.
-struct ColourOnly : Consumer {
-  using Consumer::Consumer;
-  ir::Hash block(unsigned start, unsigned stride, Charges& c) const {
-    return records<false>(start,stride,c);
-  }
-};
-
 template<class Reader>
 void scan(const char* path, unsigned lag, bool choose=false) {
   using Book = std::unique_ptr<BasicBook<Reader>>;
@@ -35,38 +27,10 @@ void scan(const char* path, unsigned lag, bool choose=false) {
   for (unsigned base=0;base<count;base+=cut) {
     const unsigned dst=base%lag, at=dst/cut;
     auto first=src.describe(base);
-    unsigned distance=base>=lag?lag:0;
-    unsigned comparisons=0,dominated=0;
-    uint64_t inspected=0,encodedBytes=0;
-    std::vector<ir::Hash> signature;
-    if (choose) {
-      // The hint can only select which proof to try, never certify a hit.
-      // No knowledge of the shot, expected period or future phases.
-      Reader reader(*first);
-      Charges probe;
-      if (reader.valid()) {
-        for (unsigned j=0;j<std::min(reader.size(),16u);++j)
-          signature.push_back(reader.block(j,1,probe));
-      }
-      inspected=reader.inspected;
-      encodedBytes=reader.bytes;
-      unsigned best=0;
-      for (unsigned d=cut;d<=std::min(base,lag);d+=cut) {
-        const auto& old=signatures[(base-d)%lag/cut];
-        unsigned score=0;
-        for (size_t j=0;j<std::min(signature.size(),old.size());++j) {
-          ++comparisons;
-          score+=old[j]==signature[j];
-        }
-        // A prefix can only tie or lose to the newer hint from now on.
-        // This does not prevent it from supplying the current part.
-        if (score==old.size()) dominated|=1u<<(d/cut-1);
-        if (d==cut || score>best) {
-          distance=d;
-          best=score;
-        }
-      }
-    }
+    OpeningHint hint;
+    if (choose) hint.choose(Reader(*first),base/cut,signatures);
+    const unsigned distance=choose ? hint.back*cut : base>=lag ? lag : 0;
+    auto& signature=hint.signature;
     const auto from=(base-distance)%lag;
     const auto& prior=books[from/cut];
     if (distance) require(prior && starts[from/cut]==base-distance,"stale ring slot");
@@ -145,10 +109,10 @@ void scan(const char* path, unsigned lag, bool choose=false) {
                 << ',' << control.stats.segments << ',' << segments << ',' << cost.gathered
                 << ',' << cost.groups << ',' << cost.points << ',' << cost.seed_points << ',' << next->used() << ',' << order.ids.size() << ',' << shape
                 << ',' << (choose?"prefix":"fixed") << ',' << distance
-                << ',' << (k?0:signature.size()) << ',' << (k?0:comparisons)
-                << ',' << (k?0:inspected) << ',' << (k?0:encodedBytes)
+                << ',' << (k?0:signature.size()) << ',' << (k?0:hint.comparisons)
+                << ',' << (k?0:hint.inspected) << ',' << (k?0:hint.encoded_bytes)
                 << ',' << (std::is_same_v<Reader,ColourOnly>?"colour":"entity")
-                << ',' << (distance?donor[k].hex():"-") << ',' << (k?0:dominated) << ',';
+                << ',' << (distance?donor[k].hex():"-") << ',' << (k?0:hint.dominated) << ',';
       if (!k) for (size_t i=0;i<signature.size();++i)
         std::cout << (i?":":"") << signature[i].hex();
       std::cout << '\n';
