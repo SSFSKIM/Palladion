@@ -18,7 +18,9 @@ import numpy as np
 import pytest
 
 from palladion import DecimalNumber, FadeIn, Flex, Indicate, MathTex, Rectangle, Text, Write
+from palladion.animation import Add
 from palladion.core.properties import P
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.embed import InWorld
 from palladion.mobject.typeset import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
@@ -236,10 +238,16 @@ def test_a_whole_on_the_timeline_with_its_part_is_settled_once(provider, part_fi
     """The whole's hand-over runs for it and again for its part: the second does nothing
     (no second centring, no drift), in either order of the two on the timeline."""
     want = _still(eq, contained=contained)
+    if part_first:  # Manim's play puts the part, not on screen, on screen: refused unless Add(whole[0]) says so
+        whole, _ = _placed(eq, contained=contained)
+        s = Scene(fps=30)
+        s.timeline = Sequential(Indicate(whole[0]), FadeIn(whole), Wait(0.5))
+        with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+            s.to_wire()
     whole, _ = _placed(eq, contained=contained)
-    plays = [FadeIn(whole), Indicate(whole[0])]
+    plays = [Add(whole[0]), Indicate(whole[0]), FadeIn(whole)] if part_first else [FadeIn(whole), Indicate(whole[0])]
     s = Scene(fps=30)
-    s.timeline = Sequential(*(plays[::-1] if part_first else plays), Wait(0.5))
+    s.timeline = Sequential(*plays, Wait(0.5))
     s.to_wire()
     assert np.allclose(_t(whole), want, atol=1e-12), (_t(whole), want)
     s.to_wire()  # a second compile hands over again

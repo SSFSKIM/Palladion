@@ -127,8 +127,6 @@ def test_the_ratchet_holds_on_the_windows_route_with_every_case_built(windows_ro
     listed, cases = LD.listed(windows=True), LD.cases()
     assert not any(n in listed for n in RANK_UNSETTLED_ON_WINDOWS), {n: listed.get(n) for n in RANK_UNSETTLED_ON_WINDOWS}
     on_tree = {n: LD.reading(cases[n], build, TREE) for n in RANK_UNSETTLED_ON_WINDOWS}
-    # own0108's tree refuses it first, by name (PLAY_READD_UNKNOWN: a play of x0 after a FadeTransform,
-    # not x0's own removal, took it off), where the engine rejected its wire before
-    assert on_tree == {"own0063": {"rejected": True}, "own0108": {"refused": "DiagnosticError"}}, on_tree
+    assert all(r == {"rejected": True} for r in on_tree.values()), on_tree
     wrong = _ratchet(build)
     assert not wrong, f"{len(wrong)} cases moved (rewrite the list with the change that moved them): {wrong[:10]}"

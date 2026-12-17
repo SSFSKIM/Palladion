@@ -189,7 +189,7 @@ def test_the_trees_presence_refuses_what_it_cannot_follow(name) -> None:
     removal is refused by name, never drawn without it (they lost the Star before `_readds`)."""
     with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN") as e:
         _scene(name, "exact", stop=True).to_wire()
-    why = "is not on screen before the play" if name.startswith("rm_") else "as its own subject"
+    why = "is not on screen before the play" if name.startswith("rm_") else "not by a play that removed"
     assert why in str(e.value)
 
 
@@ -214,15 +214,19 @@ def test_the_remedy_named_draws_what_the_release_draws(pld_ir) -> None:
     assert not _differs(_shown(pld_ir, s), _ce("cp_indicate"))
 
 
-def _tree(*items, add=None, given=None, tail=()):
-    """A scene drawn by the tree's presence throughout (`listpresence.TREE`), its wire."""
-    from palladion.timeline.listpresence import TREE
-
+def _stopped(*items, add=(), arm=None):
+    """The scene's wire on the default compile with a trailing play under one frame, so the model
+    stops and the tree draws it throughout (the tree's own arm with `arm`: main's reference)."""
     s = TL.Scene(fps=30)
+    z = P.Dot(key="Z").set_opacity(0)
+    s.add(*add, z)
+    s.timeline = TL.Sequential(*items, P.Indicate(z, run_time=0.01))
+    return s._to_wire(arm) if arm is not None else s.to_wire()
+
+
+def _tree(*items, add=None, given=None, tail=()):
     x1, x0, x3, g0 = given or _g()
-    s.add(*(add if add is not None else (g0,)))
-    s.timeline = TL.Sequential(*items, *tail)
-    return s._to_wire(TREE)
+    return _stopped(*items, *tail, add=add if add is not None else (g0,))
 
 
 @pytest.mark.parametrize("form, why", [
@@ -230,7 +234,7 @@ def _tree(*items, add=None, given=None, tail=()):
     ("fade_transform", "a FadeTransform's source beside a copy of its target"),
     ("replacement", "the replacement of"),
     ("later", "is not on screen before the play"),
-    ("unordered", "which the tree does not order against"),
+    ("unordered", "the timeline leaves open"),
 ])
 def test_each_case_the_tree_cannot_follow_is_refused_and_its_remedy_builds(form, why) -> None:
     x1, x0, x3, g0 = given = _g()
@@ -255,7 +259,7 @@ def test_each_case_the_tree_cannot_follow_is_refused_and_its_remedy_builds(form,
         "unordered": ([TL.Parallel(P.FadeOut(g0), P.FadeIn(x0))], P.Indicate(g0), g0, None),
     }[form]
     _tree(*lead, Add(subject), play, add=add, given=given)  # the fix the refusal names builds
-    assert "Fix: Write Add(x) for the subject" in str(e.value)
+    assert "Fix: Put Add(x), for the subject this message names, before the play" in str(e.value)
 
 
 def test_a_member_a_container_releases_is_refused_when_played_after() -> None:
@@ -263,15 +267,11 @@ def test_a_member_a_container_releases_is_refused_when_played_after() -> None:
     a later play of the member is refused (C3's cut); the container's own play adds nothing of it."""
     from palladion.layout import Flex
     from palladion.layout.tests.test_vocabulary import rect
-    from palladion.timeline.listpresence import TREE
 
     a, b = rect(key="a"), rect(key="b")
     row = Flex(a, b, gap=0.3, key="row")
-    s = TL.Scene(fps=30)
-    s.add(row)
-    s.timeline = TL.Sequential(row.animate.remove(b), b.animate.shift(P.RIGHT))
     with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
-        s._to_wire(TREE)
+        _stopped(row.animate.remove(b), b.animate.shift(P.RIGHT), add=(row,))
 
 
 def test_a_container_played_beside_its_own_release_builds() -> None:
@@ -286,16 +286,12 @@ def test_a_container_played_beside_its_own_release_builds() -> None:
         for play in (lambda row: TL.Animation(row), lambda row: P.Indicate(row)):
             a, b = rect(key="a"), rect(key="b")
             row = Flex(a, b, gap=0.3, key="row")
-            s = TL.Scene(fps=30)
-            s.add(row)
-            s.timeline = TL.Sequential(TL.Parallel(row.animate.remove(b), play(row)), TL.Wait(1))
-            s._to_wire(arm) if arm is not None else s.to_wire()
+            _stopped(TL.Parallel(row.animate.remove(b), play(row)), TL.Wait(1), add=(row,), arm=arm)
 
 
 @pytest.mark.parametrize("form", ["fadeout", "add"])
 def test_repeated_plays_after_removals_cost_work_linear_in_their_number(monkeypatch, form) -> None:
     from palladion.timeline import compile as C
-    from palladion.timeline.listpresence import TREE
 
     calls = [0]
     before = C.Compiler._before
@@ -308,16 +304,69 @@ def test_repeated_plays_after_removals_cost_work_linear_in_their_number(monkeypa
 
     def work(n: int) -> int:
         x = P.Square(key="x")
-        s = TL.Scene(fps=30)
-        s.add(x)
         first = (lambda: P.FadeOut(x, run_time=1 / 30)) if form == "fadeout" else (lambda: Add(x))
-        s.timeline = TL.Sequential(*[first() if k % 2 == 0 else P.Indicate(x, run_time=1 / 30) for k in range(n)])
+        items = [first() if k % 2 == 0 else P.Indicate(x, run_time=1 / 30) for k in range(n)]
         calls[0] = 0
-        s._to_wire(TREE)
+        _stopped(*items, add=(x,))
         return calls[0]
 
     small, large = work(100), work(400)
     assert large <= 5 * small  # linear: 4x the plays, about 4x the questions (quadratic is 16x)
+
+
+def _verdicts(scene):
+    import palladion.timeline.presence as PR
+
+    got = {}
+    real = PR.PresenceMixin.presence
+
+    def presence(self):
+        got["v"] = self
+        real(self)
+
+    PR.PresenceMixin.presence = presence
+    try:
+        scene.to_wire()
+    finally:
+        PR.PresenceMixin.presence = real
+    return got["v"].model_verdicts
+
+
+def test_where_manim_raises_nothing_after_is_judged_and_what_comes_before_is() -> None:
+    """A play that raises in Manim (an animation group with no animations): the model stops
+    there as Manim does, no picture of Manim's exists past it, so a play after it is not refused;
+    a refusable play before it still is."""
+    x1, x0, x3, g0 = _g()
+    s = TL.Scene(fps=30)
+    s.add(g0)
+    s.timeline = TL.Sequential(P.AnimationGroup(run_time=1), P.FadeOut(x0), P.Indicate(g0))
+    assert _verdicts(s).raised
+    x1, x0, x3, g0 = _g()
+    s = TL.Scene(fps=30)
+    s.add(g0)
+    s.timeline = TL.Sequential(P.FadeOut(x0), P.Indicate(g0), P.AnimationGroup(run_time=1), TL.Wait(1))
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        s.to_wire()
+
+
+def test_the_trees_own_arm_is_mains_reference_and_never_builds() -> None:
+    """The tree's arm draws a scene the default refuses as main's tree does (the harnesses'
+    reference), and a build never compiles on it."""
+    from palladion.timeline.listpresence import TREE, TREE_ONLY
+
+    def scene():
+        x1, x0, x3, g0 = _g()
+        s = TL.Scene(fps=30)
+        s.add(g0)
+        s.timeline = TL.Sequential(P.FadeOut(x0), P.Indicate(g0), P.Indicate(x1, run_time=0.01))
+        return s
+
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        scene().to_wire()
+    for arm in (TREE, TREE_ONLY):
+        scene()._to_wire(arm)
+        with pytest.raises(ValueError, match="a build compiles on the model's arm"):
+            scene()._to_wire(arm, for_build=True)
 
 
 def test_uncreates_end_state_comes_back_degenerate(pld_ir) -> None:

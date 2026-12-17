@@ -23,6 +23,7 @@ import pytest
 
 import palladion as P
 from palladion import timeline as TL
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import listpresence as LP
 
 from . import arms as A
@@ -51,12 +52,17 @@ def _verdicts(case) -> LP.Verdicts:
     real = PR.PresenceMixin.presence
 
     def presence(self):
-        real(self)
-        got["v"] = self.model_verdicts
+        try:
+            real(self)
+        finally:
+            got["v"] = getattr(self, "model_verdicts", None)
 
     PR.PresenceMixin.presence = presence
     try:
         LD.scene_of(case).to_wire()
+    except DiagnosticError as e:  # the verdicts stand where the tree's presence refuses a later play by name
+        if e.code != "PLAY_READD_UNKNOWN":
+            raise
     finally:
         PR.PresenceMixin.presence = real
     return got["v"]
@@ -86,7 +92,13 @@ def _built() -> dict:
         except Exception:  # noqa: BLE001 (refused: on every arm, below)
             out[name] = None
             continue
-        out[name] = (tree, _wire(case, None), _wire(case, A.MODEL), _verdicts(case), _wire(case, A.TREE))
+        try:
+            default, model = _wire(case, None), _wire(case, A.MODEL)
+        except DiagnosticError as e:  # where the model stops, the tree's presence refuses what it cannot follow
+            if e.code != "PLAY_READD_UNKNOWN":  # (PLAY_READD_UNKNOWN): the model's arms refuse it, the tree's draws it
+                raise
+            default = model = None
+        out[name] = (tree, default, model, _verdicts(case), _wire(case, A.TREE))
     return out
 
 
@@ -103,7 +115,9 @@ def test_the_trees_arm_draws_every_case_as_the_tree_alone_does(built) -> None:
 def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
     stopped = {n: w for n, w in built.items() if w is not None and w[3].stop is not None}
     assert len(stopped) >= 20
-    assert [n for n, w in stopped.items() if w[1] != w[0]] == []
+    assert [n for n, w in stopped.items() if w[1] is not None and w[1] != w[0]] == []
+    refused = [n for n, w in built.items() if w is not None and w[1] is None]
+    assert refused and all(built[n][3].stop is not None for n in refused), refused  # only where the model stops
 
 
 def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(built) -> None:

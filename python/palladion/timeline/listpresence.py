@@ -189,6 +189,7 @@ class Verdicts:
     named: dict = field(default_factory=dict)
     finish: set = field(default_factory=set)
     reached: set = field(default_factory=set)
+    raised: bool = False  # the stop is where Manim raises (`scenelist.ManimRaises`): nothing after it is judged
 
 
 def verdicts(compiler, watch=None) -> Verdicts:
@@ -415,6 +416,7 @@ def _verdicts(compiler, watch=None) -> Verdicts:
             SL._apply(ev, sl, plans, fps)
         except (SL.ManimRaises, SL.Unmodelled) as e:
             out.stop, out.fact = f"the model stops: {e}", _stop_fact(e, ev)
+            out.raised = isinstance(e, SL.ManimRaises)
             return out
         out.reached |= _reached(ev, compiler)
         if ev.kind == "begin" and ev.play is plays:

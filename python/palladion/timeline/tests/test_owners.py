@@ -36,6 +36,7 @@ from palladion import (
 )
 from palladion import rate as R
 from palladion.animation import Add, ChangeSpeed, ShowSubmobjectsOneByOne, Unwrite
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.morph import ClockwiseTransform, CounterclockwiseTransform
 from palladion.mobject.typeset import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
@@ -649,19 +650,31 @@ def test_a_fade_of_several_owners_names_each_in_turn():
     make(call)[0].to_wire()
 
 
+def _readd_refused_unless(fix: bool, s) -> None:
+    """The fade of an owner whose part a replacement took off: the tree's presence refuses it
+    by name where the model stops (PLAY_READD_UNKNOWN, C3's fail-closed cut), and builds it
+    with the remedy the refusal names, `Add` of the owner before the fade."""
+    if fix:
+        s.to_wire()
+        return
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        s.to_wire()
+
+
 def test_a_replace_before_the_timeline_is_played_on_manims_list():
     """`s.replace(a, b)` before the timeline is applied to Manim's list as `add` left it
     (`eq` dissolved by `add(eq[1])`), not to the SDK's: the replacement of `eq[0]` finds it
     on the top level, so `eq` is not written into and its fade builds."""
     with using_measure_provider(FakeStructures()):
-        eq, t, a, b = MathTex("a", "+", "b"), Triangle(), Square(), Circle()
-        s = TL.Scene(fps=30)
-        s.add(eq)
-        s.add(eq[1])
-        s.add(a)
-        s.replace(a, b)
-        s.timeline = Sequential(ReplacementTransform(eq[0], t), FadeOut(eq))
-        s.to_wire()
+        for fix in (False, True):  # Manim's fade puts `eq` back with `eq[0]`: refused unless Add(eq) says so
+            eq, t, a, b = MathTex("a", "+", "b"), Triangle(), Square(), Circle()
+            s = TL.Scene(fps=30)
+            s.add(eq)
+            s.add(eq[1])
+            s.add(a)
+            s.replace(a, b)
+            s.timeline = Sequential(ReplacementTransform(eq[0], t), *([Add(eq)] if fix else []), FadeOut(eq))
+            _readd_refused_unless(fix, s)
 
 
 def test_the_foreground_list_is_manims():
@@ -669,13 +682,14 @@ def test_the_foreground_list_is_manims():
     and the next `add` breaks the scene list's `eq` apart, so the replacement of `eq[0]`
     writes on the top level and the fade of `eq` builds."""
     with using_measure_provider(FakeStructures()):
-        eq, t, a = MathTex("a", "+", "b"), Triangle(), Square()
-        s = TL.Scene(fps=30)
-        s.add_foreground_mobject(eq)
-        s.remove_foreground_mobjects(eq[1])
-        s.add(a)
-        s.timeline = Sequential(ReplacementTransform(eq[0], t), FadeOut(eq))
-        s.to_wire()
+        for fix in (False, True):  # Manim's fade puts `eq` back with `eq[0]`: refused unless Add(eq) says so
+            eq, t, a = MathTex("a", "+", "b"), Triangle(), Square()
+            s = TL.Scene(fps=30)
+            s.add_foreground_mobject(eq)
+            s.remove_foreground_mobjects(eq[1])
+            s.add(a)
+            s.timeline = Sequential(ReplacementTransform(eq[0], t), *([Add(eq)] if fix else []), FadeOut(eq))
+            _readd_refused_unless(fix, s)
 
 
 def test_a_timeline_that_writes_into_no_list_runs_no_model():
@@ -695,12 +709,13 @@ def test_a_part_added_on_its_own_dissolves_manims_equation():
     """`s.add(eq); s.add(eq[1])`: Manim's list holds the parts, not `eq`, so its replace
     of `eq[0]` writes into no member list of `eq` (the pinned Manim keeps `eq` as authored)."""
     with using_measure_provider(FakeStructures()):
-        eq, t = MathTex("a", "+", "b"), Triangle()
-        s = TL.Scene(fps=30)
-        s.add(eq)
-        s.add(eq[1])
-        s.timeline = Sequential(ReplacementTransform(eq[0], t), FadeOut(eq))
-        s.to_wire()
+        for fix in (False, True):  # Manim's fade puts `eq` back with `eq[0]`: refused unless Add(eq) says so
+            eq, t = MathTex("a", "+", "b"), Triangle()
+            s = TL.Scene(fps=30)
+            s.add(eq)
+            s.add(eq[1])
+            s.timeline = Sequential(ReplacementTransform(eq[0], t), *([Add(eq)] if fix else []), FadeOut(eq))
+            _readd_refused_unless(fix, s)
 
 
 def test_an_unordered_use_is_ordered_then_remedied_with_the_members_after_that_replacement(windows_route):
@@ -1291,7 +1306,7 @@ def test_a_neighbours_possible_stop_states_the_property_and_no_anchor(pld_ir, wi
         ft = FadeTransform(x2, t3)
         if not ordered:
             ft.at(tms.start)
-        both = Sequential(branch, ft) if ordered else Parallel(branch, ft)
+        both = Sequential(branch, *([Add(x2)] if ordered == "fixed" else []), ft) if ordered else Parallel(branch, ft)
         s.timeline = Sequential(TransformFromCopy(x0, x2), ReplacementTransform(x1, x0), both)
         return s, branch, ft
 
@@ -1303,7 +1318,9 @@ def test_a_neighbours_possible_stop_states_the_property_and_no_anchor(pld_ir, wi
            "order from the timeline's structure" in str(e.value)
     _facts_only(e.value)
     assert ".at" not in str(e.value)
-    _package(pld_ir, make(True)[0])
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):  # Manim's fade puts `x2`, which the
+        make(True)[0].to_wire()  # matching took off, back: refused unless Add(x2) says so (C3's cut)
+    _package(pld_ir, make("fixed")[0])
 
 
 def test_a_neighbour_stop_in_the_other_order_runs_its_chain_to_a_build(pld_ir, tmp_path):
@@ -2649,7 +2666,9 @@ def _plays_as_in_manim(case) -> bool:
         "raises" in a for a in case["after"])
 
 
-def _built_today(path: Path) -> bool:
+def _built_today(path: Path, refused: set | None = None) -> bool:
+    """Whether the script builds with the owners' table hidden; a refusal of the tree's re-add
+    (PLAY_READD_UNKNOWN) puts the script's path in `refused`."""
     import palladion.timeline.owners as owners
 
     real_table, real_refuse = owners.table, owners.refuse
@@ -2657,6 +2676,10 @@ def _built_today(path: Path) -> bool:
     try:
         runpy.run_path(str(path))["s"].to_wire()
         return True
+    except DiagnosticError as e:
+        if refused is not None and e.code == "PLAY_READD_UNKNOWN":
+            refused.add(path.stem)
+        return False
     except Exception:
         return False
     finally:
@@ -2697,7 +2720,7 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             script.ordered.add(label)
             met.append((label, e, ns))
             continue
-        except (NotImplementedError, ValueError, TypeError) as e:
+        except (NotImplementedError, ValueError, TypeError, DiagnosticError) as e:
             if not met:
                 raise
             return ns, met, e
@@ -3541,6 +3564,9 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
     timeline is the recorded one, and where the model reaches its end.)"""
     refused_scenes = remedies = judged = refused_fades = 0
     blocked: dict[str, Exception] = {}
+    readd: set[str] = set()  # refused by the tree's re-add (PLAY_READD_UNKNOWN, C3's cut) with the table hidden
+    # (the cut reads what the model decides: with the table hidden it refuses where the table's own refusals
+    # come first in the compile, so these scenes are judged as the others are)
     for case in [RECORD_CASES[n] for n in GENERATED] + MANIM["cases"]:
         name = case["name"]
         if not _writable(case):
@@ -3548,8 +3574,8 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
         script = Script(case)
         path = tmp_path / f"{name}.py"
         path.write_text(script.source()[0])
-        if not _built_today(path):
-            continue
+        if not _built_today(path, readd) and name not in readd:
+            continue  # (a refusal of the cut with the table hidden: the model's refusals, below, come first)
         _, met, other = _remedied(script, path, name)
         refused_scenes += bool(met)
         remedies += len(met)
@@ -3575,7 +3601,7 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
                 ns, met, other = _remedied(variant, vpath, f"{name}+FadeOut({group})")
                 if other is not None:
                     blocked[f"{name}+FadeOut({group})"] = other
-            except (NotImplementedError, ValueError, TypeError):
+            except (NotImplementedError, ValueError, TypeError, DiagnosticError):
                 continue  # refused elsewhere (not an owner's refusal): a fade the SDK does not build here
             judged += 1
             changed = [n for n in _family(case, group) if manim[n] != authored[n]]

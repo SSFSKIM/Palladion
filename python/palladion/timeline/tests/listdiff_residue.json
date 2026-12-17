@@ -606,9 +606,6 @@
  "own0269": {
   "refused": "NotImplementedError"
  },
- "own0274": {
-  "refused": "DiagnosticError"
- },
  "own0276": {
   "rejected": true
  },
@@ -1152,9 +1149,6 @@
  "own0803": {
   "refused": "NotImplementedError"
  },
- "own0810": {
-  "refused": "DiagnosticError"
- },
  "own0812": {
   "refused": "OwnerRefused"
  },
@@ -1214,9 +1208,6 @@
  },
  "own0863": {
   "rejected": true
- },
- "own0865": {
-  "refused": "DiagnosticError"
  },
  "own0868": {
   "refused": "ModelStopped"

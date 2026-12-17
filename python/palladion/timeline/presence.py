@@ -392,8 +392,10 @@ class PresenceMixin:
         model = self.model_verdicts
         model_draws = arm not in (None, listpresence.TREE_ONLY, listpresence.TREE) and model is not None \
             and model.stop is None
-        if not model_draws:  # the tree draws the scene: Manim's play adds back what its lists lost
-            self._readds(readds, changes_at, of, brings_on)
+        if arm is listpresence.MODEL and model is not None and model.stop is not None:
+            # the default compile falls back to the tree: Manim's play adds back what its lists lost (the
+            # tree's own arms stay main's reference, which the harnesses compare against)
+            self._readds(readds, changes_at, of, brings_on, model)
         changes_of: dict[int, list] = {}
         frames_of: dict[int, list] = {}  # top node id -> its members' introductions (for `on_screen_at` alone)
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
@@ -534,7 +536,7 @@ class PresenceMixin:
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
 
-    def _readds(self, readds: dict, changes_at, of, brings_on) -> None:
+    def _readds(self, readds: dict, changes_at, of, brings_on, model) -> None:
         """Manim's `Scene.add_mobjects_from_animations` (scene.py:523-533 of the pinned 0.20.1),
         on the tree's presence, where the tree draws the scene (C3's fail-closed cut): at a
         play's begin Manim adds back, with its family, each of the play's top-level animations'
@@ -566,7 +568,12 @@ class PresenceMixin:
         (`_on_screen`'s `detail`), each play's begin asked among them as an introduction there
         (which changes nothing where the node is on, and is the addition where it is
         re-added); the play's own interval holds what its members do, so nothing the play does
-        is before its begin. Release ordering is read for an actual addition only."""
+        is before its begin. Release ordering is read for an actual addition only.
+
+        Nothing is refused at or after where Manim raises (the list model's raise, or the
+        owners' table's, `scenelist.ManimRaises`): Manim's picture ends there, so a play the
+        tree proves to begin at or after the raise is not judged; one before it, or one the
+        tree does not order against it, is."""
         from palladion.core import Tracker
         from palladion.ir.diagnostics import DiagnosticError
         from palladion.mobject.animate import AnimationBuilder
@@ -575,7 +582,7 @@ class PresenceMixin:
         from palladion.narration.narration import Narration
 
         from .animation import Animation, manim_flags
-        from .scenelist import _no_play
+        from .scenelist import ManimRaises, _no_play
 
         root = played(self.root_item)
         plays: list = []
@@ -695,6 +702,23 @@ class PresenceMixin:
         def where(item) -> str:
             return f"{type(item).__name__} at {item.site[0]}:{item.site[1]}"
 
+        raised = getattr(self.__dict__.get("_owners"), "stopped", None)  # the owners' table's raise, if any
+        ev = getattr(raised, "event", None) if isinstance(raised, ManimRaises) else None
+        raise_at = getattr(getattr(ev, "play", None), "item", None)
+        raise_edge = "end" if getattr(ev, "kind", None) == "end" else "start"
+
+        def past_raise(a, play) -> bool:
+            """Whether the play begins at or after where Manim raises: past the list model's raise,
+            or proved by the tree at or after the owners' table's (unordered: judged)."""
+            if model.raised and (id(a), "begin") not in model.reached and (id(play), "begin") not in model.reached:
+                return True
+            if raise_at is None or id(raise_at) not in self.intervals:
+                return False
+            if (play is raise_at and raise_edge == "start") or \
+                    self._instant_order(("in", play, "start", 0), ("out", raise_at, raise_edge, 0)) == 1:
+                return True
+            return self._instant_of(play, "start") == self._instant_of(raise_at, raise_edge)
+
         for a, play, probe, plain, hs in asks:
             for h in hs:
                 tops = self._nodes_at(a, h)
@@ -706,15 +730,15 @@ class PresenceMixin:
                 subject = _name(tops[0]) if len(tops) == 1 else \
                     f"{type(h).__name__}({', '.join(_name(t) for t in tops)})"
                 lead = (f"{where(a)} plays {subject}, which may be off screen when its play starts: Manim's play "
-                        "adds a subject its lists do not hold back on screen with its family, and this build draws "
-                        "that only for a play of one object of its own taken off by an earlier play's removal of "
-                        "that same object (FadeOut(x), Uncreate(x), ...).")
+                        "puts a subject that is not on screen back on screen with its family, and this build draws "
+                        "that only where the subject is one object taken off by an earlier play that removed that "
+                        "same object (FadeOut(x), Uncreate(x), ...).")
                 why = None
                 if not plain:
                     what = ("an animation group's members" if isinstance(a, AnimationGroup) else
                             "a FadeTransform's source beside a copy of its target" if isinstance(a, FadeTransform)
                             else "several objects")
-                    why = f" Its Manim subject is {what}, so the build cannot tell what Manim brings back."
+                    why = f" The play's subject in Manim is {what}, so the build cannot tell what Manim brings back."
                 for n in off if why is None else ():
                     latest, unordered = at(n, probe)
                     mixed = [e for e in latest if e[0] == "out"] if any(e[0] == "in" for e in latest) else []
@@ -723,9 +747,9 @@ class PresenceMixin:
                         against = "the play's start" if unordered else \
                             next(where(source.get(id(e), (e[1],))[0]) for e in latest if e[0] == "in") + \
                             ", which brings it on"
-                        why = (f" {_name(n)} is taken off by {where(r)}, which the tree does not order against "
-                               f"{against} (a length the solver sets, such as a layout pose's, leaves the order "
-                               "open), so the build cannot tell whether it is on screen there.")
+                        why = (f" {_name(n)} is taken off by {where(r)}, whose order against {against} the "
+                               "timeline leaves open (a length the solver sets, such as a layout pose's, can put "
+                               "either first), so the build cannot tell whether it is on screen there.")
                         break
                     if not latest:
                         why = (f" {_name(n)} is not on screen before the play (it comes on later, or a scene.remove "
@@ -739,11 +763,13 @@ class PresenceMixin:
                             took = _name(took[0]) if len(took) == 1 else type(rh).__name__
                             how = f"the replacement of {took} by {where(r)}" if swap else \
                                 f"{where(r)}, which takes off {took}"
-                            why = (f" {_name(n)} is off by {how}, not by a removal of {subject} itself as its "
-                                   "own subject, so the build cannot tell whether Manim brings it back.")
+                            why = (f" {_name(n)} was taken off by {how}, not by a play that removed {subject} "
+                                   "itself, so the build cannot tell whether Manim brings it back.")
                             break
                     if why is not None:
                         break
+                if why is not None and past_raise(a, play):
+                    continue  # at or after where Manim raises: no picture of Manim's to differ from
                 if why is not None:
                     raise DiagnosticError("PLAY_READD_UNKNOWN", lead + why, *a.site)
                 gone = {id(n) for n in off}

@@ -10,7 +10,9 @@ import math
 import pytest
 
 from palladion import Circle, FadeIn, Indicate, Wait
+from palladion.animation import Add
 from palladion.expr import Op, sin
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup
 from palladion.tex import ChangeDecimalToValue, ChangingDecimal, DecimalNumber, Integer
 from palladion.timeline import Scene, Sequential
@@ -176,9 +178,14 @@ def test_whole_number_paint_after_a_change_builds(fake) -> None:
 def test_a_reveal_at_a_value_showing_the_same_slots_builds(fake) -> None:
     import palladion
 
-    d = Integer(1)
+    d = Integer(1)  # never added: Manim's play puts it on screen, refused unless Add(d) says so
     s = Scene(fps=30)
     s.timeline = Sequential(ChangeDecimalToValue(d, 2), palladion.FadeOut(d), palladion.Write(d))
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        s.to_wire()
+    d = Integer(1)
+    s = Scene(fps=30)
+    s.timeline = Sequential(Add(d), ChangeDecimalToValue(d, 2), palladion.FadeOut(d), palladion.Write(d))
     s.to_wire()
 
 
@@ -276,10 +283,16 @@ def test_a_per_glyph_reveal_after_a_change_is_refused(fake) -> None:
     s.timeline = Sequential(ChangeDecimalToValue(d, 1234.5), palladion.FadeOut(d), palladion.Write(d))
     with pytest.raises(NotImplementedError, match=r"Write animates the glyphs of <DecimalNumber>.*, and ChangeDecimalToValue at .*:\d+ may change"):
         s.to_wire()
-    e = DecimalNumber(3.25)  # back at the base value when it plays: built
-    s = Scene(fps=30)
+    e = DecimalNumber(3.25)  # back at the base value when it plays; never added: Manim's play puts it on
+    s = Scene(fps=30)  # screen, refused unless Add(e) says so
     s.timeline = Sequential(ChangeDecimalToValue(e, 1234.5), ChangeDecimalToValue(e, 3.25), palladion.FadeOut(e),
                             palladion.Write(e))
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        s.to_wire()
+    e = DecimalNumber(3.25)  # built
+    s = Scene(fps=30)
+    s.timeline = Sequential(Add(e), ChangeDecimalToValue(e, 1234.5), ChangeDecimalToValue(e, 3.25),
+                            palladion.FadeOut(e), palladion.Write(e))
     s.to_wire()
 
 

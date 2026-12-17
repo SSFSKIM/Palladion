@@ -85,14 +85,29 @@ def test_the_solve_orders_the_shared_pair_and_the_replacement_writes_where_manim
     assert (w.owner is None) == (want["E"] == ["s", "b"])
 
 
-def test_the_solve_places_the_three_branches_and_the_scene_builds(monkeypatch, needs_solver) -> None:
+def test_the_solve_places_the_three_branches_and_the_fade_is_refused_by_name(monkeypatch, needs_solver) -> None:
     """test_branches_the_solve_places_…'s placed scene: every branch after an elastic hold
     of none, the three edits at frame 0 in authored order (`Add(h)`, the indication's
     begin, `Add(j)`) and the indication's removal of `j` at 30. The replacement then writes
     into `h`, which `FadeOut(j)` does not name: it builds. (The pinned Manim's record is of
-    the ordered scene, another order.)"""
-    comp, h = _solved(monkeypatch, "three_branches_placed")
-    [w] = comp.owners.scene_list.writes
+    the ordered scene, another order.) The fade of `j`, which the indication takes off in an
+    order the tree leaves open, is then refused by name (PLAY_READD_UNKNOWN, C3's fail-closed
+    cut: Manim's fade puts `j` back where the indication took it off first)."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    s, h = SCENES["three_branches_placed"]()
+    got: dict = {}
+    real = C.Compiler.presence
+
+    def presence(self):
+        got["c"] = self
+        return real(self)
+
+    monkeypatch.setattr(C.Compiler, "presence", presence)
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN: FadeOut .* whose order against"):
+        s.to_wire()
+    assert got["c"].order_route == "solved"
+    [w] = got["c"].owners.scene_list.writes
     assert w.owner is h["h"]
 
 

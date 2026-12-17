@@ -142,7 +142,8 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
     `arm`: which presence draws the scene (`presence.PresenceMixin.presence`); None, the
     default, is the scene-list model's (C3 AD17 stage C), the tree's where the model stops.
     `for_build`: the compile refuses where its order needs a solver and none answers
-    (`Compiler.order_route` would be "windows")."""
+    (`Compiler.order_route` would be "windows"), and a build's wire is the model's arm's: on the
+    tree's arms (the harnesses' reference, with no PLAY_READD_UNKNOWN) it raises once compiled."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     replaced = None
@@ -161,6 +162,12 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read
             raise _Rollback(out)
     except _Rollback as done:
+        from . import listpresence
+
+        if for_build and compiler.arm is not listpresence.MODEL:  # the tree's arms are the harnesses' reference
+            raise ValueError(f"a build compiles on the model's arm, not {compiler.arm!r}: the tree's arms are the "
+                             "reference the harnesses compare against, which draws what a build refuses "
+                             "(PLAY_READD_UNKNOWN)") from None
         return done.wire
     finally:
         if replaced is not None:
