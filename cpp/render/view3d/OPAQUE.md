@@ -80,3 +80,48 @@ of missing or malformed triples and the summary-only colours). The
 offline gate planner selects build and this job on mac and l4.
 Neither selector execution on a native device nor its result is
 implied by the plan.
+
+## When a cold forecast undoes the saving
+
+**Project a missing edge count from this attempt's list overflow, not
+from the device's capacity table.** The graph's size callback sees
+the retry demand for a role if present, else the table's value
+([instance.cpp](../../graph/src/instance.cpp#L565)). After that merge
+the numbers alone cannot identify the source. A new stream can have
+no adjacent observations while the device has seen a much deeper shot.
+This is a hazard for integrating the two experiments, **not** a claim
+of a shipped defect. The original pixel comparison installs its cold
+projection only with an empty table.
+
+Private CPU test `CapacityForecast.ListHistoryCannotExpandTheFirstEdgeStore`:
+same W-3d opaque subset as above, this time **no** edge history or
+current demand. Compare an empty table with a synthetic history of four
+links per pixel and one tail32 ticket per eight pixels. The adverse
+control at `183d78cbd` feeds those counts to the requested-count cold
+rule as if they were retry evidence. Even though no links can be written,
+the edge store grows from 518,400 to 2,937,600 records per 4K view.
+The corrected proposal at `2f779da73` leaves it at 518,400. These are
+**whole-unit** charges in bytes from the trace device's own
+`frameCharge`, not just scratch or actual grants:
+
+| Class and eight-view schedule | Merged control | Separate evidence (= empty table) |
+|---|---:|---:|
+| Apple, stored | 4,597,018,880 | 3,321,950,464 |
+| Vulkan, stored | 4,865,454,336 | 3,590,385,920 |
+| Apple, recycled | 1,778,446,592 | 1,644,228,864 |
+| Vulkan, recycled | 1,912,664,320 | 1,778,446,592 |
+
+That is **1,216 MiB** of avoidable charge with stored views and
+**128 MiB** with recycled views in this stress case. Don't add these
+to the earlier deltas: different history, different edge allowance.
+A real opaque edge overflow still has to be retried.
+
+The [test adapter](tests/cold.h) keeps current verdicts separate until
+it checks the resulting sizes against the joint slot limits. An
+explicit current edge demand takes precedence. On the small frame-317
+control a real node miss still proposes 16,300 edges; injecting an old
+tail512 count no longer turns that into 57,600. No new demand is
+persisted. At `3b9d4e5f6` the release record (28) and trace (13)
+tests passed. No production loop, shader or device test uses this
+adapter. The loop has access to the separate sources before merging;
+no change to the graph's capacity identity is required for this test.
