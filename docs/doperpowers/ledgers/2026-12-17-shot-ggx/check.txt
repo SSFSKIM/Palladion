@@ -1,0 +1,96 @@
+frame 31 width 320 at 0,0 size 320x180 eligible 30167 layers 60662 visible 1363811 lanes 1941184 partial 1225277 allPartial 1696937 collect 460800 faces 15770243 tests 63080972 hits 2542970 uniqueCenters 1846948 perLane 2491259 backProjected 1
+screen lamp 0 marked 7625 changed 0 extraShades 272889 proxy>1 23 miss 0 staleMiss 0 missPeak 0.205860
+screen lamp 1 marked 680 changed 8297 extraShades 71216 proxy>1 16 miss 0 staleMiss 16 missPeak 0.205764
+direct 48 rejected 4 rejectedPeak 37.524766 rejectedAfter 37.524766 tests 71813488
+audit lamp 0 n 44 spaceDelta 0.020298 timeDelta 0.003816 specPeak 1.449278 spec>1 8 miss 0 missPeak 0.208754
+base rms 0.457055 peak 1.451365 >1 8 packed>1 4 worseBy.25 0 worst 115,91
+centroid rms 0.251995 peak 0.901883 >1 0 packed>1 0 worseBy.25 1 worst 140,61
+endpoint rms 0.377272 peak 1.247283 >1 3 packed>1 1 worseBy.25 2 worst 113,91
+both rms 0.165750 peak 0.898631 >1 0 packed>1 0 worseBy.25 0 worst 140,61
+selected rms 0.173620 peak 0.906574 >1 0 packed>1 0 worseBy.25 0 worst 140,61
+stale rms 0.173620 peak 0.906574 >1 0 packed>1 0 worseBy.25 0 worst 140,61
+point rms 0.165380 peak 0.898631 >1 0 packed>1 0 worseBy.25 0 worst 140,61
+whole rms 0.020846 peak 0.104193 >1 0 packed>1 0 worseBy.25 0 worst 111,87
+oracle rms 0.164568 peak 0.899001 >1 0 packed>1 0 worseBy.25 0 worst 140,61
+audit lamp 1 n 44 spaceDelta 0.020776 timeDelta 0.001447 specPeak 1.872440 spec>1 4 miss 0 missPeak 0.215328
+base rms 0.416672 peak 1.865457 >1 4 packed>1 3 worseBy.25 0 worst 132,63
+centroid rms 0.197227 peak 0.735671 >1 0 packed>1 0 worseBy.25 1 worst 140,60
+endpoint rms 0.345970 peak 1.787225 >1 4 packed>1 1 worseBy.25 1 worst 136,61
+both rms 0.057003 peak 0.296821 >1 0 packed>1 0 worseBy.25 0 worst 186,65
+selected rms 0.068549 peak 0.298034 >1 0 packed>1 0 worseBy.25 0 worst 186,65
+stale rms 0.416604 peak 1.865457 >1 4 packed>1 3 worseBy.25 0 worst 132,63
+point rms 0.055319 peak 0.296821 >1 0 packed>1 0 worseBy.25 0 worst 186,65
+whole rms 0.028605 peak 0.139355 >1 0 packed>1 0 worseBy.25 0 worst 139,60
+oracle rms 0.050623 peak 0.296781 >1 0 packed>1 0 worseBy.25 0 worst 186,65
+frame 83 width 320 at 0,0 size 320x180 eligible 28874 layers 58500 visible 1275530 lanes 1872000 partial 1135513 allPartial 1738126 collect 460800 faces 16365994 tests 65463976 hits 2589482 uniqueCenters 1889505 perLane 2564153 backProjected 1
+screen lamp 0 marked 22513 changed 0 extraShades 670152 proxy>1 31 miss 0 staleMiss 0 missPeak 0.464258
+screen lamp 1 marked 161 changed 22494 extraShades 44857 proxy>1 0 miss 0 staleMiss 0 missPeak 0.252464
+direct 46 rejected 13 rejectedPeak 3.296426 rejectedAfter 3.164366 tests 127653070
+audit lamp 0 n 33 spaceDelta 0.007914 timeDelta 0.007125 specPeak 1.582479 spec>1 2 miss 0 missPeak 0.482025
+base rms 0.247385 peak 1.535939 >1 1 packed>1 1 worseBy.25 0 worst 174,77
+centroid rms 0.266288 peak 1.569054 >1 2 packed>1 1 worseBy.25 1 worst 174,77
+endpoint rms 0.209971 peak 1.223370 >1 1 packed>1 1 worseBy.25 1 worst 163,77
+both rms 0.096242 peak 0.285722 >1 0 packed>1 0 worseBy.25 0 worst 175,107
+selected rms 0.104056 peak 0.459945 >1 0 packed>1 0 worseBy.25 0 worst 243,85
+stale rms 0.104056 peak 0.459945 >1 0 packed>1 0 worseBy.25 0 worst 243,85
+point rms 0.096178 peak 0.284520 >1 0 packed>1 0 worseBy.25 0 worst 175,107
+whole rms 0.034201 peak 0.210647 >1 0 packed>1 0 worseBy.25 0 worst 163,77
+oracle rms 0.086663 peak 0.281404 >1 0 packed>1 0 worseBy.25 0 worst 175,107
+audit lamp 1 n 33 spaceDelta 0.002243 timeDelta 0.002967 specPeak 0.680794 spec>1 0 miss 0 missPeak 0.263301
+base rms 0.260582 peak 0.699285 >1 0 packed>1 0 worseBy.25 0 worst 158,86
+centroid rms 0.238790 peak 0.642471 >1 0 packed>1 0 worseBy.25 0 worst 157,87
+endpoint rms 0.156571 peak 0.616841 >1 0 packed>1 0 worseBy.25 1 worst 175,107
+both rms 0.102881 peak 0.617517 >1 0 packed>1 0 worseBy.25 0 worst 175,107
+selected rms 0.118178 peak 0.616473 >1 0 packed>1 0 worseBy.25 0 worst 175,107
+stale rms 0.111647 peak 0.616473 >1 0 packed>1 0 worseBy.25 0 worst 175,107
+point rms 0.101662 peak 0.617519 >1 0 packed>1 0 worseBy.25 0 worst 175,107
+whole rms 0.021973 peak 0.080080 >1 0 packed>1 0 worseBy.25 0 worst 155,85
+oracle rms 0.099474 peak 0.617612 >1 0 packed>1 0 worseBy.25 0 worst 175,107
+frame 17 width 1920 at 768,336 size 192x144 eligible 24209 layers 67967 visible 1221558 lanes 2174944 partial 1102318 allPartial 1284329 collect 221184 faces 4606195 tests 18424780 hits 2525781 uniqueCenters 1413375 perLane 2463725 backProjected 0
+screen lamp 0 marked 9699 changed 0 extraShades 409610 proxy>1 3000 miss 0 staleMiss 0 missPeak 0.229220
+screen lamp 1 marked 423 changed 10122 extraShades 34540 proxy>1 0 miss 0 staleMiss 0 missPeak 0.044817
+direct 47 rejected 6 rejectedPeak 0.764088 rejectedAfter 0.764088 tests 18723971
+audit lamp 0 n 41 spaceDelta 0.001954 timeDelta 0.003792 specPeak 1.957398 spec>1 12 miss 0 missPeak 0.240376
+base rms 0.710926 peak 1.914530 >1 12 packed>1 10 worseBy.25 0 worst 810,365
+centroid rms 0.713210 peak 1.895509 >1 12 packed>1 10 worseBy.25 0 worst 805,369
+endpoint rms 0.113022 peak 0.383263 >1 0 packed>1 0 worseBy.25 0 worst 917,359
+both rms 0.108787 peak 0.383286 >1 0 packed>1 0 worseBy.25 0 worst 917,359
+selected rms 0.129738 peak 0.386508 >1 0 packed>1 0 worseBy.25 0 worst 917,359
+stale rms 0.129738 peak 0.386508 >1 0 packed>1 0 worseBy.25 0 worst 917,359
+point rms 0.106646 peak 0.383307 >1 0 packed>1 0 worseBy.25 0 worst 917,359
+whole rms 0.048812 peak 0.138543 >1 0 packed>1 0 worseBy.25 0 worst 893,442
+oracle rms 0.110156 peak 0.383339 >1 0 packed>1 0 worseBy.25 0 worst 917,359
+audit lamp 1 n 41 spaceDelta 0.000095 timeDelta 0.000205 specPeak 0.121251 spec>1 0 miss 0 missPeak 0.045660
+base rms 0.056805 peak 0.142800 >1 0 packed>1 0 worseBy.25 0 worst 773,478
+centroid rms 0.056818 peak 0.142504 >1 0 packed>1 0 worseBy.25 0 worst 773,478
+endpoint rms 0.041359 peak 0.107378 >1 0 packed>1 0 worseBy.25 0 worst 810,379
+both rms 0.041357 peak 0.107392 >1 0 packed>1 0 worseBy.25 0 worst 810,379
+selected rms 0.045291 peak 0.112103 >1 0 packed>1 0 worseBy.25 0 worst 810,379
+stale rms 0.056336 peak 0.142800 >1 0 packed>1 0 worseBy.25 0 worst 773,478
+point rms 0.041262 peak 0.107388 >1 0 packed>1 0 worseBy.25 0 worst 810,379
+whole rms 0.001344 peak 0.007367 >1 0 packed>1 0 worseBy.25 0 worst 819,372
+oracle rms 0.041151 peak 0.107378 >1 0 packed>1 0 worseBy.25 0 worst 810,379
+frame 51 width 1920 at 876,336 size 192x144 eligible 20614 layers 74507 visible 1355989 lanes 2384224 partial 1218850 allPartial 1378842 collect 221184 faces 4969701 tests 19878804 hits 2714019 uniqueCenters 1528653 perLane 2657121 backProjected 0
+screen lamp 0 marked 10244 changed 0 extraShades 459197 proxy>1 0 miss 0 staleMiss 0 missPeak 0.092155
+screen lamp 1 marked 3669 changed 12361 extraShades 346899 proxy>1 0 miss 0 staleMiss 0 missPeak 0.075210
+direct 44 rejected 8 rejectedPeak 5.890597 rejectedAfter 5.890597 tests 16191478
+audit lamp 0 n 36 spaceDelta 0.001305 timeDelta 0.000768 specPeak 0.789535 spec>1 0 miss 0 missPeak 0.090883
+base rms 0.320989 peak 0.772118 >1 0 packed>1 0 worseBy.25 0 worst 1011,388
+centroid rms 0.320692 peak 0.774751 >1 0 packed>1 0 worseBy.25 0 worst 1013,387
+endpoint rms 0.124211 peak 0.297579 >1 0 packed>1 0 worseBy.25 0 worst 1067,430
+both rms 0.123192 peak 0.297589 >1 0 packed>1 0 worseBy.25 0 worst 1067,430
+selected rms 0.127910 peak 0.300509 >1 0 packed>1 0 worseBy.25 0 worst 1067,430
+stale rms 0.127910 peak 0.300509 >1 0 packed>1 0 worseBy.25 0 worst 1067,430
+point rms 0.123148 peak 0.297588 >1 0 packed>1 0 worseBy.25 0 worst 1067,430
+whole rms 0.014319 peak 0.056679 >1 0 packed>1 0 worseBy.25 0 worst 964,406
+oracle rms 0.123345 peak 0.297615 >1 0 packed>1 0 worseBy.25 0 worst 1067,430
+audit lamp 1 n 36 spaceDelta 0.000436 timeDelta 0.000495 specPeak 0.356097 spec>1 0 miss 0 missPeak 0.003315
+base rms 0.112714 peak 0.359955 >1 0 packed>1 0 worseBy.25 0 worst 1067,421
+centroid rms 0.112172 peak 0.358676 >1 0 packed>1 0 worseBy.25 0 worst 1067,421
+endpoint rms 0.054756 peak 0.217476 >1 0 packed>1 0 worseBy.25 0 worst 1062,351
+both rms 0.054628 peak 0.216876 >1 0 packed>1 0 worseBy.25 0 worst 1062,351
+selected rms 0.054812 peak 0.213336 >1 0 packed>1 0 worseBy.25 0 worst 1062,351
+stale rms 0.112625 peak 0.359955 >1 0 packed>1 0 worseBy.25 0 worst 1067,421
+point rms 0.054448 peak 0.216797 >1 0 packed>1 0 worseBy.25 0 worst 1062,351
+whole rms 0.003906 peak 0.024572 >1 0 packed>1 0 worseBy.25 0 worst 1067,430
+oracle rms 0.054457 peak 0.216579 >1 0 packed>1 0 worseBy.25 0 worst 1062,351

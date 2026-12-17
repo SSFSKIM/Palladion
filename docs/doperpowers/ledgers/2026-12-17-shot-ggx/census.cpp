@@ -61,6 +61,8 @@ struct Parts {
 };
 struct Dose {
     Parts center,lanes,centroid,begin,end;
+    Film initial,finalPose;
+    bool constantOpacity=true;
     V first{},last{},laneFirst{},laneLast{};
     void pose(const Parts& c,const Parts& p,const Parts& b,int j) {
         center.add(c,1./T);
@@ -68,6 +70,9 @@ struct Dose {
         centroid.add(b,1./T);
         if(!j){first=c.spec;begin=b;laneFirst=p.spec;}
         if(j==T-1){last=c.spec;end=b;laneLast=p.spec;}
+        if(!j)initial=c.total;
+        finalPose=c.total;
+        constantOpacity&=abs(initial.w-c.total.w)<1e-9;
     }
 };
 struct Meter {
@@ -160,9 +165,9 @@ struct Query {
         return s;
     }
 };
-vector<Camera> cameras(const World& world,int frame,int w=W){
+vector<Camera> cameras(const World& world,int frame,int w=W,double offset=0){
     vector<Camera> out;
-    for(int j=0;j<T;j++)out.emplace_back(world,w,frame+.5*j/T);
+    for(int j=0;j<T;j++)out.emplace_back(world,w,frame+.5*(j+offset)/T);
     return out;
 }
 V replaceSpec(const Parts& p,V spec){return Film{p.total.L-p.spec+spec,p.total.w}.code();}
@@ -286,11 +291,13 @@ void survey(const World& world,int frame) {
 }
 } // namespace broad
 #include "check.h"
+#include "track.h"
 int main(int argc,char**argv){
     if(argc!=2)return 2;
     cout<<fixed<<setprecision(6);
     World w;
     if(string(argv[1])=="survey")for(int frame:{17,51})broad::survey(w,frame);
     else if(string(argv[1])=="check")broad::check(w);
+    else if(string(argv[1])=="track")broad::track(w);
     else return 2;
 }
