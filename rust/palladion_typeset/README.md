@@ -26,7 +26,12 @@ typesets.
   Latin Modern Roman 10 with Computer Modern's kerns (`fonts/README-PalladionText.txt`),
   generated from GUST's archive pinned in `deps.d/k3.lock`. Every linked face is in one
   allowlist, `FACES` in `src/world.rs` (GUST or OFL only; no GPL face is linked, ledger
-  rule 028f9cb).
+  rule 028f9cb). The faces lay glyphs out; in LaTeX content (Tex and MathTex, not Text,
+  whose outlines Manim takes from Pango) a glyph LaTeX sets as a Computer Modern character
+  is drawn with that character's own Type 1 outline, as dvisvgm traces it (`src/cm.rs`,
+  `fonts/cm-outlines.bin`, `fonts/README-CM.txt`).
+- `layout/outlines_manim.py` — every drawn glyph's outline against Manim's (its points as
+  Manim's SVG import builds them, from Manim CE 0.20.1's own latex and dvisvgm).
 - `layout/score_manim.py` — equation layout against Manim's own output (`S2`'s
   second-registration measure), over a drawn sample of the owner's Tex cache read in
   place; `layout/draw_manim.py` rebuilds `S2`'s population and draws `FD15`'s holdout;
@@ -60,6 +65,11 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   closer than TeX's `\lineskip` puts them.
 - `cases`: `\arraystretch` 1.2 struts with abutting rows, a quad between the columns
   (one row: 11.5 pt up, 6.5 pt down, as LaTeX).
+- A `+` or `-` first in a row, a cell or a group is ordinary (rule 5), and its class is
+  always written out, since what Typst sees before it (a row's strut, the cell or group
+  before) is outside the list. The second column of each pair in the aligned family starts
+  with amsmath's `{}`, so a binary operator first there stays binary and a space or a
+  relation there is spaced from it (`tests/row_starts.rs`).
 - Primes are TeX's `^{\prime}` (LaTeX's `\prime@s`): one superscript of the primes and any
   `^{…}` after them, with a subscript before or after belonging to the same nucleus
   (`x_0'` = `x'_0`), stepping by cmsy7's prime width (0.2306 em).
@@ -91,6 +101,11 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   space, which Typst, seeing an opening delimiter, would omit.
 - A fraction is flanked by `\nulldelimiterspace` (1.2 pt in every style, rule 15e).
 - Long arrows are LaTeX's joined relations (`\relbar\joinrel\rightarrow`, 1.611 em).
+- `\not` is cmsy's negation slash, a relation of no width set before whatever follows
+  (`\not\exists` a thick space apart); `\neq` and `\ne` are `\not=`, and `\notin` is
+  fontmath.ltx's `\c@ncel`, cmmi's slash over `\in` (`\hfil\mkern1mu/\hfil`). A symbol LaTeX
+  builds from several characters is written piece by piece in the order TeX ships them out
+  (the emitter's `composite`), which is Manim's order of glyphs.
 - Script glyphs take the widths of the fonts TeX loads at each size: cmr7, cmmi7, cmsy7
   in scripts, the 5 pt fonts below them (`p_{1\to 2\to 3}` = 3.287 em; the list of corrected
   advances is `fonts/PalladionMath-metrics.tsv`).
@@ -113,6 +128,13 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   sizes are not used.
 - amsmath's matrices are arrays: every row carries the array strut (8.4 pt up, 3.6 pt
   down) and rows abut, so a one-row `bmatrix` takes the 1.2 em bracket and six rows 7.2 em.
+- Glyph outlines are Computer Modern's (cmr, cmmi, cmsy, cmex at 10, 7 and 5 pt, msam,
+  msbm, eufm, cmbx, cmmib, cmss, cmtt, cmti and the text fonts): each glyph's contours,
+  their order, starts, directions and points, are the ones Manim reads from dvisvgm. A
+  stretched delimiter TeX builds from cmex10's recipe is TeX's pieces, top first; a rule
+  runs as Manim's rectangle. A character that does not fit its glyph's box keeps the
+  face's outline (`fonts/README-CM.txt`, Fit). What still differs from LaTeX's glyphs is
+  issue #467.
 - Not built: `\binom`'s delimiters keep Typst's fixed size (Typst 0.15 gives them no size
   parameter).
 
@@ -130,6 +152,14 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   layout figure against Manim, printed as aggregates; `--rows` also writes per-string
   results into a fresh private directory under `~/.local/share/palladion-k3/`. Exits 77
   (skipped) without the sample or the owner's Tex cache it names.
+- `fonts/cm_glyphs.py PLD_TYPESET_CORPUS fonts/cm-glyphs.tsv` then
+  `fonts/make_cm_outlines.py [--check]` — pair each drawn glyph with LaTeX's character, then
+  write the outline table; `--check` compares every outline with dvisvgm's (Manim's
+  options). Need TeX Live, fontTools and freetype-py.
+- `outlines_manim.py strings fonts/cm-glyphs.tsv S.json`, then under Manim CE 0.20.1's
+  Python `outlines_manim.py extract S.json M.json`, then `outlines_manim.py compare S.json
+  M.json --bin .../pld-typeset-corpus [--rows]` (in `layout/`) — the outlines against
+  Manim's, as counts.
 - `python3 layout/score_lualatex.py SAMPLE_JSONL --bin .../pld-typeset-corpus [--rows]` —
   the same against LuaLaTeX with `unicode-math` (needs TeX Live), over a sample file
   `S2` drew; exits 77 (skipped) without `lualatex`.

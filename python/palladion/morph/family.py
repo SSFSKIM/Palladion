@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.tex.matching import _distribute
 
 
@@ -59,7 +60,12 @@ class _Mob:
     point: bool = False
 
 
-def tree(handle, what: str | None = None) -> _Mob:
+class DuplicateMember(DiagnosticError, ValueError):
+    """A drawable reached twice in a morph's family (MORPH_DUPLICATE_MEMBER), at the
+    animation's line; a ValueError too, as Manim's zip of the families raises one."""
+
+
+def tree(handle, what: str | None = None, site=None) -> _Mob:
     """The family of `handle` as Manim holds it: each member's own points and members.
 
     A drawable reached twice (`VGroup(x, VGroup(x, c))`) is refused, naming `what`: Manim's
@@ -73,10 +79,15 @@ def tree(handle, what: str | None = None) -> _Mob:
         points = bool(h._has_own_points())
         if points:
             if id(h) in seen:
-                raise ValueError(
+                from palladion.expr import call_site
+
+                file, line = site if site is not None and site[1] > 0 else call_site()
+                raise DuplicateMember(
+                    "MORPH_DUPLICATE_MEMBER",
                     f"{what or 'a morph'}: {h!r} is in the family of {handle!r} twice (as its member {seen[id(h)]} "
                     f"and as {path}), which Manim's family counts once, so the aligned families do not pair (Manim's "
-                    "zip of them raises): put a copy of it in the second place (`.copy()`), or hold it once")
+                    "zip of them raises): put a copy of it in the second place (`.copy()`), building the group with "
+                    f"`x.copy()` where it holds x as {path} (x being {h!r}), or hold it once", file, line)
             seen[id(h)] = path
         return _Mob(h, points, [walk(k, f"{path}[{i}]") for i, k in enumerate(h.submobjects)])
 
@@ -147,4 +158,4 @@ def align(mobject: _Mob, target: _Mob, what: str) -> list[tuple[End, End]]:
     return list(zip(a, b, strict=True))
 
 
-__all__ = ["End", "align", "group", "tree"]
+__all__ = ["DuplicateMember", "End", "align", "group", "tree"]

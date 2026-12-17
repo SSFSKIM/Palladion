@@ -79,7 +79,7 @@ def test_a_second_handle_on_a_taken_node_is_refused_after_the_timeline_names_it(
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
         Mobject(h.node).shift(RIGHT)
     assert "Sequential" in str(e.value) or "AnimationBuilder" in str(e.value)
-    assert "`mob.animate.shift(...)`" in str(e.value) and "before the timeline names it" in str(e.value)
+    assert "`mob.animate.shift(...)`" in str(e.value) and "before the first animation of it is made" in str(e.value)
     assert e.value.file == __file__
     assert tuple(h.node.translation) == before
 
@@ -194,6 +194,17 @@ def test_a_one_pair_morph_nobody_read_is_read_only() -> None:
         Mobject(drawn.node).shift(RIGHT)
 
 
+def _clean(s) -> None:
+    """A remedy as worded: it builds, and names nothing (BASE_EDIT_AFTER_ITEM)."""
+    import warnings
+
+    from palladion.mobject.edits import BaseEditWarning
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", BaseEditWarning)
+        s.to_wire()
+
+
 def taken_square():
     h = Square()
     s = Scene(fps=10)
@@ -220,20 +231,20 @@ def test_a_property_assignment_names_a_remedy_that_builds() -> None:
         h.color = RED
     assert "`mob.animate.set_color(...)`" in str(e.value)
     s.timeline = Sequential(first, h.animate.set_color(RED))
-    s.to_wire()
+    _clean(s)
 
     h, s, first = taken_square()
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
         h.z_index = 2
     body = str(e.value).split(" Fix: ")[0]  # the code's generic fix line follows the message's own
-    assert "set it before the timeline names it" in body and "animate" not in body
+    assert "set it before the first animation of it is made" in body and "animate" not in body
 
     h = Square()  # the remedy both name for the start: the base, before the timeline
     h.visible, h.z_index = False, 2
     s = Scene(fps=10)
     s.add(h)
     s.timeline = Sequential(h.animate.shift(UP))
-    s.to_wire()
+    _clean(s)
 
 
 def test_a_method_that_changes_members_and_writes_a_node_is_refused_for_the_node() -> None:
@@ -261,7 +272,7 @@ def test_a_paint_property_remedy_builds_as_worded() -> None:
         h.fill_opacity = 0.25
     assert "`mob.animate.set_fill(opacity=..., family=False)`" in str(e.value)
     s.timeline = Sequential(first, h.animate.set_fill(opacity=0.25, family=False))
-    s.to_wire()
+    _clean(s)
     for prop, form, apply in (("stroke_opacity", "set_stroke(opacity=..., family=False)",
                                lambda m: m.animate.set_stroke(opacity=0.5, family=False)),
                               ("stroke_width", "set_stroke(width=..., family=False)",

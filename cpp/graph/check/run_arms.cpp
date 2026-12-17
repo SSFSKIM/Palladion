@@ -23,7 +23,7 @@ std::uint32_t stage_bytes(const std::string& kind) { return kind.find(".h16") !=
 std::uint32_t stage_reach(const RunStage& s) { return s.kind == "g.run.filter" ? s.radius : 0; }
 
 Params stage_params(const RunStage& s, std::uint32_t seed) {
-  if (s.kind == "g.run.filter") return {Value::u32(s.radius)};
+  if (s.kind == "g.run.filter") return {Value::enumeration(s.radius)};
   if (s.kind == "g.run.rec") return {};
   // The pointwise ranges of the fusion arm's links (link_params reads the operation from the name's head).
   std::string as = s.kind.substr(std::string("g.run").size());
@@ -101,7 +101,7 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
   return r;
 }
 
-Exec runs_exec(const Exec& base, std::string* error, std::uint64_t texel_ps, RunCosts costs) {
+Exec runs_exec(const Exec& base, std::string* error, std::optional<std::uint64_t> texel_ps, RunCosts costs) {
   Registry reg(*(base.registry ? base.registry : world()));
   register_runs(reg, texel_ps, costs);
   Exec ex = base;
@@ -420,7 +420,8 @@ void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* cap
   }
 }
 
-void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes) {
+void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes,
+                    TimingPlacement placement) {
   std::string error;
   const Exec ex = runs_exec(base, &error);
   ASSERT_TRUE(ex.pipelines) << error;
@@ -428,34 +429,69 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
     // Vacuous, and said so by name: nothing is timed or judged.
     for (const std::string& line : judge_dispatches(*ex.device, "timestamps against estimates", {}).lines)
       std::printf("%s\n", line.c_str());
+    for (const std::string& line : judge_runs(*ex.device, "runs against estimates", {}).lines) std::printf("%s\n", line.c_str());
     return;
   }
+  // The stages alone are bracketed for (a) (InstanceContext::bracket_only): at most four stages and the empty pair, ten
+  // stamps a submission, within kCalibrationMaxCommits.
+  const auto stage = [](const Work& w) { return w.implementation.rfind("g.run.", 0) == 0; };
+  RunJudgeOptions judge_options;
+  judge_options.calibrated_bracket_ns = filter_bracket_ns(ex.device->deviceClass());
+  if (placement == TimingPlacement::GraphCost) judge_options.print_only = "graph-cost: an unguarded job";
   std::size_t compared = 0, unanswered = 0, bracketed = 0;
   for (const auto [w, h] : sizes)
     for (const RunChain& ch : run_chains()) {
-      Run r = run_of(ch, "estimates." + ch.name + "." + size_name(w, h), w, h, {{"band_bytes", 0}});
-      // Every dispatch on its own (dispatch_timing.h): a multi-pass node's passes, and a chunked one's chunks, each
-      // against its own estimate; the run executed once to warm and then kTimingRepeats times to judge on medians.
-      r.time_each_dispatch = true;
-      std::vector<std::vector<DispatchTime>> executions(kTimingWarmups + kTimingRepeats);
-      std::size_t e = 0;
-      r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
-        const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name);
-        EXPECT_EQ(t.error, "");
-        executions[e].insert(executions[e].end(), t.dispatches.begin(), t.dispatches.end());
-      };
-      for (e = 0; e < executions.size(); ++e) {
-        const Outcome o = execute(ex, r);
-        ASSERT_EQ(o.error, "") << r.name;
+      // (b): every dispatch on its own (dispatch_timing.h): a multi-pass node's passes, and a chunked one's chunks, each
+      // against the bound; the run executed once to warm and then kTimingRepeats times to judge on medians.
+      {
+        Run r = run_of(ch, "estimates." + ch.name + "." + size_name(w, h), w, h, {{"band_bytes", 0}});
+        r.time_each_dispatch = true;
+        r.count_dispatches = true;
+        r.recorded = std::make_shared<std::vector<std::vector<std::uint32_t>>>();
+        std::vector<std::vector<DispatchTime>> executions(kTimingWarmups + kTimingRepeats);
+        std::size_t e = 0;
+        r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+          const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name, {}, &(*r.recorded)[ui]);
+          EXPECT_EQ(t.error, "");
+          executions[e].insert(executions[e].end(), t.dispatches.begin(), t.dispatches.end());
+        };
+        for (e = 0; e < executions.size(); ++e) {
+          const Outcome o = execute(ex, r);
+          ASSERT_EQ(o.error, "") << r.name;
+        }
+        const DispatchJudgement j = judge_dispatches(*ex.device, r.name, executions);
+        for (const std::string& line : j.lines) std::printf("%s\n", line.c_str());
+        EXPECT_EQ(j.error, "");
+        for (const std::string& f : j.bound_failures) ADD_FAILURE() << f;
+        compared += j.compared;
+        unanswered += j.unanswered;
+        bracketed += j.bracketed;
       }
-      const DispatchJudgement j = judge_dispatches(*ex.device, r.name, executions);
-      for (const std::string& line : j.lines) std::printf("%s\n", line.c_str());
-      EXPECT_EQ(j.error, "");
-      for (const std::string& f : j.envelope_failures) ADD_FAILURE() << f;
-      for (const std::string& f : j.bound_failures) ADD_FAILURE() << f;
-      compared += j.compared;
-      unanswered += j.unanswered;
-      bracketed += j.bracketed;
+      // (a): each stage's chunks as production records them, bracketed once (`timed`) beside the empty pair, in
+      // executions of their own; judged against the summed estimates (judge_runs).
+      {
+        Run r = run_of(ch, "runs." + ch.name + "." + size_name(w, h), w, h, {{"band_bytes", 0}, {"timed", 1}});
+        r.empty_bracket = true;
+        r.bracket_only = stage;
+        std::vector<std::vector<RunTime>> executions(kTimingWarmups + kTimingRepeats);
+        std::size_t e = 0;
+        r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+          const RunTimes t = run_times(d, I, ui, rec, r.name, RunGranularity::Node);
+          EXPECT_EQ(t.error, "") << r.name;
+          executions[e].insert(executions[e].end(), t.runs.begin(), t.runs.end());
+        };
+        for (e = 0; e < executions.size(); ++e) {
+          const Outcome o = execute(ex, r);
+          ASSERT_EQ(o.error, "") << r.name;
+        }
+        const RunJudgement j = judge_runs(*ex.device, r.name, executions, RunGranularity::Node, judge_options);
+        for (const std::string& line : j.lines) std::printf("%s\n", line.c_str());
+        EXPECT_EQ(j.error, "");
+        for (const std::string& f : j.envelope_failures) ADD_FAILURE() << f;
+        compared += j.compared;
+        unanswered += j.unanswered;
+        bracketed += j.bracketed;
+      }
     }
   // Brackets left unanswered would leave the later dispatches uncompared: an error of the arm, not a pass.
   if (unanswered)

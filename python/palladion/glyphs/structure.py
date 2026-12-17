@@ -39,11 +39,18 @@ rule and two exceptions:
   neighbour) is not stacked, and a piece overlapping two columns joins them. A piece's
   ink is its items' ink box; an item with no ink stands at its origin, and a piece of
   such items only is a point, which joins the column it lies in.
-- *Top to bottom* is by the middle of a piece's ink, highest first (`\\sqrt[3]{x}`'s
-  index before the sign that reaches above it); pieces whose middles agree to 1e-4 em
+- *Top to bottom* is by the middle of a piece's ink, highest first (a fraction's
+  numerator, then its bar, then its denominator); pieces whose middles agree to 1e-4 em
   go by left edge, then children before the node's own items, in tree order, then the
   typesetter's order. That order is part of the structure's identity (the keys count
   in it), so the tie-break is deterministic for a given structure.
+- Pieces of a column *drawn over one another* (stacked, and their ink overlapping
+  vertically too, by more than half the shorter one's height, `_OVER`) go as one, placed
+  by their joint ink, in the typesetter's order: geometry cannot tell which TeX output
+  first, and the typesetter emits them as TeX does (`\\sqrt[3]{x}`'s index before the
+  sign it sits on, a `\\not` slash before the relation it crosses, `\\neq`'s slash before
+  its `=`, `\\notin`'s slash before its `\\in`, a cancel's strokes before what they cross,
+  a run pulled over itself by negative space as written).
 - **The first exception**: a node with a cell separator among its children (`&`,
   `\\\\`: the `matrix` family, `array`, `cases`, `aligned` and their kin, and the
   equation's own rows, as Manim sets a `MathTex` in `align*`) keeps source order, row
@@ -74,15 +81,12 @@ rule and two exceptions:
 **Named differences from Manim's order** (`test_glyph_order_parity.py` measures them
 against the golden `tests/parity/goldens/tex_glyph_order.json`):
 
-- Neighbours in a run that overlap horizontally by more than the threshold are
-  ordered as a column, top to bottom, where TeX outputs them as written: a `\\not`
-  slash and its relation (`x \\not= y`, `x \\not\\in A`: their middles tie, so the
-  left edge decides and the slash, starting inside the relation, comes after it), and
-  letters pulled over each other by negative space (`a\\hspace{-.18em}B\\hspace{-.76em}i`
-  reads B, i, a). `\\cancel{x}` falls in the class and agrees by its left edge.
 - Constructs whose glyph counts differ from Manim's can agree only up to their pieces:
   brace and arrow assemblies (`\\underbrace`, `\\overbrace`, `\\xrightarrow`,
-  `\\overrightarrow`), `\\boxed`, `\\neq`, `\\iint`, `\\vdots`, `vmatrix`'s bars.
+  `\\overrightarrow`), `\\boxed`, `\\iint`, `\\vdots`, `vmatrix`'s bars.
+- Manim's own defects, where it draws fewer glyphs than LaTeX sets and we draw LaTeX's:
+  `n \\choose k` at the top of an equation loses its parentheses in Manim's `align*`,
+  and Manim's template drops a degree sign typed as its character (`90°`).
 """
 
 from __future__ import annotations
@@ -128,6 +132,9 @@ class SyntaxNode:
 # Two pieces stack in a column when their ink overlaps horizontally by more than this
 # share of the narrower one's width.
 _OVERLAP = 0.25
+# Two stacked pieces are drawn over one another when their ink overlaps vertically by more
+# than this share of the shorter one's height.
+_OVER = 0.5
 # Children of a node that make it an environment of cells, ordered row by row.
 CELL_SEPARATORS = frozenset({"TokenAmpersand", "ItemNewLine"})
 # A node attaching scripts to a nucleus (the scripts exception).
@@ -207,6 +214,13 @@ def _stacked(a, b) -> bool:
     return overlap > _OVERLAP * narrower if narrower > 0 else overlap >= 0
 
 
+def _drawn_over(a, b) -> bool:
+    """Whether two pieces' ink boxes overlap vertically as well, by more than half the
+    shorter one's height (`_OVER`): one is drawn over the other, not above or beside it."""
+    overlap, shorter = min(a[3], b[3]) - max(a[1], b[1]), min(a[3] - a[1], b[3] - b[1])
+    return shorter > 0 and overlap > _OVER * shorter
+
+
 def _tex_order(st: Structure) -> list[int]:
     n = len(st.syntax)
     kids: dict[int | None, list[int]] = {}
@@ -227,7 +241,8 @@ def _tex_order(st: Structure) -> list[int]:
     def arrange(seqs: list[list[int]]) -> list[int]:
         """Pieces in columns left to right, top to bottom inside one. A column is a
         connected component of the pieces that stack pairwise, placed by its leftmost
-        ink; inside it, by the middle of the ink, then the left edge, then piece order."""
+        ink; inside it, by the middle of the ink, then the left edge, then piece order,
+        pieces drawn over one another going as one, in the typesetter's order."""
         boxes = [box(s) for s in seqs]
         group = list(range(len(seqs)))
 
@@ -236,6 +251,32 @@ def _tex_order(st: Structure) -> list[int]:
                 group[k] = group[group[k]]
                 k = group[k]
             return k
+
+        def layers(ks: list[int]) -> list[list[int]]:
+            """A column's pieces as layers, top to bottom: a connected component of the
+            pieces drawn over one another pairwise (`_drawn_over`) is one, its pieces in
+            the typesetter's order, by their first item."""
+            over = {k: k for k in ks}
+
+            def top(k: int) -> int:
+                while over[k] != k:
+                    over[k] = over[over[k]]
+                    k = over[k]
+                return k
+
+            for x, j in enumerate(ks):
+                for k in ks[x + 1:]:
+                    if _stacked(boxes[j], boxes[k]) and _drawn_over(boxes[j], boxes[k]):
+                        over[top(j)] = top(k)
+            got: dict[int, list[int]] = {}
+            for k in ks:
+                got.setdefault(top(k), []).append(k)
+
+            def key(ls: list[int]) -> tuple:
+                y0, y1 = min(boxes[k][1] for k in ls), max(boxes[k][3] for k in ls)
+                return (-round((y0 + y1) / 2, 4), min(boxes[k][0] for k in ls), min(ls))
+
+            return [sorted(ls, key=lambda k: min(seqs[k])) for ls in sorted(got.values(), key=key)]
 
         # Sweep by left edge: a piece can stack only with one whose right edge still
         # reaches its left edge, so a flat run compares each piece with few others.
@@ -251,8 +292,9 @@ def _tex_order(st: Structure) -> list[int]:
             columns.setdefault(find(k), []).append(k)
         out: list[int] = []
         for ks in sorted(columns.values(), key=lambda ks: (min(boxes[k][0] for k in ks), ks[0])):
-            for k in sorted(ks, key=lambda k: (-round((boxes[k][1] + boxes[k][3]) / 2, 4), boxes[k][0], k)):
-                out.extend(seqs[k])
+            for layer in layers(ks):
+                for k in layer:
+                    out.extend(seqs[k])
         return out
 
     def scripts_of(node: int):

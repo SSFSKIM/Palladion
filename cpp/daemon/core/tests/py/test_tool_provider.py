@@ -45,8 +45,9 @@ MOVE, LINE, QUAD, CUBIC, CLOSE = 0, 1, 2, 3, 4
 
 # The shapes the library draws, and what each is: a stroked straight line (a fraction bar,
 # an overline, a radical's bar, an underline) is a rectangle; \colorbox's background has
-# rounded corners (the vendored definition's radius: 2pt); \cancel's and \not's strokes
-# are rotated; \boxed's and \fbox's frames are rings of two contours.
+# rounded corners (the vendored definition's radius: 2pt); \cancel's and \xcancel's
+# strokes are rotated; \boxed's and \fbox's frames are rings of two contours. (\not is a
+# glyph, cmsy's negation slash, as in LaTeX.)
 PINNED = {
     r"\frac{a}{b}": [True],
     r"\overline{x}": [True],
@@ -54,7 +55,7 @@ PINNED = {
     r"\sqrt{x}": [True],
     r"\colorbox{red}{x}": [False],
     r"\cancel{x}": [False],
-    r"x \not= y": [False],
+    r"\xcancel{x}": [False, False],
     r"\boxed{x}": [False],
     r"\fbox{x}": [False],
 }
