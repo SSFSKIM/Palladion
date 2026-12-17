@@ -208,10 +208,12 @@ void study(double nv,const Patch* map){
     }
 }
 #include "shared.h"
+#include "split.h"
 int main(int argc,char** argv){
     if(argc!=2)return 2;
     cout<<fixed<<setprecision(7);
     if(string(argv[1])=="shared"){shared();return 0;}
+    if(string(argv[1])=="split"){split();return 0;}
     if(string(argv[1])!="roll")return 2;
     for(double z:{1.,.5,.12,.04})study(z,room);
     for(double z:{.12,.04})study(z,strip);
