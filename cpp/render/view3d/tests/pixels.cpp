@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iostream>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 
@@ -267,20 +268,30 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
-void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance, const Plan& plan, bool overlay) {
+void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
+                  const Plan& plan, const Overlay& overlay) {
   const auto& u = instance.units.front();
   const auto& wiring = plan.nodes[plan.picture].wiring[1];
-  if (overlay) ASSERT_EQ(wiring.size(), steps);
-  for (U k = 0; overlay && k < steps; ++k) {
+  const bool held = overlay.records.size() == count * 4;
+  if (!overlay.records.empty()) ASSERT_EQ(wiring.size(), steps);
+  for (U k = 0; !overlay.records.empty() && k < steps; ++k) {
+    if (held) {
+      ASSERT_EQ(wiring[k].node, wiring.front().node);
+      if (k) continue;  // one upload for the entire shutter
+    }
     U checked = 0;
     for (U i = 0; i < u.slots.size(); ++i) {
       const auto& slot = u.slots[i];
       if (slot.role != SlotSite::Role::Own || slot.node != wiring[k].node || slot.component != 0) continue;
       auto b = trace.bytes(rec, i);
       ASSERT_EQ(b.size(), count * 16);
-      U mark;
-      std::memcpy(&mark, b.data(), sizeof mark);
-      EXPECT_EQ(mark, k + 1);
+      if (held) {
+        EXPECT_EQ(std::memcmp(b.data(), overlay.records.data(), b.size()), 0);
+      } else {
+        U mark;
+        std::memcpy(&mark, b.data(), sizeof mark);
+        EXPECT_EQ(mark, k + 1);
+      }
       ++checked;
     }
     EXPECT_EQ(checked, 1u);
@@ -375,6 +386,92 @@ void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
     ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
     for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
   }
+}
+
+using Launch = std::array<U, 3>;
+static_assert(sizeof(Launch) == 12);
+constexpr char launch_probe[] = "capture tail launch";
+
+// Add the same 12-byte probe to both arms. Read the actual indirect input
+// (the first command for the full control, the only one for compact views).
+void register_opaque_probe(Registry& r, ViewStorage storage, CountLinks counts, bool compact) {
+  Registry source = r;
+  register_view3d(source, storage, counts);
+  for (const auto& item : source.implementations()) {
+    if (item->kind != "engine.view3d") continue;
+    auto copy = *item;
+    copy.exec.plan = [base = item->exec.plan](auto nodes, const PlanContext& pc) {
+      auto f = base(nodes, pc);
+      const auto tail = std::ranges::find(f.passes, "tail", &PassTemplate::name);
+      if (tail == f.passes.end() || tail->uses.empty() || tail->uses.back().stages != gpu::kStageIndirect)
+        throw std::logic_error("missing indirect tail input");
+      const auto args = tail->uses.back().slot;
+      const U dst = U(f.slots.size());
+      f.slots.push_back({launch_probe, gpu::SlotKind::Bytes, gpu::Memory::Readback});
+      f.passes.push_back({launch_probe, gpu::PassKind::Copy, 0, Axis::None,
+                          {{args, gpu::Access::Read, gpu::kStageCopy},
+                           {SlotRef::own(dst), gpu::Access::Write, gpu::kStageCopy}}, {}, {}});
+      f.judged.at(0).readbacks.push_back(dst);
+      return f;
+    };
+    copy.exec.sizes = [base = item->exec.sizes, compact](const SizeContext& c) {
+      auto s = base(c);
+      if (!s.error.empty()) return s;
+      if (compact) {
+        const auto args = c.fragment.passes.back().uses.front().slot.index;
+        if (s.bands != 1 || s.slots.at(args) != sizeof(Launch))
+          s.error = "expected one dummy indirect command";
+        for (U i = 0; i < 4; ++i)
+          if (s.counts.at(i).total) s.error = "opaque view reserved a tail queue";
+      }
+      s.slots.push_back(sizeof(Launch));
+      return s;
+    };
+    copy.exec.record = [base = item->exec.record](RecordContext& c) {
+      if (c.tmpl.name == launch_probe) c.list.copy(c.pass, 0, 0, sizeof(Launch));
+      else base(c);
+    };
+    std::string error;
+    ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
+    for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
+  }
+}
+
+// The copy and indirect dispatch both read the buffer. Check the lowered
+// order, not just the order in which the templates were appended.
+void check_probe_order(const Instance& inst) {
+  const auto& u = inst.units.front();
+  ASSERT_EQ(u.judged.size(), steps);
+  for (const auto& j : u.judged) {
+    ASSERT_EQ(j.readbacks.size(), 2u);
+    const auto& w = inst.works.at(j.work);
+    U tails = 0, copies = 0;
+    for (const auto& site : u.passes) {
+      if (site.kind != PassSite::Kind::Work || site.work != j.work) continue;
+      const auto& name = w.fragment->passes.at(site.tmpl).name;
+      if (name == "tail") {
+        ASSERT_EQ(copies, 0u);
+        ++tails;
+      }
+      if (name == launch_probe) ++copies;
+    }
+    ASSERT_EQ(tails, w.sizes.bands);
+    ASSERT_EQ(copies, 1u);
+  }
+}
+
+std::optional<Launch> read_launch(std::span<const std::byte> bytes) {
+  Launch words{};
+  if (bytes.size() != sizeof words) return std::nullopt;
+  std::memcpy(words.data(), bytes.data(), sizeof words);
+  return words;
+}
+
+::testing::AssertionResult zero_launch(const std::optional<Launch>& words) {
+  if (!words) return ::testing::AssertionFailure() << "missing or malformed indirect readback";
+  if (*words != Launch{0, 1, 1})
+    return ::testing::AssertionFailure() << "expected {0,1,1}, got " << ::testing::PrintToString(*words);
+  return ::testing::AssertionSuccess();
 }
 
 constexpr U feedback_lag = 4;
@@ -497,9 +594,10 @@ void account_pages(const Work& w, const std::array<U, 26>& report, bool trace, b
 // Only a successful attempt may supply the picture. An opening pick
 // already copied in an earlier attempt survives only on explicit carry.
 void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const InstanceContext& ctx,
-                    const Instance& inst, const std::shared_ptr<gpu::Frame>& frame, bool overlay,
+                    const Instance& inst, const std::shared_ptr<gpu::Frame>& frame, const Overlay& overlay,
                     Cycle cycle, Result& result, UnitOutcome& out, U& id_segment) {
   const auto& u = inst.units.front();
+  if (cycle.opaque_edges) ASSERT_NO_FATAL_FAILURE(check_probe_order(inst));
   ASSERT_TRUE(u.recycling.declined.empty()) << u.recycling.declined;
   ASSERT_EQ(u.recycling.views, cycle.enabled ? steps : 0u);
   if (cycle.enabled) {
@@ -555,6 +653,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   result.entity.resize(pixels);
   result.charge = std::max(result.charge, frame->reserved());
   std::array<std::array<U, 26>, steps> reports{};
+  std::array<std::optional<Launch>, steps> launches{};
   out.assign(u.graph.segments.size(), {false, gpu::Outcome::Completed, {}});
   rec->onSegment([&](gpu::SegmentEvent& event) {
     const U k = event.segment();
@@ -566,6 +665,8 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
         if (j.segment != k) continue;
         auto b = rec->readback(j.readbacks.front());
         const U step = inst.works[j.work].nodes.front()->params[2].u;
+        if (cycle.opaque_edges && !trace && step < steps)
+          launches[step] = read_launch(rec->readback(j.readbacks[1]));
         if (step < steps && b.size() == sizeof reports[step])
           std::memcpy(reports[step].data(), b.data(), b.size());
       }
@@ -598,6 +699,14 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
   ASSERT_EQ(d.errorCount(), 0u);
   result.gpu.add(done);
+  // Every submitted view, including the failed attempt and its entire
+  // condemned suffix. Trace never supplies or validates GPU launch words.
+  if (cycle.opaque_edges && !trace) {
+    for (U step = 0; step < steps; ++step) {
+      SCOPED_TRACE(::testing::Message() << "attempt " << result.attempts << " step " << step);
+      ASSERT_TRUE(zero_launch(launches[step]));
+    }
+  }
   for (const auto& o : out) {
     ASSERT_TRUE(o.submitted);
     ASSERT_EQ(o.outcome, gpu::Outcome::Completed);
@@ -749,6 +858,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.fail != UINT32_MAX) {
     ASSERT_TRUE(!cycle.history && cycle.fail < steps);
     ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail, storage));
+  } else if (cycle.opaque_edges) {
+    const bool compact = std::ranges::none_of(desc.scene3->draws, &scene::Draw3::translucent);
+    ASSERT_NO_FATAL_FAILURE(register_opaque_probe(r, storage, counts, compact));
   } else if (cycle.previous && !cycle.history->size()) {
     ASSERT_NO_FATAL_FAILURE(register_projection(r, storage, counts));
   } else if (control) {
@@ -898,7 +1010,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     }
     UnitOutcome out;
     U id_segment = UINT32_MAX;
-    ASSERT_NO_FATAL_FAILURE(submit_attempt(d, trace, ctx, *inst.instance, a.frame, !y.records.empty(),
+    ASSERT_NO_FATAL_FAILURE(submit_attempt(d, trace, ctx, *inst.instance, a.frame, y,
                                           cycle, result, out, id_segment));
     if (!cutoff(out)) break;
     ASSERT_TRUE(cycle.history || cycle.fail != UINT32_MAX) << "pre-sized control overflowed";
@@ -1060,10 +1172,49 @@ void exact(const Result& reference, const Result& next) {
   ASSERT_EQ(reference.entity, next.entity);
 }
 
+// The two outermost columns see the square only once, on opposite
+// halves of the pixel. Black over the right half leaves just samples 0
+// and 2, so the run's linear backdrop reds are 0 and 1/8. The encoded
+// overlay halves sRGB(B): round(255 * sRGB(B) / 2) gives 0 and 50.
+// Falling back to either summary gives B = 1/16 and code 35 instead.
+::testing::AssertionResult opaque_edge_codes(U opening, U closing) {
+  if (opening == 0 && closing == 50) return ::testing::AssertionSuccess();
+  return ::testing::AssertionFailure() << "expected edge reds 0 and 50, got " << opening << " and " << closing;
+}
+
+TEST(ViewControlTrace, OpaqueEdgesRejectSummaryAndBadLaunch) {
+  EXPECT_TRUE(opaque_edge_codes(0, 50));
+  EXPECT_FALSE(opaque_edge_codes(35, 50));
+  EXPECT_FALSE(opaque_edge_codes(0, 35));
+  Launch args{0, 1, 1};
+  const auto bytes = std::as_bytes(std::span(args));
+  EXPECT_TRUE(zero_launch(read_launch(bytes)));
+  EXPECT_FALSE(zero_launch(read_launch({})));
+  EXPECT_FALSE(zero_launch(read_launch(bytes.first(8))));
+  for (auto& word : args) {
+    word ^= 1;
+    EXPECT_FALSE(zero_launch(read_launch(bytes)));
+    word ^= 1;
+  }
+}
+
 // An unlit red 112x112 square moves one pixel per step. Both vertical
 // edges bisect pixels. An extra offscreen translucent draw keeps the
 // normal list allocation without contributing to the image or pick.
 void check_opaque(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  constexpr U left = 104, right = 216 + steps - 1;
+  // A single Y5 upload held across the shutter. Binary16: premultiplied
+  // black, alpha 1/2, b = (0,1,0,1). Neither stripe owns sample zero.
+  Overlay overlay;
+  overlay.records.resize(count * 4);
+  overlay.ids.resize(count);
+  for (U y = 34; y < 146; ++y) {
+    for (U x : {left, right}) {
+      auto* pixel = overlay.records.data() + 4 * (y * width + x);
+      pixel[1] = 0x38000000u;
+      pixel[2] = pixel[3] = 0x3c000000u;
+    }
+  }
   const auto shot = testing::pressure(width, height, 1, 1);
   const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
   auto build = [&](bool extra) {
@@ -1081,7 +1232,17 @@ void check_opaque(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       hidden.entity = 2;
       b.draw3(hidden);
     }
-    b.overlay_step({});
+    auto stripe = [](U x) {
+      scene::Draw2 draw;
+      draw.geometry = scene::GeometryRef::generated(scene::make_path32(
+          {0, 1, 1, 1, 4}, {{0, -56}, {.5f, -56}, {.5f, 56}, {0, 56}, {0, -56}}));
+      draw.transform = {1, 0, 0, 1, float(x) + .5f - width / 2, 0};
+      draw.color = {0, 0, 0, 1};
+      draw.opacity = 1;
+      draw.entity = 3;
+      return draw;
+    };
+    b.overlay_step({stripe(left), stripe(right)});
     return b.finish();
   };
   const auto full = build(true), opaque = build(false);
@@ -1095,7 +1256,7 @@ void check_opaque(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     LocalCapacityTable history;
     Cycle c{.enabled = recycle, .position = 0, .requested = true, .opaque_edges = true};
     Result control, tight, learned;
-    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, full, resources, cache, shapes, {}, control,
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, full, resources, cache, shapes, overlay, control,
                                       Fold::Whole, Arithmetic::Pinned, false, false, c));
     ASSERT_EQ(control.attempts, 1u);
     ASSERT_EQ(control.fitted, 255u);
@@ -1107,7 +1268,7 @@ void check_opaque(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     history.learn(control.node_pool, count * 16);
     c.history = &history;
     for (auto* result : {&tight, &learned}) {
-      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, opaque, resources, cache, shapes, {}, *result,
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, opaque, resources, cache, shapes, overlay, *result,
                                         Fold::Whole, Arithmetic::Pinned, false, false, c));
       ASSERT_EQ(result->attempts, result == &tight ? 2u : 1u);
       ASSERT_EQ(result->views, steps * result->attempts);
@@ -1120,7 +1281,7 @@ void check_opaque(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     // Match the learned edge capacity, rather than counting the
     // difference from the deliberately overprovisioned first control.
     Result matched;
-    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, full, resources, cache, shapes, {}, matched,
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, full, resources, cache, shapes, overlay, matched,
                                       Fold::Whole, Arithmetic::Pinned, false, false, c));
     ASSERT_EQ(matched.attempts, 1u);
     ASSERT_EQ(matched.accepted, control.accepted);
@@ -1139,6 +1300,14 @@ void check_opaque(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       const bool row = y >= 34 && y < 146;
       // Opening sample 0 is .375 pixels from the left edge.
       ASSERT_EQ(control.entity.at(i), U(row && x >= 105 && x < 217)) << x << "," << y;
+      if (row && x == left) {
+        ASSERT_TRUE(opaque_edge_codes(control.rgba8.at(4 * i), control.rgba8.at(4 * (y * width + right)))) << y;
+        ASSERT_EQ(control.linear.at(4 * i), std::bit_cast<U>(0.f)) << y;
+        continue;
+      }
+      // The closing stripe takes an sRGB round trip. Check its exact
+      // code above and keep the full linear bit comparison between arms.
+      if (row && x == right) continue;
       U halves = 0;
       for (U k = 0; row && k < steps; ++k)
         halves += x == 104 + k || x == 216 + k ? 1 : x > 104 + k && x < 216 + k ? 2 : 0;
