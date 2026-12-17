@@ -8,6 +8,29 @@ motion. Can distinct branch histories end up asking exactly the same
 radiance question? If so, keep the graph of questions, not yesterday's
 radiances.
 
+**Recommendation.** Keep three questions distinct.
+
+1. **Exact reuse.** For genuinely parallel plates, test repeated-state
+   evaluation at the requested samples. Reuse the transition graph,
+   not last frame's colours. Do not round nearly parallel to parallel.
+   Even a small tilt changed a bright ghost by over 100 display codes.
+2. **Efficient reference.** With fixed camera direction over a translation,
+   propagate the next event that could change each reachable state. This
+   preserves the finite-sample result in the checks below. It has a clear
+   work advantage at thousands of steps here, not necessarily at eight.
+3. **Different estimator.** Integrate paths over the times they actually
+   contribute. A tilted plate invalidates repeated-state equality, but
+   with fixed normals a path still moves affinely under camera translation.
+   When direction also changes, fit geometric event trajectories, not
+   radiance. This is not interchangeable with discrete shutter sampling.
+
+No change to the 3-D samples, display pipeline, application presets or
+cached production results. Per-ray packed output is a proxy, not a movie.
+All checks are CPU double with contraction disabled, untimed on the
+authorized serial engineering lane. A device path would have to address
+precision, scratch residency, divergence and actual accepted material
+semantics. None is assumed from visit counts.
+
 ## What constitutes a reusable state?
 
 For a stack of parallel interfaces let q be the conserved tangential
@@ -280,3 +303,28 @@ arms) have that same cutoff. For a bundle, stop only when **all**
 knot weights are below it. Unlike the fixed-normal case, a knot-only
 test does not bound the interior. All approximations need distinct
 numerical identities.
+
+[Rotation measurements](rotation.txt) at e052910e6, `build` and `rotation`.
+The fast yaw result shows why interpolation of *trajectories* is worth
+studying instead of interpolating sampled colours. It also reveals a
+failure not resolved by simply doubling the interval count.
+
+| Method vs reference | .035 packed RMS / peak | .15 packed RMS / peak | .15 adjacent RMS |
+|---|---:|---:|---:|
+| 8 points | 69.11 / 142.47 | 65.60 / 116.31 | 57.50 |
+| 64 points | 36.94 / 124.52 | 44.60 / 106.61 | 52.69 |
+| Linear event fit | 9.06 / 42.24 | 12.23 / 53.29 | 14.96 |
+| Quadratic, one interval | .192 / .816 | 5.11 / 23.17 | 7.58 |
+| Quadratic, two | .079 / .577 | 1.67 / 7.16 | 2.34 |
+| Quadratic, four | 0 / 0 | 1.00 / 7.16 | 1.46 |
+| Quadratic, eight | 0 / 0 | .157 / .577 | .229 |
+| 8191 points (18 checks only) | .192 / .577 | .333 / .577 | .485 |
+
+At .15 rad, eight-piece cutoff takes 489,816 recursive calls and
+1,117,053 knot evaluations, 825,657 boundary tests and 46,117 split
+events. Removing the cutoff: 16,599,606 knot evaluations, no change
+in the displayed RMS or peak. 64 direct steps take 3,093,532 recursive
+visits; eight take 386,106. One call vs several knot evaluations is not
+one common unit of work. None of these counts measures wall time or
+GPU divergence. The 16-piece fit is a convergence control, not a
+proof. The independent dense comparison should be read alongside it.
