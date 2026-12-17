@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [One dense overlay plus changed records](anchor.md): repeated pose,
+  eviction, edit and external input against dense recycling and broadcast.
 - [Mixed run state](mixed.md): prove 8×8 overlay invariance from ordered
   strip inputs, compare cheaper presence tests and price false positives.
 - [Adjacent half changes](halves.md): how small overlay-record changes

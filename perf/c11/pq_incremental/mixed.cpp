@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 
@@ -143,6 +144,9 @@ struct Scan {
     peak=std::max(peak,mem);
   }
 };
+#ifdef PQ_ANCHOR
+#include "anchor.h"
+#else
 void controls() {
   check(from_half(to_half(1.f))==1,"half conversion");
   for(U k=0;k<16;++k) check(block(1u<<k)==1u<<(k/2),"cell projection");
@@ -330,3 +334,4 @@ int main(int argc,char** argv) {
     run(argv[1],argv[2]);
   } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }
+#endif
