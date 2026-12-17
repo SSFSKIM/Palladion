@@ -18,9 +18,9 @@ One entry per refusal class that ships because the build cannot yet produce the 
 | 2b | `FOLLOW_CONSTANT_RESTORED` | A play writes what a follow holds constant, and the end restores it | V5 | owed | owed | refused (`c3/v5-copies-fallback`) | P2 |
 | 2c | `FOLLOW_STOPPED` | A follow that Manim stops | V5 | owed | owed | refused (`c3/v5-copies-fallback`) | P2 |
 | 2d | `FOLLOW_HELD_INTO_PLAY` | A suspension holds a follow into a play | V5 | owed | owed | refused (`c3/v5-copies-fallback`) | P2 |
-| 3a | owed (V5) | M1b (ii)'s per-scene rule: a baked updater in a scene with a morph or an unlisted remover | V5 | owed | owed | refused (`c3/v5-m1b`, r7) | P1 |
+| 3a | `BAKE_UPDATER_BESIDE_MORPH` | M1b (ii)'s per-scene rule: a baked updater in a scene with a morph or an unlisted remover | V5 | owed | owed | refused (`c3/v5-m1b-r7`) | P1 |
 | 3b | `BAKE_ANIMATED_READ` | M1b (ii): a read at a merged instant | V5 | owed | owed | refused (`c3/v5-m1b`) | P1 |
-| 4 | `REPLACED_SOURCE_REUSED` | Shape A: a replaced source reused by a later play | V5 | exposure 6 (V5's measured cases; scenes [files] owed); rows owed for gen0096, own0281, own0453 and own0510 | owed | refused (`c3/v5-shape-a`) | P3 |
+| 4 | `REPLACED_SOURCE_REUSED` | Shape A: a replaced source reused by a later play | V5 | owed: being re-measured (V5 classifies 64 refused test scenes and the remedy conflicts; V10's mirror on the final head gives the owner figure); rows owed for gen0096, own0281, own0453 and own0510 | owed | refused (`c3/v5-shape-a`), aimed at the 35th landing | P3 |
 | 5 | `CHANGE_SPEED_UNPLACED` | ChangeSpeed outside the sole root: group clock, short beside long, lag slots, composite leaves | V3 | owed | owed | refused; deferred on issue #2 | P3 |
 | 6 | owed (V3) | Succession route 2: a remover before a Succession's last member | V3 | owed | owed | refused | P3 |
 | 7 | owed (V11) | Off-list stale: an updater that writes a captured name, drawn stale by the play that brings it on | V11 | 0 [0] in the census's 793 [1,032] (run); 49 plays in 27 files over the whole owner set (static floor) | 0 [0] (run) | not live: it needs `always_redraw`, refused today (`MANIM_IDIOM:always-redraw`), so it goes live when the redraw floor's emitter lands. Its stop by name is owed by the floor's builder lane, before or with that emitter, so it cannot land silent | P4 |
@@ -45,6 +45,12 @@ The milestones serve nothing on their own. M1 and M2 are in review, and M3 is ne
 - **M1** puts the stream and the ledger under the merged hold controls. It serves nothing new (the owner's bar).
 - **M2** adds the build session's mixed-version query (§3).
 - **M3** serves through the query, verifies the finished package against the execution, runs callbacks on copies, and adds the §5 differential.
+  - **First item (main's ruling): reach comes from the evaluator's own reads, recorded per query.** It replaces M2's walk kept by hand beside the evaluator, where a missed input answers wrong silently. It starts once N1's author confirms that `run_geometry` and `frame_snapshot` read no track value directly. Main's conditions, binding:
+    1. The render path pays nothing, proved: the evaluator is instantiated through a template parameter with a no-op recorder type, and either a symbol-level disassembly diff of the release build shows the render instantiation's object code for the hooked functions identical to the base's, or, if inlining moves anything, a timed pair on palladion-cpu (W-math and deep tiling at 1 step, the host booked through main) shows no cost. Being a template is not the proof.
+    2. Curve reuse is off in the query workspace, asserted by a test.
+    3. The under-reach differential below stays M3's gate until the derivation lands, then becomes its test over owner scenes.
+    4. Hooks sit outside N1's mirrored regions; a hook inside one carries its re-record in the PR.
+  - **Entry gate (binding).** No admission consumes a query answer until the under-reach differential passes over real owner scenes: for each query, perturbing any input outside the query's reach set changes no answer. The over-reach direction, an input in the reach set that no perturbation influences, refuses rather than misleads, and is ordinary M3 work.
 
 Consumer PRs follow, each lifting its entries' refusals only for rows that pass:
 
