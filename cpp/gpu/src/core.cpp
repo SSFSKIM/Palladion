@@ -1968,9 +1968,9 @@ public:
         FrameImpl* frame = nullptr;
     };
     static inline thread_local Call* tlCall = nullptr;
-    // The exit hold of a placement call: an untaken reservation given back, its unused claims idle (speculative unless
-    // the call published: made by a call that did not use them), needplan::leave, and the answer to what makeChunk met
-    // (none when it met nothing). `published`: the call's result holds what it placed.
+    // The exit hold of a placement call: an untaken reservation given back, its unused claims retired as speculative
+    // (idle when the call published), needplan::leave counting them, and the answer to what makeChunk met (none when it
+    // met nothing). `published`: the call's result holds what it placed.
     Refusal exitCall(Call& c, std::vector<Claim>& mine, bool published) {
         DeviceLock l(m_);
         if (c.pending) {
@@ -1979,14 +1979,25 @@ public:
             c.pending.root->rollBack(0);  // its pool room back: a marked change
             c.pending = {};
         }
+        // Unclaimed (made for a retry that did not use it): with nothing published, retired as speculative here and
+        // counted in the exit (needplan::leave's `spec`), so the gate stays shut until its free is acknowledged and no
+        // isolated gated attempt meets the memory it holds; a call that published leaves it idle, its pool's.
+        uint64_t spec = 0;
         for (const Claim& cl : mine) {
             FramePool& p = cl.root->pool;
             for (size_t j = 0; j < p.claimed.size(); ++j)
                 if (p.claimed[j].alloc.id == cl.id) {
                     Allocation a = p.claimed[j].alloc;
                     p.claimed.erase(p.claimed.begin() + std::ptrdiff_t(j));
-                    a.speculative = !published;
-                    giveChunk(cl.root, a, true);
+                    if (published) {
+                        a.speculative = false;
+                        giveChunk(cl.root, a, true);
+                    } else {
+                        a.speculative = true;
+                        retirePoolChunk(cl.root, a, false);
+                        cl.root->marked();  // its pool's room, once freed: the root's waiters may retry then
+                        spec += a.bytes;
+                    }
                     break;
                 }
         }
@@ -1997,7 +2008,9 @@ public:
             const needplan::Exit x = c.met == Call::Met::Device ? needplan::Exit::Refused
                                      : published               ? needplan::Exit::Published
                                                                : needplan::Exit::Undone;
-            leaveMaker(c.entry, x, 0);
+            leaveMaker(c.entry, x, spec);
+        } else if (spec) {
+            needplan::retiredSpeculative(pressureState_, spec);  // a claim outside a maker's span (none is expected)
         }
         // Answered only when nothing was published: a call refused once and then served on its retry reports None,
         // though the pressure state recorded the refusal above (Exit::Refused) and gates.
