@@ -498,13 +498,13 @@ ExecOptions counted_pool(bool bump, std::uint32_t dispatches, std::uint32_t decl
                   pass("bump", gpu::PassKind::Compute,
                        {use(SlotRef::own(0), gpu::Access::ReadWrite, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
                         use(SlotRef::output(), gpu::Access::Write, kC)})};
-      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       f.passes[1].cost->dispatches = declared;
       if (calibrated) {
         f.passes[1].cost->provenance = Cost::Provenance::Calibrated;
         f.passes[1].cost->swept = {{"fixed", declared, declared}};
         f.passes[1].cost->swept_run = Cost::RunRange{declared, declared};
-        f.passes[1].cost->provisional = Cost::Terms{1'000'000, 0, {}};
+        f.passes[1].cost->provisional = Cost::Terms{Cost::Fs::fs(1'000'000'000), {}, {}};
       }
       return f;
     });
