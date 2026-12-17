@@ -490,8 +490,10 @@ fn make_ord(
     // the fragment index of an item's glyph, when the item is a character: a glyph item
     // that laid out one glyph fragment of one glyph, besides its class spacing
     let glyph_of = |k: usize, fragments: &MathRun| -> Option<usize> {
+        // (a large operator is TeX's op noad, whose nucleus `\operatorname` and `\mathop`
+        // make a box; no op character shares a font with an ordinary one)
         let MathItem::Component(comp) = &items[k] else { return None };
-        if !matches!(comp.kind, MathKind::Glyph(_)) {
+        if !matches!(comp.kind, MathKind::Glyph(_)) || comp.props.class() == MathClass::Large {
             return None;
         }
         let (a, b) = spans[k];

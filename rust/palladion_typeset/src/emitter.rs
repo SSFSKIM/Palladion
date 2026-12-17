@@ -105,6 +105,8 @@ pub struct Converter {
     // inside a math alphabet that leaves lowercase Greek in the math italic (`\mathbf`,
     // `\mathrm`, ...): fontmath.ltx's codes for those letters name no variable family
     italic_greek: bool,
+    // inside `\boldsymbol` or `\pmb`: the bold math version, whose math italic is cmmib
+    bold_math: bool,
 }
 
 /// (Typst turns whitespace next to a box in math into a word space, so a strut is a call
@@ -148,6 +150,7 @@ impl Converter {
             paragraphs: Vec::new(),
             sf: 1000,
             italic_greek: false,
+            bold_math: false,
         }
     }
 
@@ -968,7 +971,7 @@ impl Converter {
         // emitted as their character, which keeps a span.
         if matches!(self.mode, LaTeXMode::Math) {
             if let Some(c) = typst_sym_char(typst_name) {
-                if let Some(it) = self.italic_greek.then(|| math_italic(c)).flatten() {
+                if let Some(it) = self.italic_greek.then(|| math_italic(c, self.bold_math)).flatten() {
                     write!(f, "{it} ")?;
                     return Ok(());
                 }
@@ -1702,7 +1705,7 @@ impl Converter {
                 return Ok(());
             }
             if let (Some(c), ArgShape::Right { pattern: ArgPattern::None }) = (typst_sym_char(alias), arg_shape) {
-                if let Some(it) = self.italic_greek.then(|| math_italic(c)).flatten() {
+                if let Some(it) = self.italic_greek.then(|| math_italic(c, self.bold_math)).flatten() {
                     write!(f, "{it} ")?;
                     return Ok(());
                 }
@@ -1768,10 +1771,13 @@ impl Converter {
         // character is that character), and its lowercase Greek stays in the math italic.
         // (A braced group inside the argument is not a boundary of its own.)
         let alphabet = matches!(self.mode, LaTeXMode::Math) && MATH_ALPHABETS.contains(&name);
-        let prev_greek = self.italic_greek;
+        let (prev_greek, prev_bold) = (self.italic_greek, self.bold_math);
         if alphabet {
             f.write_str("class(\"normal\", ")?;
             self.italic_greek = true;
+        }
+        if matches!(self.mode, LaTeXMode::Math) && matches!(name, "boldsymbol" | "bm" | "pmb") {
+            self.bold_math = true;
         }
         // normal command
         write!(f, "{}", typst_name)?;
@@ -1850,8 +1856,8 @@ impl Converter {
         }
         if alphabet {
             f.write_str(")")?;
-            self.italic_greek = prev_greek;
         }
+        (self.italic_greek, self.bold_math) = (prev_greek, prev_bold);
 
         Ok(())
     }
@@ -2515,8 +2521,9 @@ const MATH_ALPHABETS: &[&str] = &[
 /// The math italic character for a lowercase Greek letter (with the variants), `\partial`,
 /// `\imath` and `\jmath`, the characters fontmath.ltx's codes put in the math italic font
 /// whatever the alphabet: Unicode's mathematical italic code points, which Typst does not
-/// restyle.
-fn math_italic(c: &str) -> Option<char> {
+/// restyle; in the bold math version (`bold`), the bold italic ones (cmmib), where Unicode
+/// has them.
+fn math_italic(c: &str, bold: bool) -> Option<char> {
     let mut chars = c.chars();
     let (Some(ch), None) = (chars.next(), chars.next()) else { return None };
     let code = match ch {
@@ -2532,6 +2539,8 @@ fn math_italic(c: &str) -> Option<char> {
         'ȷ' => 0x1D6A5,
         _ => return None,
     };
+    // the bold italic Greek block follows the italic one, 0x3A on
+    let code = if bold && (0x1D6FC..=0x1D71B).contains(&code) { code + 0x3A } else { code };
     char::from_u32(code)
 }
 
