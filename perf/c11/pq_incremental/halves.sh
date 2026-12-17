@@ -4,6 +4,7 @@ mkdir -p build
 d=perf/c11/pq_incremental
 target=halves
 source=halves
+if [[ ${1:-} == schedule ]]; then target=schedule; source=schedule; fi
 if [[ ${1:-} == mixed || ${1:-} == anchor ]]; then
   target=$1
   source=mixed
