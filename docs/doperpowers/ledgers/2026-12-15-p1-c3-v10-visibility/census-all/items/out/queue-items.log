@@ -100,3 +100,9 @@
 2026-12-17T04:01:29Z plays-by-rate: end exit 0 load 1.21
 2026-12-17T04:01:46Z plays-by-rate2: start at load 1.15
 2026-12-17T04:01:46Z plays-by-rate2: end exit 0 load 1.15
+2026-12-17T04:15:44Z rr-dry: start at load 1.23
+2026-12-17T04:15:45Z rr-dry: end exit 0 load 1.45
+2026-12-17T04:16:20Z rr: start at load 1.60
+2026-12-17T04:16:40Z rr: end exit 0 load 2.10
+2026-12-17T04:19:53Z rr-summary: start at load 17.42
+2026-12-17T04:19:53Z rr-summary: end exit 0 load 17.42

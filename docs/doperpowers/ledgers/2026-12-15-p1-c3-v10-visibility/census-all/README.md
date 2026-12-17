@@ -664,8 +664,8 @@ units, admit-cpf.py 4bcc1fd0…).
 - Every .jsonl these scripts write came out unchanged, byte for byte.
 - `m1b_summary.py` takes the clock from M1B_CLOCK, which defaults to 30 fps.
 
-**Raw records on palladion-cpu** (`~/c1/c3-v10-m1/`), kept until C3 has scanned them. Each `.zst` here decompresses to
-the sha256 given:
+**Raw records.** Once C3 cleared them, they were deleted from palladion-cpu on 2026-12-17. Before each deletion, the
+`.zst` on main was checked to decompress to the raw file's sha256:
 
 | record | sha256 |
 |---|---|
@@ -674,6 +674,55 @@ the sha256 given:
 | tuples.jsonl | 5937df18… |
 | m1bf-scenes.jsonl | cdabb6f1… |
 | cpf.jsonl | c0f2575c… |
+| `items/fps/`'s rfps.jsonl | ee5e9f8e… |
+
+### A restoring remover inside a group (`items/rr/`), measured (census mirror), own fps
+
+V3 asked, through V10, whether four scenes meet the shape of a group refusal proposed for C3's next row. The shape:
+- one play holds a restoring remover nested in an AnimationGroup, LaggedStart or LaggedStartMap. A restoring remover
+  is a FadeOut, ShowPassingFlash, FadeTransform, FadeTransformPieces or TransformMatchingShapes leaf, or a ChangeSpeed
+  over one, whose is_remover() is True;
+- its real interval ends before its group ends;
+- and either (a) another leaf of the same group animates its subject or a member of its family after its end, or (b)
+  the subject is used later, by a later play or by a later scene.add of it or of a group holding it.
+
+CE restores such a subject at the group's clean-up.
+
+**The recorder.** `rr_hooks.py`, built into admit-rr.py 07eb29ae… by `mkriderfps.py`, records each leaf at each play's
+begin. Real intervals come from each group's anims_with_timings: group time is mapped back over the group's own real
+interval through its rate_func (linear: scaled by interval / max_end_time), recursively. For each restoring remover it
+records:
+- its group chain and frames;
+- the group's other leaves whose families meet its subject's and that run past its end;
+- the first later play with such a leaf;
+- every later author scene.add of a mobject whose family meets it.
+
+Families are matched by ids, with every member held so no id is reused. `rr_summary.py` applies the shape as stated.
+
+**The dry** (`rrdry.log`, 9 synthetic scenes):
+- Admit lines are identical with and without the recorder (9/9, ids normalised).
+- Each scene's record matches its stated expectation. Meeting: a sibling Indicate (a); a later FadeIn, a later
+  VGroup add, a smooth-rated group and a LaggedStartMap member (b). Controls: no later use, ending with the group, a
+  ShowPassingFlash of a copy.
+- **A CE fact:** ChangeSpeed(FadeOut(a)).is_remover() is False in CE 0.20.1, while its FadeOut's is True. So a
+  predicate that reads the leaf's own is_remover() never counts a ChangeSpeed over a remover; it has to read the
+  wrapped animation's flag.
+
+**The run.** Queue item rr, 2026-12-17 04:16:20-04:16:40Z, under the queue lock and the rows lock, origin/main
+5b322e53a, width 4, exit 0.
+- The pick is the kept file of each scene (`rr-pick.json`, from ratio-pick.json), each at its own fps.
+- Admit lines are identical to the own-fps rerun's for all 4 (ids normalised).
+
+**None of the four meets** (`rr-summary.md`). Each has restoring removers that end before their group: frames fall
+in the gap, and the summary gives each interval and gap. But no sibling in the group, no other leaf of the play, no
+later play and no later author add touches their subjects.
+
+| scene | group | fps | removers ending before the group | (a) | (b) |
+|---|---|---|---|---|---|
+| quant-firms S10_OrderBook | 589 | 60 | 6 (L169, L171) | 0 | 0 |
+| fin-quant-b S19_LiveTrading | 589 | 60 | 24 (L112 ×5 plays, L145 ×3) | 0 | 0 |
+| calcab-u8c02 S03_UnitsOfArea | rest of the 793 | 30 | 3 (L351) | 0 | 0 |
+| fin-quant-b S08_OrderBook | rest of the 793 | 60 | 6 (L206, L214) | 0 | 0 |
 
 ## Run
 
