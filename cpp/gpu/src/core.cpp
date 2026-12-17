@@ -1799,7 +1799,9 @@ public:
                                                                : needplan::Exit::Undone;
             leaveMaker(c.entry, x, 0);
         }
-        if (!c.budget) return {};
+        // Answered only when nothing was published: a call refused once and then served on its retry reports None,
+        // though the pressure state recorded the refusal above (Exit::Refused) and gates.
+        if (!c.budget || published) return {};
         // Met only by a call that entered (makeChunk, or the in-lock fallback within its maker's span).
         if (c.met == Call::Met::Device) return deviceAnswer(c.entry, c.at, c.budget, c.bytes, 0, c.frame);
         if (c.met == Call::Met::Cut)
