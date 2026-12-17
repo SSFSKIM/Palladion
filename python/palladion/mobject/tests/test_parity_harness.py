@@ -16,7 +16,8 @@ GOLDENS = sorted((PARITY / "goldens").glob("*.json"))
 
 # A generator that writes several goldens: its stem to theirs.
 SHARED = {"v2_paths": ("v2_dash", "v2_partial", "v2_shape_key"), "v2_morph": ("v2_align", "v2_warp"),
-          "v7_coords": ("v7_number_line", "v7_axes", "v7_polar_plane"), "v7_planes": ("v7_number_plane",)}
+          "v7_coords": ("v7_number_line", "v7_axes", "v7_polar_plane"), "v7_planes": ("v7_number_plane",),
+          "play_copies": ("play_copies_keywords", "play_copies_subjects")}
 
 
 def _generator_of(stem: str) -> Path:
