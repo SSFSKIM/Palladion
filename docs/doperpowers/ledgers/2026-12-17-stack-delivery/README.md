@@ -32,6 +32,13 @@ the light revision. Use the actual source relation. The steep call
 increase makes grouping and state costs part of the next codec
 comparison, not an inferred throughput win.
 
+Follow-up: delivery's private
+`546bc2da4:docs/doperpowers/ledgers/2026-12-17-ffv1-bank.md`
+replays these pre-cap counts. Filling a local 9×9 group for widths
+70–79 projects 162 lagged and 150 revision calls at cap 79 with
+unchanged staging but 22,248 and 43,848 extra codec cells. The bank
+was tested on synthetic pictures, not these scene pixels.
+
 Across 61 builds, 8,429,633 span marks construct 1,356,370 class
 supports. The rolling peak is 15,739,652 B versus 123,794,028 B for
 all placement programs. The light revision uses 3,976,850 terminal
