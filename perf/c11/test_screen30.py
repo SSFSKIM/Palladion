@@ -35,7 +35,9 @@ def test_mirrors_and_per_position_quality_reproduce_the_record(name, noto):
         {k: record["versions"][phase]["clip"][k] for k in fields} for phase in ("first", "edit")
     ])
     for key in ("first", "edit"):
-        assert shots[name]["cpu"][key]["package_hash"] == record["versions"][key]["clip"]["package_hash"]
+        clip = record["versions"][key]["clip"]
+        assert shots[name]["cpu"][key]["package_hash"] == clip["package_hash"]
+        assert all(clip[k] == record["case"][k] for k in ("extent", "rate", "preset", "sink"))
     assert target["input_sha256"] == record["case"]["input_sha256"]
     assert record["score"]["forecast_sha256"] == (transfer30.NOTO if noto else transfer30.FROZEN)
     takes = record["takes"]
