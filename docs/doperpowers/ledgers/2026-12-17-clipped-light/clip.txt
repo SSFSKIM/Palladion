@@ -1,0 +1,120 @@
+case flatOrtho
+clipPixels 23408 tests 274128 full 1515 partial 2082 vertices 8273 missing 506 four 366 area 952.08 missingArea 20.9393851 maxMissing 0.2432073 check 2.13162821e-14 affine 2.22044605e-16 fullRefLinear 1.19904087e-14
+horizonTests 10355 dark 0 cut 0 lit 2082 darkCheck 0 quadratic 12321 coneVertices 8273 chosen 0 chosenCost 2082 refCalls 11561940
+four n 335 rms 16.1061811 peak 111.84179 gt1 192 at -1:-4,0
+drop n 335 rms 16.268017 peak 111.84179 gt1 142 at -1:-4,0
+reuse n 335 rms 6.07249319e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+centre n 335 rms 6.07249319e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+normalOnly n 335 rms 6.07249319e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+viewOnly n 335 rms 6.07249319e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+screenN n 335 rms 6.07249319e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+openingL n 335 rms 2.58246124 peak 6.77414132 gt1 202 at 3:5,4
+centroid n 335 rms 6.07249319e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+vertex n 335 rms 6.13463413e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+split n 335 rms 6.07249319e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+quadratic n 335 rms 6.04209767e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+local n 335 rms 6.07249319e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+coarse n 335 rms 5.10124574e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+allFresh n 335 rms 1.95189448e-14 peak 1.98951966e-13 gt1 0 at -1:-2,-4
+dropVsReuse n 155 rms 23.9161447 peak 111.84179 gt1 142 at -1:-4,0
+holdViewVsCentroid n 335 rms 0 peak 0 gt1 0 at 0:0,0
+holdNormalVsCentroid n 335 rms 0 peak 0 gt1 0 at 0:0,0
+holdLampVsCentroid n 335 rms 2.58246124 peak 6.77414132 gt1 202 at 3:1,9
+ignorePerspectiveVsCentroid n 335 rms 0 peak 0 gt1 0 at 0:0,0
+quadraticVsAllFresh n 335 rms 6.24617653e-14 peak 2.55795385e-13 gt1 0 at -2:-5,-4
+case flatPerspective
+clipPixels 23408 tests 274128 full 1515 partial 2082 vertices 8273 missing 506 four 366 area 952.08 missingArea 20.9393851 maxMissing 0.2432073 check 2.13162821e-14 affine 8.32667268e-17 fullRefLinear 5.29021271e-12
+horizonTests 10355 dark 0 cut 0 lit 2082 darkCheck 0 quadratic 12321 coneVertices 8273 chosen 91 chosenCost 2714 refCalls 11561940
+four n 335 rms 5.46673576 peak 34.9831469 gt1 167 at -2:-3,2
+drop n 335 rms 4.44601811 peak 30.3638972 gt1 172 at -1:-4,0
+reuse n 335 rms 2.95578743 peak 11.5812766 gt1 129 at 3:-1,0
+centre n 335 rms 3.31360703 peak 15.9021826 gt1 146 at -1:1,1
+normalOnly n 335 rms 3.31360703 peak 15.9021826 gt1 146 at -1:1,1
+viewOnly n 335 rms 0.418528017 peak 1.58195973 gt1 5 at -2:1,-2
+screenN n 335 rms 0.418528017 peak 1.58195973 gt1 5 at -2:1,-2
+openingL n 335 rms 1.64313149 peak 6.53095293 gt1 112 at -3:-1,-1
+centroid n 335 rms 0.418528017 peak 1.58195973 gt1 5 at -2:1,-2
+vertex n 335 rms 34.0779051 peak 141.318563 gt1 263 at -1:0,1
+split n 335 rms 0.418528017 peak 1.58195973 gt1 5 at -2:1,-2
+quadratic n 335 rms 0.0046094337 peak 0.0304378199 gt1 0 at -2:0,-1
+local n 335 rms 0.386888869 peak 1.34269597 gt1 5 at 1:2,-2
+coarse n 335 rms 5.03029795e-12 peak 2.90185653e-11 gt1 0 at -1:2,-1
+allFresh n 335 rms 0.199944517 peak 1.45380099 gt1 1 at -1:0,0
+dropVsReuse n 155 rms 4.50003937 peak 30.4156489 gt1 69 at -1:-4,0
+holdViewVsCentroid n 335 rms 3.19626224 peak 16.1558003 gt1 135 at -1:1,1
+holdNormalVsCentroid n 335 rms 5.43544443e-11 peak 3.76672915e-10 gt1 0 at -1:1,0
+holdLampVsCentroid n 335 rms 1.60343546 peak 6.45698577 gt1 106 at -1:0,2
+ignorePerspectiveVsCentroid n 335 rms 6.92040775e-11 peak 3.76672915e-10 gt1 0 at -1:1,0
+quadraticVsAllFresh n 335 rms 0.199868671 peak 1.45111911 gt1 1 at -1:0,0
+case smooth35
+clipPixels 23408 tests 274128 full 1515 partial 2082 vertices 8273 missing 506 four 366 area 952.08 missingArea 20.9393851 maxMissing 0.2432073 check 2.13162821e-14 affine 1.11022302e-16 fullRefLinear 4.10782519e-15
+horizonTests 10355 dark 0 cut 0 lit 2082 darkCheck 0 quadratic 12321 coneVertices 8273 chosen 567 chosenCost 6132 refCalls 11561940
+four n 335 rms 4.79084279 peak 23.5221899 gt1 192 at 3:1,0
+drop n 335 rms 3.54242763 peak 23.5221899 gt1 145 at 3:1,0
+reuse n 335 rms 0.654970752 peak 3.2219343 gt1 37 at -3:-6,-6
+centre n 335 rms 0.752713682 peak 3.75875361 gt1 47 at 2:2,-1
+normalOnly n 335 rms 0.352361411 peak 2.35171077 gt1 7 at 3:2,1
+viewOnly n 335 rms 0.729788695 peak 3.59156679 gt1 45 at 2:2,-1
+screenN n 335 rms 0.618160085 peak 3.29222815 gt1 27 at -2:0,-6
+openingL n 335 rms 0.468467902 peak 2.36307295 gt1 18 at -2:-2,-6
+centroid n 335 rms 0.351815207 peak 2.35397949 gt1 7 at 3:2,1
+vertex n 335 rms 16.4968434 peak 92.7687165 gt1 206 at 3:2,1
+split n 335 rms 0.351815207 peak 2.35397949 gt1 7 at 3:2,1
+quadratic n 335 rms 0.00489754683 peak 0.0391993855 gt1 0 at 3:2,1
+local n 335 rms 0.283316267 peak 1.93540476 gt1 6 at -2:-2,-6
+coarse n 335 rms 4.79975935e-14 peak 2.20268248e-13 gt1 0 at 3:0,9
+allFresh n 335 rms 0.140218468 peak 1.58985045 gt1 2 at 2:1,0
+dropVsReuse n 155 rms 4.88459163 peak 23.6757306 gt1 112 at 3:1,0
+holdViewVsCentroid n 335 rms 0.0184424663 peak 0.124643749 gt1 0 at -3:-6,-6
+holdNormalVsCentroid n 335 rms 0.686534193 peak 4.25972307 gt1 33 at 2:1,-1
+holdLampVsCentroid n 335 rms 0.287109618 peak 1.22210913 gt1 2 at 2:3,0
+ignorePerspectiveVsCentroid n 335 rms 0.499978829 peak 2.52772317 gt1 19 at -3:-1,-7
+quadraticVsAllFresh n 335 rms 0.139583953 peak 1.57770114 gt1 2 at 2:1,0
+case smooth15
+clipPixels 23408 tests 274128 full 1515 partial 2082 vertices 8273 missing 506 four 366 area 952.08 missingArea 20.9393851 maxMissing 0.2432073 check 2.13162821e-14 affine 1.11022302e-16 fullRefLinear 8.43209214e-09
+horizonTests 10355 dark 0 cut 0 lit 2082 darkCheck 0 quadratic 12321 coneVertices 8273 chosen 200 chosenCost 3106 refCalls 11561940
+four n 335 rms 5.75171935 peak 49.2841567 gt1 65 at 1:1,-2
+drop n 335 rms 6.07993216 peak 52.3712838 gt1 37 at 1:1,-2
+reuse n 335 rms 5.31283385 peak 46.3306474 gt1 31 at 1:1,-2
+centre n 335 rms 5.86753321 peak 51.258 gt1 33 at 1:1,-2
+normalOnly n 335 rms 4.27351884 peak 32.4486499 gt1 29 at -2:-1,-6
+viewOnly n 335 rms 5.7437707 peak 50.5192491 gt1 33 at 1:1,-2
+screenN n 335 rms 4.81335443 peak 45.5819526 gt1 32 at -2:-1,-6
+openingL n 335 rms 4.63606423 peak 39.3440535 gt1 30 at -2:-1,-6
+centroid n 335 rms 4.3029946 peak 32.2038875 gt1 29 at -2:-1,-6
+vertex n 335 rms 23.1575476 peak 174.296752 gt1 76 at 3:2,1
+split n 335 rms 4.3029946 peak 32.2038875 gt1 29 at -2:-1,-6
+quadratic n 335 rms 0.686629113 peak 6.43155161 gt1 12 at 2:1,-1
+local n 335 rms 0.69468306 peak 6.43155161 gt1 12 at 2:1,-1
+coarse n 335 rms 1.98245022e-09 peak 3.44969351e-08 gt1 0 at -1:-1,-4
+allFresh n 335 rms 1.11892266 peak 12.9499693 gt1 13 at -1:-2,-4
+dropVsReuse n 155 rms 2.39449431 peak 23.5191739 gt1 14 at -3:-2,-8
+holdViewVsCentroid n 335 rms 0.148934712 peak 1.86147557 gt1 1 at 2:1,-1
+holdNormalVsCentroid n 335 rms 5.25844156 peak 69.7031672 gt1 21 at 2:1,-1
+holdLampVsCentroid n 335 rms 1.1836785 peak 11.1292652 gt1 17 at -3:-2,-7
+ignorePerspectiveVsCentroid n 335 rms 2.20954613 peak 15.4283015 gt1 28 at 1:0,-2
+quadraticVsAllFresh n 335 rms 1.34940766 peak 13.0566488 gt1 20 at -1:-2,-4
+case terminator
+clipPixels 23408 tests 274128 full 1515 partial 2082 vertices 8273 missing 506 four 366 area 952.08 missingArea 20.9393851 maxMissing 0.2432073 check 2.13162821e-14 affine 1.11022302e-16 fullRefLinear 6.9388939e-16
+horizonTests 10355 dark 1103 cut 152 lit 979 darkCheck 0 quadratic 5718 coneVertices 3866 chosen 0 chosenCost 979 refCalls 5496660
+four n 335 rms 2.48284032 peak 13.6359784 gt1 148 at 2:-3,1
+drop n 335 rms 1.69998847 peak 17.3821051 gt1 100 at 0:5,-3
+reuse n 335 rms 0.495121569 peak 2.67437898 gt1 31 at -2:0,0
+centre n 335 rms 0.561609198 peak 3.12375225 gt1 38 at -2:0,0
+normalOnly n 335 rms 0.18115949 peak 2.06200359 gt1 4 at 0:0,3
+viewOnly n 335 rms 0.561372244 peak 3.12367806 gt1 38 at -2:0,0
+screenN n 335 rms 0.258986129 peak 2.06200359 gt1 3 at 0:0,3
+openingL n 335 rms 0.424737424 peak 3.41446568 gt1 11 at 3:1,8
+centroid n 335 rms 0.181157041 peak 2.06200359 gt1 4 at 0:0,3
+vertex n 335 rms 7.89049155 peak 36.1899551 gt1 239 at -3:-1,-7
+split n 335 rms 0.00323317267 peak 0.0139125584 gt1 0 at -2:3,-5
+quadratic n 335 rms 4.41594753e-06 peak 3.28902892e-05 gt1 0 at -3:0,-3
+local n 335 rms 0.00323317267 peak 0.0139125584 gt1 0 at -2:3,-5
+coarse n 335 rms 2.88301645e-14 peak 2.27373675e-13 gt1 0 at 2:5,1
+allFresh n 335 rms 0.0491015492 peak 0.841249961 gt1 0 at 3:1,7
+dropVsReuse n 155 rms 2.63332141 peak 17.8416841 gt1 94 at 0:5,-3
+holdViewVsCentroid n 335 rms 0.000405127068 peak 0.00301032995 gt1 0 at 3:6,2
+holdNormalVsCentroid n 335 rms 0.55487153 peak 3.15997492 gt1 37 at -2:0,0
+holdLampVsCentroid n 335 rms 0.349839435 peak 1.78788667 gt1 6 at 3:1,8
+ignorePerspectiveVsCentroid n 335 rms 0.226987092 peak 1.80684576 gt1 1 at 0:0,-3
+quadraticVsAllFresh n 335 rms 0.0491015132 peak 0.841248011 gt1 0 at 3:1,7
