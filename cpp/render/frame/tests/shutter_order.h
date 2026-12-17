@@ -6,6 +6,7 @@ using namespace graph;
 using Id = std::uint32_t;
 
 struct Counts {
+  Id chunks = 0;
   Id screen = 0, scene = 0, carried_screen = 0, carried_scene = 0, pick = 0, folds = 0;
 };
 
@@ -16,6 +17,8 @@ struct Counts {
   const auto& picture = plan.nodes.at(plan.picture);
   std::vector<Id> owner(g.slots.size(), UINT32_MAX);
   std::array<Id, 8> rows{};
+  constexpr uint64_t groups = 60 * 540;  // 64 x 4 tiles in a 3840 x 2160 frame
+  std::map<Id, uint64_t> written;
   for (Id i = 0; i < g.slots.size(); ++i) {
     const auto& slot = unit.slots.at(i);
     if (slot.role != SlotSite::Role::Product) continue;
@@ -33,6 +36,7 @@ struct Counts {
     if (picture.ids && slot.index == *picture.ids) counts.pick += d.carried;
     const bool screen = product.form == render::regions::kOverlay;
     if (!screen && product.form != kY10) continue;
+    if (screen && d.carried) written[slot.node] = groups;
     ++(screen ? counts.screen : counts.scene);
     (screen ? counts.carried_screen : counts.carried_scene) += d.carried;
     if ((screen ? screen_cycle : scene_cycle) &&
@@ -61,10 +65,21 @@ struct Counts {
         const auto expected = picture.wiring.at(screen ? 1 : 0).at(site.tmpl).node;
         if (use.access != gpu::Access::Read || actual != expected)
           return ::testing::AssertionFailure() << "stale " << product.form << " at step " << site.tmpl;
+        if (screen && written.at(expected) != groups)
+          return ::testing::AssertionFailure() << "read incomplete overlay";
         mask |= screen ? 32u : (1u << slot.component);
       } else if (use.access != gpu::Access::Read) {
         if (actual != work.node && use.access != gpu::Access::Write)
           return ::testing::AssertionFailure() << "lifetime starts with read-modify-write";
+        if (screen) {
+          ++counts.chunks;
+          auto& done = written[work.node];
+          if (site.chunk.begin != done || site.chunk.end <= done || site.chunk.end > groups ||
+              use.access != (done ? gpu::Access::ReadWrite : gpu::Access::Write))
+            return ::testing::AssertionFailure() << "incomplete screen coverage at " << done
+                                                 << " chunk " << site.chunk.begin << ".." << site.chunk.end;
+          done = site.chunk.end;
+        }
         actual = work.node;
       } else if (actual != work.node) {
         return ::testing::AssertionFailure() << "unexpected producer read";
@@ -137,8 +152,9 @@ void replay(const Instance& in, const InstanceContext& ctx, bool screen_cycle, b
       return again.instance->works.at(i).implementation == "fixture.shutter.strips";
     });
     EXPECT_EQ(c.carried_screen + writes, 8);
+    EXPECT_EQ(c.chunks, writes * (ctx.device->deviceClass() == gpu::DeviceClass::AppleTile ? 21 : 1));
     std::cout << "retry step=" << k << " cut=" << j->segment << " y5=" << writes << " y10=" << u.judged.size()
-              << " carriedPick=" << c.pick << " foldPasses=" << c.folds << " scratch=" << u.reservation.scratch << '\n';
+              << " y5chunks=" << c.chunks << " carriedPick=" << c.pick << " foldPasses=" << c.folds << " scratch=" << u.reservation.scratch << '\n';
   }
 }
 }  // namespace shutter_order

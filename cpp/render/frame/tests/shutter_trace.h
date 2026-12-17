@@ -138,6 +138,7 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
         ASSERT_EQ(std::ranges::count(unit.works, ink.id, impl), 8);
         shutter_order::Counts seen;
         ASSERT_TRUE(shutter_order::verify(*made.instance, *ctx.plan, cycle_ink, recycle, seen));
+        EXPECT_EQ(seen.chunks, cls == gpu::DeviceClass::AppleTile ? 168u : 8u);
         EXPECT_EQ(seen.screen, cycle_ink ? 1u : 8u);
         EXPECT_EQ(seen.scene, recycle ? 5u : 40u);
         if (cycle_ink && mixed) ASSERT_NO_FATAL_FAILURE(shutter_order::poison(*made.instance, *ctx.plan, recycle));
