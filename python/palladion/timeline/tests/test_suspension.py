@@ -4,8 +4,9 @@ it, and follow it again from the animation's end. The lowering is V1's `Clip.rel
 the animation's clip of such a property is released (it holds nothing from its end), and
 a property it does not write is held at its current value by a released clip over the
 play (under the default frame clock, the animation's own interval: a direct member of a
-Parallel is frozen over its own run, not the Parallel's). Not covered: a path whose
-points follow an expression (its geometry would need holding), a named difference."""
+Parallel is frozen over its own run, not the Parallel's). A path whose points follow an
+expression is held whole by a released identity warp, where what its points read may move
+during the play (`Compiler._moves_during`)."""
 
 from __future__ import annotations
 
@@ -589,3 +590,390 @@ def test_stepped_after_the_freeze_has_planned_is_an_internal_error(monkeypatch) 
     monkeypatch.setattr(Cm.Compiler, "never_on_screen", late)
     with pytest.raises(RuntimeError, match="declared stepped after freeze_unwritten planned its holds"):
         s.to_wire()
+
+
+# -- a path's points held where what they read may move (`Compiler._moves_during`) --------------
+def _held(scene, handle) -> bool:
+    """Whether `scene` builds with the points of the handle keyed "held" held: a released clip
+    of its geometry (a node the play introduces is found by its key; `handle` names it)."""
+    model = Model(scene.to_wire())
+    got = [c.release for c in model.clips(model.node("held"), P.Geometry)]
+    assert all(got), got
+    return bool(got)
+
+
+def _faded_beside(target, beside, *, run_time=0.8, mobjects=(), after=()):
+    """`target` faded in over `run_time` beside `beside`, in one play under Manim's clock."""
+    import palladion as PL
+
+    s = TL.Scene(fps=30, frame_clock="manim")
+    s.add(*mobjects)
+    s.timeline = TL.Sequential(TL.Parallel(PL.FadeIn(target, run_time=run_time), beside), *after)
+    return s
+
+
+def _follows_again(name: str) -> str:
+    return f"what {name} follows and FadeIn does not write would follow again from FadeIn's end"
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_a_path_ending_at_a_dashed_line_is_held_where_the_dash_phase_moves(moves) -> None:
+    """The dashes are cut before a box is taken: a phase that moves moves the line's ends."""
+    import palladion as PL
+
+    t = PL.ValueTracker(0.0)
+    line = PL.DashedLine(C.LEFT, C.RIGHT)
+    line.node.dash_offset = t.get_value()
+    end = np.array([line.node.read_box("points", 3), 1.0, 0.0], dtype=object)
+    arrow = PL.Arrow(np.zeros(3), end, buff=0, key="held")
+    beside = t.animate(run_time=0.8).set_value(0.5) if moves else TL.Wait(0.8)
+    s = _faded_beside(arrow, beside, mobjects=(line,))
+    assert _held(s, arrow) is moves
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_a_path_ending_at_a_traced_curve_is_held_where_the_curves_shape_moves(moves) -> None:
+    import palladion as PL
+
+    k = PL.ValueTracker(1.0)
+    graph = PL.FunctionGraph(lambda x: k.get_value() * x, x_range=[-1, 1])
+    end = np.array([1.5, graph.node.read_box("points", 4), 0.0], dtype=object)
+    arrow = PL.Arrow(np.zeros(3), end, buff=0, key="held")
+    beside = k.animate(run_time=0.8).set_value(2.0) if moves else TL.Wait(0.8)
+    s = _faded_beside(arrow, beside, mobjects=(graph,))
+    assert _held(s, arrow) is moves
+
+
+def test_a_short_item_reading_an_objects_place_builds_while_only_its_member_moves() -> None:
+    """A world transform is the object's and its parents': its member's move leaves it, so the
+    short fade holds nothing that moves and builds; a read of the member's place is refused."""
+    import palladion as PL
+
+    for read, ok in (("owner", True), ("member", False)):
+        a, b = PL.Square(), PL.Circle().shift(2 * C.RIGHT)
+        a.add(b)
+        at = (a if read == "owner" else b).node.read_world(12)
+        line = PL.Line(np.zeros(3), np.array([at, 1.0, 0.0], dtype=object), key="held")
+        s = _faded_beside(line, b.animate(run_time=1).shift(C.RIGHT), run_time=0.5, mobjects=(a,))
+        if ok:
+            assert not _held(s, line)
+        else:
+            with pytest.raises(NotImplementedError, match=_follows_again("Line 'held'")):
+                s.to_wire()
+
+
+def test_a_value_followed_through_another_object_moves_only_where_its_source_moves() -> None:
+    """A dot placed by a tracker that a later play moves stands still under the short fade of
+    a line reading it, which builds; beside the tracker's move the fade is refused."""
+    import palladion as PL
+
+    for later in (True, False):
+        t = PL.ValueTracker(0.0)
+        dot = PL.Dot()
+        dot.node.translation = (t.get_value(), 0.0, 0.0)
+        line = PL.Line(np.zeros(3), np.array([dot.node.read("translation", 0), 1.0, 0.0], dtype=object),
+                       key="held")
+        move = t.animate(run_time=1).set_value(1.0)
+        if later:
+            s = _faded_beside(line, TL.Wait(1), run_time=0.5, mobjects=(dot,), after=(move,))
+            assert not _held(s, line)
+        else:
+            s = _faded_beside(line, move, run_time=0.5, mobjects=(dot,))
+            with pytest.raises(NotImplementedError, match=_follows_again("Line 'held'")):
+                s.to_wire()
+
+
+def test_a_path_reading_whether_another_object_shows_is_held_over_its_removal() -> None:
+    """Presence steps the other object's visibility at the shorter FadeOut's end, inside the fade;
+    a removal in a later play leaves a short fade beside a wait nothing that moves, and it builds."""
+    import palladion as PL
+
+    for later in (False, True):
+        other = PL.Square()
+        line = PL.Line(np.zeros(3), np.array([other.node.read("visible", 0), 1.0, 0.0], dtype=object), key="held")
+        if later:
+            s = _faded_beside(line, TL.Wait(1.0), run_time=0.5, mobjects=(other,),
+                              after=(PL.FadeOut(other, run_time=0.5),))
+            assert not _held(s, line)
+        else:
+            s = _faded_beside(line, PL.FadeOut(other, run_time=0.5), run_time=1.0, mobjects=(other,))
+            assert _held(s, line)
+
+
+def test_a_path_reading_a_flex_items_place_is_held_as_its_flow_may_move_it() -> None:
+    """A flow's lengths (a gap that varies) and its poses move its items, poses on another branch
+    of the flow included: a path reading an item's place is held, as the evaluator counts it."""
+    import palladion as PL
+
+    a, b = PL.Square(), PL.Circle()
+    box = PL.Flex(a, b)
+    line = PL.Line(np.zeros(3), np.array([b.node.read_world(12), 1.0, 0.0], dtype=object), key="held")
+    s = _faded_beside(line, TL.Wait(1.0), run_time=1.0, mobjects=(box,))
+    assert _held(s, line)
+
+
+def _scale_to(mobject, to, *, rate=None, suspends: bool = True, run_time: float = 0.5):
+    """An animation tweening `mobject`'s node `scale` to `to` through the compiler over its
+    own interval (`rate` its rate; with `to` zero, what `ShrinkToCenter` leaves in force),
+    written without reading the points; with `suspends` False it does not suspend updating."""
+
+    class ScaleTo(Animation):
+        suspend_mobject_updating = suspends
+
+        def _write_clips(self, compiler, interval) -> None:
+            compiler.tween(self.mobject.node, "scale", to=to, during=interval,
+                           **({} if rate is None else {"rate": rate}))
+
+    return ScaleTo(mobject, run_time=run_time)
+
+
+class ShiftWarp(Animation):
+    """Writes its own warp of its subject's points (a shift right by its progress)."""
+
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.warp(self.mobject.node, lambda p, x, y: (x + p, y), during=interval)
+
+
+def _scaled_arrow(scale, play: str = "fade", *, rotation=None, then=None, before=lambda a, g: (),
+                  after=lambda a, g: (), beside=None, with_it=lambda a, g: (), exact: bool = False):
+    """An Arrow whose end follows a tracker, keyed "held", its node's scale set to `scale`
+    (None: unset) and its rotation to `rotation`, then `then(arrow)` (an author's change
+    before the play), played by `play` ("fade", "indicate" of a
+    group holding it, "grow", "grow there and back" or "warp", a `ShiftWarp`) beside the
+    tracker's move (and the plays `with_it(arrow, group)` makes), after the plays
+    `before(arrow, group)` makes and before those
+    `after(arrow, group)` makes; `beside(arrow, group)` makes an animation started with
+    `before`'s and run beside them and the play (on the default clock: under Manim's, a
+    sequence below a parallel play is refused; so with `exact`)."""
+    import palladion as PL
+    from palladion.rate import there_and_back
+
+    t = PL.ValueTracker(-0.25)
+    arrow = PL.Arrow(np.zeros(3), np.array([0.0, t.get_value(), 0.0], dtype=object), buff=0, key="held")
+    if scale is not None:
+        arrow.node.scale = scale
+    if rotation is not None:
+        arrow.node.rotation = rotation
+    if then is not None:
+        then(arrow)
+    g = PL.VGroup(arrow)
+    move = t.animate(run_time=0.8).set_value(-0.5)
+    s = TL.Scene(fps=30, frame_clock="manim") if beside is None and not exact else TL.Scene(fps=30)
+    if play == "fade":
+        it = PL.FadeIn(arrow, run_time=0.8)
+    elif play == "grow":
+        it = PL.GrowArrow(arrow, run_time=0.8)
+    elif play == "grow there and back":
+        it = PL.GrowArrow(arrow, run_time=0.8, rate_func=there_and_back)
+    elif play == "warp":
+        s.add(g)
+        it = ShiftWarp(arrow, run_time=0.8)
+    else:  # Indicate of a group holding it (of the Arrow itself it is refused: the tip follows an expression)
+        s.add(g)
+        it = PL.Indicate(g, run_time=0.8)
+    plays = TL.Sequential(*before(arrow, g), TL.Parallel(it, *with_it(arrow, g), move), *after(arrow, g), TL.Wait(0.2))
+    s.timeline = plays if beside is None else TL.Parallel(beside(arrow, g), plays)
+    return s
+
+
+def _no_warning(scene) -> bool:
+    """Whether `scene` holds its arrow's points, with `PointsNotHeldWarning` an error."""
+    import warnings
+
+    from palladion.timeline.compile import PointsNotHeldWarning
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PointsNotHeldWarning)
+        return _held(scene, None)
+
+
+@pytest.mark.parametrize("play", ["fade", "indicate", "grow"])
+def test_a_path_whose_frame_is_a_number_other_than_zero_is_held(play) -> None:
+    for scale in (None, (2.0, 2.0, 1.0)):
+        assert _no_warning(_scaled_arrow(scale, play))
+
+
+@pytest.mark.parametrize("case", ["own clip ends at zero", "shrunk after", "indicated before", "chained to one",
+                                  "turned about z", "card root an expression", "scaled beside it"])
+def test_what_the_frame_does_where_the_capture_does_not_see_it_leaves_the_path_held(case) -> None:
+    """The capture sees the frame as the play starts: not the clips of the plays starting
+    with it (its own, or a sibling's), or clips after it."""
+    import palladion as PL
+
+    if case == "own clip ends at zero":
+        s = _scaled_arrow(None, "grow there and back")
+    elif case == "shrunk after":
+        s = _scaled_arrow(None, "fade", after=lambda a, g: (_scale_to(a, (0.0, 0.0, 1.0)),))
+    elif case == "indicated before":  # there and back: it ends where it started
+        s = _scaled_arrow(None, "indicate", before=lambda a, g: (PL.Indicate(g, run_time=0.5),))
+    elif case == "scaled beside it":  # a sibling suspending it, scaling it from the same instant (on the default
+        # clock: under Manim's, two writers of what the arrow draws in one root child are refused)
+        s = _scaled_arrow(None, "indicate", exact=True,
+                          with_it=lambda a, g: (_scale_to(a, (2.0, 2.0, 1.0), run_time=0.8),))
+    elif case == "chained to one":
+        s = _scaled_arrow(None, "indicate", before=lambda a, g: (
+            _scale_to(a, (0.0, 0.0, 1.0)), _scale_to(a, (1.0, 1.0, 1.0))))
+    elif case == "turned about z":
+        s = _scaled_arrow(None, "fade", rotation=(0.0, 0.0, 0.7071067811865476, 0.7071067811865476))
+    else:  # its frame is below the card's root (captures.cpp embedding_frame)
+        from palladion.mobject.embed import InWorld
+
+        k = PL.ValueTracker(1.0)
+        t = PL.ValueTracker(-0.25)
+        arrow = PL.Arrow(np.zeros(3), np.array([0.0, t.get_value(), 0.0], dtype=object), buff=0, key="held")
+        card = InWorld(PL.VGroup(arrow))
+        card.node.scale = (k.get_value(), k.get_value(), 1.0)
+        s = TL.Scene(fps=30, frame_clock="manim")  # faded in: what a card scaled by an expression holds is not moved
+        s.timeline = TL.Sequential(TL.Parallel(PL.FadeIn(card, run_time=0.8),
+                                               t.animate(run_time=0.8).set_value(-0.5)), TL.Wait(0.2))
+    assert _no_warning(s)
+
+
+@pytest.mark.parametrize("case", ["zero base", "zeroed before", "chained to zero", "expression", "edge-on",
+                                  "running as it starts"])
+def test_a_path_whose_frame_may_not_invert_as_the_play_starts_follows_and_is_named(case) -> None:
+    """The identity warp would carry the points back through a frame that cannot be
+    inverted, and hold nothing: the path is left following, as before the hold, and named."""
+    import palladion as PL
+    from palladion.timeline.compile import PointsNotHeldWarning
+
+    zero = lambda a, g: (_scale_to(a, (0.0, 0.0, 1.0)),)  # noqa: E731
+    if case == "zero base":
+        s = _scaled_arrow((0.0, 0.0, 1.0))
+    elif case == "zeroed before":
+        s = _scaled_arrow(None, "indicate", before=zero)
+    elif case == "chained to zero":  # from 2 toward -2 at half its rate: it ends at zero, not -0.5
+        s = _scaled_arrow(None, "indicate", before=lambda a, g: (
+            _scale_to(a, (2.0, 2.0, 1.0)), _scale_to(a, (-2.0, -2.0, 1.0), rate=lambda p: 0.5 * p)))
+    elif case == "expression":
+        k = PL.ValueTracker(1.0)
+        s = _scaled_arrow((k.get_value(), k.get_value(), 1.0))
+    elif case == "edge-on":  # its y turned into depth
+        s = _scaled_arrow(None, rotation=(0.5, 0.5, 0.5, 0.5))
+    else:  # from 1 to -1 over a second, crossing zero as the play starts at its middle
+        s = _scaled_arrow(None, "indicate", before=lambda a, g: (TL.Wait(0.5),),
+                          beside=lambda a, g: _scale_to(a, (-1.0, -1.0, 1.0), suspends=False, run_time=1.0))
+    with pytest.warns(PointsNotHeldWarning, match=r"Indicate|FadeIn") as got:
+        assert not _held(s, None)
+    text = str(got[0].message)
+    assert "'held'" in text and "follows what it reads while" in text, text
+
+
+@pytest.mark.parametrize("case", ["zero base", "expression", "edge-on"])
+def test_the_named_fix_as_worded_has_the_path_held(case) -> None:
+    """The warning's fix as worded: scale 1 and no rotation, settled before the play."""
+    import palladion as PL
+
+    k = PL.ValueTracker(1.0)
+    scale, rotation = {"zero base": ((0.0, 0.0, 1.0), None), "expression": ((k.get_value(), k.get_value(), 1.0), None),
+                       "edge-on": (None, (0.5, 0.5, 0.5, 0.5))}[case]
+
+    def fix(arrow) -> None:
+        arrow.node.scale = (1.0, 1.0, 1.0)
+        arrow.node.rotation = (0.0, 0.0, 0.0, 1.0)
+
+    assert _no_warning(_scaled_arrow(scale, rotation=rotation, then=fix))
+
+
+def test_a_play_that_writes_the_points_itself_is_not_named() -> None:
+    """The warning names only a hold that would be written: a play warping the points
+    itself holds them its own way, whatever the scale."""
+    import palladion as PL
+
+    import warnings
+
+    from palladion.timeline.compile import PointsNotHeldWarning
+
+    k = PL.ValueTracker(1.0)
+    s = _scaled_arrow((k.get_value(), k.get_value(), 1.0), "warp")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PointsNotHeldWarning)
+        model = Model(s.to_wire())
+    assert model.clips(model.node("held"), P.Geometry)  # its own warp
+
+
+def _evaluated_points(pld_ir, scene, name: str) -> list[list[float]]:
+    """The points of the node keyed "held" as the engine evaluates it at each of the scene's
+    frames (`pld-ir evaluate`), an empty list where its path is empty."""
+    import json
+    import subprocess
+
+    built = pld_ir.build(scene, name)
+    assert built.returncode == 0, built.stderr
+    package = str(pld_ir.tmp / f"{name}.pldn")
+    dump = json.loads(subprocess.run([pld_ir.exe, "dump", package], capture_output=True, text=True,
+                                     check=True).stdout)
+    node = next(str(n["id"]) for n in dump["composition"]["nodes"] if n.get("key") == "held")
+    out = subprocess.run([pld_ir.exe, "evaluate", package], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    return [[float.fromhex(v) for v in json.loads(line)["nodes"][node]["geometry"].get("points", [])]
+            for line in out.stdout.splitlines()]
+
+
+def _frame_case(case: str):
+    """The scene of one frame case end to end, and the frame its play starts at (30 fps)."""
+    import palladion as PL
+
+    if case == "edge-on":
+        return _scaled_arrow(None, rotation=(0.5, 0.5, 0.5, 0.5)), 0
+    if case == "zero base":
+        return _scaled_arrow((0.0, 0.0, 1.0)), 0
+    if case == "chained to zero":
+        return _scaled_arrow(None, "indicate", before=lambda a, g: (
+            _scale_to(a, (2.0, 2.0, 1.0)), _scale_to(a, (-2.0, -2.0, 1.0), rate=lambda p: 0.5 * p))), 30
+    if case == "turned about z":
+        return _scaled_arrow(None, rotation=(0.0, 0.0, 0.7071067811865476, 0.7071067811865476)), 0
+    from palladion.core import Camera
+    from palladion.mobject import InWorld, Mobject
+
+    k = PL.ValueTracker(1.0)
+    t = PL.ValueTracker(-0.25)
+    arrow = PL.Arrow(np.zeros(3), np.array([0.0, t.get_value(), 0.0], dtype=object), buff=0, key="held")
+    card = InWorld(PL.VGroup(arrow))
+    card.node.scale = (k.get_value(), k.get_value(), 1.0)
+    camera = Camera()
+    camera.translation = (0.0, 0.0, 5.0)
+    s = TL.Scene(fps=30, frame_clock="manim")
+    s.add(Mobject(camera))
+    s.timeline = TL.Sequential(TL.Parallel(PL.FadeIn(card, run_time=0.8), t.animate(run_time=0.8).set_value(-0.5)),
+                               TL.Wait(0.2))
+    return s, 0
+
+
+@pytest.mark.parametrize("case", ["turned about z", "card root an expression"])
+def test_end_to_end_a_frame_the_build_proves_holds_the_points_in_the_engine(case, pld_ir) -> None:
+    """The build's mirror of the engine's frame (`_warp_frame`, `_linear`) against the engine:
+    where it proves the frame, the engine's hold keeps the points, frozen while what they
+    read moves, and they follow again after the play."""
+    import warnings
+
+    from palladion.timeline.compile import PointsNotHeldWarning
+
+    scene, start = _frame_case(case)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PointsNotHeldWarning)
+        got = _evaluated_points(pld_ir, scene, "proved")
+    assert all(got), [k for k, p in enumerate(got) if not p]
+    assert got[start + 12] == got[start], (got[start], got[start + 12])
+    assert got[start + 27] != got[start]
+
+
+@pytest.mark.parametrize("case", ["edge-on", "zero base", "chained to zero"])
+def test_end_to_end_a_frame_the_build_does_not_prove_is_one_the_engine_cannot_hold(case, pld_ir, monkeypatch) -> None:
+    """The mirror against the engine the other way: where the build does not prove the frame,
+    the path follows with its points in every frame; with the hold written anyway, the
+    engine's capture holds nothing."""
+    import warnings
+
+    from palladion.timeline import compile as kernel
+    from palladion.timeline.compile import PointsNotHeldWarning
+
+    scene, start = _frame_case(case)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", PointsNotHeldWarning)
+        got = _evaluated_points(pld_ir, scene, "following")
+    assert all(got), [k for k, p in enumerate(got) if not p]
+    monkeypatch.setattr(kernel.Compiler, "_frame_unproved", lambda self, node, items: False)
+    scene, start = _frame_case(case)
+    forced = _evaluated_points(pld_ir, scene, "forced")
+    assert not forced[start + 12], forced[start + 12]

@@ -58,9 +58,10 @@ from dataclasses import dataclass, field
 
 from palladion.core import Node
 from palladion.core import timing as T
+from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import Item, Parallel, Sequential, played
-from .composition import AnimationGroup, Succession
+from .composition import AnimationGroup, Succession, _written
 
 
 def _anchored(x: Node, src: Node, after: dict) -> bool:
@@ -73,6 +74,23 @@ def _anchored(x: Node, src: Node, after: dict) -> bool:
             return True
         x, seen = a, seen + 1
     return False
+
+
+class PresenceRefused(DiagnosticError, NotImplementedError):
+    """A replacement whose subject a group puts on screen only at its end (MANIM_FORM_UNSUPPORTED)."""
+
+
+class NeverOnScreen(DiagnosticError, ValueError):
+    """An animation of an object no `scene.add` or introduction puts on screen
+    (MANIM_FORM_UNSUPPORTED), at the animation's line."""
+
+
+def _site(item) -> tuple:
+    """The (file, line) a refusal of `item` names: its own line, else the caller's."""
+    from palladion.expr import call_site
+
+    site = getattr(item, "site", None)
+    return tuple(site[:2]) if site is not None and site[1] > 0 else call_site()
 
 
 def _name(n: Node) -> str:
@@ -434,13 +452,14 @@ class PresenceMixin:
                                 continue  # a member no longer when the owner comes back: it stays off
                             if inside(item, group):  # it would come back at the group's end, after this took it off
                                 with_owner = "" if x is n else f" with {_name(x)}"
-                                raise NotImplementedError(
-                                    f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(n)}, "
-                                    f"which {type(earlier).__name__} puts on screen{with_owner} only when the "
-                                    f"{type(group).__name__} that holds both ends (Manim cleans a group's members up "
-                                    "at its end): write the two in a Sequential, "
-                                    f"Sequential({type(earlier).__name__}(...), {type(item).__name__}(...)), which "
-                                    "plays as two plays do")
+                                raise PresenceRefused(
+                                    "MANIM_FORM_UNSUPPORTED",
+                                    f"{type(item).__name__} replaces {_name(n)}, which {type(earlier).__name__} puts "
+                                    f"on screen{with_owner} only when the {type(group).__name__} that holds both ends "
+                                    "(Manim cleans a group's members up at its end): write the two in a Sequential, "
+                                    f"`Sequential({_written(earlier)}, {_written(item)})` in "
+                                    f"place of the {type(group).__name__}, which plays as two plays do",
+                                    *_site(item))
                         x = x.parent
                 remove(source, item, start_iv, start_order, "start")
                 introduce(h, item, start_iv, "start", start_order, source)
@@ -500,6 +519,7 @@ class PresenceMixin:
                     self.core.root.add(top)
                     top.visible = 0.0
             targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present)
+        self._keep_copied_sources()
         # Members of a frame-only owner that nothing introduces stay off.
         for oid in frame_only:
             for c in nodes[oid].children:
@@ -521,6 +541,32 @@ class PresenceMixin:
             self.paint_order(slots, after)
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def _keep_copied_sources(self) -> None:
+        """A morph's source that nothing puts on screen (`TransformFromCopy(x, t)` of an `x`
+        never added: Manim's play adds only its subject, the target, and copies `x`, never
+        drawing it) is kept, off, for the bake to read, as a source inside an owner never on
+        screen is: its outermost owner joins the scene with `visible` 0. One that an item
+        acts on is left out, so `never_on_screen` names it (Manim's play of that item puts
+        it on screen, which a kept-off owner would not draw)."""
+        from palladion.core.nodes import Morph
+
+        def outermost(n):
+            while n.parent is not None and n.parent is not self.core.root:
+                n = n.parent
+            return n
+
+        acted = {id(outermost(n)) for n, _ in self.touched.values()}
+        stack = list(self.core.root.children)
+        while stack:
+            x = stack.pop()
+            stack.extend(x.children)
+            if not isinstance(x, Morph) or not isinstance(x.source, Node):
+                continue
+            top = outermost(x.source)
+            if top.parent is None and top is not self.core.root and top.type_name != "Scene" and id(top) not in acted:
+                self.core.root.add(top)
+                top.visible = 0.0
 
     def classify_sub_frame_plays(self) -> None:
         """Once per compile, before the declaration pass and every `on_lists` answer on either
@@ -1205,6 +1251,8 @@ class PresenceMixin:
             step = self.core.beat(length, label="presence", site=ev.item.site)
             self.core.constrain(point, step.start, lo=0, hi=0, label="presence", site=ev.item.site)
             node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
+            # the item each step is at, which the freeze's motion check orders (`_moves_during`)
+            self.__dict__.setdefault("_presence_writers", {}).setdefault((id(node), prop), []).append(ev.item)
             kept.append((ev, step))
         self.current = None
         return kept
@@ -1351,8 +1399,14 @@ class PresenceMixin:
             while top.parent is not None:
                 top = top.parent
             if top is not self.core.root and top is not self.s.__dict__.get("_view"):  # the camera's (`view.py`)
-                raise ValueError(f"{type(item).__name__} acts on {_name(node)}, which is never on screen: add it with "
-                                 "scene.add, or introduce it first (FadeIn, ...)")
+                what = type(item).__name__
+                held = "" if top is node else f", held by {_name(top)}, which is what to put on screen"
+                raise NeverOnScreen(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{what} acts on {_name(node)}{held}, which is never on screen; Manim's play puts its subject on "
+                    f"screen at the play's start. Write `Sequential(Add(mob), {what}(mob, ...))` in place of "
+                    f"`{what}(mob, ...)` (mob being {_name(top)}), which puts it on screen there, or add it before the "
+                    "timeline with `scene.add(mob)`", *_site(item))
 
     def trackers(self) -> None:
         """Puts on the scene every value tracker the scene reads or animates that is not on

@@ -2222,6 +2222,75 @@ TEST(DispatchBound, TimeEachDispatchBracketsEveryChunkOnItsOwnAndTimedStillBrack
   }
 }
 
+// The stamp-free calibration's brackets (dispatch_timing.h, run_times): with InstanceContext::time_each_pass, one pair
+// around each pass template's consecutive dispatches within a node, nothing inside (t.list's four chunks together, its
+// combine on its own); with ::empty_bracket, a pair with nothing between opens the unit (Unit::empty_bracket); with
+// ::bracket_only, only the works it accepts are bracketed. The unit still passes L5, and every chunk's estimate is
+// its columns priced (PassCut::charged).
+TEST(DispatchBound, TimeEachPassBracketsEachTemplatesDispatchesOnceAndTheEmptyPairOpensTheUnit) {
+  Runs w;
+  for (const bool only : {false, true}) {
+    auto m = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+    m->ctx.time_each_pass = true;
+    m->ctx.empty_bracket = true;
+    if (only) m->ctx.bracket_only = [](const Work& x) { return x.implementation == "t.list"; };
+    m->in = instantiate(m->ctx);
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Unit& u = frame_unit(*m);
+    EXPECT_EQ(u.empty_bracket, 0);
+    ASSERT_GE(u.passes.size(), 2u);
+    EXPECT_EQ(u.passes[0].kind, PassSite::Kind::Timestamp);
+    EXPECT_EQ(u.passes[1].kind, PassSite::Kind::Timestamp);
+    const std::vector<std::vector<std::uint32_t>> b = brackets(u);
+    ASSERT_FALSE(b.empty());
+    EXPECT_TRUE(b[0].empty()) << "the empty pair first";
+    std::vector<std::size_t> list;  // the brackets holding t.list's passes: their sizes
+    std::size_t others = 0;
+    for (std::size_t k = 1; k < b.size(); ++k) {
+      if (u.labels.passes[b[k][0]].rfind("t.list#", 0) == 0) {
+        list.push_back(b[k].size());
+        for (std::uint32_t p : b[k]) EXPECT_EQ(u.passes[p].tmpl, u.passes[b[k][0]].tmpl) << "one template a bracket";
+      } else {
+        ++others;
+      }
+    }
+    EXPECT_EQ(list, (std::vector<std::size_t>{4, 1})) << "only " << only << ": the four chunks, then the combine\n"
+                                                       << m->instance().print();
+    EXPECT_EQ(others == 0, only) << "bracket_only leaves t.fill and t.encode unbracketed";
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    for (const PassSite& s : u.passes) {
+      if (s.kind != PassSite::Kind::Work || !s.estimated) continue;
+      const Work& work = m->instance().works[s.work];
+      const PassCut& c = work.cuts[s.tmpl];
+      const std::vector<std::uint64_t> cols = c.charged(s.units);
+      std::uint64_t priced = c.fixed_ps * cols[0] + c.unit_ps * cols[1];
+      for (std::size_t k = 0; k < c.terms.size(); ++k) priced += c.terms[k].coefficient * cols[2 + k];
+      EXPECT_EQ(priced, s.estimate_ps) << work.implementation << " " << s.tmpl;
+      EXPECT_EQ(c.charged(s.units, 1)[0], 1u);
+    }
+  }
+  // Off, nothing moves: no empty pair, and today's brackets.
+  const auto plain = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+  EXPECT_EQ(frame_unit(*plain).empty_bracket, -1);
+  EXPECT_TRUE(brackets(frame_unit(*plain)).empty());
+}
+
+// A per-dispatch count is charged once a dispatch: t.depth's "depth" column is its depth times the dispatches charged,
+// whatever the chunk's units, as the fixed term's is the dispatches.
+TEST(DispatchBound, APerDispatchCountsColumnIsItsDepthTimesTheDispatches) {
+  PassCut c;
+  c.axis = PassCut::Axis::Own;
+  c.extent = 100;
+  c.fixed_ps = 1'000;
+  c.dispatches = 3;
+  c.terms = {{1'000, 5'010, 5'010, true}, {7, 100, 1, false}};
+  for (const std::uint64_t units : {1u, 35u}) {
+    EXPECT_EQ(c.charged(units), (std::vector<std::uint64_t>{3, units, 3 * 5'010, units})) << units;
+    EXPECT_EQ(c.charged(units, 1), (std::vector<std::uint64_t>{1, units, 5'010, units})) << units;
+    EXPECT_EQ(c.at(units), 3 * 1'000 + 3 * 5'010 * 1'000 + 7 * units);
+  }
+}
+
 // ---- Acceptance: today's graphs on apple_tile at the default bound ------------------------------------------------
 
 // Today's graphs over the stand-ins, at 1080p, 1440p and 4K, at 1 and 8 steps, on apple_tile at its default bound (8

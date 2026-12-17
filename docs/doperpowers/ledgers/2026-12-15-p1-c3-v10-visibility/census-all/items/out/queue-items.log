@@ -1,0 +1,108 @@
+2026-12-16T20:52:29Z item1-rerun: start at load 1.16
+2026-12-16T20:53:54Z item1-rerun: end exit 0 load 3.28
+2026-12-16T21:41:24Z item3: start at load 30.73
+2026-12-16T21:48:00Z item3: end exit 0 load 2.94
+2026-12-16T21:48:00Z item3b: start at load 2.94
+2026-12-16T21:48:02Z item3b: end exit 0 load 2.94
+2026-12-16T22:05:10Z item4: start at load 1.70
+2026-12-16T22:10:34Z item4: end exit 0 load 15.24
+2026-12-16T22:14:58Z item5dry: start at load 7.55
+2026-12-16T22:15:19Z item5dry: end exit 0 load 5.55
+2026-12-16T22:18:37Z item5dry2: start at load 0.20
+2026-12-16T22:18:58Z item5dry2: end exit 0 load 0.34
+2026-12-16T22:20:40Z item5dry3: start at load 0.10
+2026-12-16T22:21:01Z item5dry3: end exit 0 load 1.55
+2026-12-16T22:23:04Z item5dry4: start at load 2.91
+2026-12-16T22:23:25Z item5dry4: end exit 0 load 2.10
+2026-12-16T22:24:38Z item5: start at load 0.68
+2026-12-16T22:35:00Z item5: end exit 0 load 3.92
+2026-12-16T22:36:12Z lagsplit: start at load 1.99
+2026-12-16T22:36:12Z lagsplit: end exit 0 load 1.99
+2026-12-16T23:07:42Z morphdry: start at load 1.07
+2026-12-16T23:07:44Z morphdry: end exit 0 load 1.07
+2026-12-16T23:07:44Z staledry: start at load 1.07
+2026-12-16T23:07:57Z staledry: end exit 0 load 1.06
+2026-12-16T23:08:57Z morphdry2: start at load 0.61
+2026-12-16T23:08:59Z morphdry2: end exit 0 load 0.61
+2026-12-16T23:08:59Z staledry2: start at load 0.61
+2026-12-16T23:09:02Z staledry2: end exit 0 load 0.72
+2026-12-16T23:09:36Z staledry3: start at load 0.91
+2026-12-16T23:09:40Z staledry3: end exit 0 load 0.91
+2026-12-16T23:10:00Z item6: start at load 0.93
+2026-12-17T00:47:38Z item6: end exit 0 load 3.12
+2026-12-17T00:47:38Z after6: start at load 3.12
+2026-12-17T00:48:32Z after6: end exit 0 load 2.45
+2026-12-17T00:49:25Z item6sum2: start at load 1.69
+2026-12-17T00:50:16Z item6sum2: end exit 0 load 1.97
+2026-12-17T00:51:17Z morph: start at load 0.66
+2026-12-17T01:01:59Z morph: end exit 0 load 4.57
+2026-12-17T01:01:59Z dries2: start at load 4.57
+2026-12-17T01:02:02Z dries2: end exit 0 load 4.44
+2026-12-17T01:03:16Z stale: start at load 2.76
+2026-12-17T01:13:38Z stale: end exit 0 load 4.63
+2026-12-17T01:13:40Z ncdry: start at load 4.63
+2026-12-17T01:13:41Z ncdry: end exit 0 load 4.63
+2026-12-17T01:14:14Z nc: start at load 3.47
+2026-12-17T01:24:36Z nc: end exit 0 load 3.61
+2026-12-17T01:32:39Z stale2dry: start at load 3.04
+2026-12-17T01:32:42Z stale2dry: end exit 0 load 2.88
+2026-12-17T01:32:57Z stale2: start at load 2.24
+2026-12-17T01:33:17Z stale2: end exit 0 load 1.88
+2026-12-17T01:34:07Z reczst: start at load 1.58
+2026-12-17T01:34:09Z reczst: end exit 0 load 1.58
+2026-12-17T01:36:06Z conflicts: start at load 2.12
+2026-12-17T01:37:08Z conflicts: end exit 0 load 4.25
+2026-12-17T01:37:40Z conflicts2: start at load 2.57
+2026-12-17T01:38:40Z conflicts2: end exit 0 load 1.72
+2026-12-17T02:00:20Z cpdry: start at load 6.63
+2026-12-17T02:00:24Z cpdry: end exit 0 load 6.34
+2026-12-17T02:02:45Z cpdry2: start at load 9.13
+2026-12-17T02:02:48Z cpdry2: end exit 0 load 8.64
+2026-12-17T02:07:35Z cp: start at load 0.17
+2026-12-17T02:18:17Z cp: end exit 0 load 3.62
+2026-12-17T02:20:26Z cpsum: start at load 1.30
+2026-12-17T02:20:26Z cpsum: end exit 0 load 1.30
+2026-12-17T02:21:47Z cpsum2: start at load 1.13
+2026-12-17T02:21:47Z cpsum2: end exit 0 load 1.13
+2026-12-17T02:47:17Z m1broutes: start at load 0.00
+2026-12-17T02:47:17Z m1broutes: end exit 0 load 0.00
+2026-12-17T02:59:45Z m1bdry: start at load 0.02
+2026-12-17T02:59:47Z m1bdry: end exit 0 load 0.02
+2026-12-17T03:01:30Z m1bdry2: start at load 3.38
+2026-12-17T03:01:32Z m1bdry2: end exit 0 load 3.38
+2026-12-17T03:03:26Z m1b: start at load 0.51
+2026-12-17T03:14:09Z m1b: end exit 0 load 2.77
+2026-12-17T03:14:49Z m1bx2: start at load 1.91
+2026-12-17T03:15:10Z m1bx2: end exit 0 load 2.06
+2026-12-17T03:17:58Z m1bsum: start at load 0.89
+2026-12-17T03:18:00Z m1bsum: end exit 0 load 0.89
+2026-12-17T03:21:11Z fpsexp: start at load 0.03
+2026-12-17T03:21:28Z fpsexp: end exit 0 load 0.25
+2026-12-17T03:21:55Z fpsexp2: start at load 0.15
+2026-12-17T03:22:12Z fpsexp2: end exit 0 load 0.34
+2026-12-17T03:26:25Z rfpssmoke: start at load 0.00
+2026-12-17T03:26:45Z rfpssmoke: end exit 0 load 0.06
+2026-12-17T03:26:54Z rfps: start at load 0.05
+2026-12-17T03:32:56Z rfps: end exit 0 load 5.79
+2026-12-17T03:37:26Z m1bdry3: start at load 1.05
+2026-12-17T03:37:29Z m1bdry3: end exit 0 load 1.13
+2026-12-17T03:38:28Z m1bf: start at load 1.05
+2026-12-17T03:44:53Z m1bf: end exit 0 load 4.45
+2026-12-17T03:47:06Z cpdry3: start at load 1.45
+2026-12-17T03:47:10Z cpdry3: end exit 0 load 1.49
+2026-12-17T03:47:19Z cpf: start at load 1.42
+2026-12-17T03:53:21Z cpf: end exit 0 load 6.03
+2026-12-17T03:58:19Z regen-tables: start at load 1.03
+2026-12-17T03:58:37Z regen-tables: end exit 0 load 1.25
+2026-12-17T04:00:33Z regen-tables2: start at load 1.03
+2026-12-17T04:00:53Z regen-tables2: end exit 0 load 1.38
+2026-12-17T04:01:29Z plays-by-rate: start at load 1.21
+2026-12-17T04:01:29Z plays-by-rate: end exit 0 load 1.21
+2026-12-17T04:01:46Z plays-by-rate2: start at load 1.15
+2026-12-17T04:01:46Z plays-by-rate2: end exit 0 load 1.15
+2026-12-17T04:15:44Z rr-dry: start at load 1.23
+2026-12-17T04:15:45Z rr-dry: end exit 0 load 1.45
+2026-12-17T04:16:20Z rr: start at load 1.60
+2026-12-17T04:16:40Z rr: end exit 0 load 2.10
+2026-12-17T04:19:53Z rr-summary: start at load 17.42
+2026-12-17T04:19:53Z rr-summary: end exit 0 load 17.42

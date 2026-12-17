@@ -232,6 +232,9 @@ class Axes(Owner, CoordinateSystem):
     """Two number lines and the map between axis coordinates and the scene (Manim's `Axes`)."""
 
     RIGID = False
+    # Manim's Axes is a VGroup (`class Axes(VGroup, CoordinateSystem)`, coordinate_systems.py
+    # of 0.20.1), and so is every coordinate system built on it: a VGroup holds one.
+    _VECTOR = True
 
     def __init__(self, x_range=(-7, 7, 1), y_range=(-4, 4, 1), *, x_length: float | None = 12.0,
                  y_length: float | None = 6.0, tips: bool = True, axis_config: dict | None = None,

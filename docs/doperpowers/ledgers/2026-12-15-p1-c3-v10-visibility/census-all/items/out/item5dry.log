@@ -1,0 +1,47 @@
+2026-12-16T22:23:04Z item 5-dry start, origin/main b994b4e362ef315b5e43894c65e203ea1fc1bf95, load 2.91
+admit-ratio.py 9174e12d649f857885380fee6b0aed1ae776b105510ede316c9930600d58f29f
+2026-12-16T22:23:05Z dry: synthetic ratio scenes, exit 0
+dry: RatioPos error None counts {'ratio': 1} fire lines [('ratio', 'ratio_dry.py:15')] n_lag_glyph 0 errors {}
+dry: RatioNeg error None counts {} fire lines [] n_lag_glyph 0 errors {}
+dry: RatioWrite error None counts {'ratio_width': 1} fire lines [('ratio_width', 'ratio_dry.py:30')] n_lag_glyph 1 errors {}
+  lag site: {'line': 'ratio_dry.py:29', 'form': 'Write', 'family': None, 'subject': 'Text', 'kind': 'Text', 'declares': True, 'lag_ratio': 0.2, 'typesets': [['Text', 2]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+dry: TfcOff error None counts {'tfc_offscreen': 1} fire lines [('tfc_offscreen', 'ratio_dry.py:37')] n_lag_glyph 0 errors {}
+dry: LagGlyph error None counts {} fire lines [] n_lag_glyph 2 errors {}
+  lag site: {'line': 'ratio_dry.py:42', 'form': 'FadeIn', 'family': 'fading', 'subject': 'Text', 'kind': 'Text', 'declares': False, 'lag_ratio': 0.2, 'typesets': [['Text', 5]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} REFUSED: a typeset walked whole, 5 inked glyphs
+  lag site: {'line': 'ratio_dry.py:43', 'form': 'Write', 'family': None, 'subject': 'Text', 'kind': 'Text', 'declares': True, 'lag_ratio': 0.2, 'typesets': [['Text', 2]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+dry: LagForms error None counts {} fire lines [] n_lag_glyph 8 errors {}
+  lag site: {'line': 'ratio_dry.py:51', 'form': 'FadeIn', 'family': 'fading', 'subject': 'VGroup', 'kind': 'part of Text', 'declares': False, 'lag_ratio': 0.3, 'typesets': [], 'part_inked': 2, 'other_drawn': 0, 'plays': 1} admitted
+  lag site: {'line': 'ratio_dry.py:52', 'form': 'FadeIn', 'family': 'fading', 'subject': 'VGroup', 'kind': 'group', 'declares': False, 'lag_ratio': 0.2, 'typesets': [['Text', 2]], 'part_inked': None, 'other_drawn': 1, 'plays': 1} REFUSED: a typeset walked whole, 2 inked glyphs
+  lag site: {'line': 'ratio_dry.py:53', 'form': 'GrowFromCenter', 'family': 'growing', 'subject': 'MathTex', 'kind': 'MathTex', 'declares': False, 'lag_ratio': 0.1, 'typesets': [['MathTex', 4]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} REFUSED: a typeset walked whole, 4 inked glyphs
+  lag site: {'line': 'ratio_dry.py:54', 'form': 'Create', 'family': None, 'subject': 'MathTex', 'kind': 'MathTex', 'declares': True, 'lag_ratio': 0.5, 'typesets': [['MathTex', 1]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+  lag site: {'line': 'ratio_dry.py:55', 'form': 'Rotate', 'family': 'rotation', 'subject': 'Text', 'kind': 'Text', 'declares': False, 'lag_ratio': 0.2, 'typesets': [['Text', 2]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} REFUSED: a typeset walked whole, 2 inked glyphs
+  lag site: {'line': 'ratio_dry.py:56', 'form': 'Rotating', 'family': None, 'subject': 'Text', 'kind': 'Text', 'declares': False, 'lag_ratio': 0.2, 'typesets': [['Text', 2]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+  lag site: {'line': 'ratio_dry.py:57', 'form': 'ApplyPointwiseFunction', 'family': 'pointwise', 'subject': 'VGroup', 'kind': 'part of Text', 'declares': False, 'lag_ratio': 0.2, 'typesets': [], 'part_inked': 2, 'other_drawn': 0, 'plays': 1} REFUSED: a warp over 2 declared glyphs
+  lag site: {'line': 'ratio_dry.py:60', 'form': 'FadeIn', 'family': 'fading', 'subject': 'MathTexPart', 'kind': 'part of MathTex', 'declares': False, 'lag_ratio': 0.2, 'typesets': [], 'part_inked': 1, 'other_drawn': 0, 'plays': 1} admitted
+dry: Reveal error None counts {'reveal': 1} fire lines [('reveal', 'ratio_dry.py:67')] n_lag_glyph 0 errors {}
+dry: GroupRate error None counts {'group': 1} fire lines [('group', 'ratio_dry.py:74')] n_lag_glyph 0 errors {}
+dry: Succ error None counts {'succession': 1} fire lines [('succession', 'ratio_dry.py:80')] n_lag_glyph 0 errors {}
+dry: FadeCopied error None counts {'fade_copied': 1} fire lines [('fade_copied', 'ratio_dry.py:89')] n_lag_glyph 0 errors {}
+dry: FadeDelayed error None counts {'fade_delayed': 1} fire lines [('fade_delayed', 'ratio_dry.py:96')] n_lag_glyph 0 errors {}
+dry: Adjacent error None counts {'adjacent': 1} fire lines [('adjacent', 'ratio_dry.py:103')] n_lag_glyph 0 errors {}
+dry: Bands error None counts {'bands': 1} fire lines [('bands', 'ratio_dry.py:111')] n_lag_glyph 0 errors {}
+dry: Stretch error None counts {'stretch': 1} fire lines [('stretch', 'ratio_dry.py:119')] n_lag_glyph 0 errors {}
+dry: FadeBeside error None counts {'fade_beside': 1} fire lines [('fade_beside', 'ratio_dry.py:126')] n_lag_glyph 0 errors {}
+dry: Helper error None counts {'ratio': 1} fire lines [('ratio', 'ratio_dry.py:136')] n_lag_glyph 0 errors {}
+dry: RatioAddNeg error None counts {} fire lines [] n_lag_glyph 0 errors {}
+dry: RatioPaint error None counts {'ratio': 1} fire lines [('ratio', 'ratio_dry.py:151')] n_lag_glyph 0 errors {}
+dry: S10_Inverse error None counts {'ratio_width': 2} fire lines [('ratio_width', 'repair/scenes.py:1215')] n_lag_glyph 6 errors {}
+  lag site: {'line': 'repair/scenes.py:1165', 'form': 'Write', 'family': None, 'subject': 'MathTex', 'kind': 'MathTex', 'declares': True, 'lag_ratio': 0.2, 'typesets': [['MathTex', 11]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+  lag site: {'line': 'repair/scenes.py:1169', 'form': 'Write', 'family': None, 'subject': 'MathTex', 'kind': 'MathTex', 'declares': True, 'lag_ratio': 0.2, 'typesets': [['MathTex', 11]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+  lag site: {'line': 'repair/scenes.py:1179', 'form': 'FadeIn', 'family': 'fading', 'subject': 'Grid', 'kind': 'group', 'declares': False, 'lag_ratio': 0.1, 'typesets': [['MathTex', 1], ['MathTex', 1], ['MathTex', 1], ['MathTex', 1], ['MathTex', 1], ['MathTex', 1], ['MathTex', 1], ['MathTex', 1]], 'part_inked': None, 'other_drawn': 3, 'plays': 1} admitted
+  lag site: {'line': 'repair/scenes.py:1200', 'form': 'Write', 'family': None, 'subject': 'MathTex', 'kind': 'MathTex', 'declares': True, 'lag_ratio': 0.2, 'typesets': [['MathTex', 8]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+  lag site: {'line': 'repair/scenes.py:1227', 'form': 'FadeIn', 'family': 'fading', 'subject': 'VGroup', 'kind': 'group', 'declares': False, 'lag_ratio': 0.3, 'typesets': [['Text', 3], ['Text', 4], ['MathTex', 1], ['Text', 4]], 'part_inked': None, 'other_drawn': 2, 'plays': 1} REFUSED: a typeset walked whole, 3 inked glyphs
+  lag site: {'line': 'repair/scenes.py:1229', 'form': 'FadeIn', 'family': 'fading', 'subject': 'VGroup', 'kind': 'group', 'declares': False, 'lag_ratio': 0.3, 'typesets': [['Text', 3], ['Text', 4], ['MathTex', 1], ['Text', 4]], 'part_inked': None, 'other_drawn': 2, 'plays': 1} REFUSED: a typeset walked whole, 3 inked glyphs
+dry: S13_WhenInvertible error None counts {'ratio_width': 2} fire lines [('ratio_width', 'repair/scenes.py:1628'), ('ratio_width', 'repair/scenes.py:1630')] n_lag_glyph 6 errors {}
+  lag site: {'line': 'repair/scenes.py:1569', 'form': 'Write', 'family': None, 'subject': 'MathTex', 'kind': 'MathTex', 'declares': True, 'lag_ratio': 0.2, 'typesets': [['MathTex', 17]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+  lag site: {'line': 'repair/scenes.py:1588', 'form': 'Write', 'family': None, 'subject': 'MathTex', 'kind': 'MathTex', 'declares': True, 'lag_ratio': 0.0975609756097561, 'typesets': [['MathTex', 41]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+  lag site: {'line': 'repair/scenes.py:1611', 'form': 'Write', 'family': None, 'subject': 'MathTex', 'kind': 'MathTex', 'declares': True, 'lag_ratio': 0.2, 'typesets': [['MathTex', 11]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+  lag site: {'line': 'repair/scenes.py:1626', 'form': 'Write', 'family': None, 'subject': 'MathTex', 'kind': 'MathTex', 'declares': True, 'lag_ratio': 0.2, 'typesets': [['MathTex', 10]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+  lag site: {'line': 'repair/scenes.py:1632', 'form': 'Write', 'family': None, 'subject': 'MathTex', 'kind': 'MathTex', 'declares': True, 'lag_ratio': 0.2, 'typesets': [['MathTex', 16]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+  lag site: {'line': 'repair/scenes.py:1649', 'form': 'Write', 'family': None, 'subject': 'MathTex', 'kind': 'MathTex', 'declares': True, 'lag_ratio': 0.10256410256410256, 'typesets': [['MathTex', 39]], 'part_inked': None, 'other_drawn': 0, 'plays': 1} admitted
+2026-12-16T22:23:25Z item 5-dry end
