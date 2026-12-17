@@ -625,11 +625,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = "builds"
+letter = {refused = "REPLACED_SOURCE_REUSED"}
 
 number = "builds"
 
-part = "builds"
+part = {refused = "REPLACED_SOURCE_REUSED"}
 
 shape = "builds"
 
@@ -701,11 +701,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = "builds"
+letter = {refused = "REPLACED_SOURCE_REUSED"}
 
 number = "builds"
 
-part = "builds"
+part = {refused = "REPLACED_SOURCE_REUSED"}
 
 shape = "builds"
 
@@ -1537,11 +1537,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = "builds"
+letter = {refused = "REPLACED_SOURCE_REUSED"}
 
 number = "builds"
 
-part = "builds"
+part = {refused = "REPLACED_SOURCE_REUSED"}
 
 shape = "builds"
 
