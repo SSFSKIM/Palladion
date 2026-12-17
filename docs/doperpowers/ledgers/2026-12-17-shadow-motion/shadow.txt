@@ -1,0 +1,28 @@
+frames 0:16 observations 5120 transitions 4800 trueDelta 0
+grid linear 0.187350944 code 65.917474 delta 0 bias 65.917474 peak 181.817012 deltaPeak 0 byte 65.9347373 byteDelta 0 gt1 5120 better 450 butWorseDelta 0
+gridLock linear 0.187350944 code 65.917474 delta 87.458857 bias 22.1015204 peak 181.817012 deltaPeak 192.976178 byte 65.9347373 byteDelta 87.4797357 gt1 5120 better 462 butWorseDelta 462
+jitter linear 0.0370968693 code 3.67908405 delta 0 bias 3.67908405 peak 15.7096963 deltaPeak 0 byte 3.69726814 byteDelta 0 gt1 3760 better 0 butWorseDelta 0
+jitterCycle linear 0.0370968693 code 3.67908405 delta 5.380062 bias 0.896834378 peak 15.7096963 deltaPeak 18.690077 byte 3.69726814 byteDelta 5.37800304 gt1 3760 better 2403 butWorseDelta 2403
+phase linear 0.025696401 code 2.50008591 delta 0 bias 2.50008591 peak 13.2190969 deltaPeak 0 byte 2.53845425 byteDelta 0 gt1 2448 better 3360 butWorseDelta 0
+phaseCycle linear 0.025696401 code 2.50008591 delta 3.47594955 bias 0.601514193 peak 13.2190969 deltaPeak 19.0277452 byte 2.53845425 byteDelta 3.5 gt1 2448 better 3340 butWorseDelta 3340
+frames 16:64 observations 15360 transitions 15040 trueDelta 0.0135264347
+grid linear 0.185499768 code 65.2347168 delta 17.8975309 bias 40.5166974 peak 181.814788 deltaPeak 192.366506 byte 65.2434212 byteDelta 17.8994922 gt1 15355 better 1598 butWorseDelta 25
+gridLock linear 0.185499768 code 65.2347168 delta 85.0715497 bias 19.8079805 peak 181.814788 deltaPeak 192.961128 byte 65.2434212 byteDelta 85.0766583 gt1 15355 better 1626 butWorseDelta 1314
+jitter linear 0.0387111823 code 3.80672114 delta 1.00817753 bias 2.64655487 peak 20.2703838 deltaPeak 10.0676778 byte 3.83851552 byteDelta 1.05710195 gt1 11554 better 0 butWorseDelta 0
+jitterCycle linear 0.0387111823 code 3.80672114 delta 5.34532252 bias 0.493944898 peak 20.2703838 deltaPeak 24.1625201 byte 3.83851552 byteDelta 5.36772351 gt1 11554 better 7347 butWorseDelta 6636
+phase linear 0.0294765469 code 2.85972229 delta 0.940360067 bias 2.31967324 peak 22.6089199 deltaPeak 10.084336 byte 2.89031248 byteDelta 0.998225376 gt1 8158 better 9931 butWorseDelta 4066
+phaseCycle linear 0.0294765469 code 2.85972229 delta 3.96592372 bias 0.512108078 peak 22.6089199 deltaPeak 24.0331714 byte 2.89031248 byteDelta 3.98541223 gt1 8158 better 9968 butWorseDelta 8186
+frames 64:96 observations 10240 transitions 9920 trueDelta 0.273209161
+grid linear 0.169604912 code 54.1193492 delta 77.2318323 bias 14.5402498 peak 182.660504 deltaPeak 192.940331 byte 54.1182666 byteDelta 77.2383821 gt1 10181 better 1059 butWorseDelta 235
+gridLock linear 0.169604912 code 54.1193492 delta 3.35953299 bias 54.0637984 peak 182.660504 deltaPeak 51.8573668 byte 54.1182666 byteDelta 3.40512738 gt1 10181 better 1075 butWorseDelta 156
+jitter linear 0.038108731 code 3.831045 delta 4.69189554 bias 1.32887118 peak 21.7569707 deltaPeak 24.5797904 byte 3.85272073 byteDelta 4.72534988 gt1 7520 better 0 butWorseDelta 0
+jitterCycle linear 0.038108731 code 3.831045 delta 5.400161 bias 0.715802925 peak 21.7569707 deltaPeak 31.4473482 byte 3.85272073 byteDelta 5.43096644 gt1 7520 better 4989 butWorseDelta 2177
+phase linear 0.0289991038 code 2.78873384 delta 2.97460511 bias 1.29706953 peak 18.1956398 deltaPeak 17.9993378 byte 2.81709694 byteDelta 3.0213788 gt1 5867 better 6343 butWorseDelta 1802
+phaseCycle linear 0.0289991038 code 2.78873384 delta 3.95231712 bias 0.581906526 peak 18.1956398 deltaPeak 22.2893108 byte 2.81709694 byteDelta 3.98774585 gt1 5867 better 6242 butWorseDelta 2068
+reference fine 16611200 coarse 6860800 codePeak 1.22781785e-11 slicePeak 2.85222143e-07 midpoint8Peak 2.01155279e-05 classifications 32768
+grid queries 1966080 positive 1497294
+gridLock queries 1966080 positive 1497294
+jitter queries 1966080 positive 1500539
+jitterCycle queries 1966080 positive 1500539
+phase queries 1966080 positive 1496848
+phaseCycle queries 1966080 positive 1496848
