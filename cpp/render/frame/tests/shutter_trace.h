@@ -56,7 +56,8 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
     auto trace = gpu::trace::TraceDevice::create(cls);
     auto& d = trace->device();
     v3::TestStore store(d);
-    for (bool recycle : {false, true}) {
+    std::array<std::array<gpu::Reservation, 2>, 2> baseline{};
+    for (bool cycle_ink : {false, true}) for (bool recycle : {false, true}) {
       Registry r;
       register_today_kinds(r);
       register_engine_forms(r);
@@ -129,11 +130,20 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
         ASSERT_EQ(made.instance->units.size(), 1u);
         const auto& unit = made.instance->units.front();
         ASSERT_EQ(unit.judged.size(), 8u);
-        ASSERT_EQ(unit.recycling.views, recycle ? 8u : 0u) << unit.recycling.declined;
+        EXPECT_EQ(unit.recycling.views, 8u * (unsigned(recycle) + unsigned(cycle_ink))) << unit.recycling.declined;
+        EXPECT_EQ(unit.recycling.groups, unsigned(recycle) + unsigned(cycle_ink));
         const auto impl = [&](auto i) -> const auto& { return made.instance->works.at(i).implementation; };
         ASSERT_EQ(std::ranges::count(unit.works, ink.id, impl), 8);
         const auto& q = unit.reservation;
-        std::cout << gpu::className(cls) << " recycle=" << recycle << " mixed=" << mixed
+        auto& ref = baseline[recycle][mixed];
+        if (!cycle_ink) ref = q;
+        else {
+          EXPECT_EQ(q.scratch + 7ull * w * h * 16, ref.scratch);
+          EXPECT_EQ(q.textures, ref.textures);
+          EXPECT_EQ(q.stream, ref.stream);
+          EXPECT_EQ(q.readback, ref.readback);
+        }
+        std::cout << gpu::className(cls) << " ink=" << cycle_ink << " recycle=" << recycle << " mixed=" << mixed
                   << " scratch=" << q.scratch << " stream=" << q.stream << " textures=" << q.textures
                   << " readback=" << q.readback << " total=" << q.total() << " charge=" << d.frameCharge(q) << '\n';
         if (!mixed) original = q;
