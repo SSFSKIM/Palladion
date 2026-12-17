@@ -126,3 +126,41 @@ peak on **any** shot. Conversely, a hint-only ablation replacing all
 opening hints with one identical static prefix would force every choice
 to lag 6. That is exactly the physics colour-only negative in PERIOD:
 8,934,300 staged cells. The observed success depends on draw order.
+
+## From automatic choice to a closed file
+
+The private `JoinedFile.Flight` fixture at `ba387b242` exercises two
+**selected** opportunities. It is not a general export path. The
+existing recap control uses ordinary entity-sensitive matching and
+one earlier part. Physics uses the same colour-only chooser as the
+census with four earlier parts and no information before the first
+frame of this excerpt. No previous export or revision book. Each part
+describes six frames; each admitted phase goes through the same
+widened strip and cell remap as the proof. A refusal discards any
+tentative successor and starts all six from full expansion. This test
+rejects immediate holds rather than taking credit for staging them.
+It uses the delivery transport at `6ef9d571a` without early retirement.
+
+Reproduce as for [the recap control](COLD.md#direct-cold-file-control),
+then change only `PQ_SCREEN=physics`. Use separate fresh output roots
+and set `PQ_RGBA=1` for the RGBA input case only.
+
+- Recap 12–29: one full part, 5 and 6 active histories.
+- Physics 144–203: four full parts (three refused hints), then a clean
+  part, then 22, 24, 26, 28 and 28 active histories. All six successful
+  proposals chose the oldest part. The 192 opening reads the 168 clean
+  part. The 198 opening reads 174, itself sparse. Both read and replace
+  the same physical slots. The one-part producer at `9928b4a75` failed
+  this test at `old_budget`.
+- After extracting the common chooser, the CPU replay regenerated
+  [all 485 rows](schedule.csv) byte for byte. Both physics input
+  layouts and the NV12 recap passed the recording-only test.
+  The trace neither executes shaders nor encodes packets.
+
+The software test closes the candidate **before** making a reference.
+Every picture is checked against independent dense rendering by
+continuous decode and by a decoder restarted at each key, then metadata
+and clocks are checked, then the ordered packet hashes are compared
+to a fresh dense encode. Container identity is not required. Only a
+complete pass with no validation errors may expose the result as
+`cold.mkv`.
