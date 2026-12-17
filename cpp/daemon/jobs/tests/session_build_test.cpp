@@ -522,7 +522,8 @@ Bytes mixed_starts() {
   et::Package s(10);
   using P = S::PropertyId;
   const auto span = s.frames(2), restore = s.frames(0), whole = s.frames(4);
-  s.t().root = s.par({s.seq({span, s.frames(1), restore}), whole});
+  const auto cleanup = s.frames(0);
+  s.t().root = s.par({s.seq({span, cleanup, s.frames(1), restore}), whole});
   auto tracker = [&](S::ValueUnion value, bool beat = false) {
     S::NodeKindUnion kind;
     S::TrackerT t;
@@ -554,6 +555,7 @@ Bytes mixed_starts() {
   for (auto n : {a, b, released})
     s.tween(n, P::Value, span, et::constant({1, 0}), et::constant({2, 0}), S::ClipMode::Absolute, 0, rate.id);
   s.tween(a, P::Value, restore, et::constant({2, 0}), et::constant({9, 0}));
+  s.tween(b, P::Value, cleanup, et::constant({2, 0}), et::constant({8, 0}));
   s.track(released, P::Value).clips[0]->release = true;
   // Neither AD7 capture sees the other. Admitting both starts must find the cycle.
   for (auto n : {x, y}) {

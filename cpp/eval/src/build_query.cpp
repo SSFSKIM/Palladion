@@ -458,7 +458,10 @@ struct BuildQueries::Impl {
     const auto from = e.grid.frame_start(leave.at), until = e.grid.frame_start(k);
     for (const auto& other : tr.clips) {
       if (!other.absolute || &other == &c || other.start >= until) continue;
-      if (other.end > from) throw Refusal{"overwritten version of " + name(v.producer)};
+      // End of a positive clip is the left limit. A zero write at
+      // that same instant comes later, unless we're still at the boundary.
+      if (other.end > from || (leave.steps && other.start == from && other.end == from))
+        throw Refusal{"overwritten version of " + name(v.producer)};
     }
     return leave;
   }

@@ -104,6 +104,10 @@ case(85, 1, tracker(12), "BAKE_ANIMATED_READ", selector(bindings=[base(0), sampl
 # Before the unmarked step publishes j=0, its seed is ordinary AD7.
 case(86, 0, read_record(13, C.Property, P.Opacity), 1, selector([a, (9, 0)]))
 
+# b is restored at the very instant its positive clip ends.
+case(87, 2, tracker(2), 2, selector(bindings=[end(0, b)]))
+case(87, 3, tracker(2), "BAKE_ANIMATED_READ", selector(bindings=[end(0, b)]))
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         package = Path(tmp) / "witness.pldn"
