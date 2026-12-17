@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <cmath>
 #include <cstdio>
@@ -300,6 +301,7 @@ TEST(ShutterSeam, DISABLED_StockOverlayCensus) {
   t0::StripBuilder builder(pool);
   t0::StripBuffer strips;
   for (int width : {320, 3840}) {
+    if (width > 320 && std::getenv("PLD_SHUTTER_PREVIEW_ONLY")) break;
     const int height = width * 9 / 16;
     const size_t pixels = size_t(width) * height;
     using Record = std::array<uint16_t, 8>;
@@ -346,7 +348,11 @@ TEST(ShutterSeam, DISABLED_StockOverlayCensus) {
               maximum = std::max(maximum, std::abs(t0::from_half(prev[i][j]) - t0::from_half(now[j])));
             }
             tiny += distance == 1;
-            small += maximum <= 1.f / 255;
+            if (maximum <= 1.f / 255) {
+              ++small;
+              std::printf("near f=%u k=%zu x=%zu y=%zu a=%g->%g delta=%g\n", f, k, i % width, row,
+                          t0::from_half(prev[i][3]), t0::from_half(now[3]), maximum);
+            }
           }
           prev[i] = now;
         }
