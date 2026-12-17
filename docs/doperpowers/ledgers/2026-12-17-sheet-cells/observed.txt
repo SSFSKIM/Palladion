@@ -1,0 +1,57 @@
+784c310946c0d5e9bb537a5bd16bb64bdd8282c7
+free_KiB=195234052 available_KiB=56023572 load=1.93
+free_KiB=195233988 available_KiB=55900444 load=1.93
+rounding oneOfFour 0 twoOfFour 1 earlyWrong 1 lostPixels 8 retryPixels 32 nonopaqueFullMismatch 1
+maxN 16810048 second 16810049
+white 16384x3071 n 6289408 safe 1 sumFits 1 reference 255 widened 255
+white 32768x4104 n 16809984 safe 1 sumFits 1 reference 255 widened 255
+white 32768x4105 n 16814080 safe 0 sumFits 1 reference 0 widened 255
+white 32768x4113 n 16846848 safe 0 sumFits 0 reference 0 widened 255
+smallCases 23902
+frame 1920x1080 cell 480x270 tile 64x4 boxMax 16 tiles 8100 intersections 129600 split 0 partials 0 maxParts 1 earlyWrong 0
+textureSpan 8294400 tightRGBA 8294400 fullRGB 6220800 reducedRGB 388800 placed 388800 samples 2073600
+frame 1920x1080 cell 480x270 tile 127x17 boxMax 16 tiles 1024 intersections 156456 split 25704 partials 52560 maxParts 4 earlyWrong 14338
+textureSpan 8294400 tightRGBA 8294400 fullRGB 6220800 reducedRGB 388800 placed 388800 samples 2073600
+frame 3840x2160 cell 480x270 tile 64x4 boxMax 64 tiles 32400 intersections 259200 split 129600 partials 259200 maxParts 2 earlyWrong 76388
+textureSpan 33177600 tightRGBA 33177600 fullRGB 24883200 reducedRGB 388800 placed 388800 samples 8294400
+frame 1919x1079 cell 479x269 tile 64x4 boxMax 25 tiles 8100 intersections 224051 split 88000 partials 183200 maxParts 4 earlyWrong 49792
+textureSpan 8286720 tightRGBA 8282404 fullRGB 6211804 reducedRGB 386556 placed 386553 samples 2070601
+frame 311x701 cell 93x210 tile 13x7 boxMax 16 tiles 2424 intersections 30564 split 8844 partials 19878 maxParts 4 earlyWrong 4201
+textureSpan 897280 tightRGBA 872044 fullRGB 654036 reducedRGB 58592 placed 58590 samples 218011
+frame 160x90 cell 480x270 tile 64x4 boxMax 1 tiles 69 intersections 14400 split 0 partials 0 maxParts 1 earlyWrong 0
+textureSpan 69120 tightRGBA 57600 fullRGB 43200 reducedRGB 43200 placed 388800 samples 14400
+frame 17x7 cell 23x9 tile 4x3 boxMax 1 tiles 15 intersections 119 split 0 partials 0 maxParts 1 earlyWrong 0
+textureSpan 1792 tightRGBA 476 fullRGB 360 reducedRGB 360 placed 621 samples 119
+frame 32x17 cell 16x9 tile 7x5 boxMax 4 tiles 20 intersections 180 split 32 partials 68 maxParts 4 earlyWrong 20
+textureSpan 4352 tightRGBA 2176 fullRGB 1632 reducedRGB 432 placed 432 samples 544
+frame 17x1 cell 8x1 tile 5x1 boxMax 3 tiles 4 intersections 10 split 2 partials 4 maxParts 2 earlyWrong 1
+textureSpan 256 tightRGBA 68 fullRGB 52 reducedRGB 24 placed 24 samples 17
+frame 1x1 cell 8x8 tile 1x1 boxMax 1 tiles 1 intersections 1 split 0 partials 0 maxParts 1 earlyWrong 0
+textureSpan 256 tightRGBA 4 fullRGB 4 reducedRGB 4 placed 192 samples 1
+frame 512x65 cell 8x1 tile 64x4 boxMax 4160 tiles 136 intersections 136 split 8 partials 136 maxParts 17 earlyWrong 1
+textureSpan 133120 tightRGBA 133120 fullRGB 99840 reducedRGB 24 placed 24 samples 33280
+sheet only src 1920x1080 out 1940x826 bytes 4807320 positions 12 full 0 hit 0 hold 0
+baseRGBA 99532800 basePitch 99532800 transport 4665600 reduced 4665600 restoreRGBA 0 writerInput 0 gpuOnlyConsumerRGBA 0 gpuLoads 24883200 cpuBoxTaps 0 lateDeclineExtra 0
+sheet writer src 1920x1080 out 1940x826 bytes 4807320 positions 12 full 12 hit 0 hold 0
+baseRGBA 99532800 basePitch 99532800 transport 74649600 reduced 0 restoreRGBA 99532800 writerInput 99532800 gpuOnlyConsumerRGBA 0 gpuLoads 24883200 cpuBoxTaps 24883200 lateDeclineExtra 0
+sheet hit src 1920x1080 out 1940x826 bytes 4807320 positions 12 full 0 hit 12 hold 0
+baseRGBA 0 basePitch 0 transport 0 reduced 0 restoreRGBA 0 writerInput 0 gpuOnlyConsumerRGBA 0 gpuLoads 0 cpuBoxTaps 24883200 lateDeclineExtra 0
+sheet otherCPU src 1920x1080 out 1940x826 bytes 4807320 positions 12 full 12 hit 0 hold 0
+baseRGBA 99532800 basePitch 99532800 transport 74649600 reduced 0 restoreRGBA 99532800 writerInput 0 gpuOnlyConsumerRGBA 0 gpuLoads 24883200 cpuBoxTaps 24883200 lateDeclineExtra 0
+sheet otherGPU src 1920x1080 out 1940x826 bytes 4807320 positions 12 full 0 hit 0 hold 0
+baseRGBA 99532800 basePitch 99532800 transport 4665600 reduced 4665600 restoreRGBA 0 writerInput 0 gpuOnlyConsumerRGBA 99532800 gpuLoads 24883200 cpuBoxTaps 0 lateDeclineExtra 0
+sheet declined src 1920x1080 out 1940x826 bytes 4807320 positions 12 full 0 hit 0 hold 0
+baseRGBA 99532800 basePitch 99532800 transport 4665600 reduced 4665600 restoreRGBA 0 writerInput 0 gpuOnlyConsumerRGBA 0 gpuLoads 24883200 cpuBoxTaps 0 lateDeclineExtra 0
+sheet alphaUnknown src 1920x1080 out 1940x826 bytes 4807320 positions 12 full 12 hit 0 hold 0
+baseRGBA 99532800 basePitch 99532800 transport 99532800 reduced 0 restoreRGBA 0 writerInput 0 gpuOnlyConsumerRGBA 0 gpuLoads 0 cpuBoxTaps 24883200 lateDeclineExtra 0
+sheet lateDecline src 1920x1080 out 1940x826 bytes 4807320 positions 12 full 12 hit 0 hold 0
+baseRGBA 99532800 basePitch 99532800 transport 74649600 reduced 0 restoreRGBA 99532800 writerInput 0 gpuOnlyConsumerRGBA 0 gpuLoads 24883200 cpuBoxTaps 24883200 lateDeclineExtra 69984000
+sheet mixture src 1920x1080 out 1940x826 bytes 4807320 positions 12 full 5 hit 2 hold 0
+baseRGBA 82944000 basePitch 82944000 transport 35121600 reduced 1944000 restoreRGBA 33177600 writerInput 16588800 gpuOnlyConsumerRGBA 16588800 gpuLoads 18662400 cpuBoxTaps 14515200 lateDeclineExtra 0
+sheet only src 1920x1080 out 1940x826 bytes 4807320 positions 12 full 0 hit 0 hold 7
+baseRGBA 41472000 basePitch 41472000 transport 1944000 reduced 1944000 restoreRGBA 0 writerInput 0 gpuOnlyConsumerRGBA 0 gpuLoads 10368000 cpuBoxTaps 0 lateDeclineExtra 0
+sheet mixture src 1919x1079 out 1936x823 bytes 4779984 positions 11 full 5 hit 2 hold 0
+baseRGBA 74541636 basePitch 74580480 transport 34675844 reduced 1546224 restoreRGBA 33129616 writerInput 16564808 gpuOnlyConsumerRGBA 8282404 gpuLoads 16564808 cpuBoxTaps 14494207 lateDeclineExtra 0
+sheet only src 160x90 out 1940x826 bytes 4807320 positions 12 full 0 hit 0 hold 11
+baseRGBA 57600 basePitch 69120 transport 43200 reduced 43200 restoreRGBA 0 writerInput 0 gpuOnlyConsumerRGBA 0 gpuLoads 14400 cpuBoxTaps 0 lateDeclineExtra 0
+OK
