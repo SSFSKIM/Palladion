@@ -1375,6 +1375,7 @@ class _Emitter:
                 fb.StepClipStart(b)
                 fb.StepClipAddStep(b, ref)
                 fb.StepClipAddOrder(b, self.step_order[id(c)])
+                fb.StepClipAddSampleMode(b, fb.SampleMode.Mix)  # stored, as every scalar is (FD4)
                 ct, co = fb.ClipContent.StepClip, fb.StepClipEnd(b)
             elif c.kind == "warp":
                 ref = self.expr_ref(c.expr)

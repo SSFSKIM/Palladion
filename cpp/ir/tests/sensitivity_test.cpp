@@ -303,6 +303,23 @@ void leaves(const reflection::Object& st, std::size_t base, std::string prefix,
   }
 }
 
+/// The members of every struct nested in `st`, at any depth, named as that struct's own leaves
+/// name them: a struct held only inside another (Affine2d in PathAlt) is reached through it, its
+/// bytes among the outer struct's leaves.
+void nested_leaves(const reflection::Object& st, std::set<std::string>& out) {
+  const reflection::Schema& s = schema();
+  for (const reflection::Field* f : fields_by_id(st)) {
+    const reflection::Type& t = *f->type();
+    if (t.base_type() != reflection::Obj && !(t.base_type() == reflection::Array && t.element() == reflection::Obj))
+      continue;
+    const reflection::Object& sub = *s.objects()->Get(t.index());
+    std::vector<std::pair<std::string, std::size_t>> members;
+    leaves(sub, 0, sub.name()->str(), members);
+    for (const auto& [name, byte] : members) out.insert(name);
+    nested_leaves(sub, out);
+  }
+}
+
 TEST(HashSensitivity, EveryFieldOfEveryTable) {
   const reflection::Schema& s = schema();
   FullBuilder b;
@@ -341,6 +358,7 @@ TEST(HashSensitivity, EveryFieldOfEveryTable) {
               expect({f, Change::Value, byte}, "element member " + name);
               struct_members.insert(name);
             }
+            nested_leaves(sub, struct_members);
           } else if (t.element() != reflection::Obj) {
             expect({f, Change::Value}, "another element");
           }
@@ -367,6 +385,7 @@ TEST(HashSensitivity, EveryFieldOfEveryTable) {
               expect({f, Change::Value, byte}, "member " + name);
               struct_members.insert(name);
             }
+            nested_leaves(sub, struct_members);
           }
           break;
         }
