@@ -79,6 +79,9 @@ pub struct Converter {
     paragraphs: Vec<SetParagraph>,
     /// the runs of text set from TFM metrics so far (`Converted::text_boxes`)
     text_boxes: Vec<(u32, crate::texpar::TextBox)>,
+    /// the LaTeX source and its offset map, which a run of text is read from
+    /// (`tfm_text`)
+    source: Option<(String, OffsetMap)>,
     env: LaTeXEnv,
     // indent for itemize and enumerate
     indent: usize,
@@ -146,6 +149,7 @@ impl Converter {
             ligatures: Vec::new(),
             paragraphs: Vec::new(),
             text_boxes: Vec::new(),
+            source: None,
             sf: 1000,
         }
     }
@@ -1625,6 +1629,17 @@ impl Converter {
             (_, Style::SS) => crate::texpar::SCRIPTSCRIPT_SIZE,
         };
         let text = arg.as_node().map(|n| n.text().to_string()).unwrap_or_default();
+        // the argument as the author wrote it: the parser's text of it can differ (an
+        // environment's tokens, a macro's expansion), and then the glyphs' places in it are
+        // not the source's
+        let r = arg.text_range();
+        let (c0, c1): (u32, u32) = (r.start().into(), r.end().into());
+        let faithful = self.source.as_ref().is_some_and(|(src, om)| {
+            om.in_order(c0, c1) && src.get(om.start(c0) as usize..om.end(c1) as usize) == Some(text.as_str())
+        });
+        if !faithful {
+            return Ok(false);
+        }
         let Ok(b) = crate::texpar::text_box(name, &text, size) else { return Ok(false) };
         // TeX ignores spaces in math; Typst would set source whitespace next to the box
         trim_end(f);
@@ -2850,6 +2865,7 @@ pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
     let (node, origins) = mitex_parser::parse_limited(input, spec.clone()).map_err(ConvertFailure::Limit)?;
     let offsets = OffsetMap::new(input, &node, &origins);
     let mut ctx = Converter::new(LaTeXMode::Math);
+    ctx.source = Some((input.to_string(), offsets));
     ctx.tex = crate::texspace::analyze(&node, &sym_char);
     let mut out = Out::default();
     // Manim sets a MathTex body in `align*`: a body with several rows gets its row model
@@ -2868,6 +2884,7 @@ pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
             ConvertError::Compile(m) => ConvertFailure::Compile(m),
             e => ConvertFailure::Convert(e.to_string()),
         })?;
+    let (_, offsets) = ctx.source.take().expect("the source, set above");
     Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets, ligatures: ctx.ligatures, paragraphs: ctx.paragraphs, text_boxes: ctx.text_boxes })
 }
 

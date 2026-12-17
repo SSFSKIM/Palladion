@@ -142,10 +142,11 @@ fn place_text_box(ts: &mut Typeset, m: &frame::Mark, boxes: &[(u32, crate::texpa
     for g in &b.glyphs {
         let path = crate::tfm::outline(g.font.font.name, g.code).expect("every character of a bundled font has its outline");
         let size = g.font.size as f64 / crate::tfm::UNITY as f64;
-        let t = m.transform * Affine::new([size, 0.0, 0.0, -size, g.x, -g.y]);
+        // the box's baseline is its height below its top
+        let t = m.transform * Affine::new([size, 0.0, 0.0, -size, g.x, b.h - g.y]);
         let (s, e) = (base + g.source.0, base + g.source.1);
         let (node, src) = tree.glyph(s, e).unwrap_or((NONE, (NONE, NONE)));
-        let advance = g.font.width(g.code) as f64 / crate::tfm::UNITY as f64 * scale;
+        let advance = g.advance * scale;
         ts.push_text(g.font.font.name, &g.font.font.ps_name, g.code, path, t.as_coeffs(), m.rgba, node, src, advance, 0);
     }
 }

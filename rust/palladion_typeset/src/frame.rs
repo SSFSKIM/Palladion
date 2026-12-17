@@ -72,7 +72,7 @@ pub(crate) fn rgba(paint: &Paint) -> u32 {
 }
 
 /// A text box's place (`emitter::Converted::text_boxes`): the box by index, the transform
-/// from its origin (pt, y down, on its baseline at its left) to the output, its text's
+/// from its top left (pt, y down) to the output, its text's
 /// colour, and how many items came before it, for its glyphs to keep their place in the
 /// drawing order.
 pub(crate) struct Mark {
@@ -155,45 +155,22 @@ fn tex_extensible(parts: &[RawItem], top: f64, bottom: f64, origin: (f64, f64)) 
     Some(path.finish())
 }
 
-/// The text box a box's frame is (`emitter::TEXT_BOX_KEY`): its index and colour. The box
-/// holds its metadata and no ink.
-fn text_box_mark(frame: &Frame, depth: u32) -> Option<(usize, u32)> {
-    fn inkless(frame: &Frame) -> bool {
-        frame.items().all(|(_, it)| match it {
-            FrameItem::Group(g) => inkless(&g.frame),
-            FrameItem::Tag(_) | FrameItem::Link(..) => true,
-            _ => false,
-        })
-    }
-    if !inkless(frame) {
-        return None;
-    }
+/// The text box a tag starts (`emitter::TEXT_BOX_KEY`): its index and colour.
+fn text_box_mark(tag: &typst::introspection::Tag) -> Option<(usize, u32)> {
     use typst::foundations::Value;
     use typst::introspection::{MetadataElem, Tag};
-    for (_, item) in frame.items() {
-        match item {
-            FrameItem::Tag(Tag::Start(elem, _)) => {
-                if let Some(m) = elem.to_packed::<MetadataElem>()
-                    && let Value::Array(a) = &m.value
-                    && let [Value::Str(k), Value::Int(i), fill] = a.as_slice()
-                    && k.as_str() == crate::emitter::TEXT_BOX_KEY
-                {
-                    let rgba = match fill {
-                        Value::Color(c) => rgba(&Paint::Solid(c.clone())),
-                        _ => 0x0000_00ff,
-                    };
-                    return Some((*i as usize, rgba));
-                }
-            }
-            FrameItem::Group(g) if depth > 0 => {
-                if let Some(m) = text_box_mark(&g.frame, depth - 1) {
-                    return Some(m);
-                }
-            }
-            _ => {}
-        }
+    let Tag::Start(elem, _) = tag else { return None };
+    let m = elem.to_packed::<MetadataElem>()?;
+    let Value::Array(a) = &m.value else { return None };
+    let [Value::Str(k), Value::Int(i), fill] = a.as_slice() else { return None };
+    if k.as_str() != crate::emitter::TEXT_BOX_KEY {
+        return None;
     }
-    None
+    let rgba = match fill {
+        Value::Color(c) => rgba(&Paint::Solid(c.clone())),
+        _ => 0x0000_00ff,
+    };
+    Some((usize::try_from(*i).ok()?, rgba))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -201,12 +178,6 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec
     for (pos, item) in frame.items() {
         let at = ts * Affine::translate((pos.x.to_pt(), pos.y.to_pt()));
         match item {
-            // a text box (emitter.rs `tfm_text`): its glyphs are the caller's, at its origin
-            FrameItem::Group(g) if text_box_mark(&g.frame, 2).is_some() => {
-                let (index, rgba) = text_box_mark(&g.frame, 2).expect("a text box");
-                let origin = at * to_affine(&g.transform) * Affine::translate((0.0, g.frame.baseline().to_pt()));
-                marks.push(Mark { index, transform: *out_affine * origin, rgba, at: out.len() });
-            }
             // A glyph assembly (a stretched delimiter, arrow or brace, built from its
             // parts) is one item: its parts' contours in one path, placed relative to the
             // first part's origin (which the item's transform carries, as a glyph's does,
@@ -292,8 +263,15 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec
                     push_shape(out, Path::from_kurbo(&outline, &linear), (e, f), rgba(&stroke.paint), *span);
                 }
             }
-            // Images, links and introspection tags carry no typeset ink.
-            FrameItem::Image(..) | FrameItem::Link(..) | FrameItem::Tag(..) => {}
+            // a text box's metadata (emitter.rs `tfm_text`), at the box's top left: its glyphs
+            // are the caller's to place
+            FrameItem::Tag(tag) => {
+                if let Some((index, rgba)) = text_box_mark(tag) {
+                    marks.push(Mark { index, transform: *out_affine * at, rgba, at: out.len() });
+                }
+            }
+            // Images and links carry no typeset ink.
+            FrameItem::Image(..) | FrameItem::Link(..) => {}
         }
     }
 }

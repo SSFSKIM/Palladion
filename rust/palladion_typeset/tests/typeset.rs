@@ -1329,7 +1329,8 @@ fn text_is_set_in_palladion_text() {
             .iter()
             .all(|f| f == "PalladionText-BoldItalic")
     );
-    // text inside an equation: the text face; the mathematics around it: the math face
+    // text inside an equation: Computer Modern's text fonts, as LaTeX's OT1 sets it (a run
+    // set from their TFM metrics); the mathematics around it: the math face
     let tex = r"x \text{if } y \textrm{a} \textbf{b} \textit{c}";
     let c = math(tex);
     let fonts = fonts_of(Request::Math(tex));
@@ -1338,12 +1339,12 @@ fn text_is_set_in_palladion_text() {
         by_source,
         [
             ("x", "PalladionMath-Regular"),
-            ("i", "PalladionText-Regular"),
-            ("f", "PalladionText-Regular"),
+            ("i", "CMR10"),
+            ("f", "CMR10"),
             ("y", "PalladionMath-Regular"),
-            ("a", "PalladionText-Regular"),
-            ("b", "PalladionText-Bold"),
-            ("c", "PalladionText-Italic"),
+            ("a", "CMR10"),
+            ("b", "CMBX10"),
+            ("c", "CMTI10"),
         ]
     );
     // the only families: naming another one is an invalid request
@@ -1492,14 +1493,16 @@ fn glyph_ids(req: Request) -> Vec<Option<u16>> {
 
 #[test]
 fn text_mode_quotes_and_dashes_are_texs_ligatures() {
-    // `\text{}` draws exactly what text holding the characters TeX's ligatures make draws
-    for (tex, chars) in [
-        (r"\text{it's}", "it\u{2019}s"),
-        (r"\text{``quoted''}", "\u{201c}quoted\u{201d}"),
-        (r"\text{`x'}", "\u{2018}x\u{2019}"),
-        (r"\text{a--b---c}", "a\u{2013}b\u{2014}c"),
+    // `\text{}` draws the characters cmr10's ligature program makes: ‘ ’ “ ” – — at their
+    // OT1 codes
+    for (tex, codes) in [
+        (r"\text{it's}", &[0o151, 0o164, 0o047, 0o163][..]),
+        (r"\text{``quoted''}", &[0o134, 0o161, 0o165, 0o157, 0o164, 0o145, 0o144, 0o042]),
+        (r"\text{`x'}", &[0o140, 0o170, 0o047]),
+        (r"\text{a--b---c}", &[0o141, 0o173, 0o142, 0o174, 0o143]),
     ] {
-        assert_eq!(glyph_ids(Request::Math(tex)), glyph_ids(Request::Text(text_req(chars))), "{tex}");
+        let want: Vec<Option<u16>> = codes.iter().map(|&c| Some(c)).collect();
+        assert_eq!(glyph_ids(Request::Math(tex)), want, "{tex}");
     }
     // `''` is one character, and its source is both apostrophes
     let tex = r"x \text{a ''}";
