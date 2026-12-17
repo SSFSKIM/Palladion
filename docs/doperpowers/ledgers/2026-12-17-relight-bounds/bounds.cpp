@@ -11,7 +11,7 @@ float decode(uint32_t h){
     return !e?m*0x1p-24f:bit_cast<float>(((e+112)<<23)|(m<<13));
 }
 float halfRound(float x){return decode(half_bits(x));}
-#ifdef RAMP
+#if defined(RAMP) || defined(MANY)
 double stored(double v){volatile float f=float(v);return f;}
 V fp(V p){return {stored(p.x),stored(p.y),stored(p.z)};}
 #else
@@ -23,14 +23,22 @@ constexpr double sx[]={.375,.875,.125,.625},sy[]={.125,.375,.625,.875};
 struct Factor {
     V base,brdf;
     float cosine,alpha;
+#ifdef MANY
+    V normal{},eye{};
+    Material material{};
+#endif
 };
 Factor capture(Material m,V n,V eye){
     V base=m.emission+V{.08,.09,.11}*(m.base*.96+scalar(.04));
+#ifdef MANY
+    return {fp(base),{},0,float(m.opacity),fp(n),fp(eye),m};
+#else
     double c=max(0.,dot(n,sun));
     V l=shade(m,n,eye).total()-base;
     V brdf=c>0?V{l.x/E.x,l.y/E.y,l.z/E.z}/c:V{};
     brdf=each(brdf,[](double x){return max(0.,x);});
     return {fp(base),fp(brdf),float(c),float(m.opacity)};
+#endif
 }
 struct Words {
     uint32_t ba,rg;
@@ -96,9 +104,7 @@ struct Frozen {
 };
 struct Result {Frozen env;V s;};
 // Ordered packed replay. Recompute the winner of every tie on every edit.
-Result exact(const Pixel& p,V energy,vector<Words>& colors){
-    colors.clear();
-    for(auto& f:p.factors)colors.push_back(relight(f,energy));
+Result fold(const Pixel& p,const vector<Words>& colors){
     V total{},o{};
     float wsum=0;
     V s4{},o4{};
@@ -122,6 +128,14 @@ Result exact(const Pixel& p,V energy,vector<Words>& colors){
     }
     int poses=j/4;
     return {{o/poses,wsum/poses},total/poses};
+}
+#ifdef MANY
+#include "many.h"
+#else
+Result exact(const Pixel& p,V energy,vector<Words>& colors){
+    colors.clear();
+    for(auto& f:p.factors)colors.push_back(relight(f,energy));
+    return fold(p,colors);
 }
 struct Affine {
     Frozen env;
@@ -254,4 +268,5 @@ int main(int argc,char** argv){
     test(w,17,1920,8,768,336,192,144);
     test(w,83,320,8,0,0,320,180);
 }
+#endif
 #endif
