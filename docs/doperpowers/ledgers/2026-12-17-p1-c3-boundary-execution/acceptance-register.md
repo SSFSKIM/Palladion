@@ -6,14 +6,14 @@ One entry per refusal class that ships because the build cannot yet produce the 
 
 **States.**
 - *refused*: the refusal ships and nothing serves its rows yet.
-- *served by BX*: a BX consumer PR serves its rows, and the refusal is lifted for them.
-- *given back*: BX hands the class back to its lane, which lifts it another way or keeps it refused.
+- *served by BX*: a BX consumer PR serves its rows, and the refusal is lifted for them (main's "given back by BX").
+- *returned to its lane*: BX won't serve the class; its lane lifts it another way or keeps it refused.
 
 ## Register
 
 | # | Refusal | Class | Lane | Scenes [files] | In 589 [783] | State | Route |
 |---|---|---|---|---|---|---|---|
-| 1a–1d | owed (V3) | The play form's mixed four: classes 2, 3, 5 and 6 | V3 | owed | owed | refused. V3 has 11 rows; it marks 7 of them for BX to give back | P3 |
+| 1a–1d | owed (V3) | The play form's mixed four: classes 2, 3, 5 and 6 | V3 | owed | owed | refused. V3 has 11 rows; 7 build right on main today and are given back by BX when P3 serves them | P3 |
 | 2a | `PLAY_COPIES_UNMODELLED` | A play whose copies' class or parameters no row proves | V5 | owed | owed | refused (`c3/v5-copies-fallback`) | P2 |
 | 2b | `FOLLOW_CONSTANT_RESTORED` | A play writes what a follow holds constant, and the end restores it | V5 | owed | owed | refused (`c3/v5-copies-fallback`) | P2 |
 | 2c | `FOLLOW_STOPPED` | A follow that Manim stops | V5 | owed | owed | refused (`c3/v5-copies-fallback`) | P2 |
@@ -23,7 +23,7 @@ One entry per refusal class that ships because the build cannot yet produce the 
 | 4 | `REPLACED_SOURCE_REUSED` | Shape A: a replaced source reused by a later play | V5 | exposure 6 (V5's measured cases; scenes [files] owed); rows owed for gen0096, own0281, own0453 and own0510 | owed | refused (`c3/v5-shape-a`) | P3 |
 | 5 | `CHANGE_SPEED_UNPLACED` | ChangeSpeed outside the sole root: group clock, short beside long, lag slots, composite leaves | V3 | owed | owed | refused; deferred on issue #2 | P3 |
 | 6 | owed (V3) | Succession route 2: a remover before a Succession's last member | V3 | owed | owed | refused | P3 |
-| 7 | owed (V11) | Off-list stale: an updater that writes a captured name, drawn stale by the play that brings it on | V11 | 0 [0] in the census's 793 [1,032] (run); 49 plays in 27 files over the whole owner set (static floor) | 0 [0] (run) | drawn fresh, with no refusal yet; the stop by name is owed | P4 |
+| 7 | owed (V11) | Off-list stale: an updater that writes a captured name, drawn stale by the play that brings it on | V11 | 0 [0] in the census's 793 [1,032] (run); 49 plays in 27 files over the whole owner set (static floor) | 0 [0] (run) | not live: it needs `always_redraw`, refused today (`MANIM_IDIOM:always-redraw`), so it goes live when the redraw floor's emitter lands. Its stop by name is owed by the floor's builder lane, before or with that emitter, so it cannot land silent | P4 |
 | 8a | none yet | Redraw floor item 7: a box read from the current family by receiver and getter | C3 | owed | owed | not admitted | P4 |
 | 8b | none yet | V13's copy-event lift | V13 | owed | owed | not admitted | P2 |
 
