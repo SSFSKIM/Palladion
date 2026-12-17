@@ -13,11 +13,13 @@ struct Stats {
         <<" peak="<<peak<<" peakSlabs="<<peakSlabs<<endl;
   }
 };
-static Stats along,across,baseline;
+static Stats along,across,baseline,plain;
+#include "trace.h"
 static L clipChecks;
-static void reset() {along={};across={};baseline={};clipChecks=0;}
+static void reset() {along={};across={};baseline={};plain={};trace={};clipChecks=0;}
 static void show(const char* name) {
-  along.show(name,"groupedY");baseline.show(name,"directY");across.show(name,"directX");
+  along.show(name,"localGrouped");plain.show(name,"local");baseline.show(name,"directY");across.show(name,"directX");
+  trace.show(name);
   cout<<name<<" clipChecks="<<clipChecks<<endl;
 }
 static void capture(Chord& e,const Site& s,const vector<Line>& row,const vector<Line>& col,
@@ -43,7 +45,7 @@ struct Group {
   vector<pair<int,int>> update;
 };
 static Areas build(const Site& s,int axis,Stats& z,bool group=false) {
-  int X=(axis?s.y:s.x)*Q,Y=(axis?s.x:s.y)*Q;
+  int X=(axis==1?s.y:s.x)*Q,Y=(axis==1?s.x:s.y)*Q;
   vector<Group> lines;
   L distinct=0,raw=0;
   for(int i=0;i<int(s.e.size());++i) for(auto [a,b]:s.e[i].band[axis]) {

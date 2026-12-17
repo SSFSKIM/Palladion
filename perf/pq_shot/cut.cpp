@@ -63,7 +63,11 @@ template<class Fn> static void spans(const PathInfo& draw,int unit,int sample,
   int acc=0,prior=0,y=-1;
   for(auto [row,col,dir]:d) {
     if(row!=y) { assert(!acc); y=row; }
-    if(draw.odd?(acc&1):acc) for(int i=prior;i<col;++i) visit(i,row);
+    if constexpr(is_invocable_v<Fn,int,int,int>) {
+      // Some consumers need the actual signed winding, even when an
+      // even-odd fill is transparent. Zero is the implicit initial value.
+      if(acc) for(int i=prior;i<col;++i) visit(i,row,acc);
+    } else if(draw.odd?(acc&1):acc) for(int i=prior;i<col;++i) visit(i,row);
     acc+=dir; prior=col;
   }
   assert(!acc);

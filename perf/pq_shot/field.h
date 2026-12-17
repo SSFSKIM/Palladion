@@ -17,7 +17,8 @@ struct Chord {
   L mask=0;
 #ifdef SLAB_STUDY
   bool multi=false,odd=false;
-  vector<Line> band[2]{};
+  vector<Line> band[3]{};
+  int center=0;
 #endif
 };
 struct Site {
@@ -173,7 +174,9 @@ struct Comparison {
 static void compare(const Site& s,const vector<Color>& colors,U bg,Charge& cost,
                     Order& order,Comparison (&cmp)[2]) {
 #ifdef SLAB_STUDY
-  auto areas=slab::build(s,0,slab::along,true),fresh=slab::build(s,1,slab::across);
+  auto areas=slab::build(s,2,slab::along,true),fresh=slab::build(s,1,slab::across);
+  auto local=slab::build(s,2,slab::plain);
+  validate(areas,local);
   auto direct=slab::build(s,0,slab::baseline);
   validate(areas,direct);
   if(none_of(s.e.begin(),s.e.end(),[](auto& e){return e.multi;})) {
@@ -268,12 +271,16 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
       if(!s.e.empty() && s.e.back().id==d) {
 #ifdef SLAB_STUDY
         s.e.back().multi=true;
+        s.e.back().band[2].push_back(l);
 #else
         s.reject=true;
 #endif
         return;
       }
       s.e.push_back({d,l});
+#ifdef SLAB_STUDY
+      s.e.back().band[2].push_back(l);
+#endif
     });
   L admitted=0,depth2=0,edgeCount=0,depthLimit=0;
   for(int i=0;i<int(sites.size());++i) {
@@ -324,11 +331,17 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
     for(int x:active) columns[x].clear();
     active.clear();
 #endif
-    spans(path,Q,512,w,h,0,0,center,[&](int x,int y){
+    spans(path,Q,512,w,h,0,0,center,[&](int x,int y,int acc){
       int i=ids[y*w+x];
       if(i<0 || d<c.c[y*w+x].cut) return;
       auto& p=sites[i].paints;
-      if(p.empty() || p.back().first!=d) {p.push_back({d,full});++fill;}
+      if(!p.empty() && p.back().first==d) {
+#ifdef SLAB_STUDY
+        auto& e=sites[i].e[countr_zero(p.back().second)];
+        assert(e.id==d);
+        e.center=acc;
+#endif
+      } else if(inside(acc,path.odd)) {p.push_back({d,full});++fill;}
     });
   }
   cout<<name<<" multi="<<sites.size()<<" admitted="<<admitted<<" depth2="<<depth2
@@ -337,6 +350,10 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
       <<" open="<<open<<" centerAll="<<center<<" rowEdges="<<rowEdges<<" rayTerms="<<cost.rawPoint<<endl;
   Order order;
   Comparison cmp[2];
+#ifdef SLAB_STUDY
+  slab::stress();
+  for(auto& s:sites) if(!s.reject) for(auto& e:s.e) slab::reduce(e,s.x*Q,s.y*Q,slab::trace);
+#endif
   for(auto& s:sites) if(!s.reject) compare(s,colors,bg,cost,order,cmp);
 #ifdef SLAB_STUDY
   slab::show(name);
