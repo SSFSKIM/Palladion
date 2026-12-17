@@ -889,7 +889,7 @@ struct Place {
 // its budget had none for a new chunk's record-time charge, or a growth waits on its chain (Credit: a Budget or Growth
 // ticket); the frame pool's bound (Bound), the gate (Gate) or the device (Physical) refused the chunk (no growth answers
 // them); or it can never be placed (Never: larger than its budget can ever hold).
-enum class AllocFail : uint8_t { None, Reservation, Credit, Bound, Gate, Physical, Never, Standing };
+enum class AllocFail : uint8_t { None, Reservation, Credit, Bound, Gate, Physical, Never, Standing, Loans };
 
 // Placement's one definition, shared by FrameImpl::allocBlock and the dry run of a growth for a graph
 // (FrameImpl::placeAt). A block takes the first free range, in a usable arena of its kind, that holds it at an
@@ -1117,6 +1117,23 @@ public:
     // in this hold (gpu.h, "Room"), or none when its call's exit builds it (what makeChunk met: DeviceImpl::Call).
     Block* allocBlock(MemKind kind, uint64_t bytes, std::string& why, uint64_t align = kAlign, Growth* need = nullptr,
                       AllocFail* fail = nullptr, Refusal* answer = nullptr);
+    // The frame's own loan as its obstacle (gpu.h, Refusal::Action::LoansEnd), under the lock: a lent arena (a chunk
+    // served at the pool's bound, larger than its charge) without which `without` holds. With no block in it, it is
+    // given back idle (its pool's again, a marked change: the pressure step may retire it) and GaveBack; with one,
+    // LoansEnd (a redo admitted without loans does not meet it). None: no loan is the obstacle.
+    enum class OwnLoan : uint8_t { None, GaveBack, LoansEnd };
+    template <class F>
+    OwnLoan ownLoan(F&& without);
+    // A device refusal of `chunk` bytes whose room the frame's own loan holds (the loan's chunk holds it): given back
+    // while no block sits in it (the answer stays a Wait: the pressure step retires it), else true: LoansEnd.
+    bool deviceLoanRule(uint64_t chunk) {
+        return ownLoan([&](const Arena& a) { return a.alloc.bytes >= chunk; }) == OwnLoan::LoansEnd;
+    }
+    // Its text, for a LoansEnd answer.
+    static std::string loansEndText() {
+        return "the frame's own loan (a chunk lent beyond its charge at the pool's bound) is the obstacle, and a block "
+               "sits in it: end the frame and readmit it without loans (Reservation::noLoan)";
+    }
     void hold(Block* b) { ++b->holders; }
     // `own`: a recording's own unwind of what it placed before it was refused (or before its retry), which is no change
     // of the frame's room (its generation stays).
@@ -1966,6 +1983,7 @@ public:
         BudgetImpl* budget = nullptr;
         uint64_t bytes = 0;
         FrameImpl* frame = nullptr;
+        uint64_t chunk = 0;  // the chunk the device refused (the loan rule's measure)
     };
     static inline thread_local Call* tlCall = nullptr;
     // The exit hold of a placement call: an untaken reservation given back, its unused claims retired as speculative
@@ -2017,7 +2035,10 @@ public:
         if (!c.budget || published) return {};
         // Met only by a call that entered (makeChunk, or the in-lock fallback within its maker's span).
         Refusal r;
-        if (c.met == Call::Met::Device) r = deviceWait(c.entry, c.at, c.budget, c.bytes, c.frame);  // never Never itself
+        if (c.met == Call::Met::Device) {
+            r = deviceWait(c.entry, c.at, c.budget, c.bytes, c.frame);  // never Never itself
+            if (c.frame && c.frame->deviceLoanRule(c.chunk)) return TA::ownEvent(Refusal::Action::LoansEnd);
+        }
         else if (c.met == Call::Met::Cut)
             r = c.budget->everFits(c.bytes) ? roomWait(needplan::Obstacle::Bound, c.budget, c.bytes, c.cutMarks)
                                             : TA::never();
@@ -2876,6 +2897,21 @@ uint64_t FrameImpl::used() const {
     return used_;
 }
 
+template <class F>
+FrameImpl::OwnLoan FrameImpl::ownLoan(F&& without) {
+    for (Arena& a : arenas) {
+        if (!a.alloc.id || a.alloc.bytes <= a.charge || !without(a)) continue;
+        uint64_t freeBytes = 0;
+        for (const auto& [offset, len] : a.free) freeBytes += len;
+        if (a.held() || freeBytes != a.alloc.bytes) return OwnLoan::LoansEnd;
+        dev_->giveChunk(budget_->root(), a.alloc);
+        physical_ -= a.charge;
+        a = Arena{};  // its index stays (blocks name arenas by index); nothing is placed in it again
+        return OwnLoan::GaveBack;
+    }
+    return OwnLoan::None;
+}
+
 Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uint64_t align, Growth* need,
                              AllocFail* fail, Refusal* answer) {
     const uint64_t size = alignUp(bytes);
@@ -2924,9 +2960,32 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                                            budget_, needs);
                 return failed(AllocFail::Never, TA::never());
             }
+            // The frame's own loan as the obstacle at the pool or its credit (the model's ownLoan): the request fits
+            // both with the loan not the frame's.
+            BudgetImpl* const root = budget_->root();
+            auto fitsWithout = [&](const Arena& a) {
+                const uint64_t phys = physical_ - a.charge, ch = newChunk(size, phys, reserved_);
+                const uint64_t ex = phys + ch > reserved_ ? phys + ch - reserved_ : 0;
+                return (!ex || budget_->fits(ex)) && root->pool.held - a.alloc.bytes + ch <= root->limit();
+            };
+            // True when it answered: `out` is the block placed anew with the loan given back (or that placement's
+            // refusal), or null with LoansEnd.
+            auto loanRule = [&](Block*& out) {
+                const OwnLoan l = ownLoan(fitsWithout);
+                if (l == OwnLoan::None) return false;
+                if (l == OwnLoan::GaveBack) {
+                    out = allocBlock(kind, bytes, why, align, need, fail, answer);  // decided anew, without it
+                } else {
+                    why = loansEndText();
+                    out = failed(AllocFail::Loans, TA::ownEvent(Refusal::Action::LoansEnd));
+                }
+                return true;
+            };
             if (extra) {
                 bool waits = false;
                 dev_->forWaiting([&](FrameImpl* w) { waits |= w->budget_->sharesChain(budget_); });
+                Block* anew = nullptr;
+                if (!waits && !budget_->fits(extra) && loanRule(anew)) return anew;
                 if (waits || !budget_->fits(extra)) {
                     why = "the frame's arenas hold its whole reservation and a new " + std::string(memKindName(kind)) +
                           " arena of " + std::to_string(size) + " bytes does not fit budget '" + budget_->name() +
@@ -2941,7 +3000,8 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             took.frame = this;
             if (!dev_->takeChunk(budget_->root(), kind, chunk, ar.alloc, need, took)) {
                 if (need && *need) return nullptr;  // made outside the lock, then the caller retries
-                BudgetImpl* root = budget_->root();
+                Block* anew = nullptr;
+                if (took.fail == AllocFail::Bound && loanRule(anew)) return anew;
                 Refusal a;
                 switch (took.fail) {
                     case AllocFail::Bound:
@@ -2975,8 +3035,13 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                                         ": physical memory, which no growth answers";
                         if (took.ownMaker) {
                             a = dev_->deviceWait(took.entry, took.at, budget_, needs, this);  // never Never itself
+                            if (deviceLoanRule(chunk)) {
+                                why = loansEndText();
+                                took.fail = AllocFail::Loans;
+                                a = TA::ownEvent(Refusal::Action::LoansEnd);
+                            }
                         } else if (call) {  // its exit hold answers, once the call has left
-                            call->budget = budget_, call->bytes = needs, call->frame = this;
+                            call->budget = budget_, call->bytes = needs, call->frame = this, call->chunk = chunk;
                         }
                         break;
                     }
@@ -5635,6 +5700,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
     if (met) {
         DeviceLock l(m_);
         ri->refused_ = met;
+        if (met.action() == Refusal::Action::LoansEnd) ri->refusal_ += "; " + FrameImpl::loansEndText();
         if (met.never()) {
             const Call& c = call.state();
             ri->refusal_ += "; " + (c.met == Call::Met::Device
@@ -5872,7 +5938,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         if (!sb.block) {
                             why = "slot " + r->slotName(s) + ": " + w + " (budget '" + fr.budget_->name() + "')";
                             memoryRefused = fail == AllocFail::Reservation || fail == AllocFail::Credit ||
-                                                    fail == AllocFail::Never
+                                                    fail == AllocFail::Never || fail == AllocFail::Loans
                                                 ? RefusalKind::Placement
                                                 : RefusalKind::Physical;
                             break;

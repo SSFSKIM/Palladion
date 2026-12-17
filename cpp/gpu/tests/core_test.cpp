@@ -6718,6 +6718,78 @@ TEST(Room, G1ACreditUnderAGatedCallIsOwedToItsExit) {
     EXPECT_EQ(called, 1) << "the gate waiter was not called as the gated call left";
 }
 
+// The loan rule (gpu.h, Refusal::Action::LoansEnd), with no block in the loan: the pool at its bound only because of
+// the frame's own loan (an idle 2 MiB scratch chunk lent to a 1 MiB frame at the bound) and a stream region needing a
+// new chunk. The loan, with no block in it, is given back under the same lock and the request decided anew: a batch
+// that retires it, a Wait its free answers, and the retry is served.
+TEST(Room, AFramesOwnLoanWithNoBlockInItIsGivenBackAndTheRequestDecidedAnew) {
+    DeviceOptions o;
+    o.budgets.frame = 2 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    {
+        auto x = f.admit(2 * MiB);
+        ASSERT_TRUE(x);
+        x->release();  // an idle 2 MiB scratch chunk: the pool at its bound
+    }
+    auto F = f.admit(1 * MiB);  // lent the 2 MiB chunk at the bound, charged 1 MiB
+    ASSERT_TRUE(F);
+    ASSERT_TRUE(detail::poolView(f.d(), fb).idle.empty());
+    Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+    ASSERT_TRUE(a.bytes.empty());
+    ASSERT_TRUE(a.refused.waits()) << "the loan given back, the request decided anew answers a wait";
+    const detail::PoolView v = detail::poolView(f.d(), fb);
+    EXPECT_EQ(v.idle.size() + v.retiringChunks.size(), 1u) << "F's loan was not given back";
+    std::atomic<int> calls{0};
+    fb.whenRoom(a.refused.ticket(), [&] { ++calls; });
+    f.d().reclaim();  // the given-back loan freed
+    EXPECT_EQ(calls.load(), 1) << "the region's waiter was not called when its own loan's room came back";
+    a = F->stream(1, 512 * KiB);
+    EXPECT_FALSE(a.bytes.empty()) << "the region was not served once the loan's room came back";
+    F->release();
+}
+
+// The loan rule with a block in the loan: the same pool, the frame's scratch slot placed in its lent chunk. The answer
+// is OwnEvent(LoansEnd), no ticket; its caller ends the frame and readmits it without loans
+// (Reservation::noLoan), and the redo's region is served.
+TEST(Room, AFramesOwnLoanWithABlockInItAnswersLoansEndAndARedoWithoutLoansIsServed) {
+    DeviceOptions o;
+    o.budgets.frame = 2 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    {
+        auto x = f.admit(2 * MiB);
+        ASSERT_TRUE(x);
+        x->release();
+    }
+    auto F = f.admit(1 * MiB);
+    ASSERT_TRUE(F);
+    Builder b;
+    b.compute({{b.scratch(256 * KiB), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto r = f.record(F, g);  // its scratch slot sits in the loan
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+    ASSERT_TRUE(a.bytes.empty());
+    EXPECT_EQ(a.refused.state(), Refusal::State::OwnEvent);
+    EXPECT_EQ(a.refused.action(), Refusal::Action::LoansEnd);
+    EXPECT_FALSE(a.refused.ticket()) << "LoansEnd carried a ticket";
+    r.reset();
+    F->release();
+    F.reset();
+    Reservation redo;
+    redo.scratch = 1 * MiB, redo.noLoan = true;
+    Admission ad = f.d().admit(fb, redo);
+    for (int i = 0; i < 2 && !ad.frame && ad.refused.waits(); ++i) {
+        f.d().reclaim();  // with no loan, the pool's decision retires the old one (a batch)
+        ad = f.d().admit(fb, redo);
+    }
+    ASSERT_TRUE(ad.frame) << ad.what;
+    a = ad.frame->stream(1, 512 * KiB);
+    EXPECT_FALSE(a.bytes.empty()) << "the redo without loans met a loan again";
+    ad.frame->release();
+}
+
 // G2 on trace: a placement's never-judgement leaves out the memory its target frame holds for itself, which comes back
 // only when the waiting caller gives the frame up. A frame holds a 1 MiB scratch chunk, the device can hold nothing
 // more, and a stream region needs a new 1 MiB chunk. Its first refusal (under no pressure) waits for its recovery; its
