@@ -154,7 +154,9 @@ struct Solution {
     }
 };
 } // namespace fit
-#ifdef ACTIVE
+#if defined(EXPOSURE)
+#include "exposure.h"
+#elif defined(ACTIVE)
 #include "active.h"
 #else
 int main(int argc,char** argv){
