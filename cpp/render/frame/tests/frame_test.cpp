@@ -6,6 +6,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -17,7 +18,10 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/render/tier0/gpu_resolve.h"
 #include "palladion/shaders/pld_frame_shaders.h"
+
+#include "../../tier0/tests/scene.h"
 
 extern char** environ;  // the tool runs in the test's own environment (posix_spawn)
 
@@ -200,4 +204,45 @@ TEST(K6Fixtures, TheGreyCardLandsOnItsCode) {
   EXPECT_NEAR(b.expect.linear[size_t(H / 2) * W + W / 2][1], expected, 1e-6);
   EXPECT_EQ(code_of(expected), 179);
   EXPECT_EQ(b.expect.linear[0][0], 0.0);
+}
+
+namespace {
+
+struct Seam {
+  std::array<uint16_t, 8> halves{};
+  uint32_t entity;
+  float red;
+};
+
+// Change only the contrast of two abutting fills, not their mean. The
+// optional third draw has no edge anywhere near the pixel under test.
+Seam seam(float contrast, bool veil) {
+  using namespace tier0_test;
+  Scene scene(8, 4);
+  constexpr float red = 0.5f + 0x1p-12f;
+  scene.add(polygon({{0, 0}, {3.5f, 0}, {3.5f, 4}, {0, 4}}), {red - contrast, 0, 0, 0.125f});
+  scene.add(polygon({{3.5f, 0}, {8, 0}, {8, 4}, {3.5f, 4}}), {red + contrast, 0, 0, 0.125f});
+  if (veil) scene.add(polygon({{0, 0}, {8, 0}, {8, 4}, {0, 4}}), {0, 0, 0, 0.5f});
+  const auto o = render(scene.list, Mode::Hybrid64, 8, 1);
+  EXPECT_EQ(o.overflows, 0u);
+  constexpr size_t i = 8 + 3;
+  Seam result{{}, o.entity[i], o.rgba[4 * i]};
+  for (size_t k = 0; k < 4; ++k) {
+    result.halves[k] = to_half(o.rgba[4 * i + k]);
+    result.halves[4 + k] = to_half(o.alpha_at[4 * i + k]);
+  }
+  return result;
+}
+
+}  // namespace
+
+TEST(ShutterSeam, EqualOverlaysRemainEqualUnderUniformBlack) {
+  constexpr float delta = 0x1p-21f;
+  const auto a = seam(0, false), b = seam(delta, false);
+  ASSERT_EQ(a.red, b.red);
+  ASSERT_EQ(a.halves, b.halves);
+  ASSERT_EQ(a.entity, b.entity);
+  const auto c = seam(0, true), d = seam(delta, true);
+  ASSERT_EQ(c.entity, d.entity);
+  EXPECT_EQ(c.halves, d.halves);
 }
