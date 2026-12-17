@@ -87,7 +87,7 @@ pub(crate) fn typeset_in(tex: &str, inline: bool) -> Result<Typeset, TsError> {
             format!("input is {} bytes; the limit is {MAX_SOURCE_BYTES}", tex.len()),
         ));
     }
-    let conv = timed(Phase::Convert, || emitter::convert(tex)).map_err(convert_error)?;
+    let conv = timed(Phase::Convert, || emitter::convert_in(tex, inline)).map_err(convert_error)?;
     let tree = timed(Phase::Convert, || syntax::build(&conv.tree, &conv.offsets, &conv.ligatures, tex.len() as u32));
     let (doc, off) = equation_doc_in(&conv.typst, inline);
     let sh = world::shared();

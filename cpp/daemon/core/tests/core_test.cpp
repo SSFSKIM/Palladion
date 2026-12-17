@@ -457,17 +457,18 @@ TEST(MeasureStructure, ASignatureIsFreeOfSizeAndPlace) {
   EXPECT_EQ(xs[0], xs[1]);
   EXPECT_EQ(sigs_of_text(v2, two, "x").at(0), xs[0]);
   EXPECT_NE(sigs_of_text(v1, one, "y").at(0), xs[0]);  // another letter
-  // Two sizes: the text face's letter keeps its glyph in a superscript (a math letter
-  // there takes the script-style alternate, another glyph: the wire's comment says so).
-  const std::string sized = R"(\text{k}^{\text{k}})";
+  // Two sizes of one font: cmr12's k at \large (12pt) and, in the superscript, at \Large
+  // (14.4pt) keeps its glyph (a math letter in a script takes the script-style alternate, and
+  // a text run there LaTeX's cmr7, each another glyph: the wire's comment says so).
+  const std::string sized = R"(\text{\large k}^{\text{\Large k}})";
   const auto vs = measure_one(r, roots, wire::MeasureKind::Math, sized);
   ASSERT_EQ(vs.structure->items.size(), 2u);
   const auto& base = vs.structure->items[0];
   const auto& sup = vs.structure->items[1];
   EXPECT_EQ(sig_of(base), sig_of(sup));
-  EXPECT_GT(sup.y(), base.y());  // raised, and smaller, but the same signature
-  // Across equations at two sizes: the same text letter alone.
-  const auto alone = measure_one(r, roots, wire::MeasureKind::Math, R"(\text{k})");
+  EXPECT_GT(sup.y(), base.y());  // raised, and larger, but the same signature
+  // Across equations: the same text letter alone.
+  const auto alone = measure_one(r, roots, wire::MeasureKind::Math, R"(\text{\large k})");
   EXPECT_EQ(sig_of(alone.structure->items.at(0)), sig_of(base));
 }
 

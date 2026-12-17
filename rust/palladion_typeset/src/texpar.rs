@@ -457,6 +457,20 @@ impl Coll {
     }
 }
 
+/// A length in pt, its em the font's quad and its ex the font's x-height (`textmode::dimen_pt`
+/// reads them as cmr10's, 10pt and 4.30554pt).
+fn font_length(s: &str, f: Sized) -> Option<f64> {
+    let v = crate::textmode::dimen_pt(s)?;
+    let unit = s.trim();
+    Some(if unit.ends_with("em") {
+        v / 10.0 * pt(f.param(6))
+    } else if unit.ends_with("ex") {
+        v / 4.30554 * pt(f.param(5))
+    } else {
+        v
+    })
+}
+
 /// TeX's `xn_over_d` (§107): x·n/d, truncated toward zero.
 fn xn_over_d(x: i64, n: i64, d: i64) -> i64 {
     let (neg, x) = (x < 0, x.abs());
@@ -622,6 +636,8 @@ struct Ctx<'a> {
     pending_param: Option<(&'static str, bool)>,
     /// a `\kern` whose length is the text that follows
     pending_kern: bool,
+    /// a run of text in mathematics (`text_box`), which refuses a formula before setting it
+    in_math: bool,
     skip_next_space: bool,
 }
 
@@ -756,17 +772,8 @@ impl Ctx<'_> {
                     K::TokenWord => {
                         // TeX's \kern: its em the font's quad, its ex the font's x-height
                         let text = text_of(&elem);
-                        let (v, used) = crate::textmode::parameter_value(&text, true).ok_or_else(|| refuse("\\kern needs a length"))?;
-                        let unit = &text[..used];
-                        let f = c.style.font()?;
-                        // (`parameter_value` reads em and ex as cmr10's, 10pt and 4.30554pt)
-                        let k = if unit.ends_with("em") {
-                            v / 10.0 * pt(f.param(6))
-                        } else if unit.ends_with("ex") {
-                            v / 4.30554 * pt(f.param(5))
-                        } else {
-                            v
-                        };
+                        let (_, used) = crate::textmode::parameter_value(&text, true).ok_or_else(|| refuse("\\kern needs a length"))?;
+                        let k = font_length(&text[..used], c.style.font()?).ok_or_else(|| refuse("\\kern needs a length"))?;
                         self.pending_kern = false;
                         c.push(H::Kern(k));
                         self.skip_next_space = true;
@@ -889,7 +896,11 @@ impl Ctx<'_> {
                         c.newlines = 1;
                     }
                 }
-                K::TokenLBrace | K::TokenRBrace => c.flush(),
+                // a brace ends a control word's skipping of spaces (`\ss{} ist`)
+                K::TokenLBrace | K::TokenRBrace => {
+                    self.skip_next_space = false;
+                    c.flush();
+                }
                 K::ItemBlockComment => {}
                 K::TokenWord
                 | K::TokenComma
@@ -1019,6 +1030,9 @@ impl Ctx<'_> {
 
     /// A math formula, `$…$`: its own math list in text style.
     fn formula(&mut self, c: &mut Coll, elem: &Elem) -> Result<(), TsError> {
+        if self.in_math {
+            return Err(refuse("a formula in a run of text is set by the math layout"));
+        }
         let node = elem.as_node().unwrap();
         let toks: Vec<_> = node.children_with_tokens().filter(|t| matches!(t.kind(), K::TokenDollar | K::TokenBeginMath | K::TokenEndMath)).collect();
         let (Some(open), Some(close)) = (toks.first(), toks.last()) else { return Err(refuse("a formula without its delimiters")) };
@@ -1043,6 +1057,9 @@ impl Ctx<'_> {
     /// A text command LaTeX takes from a mathematics font, set as that symbol in text style
     /// at the size in force.
     fn symbol_formula(&mut self, c: &mut Coll, tex: &str, range: (u32, u32)) -> Result<(), TsError> {
+        if self.in_math {
+            return Err(refuse("a symbol from a math font in a run of text is set by the math layout"));
+        }
         let ts = crate::math::typeset_in(tex, true)?;
         let scale = c.style.size_pt() / 10.0;
         self.formulas.push(Formula { ts, range, body: None, scale });
@@ -1111,12 +1128,8 @@ impl Ctx<'_> {
             "hspace" => {
                 let [arg] = &args[..] else { return Err(refuse("\\hspace needs a length")) };
                 let text = arg.text().to_string();
-                let quad = pt(c.style.font()?.param(6));
-                let w = match crate::textmode::dimen(unbrace(&text)) {
-                    Some(crate::textmode::Dimen::Pt(v)) => v,
-                    Some(crate::textmode::Dimen::Em(v)) => v * quad,
-                    None => return Err(refuse(format!("\\hspace: {text} is not a length the library reads"))),
-                };
+                let w = font_length(unbrace(&text), c.style.font()?)
+                    .ok_or_else(|| refuse(format!("\\hspace: {text} is not a length the library reads")))?;
                 c.glue(w, Flex::default());
                 skip_space = false;
             }
@@ -1592,6 +1605,7 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
         cmds: vec![],
         pending_param: None,
         pending_kern: false,
+        in_math: false,
         skip_next_space: true,
     };
     let mut c = Coll::new(Style::normal(), env.params);
@@ -1871,6 +1885,7 @@ pub(crate) fn text_box(command: &str, src: &str, size: usize) -> Result<TextBox,
         cmds: vec![],
         pending_param: None,
         pending_kern: false,
+        in_math: true,
         skip_next_space: false,
     };
     // TeX's \hbox: its list from the start, a space at either end kept

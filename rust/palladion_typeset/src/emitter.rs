@@ -2879,12 +2879,18 @@ fn sym_char(name: &str) -> Option<char> {
 /// Convert LaTeX math (a `MathTex` body, display style) to Typst math markup with a
 /// source map, under the parser's hardening limits.
 pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
+    convert_in(input, false)
+}
+
+/// `convert`, for a formula in text style when `inline` (a Tex paragraph's `$…$`), whose
+/// scripts and fraction parts are a style further down than a display's.
+pub(crate) fn convert_in(input: &str, inline: bool) -> Result<Converted, ConvertFailure> {
     let spec = crate::spec::spec();
     let (node, origins) = mitex_parser::parse_limited(input, spec.clone()).map_err(ConvertFailure::Limit)?;
     let offsets = OffsetMap::new(input, &node, &origins);
     let mut ctx = Converter::new(LaTeXMode::Math);
     ctx.source = Some((input.to_string(), offsets));
-    ctx.tex = crate::texspace::analyze(&node, &sym_char);
+    ctx.tex = crate::texspace::analyze_in(&node, if inline { Style::T } else { Style::D }, &sym_char);
     let mut out = Out::default();
     // Manim sets a MathTex body in `align*`: a body with several rows gets its row model
     fn row_break(n: &SyntaxNode) -> bool {

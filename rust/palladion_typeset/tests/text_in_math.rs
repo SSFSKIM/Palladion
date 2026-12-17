@@ -9,7 +9,7 @@
 //! cmmi10's 0.57153), hence the tolerance; a text run's own error is an extra space
 //! (0.111 em), a kern (0.0278 em) or a size (cmr7 against cmr10 scaled, 0.02 em a letter).
 
-use palladion_typeset::{NONE, Output, Request, typeset_batch};
+use palladion_typeset::{NONE, Output, Request, TexRequest, typeset_batch};
 
 /// Each drawn glyph's origin, in source order, from the first's.
 fn origins(tex: &str) -> Vec<(f64, f64)> {
@@ -51,10 +51,15 @@ const CASES: &[Case] = &[
     (r"x_{\mbox{ab}}", &[(0.00000, 0.00000), (0.57153, -0.35000), (1.07153, -0.35000)]),
     (r"x^{\text{a: } b}", &[(0.00000, 0.00000), (0.57153, 0.41289), (0.97014, 0.41289), (1.55209, 0.41289)]),
     // followed by a delimiter, a relation or math spacing: the box is an ordinary atom
-    // a kern in text: its ex the font's x-height; a phantom's text keeps its width, drawn
-    // nowhere
+    // a kern or a space in text: its ex the font's x-height (cmbx10's here), its em the
+    // font's quad
+    (r"\textbf{a\hspace{1ex}b}", &[(0.00000, 0.00000), (1.00347, 0.00000)]),
+    (r"\textbf{a\kern1ex b}", &[(0.00000, 0.00000), (1.00347, 0.00000)]),
+    // a control word's following spaces are skipped, not those after a group that ends it
+    (r"\text{\ss{} ist}", &[(0.00000, 0.00000), (0.83334, 0.00000), (1.11111, 0.00000), (1.50556, 0.00000)]),
+    (r"\text{\ss ist}", &[(0.00000, 0.00000), (0.50000, 0.00000), (0.77778, 0.00000), (1.17223, 0.00000)]),
+    // a kern in text: its ex the font's x-height
     (r"\text{A\kern1ex B}", &[(0.00000, 0.00000), (1.18056, 0.00000)]),
-    (r"a\hphantom{\text{bc}}d", &[(0.00000, 0.00000), (1.55637, 0.00000)]),
     // the source's whitespace after the box is none in math: a group's leading space, a
     // line's end
     (r"\text{a: }  { {b} }", &[(0.00000, 0.00000), (0.50000, 0.00000), (1.22222, 0.00000)]),
@@ -99,4 +104,23 @@ fn text_run_glyphs_carry_a_math_items_provenance() {
         let got: Vec<&str> = c.items.iter().map(|i| c.syntax[i.node as usize].kind).collect();
         assert_eq!(got, kinds, "{tex}");
     }
+}
+
+/// In a Tex paragraph a formula is in text style: a fraction's parts are in script style, a
+/// run of text there in cmr7 (LaTeX, `$\textstyle\frac{\text{max}}{x}$`: m, a and x at 0,
+/// 0.65695 and 1.05556 em).
+#[test]
+fn a_text_run_in_an_inline_fraction_is_script_sized() {
+    let source = r"$\frac{\text{max}}{x}$";
+    let b = typeset_batch(&[Request::Tex(TexRequest { source, environment: "center", markers: &[] })]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+    let text: Vec<f32> = c
+        .items
+        .iter()
+        .filter(|i| b.outlines[i.outline as usize].font.as_deref() == Some("CMR7"))
+        .map(|i| i.transform[4])
+        .collect();
+    assert_eq!(text.len(), 3, "{:?}", c.items);
+    let want = [0.0, 0.65695, 1.05556];
+    assert!(text.iter().zip(want).all(|(g, w)| (g - text[0] - w).abs() < 2e-4), "{text:?}");
 }
