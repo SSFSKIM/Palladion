@@ -506,10 +506,23 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
     const auto& old = cold.instance->units.at(0);
     const auto& point = old.judged.at(0);
     const auto& work = cold.instance->works.at(point.work);
+    // Synthetic guarded report for 97 stacks of 513 links; no shader
+    // ran. Feed the actual ticket grant to the production judge.
+    std::array<U, 26> data{97 * 513 * 8, 320 * 180 * 8, 0, 0, 0, 3600 * 16};
+    for (U i = 0; i < 4; ++i) data[11 + i * 4] = 2 * U(work.sizes.counts.at(i).total);
+    ASSERT_LT(data[23], 2 * 97u);
+    data[22] = data[23];
+    data[24] = 2 * 97u - data[23];
+    const std::span<const std::byte> words[]{std::as_bytes(std::span(data))};
+    const auto demand = work.exec->judge(0, words);
+    ASSERT_EQ(demand.count, 1u);
+    const auto overflow = demand.overflows[0];
+    ASSERT_EQ(overflow.capacity, 5u);
+    EXPECT_EQ(overflow.demand, 97u);
     UnitOutcome outcomes(old.graph.segments.size());
     auto& v = outcomes.at(point.segment).verdict;
     v.retry = true;
-    v.demands[v.count++] = {work.capacities.at(5), 97};
+    v.demands[v.count++] = {work.capacities.at(overflow.capacity), overflow.demand};
     const auto grown = retry(*cold.instance, std::span(&outcomes, 1), ctx);
     ASSERT_TRUE(grown.instance) << grown.error;
     check(*grown.instance, 97);
