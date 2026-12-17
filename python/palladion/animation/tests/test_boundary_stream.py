@@ -1351,3 +1351,43 @@ def test_two_call_updaters_on_two_dots_then_a_live_wait_build(pld_ir):
     with bake.forced(s):
         baked(s)
         s.to_wire()
+
+
+def _stretched_in_parallel():
+    """`_stretched_group()`'s two-member group (t 0.2 s beside a 0.5 s shift) as one branch of a Parallel beside a
+    longer unrelated shift: x reads t."""
+    from palladion.rate import linear
+    from palladion.timeline import Parallel
+
+    x, t, sq, c = P.ValueTracker(0.0), P.ValueTracker(1.0), P.Square(), P.Circle()
+    _by(t.get_value, x)
+    group = P.AnimationGroup(t.animate(run_time=0.2, rate_func=linear).set_value(2.0),
+                             sq.animate(run_time=0.5).shift(np.array([1.0, 0.0, 0.0])))
+    body = Parallel(group, c.animate(run_time=0.8).shift(np.array([0.0, 1.0, 0.0])))
+    return _manim_scene(x, t, sq, c, timeline=Sequential(Wait(0.2), body, Wait(0.2))), t, group
+
+
+def test_a_stretched_group_branch_of_a_parallel_is_its_members_write(pld_ir, executed):
+    """The group branch of a Parallel resolves through the compile's record of its writer, as the group alone does:
+    one writer of one property, every served read mapped and agreeing, and the scene builds."""
+    s, t, group = _stretched_in_parallel()
+    _forced_record(s)
+    bound = [b for r in executed["receipts"].out for b in r.bindings]
+    assert bound
+    bad = [b.text() for b in bound if not b.agrees or b.unmapped]
+    assert not bad, "\n".join(bad)
+
+
+def test_a_group_members_clip_with_no_writer_record_is_unmapped_not_its_sole_member(pld_ir, monkeypatch):
+    """`group rate` (one member) with the compile's record of the tracker's change suppressed: the clip over the
+    group's interval names no writer, so it is unmapped and the served read is refused, never bound to the group's
+    sole member in its place."""
+    real = CM.Compiler._clip_written
+
+    def written(self, node, prop, by, end, *a, **k):
+        if prop == "value" and isinstance(self.current, P.AnimationGroup):
+            return  # the member's change, recorded by nothing
+        real(self, node, prop, by, end, *a, **k)
+
+    monkeypatch.setattr(CM.Compiler, "_clip_written", written)
+    _refused_and_unpublished(_group_rate(frame_clock="manim"), r"no executed event is known to write")

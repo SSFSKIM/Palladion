@@ -528,10 +528,11 @@ class Bindings:
         return self.places.get(id(item)) or (self.places.get(id(played(item))) if item is not None else None)
 
     def producer(self, clip, node, zero: bool = False):
-        """The item whose executed events write `clip` (of `node`): for a clip of length its one
-        leaf, as its play built it, None where the item holds several (which one's events write
-        it is not recorded); for a write of no length (`zero`) the item itself, whose own events
-        make it (`_zero_event`); None where no item is known."""
+        """The item whose executed events write `clip` (of `node`): for a clip of length the leaf
+        the item is, as its play built it, None where the item is a group (which member's events
+        write it is not recorded, and no member is chosen in its place); for a write of no length
+        (`zero`) the item itself, whose own events make it (`_zero_event`); None where no item is
+        known."""
         key = (id(clip), id(node), zero)
         if key in self._producers:
             return self._producers[key]
@@ -541,7 +542,7 @@ class Bindings:
             place = self._place(item)
             if place is None or zero:
                 got = item
-            elif len(place[2]) == 1:
+            elif len(place[2]) == 1 and place[2][0] is place[3]:  # a leaf: its place holds itself alone
                 got = place[2][0]
         self._producers[key] = got
         return got

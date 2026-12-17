@@ -325,17 +325,17 @@ def _clip_item(compiler, core, c, node=None):
     whose interval its start is pinned to (`_anchored`'s constraint); None where neither is found.
     Never a Parallel: a clip over a Parallel's interval is a branch leaf's that Manim's frame clock
     stretched over its root child (`Compiler._f1_resolve`), named by the compile's own record of
-    its writers (`_branch_writer`), else None. A clip over a group's interval is the writer the
-    compile recorded for it (`_group_writer`)."""
+    its writers (`_branch_writer`), else None. A clip over a group's interval, the group's own or
+    a branch's, is the writer the compile recorded for it (`_group_writer`)."""
     from palladion.core import timing as T
     from palladion.timeline.animation import Parallel
     from palladion.timeline.composition import AnimationGroup
 
-    def resolved(item, iv):
+    def resolved(item, iv, presence=False):
         if isinstance(item, Parallel):
-            return _branch_writer(compiler, iv, c, node)
+            item = _branch_writer(compiler, iv, c, node)
         if isinstance(item, AnimationGroup):
-            return _group_writer(compiler, item, c, node)
+            return _group_writer(compiler, item, c, node, presence)
         return item
 
     item = _item_of(compiler, c.interval)
@@ -346,23 +346,26 @@ def _clip_item(compiler, core, c, node=None):
         if k.b.target is c.interval and k.b.kind == 1 and isinstance(a, T.Interval) and a is not c.interval:
             got = _item_of(compiler, a)
             if got is not None:
-                return resolved(got, a)
+                return resolved(got, a, k.label == "presence")
     return None
 
 
-def _group_writer(compiler, group, c, node):
-    """The writer of clip `c` (of `node`) over `group`'s interval, by the compile's own record of
-    the writes on `node`'s property (`Compiler.written`: the group recorded as the leaf a clip is
-    written over, the members whose changes it composes as its authors): the member, where one
-    record of the group's names one member; the group itself, where it names the group or none
-    does (a write the compile makes at the group's own events: a presence step, whose generated
-    tracker is no member's); None where the records name several writers, a version no one
-    executed event is known to write."""
+def _group_writer(compiler, group, c, node, presence: bool = False):
+    """The writer of clip `c` (of `node`) over `group`'s interval. A presence step (`presence`:
+    pinned to the group's edge by the compile's presence constraint) is the group's own write, at
+    its own events, whose generated tracker is no member's. Any other clip is named by the
+    compile's own record of the writes on `node`'s property (`Compiler.written`: the group
+    recorded as the leaf a clip is written over, the members whose changes it composes as its
+    authors): the member, where one record of the group's names one member; the group, where it
+    names the group itself; None where no record names a writer, or several do: a version no
+    executed event is known to write, never a member chosen in its place."""
+    if presence:
+        return group
     if node is None:
         return None
     recs = [tuple(by) for cur, by, *_ in compiler.__dict__.get("written", {}).get((id(node), c.prop.name), ())
             if cur is group]
-    if not recs or recs == [(group,)]:
+    if recs == [(group,)]:
         return group
     if len(recs) == 1 and len(recs[0]) == 1:
         return recs[0][0]
