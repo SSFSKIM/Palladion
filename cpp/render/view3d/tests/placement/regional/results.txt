@@ -1,0 +1,54 @@
+phase radius=3 same=0 apart=0.01171875 expected=0.01171875
+phase radius=48 same=0 apart=0.1875 expected=0.1875
+cross rear=0.003580729167 direct=0.003580749035 noPairs=0.003255229592
+check passed
+sparse objects=4 bins=48 pairs=0 pieces=1728 roots=432 cuts=864 busy=48 globalCuts=78
+global poses=80 tileJobs=11520 maxTile=80 stackVisits=3840 evalKeys=320 rowEdges=35136 planB=184320
+held poses=73 tileJobs=1008 maxTile=19 stackVisits=912 evalKeys=76 rowEdges=8784 planB=16128
+local poses=109 tileJobs=720 maxTile=19 stackVisits=624 evalKeys=108 rowEdges=6480 planB=11520
+U8 poses=8 tileJobs=1152 maxTile=8 stackVisits=384 evalKeys=32 rowEdges=3456 planB=18432
+U8err=0.02213541667 noPairs=0 pointDiff=0 owner=0 x=0 y=0 controls=9 refine=0 direct=0
+runs poses=77 tileJobs=648 maxTile=17 stackVisits=552 evalKeys=80 rowEdges=6192 planB=10368
+candidates=3072 changes=1728 cuts=1872 searchComparisons=10326 areaLoss=0
+runs8 poses=5 tileJobs=192 maxTile=2 stackVisits=96 evalKeys=8 rowEdges=864 planB=3072
+candidates=3072 changes=1728 cuts=1872 searchComparisons=4320 areaLoss=0
+staggered objects=12 bins=144 pairs=0 pieces=5184 roots=1296 cuts=2016 busy=144 globalCuts=230
+global poses=240 tileJobs=34560 maxTile=240 stackVisits=34560 evalKeys=2880 rowEdges=312768 planB=552960
+held poses=217 tileJobs=2736 maxTile=19 stackVisits=2736 evalKeys=228 rowEdges=26352 planB=43776
+local poses=318 tileJobs=1872 maxTile=19 stackVisits=1872 evalKeys=324 rowEdges=19440 planB=29952
+U8 poses=8 tileJobs=1152 maxTile=8 stackVisits=1152 evalKeys=96 rowEdges=10368 planB=18432
+U8err=0.1236979167 noPairs=0 pointDiff=0 owner=0 x=0 y=0 controls=25 refine=0 direct=0
+runs poses=229 tileJobs=1656 maxTile=17 stackVisits=1656 evalKeys=240 rowEdges=18576 planB=26496
+candidates=9216 changes=5184 cuts=5328 searchComparisons=37092 areaLoss=0
+runs8 poses=8 tileJobs=288 maxTile=3 stackVisits=288 evalKeys=24 rowEdges=2592 planB=4608
+candidates=9216 changes=5184 cuts=5328 searchComparisons=11604 areaLoss=0
+wide objects=12 bins=144 pairs=0 pieces=5184 roots=1296 cuts=2004 busy=144 globalCuts=229
+global poses=408 tileJobs=58752 maxTile=408 stackVisits=58752 evalKeys=4896 rowEdges=566784 planB=940032
+held poses=407 tileJobs=52608 maxTile=377 stackVisits=52608 evalKeys=4384 rowEdges=511488 planB=841728
+local poses=540 tileJobs=3312 maxTile=33 stackVisits=3312 evalKeys=540 rowEdges=35856 planB=52992
+U8 poses=8 tileJobs=1152 maxTile=8 stackVisits=1152 evalKeys=96 rowEdges=10944 planB=18432
+U8err=0.08333333333 noPairs=0 pointDiff=0.003580729167 owner=0 x=2 y=1 controls=25 refine=0 direct=0
+runs poses=317 tileJobs=5310 maxTile=57 stackVisits=5310 evalKeys=873 rowEdges=63288 planB=84960
+candidates=9216 changes=5184 cuts=5328 searchComparisons=39546 areaLoss=0.05065971248
+runs8 poses=8 tileJobs=747 maxTile=8 stackVisits=747 evalKeys=90 rowEdges=7668 planB=11952
+candidates=9216 changes=5184 cuts=5328 searchComparisons=12588 areaLoss=0.015625
+crowd objects=12 bins=157 pairs=496 pieces=15765 roots=1796 cuts=2467 busy=30 globalCuts=283
+global poses=506 tileJobs=72864 maxTile=506 stackVisits=79442 evalKeys=6072 rowEdges=709200 planB=1165824
+held poses=506 tileJobs=14993 maxTile=506 stackVisits=78956 evalKeys=6072 rowEdges=708088 planB=239888
+local poses=999 tileJobs=3823 maxTile=340 stackVisits=28282 evalKeys=9367 rowEdges=291916 planB=61168
+U8 poses=8 tileJobs=1152 maxTile=8 stackVisits=1256 evalKeys=96 rowEdges=11232 planB=18432
+U8err=0.125 noPairs=0.005879697465 pointDiff=0.008951828231 owner=7 x=83 y=48 controls=25 refine=3.725290298e-09 direct=1.241785119e-09
+runs poses=370 tileJobs=4362 maxTile=270 stackVisits=29094 evalKeys=4369 rowEdges=289608 planB=69792
+candidates=10048 changes=5328 cuts=5283 searchComparisons=41059 areaLoss=0.04458652742
+runs8 poses=8 tileJobs=333 maxTile=8 stackVisits=1230 evalKeys=96 rowEdges=11230 planB=5328
+candidates=10048 changes=5328 cuts=5283 searchComparisons=12498 areaLoss=0
+locked objects=20 bins=240 pairs=132 pieces=9216 roots=1992 cuts=2214 busy=144 globalCuts=21
+global poses=40 tileJobs=5760 maxTile=40 stackVisits=9600 evalKeys=800 rowEdges=88704 planB=92160
+held poses=37 tileJobs=5328 maxTile=37 stackVisits=8880 evalKeys=740 rowEdges=82224 planB=85248
+local poses=57 tileJobs=3708 maxTile=37 stackVisits=6720 evalKeys=820 rowEdges=56304 planB=59328
+U8 poses=8 tileJobs=1152 maxTile=8 stackVisits=1920 evalKeys=160 rowEdges=17280 planB=18432
+U8err=0.08333333333 noPairs=0 pointDiff=0 owner=0 x=0 y=0 controls=37 refine=1.862645149e-09 direct=6.208817349e-10
+runs poses=20 tileJobs=1899 maxTile=20 stackVisits=3492 evalKeys=400 rowEdges=28800 planB=30384
+candidates=15360 changes=7968 cuts=6120 searchComparisons=27495 areaLoss=0
+runs8 poses=7 tileJobs=738 maxTile=7 stackVisits=1320 evalKeys=140 rowEdges=10800 planB=11808
+candidates=15360 changes=7968 cuts=6120 searchComparisons=14310 areaLoss=0
