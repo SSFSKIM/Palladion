@@ -14163,7 +14163,7 @@ TEST(IndexedDraw, AnOldPinOfAKeptBufferIsNotThisRecordingsPin) {
         ASSERT_TRUE(a.e);
         old = a.r->pin(first);
         ASSERT_TRUE(old.ok());
-        EXPECT_EQ(old.recording, a.r->id());
+        EXPECT_NE(old.owner, 0u);
         buffer = first->location().buffer;
         a.e->drawIndexed(pipe.get(), nullptr, 0, IndexSource::pinned(old), 3);
         a.e->end();
@@ -14183,6 +14183,32 @@ TEST(IndexedDraw, AnOldPinOfAKeptBufferIsNotThisRecordingsPin) {
     EXPECT_EQ(f.d().errorCount(), errors + 1);
     EXPECT_EQ(f.t->indexedDraws().size(), 1u) << "the old pin drew the kept buffer's new range";
     frame->release();
+}
+
+// Two devices that allocate and record alike give a buffer the same handle, and their recordings the same id: one's pin
+// passed to the other's recording names a buffer that recording pinned. It is refused all the same (Pin::owner is
+// unique in the process).
+TEST(IndexedDraw, AnotherDevicesPinOfTheSameHandleIsNotThisRecordingsPin) {
+    Fixture fx, fy;
+    auto px = indexedPipeline(fx), py = indexedPipeline(fy);
+    ASSERT_TRUE(px && py);
+    auto rx = mappedRange(fx, 256, ResidentUsage::Index, "x's");
+    auto ry = mappedRange(fy, 256, ResidentUsage::Index, "y's");
+    IndexedPass x = openIndexedPass(fx), y = openIndexedPass(fy);
+    ASSERT_TRUE(x.e && y.e);
+    const Pin xs = x.r->pin(rx), ys = y.r->pin(ry);
+    ASSERT_TRUE(xs.ok() && ys.ok());
+    ASSERT_EQ(xs.location.buffer, ys.location.buffer) << "the two devices' handles differ: the case shows nothing";
+    ASSERT_EQ(x.r->id(), y.r->id()) << "the two recordings' ids differ: the case shows nothing";
+    EXPECT_NE(xs.owner, ys.owner);
+    const uint64_t errors = fy.d().errorCount();
+    y.e->drawIndexed(py.get(), nullptr, 0, IndexSource::pinned(xs), 3);
+    EXPECT_EQ(y.r->state(), RecordingState::Refused);
+    EXPECT_NE(y.r->refusal().find("not one this recording took"), std::string::npos) << y.r->refusal();
+    EXPECT_EQ(fy.d().errorCount(), errors + 1);
+    EXPECT_TRUE(fy.t->indexedDraws().empty()) << "x's pin drew y's range";
+    x.e->drawIndexed(px.get(), nullptr, 0, IndexSource::pinned(xs), 3);  // its own recording's: drawn
+    EXPECT_EQ(fx.t->indexedDraws().size(), 1u) << x.r->refusal();
 }
 
 // The draw reaches the backend with the range the recording pinned, found by the Pin's buffer: its address and extent

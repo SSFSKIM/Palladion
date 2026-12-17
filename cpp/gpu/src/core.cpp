@@ -1542,6 +1542,12 @@ public:
 
     DeviceImpl* dev = nullptr;
     uint64_t id_ = 0;
+    // Pin::owner on its pins of Index ranges: unique in the process, where id_ is unique only on its device (a buffer
+    // handle can repeat on another device, so a buffer and a device's id together do not say whose pin it is).
+    const uint64_t owner_ = [] {
+        static std::atomic<uint64_t> next{0};
+        return next.fetch_add(1, std::memory_order_relaxed) + 1;
+    }();
     std::shared_ptr<FrameImpl> frame;
     bool counted = false;  // counted among the frame's live recordings
     std::shared_ptr<const PassGraph> graph;
@@ -4577,7 +4583,7 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
     }
     p.address = r->alloc.address;
     p.location = {r->alloc.buffer, 0};
-    if (r->usage_ == ResidentUsage::Index) p.recording = id_;
+    if (r->usage_ == ResidentUsage::Index) p.owner = owner_;
     if (r->texture_) {
         p.index = r->index_;
         p.handle = dev->backend_->textureHandle(r->alloc.texture, false);
@@ -5026,9 +5032,9 @@ void PassImpl::drawIndexed(Pipeline* p, const void* push, uint32_t pushBytes, co
             TimedLock<LeafMutex> l(r.pinM_);
             if (!r.live()) return;  // stopped meanwhile: its pins are gone, and it records nothing more
             auto it = r.indexPins.find(src.pin.location.buffer);
-            if (it != r.indexPins.end() && src.pin.recording != r.id_) {
-                // This recording pinned the buffer, but the Pin is another recording's: its range was retired and
-                // the buffer kept for this one.
+            if (it != r.indexPins.end() && src.pin.owner != r.owner_) {
+                // This recording pinned the buffer, but the Pin is another recording's: of a retired range whose
+                // buffer was kept for this one, or of another device's buffer with the same handle.
             } else if (it != r.indexPins.end()) {
                 const RangeImpl& x = *it->second;
                 found = index = true;
