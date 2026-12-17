@@ -199,6 +199,7 @@ void perspective(){
     assert(changed);
     cout<<"perspective hits "<<hits<<" alteredHalf4 "<<changed<<endl;
 }
+#ifndef STACK_AREA
 int main(){
     Dict tiny(1);
     assert(!tiny.insert(0) && !tiny.insert(0));
@@ -223,3 +224,4 @@ int main(){
     full.show(1080);
     cout<<"OK"<<endl;
 }
+#endif
