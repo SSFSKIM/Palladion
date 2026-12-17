@@ -1457,10 +1457,10 @@ def test_the_remedy_for_a_read_of_time_at_a_change_builds_and_reads_the_releases
         assert seen[:len(RELEASE_TIME_LEFT_U)] == pytest.approx(RELEASE_TIME_LEFT_U, abs=1e-12)
 
 
-def _fade(group: bool, apart: bool = False):
+def _fade(group: bool, apart: bool = False, stroke: bool = False):
     """A square whose fill is set to 0.5 and which then fades out (alone, or as the member of an object that holds
     it and that the fade takes; `apart`: a one-frame wait between the two), while another object's updater reads its
-    fill and stroke opacity."""
+    fill and stroke opacity (`stroke`: its stroke opacity alone)."""
     from palladion import FadeOut, Square, VMobject
     from palladion.rate import linear
 
@@ -1476,7 +1476,8 @@ def _fade(group: bool, apart: bool = False):
     seen = []
 
     def look(mob, dt):
-        seen.append((float(a.get_fill_opacity()), float(a.get_stroke_opacity())))
+        seen.append(float(a.get_stroke_opacity()) if stroke else
+                    (float(a.get_fill_opacity()), float(a.get_stroke_opacity())))
         mob.set_x(0.0)
 
     m.add_updater(look)
@@ -1515,6 +1516,85 @@ def test_a_paint_read_where_one_factor_ends_as_another_begins_is_refused(pld_ir,
                         r"start of the animation of opacity of .* at test_bake_served\.py:\d+\), and this call stands "
                         r"among them; this build runs no call between two writes at one frame\. " + _WAIT + _FIX,
                         str(e.value), re.S), str(e.value)
+
+
+@pytest.mark.parametrize("group", [False, True], ids=["the square faded", "the object holding it faded"])
+def test_a_paint_read_beside_two_plays_on_its_object_is_refused_though_its_reach_holds_one(pld_ir, tmp_path, group):
+    """Read alone, the stroke's reach holds one write at frame 10, the fade's begin (the opacity it multiplies by),
+    and none of the fill's animation, which ends there. But both plays change the square there, and Manim's play
+    rewrites its whole object from its copies at its begin and its finish, so the call between them is refused as
+    one among two writes, each play counted once (C3's ruling). The remedy, a frame between the two plays, builds
+    and reads the release's stroke (RELEASE_FADE_APART)."""
+    s, seen = _fade(group, stroke=True)
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads "
+                        r"stroke_opacity of Square\['a'\], at frame 10 Manim makes 2 writes in turn to what it follows "
+                        r"\(the end of Square\['a'\]\.animate\.set_fill\(\.\.\.\) at test_bake_served\.py:\d+; the "
+                        r"start of the animation of opacity of .* at test_bake_served\.py:\d+\), and this call stands "
+                        r"among them; this build runs no call between two writes at one frame\. " + _WAIT + _FIX,
+                        str(e.value), re.S), str(e.value)
+    s, seen = _fade(group, apart=True, stroke=True)
+    _built(pld_ir, s, tmp_path)
+    assert seen == pytest.approx([stroke for _, stroke in RELEASE_FADE_APART], abs=1e-12)
+
+
+def test_a_read_whose_value_follows_what_a_play_outside_the_allow_list_plays_is_refused(pld_ir):
+    """A tracker whose value is an expression of another's: what it reads follows that other tracker, which a play
+    outside the allow-list animates (an `.animate` of `increment_value`), so the read is refused by name, naming the
+    tracker it follows and the play, though no play touches the tracker read."""
+    t = ValueTracker(0.0, key="t")
+    u = ValueTracker(2 * t.get_value(), key="u")
+    m = Dot()
+    m.node.key = "m"
+    seen = []
+
+    def look(mob, dt):
+        seen.append(float(u.get_value()))
+        mob.set_x(0.0)
+
+    m.add_updater(look)
+    s = _scene(t, u, m, timeline=Sequential(Wait(0.5), t.animate(run_time=0.5).increment_value(1.0), Wait(0.5)))
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(_played_message(r"value of Tracker\['u'\]", r"its value follows value of Tracker\['t'\], "
+                                        r"and Tracker\['t'\]", "AnimationBuilder"), str(e.value), re.S), str(e.value)
+
+
+def test_an_entry_of_the_allow_list_with_another_classs_presence_is_off_it():
+    """An entry is its class with that class's own presence (Manim's introducer and remover flags): a fade or an Add
+    made a remover, or a fade out made an introducer, is not the play its release record proves."""
+    from palladion import Add, FadeIn, FadeOut
+
+    a = Dot()
+    assert bake._served_play(FadeIn(a)) and bake._served_play(FadeOut(a)) and bake._served_play(Add(a))
+    assert not bake._served_play(FadeIn(a, remover=True))
+    assert not bake._served_play(FadeOut(a, introducer=True))
+    assert not bake._served_play(Add(a, remover=True))
+
+
+def _shift_by_a_value():
+    """A dot shifted by a tracker's value (an expression, no constant), and another dot whose updater follows a
+    tracker set apart from it."""
+    from palladion.theme import constants as C
+
+    t, v = ValueTracker(1.0, key="t"), ValueTracker(0.0, key="v")
+    a, m = Dot(), Dot()
+    a.node.key, m.node.key = "a", "m"
+    m.shift(C.UP)
+    m.add_updater(_follower(v))
+    shift = a.animate(run_time=0.5).shift((t.get_value(), 0.0, 0.0))
+    tl = Sequential(v.animate(run_time=0.5).set_value(1.0), Wait(0.5), shift, Wait(0.5))
+    return _scene(t, v, a, m, timeline=tl), shift
+
+
+def test_a_shift_by_a_value_is_off_the_allow_list_and_its_bake_builds(pld_ir, tmp_path):
+    """Whether a shift's vector is constant is judged before anything converts it (converting a tracker's value asks
+    for it at build): such a shift is off the allow-list, and a bake beside it that reads nothing it plays builds."""
+    s, shift = _shift_by_a_value()
+    assert not bake._served_play(shift)
+    got, _ = _built(pld_ir, s, tmp_path)
+    assert got.served
 
 
 def test_a_paint_a_bake_writes_under_a_fade_is_not_given(frames):
