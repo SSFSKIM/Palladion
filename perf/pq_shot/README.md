@@ -51,6 +51,8 @@ for the same reuse:
   clip mask. They do not permit transporting filtered pixels through zoom.
   [Atmosphere arithmetic](atmosphere.md) shows when filtering alpha
   alone changes shutter boundaries, even at identical point alpha.
+  [Byte residuals](residual.md) recover exact output via bounds and
+  replay; sparse exceptions still need almost all horizontal work.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
