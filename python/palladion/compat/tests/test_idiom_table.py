@@ -37,9 +37,9 @@ def _raises(op, *needles):
 
 
 def test_an_idiom_class_raises_when_called_or_subclassed_and_answers_isinstance():
-    _raises(lambda: palladion.Transform(VMobject(), VMobject()), "ReplacementTransform(a, b)")
-    _raises(lambda: type("Mine", (palladion.Transform,), {}), "ReplacementTransform(a, b)")
-    assert not isinstance(VMobject(), palladion.Transform)
+    _raises(lambda: palladion.ApplyMethod(VMobject().shift), "mob.animate.shift")
+    _raises(lambda: type("Mine", (palladion.ApplyMethod,), {}), "mob.animate.shift")
+    assert not isinstance(VMobject(), palladion.ApplyMethod)
     _raises(lambda: palladion.OpenGLCircle(), "`Circle` serves")
 
 
@@ -68,11 +68,13 @@ def test_the_diagnosed_methods_of_ad3():
     _raises(lambda: s.pause(1), "frozen_frame=True")
     _raises(lambda: sq.get_updaters(), "expression")
     _raises(lambda: palladion.always_redraw(lambda: sq), "tracker.value")
-    _raises(lambda: sq.generate_target(), "mob.animate")
-    _raises(lambda: sq.save_state(), "mob.animate")
     _raises(lambda: sq.become(VMobject()), "build `dst` in `mob`'s place",
             "`ReplacementTransform(mob, dst, run_time=0)`")
-    _raises(lambda: palladion.Transform(sq, VMobject()), "ReplacementTransform")
+    _raises(lambda: sq.restore(), "Restore(mob, run_time=0)")
+    sq.save_state()
+    s.add(sq)
+    s.timeline = palladion.Sequential(palladion.Restore(sq, run_time=0))
+    assert s.to_wire()
 
 
 def test_points_read_on_a_path_and_raise_when_assigned():
@@ -220,9 +222,8 @@ def test_the_vocabulary_refuses_a_name_two_subpackages_export():
 
 def test_restore_of_what_names_its_own_text_raises_that_text() -> None:
     """`Restore(x)` raises the text `type(x)._idiom_restore` names where it is a string (V7's
-    `CameraFrame` sets SAVE_STATE_FRAME), and the general row for anything else."""
+    `CameraFrame` sets SAVE_STATE_FRAME), not a missing-pose error."""
     import palladion as P
-    from palladion.compat.idioms import row
     from palladion.compat.table import SAVE_STATE_FRAME
     from palladion.ir.diagnostics import DiagnosticError
 
@@ -234,8 +235,8 @@ def test_restore_of_what_names_its_own_text_raises_that_text() -> None:
     assert e.value.code == "MANIM_IDIOM" and f"MANIM_IDIOM: {SAVE_STATE_FRAME}" in str(e.value), str(e.value)
     with pytest.raises(DiagnosticError) as e:
         P.Restore(P.Square())
-    general = row("top", "Restore").form
-    assert e.value.code == "MANIM_IDIOM" and general in str(e.value) and SAVE_STATE_FRAME not in str(e.value)
+    assert e.value.code == "MANIM_FORM_UNSUPPORTED" and "save_state" in str(e.value)
+    assert SAVE_STATE_FRAME not in str(e.value)
 
 
 def test_become_names_a_remedy_that_is_not_become_and_each_remedy_builds():
@@ -247,10 +248,9 @@ def test_become_names_a_remedy_that_is_not_become_and_each_remedy_builds():
 
     mob, other = Square(), Square().shift((2, 0, 0))
     _raises(lambda: mob.become(other), "ReplacementTransform(mob, dst, run_time=0)", "other.copy()")
-    _raises(lambda: mob.animate.become(other), "`ReplacementTransform(mob, dst, run_time=..., rate_func=...)` where "
-            "the chain was", "`dst = other.copy().shift(RIGHT)`")
+    assert isinstance(mob.animate.become(other), palladion.Transform)
     for r in ROWS:
-        if r.name == "become":
+        if r.name == "become" and r.receiver != "animate":
             assert "become" not in r.form, r
         elif r.name in ("restore", "save_state", "match_points", "generate_target"):
             assert "become" not in r.form, r  # the shared rows lose only the become clause

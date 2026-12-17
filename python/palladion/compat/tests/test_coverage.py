@@ -291,6 +291,8 @@ def _animated(name: str):
     """A handle whose `.animate` a row of the builder reads `name` on: the first of a path
     family, a tracker, an equation and a line whose class has the method (Manim's builder
     is every mobject's), or _MISSING."""
+    if hasattr(type(_path().animate), name):  # a method of the builder itself, e.g. become
+        return _path()
     for make in (_family, lambda: palladion.ValueTracker(0.0), lambda: palladion.MathTex("x"), palladion.Line):
         h = make()
         if hasattr(type(h), name):
@@ -394,7 +396,8 @@ def _call(row) -> None:
     A method of `.animate` takes its arguments as the handle's own method does."""
     if row.receiver == "animate":
         handle = _animated(row.name)
-        method, own = getattr(handle.animate, row.name), getattr(handle, row.name)
+        method = getattr(handle.animate, row.name)
+        own = method if hasattr(type(handle.animate), row.name) else getattr(handle, row.name)
         key = f"{'Mobject' if isinstance(handle, VMobject) else type(handle).__name__}.{row.name}"
     else:
         method = own = getattr(_instance(row.receiver), row.name)

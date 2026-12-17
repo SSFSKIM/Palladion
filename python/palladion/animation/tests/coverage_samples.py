@@ -39,6 +39,19 @@ def _change_speed(cls):
 
 
 SAMPLES["ChangeSpeed"] = _change_speed
+
+
+def _move_to_target(cls):
+    a = _path()
+    a.generate_target()
+    return cls(a)
+
+
+SAMPLES.update({
+    "Transform": lambda cls: cls(_path(), _path()),
+    "MoveToTarget": _move_to_target,
+    "Restore": lambda cls: cls(_path().save_state()),
+})
 SAMPLES.update({  # V5's morph and warp pilots
     "ReplacementTransform": lambda cls: cls(_path(), _path()),
     "Homotopy": lambda cls: cls(lambda x, y, z, t: (x + t * y, y, z), _path()),

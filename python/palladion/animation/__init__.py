@@ -14,7 +14,7 @@ from .specialized import Broadcast
 from .speedmodifier import ChangeSpeed
 from .spring import SpringTo
 from .transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter, Swap
-from palladion.morph import ReplacementTransform
+from palladion.morph import MoveToTarget, ReplacementTransform, Restore, Transform
 from .movement_warp import Homotopy
 from .homotopies import ApplyWave, ComplexHomotopy, SmoothedVectorizedHomotopy
 from .phaseflow import PhaseFlow
@@ -31,7 +31,7 @@ __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "FocusOn", "Indicate", "Flash", "ShowPassingFlash", "ShowPassingFlashWithThinningStrokeWidth", "Wiggle",
            "Circumscribe", "Blink", "Broadcast",
            "MoveAlongPath", "ChangeSpeed"]
-__all__ += ["ReplacementTransform", "Homotopy"]
+__all__ += ["Transform", "ReplacementTransform", "MoveToTarget", "Restore", "Homotopy"]
 __all__ += ["ComplexHomotopy", "SmoothedVectorizedHomotopy", "ApplyWave", "ApplyPointwiseFunction",
             "ApplyPointwiseFunctionToCenter", "ApplyComplexFunction", "ApplyMatrix", "MatrixTransform"]
 __all__ += ["PhaseFlow"]
