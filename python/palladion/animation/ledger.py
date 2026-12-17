@@ -440,7 +440,11 @@ class Bindings:
             if not done:
                 return None
             e = done[-1]
-            return Binding(END if e.kind == "finish" else LEAF, clip, item, e.item, e.path,
+            # a fade-out's restore inside its clean-up (an interpolate at 0 after its finish, `j` None) holds the
+            # clip's end: the SDK lowers it into the clip's terminal value (`fading`'s `finish`); the event and its
+            # progress stay the release's own
+            end = e.kind == "finish" or (e.kind == "interpolate" and e.j is None)
+            return Binding(END if end else LEAF, clip, item, e.item, e.path,
                            1.0 if e.kind == "finish" else 0.0 if e.kind == "begin" else e.alpha,
                            e.frame, e.serial, e.kind)
         e = self._zero_event(item, origin)

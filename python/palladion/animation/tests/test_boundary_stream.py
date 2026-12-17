@@ -795,3 +795,18 @@ def test_the_receipts_of_calls_at_the_line_take_the_streams_order(pld_ir, monkey
 
     monkeypatch.setattr(ledger.Receipts, "check", check)
     _refused_and_unpublished(_two_at_the_line(), r"out of the stream's order")
+
+
+@pytest.mark.parametrize("group", [False, True], ids=["the square faded", "the object holding it faded"])
+def test_a_read_after_a_fade_outs_restore_is_bound_to_its_end(pld_ir, executed, group):
+    """A fade-out's restore inside its clean-up (an interpolate at 0 after its finish, which the SDK lowers into the
+    clip's terminal value, `fading`'s `finish`) holds the fade's end: a read after it agrees with what the frame
+    shows."""
+    from .test_bake_served import _fade
+
+    s, _ = _fade(group)
+    _forced_record(s)
+    bound = [b for r in executed["receipts"].out for b in r.bindings]
+    assert bound
+    bad = [b.text() for b in bound if not b.agrees]
+    assert not bad, "\n".join(bad)
