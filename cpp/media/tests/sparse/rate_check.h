@@ -16,6 +16,8 @@ static inline int pq_rate_valid(int num, int den) {
 typedef struct {
     uint8_t file[32], profile[32], domain[32], packets[32], publication[32];
     int64_t read_bytes, end_ms, duration_min, duration_max, not_adjacent;
+    int64_t default_ns;
+    int avg_num, avg_den; // Diagnostic only, not the requested rate.
 } PQRateSeal;
 
 // Include rate_check.inc once after the private delivery bridge.c.

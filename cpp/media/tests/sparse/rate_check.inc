@@ -9,8 +9,63 @@ static int64_t rate_ms(int i, int num, int den) {
     return (1000LL*i*den+num/2)/num;
 }
 
+// Collect the header on the same forward read even on the original bridge.
+typedef struct {
+    Pipe *pipe;
+    uint8_t head[4096];
+    size_t length;
+} RateTap;
+
+static int rate_pull(void *opaque, uint8_t *buf, int count) {
+    RateTap *tap = opaque;
+    int n = pull(tap->pipe,buf,count);
+    if (n>0 && tap->length<sizeof(tap->head)) {
+        size_t k = sizeof(tap->head)-tap->length;
+        if (k>(size_t)n) k = n;
+        memcpy(tap->head+tap->length,buf,k);
+        tap->length += k;
+    }
+    return n;
+}
+
+static int rate_vint(const uint8_t **at, const uint8_t *end, int id, uint64_t *value) {
+    if (*at>=end || !**at) return 0;
+    unsigned mark = 128;
+    while (!(**at & mark)) mark >>= 1;
+    *value = id ? **at : **at & (mark-1);
+    ++*at;
+    for (; mark<128; mark <<= 1) {
+        if (*at>=end) return 0;
+        *value = (*value<<8) | *(*at)++;
+    }
+    return 1;
+}
+
+// Bounded EBML tree walk, never search for ID bytes inside SeekHead.
+static int64_t rate_default(const RateTap *tap) {
+    const uint64_t path[] = {0x18538067,0x1654ae6b,0xae,0x23e383};
+    const uint8_t *p = tap->head, *end = p+tap->length;
+    for (int depth=0; depth<4; ++depth) {
+        for (;;) {
+            uint64_t id,len;
+            if (!rate_vint(&p,end,1,&id) || !rate_vint(&p,end,0,&len)) return -1;
+            if (id==path[depth]) {
+                if (len <= (uint64_t)(end-p)) end = p+len;
+                else if (depth) return -1; // Only Segment may extend beyond tap.
+                break;
+            }
+            if (len > (uint64_t)(end-p)) return -1;
+            p += len;
+        }
+    }
+    if (end==p || end-p>8) return -1;
+    uint64_t ns = 0;
+    while (p<end) ns = (ns<<8) | *p++;
+    return ns<=INT64_MAX ? (int64_t)ns : -1;
+}
+
 static int rate_open(Session *s, const char *path, int rgb, int n, int num, int den,
-                     PQRateSeal *receipt) {
+                     PQRateSeal *receipt, RateTap *tap) {
     Pipe *p = &s->in;
     s->out.fd = -1;
     s->rgb = rgb;
@@ -24,6 +79,9 @@ static int rate_open(Session *s, const char *path, int rgb, int n, int num, int 
     p->fmt = avformat_alloc_context();
     int rc = attach(p,0);
     if (rc) return rc;
+    tap->pipe = p;
+    p->io->opaque = tap;
+    p->io->read_packet = rate_pull;
     OK(avformat_open_input(&p->fmt,NULL,av_find_input_format("matroska"),NULL));
     CHECK(p->fmt->nb_streams == 1);
     AVStream *st = p->fmt->streams[0];
@@ -38,14 +96,24 @@ static int rate_open(Session *s, const char *path, int rgb, int n, int num, int 
     char expected[48];
     snprintf(expected,sizeof(expected),"v1:%d/%d",num,den);
     int64_t end = rate_ms(n,num,den);
-    if (!tag || strcmp(tag->value,expected) || av_cmp_q(st->avg_frame_rate,((AVRational){num,den}))
-        || p->fmt->duration != end*1000)
-        fprintf(stderr,"clock %s tag=%s avg=%d/%d r=%d/%d us=%lld want=%lld\n",expected,
-                tag?tag->value:"-",st->avg_frame_rate.num,st->avg_frame_rate.den,
+    int64_t ns = rate_default(tap);
+    int64_t ideal = 1000000000LL*den;
+    int valid_ns = ns>=ideal/num && ns<=(ideal+num-1)/num;
+    AVRational reduced = {0,1};
+    if (valid_ns) av_reduce(&reduced.num,&reduced.den,1000000000,ns,30000);
+    int matches = !av_cmp_q(st->avg_frame_rate,reduced);
+    if (!tag || strcmp(tag->value,expected) || !valid_ns || !matches || p->fmt->duration != end*1000)
+        fprintf(stderr,"clock %s tag=%s ns=%lld reduced=%d/%d avg=%d/%d r=%d/%d us=%lld want=%lld\n",expected,
+                tag?tag->value:"-",(long long)ns,reduced.num,reduced.den,
+                st->avg_frame_rate.num,st->avg_frame_rate.den,
                 st->r_frame_rate.num,st->r_frame_rate.den,(long long)p->fmt->duration,(long long)end*1000);
     CHECK(tag && !strcmp(tag->value,expected));
-    CHECK(!av_cmp_q(st->avg_frame_rate,((AVRational){num,den})));
+    CHECK(valid_ns);
+    CHECK(matches);
     CHECK(p->fmt->duration == end*1000);
+    receipt->default_ns = ns;
+    receipt->avg_num = st->avg_frame_rate.num;
+    receipt->avg_den = st->avg_frame_rate.den;
     receipt->end_ms = end;
     // Preserve the old digest as a component, never as a clock credential.
     uint8_t tags[] = {rgb,v->color_range,v->color_space,v->color_primaries,v->color_trc,
@@ -121,7 +189,8 @@ int pq_rate_check(const char *path, int rgb, int n, int num, int den, const uint
     PQRateSeal result = {0};
     Session *s = calloc(1,sizeof(*s));
     CHECK(s);
-    int rc = rate_open(s,path,rgb,n,num,den,&result);
+    RateTap tap = {0};
+    int rc = rate_open(s,path,rgb,n,num,den,&result,&tap);
     struct AVSHA *part = av_sha_alloc(), *packets = av_sha_alloc();
     if (!part || !packets) rc = __LINE__;
     if (!rc) rc = rate_packets(s,n,num,den,truth,cuts,&result,part,packets);

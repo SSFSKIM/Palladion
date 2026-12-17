@@ -18,7 +18,8 @@ N = 17
 
 class Seal(c.Structure):
     _fields_ = [(x,c.c_ubyte*32) for x in ('file','profile','domain','packets','publication')]
-    _fields_ += [(x,d.i64) for x in ('read','end','minimum','maximum','different')]
+    _fields_ += [(x,d.i64) for x in ('read','end','minimum','maximum','different','ns')]
+    _fields_ += [('avg_num',num),('avg_den',num)]
 
 
 lib.pq_lag_new_rate.argtypes = [*lib.pq_lag_new_depth.argtypes,num,num]
@@ -26,6 +27,8 @@ lib.pq_rate_check.argtypes = [c.c_char_p,num,num,num,num,ptr,c.c_size_t,ptr,c.c_
 lib.test_tick.argtypes = [num,num,num]
 lib.test_tick.restype = d.i64
 lib.test_fault.argtypes = [ptr,num]
+lib.test_default.argtypes = []
+lib.test_default.restype = None
 
 
 def tick(i,rate):
@@ -94,6 +97,7 @@ def audit(path,rgb,rate,truth,*,reject=None):
         return
     assert not rc,f'rate_check.inc:{rc} {rate}'
     assert result.read==path.stat().st_size and result.end==tick(n,rate)
+    assert abs(Fraction(10**9*rate[1],rate[0])-result.ns)<1
     return result,parts.raw
 
 
@@ -126,7 +130,8 @@ def run(root,rgb):
         assert bytes(result.publication)==pub
         assert all(all(a!=b for a,b in zip(want,old)) for old in seen)
         seen.append(want)
-        print('rate',rgb,r,'pts',tick(N-1,r),'end',result.end,'duration range',
+        print('rate',rgb,r,'ns',result.ns,'avg',result.avg_num,result.avg_den,
+              'pts',tick(N-1,r),'end',result.end,'duration range',
               result.minimum,result.maximum,'not adjacent',result.different,
               'written',written,'checked',result.read,'first',parts[:6].hex(),flush=True)
         if r==(30,1):
@@ -145,6 +150,10 @@ def run(root,rgb):
             result,_ = audit(path,rgb,(60,1),truth[:n])
             print('tail',n,'end',result.end,'checked',result.read,flush=True)
             audit(path,rgb,(60000,1001),truth[:n],reject='same rounded clock' if n==1 else 'wrong clock')
+        path = root/'wrong-default.mkv'
+        lib.test_default()
+        write(path,rgb,(60,1),1)
+        audit(path,rgb,(60,1),truth[:1],reject='wrong DefaultDuration')
         path = root/'legacy.mkv'
         write(path,rgb,(30,1),N,legacy=True)
         assert d.check(path,rgb,truth).packets==gold.packets

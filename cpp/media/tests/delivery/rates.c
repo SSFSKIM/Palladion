@@ -1,6 +1,18 @@
 // Single-TU private fixture. Faults affect only the next mux call.
 #include <libavformat/avformat.h>
 static int pending_fault;
+static int wrong_default;
+void test_default(void) { wrong_default = 1; }
+
+static int rate_header(AVFormatContext *s, AVDictionary **opts) {
+    if (wrong_default) {
+        // Let the muxer write the complete header and its CRC. Preserve
+        // the 60 Hz tag and 0..17 ms interval; change only nominal rate.
+        s->streams[0]->avg_frame_rate = (AVRational){60000,1001};
+        wrong_default = 0;
+    }
+    return avformat_write_header(s,opts);
+}
 static int rate_write(AVFormatContext *s, AVPacket *p) {
     if (pending_fault==1) {
         ++p->pts;
@@ -12,7 +24,9 @@ static int rate_write(AVFormatContext *s, AVPacket *p) {
     return av_write_frame(s,p);
 }
 #define av_write_frame rate_write
+#define avformat_write_header rate_header
 #include "lag_test.c"
+#undef avformat_write_header
 #undef av_write_frame
 #include "../sparse/rate_check.inc"
 
