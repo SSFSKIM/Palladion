@@ -486,6 +486,34 @@ px at the last frame, stale.
   kept rows, which hold only the boolean. The re-check is NaN-equal throughout.
 - With the corrected predicate, the 605 [801] and 589 [783] stand.
 
+### Nested co-write (`items/nc/`), measured (census mirror)
+
+V3's census-mirror predicate (`nc_hooks.py`, 01:14-01:24Z): at each play's begin, every leaf with its real interval in
+play time (a group's members through `anims_with_timings`, scaled by run_time / max_end_time); a pair of whole-style
+writers is flagged where their families intersect, their intervals overlap by more than 1e-9 and one of them is nested
+in a group below the play. Pairs of two top-level writers (the flat form, P1's own rule) and pairs with a points-only
+writer are counted apart.
+- **Flagged: 0 [0]**; of the 605: 0 [0]; of the 589: 0 [0]. Main is untranslated, so a flag would be unsplit.
+- Counted apart: the flat form 3 [4] (605: 2 [3], 589: 2 [3]), 4 plays, 16 pairs; points-only 0.
+- No pre-filter narrowed the 793: helper-built groups are visible only at run time, and no earlier record keeps
+  per-play leaves for the whole set.
+- amc10-u6c02-right-triangles S03_Triples (lines 310 and 314) is not in the 793: the census refuses it on exact, its
+  first refusal MANIM_IDIOM:hooks (shape).
+- **One admission verdict moved under the recorder:** apchem-u8c04-structure-strength-ph-pka|scenes.py|S01_Hook gains
+  a PROPERTY_CONFLICT between two ChangeDecimalToValue leaves (play 11, points) that no other run of the mirror shows.
+  Evident cause, not proved: P1 keys a sampled write by `id()` of each family member, ChangeDecimalToValue rebuilds its
+  number's digit submobjects every frame, and the recorder's own references shift allocation, so a freed digit's id can
+  come back as the other number's new digit. The scene has no flag either way, and the 605/589 come from item 5.
+  **For later runs:** while a sampled write is keyed by `id()`, hold a reference to every sampled member for the play,
+  so its id cannot be reused, or key by an identity that outlives the object.
+- **PROPERTY_CONFLICT across the census** (`conflicts-check.md`, `conflicts_check.py`, read from census.jsonl, no run):
+  it fires in 55 [74] scenes, 141 recorded pairs; none has a per-frame rebuilding class on either side (ChangeDecimalToValue,
+  ChangingDecimal, ShowIncreasingSubsets, ShowSubmobjectsOneByOne, the letter-by-letter and cursor classes), and none an
+  UpdateFromFunc. AD18's 5 [8] (refused by it alone) pair `.animate` with Indicate, FadeIn, Write or `.animate`, which
+  interpolate members built at begin and keep them alive, so id reuse cannot make them. census.jsonl keeps the classes,
+  play, frame and channels of each pair, not the member's id, so whether a member was made during the play is not
+  recorded.
+
 ## Run
 
 - **Host and settings:** palladion-cpu, `~/c1/c3-v10-m1/`, the pinned env of `~/c1/c3-v10-suspension/` (read
