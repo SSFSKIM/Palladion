@@ -585,6 +585,25 @@ Ruled in direction by `C12`'s writer (2026-12-16), built after the 07:00Z sittin
 - **Known gap closed by v4** (logged on #2): the offline `graph-calibrate-refit` re-judges clause (a) without the sitting's spread, and exits 0 while printing a refused fit.
 - **Order.** This section lands first as a document. Then `graph-run-cause` gets its head, and its Apple slot is asked of the peer. Then the v4 row, the refit with the run column, and the mid shapes measured again.
 
+### M6 — Cross-lane rows after the thirty-fifth's queue (ruled by `C12`'s writer, 2026-12-17)
+
+The rulings are in `~/.local/share/palladion-archrev/tmp/crosslane-rulings-1217.md`, outside the repository. They are built in this order once the thirty-fifth's queue is done: the `writes()` query, then the row quantum, then the split rule.
+
+- **The `writes()` query (item 1, accepted in principle; build nothing until it is ruled after `N2`'s reading).** A per-unit query on the Instance, `writes(product piece)`, returns the segment of the last Write or ReadWrite, or none. It is computed from the emitted uses after lowering. It is the loop's one source of truth when it reconciles readback holds across retries, so the loop never re-derives the lowering's rules. No plan hash or byte changes. Every root stays kept (`d.kept`), because a later graph of the frame or a retry may write it; correctness is the loop's reconcile plus `N2`'s backstop. Not rewriting a carried Readback root on a fused retry is a separate speed row, built only once the loop counts retries per frame in production.
+- **The row quantum (item 4).** A declared `row_quantum` on regional fragments, default 1, printed only where it is not 1, so no plan hash moves. It is honoured in three places:
+  - the band height, rounded down to a multiple of the run's least common multiple of quanta;
+  - the time rule's rows per dispatch, at least one quantum, with the over-bound path above the bound;
+  - every lagged stage's band start, its lag rounded up to the quantum. Without this an odd reach would start a later stage's bands on odd rows.
+
+  A node whose height is not a multiple of its quantum is refused at sizing, by name. The output stage pads odd extents, so this check never fires in production. Tests:
+  - odd band rows refused;
+  - a reach-1 blur ahead of an NV12 stage stays aligned;
+  - 4K NV12 on Vulkan gets 248 rows;
+  - quantum-free plans keep their hashes.
+
+  The NV12 kinds, the widths that are not a multiple of 4, and the padding are the loop's (S16).
+- **The split rule (item 2).** The run builder never joins an L8 run across an edge whose product is declared recyclable and would otherwise be recycled. It splits the run there, and each side bands on its own. The split is the default. Tuning `run_across_recycle` (default false) restores today's joint run, and the plan print names which side won at each edge and why. The trade: recycling costs re-emitted overlay writes on a late retry (about +1.06 GB) against about 0.93 GB less scratch and 2.4× less frame charge. Neither default is locked in; both are revisited once retries are counted. Test: the ledger's 4K f17 shape on both classes, with frameCharge as the check, expecting about 1.95 GB on Vulkan and 1.82 GB on Apple by default, and the joint figures with the tuning on. The loop's S16 terminals declare their own cut axes, so they never join an L8 run.
+
 ## Acceptance & Verification
 
 | `N3`'s acceptance item | Proved in | By |
