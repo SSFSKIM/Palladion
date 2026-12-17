@@ -258,14 +258,14 @@ fn script_parameters_come_from_each_styles_symbol_font() {
     let low = |tex: &str, src: &str, n: usize| ink_of(&inks(tex), src)[n][1];
     // a subscript beside a superscript in script style drops to cmsy7's sub2 (0.285714 at
     // 7 pt), not cmsy10's: the inner y at 0.1104
-    assert!(near(low("Q+x^{x^2_y}", "y", 0), 0.1104, 0.003), "{}", low("Q+x^{x^2_y}", "y", 0));
+    assert!(near(low("Q+x^{x^2_y}", "y", 0), 0.1104, 0.001), "{}", low("Q+x^{x^2_y}", "y", 0));
     // a superscript of a script-style nucleus rises by cmsy7's sup2 (0.431115): y at 0.6122
-    assert!(near(low("Q+x^{x^y}", "y", 0), 0.6122, 0.003), "{}", low("Q+x^{x^y}", "y", 0));
+    assert!(near(low("Q+x^{x^y}", "y", 0), 0.6122, 0.001), "{}", low("Q+x^{x^y}", "y", 0));
     // a text-style superscript (a display fraction's numerator) rises by sup2, not sup1:
     // latex puts the 2 0.3739 above the x's bottom
     let v = inks(r"\frac{x^2}{y}");
     let d = ink_of(&v, "2")[0][1] - ink_of(&v, "x")[0][1];
-    assert!(near(d, 0.3739, 0.003), "{d}");
+    assert!(near(d, 0.3739, 0.001), "{d}");
     // a superscript on a tall nucleus sits sup_drop below its top, sup_drop being cmsy7's
     // (0.353171 at 7 pt = 0.2472 em): latex puts the 2's bottom 0.2472 under the
     // delimiter's top
@@ -273,9 +273,135 @@ fn script_parameters_come_from_each_styles_symbol_font() {
     let top = v.iter().filter(|(s, _)| s.ends_with(')')).map(|(_, i)| i[3]).fold(f64::MIN, f64::max);
     let sup = ink_of(&v, "2").iter().map(|i| i[1]).fold(f64::MIN, f64::max);
     let d = top - sup;
-    // 0.004 em over: the delimiter is drawn where TeX draws cmex10's (crate::cm), but the
-    // layout reads the face's ink top as the nucleus's height where TeX reads the TFM box
-    assert!(near(d, 0.2472, 0.005), "{d}");
+    // the nucleus's height is the delimiter's TFM box, as TeX's (rule 18a reads boxes)
+    assert!(near(d, 0.2472, 0.0005), "{d}");
+}
+
+/// Each drawn item: its source text and its origin's y (its baseline), in em, y up.
+fn baselines(tex: &str) -> Vec<(String, f64)> {
+    let b = typeset_batch(&[Request::Math(tex)]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}: {:?}", b.results[0]) };
+    c.items
+        .iter()
+        .map(|it| {
+            let (s, e) = it.source;
+            (tex.get(s as usize..e as usize).unwrap_or("").to_string(), f64::from(it.transform[5]))
+        })
+        .collect()
+}
+
+#[test]
+fn scripts_are_placed_by_their_tex_boxes() {
+    // Rule 18 reads boxes: the nucleus's height and depth (18a), the superscript's depth
+    // (18c, 18e) and the subscript's height (18b, 18e), which TeX takes from each
+    // character's TFM box, not its ink. cmsy7's minus is 0.8333 pt deep though its ink
+    // sits on the axis, so in E_{21}^{-1} the scripts are closer than 4θ and rule 18e
+    // fires: the subscript drops to close the gap, then both rise by ψ. Read from the
+    // ink, the superscript stood 0.0149 em low and the subscript 0.0194 em high (C3 V12:
+    // 1.25 px at font size 52, 1080p). Baselines from LaTeX's \showbox (Manim's preamble,
+    // TeX Live 2026), in em from the nucleus's baseline, y up; each source text's
+    // baselines compared in sorted order.
+    let cases: &[(&str, &[(&str, f64)])] = &[
+        ("E_{21}^{-1}", &[("E", 0.0), ("-", 0.427776), ("1", 0.427776), ("2", -0.26666), ("1", -0.26666)]),
+        ("E_{32}^{-1}", &[("-", 0.427776), ("3", -0.26666), ("2", -0.26666)]),
+        ("x_1^{-1}", &[("-", 0.427776), ("1", 0.427776), ("1", -0.26666)]),
+        // a superscript alone (18c), a minus in it included
+        ("E^{-1}", &[("-", 0.412892), ("1", 0.412892)]),
+        ("x^2", &[("2", 0.412892)]),
+        ("e^{-x}", &[("-", 0.412892), ("x", 0.412892)]),
+        ("x^{n+1}", &[("n", 0.412892), ("+", 0.412892), ("1", 0.412892)]),
+        // a subscript alone (18b)
+        ("x_1", &[("1", -0.149998)]),
+        ("E_{21}", &[("2", -0.149998), ("1", -0.149998)]),
+        ("a_{n+1}", &[("n", -0.149998), ("+", -0.149998), ("1", -0.149998)]),
+        // both, the gap wide enough (18d) or not (18e)
+        ("x_1^2", &[("2", 0.412892), ("1", -0.247217)]),
+        ("x_{ij}^{2}", &[("2", 0.412892), ("i", -0.247217), ("j", -0.247217)]),
+        ("P^{(k)}_{(j)}", &[("k", 0.519442), ("j", -0.340549)]),
+        ("a_1^{(H)}", &[("H", 0.519442), ("1", -0.26666)]),
+        ("z_{1}^{-}", &[("-", 0.427777), ("1", -0.266659)]),
+        // a tall nucleus (18a): its box's height less sup_drop, its depth plus sub_drop.
+        // The fraction's numerator is read relative to: rule 15 shifts it by the MATH
+        // table's 0.677 where TeX's num1 is 0.676508.
+        (r"{\frac{a}{b}}^2", &[("a", 0.676508), ("2", 0.859842)]),
+        (r"\left(\frac{1}{2}\right)_1^2", &[("2", 1.202791), ("1", -1.00001)]),
+        // a nucleus that is not one character is a box (18a): an operator name, a text
+        (r"\log_2 x", &[("2", -0.244443)]),
+        (r"\log_{10} x", &[("1", -0.244443), ("0", -0.244443)]),
+        (r"\sin^2 x", &[("2", 0.420639)]),
+        (r"\cosh^2 x", &[("2", 0.447224)]),
+        (r"\mathrm{m/s}^2", &[("2", 0.50278)]),
+        // ... but a braced group of one ordinary atom is that atom (TeX §1186), a number's
+        // scripts go on its last digit, and TeX makes one character of a styled letter and
+        // of an accented letter with scripts
+        ("{a}^2", &[("2", 0.412892)]),
+        (r"\textstyle 10^2", &[("2", 0.362892)]),
+        (r"\mathbf{A}^2", &[("2", 0.412892)]),
+        (r"\hat{x}^2", &[("2", 0.412892)]),
+        // a large operator's scripts in text style, and an integral's, from its TFM box
+        (r"\textstyle\sum_{n=1}^\infty a", &[("\\infty", 0.502786), ("n", -0.300005)]),
+        (r"\oint_C f", &[("C", -0.911122)]),
+        // each style: the nucleus's style picks the symbol font
+        (r"\textstyle x^2", &[("2", 0.362892)]),
+        (r"\textstyle E_{21}^{-1}", &[("-", 0.427776), ("2", -0.26666)]),
+        (r"\scriptstyle E_{21}^{-1}", &[("-", 0.324446), ("2", -0.217103)]),
+        (r"\scriptscriptstyle E_{21}^{-1}", &[("-", 0.255557), ("2", -0.247137)]),
+        ("x^{E_{21}^{-1}}", &[("E", 0.412892), ("-", 0.737338), ("2", 0.195789)]),
+    ];
+    let mut bad = Vec::new();
+    for (tex, want) in cases {
+        let mut got = baselines(tex);
+        if tex.contains(r"\frac{a}") {
+            // baselines from the numerator's, on both sides
+            let a = got.iter().find(|(s, _)| s == "a").map(|(_, y)| *y).unwrap() - 0.676508;
+            got.iter_mut().for_each(|(_, y)| *y -= a);
+        }
+        let mut texts: Vec<&str> = want.iter().map(|(s, _)| *s).collect();
+        texts.dedup();
+        for text in texts {
+            let mut w: Vec<f64> = want.iter().filter(|(s, _)| *s == text).map(|(_, y)| *y).collect();
+            let mut g: Vec<f64> = got.iter().filter(|(s, _)| s == text).map(|(_, y)| *y).collect();
+            // a text set more often than the case lists (a fraction's digits) is matched by
+            // the listed baselines nearest
+            if g.len() != w.len() {
+                g.retain(|y| w.iter().any(|x| near(*x, *y, 0.01)));
+            }
+            w.sort_by(f64::total_cmp);
+            g.sort_by(f64::total_cmp);
+            let ok = g.len() == w.len() && g.iter().zip(&w).all(|(a, b)| near(*a, *b, 2e-5));
+            if !ok {
+                bad.push(format!("{tex} {text}: latex {w:?}, here {g:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn limits_are_placed_by_their_tex_boxes() {
+    // Rule 13a on TeX's boxes: an upper limit max(ξ1 + d, ξ3) above the operator's box, a
+    // lower limit max(ξ2 + h, ξ4) below it (big_op_spacing1..4). Baselines from LaTeX's
+    // \showbox, in em, y up.
+    let cases: &[(&str, &[(&str, f64)])] = &[
+        (r"\sum_{n=1}^\infty a", &[("\\infty", 1.250004), ("n", -1.167783), ("=", -1.167783)]),
+        (r"\sum\limits_{i=1}^{n} p", &[("n", 1.250004), ("i", -1.179865)]),
+        (r"\prod_i x", &[("i", -1.179865)]),
+        (r"\bigcup_{i} A", &[("i", -1.179865)]),
+        (r"\lim_{x\to 2} g", &[("x", -0.617777), ("2", -0.617777)]),
+        (r"\max_{x} f", &[("x", -0.6)]),
+    ];
+    let mut bad = Vec::new();
+    for (tex, want) in cases {
+        let got = baselines(tex);
+        for (text, y) in *want {
+            // the limit's glyph of that text (the base's own letters sit at 0)
+            let g: Vec<f64> = got.iter().filter(|(s, gy)| s == text && gy.abs() > 0.1).map(|(_, y)| *y).collect();
+            if !(g.len() == 1 && near(g[0], *y, 2e-5)) {
+                bad.push(format!("{tex} {text}: latex {y}, here {g:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// Each drawn item: its source text and its origin's x, in em.

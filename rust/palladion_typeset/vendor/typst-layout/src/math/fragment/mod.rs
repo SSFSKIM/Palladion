@@ -226,6 +226,8 @@ pub struct FrameFragment {
     italics_correction: Abs,
     accent_attach: (Abs, Abs),
     text_like: bool,
+    /// Palladion: a number's digits, of which TeX's scripts attach to the last alone.
+    number: bool,
 }
 
 impl FrameFragment {
@@ -244,6 +246,7 @@ impl FrameFragment {
             italics_correction: Abs::zero(),
             accent_attach: (accent_attach, accent_attach),
             text_like: false,
+            number: false,
         }
     }
 
@@ -265,5 +268,29 @@ impl FrameFragment {
 
     pub fn with_text_like(self, text_like: bool) -> Self {
         Self { text_like, ..self }
+    }
+
+    /// Palladion: mark the fragment as a number's digits.
+    pub fn with_number(self, number: bool) -> Self {
+        Self { number, ..self }
+    }
+
+    /// Palladion: whether TeX would set the fragment as one character, as rule 18a asks:
+    /// a text-like frame of at most one glyph (a styled letter, an accented letter
+    /// whose scripts TeX moves to the letter), or a number, whose last digit carries the
+    /// scripts in TeX. A text-like frame of several glyphs (an operator name, a text,
+    /// a group) is a box.
+    pub fn is_tex_char(&self) -> bool {
+        fn glyphs(frame: &Frame) -> usize {
+            frame.items().map(|(_, item)| match item {
+                FrameItem::Text(text) => text.glyphs.len(),
+                FrameItem::Group(group) => glyphs(&group.frame),
+                _ => 0,
+            }).sum()
+        }
+        self.text_like
+            && (self.number
+                || (self.base_ascent, self.base_descent) != (self.frame.ascent(), self.frame.descent())
+                || glyphs(&self.frame) <= 1)
     }
 }
