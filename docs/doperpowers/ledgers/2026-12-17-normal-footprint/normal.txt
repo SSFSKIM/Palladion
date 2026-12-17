@@ -1,0 +1,29 @@
+spokes 4 rough 0.35 momentDiff 1.72860205e-17 halfGap 17.3463779 byteGap 35 cubaturePeak 22.9149064
+spokes 8 rough 0.35 momentDiff 2.77555756e-17 halfGap 6.56916587 byteGap 13 cubaturePeak 9.23123095
+spokes 4 rough 0.9 momentDiff 1.72860205e-17 halfGap 0.000759137893 byteGap 0 cubaturePeak 0.000759179324
+curved 0 distanceTests 311296 massBytes 67792 momentBytes 84500
+grazing 0 touched 120557 minNV 0.935896824 massSameRate 1.39266376e-12 covBack 0 rate128 0.000343604363
+time8 rms 0.00418182393 peak 0.0147699751 adjacent 0.00569890994 gt1 0
+mass8 rms 0.00418182393 peak 0.0147699751 adjacent 0.00569890994 gt1 0
+cov8 rms 11.1259973 peak 20.4301518 adjacent 3.6986303 gt1 84
+points8 rms 3.29268314 peak 10.9141927 adjacent 4.57942207 gt1 58
+points64 rms 0.543301305 peak 2.0506333 adjacent 0.745393818 gt1 3
+grazing 1 touched 53815 minNV 0.146605189 massSameRate 1.42108547e-12 covBack 0 rate128 0.00842277564
+time8 rms 0.0795375562 peak 0.285824655 adjacent 0.110717765 gt1 0
+mass8 rms 0.0795375562 peak 0.285824655 adjacent 0.110717765 gt1 0
+cov8 rms 17.9366166 peak 43.1491963 adjacent 7.60864379 gt1 87
+points8 rms 19.530793 peak 73.2271735 adjacent 23.9526301 gt1 91
+points64 rms 3.92229125 peak 18.6967272 adjacent 5.853883 gt1 48
+curved 1 distanceTests 311296 massBytes 67792 momentBytes 84500
+grazing 0 touched 120557 minNV 0.891568295 massSameRate 14.8722563 covBack 0 rate128 5.57126262e-05
+time8 rms 0.00115155507 peak 0.00374933429 adjacent 0.00161020148 gt1 0
+mass8 rms 6.18944103 peak 14.8728257 adjacent 2.5034986 gt1 81
+cov8 rms 6.45710698 peak 14.0387254 adjacent 2.83052675 gt1 84
+points8 rms 6.11572334 peak 16.6774191 adjacent 8.98471971 gt1 81
+points64 rms 1.91760247 peak 6.39510721 adjacent 2.70335341 gt1 54
+grazing 1 touched 53815 minNV 0.0262244218 massSameRate 36.5555355 covBack 0 rate128 0.00184028341
+time8 rms 0.0182363672 peak 0.0697636874 adjacent 0.0212672622 gt1 0
+mass8 rms 14.5041378 peak 36.6095314 adjacent 8.8523733 gt1 86
+cov8 rms 18.5774987 peak 45.0501094 adjacent 10.7613687 gt1 91
+points8 rms 15.2151649 peak 51.7663786 adjacent 20.3249547 gt1 84
+points64 rms 2.58605121 peak 10.8184504 adjacent 3.82462393 gt1 48
