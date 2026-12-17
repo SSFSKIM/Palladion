@@ -6,7 +6,7 @@
 #endif
 #include "chunks.h"
 #ifdef PLD_PRIVATE_WORKER
-#include "worker/consumer.h"
+#include "worker/hint.h"
 #include "worker/reader.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/ir/self_check.h"
@@ -238,15 +238,16 @@ struct WorkerFilm : FilmIO {
     }
 
     // One cold pass. The oracle is not built until the file is closed.
+    template<class Reader>
     void cold(const std::filesystem::path& dir) {
         using direct_rows::Charges;
         using direct_rows::LocalRows;
         using direct_rows::HistoryGrid;
         using direct_rows::Revision;
-        using direct_rows::ConsumerBook;
-        using direct_rows::Consumer;
+        using Book=direct_rows::BasicBook<Reader>;
         using direct_rows::Rows;
-        const bool motion=clip.name=="physics";
+        constexpr bool motion=std::is_same_v<Reader,direct_rows::ColourOnly>;
+        constexpr U depth=motion?4:1;
         // The motion clip starts with an empty ring. After four dense
         // parts, a clean part supplies a later sparse one across wrap.
         const std::vector<U> expectedSlots=motion
@@ -258,7 +259,7 @@ struct WorkerFilm : FilmIO {
         ASSERT_EQ(clip.rate,30u);
         ASSERT_EQ(n,expectedSlots.size()*cut);
         PQLag* raw=nullptr;
-        const int rc=kernels ? pq_lag_new(&raw,dest.c_str(),225,rgb,46,n) : 0;
+        const int rc=kernels ? pq_lag_new_depth(&raw,dest.c_str(),225,rgb,46,n,depth) : 0;
         std::unique_ptr<PQLag,decltype(&pq_lag_drop)> job(raw,pq_lag_drop);
         ASSERT_EQ(rc,0);
         PQLagTotals totals{};
@@ -271,58 +272,91 @@ struct WorkerFilm : FilmIO {
             auto get=resources(opened->evaluator());
             scene::Worker worker(opened);
             LocalRows assembler(pool);
-            std::array<ir::Hash,cut> keys{};
-            std::array<std::array<float,4>,cut> bg{};
-            std::unique_ptr<ConsumerBook> previousPart;
+            struct Part {
+                U number=UINT32_MAX;
+                std::unique_ptr<Book> book;
+                std::array<ir::Hash,cut> keys{};
+                std::array<std::array<float,4>,cut> bg{};
+            };
+            std::array<Part,depth> ring;
+            std::vector<Keys> hints(depth);
             Charges bill;
             std::optional<ir::Hash> previous;
             for (U base=0;base<n;base+=cut) {
                 std::array<std::shared_ptr<const scene::FrameDescription>,cut> frames;
                 std::array<std::optional<Revision>,cut> batch;
                 HistoryGrid grid(225);
-                auto next=std::make_unique<ConsumerBook>(width,height,cut,1u<<20,16,true);
+                const U part=base/cut;
+                Part next;
+                next.number=part;
+                auto freshBook=[] { return std::make_unique<Book>(width,height,cut,1u<<20,16,true); };
+                next.book=freshBook();
                 for (U k=0;k<cut;++k) {
                     auto& f=frames[k];
                     f=worker.describe(first+base+k,1,diag);
                     ASSERT_TRUE(f);
                     if (previous) ASSERT_NE(*previous,f->digest) << "hold needs a staged baseline";
                     previous=f->digest;
-                    if (!base) continue;
-                    auto& r=batch[k];
-                    r=previousPart->witness(k,Consumer(*f),get,&keys[k],f->digest,
-                        d.facts().limits.maxTextureExtent,bill,false,true,true,next.get());
-                    ASSERT_TRUE(r) << bill.reason;
-                    for (U t:r->dirty) grid.mark(t);
                 }
-                auto [ids,screen,source]=grid.order();
-                ASSERT_LE(screen.size()*4,d.facts().limits.maxTextureExtent);
-                const int mode=!base?PQ_LAG_FULL:ids.empty()?PQ_LAG_CLEAN:PQ_LAG_SPARSE;
+                direct_rows::OpeningHint hint;
+                if constexpr (motion) hint.choose(Reader(*frames.front()),part,hints);
+                else hint.back=part?1:0;
+                U back=hint.back;
+                ASSERT_LE(back,std::min(part,depth));
+                const auto& donor=ring[(part-back)%depth];
+                if (back) {
+                    ASSERT_EQ(donor.number,part-back);
+                    ASSERT_TRUE(donor.book);
+                    for (U k=0;k<cut;++k) {
+                        const auto& f=frames[k];
+                        auto& r=batch[k];
+                        r=donor.book->witness(k,Reader(*f),get,&donor.keys[k],f->digest,
+                            d.facts().limits.maxTextureExtent,bill,false,true,true,next.book.get());
+                        if (!r) { back=0; break; }
+                        for (U t:r->dirty) grid.mark(t);
+                    }
+                }
+                auto order=grid.order();
+                if (order.ids.size()>46 || order.screen.size()*4>d.facts().limits.maxTextureExtent) back=0;
+                if (!back && hint.back) {
+                    // Even one refused phase invalidates the whole tentative
+                    // successor. Seed every phase again from its full list.
+                    next.book.reset();
+                    next.book=freshBook();
+                    order={};
+                }
+                const auto& [ids,screen,source]=order;
+                const int mode=!back?PQ_LAG_FULL:ids.empty()?PQ_LAG_CLEAN:PQ_LAG_SPARSE;
+                ASSERT_EQ(back,expectedSlots.at(part)==225?0u:depth) << base;
+                std::cout << "opening=" << first+base << " proposed=" << hint.back
+                          << " used=" << back << " active=" << ids.size() << "\n";
                 ASSERT_EQ(mode==PQ_LAG_FULL?225u:ids.size(),expectedSlots.at(base/cut)) << base;
                 for (U k=0;k<cut;++k) {
                     auto& f=frames[k];
                     Held held;
-                    if (!base) {
+                    if (back) next.bg[k]=donor.bg[k]; // witness matched the entire view
+                    if (!back) {
                         Input input(scene::to_snapshot(*f),get);
-                        ASSERT_TRUE(next->add(k,Consumer(*f),f->digest,input.frame.list,bill));
-                        bg[k]=input.bg;
+                        ASSERT_TRUE(next.book->add(k,Reader(*f),f->digest,input.frame.list,bill));
+                        next.bg[k]=input.bg;
                         auto s=pq::fresh(builder,input.frame.list);
-                        ASSERT_NO_FATAL_FAILURE(read_picture(d,s,held,bg[k],rgb));
+                        ASSERT_NO_FATAL_FAILURE(read_picture(d,s,held,next.bg[k],rgb));
                     } else if (!ids.empty()) {
                         auto& r=*batch[k];
-                        previousPart->widen(Consumer(*f),get,r,grid,bill);
+                        donor.book->widen(Reader(*f),get,r,grid,bill);
                         Rows rows;
                         auto s=assembler.assemble(r.selected,screen,rows);
                         ASSERT_EQ(rows.grid,screen.size());
-                        ASSERT_NO_FATAL_FAILURE(read_picture(d,s,held,bg[k],rgb));
+                        ASSERT_NO_FATAL_FAILURE(read_picture(d,s,held,next.bg[k],rgb));
                     }
-                    keys[k]=f->digest;
+                    next.keys[k]=f->digest;
                     auto bytes=held?held->bytes().size():0;
-                    ASSERT_EQ(bytes,base?screen.size()*(rgb?1024:384):frameBytes);
+                    ASSERT_EQ(bytes,back?screen.size()*(rgb?1024:384):frameBytes);
                     readback+=bytes;
                     if (kernels) {
                         PQLagRow row{};
                         auto data=held?reinterpret_cast<const uint8_t*>(held->bytes().data()):nullptr;
-                        ASSERT_EQ(pq_lag_packet(job.get(),base+k,mode,int(ids.size()),ids.data(),
+                        ASSERT_EQ(pq_lag_packet_from(job.get(),base+k,mode,back,int(ids.size()),ids.data(),
                             source.data(),int(source.size()),data,int(bytes),&row),0) << base+k;
                         copied+=row.copied;
                         replaced+=row.replaced;
@@ -330,7 +364,10 @@ struct WorkerFilm : FilmIO {
                         groups+=row.bank.packets;
                     }
                 }
-                previousPart=std::move(next);
+                // At back==depth the target is also the source until the
+                // final phase has consumed its history.
+                ring[part%depth]=std::move(next);
+                hints[part%depth]=std::move(hint.signature);
             }
         }
         d.wait(d.mark());
@@ -353,7 +390,7 @@ struct WorkerFilm : FilmIO {
         }
         Digest digest{};
         ASSERT_EQ(truth.size(),n*32);
-        ASSERT_EQ(pq_check(dest.c_str(),rgb,truth.data(),digest.data()),0);
+        ASSERT_EQ(pq_check_positions(dest.c_str(),rgb,truth.data(),digest.data(),n),0);
         ASSERT_NO_FATAL_FAILURE(verify_info(dest.string(),width,height,30,n,rgb));
         const auto full=root/"dense.mkv";
         ASSERT_NO_FATAL_FAILURE(full_encode(dest,full,225));
@@ -1049,7 +1086,11 @@ TEST(JoinedFile, Flight) {
 #ifdef PLD_PRIVATE_BOUND
             ASSERT_TRUE(motion || clip.name=="recap");
             ASSERT_FALSE(ir::self_check());
-            ASSERT_NO_FATAL_FAILURE(test.cold(dir));
+            if (motion) {
+                ASSERT_NO_FATAL_FAILURE(test.cold<direct_rows::ColourOnly>(dir));
+            } else {
+                ASSERT_NO_FATAL_FAILURE(test.cold<direct_rows::Consumer>(dir));
+            }
 #else
             FAIL() << "enable PLD_PRIVATE_BOUND";
 #endif

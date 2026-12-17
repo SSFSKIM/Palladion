@@ -24,12 +24,17 @@ int pq_drop(PQJoin *job) {
 }
 
 int pq_check(const char *path, int rgb, const uint8_t *hashes, uint8_t *digest) {
+    return pq_check_positions(path, rgb, hashes, digest, 18);
+}
+
+int pq_check_positions(const char *path, int rgb, const uint8_t *hashes, uint8_t *digest, int positions) {
+    NEED(positions > 0);
     uint8_t profile[32], *data;
     int64_t pos, io[5];
     int size;
     Session *s = NULL;
     int rc = begin(&s, path, rgb, profile);
-    for (int i=0; !rc && i<18; ++i) {
+    for (int i=0; !rc && i<positions; ++i) {
         rc = take(s, i, &data, &size, &pos);
         if (!rc) rc = prove(s, hashes + i*32);
     }
