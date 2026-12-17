@@ -48,3 +48,52 @@ uniform sampling and charge the support proof and fallback. Preserve
 other time-varying inputs at the selected times and the opening pick;
 do not group by position alone. The larger point counts above are
 evaluator and CPU diagnostics only, not new presets or a change to I4.
+
+## Even exact integrated coverage can give the wrong colour
+
+[Second CPU probe](shutter_colour.cpp), `037764f38`, same target.
+Use the frame-2 square over black, then a slower control on the same
+path. The excursion spans 6/256 or 192/256 of the shutter. The
+opening snapshot supplies the path and solid sRGB ink (.2, .4, .8);
+only x changes. The separate diagnostic samples the closed evaluator
+at integer Flicks and applies that translation to the display list.
+It uses the stock Hybrid64 strip builder and CPU resolve, **not** the
+native composite. No 3D, other draws, exposure change or motion of
+the background. Compare all 128 columns of interior row 36.
+
+For true coverage u and one encoded ink channel c, the linear response
+over black is **decode(c u)**. Integrate that response, not u, then
+encode the mean. In each column crossed by a vertical edge, a fraction
+`motion / 9` of the shutter is a linear ramp. Its contribution per
+unit duration is the integral of decode from 0 to c divided by c,
+split at the sRGB knee. The rest is fully covered or empty. This
+closed form is a reference for this geometry, not a general solution.
+A check with one held pose and 64 midpoints per pixel of travel on
+**each** ramp through Hybrid64 disagreed on zero rounded RGB pixels.
+
+The geometric control (cinematic study `87cb4d6d1`) integrates the
+linear interpolation weights at the ten integer-pixel translations,
+then combines adjacent weights at their weighted mean position. Five
+poses include the dwell in the first pair. Seven keep the leading and
+trailing holds separate. “Ideal” uses continuous overlap before any
+Flick or raster rounding. “Packed” uses the evaluator and Hybrid64,
+including its analytic area bytes, at the nearest Flick on the rising
+branch. Only this motion and fixed ink permit sharing the two branches.
+No change to the equal-weight preset. Peak absolute discrepancy in
+continuous 0–255 sRGB codes and count of pixels with a differing byte:
+
+| Comparison | Short peak | Pixels | Slow peak | Pixels |
+|---|---:|---:|---:|---:|
+| Uniform 8 | 30.128 | 16 | 43.871 | 18 |
+| Ideal 5 or 7 | 1.839 | 8 | 13.310 | 18 |
+| Packed 5 | 1.820 | 9 | 13.310 | 18 |
+| Packed 7 | 1.820 | 8 | 13.310 | 18 |
+| Dense check | 0.002 | 0 | 0.025 | 0 |
+
+Both ideal controls integrate alpha to within 3×10⁻¹⁵. On the short
+excursion, separating the holds reduces the packed alpha error from
+.001241 to .0000103 or less without reducing the peak colour error.
+The nonlinear response, not just coverage quantization, limits this
+approach. Keep the support detector as a candidate; reject exact area
+alone as evidence of an exact exposure. Charge detection, evaluation
+and raster work separately before making a performance decision.
