@@ -26,10 +26,12 @@ void check() {
     require(diff(flow(a).out,stock(a).out)<1e-12,"disjoint supports pooled");
 }
 #include "suite.h"
+#include "local.h"
 int main(int argc,char** argv) try {
     cout<<setprecision(10);
     if(argc==2 && string(argv[1])=="check") check();
     else if(argc==2 && string(argv[1])=="suite") suite();
+    else if(argc==2 && string(argv[1])=="local") {localCheck();compareLocal();}
     else return 2;
 } catch(const exception& e) {
     cerr<<e.what()<<endl;
