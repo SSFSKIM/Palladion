@@ -110,6 +110,9 @@ enum class Mutation : std::uint8_t {
   LearnRootRoom,             // a refused bind's need learned from the root's room, not the limiting budget -> cover-need
   // The pool's third form (#455): a unit unwound because a sibling was refused replays without a loan.
   ReplayMayBorrow,           // the replay admits as any admission does, a loan allowed               -> progress
+  // #455's fourth form's caller contract: a frame that holds memory and waits on no ticket is ended by its owner without
+  // any waiting frame progressing (a finished frame kept for in-order delivery is revocable, S4).
+  EligibleHeld,              // a finished frame kept for delivery is not revocable                   -> progress
 };
 const char* name(Mutation);
 
@@ -143,6 +146,70 @@ struct JobCounts {
   // An edit's: positions refused at bind that kept master admission out until they recorded (S5 across the cold gap),
   // and the core events processed while each did (summed over its blocks: the duration, in events).
   std::uint64_t bindBlocks = 0, bindBlockEvents = 0;
+};
+
+// The core's counters (reported by tests and rows; Core::Counters).
+struct CoreCounters {
+  std::uint64_t attempts = 0, cold = 0, retries = 0, revocations = 0, takeovers = 0, abandoned = 0, freezes = 0,
+                failClosedStops = 0, idleSettled = 0, flushes = 0, drains = 0, grants = 0, creditWaits = 0,
+                trustWithheld = 0, commits = 0, staleCommits = 0, runnableWaits = 0, parkTakeovers = 0,
+                chainTakeovers = 0, siblingWaits = 0;
+  // M2: classes (B17's counts; the first two are the rule's breaches and stay zero), the edit dependency's forms,
+  // and the rework they cost.
+  std::uint64_t masterAdmitsUnderEdit = 0, masterSubmitsUnderEdit = 0, editTakeovers = 0, inheritedSubmits = 0,
+                inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0, reclaims = 0, masterAdmits = 0,
+                masterSubmits = 0, editAdmits = 0, editSubmits = 0;
+  // The load guard: its pauses, and its breaches (a master admission or submission asked while paused: stay zero).
+  std::uint64_t loadPauses = 0, masterAdmitsPaused = 0, masterSubmitsPaused = 0;
+  std::uint64_t poolFallbacks = 0;  // the pool fallback's firings (point 2's liveness rule)
+  std::uint64_t reserveLowers = 0, reserveRaises = 0;
+  std::uint64_t bindRefusals = 0, bindWaits = 0, bindWakes = 0;
+  // Parks that hold nothing (S4's winner's room): attempts parked behind a refused bind at admission and at growth;
+  // those unwound cold for the frames they held; master rounds the edit reserve unwound cold.
+  std::uint64_t bindParksAdmit = 0, bindParksGrow = 0, parkUnwinds = 0, reserveUnwinds = 0;
+  std::uint64_t revokedForEdit = 0;  // attempts the cover revoked for an edit winner's wait
+  std::uint64_t coverDeferrals = 0;  // readmissions the cover rule deferred (JobCounts::coverDeferrals, all jobs)
+  // How the cover rule's deferrals ended: the room returned (winner and its forecast unchanged), the winner's
+  // forecast changed, the winner changed (or the waiter became it); and deferrals of a re-ask after a Wait answer.
+  std::uint64_t coverEndsRoom = 0, coverEndsNeed = 0, coverEndsWinner = 0, coverReasks = 0;
+  // Re-asks deferred whose winner's forecast changed between the ask and the deferral (a Wait answer, then a forecast
+  // rise before the wake): reported by the long stage, not asserted (cover-same-stream's comment says why).
+  std::uint64_t coverReasksNeed = 0;
+  std::uint64_t coverNeedsAbove = 0;  // a refused bind's learned need above its budget's limit: stays zero
+  std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
+  std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
+  std::uint64_t noLoanAdmits = 0;        // admissions asked without a loan (a replay after a sibling's refusal)
+  std::uint64_t selfUnwinds = 0;         // the pool fallback's winner, its own partial set the only holder, unwound  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
+};
+
+// What the step records and never reads (the coordinator's condition on the digest, 2026-12-16): the counters, each
+// job's counts, and the bookkeeping that only feeds them (the cover rule's, a bind park's count-once). Every method
+// returns void, so no decision of the core can read what it holds, and none of it is in the core's digest: two states
+// the digest calls equal differ at most in what this records. The record side reads it through TallyView
+// (tally_view.h), which the step's translation unit does not include: a decision that reads a count fails to compile.
+class Tally {
+ public:
+  void add(std::uint64_t CoreCounters::*field, std::uint64_t n = 1) { c_.*field += n; }
+  void job(JobId j, std::uint64_t JobCounts::*field, std::uint64_t n = 1) { jobs_[j].*field += n; }
+  // A bind park, counted once an attempt (JobCounts::bindParks and the core's park at admission or growth).
+  void bindParked(AttemptId a, JobId j, bool grow);
+  // S4's cover rule: a readmission deferred (the winner's attempt and its forecast then, plus one; 0 unknown); the
+  // rule passed without deferring (how a deferral ended, counted once); an ask made while its position was lost.
+  void coverDeferred(AttemptId a, JobId j, AttemptId winner, std::uint64_t needSeen);
+  void coverPassed(AttemptId a, bool isWinner, AttemptId winner, std::uint64_t needSeen);
+  void coverAsked(AttemptId a, std::uint64_t needSeen);
+
+ private:
+  friend class TallyView;
+  struct Cover {
+    bool counted = false, waiting = false, asked = false, reasked = false;
+    AttemptId latch = 0;
+    std::uint64_t needSeen = 0, askNeed = 0;
+  };
+  CoreCounters c_;
+  std::map<JobId, JobCounts> jobs_;
+  std::map<AttemptId, Cover> cover_;
+  std::set<AttemptId> parked_;
 };
 
 // What an instance needs of the loop, per unit (graph::Unit as the core sees it: N3's L4).
@@ -467,6 +534,10 @@ struct Config {
   // The layer's reclaim thread (DeviceOptions::reclaimThread). Without one, the core asks Device::reclaim() when an
   // admission waits and no frame of the device is in flight (gpu.h, Budget "Release").
   bool reclaimThread = true;
+  // The layer admits without a loan when asked (#455's Reservation::noLoan). Without it the core marks no unit for a
+  // no-loan replay (Effect::noLoan, markNoLoan), so the state and noLoanAdmits hold nothing the layer ignores. The
+  // engine sets it once its layer has the admission.
+  bool noLoanAdmission = false;
   // S5's load guard: master admission and master submission pause while the sampled one-minute load is above this
   // (PALLADION_LOAD_CEILING, in hundredths), and resume once it is below 0.9 of it. 0: nothing pauses.
   std::uint64_t loadCeiling = 0;
@@ -555,44 +626,13 @@ class Core {
   // position no longer lost): none, ever, after a step (the model's cover-wait check: no waiter sleeps past its end).
   std::vector<AttemptId> staleCoverDeferrals() const;
   std::uint64_t frameCharged(FrameId) const;  // what the core counts a frame as charged (0: no such frame)
-  JobCounts jobCounts(JobId) const;
   // The progress winner's position, if any open stream has a head.
   std::optional<std::pair<JobId, std::uint32_t>> winnerHead() const;
   AttemptId winnerAttempt() const;
-  // Counters (reported by tests and rows).
-  struct Counters {
-    std::uint64_t attempts = 0, cold = 0, retries = 0, revocations = 0, takeovers = 0, abandoned = 0, freezes = 0,
-                  failClosedStops = 0, idleSettled = 0, flushes = 0, drains = 0, grants = 0, creditWaits = 0,
-                  trustWithheld = 0, commits = 0, staleCommits = 0, runnableWaits = 0, parkTakeovers = 0,
-                  chainTakeovers = 0, siblingWaits = 0;
-    // M2: classes (B17's counts; the first two are the rule's breaches and stay zero), the edit dependency's forms,
-    // and the rework they cost.
-    std::uint64_t masterAdmitsUnderEdit = 0, masterSubmitsUnderEdit = 0, editTakeovers = 0, inheritedSubmits = 0,
-                  inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0, reclaims = 0, masterAdmits = 0,
-                  masterSubmits = 0, editAdmits = 0, editSubmits = 0;
-    // The load guard: its pauses, and its breaches (a master admission or submission asked while paused: stay zero).
-    std::uint64_t loadPauses = 0, masterAdmitsPaused = 0, masterSubmitsPaused = 0;
-    std::uint64_t poolFallbacks = 0;  // the pool fallback's firings (point 2's liveness rule)
-    std::uint64_t reserveLowers = 0, reserveRaises = 0;
-    std::uint64_t bindRefusals = 0, bindWaits = 0, bindWakes = 0;
-    // Parks that hold nothing (S4's winner's room): attempts parked behind a refused bind at admission and at growth;
-    // those unwound cold for the frames they held; master rounds the edit reserve unwound cold.
-    std::uint64_t bindParksAdmit = 0, bindParksGrow = 0, parkUnwinds = 0, reserveUnwinds = 0;
-    std::uint64_t revokedForEdit = 0;  // attempts the cover revoked for an edit winner's wait
-    std::uint64_t coverDeferrals = 0;  // readmissions the cover rule deferred (JobCounts::coverDeferrals, all jobs)
-    // How the cover rule's deferrals ended: the room returned (winner and its forecast unchanged), the winner's
-    // forecast changed, the winner changed (or the waiter became it); and deferrals of a re-ask after a Wait answer.
-    std::uint64_t coverEndsRoom = 0, coverEndsNeed = 0, coverEndsWinner = 0, coverReasks = 0;
-    // Re-asks deferred whose winner's forecast changed between the ask and the deferral (a Wait answer, then a forecast
-    // rise before the wake): reported by the long stage, not asserted (cover-same-stream's comment says why).
-    std::uint64_t coverReasksNeed = 0;
-    std::uint64_t coverNeedsAbove = 0;  // a refused bind's learned need above its budget's limit: stays zero
-    std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
-    std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
-    std::uint64_t noLoanAdmits = 0;        // admissions asked without a loan (a replay after a sibling's refusal)
-    std::uint64_t selfUnwinds = 0;         // the pool fallback's winner, its own partial set the only holder, unwound  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
-  };
-  const Counters& counters() const { return counters_; }
+  using Counters = CoreCounters;
+  // What the step recorded (the counters, each job's counts, the cover rule's bookkeeping): write-only here; the
+  // record side reads it through TallyView (tally_view.h).
+  const Tally& tally() const { return tally_; }
 
   // The record.
   using PositionKey = loop::PositionKey;
@@ -646,21 +686,14 @@ class Core {
     Phase phase = Phase::Candidate;
     Death death = Death::None;
     bool cold = false;            // instantiated with its demands first (S4's cold route)
-    bool bindParked = false;      // parked behind a refused bind ahead of it (counted once)
     bool coverDeferred = false;   // the cover rule defers its readmission now (judged again at every pump)
-    bool coverCounted = false;    // its deferral counted (once an attempt)
-    AttemptId coverLatch = 0;     // the winner's attempt when it was deferred (the CoverWaitLatched mutant's latch)
-    std::uint64_t coverNeedSeen = 0;  // the winner's forecast then, plus one (0: unknown)
-    bool coverWaiting = false;    // deferred since its last pass (how the deferral ends is counted once)
-    bool coverAsked = false;      // asked for admission while its position was lost (a Wait's re-ask is judged again)
-    std::uint64_t coverAskNeed = 0;  // the winner's forecast at that ask, plus one (0: unknown)
-    bool coverReasked = false;    // such a re-ask deferred (counted once)
+    // The winner's attempt when a deferral began: read only by the CoverWaitLatched mutant, and digested only under it.
+    AttemptId coverLatch = 0;
     std::uint32_t leases = 0;     // effects in flight (S4)
     std::uint32_t retries = 0;
     Req req = 0;                  // the Instantiate or Retry outstanding
     std::vector<Round> rounds;
     std::int32_t surface = -1;
-    bool surfaceBound = false;    // a submitted recording binds it: it returns only after its serial
     std::vector<RangeNeed> ranges;
     std::set<RangeId> pinned;
     std::vector<std::pair<Key, std::uint64_t>> claims;  // keys it publishes, with their generation
@@ -686,9 +719,9 @@ class Core {
     // another attempt may return (0: none).
     AttemptId bindWait = 0;
     // A refused bind with no other attempt holding a frame: a reclaim is asked and the position readmitted once; refused
-    // so again with nothing freed, the request is impossible (S4). `bindAlone`: that reclaim and readmission are under
-    // way; `aloneFreed`: the reclaim freed something (the next such refusal starts over).
-    bool bindAlone = false, aloneFreed = false;
+    // so again, the request is impossible whatever that reclaim freed (S4). `bindAlone`: that reclaim and readmission
+    // are under way.
+    bool bindAlone = false;
     bool unwindWait = false;      // the wait is the pool fallback's self-unwind's (its reclaim), not a refused bind's
     std::uint8_t selfUnwinds = 0;  // self-unwinds since it last recorded a round (bounded: the layer's loan cycle)
     // A refused bind's wait woken by a reclaim that freed something (reclaimWoke), then refused again: the reclaim may
@@ -726,14 +759,13 @@ class Core {
   struct Job {
     JobSpec spec;
     std::uint64_t order = 0;
-    bool stopped = false, failed = false, finished = false;
+    bool stopped = false, finished = false;
     Failure failure = Failure::None;
     std::string text;
     std::vector<std::uint32_t> streams;  // indices into streams_
     std::uint64_t liveSince = 0;   // live (a recording or an outstanding submission) since this processed count
     std::uint32_t live = 0;        // recordings live and submissions outstanding now
     std::uint64_t lastLive = 0;    // the processed count when it was last live
-    JobCounts counts;
   };
   struct Range {
     RangeNeed need;
@@ -761,7 +793,7 @@ class Core {
   struct FrameRec {
     AttemptId att = 0;
     std::uint64_t bytes = 0;
-    bool releasing = false, released = false;
+    bool releasing = false;
     std::uint32_t recordings = 0;  // live recordings on it
     bool child = false;            // admitted on the master class's child budget
   };
@@ -913,7 +945,7 @@ class Core {
   std::uint64_t pendingNext_ = 0;  // idle incidents waiting for the next non-mark submission to carry them
   bool countAsked_ = false;
   std::vector<Effect>* out_ = nullptr;
-  Counters counters_;
+  Tally tally_;
   std::map<PositionKey, PositionRecord> posRecords_;
   std::map<AttemptId, AttemptRecord> attRecords_;
   std::vector<LogLine> log_;

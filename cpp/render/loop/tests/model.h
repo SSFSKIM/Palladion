@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "palladion/render/loop/core.h"
+#include "palladion/render/loop/tally_view.h"
 
 namespace palladion::render::loop::model {
 
@@ -142,6 +143,10 @@ struct WorldConfig {
   std::uint32_t maxDepth = 400;
   std::uint32_t attemptBound = 6;  // attempts one position may take before the run counts as a cycle
   std::uint64_t maxStates = 4'000'000;
+  // The core's Tally (its counters' bookkeeping) in the state digest. Out of it, two paths to one state merge and a
+  // count is a lower bound that depends on the order of exploration; a world that asserts a count reached on a path
+  // (a directed check) digests it.
+  bool digestTally = false;
   // Under the coverage run (coverageRun()): this world's budget, when the default does not reach its coverage (0: the
   // default). Raised per world, never the assertion dropped.
   std::uint64_t coverageStates = 0;
