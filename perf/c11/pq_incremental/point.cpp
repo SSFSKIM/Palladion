@@ -1,6 +1,7 @@
 // Private CPU pick study. Input is the current opening overlay's
 // validated strips, never the previous frame's colour key.
 #include "palladion/render/tier0/resolve.h"
+#include "coverage.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -151,6 +152,7 @@ struct Fixture {
     list.draws.push_back({&paths.back(),{},{a,0,0,a},r,id});
   }
 };
+#include "cold.h"
 struct Trial {
   ThreadPool pool{1};
   StripBuilder builder{pool};
@@ -178,6 +180,17 @@ struct Trial {
       check(ids[i]==truth.entity[q[i].y*b.width+q[i].x],"grouped pick");
     return c;
   }
+  Cold cold(const Fixture& f,Config cfg,std::span<const XY> q={}) {
+    Cold c;
+    auto test=[&](int x,int y) {
+      auto v=c.query(f.list,cfg,pool,x,y);
+      check(v==truth.entity[y*b.width+x],"direct winding");
+    };
+    if(q.empty()) {
+      for(int y=0;y<b.height;++y) for(int x=0;x<b.width;++x) test(x,y);
+    } else for(auto [x,y]:q) test(x,y);
+    return c;
+  }
   void controls() {
     Fixture f(67,9);
     f.add(rect(0,0,66,9),31);
@@ -192,6 +205,7 @@ struct Trial {
     Cost c;
     check(sample(0,0,c)==31 && sample(11,2,c)==0 && sample(20,1,c)==31 &&
           sample(30,1,c)==45 && sample(40,0,c)==31 && sample(40,4,c)==62,"endpoint semantics");
+    cold(f,{});
     auto prior=truth;
     auto old=b;
     f.list.draws[0].entity=77;
@@ -209,6 +223,17 @@ struct Trial {
     Fixture empty(17,3);
     build(empty);
     check(!scan().ids,"empty");
+    cold(empty,{});
+    Fixture hard(75,31);
+    hard.add(rect(-9000,0,18000,30),72);
+    curve::Path p;
+    for(int j=0;j<22;++j)
+      p.move_to({-12000,3.f}).line_to({12000,3.25f}).line_to({40,27}).close();
+    hard.add(std::move(p),98,.25f);
+    build(hard);
+    auto h=cold(hard,{});
+    h.print("steep",b);
+    check(h.near && h.far && h.edge && h.gap,"missing winding cases");
   }
   void mixed() {
     Fixture f(259,103);
@@ -229,6 +254,8 @@ struct Trial {
       for(int w:{8,16,32,64}) for(auto sp:{&standard_pattern(),static_cast<const SamplePattern*>(&rotated)}) {
         build(f,{m,w,sp});
         auto c=scan();
+        if((m==Mode::Hybrid64 && w==64) || (m==Mode::Mask64 && w==8))
+          cold(f,{m,w,sp}).print("mixed",b);
         std::vector<XY> all;
         for(int x=258;x>=0;--x) for(int y=0;y<103;++y) all.push_back({x,y});
         auto g=verify(all);
@@ -263,6 +290,12 @@ struct Trial {
     }
     check(click.commands==1 && deep.commands>=512,"need short and long scans");
     click.print("click",b); deep.print("deep",b); box.print("box",b); scatter.print("scatter",b);
+    auto u=cold(f,{},std::array<XY,1>{{{971,541}}});
+    u.print("click",b);
+    check(u.flattened==1,"did not retire");
+    cold(f,{},std::array<XY,1>{{{960,541}}}).print("deep",b);
+    cold(f,{},r).print("box",b);
+    cold(f,{},s).print("scatter",b);
     auto g=verify(r);
     g.print("box_group",b); verify(s).print("scatter_group",b);
     check(g.headers==4 && g.commands*10<box.commands && g.mask<=box.mask,"repeated box search");
