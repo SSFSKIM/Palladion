@@ -585,6 +585,31 @@ Run 2026-12-17 03:03-03:15Z, origin/main db8e4943f; CE at 30 fps; the route is P
   normalised); the spec's §6 rows read as designed. The read run first reached 1 of the 5 baked files (its pick used
   population.json's group key); item m1bx2 resumed it over all 5. `a5_hooks.py` is A's sketch, used here only as the
   read and phase recorder under `m1b_reads.py`.
+- `run/m1b.jsonl.start` has a second line, 03:13:28Z: `item-m1b.sh` was replaced on the host while it ran (the pick
+  fix), bash read on from its old offset and re-entered the m1b start, which resumed with nothing to run (`units 793,
+  done 793, to run 0`). No unit was rerun or changed.
+
+### The 30 fps caveat and the own-fps rerun (`items/fps/`)
+
+Every census-family rider runs CE once per scene at 30 fps (admit.py's settle()), whatever the scene's own rate.
+- **Which classes can move** (`classes.md`, a static read of P1's code): no decision in outcome() counts frames or
+  compares frame numbers (frame indices are presence tests or sort keys for the first class), but the rider samples on
+  the grid in three places: each leaf's write set at its first interpolate call past 0.25, 0.5 and 1 ([S]), the
+  per-call unions over an updater's calls ([C]), and tvr_construct's 20-entry cap ([K]). Through them PROPERTY_CONFLICT,
+  TIME_VARYING_READ, the admission clauses' dynamic fields, several traced and bake classes and the route can move.
+- **Own fps** (`fps793.py`, a shape match on each video's render_commands.txt, the kept file's last full-render manim
+  call; fps-map.json covers none of the 793): 30 for 349, 15 for 298, 60 for 142, 10 for 4; no source sets frame_rate.
+- **Static exposure** (`fpsexp.py`, `exposure.md`, census.jsonl's admit lines): own fps not 30 and the 30 fps record
+  carries an event in a frame-moving class, 8 [12] inside the 589, 0 [0] elsewhere (the updater scenes); not 0, so the
+  793 were rerun.
+- **The own-fps rerun** (2026-12-17 03:26:54-03:32:56Z, origin/main db8e4943f, width 8; `mkrfps.py`: item 5's ratio
+  rider, admit-rfps.py b2a05401..., identical to item 5's admit-ratio.py but for settle()'s frame rate, taken from each
+  unit's FPS; a smoke at 15, 30 and 60 fps halved, kept and doubled the play frame counts): census_summary.py on the
+  own-fps record, compacted (`rfps-verdicts.jsonl`), against the 30 fps verdicts (`rfps_diff.py`, `diff.md`).
+  **Nothing moves:** 0 [0] verdict, first-class or updater-path moves in each of exact, manim and a2; the 605 and the
+  589 re-derive to 605 [801] and 589 [783] with no scene in or out (`s605-own-fps.jsonl`, `s589-own-fps.jsonl`); the
+  route split (`routes-own-fps.jsonl`) is unchanged, bake 3 [5], traced 9 [14], none 781 [1,013]. The 30 fps census
+  stands for the 793 at their own frame rates. Scenes outside the 793 were not rerun.
 
 ## Run
 
