@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <optional>
 
 #include "corpus.h"
 #include "palladion/render/tier0/overlay.h"
@@ -139,8 +140,37 @@ TEST(ShutterProbe, ExactAreaDoesNotPreserveDecodedEnergy) {
     EXPECT_LT(check.peak, .1);
     // The opening plus known travel should suffice here. Refuse
     // subpixel alignment: a filtered opening is not the source field.
-    const auto sweep = [&](const t0::Overlay&) -> std::optional<Exposure> {
-      return uniform;
+    const auto sweep = [&](const t0::Overlay& plane) -> std::optional<Exposure> {
+      // The test scene supplies the proof: one constant ink, black
+      // outside the row, known rigid motion and grid-aligned boundaries.
+      // Binary stored alpha alone would not prove these conditions.
+      std::array<double, 3> solid{}, crossing{};
+      for (int k = 0; k < 3; ++k) {
+        solid[k] = decode(draw.color[k]);
+        crossing[k] = ramp(draw.color[k]);
+      }
+      // One pixel of travel visits each neighbouring pair in order.
+      // Equal endpoints stay constant; either transition sweeps the
+      // whole response curve, in one direction or the other.
+      auto alpha = [&](int i) { return i < 0 ? 0.f : plane.rgba.at(4 * (36 * 128 + i) + 3); };
+      int filled = 0, ramps = 0;
+      auto update = [&](int i, int sign) {
+        const auto a = alpha(i), b = alpha(i - 1);
+        filled += sign * (a == 1 && b == 1);
+        ramps += sign * (a != b);
+      };
+      Exposure out;
+      for (int p = 0; p < 128; ++p) {
+        const double a = alpha(p);
+        if (a != 0 && a != 1) return std::nullopt;
+        update(p, 1);
+        update(p - 9, -1);
+        const double whole = hold * a + filled * cell;
+        out.row[p].alpha = whole + ramps * cell / 2;
+        for (int k = 0; k < 3; ++k)
+          out.row[p].rgb[k] = whole * solid[k] + ramps * cell * crossing[k];
+      }
+      return out;
     };
     const auto one = sweep(opening);
     ASSERT_TRUE(one);
