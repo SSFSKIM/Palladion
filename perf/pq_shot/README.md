@@ -27,6 +27,8 @@ for the same reuse:
   blends on both captures. A one-grid-unit move can change every tile.
   [Prior occlusion](shield.md) can skip whole packets in dense art;
   neither rounded alpha nor an equal RGB value proves pick identity.
+  [Zoom](zoom.md) needs the order between integer y values; the
+  rare subgrid intervals can be expensive to represent eagerly.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
