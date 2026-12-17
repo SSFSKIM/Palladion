@@ -1,0 +1,6 @@
+units 4, done 0, to run 4
+width None -> 4 at 2026-12-17T04:16:20Z, load 1.60 1.31 2.16
+1 calcab-u8c02-integrals-in-context scenes.py None 0 2.7
+2 c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd S10_OrderBook.py None 0 9.7
+3 c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 S08_OrderBook.py None 0 11.2
+4 c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 S19_LiveTrading.py None 0 13.0
