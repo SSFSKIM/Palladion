@@ -1,51 +1,69 @@
 """The bake's ledger against the execution (the boundary-execution page,
-`docs/doperpowers/plans/2026-12-17-p1-c3-boundary-execution.md`, section 3.5): the stream the
-producer executed (`calls._Trace.events`) matched, in order, to the receipts the bake's loop
-writes at each call's actual dispatch and return, through to what each write became.
+`docs/doperpowers/plans/2026-12-17-p1-c3-boundary-execution.md`, section 3.5).
 
-Under `Scene(frame_clock="manim")` every call the producer records gets exactly one receipt:
+**Its stop rule.** An auditor built from the same process's records can always meet one more
+constructed fault, so the ledger is not what guards against a wrong frame: that guard is end to
+end, M3's finished-package verification and the section 5 differential against CE, both gates
+before anything serves. The ledger stops the faults catalogued below, each pinned by its test
+in `animation/tests/test_boundary_stream.py`, and a review of M1 stops at this list.
 
-- **dispatched**, when the loop hands it to the builder (one builder call per visit,
-  `calls.VISIT`), with its place (frame, serial, phase, side, the receiver or copy, its run's
-  entry, `dt` or none); then, as the builder runs each step (`bake.Builder.step_hook`), what the
-  step actually invoked (the updater object, the handle, the frame, the `dt` or none, the
-  builder call it ran in), compared with the stream's call before its effects are taken, and
-  whether it returned;
-- **at the line**, when the script's line made it before the timeline (`updaters._call_now`), so
-  the loop does not; each consumes one call the line recorded making.
-
-Each field is the record of the operation that made it, compared with the stream and never
-taken from it: a step's reads are what the serving path served it (`bake._Working.serve`, each
-read the step's own, a value an earlier step read too), its writes the keys its journal's
-operations wrote (`bake.Builder.step_changes`, an equal value included), with the values they
-gave. Each write's disposition is then settled against the frame's emitted value
-(`bake._Loop.history`, what the samples are cut from): **emitted**, the frame's last write of
-its key, equal bit for bit to the frame's value; or **superseded**, by the later receipt of that
-frame that writes the key again.
-
-Each served read also carries its bindings (`Bindings`): the version of each input the
+**What it matches.** The stream the producer executed (`calls._Trace.events`), in order, to the
+receipts the bake's loop writes at each call's actual dispatch and return, through to what each
+write became. Under `Scene(frame_clock="manim")` every call the producer records gets one
+receipt: **dispatched** when the loop hands it to the builder (one builder call per visit,
+`calls.VISIT`; a direct invocation is a visit of its own), then, as the builder runs each step
+(`bake.Builder.step_hook`), what the step actually invoked; or **at the line**, when the
+script's line made it before the timeline (`updaters._call_now`), each consuming one call the
+line recorded making. Each field is the record of the operation that made it, compared with the
+stream and never taken from it: the invocation as the builder made it, the reads as the serving
+path served them (its own log, `bake._Working.served_by`), the writes as the journal's
+operations wrote them (`bake.Builder.step_changes`, `step_final`), the store as the loop
+committed it. Each write is then **emitted** (the frame's last write of its key, equal bit for
+bit to the frame's value) or **superseded** by the later receipt of that frame that writes it
+again. Each served read carries its bindings (`Bindings`): the version of each input the
 execution holds where the call runs, beside the one the served frame shows (the last executed
-write before that frame's picture, `Bindings.cut`), each producer the compile's record of the
-clip's writer. Where no record names one, the version is unmapped, and a read through it is
-refused: it never counts as agreeing.
+write before that frame's picture, `Bindings.cut`), each producer the compile's own record of
+the clip's writer; where no record names one, the version is unmapped. The playback compile
+checks that it executes what the recording executed (`calls._Trace.digest` against
+`bake.Samples.stream`, in `bake._begin`).
 
-`Receipts.check` stops the recording (no samples, so nothing is published) on a stream whose
-serials are not its order or that is not sealed (one `calls.END`, last), a receipt of no known
-kind, a receipt at the line that consumes no call the line made (by its event, receiver and
-updater, once each), a call with no receipt or two, a receipt for no event of the stream,
-receipts out of the stream's order (a call's at the line among them), a dispatched call whose
-step never ran or never returned, a step whose invocation is not its call's (the updater
-object, by identity, and its occurrence among its run's entries; the receiver, the frame, the
-`dt` bit for bit or its absence), a visit run over several builder calls or a builder call
-holding several, a step no dispatched call holds, a served read through an unmapped version,
-or a write that is neither emitted nor superseded; `Receipts.returned` stops it on a written
-value no step's journal wrote; `Receipts.reconcile` then on samples that are not the emitted
-writes (a sample no receipt settled, an emitted write no sample holds, a value before a key's
-first write that is not the fill the loop recorded). Every mismatch but the unmapped read is a
-defect of the producer or the loop, never an author's: it names the event and what is missing.
+**When it runs.** The stream and its digest run in every build; the per-step capture only under
+`self_check()` (a consumer of the bindings, none in M1, or PALLADION_SELF_CHECK=1; the test suite
+turns it on), so the faults below stop publication only there
+(`test_a_fault_stops_publication_only_under_the_switch`).
 
-The playback compile checks that it executes what the recording executed (`calls._Trace.digest`
-against `bake.Samples.stream`, in `bake._begin`)."""
+**The faults it stops** (each one line: the fault, then the test that pins it):
+
+- an event of the stream dropped, duplicated or reordered: `test_a_faulty_stream_publishes_nothing`
+- a stream cut at its tail, unsealed: `test_a_stream_cut_at_its_tail_publishes_nothing`
+- a receipt dropped, duplicated or reordered: `test_a_faulty_receipt_publishes_nothing`
+- a receipt whose place (here its `dt`) is not its call's: `test_a_faulty_receipt_publishes_nothing[dt]`
+- a receipt of no kind the ledger knows: `test_a_receipt_of_an_unknown_kind_publishes_nothing`
+- receipts at the line out of the stream's order: `test_the_receipts_of_calls_at_the_line_take_the_streams_order`
+- a step that ran another updater than its call's: `test_a_call_run_with_another_updater_than_its_event_publishes_nothing`
+- a step invoked with another `dt` than its event's: `test_a_step_invoked_with_another_dt_than_its_event_publishes_nothing`
+- a dispatched call whose step never ran: `test_a_step_the_builder_skips_publishes_nothing`
+- one visit run as two builder calls: `test_a_visit_split_over_two_builder_calls_publishes_nothing`
+- a frame's call receipted at the line, which the line never made: `test_a_frame_call_receipted_at_the_line_publishes_nothing`
+- a call the line made, made again by the loop: `test_a_call_the_line_completed_made_again_by_the_loop_publishes_nothing`
+- a return that is not the journal's record (a key dropped, a value changed): `test_a_return_that_is_not_the_journals_record_publishes_nothing`
+- a write taken as another step's than the one whose journal made it: `test_each_write_is_the_step_whose_journal_made_it`
+- a store that does not hold the write recorded, which a later read is bound to: `test_a_store_that_does_not_hold_the_recorded_write_publishes_nothing`
+- a write changed on its way to the store and the samples: `test_a_changed_write_publishes_nothing`
+- a sample no receipt settled: `test_a_sample_no_receipt_settled_publishes_nothing`
+- a served read and its binding kept off their receipt: `test_a_served_read_and_its_binding_left_off_a_receipt_publish_nothing`
+- a served read through an unmapped version: `test_an_unmapped_binding_on_a_served_read_stops_publication`
+- the same, its binding kept off its receipt: `test_an_unmapped_binding_left_off_its_receipt_still_stops_publication`
+- a binding or substitution inferred where a record is missing: `test_a_group_members_clip_with_no_writer_record_is_unmapped_not_its_sole_member`
+- a wrong producer binding of equal value (the differential): `test_an_equal_valued_wrong_version_is_caught_by_the_releases_producer`
+- a stream digest that drifts before playback: `test_a_stream_that_drifts_before_playback_publishes_nothing`
+- an updater moved to another object before playback: `test_an_updater_moved_to_another_object_before_playback_publishes_nothing`
+- two lambdas swapped before playback: `test_two_lambdas_swapped_before_playback_publish_nothing`
+- samples without a digest played on Manim's clock: `test_samples_without_a_stream_digest_publish_nothing_on_manims_clock`
+- samples recorded on one clock played on the other: `test_a_recording_on_one_clock_given_to_the_other_publishes_nothing`
+
+Every mismatch but the unmapped read is a defect of the producer or the loop, never an author's:
+it names the event and what is missing."""
 
 from __future__ import annotations
 
