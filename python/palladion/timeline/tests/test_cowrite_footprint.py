@@ -1,0 +1,126 @@
+"""The nested co-write check (`Compiler._nested_cowrites`) runs after the checks, so it takes a
+leaf's footprint from the nodes the leaf's clips wrote (`Compiler._wrote`, `written_by`)
+in place of calling its `changes()` again. Across the co-write shapes the suite builds (the
+nested pairs of test_nested_cowrite, the flat-form siblings of test_clock_t's group pairs,
+and the covered fades), every leaf the check reaches writes exactly the nodes its
+`changes()` names, so the footprint, and with it what the check warns on, is the one
+`changes()` gave."""
+
+from __future__ import annotations
+
+import warnings
+
+import pytest
+
+import palladion as P
+from palladion import timeline as TL
+from palladion.timeline import cowrites
+
+
+def _cells():
+    return P.VGroup(*[P.Square(side_length=0.5).move_to([0.5 * i, 0.5 * j, 0]) for i in range(3) for j in range(3)])
+
+
+def _triples(fade_last):
+    g = _cells()
+    lag = P.LaggedStart(*[c.animate.set_fill(opacity=0.35) for c in g], lag_ratio=0.15, run_time=1.3)
+    fade = P.FadeIn(g, run_time=1.3)
+    return [g], TL.Sequential(TL.Parallel(lag, fade) if fade_last else TL.Parallel(fade, lag), TL.Wait(0.5))
+
+
+def _remover():
+    a, b = P.Square(), P.Circle()
+    return [a, b], TL.Sequential(P.AnimationGroup(P.Succession(P.FadeOut(b), TL.Wait(1)), P.Indicate(b, run_time=2)))
+
+
+def _apart(form):
+    a, b = P.Square(), P.Circle()
+    if form == "group":
+        play = P.AnimationGroup(P.Succession(TL.Wait(1), P.FadeOut(b)), P.Indicate(b, run_time=1))
+    else:
+        play = TL.Parallel(TL.Sequential(TL.Wait(1), P.FadeOut(b)), P.Indicate(b, run_time=1))
+    return [a, b], TL.Sequential(play)
+
+
+def _flat():
+    a, b = P.Square(), P.Circle()
+    return [a, b], TL.Sequential(TL.Parallel(P.FadeOut(b), P.Indicate(b)))
+
+
+def _member():
+    a, b = P.Square(), P.Circle()
+    g = P.VGroup(a, b)
+    return [g], TL.Sequential(TL.Parallel(P.LaggedStart(P.Indicate(a), P.Indicate(b)), g.animate.shift(P.UP)))
+
+
+def _mp(compose):
+    sq = P.Square(side_length=1.0)
+    path = P.Line(P.LEFT * 2, P.RIGHT * 2)
+    fade, move = P.FadeIn(sq, run_time=1), P.MoveAlongPath(sq, path, run_time=1)
+    play = TL.Parallel(P.LaggedStart(fade), move) if compose else TL.Parallel(P.LaggedStart(move), fade)
+    return [], TL.Sequential(play, TL.Wait(0.5))
+
+
+def _pair(pair, window):
+    d = P.Dot()
+    if pair == "replace":
+        first = P.ReplacementTransform(d, P.Dot(P.UP))
+        last = P.ReplacementTransform(d, P.Dot(2 * P.RIGHT))
+    else:
+        first = (P.FadeIn if pair == "in-out" else P.FadeOut)(d, run_time=.5 if window == "covered" else 1)
+        last = P.FadeOut(d, run_time=.5 if window == "short" else 1)
+    return [d], TL.Sequential(P.AnimationGroup(first, last, lag_ratio=.5 if window == "stagger" else 0), TL.Wait(.5))
+
+
+def _cover(case):
+    d = P.Dot()
+    pair = {"out_out_same": lambda: (P.FadeOut(d), P.FadeOut(d)),
+            "out_out_covered": lambda: (P.FadeOut(d, run_time=.5), P.FadeOut(d)),
+            "fill_out_same": lambda: (d.animate.set_fill(opacity=.3), P.FadeOut(d))}[case]()
+    return [d], TL.Sequential(P.AnimationGroup(*pair), TL.Wait(.5))
+
+
+SHAPES = {
+    "triples": lambda: _triples(True), "triples_rev": lambda: _triples(False), "remover": _remover,
+    "apart_group": lambda: _apart("group"), "apart_parallel": lambda: _apart("parallel"), "flat": _flat,
+    "member": _member, "mp_compose": lambda: _mp(True), "mp_overwrite": lambda: _mp(False),
+    **{f"pair_{p}_{w}": (lambda p=p, w=w: _pair(p, w))
+       for p in ("in-out", "out-out") for w in ("same", "covered", "stagger", "short")},
+    "pair_replace_same": lambda: _pair("replace", "same"), "pair_replace_stagger": lambda: _pair("replace", "stagger"),
+    **{f"cover_{c}": (lambda c=c: _cover(c)) for c in ("out_out_same", "out_out_covered", "fill_out_same")},
+}
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+def test_each_leaf_the_nested_check_reaches_wrote_exactly_what_its_changes_name(shape, monkeypatch) -> None:
+    added, timeline = SHAPES[shape]()
+    seen: list = []
+    warn = cowrites.warn_composed
+
+    def capture(compiler):
+        seen.append(compiler)
+        return warn(compiler)
+
+    monkeypatch.setattr(cowrites, "warn_composed", capture)
+    s = TL.Scene(fps=30)
+    s.add(*added)
+    s.timeline = timeline
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            s.to_wire()
+        except NotImplementedError:  # the two replacements' cleanup: refused after the pass
+            pass
+    assert seen, "the exact clock's co-write pass ran"
+    compiler, reached = seen[-1], 0
+    for child in compiler._root_children()[0]:
+        units: list = []
+        compiler._cowrite_units(child, units, written=True)
+        for u in units:
+            x = u["x"]
+            named = {id(c.node) for c in x.changes()}
+            wrote = set(compiler.written_by.get(id(x), {}))
+            assert wrote == named, (shape, type(x).__name__, len(wrote), len(named))
+            assert set(u["fp"]) == set(compiler._footprint(x)), (shape, type(x).__name__)
+            reached += 1
+    assert reached >= 2, shape
