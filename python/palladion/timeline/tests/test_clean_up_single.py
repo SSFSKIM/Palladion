@@ -209,10 +209,15 @@ def test_lagged_circumscribes_are_refused_and_their_remedy_builds(case, clock) -
     and Manim draws each ended (nothing: `ShowPassingFlash._get_bounds` at alpha 1 is (1, 1)) from
     there to the play's end, restoring the frames only at the clean-up (the generator's predicate).
     No Circumscribe but the last is the LaggedStart's last member, and a LaggedStart is not on the
-    closed list, so the build refuses on either clock; the remedy, each Circumscribe a play of its
-    own, builds as worded."""
-    with pytest.raises(NotImplementedError, match=r"ShowPassingFlash at .* inside the LaggedStart at .*" + GAP
-                       + r".*To build: take Circumscribe at .*, Circumscribe at .* and Circumscribe at .* out of the "
-                       r"LaggedStart at .* each as a play of its own"):
+    closed list, so the default clock refuses it; the remedy, each Circumscribe a play of its own,
+    builds as worded on either clock. Manim's clock refuses the nesting before it, by the clock's
+    own refusal, whose remedy (the default clock) leads to this one."""
+    if clock == "manim":
+        match = r"LaggedStart at .* holds the Circumscribe at .*: this build does not yet draw this nesting under " \
+                r"Manim's frame clock .* drop frame_clock=\"manim\"\."
+    else:
+        match = (r"ShowPassingFlash at .* inside the LaggedStart at .*" + GAP + r".*To build: take Circumscribe at "
+                 r".*, Circumscribe at .* and Circumscribe at .* out of the LaggedStart at .* each as a play of its own")
+    with pytest.raises(NotImplementedError, match=match):
         _lagged(case, clock, moved=False).to_wire()
     _lagged(case, clock, moved=True).to_wire()
