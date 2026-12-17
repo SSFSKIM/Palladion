@@ -17,6 +17,9 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
+* **Local shutter discontinuity.** [Measured codes on synthetic edges](../../../../docs/doperpowers/ledgers/2026-12-17-shutter-delivery.md)
+  separate stock NV12 quantization, exact FFV1 delivery and possible
+  RGB reconstruction. The CPU adapter is not a native player test.
 * **Full frame PNG and cache.** [One source, two writers](../../../../docs/doperpowers/ledgers/2026-12-17-frame-file.md)
   separates producer holds, tight CPU copies, encoder scratch and
   delayed publication. Stock-identical PNG and decoded pixels do not
