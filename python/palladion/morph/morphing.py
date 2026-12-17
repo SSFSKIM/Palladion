@@ -33,7 +33,9 @@ and which the evaluator interpolates by `morph_progress`.
   whose items are the shapes; a surface, whose geometry the build makes) is refused at the
   author's line as `SUBJECT_GEOMETRY_UNAVAILABLE`, naming the form that builds: the items morphed item
   by item, or a fade. (An owner that carries its members, an in-world card, is refused as
-  not yet supported: `_end_node`.)
+  not yet supported: `_end_node`.) An end that another scene holds (an object it added),
+  which presence leaves there, is refused once presence is done (`_check_placed`), naming
+  the author's call with that end copied, a copy made for this scene.
 - **What draws.** One pair is drawn by its morph node, keyed `<key>.morph`. Several are
   drawn by a group node keyed `<key>.morph` holding the pairs' nodes `<key>.morph.<i>`
   in Manim's order (also the form of one pair once `morph` has been read, or where an
@@ -72,8 +74,9 @@ from palladion.core import Group as CoreGroup
 from palladion.core import Morph, Path
 from palladion.core.nodes import _Shape
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject, family_nodes, read_only
-from palladion.mobject.membership import _is_root
+from palladion.mobject.membership import _is_root, _top
 from palladion.theme.constants import OUT
 from palladion.timeline.animation import Change
 
@@ -105,6 +108,11 @@ def arc_about_out(path_arc, axis, what: str) -> float:
         raise NotImplementedError(f"{what}: an arc about {tuple(a)} leaves the plane; the morph's arc turns about OUT "
                                   "(or IN), in its node's plane")
     return float(path_arc) if a[2] > 0 else -float(path_arc)
+
+
+class EndElsewhere(DiagnosticError, ValueError):
+    """A morph's end that another scene holds (MANIM_FORM_UNSUPPORTED), at the animation's
+    line; a ValueError too, as the wire's refusal of it was."""
 
 
 @dataclass
@@ -637,6 +645,36 @@ class Morphing(ManimAnimation):
         prove at its start (`_check_paint`)."""
         self._check_as(compiler, self)
 
+    def _check_placed(self, compiler) -> None:
+        """Once presence is done: an end that another scene holds is refused (`_placed_as`)."""
+        self._placed_as(compiler, self)
+
+    def _placed_as(self, compiler, item) -> None:
+        """`_check_placed` for the timeline's item `item`, which plays these pairs. An end
+        whose node another scene holds (an object it added, which presence does not take:
+        a node is drawn by the one scene whose tree holds it) is refused at the item's
+        line, naming the author's call with that end copied (`x.copy()`, a copy made for
+        this scene, which builds as a source nothing adds does). Asked once presence has
+        placed every node, on the tree the wire writes, so no scene whose morphs' ends are
+        all on it is refused; a pair whose morph node is not on it is not written."""
+        root = compiler.core.root
+        for pr in self._ready():
+            if _top(pr.node) is not root:
+                continue
+            for role, node, end in (("source", pr.source_node, pr.source), ("target", pr.target_node, pr.target)):
+                top = _top(node)
+                if top is root or not _is_root(top):
+                    continue
+                what, h = type(item).__name__, self._end_root(role)
+                verb = "from" if role == "source" else "into"
+                named = repr(h) if end.handle is h or end.handle is None else f"{end.handle!r}, a part of {h!r}"
+                form = _copied_form(item.site, what, role)
+                raise EndElsewhere(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{what} morphs {verb} {named}, which another scene added: a node is drawn by the one scene "
+                    f"whose tree holds it, so this scene's morph cannot morph {verb} it. Write {form}, which morphs "
+                    f"{verb} a copy made for this scene, or morph {verb} an object of this scene", *item.site[:2])
+
     def _check_as(self, compiler, item) -> None:
         """`_check` for the timeline's item `item`, which plays these pairs (this
         animation, or one that holds it)."""
@@ -941,6 +979,21 @@ def _named(w, the: bool = False) -> str:
     if isinstance(w, AnimationBuilder):
         return "the `.animate` chain"
     return f"the {type(w).__name__}" if the else type(w).__name__
+
+
+def _copied_form(site, what: str, role: str) -> str:
+    """The remedy for an end another scene holds: the call to `what` the author wrote at
+    `site` with that end copied (`authored.call_with`); where calls on its line differ, the
+    end they share copied in place of it; else the form with a stand-in."""
+    from palladion.timeline.authored import call_with, copied, copied_text
+
+    index, keyword = (0, "mobject") if role == "source" else (1, "target_mobject")
+    _, form, arg = call_with(site, what, index, keyword, copied)
+    if form is not None:
+        return f"`{form}`"
+    if arg is not None:
+        return f"`{copied_text(arg)}` in place of `{arg}` as its {role}"
+    return f"`{what}(...)` with a copy of its {role}, `x.copy()`, in place of it (x being its {role})"
 
 
 def _morph_end_form(node) -> str:
