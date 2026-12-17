@@ -228,7 +228,9 @@ void run(World& w,int frame,int width,int x0,int y0,int nx,int ny,bool flash){
     series.print();
 }
 } // namespace many
-#if defined(FIT)
+#if defined(GLINT)
+#include "glint.h"
+#elif defined(FIT)
 #include "fit.h"
 #elif defined(ORIGIN)
 #include "origin.h"
