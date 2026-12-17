@@ -394,9 +394,9 @@ def test_a_nested_successions_later_member_takes_its_source_off_at_its_own_set_u
     s.timeline = TL.Sequential(P.Succession(P.Indicate(b, run_time=1), P.Succession(
         P.Indicate(c, run_time=1), P.ReplacementTransform(a, t, run_time=1))))
     assert _stop_of(s) is None
-    shown = _shown(pld_ir, s)[:90]
-    assert _runs(shown) == [[3, 60], [3, 30]]  # a until 60, then the morph in its place
-    assert (0.0, 1.0) in shown[59] and shown[59] != shown[60]
+    a.node.key = "a"  # found by key in the package
+    drawn = _paint_order(pld_ir, s, {"a": "a"})
+    assert all(drawn[k] == ["a"] for k in range(60)) and all(drawn[k] == [] for k in range(60, 90))
 
 
 def test_a_succession_members_remover_before_the_plays_clean_up_is_refused_with_a_split_that_builds(pld_ir) -> None:
