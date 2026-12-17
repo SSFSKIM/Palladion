@@ -5,6 +5,8 @@ The [follow-up](PROXIES.md) combines the measurements here with the
 TraceCharge author's finite bounds. It predicts an additional 64 MiB
 scratch saving when both products recycle, even with a simple full-width
 strip. This changes which experiment is warranted, not the renderer.
+The [Y10 audit](Y10.md) separates a conditional read saving from
+the history change: the full view still has to be written.
 
 **With only the infinite-plane test, keep the mixed 32/64-byte control.** Even a
 correct 16-byte region would not lower the f17 trace's charge. At f83
