@@ -2,12 +2,12 @@
 
 Population: 4232 distinct scenes [5674 entries], every class defining construct. Counts are scenes, distinct [files]. Animations: ReplacementTransform, TransformMatchingTex, Transform, TransformMatchingShapes, TransformFromCopy.
 
-| verdict (P1's mirror where it covers the scene) | whole | indexed | either |
+| verdict (the whole-set census, ../../census-all/, exact clock, a run of the mirror) | whole | indexed | either |
 |---|---|---|---|
-| builds | 0 [0] | 0 [0] | 0 [0] |
-| refused | 85 [108] | 17 [19] | 94 [119] |
-| release-error | 1 [1] | 0 [0] | 1 [1] |
-| not in P1's census | 983 [1247] | 208 [268] | 1108 [1411] |
+| passes the mirrored refusals | 173 [217] | 41 [48] | 206 [257] |
+| refused | 876 [1119] | 182 [237] | 976 [1254] |
+| release error, not yet confirmed | 16 [19] | 1 [2] | 16 [19] |
+| rider crash | 1 [1] | 0 [0] | 1 [1] |
 | all | 1066 [1356] | 224 [287] | 1199 [1531] |
 
 Without TransformFromCopy: 1086 [1383]; by animation (scenes): ReplacementTransform 657 [819], Transform 144 [184], TransformFromCopy 211 [270], TransformMatchingShapes 124 [162], TransformMatchingTex 269 [345]
