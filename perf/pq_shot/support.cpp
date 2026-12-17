@@ -88,6 +88,7 @@ struct Execute {
   Stats s;
   vector<PathData> data;
   vector<Image> outputs;
+  function<void(int,int,Pixel)> emit;
   vector<Pixel> content,hor,vert,lanes,row;
   vector<unsigned char> many;
   vector<Mask> flips;
@@ -96,7 +97,7 @@ struct Execute {
   vector<float> alpha;
   vector<array<double,4>> acc;
   Xings xs;
-  Execute(const pdl::DisplayList& d,int frame,Mode arm):dl(d),scene(dl),f(frame),w(dl.width),h(dl.height),
+  Execute(const pdl::DisplayList& d,int frame,Mode arm,bool lazy=false):dl(d),scene(dl),f(frame),w(dl.width),h(dl.height),
       mode(arm),data(dl.nodes.size()),content(w*h),hor(w*h),vert(w*h),lanes(w*NS),row(w),
       many(w),flips(w+1),alpha(w),acc(w) {
     // Deliberately dirty once; never blanket-reset per layer.
@@ -104,7 +105,7 @@ struct Execute {
     for(auto buf:{&content,&hor,&vert,&row,&lanes}) fill(buf->begin(),buf->end(),poison);
     fill(alpha.begin(),alpha.end(),poison[0]);
     for(auto& a:acc) a.fill(poison[0]);
-    for(size_t i=0;i<scene.layers.size();++i) outputs.emplace_back(h);
+    for(size_t i=0;i<scene.layers.size();++i) outputs.emplace_back(lazy?0:h);
     for(size_t i=0;i<data.size();++i) {
       auto& n=dl.nodes[i];
       bool draw=n.type==pdl::Draw;
@@ -312,7 +313,7 @@ struct Execute {
     if(!blur) include(c,0,0);
     if(nd.filter) include(v,dx,dy);
     dest.finish(mode,s,w);
-    image.values.reserve(dest.count);
+    if(!emit) image.values.reserve(dest.count);
     C4 tint=premul8(nd.shadow_rgba);
     Row empty;
     for(int y=0;y<h;++y) {
@@ -349,11 +350,12 @@ struct Execute {
         if(clip) for(float& value:p) value*=alpha[x];
         if(op!=1) for(float& value:p) value*=op;
         for(auto value:p) assert(isfinite(value));
-        image.values.push_back(p);
+        if(emit) emit(x,y,p);
+        else image.values.push_back(p);
         ++s.out; s.occupied+=p!=zero;
       }
     }
-    assert(image.values.size()==size_t(dest.count));
+    assert(image.values.size()==size_t(emit?0:dest.count));
     s.mem+=dest.bytes()+image.values.capacity()*sizeof(Pixel);
   }
 
@@ -517,6 +519,7 @@ void compare(const char* label,const pdl::DisplayList& dl,int f,bool synthetic,b
   cout<<"matched "<<control.size()<<" rootPixels "<<control[0].values.size()<<" hash "<<hash<<'\n';
 }
 }
+#ifndef PUSH_STUDY
 int main(int argc,char** argv) {
   using namespace experiment;
   assert(argc==3 && nthreads()==1);
@@ -529,3 +532,4 @@ int main(int argc,char** argv) {
   auto d=pdl::load(argv[2]);
   compare("original",d,51,false);
 }
+#endif
