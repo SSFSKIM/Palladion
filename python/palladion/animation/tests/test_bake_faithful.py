@@ -17,7 +17,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import Add, AddUpdater, Dot, RemoveUpdater, ResumeUpdating, SuspendUpdating, VGroup, VMobject
+from palladion import Add, AddUpdater, Dot, RemoveUpdater, ResumeUpdating, SuspendUpdating, ValueTracker, VGroup, \
+    VMobject
 from palladion.animation import bake
 from palladion.animation.do import Do
 from palladion.animation.schedule import BODY_RESUME
@@ -42,6 +43,40 @@ def xs(got, key="translation"):
 
 def shift_right(m, dt):
     m.shift(C.RIGHT * dt)
+
+
+def rise(m, dt):
+    m.set_value(m.get_value() + dt)
+
+
+# A dot's `.animate` at once (`run_time=0`) is a play no release row runs (bake._admitting), so every read of the dot
+# is refused by name (C3's ruling): the instant edits below are a tracker's set at once, which a row runs
+# (m1b_served_release_set_at_once.jsonl), on a tracker stepped as `shift_right` steps a dot; each test pins the
+# dot's form as that refusal.
+PLAYED = r"BAKE_ANIMATED_READ: .* holds or is in what Dot\['d'\]\.animate\.\w+\(\.\.\.\) at test_bake_faithful\.py:\d+ plays"
+
+
+def stepped(kind: str):
+    """`d`, keyed "d", stepped by its updater (`shift_right` on a dot, `rise` on a tracker), and what reads it."""
+    if kind == "dot":
+        d = dot("d")
+        d.add_updater(shift_right)
+        return d, shift_right, d.get_x
+    d = ValueTracker(0.0, key="d")
+    d.add_updater(rise)
+    return d, rise, d.get_value
+
+
+def edited(d, kind: str):
+    """The instant edit of `d` to 4."""
+    return d.animate(run_time=0).set_x(4.0) if kind == "dot" else d.animate(run_time=0).set_value(4.0)
+
+
+def stepped_track(got, kind: str):
+    """`d`'s baked samples from frame 0, component 0 its x or value."""
+    if kind == "dot":
+        return [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0 and t.values[0][0] != 1.0]
+    return [t for t in got.tracks if t.prop == "value" and t.frames[0] == 0]
 
 
 # -- the scene's lists: an updater runs only while its object is on them -------------------------
@@ -840,30 +875,30 @@ def test_a_read_after_an_instant_edit_of_a_baked_property_is_refused(pld_ir, clo
         bake.record(s)
 
 
-def test_a_read_after_an_instant_edit_of_another_property_builds(pld_ir):
+def test_a_read_after_an_instant_edit_of_another_property_is_refused_as_a_play_off_the_list(pld_ir):
+    """A dot's fill set at once (`.animate(run_time=0).set_fill`) is no play a release row runs, and no form that a row
+    runs edits another property of the object read at once, so every read of the dot is refused by name."""
     s = _instant(lambda d: d.animate(run_time=0).set_fill(opacity=0.2))
-    with bake.forced(s):
-        got = baked(s)
-    (t,) = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 3]
-    assert [v[1] for v in t.values] == pytest.approx([0.2, 0.2, 0.2])
+    with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED):
+        bake.record(s)
 
 
-def _instant_and_call(edit_first):
+def _instant_and_call(edit_first, kind="tracker"):
     """`follow`, attached by an item that also calls it at the instant (Manim's clock), caches
-    d's x on that call; the instant edit of d stands before or after the item."""
-    d, e = dot("d"), dot("e", 1.0)
-    d.add_updater(shift_right)
+    d's value on that call; the instant edit of d stands before or after the item."""
+    d, step, read = stepped(kind)
+    e = dot("e", 1.0)
     cache = []
 
     def follow(m, dt):  # takes dt, so Manim's waits are not static
         if not cache:
-            cache.append(d.get_x())
+            cache.append(read())
         m.set_y(cache[0])
 
-    edit, item = d.animate(run_time=0).set_x(4.0), AddUpdater(e, follow, call_updater=True)
+    edit, item = edited(d, kind), AddUpdater(e, follow, call_updater=True)
     s = Scene(fps=FPS, frame_clock="manim")
     s.add(d, e)
-    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), Wait(0.1),
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, step), Wait(0.1),
                             *((edit, item) if edit_first else (item, edit)), Wait(0.2))
     return s
 
@@ -874,41 +909,48 @@ def test_a_call_an_item_makes_after_an_instant_edit_of_what_it_reads_is_refused(
         bake.record(s)
 
 
-def test_a_call_an_item_makes_before_an_instant_edit_reads_the_value_before_it(pld_ir):
-    s = _instant_and_call(edit_first=False)
+@pytest.mark.parametrize("kind", ["tracker", "dot"])
+def test_a_call_an_item_makes_before_an_instant_edit_reads_the_value_before_it(pld_ir, kind):
+    s = _instant_and_call(edit_first=False, kind=kind)
+    if kind == "dot":
+        with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED):
+            bake.record(s)
+        return
     with bake.forced(s):
         got = baked(s)
-    (d_x,) = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0]
+    (d_v,) = stepped_track(got, kind)
     (e_y,) = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 3]
-    assert [v[1] for v in e_y.values] == pytest.approx([d_x.values[-1][0]] * 3)  # d's x before the edit
+    assert [v[1] for v in e_y.values] == pytest.approx([d_v.values[-1][0]] * 3)  # d's value before the edit
 
 
-def test_a_resume_after_an_instant_edit_is_not_one_call_with_the_frames_call_before_it(pld_ir):
+@pytest.mark.parametrize("kind", ["tracker", "dot"])
+def test_a_resume_after_an_instant_edit_is_not_one_call_with_the_frames_call_before_it(pld_ir, kind):
     """Manim's clock: e's after-loop call stands before the boundary's instant edit of d, and the
     resume's call after it; the two are two calls, so the resume reads d after the edit."""
-    d, e = dot("d"), dot("e", 1.0)
-    d.add_updater(shift_right)
+    d, step, read = stepped(kind)
+    e = dot("e", 1.0)
 
     def follow(m):
-        m.set_y(d.get_x())
+        m.set_y(read())
 
     e.add_updater(follow)
     s = Scene(fps=FPS, frame_clock="manim")
     s.add(d, e)
-    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), Wait(0.2, frozen_frame=False),
-                            d.animate(run_time=0).set_x(4.0), ResumeUpdating(e), Wait(0.2, frozen_frame=True))
-    with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ):
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, step), Wait(0.2, frozen_frame=False),
+                            edited(d, kind), ResumeUpdating(e), Wait(0.2, frozen_frame=True))
+    with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED if kind == "dot" else ANIMATED_READ):
         bake.record(s)
 
 
-def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_calling_items(pld_ir, trace):
+@pytest.mark.parametrize("kind", ["tracker", "dot"])
+def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_calling_items(pld_ir, trace, kind):
     """Manim's clock: e's resume, the instant edit of d, then an item calling f's updater: e's
     call stands at its own item, before the edit, so it reads d's x from before it (all the
     calling items' indices together straddled the edit, whose order was then not known). e reads
     d at its resume call alone, the only one of its calls the finding is about: the instant's
-    calls after the edit read d's edited x, which the bake refuses (the test above)."""
-    d, e, f = dot("d"), dot("e", 1.0), dot("f", 2.0)
-    d.add_updater(shift_right)
+    calls after the edit read d's edited value, which the bake refuses (the test above)."""
+    d, step, read = stepped(kind)
+    e, f = dot("e", 1.0), dot("f", 2.0)
     calls, seen = [], []
 
     def follow(m):
@@ -916,7 +958,7 @@ def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_callin
         # e's calls: two at frame 0, one each at frames 1 and 2, then at the instant after the
         # suspended wait its resume (the fifth), two after the edit, and one each at frames 5, 6
         if len(calls) == 5:
-            seen.append(d.get_x())
+            seen.append(read())
             m.set_y(seen[-1])
 
     def tick(m, dt):
@@ -925,14 +967,18 @@ def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_callin
     e.add_updater(follow)
     s = Scene(fps=FPS, frame_clock="manim")
     s.add(d, e, f)
-    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), SuspendUpdating(e), Wait(0.2),
-                            ResumeUpdating(e), d.animate(run_time=0).set_x(4.0),
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, step), SuspendUpdating(e), Wait(0.2),
+                            ResumeUpdating(e), edited(d, kind),
                             AddUpdater(f, tick, call_updater=True), Wait(0.2))
+    if kind == "dot":
+        with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED):
+            bake.record(s)
+        return
     with bake.forced(s):
         got = baked(s)
-    d_x = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0 and t.values[0][0] != 1.0]
+    d_v = stepped_track(got, kind)
     assert [c for c in trace if c[0] is e][4][1:] == (4, BODY_RESUME)  # the fifth call is frame 4's resume
-    assert d_x and seen == [pytest.approx(d_x[0].values[-1][0])]  # d's x before the edit
+    assert d_v and seen == [pytest.approx(d_v[0].values[-1][0])]  # d's value before the edit
 
 
 @pytest.fixture
@@ -948,19 +994,20 @@ def trace(monkeypatch):
     return got
 
 
-def test_a_group_resume_calls_its_member_twice_both_at_the_resume_item(pld_ir, trace):
+@pytest.mark.parametrize("kind", ["tracker", "dot"])
+def test_a_group_resume_calls_its_member_twice_both_at_the_resume_item(pld_ir, trace, kind):
     """A recursive `ResumeUpdating` of a group calls its member's updater twice (the member's
     own resume, then the group's update of its family), both at the resume's place among the
-    instant's items: before the instant edit of d after it, so both read d's x from before it."""
-    d, e, f = dot("d"), dot("e", 1.0), dot("f", 2.0)
+    instant's items: before the instant edit of d after it, so both read d's value from before it."""
+    d, step, read = stepped(kind)
+    e, f = dot("e", 1.0), dot("f", 2.0)
     g = VGroup(e)
-    d.add_updater(shift_right)
     calls, seen = [], []
 
     def follow(m):
         calls.append(None)
         if len(calls) in (5, 6):  # the resume's two calls
-            seen.append(d.get_x())
+            seen.append(read())
             m.set_y(seen[-1])
 
     def tick(m, dt):
@@ -969,44 +1016,53 @@ def test_a_group_resume_calls_its_member_twice_both_at_the_resume_item(pld_ir, t
     e.add_updater(follow)
     s = Scene(fps=FPS, frame_clock="manim")
     s.add(d, g, f)
-    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), SuspendUpdating(g), Wait(0.2),
-                            ResumeUpdating(g), d.animate(run_time=0).set_x(4.0),
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, step), SuspendUpdating(g), Wait(0.2),
+                            ResumeUpdating(g), edited(d, kind),
                             AddUpdater(f, tick, call_updater=True), Wait(0.2))
+    if kind == "dot":
+        with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED):
+            bake.record(s)
+        return
     with bake.forced(s):
         got = baked(s)
     assert [c[1:] for c in trace if c[0] is e][4:6] == [(4, BODY_RESUME)] * 2
-    d_x = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0 and t.values[0][0] != 1.0]
-    assert d_x and seen == [pytest.approx(d_x[0].values[-1][0])] * 2  # d's x before the edit, twice
+    d_v = stepped_track(got, kind)
+    assert d_v and seen == [pytest.approx(d_v[0].values[-1][0])] * 2  # d's value before the edit, twice
 
 
+@pytest.mark.parametrize("kind", ["tracker", "dot"])
 @pytest.mark.parametrize("reader", [5, 6], ids=["first-resume", "second-resume"])
-def test_two_resumes_around_an_instant_edit_keep_their_own_places(pld_ir, trace, reader):
+def test_two_resumes_around_an_instant_edit_keep_their_own_places(pld_ir, trace, reader, kind):
     """Manim's clock: `ResumeUpdating(e)`, the instant edit of d, `ResumeUpdating(e)` again (a
     resume of an object not suspended still updates it). The first resume's call stands before
     the edit and reads d's x from before it; the second's stands after it, where d's x is the
-    edited, animated value, which the bake refuses: it is not served the x from before the edit."""
-    d, e = dot("d"), dot("e", 1.0)
-    d.add_updater(shift_right)
+    edited, animated value, which the bake refuses: it is not served the value from before the edit."""
+    d, step, read = stepped(kind)
+    e = dot("e", 1.0)
     calls, seen = [], []
 
     def follow(m):
         calls.append(None)
         if len(calls) == reader:  # e's calls: four in the first wait, then the two resumes
-            seen.append(d.get_x())
+            seen.append(read())
             m.set_y(seen[-1])
 
     e.add_updater(follow)
     s = Scene(fps=FPS, frame_clock="manim")
     s.add(d, e)
-    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), SuspendUpdating(e), Wait(0.2),
-                            ResumeUpdating(e), d.animate(run_time=0).set_x(4.0), ResumeUpdating(e), Wait(0.2))
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, step), SuspendUpdating(e), Wait(0.2),
+                            ResumeUpdating(e), edited(d, kind), ResumeUpdating(e), Wait(0.2))
+    if kind == "dot":
+        with bake.forced(s), pytest.raises(DiagnosticError, match=PLAYED):
+            bake.record(s)
+        return
     with bake.forced(s):
         if reader == 6:
             with pytest.raises(DiagnosticError, match=ANIMATED_READ):
                 bake.record(s)
         else:
             baked(s)
-            assert seen == [pytest.approx(0.1)]  # d's x before the edit
+            assert seen == [pytest.approx(0.1)]  # d's value before the edit
     assert [c[1:] for c in trace if c[0] is e][4:6] == [(4, BODY_RESUME)] * 2
 
 
