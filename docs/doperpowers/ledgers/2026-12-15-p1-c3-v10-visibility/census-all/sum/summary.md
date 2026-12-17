@@ -6,13 +6,13 @@ Population: 4,232 [5,674] (distinct scenes [files, every copy counted]); P1's pa
 
 | verdict | whole set | P1's part | the rest |
 |---|---|---|---|
-| builds | 792 [1,031] | 0 [0] | 792 [1,031] |
+| builds | 793 [1,032] | 0 [0] | 793 [1,032] |
 | refused | 3,365 [4,551] | 431 [665] | 2,934 [3,886] |
-| release-error | 0 [0] | 0 [0] | 0 [0] |
-| release-error? | 73 [90] | 0 [0] | 73 [90] |
-| crash | 2 [2] | 1 [1] | 1 [1] |
+| release-error | 61 [78] | 0 [0] | 61 [78] |
+| release-error? | 12 [12] | 0 [0] | 12 [12] |
+| crash | 1 [1] | 1 [1] | 0 [0] |
 
-With every shape-match class switched off: builds 1,223 [1,616].
+With every shape-match class switched off: builds 1,224 [1,617].
 
 First refusal class (the class that refuses first in build order), ranked by the scenes it blocks first:
 
@@ -106,19 +106,19 @@ By group: `builds gained if the group alone is lifted` counts the scenes that bu
 | traced:_check_writers(beside) | updater-refused | run | updaters | 1 [1] | 0 [0] | 0 [0] |
 | traced:_refuse_transform | updater-refused | run | updaters | 1 [1] | 1 [1] | 0 [0] |
 
-Updater path: bake 1,060 [1,381]; clause-2 586 [841]; no author updater 2,396 [3,197]; traced 115 [163]
+Updater path: bake 1,060 [1,381]; clause-2 586 [841]; no author updater 2,397 [3,198]; traced 115 [163]
 
 ## manim alone: `Scene(frame_clock="manim")`, the work list for the manim lowerings
 
 | verdict | whole set | P1's part | the rest |
 |---|---|---|---|
-| builds | 783 [1,017] | 0 [0] | 783 [1,017] |
+| builds | 784 [1,018] | 0 [0] | 784 [1,018] |
 | refused | 3,374 [4,565] | 431 [665] | 2,943 [3,900] |
-| release-error | 0 [0] | 0 [0] | 0 [0] |
-| release-error? | 73 [90] | 0 [0] | 73 [90] |
-| crash | 2 [2] | 1 [1] | 1 [1] |
+| release-error | 61 [78] | 0 [0] | 61 [78] |
+| release-error? | 12 [12] | 0 [0] | 12 [12] |
+| crash | 1 [1] | 1 [1] | 0 [0] |
 
-With every shape-match class switched off: builds 1,207 [1,593].
+With every shape-match class switched off: builds 1,208 [1,594].
 
 First refusal class (the class that refuses first in build order), ranked by the scenes it blocks first:
 
@@ -209,19 +209,19 @@ By group: `builds gained if the group alone is lifted` counts the scenes that bu
 | MANIM_IDIOM:timeline | idiom | run | construct | 1 [1] | 0 [0] | 0 [0] |
 | MANIM_IDIOM:updater-helpers (shape) | idiom | shape | construct | 1 [1] | 0 [0] | 0 [0] |
 
-Updater path: bake 1,060 [1,381]; clause-2 586 [841]; no author updater 2,396 [3,197]; traced 115 [163]
+Updater path: bake 1,060 [1,381]; clause-2 586 [841]; no author updater 2,397 [3,198]; traced 115 [163]
 
 ## (a2) projected: builds on manim, or refused on manim and builds on exact
 
 | verdict | whole set | P1's part | the rest |
 |---|---|---|---|
-| builds | 792 [1,031] | 0 [0] | 792 [1,031] |
+| builds | 793 [1,032] | 0 [0] | 793 [1,032] |
 | refused | 3,365 [4,551] | 431 [665] | 2,934 [3,886] |
-| release-error | 0 [0] | 0 [0] | 0 [0] |
-| release-error? | 73 [90] | 0 [0] | 73 [90] |
-| crash | 2 [2] | 1 [1] | 1 [1] |
+| release-error | 61 [78] | 0 [0] | 61 [78] |
+| release-error? | 12 [12] | 0 [0] | 12 [12] |
+| crash | 1 [1] | 1 [1] | 0 [0] |
 
-With every shape-match class switched off: builds 1,223 [1,616].
+With every shape-match class switched off: builds 1,224 [1,617].
 
 First refusal class (the class that refuses first in build order), ranked by the scenes it blocks first:
 
@@ -258,14 +258,14 @@ First refusal class (the class that refuses first in build order), ranked by the
 | traced:_refuse_stranded | updater-refused | run | 1 [1] | 0 [0] | 1 [1] |
 | traced:_refuse_transform | updater-refused | run | 1 [1] | 0 [0] | 1 [1] |
 
-(a2) by route: exact (fallback), builds 9 [14]; exact (fallback), refused 3,365 [4,551]; manim, builds 783 [1,017]
+(a2) by route: exact (fallback), builds 9 [14]; exact (fallback), refused 3,365 [4,551]; manim, builds 784 [1,018]
 
 ## PROPERTY_CONFLICT, the stand-in for shape S (AD18's named difference)
 
 Under AD18 (choice A) exact composes two animations of one object per property, as a named difference, so S refuses nothing on exact. The mirror's PROPERTY_CONFLICT (two leaves of one play, overlapping in time, writing one aspect of one member) still refuses on both clocks, so the exact column can refuse an AD18 scene through it.
 
 - PROPERTY_CONFLICT fires on exact: 55 [74].
-- Refused on exact by PROPERTY_CONFLICT alone (builds with it off): 5 [8]. Exact with these counted as builds with AD18's named difference: 797 [1,039] (of which the named difference 5 [8]).
+- Refused on exact by PROPERTY_CONFLICT alone (builds with it off): 5 [8]. Exact with these counted as builds with AD18's named difference: 798 [1,040] (of which the named difference 5 [8]).
 
   - `amc10-u1c02-make-it-smaller|scenes.py|S04_NoDependence` (1 files): first PROPERTY_CONFLICT
   - `amc10-u2c09-which-idea-algebra|scenes.py|S02_Toolbox` (1 files): first MANIM_IDIOM:hooks (shape)
@@ -331,9 +331,9 @@ Every column counts the scenes that pass the mirrored refusals: an upper bound o
 
 | column | passes the mirrored refusals (an upper bound on SDK builds) | with AD18's named difference | unsettled | coverage low–high |
 |---|---|---|---|---|
-| default | 792 [1,031] | 797 [1,039] (+5 [8]) | 75 [92] | 797 [1,039] – 872 [1,131] of 4,232 [5,674] |
-| manim | 783 [1,017] | 783 [1,017] (+0 [0]) | 75 [92] | 783 [1,017] – 858 [1,109] of 4,232 [5,674] |
-| a2 | 792 [1,031] | 797 [1,039] (+5 [8]) | 75 [92] | 797 [1,039] – 872 [1,131] of 4,232 [5,674] |
+| default | 793 [1,032] | 798 [1,040] (+5 [8]) | 13 [13] | 798 [1,040] – 811 [1,053] of 4,232 [5,674] |
+| manim | 784 [1,018] | 784 [1,018] (+0 [0]) | 13 [13] | 784 [1,018] – 797 [1,031] of 4,232 [5,674] |
+| a2 | 793 [1,032] | 798 [1,040] (+5 [8]) | 13 [13] | 798 [1,040] – 811 [1,053] of 4,232 [5,674] |
 
 ## P1's part against P1's census
 
@@ -352,8 +352,8 @@ exact: `Scene()` (frame_clock="exact", main's default), "builds today":
 |---|---|---|---|
 | builds | 173 [217] | 41 [48] | 206 [257] |
 | refused | 876 [1,119] | 182 [237] | 976 [1,254] |
-| release-error | 0 [0] | 0 [0] | 0 [0] |
-| release-error? | 16 [19] | 1 [2] | 16 [19] |
+| release-error | 15 [18] | 1 [2] | 15 [18] |
+| release-error? | 1 [1] | 0 [0] | 1 [1] |
 | crash | 1 [1] | 0 [0] | 1 [1] |
 | all | 1,066 [1,356] | 224 [287] | 1,199 [1,531] |
 
@@ -363,8 +363,8 @@ manim alone: `Scene(frame_clock="manim")`, the work list for the manim lowerings
 |---|---|---|---|
 | builds | 171 [215] | 41 [48] | 204 [255] |
 | refused | 878 [1,121] | 182 [237] | 978 [1,256] |
-| release-error | 0 [0] | 0 [0] | 0 [0] |
-| release-error? | 16 [19] | 1 [2] | 16 [19] |
+| release-error | 15 [18] | 1 [2] | 15 [18] |
+| release-error? | 1 [1] | 0 [0] | 1 [1] |
 | crash | 1 [1] | 0 [0] | 1 [1] |
 | all | 1,066 [1,356] | 224 [287] | 1,199 [1,531] |
 
@@ -374,54 +374,14 @@ manim alone: `Scene(frame_clock="manim")`, the work list for the manim lowerings
 |---|---|---|---|
 | builds | 173 [217] | 41 [48] | 206 [257] |
 | refused | 876 [1,119] | 182 [237] | 976 [1,254] |
-| release-error | 0 [0] | 0 [0] | 0 [0] |
-| release-error? | 16 [19] | 1 [2] | 16 [19] |
+| release-error | 15 [18] | 1 [2] | 15 [18] |
+| release-error? | 1 [1] | 0 [0] | 1 [1] |
 | crash | 1 [1] | 0 [0] | 1 [1] |
 | all | 1,066 [1,356] | 224 [287] | 1,199 [1,531] |
 
 ## Crashes and unconfirmed release errors
 
-- `amc10-u1c03-deduction|scenes.py|Chapter`: release-error?, bare release not run AttributeError: 'NoneType' object has no attribute 'group'
-- `amc10-u2c03-averages|scenes.py|S10_SolveB13`: release-error?, bare release not run ClearanceError: assert_scene_clear: 1 placement defect(s) in this frame.
-- `amc10-u2c05-quadratics|style.py|Beat`: release-error?, bare release not run KeyError: 'Beat'
-- `amc10-u3c01-multiply-or-add|style.py|Beat`: release-error?, bare release not run KeyError: 'Beat'
-- `amc10-u5c04-remainders-cycles|scenes.py|S14_BaseCount`: release-error?, bare release not run ClearanceError: assert_scene_clear: 1 placement defect(s) in this frame.
-- `amc10-u5c07-whole-numbers|scenes.py|PoseBeat`: release-error?, bare release not run KeyError: ''
-- `amc10-u6c01-angles-polygons|style.py|Beat`: release-error?, bare release not run KeyError: 'Beat'
-- `amc10-u7c02-sixteen-to-twenty|scenes.py|PoseBeat`: release-error?, bare release not run KeyError: 'PoseBeat'
-- `ap1-u1c01-vectors-1d-motion|scenes.py|S05_PointObject`: release-error?, bare release not run ClearanceError: assert_scene_clear: 1 placement defect(s) in this frame.
-- `ap1-u1c01-vectors-1d-motion|scenes.py|S13_ZeroSpeedAccel`: release-error?, bare release not run ClearanceError: assert_scene_clear: 1 placement defect(s) in this frame.
-- `ap2-u10c01-charge-coulomb|scenes.py|S09_Superposition`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `ap2-u12c03-induction-faraday|scenes.py|S07_Lenz`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `ap2-u13c01-reflection-mirrors|style.py|Beat`: release-error?, bare release not run NotImplementedError: 
-- `ap2-u14c03-superposition-standing-waves|scenes.py|S11_ClosedPipe`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
 - `apchem-u5c01-rates-rate-law|scenes.py|S07_TempCatalyst`: crash, the rider's run errors where the bare release does not ValueError: zip() argument 2 is shorter than argument 1
-- `c43ctl-u9c01-kinetic-theory-ideal-gas|scenes.py|S01_Hook`: release-error?, bare release not run ClearanceError: assert_scene_clear: 1 placement defect(s) in this frame.
-- `calcab-u2c05-product-quotient|style.py|Beat`: release-error?, bare release not run KeyError: ''
-- `calcab-u4c01-motion|style.py|Beat`: release-error?, bare release not run KeyError: ''
-- `calcab-u6c02-riemann-sums|style.py|Beat`: release-error?, bare release not run KeyError: ''
-- `calcab-u8c03-area-between-curves|style.py|Beat`: release-error?, bare release not run KeyError: ''
-- `linalg-u2c04-four-subspaces|scenes.py|S08_RightAngle`: release-error?, bare release not run ClearanceError: assert_scene_clear: 1 placement defect(s) in this frame.
-- `linalg-u6c02-engineering|scenes.py|S06_Energy`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `linalg-u6c03-svd|scenes.py|S05_OneBasisLimit`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `linalg-u7c03-applied|scenes.py|S06_HigherDims`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `linalg-u7c03-applied|scenes.py|S12_Survey`: release-error?, bare release not run ClearanceError: assert_scene_clear: 1 placement defect(s) in this frame.
-- `osc-fr|scenes.py|S08_FR1_Rank`: release-error?, bare release not run KeyError: 2
-- `pilot-holda-u3c01-kinetic-energy-work-k2|scenes.py|S02_ForceAndAcceleration`: release-error?, bare release not run ClearanceError: assert_scene_clear: 1 placement defect(s) in this frame.
-- `pilot-spec2-fable-u3c01-kinetic-energy-work|style.py|Beat`: release-error?, bare release not run KeyError: 'Beat'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Base`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene01`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene02`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene03`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene04`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene05`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene06`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene07`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene08`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene09`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene10`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene11`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
-- `pilot1-noplugin-alg1-slope-as-rate|scenes/slope_video.py|Scene12`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/durations.json'
 - `precalc-unit-circle-voice36rnn|scenes.py|S01_Hook`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/beats.jsonl'
 - `precalc-unit-circle-voice36rnn|scenes.py|S02_UnitTriangle`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/beats.jsonl'
 - `precalc-unit-circle-voice36rnn|scenes.py|S03_TheCircle`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/beats.jsonl'
@@ -434,30 +394,8 @@ manim alone: `Scene(frame_clock="manim")`, the work list for the manim lowerings
 - `precalc-unit-circle-voice36rnn|scenes.py|S10_Unroll`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/beats.jsonl'
 - `precalc-unit-circle-voice36rnn|scenes.py|S11_Cosine`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/beats.jsonl'
 - `precalc-unit-circle-voice36rnn|scenes.py|S12_Payoff`: release-error?, bare release not run module FileNotFoundError: [Errno 2] No such file or directory: '<box>/work/audio/beats.jsonl'
-- `quantum-u1c01-why-quantum-computers-are-fast|scenes.py|S06_WhichProblems`: release-error?, bare release not run ClearanceError: assert_scene_clear: 2 placement defect(s) in this frame.
-- `quantum-u1c01-why-quantum-computers-are-fast|scenes.py|S08_PeriodToPrimes`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `quantum-u1c01-why-quantum-computers-are-fast|scenes.py|S09_Comb`: release-error?, bare release not run ClearanceError: guard_fades: 1 placement defect(s) in the settled frame the viewer just watched, measured immediately before BraceBetweenPoints, "spacing=theperiod" (Text), "onelook:x=18" (Text), "4" (MathTex), "1" (
-- `quantum-u1c01-why-quantum-computers-are-fast|scenes.py|S12_Scale`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `quantum-u1c01-why-quantum-computers-are-fast|scenes.py|S13_Harvest`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `regress-g2-w3-eval905-6jjdnx|scene.py|S04_Quarter`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `regress-g2-w5-eval928-m8jg9u|prof/p3d.py|P`: release-error?, bare release not run module ValueError: invalid literal for int() with base 10: '<box>/work'
-- `regress-g2-w7-eval934-8yldrw|S09_Payoff.py|S09_Payoff`: crash, no record: late None, exit -15 
-- `regress-g2-w8-eval936-2lb9z8|forks/work/S07_Payoff/dbg/dbg.py|S07_Payoff`: release-error?, bare release not run AttributeError: VGroup object has no attribute 'current'
-- `scratch-kube23-assembled|S02_NoOrders.py|S02_NoOrders`: release-error?, bare release not run ClearanceError: guard_fades: 1 placement defect(s) in the settled frame the viewer just watched, measured immediately before "exist4" (Text) departs in this play. That arrangement is gone afterwards, so the closing a
-- `scratch-kube23-host-finish|S02_NoOrders.c4b9ba3e.py|S02_NoOrders`: release-error?, bare release not run FileNotFoundError: [Errno 2] No such file or directory: 'cues.json'
-- `whitehole-a1-u1c01-where-white-holes-come-from|scenes.py|S04_FrozenClock`: release-error?, bare release not run ClearanceError: guard_fades: 2 placement defect(s) in the settled frame the viewer just watched, measured immediately before VMobject, RoundedRectangle, VGroup, "bytheirownwatch:" (Text), "nothingspecial" (Text), "t 
-- `whitehole-a2-u1c01-where-white-holes-come-from|scenes.py|S05_MapTear`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `whitehole-a2-u1c01-where-white-holes-come-from|scenes.py|S07_SidewaysCones`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `whitehole-a2-u1c01-where-white-holes-come-from|scenes.py|S08_TheFlip`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `whitehole-a2-u1c01-where-white-holes-come-from|scenes.py|S09_Kruskal`: release-error?, bare release not run ClearanceError: assert_scene_clear: 1 placement defect(s) in this frame.
-- `whitehole-a2-u1c01-where-white-holes-come-from|scenes.py|S13_Rewind`: release-error?, bare release not run ClearanceError: guard_fades: 1 placement defect(s) in the settled frame the viewer just watched, measured immediately before "beginsatasingularity:itmustexistfromt..." (Text), "therewind:allowedbytheequations" (Text)
-- `whitehole-a2-u1c01-where-white-holes-come-from|scenes.py|S14_Bounce`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
-- `whitehole-a3-u1c01-where-white-holes-come-from|common.py|Beat`: release-error?, bare release not run KeyError: 'Beat'
-- `whitehole-u1c01-where-white-holes-come-from|scenes.py|S06_ReadingPenrose`: release-error?, bare release not run ClearanceError: assert_scene_clear: 3 placement defect(s) in this frame.
-- `whitehole-u1c01-where-white-holes-come-from|scenes.py|S07_RealCollapse`: release-error?, bare release not run ClearanceError: guard_fades: 2 placement defect(s) in the settled frame the viewer just watched, measured immediately before "I" (Text), "II" (Text), "blackhole" (Text), "III" (Text), "anotheroutside" (Text), "IV" (T
-- `whitehole-u1c01-where-white-holes-come-from|scenes.py|S08_BlackToWhite`: release-error?, bare release not run SystemExit: os._exit(1) from the scene's own check
 
-Release errors by the bare release's exception: 
+Release errors by the bare release's exception: ClearanceError 16, SystemExit 15, module FileNotFoundError 13, KeyError 12, AttributeError 2, NotImplementedError 1, module ValueError 1, FileNotFoundError 1
 
 Rider errors caught inside runs (P1's `errors`): {}
 

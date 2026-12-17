@@ -1,0 +1,12 @@
+ok   alias model: a and b both end at 5
+ok   aliased() sees it
+ok   a copy compares clean
+ok   1e-12 jitter passes
+ok   1e-6 move is found
+ok   a kept attribute (z_index) is found by name
+ok   a written attribute is found by name
+ok   family length is found
+ok   revised (b) holds on equal families
+ok   revised (b) fails on a point count
+ok   float32 dump round-trips points
+ok   float64 dump round-trips points

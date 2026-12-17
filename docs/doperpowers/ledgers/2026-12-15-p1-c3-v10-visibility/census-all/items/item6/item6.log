@@ -1,0 +1,12 @@
+admit-fp.py 2471190211e4136447ec63d189fe7997d1b611711fbd94def76111879a413d17
+2026-12-16T23:10:00Z item 6 start, origin/main 7b0bb1a0a3af166d2ba0fe2416b383222aa7030b, 63G free
+2026-12-17T00:47:38Z item 6 done
+2026-12-17T00:47:38Z summary start, load 3.12
+2026-12-17T00:48:26Z summary exit 0
+2026-12-17T00:48:30Z raw fp.jsonl: 2004304039 bytes, sha256 fbe953d01fdb34f39bb7263e3992fb25528d9ac48b93c4c5cc172baa36c3d3c6, 7712 lines
+2026-12-17T00:48:30Z summary end, load 2.48
+2026-12-17T00:49:25Z summary start, load 1.69
+2026-12-17T00:50:12Z summary exit 0
+2026-12-17T00:50:16Z raw fp.jsonl: 2004304039 bytes, sha256 fbe953d01fdb34f39bb7263e3992fb25528d9ac48b93c4c5cc172baa36c3d3c6, 7712 lines
+2026-12-17T00:50:16Z summary end, load 1.97
+2026-12-17T00:54:40Z raw fp.jsonl deleted by exact path (2004304039 bytes, sha256 fbe953d01fdb34f39bb7263e3992fb25528d9ac48b93c4c5cc172baa36c3d3c6, 7712 lines) after the pruned samples reached the byte validation; kept: fp-out-sites.jsonl.zst, fp-out-divergent.jsonl.zst, fp-out-failing-check.jsonl.zst

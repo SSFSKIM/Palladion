@@ -2,16 +2,16 @@
 
 #include <flatbuffers/flatbuffers.h>
 
+#include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstring>
-#include <exception>
 #include <limits>
 #include <stdexcept>
 #include <string>
 
 #include "palladion/eval/resources.h"
+#include "palladion/render/regions/counters.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -36,30 +36,6 @@ const schema::MeshData& verified(std::span<const std::uint8_t> bytes, const std:
   return mesh;
 }
 
-// Acquire both destinations (including staging) before committing either. Refusing the second
-// allocation must not leave a queued copy of the first, still charged until a future submit.
-struct Upload {
-  std::shared_ptr<gpu::ResidentRange> range;
-  std::unique_ptr<gpu::Staged> staging;
-  std::byte* dst;
-
-  Upload(gpu::Device& device, std::size_t size, const std::string& label)
-      : range(device.allocate(device.residentBudget(), size, label)), dst(range->cpu()) {
-    if (range->state() == gpu::RangeState::Refused) throw std::runtime_error(label + ": " + range->refusal());
-    if (!dst) {
-      staging = device.stage(range);
-      if (staging->bytes().size() != size)
-        throw std::runtime_error(label + ": staging refused on budget '" + device.residentBudget().name() + "'");
-      dst = staging->bytes().data();
-    }
-  }
-
-  void finish() {
-    if (!(staging ? staging->commit() : range->publish()))
-      throw std::runtime_error(range->label() + ": could not publish mesh upload");
-  }
-};
-
 Vec3 triple(const flatbuffers::Vector<double>& values, uint32_t i) {
   return {values[3 * i], values[3 * i + 1], values[3 * i + 2]};
 }
@@ -75,22 +51,48 @@ Vec3 face_normal(Vec3 a, Vec3 b, Vec3 c) {
   return n;
 }
 
-std::shared_ptr<const ResidentMesh> upload(gpu::Device& device, const ir::Hash& hash, const ResourceFn& resources) {
-  const std::string label = "view3d.mesh " + hash.hex();
-  const auto& mesh = verified(resources ? resources(hash) : std::span<const std::uint8_t>{}, label);
+// Metadata is copied as bytes, including no object pointers or padding.
+struct Metadata {
+  std::uint64_t index_offset;
+  std::uint32_t index_count, vertex_count;
+  regions::Box bounds;
+};
+static_assert(sizeof(Metadata) == 40);
+constexpr std::size_t stride = 6 * sizeof(float);
+
+Metadata measure(const schema::MeshData& mesh) {
   const auto& positions = *mesh.positions();
   const auto& indices = *mesh.indices();
   const bool smooth = mesh.normals() && mesh.normals()->size();
   const uint32_t count = smooth ? positions.size() / 3 : indices.size();
-  Upload vb(device, count * (6 * sizeof(float)), label + ".vertices");
-  Upload ib(device, indices.size() * sizeof(uint32_t), label + ".indices");
+  Metadata out{count * stride, indices.size(), count, {}};
+  out.bounds.lo.fill(std::numeric_limits<float>::max());
+  out.bounds.hi.fill(std::numeric_limits<float>::lowest());
+  // Flat meshes emit only indexed corners, smooth meshes every vertex.
+  for (uint32_t i = 0; i < count; ++i) {
+    const auto v = triple(positions, smooth ? i : indices[i]);
+    for (int j = 0; j < 3; ++j) {
+      out.bounds.lo[j] = std::min(out.bounds.lo[j], float(v[j]));
+      out.bounds.hi[j] = std::max(out.bounds.hi[j], float(v[j]));
+    }
+  }
+  return out;
+}
+
+void write(const schema::MeshData& mesh, const Metadata& layout, std::span<std::byte> dst) {
+  const auto& positions = *mesh.positions();
+  const auto& indices = *mesh.indices();
+  const bool smooth = mesh.normals() && mesh.normals()->size();
+  const auto count = layout.vertex_count;
+  auto* index_dst = dst.data() + layout.index_offset;
   auto vertex = [&](uint32_t i, Vec3 p, Vec3 n) {
     const float v[] = {float(p[0]), float(p[1]), float(p[2]), float(n[0]), float(n[1]), float(n[2])};
-    std::memcpy(vb.dst + i * sizeof(v), v, sizeof(v));
+    static_assert(sizeof(v) == stride);
+    std::memcpy(dst.data() + i * stride, v, stride);
   };
   if (smooth) {
     for (uint32_t i = 0; i < count; ++i) vertex(i, triple(positions, i), triple(*mesh.normals(), i));
-    std::memcpy(ib.dst, indices.data(), indices.size() * sizeof(uint32_t));
+    std::memcpy(index_dst, indices.data(), indices.size() * sizeof(uint32_t));
   } else {
     // Flat faces share no corners. Take the cross product before narrowing the positions.
     for (uint32_t i = 0; i < count; i += 3) {
@@ -102,77 +104,46 @@ std::shared_ptr<const ResidentMesh> upload(gpu::Device& device, const ir::Hash& 
       vertex(i + 1, b, n);
       vertex(i + 2, c, n);
       const uint32_t tri[] = {i, i + 1, i + 2};
-      std::memcpy(ib.dst + i * sizeof(uint32_t), tri, sizeof(tri));
+      std::memcpy(index_dst + i * sizeof(uint32_t), tri, sizeof(tri));
     }
   }
-  auto result = std::make_shared<ResidentMesh>(vb.range, ib.range, indices.size());
-  vb.finish();
-  ib.finish();
-  return result;
+  if (auto* counts = regions::CounterScope::current()) counts->mesh_upload_bytes += dst.size();
 }
 
 }  // namespace
 
-struct MeshCache::Entry {
-  std::once_flag once;
-  std::shared_ptr<const ResidentMesh> mesh;
-  std::exception_ptr error;
-  std::atomic_bool ready{false}, published{false};
+ResidentMesh acquire_mesh(loop::ResidentStore& store, const ir::Hash& hash, const ResourceFn& resources) {
+  loop::ResidentRequest req;
+  req.key = {hash, "view3d.mesh.packed", 1};
+  req.label = "view3d.mesh " + hash.hex();
 
-  // Only a staged transfer can still fail. Once published, hits take no device locks.
-  bool failed() {
-    if (published) return false;
-    const auto v = mesh->vertices->state(), i = mesh->indices->state();
-    if (v == gpu::RangeState::Published && i == gpu::RangeState::Published) published = true;
-    return v == gpu::RangeState::Failed || i == gpu::RangeState::Failed;
-  }
-};
-
-std::shared_ptr<const ResidentMesh> MeshCache::get(const ir::Hash& hash, const ResourceFn& resources) {
-  std::shared_ptr<Entry> entry;
-  {
-    std::lock_guard lock(mutex_);
-    auto& slot = meshes_[hash];
-    if (!slot) slot = std::make_shared<Entry>();
-    entry = slot;
-  }
-  // Misses for distinct meshes decode independently. Concurrent readers of one key get the same
-  // result, including a refusal (throwing out of call_once would retry it on the next reader).
-  std::call_once(entry->once, [&] {
-    try {
-      entry->mesh = upload(device_, hash, resources);
-      entry->ready = true;
-    } catch (...) {
-      entry->error = std::current_exception();
-    }
-  });
-  if (!entry->error && !entry->failed()) return entry->mesh;
-  {
-    std::lock_guard lock(mutex_);
-    if (auto it = meshes_.find(hash); it != meshes_.end() && it->second == entry) meshes_.erase(it);
-  }
-  if (entry->error) std::rethrow_exception(entry->error);
-  throw std::runtime_error("view3d.mesh " + hash.hex() + ": upload failed");
-}
-
-void MeshCache::trim_unused() {
-  decltype(meshes_) cold;
-  std::lock_guard lock(mutex_);
-  for (auto it = meshes_.begin(); it != meshes_.end();) {
-    const auto& entry = it->second;
-    // get() owns another Entry reference until it has returned a mesh reference.
-    if (entry && entry->ready && entry.use_count() == 1 && entry->mesh.use_count() == 1)
-      cold.insert(meshes_.extract(it++));
-    else
-      ++it;
-  }
-  // As for clear(), destroy outside the lock: release can wake a budget waiter.
-}
-
-void MeshCache::clear() {
-  decltype(meshes_) old;
-  std::lock_guard lock(mutex_);
-  old.swap(meshes_);  // Budget credit callbacks run after unlocking.
+  // A hit must not even look up the resource. On a miss the two callbacks
+  // run in order before request returns, so verification is not repeated.
+  const schema::MeshData* source = nullptr;
+  Metadata layout{};
+  const auto bytes = [&] { return layout.index_offset + layout.index_count * sizeof(uint32_t); };
+  req.measure = [&] {
+    source = &verified(resources ? resources(hash) : std::span<const std::uint8_t>{}, req.label);
+    layout = measure(*source);
+    loop::ResidentLayout out{};
+    out.bytes = bytes();
+    static_assert(sizeof(layout) <= sizeof(out.metadata));
+    std::memcpy(out.metadata.data(), &layout, sizeof layout);
+    return out;
+  };
+  req.write = [&](std::span<std::byte> dst) {
+    if (!source || dst.size() != bytes()) throw std::invalid_argument(req.label + ": invalid destination");
+    write(*source, layout, dst);
+  };
+  auto answer = store.request(req);
+  if (!answer.entry) throw std::runtime_error(answer.refusal);
+  const auto& key = answer.entry->key();
+  const auto metadata = answer.entry->metadata();
+  if (key.content != hash || key.layout != req.key.layout || key.version != req.key.version ||
+      metadata.size() < sizeof layout)
+    throw std::logic_error(req.label + ": incompatible resident entry");
+  std::memcpy(&layout, metadata.data(), sizeof layout);
+  return {std::move(answer.entry), layout.index_offset, layout.index_count, layout.bounds};
 }
 
 }  // namespace palladion::render::view3d
