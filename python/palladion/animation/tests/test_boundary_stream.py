@@ -13,14 +13,19 @@ the number):
 - the reads' calls are the release's: frame, item, place, updater, role and `dt` bit for bit (the
   47 are `test_schedule_golden.py`'s);
 - the stepped bake (`bake.forced`) executes that stream: every call receipted once against it
-  (`ledger.Receipts`), the same stream as the traced compile's, the private value each call leaves
-  equal to the release's (within the parity tests' tolerance) where its inputs are private, and each
-  read the bake serves bound to an executed version (`ledger.Bindings`) that is the release's own
-  last write of that animation before the call. A read whose bindings are not what the served frame
-  shows is a finding, recorded here (`FINDINGS`) and reported to C3, not served differently: M1
-  serves nothing new;
-- a dropped, duplicated or reordered event or receipt, a changed write, and a stream that drifts
-  between the recording and playback stop publication.
+  (`ledger.Receipts`), each step the builder ran by the updater object it ran, the same stream as
+  the traced compile's, the private value each step leaves equal to the release's (within the
+  parity tests' tolerance) where nothing it follows was served, and each read the bake serves bound
+  to an executed version (`ledger.Bindings`) that is the release's own last write of that animation
+  before the call and, for the served witnesses, names the value the release read. A read whose
+  bindings are not what the served frame shows is a finding, recorded here (`FINDINGS`) and
+  reported to C3, not served differently: M1 serves nothing new;
+- a dropped, duplicated or reordered event or receipt, a stream cut at its tail, a step run with
+  another updater or skipped, a changed write, a sample no receipt settled, and a stream that
+  drifts between the recording and playback (another receiver included, or no digest) stop
+  publication.
+
+The M1 review's findings are pinned at the end, each by its own scene; then shape A's pending rows.
 """
 
 from __future__ import annotations
