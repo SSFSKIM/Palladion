@@ -744,6 +744,11 @@ TEST(Session, InjectedSourceThroughTheSession) {
         builder.got.push_back(bits(std::bit_cast<double>(n)));
       }
       if (id == 10) EXPECT_NE(error.find("v1"), std::string::npos) << error;
+      if (id == 116) {
+        EXPECT_NE(error.find("track 1"), std::string::npos) << error;
+        EXPECT_NE(error.find("left limit"), std::string::npos) << error;
+        EXPECT_NE(error.find("frame 2"), std::string::npos) << error;
+      }
       if (id == 106) {
         EXPECT_NE(error.find("frame 1"), std::string::npos) << error;
         EXPECT_NE(error.find("frame 0"), std::string::npos) << error;

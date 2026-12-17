@@ -167,6 +167,10 @@ case(114, 2, proxy, 6, selector(bindings=[base(0), end(1, 0)]))  # End never col
 case(115, 2, tracker(10), "BAKE_ANIMATED_READ", selector(bindings=[
     recorded(8, 0, 1, bindings=[base(0), base(1)])]))
 
+# The timed expression consumes b at its End: before b's frame-2 cleanup.
+case(116, 2, tracker(10), "BAKE_ANIMATED_READ", selector(bindings=[end(0, 0), end(1, 1), base(8)]))
+case(117, 2, tracker(10), 6.2, selector(bindings=[end(0, 0), end(1, 0), base(8)]))
+
 if __name__ == "__main__":
     def run(variant):
         with tempfile.TemporaryDirectory() as tmp:

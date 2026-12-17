@@ -451,7 +451,8 @@ struct BuildQueries::Impl {
 
   // A binding is checked at every use of its track. 'scope' is the
   // enclosing cut, not necessarily the instant of an AD7 capture.
-  Leave producing_cut(Index t, std::int64_t scope, std::int64_t k, const Version& v) const {
+  Leave producing_cut(Index t, std::int64_t scope, const Leave& consuming, const Version& v) const {
+    const auto k = consuming.at;
     const Pair id{t, v.clip};
     Leave leave;
     if (v.kind == Kind::Capture || v.kind == Kind::Recorded) {
@@ -473,6 +474,10 @@ struct BuildQueries::Impl {
         leave = {end, start != end};
       }
     }
+    // A positive End consumes its inputs at the left limit. No pin
+    // produced later in that frame (including a zero write) exists yet.
+    if (consuming.steps && leave.at == k && !leave.steps)
+      throw Refusal{"version at frame " + std::to_string(leave.at) + " is after the consuming left limit"};
     const auto selected = require_unambiguous(t, leave);
     if (selected != (v.clip == ~0u ? kBase : id))
       throw Refusal{"the producing cut does not select its named producer"};
@@ -629,7 +634,7 @@ struct BuildQueries::Impl {
     const Version& v = it->second;
     if (v.kind == Kind::Base) return false;
     try {
-      const auto at = producing_cut(t, scope.at.at, walk.at.at, v);
+      const auto at = producing_cut(t, scope.at.at, walk.at, v);
       walk.pins.emplace(t, pin(t, v, at));
     } catch (const Refusal& error) {
       throw Refusal{"track " + std::to_string(t) + " consumed at frame " + std::to_string(walk.at.at) +
