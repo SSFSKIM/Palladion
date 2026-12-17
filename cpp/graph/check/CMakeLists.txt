@@ -96,3 +96,8 @@ endif()
 
 # The job script's choice of executors and its condition on the cpu-vulkan extra, with stand-ins (no GPU).
 add_test(NAME pld_graph_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/run_graph_check_test.sh")
+
+# Ruling (B): only the CPU evidence test reads the filter's compressed sitting.
+find_package(ZLIB REQUIRED)
+pld_graph_test(pld_graph_filter_adoption_test SOURCES filter_adoption_test.cpp DEPS pld_graph_check ZLIB::ZLIB)
+set_tests_properties(pld_graph_filter_adoption_test PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
