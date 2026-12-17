@@ -49,6 +49,7 @@ from .composition import AnimationGroup, Succession, _finish_of, _written
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import owners
+from .clock_fallback import clock_only
 from . import solve
 from .presence import PresenceMixin, _Event, _name
 from .presence import _site as _item_site
@@ -192,6 +193,15 @@ def _current(cur):
     return cur
 
 
+def default_clock_remedy(scene) -> str:
+    """The remedy of a refusal under Manim's frame clock that the exact clock serves, as the
+    scene's author can apply it: dropping the clock they chose, or choosing the exact one
+    where the play form took Manim's (`clock_fallback` names this where it cannot fall back)."""
+    if getattr(scene, "_clock_given", True):
+        return "Use the default clock: drop frame_clock=\"manim\""
+    return "Use the exact clock: give Scene(frame_clock=\"exact\")"
+
+
 class Compiler(PresenceMixin):
     def __init__(self, scene, arm=None, *, for_build: bool = False):
         from . import listpresence
@@ -221,6 +231,8 @@ class Compiler(PresenceMixin):
         self.leaf_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves whose clips write it
         self.absolute_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves of its absolute clips
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
+        self.written_by: dict[int, dict] = {}  # animation id -> {node id: node} its clips write
+        self.changes_of: dict[int, dict] = {}  # animation id -> {node id: node} its changes() named when emitted
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
@@ -669,6 +681,10 @@ class Compiler(PresenceMixin):
         self.trackers()
         if "lens" in self.__dict__:
             self.lens.check_live()
+        if self.frame_clock != "manim":
+            from . import cowrites
+
+            cowrites.warn_composed(self)
 
     # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
     @property
@@ -692,6 +708,14 @@ class Compiler(PresenceMixin):
         if self.frame_clock != "manim":
             for it in self.items:
                 if isinstance(it, Wait) and it.frozen_frame is not None:
+                    if not getattr(self.s, "_clock_given", True) and getattr(self.s, "_plays", None):
+                        # The play form chose the exact clock for what only it places, which
+                        # Manim's refuses: no clock takes both, so no clock is offered.
+                        raise ValueError(
+                            f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` takes "
+                            "effect only under Manim's frame clock, and this scene plays on the exact clock because "
+                            "it holds what only that clock places (a narration, an elastic run time, .at or .until), "
+                            "which Manim's frame clock refuses. A scene holds a frozen wait or those, not both.")
                     raise ValueError(f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` "
                                      "takes effect only under Manim's frame clock; this scene uses the default clock. "
                                      "Set `Scene(frame_clock=\"manim\")`.")
@@ -759,19 +783,19 @@ class Compiler(PresenceMixin):
         today; the next three name the form to write instead; the last names none, since the default clock
         draws a remover restored at a hand-off too (section 10's known differences, issue #2)."""
         clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
-        today = "Use the default clock to build the scene today: drop frame_clock=\"manim\"."
+        today = default_clock_remedy(self.s).replace(":", " to build the scene today:", 1) + "."
 
         def refuse(outer, inner):
-            raise NotImplementedError(
+            raise clock_only(NotImplementedError(
                 f"{type(outer).__name__} at {_line(outer)} holds the {type(inner).__name__} at {_line(inner)}: this "
-                f"build does not yet draw this nesting under {clock}. {today}")
+                f"build does not yet draw this nesting under {clock}. {today}"))
 
         def admitted(g) -> None:
             name = type(g).__name__
             if name not in self._ADMITTED_GROUPS or not type(g).__module__.startswith("palladion."):
-                raise NotImplementedError(
+                raise clock_only(NotImplementedError(
                     f"{name} at {_line(g)}: this build does not yet draw a {name} under {clock}; the groups it draws "
-                    f"there are {', '.join(self._ADMITTED_GROUPS)}. {today}")
+                    f"there are {', '.join(self._ADMITTED_GROUPS)}. {today}"))
             if not g.animations:  # before its members are read (the seventh read's finding 3)
                 raise NotImplementedError(
                     f"{name} at {_line(g)} holds no animation: this build does not draw an empty group under "
@@ -818,10 +842,10 @@ class Compiler(PresenceMixin):
                     admitted(t)
             groups = [t for t in tops if isinstance(t, AnimationGroup)]
             if len(groups) > 2:  # every pair of the four kinds is pinned (admitted_shapes.out); three are not
-                raise NotImplementedError(
+                raise clock_only(NotImplementedError(
                     f"Parallel at {_line(x)} holds {len(groups)} animation groups ("
                     + ", ".join(f"the {type(t).__name__} at {_line(t)}" for t in groups)
-                    + f"): this build draws at most two groups in one play under {clock}. {today}")
+                    + f"): this build draws at most two groups in one play under {clock}. {today}"))
 
     # The root's children (B2): the root `Sequential`'s, with every `Sequential` reached only
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
@@ -976,7 +1000,7 @@ class Compiler(PresenceMixin):
                                                               "circ")))
 
     @staticmethod
-    def _footprint(x) -> dict:
+    def _footprint(x, changes: bool = True) -> dict:
         """`node id -> node` that leaf `x` writes under the co-write rule: the family of each
         handle the class names as its receiver (`_grouped_mobjects`: the release's `mobject`,
         `TransformFromCopy`'s target), of each it puts on or takes off screen or replaces (a
@@ -984,7 +1008,8 @@ class Compiler(PresenceMixin):
         start), and the nodes its changes name. What it only reads (a source it copies, an
         argument, a path) is not in it. Empty only for a leaf with no receiver (a Wait).
         test_frame_clock.py's exported-class ratchet holds each class to what the release
-        writes."""
+        writes. `changes=False` leaves its changes uncalled (after the checks, where the
+        nodes its clips wrote stand for them)."""
         out = {}
 
         def put(hs):
@@ -1003,6 +1028,8 @@ class Compiler(PresenceMixin):
                 put([h for pair in getattr(x, hook)() for h in pair if h is not None])
             except Exception:
                 pass
+        if not changes:
+            return out
         try:
             for c in x.changes():
                 out[id(c.node)] = c.node
@@ -1010,12 +1037,48 @@ class Compiler(PresenceMixin):
             pass
         return out
 
+    def _cowrite_remedy(self, first, last) -> str:
+        """Only for a bare pair whose CE begin-copies and replacement spelling are known.
+
+        The second animation starts *after* the first has interpolated at zero.
+        Dropping the first is faithful for an ordinary scale followed by the
+        longer fade, not for Write: FadeIn has already copied a collapsed path.
+        """
+        from palladion.animation.creation import Write
+        from palladion.animation.fading import FadeIn, FadeOut
+        from palladion.animation.updaters import _UpdaterItem, _events
+        from palladion.geometry.arc import Dot
+        from palladion.mobject.animate import AnimationBuilder
+        from palladion.rate import linear, smooth
+
+        if (type(first), type(last)) not in ((AnimationBuilder, FadeOut), (Write, FadeIn)):
+            return ""
+        obj = first.mobject
+        if obj is not last.mobject or last.rate_func is not smooth or last.reverse_rate_function or last.lag_ratio:
+            return ""
+        if last.shift_vector is not None or last.point_target or type(last.scale_factor) not in (int, float) \
+                or last.scale_factor != 1 or not last.suspend_mobject_updating or not first.suspend_mobject_updating:
+            return ""
+        if any(isinstance(it, _UpdaterItem) for it in self.items) or any(_events(h) for h in self._declaring_handles()):
+            return ""
+        if type(first) is AnimationBuilder:
+            if first.rate_func is not smooth or first.lag_ratio or last.run_time < first.run_time \
+                    or len(first._calls) != 1 or first._calls[0][0] != "scale":
+                return ""
+            fact = " Manim shows the fade without the scale. Keep FadeOut alone at the play's run time."
+        else:
+            if type(obj) is not Dot or first.rate_func is not linear or first.reverse or first.reverse_rate_function:
+                return ""
+            fact = " FadeIn copies the point left by Write at its start. In Manim the dot stays collapsed and invisible."
+        return fact
+
     def _f1_cowrites(self) -> None:
         """Part 1's co-written objects (the frame-clock plan's section 10; page v6): under
         Manim's frame clock the build draws no object two leaves of one play write. Each root
         play is read on its own (never through `_f1_items`, which holds only a play's own
         leaves and lagged groups: f1_items_path.out), before any clip is written. Refused by
-        name, each with the facts and no remedy (none keeps the release's frames):
+        name, with a separate-plays remedy for direct co-writes and the release's
+        behaviour for the two pairs checked against it:
 
         - a `ChangeSpeed` anywhere in a play's tree, wrappers included (the release's frames
           for one depend on its speed profile's float rounding and its held rate's return
@@ -1035,6 +1098,7 @@ class Compiler(PresenceMixin):
           succession_turns.out's five pairs, which a table once admitted, are refused here."""
         from palladion.animation.speedmodifier import ChangeSpeed
         from palladion.mobject.animate import AnimationBuilder
+        from .cowrites import refuse
 
         clock_text = "under Manim's frame clock (Scene(frame_clock=\"manim\"))"
 
@@ -1059,54 +1123,7 @@ class Compiler(PresenceMixin):
                         f"ChangeSpeed at {_line(it)} {clock_text}: this build does not draw a ChangeSpeed under "
                         "Manim's frame clock; the release's frames for one depend on its speed profile's float "
                         "rounding and on the return type of its held animation's rate function.")
-        footprint = self._footprint
-
-        def units(x, out, chain=()) -> None:
-            """Each leaf under `x`: its footprint and the groups above it from the play down."""
-            p = played(x)
-            if isinstance(p, Parallel):  # its branches, at the level it is at
-                for c in p.items:
-                    units(c, out, chain)
-                return
-            if isinstance(p, Sequential):
-                for c in p.items:
-                    units(c, out, chain + (p,))
-                return
-            if not isinstance(p, Animation):
-                return
-            if isinstance(p, AnimationGroup):  # a Succession too
-                for m in p.animations:
-                    units(m, out, chain + (p,))
-                return
-            if isinstance(p, Wait):
-                return
-            fp = footprint(p)
-            out.append({"x": p, "fp": fp, "chain": chain})
-
-        def ancestors(n):
-            q = n.parent
-            while q is not None:
-                yield q
-                q = q.parent
-
-        def related(n, m) -> str | None:
-            """`m` against `n`: "" (the same node), "ancestor", "descendant", or None."""
-            if n is m:
-                return ""
-            if any(a is m for a in ancestors(n)):
-                return "ancestor"
-            if any(a is n for a in ancestors(m)):
-                return "descendant"
-            return None
-
-        def family(u, w):
-            """The first node both `u` and `w` write: (n, m, relation)."""
-            for n in u["fp"].values():
-                for m in w["fp"].values():
-                    r = related(n, m)
-                    if r is not None:
-                        return n, m, r
-            return None
+        units, family = self._cowrite_units, self._cowrite_family
 
         for child in roots:
             if not self._positive(child):
@@ -1121,7 +1138,7 @@ class Compiler(PresenceMixin):
                     if same:
                         h = same[0]
                         n = _name(h.node) if getattr(h, "node", None) is not None else type(h).__name__
-                        raise NotImplementedError(
+                        refuse(
                             f"AnimationBuilder at {_line(u['x'])} and AnimationBuilder at {_line(w['x'])} are two "
                             f".animate builders of {n} in {play}: {clock_text} this build does not draw them (in the "
                             "release the builders of one object share one target).")
@@ -1141,16 +1158,277 @@ class Compiler(PresenceMixin):
                     who = (f"{A} at {la} and {B} at {lb} both write {_name(n)}" if rel == "" else
                            f"{A} at {la} writes {_name(n)} and {B} at {lb} its {rel} {_name(m)}")
                     if common is not None:
-                        raise NotImplementedError(
+                        refuse(
                             f"{who}, members of the {type(common).__name__} at {_line(common)} in {play}: {clock_text} "
                             "this build does not draw an object two members of one group write.")
                     if not u["chain"] or not w["chain"]:
-                        raise NotImplementedError(
+                        pair = len(us) == 2 and not (u["chain"] or w["chain"])
+                        remedy = self._cowrite_remedy(u["x"], w["x"]) if pair else ""
+                        refuse(
                             f"{who} in {play}: {clock_text} this build does not draw an object two animations of one "
-                            "play write on one frame.")
-                    raise NotImplementedError(
+                            f"play write on one frame.{remedy} To show both animations, put them in separate plays, "
+                            "one after the other in a root Sequential. This changes the frames.")
+                    refuse(
                         f"{who} in {play}, on two of its branches: {clock_text} this build has no order between "
                         "animations on two branches of a play, so it does not draw an object both write.")
+
+    def _record_changes(self, x, changes) -> None:
+        """On the exact clock, the nodes `x.changes()` named where the compile asked it
+        (`Animation.emit`, the remapped members of `emit_leaves`), before any filtering, for
+        the nested co-write's footprint after the checks (`_cowrite_units`). A group's own
+        changes are split by the members each composes (`Change.by`, which
+        `AnimationGroup.changes` sets to its members at any depth), so each member's entry is
+        exactly the nodes its changes named, from the one call the compile made; a member
+        that names none (a morph, whose clips are its own) has an empty entry. Where that
+        attribution cannot be trusted (C3's ruling of 2026-12-17: fail safe), every member
+        has the group's whole footprint, so any overlap among them is warned: a group, at any
+        depth, whose `changes` is not `AnimationGroup.changes` (one that rebuilds its
+        changes may drop `by`), a change without `by`, or a `by` naming what is not a member
+        (a member's change borrowed from a helper group)."""
+        if self.frame_clock == "manim":
+            return
+        whole = {id(c.node): c.node for c in changes}
+        self.changes_of[id(x)] = whole
+        if not isinstance(x, AnimationGroup):
+            return
+        split: dict[int, dict] = {}
+        trusted = True
+        stack = [x]
+        while stack:  # every member the group composes, at any depth (a Succession's are its own leaves)
+            g = stack.pop()
+            trusted = trusted and type(g).changes is AnimationGroup.changes
+            for m in g._played():
+                if isinstance(m, Succession):
+                    continue
+                if isinstance(m, AnimationGroup):
+                    stack.append(m)
+                else:
+                    split[id(m)] = {}
+        members = set(split)
+        trusted = trusted and all(c.by and all(id(m) in members for m in c.by) for c in changes)
+        for c in changes if trusted else ():
+            for m in c.by:
+                split[id(m)][id(c.node)] = c.node
+        self.changes_of.update(split if trusted else {k: dict(whole) for k in split})
+
+    def _cowrite_units(self, x, out: list, chain: tuple = (), written: bool = False) -> None:
+        """Each leaf under `x` (a root child, a play): its footprint (`_footprint`) and the
+        containers above it from the play down (a Parallel's branches are at its own level).
+        `written`: after the checks, where its changes are not called again: the nodes they
+        named when the compile asked them (`changes_of`, `_record_changes`), or, for a leaf
+        whose changes the compile never asked (an `emit` of its own, as a spring's), the
+        nodes its clips wrote (`written_by`)."""
+        p = played(x)
+        if isinstance(p, Parallel):
+            for c in p.items:
+                self._cowrite_units(c, out, chain, written)
+            return
+        if isinstance(p, Sequential):
+            for c in p.items:
+                self._cowrite_units(c, out, chain + (p,), written)
+            return
+        if not isinstance(p, Animation):
+            return
+        if isinstance(p, AnimationGroup):  # a Succession too
+            for m in p.animations:
+                self._cowrite_units(m, out, chain + (p,), written)
+            return
+        if isinstance(p, Wait):
+            return
+        if written:
+            asked = self.changes_of.get(id(p))
+            fp = {**self._footprint(p, changes=False),
+                  **(asked if asked is not None else self.written_by.get(id(p), {}))}
+        else:
+            fp = self._footprint(p)
+        out.append({"x": p, "fp": fp, "chain": chain})
+
+    @staticmethod
+    def _cowrite_family(u: dict, w: dict):
+        """The first node both units write, `(n, m, relation)`: `m` against `n` is "" (the same
+        node), "ancestor" or "descendant"; None where they write no node of one family."""
+
+        def ancestors(n):
+            q = n.parent
+            while q is not None:
+                yield q
+                q = q.parent
+
+        for n in u["fp"].values():
+            for m in w["fp"].values():
+                if n is m:
+                    return n, m, ""
+                if any(a is m for a in ancestors(n)):
+                    return n, m, "ancestor"
+                if any(a is n for a in ancestors(m)):
+                    return n, m, "descendant"
+        return None
+
+    @staticmethod
+    def _whole_object_writers() -> tuple:
+        """The SDK classes whose Manim counterpart writes its whole object on every frame from
+        a copy taken at its own begin (points and style: `Transform.interpolate_mobject`,
+        `DrawBorderThenFill.interpolate_submobject`, `Rotating`'s `become`), by class identity:
+        where such a writer is listed after another of the same object in one play, Manim draws
+        it alone. A writer that changes only what it touches (`MoveAlongPath`'s `move_to`,
+        `Homotopy`'s `apply_function`, `ShowPartial`'s points) composes as here."""
+        from palladion.animation.creation import DrawBorderThenFill, Unwrite, Write
+        from palladion.animation.fading import FadeIn, FadeOut
+        from palladion.animation.growing import (GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint,
+                                                 SpinInFromNothing)
+        from palladion.animation.indication import Indicate
+        from palladion.animation.pointwise import ApplyComplexFunction, ApplyMatrix, ApplyPointwiseFunction
+        from palladion.animation.rotation import Rotate, Rotating
+        from palladion.animation.transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter, Swap
+        from palladion.mobject.animate import AnimationBuilder
+        from palladion.morph.fade import FadeTransform, FadeTransformPieces
+        from palladion.morph.kin import ClockwiseTransform, CounterclockwiseTransform, TransformFromCopy
+        from palladion.morph.transform import ReplacementTransform, Transform
+
+        return (
+            Transform, ReplacementTransform, TransformFromCopy, ClockwiseTransform,  # Manim: Transform
+            CounterclockwiseTransform, FadeTransform, FadeTransformPieces,  # FadeTransform(Transform)
+            ScaleInPlace, ShrinkToCenter, FadeToColor, CyclicReplace, Swap,  # Transform subclasses
+            ApplyMatrix, ApplyPointwiseFunction, ApplyComplexFunction,  # ApplyMethod(Transform)
+            Rotate,  # Rotate(Transform)
+            Rotating,  # Rotating: `become(starting_mobject)` every frame
+            Indicate,  # Indicate(Transform)
+            FadeIn, FadeOut,  # _Fade(Transform)
+            GrowFromPoint, GrowFromCenter, GrowFromEdge, GrowArrow, SpinInFromNothing,  # GrowFromPoint(Transform)
+            AnimationBuilder,  # `.animate`: _MethodAnimation(MoveToTarget(Transform))
+            DrawBorderThenFill, Write, Unwrite,  # DrawBorderThenFill
+        )
+
+    def _nested_cowrites(self, skip=frozenset()) -> list:
+        """The nested co-write on the exact clock (C3's rulings of 2026-12-17; AD18's named
+        difference, PLAY_COWRITE_COMPOSED): two leaves of one play whose spans overlap and that
+        write one family, one of them at least inside a group or a branch of the play, are named
+        at the play, once a play, as `(play, message)`; the scene builds (`cowrites.warn_composed`
+        warns; Manim's frame clock refuses through `_f1_cowrites`). `skip`: the ids of plays
+        already warned on. In the release each
+        whole-object writer (`_whole_object_writers`) writes its object on every frame from the
+        copy taken at its begin, so where one is listed after another writer of the same object
+        and the two overlap it is drawn alone (`_f1_cowrites`' facts); this build
+        draws the two together, property by property, so the frames differ (S03_Triples'
+        LaggedStart of `.animate.set_fill` beside a FadeIn of the cells: the release keeps the
+        fill at 0, this build fills them). Two leaves that are siblings in one container
+        (the play's own level included) are the flat form, which this does not read: its
+        proofs and its texts serve them. Spans are the play's authored lengths from its start
+        (`_play_spans`); where one is not fixed, two leaves overlap unless the timeline's
+        structure orders them (`_before`). The remedy plays the two branches of their nearest
+        common container one after the other, which builds and changes the picture: no frame
+        draws both, and the container is longer."""
+        found: list = []
+        for child in self._root_children()[0]:
+            if not self._positive(child) or id(played(child)) in skip:
+                continue
+            us: list = []
+            self._cowrite_units(child, us, written=True)
+            if len(us) < 2:
+                continue
+            spans = self._play_spans(child)
+
+            def span(x):
+                got = spans.get(id(x))
+                return got if got is not None and None not in got else None
+
+            reach: dict = {}  # node id -> the units writing it or a node under it (a pair shares one)
+            for k, u in enumerate(us):
+                for n in u["fp"].values():
+                    q = n
+                    while q is not None and q is not self.core.root:
+                        reach.setdefault(id(q), set()).add(k)
+                        q = q.parent
+            pairs = sorted({(min(j, k), max(j, k)) for k, w in enumerate(us) for n in w["fp"].values()
+                            for j in reach.get(id(n), ()) if j != k})
+            whole = self._whole_object_writers()
+            for i, j in pairs:
+                u, w = us[i], us[j]  # `w` the later-listed: Manim interpolates a play's animations in order
+                if u["chain"] == w["chain"]:
+                    continue  # siblings of one container: the flat form's (`cowrites._difference`)
+                if type(w["x"]) not in whole:
+                    continue  # it changes only what it touches: Manim composes the two, as here
+                hit = self._cowrite_family(u, w)
+                if hit is None:
+                    continue
+                a, b = span(u["x"]), span(w["x"])
+                if a is not None and b is not None:
+                    if min(a[1], b[1]) <= max(a[0], b[0]):
+                        continue
+                elif self._before(u["x"], w["x"]) or self._before(w["x"], u["x"]):
+                    continue
+                found.append((played(child), self._nested_cowrite_text(child, u, w, hit, a, b)))
+                break  # one warning a play
+        return found
+
+    def _play_spans(self, child) -> dict:
+        """`id(item) -> (start, end)` in seconds from the play's start for every item of root
+        child `child` whose span its authored lengths fix: a Parallel's children together, a
+        Sequential's in turn, a group's members at its own timings (`AnimationGroup.timings`,
+        Manim's `build_animations_with_timings`), scaled where its run time was given;
+        `(None, None)` from an elastic length or an anchor (`at`, `until`) on."""
+        out: dict = {}
+
+        def walk(x, t, k: float = 1.0):
+            p = played(x)
+            if t is not None and (p._at is not None or p._until is not None):
+                t = None
+            if isinstance(p, Parallel):
+                ends = [walk(c, t) for c in p.items]
+                end = None if t is None or None in ends else max(ends, default=t)
+            elif isinstance(p, Sequential):
+                end = t
+                for c in p.items:
+                    end = walk(c, end)
+            elif isinstance(p, AnimationGroup):
+                rt = self._run_time(p)
+                inner = k * rt / float(p.max_end_time) if rt is not None and p.max_end_time else None
+                for a, (s, _) in zip(p.animations, p.timings):
+                    walk(a, None if t is None or inner is None else t + float(s) * inner, inner or 1.0)
+                end = None if t is None or rt is None else t + rt * k
+            elif isinstance(p, Animation):
+                rt = self._run_time(p)
+                end = None if t is None or rt is None else t + rt * k
+            else:
+                end = t
+            out[id(p)] = (t, end)
+            return end
+
+        walk(child, 0.0)
+        return out
+
+    def _nested_cowrite_text(self, child, u: dict, w: dict, hit, a, b) -> str:
+        from palladion.mobject.animate import AnimationBuilder
+
+        def written(x) -> str:  # as the author wrote it
+            return ".animate" if isinstance(x, AnimationBuilder) else type(x).__name__
+
+        n, m, rel = hit
+        A, B = written(u["x"]), written(w["x"])
+        la, lb = _line(u["x"]), _line(w["x"])
+        who = (f"{A} at {la} and {B} at {lb} both write {_name(n)}" if rel == "" else
+               f"{A} at {la} writes {_name(n)} and {B} at {lb} its {rel} {_name(m)}")
+        when = (f" (from {max(a[0], b[0]):.4g} s to {min(a[1], b[1]):.4g} s of it)"
+                if a is not None and b is not None else "")
+        common, k = None, 0  # the nearest container holding both, and the depth below it
+        while k < min(len(u["chain"]), len(w["chain"])) and u["chain"][k] is w["chain"][k]:
+            common, k = u["chain"][k], k + 1
+        holder = played(child) if common is None else common
+        bu = u["chain"][k] if k < len(u["chain"]) else u["x"]
+        bw = w["chain"][k] if k < len(w["chain"]) else w["x"]
+        how = "Succession" if isinstance(holder, AnimationGroup) else "Sequential"
+        place = (f"the {type(holder).__name__} at {_line(holder)}" if holder is not played(child)
+                 else f"the play at {_line(child)}")
+        X, Y = written(bu), written(bw)
+
+        def code(x, name) -> str:
+            return "x.animate…" if name == ".animate" else f"{name}(...)"
+
+        return (f"{who} at once in the play at {_line(child)}{when}. Manim draws only the later-listed {B} there, "
+                "its whole object from the copy it takes at its own start; this build draws the two together. To "
+                f"draw each in turn, put the {X} at {_line(bu)} and the {Y} at {_line(bw)} one after the other: "
+                f"{how}({code(bu, X)}, {code(bw, Y)}) in place of the two, in {place}. This changes the picture: no "
+                f"frame draws the two at once, and {place} gets longer.")
 
     def _f1_counts(self) -> None:
         """The option's frame-count property (C3's rulings of 2026-12-12): under Manim's frame
@@ -1404,10 +1682,11 @@ class Compiler(PresenceMixin):
         """The guard's refusal (section 4's message): what differs, the lengths, what Manim
         does, and the one remedy (`_short_remedy`)."""
         name, R = type(a).__name__, self._run_time(child)
-        raise NotImplementedError(
-            f"{name} at {_line(a)} under Manim's frame clock (Scene(frame_clock=\"manim\")): {differs}. "
-            f"{name} lasts {self._run_time(a)!r} s and its play {R!r} s ({self.frames(child)} frames); {manim}. "
-            + self._short_remedy(a, child, at_end))
+        facts = (f"{name} at {_line(a)} under Manim's frame clock (Scene(frame_clock=\"manim\")): {differs}. "
+                 f"{name} lasts {self._run_time(a)!r} s and its play {R!r} s ({self.frames(child)} frames); {manim}.")
+        e = NotImplementedError(facts + " " + self._short_remedy(a, child, at_end))
+        e.facts = facts  # where its remedy begins: the play form's fallback states the facts alone
+        raise e
 
     def _short_remedy(self, a, child, at_end: bool) -> str:
         """The guard's one remedy, its text in this one place. A leaf or a group: the play's
@@ -1788,7 +2067,7 @@ class Compiler(PresenceMixin):
             k = max(j, k + 1)
         folded = {m for r in runs for m in r}
         tokens = [self._new_run() for _ in runs]  # a run's name for the whole compile
-        default_clock = "Use the default clock: drop frame_clock=\"manim\""
+        default_clock = default_clock_remedy(self.s)
 
         def window(k, a) -> str:  # the facts of a member whose window under Manim's clock is not its own
             return (f"under Manim's frame clock (Scene(frame_clock=\"manim\")) its window, frames {bounds[k]} to "
@@ -1824,9 +2103,9 @@ class Compiler(PresenceMixin):
             if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._branches()):
                 if not own:
                     if manim:
-                        raise NotImplementedError(
+                        raise clock_only(NotImplementedError(
                             f"{name}: its member {k + 1} ({type(a).__name__}) is a group with intervals of its own, "
-                            f"and {window(k, a)}, so its intervals cannot be placed there. {default_clock}.")
+                            f"and {window(k, a)}, so its intervals cannot be placed there. {default_clock}."))
                     raise NotImplementedError(_sampled_group(g, k, a, exact, f, bounds[k], bounds[k + 1]))
                 if manim:  # its own clock: the window is its run time, from a frame
                     self.__dict__.setdefault("_succession_ctx", {})[id(a)] = ("own", frames)
@@ -1834,8 +2113,9 @@ class Compiler(PresenceMixin):
                 continue
             if not own and (not a._groupable() or a._writes_own_clips()):
                 if manim:
-                    raise TypeError(f"{type(a).__name__} in {name}: {window(k, a)}, and its motion is not a value of "
-                                    f"its progress, so the group's clock cannot be applied to it. {default_clock}.")
+                    raise clock_only(TypeError(
+                        f"{type(a).__name__} in {name}: {window(k, a)}, and its motion is not a value of its "
+                        f"progress, so the group's clock cannot be applied to it. {default_clock}."))
                 members_text = ", ".join(_written(m) for m in members)
                 raise SuccessionClockRefused(
                     "MANIM_FORM_UNSUPPORTED",
@@ -1935,12 +2215,12 @@ class Compiler(PresenceMixin):
             for a, _, _ in found:  # one inside a nested group: the release divides twice to reach it
                 if id(played(a)) not in placed:
                     inner = self.places[id(played(a))].parent
-                    raise NotImplementedError(
+                    raise clock_only(NotImplementedError(
                         f"{type(a).__name__} at {_line(a)} is inside the {type(inner).__name__} at {_line(inner)}, a "
                         f"member of the {type(g).__name__} at {_line(g)}: under Manim's frame clock "
                         "(Scene(frame_clock=\"manim\")) the release reaches it through the outer group's time over the "
                         "inner group's window and then the inner group's own time, two divisions this build does not "
-                        "place. Use the default clock: drop frame_clock=\"manim\".")
+                        f"place. {default_clock_remedy(self.s)}."))
 
             def frame_at(x) -> int:  # the first frame at which the group's time, k · T / R · total, reaches x
                 if not M or (N * T_) / Rf * Mf < float(x):
@@ -3310,6 +3590,8 @@ class Compiler(PresenceMixin):
         if not additive:
             self.absolute_writers.setdefault((id(node), prop), []).append(self.current)
         self.authors.setdefault((id(node), prop), []).extend(by or (self.current,))
+        for a in by or (self.current,):
+            self.written_by.setdefault(id(a), {})[id(node)] = node
         if prop in ("angle", "rotation"):
             self.turners.setdefault(id(node), []).append(self.current)
         if prop == "rotation" and not planar:  # a writer not known to stay about OUT may tilt it
@@ -3608,6 +3890,8 @@ class Compiler(PresenceMixin):
             self.current = a
             a.emit(self, iv)
         changes = {id(a): a.changes() for *_, a, _ in self.remapped}  # each member asked once
+        for *_, a, _ in self.remapped:
+            self._record_changes(a, changes[id(a)])
         runs: dict[int, tuple] = {}
         for g, k, span, a, iv in self.remapped:
             if id(a) in self.fold_of:
