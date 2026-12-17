@@ -1227,6 +1227,22 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     std::unique_ptr<gpu::ReadbackHold> held;
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
+      // Trial only: emulate a lowering with a terminal, non-carried
+      // pick. The view's opening ID texture is still eligible for carry.
+      // Change the declaration BEFORE recording and retry analysis.
+      if (hold_pick) {
+        auto& unit = inst.instance->units.front();
+        for (U i = 0; i < unit.slots.size(); ++i) {
+          const auto& site = unit.slots[i];
+          if (site.role != SlotSite::Role::Product || !ctx.plan->products[site.index].root) continue;
+          auto& slot = unit.graph.slots[i];
+          ASSERT_FALSE(slot.carried);
+          ASSERT_EQ(ctx.plan->products[site.index].form, regions::kPicking);
+          ASSERT_EQ(slot.memory, gpu::Memory::Readback);
+          slot.kept = false;
+        }
+        ASSERT_EQ(check_unit(unit, cls), "");
+      }
       const auto& instance = *inst.instance;
       const auto& u = instance.units.front();
       const U prefix = replay && !restart ? failed_step : 0;
@@ -1297,13 +1313,13 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
               if (slot.index == *view_ids) {
                 ++read;
                 EXPECT_EQ(use.access, gpu::Access::Read);
-                EXPECT_EQ(u.graph.slots[use.slot].carried, failed_step == 1);
+                EXPECT_EQ(u.graph.slots[use.slot].carried, failed_step == 1 || (hold_pick && failed_step > 0));
               }
               if (slot.index == *pick && use.access != gpu::Access::Read) ++written;
             }
           }
-          EXPECT_EQ(carried_pick, U(failed_step >= 2));
-          EXPECT_EQ(read > 0, failed_step < 2);
+          EXPECT_EQ(carried_pick, U(!hold_pick && failed_step >= 2));
+          EXPECT_EQ(read > 0, hold_pick || failed_step < 2);
           EXPECT_EQ(written, read);
         }
       } else {
