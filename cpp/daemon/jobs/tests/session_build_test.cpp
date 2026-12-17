@@ -644,8 +644,20 @@ Bytes direct_world(std::string_view variant) {
   s.tween(child, P::Scale, later, et::constant({1, 1, 1}), et::constant({2, 2, 2}));
   if (variant.starts_with("warp")) {
     // Track 3 captures the child's frame before the marked translation.
-    // Track 4 is on an ordinary square trimmed by track 5 after the warp.
-    const auto trimmed = s.path(0, et::unit_square());
+    // Track 5 trims track 4's warp. Only the expression path also takes
+    // the trim as an input to the points captured at the warp's start.
+    const auto trimmed = [&] {
+      if (variant != "warp-expr") return s.path(0, et::unit_square());
+      const auto y = s.b.read(std::uint32_t(s.pkg->composition->reads.size()));
+      const auto node = s.expr_path(0, et::path_verbs({S::PathVerb::MoveTo, S::PathVerb::LineTo}),
+                                    {s.b.constant(0), y, s.b.constant(1), y});
+      auto r = std::make_unique<S::ReadT>();
+      r->node = node;
+      r->property = P::TrimEnd;
+      s.pkg->composition->reads.push_back(std::move(r));
+      s.base(node, P::TrimEnd, et::constant({0.75}));
+      return node;
+    }();
     for (auto node : {child, trimmed}) {
       S::WarpClipT warp;
       warp.map = std::make_unique<S::ExprRefT>();
@@ -781,6 +793,9 @@ TEST(Session, InjectedSourceThroughTheSession) {
         EXPECT_NE(error.find("track 1"), std::string::npos) << error;
         EXPECT_NE(error.find("left limit"), std::string::npos) << error;
         EXPECT_NE(error.find("frame 2"), std::string::npos) << error;
+      }
+      if (id == 119) {
+        EXPECT_NE(error.find("track 5 consumed at frame 0 of the cut at frame 1"), std::string::npos) << error;
       }
       if (id == 106) {
         EXPECT_NE(error.find("frame 1"), std::string::npos) << error;

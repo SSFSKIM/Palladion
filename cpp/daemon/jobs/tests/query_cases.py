@@ -224,3 +224,9 @@ if __name__ == "__main__":
         case(2, 1, trimmed, 2, state="shown")
         case(2, 1, trimmed, 2, selector(bindings=[base(4), sample(5, 0, 1)]))
         run(variant)
+    # For the expression path y = TrimEnd, the warp captures the pre-start
+    # value 3/4 at frame 0. The frame-1 sample is too late for those points.
+    line = read_record(3, C.PointsBox, 0, 4)
+    case(119, 1, line, 2.75, selector(bindings=[base(4), base(5)]))
+    case(119, 1, line, "BAKE_ANIMATED_READ", selector(bindings=[base(4), sample(5, 0, 1)]))
+    run("warp-expr")
