@@ -19,6 +19,70 @@ hook, not a variable-size gather in a constant-work callback. The
 whole physical chunk remains charged until the last hold drops. Use
 bytes only after the final verdict (gpu.h:1218–1239); copying selected
 IDs after that can shorten hold lifetime, not shrink that hold.
+This describes intended use, not verified graph/hold compatibility.
+
+## What to take forward
+
+**For legacy, try a single exact hull first when positions cluster.**
+Keep the existing tiny destination separate. Price splitting against
+that hull including clear, not just against a full plane. For a sparse
+but widely scattered request, compare direct gather without a sort.
+Keep dense as a serious competitor when much of the plane is requested.
+For C12 compare against direct CPU lookup on the accepted root, not
+against adding the legacy readback. No host-specific crossover or
+default is established here.
+
+Private code `6977503c3`, run with only the accompanying prose added
+at `ba7ab27c7`. [Raw counters](2026-12-17-pick-readback.txt). First
+attempt at `a6822d31b` passed the partition controls then hit a harness
+assertion: a negative case reused the previous invocation's counter
+as a destination offset. The corrected run uses a local cursor, resets
+per-call counters, retains the readback and explicitly retests that case.
+15,360 partition checks passed against a separate dynamic program
+(all nonempty subsets of ten indices, each cap up to unique count,
+three penalties, duplicate and rotated input). All 28 case/cap pairs
+matched direct indexing in each applicable arm. Grid proved 14,
+declined 14; 16 warm calls and all failure controls passed.
+
+Cold copied bytes, λ=0. K is a command cap, not a device measurement.
+Each multi-span entry **also clears** the same number of bytes. Direct
+adds an index upload of copied bytes + 4, a dispatch and a compact
+device buffer. All rows except the last two use a 1920×1080 plane.
+
+| request | stock | spans | copies | direct |
+|---|---:|---:|---:|---:|
+| 9 consecutive, K=8 | 8,294,400 | 36 | 1 | 36 |
+| 257 consecutive, K=256 | 8,294,400 | 1,028 | 1 | 1,028 |
+| 9 worst spaced, K=8 | 8,294,400 | 1,036,828 | 8 | 36 |
+| 257 worst spaced, K=256 | 8,294,400 | 33,420 | 256 | 1,028 |
+| 4,096 entries, three distinct, either | 8,294,400 | 12 | 3 | 16,384 |
+| 96×64 box, K=8 | 8,294,400 | 433,152 | 8 | 24,576 |
+| same box, K=256 | 8,294,400 | 24,576 | 64 | 24,576 |
+| random 4,096, K=8 | 8,294,400 | 8,183,040 | 8 | 16,384 |
+| same random, K=256 | 8,294,400 | 6,339,012 | 256 | 16,384 |
+| reverse stride 17 on 331×197, K=8 | 260,828 | 260,336 | 8 | 15,344 |
+| same stride, K=256 | 260,828 | 244,464 | 256 | 15,344 |
+
+* Input order matters to CPU work even for identical pixels. The
+  ordered box needed no sort. Shuffled, it cost 96,033 comparisons
+  and another 24,576 B of ordinal scratch. Grid required just 20 B
+  of upload for the ordered box and the reverse sweep but declined
+  the shuffle. The regular nearly full case on 331×197 is a warning:
+  252,412 B back + 252,416 B direct upload exceeds dense, even before
+  device work. Grid proves this pattern too, but saves only 8,416 B
+  of readback at the cost of 493 groups and 63,133 discovery visits.
+* Unique gather cut 4,096 repetitions of three points to 16 B up and
+  12 B back, paying 40,394 comparisons and 32,772 B CPU scratch. On
+  the random input it saved only 8 B each way over direct for 58,851
+  comparisons. These are individual experiments; selecting an arm
+  after first sorting or probing a pattern must charge that work too.
+* Retention can erase a win. After the random K=8 batch, nine adjacent
+  points copied 36 B but cleared and mapped **8,183,040 B** on a
+  grow-only span destination. Replacing buffers above twice the need
+  reduced this to a 36 B map, no clear, but cost two more allocations
+  over random → nine → four → random. Four points still mapped the
+  separate 32 B stock buffer. Held bytes count both destinations,
+  not allocator granularity, pending frees or the input plane.
 
 ## What actually crosses
 
@@ -129,8 +193,8 @@ a fitted crossover or an automatic policy.
 [Code](../../../cpp/media/tests/delivery/pick.inc) with
 [runner](../../../cpp/media/tests/delivery/probe.sh) `--pick` under
 the private serial CPU constraints. Input indices (8n B), original ID
-plane and output vector (4n B) are common; neither a full CPU image
-nor RGB is read. At least n range tests before any submission. On
+plane and output vector (4n B) are common; no RGB crosses. At least
+n range tests before any submission. On
 spans and unique also check both monotonic directions on n−1 pairs.
 `visits` counts planning and replay index visits beyond validation,
 not all memory accesses (grid step comparisons use two indices).

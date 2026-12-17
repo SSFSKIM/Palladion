@@ -17,6 +17,10 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
+* **Entity readback.** [Pick batches](../../../../docs/doperpowers/ledgers/2026-12-17-pick-readback.md)
+  compare legacy copy spans against compact gathers and dense readback.
+  The standalone C++ model is not a C12 transfer saving: its ID root
+  already uses readback memory.
 * **Review sheets.** [Bounded PNG assembly](../../../../docs/doperpowers/ledgers/2026-12-17-sheet-file.md)
   compares the stock encoder against cell bundles, scatter writes and
   verified old-cell pulls. The single-TU C++ probe uses synthetic RGB,
