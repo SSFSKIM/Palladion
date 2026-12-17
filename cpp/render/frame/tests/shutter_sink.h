@@ -53,7 +53,7 @@ void add(Registry& r, gpu::DeviceClass cls, bool video) {
 void covered(const Instance& in, const Plan& plan, bool video, bool cache, bool bounded) {
   const auto& u = in.units.at(0);
   std::array<uint64_t, 2> rows{};
-  std::array<unsigned, 2> roots{};
+  std::array<unsigned, 2> chunks{};
   unsigned ready = 0;
   for (unsigned i = 0; i < u.passes.size(); ++i) {
     const auto& pass = u.passes[i];
@@ -96,19 +96,19 @@ void covered(const Instance& in, const Plan& plan, bool video, bool cache, bool 
     ASSERT_TRUE(pass.estimated);
     if (bounded) ASSERT_LE(pass.estimate_ps, 8'000'000'000ull);
     rows[pair] = hi;
-    ++roots[pair];
+    ++chunks[pair];
   }
   ASSERT_EQ(rows[0], !video || cache ? 2160u : 0u);
   ASSERT_EQ(rows[1], video ? 2160u : 0u);
-  ASSERT_EQ(roots[0], (!video || cache) ? (bounded ? 2u : 1u) : 0u);
-  ASSERT_EQ(roots[1], video ? (bounded ? 2u : 1u) : 0u);
+  ASSERT_EQ(chunks[0], (!video || cache) ? (bounded ? 2u : 1u) : 0u);
+  ASSERT_EQ(chunks[1], video ? (bounded ? 2u : 1u) : 0u);
 }
 
 void placement(InstanceContext c, const scene::FrameDescription& desc, bool screen, bool scene,
                bool video, bool cache, bool ids) {
   const auto& reg = *c.registry;
   auto& d = *c.device;
-  const auto built = build_today(desc, reg, {{video ? OutputKind::Nv12 : OutputKind::Rgba8}, cache, ids});
+  const auto built = build_today(desc, reg, {{video ? OutputKind::Nv12 : OutputKind::Rgba8}, cache && video, ids});
   ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
   c.graph = &*built.graph;
   const auto canon = canonical(*c.graph);
@@ -116,6 +116,19 @@ void placement(InstanceContext c, const scene::FrameDescription& desc, bool scre
   const auto plan = graph::lower(canon.shape, *c.preset, reg);
   ASSERT_TRUE(plan.plan) << plan.error;
   c.plan = plan.plan.get();
+  const auto& roots = c.plan->roots;
+  ASSERT_EQ(roots.size(), 1u + unsigned(cache) + unsigned(ids));
+  const auto output = std::ranges::find(roots, RootKind::Output, &Root::kind);
+  ASSERT_NE(output, roots.end());
+  ASSERT_EQ(c.plan->nodes.at(output->node).shape.kind, output_kind_id(video ? OutputKind::Nv12 : OutputKind::Rgba8));
+  const auto write = std::ranges::find(roots, RootKind::CacheWrite, &Root::kind);
+  if (cache) {
+    ASSERT_NE(write, roots.end());
+    ASSERT_EQ(c.plan->nodes.at(write->node).shape.kind, output_kind_id(OutputKind::Rgba8));
+    ASSERT_EQ(output->node == write->node, !video);
+  }
+  ASSERT_EQ(std::ranges::count(roots, Root{RootKind::Ids, c.plan->picture}), int(ids));
+  ASSERT_EQ(c.plan->nodes.at(c.plan->picture).ids.has_value(), ids);
   LocalResolver resolver(d, d.derivedBudget());
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   c.resolver = &resolver;
