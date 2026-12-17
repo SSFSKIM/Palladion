@@ -69,8 +69,9 @@ TEST(ShutterSeam, DISABLED_TraceCharge) {
       ink.kind = "engine.overlay2d";
       ink.forms = {rg::kOverlay, kIds, {}};
       ink.classes = {cls};
-      ink.exec.plan = [](std::span<const NodeShape> shape, const PlanContext&) {
+      ink.exec.plan = [cycle_ink](std::span<const NodeShape> shape, const PlanContext&) {
         Fragment part;
+        part.recyclable = cycle_ink;
         part.slots = {{"words", gpu::SlotKind::Bytes, gpu::Memory::Stream},
                       {"paints", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
         PassTemplate pass;
