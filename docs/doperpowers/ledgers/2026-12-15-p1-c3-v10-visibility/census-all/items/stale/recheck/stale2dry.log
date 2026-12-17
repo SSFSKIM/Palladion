@@ -1,0 +1,29 @@
+2026-12-17T01:32:39Z stale2-dry start, load 3.04
+admit-stale2.py 9bc04149d2986ad3f06d17ba9e292c74f9c3757dad00077112312b6e58f086d9
+2026-12-17T01:32:39Z dry: stale2_dry.py under admit-stale2.py, exit 0
+2026-12-17T01:32:40Z dry: stale2_dry.py under admit-census.py, exit 0
+dry: stale2_dry.py admit lines with and without the probe: 3 3 identical (ids normalised): True differing fields: []
+dry: ArgWriter error None plays 2 probed 1 rows 1 begin_new 0 errors {}
+    stale2_dry.py:13 FadeIn Dot never added stale px 704.72 paint False
+dry: CapturedWriter error None plays 2 probed 1 rows 1 begin_new 0 errors {}
+    stale2_dry.py:22 FadeIn Arrow never added stale px 155.25 paint True
+dry: OnListArg error None plays 2 probed 1 rows 1 begin_new 0 errors {}
+    stale2_dry.py:32 Indicate Dot on fresh px 0.0 paint False
+dry: stale2 ArgWriter error None errors {}
+    stale2_dry.py:13 FadeIn Dot never added writers ['argument'] drawn px first/last/after 0.0 0.0 0.0 judged at last corrected stale False
+dry: stale2 CapturedWriter error None errors {}
+    stale2_dry.py:22 FadeIn Arrow never added writers ['captured'] drawn px first/last/after 155.25 155.25 0.0 judged at last corrected stale True
+dry: stale2 OnListArg error None errors {}
+    stale2_dry.py:32 Indicate Dot on writers ['none'] drawn px first/last/after 0.0 0.0 0.0 judged at last corrected stale False
+2026-12-17T01:32:41Z dry: v11_offscreen_classes.py under admit-stale2.py, exit 0
+2026-12-17T01:32:42Z dry: v11_offscreen_classes.py under admit-census.py, exit 0
+dry: v11_offscreen_classes.py admit lines with and without the probe: 2 2 identical (ids normalised): True differing fields: []
+dry: Row error None plays 3 probed 1 rows 1 begin_new 0 errors {}
+    v11_offscreen_classes.py:45 Create ParametricFunction never added stale px 1240.31 paint False
+dry: Grow error None plays 3 probed 1 rows 1 begin_new 0 errors {}
+    v11_offscreen_classes.py:63 GrowArrow Arrow never added stale px 155.25 paint False
+dry: stale2 Row error None errors {}
+    v11_offscreen_classes.py:45 Create ParametricFunction never added writers ['captured'] drawn px first/last/after 2040.29 1253.45 0.0 judged at last corrected stale True
+dry: stale2 Grow error None errors {}
+    v11_offscreen_classes.py:63 GrowArrow Arrow never added writers ['captured'] drawn px first/last/after 306.45 155.77 0.0 judged at last corrected stale True
+2026-12-17T01:32:42Z stale2-dry end
