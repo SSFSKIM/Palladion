@@ -159,3 +159,49 @@ fourth slot. If the available bytes truly force a lower cap, protecting
 incumbents salvages much of the periodic case at a measurable cost to
 nearby reuse. Price that on real packets before picking a policy.
 No wall-clock, allocator or actual memory saving is claimed here.
+
+## Transport alternatives
+
+`cac78ff72:cpp/media/tests/sparse/{lag,packet_bank}.{c,h}` retains
+the original API and its defaults. Two independent additions:
+
+* Call `pq_lag_direct` once after creation, before sending pictures,
+  to join each sparse result into a new refcounted packet and move
+  that reference into the ring. The control joins into a reusable bank
+  allocation, releases the target, then allocates a new packet and
+  copies the entire result a second time. The new destination must be
+  independent even for an apparently unshared seed: old slices remain
+  inputs until the join finishes. At maximum distance the target is
+  the source. A newer clean alias of that very storage may also exist.
+* Optional `pq_lag_retire(job,first,mask,&live)` after the last
+  packet of a cut; first is the cut's initial position, bit d−1 refers
+  to the part d cuts **before first**, not before the next opening.
+  Use zero for observation without retirement. Check the slot's
+  absolute origin before dropping: the oldest set normally contains
+  new packets now. On a short tail it can contain both generations.
+  A future request for a dropped source aborts the candidate; the
+  producer, not the codec, must establish eligibility. Keep an archival
+  edit book or another consumer's lease separately.
+
+The `--retire` factorial control uses 225 slices, 46 slots and four
+sets, with one all-dense reference per layout. All arms use the same
+35-position schedule: A, clean alias B of A, 25 changes against A,
+17 against that result, 46 against A in its oldest slot, then five
+clean pictures from B, also in its oldest slot. The retirement arm
+releases the 25-change set after its last use, the 17-change set on
+the next cut, then all predecessors at the tail. Set the expired d=4
+bit on both final cuts. This is a deliberately supplied lifetime
+plan, not a measured hint trace. Compare with the independently
+generated full-grid raw pattern, closed packet sequence and dual
+decode checks. Include a premature retirement call and a structurally
+valid but destructive mask that a later request must reject.
+
+`workspace_peak` measures distinct ring AVBufferRef sizes plus the
+bank's retained assembly capacity and any additional direct packet
+while both old and new are live. It counts the state before replacing
+the old packet as well as after. It does not include allocator growth
+overlap within realloc, codec-internal buffers, grouped encoder
+packets, raw staging, output clusters, mux references or verification.
+The driver independently reconstructs the peak with the pinned 64
+padding bytes per directly allocated packet. Retention stats are
+after the cut, not a substitute for the overlap peak.
