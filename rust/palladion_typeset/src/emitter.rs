@@ -115,6 +115,10 @@ const ALIGN_STRUT: &str = "pldnstrut()";
 /// amsmath's `cases` is an `array` with `\arraystretch` 1.2: struts 1.2 times the above,
 /// and rows abut (Typst's gap is set to zero).
 const CASES_STRUT: &str = "pldnarraystrut()";
+/// The depths of the struts of an array row (`\@arstrut`, 0.3 of the 12pt baselineskip)
+/// and of a `cases` row (\arraystretch 1.2), in em.
+const ARRAY_STRUT_DEPTH: f64 = 0.36;
+const CASES_STRUT_DEPTH: f64 = 0.432;
 /// Between column pairs of `aligned` (`\minalignsep`) and between the columns of `cases`
 /// (`@{\quad}`).
 const COLUMN_SEP: &str = "&#h(1em) ";
@@ -246,6 +250,13 @@ impl Converter {
     ) -> Result<(), ConvertError> {
         use LatexSyntaxKind::*;
 
+        // read as a command's value (a kern's length, a row's `[skip]`; texspace): written
+        // by the command, not as text. A run of text the value ends inside goes on, its
+        // words cut where the value ends.
+        let range = elem.text_range();
+        if self.tex.consumed_at(range.start().into()).is_some_and(|end| u32::from(range.end()) <= end) {
+            return Ok(());
+        }
         match elem.kind() {
             TokenWhiteSpace => {}
             // TeX skips the end of a line after a control word, and the next line's
@@ -292,7 +303,13 @@ impl Converter {
                 write!(f, "#h({w:.6}em) ")?;
             }
             if let Some(w) = self.tex.space.get(&ext_key).copied() {
-                if matches!(elem.kind(), ItemCmd | TokenCommandSym | TokenTilde) {
+                // the space itself, not a command whose first argument starts with it (an
+                // infix `\over` holds what precedes it: `{\, 0 \over 0}`)
+                let own = match &elem {
+                    rowan::NodeOrToken::Node(n) => !n.children().any(|c| c.kind() == ClauseArgument),
+                    rowan::NodeOrToken::Token(_) => true,
+                };
+                if own && matches!(elem.kind(), ItemCmd | TokenCommandSym | TokenTilde) {
                     write!(f, "#h({:.6}em) ", w)?;
                     return Ok(());
                 }
@@ -332,7 +349,14 @@ impl Converter {
                     let text = elem.as_token().unwrap().text().to_string();
                     let base: u32 = elem.text_range().start().into();
                     for (off, prev) in text.char_indices() {
+                        if self.tex.consumed_at(base + off as u32).is_some() {
+                            continue;
+                        }
                         let cls = self.tex.class.get(&(base + off as u32)).copied();
+                        let rel = self.tex.script_rel.contains(&(base + off as u32));
+                        if rel {
+                            f.write_str("scripts(")?;
+                        }
                         if let Some(c) = cls {
                             write!(f, "class(\"{}\", ", c)?;
                         }
@@ -344,13 +368,20 @@ impl Converter {
                             // Symbol without a span; `#none` keeps it content, attributed
                             f.write_str(" #none)")?;
                         }
+                        if rel {
+                            // (a lone symbol argument would lose its span, as in wrap_class)
+                            f.write_str(if cls.is_some() { ")" } else { " #none)" })?;
+                        }
                         let l0 = base + off as u32;
                         f.map.push(SpanRec { t0, t1, l0, l1: l0 + prev.len_utf8() as u32, kind: "Char".into() });
                         f.write_char(' ')?;
                     }
                 } else {
                     let text = elem.as_token().unwrap().text().to_string();
-                    write_text_word(f, &text, elem.text_range().start().into())?;
+                    let base: u32 = elem.text_range().start().into();
+                    let cut = self.tex.consumed_at(base).map_or(0, |end| (end - base) as usize);
+                    let text = text[cut..].to_string();
+                    write_text_word(f, &text, base + cut as u32)?;
                     self.sf = text.chars().fold(self.sf, |sf, c| crate::textmode::space_factor(sf, crate::textmode::sfcode(c)));
                 }
             }
@@ -485,12 +516,35 @@ impl Converter {
                 _ => f.write_str("&")?,
             },
             ItemNewLine => {
-                // a final `\\` starts no row in TeX: no strut for it
-                let more = std::iter::successors(elem.next_sibling_or_token(), |e| e.next_sibling_or_token())
-                    .any(|e| !e.kind().is_trivia() && !matches!(e.kind(), ItemEnd | ItemNewLine));
+                // a final `\\` starts no row in TeX: no strut for it (its `[skip]` is not a row)
+                let more = std::iter::successors(elem.next_sibling_or_token(), |e| e.next_sibling_or_token()).any(|e| {
+                    !e.kind().is_trivia()
+                        && !matches!(e.kind(), ItemEnd | ItemNewLine)
+                        && self.tex.consumed_at(e.text_range().start().into()).is_none()
+                });
                 // in a run of text (`\text{a\\b}` in a matrix cell) a line break, whatever
                 // environment the run is in
                 let env = if matches!(self.mode, LaTeXMode::Text) { LaTeXEnv::None } else { self.env };
+                // amsmath's `\\[len]`: in the aligned family (`\math@cr`) a skip below the
+                // row, `\noalign{\vskip len}`; in an array (matrices, cases) a positive one
+                // deepens the row's strut by it (`\@xargarraycr`: the row's depth is at least
+                // the strut's plus len), a negative one is the skip. The vendored layout adds
+                // a `pldnrowskip` to the row's depth.
+                let skip = self.tex.rowskip.get(&ext_key).copied().unwrap_or(0.0);
+                if skip.is_nan() {
+                    Err("\\\\[…]: not a length the library reads")?;
+                }
+                // (after the last row too: the skip is below it, inside the environment's box)
+                if skip != 0.0 && matches!(self.mode, LaTeXMode::Math) {
+                    match env {
+                        LaTeXEnv::Matrix | LaTeXEnv::Cases if skip > 0.0 => {
+                            let strut = if matches!(env, LaTeXEnv::Cases) { CASES_STRUT_DEPTH } else { ARRAY_STRUT_DEPTH };
+                            write!(f, "#pldndepth({:.6}em) ", strut + skip)?;
+                        }
+                        LaTeXEnv::MathCurlyGroup => {}
+                        _ => write!(f, "#pldnrowskip({skip:.6}em) ")?,
+                    }
+                }
                 match env {
                     LaTeXEnv::Matrix => {
                         f.write_str("zws ;")?;
@@ -523,6 +577,7 @@ impl Converter {
                 let at = f.buf.len();
                 self.convert_command_sym(f, elem, spec)?;
                 self.wrap_class(f, at, ext_key);
+                self.wrap_scripts(f, at, ext_key);
                 self.pad_after(f, pad)?;
             }
             ItemCmd => {
@@ -559,6 +614,8 @@ impl Converter {
                         if zero_arg {
                             self.wrap_class(f, at, ext_key);
                         }
+                        // (a relation with arguments too: `\mathrel{…}`, `\bigm|`)
+                        self.wrap_scripts(f, at, ext_key);
                         self.pad_after(f, pad)?;
                     }
                 }
@@ -746,6 +803,10 @@ impl Converter {
                     } else if !matches!(kind, Some(LatexSyntaxKind::TokenWhiteSpace)) {
                         based = true;
                     }
+                    if child.kind() == LatexSyntaxKind::ClauseArgument {
+                        self.convert_nucleus(f, child, spec)?;
+                        continue;
+                    }
                 }
                 self.convert(f, child, spec)?;
             }
@@ -757,6 +818,31 @@ impl Converter {
             for child in elem.as_node().unwrap().children_with_tokens() {
                 self.convert(f, child, spec)?;
             }
+        }
+        Ok(())
+    }
+
+    /// A script's nucleus (the base argument of an attach component). A braced group that
+    /// is not a lone ordinary atom is one box in TeX (texspace's `boxed_nucleus`): an
+    /// ordinary atom whose scripts sit on the box. Typst would attach the script to the
+    /// group's last atom, set a relation's as limits (`{=}^2`), or, after a script inside
+    /// the group (`{p'}^2`), attach it to that script's argument, drawing its parentheses;
+    /// `class` makes the group one ordinary item.
+    fn convert_nucleus(&mut self, f: &mut Out, arg: LatexSyntaxElem, spec: &CommandSpec) -> Result<(), ConvertError> {
+        // (the group itself: a nested script's base starts at the same offset)
+        let boxed = arg.as_node().is_some_and(|n| {
+            let mut kids = n.children_with_tokens().filter(|c| !c.kind().is_trivia());
+            match (kids.next(), kids.next()) {
+                (Some(g), None) => g.kind() == LatexSyntaxKind::ItemCurly && self.tex.boxed_nucleus.contains(&g.text_range().start().into()),
+                _ => false,
+            }
+        });
+        if boxed {
+            f.write_str("class(\"normal\", ")?;
+        }
+        self.convert(f, arg, spec)?;
+        if boxed {
+            f.write_str(") ")?;
         }
         Ok(())
     }
@@ -802,7 +888,7 @@ impl Converter {
             return Ok(false);
         }
         match base {
-            Some(arg) => self.convert(f, rowan::NodeOrToken::Node(arg), spec)?,
+            Some(arg) => self.convert_nucleus(f, rowan::NodeOrToken::Node(arg), spec)?,
             None => f.write_str("zws")?,
         }
         for script in [TokenCaret, TokenUnderscore] {
@@ -1194,28 +1280,15 @@ impl Converter {
             return;
         }
         if let Some(c) = self.tex.class.get(&key).copied() {
-            let body = f.buf[at..].trim_end().to_string();
-            if body.is_empty() {
-                return;
-            }
-            let prefix = format!("class(\"{}\", ", c);
-            f.buf.truncate(at);
-            f.buf.push_str(&prefix);
-            f.buf.push_str(&body);
-            // Typst casts a lone symbol argument to a Symbol without a span; a trailing
-            // `#none` keeps it content, so its glyph stays attributed.
-            f.buf.push_str(if lone_symbol(&body) { " #none) " } else { ") " });
-            // Records are pushed as their elements end, so those that start at or after
-            // `at` are a suffix of the map: shift only that suffix (each wrap costs the
-            // atom's own records, not the whole equation's).
-            let shift = prefix.len() as u32;
-            for r in f.map.iter_mut().rev() {
-                if (r.t0 as usize) < at {
-                    break;
-                }
-                r.t0 += shift;
-                r.t1 += shift;
-            }
+            wrap_at(f, at, &format!("class(\"{}\", ", c));
+        }
+    }
+
+    /// A relation that carries a script keeps its scripts to its right (texspace's
+    /// `script_rel`), where Typst gives a relation limits.
+    fn wrap_scripts(&mut self, f: &mut Out, at: usize, key: u32) {
+        if matches!(self.mode, LaTeXMode::Math) && self.tex.script_rel.contains(&key) {
+            wrap_at(f, at, "scripts(");
         }
     }
 
@@ -1512,6 +1585,24 @@ impl Converter {
             .filter(|node| node.kind() != LatexSyntaxKind::ClauseCommandName)
             .collect::<Vec<_>>();
 
+        if matches!(name, "kern" | "mkern") && !args.iter().any(|a| a.kind() == LatexSyntaxKind::ClauseArgument) {
+            // a kern whose length texspace read: in math its space is written before the
+            // command (`space`); in text, a kern of its length (em at the text size)
+            let at: u32 = elem.text_range().start().into();
+            return match self.tex.kern.get(&at) {
+                // em and ex are the current font's; every other unit is absolute (as \hspace)
+                Some(&(w, relative)) if matches!(self.mode, LaTeXMode::Text) => {
+                    if relative {
+                        write!(f, "#h({:.6}em);", w / 10.0)?;
+                    } else {
+                        write!(f, "#h({w:.6}pt);")?;
+                    }
+                    self.skip_next_space = false;
+                    Ok(())
+                }
+                _ => Err(format!("\\{name}: no length the library reads follows").into()),
+            };
+        }
         if matches!(self.mode, LaTeXMode::Text) && self.convert_text_command(f, name, &args, spec)? {
             return Ok(());
         }
@@ -2266,6 +2357,31 @@ fn unbrace(s: &str) -> &str {
     s.strip_suffix(['}', ']']).unwrap_or(s)
 }
 
+/// Wraps what was written from `at` in a call that `prefix` opens, keeping the source map.
+fn wrap_at(f: &mut Out, at: usize, prefix: &str) {
+    let body = f.buf[at..].trim_end().to_string();
+    if body.is_empty() {
+        return;
+    }
+    f.buf.truncate(at);
+    f.buf.push_str(prefix);
+    f.buf.push_str(&body);
+    // Typst casts a lone symbol argument to a Symbol without a span; a trailing
+    // `#none` keeps it content, so its glyph stays attributed.
+    f.buf.push_str(if lone_symbol(&body) { " #none) " } else { ") " });
+    // Records are pushed as their elements end, so those that start at or after
+    // `at` are a suffix of the map: shift only that suffix (each wrap costs the
+    // atom's own records, not the whole equation's).
+    let shift = prefix.len() as u32;
+    for r in f.map.iter_mut().rev() {
+        if (r.t0 as usize) < at {
+            break;
+        }
+        r.t0 += shift;
+        r.t1 += shift;
+    }
+}
+
 /// A body that Typst would read as one symbol: an identifier, a shorthand or an escape.
 fn lone_symbol(body: &str) -> bool {
     !body.is_empty() && !body.contains(|c: char| c.is_whitespace() || "()[]\"#,".contains(c)) || (body.starts_with('\\') && body.chars().count() == 2)
@@ -2907,6 +3023,11 @@ impl Converter {
             let elem = elems[i].clone();
             i += 1;
             let kind = elem.kind();
+            // a kern's length (texspace's `consumed`), read by the kern
+            let range = elem.text_range();
+            if self.tex.consumed_at(range.start().into()).is_some_and(|end| u32::from(range.end()) <= end) {
+                continue;
+            }
             if !matches!(kind, TokenWhiteSpace | TokenLineBreak) {
                 par.newlines = 0;
             }
@@ -2993,8 +3114,10 @@ impl Converter {
                 TokenLBrace | TokenRBrace | ItemBlockComment => {}
                 TokenWord => {
                     let text = elem.as_token().unwrap().text().to_string();
+                    let base: u32 = elem.text_range().start().into();
+                    let cut = self.tex.consumed_at(base).map_or(0, |end| (end - base) as usize);
                     self.skip_next_space = false;
-                    self.word(par, &text, elem.text_range().start().into())?;
+                    self.word(par, &text[cut..], base + cut as u32)?;
                 }
                 TokenTilde => {
                     self.skip_next_space = false;

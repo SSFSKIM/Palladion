@@ -8,8 +8,8 @@ import pytest
 
 from palladion import expr as X
 from palladion import rate as R
-from palladion.animation import Create, DrawBorderThenFill, ShowPassingFlash, Uncreate, Write
-from palladion.animation.dashed_reveal import _ByDash
+from palladion.animation import Create, DrawBorderThenFill, FadeOut, ShowPassingFlash, Uncreate, Write
+from palladion.animation.dashed_reveal import DashRevealRefused, _ByDash
 from palladion.geometry import Arc, Arrow, Circle, DashedLine, DashedVMobject, Line, Rectangle, Square
 from palladion.mobject import VGroup
 from palladion.theme.colors import Color
@@ -201,34 +201,43 @@ def _dashed_circle(**kw):
     return DashedVMobject(Circle(), num_dashes=kw.pop("num_dashes", 8), **kw)
 
 
+def _refused(anim, match: str) -> None:
+    """`anim` is refused by name (MANIM_FORM_UNSUPPORTED) at its own line, its text matching."""
+    with pytest.raises(DashRevealRefused, match=match) as info:
+        _wire(anim)
+    assert info.value.code == "MANIM_FORM_UNSUPPORTED" and isinstance(info.value, NotImplementedError)
+    assert (info.value.file, info.value.line) == (anim.site[0], anim.site[1])
+
+
 # -- refused by name, each beside the nearest form that builds -----------------------------------------
 def test_a_dashed_line_whose_ends_vary_is_refused_and_one_whose_ends_are_numbers_builds() -> None:
     moving = DashedLine((-2.0, 0.0, 0.0), (2.0 + X.time(), 0.0, 0.0), dash_length=0.4)
-    with pytest.raises(NotImplementedError, match="whose dashes have no one place.*points and dash offset are numbers"):
-        _wire(Create(moving))
+    _refused(Create(moving), r"whose dashes have no one place.*points and dash offset are numbers: "
+                             r"`Create\(DashedVMobject\(path\)\)`")
     _wire(Create(DashedLine([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0])))
+    _wire(Create(DashedVMobject(Line([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]))))  # the remedy as worded
 
 
 def test_a_dash_across_a_closed_paths_start_is_refused_and_an_offset_that_leaves_none_builds() -> None:
     d = _dashed_circle(dash_offset=0.5)
     assert any(a > b for a, b in d.get_dash_proportions())
-    with pytest.raises(NotImplementedError, match="runs across the closed path's start.*a trim never wraps"):
-        _wire(Create(d))
-    _wire(Create(_dashed_circle(dash_offset=0.0)))
+    _refused(Create(d), r"runs across the closed path's start.*a trim never wraps.*"
+                        r"`DashedVMobject\(path, dash_offset=0\)`")
+    _wire(Create(_dashed_circle(dash_offset=0)))
 
 
 def test_dashes_out_of_order_along_an_open_path_are_refused_and_an_offset_in_order_builds() -> None:
     d = DashedVMobject(Arc(angle=2.0), num_dashes=4, dash_offset=0.9, equal_lengths=False)
-    with pytest.raises(NotImplementedError, match="lies before dash .* out of order along the path"):
-        _wire(Create(d))
+    _refused(Create(d), r"lies before dash .* out of order along the path.*`DashedVMobject\(path, dash_offset=0\)`")
     _wire(Create(DashedVMobject(Arc(angle=2.0), num_dashes=4, dash_offset=0.25, equal_lengths=False)))
+    _wire(Create(DashedVMobject(Arc(angle=2.0), num_dashes=4, dash_offset=0, equal_lengths=False)))
 
 
 def test_a_count_past_the_engines_limit_is_refused_and_no_dash_or_one_builds() -> None:
     """Past 2^20 the engine draws no dash where Manim draws each; with no dash Manim's shape
     has no member to draw and the path writes no trim; one dash is drawn as one range."""
-    with pytest.raises(NotImplementedError, match=r"of 1048577 dashes: past 2\^20 the engine draws none"):
-        _wire(Create(_dashed_circle(num_dashes=(1 << 20) + 1)))
+    _refused(Create(_dashed_circle(num_dashes=(1 << 20) + 1)),
+             r"of 1048577 dashes: past 2\^20 the engine draws none.*`DashedVMobject\(path, num_dashes=n\)`")
     none = _dashed_circle(num_dashes=0)
     c = Create(VGroup(Square(), none))
     _wire(c)
@@ -237,25 +246,26 @@ def test_a_count_past_the_engines_limit_is_refused_and_no_dash_or_one_builds() -
 
 
 def test_uncreate_of_several_dashes_is_refused_and_of_one_dash_or_unreversed_builds() -> None:
-    with pytest.raises(NotImplementedError, match="rate function reversed.*undraws each of its 8 dashes"):
-        _wire(Uncreate(_dashed_circle()))
-    with pytest.raises(NotImplementedError, match="rate function reversed"):
-        _wire(Create(_dashed_circle(), reverse_rate_function=True))
+    _refused(Uncreate(_dashed_circle()), r"rate function reversed.*undraws each of its 8 dashes.*`FadeOut\(mob\)`")
+    _refused(Create(_dashed_circle(), reverse_rate_function=True), "rate function reversed")
+    d = _dashed_circle()
+    _wire(FadeOut(d), add=(d,))  # the remedy as worded
     _wire(Uncreate(_dashed_circle(num_dashes=1)))
     _wire(Uncreate(_dashed_circle(), reverse_rate_function=False))
 
 
 @pytest.mark.parametrize("lag", [0.0, 0.5, 0.99])
 def test_a_lag_below_one_is_refused_and_one_of_two_builds(lag) -> None:
-    with pytest.raises(NotImplementedError, match=f"with a lag ratio of {lag:g}.*a dash begins before"):
-        _wire(Create(_dashed_circle(), lag_ratio=lag))
+    _refused(Create(_dashed_circle(), lag_ratio=lag),
+             rf"with a lag ratio of {lag:g}.*a dash begins before.*`Create\(mob, lag_ratio=1\)`")
+    _wire(Create(_dashed_circle(), lag_ratio=1))  # the remedy as worded
     _wire(Create(_dashed_circle(), lag_ratio=2.0))
 
 
 @pytest.mark.parametrize("rate", [R.there_and_back, R.wiggle, R.there_and_back_with_pause])
 def test_a_rate_function_that_turns_back_is_refused_and_ones_that_end_at_one_build(rate) -> None:
-    with pytest.raises(NotImplementedError, match=f"under the rate function {rate.__name__}.*one visible range"):
-        _wire(Create(_dashed_circle(), rate_func=rate))
+    _refused(Create(_dashed_circle(), rate_func=rate),
+             rf"under the rate function {rate.__name__}.*one visible range.*`Create\(mob, rate_func=smooth\)`")
     for ok in (R.linear, R.smooth, R.rush_into, R.double_smooth):
         _wire(Create(_dashed_circle(), rate_func=ok))
 
@@ -264,16 +274,28 @@ def test_a_rate_function_that_turns_back_is_refused_and_ones_that_end_at_one_bui
 def test_the_other_reveals_of_a_dashed_shape_are_refused_naming_create(cls) -> None:
     """They draw or style several dashes at once, each its own way, which one path's trim
     and paint cannot hold; the control is Create of the same shape."""
-    with pytest.raises(NotImplementedError, match="a dashed path: Manim draws it dash after dash.*Create it"):
-        _wire(cls(DashedLine([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0])))
+    from palladion.animation import FadeIn
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match=rf"MANIM_FORM_UNSUPPORTED: {cls.__name__} of .*a dashed path.*"
+                                              rf"Write `Create\(\.\.\.\)` of the same subject in place of "
+                                              rf"`{cls.__name__}\(\.\.\.\)`.*or `FadeIn\(\.\.\.\)` of it") as info:
+        refused = cls(DashedLine([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]))
+        _wire(refused)
+    assert isinstance(info.value, NotImplementedError)
+    assert (info.value.file, info.value.line) == (refused.site[0], refused.site[1])  # the animation's own line
+    # The remedy as worded: Create of the same subject, or FadeIn of it, in its place.
     _wire(Create(DashedLine([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0])))
+    _wire(FadeIn(DashedLine([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0])))
 
 
 def test_a_dashed_shape_with_members_besides_its_tips_is_refused_and_a_dashed_arrow_builds() -> None:
     grid = Rectangle(width=2.0, height=1.0, grid_xstep=0.5)
     assert grid.submobjects
-    with pytest.raises(NotImplementedError, match="keeps members of its source other than its tips"):
-        _wire(Create(DashedVMobject(grid, num_dashes=6)))
+    _refused(Create(DashedVMobject(grid, num_dashes=6)),
+             r"keeps members of its source other than its tips.*`Create\(VGroup\(DashedVMobject\(path\), \*members\)\)`")
+    # The remedy as worded: the path without its members, dashed, beside them.
+    _wire(Create(VGroup(DashedVMobject(Rectangle(width=2.0, height=1.0), num_dashes=6), *grid.submobjects)))
     arrow = DashedVMobject(Arrow([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), num_dashes=4)
     c = Create(arrow)
     _wire(c)
@@ -359,11 +381,17 @@ def test_dashes_with_round_caps_are_refused_and_butt_or_square_caps_build() -> N
     draws no pixel at progress 0, and only the dash being drawn at 0.1); the trim draws
     nothing past it. One dash has none such."""
     from palladion.core.nodes import CAPS
+    from palladion.theme import Theme, set_theme
 
-    d = _dashed_circle()
-    d.node.cap = CAPS["round"]
-    with pytest.raises(NotImplementedError, match="whose stroke has round caps.*butt or square caps"):
-        _wire(Create(d))
+    previous = set_theme(Theme(line_cap="round"))
+    try:
+        d = _dashed_circle()
+        _refused(Create(d), r"whose stroke has round caps.*butt or square caps.*"
+                            r"`set_theme\(Theme\(line_cap=\"butt\"\)\)`")
+        set_theme(Theme(line_cap="butt"))  # the remedy as worded
+        _wire(Create(_dashed_circle()))
+    finally:
+        set_theme(previous)
     for cap in ("butt", "square"):
         d = _dashed_circle()
         d.node.cap = CAPS[cap]

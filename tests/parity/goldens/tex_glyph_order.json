@@ -1487,6 +1487,28 @@
    },
    "family": "assembly",
    "tex": "a \\xleftarrow{g} b"
+  },
+  {
+   "boxes": {
+    "f64le": "sxu66ktAwb9d7c0U33XKP4D6r2KnTsE/b+w0LQys2z8Az7lH2x28v3+vfPGgNN6/NAh+Q5emvT/U5knjYeu+vw==",
+    "shape": [
+     2,
+     4
+    ]
+   },
+   "family": "fraction",
+   "tex": "n \\choose k"
+  },
+  {
+   "boxes": {
+    "f64le": "AHvKIC1Ezb9Iu3YOCu/FvzQrPYm+cZa/SLt2DgrvxT80GzfrQmKTP0i7dg4K78W/AHvKIC1EzT9Iu3YOCu/FPw==",
+    "shape": [
+     2,
+     4
+    ]
+   },
+   "family": "symbols",
+   "tex": "90\u00b0"
   }
  ],
  "generator": "tests/parity/generators/tex_glyph_order.py",

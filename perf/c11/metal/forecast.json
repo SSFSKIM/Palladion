@@ -1,0 +1,48 @@
+{
+  "source": "20261215-132629-c11-pilot-d427306-45813",
+  "source_observations_sha256": "c41a3e69d88c952f90e7cf722cc91e034189f5c090e141669215ebc79d57e555",
+  "target": {
+    "host": "mini",
+    "pin": "fcc17683a36865b2e2c9c9a3e9a6e883ea8151ec",
+    "workload": "vertex_form",
+    "original": "set_value(-1.9)",
+    "revision": "set_value(-1.5)",
+    "frames": 522,
+    "rate": [
+      60,
+      1
+    ],
+    "steps": 1,
+    "extent": [
+      1920,
+      1080
+    ],
+    "codec": "hevc",
+    "preset": "master-1080p",
+    "takes": 8
+  },
+  "population": "one shared development shot, not new projects; hardware and software stack differ",
+  "accepted": "first complete quiet validated sitting only; otherwise missing; no partial timing",
+  "estimand": "ratio of mirrored typical times: write-cache / redraw, not a cross-device speedup",
+  "primary": "two_files",
+  "secondary": [
+    "edit",
+    "first_file"
+  ],
+  "forecast": {
+    "two_files": {
+      "write_over_redraw": 1.8469837500738953,
+      "policy": "redraw"
+    },
+    "edit": {
+      "write_over_redraw": 1.899235708549228,
+      "policy": "redraw"
+    },
+    "first_file": {
+      "write_over_redraw": 1.804899214201814,
+      "policy": "redraw"
+    }
+  },
+  "direction": "call only when all observed mirrored deltas agree; otherwise unresolved",
+  "score": "abs(predicted ratio minus actual ratio), compare with no-effect 1, report seconds lost by following transferred decision"
+}
