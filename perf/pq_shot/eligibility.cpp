@@ -236,7 +236,7 @@ void score(const vector<Link>& links,const vector<U>& a,const vector<U>& b,U fra
   }
   s.steps+=any;
 }
-void switches(const List& l) {
+template<class Audit> void switches(const List& l,Audit audit) {
   vector<V> points;
   for(P p:l.points) points.push_back({fixed(p.x,27,39),fixed(p.y,27,39)});
   U degenerate=0;
@@ -279,6 +279,7 @@ void switches(const List& l) {
       else ++cost.conflicts;
     }
     score(loose,a,b,f-1,all); score(tight,a,b,f-1,gaps);
+    audit(f-1,a,b,tight);
   }
   all.report("anyDifferentNode"); gaps.report("exitEntrySameGap");
 }
@@ -498,7 +499,7 @@ void run(const char* file,bool math) {
       <<" drawScan "<<l.draws.size()<<" adjacentGroupReads "<<cost.pairReads
       <<" relativeKeyCmp "<<cost.relativeCmp<<" adjacentDrawReads "<<cost.drawReads<<'\n';
   if(math) {
-    switches(l);
+    switches(l,[](auto&&...){});
     cout<<"search candidatePairs "<<cost.pairs<<" verbChecks "<<cost.verbs
         <<" basisTrials "<<cost.bases<<" controlsInclSelf "<<cost.controls<<" notSameGap "<<cost.conflicts<<'\n';
   }
@@ -529,9 +530,11 @@ void controls() {
   cout<<"controls passed\n";
 }
 }
+#ifndef CHAINS_STUDY
 int main(int argc,char** argv) {
   assert(argc==3);
   cout<<unitbuf;
   controls();
   run(argv[1],true); run(argv[2],false);
 }
+#endif
