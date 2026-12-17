@@ -523,6 +523,43 @@ refuse_lagged_glyphs (ratio_summary.lag_refused), the same logic the summaries u
 are asserted. `s605.jsonl` 605 lines, sha256 bb20e2c368f8cd7981c41ef6095a356c02609d4191bef75c65d56a6bbb8e36db;
 `s589.jsonl` 589 lines, sha256 1f499979a45d8046885c7b2be079a887238a499b5dd2097d0b5442cb9a158477.
 
+### Copies facts (`items/cp/`): copies facts recorder, CE-side; no SDK head
+
+`cp_hooks.py` records CE's own facts inside Scene.play, 2026-12-17 02:07-02:18Z, origin/main db8e4943f; it decides
+nothing. The facts are those V5's copies fallback reads (its 5b5a44630 rows, now superseded) and those V10 added; the head
+V5 names decides its predicates on this record later. Per play over a carrier (a family member of a leaf's mobject or
+target with updaters):
+- each leaf's class, its nearest Manim class, and whether its class is Manim's or the scene's; rate facts (the class
+  default or not, reversed), also for each enclosing group;
+- the constructor arguments that differ from their defaults, with the channels each writes (a static map of CE's
+  classes), and where those meet the channels the carriers' own updaters write (a sentinel probe);
+- each carrier's kind, state and writes;
+- three comparisons: all frames as written against every held mobject suspended; the first frame against the copies
+  stripped of updaters with every rate forced to 0; and against the copies stripped with the rates as written.
+
+Two more kinds of row are kept: resumes whose own updaters move the object (constant or follows), and an author's stops
+of updaters (drawn, moved, follows, overwritten). Compares are NaN-equal at 1e-6.
+
+Measured (census mirror); every scene here is in the 589 unless stated:
+- **Plays over a carrier: 5 of 21,239, in 4 [6] scenes.**
+- **All frames differ: 2 [4].** In both, CE updates the play's copies with the carrier's updaters, so the first frame
+  differs too, with the rates forced to 0 or as written:
+  - `S13_TwoKindsOfForce` (line 2835): a FadeIn(scale=0.4) of two never-added Dots whose updaters write translation,
+    max 6.3 units. This is consistent with the stale re-check above, which found CE draws them fresh.
+  - `S03_TwoParticleCM` (lines 232 and 234): a FadeIn of a Text whose updater writes translation, max 0.21.
+- All frames equal: 2 [2]. These are the linalg-u3c01 `style.py:66` FadeOut of everything, whose only carrier is a
+  ValueTracker that writes nothing drawn.
+- None: author-defined leaf classes, arguments meeting a carrier's writes (the only differing argument is a FadeIn's
+  `scale`), or single-frame plays.
+- Resumes that move the object: 1 [1] (S03, from Animation.finish; it follows points).
+- Author stops: 2 [3], of which 1 [2] is in the 589 (`calcab-u6c04 S07_SineArch` is not in the 605). Both are
+  clear_updaters on a follow. At each check the stopped updaters would leave the object still; they follow points, and
+  no later updater is attached.
+- Hook errors: 0. Unmeasured comparisons: 0. Scenes past the per-scene caps: 0. The old spec rows' shapes (`fires`,
+  `apart`, `counts` in `cp.jsonl`): none on this run.
+- The dry (`cpdry.log`): P1's admit lines are identical with and without the recorder (34/34, ids normalised). It runs
+  the 5b5a44630 rows as fact cases, plus one case per added fact (`FactAuthorQuiet`, `FactShiftOverTranslation`).
+
 ## Run
 
 - **Host and settings:** palladion-cpu, `~/c1/c3-v10-m1/`, the pinned env of `~/c1/c3-v10-suspension/` (read
