@@ -29,7 +29,10 @@ pub fn layout_accent(
         accent.set_flac();
     }
 
-    accent.set_stretch_relative_to(base.width(), Axis::X);
+    // Palladion: the base's TeX box is as wide as its italic correction makes it
+    // (`tex_accent_base`), which a wide accent's size is chosen against
+    let (skew, lacking) = base.tex_accent_base();
+    accent.set_stretch_relative_to(base.width() + lacking, Axis::X);
     accent.set_stretch_font_size(size, Axis::X);
 
     let accent = ctx.layout_into_fragment(accent, styles)?;
@@ -53,19 +56,19 @@ pub fn layout_accent(
             let math_size = styles.get(EquationElem::size);
             let x_height = c.x_height.unwrap_or_else(|| Em::new(CMSY[cmsy_level(math_size)].x_height).at(size));
             let (height, _) = tex_box(&base);
-            let (skew, lacking) = base.tex_accent_base();
             let shift = skew + (base.width() + lacking - c.width - c.italic) / 2.0;
             // the accent's reference point, across from the base's origin and up from
             // its baseline, and where it is in its own frame
-            (shift, height - height.min(x_height) + c.depth, c.x, c.y)
+            (shift, height - height.min(x_height) + c.depth, c.x, c.y, lacking)
         });
     let accent = accent.into_frame();
 
     // Calculate the width of the final frame.
     let (width, base_x, accent_x) = {
         let base_attach = if top_accent { base_attach.0 } else { base_attach.1 };
-        if let Some((shift, _, x, _)) = tex {
-            (base.width(), Abs::zero(), shift - x)
+        if let Some((shift, _, x, _, lacking)) = tex {
+            // the box is TeX's, its width holding the base's italic correction
+            (base.width() + lacking, Abs::zero(), shift - x)
         } else if !item.exact_frame_width {
             (base.width(), Abs::zero(), base_attach - accent_attach)
         } else {
@@ -82,7 +85,7 @@ pub fn layout_accent(
         }
     };
 
-    let (gap, accent_pos, base_pos) = if let Some((_, rise, _, y)) = tex {
+    let (gap, accent_pos, base_pos) = if let Some((_, rise, _, y, _)) = tex {
         // the accent's frame top above the base's baseline, and the base's top below
         // the frame's top
         let top = (rise + y).max(base.ascent());

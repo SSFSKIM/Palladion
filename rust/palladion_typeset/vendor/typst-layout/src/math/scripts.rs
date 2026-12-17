@@ -538,7 +538,10 @@ pub(super) fn tex_box(frag: &MathFragment) -> (Abs, Abs) {
     extents(&frame, Abs::zero(), 1.0, *glyph_box, &mut ext);
     let Some(tex) = ext.tex else { return (ascent, descent) };
     let baseline = frame.baseline();
-    (baseline - tex.0, tex.1 - baseline)
+    // TeX packs a list from a height and depth of zero (hpack, tex.web §649), so a box
+    // reaches the baseline whatever its characters do (cmsy10's \rightarrow is 0.133 em
+    // deep below zero)
+    ((baseline - tex.0).max(Abs::zero()), (tex.1 - baseline).max(Abs::zero()))
 }
 
 /// Palladion: the vertical extent of TeX's boxes in a frame's coordinates (y down), as

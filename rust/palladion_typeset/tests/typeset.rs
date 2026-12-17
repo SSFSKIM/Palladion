@@ -478,7 +478,8 @@ fn radicals_are_set_by_rule_11_on_tex_boxes() {
     // amsmath's \root. Each size of the chain: cmsy10's surd (1 em), cmex10's 1.2, 1.8 (where
     // the face's ink chose its own 1.4 em size), 2.4 and 3 em, the recipe above it (one
     // mark, its pieces' union); in text style; in scripts, cmsy7's, then cmsy10's before
-    // cmex's (var_delimiter, tex.web §708), and cmsy5's; with an index. Then the two bodies
+    // cmex's (var_delimiter, tex.web §708), and cmsy5's; with an index; over \rightarrow,
+    // whose negative TFM depth TeX's box does not keep. Then the two bodies
     // of the public corpus whose radical the placement census found 0.6 px off once the
     // radicand's script sat by TeX's boxes (the sign was sized by the radicand's ink): their
     // radical's marks, the fraction inside being rule 15's (its own row).
@@ -583,6 +584,11 @@ fn radicals_are_set_by_rule_11_on_tex_boxes() {
             (r"\sqrt{1+\left ( \frac{-1}{x^2} \right )^2}", false, true, [4.042322, -1.054221, 4.951322, 1.945779]),
             (r"\sqrt{1+\left ( \frac{-1}{x^2} \right )^2}", true, true, [4.931324, 1.905778, 10.092162, 1.945776]),
         ]),
+        (r"\sqrt{\rightarrow}", 5e-5, &[
+            (r"\sqrt{\rightarrow}", false, true, [0.073000, -0.222744, 0.853000, 0.777256]),
+            (r"\rightarrow", false, true, [0.888336, -0.011000, 1.776336, 0.511000]),
+            (r"\sqrt{\rightarrow}", true, true, [0.833336, 0.737256, 1.833338, 0.777254]),
+        ]),
     ]);
 }
 
@@ -597,7 +603,9 @@ fn accents_are_set_by_rule_12_on_tex_boxes() {
     // skew), a bold letter (no skew, its box holding its italic correction), two letters or
     // a letter and a space (boxes, no skew), the wide accents (cmex10's, and msbm10's over
     // a base wider than 2 em, set by msbm's own x-height, 0.462964 em), and an accented
-    // letter with a prime or a subscript. Marks as in radicals_are_set_by_rule_11_on_tex_boxes.
+    // letter with a prime or a subscript; and the letter after a bold base, which starts
+    // where the base's box (with its italic correction) ends. Marks as in
+    // radicals_are_set_by_rule_11_on_tex_boxes.
     assert_marks(&[
         (r"\hat{x}", 1e-3, &[
             (r"\hat{x}", false, true, [0.179542, 0.540000, 0.446542, 0.694000]),
@@ -697,6 +705,16 @@ fn accents_are_set_by_rule_12_on_tex_boxes() {
             (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
             (r"0", false, true, [0.607928, -0.163998, 0.932728, 0.314802]),
         ]),
+        (r"\hat{\mathbf{v}}x", 5e-5, &[
+            (r"\hat{\mathbf{v}}", false, true, [0.177456, 0.553890, 0.444456, 0.707890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+            (r"x", false, true, [0.651914, -0.011000, 1.149914, 0.442000]),
+        ]),
+        (r"\widehat{\mathbf{v}}x", 5e-5, &[
+            (r"\widehat{\mathbf{v}}", false, true, [0.028679, 0.575890, 0.594679, 0.757890]),
+            (r"v", false, true, [0.026000, -0.004000, 0.580000, 0.444000]),
+            (r"x", false, true, [0.651914, -0.011000, 1.149914, 0.442000]),
+        ]),
     ]);
 }
 
@@ -704,7 +722,9 @@ fn accents_are_set_by_rule_12_on_tex_boxes() {
 fn overlines_and_underlines_are_set_by_rules_9_and_10_on_tex_boxes() {
     // Rules 9 and 10 (tex.web §734-735): the rule θ thick, 3θ above the base's TeX height or
     // below its TeX depth, across the base's box (an underline under a slanted letter
-    // included, which Typst cut short by its italic correction); nested, and in text style.
+    // included, which Typst cut short by its italic correction); nested, in text style, and
+    // over a symbol whose TFM depth is below zero (\rightarrow), whose box TeX packs from
+    // the baseline.
     // Marks as in radicals_are_set_by_rule_11_on_tex_boxes.
     assert_marks(&[
         (r"\overline{Q}", 5e-5, &[
@@ -737,6 +757,14 @@ fn overlines_and_underlines_are_set_by_rules_9_and_10_on_tex_boxes() {
         (r"\textstyle\overline{x}", 5e-5, &[
             (r"x", false, true, [0.029000, -0.011000, 0.527000, 0.442000]),
             (r"\overline{x}", true, true, [0.000000, 0.550548, 0.571527, 0.590546]),
+        ]),
+        (r"\underline{\rightarrow}", 5e-5, &[
+            (r"\rightarrow", false, true, [0.055000, -0.011000, 0.943000, 0.511000]),
+            (r"\underline{\rightarrow}", true, true, [0.000000, -0.159992, 1.000002, -0.119994]),
+        ]),
+        (r"\overline{\rightarrow}", 5e-5, &[
+            (r"\rightarrow", false, true, [0.055000, -0.011001, 0.943000, 0.510999]),
+            (r"\overline{\rightarrow}", true, true, [0.000000, 0.486868, 1.000002, 0.526866]),
         ]),
     ]);
 }
