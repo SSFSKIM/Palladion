@@ -461,9 +461,10 @@ fn compute_script_shifts(
         MathFragment::Frame(frame) => frame.is_tex_char(),
         _ => base.is_text_like(),
     };
-    // a character nucleus's box is not read (18a sets u = v = 0)
+    // a character nucleus's box is not read (18a sets u = v = 0); an accented character
+    // is one, its scripts going to the character as TeX's do (tex.web §738)
     let (base_height, base_depth) =
-        if is_text_like { (Abs::zero(), Abs::zero()) } else { tex_nucleus_box(base) };
+        if is_text_like { (Abs::zero(), Abs::zero()) } else { tex_box(base) };
     // Palladion: TeX's rule for a subscript beside a superscript (below).
     let with_sup = (tl.is_some() && bl.is_some()) || (tr.is_some() && br.is_some());
 
@@ -544,17 +545,6 @@ fn tex_box(frag: &MathFragment) -> (Abs, Abs) {
         depth.set_max(descent);
     }
     (height, depth)
-}
-
-/// Palladion: the nucleus's box for rule 18a. An accented character keeps the height of
-/// the character without the accent (`base_ascent`): TeX moves its scripts to the
-/// character (tex.web §738). Any other nucleus, an accent over several atoms included, is
-/// its whole TeX box (`tex_box`).
-fn tex_nucleus_box(base: &MathFragment) -> (Abs, Abs) {
-    match base {
-        MathFragment::Frame(f) if f.is_accented() && f.is_tex_char() => (base.base_ascent(), base.base_descent()),
-        _ => tex_box(base),
-    }
 }
 
 /// Palladion: vertical extents in a frame's coordinates (y down), as (top, bottom): of the
