@@ -1,13 +1,15 @@
 #pragma once
 #include "sample.h"
+#include "crossing.h"
 struct Change {
     Film update;
     bool marked=false,mixed=false;
     I jobs=0;
 };
 
-void pilot(const Topology& topo,int frame) {
+void pilot(const Topology& topo,int frame,bool depth=false) {
     Stats stats;
+    Crossings cross;
     Counter base,extra;
     Pixel pixel;
     I groups=0,hidden=0,maxCuts=0,maxCells=0,spills=0;
@@ -21,6 +23,7 @@ void pilot(const Topology& topo,int frame) {
             ++groups;
             int x=p%320,y=p/320;
             cam.collect(x,y,pixel.faces);
+            if(depth) cross.add(cam,x,y,pixel.faces,lines);
             auto pieces=partitionPixel(x,y,lines,&spills);
             auto a=pixel.sample(cam,x,y,lanes,base);
             auto b=pixel.sample(cam,x,y,pieces,extra);
@@ -36,6 +39,7 @@ void pilot(const Topology& topo,int frame) {
         }
     }
     cout<<"frame="<<frame<<" ";stats.log();
+    if(depth) cross.report();
     cout<<"groups="<<groups<<" missedGroups="<<hidden<<" maxCuts="<<maxCuts<<" maxCells="<<maxCells<<" spills="<<spills
         <<" base="<<base.rays<<","<<base.tests<<","<<base.lights
         <<" extra="<<extra.rays<<","<<extra.tests<<","<<extra.lights<<endl;

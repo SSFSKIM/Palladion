@@ -30,6 +30,14 @@ int main(int argc,char** argv) {
     string job=argv[1];
     try {
         if(job=="check") check();
+        else if(job=="depth") {
+            World world;
+            Topology topo(world,true);
+            scan(world,159,77,17);
+            pilot(topo,17,true);
+            quality(topo,17,{{159,77}},true);
+            quality(topo,31,{{159,31}},true);
+        }
         else if(job=="quality" || job=="creases") {
             World world;
             Topology topo(world,job=="creases");

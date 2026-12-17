@@ -1,15 +1,17 @@
 #pragma once
 #include "sample.h"
+#include "crossing.h"
 #include "../cones/confirm.h"
 struct Sequence {
     int x,y;
     array<Error,12> error{};
     Film corrected{},reused{},jitter{},mid{},jitterMid{};
-    void step(const Camera& cam,const Camera& middle,const Bins& bins,int j) {
+    void step(const Camera& cam,const Camera& middle,const Bins& bins,int j,Crossings* depth) {
         Pixel p;
         cam.collect(x,y,p.faces);
         Counter work;
-        auto& lines=bins[y*320+x];
+        auto lines=bins[y*320+x];
+        if(depth) depth->add(cam,x,y,p.faces,lines);
         auto pieces=lines.empty()?lanes:partitionPixel(x,y,lines);
         auto beauty=p.sample(cam,x,y,pieces,work).beauty;
         corrected.add(beauty,1./8);
@@ -47,17 +49,19 @@ struct Sequence {
         corrected=reused=jitter=mid=jitterMid={};
     }
 };
-void quality(const Topology& topo,int frame,vector<Sequence> sites) {
+void quality(const Topology& topo,int frame,vector<Sequence> sites,bool depth=false) {
+    Crossings crossing;
     for(int f=frame-2;f<=frame+2;f++) {
         for(int j=0;j<8;++j) {
             Camera cam(topo.world,320,f+.5*j/8);
             Camera middle(topo.world,320,f+.5*(j+.5)/8);
             Stats stats;
             auto bins=topo.collect(cam,stats);
-            for(auto& site:sites) site.step(cam,middle,bins,j);
+            for(auto& site:sites) site.step(cam,middle,bins,j,depth?&crossing:nullptr);
         }
         for(auto& site:sites) site.finish(topo.world,f,f==frame-2);
     }
+    if(depth) crossing.report();
     const char* names[]={"U8","cells8","reuse4","S16","T128","space","time","denseLeft","cellsVsLeft",
                          "jitter","mid","jitterMid"};
     for(auto& s:sites) {
