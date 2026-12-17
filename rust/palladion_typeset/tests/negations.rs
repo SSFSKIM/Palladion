@@ -140,11 +140,12 @@ fn neighbours_keep_their_one_glyph() {
 
 #[test]
 fn notin_in_a_label_takes_the_labels_style() {
-    // amsmath sets an extensible arrow's label in \scriptstyle, \overset's upper argument
-    // as a limit and \sqrt's index in \scriptscriptstyle, so \notin's kerns are the script
+    // an extensible arrow's labels and \overset's upper argument are limits, one script
+    // level down, and \sqrt's index is \scriptscriptstyle, so \notin's kerns are the script
     // fonts'. latex: the label's glyphs, in the DVI's order, relative to its a
     let cases: &[(&str, f64, f64, f64)] = &[
         (r"\xrightarrow{a\notin B}", 0.5211, 0.4338, 0.9727),
+        (r"x_{\xrightarrow{a\notin B}}", 0.4597, 0.3872, 0.8594),
         (r"\overset{a\notin B}{=}", 0.5211, 0.4338, 0.9727),
         (r"\sqrt[a\notin B]{x}", 0.4597, 0.3872, 0.8594),
     ];

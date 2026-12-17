@@ -521,14 +521,14 @@ fn arg_style(name: &str, style: Style) -> Style {
         _ => style,
     }
 }
-/// The style of an argument TeX sets as a script of the command: the label of an
-/// extensible arrow (amsmath's `\ext@arrow` sets both in `\scriptstyle`), the upper or
-/// lower argument of `\overset`, `\underset` and `\stackrel` (a limit of a `\mathop`, rule
-/// 18), a radical's index (`\root` sets it in `\scriptscriptstyle`). None for the others,
-/// which take `arg_style`.
+/// The style of an argument TeX sets as a script of the command: the labels of an
+/// extensible arrow and the upper or lower argument of `\overset`, `\underset` and
+/// `\stackrel`, limits of a `\mathop` (rule 18; amsmath's `\ext@arrow` uses `\scriptstyle`
+/// only to measure the arrow), and a radical's index (`\root` sets it in
+/// `\scriptscriptstyle`). None for the others, which take `arg_style`.
 fn label_style(name: &str, k: usize, n: usize, style: Style) -> Option<Style> {
     match name {
-        _ if crate::emitter::x_arrow(name).is_some() => Some(Style::S),
+        _ if crate::emitter::x_arrow(name).is_some() => Some(style.sup()),
         "overset" | "underset" | "stackrel" if k == 0 && n == 2 => Some(style.sup()),
         "sqrt" if k == 0 && n == 2 => Some(Style::SS),
         _ => None,
