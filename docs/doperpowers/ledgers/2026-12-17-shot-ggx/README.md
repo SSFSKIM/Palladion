@@ -131,3 +131,80 @@ machinery, not free rendering data. Replacing the evaluation location
 up front instead keeps the shade count but needs coverage and interpolation
 there. Visible masks may not be known before shading. Neither comparison
 accounts for implementing that change on device.
+
+## Moving highlights versus real visibility changes
+
+`113155d86`, mode `track`. Can the shutter component be fixed using
+already resolved colours rather than per-hit data? With eight left
+endpoints on [0,1) the mean sample time is 7/16. For a linear light
+change the bias is exactly (last−first)/14. The resulting weights on
+first / six middle / last poses are 3/56, 7/56 each, 11/56: positive,
+no extrapolated negative light. They are **not** exact for a step, or
+even a quadratic. Compare against moving all eight poses to midpoints
+and rerunning visibility, not against simply spending more shades.
+
+For each earlier check region and each lamp take two separated peaks
+in each of three categories: combined point discrepancy on interiors,
+the same among unmarked interiors, and predicted change on marked
+non-interiors. Follow each distinct screen coordinate ±2 frames, on
+both lamps. No reselection when geometry or light changes. The screen
+and signed RGB error differences are at fixed pixels; dRMS is RGB RMS
+between consecutive errors **within** a trace and classification,
+not optical flow or a perceptual metric. Compare 610×48 direct with
+233×48 and 610×24. Group 0 = interior on base and all direct controls,
+1 = appears interior but fails those controls, 2 = fails the base test
+(includes empty). Only the evaluation splits by dense truth.
+
+- `sameAlpha`: adjust all centre-shaded RGB at constant per-pose
+  composite opacity (range from the first <1e−9); otherwise keep base.
+  `signal`: also require any absolute first-to-last channel change >
+  10% of (that channel's mean + .01). `ordered`: additionally require
+  the sampled ordered stack and normal criterion. No new shading or
+  intersection for these arms. Eligibility needs first RGBA plus a
+  running opacity comparison, the ordinary sum and last pose in hand.
+  Extra float4 state if spilled: 33,177,600 bytes per 1920×1080 view
+  before flags. No claim this fits a given on-device resolve.
+- `centroidEnd`: all-radiance centroid plus endpoint weights on sampled
+  interiors, base elsewhere. `mid` and `midCentroid`: fresh eight
+  midpoints with pixel-centre and visible-centroid shading respectively,
+  even at crossings. Midpoint sampling changes when geometry is observed.
+  It is not a post-process and not a recommendation to change the scene
+  time grid. These arms omit any extra diagnostic collection from the
+  modeled work; actual test runs build all estimates and direct controls.
+
+[Five-frame results](track.txt), actual lamp. Each entry is peak /
+adjacent RMS on group 0, deliberately difficult sites, **not** averages
+over the image or even the region:
+
+| region centre frame | interiors / adjacent pairs | base | sameAlpha | mid | centroidEnd | midCentroid |
+|---|---:|---:|---:|---:|---:|---:|
+| 1920 f17 | 35 / 24 | 1.915 / .817 | .133 / .061 | .099 / .047 | .093 / .045 | .065 / .031 |
+| 1920 f51 | 43 / 31 | 1.271 / .217 | .086 / .020 | .080 / .018 | .059 / .015 | .059 / .011 |
+| 320 f31 | 30 / 18 | 1.843 / .578 | 1.742 / .565 | 1.726 / .559 | .144 / .044 | .137 / .040 |
+| 320 f83 | 24 / 12 | .864 / .335 | .919 / .292 | .853 / .270 | .159 / .052 | .063 / .021 |
+
+Group 0 direct deltas <.013 spatial and <.002 temporal for both lamps.
+The 1920 f17 crop's 3,000 above-one interior proxy changes all passed
+the cheap signal, but 10,246 pixels were marked including 279 mixed;
+on its interior tracks filtering raised peak .133→.407. At 320 f31
+the signal missed 10/23 above-one proxy changes; 1,581/1,801 marked
+weren't even sampled interiors. A colour drift gate is a poor spatial
+detector. The lamp edit at 320 f31 still needed the spatial correction
+on these tracks (interior peak 1.859 base, 1.783 sameAlpha, .115
+centroidEnd); at 1920 f17 it had little left to fix (.252 base).
+
+**Equal opacity doesn't certify visibility.** On the f51 crop's 14
+mixed observations sameAlpha worsened two by >.25 and left the 13.55
+peak; fresh midpoints reached 3.54. Even at (936,405) on an apparently
+smooth observation that failed the dense test, 4.86 remained 4.82 with
+sameAlpha and 4.86 with fresh midpoints. Direct rate changes on mixed
+cases reached .251, so don't rank small differences there. No attempt
+to repair these crossings with GGX. No claim about overlay correlation,
+which would also limit using a single first/last RGB pair.
+
+**Recommendation:** if comparing a new estimator with existing poses
+on this shot, test endpoint weights on already-resolved scene light
+at high resolution, against fresh midpoints at equal pose count.
+For coarse previews test the coverage-location change too. Keep the
+visibility problem separate. None of this justifies a selective second
+GGX pass, changing roughness or changing any current render key.

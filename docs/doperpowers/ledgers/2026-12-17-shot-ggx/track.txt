@@ -1,0 +1,255 @@
+f 17 w 1920 uniform 25227 stable 24209 collect 221184 faces 4606195 tests 18424780 hits 2525781 uniqueCenters 1413375 perLane 2463725 backProjected 0
+lamp 0 marked 10246 mixed 279 stableProxy>1 3000 missed 0 tail 0.379207
+lamp 1 marked 112 mixed 102 stableProxy>1 0 missed 0 tail 0.119778
+trace 0 810,365 groups 20000
+trace 0 814,362 groups 20000
+trace 1 859,470 groups 00000
+trace 1 948,412 groups 00000
+trace 2 879,446 groups 22222
+trace 2 927,416 groups 01221
+trace 3 773,478 groups 20000
+trace 3 770,478 groups 00000
+trace 5 774,479 groups 20200
+trace 5 771,479 groups 00200
+direct tests 73610836 left collect 400 faces 10702 tests 42808 hits 6490 uniqueCenters 3822 perLane 6490 backProjected 0
+mid collect 400 faces 10671 tests 42684 hits 6494 uniqueCenters 3873 perLane 6494 backProjected 0
+lamp 0 group interior n 35 pairs 24 fired 13 spaceDelta 0.000555 timeDelta 0.001377
+base dRMS 0.816622 dMax 3.110398 rms 0.495829 peak 1.915176 >1 7 packed>1 3 worseBy.25 0 worst 810,365
+sameAlpha dRMS 0.060942 dMax 0.232587 rms 0.034524 peak 0.132642 >1 0 packed>1 0 worseBy.25 0 worst 948,412
+signal dRMS 0.130814 dMax 0.507053 rms 0.106731 peak 0.407108 >1 0 packed>1 0 worseBy.25 0 worst 948,412
+ordered dRMS 0.130814 dMax 0.507053 rms 0.106731 peak 0.407108 >1 0 packed>1 0 worseBy.25 0 worst 948,412
+centroidEnd dRMS 0.044832 dMax 0.171807 rms 0.025560 peak 0.092969 >1 0 packed>1 0 worseBy.25 0 worst 948,412
+mid dRMS 0.047253 dMax 0.173612 rms 0.024785 peak 0.099099 >1 0 packed>1 0 worseBy.25 0 worst 948,412
+midCentroid dRMS 0.031425 dMax 0.107539 rms 0.016098 peak 0.065106 >1 0 packed>1 0 worseBy.25 0 worst 948,412
+lamp 0 group hidden n 2 pairs 0 fired 2 spaceDelta 0.000567 timeDelta 0.000662
+base dRMS 0.000000 dMax 0.000000 rms 0.537456 peak 0.895630 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+sameAlpha dRMS 0.000000 dMax 0.000000 rms 0.067665 peak 0.103045 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+signal dRMS 0.000000 dMax 0.000000 rms 0.067665 peak 0.103045 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+ordered dRMS 0.000000 dMax 0.000000 rms 0.067665 peak 0.103045 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+centroidEnd dRMS 0.000000 dMax 0.000000 rms 0.060267 peak 0.099249 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+mid dRMS 0.000000 dMax 0.000000 rms 0.059886 peak 0.097766 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+midCentroid dRMS 0.000000 dMax 0.000000 rms 0.053620 peak 0.094246 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+lamp 0 group mixed n 13 pairs 5 fired 8 spaceDelta 0.015805 timeDelta 0.023674
+base dRMS 1.005992 dMax 2.071497 rms 1.190957 peak 2.993004 >1 6 packed>1 4 worseBy.25 0 worst 810,365
+sameAlpha dRMS 0.230797 dMax 0.518164 rms 1.100649 peak 2.993004 >1 4 packed>1 2 worseBy.25 1 worst 810,365
+signal dRMS 0.221007 dMax 0.518164 rms 1.095428 peak 2.993004 >1 4 packed>1 2 worseBy.25 1 worst 810,365
+ordered dRMS 1.005992 dMax 2.071497 rms 1.190957 peak 2.993004 >1 6 packed>1 4 worseBy.25 0 worst 810,365
+centroidEnd dRMS 1.005992 dMax 2.071497 rms 1.190957 peak 2.993004 >1 6 packed>1 4 worseBy.25 0 worst 810,365
+mid dRMS 0.173863 dMax 0.522967 rms 0.458421 peak 1.371196 >1 2 packed>1 0 worseBy.25 1 worst 879,446
+midCentroid dRMS 0.168695 dMax 0.508402 rms 0.459813 peak 1.375078 >1 2 packed>1 0 worseBy.25 1 worst 879,446
+lamp 1 group interior n 35 pairs 24 fired 0 spaceDelta 0.000098 timeDelta 0.000153
+base dRMS 0.059852 dMax 0.202454 rms 0.080174 peak 0.252133 >1 0 packed>1 0 worseBy.25 0 worst 770,478
+sameAlpha dRMS 0.004422 dMax 0.016278 rms 0.003765 peak 0.015580 >1 0 packed>1 0 worseBy.25 0 worst 770,478
+signal dRMS 0.059852 dMax 0.202454 rms 0.080174 peak 0.252133 >1 0 packed>1 0 worseBy.25 0 worst 770,478
+ordered dRMS 0.059852 dMax 0.202454 rms 0.080174 peak 0.252133 >1 0 packed>1 0 worseBy.25 0 worst 770,478
+centroidEnd dRMS 0.003362 dMax 0.013609 rms 0.003002 peak 0.013626 >1 0 packed>1 0 worseBy.25 0 worst 770,478
+mid dRMS 0.002327 dMax 0.008946 rms 0.002395 peak 0.010456 >1 0 packed>1 0 worseBy.25 0 worst 770,478
+midCentroid dRMS 0.001723 dMax 0.008798 rms 0.001643 peak 0.008566 >1 0 packed>1 0 worseBy.25 0 worst 770,478
+lamp 1 group hidden n 2 pairs 0 fired 0 spaceDelta 0.000472 timeDelta 0.000336
+base dRMS 0.000000 dMax 0.000000 rms 0.083096 peak 0.128226 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+sameAlpha dRMS 0.000000 dMax 0.000000 rms 0.048071 peak 0.088789 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+signal dRMS 0.000000 dMax 0.000000 rms 0.083096 peak 0.128226 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+ordered dRMS 0.000000 dMax 0.000000 rms 0.083096 peak 0.128226 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+centroidEnd dRMS 0.000000 dMax 0.000000 rms 0.048081 peak 0.088564 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+mid dRMS 0.000000 dMax 0.000000 rms 0.048073 peak 0.088888 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+midCentroid dRMS 0.000000 dMax 0.000000 rms 0.048065 peak 0.088582 >1 0 packed>1 0 worseBy.25 0 worst 927,416
+lamp 1 group mixed n 13 pairs 5 fired 4 spaceDelta 0.013068 timeDelta 0.017453
+base dRMS 0.064397 dMax 0.153125 rms 1.199644 peak 2.440088 >1 8 packed>1 7 worseBy.25 0 worst 810,365
+sameAlpha dRMS 0.065908 dMax 0.132656 rms 1.139502 peak 2.440088 >1 7 packed>1 7 worseBy.25 0 worst 810,365
+signal dRMS 0.064397 dMax 0.153125 rms 1.149057 peak 2.440088 >1 7 packed>1 7 worseBy.25 0 worst 810,365
+ordered dRMS 0.064397 dMax 0.153125 rms 1.199644 peak 2.440088 >1 8 packed>1 7 worseBy.25 0 worst 810,365
+centroidEnd dRMS 0.064397 dMax 0.153125 rms 1.199644 peak 2.440088 >1 8 packed>1 7 worseBy.25 0 worst 810,365
+mid dRMS 0.057489 dMax 0.132370 rms 0.815320 peak 2.361123 >1 5 packed>1 5 worseBy.25 0 worst 879,446
+midCentroid dRMS 0.057437 dMax 0.132320 rms 0.815741 peak 2.361388 >1 5 packed>1 5 worseBy.25 0 worst 879,446
+f 51 w 1920 uniform 21263 stable 20614 collect 221184 faces 4969701 tests 19878804 hits 2714019 uniqueCenters 1528653 perLane 2657121 backProjected 0
+lamp 0 marked 3831 mixed 40 stableProxy>1 0 missed 0 tail 0.354317
+lamp 1 marked 126 mixed 16 stableProxy>1 0 missed 0 tail 0.242848
+trace 0 936,405 groups 22122
+trace 0 1013,387 groups 00000
+trace 1 963,414 groups 00000
+trace 1 974,403 groups 00000
+trace 2 962,392 groups 22221
+trace 2 959,393 groups 00220
+trace 3 1067,421 groups 00000
+trace 3 1064,422 groups 00000
+trace 4 1064,427 groups 00000
+trace 4 1059,428 groups 00000
+trace 5 960,393 groups 00220
+trace 5 963,392 groups 00212
+direct tests 50561512 left collect 480 faces 7308 tests 29232 hits 4676 uniqueCenters 2289 perLane 4676 backProjected 0
+mid collect 480 faces 7328 tests 29312 hits 4686 uniqueCenters 2302 perLane 4686 backProjected 0
+lamp 0 group interior n 43 pairs 31 fired 12 spaceDelta 0.000400 timeDelta 0.000448
+base dRMS 0.217410 dMax 0.842785 rms 0.295389 peak 1.271393 >1 1 packed>1 1 worseBy.25 0 worst 963,414
+sameAlpha dRMS 0.020365 dMax 0.107595 rms 0.021639 peak 0.085743 >1 0 packed>1 0 worseBy.25 0 worst 963,414
+signal dRMS 0.090160 dMax 0.332237 rms 0.161732 peak 0.370271 >1 0 packed>1 0 worseBy.25 0 worst 963,414
+ordered dRMS 0.090160 dMax 0.332237 rms 0.161732 peak 0.370271 >1 0 packed>1 0 worseBy.25 0 worst 963,414
+centroidEnd dRMS 0.014526 dMax 0.081823 rms 0.015130 peak 0.058731 >1 0 packed>1 0 worseBy.25 0 worst 963,414
+mid dRMS 0.017725 dMax 0.084389 rms 0.019755 peak 0.079765 >1 0 packed>1 0 worseBy.25 0 worst 963,414
+midCentroid dRMS 0.010966 dMax 0.059691 rms 0.012775 peak 0.059301 >1 0 packed>1 0 worseBy.25 0 worst 974,403
+lamp 0 group hidden n 3 pairs 0 fired 1 spaceDelta 0.213504 timeDelta 0.052766
+base dRMS 0.000000 dMax 0.000000 rms 2.602104 peak 4.860234 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+sameAlpha dRMS 0.000000 dMax 0.000000 rms 2.556312 peak 4.823698 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+signal dRMS 0.000000 dMax 0.000000 rms 2.556309 peak 4.823698 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+ordered dRMS 0.000000 dMax 0.000000 rms 2.556309 peak 4.823698 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+centroidEnd dRMS 0.000000 dMax 0.000000 rms 2.741915 peak 5.266271 >1 1 packed>1 1 worseBy.25 1 worst 936,405
+mid dRMS 0.000000 dMax 0.000000 rms 2.598962 peak 4.857643 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+midCentroid dRMS 0.000000 dMax 0.000000 rms 2.742815 peak 5.267962 >1 1 packed>1 1 worseBy.25 1 worst 936,405
+lamp 0 group mixed n 14 pairs 7 fired 6 spaceDelta 0.227757 timeDelta 0.250718
+base dRMS 5.440258 dMax 13.551176 rms 3.892003 peak 13.551176 >1 9 packed>1 9 worseBy.25 0 worst 936,405
+sameAlpha dRMS 5.234075 dMax 13.551176 rms 3.765263 peak 13.551176 >1 6 packed>1 6 worseBy.25 2 worst 936,405
+signal dRMS 5.233955 dMax 13.551176 rms 3.764582 peak 13.551176 >1 6 packed>1 6 worseBy.25 2 worst 936,405
+ordered dRMS 5.440258 dMax 13.551176 rms 3.892003 peak 13.551176 >1 9 packed>1 9 worseBy.25 0 worst 936,405
+centroidEnd dRMS 5.440258 dMax 13.551176 rms 3.892003 peak 13.551176 >1 9 packed>1 9 worseBy.25 0 worst 936,405
+mid dRMS 1.040274 dMax 2.040372 rms 1.332555 peak 3.539580 >1 7 packed>1 7 worseBy.25 0 worst 959,393
+midCentroid dRMS 1.065343 dMax 2.335331 rms 1.277358 peak 2.954808 >1 7 packed>1 6 worseBy.25 0 worst 959,393
+lamp 1 group interior n 43 pairs 31 fired 10 spaceDelta 0.000128 timeDelta 0.000163
+base dRMS 0.074175 dMax 0.243847 rms 0.136314 peak 0.484609 >1 0 packed>1 0 worseBy.25 0 worst 1064,427
+sameAlpha dRMS 0.005466 dMax 0.023363 rms 0.006614 peak 0.024340 >1 0 packed>1 0 worseBy.25 0 worst 1064,427
+signal dRMS 0.070043 dMax 0.233518 rms 0.050322 peak 0.242488 >1 0 packed>1 0 worseBy.25 0 worst 1059,428
+ordered dRMS 0.070043 dMax 0.233518 rms 0.050322 peak 0.242488 >1 0 packed>1 0 worseBy.25 0 worst 1059,428
+centroidEnd dRMS 0.004509 dMax 0.015977 rms 0.005736 peak 0.024406 >1 0 packed>1 0 worseBy.25 0 worst 1064,427
+mid dRMS 0.004597 dMax 0.020095 rms 0.005866 peak 0.022350 >1 0 packed>1 0 worseBy.25 0 worst 1064,427
+midCentroid dRMS 0.003911 dMax 0.015161 rms 0.004868 peak 0.020326 >1 0 packed>1 0 worseBy.25 0 worst 1064,427
+lamp 1 group hidden n 3 pairs 0 fired 0 spaceDelta 0.174306 timeDelta 0.003373
+base dRMS 0.000000 dMax 0.000000 rms 2.987724 peak 5.757526 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+sameAlpha dRMS 0.000000 dMax 0.000000 rms 2.940459 peak 5.677193 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+signal dRMS 0.000000 dMax 0.000000 rms 2.987724 peak 5.757526 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+ordered dRMS 0.000000 dMax 0.000000 rms 2.987724 peak 5.757526 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+centroidEnd dRMS 0.000000 dMax 0.000000 rms 2.152713 peak 4.276379 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+mid dRMS 0.000000 dMax 0.000000 rms 2.952666 peak 5.699368 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+midCentroid dRMS 0.000000 dMax 0.000000 rms 2.147460 peak 4.266930 >1 1 packed>1 1 worseBy.25 0 worst 936,405
+lamp 1 group mixed n 14 pairs 7 fired 6 spaceDelta 0.067424 timeDelta 0.029048
+base dRMS 4.861611 dMax 12.633546 rms 3.181488 peak 12.633546 >1 9 packed>1 7 worseBy.25 0 worst 936,405
+sameAlpha dRMS 4.721482 dMax 12.633546 rms 3.106500 peak 12.633546 >1 6 packed>1 4 worseBy.25 1 worst 936,405
+signal dRMS 4.731128 dMax 12.633546 rms 3.108312 peak 12.633546 >1 7 packed>1 4 worseBy.25 1 worst 936,405
+ordered dRMS 4.861611 dMax 12.633546 rms 3.181488 peak 12.633546 >1 9 packed>1 7 worseBy.25 0 worst 936,405
+centroidEnd dRMS 4.861611 dMax 12.633546 rms 3.181488 peak 12.633546 >1 9 packed>1 7 worseBy.25 0 worst 936,405
+mid dRMS 2.528361 dMax 3.898385 rms 1.396182 peak 3.898385 >1 6 packed>1 4 worseBy.25 1 worst 936,405
+midCentroid dRMS 1.951442 dMax 3.196847 rms 0.945678 peak 1.953168 >1 7 packed>1 3 worseBy.25 0 worst 936,405
+f 31 w 320 uniform 33881 stable 30167 collect 460800 faces 15770243 tests 63080972 hits 2542970 uniqueCenters 1846948 perLane 2491259 backProjected 1
+lamp 0 marked 1801 mixed 1581 stableProxy>1 23 missed 10 tail 1.271929
+lamp 1 marked 1632 mixed 1511 stableProxy>1 16 missed 1 tail 1.570008
+trace 0 115,91 groups 02000
+trace 0 111,88 groups 10000
+trace 1 110,85 groups 22100
+trace 2 170,130 groups 02210
+trace 2 172,126 groups 00200
+trace 3 132,63 groups 20021
+trace 3 137,62 groups 00000
+trace 4 136,61 groups 00002
+trace 4 199,104 groups 00022
+direct tests 274710096 left collect 360 faces 40000 tests 160000 hits 5986 uniqueCenters 5035 perLane 5558 backProjected 0
+mid collect 360 faces 39852 tests 159408 hits 5985 uniqueCenters 5036 perLane 5563 backProjected 0
+lamp 0 group interior n 30 pairs 18 fired 7 spaceDelta 0.008438 timeDelta 0.000389
+base dRMS 0.577737 dMax 1.618707 rms 0.526501 peak 1.842994 >1 6 packed>1 2 worseBy.25 0 worst 137,62
+sameAlpha dRMS 0.565082 dMax 1.635809 rms 0.434349 peak 1.742029 >1 3 packed>1 1 worseBy.25 2 worst 137,62
+signal dRMS 0.566731 dMax 1.497851 rms 0.469260 peak 1.842994 >1 3 packed>1 1 worseBy.25 2 worst 137,62
+ordered dRMS 0.566731 dMax 1.497851 rms 0.469260 peak 1.842994 >1 3 packed>1 1 worseBy.25 2 worst 137,62
+centroidEnd dRMS 0.043547 dMax 0.131284 rms 0.034537 peak 0.144444 >1 0 packed>1 0 worseBy.25 0 worst 137,62
+mid dRMS 0.559441 dMax 1.619434 rms 0.431253 peak 1.726088 >1 3 packed>1 1 worseBy.25 2 worst 137,62
+midCentroid dRMS 0.040107 dMax 0.123953 rms 0.032703 peak 0.137049 >1 0 packed>1 0 worseBy.25 0 worst 137,62
+lamp 0 group hidden n 4 pairs 0 fired 0 spaceDelta 0.064909 timeDelta 0.009385
+base dRMS 0.000000 dMax 0.000000 rms 0.639690 peak 1.325940 >1 1 packed>1 0 worseBy.25 0 worst 110,85
+sameAlpha dRMS 0.000000 dMax 0.000000 rms 0.586515 peak 1.168086 >1 1 packed>1 0 worseBy.25 0 worst 110,85
+signal dRMS 0.000000 dMax 0.000000 rms 0.639690 peak 1.325940 >1 1 packed>1 0 worseBy.25 0 worst 110,85
+ordered dRMS 0.000000 dMax 0.000000 rms 0.639690 peak 1.325940 >1 1 packed>1 0 worseBy.25 0 worst 110,85
+centroidEnd dRMS 0.000000 dMax 0.000000 rms 0.308665 peak 0.914518 >1 0 packed>1 0 worseBy.25 0 worst 170,130
+mid dRMS 0.000000 dMax 0.000000 rms 0.587924 peak 1.173090 >1 1 packed>1 0 worseBy.25 0 worst 110,85
+midCentroid dRMS 0.000000 dMax 0.000000 rms 0.309186 peak 0.914863 >1 0 packed>1 0 worseBy.25 0 worst 170,130
+lamp 0 group mixed n 11 pairs 3 fired 5 spaceDelta 0.241305 timeDelta 0.063085
+base dRMS 5.734407 dMax 15.951902 rms 4.081464 peak 15.605566 >1 5 packed>1 4 worseBy.25 0 worst 170,130
+sameAlpha dRMS 3.808404 dMax 10.562479 rms 2.302543 peak 10.635969 >1 4 packed>1 3 worseBy.25 1 worst 170,130
+signal dRMS 3.808374 dMax 10.562479 rms 2.306058 peak 10.635969 >1 4 packed>1 3 worseBy.25 1 worst 170,130
+ordered dRMS 5.734407 dMax 15.951902 rms 4.081464 peak 15.605566 >1 5 packed>1 4 worseBy.25 0 worst 170,130
+centroidEnd dRMS 5.734407 dMax 15.951902 rms 4.081464 peak 15.605566 >1 5 packed>1 4 worseBy.25 0 worst 170,130
+mid dRMS 5.724214 dMax 15.782991 rms 3.037515 peak 15.661168 >1 4 packed>1 3 worseBy.25 1 worst 170,130
+midCentroid dRMS 5.624241 dMax 15.550167 rms 2.951333 peak 15.430439 >1 2 packed>1 2 worseBy.25 1 worst 170,130
+lamp 1 group interior n 30 pairs 18 fired 8 spaceDelta 0.012056 timeDelta 0.000298
+base dRMS 0.539246 dMax 1.939452 rms 0.586842 peak 1.858793 >1 7 packed>1 4 worseBy.25 0 worst 132,63
+sameAlpha dRMS 0.467801 dMax 1.662525 rms 0.477118 peak 1.783235 >1 5 packed>1 2 worseBy.25 3 worst 136,61
+signal dRMS 0.457542 dMax 1.662525 rms 0.483481 peak 1.779155 >1 5 packed>1 2 worseBy.25 2 worst 132,63
+ordered dRMS 0.457542 dMax 1.662525 rms 0.483481 peak 1.779155 >1 5 packed>1 2 worseBy.25 2 worst 132,63
+centroidEnd dRMS 0.031056 dMax 0.121593 rms 0.031313 peak 0.114893 >1 0 packed>1 0 worseBy.25 0 worst 136,61
+mid dRMS 0.460013 dMax 1.651709 rms 0.475240 peak 1.761791 >1 5 packed>1 2 worseBy.25 3 worst 136,61
+midCentroid dRMS 0.024886 dMax 0.103594 rms 0.031262 peak 0.099127 >1 0 packed>1 0 worseBy.25 0 worst 136,61
+lamp 1 group hidden n 4 pairs 0 fired 1 spaceDelta 0.043678 timeDelta 0.006359
+base dRMS 0.000000 dMax 0.000000 rms 0.240083 peak 0.606388 >1 0 packed>1 0 worseBy.25 0 worst 170,130
+sameAlpha dRMS 0.000000 dMax 0.000000 rms 0.188622 peak 0.605323 >1 0 packed>1 0 worseBy.25 0 worst 170,130
+signal dRMS 0.000000 dMax 0.000000 rms 0.189823 peak 0.606388 >1 0 packed>1 0 worseBy.25 0 worst 170,130
+ordered dRMS 0.000000 dMax 0.000000 rms 0.189823 peak 0.606388 >1 0 packed>1 0 worseBy.25 0 worst 170,130
+centroidEnd dRMS 0.000000 dMax 0.000000 rms 0.187290 peak 0.614124 >1 0 packed>1 0 worseBy.25 0 worst 170,130
+mid dRMS 0.000000 dMax 0.000000 rms 0.187433 peak 0.604670 >1 0 packed>1 0 worseBy.25 0 worst 170,130
+midCentroid dRMS 0.000000 dMax 0.000000 rms 0.187433 peak 0.614233 >1 0 packed>1 0 worseBy.25 0 worst 170,130
+lamp 1 group mixed n 11 pairs 3 fired 6 spaceDelta 0.235821 timeDelta 0.064250
+base dRMS 5.813205 dMax 16.191139 rms 4.025610 peak 15.831088 >1 3 packed>1 2 worseBy.25 0 worst 170,130
+sameAlpha dRMS 3.564359 dMax 10.208164 rms 2.122744 peak 10.289167 >1 2 packed>1 2 worseBy.25 0 worst 170,130
+signal dRMS 3.568212 dMax 10.208164 rms 2.124410 peak 10.289167 >1 2 packed>1 2 worseBy.25 0 worst 170,130
+ordered dRMS 5.813205 dMax 16.191139 rms 4.025610 peak 15.831088 >1 3 packed>1 2 worseBy.25 0 worst 170,130
+centroidEnd dRMS 5.813205 dMax 16.191139 rms 4.025610 peak 15.831088 >1 3 packed>1 2 worseBy.25 0 worst 170,130
+mid dRMS 5.336621 dMax 15.178143 rms 2.808477 peak 15.053561 >1 3 packed>1 2 worseBy.25 2 worst 170,130
+midCentroid dRMS 5.399315 dMax 15.279615 rms 2.819059 peak 15.154285 >1 2 packed>1 2 worseBy.25 0 worst 170,130
+f 83 w 320 uniform 32430 stable 28874 collect 460800 faces 16365994 tests 65463976 hits 2589482 uniqueCenters 1889505 perLane 2564153 backProjected 1
+lamp 0 marked 2196 mixed 1488 stableProxy>1 31 missed 0 tail 0.926181
+lamp 1 marked 1376 mixed 1283 stableProxy>1 0 missed 0 tail 0.377109
+trace 0 163,73 groups 02121
+trace 0 168,78 groups 22110
+trace 1 176,78 groups 22122
+trace 1 161,105 groups 00010
+trace 2 160,72 groups 22222
+trace 2 251,98 groups 02200
+trace 3 156,84 groups 02102
+trace 3 153,86 groups 10000
+trace 4 161,86 groups 20000
+trace 4 136,92 groups 21000
+trace 5 234,99 groups 00221
+trace 5 232,95 groups 22222
+direct tests 687156619 left collect 480 faces 99760 tests 399040 hits 12818 uniqueCenters 11458 perLane 12308 backProjected 0
+mid collect 480 faces 99817 tests 399268 hits 12812 uniqueCenters 11444 perLane 12302 backProjected 0
+lamp 0 group interior n 24 pairs 12 fired 2 spaceDelta 0.000935 timeDelta 0.001822
+base dRMS 0.335017 dMax 1.171365 rms 0.221805 peak 0.864095 >1 0 packed>1 0 worseBy.25 0 worst 161,105
+sameAlpha dRMS 0.292426 dMax 1.064157 rms 0.189283 peak 0.919021 >1 0 packed>1 0 worseBy.25 0 worst 161,105
+signal dRMS 0.335017 dMax 1.171365 rms 0.204746 peak 0.864095 >1 0 packed>1 0 worseBy.25 0 worst 161,105
+ordered dRMS 0.335017 dMax 1.171365 rms 0.204746 peak 0.864095 >1 0 packed>1 0 worseBy.25 0 worst 161,105
+centroidEnd dRMS 0.052190 dMax 0.187934 rms 0.032205 peak 0.158661 >1 0 packed>1 0 worseBy.25 0 worst 161,105
+mid dRMS 0.269956 dMax 0.985345 rms 0.175993 peak 0.852995 >1 0 packed>1 0 worseBy.25 0 worst 161,105
+midCentroid dRMS 0.021387 dMax 0.074586 rms 0.013163 peak 0.062840 >1 0 packed>1 0 worseBy.25 0 worst 161,105
+lamp 0 group hidden n 10 pairs 1 fired 4 spaceDelta 0.006823 timeDelta 0.005637
+base dRMS 1.785563 dMax 2.143150 rms 1.111257 peak 3.301301 >1 4 packed>1 3 worseBy.25 0 worst 163,73
+sameAlpha dRMS 1.449716 dMax 1.782692 rms 0.812056 peak 2.615001 >1 4 packed>1 2 worseBy.25 0 worst 163,73
+signal dRMS 1.449716 dMax 1.782692 rms 0.828261 peak 2.615001 >1 4 packed>1 2 worseBy.25 0 worst 163,73
+ordered dRMS 1.449716 dMax 1.782692 rms 0.828261 peak 2.615001 >1 4 packed>1 2 worseBy.25 0 worst 163,73
+centroidEnd dRMS 0.155001 dMax 0.182556 rms 0.159766 peak 0.708527 >1 0 packed>1 0 worseBy.25 0 worst 163,73
+mid dRMS 1.446903 dMax 1.776787 rms 0.787258 peak 2.421306 >1 3 packed>1 2 worseBy.25 0 worst 163,73
+midCentroid dRMS 0.129199 dMax 0.150731 rms 0.076029 peak 0.226038 >1 0 packed>1 0 worseBy.25 0 worst 163,73
+lamp 0 group mixed n 26 pairs 13 fired 11 spaceDelta 0.123170 timeDelta 0.060778
+base dRMS 4.611679 dMax 14.873797 rms 2.888536 peak 15.223125 >1 10 packed>1 9 worseBy.25 0 worst 160,72
+sameAlpha dRMS 3.024337 dMax 12.203407 rms 1.983106 peak 12.656189 >1 10 packed>1 8 worseBy.25 1 worst 160,72
+signal dRMS 3.039913 dMax 12.203407 rms 1.973692 peak 12.656189 >1 10 packed>1 8 worseBy.25 1 worst 160,72
+ordered dRMS 4.611679 dMax 14.873797 rms 2.888536 peak 15.223125 >1 10 packed>1 9 worseBy.25 0 worst 160,72
+centroidEnd dRMS 4.611679 dMax 14.873797 rms 2.888536 peak 15.223125 >1 10 packed>1 9 worseBy.25 0 worst 160,72
+mid dRMS 4.086677 dMax 14.473884 rms 2.538491 peak 14.969393 >1 8 packed>1 6 worseBy.25 1 worst 160,72
+midCentroid dRMS 3.579952 dMax 13.296590 rms 2.375137 peak 14.183181 >1 8 packed>1 6 worseBy.25 4 worst 160,72
+lamp 1 group interior n 24 pairs 12 fired 4 spaceDelta 0.000396 timeDelta 0.000543
+base dRMS 0.365792 dMax 1.088956 rms 0.239967 peak 0.578360 >1 0 packed>1 0 worseBy.25 0 worst 153,86
+sameAlpha dRMS 0.132843 dMax 0.321062 rms 0.067262 peak 0.210456 >1 0 packed>1 0 worseBy.25 0 worst 161,86
+signal dRMS 0.250070 dMax 0.794934 rms 0.165354 peak 0.438238 >1 0 packed>1 0 worseBy.25 0 worst 161,86
+ordered dRMS 0.250070 dMax 0.794934 rms 0.165354 peak 0.438238 >1 0 packed>1 0 worseBy.25 0 worst 161,86
+centroidEnd dRMS 0.026644 dMax 0.065503 rms 0.014479 peak 0.057265 >1 0 packed>1 0 worseBy.25 0 worst 136,92
+mid dRMS 0.126260 dMax 0.299934 rms 0.062905 peak 0.199863 >1 0 packed>1 0 worseBy.25 0 worst 161,86
+midCentroid dRMS 0.018694 dMax 0.052695 rms 0.011754 peak 0.059098 >1 0 packed>1 0 worseBy.25 0 worst 136,92
+lamp 1 group hidden n 10 pairs 1 fired 1 spaceDelta 0.006350 timeDelta 0.001634
+base dRMS 0.070125 dMax 0.102841 rms 0.227841 peak 0.748675 >1 0 packed>1 0 worseBy.25 0 worst 156,84
+sameAlpha dRMS 0.038729 dMax 0.063780 rms 0.066341 peak 0.180875 >1 0 packed>1 0 worseBy.25 0 worst 163,73
+signal dRMS 0.070125 dMax 0.102841 rms 0.106174 peak 0.287965 >1 0 packed>1 0 worseBy.25 0 worst 163,73
+ordered dRMS 0.070125 dMax 0.102841 rms 0.106174 peak 0.287965 >1 0 packed>1 0 worseBy.25 0 worst 163,73
+centroidEnd dRMS 0.051744 dMax 0.087599 rms 0.042890 peak 0.121053 >1 0 packed>1 0 worseBy.25 0 worst 168,78
+mid dRMS 0.041137 dMax 0.070044 rms 0.056697 peak 0.127628 >1 0 packed>1 0 worseBy.25 0 worst 136,92
+midCentroid dRMS 0.054247 dMax 0.090890 rms 0.032908 peak 0.124070 >1 0 packed>1 0 worseBy.25 0 worst 168,78
+lamp 1 group mixed n 26 pairs 13 fired 7 spaceDelta 0.166988 timeDelta 0.138601
+base dRMS 3.146736 dMax 11.007581 rms 2.511207 peak 13.717462 >1 8 packed>1 6 worseBy.25 0 worst 234,99
+sameAlpha dRMS 1.754959 dMax 5.388013 rms 1.400850 peak 6.233651 >1 9 packed>1 6 worseBy.25 1 worst 160,72
+signal dRMS 1.762801 dMax 5.619369 rms 1.405714 peak 6.233651 >1 8 packed>1 6 worseBy.25 1 worst 160,72
+ordered dRMS 3.146736 dMax 11.007581 rms 2.511207 peak 13.717462 >1 8 packed>1 6 worseBy.25 0 worst 234,99
+centroidEnd dRMS 3.146736 dMax 11.007581 rms 2.511207 peak 13.717462 >1 8 packed>1 6 worseBy.25 0 worst 234,99
+mid dRMS 2.958582 dMax 11.005120 rms 2.333362 peak 13.715108 >1 9 packed>1 7 worseBy.25 2 worst 234,99
+midCentroid dRMS 3.077581 dMax 11.006585 rms 2.361920 peak 13.716522 >1 7 packed>1 6 worseBy.25 1 worst 234,99
