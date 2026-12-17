@@ -39,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np  # noqa: E402
 
 import manim  # noqa: E402
-from manim import LEFT, ORIGIN, PI, RED, RIGHT, UP, config  # noqa: E402
+from manim import BLUE, DOWN, LEFT, ORIGIN, PI, RED, RIGHT, UP, config  # noqa: E402
 from _golden import write  # noqa: E402
 
 FPS, MID = 30, 15
@@ -201,13 +201,39 @@ CLASSES = {
     "FadeToColor": lambda sq: manim.FadeToColor(sq, RED),
     "ScaleInPlace": lambda sq: manim.ScaleInPlace(sq, 1.5),
     "MoveAlongPath": lambda sq: manim.MoveAlongPath(sq, manim.Line(LEFT, RIGHT + UP)),
+    # the plain-rule wave: every other class the model has a row for, so each is placed by its CE row
+    "Animation": lambda sq: manim.Animation(sq),
+    "Add": lambda sq: manim.Add(sq),
+    "Transform": lambda sq: manim.Transform(sq, manim.Circle(radius=0.3).shift(RIGHT)),
+    "ReplacementTransform": lambda sq: manim.ReplacementTransform(sq, manim.Circle(radius=0.3).shift(RIGHT)),
+    "TransformFromCopy": lambda sq: manim.TransformFromCopy(sq, manim.Circle(radius=0.3).shift(RIGHT)),
+    "ClockwiseTransform": lambda sq: manim.ClockwiseTransform(sq, manim.Circle(radius=0.3).shift(RIGHT)),
+    "CounterclockwiseTransform": lambda sq: manim.CounterclockwiseTransform(sq, manim.Circle(radius=0.3).shift(RIGHT)),
+    "GrowFromPoint": lambda sq: manim.GrowFromPoint(sq, LEFT),
+    "GrowFromEdge": lambda sq: manim.GrowFromEdge(sq, DOWN),
+    "SpinInFromNothing": lambda sq: manim.SpinInFromNothing(sq),
+    "ShrinkToCenter": lambda sq: manim.ShrinkToCenter(sq),
+    "ApplyComplexFunction": lambda sq: manim.ApplyComplexFunction(lambda z: z * 1j, sq),
+    # (ApplyPointwiseFunctionToCenter has no row: 0.20.1's raises at construction, transform.py:536)
+    "ComplexHomotopy": lambda sq: manim.ComplexHomotopy(lambda z, t: z + 0.4 * t, sq),
+    # (nor SmoothedVectorizedHomotopy: 0.20.1's raises at its first frame, movement.py:118 names VMobject
+    # without importing it)
+    "PhaseFlow": lambda sq: manim.PhaseFlow(lambda p: np.array([1.0, 0.0, 0.0]), sq),
+    "ShowPassingFlash": lambda sq: manim.ShowPassingFlash(sq),
+    "Unwrite": lambda sq: manim.Unwrite(sq),
+    "FocusOn": lambda sq: manim.FocusOn(sq),
 }
 
 
 def consumption(name: str, make) -> dict:
     from manim.animation.animation import prepare_animation
 
-    out = {"class": name, "suspends": bool(prepare_animation(make(manim.Square())).suspend_mobject_updating)}
+    # whether its begin leaves the square it is given suspended (`Animation.begin` does where its
+    # `suspend_mobject_updating` says so; `Add`'s begin does nothing, `FocusOn` plays a Dot of its own)
+    given = manim.Square()
+    given.add_updater(lambda m: None)
+    prepare_animation(make(given)).begin()
+    out = {"class": name, "suspends": bool(given.updating_suspended)}
     for how in ("live", "held"):
         def setup(scene):
             o = _follower(scene)
@@ -540,6 +566,39 @@ def _fade_transform_stepped(scene):
     return {"a": a, "b": b}
 
 
+def _plain_square(scene):
+    sq = manim.Square(0.5)
+    scene.add(sq)
+    return {"sq": sq}
+
+
+def _live_and_constant_fill(scene):
+    """A square whose fill a callback sets to red at an opacity that follows a tracker (the SDK's
+    `sq.always.set_fill(color=RED, opacity=t.live.get_value())`)."""
+    sq = manim.Square(0.5)
+    t = manim.ValueTracker(0.8)
+    sq.add_updater(lambda m: m.set_fill(RED, opacity=t.get_value()), call_updater=True)
+    scene.add(sq, t)
+    return {"sq": sq, "t": t}
+
+
+def _constant_colour(scene):
+    sq = manim.Square(0.5)
+    sq.always.set_color(RED)
+    scene.add(sq)
+    return {"sq": sq}
+
+
+def _overwritten_after_clear(scene):
+    """A constant opacity follow cleared, then another attached that writes the same output."""
+    sq = manim.Square(0.5)
+    sq.always.set_opacity(0.8)
+    sq.clear_updaters()
+    sq.always.set_opacity(0.5)
+    scene.add(sq)
+    return {"sq": sq}
+
+
 def _stepped_fill(scene):
     """A square whose fill opacity an add_updater callback sets to 0.8."""
     sq = manim.Square(0.5)
@@ -640,6 +699,13 @@ FAIL_CLOSED = {
     # follow, which puts 0.8 back
     "x_constant_restored_by_finish": (_constant_opacity, lambda o: [
         (None, lambda: [o["sq"].animate.set_opacity(0)], None)], ["sq"], "sq"),
+    # a FadeOut of one frame, reversed, of a constant opacity follower: its first frame is at progress 1
+    "x_one_frame_reversed_fadeout": (_constant_opacity, lambda o: [(None, lambda: [manim.FadeOut(
+        o["sq"], run_time=1 / FPS, reverse_rate_function=True)], None)], ["sq"], "sq"),
+    # the group member's stepped fill, the callback added on the timeline (no call at the line)
+    "x_group_member_added_stepped_fill": (_plain_square, lambda o: [(lambda: o["sq"].add_updater(
+        lambda m: m.set_fill(opacity=0.8)), lambda: [manim.AnimationGroup(o["sq"].animate.set_fill(opacity=0))],
+        None)], ["sq"], "sq"),
 }
 
 
@@ -695,6 +761,9 @@ MODEL_ROWS = {
     # the frame after it is the updater's on the whole square
     "x_one_frame_create_own_box": (_next_to, lambda o: [(None, lambda: [manim.Create(o["sq"], run_time=1 / FPS)],
                                                          None)], ["sq"], "sq"),
+    # a constant opacity follow cleared and replaced by one that writes the same output: a wait after it
+    "z_constant_overwritten_after_clear": (_overwritten_after_clear, lambda o: [(None, lambda: [manim.Wait(0.5)],
+                                                                                 None)], ["sq"], "sq"),
 }
 
 # every frame of each play: the remedy's span split at the object's own play, and a constant
@@ -731,6 +800,15 @@ REMEDY_ROWS = {
     "x_constant_faded_out_then_faded_in": (_constant_opacity, lambda o: [
         (None, lambda: [manim.FadeOut(o["sq"])], None), (None, lambda: [manim.FadeIn(o["sq"])], None)],
         ["sq"], "sq"),
+    # a fill whose colour is a constant and whose opacity follows a tracker, recoloured blue between a
+    # suspension and a resume: the resume puts red back
+    "z_live_and_constant_fill_restored": (_live_and_constant_fill, lambda o: [
+        (o["sq"].suspend_updating, lambda: [o["sq"].animate.set_fill(BLUE)], o["sq"].resume_updating),
+        (None, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
+    # a constant colour follower's Indicate (there and back) between a suspension and a resume: it ends red
+    "z_indicate_back_to_constant_colour": (_constant_colour, lambda o: [
+        (o["sq"].suspend_updating, lambda: [manim.Indicate(o["sq"])], o["sq"].resume_updating),
+        (None, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
     "z_constant_restored_at_resume": (lambda s: _opacity_follower(s, 0.8), lambda o: [
         (o["sq"].suspend_updating, lambda: [o["sq"].animate.set_opacity(0)], o["sq"].resume_updating),
         (None, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
@@ -764,12 +842,12 @@ def main() -> None:
     namesake in the existing golden, every other entry kept as it is."""
     only = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--cases=")), None)
     if only:
-        named = {*NARROWING, *CENSUS, *AFTER, *FAIL_CLOSED, *MODEL_ROWS, *REMEDY_ROWS}
+        named = {*CLASSES, *NARROWING, *CENSUS, *AFTER, *FAIL_CLOSED, *MODEL_ROWS, *REMEDY_ROWS}
         if set(only) - named:
             sys.exit(f"no such case: {sorted(set(only) - named)}")
     with tempfile.TemporaryDirectory() as media:
         _settle(media)
-        rows = [] if only else [consumption(name, make) for name, make in CLASSES.items()]
+        rows = [consumption(name, make) for name, make in CLASSES.items() if not only or name in only]
         cases = [] if only else [{"case": name, "mid": run(*spec)} for name, spec in CASES.items()]
         cases += [] if only else [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
         for table, own, every in ((NARROWING, False, False), (CENSUS, True, False), (AFTER, True, True),
@@ -803,8 +881,11 @@ def main() -> None:
         import json
 
         old = json.loads((Path(__file__).resolve().parents[1] / "goldens" / "play_copies.json").read_text())["cases"]
+        new_rows = {r["class"]: r for r in rows}
         new = {c["case"]: c for c in cases}
-        kept = [new.pop(c["case"], c) if "case" in c else c for c in old]
+        kept = [new.pop(c["case"], c) if "case" in c else new_rows.pop(c["class"], c) for c in old]
+        last = max((i for i, c in enumerate(kept) if "class" in c), default=-1)  # class rows stay first
+        kept[last + 1:last + 1] = list(new_rows.values())
         rows, cases = [], [*kept, *new.values()]
     out = write("play_copies", [*rows, *cases], __file__, fps=FPS, frame=MID,
                 probe="square: centre x, centre y, fill opacity, stroke opacity; line: start x, y, end x, y; "
