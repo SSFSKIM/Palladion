@@ -97,3 +97,31 @@ The nonlinear response, not just coverage quantization, limits this
 approach. Keep the support detector as a candidate; reject exact area
 alone as evidence of an exact exposure. Charge detection, evaluation
 and raster work separately before making a performance decision.
+
+### A one-row solution under the same restrictions
+
+At `399cb6730`, one opening row from Hybrid64, the ink and the known
+horizontal motion suffice for both excursions. For a nine-pixel
+translation the moving portion visits nine adjacent pairs of source
+pixels at each output column. Two empty neighbours contribute nothing;
+two full ones contribute the decoded ink. A transition in either
+direction contributes the **integral of the decoded ramp** above.
+Slide two integer counts along the row, adding one pair and removing
+one, then add the held duration at its actual colour. Compute the
+three solid and three ramp responses once, not once per pixel.
+
+With eight uniform steps as a stand-in, the new test failed on 16
+and 18 rounded pixels respectively. The sliding calculation passed
+both: no differing rounded RGB pixels, peak below 0.0001 code,
+alpha error below 1e−12. It refused the actual halfway-through-a-pixel
+raster in each case. This is a different estimator from uniform eight,
+not parity with it. Neither the 1,153-pose check nor the competing
+pose schedules are inputs to this calculation.
+
+The fixture guarantees a grid-aligned, opaque, constant-colour source
+over black, no unseen incoming content, a single known translation
+with constant speed on each leg, and a true hold elsewhere. Binary
+raster alpha does **not** certify those conditions. This does not
+recover motion from a still, nor does it supply a proof for text,
+layer intersections, a moving backdrop or an arbitrary camera. No
+renderer default, native validation or speed result follows.

@@ -45,3 +45,38 @@ renderer form. Check the actual partial-coverage edges, opening picks,
 zero indirect groups and replay on both native backends before adoption.
 This saves capacity, not raster work. Dropping the head planes and the
 entire build pass would need a different resolve and planning decision.
+
+## What the replay fixture must distinguish
+
+The on-demand `n4-view3d-opaque` selector is a **separate** comparison,
+not a different baseline for the reservation numbers above. A 112×112
+red square moves one pixel per pose with two edges bisecting pixels.
+That takes 224 sample records per pose, no links. The full control adds
+one offscreen translucent draw to keep ordinary list sizing enabled.
+Both schedules go through a one-record initial edge budget, retry and
+learned first fit. Compare the learned fit with a full control with
+the same edge budget. A difference in whole frame charge here includes
+the additional draw's upload, not only the pool.
+
+An ordinary opaque picture is a poor oracle for a missing edge store.
+Equal weighting produces exactly the same colour from the summary.
+Two held black half-pixel stripes instead cover the right-hand samples
+at the outermost columns. Opening and closing should give red codes
+0 and 50 after composition, versus 35 from a summary on either side.
+Check the complete linear and encoded planes and opening picks against
+the full control. The fixture supplies the overlay records directly;
+the 2D renderer isn't under test.
+
+An idle queue doesn't establish that the command writer emitted zero
+groups. A test-only copy after the tail captures the first triple in
+the full control and the **only** one on the compact path. Require
+(0,1,1) on every view of every attempt, failed attempts included.
+The CPU trace checks the recording and uses synthetic demand; only
+a validated native run can establish these GPU results.
+
+At `399cb6730` the full release trace suite and selector shell test
+passed, including the two opaque cases on CPU (one checks rejection
+of missing or malformed triples and the summary-only colours). The
+offline gate planner selects build and this job on mac and l4.
+Neither selector execution on a native device nor its result is
+implied by the plan.
