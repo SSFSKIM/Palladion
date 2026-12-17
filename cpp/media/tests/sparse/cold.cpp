@@ -31,12 +31,12 @@ void scan(const char* path, unsigned lag, bool choose=false) {
   std::vector<StripBuffer> oracle(lag); // oracle only
   std::vector<unsigned> all(8100);
   std::iota(all.begin(),all.end(),0);
-  std::cout << "pos,key,digest,reason,slots,cells,normal,patch,gathered,groups,damage_points,seed_points,book,attempted_slots,shape,chooser,chosen,signatures,compares,inspected,encoded_bytes,identity,donor\n";
+  std::cout << "pos,key,digest,reason,slots,cells,normal,patch,gathered,groups,damage_points,seed_points,book,attempted_slots,shape,chooser,chosen,signatures,compares,inspected,encoded_bytes,identity,donor,dominated,hint\n";
   for (unsigned base=0;base<count;base+=cut) {
     const unsigned dst=base%lag, at=dst/cut;
     auto first=src.describe(base);
     unsigned distance=base>=lag?lag:0;
-    unsigned comparisons=0;
+    unsigned comparisons=0,dominated=0;
     uint64_t inspected=0,encodedBytes=0;
     std::vector<ir::Hash> signature;
     if (choose) {
@@ -58,6 +58,9 @@ void scan(const char* path, unsigned lag, bool choose=false) {
           ++comparisons;
           score+=old[j]==signature[j];
         }
+        // A prefix can only tie or lose to the newer hint from now on.
+        // This does not prevent it from supplying the current part.
+        if (score==old.size()) dominated|=1u<<(d/cut-1);
         if (d==cut || score>best) {
           distance=d;
           best=score;
@@ -145,7 +148,10 @@ void scan(const char* path, unsigned lag, bool choose=false) {
                 << ',' << (k?0:signature.size()) << ',' << (k?0:comparisons)
                 << ',' << (k?0:inspected) << ',' << (k?0:encodedBytes)
                 << ',' << (std::is_same_v<Reader,ColourOnly>?"colour":"entity")
-                << ',' << (distance?donor[k].hex():"-") << '\n';
+                << ',' << (distance?donor[k].hex():"-") << ',' << (k?0:dominated) << ',';
+      if (!k) for (size_t i=0;i<signature.size();++i)
+        std::cout << (i?":":"") << signature[i].hex();
+      std::cout << '\n';
       // If reading the oldest part we overwrite just the consumed phase.
       oracle[dst+k]=std::move(control);
       digests[dst+k]=f->digest;
