@@ -452,6 +452,40 @@ The four morph refusals P1-P4 decided on CE's state at each morph (`morph_hooks.
 - Its compares are scalar (rate values, clamped alphas, a width and an opacity); none is NaN-equal, and none read a
   point array.
 
+### Stale at play, and its re-check (`items/stale/`, `items/stale/recheck/`)
+
+**The run** (V11's stale-at-play probe, `stale_hooks.py`, 01:03-01:13Z): at each play's entry every animation's
+mobject family member with an updater is a subject; a forked child runs its own updaters at dt 0 (on the object itself)
+and measures the move, stale above 1 px at 1080p. Paint is compared alpha-first, background stroke and sheen included.
+Of 21,239 plays, 5 had a subject: 6 rows, 2 stale off-list, so OFF-LIST-STALE 1 [3]
+(`ap1-u2c05-friction-springs|patch/2026-11-03-t195/scenes.py|S13_TwoKindsOfForce`, play 5, line 2835: a FadeIn of two
+never-added Dots whose updaters at dt 0 move them 854 px and 142 px).
+
+**The re-check** (`stale2_hooks.py` beside the same probe, 01:32-01:33Z, the 6 files behind the 5 probed plays, S13's
+three files first). V11's finding: Animation.begin suspends only the play's mobject, while Animation.update_mobjects
+keeps updating its copies (`starting_mobject`, `target_copy`), which `Mobject.copy` gives the subject's updaters. An
+updater writing its argument refreshes each copy and CE draws the subject fresh; one writing a captured object
+(always_redraw's `mob.become(func())`) leaves the copies stale. Per subject: each updater's writer kind (which object
+changes when it is called on a deepcopy), and the drawn state against fresh (the same family after its own updaters at
+dt 0, on the object itself) after the first frame, at the last in-play frame and at the frame after, NaN-equal and
+alpha-first.
+
+| predicate | rule | OFF-LIST-STALE |
+|---|---|---|
+| old | an off-list subject whose own updaters at dt 0 move it more than 1 px at the play's entry | 1 [3], 2 rows |
+| corrected | an off-list subject drawn more than 1 px from fresh at the play's last in-play frame | **0 [0]** |
+
+S13's rows (all three files): writer kind "argument" for both Dots, drawn 0 px at all three points. The other four
+rows are fresh under both. The first frame is reported, not judged: it carries the animation's own in-flight change (a
+FadeIn's scale), which a fresh state built by `become` lacks. The dry separates the classes: ArgWriter (S13's shape)
+drawn 0 px, not stale; CapturedWriter and V11's Row and Grow (`v11_offscreen_classes.py`) captured, drawn 155 to 1,253
+px at the last frame, stale.
+
+- The run's point compare was a plain max, so a NaN coordinate would have read as "fresh"; its summary reclasses such a
+  row as unmeasured (0 rows here). Its paint compare would have read a NaN as "same"; that is not recoverable from the
+  kept rows, which hold only the boolean. The re-check is NaN-equal throughout.
+- With the corrected predicate, the 605 [801] and 589 [783] stand.
+
 ## Run
 
 - **Host and settings:** palladion-cpu, `~/c1/c3-v10-m1/`, the pinned env of `~/c1/c3-v10-suspension/` (read
