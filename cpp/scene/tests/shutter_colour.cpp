@@ -126,6 +126,7 @@ TEST(ShutterProbe, ExactAreaDoesNotPreserveDecodedEnergy) {
     auto flick = [&](double t) { return start + std::llround(t * length / 256); };
     for (auto at : evaluator.step_times(f, 8)) sample(uniform, at, 1. / 8);
     sample(dense, start, hold);
+    const auto opening = raster;
     constexpr int subdivisions = 9 * 64;
     for (int j = 0; j < subdivisions; ++j) {
       const double offset = (j + .5) * radius / subdivisions;
@@ -136,6 +137,22 @@ TEST(ShutterProbe, ExactAreaDoesNotPreserveDecodedEnergy) {
     const auto check = compare("dense", exact, dense);
     EXPECT_LT(check.alpha, .0002);
     EXPECT_LT(check.peak, .1);
+    // The opening plus known travel should suffice here. Refuse
+    // subpixel alignment: a filtered opening is not the source field.
+    const auto sweep = [&](const t0::Overlay&) -> std::optional<Exposure> {
+      return uniform;
+    };
+    const auto one = sweep(opening);
+    ASSERT_TRUE(one);
+    const auto fused = compare("one row", exact, *one);
+    EXPECT_LT(fused.alpha, 1e-12);
+    EXPECT_LT(fused.peak, 1e-4);
+    EXPECT_EQ(fused.different, 0);
+    Exposure ignored;
+    sample(ignored, flick(center - radius + radius / 18), 1);
+    ASSERT_GT(raster.rgba[4 * (36 * 128 + 73) + 3], 0);
+    ASSERT_LT(raster.rgba[4 * (36 * 128 + 73) + 3], 1);
+    EXPECT_FALSE(sweep(raster));
     for (bool separate : {false, true}) {
       Exposure ideal, packed;
       auto pose = [&](double shift, double weight, double time) {
