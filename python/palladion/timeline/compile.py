@@ -232,6 +232,7 @@ class Compiler(PresenceMixin):
         self.absolute_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves of its absolute clips
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
         self.written_by: dict[int, dict] = {}  # animation id -> {node id: node} its clips write
+        self.changes_of: dict[int, dict] = {}  # animation id -> {node id: node} its changes() named when emitted
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
@@ -1171,11 +1172,22 @@ class Compiler(PresenceMixin):
                         f"{who} in {play}, on two of its branches: {clock_text} this build has no order between "
                         "animations on two branches of a play, so it does not draw an object both write.")
 
+    def _record_changes(self, x, changes) -> None:
+        """The nodes `x.changes()` named where the compile asked it (`Animation.emit`, the
+        remapped members of `emit_leaves`), before any filtering, and those of the members a
+        group asked in composing its own (`AnimationGroup.changes`), for the nested co-write's
+        footprint after the checks (`_cowrite_units`)."""
+        self.changes_of[id(x)] = {id(c.node): c.node for c in changes}
+        for m, got in x.__dict__.get("_member_changes", {}).values():
+            self._record_changes(m, got)
+
     def _cowrite_units(self, x, out: list, chain: tuple = (), written: bool = False) -> None:
         """Each leaf under `x` (a root child, a play): its footprint (`_footprint`) and the
         containers above it from the play down (a Parallel's branches are at its own level).
-        `written`: after the checks, where the nodes its clips wrote stand for its changes,
-        which are not called again."""
+        `written`: after the checks, where its changes are not called again: the nodes they
+        named when the compile asked them (`changes_of`, `_record_changes`), or, for a leaf
+        whose changes the compile never asked (an `emit` of its own, as a spring's), the
+        nodes its clips wrote (`written_by`)."""
         p = played(x)
         if isinstance(p, Parallel):
             for c in p.items:
@@ -1193,8 +1205,12 @@ class Compiler(PresenceMixin):
             return
         if isinstance(p, Wait):
             return
-        fp = ({**self._footprint(p, changes=False), **self.written_by.get(id(p), {})} if written
-              else self._footprint(p))
+        if written:
+            asked = self.changes_of.get(id(p))
+            fp = {**self._footprint(p, changes=False),
+                  **(asked if asked is not None else self.written_by.get(id(p), {}))}
+        else:
+            fp = self._footprint(p)
         out.append({"x": p, "fp": fp, "chain": chain})
 
     @staticmethod
@@ -3654,6 +3670,8 @@ class Compiler(PresenceMixin):
             self.current = a
             a.emit(self, iv)
         changes = {id(a): a.changes() for *_, a, _ in self.remapped}  # each member asked once
+        for *_, a, _ in self.remapped:
+            self._record_changes(a, changes[id(a)])
         runs: dict[int, tuple] = {}
         for g, k, span, a, iv in self.remapped:
             if id(a) in self.fold_of:

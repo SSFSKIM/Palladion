@@ -1,10 +1,10 @@
 """The nested co-write check (`Compiler._nested_cowrites`) runs after the checks, so it takes a
-leaf's footprint from the nodes the leaf's clips wrote (`Compiler._wrote`, `written_by`)
-in place of calling its `changes()` again. Across the co-write shapes the suite builds (the
-nested pairs of test_nested_cowrite, the flat-form siblings of test_clock_t's group pairs,
-and the covered fades), every leaf the check reaches writes exactly the nodes its
-`changes()` names, so the footprint, and with it what the check warns on, is the one
-`changes()` gave."""
+leaf's changes from what the compile recorded when it asked them (`Compiler.changes_of`) in
+place of calling `changes()` again. Across the co-write shapes the suite builds (the nested
+pairs of test_nested_cowrite, the flat-form siblings of test_clock_t's group pairs, and the
+covered fades), the compile asked every leaf the check reaches, and the recorded nodes are
+exactly those its `changes()` names, so the footprint, and with it what the check warns on,
+is the one `changes()` gave."""
 
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ SHAPES = {
 
 
 @pytest.mark.parametrize("shape", sorted(SHAPES))
-def test_each_leaf_the_nested_check_reaches_wrote_exactly_what_its_changes_name(shape, monkeypatch) -> None:
+def test_each_leaf_the_nested_check_reaches_has_exactly_its_changes_nodes(shape, monkeypatch) -> None:
     added, timeline = SHAPES[shape]()
     seen: list = []
     warn = cowrites.warn_composed
@@ -116,8 +116,9 @@ def test_each_leaf_the_nested_check_reaches_wrote_exactly_what_its_changes_name(
         for u in units:
             x = u["x"]
             named = {id(c.node) for c in x.changes()}
-            wrote = set(compiler.written_by.get(id(x), {}))
-            assert wrote == named, (shape, type(x).__name__, len(wrote), len(named))
+            asked = compiler.changes_of.get(id(x))
+            assert asked is not None, (shape, type(x).__name__, "never asked")
+            assert set(asked) == named, (shape, type(x).__name__, len(asked), len(named))
             assert set(u["fp"]) == set(compiler._footprint(x)), (shape, type(x).__name__)
             reached += 1
     assert reached >= 2, shape

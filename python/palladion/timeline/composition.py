@@ -233,7 +233,10 @@ class AnimationGroup(Animation):
         for k, a in enumerate(members):
             if isinstance(a, Succession):
                 continue
-            for c in a.changes():
+            got = a.changes()
+            # each member's own changes, as asked here, for the compile's record (`Compiler._record_changes`)
+            self.__dict__.setdefault("_member_changes", {})[id(a)] = (a, got)
+            for c in got:
                 key = (id(c.node), c.prop)
                 if key not in writers:
                     writers[key] = []
