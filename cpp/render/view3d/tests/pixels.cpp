@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -1046,6 +1047,93 @@ void exact(const Result& reference, const Result& next) {
   ASSERT_EQ(reference.entity, next.entity);
 }
 
+// An unlit red 112x112 square moves one pixel per step. Both vertical
+// edges bisect pixels. An extra offscreen translucent draw keeps the
+// normal list allocation without contributing to the image or pick.
+void check_opaque(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const auto shot = testing::pressure(width, height, 1, 1);
+  const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
+  auto build = [&](bool extra) {
+    scene::DescriptionBuilder b;
+    b.view(*shot.frame->view);
+    auto square = shot.frame->scene3->draws.at(0);
+    square.translucent = false;
+    square.material.base_color[3] = 1;
+    square.model.resize(steps, square.model.front());
+    for (U k = 0; k < steps; ++k) square.model[k][12] = .5f + k;
+    b.draw3(square);
+    if (extra) {
+      auto hidden = shot.frame->scene3->draws.at(0);
+      hidden.model[0][12] = 1024;
+      hidden.entity = 2;
+      b.draw3(hidden);
+    }
+    b.overlay_step({});
+    return b.finish();
+  };
+  const auto full = build(true), opaque = build(false);
+  ASSERT_FALSE(scene::validate_description(*full, steps).has_errors());
+  ASSERT_FALSE(scene::validate_description(*opaque, steps).has_errors());
+  TestStore cache(d);
+  ShapeCache shapes;
+  Result reference;
+  for (bool recycle : {false, true}) {
+    SCOPED_TRACE(recycle);
+    LocalCapacityTable history;
+    Cycle c{.enabled = recycle, .requested = true};
+    Result control, tight, learned;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, full, resources, cache, shapes, {}, control,
+                                      Fold::Whole, Arithmetic::Pinned, false, false, c));
+    ASSERT_EQ(control.attempts, 1u);
+    ASSERT_EQ(control.fitted, 255u);
+    for (const auto& pose : control.accepted)
+      ASSERT_EQ(pose, (std::array<A, 6>{0, 224, 0, 0, 0, 0}));
+    auto edges = control.node_pool;
+    edges.role = "edges";
+    history.learn(edges, 1);
+    history.learn(control.node_pool, count * 16);
+    c.history = &history;
+    for (auto* result : {&tight, &learned}) {
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, opaque, resources, cache, shapes, {}, *result,
+                                        Fold::Whole, Arithmetic::Pinned, false, false, c));
+      ASSERT_EQ(result->attempts, result == &tight ? 2u : 1u);
+      ASSERT_EQ(result->views, steps * result->attempts);
+      ASSERT_EQ(result->fitted, control.fitted);
+      ASSERT_EQ(result->accepted, control.accepted);
+      ASSERT_EQ(history.get(edges), 224u);
+      ASSERT_EQ(history.get(control.node_pool), count * 16);
+      if (!trace) ASSERT_NO_FATAL_FAILURE(exact(control, *result));
+    }
+    // Match the learned edge capacity, rather than counting the
+    // difference from the deliberately overprovisioned first control.
+    Result matched;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, full, resources, cache, shapes, {}, matched,
+                                      Fold::Whole, Arithmetic::Pinned, false, false, c));
+    ASSERT_EQ(matched.attempts, 1u);
+    ASSERT_EQ(matched.accepted, control.accepted);
+    EXPECT_LT(learned.charge, matched.charge);
+    std::cout << "opaque recycle=" << recycle << " matched=" << matched.charge
+              << " compact=" << learned.charge << " retry_peak=" << tight.charge << "\n";
+    if (trace) continue;
+    ASSERT_NO_FATAL_FAILURE(exact(control, matched));
+    if (recycle) {
+      ASSERT_NO_FATAL_FAILURE(exact(reference, control));
+    } else {
+      reference = control;
+    }
+    for (U y = 0; y < height; ++y) for (U x = 0; x < width; ++x) {
+      const U i = y * width + x;
+      const bool row = y >= 34 && y < 146;
+      // Opening sample 0 is .375 pixels from the left edge.
+      ASSERT_EQ(control.entity.at(i), U(row && x >= 105 && x < 217)) << x << "," << y;
+      U halves = 0;
+      for (U k = 0; row && k < steps; ++k)
+        halves += x == 104 + k || x == 216 + k ? 1 : x > 104 + k && x < 216 + k ? 2 : 0;
+      ASSERT_EQ(control.linear.at(4 * i), std::bit_cast<U>(halves / 16.f)) << x << "," << y;
+    }
+  }
+}
+
 // Never accept a partial measurement: e.g. the failed submission
 // has no interval but the replay has one.
 TEST(ViewControlTrace, CycleRequiresEverySubmissionInterval) {
@@ -1462,6 +1550,8 @@ void validated(Control check, bool intervals = false) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+TEST(ViewControlTrace, OpaqueEdges) { traced(check_opaque); }
+TEST(ViewControl, OpaqueEdges) { validated(check_opaque); }
 TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
 TEST(ViewControl, RecycledViews) { validated(check_cycles, true); }
 TEST(ViewControlTrace, LearnedViews) { traced(check_learning); }
