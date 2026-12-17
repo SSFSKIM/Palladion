@@ -13,6 +13,7 @@ import math
 import numpy as np
 
 from palladion.core.nodes import FromCurrent
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Change
 
 from .frame import add, affine_vector
@@ -31,6 +32,26 @@ def _toward(target: tuple, r_of):
     def value(p, cur):
         r = r_of(p)
         return tuple(add(c, r * add(t, -c)) for c, t in zip(cur, target, strict=True))
+
+    return value
+
+
+def _toward_arc(target: tuple, r_of, arc: float):
+    """A tracker's value `(x, y)` (Manim's `ValueTracker` keeps it as its one point's x and
+    y) toward `target` along Manim's arc (`ValueTracker.interpolate` runs the Transform's
+    `path_func` on its points; `path_along_arc`, utils/paths.py of 0.20.1): in complex numbers
+    `cur + (target - cur) w (1 - e^(i a arc))`, `w = (1 + i cot(arc/2)) / 2` (1/2 at a half
+    turn), at the rate's progress `a`. `arc` is signed about OUT."""
+    from palladion import expr as X
+
+    q = 0.0 if abs(arc) == math.pi else 1.0 / math.tan(arc / 2)
+
+    def value(p, cur):
+        t = r_of(p) * arc
+        u, v = add(1.0, -X.cos(t)), -X.sin(t)  # 1 - e^(i t)
+        gr, gi = 0.5 * add(u, -(q * v)), 0.5 * add(v, q * u)  # w (1 - e^(i t))
+        dr, di = add(target[0], -cur[0]), add(target[1], -cur[1])
+        return (add(cur[0], add(dr * gr, -(di * gi))), add(cur[1], add(dr * gi, di * gr)))
 
     return value
 
@@ -184,6 +205,11 @@ def _placement_changes(v, node, r_of) -> list[Change]:
     from .membership import _is_root
 
     member = node.parent is not None and not _is_root(node.parent)
+    ends = bool(v._ops) and v._ops[0][0] == "ends"
+    if _arc_of(v) is not None and (ends or (member and isinstance(getattr(node.parent, _owner_attr(), None),
+                                                                  _layout_owner()))):
+        _refuse_arc(v, "a line's ends set (`put_start_and_end_on`, `set_angle`)" if ends
+                    else "an item of a layout container moved in its slot")
     if v._ops and v._ops[0][0] == "ends":  # put_start_and_end_on, set_angle (V5): alone in its chain
         if member:
             raise NotImplementedError(f"`.animate.put_start_and_end_on` (or `set_angle`) of {v._real!r}, whose node "
@@ -207,6 +233,9 @@ def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> li
     node is drawn in; `local_point` takes a scene point there (None at the scene's root,
     where nothing above the node turns or stretches what it draws)."""
     chain = v._vs.builder
+    arc = _arc_of(v)
+    if arc is not None and (arcs := _arc_changes(v, node, A, b, arc, r_of, chain)) is not None:
+        return arcs
     out = []
     if centre is None:  # no turn: Manim's straight lines (a stretch of an unturned node)
         d = np.diag(A).copy()
@@ -251,7 +280,8 @@ def _member_changes(v, node, r_of) -> list[Change]:
     with it."""
     A, b, theta, centre, k = _composed(v)
     stretches = centre is None and (_differs(A[0, 0], A[1, 1]) or _differs(A[0, 0], A[2, 2]))
-    W, frame_t = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=centre is not None,
+    W, frame_t = member_frame(node, v._vs.captured, "`.animate`", v._real,
+                              turns=centre is not None or _arc_of(v) is not None,
                               stretches=stretches, depth=(A, b), call=_baked_call(v))
     v_ = list(b)
     if any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j])) for i in range(3) for j in range(3)):
@@ -609,7 +639,7 @@ def _unturned(node, v) -> None:
         _shear_in_call(v)
         raise NotImplementedError(f"`.animate` stretches {v._real!r}, whose node is turned: in the scene's "
                                   "coordinates that is a shear, which a node's transform cannot hold: stretch it "
-                                  "before it is turned, or write the shear as a warp (ApplyMatrix, V5)")
+                                  "before it is turned, or write the shear as a warp (ApplyMatrix)")
 
 
 def _unturned_by_itself(node, what, subject) -> None:
@@ -630,7 +660,92 @@ def _untilted(node, v) -> None:
         raise NotImplementedError(f"`.animate` stretches {v._real!r} in depth, whose node is turned out of the "
                                   "plane: in the scene's coordinates that is a shear, which a node's transform "
                                   "cannot hold: stretch it before it is turned, or write the shear as a warp "
-                                  "(ApplyMatrix, V5)")
+                                  "(ApplyMatrix)")
+
+
+def _arc_of(v):
+    """The chain's arc (`.animate(path_arc=...)`), signed about OUT, or None for straight lines."""
+    chain = getattr(v._vs, "builder", None)
+    return getattr(chain, "_path_arc", None)
+
+
+class ArcRefused(DiagnosticError, NotImplementedError):
+    """`.animate(path_arc=...)` of a change the arc is not drawn for here (MANIM_FORM_UNSUPPORTED)."""
+
+
+def _refuse_arc(v, why: str) -> None:
+    from palladion.expr import call_site
+
+    site = getattr(v._vs.builder, "site", None)  # the chain's own line
+    file, line = site if site is not None and site[1] > 0 else call_site()
+    raise ArcRefused(
+        "MANIM_FORM_UNSUPPORTED",
+        f"`.animate(path_arc=...)` of {v._vs.builder.mobjects[0]!r}: {why}, which is not drawn along Manim's arcs "
+        "here. Morph it to a copy that holds the change instead: `target = mob.copy()`, the same calls on `target`, "
+        "then `ReplacementTransform(mob, target, path_arc=angle)` (later reads read `target`)", file, line)
+
+
+def _arc_changes(v, node, A, b, arc: float, r_of, chain) -> list[Change] | None:
+    """`x -> A x + b` along Manim's arcs (`path_along_arc`, utils/paths.py of 0.20.1): each point
+    `p` goes to its image `q` along the arc of angle `arc` about OUT through both, its centre
+    `p + (q - p) w`, `w = (1 + i cot(arc/2)) / 2` (1/2 at a half turn), so at progress `a` it is
+    at `p + (q - p) w (1 - e^(i a arc))`. Where the map's plane part is a similarity `k e^(i phi)`
+    (a move, a turn, an even scale), in complex numbers that is `m p + n`, with
+    `m = 1 + (a - 1) w (1 - e^(i a arc))` and `n = b w (1 - e^(i a arc))`: a similarity at every
+    instant, the node's translation mapped by it, its angle turned by `arg m` and its scale times
+    `|m|` in the plane. The arc turns about OUT, so depth stays where it is, as in Manim (whose
+    arc keeps each point's z throughout, the end included). Any other map is refused by name."""
+    from palladion import expr as X
+
+    if A.dtype == object:
+        _refuse_arc(v, "a size read at the start (a length the arc would scale by)")
+    A2 = A[:2, :2]
+    ar, ai = float(A2[0, 0]), float(A2[1, 0])
+    tol = 1e-9 * max(1.0, abs(ar), abs(ai))
+    if abs(A2[1, 1] - ar) > tol or abs(A2[0, 1] + ai) > tol:
+        _refuse_arc(v, "a stretch or a mirror (a map that is not a turn and an even scale)")
+    q = 0.0 if abs(arc) == math.pi else 1.0 / math.tan(arc / 2)  # Manim adds no offset at a half turn
+    gr, gi = 0.5 * ((ar - 1.0) - ai * q), 0.5 * ((ar - 1.0) * q + ai)  # (a - 1) w
+    hr = add(0.5 * b[0] if _nonzero(b[0]) else 0.0, -0.5 * q * b[1] if _nonzero(b[1]) and q else 0.0)  # b w
+    hi = add(0.5 * b[1] if _nonzero(b[1]) else 0.0, 0.5 * q * b[0] if _nonzero(b[0]) and q else 0.0)
+    moves = abs(ar - 1.0) > _TOL or abs(ai) > _TOL
+    if not moves and not (_nonzero(b[0]) or _nonzero(b[1])):
+        return None  # nothing moves in the plane: the straight path's changes (depth, if any)
+
+    def chord(p):
+        """`1 - e^(i a arc)` at the progress `p` (its two parts)."""
+        t = r_of(p) * arc
+        return add(1.0, -X.cos(t)), -X.sin(t)
+
+    def similarity(p):
+        u, w = chord(p)
+        mr = add(1.0, add(gr * u, -(gi * w))) if moves else 1.0
+        mi = add(gi * u, gr * w) if moves else 0.0
+        nr, ni = add(hr * u, -(hi * w)), add(hi * u, hr * w)
+        return mr, mi, nr, ni
+
+    def translation(p, cur):
+        mr, mi, nr, ni = similarity(p)
+        if not moves:
+            return add(cur[0], nr), add(cur[1], ni), cur[2]
+        return (add(add(mr * cur[0], -(mi * cur[1])), nr), add(add(mi * cur[0], mr * cur[1]), ni), cur[2])
+
+    out = [Change(node, "translation", translation, chain=chain)]
+    if moves:  # the node turns and scales as m does
+        _unturned_by_itself(node, "`.animate(path_arc=...)`", v._real)
+
+        def angle(p, cur):
+            mr, mi, _, _ = similarity(p)
+            return (add(cur[0], X.arctan2(mi, mr)),)
+
+        def scale(p, cur):
+            mr, mi, _, _ = similarity(p)
+            k = X.sqrt(add(mr * mr, mi * mi))
+            return (cur[0] * k, cur[1] * k, cur[2])
+
+        out.append(Change(node, "angle", angle, from_scene=True, chain=chain))
+        out.append(Change(node, "scale", scale, chain=chain, deepens=True))
+    return out
 
 
 def _translation_lines(d, b, r_of):
