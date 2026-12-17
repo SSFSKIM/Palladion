@@ -86,7 +86,8 @@ TEST(View3dMesh, SwitchingFetchNeverAliasesTheResidentUsage) {
                           {0,0,1, 0,0,1, 0,0,1, 0,0,1});
   const auto hash = ir::blake3(bytes);
   const auto pulled = acquire_mesh(cache, hash, resource(bytes));
-  const auto indexed = acquire_mesh(cache, hash, resource(bytes));
+  const auto& limits = trace->device().facts().limits;
+  const auto indexed = acquire_mesh(cache, hash, resource(bytes), &limits);
   ASSERT_NE(indexed.entry, pulled.entry);
   EXPECT_EQ(indexed.entry->key().layout, pulled.entry->key().layout);
   EXPECT_EQ(indexed.entry->key().version, pulled.entry->key().version);
@@ -102,7 +103,7 @@ TEST(View3dMesh, SwitchingFetchNeverAliasesTheResidentUsage) {
   EXPECT_EQ(std::memcmp(a->cpu(), b->cpu(), a->bytes()), 0);
   EXPECT_EQ(indexed.index_offset, 96u);
   EXPECT_EQ(acquire_mesh(cache, hash, {}).entry, pulled.entry);
-  EXPECT_EQ(acquire_mesh(cache, hash, {}).entry, indexed.entry);
+  EXPECT_EQ(acquire_mesh(cache, hash, {}, &limits).entry, indexed.entry);
 }
 
 TEST(View3dMesh, IndexedLimitUsesPackedCornersOnMissAndHit) {
@@ -112,12 +113,17 @@ TEST(View3dMesh, IndexedLimitUsesPackedCornersOnMissAndHit) {
   const auto bytes = mesh({0,0,0, 0,1,0, 1,1,0, 1,0,0}, {2,0,1, 2,3,0});
   const auto hash = ir::blake3(bytes);
   const auto made = trace->allocationsMade();
-  EXPECT_THROW(acquire_mesh(cache, hash, resource(bytes)), std::runtime_error);
+  auto limits = trace->device().facts().limits;
+  limits.maxDrawIndexValue = 4;
+  EXPECT_THROW(acquire_mesh(cache, hash, resource(bytes), &limits), std::runtime_error);
   EXPECT_EQ(trace->allocationsMade(), made);
-  const auto indexed = acquire_mesh(cache, hash, resource(bytes));
+  limits.maxDrawIndexValue = 5;
+  const auto indexed = acquire_mesh(cache, hash, resource(bytes), &limits);
   EXPECT_EQ(indexed.index_offset, 6 * 24u);
-  EXPECT_THROW(acquire_mesh(cache, hash, {}), std::runtime_error);
-  EXPECT_EQ(acquire_mesh(cache, hash, {}).entry, indexed.entry);
+  limits.maxDrawIndexValue = 4;
+  EXPECT_THROW(acquire_mesh(cache, hash, {}, &limits), std::runtime_error);
+  limits.maxDrawIndexValue = 5;
+  EXPECT_EQ(acquire_mesh(cache, hash, {}, &limits).entry, indexed.entry);
 }
 
 TEST(View3dMesh, FlatFacesUseDoublePositionsBeforePackingAndSplitSharedCorners) {

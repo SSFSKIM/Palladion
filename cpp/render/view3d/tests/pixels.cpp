@@ -298,9 +298,9 @@ enum class Arithmetic { Pinned, Default };
 // Under-size one real node pool for one view, not its output or its
 // report. The retry must use the GPU's actual demand. Other steps keep
 // their own pre-sized bounds, even though the capacity ID is shared.
-void register_short_view(Registry& r, U step, ViewStorage storage) {
+void register_short_view(Registry& r, U step, ViewStorage storage, CountLinks counts, MeshFetch fetch) {
   Registry source = r;
-  register_view3d(source, storage);
+  register_view3d(source, storage, counts, fetch);
   for (const auto& item : source.implementations()) {
     if (item->kind != "engine.view3d") continue;
     auto copy = *item;
@@ -355,9 +355,9 @@ auto project_cold(const SizeContext& c, const F& calculate, bool requested, bool
   return calculate(hint);
 }
 
-void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
+void register_projection(Registry& r, ViewStorage storage, CountLinks counts, MeshFetch fetch) {
   Registry source = r;
-  register_view3d(source, storage, counts);
+  register_view3d(source, storage, counts, fetch);
   const bool requested = counts == CountLinks::Requested;
   for (const auto& item : source.implementations()) {
     if (item->kind != "engine.view3d") continue;
@@ -733,16 +733,17 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.previous) ASSERT_NE(cycle.history, nullptr);
   const auto storage = cycle.enabled ? ViewStorage::Recyclable : ViewStorage::Stored;
   const auto counts = cycle.requested ? CountLinks::Requested : CountLinks::Granted;
+  const auto fetch = cycle.indexed ? MeshFetch::Indexed : MeshFetch::Pull;
   if (cycle.fail != UINT32_MAX) {
     ASSERT_TRUE(!cycle.history && cycle.fail < steps);
-    ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail, storage));
+    ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail, storage, counts, fetch));
   } else if (cycle.previous && !cycle.history->size()) {
-    ASSERT_NO_FATAL_FAILURE(register_projection(r, storage, counts));
+    ASSERT_NO_FATAL_FAILURE(register_projection(r, storage, counts, fetch));
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
   } else {
-    register_view3d(r, storage, counts);
+    register_view3d(r, storage, counts, fetch);
   }
   if (arithmetic == Arithmetic::Default) {
     regions::testing::default_contraction(r);
@@ -794,7 +795,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
-  const auto impl = view_implementation(d.deviceClass(), counts);
+  const auto impl = view_implementation(d.deviceClass(), counts, fetch);
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
@@ -807,7 +808,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   regions::Producers data;
   {
     regions::WorkerScope scope(nullptr, &shapes);
-    data.view = std::make_shared<const FrameData>(source, s, resources, meshes);
+    data.view = std::make_shared<const FrameData>(source, s, resources, meshes,
+                                                 cycle.indexed ? &d.facts().limits : nullptr);
   }
   const regions::FrameContext view(source, s, resources, data, footprint(data.view), fold == Fold::Swept);
   InstanceContext ctx;

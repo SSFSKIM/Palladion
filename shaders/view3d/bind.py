@@ -58,6 +58,8 @@ import palladion.gpu.bump;
     i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
     i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
     emit("tier1_geometry", geom)
+    # With base vertex zero SV_VertexID is the packed index itself.
+    emit("tier1_geometry_indexed", replace(geom, "gScene.indices[vid] * 6u", "vid * 6u"))
     emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
@@ -78,6 +80,11 @@ import palladion.gpu.bump;
         raise ValueError("sample-rate entry in a VulkanCore module")
     variants("build", build)
     variants("card_build", cards)
+
+    for name in ("opaque", "count_build", "count_build_metal", "requested_build", "requested_build_metal"):
+        mesh = (out / f"view_{name}.slang").read_text()
+        emit(f"view_indexed_{name}", replace(mesh, '#include "tier1_geometry.slang"',
+                                              '#include "tier1_geometry_indexed.slang"'))
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")

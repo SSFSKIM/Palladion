@@ -112,9 +112,10 @@ void write(const schema::MeshData& mesh, const Metadata& layout, std::span<std::
 
 }  // namespace
 
-ResidentMesh acquire_mesh(loop::ResidentStore& store, const ir::Hash& hash, const ResourceFn& resources) {
+ResidentMesh acquire_mesh(loop::ResidentStore& store, const ir::Hash& hash, const ResourceFn& resources,
+                          const gpu::DeviceLimits* indexed) {
   loop::ResidentRequest req;
-  req.key = {hash, "view3d.mesh.packed", 1};
+  req.key = {hash, "view3d.mesh.packed", 1, indexed ? gpu::ResidentUsage::Index : gpu::ResidentUsage::Bytes};
   req.label = "view3d.mesh " + hash.hex();
 
   // A hit must not even look up the resource. On a miss the two callbacks
@@ -122,9 +123,16 @@ ResidentMesh acquire_mesh(loop::ResidentStore& store, const ir::Hash& hash, cons
   const schema::MeshData* source = nullptr;
   Metadata layout{};
   const auto bytes = [&] { return layout.index_offset + layout.index_count * sizeof(uint32_t); };
+  // Smooth indices were checked against the positions; flat indices
+  // name the expanded corners. Hits skip measure, not the device limit.
+  const auto check_limit = [&] {
+    if (indexed && layout.vertex_count > std::uint64_t(indexed->maxDrawIndexValue) + 1)
+      throw std::runtime_error(req.label + ": packed mesh exceeds maxDrawIndexValue");
+  };
   req.measure = [&] {
     source = &verified(resources ? resources(hash) : std::span<const std::uint8_t>{}, req.label);
     layout = measure(*source);
+    check_limit();
     loop::ResidentLayout out{};
     out.bytes = bytes();
     static_assert(sizeof(layout) <= sizeof(out.metadata));
@@ -139,10 +147,10 @@ ResidentMesh acquire_mesh(loop::ResidentStore& store, const ir::Hash& hash, cons
   if (!answer.entry) throw std::runtime_error(answer.refusal);
   const auto& key = answer.entry->key();
   const auto metadata = answer.entry->metadata();
-  if (key.content != hash || key.layout != req.key.layout || key.version != req.key.version ||
-      metadata.size() < sizeof layout)
+  if (key != req.key || metadata.size() < sizeof layout)
     throw std::logic_error(req.label + ": incompatible resident entry");
   std::memcpy(&layout, metadata.data(), sizeof layout);
+  check_limit();
   return {std::move(answer.entry), layout.index_offset, layout.index_count, layout.bounds};
 }
 

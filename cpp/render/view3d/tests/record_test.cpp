@@ -899,7 +899,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     ASSERT_TRUE(large);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
   } else {
-    register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored, links);
+    register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored, links,
+                    indexed ? MeshFetch::Indexed : MeshFetch::Pull);
   }
   regions::register_composite(r);
   const auto registry = r.freeze();
@@ -933,7 +934,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     auto frame = [&] {
       regions::WorkerScope scope(nullptr, &shapes);
       regions::Producers data;
-      data.view = std::make_shared<const FrameData>(desc, s, resources, cache);
+      data.view = std::make_shared<const FrameData>(desc, s, resources, cache,
+                                                    indexed ? &d.facts().limits : nullptr);
       if (moving)
         return std::make_shared<const regions::FrameContext>(desc, s, resources, data, footprint(data.view), true);
       return std::make_shared<const regions::FrameContext>(desc, s, resources, std::move(data));
@@ -973,6 +975,15 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       auto invalid = instantiate(mismatched);
       ASSERT_FALSE(invalid.instance);
       EXPECT_NE(invalid.error.find("view3d"), std::string::npos) << invalid.error;
+      if (indexed) {
+        regions::Producers pulled;
+        pulled.view = std::make_shared<const FrameData>(desc, s, resources, cache);
+        const regions::FrameContext other(desc, s, resources, std::move(pulled));
+        mismatched.frame = other.context();
+        auto incompatible = instantiate(mismatched);
+        ASSERT_FALSE(incompatible.instance);
+        EXPECT_NE(incompatible.error.find("mesh fetch"), std::string::npos) << incompatible.error;
+      }
       const regions::FrameContext missing(desc, s, resources);
       mismatched.frame = missing.context();
       EXPECT_FALSE(instantiate(mismatched).instance);
@@ -1106,6 +1117,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
             for (const auto i : *batch) {
               const auto& mesh = frame->producers.view->mesh(i);
               const auto& draw = draws.at(at++);
+              EXPECT_EQ(draw.recording, rec->id());
               EXPECT_EQ(draw.instances, 1u);
               EXPECT_EQ(draw.offset, mesh.index_offset);
               EXPECT_EQ(draw.count, mesh.index_count);

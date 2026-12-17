@@ -1,8 +1,7 @@
 // Single-client recording fixture. Real ranges and pins; no loop scheduler,
 // cross-job publication, eviction policy or claim about concurrent use.
 #pragma once
-#include <map>
-#include <tuple>
+#include <unordered_map>
 #include "palladion/render/loop/residency.h"
 
 namespace palladion::render::view3d {
@@ -22,13 +21,13 @@ class TestStore final : public loop::ResidentStore {
  public:
   explicit TestStore(gpu::Device& d) : device_(d) {}
   loop::ResidentAnswer request(const loop::ResidentRequest& req) override {
-    const auto key = std::tuple(req.key.content, req.key.layout, req.key.version);
+    const auto& key = req.key;
     if (auto it = entries_.find(key); it != entries_.end()) return {it->second, {}};
     auto e = std::make_shared<Entry>();
     e->id = req.key;
     e->serial = ++generation_;
     e->layout = req.measure();
-    e->range = device_.allocate(device_.residentBudget(), e->layout.bytes, req.label);
+    e->range = device_.allocate(device_.residentBudget(), e->layout.bytes, req.label, key.usage);
     if (e->range->state() == gpu::RangeState::Refused) return {{}, req.label + ": " + e->range->refusal()};
     if (auto* dst = e->range->cpu()) {
       req.write({dst, e->layout.bytes});
@@ -49,7 +48,7 @@ class TestStore final : public loop::ResidentStore {
  private:
   gpu::Device& device_;
   std::uint64_t generation_ = 0;
-  std::map<std::tuple<ir::Hash, std::string, std::uint32_t>, std::shared_ptr<Entry>> entries_;
+  std::unordered_map<loop::ResidentKey, std::shared_ptr<Entry>, loop::ResidentKeyHash> entries_;
 };
 
 }  // namespace palladion::render::view3d

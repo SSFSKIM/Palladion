@@ -18,8 +18,9 @@
 namespace palladion::render::view3d {
 
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
-                     const ResourceFn& resources, loop::ResidentStore& store)
-    : source(std::move(d)), width(s.output_width), height(s.output_height), steps(s.shutter_steps),
+                     const ResourceFn& resources, loop::ResidentStore& store, const gpu::DeviceLimits* indexed)
+    : fetch(indexed ? MeshFetch::Indexed : MeshFetch::Pull),
+      source(std::move(d)), width(s.output_width), height(s.output_height), steps(s.shutter_steps),
       view3d([&] {
         if (!source || !source->view || !source->scene3) throw std::invalid_argument("view3d: missing frame");
         // Count CPU record preparation, even on failure. Resident writes
@@ -39,7 +40,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         return prepare_view(*source, s, resources);
       }()) {
   meshes_.reserve(view3d.meshes.size());
-  for (const auto& hash : view3d.meshes) meshes_.push_back(acquire_mesh(store, hash, resources));
+  for (const auto& hash : view3d.meshes) meshes_.push_back(acquire_mesh(store, hash, resources, indexed));
 }
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
@@ -226,6 +227,12 @@ Sizes sizes(const SizeContext& c, bool apple) {
     return s;
   }
   const auto& f = *data;
+  const bool indexed = f.fetch == MeshFetch::Indexed;
+  if (indexed != bool(c.fragment.passes[Opaque].flags & gpu::kPassIndexPinned) ||
+      indexed != bool(c.fragment.passes[Build].flags & gpu::kPassIndexPinned)) {
+    s.error = "view3d: mesh fetch does not match prepared data";
+    return s;
+  }
   const auto& v = f.view3d;
   const auto& p = c.nodes.front()->params;
   if (p[0].hash != f.source->view->hash ||
@@ -425,8 +432,11 @@ void record(RecordContext& c, bool requested) {
     e->bump({8, 0, U(c.sizes.slots[Nodes] / 4), 8, 0, gpu::BumpForm::Guarded});
   }
   auto* counts = regions::CounterScope::current();
-  auto emit = [&](Pipeline pipeline, U vertices) {
-    e->draw(c.pipelines[pipeline], &push, sizeof push, vertices);
+  auto emit = [&](Pipeline pipeline, U vertices, const gpu::Pin* index = nullptr, Bytes offset = 0) {
+    if (index)
+      e->drawIndexed(c.pipelines[pipeline], &push, sizeof push, gpu::IndexSource::pinned(*index, offset), vertices);
+    else
+      e->draw(c.pipelines[pipeline], &push, sizeof push, vertices);
     if (counts) {
       ++counts->view_draws;
       counts->view_triangles += vertices / 3;
@@ -440,7 +450,8 @@ void record(RecordContext& c, bool requested) {
     push.indices = pin.address + mesh.index_offset;
     push.draw = draw;
     push.double_sided = v.double_sided[draw];
-    emit(build ? BuildMesh : OpaqueMesh, mesh.index_count);
+    emit(build ? BuildMesh : OpaqueMesh, mesh.index_count,
+         f.fetch == MeshFetch::Indexed ? &pin : nullptr, mesh.index_offset);
   }
   if (build && !v.glyphs.empty()) {
     push.glyphs = addr(2);
@@ -454,11 +465,13 @@ void record(RecordContext& c, bool requested) {
 
 }  // namespace
 
-static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts) {
+static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
+                             MeshFetch fetch) {
+  const bool indexed = fetch == MeshFetch::Indexed;
   const bool metal = cls == gpu::DeviceClass::AppleTile;
   graph::Implementation i;
   i.kind = "engine.view3d";
-  i.id = view_implementation(cls, counts);
+  i.id = view_implementation(cls, counts, fetch);
   i.classes = {cls};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }}};
   i.forms = {graph::kY10, graph::kIds, {}};
@@ -471,6 +484,13 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   if (requested) {
     x.modules[1] = metal ? shaders::view_requested_build_metal() : shaders::view_requested_build();
     x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
+  }
+  if (indexed) {
+    x.modules[0] = shaders::view_indexed_opaque();
+    if (requested)
+      x.modules[1] = metal ? shaders::view_indexed_requested_build_metal() : shaders::view_indexed_requested_build();
+    else
+      x.modules[1] = metal ? shaders::view_indexed_count_build_metal() : shaders::view_indexed_count_build();
   }
   gpu::RenderPipelineDesc p;
   p.module = x.modules[0];
@@ -498,8 +518,12 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   for (U k = 0; k < 4; ++k)
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csLimited", "view3d.resolve.limited"});
-  x.plan = [storage](std::span<const NodeShape> nodes, const PlanContext& pc) {
+  x.plan = [storage, indexed](std::span<const NodeShape> nodes, const PlanContext& pc) {
     auto f = plan(nodes, pc);
+    if (indexed) {
+      f.passes[Opaque].flags |= gpu::kPassIndexPinned;
+      f.passes[Build].flags |= gpu::kPassIndexPinned;
+    }
     // Each view writes the full raster before its tail corrections.
     // The edge bump header is separate; only this view indexes its records.
     f.recyclable = storage == ViewStorage::Recyclable;
@@ -519,9 +543,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
 }
 
-void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts) {
-  register_variant(r, gpu::DeviceClass::VulkanCore, storage, counts);
-  register_variant(r, gpu::DeviceClass::AppleTile, storage, counts);
+void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts, MeshFetch fetch) {
+  register_variant(r, gpu::DeviceClass::VulkanCore, storage, counts, fetch);
+  register_variant(r, gpu::DeviceClass::AppleTile, storage, counts, fetch);
 }
 
 }  // namespace palladion::render::view3d
