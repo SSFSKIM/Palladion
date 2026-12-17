@@ -451,6 +451,68 @@ else:
             assert ev.style("d", k)[3] == pytest.approx(fill[k], abs=1e-9)
 
 
+    def test_merged_writes_require_execution_of_the_specific_shift(pld_ir, tmp_path):
+        """Two identical shifts. Indicate puts only b outside the lifecycle."""
+        from palladion.ir.diagnostics import DiagnosticError
+
+        def make(write_b):
+            a, b, z = p.Dot(key="a"), p.Dot(c.UP, key="b"), p.Dot(c.DOWN, key="z")
+
+            def step(m, dt):
+                if dt >= 0:
+                    m.shift(c.RIGHT * (.01 + dt))
+
+            a.add_updater(step)
+            tl = [Wait(.2)]
+            if write_b:
+                b.add_updater(step)
+                tl.append(p.RemoveUpdater(b, step))
+            scene = Scene(fps=FPS, frame_clock="manim")
+            scene.add(a, b, z)
+            scene.timeline = Sequential(*tl, p.Parallel(a.animate(run_time=.3).shift(c.UP),
+                                                       b.animate(run_time=.3).shift(c.UP)),
+                                        p.Indicate(b, run_time=.3))
+            return scene
+
+        # CE 0.20.1, merged_writes.jsonl: control. The wait's final calls
+        # at frame 2 precede both plays' begins, then each copy takes a step.
+        samples = bake.record(make(False))
+        scene = make(False)
+        bake.provide(scene, _handoff(samples))
+        ev = golden.Evaluated(pld_ir, scene, tmp_path)
+        xs = [.02, .13, .15, .26, .37, .40, .51, .62]
+        assert len(ev.frames) == len(xs) + 1
+        for k, (x, y) in enumerate(zip(xs, [0., 0., *_UP, 1., 1., 1.], strict=True)):
+            assert ev.prop("a", "translation", k)[:2] == pytest.approx((x, y), abs=1e-9)
+
+        # In blocked the very same step now also runs on b at that join.
+        with pytest.raises(DiagnosticError) as e:
+            bake.record(make(True))
+        assert e.value.code == "BAKE_LIVE_OBJECT_WRITE"
+        assert "Dot['b'] at frame 2" in str(e.value) and "2 changes in turn" in str(e.value)
+
+
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    def test_a_plain_fade_snapshot_does_not_execute_a_merged_edge(clock, pld_ir):
+        from palladion.ir.diagnostics import DiagnosticError
+
+        a, b, z = p.Dot(key="a"), p.Dot(c.UP, key="b"), p.Dot(c.DOWN, key="z")
+
+        def external(m, dt):
+            if dt >= 0:
+                b.shift(c.RIGHT * (.01 + dt))
+
+        a.add_updater(external)
+        scene = Scene(fps=FPS, frame_clock=clock)
+        scene.add(a, b, z)
+        scene.timeline = Sequential(p.Parallel(p.FadeOut(b, run_time=.3), p.Rotate(z, angle=.5, run_time=.3)),
+                                    Wait(.2))
+        with pytest.raises(DiagnosticError) as e:
+            bake.record(scene)
+        assert e.value.code == "BAKE_LIVE_OBJECT_WRITE"
+        assert "Dot['b'] at frame 0" in str(e.value) and "2 changes in turn" in str(e.value)
+
+
     def test_a_parallel_shift_cannot_supply_an_indicates_copy(pld_ir):
         from palladion.animation.updaters import UpdaterRefused
 
