@@ -230,6 +230,7 @@ class SceneList:
         self._event = -1  # the index of the event being applied in the order applied, while `run` marks
         self.write_events: list[int] = []  # per write of the order applied, the index of its event
         self.applied: _Order | None = None  # the events of the last `run` that marked, and the tree's order of them
+        self._edits: list | None = None  # the event's edits of `mobjects`, while `apply_event` logs them, else None
 
     # -- the public seam (V5's call producer drives the lists event by event) ------------
     def start_run(self, timeline, *, guard: bool = False, marks: dict | None = None) -> None:
@@ -251,13 +252,50 @@ class SceneList:
         self._fg_start = [(f, self.family(f)) for f in self.foreground_mobjects]
         self._marks = marks
 
-    def apply_event(self, event: "Event", fps: float) -> None:
+    def apply_event(self, event: "Event", fps: float, edits: bool = False) -> list | None:
         """Apply one event of a play (`Event`: its begin, a frame's activations, or its
         finish) to these lists after `start_run`, as `run` does in order (`run` calls this).
         `event.index` is the event's position in the run (`run`'s order), which a
-        replacement's marks and `write_events` record; the plans are the run's own."""
+        replacement's marks and `write_events` record; the plans are the run's own.
+
+        With `edits`, returns the event's edits of `mobjects`, in order: `(item, mobject, "add"
+        or "remove")` for each object one animation's step put on the list or took off it
+        (its subject added by the add pass, its set-up and begin, a `Succession` member's
+        finish or set-up at a hand-off, its finish and clean-up), `item` that animation's SDK
+        item (the play's top-level animation's, or the member's at a hand-off). The log is the
+        event's alone: nothing of it stays on the lists after the call. It changes nothing the
+        lists do; without `edits`, None. It carries membership, not order: a step that moves an
+        object already listed (Manim's `add` takes it out and appends it) logs nothing, so a
+        binding of paint order would need an entry of its own. A restructure is logged as the
+        edits it makes (removing a member dissolves its group: the group removed, its other
+        members added, though they were drawn all along), not as presence. `foreground_mobjects`
+        is not read: no animation's step adds to it, and a step removes from it only through
+        `remove`, which takes the object off `mobjects` too (every entry of it is on `mobjects`:
+        `add` keeps it there)."""
         self._event = event.index
-        _apply(event, self, self._plans, fps)
+        if not edits:
+            _apply(event, self, self._plans, fps)
+            return None
+        self._edits = log = []
+        try:
+            _apply(event, self, self._plans, fps)
+        finally:
+            self._edits = None
+        return log
+
+    def _listed(self) -> dict | None:
+        """`mobjects` by id, where `apply_event` logs the event's edits (`_edited`), else None."""
+        return None if self._edits is None else {id(m): m for m in self.mobjects}
+
+    def _edited(self, before: dict | None, by) -> None:
+        """Logs what changed on `mobjects` since `before` (`_listed`), as animation `by`'s step's
+        (`apply_event`'s `edits`): its removals, then its additions, each in list order."""
+        if before is None:
+            return
+        now = {id(m): m for m in self.mobjects}
+        item = getattr(by, "item", None)
+        self._edits.extend((item, m, "remove") for k, m in before.items() if k not in now)
+        self._edits.extend((item, m, "add") for k, m in now.items() if k not in before)
 
     # -- members and families --------------------------------------------------------
     def submobjects(self, m) -> list | tuple:
@@ -383,7 +421,9 @@ class SceneList:
             mob = animation.mobject
             if mob is not None and id(mob) not in curr:
                 self._doing = (animation, "start")
+                before = self._listed()
                 self.add(mob)
+                self._edited(before, animation)
                 curr |= self.family(mob)
 
     def remove(self, *mobjects) -> SceneList:
@@ -1579,8 +1619,10 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
         scene.add_mobjects_from_animations(co.animations)
         for a in co.animations:
             scene._doing = (a, "start")
+            before = scene._listed()
             a._setup_scene(scene)
             a.begin(scene, plans[id(co.play_of[id(a)])])
+            scene._edited(before, a)
         return
     if ev.kind == "begin":
         plans[id(play)] = plan = _Plan()
@@ -1590,22 +1632,31 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
         scene.add_mobjects_from_animations(play.animations)
         for a in play.animations:
             scene._doing = (a, "start")
+            before = scene._listed()
             a._setup_scene(scene)
             a.begin(scene, plan)
+            scene._edited(before, a)
     elif ev.kind == "frame":
         _, _, succession, k = ev.data
         scene._doing = (succession, "set-up")
         # Manim's `next_animation`: the active member finishes, the next (if any) is set up.
-        succession.animations[plan.active.get(id(succession), 0)].finish(scene, plan)
+        active = succession.animations[plan.active.get(id(succession), 0)]
+        before = scene._listed()
+        active.finish(scene, plan)
+        scene._edited(before, active)
         if k < len(succession.animations):
+            before = scene._listed()
             _activate(succession, k, scene, plan)
+            scene._edited(before, succession.animations[k])
         else:
             plan.active[id(succession)] = k
     else:
         for a in play.animations:
             scene._doing = (a, "clean-up")
+            before = scene._listed()
             a.finish(scene, plan)
             a.clean_up_from_scene(scene)
+            scene._edited(before, a)
         del plans[id(play)]  # only an open play keeps a plan
 
 
