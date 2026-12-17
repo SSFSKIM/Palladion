@@ -949,7 +949,7 @@ def _read_error(compiler, r, h, node, read, x, why: _Why | None):
 
     s, t = r.mobject, r.target_mobject
     S, T, R = _handle(s), _handle(t), _item(r)
-    by = f"an expression {_name(node)} holds" if x is None else f"{_item(x)}'s clip on {_name(node)}"
+    by = f"an expression that {_name(node)} holds" if x is None else f"{_item(x)}'s clip on {_name(node)}"
     kind = "a value captured from it" if read.captured else f"a live read of its {read.channel}"
     site = x.site if x is not None else r.site
     # a stated live read (an updater's follower among them) reads through the play, and the frames after

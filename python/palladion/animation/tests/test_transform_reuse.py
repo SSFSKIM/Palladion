@@ -596,8 +596,8 @@ def test_a_follower_of_the_source_after_the_play_is_refused(clock) -> None:
     """U4: an `always` placement reads the source at every later frame; Manim's updater reads
     it in the target's shape."""
     e = _refused(_follower(clock))
-    assert re.search(rf"an expression Dot holds reads the Square made at {FILE}:\d+ \(a live read of its anchor_box\) "
-                     r"while that play runs, and the frames after it show what it read\.", str(e)), str(e)
+    assert re.search(rf"an expression that Dot holds reads the Square made at {FILE}:\d+ \(a live read of its "
+                     r"anchor_box\) while that play runs, and the frames after it show what it read\.", str(e)), str(e)
 
 
 @pytest.mark.parametrize("clock", CLOCKS)
