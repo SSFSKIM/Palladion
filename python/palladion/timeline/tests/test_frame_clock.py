@@ -3014,13 +3014,29 @@ def _admitted_selection() -> list:
     return list(_ADMITTED_SAMPLE)
 
 
+# Blocks the clean-up refusal (`Compiler._check_clean_ups`, C3's structural ruling of 2026-12-17) refuses first:
+# a restoring remover the structure does not end with the play. 241 and 323 are frame-matched on main; refused by
+# the Succession cut (their Successions lag 0.5 under a lambda rate). Their frame-match records stay in
+# admitted_shapes.out. 292 was refused on main too, by the guard (G3).
+_CLEAN_UP_CUT = {
+    "succession, last member removes, in parallel 241": r"FadeOut at .* removes the Square inside the Succession at ",
+    "Succession and Succession in parallel at 60 fps 323": r"FadeOut at .* removes the Square inside the Succession at ",
+    "Circumscribe beside a longer and a shorter shift 292":
+        r"ShowPassingFlash at .* removes the RoundedRectangle inside the Circumscribe at ",
+}
+
+
 @pytest.mark.parametrize("block", _admitted_selection())
 def test_admitted_shapes_build_the_releases_frames_or_are_refused_by_name(pld_ir, block) -> None:
     """admitted_shapes.out (C3's rulings of 2026-12-12; page v7): each block of the admitted shapes builds
     under the option with the release's solved marker start and root end and, on every frame of its play,
     everything drawn but the marker at the release's centre and opacity (`_admitted_diff`); a block outside the
-    list, or one the guard refuses, is refused by name (`_admitted_refusal`)."""
+    list, or one the guard refuses, is refused by name (`_admitted_refusal`); a block the clean-up refusal
+    refuses first, by its name (`_CLEAN_UP_CUT`)."""
     spec, bounds, rows = _admitted_blocks()[block]
+    if block in _CLEAN_UP_CUT:
+        _refused(_admitted_scene(spec), _CLEAN_UP_CUT[block] + ".*Between the two, the picture may differ.*")
+        return
     refusal = _admitted_refusal(spec)
     if refusal is not None:
         _refused(_admitted_scene(spec), refusal + ".*")
@@ -3074,11 +3090,14 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     # a restoring remover before its Succession's last member, with a frame between its end and the clean-up, is
     # refused on the default clock too (`Compiler._check_clean_ups`; C3's (a)∧(b) cut, 2026-12-17): the base drew it
     # restored in between, where the release keeps the remover's end state
-    refused = "a Succession with a remover before its last member"
-    assert here.pop(refused).startswith("refused: NotImplementedError")
-    assert here == {k: v for k, v in base.items() if k != refused}
+    # and, under the structural ruling (2026-12-17), a restoring remover that is not the last member of each group
+    # up to the play: the Circumscribe's flash beside an as-long shift in an AnimationGroup (the base built it)
+    cut = ("a Succession with a remover before its last member", "Circumscribe in an AnimationGroup")
+    for refused in cut:
+        assert here.pop(refused).startswith("refused: NotImplementedError")
+    assert here == {k: v for k, v in base.items() if k not in cut}
     for name, s in runpy.run_path(str(RUNS / "refused_default.py"))["shapes"]():
-        if name == refused:
+        if name in cut:
             with pytest.raises(NotImplementedError, match="Between the two, the picture may differ"):
                 s.to_wire()
             continue
