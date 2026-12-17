@@ -430,42 +430,90 @@ def test_a_play_beside_others_is_asked_at_its_own_start_and_refused() -> None:
 ORDER = json.loads((Path(__file__).parent / "group_readd_ce.json").read_text())["order"]
 
 
-def _painted(items, add, keys) -> list:
-    """The tree's paint order (bottom to top) of the shapes keyed `keys` after the scene's last
-    play, the model stopped (`_stopped`): what `group_readd_ce.json`'s `order` holds."""
+def _painted(items, add, keys, mid=False) -> tuple:
+    """The PLAY_PAINT_ORDER warnings of the scene, the model stopped (`_stopped`), and the tree's
+    paint order (bottom to top) of the shapes keyed `keys` after its last play (`mid`: five
+    frames into its first): what `group_readd_ce.json`'s `order` holds for Manim's."""
+    import warnings
+
+    from palladion.timeline.presence import PaintOrderWarning
+
     from . import listdiff as LD
     from .wiremodel import Model
 
-    m = Model(_stopped(*items, add=add))
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        m = Model(_stopped(*items, add=add))
     read = LD.Read(m, LD.solve(m, 30))
-    return [k for k in read.drawn(read.starts()[-1] - 1) if k in keys]
+    frame = read.starts()[0] + 5 if mid else read.starts()[-1] - 1
+    return ([w for w in seen if issubclass(w.category, PaintOrderWarning)],
+            [k for k in read.drawn(frame) if k in keys])
 
 
 def _squares(*keys):
     return [P.Square(key=k).shift(P.RIGHT * 0.25 * i) for i, k in enumerate(keys)]
 
 
-def test_a_play_beside_an_introducer_adds_before_the_introducer_sets_up(pld_ir) -> None:
-    """I4: Manim adds the non-introducers' subjects first, then the introducers' set-up adds
-    theirs (scene.py:523, begin_animations): x, played after the FadeIn of y, paints below it."""
+def _warns(w, case: str, at) -> None:
+    """One PLAY_PAINT_ORDER warning of `case` at the animation `at`'s line."""
+    from palladion.timeline.presence import PAINT_ORDER_CASES
+
+    text = str(w.message)
+    assert "PLAY_PAINT_ORDER" in text and f"({PAINT_ORDER_CASES[case]})" in text, text
+    assert (w.filename, w.lineno) == tuple(at.site) and text.startswith(f"{at.site[0]}:{at.site[1]}: "), text
+
+
+def test_an_animation_groups_subject_warns_and_keeps_the_trees_order(pld_ir) -> None:
+    """C1's shape: Manim adds the animation group's own Group of its members, a on top of c
+    (as `Indicate(VGroup(a))` does, the `group_reslot` row); the tree keeps a below c, and says so."""
+    a, c = _squares("a", "c")
+    play = P.AnimationGroup(P.Indicate(a))
+    (w,), got = _painted([play], (a, c), ("a", "c"))
+    _warns(w, "group", play)
+    assert got == ["a", "c"] != ORDER["group_reslot"]
+
+
+def test_each_play_of_a_group_not_added_as_itself_warns(pld_ir) -> None:
+    """C2's shape: `Indicate(VGroup(a))`, then `Indicate(g)` of a group whose members were added
+    one by one (Manim: `group_named`); a warning at each play, the tree's order kept."""
+    a, b, c = _squares("a", "b", "c")
+    g = P.VGroup(a, b)
+    first, second = P.Indicate(P.VGroup(a)), P.Indicate(g)
+    seen, got = _painted([first, second], (a, b, c), ("a", "b", "c"))
+    assert len(seen) == 2
+    _warns(seen[0], "group", first)
+    _warns(seen[1], "group", second)
+    assert got == ["a", "b", "c"] != ORDER["group_named"]
+
+
+def test_two_group_subjects_in_one_play_warn_once(pld_ir) -> None:
+    """C3's shape: two groups of the same members in one play (Manim's second add skips what the
+    first brought in): one warning for the play and its case, the tree's order kept."""
+    a, b, c = _squares("a", "b", "c")
+    first = P.Indicate(P.VGroup(a, b))
+    (w,), got = _painted([TL.Parallel(first, P.FadeOut(P.VGroup(b, a)))], (a, b, c), ("a", "b", "c"), mid=True)
+    _warns(w, "group", first)
+    assert got == ["a", "b", "c"]
+
+
+def test_an_introducer_of_a_new_group_warns(pld_ir) -> None:
+    """I4's shape: `FadeIn(VGroup(a))` with a on: Manim's set-up adds the group, a to the top;
+    the tree keeps a where it is."""
+    a, c = _squares("a", "c")
+    play = P.FadeIn(P.VGroup(a))
+    (w,), got = _painted([play], (a, c), ("a", "c"))
+    _warns(w, "fresh", play)
+    assert got == ["a", "c"]
+
+
+def test_a_readd_beside_an_introducer_warns(pld_ir) -> None:
+    """Manim adds the non-introducers' subjects before the introducers' set-up (scene.py:523,
+    begin_animations: the `phase_order` row, x below y); the tree places in its own order."""
     x, y = _squares("x", "y")
-    got = _painted([P.FadeOut(x), TL.Parallel(P.FadeIn(y), P.Indicate(x))], (x,), ("x", "y"))
-    assert got == ORDER["phase_order"] == ["x", "y"]
-
-
-@pytest.mark.parametrize("row", ["group_reslot", "group_named", "group_as_itself"])
-def test_a_group_not_in_the_lists_as_itself_puts_its_members_on_top(pld_ir, row) -> None:
-    """Manim's play adds a group subject not in its lists as itself (a fresh one, or one whose
-    members were added one by one), which puts its members on top in its order; one added as
-    itself stays where it is."""
-    if row == "group_reslot":
-        a, c = _squares("a", "c")
-        got = _painted([P.Indicate(P.VGroup(a))], (a, c), ("a", "c"))
-    else:
-        a, b, c = _squares("a", "b", "c")
-        g = P.VGroup(a, b)
-        got = _painted([P.Indicate(g)], (a, b, c) if row == "group_named" else (g, c), ("a", "b", "c"))
-    assert got == ORDER[row]
+    fade = P.FadeIn(y)
+    (w,), got = _painted([P.FadeOut(x), TL.Parallel(fade, P.Indicate(x))], (x,), ("x", "y"))
+    _warns(w, "beside", fade)
+    assert got == ["y", "x"] != ORDER["phase_order"]
 
 
 def test_the_closed_shape_paints_the_object_back_on_top(pld_ir) -> None:
@@ -516,3 +564,40 @@ def test_an_object_removed_before_the_timeline_is_refused_when_played() -> None:
     s.remove(x)
     s.timeline = TL.Sequential(P.FadeOut(x), P.Indicate(x), P.Indicate(z, run_time=0.01))
     _readd_refused(s, why="is not on screen before the play")
+
+
+def test_a_family_only_ever_removed_is_refused() -> None:
+    """I5: a removal with no presence before it. Never added, `FadeOut(x)` then `Indicate(x)`
+    (Manim's play adds x to fade it); and a `scene.remove` of x before the timeline, then a
+    play of a group holding it (the record names x, not the group)."""
+    x = P.Square(key="x")
+    _readd_refused([P.FadeOut(x), P.Indicate(x)], why="is not on screen before the play")
+    x = P.Square(key="x")
+    s = TL.Scene(fps=30)
+    z = P.Dot(key="Z").set_opacity(0)
+    s.add(x, z)
+    s.remove(x)
+    s.timeline = TL.Sequential(P.FadeOut(P.VGroup(x)), P.Indicate(z, run_time=0.01))
+    _readd_refused(s, why="is not on screen before the play")
+
+
+def test_the_readd_pass_reads_declarations_through_the_compiles_answers() -> None:
+    """M7: where the model stops, the re-add pass reads a remover's declaration (`flags`) through
+    presence's one answer per item (`of`): its author method is called as often as on the tree's
+    arm, which runs no re-add pass."""
+    from palladion.timeline import listpresence as LP
+
+    class Gone(TL.Animation):
+        calls = [0]
+
+        def removes(self):
+            Gone.calls[0] += 1
+            return (self.mobject,)
+
+    def count(arm) -> int:
+        Gone.calls[0] = 0
+        x = P.Square(key="x")
+        _stopped(Gone(x), P.Indicate(x), add=(x,), arm=arm)
+        return Gone.calls[0]
+
+    assert count(None) == count(LP.TREE) > 0

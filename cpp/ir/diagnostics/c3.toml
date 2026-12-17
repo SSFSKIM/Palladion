@@ -204,6 +204,13 @@ severity = "error"
 summary = "A play's subject may be off screen when the play starts in a way this build does not follow: Manim's play adds back, with its family, a subject its lists do not hold, and the build draws that only for a play of one object of its own taken off by an earlier play's removal of that same object. The message names the subject and why."
 fix = "Put Add(x), for the subject this message names, before the play: it brings the subject back with its family, as Manim's play does."
 
+# -- The tree's drawing order: Manim's play moves re-added subjects to the top (V3).
+
+[PLAY_PAINT_ORDER]
+severity = "warning"
+summary = "A play's subjects may be drawn in a different order from the one Manim draws: Manim's play moves a subject it adds back, or a group's members, to the top of the drawing order, and this build keeps them at their place in the tree. The picture differs only where they overlap others at the same z_index. The message names the play, the members and the case."
+fix = "Where the members the message names overlap others at the same z_index, set z_index on them to fix the order."
+
 # -- The surface's resolution: Manim's `Surface` counts faces, the core `Surface` node samples.
 
 [SURFACE_RESOLUTION_INVALID]
