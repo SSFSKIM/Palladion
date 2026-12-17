@@ -82,6 +82,9 @@ pub struct Converter {
     /// the LaTeX source and its offset map, which a run of text is read from
     /// (`tfm_text`)
     source: Option<(String, OffsetMap)>,
+    /// where the last text box's markup ends: whitespace of the source that the markup
+    /// would set right after it (a group's leading space, a line's end) is dropped there
+    text_end: Option<usize>,
     env: LaTeXEnv,
     // indent for itemize and enumerate
     indent: usize,
@@ -150,6 +153,7 @@ impl Converter {
             paragraphs: Vec::new(),
             text_boxes: Vec::new(),
             source: None,
+            text_end: None,
             sf: 1000,
         }
     }
@@ -397,7 +401,7 @@ impl Converter {
             | TokenComment | ItemBlockComment => {}
             // space identical
             TokenWhiteSpace => {
-                if self.after_text && matches!(self.mode, LaTeXMode::Math) {
+                if matches!(self.mode, LaTeXMode::Math) && (self.after_text || self.text_end == Some(f.buf.len())) {
                     return Ok(());
                 }
                 // indent for itemize and enumerate
@@ -418,6 +422,11 @@ impl Converter {
                 }
             }
             TokenLineBreak => {
+                // TeX ignores a line's end in math; after a text box the markup would set it
+                // as a space
+                if matches!(self.mode, LaTeXMode::Math) && self.text_end == Some(f.buf.len()) {
+                    return Ok(());
+                }
                 write!(f, "{}", elem.as_token().unwrap().text())?;
                 let after_space = elem.prev_sibling_or_token().is_some_and(|p| p.kind() == TokenWhiteSpace);
                 if matches!(self.mode, LaTeXMode::Text) && self.sf >= 2000 && !after_space {
@@ -1661,6 +1670,7 @@ impl Converter {
             }
         }
         self.text_boxes.push((base, b));
+        self.text_end = Some(f.buf.len());
         Ok(true)
     }
 
