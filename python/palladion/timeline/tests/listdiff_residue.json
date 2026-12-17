@@ -926,11 +926,7 @@
   "refused": "NotImplementedError"
  },
  "own0607": {
-  "causes": [
-   "Manim draws: another entry"
-  ],
-  "order": 0,
-  "presence": 1
+  "refused": "DiagnosticError"
  },
  "own0608": {
   "rejected": true

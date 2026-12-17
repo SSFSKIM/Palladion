@@ -12,7 +12,7 @@
   "causes": [
    "order: held once"
   ],
-  "order": 1,
+  "order": 2,
   "presence": 0
  },
  "own0164": {
@@ -35,6 +35,9 @@
  },
  "own0843": {
   "refused": "OrderRefused"
+ },
+ "own0863": {
+  "refused": "DiagnosticError"
  },
  "own0890": {
   "refused": "DiagnosticError"
