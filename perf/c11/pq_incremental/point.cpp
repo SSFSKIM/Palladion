@@ -6,6 +6,9 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#ifdef PQ_STORE
+#include <blake3.h>
+#endif
 #include <deque>
 #include <iostream>
 #include <random>

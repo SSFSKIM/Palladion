@@ -12,7 +12,8 @@ target=point
 flags=()
 if [[ ${1:-} == sheet ]]; then target=sheet; flags=(-DPQ_SHEET); fi
 if [[ ${1:-} == reach ]]; then target=reach; flags=(-DPQ_REACH cpp/curve/src/stroke.cpp); fi
-if [[ ${1:-} == dual || ${1:-} == stream ]]; then
+libs=()
+if [[ ${1:-} == dual || ${1:-} == stream || ${1:-} == admit ]]; then
   target=dual
   flags=(-DPQ_SHEET -DPQ_DUAL)
   sed -n '/^namespace {$/,/^StripBuilder::StripBuilder(/p' "$t/src/strips.cpp" | sed \
@@ -22,6 +23,12 @@ if [[ ${1:-} == dual || ${1:-} == stream ]]; then
     -e '/^      if (tmask) {/i\      if(map \&\& !tmask) map->allow(y0/4,tile);' >build/pq-dual.inc
   grep -q 'map->counts' build/pq-dual.inc
   grep -q 'map->allow' build/pq-dual.inc
+fi
+if [[ ${1:-} == admit ]]; then
+  target=admit
+  b3=$(printf "%s\n" "$CMAKE_PREFIX_PATH" | tr : '\n' | grep '/blake3-')
+  flags+=(-DPQ_STORE -I"$b3/include")
+  libs=("$b3/lib/libblake3.a")
 fi
 if [[ ${1:-} == stream ]]; then
   flags+=(-DPQ_STREAM)
@@ -35,4 +42,4 @@ if [[ ${1:-} == stream ]]; then
 fi
 clang++-20 "${flags[@]}" -std=c++23 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -pthread \
   -Icpp/curve/include -I"$t/include" -I"$t/src" -Ibuild "$d/point.cpp" \
-  cpp/curve/src/{flatten,path}.cpp "$t"/src/{strips,resolve,thread_pool,coverage,pattern}.cpp -o "build/$target"
+  cpp/curve/src/{flatten,path}.cpp "$t"/src/{strips,resolve,thread_pool,coverage,pattern}.cpp "${libs[@]}" -o "build/$target"

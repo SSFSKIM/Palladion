@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Resident admission](admit.md): cold content identity, conflicting
+  generations and the publication break-even on the same sheet.
 - [Direct consumption](stream.md): reuse a static command prefix,
   index coverage at the source, count 256-lane staging and barriers.
 - [Track colour composition](dual.md): which static edges switch

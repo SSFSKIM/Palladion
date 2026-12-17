@@ -379,14 +379,18 @@ void sheet_trial() {
     check(c.flips && c.entries && c.exits && (!edit || c.paired),"no interaction changes");
   }
 }
-#ifdef PQ_STREAM
+#ifdef PQ_STORE
+#include "admit.h"
+#elif defined(PQ_STREAM)
 #include "stream.h"
 #endif
 }
 int main() {
   try {
     using namespace palladion::render::tier0::point::dual;
-#ifdef PQ_STREAM
+#ifdef PQ_STORE
+    admit::run();
+#elif defined(PQ_STREAM)
     compare();
 #else
     test();
