@@ -427,6 +427,9 @@ def _names() -> dict:
     ruling). A play's class; a call outside any play, as this build writes it (`_call_form`); a
     subject's class and each member's; a rate function; an `.animate`'s method, as the subject's
     class resolves it. A test checks that each name is one a record uses and each object resolves."""
+    got = _RELEASE.get("names")
+    if got is not None:
+        return got
     from palladion import Dot, Square, VGroup
     from palladion import rate
     from palladion.animation.add import Add
@@ -434,11 +437,13 @@ def _names() -> dict:
     from palladion.mobject.animate import AnimationBuilder
     from palladion.mobject.tracker import ValueTracker
 
-    return {"play": {"FadeOut": FadeOut, "FadeIn": FadeIn, "_MethodAnimation": AnimationBuilder},
-            "call": {"Scene.add": Add, "ValueTracker.set_value": ValueTracker.set_value},
-            "class": {"Dot": Dot, "Square": Square, "VGroup": VGroup, "ValueTracker": ValueTracker},
-            "rate": {"linear": rate.linear, "smooth": rate.smooth},
-            "method": {"set_value": ValueTracker.set_value, "set_fill": Square.set_fill, "shift": Dot.shift}}
+    got = _RELEASE["names"] = {
+        "play": {"FadeOut": FadeOut, "FadeIn": FadeIn, "_MethodAnimation": AnimationBuilder},
+        "call": {"Scene.add": Add, "ValueTracker.set_value": ValueTracker.set_value},
+        "class": {"Dot": Dot, "Square": Square, "VGroup": VGroup, "ValueTracker": ValueTracker},
+        "rate": {"linear": rate.linear, "smooth": rate.smooth},
+        "method": {"set_value": ValueTracker.set_value, "set_fill": Square.set_fill, "shift": Dot.shift}}
+    return got
 
 
 def _ce_name(kind: str, obj):
@@ -460,28 +465,28 @@ def _admitting(item, records=None):
 
 def _records() -> tuple:
     """`(file, row, record)` for every record of `_RECORD_FILES`, in their order."""
-    got = _RECORDS.get("all")
+    got = _RELEASE.get("all")
     if got is None:
         out = []
         for f in _RECORD_FILES:
             for line in (_GOLDENS / f).read_text(encoding="utf-8").splitlines()[1:]:
                 row = json.loads(line)
                 out.extend((f, row.get("scene", "counts"), rec) for rec in row.get("plays", ()))
-        got = _RECORDS["all"] = tuple(out)
+        got = _RELEASE["all"] = tuple(out)
     return got
 
 
 def _record_keys() -> dict:
-    got = _RECORDS.get("keys")
+    got = _RELEASE.get("keys")
     if got is None:
         got = {}
         for r in _records():
             got.setdefault(_general(r[2]), r)
-        _RECORDS["keys"] = got
+        _RELEASE["keys"] = got
     return got
 
 
-_RECORDS: dict = {}
+_RELEASE: dict = {}
 
 
 def _form(item):
@@ -545,7 +550,7 @@ def _references() -> dict:
     """The parameters (but the subject and the calls) of this build's `Add` and of its
     `.animate(run_time=0).set_value`, each with nothing else given: read off objects built here, in
     a context of their own (no scene's, no call's), not listed by hand. A test pins them."""
-    got = _RECORDS.get("references")
+    got = _RELEASE.get("references")
     if got is None:
         import contextvars
 
@@ -559,7 +564,7 @@ def _references() -> dict:
             return {"Scene.add": {k: v for k, v in add.items() if k != "subject"},
                     "ValueTracker.set_value": {k: v for k, v in at_once.items() if k not in ("subject", "calls")}}
 
-        got = _RECORDS["references"] = contextvars.Context().run(build)
+        got = _RELEASE["references"] = contextvars.Context().run(build)
     return got
 
 

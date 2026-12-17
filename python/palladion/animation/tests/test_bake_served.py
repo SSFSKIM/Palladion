@@ -1530,9 +1530,8 @@ def _fade(group: bool, apart: bool = False, stroke: bool = False):
     a = Square().set_fill(opacity=1.0)
     a.node.key = "a"
     subject = a
-    if group:  # as the release's row plays it (fade_group_apart): a VGroup of the square
+    if group:  # as the release's row plays it (fade_group_apart): a VGroup of the square, a grouping with no node
         subject = VGroup(a)
-        subject.node.key = "holder"
     m = Dot()
     m.node.key = "m"
     seen = []
@@ -1961,7 +1960,6 @@ def _two_plays_one_line(parallel: bool):
     a = Square().set_fill(opacity=1.0)
     a.node.key = "a"
     holder = VGroup(a)
-    holder.node.key = "holder"
     lin = {"run_time": 1.0, "rate_func": linear}
     if parallel:  # Manim's clock draws no object two animations of one play write: the default clock, after a wait
         tl = Sequential(Wait(0.5), Parallel(a.animate(**lin).set_fill(opacity=0.5), FadeOut(holder, **lin)), Wait(0.5))
