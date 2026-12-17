@@ -1476,8 +1476,8 @@ TEST(RedrawFloor, APathOperationOrAWarpOnASlotIsRefused) {
     EXPECT_EQ(refusal(p.validate()), std::string(kSlot) + "it has a dash (C3's redraw floor)");
   }
   {
-    SlotPkg p([](S::Path2DT& x) { x.trim_mode = S::TrimMode::Length; });
-    EXPECT_EQ(refusal(p.validate()), std::string(kSlot) + "its trim_mode is Length, not Proportion (C3's redraw floor)");
+    SlotPkg p([](S::Path2DT& x) { x.trim_mode = S::TrimMode::ArcLength; });
+    EXPECT_EQ(refusal(p.validate()), std::string(kSlot) + "its trim_mode is ArcLength, not Proportion (C3's redraw floor)");
   }
   {  // a trim base off its default; at its default it states nothing
     SlotPkg p;
@@ -1493,7 +1493,7 @@ TEST(RedrawFloor, APathOperationOrAWarpOnASlotIsRefused) {
     p.step(id, {p.b.param(1)});
     const ir::Diagnostics d = p.validate();
     EXPECT_NE(all(d).find(std::string("PACKAGE_INVALID: ") + kSlot + "Composition.tracks[0] animates its " +
-                          property_info(id)->name + " (C3's redraw floor)"),
+                          std::string(property_info(id)->name) + " (C3's redraw floor)"),
               std::string::npos)
         << all(d);
   }
