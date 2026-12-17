@@ -17,7 +17,7 @@ ulimit -v 1048576
 case "$1" in
   build)
     exec nice -n 18 tools/env c++ -std=c++20 -O3 -Wall -Wextra -Wpedantic -fno-fast-math \
-      -ffp-contract=off "$d/main.cpp" -o "$r/motion" ;;
-  check|suite) exec nice -n 18 tools/env "$r/motion" "$1" ;;
+      -ffp-contract=off -Icpp/render/tier0/include -Icpp/render/tier0/src "$d/main.cpp" -o "$r/motion" ;;
+  check|suite|budget) exec nice -n 18 tools/env "$r/motion" "$1" ;;
   *) exit 2 ;;
 esac

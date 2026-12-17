@@ -1,5 +1,6 @@
 #include "graph.h"
 #include "suite.h"
+#include "budget.h"
 void check() {
     auto g=square();
     for(int i:{0,2,1,3}) {
@@ -17,6 +18,7 @@ int main(int argc,char** argv) {
         string cmd=argv[1];
         if(cmd=="check") check();
         else if(cmd=="suite") suite();
+        else if(cmd=="budget") budget();
         else return 2;
     }catch(const exception& e){cerr<<e.what()<<endl;return 1;}
 }
