@@ -125,3 +125,21 @@ persisted. At `3b9d4e5f6` the release record (28) and trace (13)
 tests passed. No production loop, shader or device test uses this
 adapter. The loop has access to the separate sources before merging;
 no change to the graph's capacity identity is required for this test.
+
+## First native result
+
+**Passed on NVIDIA L4.** The integration runner reported gate exit 0
+for `build n4-view3d-opaque` at
+`fff70c1e1e944432bfa5390aa32235838b2dfc7a`, run
+`20261217-034720-c12-s3-opaque-fff70c1-183159`, NVIDIA 615.71.10,
+Vulkan 1.4.351. `ViewControl.OpaqueEdges` passed. The log lacked a
+separate validation-state line; [the executor](tests/pixels.cpp)
+requires hardware, running kernels, API validation and no device errors.
+Later diagnostics print the device's validation state explicitly.
+
+The small offscreen-writer control and the compact path matched on
+both schedules, including edge contributions, IDs, retries and
+the indirect argument checks above. This is not a 4K grant, a timing
+comparison, a Metal result or a run of the cold-forecast adapter.
+The harness reads its bytes inside the segment hook; it does not test
+holding those bytes for asynchronous delivery.
