@@ -24,7 +24,7 @@ test-store client, not the real loop's allocation or eviction policy.
   failed view's reported node demand and retry reservation within each
   pair. Both link-count policies use the same cut. No shader executes.
 - `ViewControl.IndexedMeshes`: the **separate** hardware-only selector
-  `check.sh BIN OUT indexed` requires validated kernels and exact
+  `n4-view3d-indexed` requires validated kernels and exact
   display-linear words, RGBA8 and entity IDs on the moving shot, not
   a visual tolerance. No claim about throughput follows even on a pass.
 
