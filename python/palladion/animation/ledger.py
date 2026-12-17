@@ -167,12 +167,12 @@ class Receipts:
 
     def returned(self, writes: dict, changes=None) -> None:
         """The builder's return from the visit dispatched last, with what it wrote (`(id(node), prop)
-        -> (node, components)`) and, for a visit of several steps, what each step run changed
-        (`changes`: per step, `(id(node), prop) -> what it then gave`, `bake.Builder.step_changes`).
-        A written value is the receipt's of the last step that changed it, settled against the
-        frame's value; each earlier step that changed the key carries what it gave, superseded by
-        the next step's write (`_settle`). Each step's reads and their bindings are already on its
-        receipt (`bake._Loop._in_step`)."""
+        -> (node, components)`) and what each step run wrote (`changes`: per step, `(id(node), prop)
+        -> what it then gave`, from its journal's operations, `bake.Builder.step_changes`). A
+        written value is the receipt's of the last step whose journal wrote it, settled against the
+        frame's value; each earlier step that wrote the key carries what it gave, superseded by the
+        next step's write (`_settle`); a value no step's journal wrote is refused. Each step's reads
+        and their bindings are already on its receipt (`bake._Loop._in_step`)."""
         if not self._open:
             raise LedgerMismatch("internal: the bake's builder returned from a visit it was not dispatched")
         ran = self._open[:self._ran]
@@ -184,10 +184,14 @@ class Receipts:
         if not ran:  # no step ran for the visit (`check`: never ran)
             return
         if changes is None or len(changes) != len(ran):
-            ran[-1].writes.update(writes)
-            return
+            raise LedgerMismatch(f"internal: the builder returned the writes of {0 if changes is None else len(changes)} "
+                                 f"steps for the visit of event {ran[0].serial} at frame {ran[0].frame}, which ran "
+                                 f"{len(ran)}")
         for key, (node, value) in writes.items():
-            who = [i for i, ch in enumerate(changes) if key in ch] or [len(ran) - 1]
+            who = [i for i, ch in enumerate(changes) if key in ch]
+            if not who:
+                raise LedgerMismatch(f"internal: the visit of event {ran[0].serial} at frame {ran[0].frame} wrote "
+                                     f"{key[1]} of {node!r}, which no step's journal wrote")
             for i in who[:-1]:
                 ran[i].writes[key] = (node, changes[i][key])
             ran[who[-1]].writes[key] = (node, value)

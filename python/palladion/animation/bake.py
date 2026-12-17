@@ -1483,8 +1483,9 @@ class Builder:
         # the loop's receipts under Manim's clock (`ledger`): `step_hook(edge, fn, handle, frame, dt)`, run
         # inside the call's context with "start" before each step and "end" once it returns, with what the
         # step actually invokes: the updater object, the handle, the call's frame and the `dt` it passes
-        # (None where it passes none); None elsewhere. With it, `step_changes`, after a call of several steps: per step run,
-        # `(id(node), prop) -> what it then gave` (`_signatures`) for each property the step changed
+        # (None where it passes none); None elsewhere. With it, `step_changes`, after the call: per step run,
+        # `(id(node), prop) -> what it then gave` (`_signatures`) for each property its journal's operations
+        # wrote (`callform.Call.log`), an equal value included
         self.step_hook = None
         self.step_changes = None
 
@@ -1509,14 +1510,17 @@ class Builder:
         key = self._key(frame, place, frame if at is None else at)
         self._reasons()
         hook = self.step_hook
-        changed = self.step_changes = [] if hook is not None and len(steps) > 1 else None
+        touched = self.step_changes = [] if hook is not None else None
         with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
+            if hook is not None:
+                call.log = []
             for fn, dt in steps:
                 who[0] = fn
                 _STEP.fn = fn
                 if hook is not None:  # each step's reads reach the source, a value an earlier step read too
                     call.reads.fresh()
                     hook("start", fn, handle, frame, dt)
+                    mark = len(call.log)
                 _CALL.base = sys._getframe()
                 try:
                     if dt is None:
@@ -1529,17 +1533,14 @@ class Builder:
                     _CALL.base = None
                 if len(steps) > 1:  # which step made each value, for the refusals that name it
                     now = _signatures(call)
-                    mine = {}
                     for key, sig in now.items():
                         was = seen.get(key)
                         for k, x in enumerate(sig):
                             if was is None or len(was) != len(sig) or was[k] != x:
                                 made[(key, k)] = made[key] = fn
-                                mine[key] = sig
                     seen = now
-                    if changed is not None:
-                        changed.append(mine)
                 if hook is not None:
+                    touched.append(_touched(call, call.log[mark:]))
                     hook("end", fn, handle, frame, dt)
             changes = _lowered(call)  # within the source's lifetime: an owner's frame is read as it serves it
         last = who[0]
@@ -2093,6 +2094,32 @@ def _signatures(call) -> dict:
             except Exception:
                 sig = tuple(object() for _ in range(c.node._prop(c.prop).components))
             out[(id(c.node), c.prop)] = sig
+    return out
+
+
+def _touched(call, ops) -> dict:
+    """`(id(node), prop) -> what the call's change of it now gives` (`_signatures`) for each property
+    the journal operations `ops` wrote (a step's part of `callform.Call.log`: `(handle, prop)`, or
+    `PLACEMENT` for a move or linear map, which writes the object's placement whole: each property
+    its record's placement lowers to), an equal value included; a write the lowering drops is none."""
+    from .callform import PLACEMENT
+
+    if not ops:
+        return {}
+    now = _signatures(call)
+    named, placed = set(), {}
+    for h, prop in ops:
+        node = getattr(h, "node", None)
+        if node is None:
+            continue
+        if prop == PLACEMENT:
+            placed[id(node)] = call.views.get(id(h))
+        else:
+            named.add((id(node), prop))
+    out = {key: sig for key, sig in now.items() if key in named}
+    for nid, r in placed.items():
+        own = set(r._paint) | set(r._values) if r is not None else set()
+        out.update({key: sig for key, sig in now.items() if key[0] == nid and key[1] not in own})
     return out
 
 

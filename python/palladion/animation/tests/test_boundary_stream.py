@@ -1078,3 +1078,62 @@ def test_two_readers_of_one_tracker_on_one_handle_each_receipt_their_reads(pld_i
     for r in d:
         if r.reads:
             assert r.bindings and all(b.serial == r.serial for b in r.bindings), r
+
+
+@pytest.mark.parametrize("values", [(1.0, 1.0), (0.0, -0.0)], ids=["equal values", "signed zeros"])
+def test_each_write_is_the_step_whose_journal_made_it(pld_ir, executed, values):
+    """Two steps of one visit each set x: the second's write is its own though it equals the first's value (or
+    differs from it only in its zero's sign); the first's is superseded by it. The second's is the frame's value
+    unless a later visit of the same frame writes again."""
+    x = P.ValueTracker(5.0)
+    a, b = values
+
+    def one(m, dt):
+        m.set_value(a)
+
+    def two(m, dt):
+        m.set_value(b)
+
+    x.add_updater(one)
+    x.add_updater(two)
+    _forced_record(_manim_scene(x, timeline=Sequential(Wait(0.2))))
+    receipts, trace = executed["receipts"], executed["trace"]
+    fn = {rec.serial: rec.fn for rec in trace.records}
+    key = (id(x.node), "value")
+    d = [r for r in receipts.out if r.kind == ledger.DISPATCHED]
+    assert d
+    for r in d:
+        assert key in r.writes, r
+        how = r.disposition[key]
+        if fn[r.serial] is one:
+            assert how == ("superseded", r.serial + 1) and fn[how[1]] is two, how
+            assert _bits(r.writes[key][1][0]) == _bits(a), r.writes[key]
+        else:
+            assert how == "emitted" or (how[0] == "superseded" and how[1] > r.serial and fn[how[1]] is one), how
+            assert _bits(r.writes[key][1][0]) == _bits(b), r.writes[key]
+    assert any(fn[r.serial] is two and r.disposition[key] == "emitted" for r in d)
+
+
+def test_the_ledgers_hooks_change_no_value_and_no_package_byte(pld_ir, monkeypatch):
+    """With the ledger's hooks exercised (a step's fresh read memo, the journal's operation log) and without them
+    (both inert, and the ledger's checks off), a served scene's samples and its package's bytes are the same."""
+    from palladion.animation import callform, running
+
+    def run():
+        s = _two_readers()[0]
+        with bake.forced(s):
+            samples = bake.record(s)
+        bake.provide(s, samples)
+        with bake.forced(s):
+            return samples, s.to_wire()
+
+    with_hooks = run()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(running.ConcreteReads, "fresh", lambda self: None)
+        mp.setattr(callform.Call, "log_write", lambda self, h, prop: None)
+        for name in ("check", "reconcile"):
+            mp.setattr(ledger.Receipts, name, lambda self, *a, **k: None)
+        mp.setattr(ledger.Receipts, "returned", lambda self, writes, touched=None: setattr(self, "_open", []))
+        without = run()
+    assert with_hooks[0].tracks == without[0].tracks and with_hooks[0].served == without[0].served
+    assert with_hooks[1] == without[1]
