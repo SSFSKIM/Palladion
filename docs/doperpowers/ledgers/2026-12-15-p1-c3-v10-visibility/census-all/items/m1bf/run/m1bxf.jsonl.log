@@ -1,0 +1,7 @@
+units 5, done 0, to run 5
+width None -> 2 at 2026-12-17T03:44:10Z, load 6.96 6.91 4.75
+1 apchem-u4c05-redox-half-reactions repair/scenes.py None 0 2.3
+2 apchem-u4c05-redox-half-reactions scenes.py None 0 2.3
+3 regress-g2-w8-eval936-2lb9z8 forks/work/S06_CyclesOfRU/exp/capt.py None 0 1.8
+4 rescue-escalated-calcab-u4c01-motion scenes.py None 0 15.2
+5 rescue-escalated-calcab-u4c01-motion repair/scenes.py None 0 15.3

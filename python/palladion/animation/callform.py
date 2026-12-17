@@ -176,6 +176,35 @@ class Call:
                                 bake._animated_read(f"{self._at(site)} reads {what}", node=node, prop=prop,
                                                     cause=None if node is not None else "box"), site)
 
+    def unanswered(self, h, what: str, tracker: bool = False) -> None:
+        """The checkpoint of the call's reads that no node answers (C3's ruling): the own style of an
+        object no node of its draws, its background stroke, the z-index or the visibility of an
+        object with no node, the box of a member with no geometry. Each is what the author made,
+        and Manim changes it as a play runs, so it is refused by name where a play touches the
+        object's family (the source's `touched`), and for a tracker's box (`tracker`) whatever
+        plays: Manim keeps a tracker's value in its point. Every other read reaches the source,
+        which answers it from a node or refuses it (`read`, `boxes`). The bake's own lowering
+        (`lowered`) reads what the compile holds."""
+        if self.lowering:
+            return
+        touched = getattr(self.reads.source, "touched", None)
+        item = touched(h) if touched is not None else None
+        if item is None and not tracker:
+            return
+        from . import bake
+
+        site = bake._author_site()
+        play = None if item is None else f"{bake._play_named(item)} at {_where(getattr(item, 'site', None))}"
+        if tracker:
+            text = (f"reads the position of {h!r}, a ValueTracker. Manim CE keeps a tracker's value as its point, so "
+                    + (f"its position moves with {play}, and this build does not carry that from the play to the "
+                       "updater" if play else "its position is its value, and this build does not carry that to the "
+                       "updater"))
+        else:
+            text = (f"reads {what}, which {play} plays, and this build does not carry that value from the play to the "
+                    "updater")
+        self.refuse(bake._diagnostic("BAKE_ANIMATED_READ", f"{self._at(site)} {text}. {bake._remedy('played')}", site))
+
     def current(self, node, prop: str):
         """`Node.current` inside the call: `prop` of `node` as the source serves it (`read`),
         shaped as `Node.base` gives it."""
@@ -210,6 +239,7 @@ class Call:
             return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
         self._refuse_paint_kinds(h, name, "reads")
         if not h._paints():
+            self.unanswered(h, f"the {name} of {h!r}")
             return self.style_of(h)[name]
         comps = self.read(h.node, name)
         if name.endswith("color"):
@@ -252,11 +282,14 @@ class Call:
             r.style = dict(h.__dict__["_style"])
         return r.style
 
-    def background_of(self, h) -> dict:
+    def background_of(self, h):
+        """The handle's background stroke record in this call (`style_of`'s kind), whose item reads
+        pass the reads' checkpoint (`unanswered`) and whose item writes (`set_stroke(background=True)`,
+        `set_opacity`) do not: a write reads nothing."""
         r = self.view(h)
         if r.background is None:
             r.background = dict(h.__dict__["_background"])
-        return r.background
+        return _CheckedReads(r.background, lambda: self.unanswered(h, f"the background stroke of {h!r}"))
 
     def tracked(self, h) -> tuple:
         r = self.view(h)
@@ -271,21 +304,27 @@ class Call:
 
     def z_index(self, h):
         if h.node is None:
+            self.unanswered(h, f"the z_index of {h!r}")
             return h.__dict__.get("_z_index", 0)
         return self.read(h.node, "z_index")[0]
 
     def visible(self, h):
         if h.node is None:
+            self.unanswered(h, f"whether {h!r} is visible")
             return h.__dict__.get("_visible", True)
         return self.read(h.node, "visible")[0] != 0
 
     def boxes(self, h, which: str) -> list:
         """The box (`"anchor"` or `"points"`) of each carrier of `h` as the call has it: read
         through the source, then the call's journalled edits (`_View._box`)."""
+        from palladion.mobject.tracker import ValueTracker
+
         out = []
         for m in h._carriers():
             self._refuse_laid_out(m)
             node = m.node
+            if _geometry_free(node):  # Manim's empty box, which a play may change: the checkpoint's
+                self.unanswered(m, f"the bounding box of {m!r}", tracker=isinstance(m, ValueTracker))
             try:
                 served = self.reads.box(node, which == "anchor")
             except running.BoxUnavailable as e:
@@ -317,8 +356,11 @@ class Call:
         from palladion.mobject.values import Lin, lin_reduce
 
         values = [(lo if take_min else hi)[dim] for lo, hi in self.boxes(h, "points")]
-        # Manim's reduce_across_dimension: a member with no points contributes 0
-        values += [Lin(0.0) for m in h._geometry_family() if not m._carries() and not m._geometry_children()]
+        # Manim's reduce_across_dimension: a member with no points contributes 0 (the checkpoint's, as a box)
+        empty = [m for m in h._geometry_family() if not m._carries() and not m._geometry_children()]
+        for m in empty:
+            self.unanswered(m, f"the bounding box of {m!r}")
+        values += [Lin(0.0) for _ in empty]
         return lin_reduce(values, take_min) if values else Lin(0.0)
 
     # -- edits ----------------------------------------------------------------------------
@@ -494,6 +536,36 @@ _WRITE_REMEDY = {
     "stroke_width": "Set it with the object's set_stroke(width=...) instead.",
     "value": "Set it with the tracker's set_value() instead.",
 }
+
+
+class _CheckedReads:
+    """A record whose item reads call `check` first and whose item writes go straight to it."""
+
+    __slots__ = ("_record", "_check")
+
+    def __init__(self, record: dict, check):
+        self._record, self._check = record, check
+
+    def __getitem__(self, key):
+        self._check()
+        return self._record[key]
+
+    def __setitem__(self, key, value) -> None:
+        self._record[key] = value
+
+
+def _geometry_free(node) -> bool:
+    """Whether no node of `node`'s subtree has geometry (a path, a shape or surface the build makes):
+    its box is the empty one `running.ConcreteReads.box` gives."""
+    from palladion.core import nodes as N
+
+    stack = [node]
+    while stack:
+        x = stack.pop()
+        if type(x) is N.Path or isinstance(x, (N._Shape, N.Surface)):
+            return False
+        stack.extend(x.children)
+    return True
 
 
 def _node_text(node) -> str:

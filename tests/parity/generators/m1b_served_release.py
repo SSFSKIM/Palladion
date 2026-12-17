@@ -53,6 +53,15 @@ which prints one JSON line per scene (only the scenes named after it, if any).
 - fade_out_dot_smooth, fade_in_dot_smooth: fade_out_smooth and fade_in_smooth with a dot (its fill 0.5) in place of
   the square.
 - shift_square: shift_separated's first shift and wait with a square in place of the shifted dot.
+- fade_in_group_shift, fade_out_group, shift_group: a group of two dots (one at the origin, one 1 up) faded in with a
+  shift of 2 right, faded out, and shifted 2 right (the default rate), each 0.5 s between two 0.5 s waits (linear for
+  the fades); at every call, whether the group is on the scene's list and each dot's position and fill opacity.
+- shift_odd, shift_small, shift_one_frame, shift_long: a dot shifted by (0, -2, 1) and by (0.001, -0.002, 0) over
+  0.3 s, and right over one frame (0.1 s) and over 3 s (the default rate), between two 0.5 s waits; the same reads.
+- tracker_box: a tracker at 1 set to 2 (the default rate, 1 s) between two 0.5 s waits, read as its value, its x and
+  its center's x at every call.
+- group_fill: a group of a square at fill 0.2 set to fill 1 (`.animate.set_fill`, linear, 1 s) between two 0.5 s
+  waits, read as the group's and the square's fill opacity at every call.
 
 Each scene's line also holds `plays`: what the release played and called as it ran the scene, read off its own
 objects (tests/parity/generators/_ce_plays.py), the records the served-read admission is derived from."""
@@ -60,6 +69,8 @@ objects (tests/parity/generators/_ce_plays.py), the records the served-read admi
 import json
 import sys
 from pathlib import Path
+
+import numpy as np
 
 from manim import BLUE, DOWN, LEFT, RIGHT, UP, Circle, Dot, FadeIn, FadeOut, Indicate, Rectangle, ReplacementTransform, \
     Scene, Square, TransformMatchingShapes, ValueTracker, VGroup, Wait, config, linear
@@ -395,6 +406,89 @@ class ShiftSquare(_Recording):
         self.segment("wait", lambda: self.wait(0.1))
 
 
+class _Placed(_Recording):
+    """A play of a group of two dots, or of one dot, between two 0.5 s waits: at every call, whether the subject is
+    on the scene's list and each dot's position and fill opacity."""
+    group, adds_late = True, False
+
+    def play_of(self, subject):
+        raise NotImplementedError
+
+    def construct(self):
+        dots = [Dot(), Dot().shift(UP)] if self.group else [Dot()]
+        subject, m = (VGroup(*dots) if self.group else dots[0]), Dot().shift(3 * DOWN)
+
+        def look(mob, dt):
+            self.note(dt=dt, present=subject in self.mobjects,
+                      at=[[float(c) for c in d.get_center()] for d in dots],
+                      fill=[float(d.get_fill_opacity()) for d in dots])
+
+        m.add_updater(look)
+        self.add(*([m] if self.adds_late else [subject, m]))
+        self.segment("wait1", lambda: self.wait(0.5))
+        self.segment("play", lambda: self.play(self.play_of(subject)))
+        self.segment("wait2", lambda: self.wait(0.5))
+
+
+class FadeInGroupShift(_Placed):
+    adds_late = True
+
+    def play_of(self, g):
+        return FadeIn(g, shift=2 * RIGHT, rate_func=linear, run_time=0.5)
+
+
+class FadeOutGroup(_Placed):
+    def play_of(self, g):
+        return FadeOut(g, rate_func=linear, run_time=0.5)
+
+
+class ShiftGroup(_Placed):
+    def play_of(self, g):
+        return g.animate(run_time=0.5).shift(2 * RIGHT)
+
+
+class ShiftOdd(_Placed):
+    group, vector, run_time = False, (0.0, -2.0, 1.0), 0.3
+
+    def play_of(self, d):
+        return d.animate(run_time=self.run_time).shift(np.array(self.vector))
+
+
+class ShiftSmall(ShiftOdd):
+    vector = (0.001, -0.002, 0.0)
+
+
+class ShiftOneFrame(ShiftOdd):
+    vector, run_time = (1.0, 0.0, 0.0), 0.1
+
+
+class ShiftLong(ShiftOdd):
+    vector, run_time = (1.0, 0.0, 0.0), 3.0
+
+
+class TrackerBox(_Recording):
+    def construct(self):
+        t, m = ValueTracker(1.0), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, value=float(t.get_value()), x=float(t.get_x()),
+                                                center_x=float(t.get_center()[0])))
+        self.add(m)
+        self.segment("wait1", lambda: self.wait(0.5))
+        self.segment("ramp", lambda: self.play(t.animate.set_value(2.0), run_time=1))
+        self.segment("wait2", lambda: self.wait(0.5))
+
+
+class GroupFill(_Recording):
+    def construct(self):
+        sq, m = Square(), Dot()
+        g = VGroup(sq).set_fill(opacity=0.2)
+        m.add_updater(lambda mob, dt: self.note(dt=dt, group=float(g.get_fill_opacity()),
+                                                member=float(sq.get_fill_opacity())))
+        self.add(g, m)
+        self.segment("wait1", lambda: self.wait(0.5))
+        self.segment("set_fill", lambda: self.play(g.animate.set_fill(opacity=1.0), run_time=1, rate_func=linear))
+        self.segment("wait2", lambda: self.wait(0.5))
+
+
 class SetValueEdge(_Recording):
     start, target = 1.0, 0.0
 
@@ -446,7 +540,11 @@ if __name__ == "__main__":
                       ("set_value_large", SetValueLarge), ("set_fill_dot_linear", SetFillDot),
                       ("set_fill_dot_smooth", SetFillDotSmooth), ("set_fill_dot_zero", SetFillDotZero),
                       ("set_fill_dot_one", SetFillDotOne), ("fade_out_dot_smooth", FadeDotSmooth),
-                      ("fade_in_dot_smooth", FadeInDotSmooth), ("shift_square", ShiftSquare)):
+                      ("fade_in_dot_smooth", FadeInDotSmooth), ("shift_square", ShiftSquare),
+                      ("fade_in_group_shift", FadeInGroupShift), ("fade_out_group", FadeOutGroup),
+                      ("shift_group", ShiftGroup), ("shift_odd", ShiftOdd), ("shift_small", ShiftSmall),
+                      ("shift_one_frame", ShiftOneFrame), ("shift_long", ShiftLong), ("tracker_box", TrackerBox),
+                      ("group_fill", GroupFill)):
         if sys.argv[1:] and name not in sys.argv[1:]:  # the scenes named, if any
             continue
         s = cls()

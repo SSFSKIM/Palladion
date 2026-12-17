@@ -48,11 +48,6 @@ UNDER = r"runs while <Square> above it is suspended \(the SuspendUpdating at tes
 ALONE = (r"SuspendUpdating\(<Square>\) at test_schedule_golden\.py:\d+ suspends <Square>'s own updating alone, and "
          r"<Square> under it has an updater \(the updater C\) that runs after it")
 
-# A read of an object a play no release row runs touches (here a shift of a square that holds another), refused
-# before anything else (C3's ruling on the allow-list's reach).
-PLAYED = (r"holds or is in what \w+(\['\w+'\])?\.animate\.shift\(\.\.\.\) at test_schedule_golden\.py:\d+ plays, a play "
-          r"this build serves no read through")
-
 # What stops each case the bake does not build yet, by the stage that lifts it.
 REFUSED = {
     "dt-faded-out: the dt holder faded out and removed; a 0.52 s wait": COPY,
@@ -63,7 +58,7 @@ REFUSED = {
        for k in ("without", "with") for n in ("wait", "FadeIn")},
     "attach set_x where the ending play shifts x: dt": READ.replace(r"\w+", "set_x"),
     "attach set_x where the ending play shifts x: no dt": READ.replace(r"\w+", "set_x"),
-    "suspend and resume a two-level holder between plays: the holder animated while suspended": PLAYED,
+    "suspend and resume a two-level holder between plays: the holder animated while suspended": MERGED,
     "resume_counts: a single .animate on P; P and its child C each have a dt updater (two levels)": COPY,
     "resume_counts: the same with three levels (P > C > G)": COPY,
     "resume_counts: AnimationGroup(P.animate.shift, C.animate.shift), P the parent of C": GROUP,
