@@ -279,6 +279,11 @@ pub(crate) struct Decisions {
     /// CST offset of an atom -> the space to put before it, where TeX spaces an Inner
     /// atom from its neighbour and Typst, which has no Inner class, would not.
     pub gap: HashMap<u32, f64>,
+    /// CST offset of an alignment point that starts the second column of a pair in an
+    /// aligned body -> the space TeX puts between that column's `{}` and its first atom, in
+    /// em. The emitter writes it after the point: Typst would otherwise move the first
+    /// atom's own space before the point, and space it from the column before.
+    pub glue: HashMap<u32, f64>,
     /// CST offset of an ellipsis command -> how LaTeX composes it.
     pub dots: HashMap<u32, Dots>,
     /// CST offset of a command in a script style -> the style, for what the emitter writes
@@ -556,6 +561,54 @@ pub(crate) fn big_delimiter(name: &str) -> bool {
     )
 }
 
+/// Arguments the emitted Typst reads as source text (a length, a label), not as a math
+/// list: a decision there would wrap their characters (`\hspace{-.2em}`, `\mathscr{-A}`).
+fn raw_argument(name: &str, index: usize) -> bool {
+    index == 0 && matches!(name.trim_end_matches('*'), "hspace" | "vspace" | "raisebox" | "cite" | "ref" | "mathscr")
+}
+
+/// Whether `\overset` or `\underset` decorates a single relation (amsmath's `\binrel@` makes
+/// the whole a relation): the glue after an aligned column's `{}` then puts it where the
+/// column's other relations are (`&= …` beside `&\overset{A}{\le} …`). Other bases keep the
+/// fallback class.
+fn relation_base(n: &SyntaxNode, name: &str, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
+    if !matches!(name, "overset" | "underset") {
+        return false;
+    }
+    let Some(arg) = n.children().filter(|x| x.kind() == K::ClauseArgument).nth(1) else { return false };
+    let parts = |n: &SyntaxNode| -> Vec<El> {
+        n.children_with_tokens()
+            .filter(|c| !matches!(c.kind(), K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment | K::TokenLBrace | K::TokenRBrace))
+            .collect()
+    };
+    // the argument's own braces may be a group node; a group inside them is an ordinary atom
+    let mut inner = parts(&arg);
+    if let [El::Node(g)] = inner.as_slice() {
+        if g.kind() == K::ItemCurly {
+            inner = parts(&g.clone());
+        }
+    }
+    // (the parser gives a braced run of characters a text node of its own)
+    if let [El::Node(t)] = inner.as_slice() {
+        if t.kind() == K::ItemText {
+            inner = parts(&t.clone());
+        }
+    }
+    let tc = match inner.as_slice() {
+        [El::Token(t)] if t.kind() == K::TokenWord && t.text().chars().count() == 1 => char_class(t.text().chars().next().unwrap()),
+        [El::Token(t)] if t.kind() == K::TokenCommandSym => {
+            let c = t.text().trim_start_matches('\\');
+            cmd_class(c, sym_char(c))
+        }
+        [El::Node(c)] if c.kind() == K::ItemCmd && !c.children().any(|x| x.kind() == K::ClauseArgument) => {
+            let c = cmd_name(c).unwrap_or_default();
+            cmd_class(&c, sym_char(&c))
+        }
+        _ => return false,
+    };
+    tc == TC::Rel
+}
+
 /// The class TeX gives a command atom.
 fn cmd_class(name: &str, emitted: Option<char>) -> TC {
     match name {
@@ -569,6 +622,16 @@ fn cmd_class(name: &str, emitted: Option<char>) -> TC {
         // braket.sty: \bra, \ket, \braket are \mathinner; \Bra, \Ket, \Braket are
         // \left…\right groups, so Inner as well.
         "bra" | "ket" | "braket" | "Bra" | "Ket" | "Braket" => return TC::Inner,
+        // the class commands, and the relations amsmath and LaTeX build (`\stackrel` is
+        // `\mathrel`, amsmath's extensible arrows too)
+        "mathord" => return TC::Ord,
+        "mathop" => return TC::Op,
+        "mathbin" => return TC::Bin,
+        "stackrel" => return TC::Rel,
+        "mathopen" => return TC::Open,
+        "mathclose" => return TC::Close,
+        "mathpunct" => return TC::Punct,
+        _ if crate::spec::X_ARROWS.contains(&name) => return TC::Rel,
         _ => {}
     }
     if OPERATORS.contains(&name) {
@@ -599,14 +662,17 @@ struct Atom {
     /// An Inner atom emitted as Typst's `lr`, which Typst spaces as an opening delimiter
     /// on its left and a closing one on its right.
     lr: bool,
+    /// The empty ordinary atom amsmath's aligned family puts at the start of every second
+    /// column (`$\displaystyle{{}##}$`): classified and spaced against, never emitted.
+    virt: bool,
 }
 
 impl Atom {
     fn plain(key: u32, tc: TC) -> Self {
-        Atom { key, tc, typst: None, fence: false, vary: false, space: None, pad: None, lr: false }
+        Atom { key, tc, typst: None, fence: false, vary: false, space: None, pad: None, lr: false, virt: false }
     }
     fn space(key: u32, w: f64, pad: Option<Pad>) -> Self {
-        Atom { key, tc: TC::Ord, typst: None, fence: false, vary: false, space: Some(w), pad, lr: false }
+        Atom { key, tc: TC::Ord, typst: None, fence: false, vary: false, space: Some(w), pad, lr: false, virt: false }
     }
     fn lr(key: u32) -> Self {
         Atom { lr: true, ..Atom::plain(key, TC::Inner) }
@@ -615,7 +681,8 @@ impl Atom {
 
 pub(crate) fn analyze(root: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> Decisions {
     let mut d = Decisions::default();
-    list(root, Style::D, &mut d, sym_char);
+    // Manim sets a MathTex body in `align*`
+    list_in(root, Style::D, true, &mut d, sym_char);
     d
 }
 
@@ -640,12 +707,31 @@ fn env_name(n: &SyntaxNode) -> String {
         .unwrap_or_default()
 }
 
+/// amsmath's aligned family, whose every second column starts with `{}` (amsmath.sty's
+/// preambles: `$\m@th\displaystyle{{}##}$`).
+fn aligned_env(name: &str) -> bool {
+    matches!(name.trim(), "align" | "align*" | "aligned" | "alignedat" | "split")
+}
+
+/// Where a list's rows and cells are: whether it is an aligned body, and the column of the
+/// current row (0 the first).
+struct Cols {
+    aligned: bool,
+    col: usize,
+}
+
 /// Collect the atoms of the math list formed by `node`'s children, recursing into nested
 /// lists, then apply TeX's rules and record decisions.
 fn list(node: &SyntaxNode, style: Style, d: &mut Decisions, sym_char: &dyn Fn(&str) -> Option<char>) {
+    list_in(node, style, false, d, sym_char)
+}
+
+/// [`list`], for a list that is an aligned body (`aligned_env`) when `aligned`.
+fn list_in(node: &SyntaxNode, style: Style, aligned: bool, d: &mut Decisions, sym_char: &dyn Fn(&str) -> Option<char>) {
     let mut atoms: Vec<Atom> = Vec::new();
     let mut seg_starts = vec![0usize];
-    collect(node, style, &mut atoms, &mut seg_starts, d, sym_char);
+    let mut cols = Cols { aligned, col: 0 };
+    collect(node, style, &mut atoms, &mut seg_starts, &mut cols, d, sym_char);
     seg_starts.push(atoms.len());
     for w in seg_starts.windows(2) {
         apply(&mut atoms[w[0]..w[1]], style, d);
@@ -688,11 +774,13 @@ fn push_command(
         // ordinary (after another binary atom) the class is overridden
         typst: if !has_args && name == "bmod" { Some(TC::Bin) } else { ch.map(from_unicode) },
         fence,
-        vary: false,
+        // `\pm` and `\mp` are Vary in Typst, as typed signs are
+        vary: ch.is_some_and(|x| matches!(default_math_class(x), Some(MathClass::Vary))),
         space: None,
         pad: None,
         // braket's sized \Bra, \Ket and \Braket are emitted as `lr`
         lr: matches!(name, "Bra" | "Ket" | "Braket"),
+        virt: false,
     });
     if after != 0.0 {
         atoms.push(Atom::space(start, after, Some(Pad::After(start))));
@@ -704,6 +792,7 @@ fn collect(
     style: Style,
     atoms: &mut Vec<Atom>,
     segs: &mut Vec<usize>,
+    cols: &mut Cols,
     d: &mut Decisions,
     sym_char: &dyn Fn(&str) -> Option<char>,
 ) {
@@ -715,9 +804,18 @@ fn collect(
         }
         match c.kind() {
             K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment | K::ItemBlockComment => {}
-            K::TokenAmpersand => segs.push(atoms.len()),
+            K::TokenAmpersand => {
+                segs.push(atoms.len());
+                cols.col += 1;
+                // an aligned body's second column of a pair starts with `{}`, so a binary
+                // atom first in it stays binary (rule 5) and a relation is spaced from it
+                if cols.aligned && cols.col % 2 == 1 {
+                    atoms.push(Atom { virt: true, ..Atom::plain(start, TC::Ord) });
+                }
+            }
             K::ItemNewLine => {
                 segs.push(atoms.len());
+                cols.col = 0;
                 if let Some((range, em)) = row_skip(&c) {
                     d.consume(range);
                     d.rowskip.insert(start, em);
@@ -727,7 +825,7 @@ fn collect(
             K::ClauseLR | K::ItemBegin | K::ItemEnd => {}
             K::ItemText => {
                 if let El::Node(n) = &c {
-                    collect(n, style, atoms, segs, d, sym_char);
+                    collect(n, style, atoms, segs, cols, d, sym_char);
                 }
             }
             K::TokenWord => {
@@ -746,10 +844,14 @@ fn collect(
                         space: None,
                         pad: None,
                         lr: false,
+                        virt: false,
                     });
                 }
             }
             K::TokenComma | K::TokenSemicolon => atoms.push(Atom::plain(start, TC::Punct)),
+            // characters the parser gives tokens of their own, ordinary in TeX (mathcodes)
+            // and in Typst (the emitter escapes them)
+            K::TokenSlash | K::TokenDitto | K::TokenAtSign => atoms.push(Atom::plain(start, TC::Ord)),
             // fontmath.ltx: `*` is cmsy's '003, the asterisk operator the emitter sets
             K::TokenAsterisk => atoms.push(Atom { typst: Some(from_unicode('\u{2217}')), ..Atom::plain(start, TC::Bin) }),
             K::TokenLParen | K::TokenLBracket => atoms.push(Atom::plain(start, TC::Open)),
@@ -798,6 +900,11 @@ fn collect(
                     d.style.insert(start, style);
                 }
                 push_command(atoms, start, &name, has_args, pad, style, sym_char);
+                if relation_base(n, &name, sym_char) {
+                    if let Some(a) = atoms.iter_mut().rev().find(|a| a.key == start && a.space.is_none()) {
+                        a.tc = TC::Rel;
+                    }
+                }
                 // The argument of the \big family is the delimiter itself, which must keep
                 // the class Typst scales; every other argument is a list of its own. (A style
                 // command after other atoms, `a=\scriptstyle b`, is residue: TeX spaces the
@@ -806,7 +913,9 @@ fn collect(
                 if !big_delimiter(&name) {
                     let args: Vec<_> = n.children().filter(|x| x.kind() == K::ClauseArgument).collect();
                     for (k, a) in args.iter().enumerate() {
-                        list(a, label_style(&name, k, args.len(), style).unwrap_or_else(|| arg_style(&name, style)), d, sym_char);
+                        if !raw_argument(&name, k) {
+                            list(a, label_style(&name, k, args.len(), style).unwrap_or_else(|| arg_style(&name, style)), d, sym_char);
+                        }
                     }
                 }
             }
@@ -835,7 +944,7 @@ fn collect(
                                     }
                                 }
                                 let from = atoms.len();
-                                collect(p, style, atoms, segs, d, sym_char);
+                                collect(p, style, atoms, segs, cols, d, sym_char);
                                 // the script's nucleus: the base's last atom
                                 if let Some(a) = atoms[from..].iter().rev().find(|a| a.space.is_none()) {
                                     if a.tc == TC::Rel {
@@ -878,7 +987,7 @@ fn collect(
                 if style != Style::D && cells != Style::S {
                     d.style.insert(start, style);
                 }
-                list(n, cells, d, sym_char);
+                list_in(n, cells, aligned_env(&name), d, sym_char);
             }
             _ => {
                 if let El::Node(n) = &c {
@@ -914,6 +1023,11 @@ fn apply(atoms: &mut [Atom], style: Style, d: &mut Decisions) {
         let Some(ty) = a.typst else { continue };
         let differs = if a.fence {
             true // Typst pairs fences into lr(); TeX treats them as ordinary atoms
+        } else if a.vary && (k == 0 || atoms[idx[k - 1]].virt) {
+            // A Vary char (+, -) first in its segment: what Typst sees before it is not in
+            // this list (a row's strut, the column before an alignment point), so TeX's
+            // class is always explicit.
+            true
         } else if ty == Bin {
             let prev = if k > 0 { Some(atoms[idx[k - 1]].tc) } else { None };
             // Typst: a Vary char (+, -) is binary only right after an ordinary-like atom
@@ -929,13 +1043,26 @@ fn apply(atoms: &mut [Atom], style: Style, d: &mut Decisions) {
             d.class.insert(a.key, a.tc.typst_name());
         }
     }
+    // The second column of a pair: the space after its `{}` is written after the
+    // alignment point (none when an explicit space comes first: it carries the space).
+    // Where texspace finds no space there, nothing is written and Typst spaces the atom
+    // itself, so a command whose class is not known here (`\overset{!}{=}`) keeps it.
+    if atoms.first().is_some_and(|a| a.virt) {
+        let glue = match idx.get(1) {
+            Some(&j) if j == 1 => tex_space(Ord, atoms[j].tc, script) * style.mu(),
+            _ => 0.0,
+        };
+        if glue != 0.0 {
+            d.glue.insert(atoms[0].key, glue);
+        }
+    }
     // Inner atoms: Typst sees them as ordinary, so where TeX spaces an Inner atom from
     // a neighbour that it would not space from an ordinary one, the space is explicit.
     let ord = |c: TC| if c == Inner { Ord } else { c };
     for w in idx.windows(2) {
         let (l, r) = (atoms[w[0]].tc, atoms[w[1]].tc);
-        if w[1] != w[0] + 1 || (l != Inner && r != Inner) {
-            continue; // explicit spaces between them already carry TeX's spacing
+        if w[1] != w[0] + 1 || (l != Inner && r != Inner) || atoms[w[0]].virt {
+            continue; // explicit spaces between them already carry TeX's spacing, as the glue after a `{}` does
         }
         let tex = tex_space(l, r, script);
         // Typst puts no space between a large operator and an opening delimiter, which is
