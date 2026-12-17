@@ -8,6 +8,9 @@ sed -n '/^namespace {$/,/^  void touched_tiles(/p' "$t/src/strips.cpp" | sed \
   -e '$d' -e '/^double now_ms()/,/^}/d' -e 's/StripBuilder::Impl/Probe/' \
   -e 's/explicit Impl(/explicit Probe(/' >build/pq-pieces.inc
 echo '};' >>build/pq-pieces.inc
-clang++-20 -std=c++23 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -pthread \
+target=point
+flags=()
+if [[ ${1:-} == sheet ]]; then target=sheet; flags=(-DPQ_SHEET); fi
+clang++-20 "${flags[@]}" -std=c++23 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -pthread \
   -Icpp/curve/include -I"$t/include" -I"$t/src" -Ibuild "$d/point.cpp" \
-  cpp/curve/src/{flatten,path}.cpp "$t"/src/{strips,resolve,thread_pool,coverage,pattern}.cpp -o build/point
+  cpp/curve/src/{flatten,path}.cpp "$t"/src/{strips,resolve,thread_pool,coverage,pattern}.cpp -o "build/$target"

@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Contact sheet](sheet.md): share opening picks by motion track
+  across a moving revision. Includes invalidation and global motion.
 - [Exact current picks](point.md): first-step overlay IDs directly
   from current strips, separately from colour-only reuse. Without
   strips [batch cold picks](batch.md) in a single geometry pass.

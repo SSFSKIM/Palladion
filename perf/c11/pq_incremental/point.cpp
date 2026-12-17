@@ -291,8 +291,7 @@ struct Trial {
         if(w==64 || (w==8 && m==Mode::Hybrid64)) c.print("mixed",b);
       }
   }
-  void workload() {
-    Fixture f(1920,1080);
+  static void backdrop(Fixture& f) {
     f.add(rect(-1,-1,1930,1090),19);
     for(int i=0;i<2000;++i) {
       float x=float(37*i%1919),y=float(379*i%1079);
@@ -300,6 +299,10 @@ struct Trial {
     }
     // Deep tile, frontmost commands miss the left edge.
     for(int i=0;i<512;++i) f.add(rect(970.125f,540.125f,3,3),3000+i,.25f);
+  }
+  void workload() {
+    Fixture f(1920,1080);
+    backdrop(f);
     build(f);
     Cost click,deep,box,scatter;
     sample(971,541,click);
@@ -335,6 +338,9 @@ struct Trial {
   }
 };
 }
+#ifdef PQ_SHEET
+#include "sheet.h"
+#else
 int main() {
   try {
     std::cout<<"case\tw\th\ttile_w\tmode\tbit\tsegments\tsection_commands\tdata_words\tqueries\tcommands\tmax_scan\talpha\tmask\tpaint_alpha\tids\tlogical_bytes\theaders\toffsets\tcomparisons\n";
@@ -342,3 +348,4 @@ int main() {
     t.controls(); t.mixed(); t.workload();
   } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }
+#endif
