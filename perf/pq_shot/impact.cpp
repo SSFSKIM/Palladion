@@ -70,7 +70,7 @@ struct Case {
   vector<Color> over;
   U area=0;
   L mask=0;
-  array<U,3> rgb{}; // analytic, simple mask, complex
+  array<U,4> rgb{}; // analytic, simple mask, complex, byte-quantized area
 };
 static U pixel(Color a,U background) {
   U u=0;
@@ -96,6 +96,12 @@ static void resolve(Case& t,U bg) {
   Color sum{};
   add(sum,hit,t.mask); add(sum,miss,~t.mask);
   t.rgb[2]=pixel(average(sum),bg);
+  Color byte=t.paint;
+  U cov=(t.area*255u+32768u)/65536u;
+  for(auto& k:byte) k=(k*cov+127u)/255u;
+  byte=over(t.under,byte);
+  for(auto a:t.over) byte=over(byte,a);
+  t.rgb[3]=pixel(byte,bg);
   // Strong control: replay all 64 samples from the surviving uniform
   // prefix. This includes independent samples on both sides of the arc.
   pq_shot::obs::Program q;
@@ -110,6 +116,7 @@ static U difference(U x,U y) {
     d=max(d,U(abs(int(x>>(8*j)&255)-int(y>>(8*j)&255))));
   return d;
 }
+#include "lone.h"
 struct Error {
   L distinct=0,gt1=0,gt4=0,sq=0;
   U peak=0,x=0,y=0;
@@ -151,7 +158,7 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
   vector<Case> work;
   for(int y=0;y<h;++y) for(int x=0;x<w;++x) {
     auto& a=c.c[y*w+x];
-    if(a.open.latest<=a.cut || a.open.prior>a.cut) continue;
+    if(!a.open.latest || a.open.prior>a.cut || (a.open.prior && a.open.latest<=a.cut)) continue;
     ids[y*w+x]=work.size();
     Case t{}; t.x=x;t.y=y;t.edge=a.open.latest;t.paint=colors.at(t.edge-1);
     work.push_back(t);
@@ -207,11 +214,22 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
     // rectangle; both vertical sides then contribute a row segment.
   }
   assert(active==work.size());
+  Four four(art,w,h);
+  for(auto& t:work) four.assess(t,c.c[t.y*w+t.x]);
+  four.show(name);
+  erase_if(work,[&](auto& t){return t.edge<=c.c[t.y*w+t.x].cut;});
   cout<<name<<" sole="<<work.size()<<" center="<<center<<" contacts="<<incident<<" edgeTests="<<visits<<endl;
+  Error fixedCoverage,areaCost;
+  for(auto& t:work) {
+    fixedCoverage.take(difference(t.rgb[1],t.rgb[2]),t);
+    if(kind(t,0,4,0,0)==0) areaCost.take(difference(t.rgb[0],t.rgb[1]),t);
+  }
+  cout<<name<<" simpleMaskVsFragments=";fixedCoverage.show();
+  cout<<" openAnalyticVsSimpleMask=";areaCost.show();cout<<endl;
   for(U i=0;i<states.size();++i) {
     auto [dx,dy]=shifts[i];
     array<Error,5> errors;
-    Error alt;
+    Error alt,pop;
     L flips=0,visibleFlips=0,selector=0,switched=0;
     for(auto& t:work) {
       U at=U(t.y*w+t.x);
@@ -225,13 +243,14 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
           else if(j!=k) ++selector;
           switched+=j!=k;
           alt.take(difference(t.rgb[k],t.rgb[kind(t,b,4,dx,dy)]),t);
+          pop.take(difference(t.rgb[(a&1)?2:1],t.rgb[(b&1)?2:1]),t);
         }
       }
     }
     cout<<name<<" shift="<<dx<<","<<dy<<" eligibleFlips="<<flips<<" visible="<<visibleFlips
         <<" sameClassSwitch="<<selector<<" changedSelector="<<switched<<" err=";
     for(auto& e:errors) {e.show(); cout<<" ";}
-    cout<<"vsPixel=";alt.show();cout<<endl;
+    cout<<"vsPixel=";alt.show();cout<<" pop=";pop.show();cout<<endl;
     if(dx==16) for(auto& e:errors) assert(!e.distinct);
     assert(!errors[4].distinct);
   }
