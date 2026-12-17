@@ -70,6 +70,8 @@ Each line is admitted on the CE lines, the record or the probe it cites. Anythin
 - a box read that counts the chosen alternate's points and nothing for none;
 - item 11's mode and its congruence rule.
 
+**The emitter writes a Constant base** (main, 2026-12-17). A path `Choice`'s base is a Constant integer k with 0 ≤ k ≤ the number of alternates, checked at all four boundaries (validation, publication, load, range creation). An expression is refused even when it folds, since nothing after validation can fold one.
+
 **A redrawn plot under a moving camera has two forms, both kept selectable** (main): pool entries, which are no read node, and S5's lifted parametric curve, which is one and is evaluated on every camera frame. The render preset picks, with the pool form the speed preset's default; the preset's wiring is `C12`'s.
 
 ## 3. Price: sensitivity estimates, not bounds
