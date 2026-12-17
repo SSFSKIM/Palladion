@@ -101,6 +101,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t badFrees = 0;                 // frees of an id not live (unknown, or freed already)
     std::set<uint64_t> placed;             // textures placed and not unplaced
     uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
+    uint64_t placementsAllowed = ~uint64_t(0);  // textures still placed in arenas before the device refuses one
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
     uint64_t throwAfter = ~uint64_t(0);    // allocations still answered before one throws (throwOnAllocate)
     uint64_t liveBytes = 0;
@@ -411,6 +412,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     // unique (several kept images may sit at one place in a chunk).
     uint64_t placeTexture(const detail::Allocation&, uint64_t, const TextureDesc&) override {
         std::lock_guard<std::mutex> l(m);
+        if (placementsAllowed == 0) return 0;  // refused, as a driver out of memory refuses an image
+        if (placementsAllowed != ~uint64_t(0)) --placementsAllowed;
         detail::countDriver(detail::DriverOp::Made, detail::DriverClass::Texture);
         ++texturesLive, ++texturesMade;
         const uint64_t id = (uint64_t(1) << 62) | ++nextTexture;
@@ -683,8 +686,8 @@ std::vector<std::shared_ptr<Surface>> TraceDevice::surfaces(Format format, uint3
     return out;
 }
 
-detail::SurfaceAnswer TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label) {
-    return backend_->core->makeSurface(std::move(planes), std::move(label));
+detail::SurfaceAnswer TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf) {
+    return backend_->core->makeSurface(std::move(planes), std::move(label), retryOf);
 }
 
 std::vector<Serial> TraceDevice::submitted() const {
@@ -759,6 +762,11 @@ void TraceDevice::timestampChecks(bool held, bool refused) {
 void TraceDevice::refuseAllocationsAfter(uint64_t count) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->allowed = count;
+}
+
+void TraceDevice::refuseTexturePlacementsAfter(uint64_t count) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->placementsAllowed = count;
 }
 
 void TraceDevice::holdFrees(Serial until) {

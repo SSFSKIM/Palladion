@@ -96,7 +96,7 @@ public:
     std::vector<std::shared_ptr<Surface>> surfaces(Format format, uint32_t width, uint32_t height, uint32_t count);
     // A surface of these planes, or why it was refused (a Wait's ticket is what to pass to the surface budget's
     // whenRoom).
-    detail::SurfaceAnswer surface(std::vector<PlaneDesc> planes, std::string label);
+    detail::SurfaceAnswer surface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf = {});
 
     // Every submission made, in the order made (marks are none: they reach no backend).
     std::vector<Serial> submitted() const;
@@ -135,6 +135,9 @@ public:
     void timestampChecks(bool held, bool refused = false);
     // The device grants `count` more allocations and refuses every one after (~0: all; the default).
     void refuseAllocationsAfter(uint64_t count);
+    // Testing: the device places `count` more textures in arenas (BackendImpl::placeTexture) and refuses every one
+    // after (~0: all; the default), as a driver out of memory refuses an image in memory it already has.
+    void refuseTexturePlacementsAfter(uint64_t count);
     // Testing: every free and unplacing answers `until` (does nothing) while submission `until` has not completed, as
     // a backend whose own queued work still names what it was asked to free answers (BackendImpl::free); 0 ends it.
     // And how many it answered so.
