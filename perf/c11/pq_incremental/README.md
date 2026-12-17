@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Adjacent half changes](halves.md): how small overlay-record changes
+  interact with the run test. Inter-frame only, not shutter samples.
 - [Single-buffer span sharing](spans.md): pack equal payloads once per
   frame without device residency. Includes math and flat illustration.
 - [Single static encoding](patch.md): recover only newly complex edges;
