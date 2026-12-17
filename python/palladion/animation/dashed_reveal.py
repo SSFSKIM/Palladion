@@ -68,6 +68,18 @@ def _clip(x, lo, hi):
     return min(max(x, lo), hi)
 
 
+class DashRevealRefused(DiagnosticError, NotImplementedError):
+    """A reveal of a dashed shape that `Create`'s map cannot show as Manim draws it
+    (MANIM_FORM_UNSUPPORTED), at the animation's line."""
+
+
+def _refuse(message: str, site=None):
+    from palladion.expr import call_site
+
+    file, line = site if site is not None and site[1] > 0 else call_site()
+    return DashRevealRefused("MANIM_FORM_UNSUPPORTED", message, file, line)
+
+
 def is_dashed(m) -> bool:
     """Whether a drawn member is a path drawn dashed (its node carries a `Dash`)."""
     node = m.node
@@ -164,35 +176,37 @@ class _ByDash:
             return
         n, what, shape = len(self.dashes), self.what, self._shape()
         if anim.reverse_rate_function:
-            raise NotImplementedError(
+            raise _refuse(
                 f"{what} of {shape} with its rate function reversed (Uncreate's default): Manim undraws each of "
                 f"its {n} dashes back to its own start, the first dash first, so a part of one dash shows beside "
                 "every later dash whole, which the dashed path's one visible range cannot hold. FadeOut the "
-                "shape, or Uncreate it undashed (a shape of one dash builds)")
+                "shape, or Uncreate it undashed (a shape of one dash builds): `FadeOut(mob)` in its place", anim.site)
         lag = anim.lag_ratio
         if self.total > 1 and lag < 1:
-            raise NotImplementedError(
+            raise _refuse(
                 f"{what} of {shape} with a lag ratio of {lag:g}: Manim draws its {n} dashes one after another by "
                 "the lag, and below 1 a dash begins before the one before it is whole, which the dashed path's one "
-                "visible range cannot hold. Give it a lag ratio of 1 or more (Create's default is 1)")
+                "visible range cannot hold. Give it a lag ratio of 1 or more (Create's default is 1): "
+                f"`{what}(mob, lag_ratio=1)`", anim.site)
         reach = (self.total - 1) * lag
         rate = anim.rate_func
         before = [float(rate(-reach * i / _SAMPLES)) for i in range(1, _SAMPLES + 1)]
         after = [float(rate(lag + (reach + 1 - lag) * i / _SAMPLES)) for i in range(_SAMPLES + 1)]
         if any(v > _ROUNDOFF for v in before) or any(v < 1 - _ROUNDOFF for v in after):
             name = getattr(rate, "__name__", repr(rate))
-            raise NotImplementedError(
+            raise _refuse(
                 f"{what} of {shape} under the rate function {name}, which is not 0 or less before a dash's turn "
                 "and 1 or more after it: Manim leaves a dash part drawn (or undraws it) while another is drawn, "
                 "which the dashed path's one visible range cannot hold. Use a rate function that starts at 0 "
-                "and ends at 1 and stays there (smooth, linear, ...)")
+                "and ends at 1 and stays there (smooth, linear, ...): "
+                f"`{what}(mob, rate_func=smooth)`", anim.site)
         self._passed.add(form)
 
     def _shape(self) -> str:
         return f"{type(self.member).__name__} {self.node.key or ''}".rstrip()
 
 
-def plan(member, what: str):
+def plan(member, what: str, site=None):
     """Manim's dashes of a dashed drawn member, `(spans, offset, equal_lengths)`, each
     span `(a, b)` in the path's parameter; refused by name where they have no one place,
     or where `Create`'s map cannot show them (the module's docstring)."""
@@ -202,20 +216,23 @@ def plan(member, what: str):
     node, shape = member.node, f"{type(member).__name__} {member.node.key or ''}".rstrip()
     dash = node.dash
     if not isinstance(member, _Dashed) or dash.pattern:
-        raise NotImplementedError(
+        raise _refuse(
             f"{what} of {shape}, a path whose dash is not Manim's dashed shape (a pattern of lengths, or a dash set "
-            "on its node): Manim has no such shape to draw dash by dash. Reveal it undashed, or fade it in")
+            "on its node): Manim has no such shape to draw dash by dash. Reveal it undashed, or fade it in: "
+            "`FadeIn(mob)`", site)
     if dash.dash_length == 0 and dash.count > MAX_DASHES:
-        raise NotImplementedError(
+        raise _refuse(
             f"{what} of {shape}, of {dash.count} dashes: past 2^20 the engine draws none of them (Manim draws "
-            "each, one after another). Give it fewer dashes")
+            "each, one after another). Give it fewer dashes: `DashedVMobject(path, num_dashes=n)` with n at most "
+            "2^20", site)
     tips = {id(getattr(member, r, None)) for r in ("tip", "start_tip")}
     others = [m for m in member._submobjects if id(m) not in tips]
     if others:
-        raise NotImplementedError(
+        raise _refuse(
             f"{what} of {shape}, which keeps members of its source other than its tips: Manim's dashes each carry "
             "a copy of them, drawn between the dashes, where here they are kept once. Create the dashed path and "
-            "those members apart")
+            "those members apart: `Create(VGroup(DashedVMobject(path), *members))` in its place, `path` the shape "
+            "without those members", site)
     try:
         spans = member.get_dash_proportions()  # also refuses points or an offset that vary
         # Manim's cut, taken when the shape was made: the curve each dash starts and ends on
@@ -227,28 +244,32 @@ def plan(member, what: str):
             spans = made
         offset = constant(node.dash_offset, "the dash offset of a dashed shape Create draws")
     except DiagnosticError as e:
-        raise NotImplementedError(
+        raise _refuse(
             f"{what} of {shape}, whose dashes have no one place when the scene is written (its points or its dash "
             "offset vary): Manim draws the dashes it placed when the shape was made, one after another, and the "
-            f"reveal is laid on them. Create a dashed shape whose points and dash offset are numbers ({e})") from None
+            "reveal is laid on them. Create a dashed shape whose points and dash offset are numbers: "
+            f"`Create(DashedVMobject(path))` of a `path` built from numbers, its `dash_offset` a number ({e})",
+            site) from None
     for j, (a, b) in enumerate(spans):
         if a > b:
-            raise NotImplementedError(
+            raise _refuse(
                 f"{what} of {shape}: its dash {j} runs across the closed path's start ({a:.6g} to {b:.6g}), and a "
                 "trim never wraps past the start. Give it a dash offset that leaves no dash across the start "
-                "(0 does)")
+                "(0 does): `DashedVMobject(path, dash_offset=0)`", site)
         if j + 1 < len(spans) and spans[j + 1][0] < b:
-            raise NotImplementedError(
+            raise _refuse(
                 f"{what} of {shape}: Manim's dash {j + 1} lies before dash {j} on the path (an offset that carries "
                 "a dash past the open path's end makes it again at the start), so it draws them out of order "
-                "along the path, which one visible range cannot hold. Give it a dash offset of 0")
+                "along the path, which one visible range cannot hold. Give it a dash offset of 0: "
+                "`DashedVMobject(path, dash_offset=0)`", site)
     if len(spans) > 1 and node.cap == fb.LineCap.Round:
         # Cairo draws a round cap on a curve of no length as a dot, and a square cap as
         # nothing (pinned Manim: a square-capped three-dash line draws no pixel at progress 0).
-        raise NotImplementedError(
+        raise _refuse(
             f"{what} of {shape}, whose stroke has round caps: Manim holds each dash not yet begun as a curve of "
             "no length, which Cairo's round cap draws as a dot at its start, and here a dash past the trim draws "
-            "nothing. Give it butt or square caps to Create it dash after dash")
+            "nothing. Give it butt or square caps to Create it dash after dash: `set_theme(Theme(line_cap=\"butt\"))` "
+            "before the shape is made (butt is Manim's and the default theme's cap)", site)
     return spans, offset, dash.equal_lengths
 
 
