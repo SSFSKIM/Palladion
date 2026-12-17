@@ -19,6 +19,7 @@
 //! space, or the space Typst omits next to an Inner atom.
 use std::collections::{HashMap, HashSet};
 
+use mitex_parser::spec::{ArgPattern, ArgShape};
 use mitex_parser::syntax::{SyntaxElement as El, SyntaxKind as K, SyntaxNode};
 use typst::utils::default_math_class;
 use unicode_math_class::MathClass;
@@ -255,6 +256,10 @@ fn boxed_group(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool 
                     let Some(n) = one.as_node() else { return false };
                     let has_args = n.children().any(|x| x.kind() == K::ClauseArgument);
                     let name = cmd_name(n).unwrap_or_default();
+                    // a decorated relation (`\overset{A}{=}`)
+                    if relation_base(n, &name, sym_char) {
+                        return true;
+                    }
                     cmd_class(&name, if has_args { None } else { sym_char(&name) }) != TC::Ord
                 }
                 K::ItemAttachComponent => true,
@@ -280,15 +285,61 @@ fn boxed_group(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool 
 /// a matrix cell's (`x{\\}x`), which the emitter sets otherwise.
 fn bare_group(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
     if let Some(p) = g.parent() {
-        if p.kind() == K::ClauseArgument && solid(&p).len() == 1 {
-            return false;
-        }
-        if p.kind() == K::ItemAttachComponent {
-            return false;
+        match p.kind() {
+            K::ItemAttachComponent => return false,
+            K::ClauseArgument => {
+                let owner = p.parent();
+                let list = match owner.as_ref().map(|o| (o.kind(), o)) {
+                    // a greedy command's argument and an infix command's sides are lists
+                    // (`\displaystyle{=}`, `{=}\over 2`); its other arguments are not
+                    Some((K::ItemCmd, o)) => {
+                        let name = cmd_name(o).unwrap_or_default();
+                        matches!(arg_shape(&name), Some(ArgShape::InfixGreedy | ArgShape::Right { pattern: ArgPattern::Greedy }))
+                    }
+                    // a nucleus with the run before it (`2{,}5^2`)
+                    _ => p.children_with_tokens().filter(|c| !c.kind().is_trivia()).count() > 1,
+                };
+                if !list {
+                    return false;
+                }
+            }
+            _ => {}
         }
     }
-    let breaks = solid(g).iter().any(|c| matches!(c.kind(), K::ItemNewLine | K::TokenAmpersand));
-    !breaks && boxed_group(g, sym_char)
+    // (the parser counts a row break as trivia)
+    let breaks = g.children_with_tokens().any(|c| matches!(c.kind(), K::ItemNewLine | K::TokenAmpersand));
+    !breaks && !lone_large_operator(g, sym_char) && boxed_group(g, sym_char)
+}
+
+/// Whether a group holds only a large operator's symbol (`{\sum}`, `{\int\limits}`).
+/// Typst's `class` on a lone item reclasses the item itself rather than boxing it, and a
+/// symbol that is no longer a large operator is not set at its display size; left in the
+/// list, it keeps that size and is spaced as an operator (TeX: an ordinary box).
+fn lone_large_operator(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
+    let mut inner = solid(g);
+    while let [El::Node(n)] = &inner[..] {
+        match n.kind() {
+            K::ItemCurly => inner = solid(&n.clone()),
+            // a postfix command (`\limits`) holds the atom before it
+            K::ItemCmd if matches!(arg_shape(&cmd_name(n).unwrap_or_default()), Some(ArgShape::Left1)) => {
+                let Some(a) = n.children().find(|x| x.kind() == K::ClauseArgument) else { break };
+                inner = solid(&a);
+            }
+            _ => break,
+        }
+    }
+    let name = match &inner[..] {
+        [El::Token(t)] if t.kind() == K::TokenCommandSym => t.text().trim_start_matches('\\').to_string(),
+        [El::Node(n)] if n.kind() == K::ItemCmd && !n.children().any(|x| x.kind() == K::ClauseArgument) => cmd_name(n).unwrap_or_default(),
+        _ => return false,
+    };
+    let ch = sym_char(&name);
+    ch.is_some() && cmd_class(&name, ch) == TC::Op
+}
+
+/// How mitex's specification reads a command's arguments.
+fn arg_shape(name: &str) -> Option<ArgShape> {
+    crate::spec::spec().get_cmd(name).map(|c| c.args.clone())
 }
 
 fn length_em(s: &str) -> f64 {

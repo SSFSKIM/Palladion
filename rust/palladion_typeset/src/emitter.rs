@@ -718,7 +718,7 @@ impl Converter {
         // themselves (texspace's `boxed_group`): Typst would space them from the group's
         // neighbours by their own classes (`1{,}000`, `4{:}58`, `a{=}b`).
         let boxed = matches!(self.mode, LaTeXMode::Math) && self.tex.boxed_group.contains(&elem.text_range().start().into());
-        let at = f.buf.len();
+        let at = if boxed { open_box(f) } else { 0 };
         // whether to add zws for empty curly group
         let mut zws = true;
         for child in elem.as_node().unwrap().children_with_tokens() {
@@ -735,7 +735,7 @@ impl Converter {
             f.write_str(GROUP_BOUNDARY)?;
         }
         if boxed {
-            wrap_at(f, at, "class(\"normal\", ");
+            close_box(f, at);
         }
         if matches!(self.mode, LaTeXMode::Math) {
             if zws {
@@ -858,10 +858,10 @@ impl Converter {
                 _ => false,
             }
         });
-        let at = f.buf.len();
+        let at = if boxed { open_box(f) } else { 0 };
         self.convert(f, arg, spec)?;
         if boxed {
-            wrap_at(f, at, "class(\"normal\", ");
+            close_box(f, at);
         }
         Ok(())
     }
@@ -2482,6 +2482,22 @@ fn wrap_at(f: &mut Out, at: usize, prefix: &str) {
         r.t0 += shift;
         r.t1 += shift;
     }
+}
+
+/// Opens an ordinary box (`class("normal", …)`) around what is written next, returning
+/// where its body starts. The prefix goes first, not in after the body as `wrap_at` puts
+/// it, because the body may trim the output before it (a `\text` run trims the space
+/// before itself): the trim then stops at the prefix's comma.
+fn open_box(f: &mut Out) -> usize {
+    f.buf.push_str("class(\"normal\", ");
+    f.buf.len()
+}
+
+/// Closes [`open_box`]'s box, keeping a lone symbol content as `wrap_at` does (and a body
+/// that wrote nothing an empty box).
+fn close_box(f: &mut Out, body: usize) {
+    let text = f.buf.get(body..).unwrap_or("").trim();
+    f.buf.push_str(if text.is_empty() { "zws) " } else if lone_symbol(text) { " #none) " } else { ") " });
 }
 
 /// A body that Typst would read as one symbol: an identifier, a shorthand or an escape.

@@ -122,3 +122,24 @@ fn arguments_and_ungrouped_atoms_keep_their_spacing() {
         assert_eq!(t.matches("class(\"normal\"").count(), want, "{tex}: {t}");
     }
 }
+
+#[test]
+fn a_group_is_a_box_whatever_it_holds() {
+    // a text run first in a group trims the space before itself; the box holds it
+    // (public strings: `{\text{m} / \text{s}}`)
+    for (tex, n) in [(r"a{\text{hi}+b}c", 6), (r"c={\text{m}/\text{s}}", 5), (r"x{\text{m}}^2", 3), (r"{\text{m}/\text{s}}^2", 4)] {
+        let g = glyphs(tex);
+        assert_eq!(g.len(), n, "{tex}: {g:?}");
+    }
+    let x = |tex: &str, src: &str| glyphs(tex).into_iter().find(|(s, ..)| s == src).map(|(_, x, _)| x).unwrap();
+    // a greedy command's argument is a list: a group alone in it is still a group
+    assert!((x(r"a\displaystyle{=}", "=") - 0.5286).abs() <= TOL);
+    // a decorated relation in braces is an ordinary box
+    assert!((x(r"a{\overset{A}{=}}b", "=") - 0.5286).abs() <= TOL);
+    assert!((x(r"a{\overset{A}{=}}b", "b") - 1.3064).abs() <= TOL);
+    // (not yet a lone large operator: Typst's class would cost its display size, so it
+    // stays an operator, spaced as one; latex puts b at 1.973 in `a{\sum\limits}b`)
+    for tex in [r"a{\sum}b", r"a{\sum\limits}b", r"a{{\int}}b"] {
+        assert!(!debug_typst(tex).unwrap().contains("class("), "{tex}");
+    }
+}
