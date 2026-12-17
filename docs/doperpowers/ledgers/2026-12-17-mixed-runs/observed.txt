@@ -1,0 +1,26 @@
+3193ab358a2161a726e783e7988d0ff45f90042b
+free_KiB=195230676 available_KiB=59836920 load=9.32
+free_KiB=195230560 available_KiB=59985536 load=9.62
+stress long 131371 denseStarts 64 orderedKeys 2
+scene 0 flat 0 budget 1048576 listed 4128 corners 61608 grouped 96 tableB 6144 visits 4216 groupedVS 20600 groupedTableReads 15360
+pullPasses 16 ticketsB 82144 rankWords 1968 rankB 16128 peakRankB 2016
+pages 144 hit 140 miss 4 keyCompares 8286 pageUploadB 3924 pageVS 20600 pageSlotsB 8256 refused 0 pullRedoCorners 0 redoRankB 0 peakRetainedB 4196
+scene 1 flat 0 budget 1048576 listed 9932 corners 150162 grouped 262 tableB 19724 visits 10186 groupedVS 49786 groupedTableReads 49438
+pullPasses 16 ticketsB 200216 rankWords 4719 rankB 38740 peakRankB 5004
+pages 315 hit 212 miss 103 keyCompares 48217 pageUploadB 196068 pageVS 51018 pageSlotsB 19864 refused 0 pullRedoCorners 0 redoRankB 0 peakRetainedB 208696
+scene 2 flat 0 budget 1048576 listed 9932 corners 150162 grouped 4988 tableB 7100 visits 14912 groupedVS 49786 groupedTableReads 17942
+pullPasses 16 ticketsB 200216 rankWords 4719 rankB 38740 peakRankB 5004
+pages 315 hit 0 miss 315 keyCompares 29011 pageUploadB 600648 pageVS 53366 pageSlotsB 19864 refused 0 pullRedoCorners 0 redoRankB 0 peakRetainedB 640376
+scene 3 flat 0 budget 1048576 listed 9932 corners 148776 grouped 9669 tableB 102 visits 19593 groupedVS 49632 groupedTableReads 270
+pullPasses 16 ticketsB 198368 rankWords 4674 rankB 38560 peakRankB 4944
+pages 318 hit 201 miss 117 keyCompares 50852 pageUploadB 211776 pageVS 53312 pageSlotsB 19864 refused 0 pullRedoCorners 0 redoRankB 0 peakRetainedB 225944
+scene 4 flat 0 budget 1048576 listed 8864 corners 132990 grouped 288 tableB 17664 visits 9144 groupedVS 44318 groupedTableReads 44198
+pullPasses 16 ticketsB 177320 rankWords 4182 rankB 34456 peakRankB 4790
+pages 284 hit 173 miss 111 keyCompares 45490 pageUploadB 190980 pageVS 45794 pageSlotsB 17728 refused 0 pullRedoCorners 0 redoRankB 0 peakRetainedB 204332
+scene 3 flat 1 budget 1048576 listed 9932 corners 148776 grouped 9669 tableB 102 visits 19593 groupedVS 148776 groupedTableReads 900
+pullPasses 16 ticketsB 198368 rankWords 4674 rankB 38560 peakRankB 4944
+pages 318 hit 201 miss 117 keyCompares 50852 pageUploadB 211776 pageVS 148776 pageSlotsB 19864 refused 0 pullRedoCorners 0 redoRankB 0 peakRetainedB 225944
+scene 2 flat 0 budget 4096 listed 9932 corners 150162 grouped 4988 tableB 7100 visits 14912 groupedVS 49786 groupedTableReads 17942
+pullPasses 16 ticketsB 200216 rankWords 4719 rankB 38740 peakRankB 5004
+pages 315 hit 0 miss 315 keyCompares 1506 pageUploadB 3696 pageVS 344 pageSlotsB 128 refused 313 pullRedoCorners 149238 redoRankB 39812 peakRetainedB 3952
+OK
