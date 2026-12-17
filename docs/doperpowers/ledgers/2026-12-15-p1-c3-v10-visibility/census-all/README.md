@@ -431,6 +431,27 @@ answers every figure the record states or is likely to be asked. Every numeric c
 NaN-equal (`equal_nan=True`, or NaN against a number counted as an infinite difference), so a NaN copied faithfully is
 not a difference and a NaN cannot hide one.
 
+## Runs over the 793 after item 6
+
+Each is a run of the mirror over the 793 [1,032] exact-pass scenes (`items/ratio-pick.json`), at width 4 on
+palladion-cpu under the queue lock, origin/main 872d3d50a, with a rider inserted into `admit-census.py`
+(`items/mkrider.py`, or `items/morph/mkmorph.py` for morph). Every scene reran and its dry proved P1's admit lines
+identical with and without the rider (ids normalised). "The 605" and "the 589" are item 5's still-pass and lag-PR sets
+(`items/lists/`). Each run keeps its JSONL output zstd-compressed beside its summary.
+
+### Morph: V5's c3/v5-morph-after-write at 11a766cc9 (`items/morph/`)
+
+The four morph refusals P1-P4 decided on CE's state at each morph (`morph_hooks.py` over `ratio_hooks.py`), 2026-12-17
+00:51-01:02Z.
+- **Refused by any of P1-P4: 0 [0]**; the 605 [801] and 589 [783] stand. 1,596 morphs; 732 gated (a faded-copy pair),
+  14,323 pairs, every gated rate `smooth`.
+- **P3 and P4 are a measured floor:** CE freezes a Wait with no time-based updater (scene.py:423-434), so a
+  non-time-based updater does not run there; frozen Waits carrying one (not suspended): 4 [7] scenes, 54 Waits.
+- The dry: `P1PosWrong` main-wrong (stroke off by 0.0145), `P1PosStroke1` main-right, the frozen-Wait counter 1/1/1 on
+  `FrozenUpd`. Hook errors 0.
+- Its compares are scalar (rate values, clamped alphas, a width and an opacity); none is NaN-equal, and none read a
+  point array.
+
 ## Run
 
 - **Host and settings:** palladion-cpu, `~/c1/c3-v10-m1/`, the pinned env of `~/c1/c3-v10-suspension/` (read
