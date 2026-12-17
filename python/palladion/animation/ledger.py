@@ -22,7 +22,8 @@ the later receipt of that frame that writes the key again.
 
 `Receipts.check` stops the recording (an internal error: no samples, so nothing is published)
 on a stream whose serials are not its order or that is not sealed (one `calls.END`, last), a
-call with no receipt or two, a receipt for no event of the stream, receipts out of the stream's
+receipt of no known kind, a receipt at the line that consumes no call the line made (by its
+event, receiver and updater, once each), a call with no receipt or two, a receipt for no event of the stream, receipts out of the stream's
 order (a call's at the line among them), a dispatched call whose step never ran or never
 returned, a step that ran another updater than its call's (the stream's updater object, by
 identity, and its occurrence among its run's entries), a step no dispatched call holds, or a
@@ -101,6 +102,13 @@ class Receipts:
         # run holds before it starts): each joins `out` in the stream's order, before the first dispatch
         # of a later call (`_flush`), the rest at `check`
         self._pending: list = []
+        self._completed: list = []  # (event, receiver, updater) of each call the script's line made
+
+    def completed_at_line(self, made) -> None:
+        """The calls the script's line made, as the line recorded them when it made each
+        (`updaters.made_at_the_line`: its event, the handle, the updater object): each receipt at
+        the line consumes one (`check`)."""
+        self._completed = list(made)
 
     @staticmethod
     def _receipt(kind: str, call, frame: int) -> Receipt:
@@ -188,6 +196,10 @@ class Receipts:
         """Matches the receipts to the stream (the module's docstring); raises `LedgerMismatch`."""
         self._flush()
         events, records = trace.events, trace.records
+        for r in self.out:
+            if r.kind not in (DISPATCHED, LINE):
+                raise LedgerMismatch(f"internal: the receipt of event {r.serial} at frame {r.frame} is of no kind the "
+                                     f"ledger knows ({r.kind!r})")
         for i, e in enumerate(events):
             if e.serial != i:
                 raise LedgerMismatch(f"internal: the stream's event {i} ({e.kind} at frame {e.frame}) carries serial "
@@ -240,6 +252,18 @@ class Receipts:
                     raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} is attachment "
                                          f"{rec.occ} of {_name(rec.fn)} among its run's entries, and its receipt names "
                                          f"its run's entry {r.key!r}")
+        completed = list(self._completed)
+        for r in self.out:
+            if r.kind != LINE:
+                continue
+            rec = next(x for x in records if x.serial == r.serial)
+            j = next((j for j, (n, h, f) in enumerate(completed) if n == rec.event and h is rec.bound and f is rec.fn),
+                     None)
+            if j is None:
+                raise LedgerMismatch(f"internal: the call of event {rec.serial} at frame {rec.frame} ({_name(rec.fn)} "
+                                     f"on {rec.bound!r}, script event {rec.event}) has a receipt at the script's line, "
+                                     "and no call made at the script's line completed it")
+            del completed[j]
         if self._extra:
             frame, fn = self._extra[0]
             raise LedgerMismatch(f"internal: the builder ran a step of {_name(fn)} at frame {frame} that no dispatched "

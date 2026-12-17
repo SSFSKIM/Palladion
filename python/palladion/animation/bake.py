@@ -3290,6 +3290,7 @@ class _Loop:
             self.working.bindings = ledger.Bindings(producer._trace(sched), self.working.item_of)
             for rec in producer._trace(sched).uncovered:  # passed over by `_refuse_unkeyed`: made at the line
                 self.receipts.line_record(rec)
+            self.receipts.completed_at_line((n, x, f) for x in fam for n, f in made_at_the_line(x))
         for k in range(last + 1):
             self.working.frame = k
             calls = []

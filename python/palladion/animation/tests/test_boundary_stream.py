@@ -1016,3 +1016,32 @@ def test_two_lambdas_swapped_before_playback_publish_nothing(pld_ir):
     bake.provide(s, samples)
     with bake.forced(s), pytest.raises(RuntimeError, match=r"another stream of events"):
         s.to_wire()
+
+
+def test_a_frame_call_receipted_at_the_line_publishes_nothing(pld_ir, monkeypatch):
+    """A call the loop passes over as made at the script's line must be one the line made (its event, receiver and
+    updater, once): a frame's call passed over is no call the line completed."""
+    real = bake._Loop._due
+    done = []
+
+    def due(self, c):
+        if not done and c.phase == "frame":
+            done.append(1)
+            return False
+        return real(self, c)
+
+    monkeypatch.setattr(bake._Loop, "_due", due)
+    _refused_and_unpublished(_make(FAULT_CASE)(), r"no call made at the script's line completed")
+    assert done
+
+
+def test_a_receipt_of_an_unknown_kind_publishes_nothing(pld_ir, monkeypatch):
+    real = ledger.Receipts.check
+
+    def check(self, trace, history):
+        self._flush()
+        self.out[len(self.out) // 2].kind = "elsewhere"
+        return real(self, trace, history)
+
+    monkeypatch.setattr(ledger.Receipts, "check", check)
+    _refused_and_unpublished(_make(FAULT_CASE)(), r"of no kind the ledger knows")
