@@ -606,8 +606,9 @@ struct Instance {
   /// class's hard ceiling (hard_dispatch_ns), named "over-bound chunk: kind, node, implementation, pass: units a chunk,
   /// estimate, dispatch_ns".
   std::vector<std::string> reports;
-  /// The over-bound chunks its units emit: each chunk (each record call of a pass site) of a pass over dispatch_ns at
-  /// its finest chunk (PassCut::over), per repetition; set at lowering. Printed where nonzero.
+  /// The over-bound chunks its units emit: each chunk (each record call of a pass site), per repetition, of a pass over
+  /// dispatch_ns at its finest chunk (PassCut::over) whose own single dispatch is over dispatch_ns; set at lowering.
+  /// Printed where nonzero.
   std::uint32_t over_bound_chunks = 0;
   /// The bound on one dispatch its cut held it to, in picoseconds: dispatch_ns as the preset resolved it (on apple_tile
   /// the class default where the tuning is absent); 0 where none is held. Not printed.

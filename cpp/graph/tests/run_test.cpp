@@ -2206,8 +2206,9 @@ TEST(DispatchBound, APassDeclaringSeveralDispatchesIsCutAgainstOneOfThem) {
   EXPECT_EQ(threes[3]->estimate_ps, 3 * us(1) + 4 * us(10));
   // The combine declares one dispatch: estimated at its fixed term once.
   EXPECT_EQ(sites_of(frame_unit(*three), "t.many", 1)[0]->estimate_ps, us(1));
-  // On apple_tile, one dispatch of its finest chunk is 1 us + 8 x 10 us = 81 us: within a bound of 81 us; above one of
-  // 80 us, each of its 13 chunks of 8 is an over-bound chunk, counted.
+  // On apple_tile, one dispatch of its finest chunk is 1 us + 8 x 10 us = 81 us: within a bound of 81 us. Above one of
+  // 80 us it is cut into 13 chunks of 8: the 12 whole ones are over-bound chunks, counted; the last, of 4 items
+  // (41 us), is within the bound, and the print tells the two apart.
   Runs apple(DeviceClass::AppleTile);
   const Graph g = chain(*apple.snapshot(), {{"t.many", many(100, 3, 3)}});
   FixedResolver res(apple.td->device(), Answer::Keep);
@@ -2226,7 +2227,12 @@ TEST(DispatchBound, APassDeclaringSeveralDispatchesIsCutAgainstOneOfThem) {
   ASSERT_EQ(chunks.size(), 13u) << over.instance->print();
   EXPECT_EQ(chunks[0]->chunk, (Chunk{0, 8, 0, 13}));
   EXPECT_EQ(chunks[12]->chunk, (Chunk{96, 100, 12, 13}));
-  EXPECT_EQ(over.instance->over_bound_chunks, 13u);
+  EXPECT_EQ(over.instance->over_bound_chunks, 12u);
+  const std::string print = over.instance->print();
+  EXPECT_NE(print.find(" over-bound pass{8 units, one dispatch 81000 ns > 80000 ns: chunk over}"), std::string::npos)
+      << print;
+  EXPECT_NE(print.find(" over-bound pass{4 units, one dispatch 41000 ns <= 80000 ns: chunk within}"), std::string::npos)
+      << print;
   ASSERT_EQ(over.instance->reports.size(), 1u);
   EXPECT_NE(over.instance->reports[0].find("estimated at 81000 ns, above dispatch_ns 80000"), std::string::npos)
       << over.instance->reports[0];
@@ -2269,7 +2275,8 @@ TEST(DispatchBound, ASingleDispatchOverTheBoundIsOneOverBoundChunkAndAboveTheHar
   ASSERT_EQ(sites_of(over.instance->units.back(), "t.depth", 0).size(), 1u);
   EXPECT_EQ(over.instance->over_bound_chunks, 1u);
   const std::string print = over.instance->print();
-  EXPECT_NE(print.find(" over-bound{1 units, 27000000 ns > 8000000 ns}"), std::string::npos) << print;
+  EXPECT_NE(print.find(" over-bound pass{1 units, one dispatch 9000000 ns > 8000000 ns: chunk over}"), std::string::npos)
+      << print;
   EXPECT_NE(print.find("over-bound chunks 1\n"), std::string::npos) << print;
   ASSERT_EQ(over.instance->reports.size(), 1u);
   EXPECT_EQ(over.instance->reports[0].rfind("over-bound chunk: kind 't.depth', node ", 0), 0u) << over.instance->reports[0];
@@ -2351,22 +2358,22 @@ TEST(DispatchBound, ARecordCallMakingMoreDispatchesThanDeclaredIsRefusedWhenCoun
 }
 
 // A compute pass above the bound at its finest cut lowers on every class, apple_tile included, cut as finely as it can
-// be: each chunk an over-bound chunk (one row of t.rcost, 64 of them; t.list's 13 chunks of 8 items), counted, marked in
-// the print and reported by name. Above apple_tile's hard ceiling it is refused there, by name; vulkan_core has none.
+// be: each chunk over the bound an over-bound chunk (each of t.rcost's 64 rows; 12 of t.list's 13 chunks of 8 items, its
+// last chunk, of 4, within the bound), counted, marked in the print and reported by name. Above apple_tile's hard ceiling it is refused there, by name; vulkan_core has none.
 TEST(DispatchBound, AComputePassAboveTheBoundAtItsFinestCutIsOverBoundAndCountedOnEveryClass) {
   // One row of t.rcost whose worst row holds 1,000 items is 1 + 1 + 100 us; the finest chunk of t.list is 1 + 80 us. The
   // bound, 50 us, is above the placeholder estimates of t.fill and t.encode at 64 by 64 (12 us).
   for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
     Runs w(cls);
-    for (const auto& [kind, params, chunks] : std::vector<std::tuple<std::string, Params, std::uint32_t>>{
-             {"t.rcost", costed(0, 64'000, 1'000), 64}, {"t.list", items(100), 13}}) {
+    for (const auto& [kind, params, chunks, over] : std::vector<std::tuple<std::string, Params, std::uint32_t, std::uint32_t>>{
+             {"t.rcost", costed(0, 64'000, 1'000), 64, 64}, {"t.list", items(100), 13, 12}}) {
       const std::string where = std::string(gpu::className(cls)) + " " + kind;
       const auto m = make(w, chain(*w.snapshot(), {{kind, params}}), {{"dispatch_ns", 50'000}});
       ASSERT_TRUE(m->in.instance) << where << ": " << m->in.error;
       const Unit& u = frame_unit(*m);
       EXPECT_EQ(sites_of(u, kind, 0).size(), chunks) << where << "\n" << m->instance().print();
-      EXPECT_EQ(m->instance().over_bound_chunks, chunks) << where;
-      EXPECT_NE(m->instance().print().find("over-bound chunks " + std::to_string(chunks) + "\n"), std::string::npos)
+      EXPECT_EQ(m->instance().over_bound_chunks, over) << where;
+      EXPECT_NE(m->instance().print().find("over-bound chunks " + std::to_string(over) + "\n"), std::string::npos)
           << where;
       ASSERT_EQ(m->instance().reports.size(), 1u) << where;
       EXPECT_EQ(m->instance().reports[0].rfind("over-bound chunk: kind '" + kind + "'", 0), 0u) << m->instance().reports[0];
@@ -2816,6 +2823,37 @@ TEST(LoweringRefusals, AFusedFormsFragmentRefusalIsADefectNamingItsLastLink) {
         });
   const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}}), w.preset(), w.r);
   defect_at(p, node_of(p, "t.offset"), "t.fuse.badcut");
+}
+
+// No progress is possible past a demand no size can meet (kUnmeetableDemand: a judge's request at a capacity held to
+// zero): growing cannot help, so a retry would repeat identical work. The work is refused at sizing, typed Unsizable,
+// naming its node and the capacity, on either class and whatever the bound; a finite demand sizes as before.
+TEST(Refusals, AnUnmeetableDemandIsATerminalSizingRefusalOnEveryClass) {
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    Runs w(cls);
+    const Graph g = chain(*w.snapshot(), {{"t.pool", seed(1)}});
+    const ResolvedPreset pr = w.preset();
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const CapacityId id{"t.pool", "t.pool", "pool", pr.key};
+    for (const std::uint64_t demand : {std::uint64_t(4'096), kUnmeetableDemand}) {
+      const std::string where = std::string(gpu::className(cls)) + " demand " + std::to_string(demand);
+      InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      ctx.demands[id] = demand;
+      const Instantiated in = instantiate(ctx);
+      if (demand != kUnmeetableDemand) {
+        EXPECT_TRUE(in.instance) << where << ": " << in.error;
+        continue;
+      }
+      ASSERT_FALSE(in.instance) << where;
+      ASSERT_TRUE(in.refusal) << where << ": " << in.error;
+      EXPECT_EQ(in.refusal->kind, Refusal::Kind::Unsizable) << where;
+      EXPECT_EQ(in.refusal->node, node_of(p, "t.pool")) << where;
+      for (const char* want : {"t.pool", "capacity 'pool'", "beyond any size", "repeat identical work"})
+        EXPECT_NE(in.error.find(want), std::string::npos) << where << ": " << want << ": " << in.error;
+    }
+  }
 }
 
 // The frame loop routes a refusal by its type, never by its text: a compute dispatch above apple_tile's hard ceiling at

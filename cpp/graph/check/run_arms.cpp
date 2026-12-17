@@ -301,9 +301,9 @@ void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::ui
     if (ex.kernels && oracle && cut) EXPECT_EQ(differing(*cut, *oracle), 0u) << r.name << " against " << oracle_name;
   }
   // Below one row of the costliest stage, on apple_tile, no cut can hold it: each row of that stage is an over-bound
-  // chunk, counted, and reported by name with its finest chunk's estimate; above apple_tile's hard ceiling
-  // (hard_dispatch_ns) the instance is refused as DispatchBound, naming that stage's node and its pass. Only where that
-  // row is above a whole non-regional pass. Inspected, not recorded.
+  // chunk, counted, and reported by name with its finest chunk's estimate. Only where that row is above a whole
+  // non-regional pass. Inspected, not recorded. (The row is within apple_tile's hard ceiling here: cut_bound_ns holds
+  // two of them within dispatch_ns's tuning ceiling, which is no higher, so the refusal above it is the unit tests'.)
   const std::uint64_t row = costliest_row_ns(ch, w, kHeavyTexelPs);
   if (heavy.device->deviceClass() != gpu::DeviceClass::AppleTile || row <= whole_non_regional_ns(w, h) + 1) return;
   Run r = run_of(ch, "runs." + ch.name + "." + size_name(w, h) + ".below_one_row.dispatch" + std::to_string(row - 1), w,
@@ -315,16 +315,6 @@ void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::ui
     reports = I.reports;
   };
   const Outcome o = execute(heavy, r);
-  const std::uint64_t ceiling = hard_dispatch_ns(gpu::DeviceClass::AppleTile);
-  if (row > ceiling) {
-    ASSERT_TRUE(o.refusal.has_value()) << r.name << ": " << (o.error.empty() ? "instantiated" : o.error);
-    EXPECT_EQ(o.refusal->kind, Refusal::Kind::DispatchBound) << r.name << ": " << o.error;
-    EXPECT_EQ(o.refused_kind, "g.run.filter") << r.name << ": " << o.error;
-    EXPECT_EQ(o.refusal->pass, 0u) << r.name;
-    EXPECT_EQ(o.refusal->estimate_ps, row * 1000) << r.name << ": one row, its finest chunk";
-    EXPECT_EQ(o.refusal->bound_ps, ceiling * 1000) << r.name;
-    return;
-  }
   ASSERT_EQ(o.error, "") << r.name;
   EXPECT_GE(over, h) << r.name << ": every row of the costliest stage is an over-bound chunk";
   const std::string named = "estimated at " + std::to_string(row) + " ns, above dispatch_ns " + std::to_string(row - 1);

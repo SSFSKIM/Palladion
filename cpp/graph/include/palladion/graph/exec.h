@@ -494,6 +494,11 @@ struct Overflow {
   std::uint32_t capacity = 0;  // the fragment's capacity
   std::uint64_t demand = 0;
 };
+/// A demand no size can meet (Overflow::demand): a judge reports it for a request it saw at a capacity its node held to
+/// zero, or one no capacity can hold. Growing cannot help, so a retry would repeat identical work: a work sized with it
+/// as a capacity's learned value is refused, by name (Refusal::Kind::Unsizable), after its own `sizes` (whose own error
+/// stands first), on every class and whatever its estimates.
+inline constexpr std::uint64_t kUnmeetableDemand = ~std::uint64_t(0);
 /// A judge's answer, in fixed storage (a judge allocates nothing). Each capacity is reported once, at its largest
 /// demand; a fragment declares at most kMaxCapacitiesPerFragment (refused when it is lowered otherwise), so none is
 /// ever dropped.

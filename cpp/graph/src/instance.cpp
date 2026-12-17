@@ -499,11 +499,14 @@ class Build {
     take_chains();
     if (std::string e = works(); !e.empty()) return fail(e);
     if (std::string e = units(); !e.empty()) return fail(e);
-    // Each chunk emitted of a pass over the bound at its finest chunk, per repetition (PassCut::over).
+    // Each chunk emitted, per repetition, of a pass over the bound at its finest chunk (PassCut::over) whose own single
+    // dispatch is over the bound (a remainder chunk within it is not one).
     for (const Unit& u : I_.units)
       for (const PassSite& s : u.passes)
-        I_.over_bound_chunks += s.kind == PassSite::Kind::Work && s.tmpl < I_.works[s.work].cuts.size() &&
-                                I_.works[s.work].cuts[s.tmpl].over;
+        if (s.kind == PassSite::Kind::Work && s.tmpl < I_.works[s.work].cuts.size()) {
+          const PassCut& c = I_.works[s.work].cuts[s.tmpl];
+          I_.over_bound_chunks += c.over && c.single(s.units) > bound_ps_;
+        }
     // A fresh instance keeps only the given demands of capacities it has: the caller learns Instance::demands.
     if (!carry_)
       std::erase_if(I_.demands, [&](const auto& d) {
@@ -597,6 +600,14 @@ class Build {
     if (!w.sizes.error.empty())
       return refuse(Refusal::Kind::Unsizable, w.node,
                     who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: " + w.sizes.error);
+    // No progress is possible: a capacity demanded beyond any size (kUnmeetableDemand) is sized as before, so a retry
+    // would repeat identical work. Terminal, whatever the class or the bound.
+    for (std::size_t k = 0; k < l.size() && k < caps.size(); ++k)
+      if (l[k] == kUnmeetableDemand)
+        return refuse(Refusal::Kind::Unsizable, w.node,
+                      who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: its capacity '" +
+                          caps[k].role + "' was demanded beyond any size it may take (a request its judge saw at a "
+                          "capacity held to zero, or one no capacity holds), so a retry would repeat identical work");
     w.sizes.slots.resize(w.fragment->slots.size(), 256);
     w.sizes.reserve.resize(w.fragment->slots.size(), 0);
     w.sizes.extents.resize(w.fragment->slots.size(), {0, 0});
@@ -3956,11 +3967,15 @@ std::string Instance::print() const {
               o += std::string(" cost{") +
                    (s.provenance == Cost::Provenance::Calibrated ? "calibrated" : "provisional") + ", " +
                    std::to_string(s.units) + " units" + (s.cost_note.empty() ? "" : ", " + s.cost_note) + "}";
-            // A chunk over dispatch_ns at its finest (PassCut::over): its estimate against the bound.
+            // A chunk of a pass over dispatch_ns at its finest (PassCut::over): its single dispatch against the bound,
+            // and whether this chunk itself is over it (a remainder chunk may be within it).
             if (s.kind == PassSite::Kind::Work && s.work < works.size() && s.tmpl < works[s.work].cuts.size() &&
-                works[s.work].cuts[s.tmpl].over)
-              o += " over-bound{" + std::to_string(s.units) + " units, " + std::to_string(s.estimate_ps / 1000) +
-                   " ns > " + std::to_string(dispatch_bound_ps / 1000) + " ns}";
+                works[s.work].cuts[s.tmpl].over) {
+              const std::uint64_t one = works[s.work].cuts[s.tmpl].single(s.units);
+              o += " over-bound pass{" + std::to_string(s.units) + " units, one dispatch " + std::to_string(one / 1000) +
+                   " ns " + (one > dispatch_bound_ps ? "> " : "<= ") + std::to_string(dispatch_bound_ps / 1000) +
+                   " ns: chunk " + (one > dispatch_bound_ps ? "over" : "within") + "}";
+            }
           }
           o += "\n";
         }
