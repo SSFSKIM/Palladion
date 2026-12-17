@@ -95,3 +95,45 @@ void orbitStudy() {
     survey(w,natural,sites);
     survey(w,natural,{{159,77},{160,75},{188,121},{241,140},{217,61},{254,89},{110,99},{189,66}});
 }
+
+struct PeakSite {int x,y,frame,cut;bool stroke;};
+void denseOrbit() {
+    World w;
+    Layout nominal(original,false);
+    StackProbe direct;
+    for(auto site:{PeakSite{166,129,21,6,true},PeakSite{194,132,39,1,false},
+                   PeakSite{135,124,20,4,true},PeakSite{135,124,20,4,false},
+                   PeakSite{254,89,71,5,true},PeakSite{254,89,71,3,false}}) {
+        auto [x,y,f,cut,stroke]=site;
+        auto delta=[&](const Track& t){return partition(t,cut)-partition(t,8);};
+        auto dense=[&](int n,int times) {
+            int stride=n==610?377:987;
+            Track data{};
+            for(int j=0;j<8;++j) for(int k=0;k<times;k++) {
+                double dt=times==1?0.:(k+.5)/times;
+                Camera cam(w,320,f+(j+dt)/16.);
+                cam.collect(x,y,direct.faces);
+                int index=2*(j*times+k)+1;
+                double dx=fmod(.19+index*.6180339887498949,1.);
+                double dy=fmod(.73+index*.414213562373095,1.);
+                for(int i=0,l=0;i<n;i++,l=(l+stride)%n) {
+                    double u=(i+dx)/n;
+                    if(stroke) u=.5+.5*u;
+                    auto ray=cam.ray(x+u,y+(l+dy)/n);
+                    data[j].add(direct.sample(ray,true),1./(times*n));
+                }
+            }
+            return delta(data);
+        };
+        auto coarse=direct.capture(w,x,y,f,nominal);
+        Track t{};
+        for(int j=0;j<8;++j) for(int i=0;i<4;++i)
+            if(!stroke || i%2) t[j].add(coarse[3].pose[j][i],stroke?.5:.25);
+        auto left=dense(1597,1),ref=dense(1597,12);
+        auto spatial=dense(610,12),temporal=dense(1597,6);
+        cout<<"xy="<<x<<","<<y<<" f="<<f<<" cut="<<cut<<" stroke="<<stroke
+            <<" stock="<<peak(delta(t))<<" denseLeft="<<peak(left)<<" dense="<<peak(ref)
+            <<" signed="<<ref.x<<","<<ref.y<<","<<ref.z
+            <<" space="<<peak(spatial-ref)<<" time="<<peak(temporal-ref)<<endl;
+    }
+}

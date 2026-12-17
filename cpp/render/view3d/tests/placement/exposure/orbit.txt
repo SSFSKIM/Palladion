@@ -1,0 +1,25 @@
+held=191.25 split=149.31592 blendedDelta=0.022310226
+sites=144 stroke=0
+all cuts n=96768 rms=0.13875855 peak=18.827546 over1=187 over4=40 over8=17 darker1=187 byte4=49 xyfj=194,132,39,1
+middle n=13824 rms=0.17245679 peak=16.862679 over1=36 over4=7 over8=3 darker1=36 byte4=10 xyfj=135,124,20,4
+worst cut n=13824 rms=0.24871291 peak=18.827546 over1=48 over4=13 over8=7 darker1=48 byte4=18 xyfj=194,132,39,1
+hold at worst n=13824 rms=0.054091412 peak=0.054477401 over1=0 over4=0 over8=0 darker1=0 byte4=0 xyfj=8,3,0,1
+constant change n=13824 rms=0.062255859 peak=0.062255859 over1=0 over4=0 over8=0 darker1=0 byte4=0 xyfj=124,57,25,0
+sites=144 stroke=1
+all cuts n=96768 rms=0.21648261 peak=32.220203 over1=257 over4=78 over8=26 darker1=257 byte4=93 xyfj=166,129,21,6
+middle n=13824 rms=0.26339404 peak=21.350021 over1=46 over4=17 over8=7 darker1=46 byte4=21 xyfj=135,124,20,4
+worst cut n=13824 rms=0.40046988 peak=32.220203 over1=66 over4=34 over8=8 darker1=66 byte4=37 xyfj=166,129,21,6
+hold at worst n=13824 rms=0.054109103 peak=0.054477401 over1=0 over4=0 over8=0 darker1=0 byte4=0 xyfj=8,3,0,1
+constant change n=13824 rms=0.062255859 peak=0.062255859 over1=0 over4=0 over8=0 darker1=0 byte4=0 xyfj=124,57,23,0
+sites=8 stroke=0
+all cuts n=5376 rms=0.15735561 peak=11.245304 over1=26 over4=4 over8=1 darker1=26 byte4=5 xyfj=254,89,71,3
+middle n=768 rms=0.140922 peak=4.1435358 over1=6 over4=1 over8=0 darker1=6 byte4=1 xyfj=254,89,71,4
+worst cut n=768 rms=0.3032319 peak=11.245304 over1=8 over4=2 over8=1 darker1=8 byte4=2 xyfj=254,89,71,3
+hold at worst n=768 rms=0.05394223 peak=0.054477401 over1=0 over4=0 over8=0 darker1=0 byte4=0 xyfj=217,61,57,1
+constant change n=768 rms=0.062255859 peak=0.062255859 over1=0 over4=0 over8=0 darker1=0 byte4=0 xyfj=159,77,5,0
+sites=8 stroke=1
+all cuts n=5376 rms=0.33546163 peak=19.618897 over1=40 over4=11 over8=6 darker1=40 byte4=13 xyfj=254,89,71,5
+middle n=768 rms=0.40700999 peak=14.83969 over1=7 over4=2 over8=2 darker1=7 byte4=2 xyfj=254,89,71,4
+worst cut n=768 rms=0.62018161 peak=19.618897 over1=11 over4=4 over8=2 darker1=11 byte4=4 xyfj=254,89,71,5
+hold at worst n=768 rms=0.053813435 peak=0.054477401 over1=0 over4=0 over8=0 darker1=0 byte4=0 xyfj=217,61,54,1
+constant change n=768 rms=0.062255859 peak=0.062255859 over1=0 over4=0 over8=0 darker1=0 byte4=0 xyfj=159,77,0,0

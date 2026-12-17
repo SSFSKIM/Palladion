@@ -43,6 +43,7 @@ int main(int argc,char** argv) {
         else if(stage=="colour") colour();
         else if(stage=="limits") limits();
         else if(stage=="orbit") orbitStudy();
+        else if(stage=="dense") denseOrbit();
         else return 2;
     } catch(const exception& e) {cerr<<e.what()<<endl;return 1;}
 }
