@@ -1,0 +1,33 @@
+f 51 width 320
+edit key refs 316166 globalColourBytes 4366248 queueBytes 15568
+global hits 229615 failed 1946 fresh 1710400 patch 226592 repair 14432 sum 241024
+fused tokens 229615 heads 738399 tokenSlots 262496 fresh 1793568 patch 246240 inline 319488 sum 565728
+fixed hits 60079 failed 642 fresh 391200 patch 59968 repair 32928 sum 92896 tiles 215 withMiss 170 maxHits 1003 maxMiss 15 rounds128 602/170 spills 75 spillBytes 2875800
+ spill hits 169536 failed 1304 fresh 1338080 patch 169536 repair 10336 sum 179872
+bounded hits 229615 failed 1946 fresh 1749472 patch 232128 repair 74560 sum 306688 tiles 397 withMiss 350 maxHits 1024 maxMiss 15 rounds128 1999/350 spills 0 spillBytes 0
+edit rotatePair refs 316166 globalColourBytes 4366248 queueBytes 24544
+global hits 229615 failed 3068 fresh 1771296 patch 622592 repair 24256 sum 646848
+fused tokens 229615 heads 738399 tokenSlots 262496 fresh 1898112 patch 650880 inline 466272 sum 1117152
+fixed hits 60079 failed 787 fresh 444256 patch 131136 repair 41984 sum 173120 tiles 215 withMiss 190 maxHits 1003 maxMiss 20 rounds128 602/190 spills 75 spillBytes 2875800
+ spill hits 169536 failed 2281 fresh 1348864 patch 497824 repair 18432 sum 516256
+bounded hits 229615 failed 3068 fresh 1813728 patch 636416 repair 87712 sum 724128 tiles 397 withMiss 370 maxHits 1024 maxMiss 25 rounds128 1999/370 spills 0 spillBytes 0
+stress edit key refs 4102 globalColourBytes 49224 queueBytes 16408
+global hits 2051 failed 2051 fresh 12480 patch 2080 repair 12480 sum 14560
+fused tokens 4099 heads 6150 tokenSlots 65568 fresh 393408 patch 65568 inline 393408 sum 458976
+fixed hits 0 failed 0 fresh 0 patch 0 repair 0 sum 0 tiles 0 withMiss 0 maxHits 0 maxMiss 0 rounds128 0/0 spills 1 spillBytes 49224
+ spill hits 2051 failed 2051 fresh 12480 patch 2080 repair 12480 sum 14560
+bounded hits 1026 failed 1026 fresh 6336 patch 1056 repair 6336 sum 7392 tiles 2 withMiss 2 maxHits 1024 maxMiss 1024 rounds128 9/9 spills 1 spillBytes 24600
+ spill hits 1025 failed 1025 fresh 6336 patch 1056 repair 6336 sum 7392
+f 17 width 1920
+edit key refs 305229 globalColourBytes 3839152 queueBytes 9344
+global hits 174665 failed 1168 fresh 1257536 patch 174688 repair 9120 sum 183808
+fused tokens 174680 heads 588822 tokenSlots 246752 fresh 1574848 patch 222112 inline 182144 sum 404256
+fixed hits 91030 failed 631 fresh 599840 patch 92928 repair 27264 sum 120192 tiles 155 withMiss 145 maxHits 1022 maxMiss 14 rounds128 771/145 spills 56 spillBytes 1720504
+ spill hits 83635 failed 537 fresh 669120 patch 83648 repair 4352 sum 88000
+bounded hits 174665 failed 1168 fresh 1278048 patch 177792 repair 47648 sum 225440 tiles 247 withMiss 232 maxHits 1024 maxMiss 16 rounds128 1457/232 spills 0 spillBytes 0
+edit rotatePair refs 305229 globalColourBytes 3839152 queueBytes 19848
+global hits 174665 failed 2481 fresh 1219648 patch 485536 repair 18208 sum 503744
+fused tokens 174680 heads 588822 tokenSlots 246752 fresh 1520736 patch 632064 inline 280768 sum 912832
+fixed hits 91030 failed 1287 fresh 560800 patch 239424 repair 27168 sum 266592 tiles 155 withMiss 154 maxHits 1022 maxMiss 22 rounds128 771/154 spills 56 spillBytes 1720504
+ spill hits 83635 failed 1194 fresh 669088 patch 250912 repair 9728 sum 260640
+bounded hits 174665 failed 2481 fresh 1239232 patch 493600 repair 49568 sum 543168 tiles 247 withMiss 243 maxHits 1024 maxMiss 25 rounds128 1457/243 spills 0 spillBytes 0

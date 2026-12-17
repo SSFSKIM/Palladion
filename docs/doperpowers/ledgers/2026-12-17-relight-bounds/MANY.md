@@ -150,3 +150,97 @@ key-excluded sum with stable **hit** compaction against full factors.
 For arbitrary edits a total is more flexible but risks cancellation,
 and a late-only edit has a better exact prefix. No silent reassociation,
 assumption that editing the key is representative, or default change.
+
+## Can the repair stay local?
+
+[block.h](block.h), `ef135ea9c`, modes `build block` then `block`.
+Test the first-key and redirected-pair cases from above with OmitKey.
+Question: is global compaction worth materializing the intermediate
+colour array when the next operation needs the same fragments? CPU
+implementation of the queue and checks, **not** a parallel kernel.
+
+A tile owns up to 16 consecutive row pixels × eight poses. Collect
+all fragment half4s in hit order with one miss bit each. Prefix the
+32 masks and compact to a stable **local** hit queue. Fresh-replay
+the misses in that queue before using the same lane references and
+tie ends as fresh. Compare every repaired fragment, fold and final
+RGB8. Recompute spills separately and charge their global work.
+`fixed` spills whole 16-pixel tiles above 1,024 hits. `bounded`
+greedily ends the tile before exceeding that capacity or 16 pixels,
+never crossing a row or splitting one pixel, and spills a pixel too
+large to fit by itself. The counts that define both layouts are known
+at capture, independent of lighting. No new hit discovery on edits.
+
+Two controls avoid attributing all benefit to scheduling:
+
+- `global` also patches and compacts but across the full stream.
+  Its colour traffic estimate counts one half4 store per hit and one
+  read per reference, plus separate uint32 queue index writes and
+  reads. No cache or overfetch model. Imagine separate patch, repair
+  and fold launches with publication between each; count/scan generation
+  or indirect dispatch setup for global compaction is extra.
+- `fused` follows the masked stream idea at `9953d572a`:
+  compile four lanes to one sequence per pixel-pose, emitting a ready
+  head for all lanes which can consume it. Prefer a head with no
+  appearances still blocked in other lanes, then the most ready. A
+  cycle can force repeated work. One owner per pixel-pose, grouped by
+  32. Charge the union of GGX masks at each ordinal in the stream for
+  fresh and patched versions with inline repair. No half4 array, queue
+  or local scan. This control models issue, not an implementation of
+  the masked shader. `heads` counts candidate inspections, not the
+  additional membership searches in this simple offline builder.
+
+A possible local schedule uses 128 owners (one per pixel-pose for
+the fold). One workgroup per tile. Hit operations in batches of 128;
+32 ballots for up to 1,024 hits. One subgroup scans the 32 counts.
+Five workgroup barriers for a fully stable path with repairs: after
+hit shading and ballots, after publishing scan offsets, after queue
+scatter, after repair, after pose subtotals. Keep the exact original
+order within lanes, across lanes and across poses. With no repairs
+the scan could publish zero and skip two barriers uniformly. Scratch:
+8,192 B for half4s + 4,096 B for uint32 queue + 256 B for masks and
+prefix + a count. The queue space then fits 128 × 32 B for scene,
+background and weight subtotals after repair. This assumes contiguous
+inputs, so only a base plus local index is needed for fallback. Add a
+tile directory, e.g. four words per tile, and the ordinary hit and
+lane offsets. A 32-wide issue count is not an occupancy projection:
+`rounds128` also shows the number of patch and repair batches, even
+if most subgroups in a batch have nothing to do.
+
+[Results](block.txt). No discrepancies in local or spill checks.
+The real tracks had no over-capacity *pixel*. Fixed tiles nevertheless
+spill **169,536 of 229,615 hits** on f51 and 83,635 of 174,665 on
+f17. Bounded tiles avoid both spills, using 397 and 247 nonempty
+tiles respectively. GGX slots (patch and redo together; fixed includes
+its separate global spill stream):
+
+| sampled rows | global | fixed + spill | bounded | fused inline | fused fresh |
+|---|---:|---:|---:|---:|---:|
+| f51 key | 241,024 | 272,768 | 306,688 | 565,728 | 1,793,568 |
+| f51 rotate pair | 646,848 | 689,376 | 724,128 | 1,117,152 | 1,898,112 |
+| f17 key | 183,808 | 208,192 | 225,440 | 404,256 | 1,574,848 |
+| f17 rotate pair | 503,744 | 527,232 | 543,168 | 912,832 | 1,520,736 |
+
+The global f17 key stream needs an estimated 3,839,152 colour bytes
+and 9,344 queue bytes of logical traffic. Local trades those for
+41,632 more issued kernel slots and synchronization. Of 247 bounded
+tiles, **232 need repair**, none using more than 16 of 128 owners in
+the repair batch. A local queue contains at most 25 actual misses
+on all four rows of the table, but reserving room for only that many
+would need another failure path. Fused avoids those barriers and
+colour bytes, but suffers inline replay divergence and a longer
+serial walk. Only 15 extra fused tokens on f17; the dominant issue
+isn't repeated shading on lane inversions.
+
+The synthetic stress forms three pixels with 2, 1,024 and 1,025
+contenders, opposing lane orders and a tie, zeroes every provisional
+word and forces **all** hits to require repair. The local 1,024-entry
+queue actually fills, and the 1,025-hit pixel alone spills in bounded
+mode. Fused needs 4,099 tokens for 2,051 hits. This is an adversarial
+test of escape and traversal, not representative depth.
+
+**Keep both global and bounded as controls, not fixed tile spill.**
+A queue larger than the likely miss count can still be cheap enough
+to hold the whole tile, avoiding an extra exception. The unresolved
+comparison is the cost of global colour traffic versus largely idle
+repair batches and barriers. More CPU slot variants won't answer that.
