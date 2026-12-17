@@ -1124,10 +1124,11 @@ public:
     enum class OwnLoan : uint8_t { None, GaveBack, LoansEnd };
     template <class F>
     OwnLoan ownLoan(F&& without);
-    // A device refusal of `chunk` bytes whose room the frame's own loan holds (the loan's chunk holds it): given back
-    // while no block sits in it (the answer stays a Wait: the pressure step retires it), else true: LoansEnd.
-    bool deviceLoanRule(uint64_t chunk) {
-        return ownLoan([&](const Arena& a) { return a.alloc.bytes >= chunk; }) == OwnLoan::LoansEnd;
+    // The frame's own chunks as it holds them for itself (its arenas, a loan whole): what E6 counts out for it.
+    uint64_t ownChunkBytes() const {
+        uint64_t n = 0;
+        for (const Arena& a : arenas) n += a.alloc.bytes;
+        return n;
     }
     // Its text, for a LoansEnd answer.
     static std::string loansEndText() {
@@ -1766,7 +1767,11 @@ public:
     Refusal deviceRefusalWithoutMaker(BudgetImpl* b, uint64_t bytes, FrameImpl* f) {
         // A retry with nothing the gate reads moved since its lineage's refusal: the standing refusal's finality.
         const uint64_t key = f ? lineageKey(f->reqKey_, ~uint64_t(0), 0) : 0;
-        if (f && frameHeld(*f, key) && nothingBack(0, f)) return TA::never();
+        if (f && frameHeld(*f, key) && nothingBack(0, f)) {
+            const int l = loanBeforeNever(f);  // a frame that still holds a loan never gets Never (as standingRefusal)
+            if (l == 2) return TA::ownEvent(Refusal::Action::LoansEnd);
+            if (l == 0) return TA::never();
+        }
         // Exposed (a maker in flight or speculative bytes pending hold room it may need): one cleanup opportunity, its
         // ticket in the recovery that completes when they drain. Isolated: no recovery; its retry with nothing moved
         // gets the standing refusal (Never when nothing else can come back). Either way the device gates.
@@ -1996,7 +2001,6 @@ public:
         BudgetImpl* budget = nullptr;
         uint64_t bytes = 0;
         FrameImpl* frame = nullptr;
-        uint64_t chunk = 0;  // the chunk the device refused (the loan rule's measure)
     };
     static inline thread_local Call* tlCall = nullptr;
     // The exit hold of a placement call: an untaken reservation given back, its unused claims retired as speculative
@@ -2048,10 +2052,7 @@ public:
         if (!c.budget || published) return {};
         // Met only by a call that entered (makeChunk, or the in-lock fallback within its maker's span).
         Refusal r;
-        if (c.met == Call::Met::Device) {
-            r = deviceWait(c.entry, c.at, c.budget, c.bytes, c.frame);  // never Never itself
-            if (c.frame && c.frame->deviceLoanRule(c.chunk)) return TA::ownEvent(Refusal::Action::LoansEnd);
-        }
+        if (c.met == Call::Met::Device) r = deviceWait(c.entry, c.at, c.budget, c.bytes, c.frame);  // never Never itself
         else if (c.met == Call::Met::Cut)
             r = c.budget->everFits(c.bytes) ? roomWait(needplan::Obstacle::Bound, c.budget, c.bytes, c.cutMarks)
                                             : TA::never();
@@ -2141,12 +2142,24 @@ public:
         return h;
     }
     bool frameHeld(const FrameImpl& f, uint64_t key) const;
+    // Where the standing refusal's answer would be Never and frame `f` holds a loan (any size): 1, an unblocked loan
+    // given back; 2, a blocked one (LoansEnd); 0, none (or no frame).
+    int loanBeforeNever(FrameImpl* f);
     void frameEntered(FrameImpl& f, uint64_t key);
     // The standing refusal (no entry): Never when nothing but what the frame holds for itself can come back (E6, every
     // pending free counted as able to), else Wait on a fresh Device ticket. Never's one judgement (gpu.h, "Room").
     Refusal standingRefusal(BudgetImpl* b, uint64_t bytes, FrameImpl* f) {
         m_.changed();  // a suppressed retry is a pass: its hold's end judges the stall
-        if (nothingBack(0, f)) return TA::never();
+        if (nothingBack(0, f)) {
+            // A frame that still holds a loan never gets Never (Never is judged only over a redo without loans): an
+            // unblocked loan is given back and the decision made again (a Wait: its chunk, idle on the device now, is
+            // something that can come back, which the pressure step retires); a blocked one answers LoansEnd.
+            switch (loanBeforeNever(f)) {
+                case 1: return standingRefusal(b, bytes, f);
+                case 2: return TA::ownEvent(Refusal::Action::LoansEnd);
+                default: return TA::never();
+            }
+        }
         return deviceWait(needplan::Entry{true, needplan::kNoCohort}, atCommit(b), b, bytes, f);
     }
     bool takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Allocation& out, Growth* need, Took& took);
@@ -2507,6 +2520,15 @@ bool DeviceImpl::frameHeld(const FrameImpl& f, uint64_t key) const {
     return f.linKey_ == key && lineageHeld(f.linEntered_, f.linE2_, f.linE3_, f.budget_->root());
 }
 
+int DeviceImpl::loanBeforeNever(FrameImpl* f) {
+    if (!f) return 0;
+    switch (f->ownLoan([](const Arena&) { return true; })) {
+        case FrameImpl::OwnLoan::GaveBack: return 1;
+        case FrameImpl::OwnLoan::LoansEnd: return 2;
+        default: return 0;
+    }
+}
+
 void DeviceImpl::frameEntered(FrameImpl& f, uint64_t key) {
     f.linKey_ = key, f.linEntered_ = true;
     f.linE2_ = pressureState_.returnGen, f.linE3_ = f.budget_->root()->creditsLocked();
@@ -2784,7 +2806,7 @@ bool DeviceImpl::nothingBack(size_t ownEntries, const FrameImpl* ownFrame) const
         uint64_t used = x->usedLocked(), held = x->pool.held - std::min(x->pool.held, x->pool.retiring);
         if (x == frameRoot) {
             used -= std::min(used, ownFrame->reserved_);
-            held -= std::min(held, ownFrame->physical_);
+            held -= std::min(held, ownFrame->ownChunkBytes());  // its chunks, a loan whole (G2)
         }
         if (used || held) return false;
     }
@@ -3051,6 +3073,11 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                         break;
                     case AllocFail::Standing:  // a retry with nothing the gate reads moved since its refusal
                         a = dev_->standingRefusal(budget_, needs, this);
+                        if (a.action() == Refusal::Action::LoansEnd) {
+                            took.fail = AllocFail::Loans;
+                            why = loansEndText();
+                            break;
+                        }
                         why = a.never() ? DeviceImpl::deviceFinal("a new " + std::string(memKindName(kind)) +
                                                                   " chunk of " + std::to_string(chunk) + " bytes was")
                                         : "the device refused this request's last attempt under memory pressure and "
@@ -3068,13 +3095,8 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                                         ": physical memory, which no growth answers";
                         if (took.ownMaker) {
                             a = dev_->deviceWait(took.entry, took.at, budget_, needs, this);  // never Never itself
-                            if (deviceLoanRule(chunk)) {
-                                why = loansEndText();
-                                took.fail = AllocFail::Loans;
-                                a = TA::ownEvent(Refusal::Action::LoansEnd);
-                            }
                         } else if (call) {  // its exit hold answers, once the call has left
-                            call->budget = budget_, call->bytes = needs, call->frame = this, call->chunk = chunk;
+                            call->budget = budget_, call->bytes = needs, call->frame = this;
                         }
                         break;
                     }
@@ -3810,6 +3832,7 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
                 refused_ = dev->placementAnswer(
                     dev->deviceRefusalWithoutMaker(frame->budget_, frame->reserved_, frame.get()), *frame);
                 if (refused_.never()) why += "; " + DeviceImpl::deviceFinal("the pass's memory was");
+                if (refused_.action() == Refusal::Action::LoansEnd) why += "; " + FrameImpl::loansEndText();
             }
         }
         if (counted) refuse(std::move(why), d, rule);
@@ -5733,7 +5756,6 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
     if (met) {
         DeviceLock l(m_);
         ri->refused_ = met;
-        if (met.action() == Refusal::Action::LoansEnd) ri->refusal_ += "; " + FrameImpl::loansEndText();
         if (met.never()) {
             const Call& c = call.state();
             ri->refusal_ += "; " + (c.met == Call::Met::Device
@@ -5992,6 +6014,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                                 memoryRefused = RefusalKind::Physical;
                                 answer = placementAnswer(deviceRefusalWithoutMaker(fr.budget_, fr.reserved_, &fr), fr);
                                 if (answer.never()) why += "; " + deviceFinal("its texture was");
+                                if (answer.action() == Refusal::Action::LoansEnd) why += "; " + FrameImpl::loansEndText();
                                 break;
                             }
                         }

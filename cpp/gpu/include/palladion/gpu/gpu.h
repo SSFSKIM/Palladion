@@ -480,7 +480,8 @@ public:
         // receive it (Release, "Stalls").
         AHolderEnds,
         // A placement: this frame's own loans are the obstacle; a redo admitted without loans (Reservation::noLoan)
-        // does not meet it. (While a loan holds no block, the layer gives it back under the same lock instead.)
+        // does not meet it. Answered at the pool's bound and its chain's credit, and where the standing refusal would
+        // answer Never; while a loan holds no block, the layer gives it back under the same lock instead.
         LoansEnd,
     };
     Refusal() = default;
@@ -786,9 +787,12 @@ struct SurfaceAnswer {
 // availability and a frame-local wake give no device memory. Otherwise the request makes no entry and gets the
 // standing refusal: OwnEvent(AHolderEnds) while its scope is stalled with it counted (placements); Never when nothing
 // but what it holds for itself can come back (every pending free, speculative or not, counted as able to; a
-// placement's own frame, its chunks and a loan it still holds, counted out); else Wait on a fresh Device ticket.
+// placement's own frame, its chunks and a loan it still holds, counted out); else Wait on a fresh Device ticket. A
+// frame that still holds a loan never gets Never: where the answer would be Never, an unblocked loan is given back and
+// the request decided again (a Wait: the loan's chunk, idle on the device, can come back), and a blocked one answers
+// OwnEvent(LoansEnd); Never is judged only over a redo without loans.
 // Never has this one judgement: no refusal answers Never itself, the device's included (it waits, or answers
-// AHolderEnds or LoansEnd); Never may come on a retry, and only to a retry carrying its lineage. A caller that always
+// AHolderEnds); Never may come on a retry, and only to a retry carrying its lineage. A caller that always
 // arrives fresh (presents no lineage) gets Wait by its own acts; a Wait is not a promise of room. A retry carrying its
 // lineage gets the same answers whether it registered its ticket or not (a retry before its ticket is called, while a
 // release it needs is pending, answers Wait, not Never).
