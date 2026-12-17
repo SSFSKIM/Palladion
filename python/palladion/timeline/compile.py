@@ -2818,21 +2818,42 @@ class Compiler(PresenceMixin):
         `rate_func(alpha) * max_end_time` reaches the active member's end, so under linear
         or smooth its last member ends at alpha 1, and `finish()` closes any hair at the
         play's end): at every level of `path` (innermost first) the remover's branch is the
-        container's last member, the container having one member, or being a `Succession`
-        (a subclass included, never an AnimationGroup given lag 1) with lag_ratio exactly 1
-        and the rate function `linear` or `smooth` itself; and the outermost group is a play
-        of its own (a root child, so no sibling beside it in a Parallel)."""
+        container's last member, the container having one member, or being of a class on a
+        closed list (`Succession`, and `Circumscribe`, which overrides none of its timing; an
+        author's subclass may, so it is not on it; never an AnimationGroup given lag 1) with
+        lag_ratio exactly 1 and the rate function `linear` or `smooth` itself; and the
+        outermost group ends the play: a play of its own (a root child), or a member of a
+        root child `Parallel` whose members all have fixed lengths, its run time at least
+        each of theirs as the release computes them in float64 (`_manim_run_time`; Manim's
+        play runs `max(run_time)`, `Scene.get_run_time`, and cleans up at its end). A length
+        the solve sets (elastic, `.until`) or a placement (`.at`) anywhere in the play refuses."""
+        from palladion.animation.indication import Circumscribe
         from palladion.rate import linear, smooth
 
         for g, k in path:
             n = len(g.animations)
             if k != n - 1:
                 return False
-            if n > 1 and not (isinstance(g, Succession) and g.lag_ratio == 1
+            if n > 1 and not (type(g) in (Succession, Circumscribe) and g.lag_ratio == 1
                               and (g.rate_func is linear or g.rate_func is smooth)):
                 return False
         top = path[-1][0]
-        return any(c is top for c in self._root_children()[0])
+        kids = self._root_children()[0]
+
+        def fixed(m) -> bool:
+            return isinstance(m, Animation) and m.length[0] == "fixed" and m._at is None and m._until is None
+
+        if any(c is top for c in kids):
+            return fixed(top)
+        place = self.places.get(id(top))
+        par = played(place.parent) if place is not None and place.parent is not None else None
+        if not isinstance(par, Parallel) or all(c is not par for c in kids):
+            return False
+        members = [played(m) for m in par.items]
+        if not all(fixed(m) for m in members):
+            return False
+        R = _manim_run_time(top)
+        return all(R >= _manim_run_time(m) for m in members)
 
     def _clean_up_message(self, top, offenders, movers) -> str:
         """The refusal of `_check_clean_ups`: the facts of the first remover (where this build
