@@ -788,8 +788,11 @@ impl Ctx<'_> {
                         continue;
                     }
                     // a control word takes the line's end, not the blank line after it (TeX's
-                    // state S, then \par)
-                    if self.skip_next_space && text_of(&elem).matches('\n').count() < 2 {
+                    // state S, then \par), even one holding spaces, which the lexer gives as
+                    // several tokens: the line ends are counted across them
+                    let nl = text_of(&elem).matches('\n').count() as u32;
+                    if self.skip_next_space && c.newlines + nl < 2 {
+                        c.newlines += nl;
                         continue;
                     }
                     self.skip_next_space = false;

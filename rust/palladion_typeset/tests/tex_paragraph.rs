@@ -342,7 +342,9 @@ fn a_marker_in_spaces_keeps_each_side() {
 /// ends the paragraph there (`A\quad` then a blank line then `B` sets two lines).
 #[test]
 fn a_blank_line_after_a_control_word_ends_the_paragraph() {
-    let c = tex("A\\quad\n\nB");
-    let lines: std::collections::BTreeSet<u32> = c.items.iter().map(|i| i.line).collect();
-    assert_eq!(lines.len(), 2, "{:?}", c.items.iter().map(|i| i.line).collect::<Vec<_>>());
+    for src in ["A\\quad\n\nB", "A\\quad\n  \nB"] {
+        let c = tex(src);
+        let lines: std::collections::BTreeSet<u32> = c.items.iter().map(|i| i.line).collect();
+        assert_eq!(lines.len(), 2, "{src:?}: {:?}", c.items.iter().map(|i| i.line).collect::<Vec<_>>());
+    }
 }
