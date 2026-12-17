@@ -13,6 +13,10 @@ origin groups and test two forecasts. The length baseline chose redraw
 correctly on all four added shots but missed time by [61.1% on average
 in absolute relative terms](screen30/README.md#what-transferred).
 The [mini](metal/README.md) reversed the winner on the math edit alone.
+On the [two Noto Serif repeats](screen30/noto/README.md), using the
+prior version's times gave 2.55% mean absolute relative error for
+original plus edit, versus 30.77% from length on those same two shots.
+This tests repeatability, adding no new timelines or origin groups.
 The counts below describe the initial campaign only.
 
 ## Count the inputs, not the outputs
