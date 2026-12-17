@@ -16,17 +16,25 @@ pub(crate) enum Script {
     Fraction,
 }
 
-/// A character Text and `\text{}` set from its decomposition: its form and its base
+/// A character `\text{}` sets from its decomposition (`script_char_in` for its face,
+/// Palladion Text).
+pub(crate) fn script_char(c: char) -> Option<(Script, &'static str)> {
+    script_char_in(c, TEXT_FAMILY)
+}
+
+/// A character text in `family` sets from its decomposition: its form and its base
 /// (for a fraction, numerator, U+2044 and denominator). The vulgar fractions ¼ ½ ¾ keep
 /// the face's own glyphs, and so does a letter or symbol in its own right (category Lo or
-/// So: ª º ™ ℠) that a linked face covers.
-pub(crate) fn script_char(c: char) -> Option<(Script, &'static str)> {
-    if matches!(c, '¼' | '½' | '¾') {
+/// So: ª º ™ ℠) that a face the family draws from covers (`world::covered`). Decomposing
+/// is the LaTeX faces' rule: a family of Pango's text (Noto Serif) draws every character
+/// its own face has, as Pango does, and decomposes only what it lacks.
+pub(crate) fn script_char_in(c: char, family: &str) -> Option<(Script, &'static str)> {
+    if matches!(c, '¼' | '½' | '¾') || (!world::is_latex_family(family) && world::own_glyph(c, family)) {
         return None;
     }
     let t = crate::script_chars_table::SCRIPT_CHARS;
     let (_, kind, base, keep) = t[t.binary_search_by_key(&c, |e| e.0).ok()?];
-    if keep && world::covered(c) {
+    if keep && world::covered(c, family) {
         return None;
     }
     Some((kind, base))
@@ -89,8 +97,8 @@ struct Piece {
 /// The body that sets `text`: one string literal when no character is rewritten (the
 /// body text has always had), else literals between the calls that raise or lower the
 /// script characters' bases, with the pieces that map the document back to the source.
-fn body(text: &str) -> (String, Option<Vec<Piece>>) {
-    if !text.chars().any(|c| script_char(c).is_some()) {
+fn body(text: &str, family: &str) -> (String, Option<Vec<Piece>>) {
+    if !text.chars().any(|c| script_char_in(c, family).is_some()) {
         return (format!("#{}", literal(text)), None);
     }
     let mut out = String::new();
@@ -103,7 +111,7 @@ fn body(text: &str) -> (String, Option<Vec<Piece>>) {
     };
     let mut run = 0;
     for (i, c) in text.char_indices() {
-        let Some((kind, base)) = script_char(c) else { continue };
+        let Some((kind, base)) = script_char_in(c, family) else { continue };
         if run < i {
             lit(&mut out, &mut pieces, &text[run..i], (run as u32, i as u32), true);
         }
@@ -141,7 +149,7 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
         return Err(TsError::new(ErrorKind::Invalid, format!("weight {weight} is outside 100-900")));
     }
     let style = if t.italic { "italic" } else { "normal" };
-    let (body, mut pieces) = body(t.text);
+    let (body, mut pieces) = body(t.text, family);
     let wrap = match wrap {
         // zero is a layout's min-content measure: every break taken
         Some(w) if w.is_finite() && w >= 0.0 => Some(w),
@@ -158,13 +166,33 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
         Some(w) => format!("#block(width: {}pt)[{body}]", ((w + f64::from(wrap_slack(w as f32))) * EM_PT).max(0.01)),
         None => format!("#box[{body}]"),
     };
-    let head = format!("{}#set smartquote(enabled: false)\n#set text(font: \"{family}\", weight: {weight}, style: \"{style}\")\n", page_setup());
+    // Pango's text (Manim's `Text`) puts its lines' baselines MANIM_LINE_GAP apart in every
+    // face; Typst puts them a line's top edge plus the leading apart. A face other than the
+    // LaTeX ones states its top edge as its own cap height, so a line drawn wholly from a
+    // face it borrows from is as tall, and the leading that makes the gap. The LaTeX faces
+    // keep the document's.
+    let lines = match world::cap_height(family) {
+        Some(cap) if !world::is_latex_family(family) => {
+            format!("#set text(top-edge: {cap}em)\n#set par(leading: {}em)\n", MANIM_LINE_GAP - cap)
+        }
+        _ => String::new(),
+    };
+    let head = format!(
+        "{}#set smartquote(enabled: false)\n#set text(font: \"{family}\", weight: {weight}, style: \"{style}\")\n{lines}",
+        page_setup()
+    );
     let at = head.len() + placed.find(&body).expect("the body is placed");
     for p in pieces.iter_mut().flatten() {
         p.doc = p.doc.start + at..p.doc.end + at;
     }
     Ok((format!("{head}{placed}\n"), pieces))
 }
+
+/// The distance between the baselines of a text's lines, in em, in Manim CE 0.20.1's `Text`
+/// at its default `line_spacing`: lines placed (1 + 0.3) * font_size / 4.8 apart, where an em is
+/// font_size / 4.8 pt at 96 dpi, font_size / 3.6 (`DEFAULT_LINE_SPACING_SCALE` 0.3,
+/// `TEXT2SVG_ADJUSTMENT_FACTOR` 4.8; ManimPango's `text2svg` moves to each line's start).
+pub(crate) const MANIM_LINE_GAP: f64 = 1.3 * 3.6 / 4.8;
 
 /// How far, in em, a line may exceed a wrap width `w` and still fit it: 1e-4 em, or
 /// 2e-7 of the width where that is more. Above an f32 width's rounding (at most 6e-8 of
@@ -196,7 +224,8 @@ pub(crate) fn typeset(t: &TextRequest) -> Result<Typeset, TsError> {
 /// Typeset text at a wrap width in em (`None`: unwrapped).
 pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, TsError> {
     let (doc, pieces) = document(t, wrap)?;
-    let w = world::shared().world(doc);
+    let family = t.family.filter(|f| !f.is_empty()).unwrap_or(TEXT_FAMILY);
+    let w = world::shared().text_world(family, doc);
     let doc = compile(&w)?;
     let page = &doc.pages()[0].frame;
     let mut first = None;
