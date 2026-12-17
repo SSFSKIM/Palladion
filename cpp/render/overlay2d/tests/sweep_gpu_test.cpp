@@ -73,15 +73,6 @@ std::uint32_t env_count(const char* name, std::uint32_t fallback) {
   return v && *v ? std::uint32_t(std::stoul(v)) : fallback;
 }
 
-/// The sweep's fixture rows on both classes (calibrate_plan.h's sweep_cost per row), under `form`: the boundary cut is
-/// the sitting's; the fused form and the separate arm are the pair's.
-Options sweep_costs(ResolveForm form = ResolveForm::Boundary) {
-  Options o;
-  o.form = form;
-  for (gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-    o.costs.push_back({c, sweep_cost(Row::Fused), sweep_cost(Row::Simple), sweep_cost(Row::Complex)});
-  return o;
-}
 
 
 /// Per layer of `crossing` at n layers, on one interior pixel of the standard sample pattern: the fragments it cuts

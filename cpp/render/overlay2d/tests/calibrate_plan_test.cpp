@@ -883,14 +883,17 @@ TEST(Overlay2dCalibratePlan, TheLoweredPlanChargesEachTightPointExactlyTheFitsCh
   }
 }
 
-// Rule 16 (ii) (2) reads the real lowering: a tight point is lowered through production's lowering at the class's own
-// bound, and the chunks it emits must be the partition the point was measured at. A 7,680-group simple split measured
-// at K = 64 (120 groups a chunk) under a row of no fixed term (its charge is the same however the groups are split)
-// lowers to one chunk on apple_tile: the emitted charge equals the fit's to the femtosecond, and the check refuses on
-// the partition alone, printing both.
+// Rule 16 (ii) (2) reads the real lowering (form C): a tight point's frame is lowered on the sweep's own path (its
+// fixture rows, dispatch_ns = the point's chunk_groups), and the chunks it emits must be the partition the point was
+// measured at, priced by the candidate's cut exactly in fs. A 7,680-group simple split measured at K = 64 (120 groups
+// a chunk) under a row of no fixed term (its charge is the same however the groups are split): lowered at the measured
+// 120 groups a chunk, it emits 64 x 120 and charges the fit's own; with the head's plan point lowering it whole (the
+// seam: its chunk_groups 7,680), it emits one chunk at the same price, and the check refuses on the partition alone,
+// printing both. Production's own partition at the class's bound is printed beside it, never judged.
 TEST(Overlay2dCalibratePlan, ALoweringThatEmitsAnotherPartitionRefusesEvenAtTheSamePrice) {
   namespace check = graph::check;
   auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  constexpr std::uint32_t kK = 64, kPer = 120;
   CalPoint pt;
   pt.kind = "split";
   pt.pattern = "solid";
@@ -898,10 +901,8 @@ TEST(Overlay2dCalibratePlan, ALoweringThatEmitsAnotherPartitionRefusesEvenAtTheS
   pt.width = 2560;  // 40 x 192 = 7,680 wide tiles of 64 x 4, all simple
   pt.height = 768;
   pt.shape = "split.solid.n1.w64.2560x768";
-  pt.k = 64;
-  pt.chunk_groups = 120;
-  constexpr std::uint32_t kK = 64, kPer = 120;
-  const std::vector<CalPoint> plan = {pt};
+  pt.k = kK;
+  pt.chunk_groups = kPer;
   SitPoint sit{0, Row::Simple, row_shape(pt.shape, Row::Simple), {}};
   sit.cpu.chunks = kK;
   const std::vector<SitPoint> sits = {sit};
@@ -925,18 +926,33 @@ TEST(Overlay2dCalibratePlan, ALoweringThatEmitsAnotherPartitionRefusesEvenAtTheS
   fit.charges = {q};
   fit.tight = {sit.shape};
   const std::vector<check::SweepPoint> points = {p};
-  const std::vector<PlanCharge> c = plan_charges(*dev, fit, points, plan, sits, Row::Simple);
-  ASSERT_EQ(c.size(), 1u);
-  EXPECT_EQ(c[0].measured, std::vector<std::uint64_t>(kK, kPer));
-  EXPECT_EQ(c[0].emitted, std::vector<std::uint64_t>{kK * kPer}) << "one chunk within the class's bound";
-  EXPECT_FALSE(c[0].partition_matches());
-  EXPECT_TRUE(c[0].emitted_fs == c[0].row_fs) << u128(c[0].emitted_fs) << " fs emitted, the fit " << u128(c[0].row_fs);
-  const std::string failure = plan_charge_failure(c, 1);
-  EXPECT_NE(failure.find("the lowering emits 1 x 7680 units of overlay2d.resolve.simple (7680000 fs), the point "
-                         "measured 64 x 120 (the lowered partition differs from the measured one)"),
-            std::string::npos)
-      << failure;
-  print_plan_charges("partition", "simple.row", *dev, fit, points, plan, sits, Row::Simple);
+  {  // as measured: the partition reproduced, the charge the fit's own
+    const std::vector<CalPoint> plan = {pt};
+    const std::vector<PlanCharge> c = print_plan_charges("partition", "simple.row", *dev, fit, points, plan, sits, Row::Simple);
+    ASSERT_EQ(c.size(), 1u);
+    EXPECT_EQ(c[0].error, "");
+    EXPECT_EQ(c[0].emitted, std::vector<std::uint64_t>(kK, kPer));
+    EXPECT_TRUE(c[0].at_recorded_fs == c[0].row_fs) << u128(c[0].at_recorded_fs);
+    EXPECT_EQ(plan_charge_failure(c, 1), "");
+    EXPECT_EQ(c[0].production, std::vector<std::uint64_t>{kK * kPer}) << "production lowers it whole at its bound";
+    EXPECT_EQ(c[0].production_outside, 0u) << "a Provisional candidate has no swept range";
+  }
+  {  // the head's plan point lowers it whole: another partition at the same price, refused
+    CalPoint whole = pt;
+    whole.chunk_groups = kK * kPer;
+    const std::vector<CalPoint> plan = {whole};
+    const std::vector<PlanCharge> c = print_plan_charges("partition", "simple.row", *dev, fit, points, plan, sits, Row::Simple);
+    ASSERT_EQ(c.size(), 1u);
+    EXPECT_EQ(c[0].measured, std::vector<std::uint64_t>(kK, kPer));
+    EXPECT_EQ(c[0].emitted, std::vector<std::uint64_t>{kK * kPer});
+    EXPECT_FALSE(c[0].partition_matches());
+    EXPECT_TRUE(c[0].emitted_fs == c[0].row_fs) << u128(c[0].emitted_fs) << " fs emitted, the fit " << u128(c[0].row_fs);
+    const std::string failure = plan_charge_failure(c, 1);
+    EXPECT_NE(failure.find("the lowering emits 1 x 7680 units of overlay2d.resolve.simple (7680000 fs), the point "
+                           "measured 64 x 120 (the lowered partition differs from the measured one)"),
+              std::string::npos)
+        << failure;
+  }
 }
 
 // Rule 16 (ii) (1)'s arithmetic (N3's check_filter_charge): the estimate over the target within headroom x rounding x

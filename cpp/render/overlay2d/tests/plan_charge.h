@@ -1,22 +1,29 @@
 // The lowered plan's charge at a fit's tight points (the coordinator's over-charge check for the sitting, rule 16 (ii),
-// 2026-12-16), a row at a time, printed for its read and judged in pld_overlay2d_test until N3 exports its generic row
-// check, which this then calls (only N3's arithmetic is mirrored here: check_filter_charge's figures and bound). For each
-// of a fit's tight charges (CostCalibration::charges), the fit's envelope is lowered as the row's candidate (its swept
-// ranges, its swept run and production's row as its provisional figure, as N3's candidate_row completes the filter's;
-// the boundary cut's other list takes a stand-in row), the point's frame is instantiated on the device (no submission)
-// through the production lowering at the class's own dispatch bound (no dispatch_ns override: the bound production's
-// rows are lowered at, 8 ms on apple_tile), and the chunks that lowering EMITS for the row's own template (the fused
-// row's overlay2d.resolve, a list row's overlay2d.resolve.simple or .complex) are read: their count and extents must be
-// the partition the point was measured at, or the mismatch is printed and refuses the verdict (the measurement does
-// not stand for the lowering production makes); where they are, each emitted chunk is priced by the template's PassCut
-// (PassCut::at_fs, exact in fs) at the dispatches the matching measured chunk recorded and at the declared dispatches
-// beside it. Two checks a tight point, each refusing the verdict:
+// 2026-12-16; form C as ruled 2026-12-17), a row at a time, printed for its read and judged in pld_overlay2d_test until
+// N3 exports its generic row check (only N3's arithmetic is mirrored here: check_filter_charge's figures and bound).
+// For each of a fit's tight charges (CostCalibration::charges), the point's frame is lowered through the graph's
+// lowering (instantiated on the device, no submission) on the sweep's own path: its fixture rows and dispatch_ns = the
+// point's chunk_groups (the only tuning that cuts; calibrate_plan.h's sweep_cost prices a group at 1 ns, so the bound
+// forces chunks of exactly that many groups, as the sitting's rig lowered the point). The chunks it emits for the row's
+// own template (the fused row's overlay2d.resolve, a list row's overlay2d.resolve.simple or .complex) must be the
+// partition the point was measured at: a count or extent that differs is printed and refuses the verdict (the head's
+// lowering no longer reproduces what was measured). The emitted chunks are priced by the candidate row's PassCut for
+// that frame (the fit's envelope completed as N3's candidate_row completes the filter's, the boundary cut's other list
+// taking a stand-in row; its PassCut read from the frame lowered under it, whose coefficients and ranges no bound moves)
+// at the dispatches the matching measured chunk recorded and at the declared dispatches beside it (PassCut::at_fs, exact
+// in fs). Two checks a tight point, each refusing the verdict:
 // (1) the plan's estimate over the point's target is within the headroom times the point's rounding times
 //     (1 + kTightWithin), the three factors printed;
 // (2) the emitted chunks' charge equals the fit's own (TightCharge::envelope_fs) exactly.
+// Beside them, never judged: the partition production itself emits for the frame under the candidate row at the
+// class's own dispatch bound (no override: 8 ms on apple_tile), and for each of its chunks whether every term's charged
+// count is within the row's swept range; the chunks outside are totalled per row on a line of their own (a non-zero
+// total goes to the coordinator, with the row, before the row is offered).
 #pragma once
 #include <algorithm>
 #include <cstdio>
+#include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -70,6 +77,10 @@ inline std::string u128(unsigned __int128 v) {
   return s;
 }
 
+/// The loosest dispatch bound apple_tile holds (25 ms): the bound a frame is lowered at only to read the candidate's
+/// cut where production's own bound refuses it.
+inline constexpr std::uint64_t kLoosestNs = 25'000'000;
+
 /// A partition's chunk extents, short: "K x n" where every chunk holds n units, else the list (at most 8, then "...").
 inline std::string extents_text(const std::vector<std::uint64_t>& e) {
   if (e.empty()) return "no chunk";
@@ -85,7 +96,7 @@ struct PlanCharge {
   std::string point;
   std::uint32_t chunks = 0;              // the point's measured K
   std::vector<std::uint64_t> measured;   // the measured chunks' extents (units), in order
-  std::vector<std::uint64_t> emitted;    // the extents of the chunks the production lowering emits, in order
+  std::vector<std::uint64_t> emitted;    // the extents of the chunks the sweep's lowering of the frame emits, in order
   unsigned __int128 row_fs = 0;          // the fit's own charge (TightCharge::envelope_fs)
   unsigned __int128 emitted_fs = 0;      // the emitted chunks at the declared dispatches (what the plan charges)
   unsigned __int128 at_recorded_fs = 0;  // the emitted chunks, each at its measured chunk's recorded dispatches (0
@@ -95,6 +106,13 @@ struct PlanCharge {
   long double fitted_ps = 0, headroom = 0;
   std::string error;  // the frame did not lower, or the lowering emits another partition than the point measured
   bool partition_matches() const { return !emitted.empty() && emitted == measured; }
+  /// The diagnostic (never judged): what production emits for the frame under the candidate row at the class's own
+  /// bound, or why it does not lower it; of those chunks, how many have a term outside the row's swept range, and per
+  /// term (by name) how many chunks it is outside in.
+  std::vector<std::uint64_t> production;
+  std::string production_error;
+  std::size_t production_outside = 0;
+  std::map<std::string, std::size_t> outside_by_term;
   /// Check (1)'s factors (N3's check_filter_charge): the plan's estimate over the target, the headroom factor
   /// (1 + headroom), the point's rounding (the fit's charge over the fitted figure times the headroom factor), and the
   /// bound they make with the tight band.
@@ -112,6 +130,67 @@ struct PlanCharge {
   }
 };
 
+/// The sweep's fixture rows on both classes (calibrate_plan.h's sweep_cost per row), under `form`: the boundary cut is
+/// the sitting's; the fused form and the separate arm are the pair's.
+inline Options sweep_costs(ResolveForm form = ResolveForm::Boundary) {
+  Options o;
+  o.form = form;
+  for (gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    o.costs.push_back({c, sweep_cost(Row::Fused), sweep_cost(Row::Simple), sweep_cost(Row::Complex)});
+  return o;
+}
+
+/// A frame lowered for one template: the extents of the chunks emitted for it, in program order, and its cut.
+struct Lowered {
+  std::string error;
+  std::vector<std::uint64_t> extents;
+  std::optional<graph::PassCut> cut;
+};
+inline Lowered lower_for(gpu::Device& dev, const std::shared_ptr<const graph::RegistrySnapshot>& reg,
+                         const std::shared_ptr<const graph::Pipelines>& warmed, const CalPoint& pt,
+                         std::vector<std::pair<std::string, std::uint64_t>> tuning, const char* pass) {
+  Lowered l;
+  FrameSetup f(dev, reg, point_frame(pt), [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, true,
+               graph::Answer::Keep, 1, pt.width, pt.height, std::move(tuning), warmed, pt.wide_w);
+  if (!f.error.empty()) return l.error = f.error, l;
+  const graph::Instantiated in = graph::instantiate(f.ic);
+  if (!in.instance) return l.error = "not instantiated: " + in.error, l;
+  const graph::PassCut* cut = nullptr;
+  bool one_cut = true;
+  for (const graph::Unit& u : in.instance->units)
+    for (const graph::PassSite& site : u.passes) {
+      if (site.kind != graph::PassSite::Kind::Work) continue;
+      const graph::Work& w = in.instance->works[site.work];
+      if (!w.fragment || site.tmpl >= w.fragment->passes.size() || w.fragment->passes[site.tmpl].name != pass) continue;
+      const graph::PassCut* c = site.tmpl < w.cuts.size() ? &w.cuts[site.tmpl] : nullptr;
+      one_cut &= c && (!cut || cut == c);
+      cut = c;
+      l.extents.push_back(site.chunk.end - site.chunk.begin);
+    }
+  if (!cut || !one_cut || !cut->estimated) return l.error = std::string(pass) + ": no chunk of one estimated cut", l;
+  l.cut = *cut;
+  return l;
+}
+
+/// The names of a cut's swept terms, by PassCut::swept's index: 0 the fixed term, 1 the unit term, 2 + i the row's
+/// counts in order (`row`'s, the Cost the cut was made from).
+inline std::string swept_term_name(const graph::Cost& row, std::size_t i) {
+  return i == 0 ? "fixed" : i == 1 ? "unit" : i - 2 < row.counts.size() ? row.counts[i - 2].name : "term " + std::to_string(i);
+}
+
+/// The terms of a chunk of `units` above the cut's swept range, by swept index: each term's charged count (a chunk's at
+/// the declared dispatches; a per-dispatch count's, a dispatch) against its range's maximum.
+inline std::vector<std::size_t> outside_swept(const graph::PassCut& cut, std::uint64_t units) {
+  std::vector<std::size_t> out;
+  const std::vector<std::uint64_t> chunk = cut.charged(units), one = cut.charged(units, 1);
+  for (std::size_t i = 0; i < cut.swept.size() && i < chunk.size(); ++i) {
+    if (!cut.swept[i].ranged) continue;
+    const bool per_dispatch = i >= 2 && i - 2 < cut.terms.size() && cut.terms[i - 2].per_dispatch;
+    if ((per_dispatch ? one[i] : chunk[i]) > cut.swept[i].max) out.push_back(i);
+  }
+  return out;
+}
+
 /// The plan's charge at each of `fit`'s tight points for `row`, the points as measured (`points`, the row's in the
 /// sitting's order) and their frames from the plan (`plan`, matched through `sits` by the point's shape and chunks).
 inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check::CostCalibration& fit,
@@ -120,9 +199,12 @@ inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check
                                             Row r = Row::Fused) {
   std::vector<PlanCharge> out;
   if (fit.refused || fit.charges.empty()) return out;
-  const auto reg = registry(candidate_options(candidate_row(fit, dev.deviceClass(), r), r), register_capture);
-  std::string error;
+  const graph::Cost candidate = candidate_row(fit, dev.deviceClass(), r);
+  const auto reg = registry(candidate_options(candidate, r), register_capture);
+  const auto sweep_reg = registry(sweep_costs(r == Row::Fused ? ResolveForm::Fused : ResolveForm::Boundary), register_capture);
+  std::string error, sweep_error;
   const auto warmed = graph::Pipelines::warm(*reg, dev, nullptr, &error);
+  const auto sweep_warmed = graph::Pipelines::warm(*sweep_reg, dev, nullptr, &sweep_error);
   for (std::size_t c = 0; c < fit.charges.size(); ++c) {
     const graph::check::TightCharge& q = fit.charges[c];
     PlanCharge pc;
@@ -136,8 +218,8 @@ inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check
       pc.error = std::move(why);
       out.push_back(pc);
     };
-    if (!warmed) {
-      done("the candidate's pipelines: " + error);
+    if (!warmed || !sweep_warmed) {
+      done(!warmed ? "the candidate's pipelines: " + error : "the sweep's pipelines: " + sweep_error);
       continue;
     }
     if (q.input >= points.size()) {
@@ -161,38 +243,34 @@ inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check
     }
     const CalPoint& pt = plan[sit->plan];
     for (std::uint32_t k = 0; k < p.chunks; ++k) pc.measured.push_back(p.chunk_columns[k][unit_at]);
-    // Lowered as production lowers it: the class's own dispatch bound, no override (8 ms on apple_tile; the probes'
-    // 25 ms stand-in would let the lowering emit fewer chunks than production does).
-    FrameSetup f(dev, reg, point_frame(pt), [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, true,
-                 graph::Answer::Keep, 1, pt.width, pt.height, {}, warmed, pt.wide_w);
-    if (!f.error.empty()) {
-      done(f.error);
-      continue;
-    }
-    const graph::Instantiated in = graph::instantiate(f.ic);
-    if (!in.instance) {
-      done("not instantiated: " + in.error);
-      continue;
-    }
-    // The chunks the lowering emits for the row's template, in program order, and the template's cut.
-    const graph::PassCut* cut = nullptr;
-    bool one_cut = true;
-    for (const graph::Unit& u : in.instance->units)
-      for (const graph::PassSite& site : u.passes) {
-        if (site.kind != graph::PassSite::Kind::Work) continue;
-        const graph::Work& w = in.instance->works[site.work];
-        if (!w.fragment || site.tmpl >= w.fragment->passes.size() || w.fragment->passes[site.tmpl].name != row_pass(r))
-          continue;
-        const graph::PassCut* c = site.tmpl < w.cuts.size() ? &w.cuts[site.tmpl] : nullptr;
-        one_cut &= c && (!cut || cut == c);
-        cut = c;
-        pc.emitted.push_back(site.chunk.end - site.chunk.begin);
+    // The diagnostic first (never judged): production's own partition under the candidate at the class's bound.
+    const Lowered production = lower_for(dev, reg, warmed, pt, {}, row_pass(r));
+    pc.production = production.extents;
+    pc.production_error = production.error;
+    if (production.cut)
+      for (const std::uint64_t units : production.extents) {
+        const std::vector<std::size_t> outside = outside_swept(*production.cut, units);
+        if (!outside.empty()) ++pc.production_outside;
+        for (const std::size_t i : outside) ++pc.outside_by_term[swept_term_name(candidate, i)];
       }
-    if (!cut || !one_cut || !cut->estimated) {
-      done(std::string(row_pass(r)) + ": the lowering emits no chunk of one estimated cut");
+    // The sweep's lowering of the frame: its fixture rows, dispatch_ns = chunk_groups (1 ns a group).
+    const Lowered swept = lower_for(dev, sweep_reg, sweep_warmed, pt,
+                                    {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}}, row_pass(r));
+    if (!swept.error.empty()) {
+      done("the sweep's lowering: " + swept.error);
       continue;
     }
-    for (const std::uint64_t units : pc.emitted) pc.emitted_fs += cut->at_fs(units);
+    pc.emitted = swept.extents;
+    // The candidate's cut for the frame (its coefficients and ranges), read from the frame lowered under it at the
+    // loosest bound the class holds (no bound moves a coefficient; the loosest lowers the deepest point).
+    const Lowered priced = production.cut ? production
+                                          : lower_for(dev, reg, warmed, pt, {{"dispatch_ns", kLoosestNs}}, row_pass(r));
+    if (!priced.cut) {
+      done("the candidate's lowering: " + priced.error);
+      continue;
+    }
+    const graph::PassCut& cut = *priced.cut;
+    for (const std::uint64_t units : pc.emitted) pc.emitted_fs += cut.at_fs(units);
     if (!pc.partition_matches()) {
       done("the lowering emits " + extents_text(pc.emitted) + " units of " + row_pass(r) + " (" + u128(pc.emitted_fs) +
            " fs), the point measured " + extents_text(pc.measured) +
@@ -200,10 +278,10 @@ inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check
       continue;
     }
     for (std::uint32_t k = 0; k < p.chunks; ++k) {
-      graph::PassCut at_recorded = *cut;
+      graph::PassCut at_recorded = cut;
       at_recorded.dispatches = p.chunk_dispatches[k];
       pc.at_recorded_fs += at_recorded.at_fs(pc.emitted[k]);
-      pc.at_declared_fs += cut->at_fs(pc.emitted[k]);
+      pc.at_declared_fs += cut.at_fs(pc.emitted[k]);
     }
     out.push_back(pc);
   }
@@ -246,13 +324,35 @@ inline std::vector<PlanCharge> print_plan_charges(const std::string& prefix, con
                 "\"emitted_fs\": %s, \"target_ps\": %llu, \"fitted_ps\": %.6Lg, \"row_fs\": %s, \"plan_at_recorded_fs\": %s, "
                 "\"plan_at_declared_fs\": %s, \"estimate_over_target\": %.9Lf, \"headroom_factor\": %.9Lf, "
                 "\"rounding\": %.9Lf, \"tight_band\": %.9Lf, \"bound\": %.9Lf, \"within_bound\": %s, "
-                "\"plan_equals_row\": %s, \"error\": \"%s\"}\n",
+                "\"plan_equals_row\": %s, \"error\": \"%s\", \"production\": \"%s\", \"production_outside_swept\": %zu, "
+                "\"production_error\": \"%s\"}\n",
                 prefix.c_str(), fit_name.c_str(), row_pass(r), c.point.c_str(), c.input, c.chunks,
                 extents_text(c.measured).c_str(), extents_text(c.emitted).c_str(),
                 c.partition_matches() ? "true" : "false", u128(c.emitted_fs).c_str(), (unsigned long long)c.target_ps, c.fitted_ps, u128(c.row_fs).c_str(), u128(c.at_recorded_fs).c_str(),
                 u128(c.at_declared_fs).c_str(), c.ratio(), c.headroom_factor(), c.rounding(),
                 1 + graph::check::kTightWithin, c.bound(), c.error.empty() && c.within_bound() ? "true" : "false",
-                c.error.empty() && c.at_recorded_fs == c.row_fs ? "true" : "false", c.error.c_str());
+                c.error.empty() && c.at_recorded_fs == c.row_fs ? "true" : "false", c.error.c_str(),
+                extents_text(c.production).c_str(), c.production_outside, c.production_error.c_str());
+  // The row's diagnostic total (never judged): production's chunks at the tight points' frames outside the row's swept
+  // ranges, per term, beside every term's swept range.
+  std::size_t chunks = 0, outside = 0, unlowered = 0;
+  std::map<std::string, std::size_t> by_term;
+  for (const PlanCharge& c : charges) {
+    chunks += c.production.size();
+    outside += c.production_outside;
+    unlowered += c.production_error.empty() ? 0 : 1;
+    for (const auto& [t, n] : c.outside_by_term) by_term[t] += n;
+  }
+  std::string terms, ranges;
+  for (const auto& [t, n] : by_term) terms += (terms.empty() ? "" : ", ") + ("\"" + t + "\": " + std::to_string(n));
+  for (const graph::check::SweptRange& x : fit.swept)
+    ranges += (ranges.empty() ? "" : ", ") +
+              ("\"" + x.name + "\": [" + std::to_string(x.min) + ", " + std::to_string(x.max) + "]");
+  std::printf("{\"%s\": \"production_outside_swept\", \"fit\": \"%s\", \"template\": \"%s\", \"tight_points\": %zu, "
+              "\"production_chunks\": %zu, \"outside_chunks\": %zu, \"not_lowered\": %zu, \"outside_by_term\": {%s}, "
+              "\"swept\": {%s}}\n",
+              prefix.c_str(), fit_name.c_str(), row_pass(r), charges.size(), chunks, outside, unlowered, terms.c_str(),
+              ranges.c_str());
   std::fflush(stdout);
   return charges;
 }
