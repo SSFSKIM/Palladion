@@ -684,8 +684,8 @@ def test_a_faulty_receipt_publishes_nothing(pld_ir, monkeypatch, fault, match):
 
 
 def test_a_changed_write_publishes_nothing(pld_ir, monkeypatch):
-    """A write the receipts carry whose emitted value differs (a sign flipped on the way to the
-    samples) is a write no sample accounts for."""
+    """A write the receipts carry whose stored value differs (a sign flipped on the way to the
+    working values, and so to the samples) is refused at the visit's commit, before a later read."""
     real = bake._Working.write
     seen = []
 
@@ -696,7 +696,8 @@ def test_a_changed_write_publishes_nothing(pld_ir, monkeypatch):
         return real(self, node, prop, value, frame)
 
     monkeypatch.setattr(bake._Working, "write", write)
-    _refused_and_unpublished(_make(FAULT_CASE)(), r"a write no sample accounts for")
+    _refused_and_unpublished(_make(FAULT_CASE)(), r"the working values hold .* and the write the call of event \d+ "
+                                                  r"recorded")
 
 
 def test_a_stream_that_drifts_before_playback_publishes_nothing(pld_ir):
@@ -1497,4 +1498,25 @@ def test_a_return_that_is_not_the_journals_record_publishes_nothing(pld_ir, monk
     match = r"did not return .* which its journal's operations wrote" if fault == "dropped" else \
         r"returned .* as .*, and its journal's operations gave"
     _refused_and_unpublished(_make(FAULT_CASE)(), match)
+    assert done
+
+
+def test_a_store_that_does_not_hold_the_recorded_write_publishes_nothing(pld_ir, monkeypatch):
+    """A tracker incremented at its wait's entry and again at the first frame (two visits of one frame), the store's
+    first write sign-flipped: the second increment would read the flipped value and the frame's sum would publish
+    consistently wrong; the commit of the first visit finds the store does not hold the write it recorded."""
+    x = P.ValueTracker(1.0)
+    x.add_updater(lambda m, dt: m.increment_value(1.0))
+    real = bake._Working.write
+    done = []
+
+    def write(self, node, prop, value, frame):
+        if not done and prop == "value":
+            done.append(1)
+            value = tuple(-v for v in value)
+        return real(self, node, prop, value, frame)
+
+    monkeypatch.setattr(bake._Working, "write", write)
+    _refused_and_unpublished(_manim_scene(x, timeline=Sequential(Wait(0.3))),
+                             r"the working values hold value of .* and the write the call of event \d+ recorded")
     assert done

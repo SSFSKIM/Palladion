@@ -112,6 +112,7 @@ class Receipts:
         self._records = {rec.serial: rec for rec in trace.records} if trace is not None else {}
         self._open: list = []  # the receipts of the visit dispatched and not returned yet
         self._ran = 0  # how many of them a step has started for
+        self._returned: list = []  # the receipts of the visit returned last, until its writes are committed
         self._extra: list = []  # (frame, updater) of each step no dispatched call held
         # the receipts of calls made at the script's line, written as the loop comes to them (those no
         # run holds before it starts): each joins `out` in the stream's order, before the first dispatch
@@ -197,6 +198,7 @@ class Receipts:
             raise LedgerMismatch("internal: the bake's builder returned from a visit it was not dispatched")
         ran = self._open[:self._ran]
         self._open = []
+        self._returned = ran
         for r in ran:  # before its effects are taken: each step's invocation is its stream call's
             rec = self._records.get(r.serial)
             if rec is not None:
@@ -216,6 +218,25 @@ class Receipts:
             for i in who[:-1]:
                 ran[i].writes[key] = (node, changes[i][key])
             ran[who[-1]].writes[key] = (node, value)
+
+    def committed(self, store: dict) -> None:
+        """The loop committed the visit returned last to its working values (`store`: `(id(node),
+        prop) -> components`, `bake._Working.values`), before any later visit reads them: each key
+        the visit wrote holds, bit for bit, the write its last writing step recorded, the value a
+        later read is bound to."""
+        last: dict = {}
+        for r in self._returned:
+            for key, (node, value) in r.writes.items():
+                last[key] = (r, node, value)
+        self._returned = []
+        for key, (r, node, value) in last.items():
+            got = store.get(key)
+            if got is None or len(got) != len(value) or any(_bits(a) != _bits(b)
+                                                            for a, b in zip(got, value, strict=False)):
+                raise LedgerMismatch(f"internal: after the visit of event {r.serial} at frame {r.frame}, the working "
+                                     f"values hold {key[1]} of {node!r} as {got!r}, and the write the call of event "
+                                     f"{r.serial} recorded is {tuple(value)!r}: a later read would not read the write "
+                                     "it is bound to")
 
     def check(self, trace, history: dict) -> None:
         """Matches the receipts to the stream (the module's docstring); raises `LedgerMismatch`."""

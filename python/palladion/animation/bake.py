@@ -3557,6 +3557,8 @@ class _Loop:
                 self.working.write(node, key[1], value, k)
                 self.writers.setdefault(key, set()).add(index[id(run)])
                 self.sites[key] = _site(fn)
+            if self.receipts is not None:  # before the next visit reads: the store holds what was recorded
+                self.receipts.committed(self.working.values)
 
     def _step(self, edge: str, fn, handle, frame: int, dt) -> None:
         """The builder's step hook under Manim's clock: each step the builder actually runs (what it
