@@ -305,6 +305,42 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
+    /// A negation draws LaTeX's characters in LaTeX's order (#467): `\not` is cmsy's
+    /// negation slash at each size, set before what follows; `\neq` and `\ne` are `\not=`;
+    /// `\notin` is cmmi's slash, then cmsy's \in. The characters and their order are the
+    /// DVI's under Manim's preamble.
+    #[test]
+    fn a_negation_draws_latexs_characters_in_latexs_order() {
+        let neq: &[(&str, u8)] = &[("cmsy10", 0o066), ("cmr10", 0o075)];
+        let cases: &[(&str, &[(&str, u8)])] = &[
+            (r"\not", &[("cmsy10", 0o066)]),
+            (r"{}_{\not}", &[("cmsy7", 0o066)]),
+            (r"{}_{{}_{\not}}", &[("cmsy5", 0o066)]),
+            (r"\neq", neq),
+            (r"\ne", neq),
+            (r"\not=", neq),
+            (r"{}_{\neq}", &[("cmsy7", 0o066), ("cmr7", 0o075)]),
+            (r"{}_{{}_{\neq}}", &[("cmsy5", 0o066), ("cmr5", 0o075)]),
+            (r"\notin", &[("cmmi10", 0o075), ("cmsy10", 0o062)]),
+            (r"{}_{\notin}", &[("cmmi7", 0o075), ("cmsy7", 0o062)]),
+            (r"{}_{{}_{\notin}}", &[("cmmi5", 0o075), ("cmsy5", 0o062)]),
+            (r"\not\in", &[("cmsy10", 0o066), ("cmsy10", 0o062)]),
+            (r"\not\equiv", &[("cmsy10", 0o066), ("cmsy10", 0o021)]),
+            (r"\not\exists", &[("cmsy10", 0o066), ("cmsy10", 0o071)]),
+            // the AMS negations keep their own slash
+            (r"\nleq", &[("msbm10", 0o002)]),
+            (r"\nleqq", &[("msbm10", 0o024)]),
+        ];
+        let mut bad = Vec::new();
+        for &(tex, want) in cases {
+            let got = characters(tex);
+            if got.iter().map(|(f, c)| (f.as_str(), *c)).collect::<Vec<_>>() != want {
+                bad.push(format!("{tex}: {got:?}, LaTeX {want:?}"));
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
     /// The math face's 9 is cmr10's: FreeType's (and dvisvgm 3.6's) decomposition of
     /// cmr10.pfb's '071 has two contours, 20 segments, and starts at (367, 318) units.
     #[test]

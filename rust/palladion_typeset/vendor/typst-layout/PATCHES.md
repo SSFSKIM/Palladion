@@ -91,4 +91,11 @@ marked `Palladion:` in the source.
   amsmath's `\\[len]` where amsmath adds `\noalign{\vskip len}`; Typst has no per-row
   gap. Without such an item layout is unchanged.
 
+- **`src/math/cancel.rs`: a cancel's lines before its body.** `layout_cancel` pushed the
+  line (and `xcancel`'s second) after the body's items; cancel.sty's `\cancel`, `\bcancel`
+  and `\xcancel` set an `\ooalign` whose rows are the slashes, then the body, so TeX ships
+  the lines out first. The lines now go into a frame of their own, prepended to the body's.
+  They are drawn over the body, where Palladion's glyph order (`palladion.glyphs.structure`)
+  keeps the library's order of items; the place and size of every line are unchanged.
+
 These apply whatever math font is set; Palladion Math is the only one the library links.
