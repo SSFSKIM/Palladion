@@ -183,3 +183,36 @@ def test_a_squished_one_member_circumscribe_builds_on_the_default_clock_and_is_r
     _scene(case, "default").to_wire()
     with pytest.raises(NotImplementedError, match=r"ShowPassingFlash at .* inside the Circumscribe at .*" + GAP):
         _scene(case, "manim").to_wire()
+
+
+def _lagged(case, clock: str, moved: bool) -> Scene:
+    """`LaggedStart(Circumscribe(a), Circumscribe(b), Circumscribe(d), lag_ratio=0.5)` as the
+    play (the rows' scene), or with `moved` the refusal's remedy: the three as plays of their own."""
+    fps = case["fps"]
+    s = Scene(fps=fps)
+    if clock == "manim":
+        s.frame_clock = "manim"
+    a = P.Square(side_length=1.0).move_to([1.0, 0.5, 0.0])
+    b = P.Square(side_length=1.0, fill_opacity=1.0).move_to([-1.5, -0.5, 0.0])
+    d = P.Square(side_length=1.0).move_to([1.5, -1.5, 0.0])
+    s.add(a, b, d)
+    flashes = [P.Circumscribe(m, key=f"c{i}") for i, m in enumerate((a, b, d), 1)]
+    s.timeline = Sequential(*flashes, Wait(1 / fps)) if moved else \
+        Sequential(P.LaggedStart(*flashes, lag_ratio=0.5), Wait(1 / fps))
+    return s
+
+
+@pytest.mark.parametrize("clock", ["default", "manim"])
+@pytest.mark.parametrize("case", _named("lagged circumscribes"), ids=lambda c: c["name"].split(":")[0])
+def test_lagged_circumscribes_are_refused_and_their_remedy_builds(case, clock) -> None:
+    """ap1-u5c01 S08b_TheAnswer's shape. Its rows: the flashes end at 1 s and 1.5 s of a 2 s play,
+    and Manim draws each ended (nothing: `ShowPassingFlash._get_bounds` at alpha 1 is (1, 1)) from
+    there to the play's end, restoring the frames only at the clean-up (the generator's predicate).
+    No Circumscribe but the last is the LaggedStart's last member, and a LaggedStart is not on the
+    closed list, so the build refuses on either clock; the remedy, each Circumscribe a play of its
+    own, builds as worded."""
+    with pytest.raises(NotImplementedError, match=r"ShowPassingFlash at .* inside the LaggedStart at .*" + GAP
+                       + r".*To build: take Circumscribe at .*, Circumscribe at .* and Circumscribe at .* out of the "
+                       r"LaggedStart at .* each as a play of its own"):
+        _lagged(case, clock, moved=False).to_wire()
+    _lagged(case, clock, moved=True).to_wire()
