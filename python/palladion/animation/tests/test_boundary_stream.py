@@ -437,8 +437,8 @@ def test_the_bake_executes_the_stream_with_the_releases_private_values(pld_ir, e
     which is the traced compile's stream; every step the builder ran left a value; each value a
     step leaves equal to the release's where nothing it follows was served (`_tainted`: an engine
     value read is M3's to give); each call at the script's line compared through the base it left,
-    where it is its handle's only one there. Every call is compared or counted as not compared, by
-    why."""
+    where it is its handle's only one there. Every call is compared or left out, by why; the calls
+    left out are the served witness's (`SERVED_CALLS`) and no others."""
     build = next(v for n, _, v in CASES if n == name) or _make(name)
     _run_bake(name, build)
     receipts, trace = executed["receipts"], executed["trace"]
@@ -453,8 +453,12 @@ def test_the_bake_executes_the_stream_with_the_releases_private_values(pld_ir, e
     values = executed["values"]
     assert sorted(v[0] for v in values) == sorted(r.serial for r in dispatched), "a step left no value, or two"
     tainted = _tainted(dispatched, executed["private"], values)
-    counts = {"compared": 0, "engine": 0, "served": 0, "line, not its handle's only one": 0, "line, no number": 0}
+    counts = {"compared": 0}
+    out: dict = {}  # why -> the indices of the calls left out for it
     bad = []
+
+    def leave(why, serial):
+        out.setdefault(why, []).append(index[serial])
 
     def compare(serial, value, how):
         i = index[serial]
@@ -465,9 +469,9 @@ def test_the_bake_executes_the_stream_with_the_releases_private_values(pld_ir, e
 
     for serial, value, how, _ in values:
         if how == "engine":
-            counts["engine"] += 1
+            leave("engine", serial)
         elif serial in tainted:
-            counts["served"] += 1
+            leave("served", serial)
         else:
             compare(serial, value, how)
     line: dict = {}
@@ -476,15 +480,18 @@ def test_the_bake_executes_the_stream_with_the_releases_private_values(pld_ir, e
             line.setdefault(id(r.bound), []).append(r)
     for rs in line.values():
         if len(rs) > 1:  # its base holds the last one's
-            counts["line, not its handle's only one"] += len(rs)
+            for r in rs:
+                leave("line, not its handle's only one", r.serial)
             continue
         got = _base_value(fn[rs[0].serial], rs[0].bound)
         if got is None:
-            counts["line, no number"] += 1
+            leave("line, no number", rs[0].serial)
         else:
             compare(rs[0].serial, got, "base after its line")
     assert not bad, "\n".join(bad)
-    assert sum(counts.values()) == len(trace.records), counts
+    assert counts["compared"] + sum(map(len, out.values())) == len(trace.records), (counts, out)
+    served = SERVED_CALLS.get(name.split(":")[0])
+    assert {why: sorted(v) for why, v in out.items()} == ({"served": list(served)} if served else {}), out
 
 
 def _release_last(name, call_index: int, play: float, path: tuple):
@@ -505,9 +512,12 @@ def _release_last(name, call_index: int, play: float, path: tuple):
 # Reads the bake serves whose bindings are not what the served frame shows, by case: reported to C3 as
 # findings (M1 serves nothing new; never fixed silently).
 FINDINGS: dict = {}
-# The cases whose bake serves engine reads (each then carries their bindings): a tracker an animation moves
-# (a leaf's samples and finish), one set at once (a body item), a group's rate mapped onto its member.
-SERVED = ("rate_inc", "zero edit", "group rate", "negative zero")
+# The cases whose bake serves engine reads (a tracker an animation moves: a leaf's samples and finish; one set
+# at once: a body item; a group's rate mapped onto its member), by the calls (their indices among the stream's
+# calls) that read t: each is served t's value once, bound once, and its private value is left out as served; no
+# other call reads, binds or is left out.
+SERVED_CALLS = {"rate_inc": range(0, 15), "zero edit": range(7, 16), "group rate": range(7, 15),
+                "negative zero": range(7, 15)}
 # Each served witness's tracker t as the scene writes it (x adds what it reads of t each call, from 0): its
 # base, its edit of no length, and its leaf's start, end and rate (the SDK's, the release's own); the
 # negative zero's read is the sign of t (`math.copysign(1.0, t)`), its value from the release's
@@ -569,9 +579,42 @@ def test_each_served_read_is_bound_to_the_releases_last_write(pld_ir, executed, 
                     bad.append(f"{b.text()}: names {v!r}, and the release read {read!r} (call {i})")
     assert not bad, "\n".join(bad)
     assert found == FINDINGS.get(name, []), "\n".join(found)
-    reads = sum(len(r.reads) for r in receipts.out)
-    bound = [b for r in receipts.out for b in r.bindings]
-    assert (reads > 0) == (name.split(":")[0] in SERVED) and (reads == 0 or len(bound) >= reads), (reads, len(bound))
+    _served_coverage(name, receipts, trace)
+
+
+def _served_coverage(name, receipts, trace):
+    """The calls that read t, each with its one read and its one binding of t (`SERVED_CALLS`); no
+    other call reads or binds."""
+    index = {rec.serial: i for i, rec in enumerate(trace.records)}
+    case = name.split(":")[0]
+    want = list(SERVED_CALLS.get(case, ()))
+    got = {index[r.serial]: r for r in receipts.out if r.reads or r.bindings}
+    assert sorted(got) == want, (sorted(got), want)
+    for i, r in got.items():
+        assert [(s.key, s.prop) for s in r.reads] == [("Tracker", "value")], (i, r.reads)
+        assert [(type(b.node).__name__, b.prop) for b in r.bindings] == [("Tracker", "value")], (i, r.bindings)
+        base = float(np.ravel(np.asarray(r.bindings[0].node.base("value"), dtype=float))[0])
+        assert _bits(base) == _bits(WITNESS[case]["base"]), (i, base)  # t, not the counter x
+
+
+def test_a_served_read_and_its_binding_left_off_a_receipt_fail_the_coverage(pld_ir, executed, monkeypatch):
+    """One step of a served witness whose read and binding the bake does not record: the pinned coverage
+    (`SERVED_CALLS`) names the call."""
+    name = next(n for n in _baked_names() if n.startswith("rate_inc"))
+    real = bake._Loop._in_step
+    seen = [0]
+
+    def in_step(self, r):
+        real(self, r)
+        if r is not None:
+            seen[0] += 1
+            if seen[0] == 3:  # its reads and bindings go nowhere
+                self.working.call_reads, self.working.call_bound = [], []
+
+    monkeypatch.setattr(bake._Loop, "_in_step", in_step)
+    _run_bake(name, next(v for n, _, v in CASES if n == name) or _make(name))
+    with pytest.raises(AssertionError, match=r"\[0, 1, 3, 4"):
+        _served_coverage(name, executed["receipts"], executed["trace"])
 
 
 # -- faults stop publication ------------------------------------------------------------------------
