@@ -287,7 +287,8 @@
   // whatever follows (Palladion Math's U+EB14, fonts/README-PalladionMath.txt, change 9)
   "not": define-sym("\u{EB14}"),
   cancel: define-cmd(1),
-  xcancel: define-cmd(1, handle: math.cancel),
+  // cancel.sty's \xcancel crosses its argument with two strokes
+  xcancel: define-cmd(1, handle: math.cancel.with(cross: true)),
   bcancel: define-cmd(1, handle: math.cancel.with(inverted: true)),
   sout: define-cmd(1, handle: math.cancel.with(angle: 90deg)),
   // LaTeX's math accents and \widehat, \widetilde: the emitter writes each as Typst's

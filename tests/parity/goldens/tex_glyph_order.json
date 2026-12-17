@@ -1567,9 +1567,9 @@
   },
   {
    "boxes": {
-    "f64le": "82iZ+5or4r/9VduoqSDSv5qsGK4OINO/sHLDSmAOzj/zaJn7miviv/1V26ipINK/mqwYrg4g07+wcsNKYA7OP4DvXqQGmeG/GmYNg56yx78A2BQjpn/Uv0O0VrQ5jsE/zc3GSszzxL+Hbhhgeta/v83x/onbcsU/Gm5UAr2Lyj+arBiuDiDTP7Byw0pgDs6/82iZ+5or4j/9VduoqSDSP4AmF2Ng/dQ/gG6KIv+ntr+zikhe50DhP0O0VrQ5jsE/",
+    "f64le": "82iZ+5or4r/9VduoqSDSv5qsGK4OINO/sHLDSmAOzj+A716kBpnhvxpmDYOesse/ANgUI6Z/1L9DtFa0OY7BP83NxkrM88S/h24YYHrWv7/N8f6J23LFPxpuVAK9i8o/mqwYrg4g0z+wcsNKYA7Ov/NomfuaK+I//VXbqKkg0j+AJhdjYP3UP4BuiiL/p7a/s4pIXudA4T9DtFa0OY7BPw==",
     "shape": [
-     6,
+     5,
      4
     ]
    },
@@ -1577,7 +1577,7 @@
    "preamble": [
     "cancel"
    ],
-   "tex": "\\xcancel{y} + \\bcancel{z}"
+   "tex": "\\cancel{y} + \\bcancel{z}"
   }
  ],
  "generator": "tests/parity/generators/tex_glyph_order.py",

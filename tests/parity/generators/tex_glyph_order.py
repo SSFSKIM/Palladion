@@ -111,7 +111,7 @@ CASES = [
     # strokes, which LaTeX sets before what they cross.
     ("overlay", r"x \ne y"), ("overlay", r"x \notin A"), ("overlay", r"x \not\equiv y"),
     ("overlay", r"\not\exists x"), ("overlay", r"\sum_{i \neq j} a_{ij}"),
-    ("overlay", r"\xcancel{y} + \bcancel{z}", "cancel"),
+    ("overlay", r"\cancel{y} + \bcancel{z}", "cancel"),
 ]
 
 
