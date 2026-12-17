@@ -713,10 +713,22 @@ class _Loop:
         """Whether an updater is attached anywhere in `obj`'s family now."""
         return any(self.ups.get(i) for i in self.sl.family(obj))
 
+    def born(self, leaf: _Leaf, kind: str, attribute: str) -> None:
+        """The birth of a copy of `leaf`'s whose family no updater rides: its `COPY` event, as Manim
+        makes it, with no receiver to call."""
+        from .schedule import CopyRef
+
+        self.animation(COPY, leaf, subject=CopyRef(leaf.item, leaf.member, kind, None), phase=attribute)
+
     def copy(self, leaf: _Leaf, obj, kind: str, attribute: str, path=()):
+        """A play's copy of `obj` (its family copied whole) and its members' that an updater rides,
+        each born where it is made (`COPY`); None where no updater rides the family, whose birth
+        (the whole family's, `born`) is still an event."""
         from .schedule import CopyRef
 
         if not self.carries(obj):
+            if not path:
+                self.born(leaf, kind, attribute)
             return None
         name = LC.manim_name(leaf.item)
         own = path[leaf.strip:]
@@ -729,10 +741,13 @@ class _Loop:
 
     def recopy(self, leaf: _Leaf, cp: _Copy | None, kind: str, attribute: str, path=()):
         """A copy of a copy (Manim's `target_copy`, `target_mobject.copy()`): the same updaters and
-        suspended flags, bound as the new copy."""
+        suspended flags, bound as the new copy; None, born all the same (`born`), where no updater
+        rides the copied one."""
         from .schedule import CopyRef
 
         if cp is None:
+            if not path:
+                self.born(leaf, kind, attribute)
             return None
         role = f"{LC.manim_name(leaf.item)}.{attribute}" + (" member" if path else "")
         kids = [self.recopy(leaf, k, kind, attribute, path + k.bound.path[len(path):len(path) + 1])
@@ -837,11 +852,13 @@ class _Loop:
             return
         # born in the order the release's `begin` makes them (`live_copies`' table: a transform's target and
         # its copy, a write's outline, a fade-transform's ending copy, then `Animation.begin`'s starting
-        # copy), whatever order its `update_mobjects` later calls them in (the table's); a "given" copy is
-        # the author's target, which carries no updater (`build`)
-        made_at_begin = [c for c in a.row.copies if c[2] == "begin"]
+        # copy), whatever order its `update_mobjects` later calls them in (the table's); a "given" target
+        # is the author's, which carries no updater (`build`), and the copy begin makes of it is born so
+        made_at_begin = [c for c in a.row.copies if c[2] == "begin" or c[1:] == ("target_copy", "given")]
         for attribute, kind, made in sorted(made_at_begin, key=lambda c: c[0] == "starting_mobject"):
-            if kind == "target_copy" and "target_mobject" in a.copies:  # Manim's `target_mobject.copy()`
+            if made == "given":
+                self.born(a, kind, attribute)
+            elif kind == "target_copy" and "target_mobject" in a.copies:  # Manim's `target_mobject.copy()`
                 a.copies[attribute] = self.recopy(a, a.copies["target_mobject"], kind, attribute)
             else:
                 a.copies[attribute] = self.copy(a, a.subject, kind, attribute)
