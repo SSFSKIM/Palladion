@@ -196,6 +196,52 @@ def test_missing_snapshot_names_a_setup_that_builds(name, make):
     assert s.to_wire()
 
 
+@pytest.mark.parametrize("kind", ["MoveToTarget", "Restore"])
+def test_play_form_snapshot_uses_the_played_pose_on_the_original_handle(kind, pld_ir, tmp_path):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    s = P.Scene(fps=10)
+    a = P.Square()
+    s.add(a)
+    s.play(a.animate.shift(2 * P.RIGHT))
+    np.testing.assert_allclose(a.copy().get_center(), 2 * P.RIGHT)
+    np.testing.assert_allclose(a.base.get_center(), P.ORIGIN)
+    np.testing.assert_allclose(a.base.copy().get_center(), P.ORIGIN)
+    if kind == "MoveToTarget":
+        pose = a.generate_target()
+        assert pose is a.target
+        pose.shift(P.RIGHT)
+        start, x0, x1 = 10, 2, 3
+    else:
+        assert a.save_state() is a
+        pose = a.saved_state
+        s.play(a.animate.shift(P.RIGHT))
+        start, x0, x1 = 20, 3, 2
+    np.testing.assert_allclose(pose.get_center(), x1 * P.RIGHT)
+    s.play(getattr(P, kind)(a, key="play", rate_func=P.linear))
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        pose.shift(P.UP)
+    s.wait(0.2)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    for offset, x in ((0, x0), (5, 2.5), (10, x1)):
+        points = ev.points("play.morph", start + offset)
+        np.testing.assert_allclose(points[:, 0].mean(), x, atol=golden.TOL)
+
+
+@pytest.mark.parametrize("method", ["copy", "generate_target", "save_state"])
+def test_play_form_does_not_snapshot_the_base_when_the_played_pose_is_unknown(method):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    s = P.Scene(fps=10)
+    a, b = P.Square(), P.Circle()
+    s.add(a, b)
+    s.play(a.animate.shift(P.RIGHT), b.animate.shift(P.LEFT))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        getattr(a, method)()
+    np.testing.assert_allclose(a.base.copy().get_center(), P.ORIGIN)
+    assert s.to_wire()
+
+
 def test_the_public_transform_holds_the_result_for_a_later_fade():
     a = P.Circle()
     scene = P.Scene(fps=10)
