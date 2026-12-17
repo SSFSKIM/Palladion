@@ -22,7 +22,9 @@ for the same reuse:
 * [Camera transport](camera.md) — carry already-composited colour
   jumps through affine x motion, not pixels or retained drawing masks.
   Exact on a fixed sample-row grid, expensive to compile. Integer
-  scroll is a stronger special case.
+  scroll is a stronger special case. [Stable visibility packets](atlas.md)
+  handle new vertical phases with fewer cold sort comparisons and
+  blends on both captures. A one-grid-unit move can change every tile.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;

@@ -168,8 +168,9 @@ Math has little occlusion to amortize, the required dense scan dwarfs
 its interval count, and many unrelated shots won't keep the same
 vertical grid. The affine result isolates a real warm saving on dense
 art, not a recommendation to replace dirty rectangles generally.
-The key unresolved restriction is fixed sample y: a fractional vertical
-pan can change which edges exist and which order they have.
+The restriction is fixed sample y: a fractional vertical pan can
+change which edges exist and which order they have. The subsequent
+[stable packet study](atlas.md) handles this on an integer grid.
 
 ## Output
 
