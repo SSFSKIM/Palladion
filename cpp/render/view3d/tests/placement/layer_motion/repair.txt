@@ -1,0 +1,6 @@
+x=8 exposureGap=0.65625 peakPose=0 records=96
+x=0 exposureGap=0.875 peakPose=0 records=48
+f=17 rays=4032 prep=32 boxes=46098 projects=10921 overlaps=20660 flagged=542 need=13 lost=0 missedBase=0 replayTests=22767 fullTests=143567
+f=51 rays=4032 prep=32 boxes=47882 projects=10956 overlaps=21226 flagged=391 need=0 lost=0 missedBase=0 replayTests=15398 fullTests=126062
+f=31 rays=4032 prep=32 boxes=49758 projects=12792 overlaps=25162 flagged=233 need=7 lost=0 missedBase=0 replayTests=9244 fullTests=139067
+f=83 rays=4032 prep=32 boxes=49630 projects=11410 overlaps=22393 flagged=252 need=0 lost=0 missedBase=0 replayTests=20834 fullTests=150473

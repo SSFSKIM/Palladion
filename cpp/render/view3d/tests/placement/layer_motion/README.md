@@ -97,6 +97,40 @@ It is an oracle, not a new velocity proposal.
   lookups for free. A practical rejection or repair method must
   discover the difficult sites without this oracle and charge its cost.
 
+## Can we flag missing sources without destination hits?
+
+[Guard](repair.h), [results](repair.txt) at 66503ceb8. Focus on the
+k=0 source-availability question, **not** front-vector error. Before
+any destination ray intersection, use only the ray, draw transforms
+and object-space root boxes. Intersect the ray with each draw box.
+Treat any potential non-floor opaque destination as uncertain (it
+could have been back-facing). For each remaining segment, project
+both endpoints into the opening pose of that draw. With positive
+clip w the two projections bound all intermediate projected positions
+and depths. Retry on possible clipping, viewport exit or screen overlap
+with an opening opaque box that might be nearer. The frozen static
+floor is special: the eye and a point strictly above it cannot be
+separated by that plane. Treat uncertain floor crossings conservatively.
+This assumes the supplied one-sided horizontal, non-overlapping floor,
+not a general inference about planar meshes.
+
+The guard marked 1,418 of 16,128 rays, including all 20 rays with
+a missing source (28 contributions). **1,398 unnecessary retries.**
+Even f51 and f83 with no misses marked 391 and 252 rays. Four cold
+sets of 32 opaque box-corner projections, then 193,368 ray/box tests,
+46,079 endpoint projections and 89,441 overlap checks. Direct replay
+on marked rays would need 68,243 of the 559,169 target triangle tests.
+The experiment evaluated all destinations and exact source queries to
+audit the decision. No misses here is finite evidence only. Root boxes
+were already resident in the reference; building the full mesh index
+just to supply them would be inappropriate.
+
+The guard does **not** reconstruct unmarked samples. It only indicates
+when an ideal continuous layer source might lack a hit. Correspondence,
+destination order, visibility weights and filtered access remain costs
+of the oracle above. Do not interpret the reduced retry count as an
+end-to-end performance result or as approval to warp flattened pixels.
+
 Reproduce on the admitted CPU lane from the checkout root using
 `bash cpp/render/view3d/tests/placement/layer_motion/run.sh build`
-then the same command with `check` and `suite` separately.
+then the same command with `check`, `suite` and `repair` separately.
