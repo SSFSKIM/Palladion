@@ -442,7 +442,7 @@ void equal(const Image& a,const Image& b,int w,int h) {
 pdl::DisplayList fixture(int kind) {
   pdl::DisplayList d{};
   d.width=kind?384:47; d.height=kind?216:35;
-  d.frame_count=d.n_groups=1; d.groups.push_back({});
+  d.frame_count=d.n_groups=1; d.groups.push_back({pdl::Affine{},1.f});
   d.background[0]=9; d.background[1]=15; d.background[2]=37; d.background[3]=255;
   pdl::Paint p{}; p.rgba[0]=230; p.rgba[1]=140; p.rgba[2]=43; p.rgba[3]=210;
   d.paints.push_back(p);
@@ -476,11 +476,14 @@ pdl::DisplayList fixture(int kind) {
       for(float y:{0.f,105.f,215.f}) for(float x:{.25f,200.5f,383.f}) draw(x,y,1,1);
     } else if(kind==2) {
       for(int y=0;y<216;y+=5) for(int x=0;x<384;x+=5) draw(x+.25f,y+.25f,.5f,.5f);
-    } else {
+    } else if(kind==3) {
       // A single path with two islands and a nearly canvas-sized bound.
       U a=rect(2,1,2,2); rect(381,214,2,2);
       d.paths[a].point_count*=2; d.paths[a].verb_count*=2;
       pdl::Node n{}; n.path=a; n.opacity=1; d.nodes.push_back(n);
+    } else {
+      // Disconnected subpixel islands touch every column; support cannot help.
+      for(int x=0;x<384;++x) draw(x+.25f,0,.5f,216);
     }
     pop();
   }
@@ -489,11 +492,18 @@ pdl::DisplayList fixture(int kind) {
 void compare(const char* label,const pdl::DisplayList& dl,int f,bool synthetic,bool tiny=false) {
   cout<<"case "<<label<<" pose "<<f<<'\n';
   auto control=Execute(dl,f,Rect).run("rect");
+  Pixel bg=bit_cast<Pixel>(premul8(dl.background));
+  assert(any_of(control[0].values.begin(),control[0].values.end(),[&](Pixel p){return p!=bg;}));
+  assert(any_of(control[1].values.begin(),control[1].values.end(),[](Pixel p){return p[3]>0;}));
   if(tiny) {
     auto expected=oracle(dl,Scene(dl),0);
     assert(expected.size()==control[0].values.size());
     assert(memcmp(expected.data(),control[0].values.data(),expected.size()*sizeof(Pixel))==0);
     assert(control[0].values.back()==bit_cast<Pixel>(premul8(dl.background)));
+    assert(control[2].values.size()>0 && control[3].values.empty());
+    // Outside the direct fill, inside the blurred clipped halo; then
+    // outside even the clip, inside the translated parent shadow.
+    assert(expected[2*47+6]!=bg && expected[9*47]!=bg);
   }
   for(auto mode:{Canvas,Boxes,Hull,Span}) {
     if(!synthetic && mode==Canvas) continue;
@@ -515,6 +525,7 @@ int main(int argc,char** argv) {
   compare("islands",fixture(1),0,true);
   compare("crowded",fixture(2),0,true);
   compare("compound",fixture(3),0,true);
+  compare("slits",fixture(4),0,true);
   auto d=pdl::load(argv[2]);
   compare("original",d,51,false);
 }
