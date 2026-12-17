@@ -16,7 +16,8 @@ struct PQLag {
     AVIOContext *io;
     AVCodecContext *encoder;
     AVFrame *frame;
-    AVPacket *phase[6];
+    int depth, back, origin[24];
+    AVPacket *phase[24];
     PQBank *bank;
     PQLagTotals totals;
 };
@@ -48,16 +49,23 @@ void pq_lag_drop(PQLag *j) {
     pq_bank_drop(j->bank);
     avcodec_free_context(&j->encoder);
     av_frame_free(&j->frame);
-    for (int i = 0; i < 6; ++i) av_packet_free(&j->phase[i]);
+    for (int i = 0; i < j->depth*6; ++i) av_packet_free(&j->phase[i]);
     free(j);
 }
 
 int pq_lag_new(PQLag **out, const char *path, int grid, int rgb, int capacity, int positions) {
+    return pq_lag_new_depth(out,path,grid,rgb,capacity,positions,1);
+}
+
+int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capacity,
+                     int positions, int depth) {
     LAG_NEED(out);
     PQLag *j = *out = calloc(1,sizeof(*j));
     LAG_NEED(j);
     j->fd = -1;
     j->blocked = 1;
+    LAG_NEED(depth >= 1 && depth <= 4);
+    j->depth = depth;
     LAG_NEED(path && !pq_bank_new(&j->bank,grid,rgb,capacity,positions));
     j->positions = positions;
     j->rgb = rgb;
@@ -87,7 +95,10 @@ int pq_lag_new(PQLag **out, const char *path, int grid, int rgb, int capacity, i
     LAG_NEED(!av_opt_set_int(c->priv_data,"slicecrc",1,0));
     LAG_NEED(!avcodec_open2(c,codec,NULL));
     LAG_NEED(!av_frame_get_buffer(f,32));
-    for (int i = 0; i < 6; ++i) LAG_NEED((j->phase[i] = av_packet_alloc()) != NULL);
+    for (int i = 0; i < depth*6; ++i) {
+        j->origin[i] = -1;
+        LAG_NEED((j->phase[i] = av_packet_alloc()) != NULL);
+    }
     j->fd = open(path,O_WRONLY|O_CREAT|O_EXCL,0600);
     LAG_NEED(j->fd >= 0);
     LAG_NEED(!avformat_alloc_output_context2(&j->mux,NULL,"matroska",NULL));
@@ -146,18 +157,29 @@ static int lag_dense(PQLag *j, AVPacket *p, const uint8_t *input) {
 int pq_lag_packet(PQLag *j, int position, int mode, int active,
                   const uint32_t *ids, const uint32_t *source, int cells,
                   const uint8_t *input, int bytes, PQLagRow *row) {
+    return pq_lag_packet_from(j,position,mode,mode == PQ_LAG_FULL ? 0 : 1,
+                              active,ids,source,cells,input,bytes,row);
+}
+
+int pq_lag_packet_from(PQLag *j, int position, int mode, int back, int active,
+                       const uint32_t *ids, const uint32_t *source, int cells,
+                       const uint8_t *input, int bytes, PQLagRow *row) {
     LAG_NEED(j && !j->blocked);
     j->blocked = 1;
     LAG_NEED(row && position == j->next && position < j->positions);
     LAG_NEED(mode >= PQ_LAG_FULL && mode <= PQ_LAG_CLEAN);
-    LAG_NEED(position >= 6 || mode == PQ_LAG_FULL);
+    LAG_NEED(mode == PQ_LAG_FULL ? !back : back >= 1 && back <= j->depth && back <= position/6);
     if (position%6 == 0) {
         j->mode = mode;
+        j->back = back;
         if (mode != PQ_LAG_SPARSE) LAG_NEED(!pq_bank_skip_part(j->bank,position));
     }
-    LAG_NEED(mode == j->mode);
+    LAG_NEED(mode == j->mode && back == j->back);
     *row = (PQLagRow){.position=position,.mode=mode,.readback_bytes=bytes};
-    AVPacket *p = j->phase[position%6];
+    int capacity = 6*j->depth, target = position%capacity;
+    int from = position-6*back;
+    AVPacket *p = j->phase[target], *old = j->phase[from%capacity];
+    if (back) LAG_NEED(j->origin[from%capacity] == from && old->data);
     if (mode == PQ_LAG_FULL) {
         LAG_NEED(!active && !cells && input && bytes == (j->rgb ? 8294400 : 3110400));
         int rc = lag_dense(j,p,input);
@@ -165,9 +187,9 @@ int pq_lag_packet(PQLag *j, int position, int mode, int active,
         row->dense_packets = 1;
         row->replaced = p->size;
     } else if (mode == PQ_LAG_SPARSE) {
-        LAG_NEED(p->data && active > 0);
+        LAG_NEED(active > 0);
         const uint8_t *payload = NULL;
-        int rc = pq_bank_packet(j->bank,position,p->data,p->size,active,ids,source,
+        int rc = pq_bank_packet(j->bank,position,old->data,old->size,active,ids,source,
                                 cells,input,bytes,&payload,&row->bank);
         if (rc) return rc;
         row->copied = row->bank.copied;
@@ -177,16 +199,27 @@ int pq_lag_packet(PQLag *j, int position, int mode, int active,
         memcpy(p->data,payload,p->size);
         p->flags = position%6 ? 0 : AV_PKT_FLAG_KEY;
     } else {
-        LAG_NEED(!bytes && !cells && !active && p->data);
+        LAG_NEED(!bytes && !cells && !active);
+        // Share only compressed storage, not mutable timestamps. With
+        // back==depth the slot already contains exactly this payload.
+        if (old != p) {
+            av_packet_unref(p);
+            LAG_NEED(!av_packet_ref(p,old));
+        }
         row->copied = p->size;
     }
     LAG_NEED(!!(p->flags & AV_PKT_FLAG_KEY) == (position%6 == 0));
     p->pts = p->dts = (1000LL*position+15)/30;
     p->duration = 33;
     LAG_NEED(!av_write_frame(j->mux,p));
-    for (int i = 0; i < 6; ++i) {
+    j->origin[target] = position;
+    for (int i = 0; i < capacity; ++i) {
         row->ring_bytes += j->phase[i]->size;
-        if (j->phase[i]->buf) row->ring_buffer_bytes += j->phase[i]->buf->size;
+        AVBufferRef *ref = j->phase[i]->buf;
+        if (!ref) continue;
+        int k = 0;
+        while (k < i && (!j->phase[k]->buf || j->phase[k]->buf->buffer != ref->buffer)) ++k;
+        if (k == i) row->ring_buffer_bytes += ref->size;
     }
     if (row->ring_bytes > j->totals.ring_peak) j->totals.ring_peak = row->ring_bytes;
     if (row->ring_buffer_bytes > j->totals.ring_buffer_peak)
