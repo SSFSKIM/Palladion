@@ -179,7 +179,8 @@ void clipped(const Source& s,const Block& block,const Block& parent,const vector
     Ink ink=s.inks[first.paint];
     assert(!parent.direct.size() && parent.children==1 && parent.layer.path==~0u);
     assert(first.alpha==1 && ink.kind==2 && ink.n>0 && ink.spread==0);
-    assert(ink.misc[0]==c.x && ink.misc[1]==c.y && ink.misc[2]==267 && ink.misc[5]==0);
+    // The pad gradient has radius gr, independent of its gr+2 backing geometry.
+    assert(ink.misc[0]==c.x && ink.misc[1]==c.y && ink.misc[2]==265 && ink.misc[5]==0);
     assert(ink.misc[6]==1 && ink.misc[9]==1 && !ink.misc[7] && !ink.misc[8] && !ink.misc[10] && !ink.misc[11]);
     assert(hypot(ink.misc[3]-c.x,ink.misc[4]-c.y)<ink.misc[2]);
     for(U i=0;i<ink.n;++i) assert((s.stops.at(ink.s+i).rgba>>24)==255);
