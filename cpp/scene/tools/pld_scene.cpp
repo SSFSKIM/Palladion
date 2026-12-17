@@ -432,6 +432,11 @@ int cost(const Args& a) {
   std::uint64_t described = 0, n1_refused = 0, steps_run = 0, records_made = 0, maps_kept = 0;
   double n1_ms = 0;     // over the frames N1 describes
   double first_ms = 0;  // the worker's first frame described: its scene copies and every varying record
+  // M3d: the first frame's counters (what its steps ran, wrote and took from the step before), and the same over
+  // the frames after it, each a delta over a described frame of the measured range.
+  std::uint64_t first_steps = 0, first_made = 0, first_adopted = 0, first_again = 0, first_copies = 0;
+  std::uint64_t adopted_after = 0, again_after = 0;
+  std::size_t first_state = 0;
   std::int64_t first_described = -1;  // that frame's index
   std::uint64_t overlay_ns = 0, hash_ns = 0, overlay_steps = 0, draws = 0;  // after the first frame
   std::uint64_t groups_hashed = 0, groups_all = 0;
@@ -511,8 +516,16 @@ int cost(const Args& a) {
     if (described++ == 0) {
       first_ms = dt;
       first_described = f;
+      first_steps = after.steps_run - before.steps_run;
+      first_made = after.records_made - before.records_made;
+      first_adopted = after.records_adopted - before.records_adopted;
+      first_again = after.frames_written_again - before.frames_written_again;
+      first_copies = after.scene_copies - before.scene_copies;
+      first_state = w.state_bytes();
       return;
     }
+    adopted_after += after.records_adopted - before.records_adopted;
+    again_after += after.frames_written_again - before.frames_written_again;
     switch_after.stretches_certified += after.stretches_certified - before.stretches_certified;
     switch_after.stretches_tested += after.stretches_tested - before.stretches_tested;
     switch_after.node_bound_tests += after.node_bound_tests - before.node_bound_tests;
@@ -763,19 +776,21 @@ int cost(const Args& a) {
   }
   {
     // The worker's state by what holds it, after the last frame (Worker::state_parts), with each
-    // part per owned node (per shutter-step scene), per kept record, or per draw a step's list holds.
+    // part per owned node (of the one scene), per draw slot per kept step, per kept record, or per
+    // draw a step's list holds.
     const scene::Worker::StateParts p = w.state_parts();
     const double per_node = p.owned_nodes && p.step_scenes ? 1.0 / double(p.owned_nodes * p.step_scenes) : 0.0;
+    const double per_slot = p.draw_slots && p.kept_steps ? 1.0 / double(p.draw_slots * p.kept_steps) : 0.0;
     const double per_record = p.kept_records ? 1.0 / double(p.kept_records) : 0.0;
-    const double listed = overlay_steps ? double(draws) / double(overlay_steps) * double(p.step_scenes) : 0.0;
+    const double listed = overlay_steps ? double(draws) / double(overlay_steps) * double(p.kept_steps) : 0.0;
     std::printf("{\"n1_worker_state_parts\": {\"bytes\": {\"fixed\": %zu, \"nodes\": %zu, \"node_paths\": %zu, "
                 "\"slots\": %zu, \"records\": %zu, \"record_paths\": %zu, \"lists\": %zu}, \"step_scenes\": %zu, "
-                "\"owned_nodes\": %zu, \"draw_slots\": %zu, \"kept_records\": %zu, "
-                "\"per_owned_node_per_step\": {\"nodes\": %.1f, \"node_paths\": %.1f, \"slots\": %.1f}, "
+                "\"kept_steps\": %zu, \"owned_nodes\": %zu, \"draw_slots\": %zu, \"kept_records\": %zu, "
+                "\"per_owned_node\": {\"nodes\": %.1f, \"node_paths\": %.1f}, \"slots_per_draw_slot_per_step\": %.1f, "
                 "\"per_kept_record\": {\"records\": %.1f, \"record_paths\": %.1f}, \"lists_per_listed_draw\": %.1f}}\n",
-                p.fixed, p.nodes, p.node_paths, p.slots, p.records, p.record_paths, p.lists, p.step_scenes, p.owned_nodes,
-                p.draw_slots, p.kept_records, double(p.nodes) * per_node, double(p.node_paths) * per_node,
-                double(p.slots) * per_node, double(p.records) * per_record, double(p.record_paths) * per_record,
+                p.fixed, p.nodes, p.node_paths, p.slots, p.records, p.record_paths, p.lists, p.step_scenes, p.kept_steps,
+                p.owned_nodes, p.draw_slots, p.kept_records, double(p.nodes) * per_node, double(p.node_paths) * per_node,
+                double(p.slots) * per_slot, double(p.records) * per_record, double(p.record_paths) * per_record,
                 listed ? double(p.lists) / listed : 0.0);
   }
   {
@@ -796,6 +811,15 @@ int cost(const Args& a) {
   // worker holds and makes at its start once the shared records exist): the frame the describing
   // worker first described, so the two first frames are the same frame. No timing where there is
   // no such frame, or where the second worker refuses it.
+  {
+    std::printf("{\"n1_first_frame_counts\": {\"steps_run\": %llu, \"records_made\": %llu, \"records_adopted\": %llu, "
+                "\"frames_written_again\": %llu, \"scene_copies\": %llu, \"state_bytes\": %zu}, "
+                "\"n1_after_first_counts\": {\"records_adopted\": %llu, \"frames_written_again\": %llu}}\n",
+                static_cast<unsigned long long>(first_steps), static_cast<unsigned long long>(first_made),
+                static_cast<unsigned long long>(first_adopted), static_cast<unsigned long long>(first_again),
+                static_cast<unsigned long long>(first_copies), first_state,
+                static_cast<unsigned long long>(adopted_after), static_cast<unsigned long long>(again_after));
+  }
   if (described == 0) {
     std::printf("{\"n1_second_worker_first_frame\": null}\n");
   } else {

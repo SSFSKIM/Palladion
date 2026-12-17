@@ -47,7 +47,8 @@ inset | general | C2+C4 | view | zooming scenes and camera-image mobjects are bo
 images | same | C2 | same name | image layer controls | set_resampling_algorithm get_pixel_array pixel_array get_image_from_file color_using_background_image
 linear | same | C3 | same name | the vocabulary of `VectorScene` and `LinearTransformationScene`, on a plane node (see scenes) | add_plane add_vector get_vector get_basis_vectors get_basis_vector_labels vector_to_coords write_vector_coordinates add_transformable_mobject add_background_mobject apply_matrix apply_inverse apply_function apply_complex_function get_unit_square get_ghost_vectors get_piece_movement scale_func
 show | excluded | - | - | `Mobject.show` opens a still of one object in a viewer from a notebook; it puts nothing in a video | show
-raster | excluded | - | - | internals of the Cairo rasteriser and its pixel buffers, which Palladion's renderer replaces: they draw nothing an author addresses | capture_mobjects display get_image get_cairo_context get_coords_of_all_pixels get_fill_rgbas get_stroke_rgbas modified_rgbas transform_points_pre_display reset renderer pixel_height pixel_width frame_rate
+raster | excluded | - | - | internals of the Cairo rasteriser and its pixel buffers, which Palladion's renderer replaces: they draw nothing an author addresses | capture_mobjects display get_image get_cairo_context get_coords_of_all_pixels get_fill_rgbas get_stroke_rgbas modified_rgbas transform_points_pre_display reset pixel_height pixel_width frame_rate
+renderer | general | C3 | timeline | Manim's renderer, which Palladion's replaces; what a script reads of it is `renderer.time`, the time the plays and waits so far take on Manim's frame clock | renderer
 
 ## animate
 # the methods called on a `.animate` builder: each is a tween to the state the method describes
