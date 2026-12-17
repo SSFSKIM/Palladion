@@ -200,3 +200,51 @@ steps but only 1.19 at 64. The 8,191 grid uses the event algorithm,
 not a second fresh check; even the 2,048/8,191 comparison changes
 190/288 packed values on the thin track. No convergence claim for
 arbitrary exposure or motion.
+
+## Tilt: split a path by the time it is present
+
+**Integrate the time support of a path, not the path seen at the
+midpoint.** The parallel equivalence does not survive the tilt foil.
+A different property does. With fixed normal planes and camera direction
+inside an exposure, the Fresnel split and reflected/refracted directions
+of a given path do not depend on camera translation. Its intersection
+with the next plane is affine in time. Use a beam consisting of that
+path's position, derivative, direction and still-live time interval.
+Clip against the wall and split at every crossing of a moving marking
+or source edge. On each resulting interval either add the terminal
+contribution times length or recurse for both continuations. No previous
+frame or averaging across blocked samples.
+
+[Beam source](beam.h), [results](beam.txt) at 2e37c766d. Jobs `build`,
+`frozen` (reduce camera motion to 1%, fails with a 16.64 linear error),
+`beam`. Five positions 0,1,5,11,16 and sites 0,6,10,15. Animated
+unequal gaps and shifted marking, middle plate slope .006+.004 sin(.33f).
+Two source widths as in the translating parallel study. Full beam
+compared to an independent world Snell traversal at 509 midpoints:
+reconstruct from terminal interval events with a difference array only
+in the audit. Worst linear RGB RMS difference at any of the **20,360**
+points was 1.42e−13. This checks piecewise values, not every possible
+topology event. No bit agreement implied under different arithmetic.
+
+| 20 exposures per track, packed RMS / peak | Broad | Thin |
+|---|---:|---:|
+| 509 full vs 8191 cutoff | .289 / 1 | .428 / .816 |
+| Full beam vs 8191 cutoff | 0 / 0 | .224 / .577 |
+| Cutoff beam vs full beam | 0 / 0 | 0 / 0 |
+| 8 cutoff vs full beam | 24.26 / 76.70 | 64.05 / 124.52 |
+| 64 cutoff vs full beam | 1.97 / 6.06 | 13.49 / 42.62 |
+
+Full beam: 133,918 recursive calls and 73,002 boundary tests per track;
+peak depth 24, one case alone accounted for 46,807 visits. A cumulative
+throughput cutoff of 1e−7 brought this to 24,732 calls (peak 4,233);
+8 and 64 uniform steps with the same cutoff took 123,720 and 986,526
+calls. The cutoff changes linear results (.00000032/.00000013 RMS).
+Charge the omitted weight times the largest emitted channel as an
+absolute linear bound under this convex transport model. Maximum
+omitted weight .00001423 (the resulting bound is loose). The code checks
+the observed RMS against that bound. The printed selected-step delta
+is across selected, not necessarily adjacent, frames. The high-rate
+point check still uses a cutoff; it is not a better oracle by definition.
+This is a continuous integral for the model, **not** the enumerated
+shutter of the renderer. A rotating camera during exposure breaks
+the constant-direction assumption.
