@@ -253,6 +253,9 @@ void pose(int width,double frame,Counts& w,Waves& wave,Routes& routes){
                     U colour=f*2654435761u;
                     Node r{float(z(x*unit+128,y*unit+128)),sx,sy,id,
                         colour&0x007f007fu,(128u<<16)|((colour>>9)&127u),mask};
+#ifdef RELIGHT_ORDER
+                    p.list.push_back(r); // d8f20726a: every mesh is translucent
+#else
                     for(int s=0;s<4;s++)if(mask&(1u<<s)){
                         auto& o=p.back[s];
                         auto depth=r.at(s);
@@ -264,6 +267,7 @@ void pose(int width,double frame,Counts& w,Waves& wave,Routes& routes){
                         if(mask==15 && r.mask && r.mask!=15)p.depthSplit=true;
                         if(r.mask)p.list.push_back(r);
                     }
+#endif
                 }
             }
         }
