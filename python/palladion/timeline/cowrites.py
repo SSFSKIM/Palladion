@@ -275,22 +275,28 @@ def warn_composed(compiler):
     """One warning per play, even when the shared family has many members: the flat and
     grouped forms here, then two overlapping writers one of which is nested, where the later
     listed rewrites its whole object (`Compiler._nested_cowrites`)."""
-    writes = _writes(compiler)
+    # The nested form first: its message names the pair and the rewrite that builds; a play it
+    # names is not warned again in the flat form's words (once a play, the root play and the
+    # item it plays counted as one).
     warned = set()
+    for play, message in compiler._nested_cowrites():
+        _warn(play, message)
+        warned |= {id(play), id(played(play))}
+    writes = _writes(compiler)
     for play in compiler.items:
         if not isinstance(play, (Parallel, AnimationGroup)):
             continue
         if play._at is None and isinstance(compiler.places[id(play)].parent, (Parallel, AnimationGroup)):
             continue  # part of a larger play, checked there
+        if id(play) in warned or id(played(play)) in warned:
+            continue
         leaves = list(_leaves(play))
         if len(leaves) < 2:
             continue
         message = _difference(play, leaves, compiler, writes)
         if message:
             _warn(play, message)
-            warned.add(id(play))
-    for play, message in compiler._nested_cowrites(frozenset(warned)):
-        _warn(play, message)
+            warned |= {id(play), id(played(play))}
 
 
 def _warn(play, message: str) -> None:

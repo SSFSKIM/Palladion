@@ -1287,6 +1287,8 @@ class Compiler(PresenceMixin):
             pairs = sorted({(min(j, k), max(j, k)) for k, w in enumerate(us) for n in w["fp"].values()
                             for j in reach.get(id(n), ()) if j != k})
             whole = self._whole_object_writers()
+            from .cowrites import _covered, _writes
+            writes = _writes(self)
             for i, j in pairs:
                 u, w = us[i], us[j]  # `w` the later-listed: Manim interpolates a play's animations in order
                 if not (u["chain"] or w["chain"]):
@@ -1300,6 +1302,11 @@ class Compiler(PresenceMixin):
                 if a is not None and b is not None:
                     if min(a[1], b[1]) <= max(a[0], b[0]):
                         continue
+                    later = {id(n) for n in w["fp"].values()}
+                    if (b[0] <= a[0] and a[1] <= b[1]
+                            and all(id(n) in later and _covered(u["x"], w["x"], n, writes)
+                                    for n in u["fp"].values())):
+                        continue  # the later owns all the earlier's keys from an unchanged start: Manim's frames
                 elif self._before(u["x"], w["x"]) or self._before(w["x"], u["x"]):
                     continue
                 found.append((played(child), self._nested_cowrite_text(child, u, w, hit, a, b)))
