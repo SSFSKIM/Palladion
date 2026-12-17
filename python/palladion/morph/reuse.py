@@ -914,16 +914,29 @@ def _listed_error(compiler, r, h, why: _Why | None, entry: str | None):
     S, T, R = _handle(s), _handle(t), _item(r)
     if entry is None:
         stop = getattr(compiler.on_lists(h).stop, "fact", None) if compiler.__dict__.get("_declaration_begun") else None
-        how = (f"the scene-list model stops first ({stop})" if stop else
-               "the scene-list model runs only with the build's solve (set PALLADION_PLD_IR to a pld-ir)")
-        put = (f"{S} is put on Manim's lists on its own" if h is s else
-               f"{_used(s, h)} is put on Manim's lists apart from {S}")
-        return DiagnosticError(CODE, f"{R} replaces {S} with {T}, and {put} before then. "
-                               f"This build cannot tell whether it is still on them after that "
-                               f"play: {how}. {_manim(r)} {_NO_FORM}", *r.site)
+        at = _stop_point(compiler, stop) if stop else None
+        holds = "This build cannot follow which objects Manim's scene holds"
+        follow = (f"{holds} past {_item(at)}" if at is not None else f"{holds} through that play" if stop else
+                  f"{holds} without the build's solve (set PALLADION_PLD_IR to a pld-ir)")
+        put = (f"{S} is added to Manim's scene on its own" if h is s else
+               f"{_used(s, h)} is added to Manim's scene apart from {S}")
+        return DiagnosticError(CODE, f"{R} replaces {S} with {T}, and {put} before then. {follow}, so it cannot tell "
+                               f"whether it is still in the scene after that play. {_manim(r)} {_NO_FORM}", *r.site)
     return DiagnosticError(CODE, f"{R} replaces {S} with {T}, and {_used(s, h)} is still drawn after that play, "
                            f"{entry}: Manim's clean-up swaps {S} alone for {T}. {_manim(r)}{_cannot(why)} {_NO_FORM}",
                            *r.site)
+
+
+def _stop_point(compiler, fact: str):
+    """The timeline item at the site a scene-list model stop's clause names last (`path:line`,
+    the site its stop is at), else None."""
+    import re
+
+    found = re.findall(r"([^\s(),]+):(\d+)", fact)
+    if not found:
+        return None
+    path, line = found[-1][0], int(found[-1][1])
+    return next((x for x in compiler.items if (getattr(x, "site", None) or (None, None))[:2] == (path, line)), None)
 
 
 def _read_error(compiler, r, h, node, read, x, why: _Why | None):

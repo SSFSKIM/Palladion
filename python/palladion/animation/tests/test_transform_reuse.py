@@ -964,7 +964,7 @@ def test_a_wait_stretched_past_the_play_is_a_frame_after_its_clean_up() -> None:
                                 Hold().until(until))
         if refused:
             e = str(_refused(s))  # the listing refused: still drawn, or the model cannot say whether it is
-            assert re.search(r"is still drawn after that play|is put on Manim's lists apart from", e), e
+            assert re.search(r"is still drawn after that play|is added to Manim's scene apart from", e), e
         else:
             s.to_wire()
 
