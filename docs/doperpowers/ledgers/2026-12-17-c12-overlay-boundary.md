@@ -1,0 +1,145 @@
+# One red bit can change green: the shutter boundary, not colour leakage
+
+**Do not substitute an early mean, a colour tolerance, or per-step tone
+mapping for the current resolve.** The first two can move a run boundary.
+The last removes the discontinuity, but changes the response to motion
+even on a bare scene. This is a private C12 N4 diagnostic of the rule in
+[I4](../specs/2026-12-05-palladion-design.md#L119), not an implementation
+failure, a proposed tolerance or a new default. The root already notes a
+shift on transitions. “About 17 at worst” is not a bound.
+
+## Reproducer and magnitude
+
+Release CPU, [ShutterSeam](../../../cpp/render/frame/tests/frame_test.cpp#L210).
+The rejected hypothesis at `297d577d4` failed on the actual Hybrid64
+builder, mirror and Y5 pack rule: `c.halves` began with 10240,
+`d.halves` with 10241, every other half equal. No overflow. Pass at
+`53fa0e555`; extended curve at `4f517604e`. Run
+`pld_render_frame_test --gtest_filter=ShutterSeam.EqualPrefixesCanSplitAfterAUniformVeil`.
+
+At (3,1) two abutting fills split the 64 samples equally. Both alpha
+1/8, straight encoded red 1/2 + 2⁻¹²; on step two subtract 2⁻²¹ on
+one side and add it on the other. With no foreground, the two complex
+pixel means are equal even **before** binary16 packing; point alphas and
+entity agree. Add a uniform half-opaque black draw to both steps.
+
+In the fixed-point units of [the mirror](../../../cpp/render/tier0/src/resolve.cpp#L195)
+let T = 2¹⁹ + 256. Step one has reds 2T and 2T; step two 2T−1 and 2T+1.
+Halving each with ties up gives (T,T) vs (T,T+1); their half-up means
+are T and T+1. T × 2⁻²⁴ is a binary16 midpoint, so the packed reds are
+0x2800 and 0x2801. Alpha and all four point alphas are 9/16. This is
+not an sRGB nonlinearity: rounding makes the uniform foreground fail to
+commute with averaging **inside** the encoded overlay. Even identical
+prefix records are insufficient inputs to a later blend. This does not
+test a group implementation.
+
+Now take two equal-duration steps, four identical opaque scene samples
+per step, grey radiance 0 then L, EV100=0. Apply the existing
+[FD10 reference](../../../tests/reference/closedform/src/closedform.cpp#L143)
+and round the final sRGB green to the nearest code. Joined uses the
+first veiled overlay twice; split uses the real second overlay. No green
+or weight changed. With g(x) = decode((7/16) encode(TM(x).green)),
+the two linear greens are g(L/2) and (g(0)+g(L))/2. One differs from
+the other **only** because [the entire overlay record selects the run](../../../shaders/regions/compose.slang#L176).
+The split's size depends on the lighting, not the magnitude of the red
+edit. Equal light at both steps gave identical green at every point.
+
+| L | AgX joined / split | ACES 2.1 | test Reinhard W4 |
+|---:|---:|---:|---:|
+| 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| .03 | 10 / 11 | 2 / 3 | 13 / 11 |
+| .12 | 31 / 29 | 15 / 16 | 27 / 24 |
+| .3 | 48 / 43 | 31 / 31 | 41 / 37 |
+| 1 | 73 / 60 | 59 / 53 | 65 / 57 |
+| 3 | 91 / 71 | 83 / 68 | 89 / 73 |
+| 6 | 100 / 75 | 95 / 73 | 103 / 80 |
+| 12 | 105 / 78 | 102 / 77 | 112 / 80 |
+| 24 | 109 / 79 | 107 / 78 | 112 / 80 |
+| 96 | 110 / 79 | 111 / 80 | 112 / 80 |
+
+This also occurs without switching a lamp or a silhouette. The light
+transport study (`ffeb847ac`, ledger `2026-12-17-overlay-glint/README.md`)
+integrated a rotating GGX plane at the workload's angular speed, with a
+continuous red ramp crossing the same half tie. At roughness .06, base
+.02, peak at 1/8 of the exposure, AgX green 110 vs 82 with dense
+integration, 110 vs 84 at eight left samples. At .35, the sharpest stock
+mesh in that workload, its swept phases differed by at most .224 code
+in the continuous calculation. Constructed example, not shot prevalence.
+
+## Stock W-3d: how often does equality break?
+
+`932980641`, release CPU, `pld_render_frame_test --gtest_also_run_disabled_tests
+--gtest_filter=ShutterSeam.DISABLED_StockOverlayCensus`. Unmodified
+[workload](../../../perf/tools/w3d/src/w3d.cpp#L463), default 120 frames,
+eight steps. Count each pixel's seven adjacent pairs **within** the
+shutter. The CPU mirror's eight halves compare exactly. A tiny change
+means one field moved to an adjacent half, all others identical; small
+means the largest absolute field change is ≤1/255 (includes tiny).
+The counts below are not readbacks or rendered file measurements.
+
+| Size | Frames | Pairs | Changes | Distinct pixel-frames changed | Tiny | Small |
+|---|---|---:|---:|---:|---:|---:|
+| 320×180 | all 120 | 48,384,000 | 2,298 | 814 | 0 | 32 |
+| 3840×2160 | 17, 51, 83 | 174,182,400 | 1,632 | 1,344 | 0 | 0 |
+
+Every change is confined to the progress bar rows. At 320 the three
+selected frames had 18, 18 and 20 changes at 6, 6 and 8 pixels, **none**
+of the 32 small cases. Locating those separately (`9af172a26`, same
+filter, `PLD_SHUTTER_PREVIEW_ONLY=1`): at both rows 173 and 174,
+f=7+9i, x=25+23i for i=0…12, steps 4→5, alpha .662598→.666504;
+f=22+36i, x=64+92i for i=0…2, steps 2→3, alpha 0→.00392151.
+Neither is the red-only edit. A change in the overlay alone says
+nothing about a visible shift without the light underneath.
+
+## 4K, eight steps: work and state, not milliseconds
+
+R counts current nonopaque runs with summed W′ positive, A nonopaque
+steps with positive W′. W′ includes the current point weights and their
+all-covered fallback. Both skip a fully opaque screen overlay. Ignoring
+only the W′ test gives the measured CPU overlay ceilings:
+
+| Frame | R ceiling | A ceiling | Adjacent changes with neither step opaque |
+|---|---:|---:|---:|
+| 17 | 8,279,350 | 66,232,208 | 112 |
+| 51 | 8,262,678 | 66,098,768 | 112 |
+| 83 | 8,246,966 | 65,973,136 | 112 |
+
+Per-step tone mapping is **not** an exact optimization of the rule.
+Without any overlay, the current target is TM(mean L); the alternative
+averages TM(L). Even under a constant overlay, the two differ when
+light varies. Reuse of a per-step transform is exact only with the
+same transform and identical input S′/W′ (or proof its output is the
+same); equal overlay does not prove this. Apply the current O′, W′,
+overlay and ordered accumulation even on a hit.
+
+With H adjacent active input hits, the shortcut costs A−H transforms.
+Writing D for adjacent active pairs, active streaks number A−D. Splits
+within those streaks are bounded by the last column C, so R ≤ A−D+C.
+More than 112 adjacent active misses at any one of these frames means
+the shortcut already loses on calls alone. Perfect reuse can beat
+stock by at most 112 calls. This is a ceiling, not a predicted hit
+rate. See the GPU study at `24d3cec6e`, ledger `2026-12-17-view-reuse.md`.
+
+Full 3840×2160 intermediates, eight sequential dispatches, aligned
+float4 layouts. One write and one read at each of seven boundaries.
+Excludes source, last picture, allocator rounding, cache effects and
+any device-specific fusion. Current strides from
+[CompositeFrame](../../../cpp/render/regions/src/composite.cpp#L231);
+the varying progress bar precludes the global single-run choice.
+
+| Form | B/pixel | Live B | Logical state traffic B | View calls |
+|---|---:|---:|---:|---:|
+| Current, general | 64 | 530,841,600 | 7,431,782,400 | R |
+| Current, globally held overlay, full motion | 32 | 265,420,800 | 3,715,891,200 | R |
+| Per-step, running float4 only | 16 | 132,710,400 | 1,857,945,600 | A |
+| Per-step + previous float3 input and float3 result, valid bit in padding | 48 | 398,131,200 | 5,573,836,800 | A−H |
+
+The last two are models, not shaders. The shortcut also checks up to
+58,060,800 triples; one divergent miss can still issue view code for a
+wave. A one-dispatch fold instead keeps state in registers but needs
+the inputs live together. Neither its occupancy nor that lifetime is
+priced by this table. [Previous native timings](2026-12-13-c12-motion-findings.md#L184)
+compare general and held implementations of the **same** rule, not
+these alternatives. A continuous replacement needs its own treatment
+of no-overlay light, constant text, the phase of moving colour against
+a highlight and actual device time. No rule or preset changed here.
