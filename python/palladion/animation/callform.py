@@ -38,9 +38,9 @@ from .updaters import UpdaterRefused, _where
 class _Record:
     """One handle's journal in a call, shaped as the lowering and the box algebra read an
     `.animate` view's record: `_real` the handle, `_vs` the call, `_ops` its moves and linear
-    maps in order (each logged on the call as it is made, `Call.log`), `_turned`, `_paint` drawn paint in node units, `_values` a tracker's
-    components, `_drawn_whole` the paint its own node draws; `style` and `background` its
-    own undrawn style, copied when first edited."""
+    maps in order (each logged on the call as it is made, `Call.log`), `_turned`, `_paint`
+    drawn paint in node units, `_values` a tracker's components, `_drawn_whole` the paint its
+    own node draws; `style` and `background` its own undrawn style, copied when first edited."""
 
     def __init__(self, call, handle):
         self._real, self._vs = handle, call
