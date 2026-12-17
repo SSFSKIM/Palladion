@@ -4,7 +4,7 @@
 
 typedef struct {
     int64_t keep, work, actual, logical, peak, packet;
-    int slots, abandon, spending, refused;
+    int slots, abandon, spending, refused, policy;
 } Cache;
 
 int cache_probe(PQLag *j, int first, int proposed, int *available) {
@@ -44,6 +44,9 @@ int cache_step(PQLag *j, Cache *q) {
     }
     if (phase==0) {
         q->abandon = q->spending = 0;
+        // Policies 1 and 2 use the known film length, never the next
+        // proposal or mask. There is no consumer of a final donor.
+        if (q->policy && part==(j->positions-1)/6) q->abandon = 1;
         if (part>=4 && source!=part-4) forget(j,part-4,5);
     }
     if (q->spending) forget(j,source,phase);
@@ -66,6 +69,9 @@ int cache_step(PQLag *j, Cache *q) {
         }
     }
     if (mandatory>q->keep) q->abandon = 1;
+    // At phase 5 the exact complete cost is known. Before that,
+    // deferred admission uses only spare space after natural expiry.
+    if (q->policy==2 && phase<5 && j->live.unique>q->keep) q->abandon = 1;
     if (q->abandon) forget(j,part,5);
 
     // Otherwise prefer recent histories. Giving up a donor which is

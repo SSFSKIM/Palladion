@@ -60,7 +60,7 @@ elif [[ ${1-} == --lazy ]]; then
 elif [[ ${1-} == --admit || ${1-} == --tight ]]; then
     source=("$p/admit.c")
     driver=admit
-elif [[ ${1-} == --bytecap ]]; then
+elif [[ ${1-} == --bytecap || ${1-} == --defer ]]; then
     source=("$p/bytecap.c")
     driver=bytecap
 elif [[ ${1-} == --verify ]]; then
