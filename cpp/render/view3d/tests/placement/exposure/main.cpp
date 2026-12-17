@@ -8,6 +8,7 @@ namespace t0=palladion::render::tier0;
 #include "motion.h"
 #include "colour.h"
 #include "bound.h"
+#include "orbit.h"
 
 void check() {
     // One binary16 ULP above 1/4 in premultiplied encoded colour. Every
@@ -41,6 +42,7 @@ int main(int argc,char** argv) {
         else if(stage=="motion") trials();
         else if(stage=="colour") colour();
         else if(stage=="limits") limits();
+        else if(stage=="orbit") orbitStudy();
         else return 2;
     } catch(const exception& e) {cerr<<e.what()<<endl;return 1;}
 }

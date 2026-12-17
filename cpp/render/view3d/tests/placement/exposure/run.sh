@@ -22,6 +22,6 @@ case "$1" in
     sed -n '239,294p' "$w" > "$r/draws.inc"
     exec nice -n 18 tools/env c++ -std=c++20 -O3 -Wall -Wextra -Wpedantic -fno-fast-math \
       -ffp-contract=off -I"$r" -Icpp/render/tier0/include -Icpp/render/tier0/src "$d/main.cpp" -o "$r/exposure" ;;
-  check|motion|colour|limits) exec nice -n 18 tools/env "$r/exposure" "$1" ;;
+  check|motion|colour|limits|orbit) exec nice -n 18 tools/env "$r/exposure" "$1" ;;
   *) exit 2 ;;
 esac
