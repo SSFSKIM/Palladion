@@ -271,6 +271,18 @@ def test_played_copy_preserves_current_independent_snapshots(before, pld_ir, tmp
     np.testing.assert_allclose(ev.points("restore.morph", 20)[:, 0].mean(), 1, atol=golden.TOL)
 
 
+def test_a_played_target_in_the_same_family_is_copied_once_in_its_played_position():
+    s = P.Scene(fps=10)
+    a = P.Square()
+    g = P.VGroup(a, a.generate_target().shift(P.UP))
+    s.add(g)
+    s.play(g.animate.shift(P.RIGHT))
+    b = g.copy()
+    assert b[0].target is b[1] and b[1] is not a.target
+    np.testing.assert_allclose(b[0].target.get_center(), P.UP + P.RIGHT)
+    assert s.to_wire()
+
+
 def test_a_played_member_keeps_its_new_saved_pose_in_a_group_copy():
     s = P.Scene(fps=10)
     a = P.Square()

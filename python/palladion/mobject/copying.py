@@ -88,15 +88,20 @@ def copy_handle(handle, memo: dict):
         # A play updates geometry on the shadow. Saves and target edits happen
         # on the original, even after first touch. Don't freeze those slots or
         # enrol their off-screen objects in the scene's shadow memo.
-        new.__dict__["_pose_source"] = weakref.ref(handle)
+        new.__dict__["_pose_source"] = (weakref.ref(handle), weakref.ref(memo))
         fields = {k: v for k, v in fields.items() if k not in ("target", "saved_state")}
     elif "_pose_source" in fields:
         # Copy out each member's current pose slots with the same deep-copy
         # memo as the geometry, preserving sharing within the new family.
         fields = fields.copy()
-        source = fields.pop("_pose_source")()
-        if source is not None:
-            fields.update(target=source.target, saved_state=source.saved_state)
+        real, shadows = fields.pop("_pose_source")
+        source, played = real(), shadows()
+        if source is not None and played is not None:
+            for slot in ("target", "saved_state"):
+                pose = getattr(source, slot)
+                # The pose itself may have played, even as a sibling of the
+                # copied member. Use its shadow as the shared copy's key too.
+                fields[slot] = played.get(id(pose), pose)
     for name, v in list(fields.items()):
         if name == "_members_view":  # the copy makes its own when read
             continue
