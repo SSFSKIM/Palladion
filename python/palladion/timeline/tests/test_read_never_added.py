@@ -312,9 +312,10 @@ def test_a_morph_from_an_object_never_added_that_follows_time_or_an_input_names_
 
 def _follows_a_member(remedy: bool, check, case: str = "pose") -> None:
     """`dot`, never added, placed by `.always` next to a member `b` of a row whose layout varies (`case`: a pose
-    spreads the row; a pose grows a row nested beside `b`; the row's gap follows time); `remedy`: the point
-    written as numbers, as worded. `check(scene, dot)` runs with the row's layout recorded where Python reads
-    one (a gap that is an expression has none)."""
+    spreads the row; a pose grows a row nested beside `b`; the row's gap follows time, with the row on the
+    scene, never added (kept off, hidden, for the read of `b`), or with `b` shifted by a clip first); `remedy`:
+    the point written as numbers, as worded. `check(scene, dot)` runs with the row's layout recorded where
+    Python reads one (a gap that is an expression has none)."""
     from contextlib import nullcontext
 
     from palladion import expr as X
@@ -332,11 +333,12 @@ def _follows_a_member(remedy: bool, check, case: str = "pose") -> None:
                  (-1.75, -0.5, -0.75, 0.5, -1.25, 0, -0.5), (-0.45, -0.5, 0.55, 0.5, 0.05, 0, -0.5),
                  (0.75, -0.5, 1.75, 0.5, 1.25, 0, -0.5)]
     else:
-        row = Flex(a, b, gap=0.3 + 0.1 * X.time() if case == "time" else 0.3, key="row")
+        row = Flex(a, b, gap=0.3 + 0.1 * X.time() if case.startswith("time") else 0.3, key="row")
         grown = row
         boxes = [(-1.15, -0.5, 1.15, 0.5, 0, 0, -0.5), (-1.15, -0.5, -0.15, 0.5, -0.65, 0, -0.5),
                  (0.15, -0.5, 1.15, 0.5, 0.65, 0, -0.5)]
-    recorded = nullcontext() if case == "time" else using_measure_provider(RecordedLayout({layout_request(row): boxes}))
+    timed = case.startswith("time")
+    recorded = nullcontext() if timed else using_measure_provider(RecordedLayout({layout_request(row): boxes}))
     with recorded:
         s = Scene(fps=30)
         dot = Dot(key="dot")
@@ -344,19 +346,25 @@ def _follows_a_member(remedy: bool, check, case: str = "pose") -> None:
             dot.move_to((0.65, 1.0, 0))
         else:
             dot.always.next_to(b, UP)
-        s.add(row)
-        first = Wait(1) if case == "time" else grown.animate.layout(gap=0.8)
+        if case != "time, never added":
+            s.add(row)
+        first = (b.animate.shift(UP * 0.5) if case == "time, b shifted" else Wait(1) if timed
+                 else grown.animate.layout(gap=0.8))
         s.timeline = Sequential(first, TransformFromCopy(dot, Circle(key="target")))
         check(s, dot)
 
 
-@pytest.mark.parametrize("case", ["pose", "nested", "time"])
+LAYOUT_CASES = ["pose", "nested", "time", "time, never added", "time, b shifted"]
+
+
+@pytest.mark.parametrize("case", LAYOUT_CASES)
 def test_a_morph_from_an_object_never_added_that_follows_what_a_layout_may_move_names_the_point_which_builds(
         case, pld_ir) -> None:
     """A layout moves what it places without a clip (a pose of the row, or of a row nested beside the member;
     a gap that follows time), and Python reads no layout that varies: the refusal names the point written as
-    numbers. pld-ir runs no layout stage, so a scene a pose lays out is refused at the close for that alone
-    (`layout_stage`)."""
+    numbers. A row never added is kept for the read of `b` and laid out all the same, so it is asked once
+    every kept tree is on the scene; a clip of `b` met first hides no layout behind it. pld-ir runs no layout
+    stage, so a scene a pose lays out is refused at the close for that alone (`layout_stage`)."""
     def refused(s, dot) -> None:
         message = _refused(s.to_wire, r"this scene morphs from Dot 'dot', which nothing puts on screen, and Dot "
                                       r"'dot' holds a value that follows VMobject 'b', which a layout places and may "
@@ -367,7 +375,41 @@ def test_a_morph_from_an_object_never_added_that_follows_what_a_layout_may_move_
             "being VMobject 'b')")
 
     def built(s, dot) -> None:
-        assert_built(pld_ir.build(s), None if case == "time" else "pose")
+        assert_built(pld_ir.build(s), None if case.startswith("time") else "pose")
 
     _follows_a_member(False, refused, case)
     _follows_a_member(True, built, case)
+
+
+@pytest.mark.parametrize("read", ["avoider", "obstacle"])
+def test_a_morph_from_an_object_never_added_in_a_scene_that_avoids_counts_an_obstacles_fade(read, pld_ir) -> None:
+    """An obstacle's footprint is what its fill and stroke opacity show, and an avoider is placed by it, so where
+    a node avoids, a fade is not paint alone: a source reading the avoider (a layout places it: the point as
+    numbers) or the fading obstacle itself (the method without `.always`) is refused, and each remedy builds
+    (pld-ir runs no layout stage, so the avoider is refused at the close for that alone)."""
+    def case(remedy: bool):
+        s = Scene(fps=30)
+        x = Square(key="x")
+        label = Dot(key="label").shift(RIGHT * 2)
+        label.node.set_avoid([(2, 0), (2, 2)], [x.node], clearance=0.1)
+        dot = Dot(key="dot")
+        other = label if read == "avoider" else x
+        if not remedy:
+            dot.always.next_to(other, UP)
+        elif read == "avoider":
+            dot.move_to((2.0, 1.0, 0))
+        else:
+            dot.next_to(other, UP)
+        s.add(x, label)
+        s.timeline = Sequential(x.animate.set_fill(opacity=0.0), TransformFromCopy(dot, Circle(key="target")))
+        return s, dot
+
+    s, dot = case(False)
+    if read == "avoider":
+        what, form = "Dot 'label', which a layout places and may move", "`mob.move_to((x, y, 0))` in place of"
+    else:
+        what, form = "Square 'x', which changes", "`mob.f(...)` in place of `mob.always.f(...)`"
+    message = _refused(s.to_wire, r"this scene morphs from Dot 'dot', which nothing puts on screen, and Dot 'dot' "
+                                  rf"holds a value that follows {re.escape(what)}", dot.node.site)
+    assert form in message
+    assert_built(pld_ir.build(case(True)[0]), "avoid")

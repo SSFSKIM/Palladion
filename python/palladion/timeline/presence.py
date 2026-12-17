@@ -608,7 +608,8 @@ class PresenceMixin:
         drawing it) is kept, off, for the bake to read, as a source inside an owner never on
         screen is: its outermost owner joins the scene with `visible` 0. One that an item
         acts on is left out, so `never_on_screen` names it (Manim's play of that item puts
-        it on screen, which a kept-off owner would not draw)."""
+        it on screen, which a kept-off owner would not draw). Whether one follows what changes
+        is asked once every kept tree is on the scene (`_check_following_kept`)."""
         from palladion.core.nodes import Morph
 
         def outermost(n):
@@ -625,7 +626,7 @@ class PresenceMixin:
                 continue
             top = outermost(x.source)
             if top.parent is None and top is not self.core.root and top.type_name != "Scene" and id(top) not in acted:
-                self._refuse_following(x.source, top, "a morph's source")
+                self.__dict__.setdefault("_following", []).append((x.source, top, "a morph's source"))
                 self.core.root.add(top)
                 top.visible = 0.0
                 self.__dict__.setdefault("_kept_off", set()).add(id(top))
@@ -1538,6 +1539,23 @@ class PresenceMixin:
         kept: set[int] = set()
         for n in others:
             self._keep_read_node(n, view, kept)
+        self._check_following_kept()
+
+    def _check_following_kept(self) -> None:
+        """Refuses each tree kept off (a morph's source, a read's node: `_following`) whose family
+        follows what changes (`_refuse_following`), asked once every kept tree is attached, so
+        that what the movement model reads of the scene (its poses, avoids and layout lengths)
+        is everything the build lays out, whatever keeps a tree."""
+        pending = self.__dict__.pop("_following", [])
+        if not pending:
+            return
+        attached = _subtree(self.core.root)
+        poses = self.core._layout_poses
+        scene = {"posed": {id(p.container) for p in poses},
+                 "layout": bool(poses) or _layout_lengths_vary(attached),
+                 "avoids": any(x.avoid is not None for x in attached)}
+        for n, top, role in pending:
+            self._refuse_following(n, top, role, scene)
 
     def _keep_read_node(self, n: Node, view, kept: set) -> None:
         """A node the scene reads that nothing puts on it (`d2.always.next_to(d1, UP)` of a `d1`
@@ -1552,7 +1570,8 @@ class PresenceMixin:
         while top.parent is not None:
             outer, top = top, top.parent
         if top is self.core.root and id(outer) in self.__dict__.get("_kept_off", ()):
-            self._refuse_following(n, outer, "read")  # kept for the bake (`_keep_copied_sources`): read too
+            # kept for the bake (`_keep_copied_sources`): read too
+            self.__dict__.setdefault("_following", []).append((n, outer, "read"))
             return
         if top is self.core.root or top is view or id(top) in kept:
             return
@@ -1563,27 +1582,29 @@ class PresenceMixin:
                 f"this scene reads {name}, which another scene added: a node is drawn and read by the one scene "
                 "whose tree holds it. Read a copy made for this scene in its place: make `mob_copy = mob.copy()` "
                 f"before the timeline and read `mob_copy` (mob being {name})", *n.site[:2])
-        self._refuse_following(n, top, "read")
+        self.__dict__.setdefault("_following", []).append((n, top, "read"))
         kept.add(id(top))
         self.core.root.add(top)
         top.visible = 0.0
 
-    def _refuse_following(self, n: Node, top: Node, role: str) -> None:
+    def _refuse_following(self, n: Node, top: Node, role: str, scene: dict) -> None:
         """Refuses keeping `top` off (for `n`, read or a morph's source) where a value of its
         family follows something that changes (`_follows`): Manim never updates an object it
         never added, so it keeps the values its own lines gave it, and kept here it would move.
         At `n`'s line, naming those values written as numbers, which every morph from it and
         read of it then takes: a tracker's base where it is a number, else the number meant;
         the method without `.always` where what it reads moves by a clip or a value; the point
-        meant where a layout places what it reads (Python reads no layout that varies)."""
-        poses = self.core._layout_poses
-        follows = _follows(top, {id(p.container) for p in poses}, bool(poses) or _layout_lengths_vary(
-            [*_subtree(self.core.root), *_subtree(top)]))
-        if follows is None:
-            return
-        holder, leaf, by_layout = follows
+        meant where a layout places what it reads (Python reads no layout that varies), or
+        what that reads in turn. `scene`: the facts of the scene with every kept tree attached
+        (`_check_following_kept`)."""
         from palladion.core import Tracker
         from palladion.expr import Expr, Op
+
+        follows = _follows(top, scene)
+        if follows is None:
+            return
+        holder, leaf = follows
+        by_layout = leaf.op == Op.Read and _reaches_layout(leaf.owner, scene)
 
         if leaf.op == Op.Read and isinstance(leaf.owner.node, Tracker):
             tracker = leaf.owner.node
@@ -1597,7 +1618,8 @@ class PresenceMixin:
                         "whose base is itself an expression)")
         elif leaf.op == Op.Read and by_layout:
             other = _name(leaf.owner.node)
-            what = f"{other}, which a layout places and may move"
+            direct = leaf.owner.channel != "property" and any(_laid_out(x, scene) for x in _scope(leaf.owner.node))
+            what = f"{other}, which {'' if direct else 'follows what '}a layout places and may move"
             form = (f"`mob.move_to((x, y, 0))` in place of the call that places it by other (`mob.always.f(other, "
                     f"...)`, or one reading `other.live`), x and y the point it should stand at (mob being "
                     f"{_name(holder)}, other being {other})")
@@ -1645,31 +1667,88 @@ def _subtree(n: Node) -> list[Node]:
     return out
 
 
-# The paint channels, which no layout reads, so a clip of one moves no place and no box: the
-# flow's stage reads a node's Translation, Rotation, Angle and Scale alone (`Items::base`,
-# cpp/daemon/jobs/src/layout_items.cpp), and the SDK's layout no property. Visible and Opacity
-# are not among them: the avoid stage places by presence, which reads Visible (range.cpp
-# `Impl::visible`), and roots Opacity with it (layout_avoid.cpp, `inherit`).
-_PAINT = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity"})
+# The paint channels a clip of which moves no place and no box. Colour, never: the flow's
+# stage reads a node's Translation, Rotation, Angle and Scale alone (`Items::base`,
+# cpp/daemon/jobs/src/layout_items.cpp), the SDK's layout no property, and the avoid stage
+# no colour. Fill and stroke opacity only where nothing avoids: an obstacle's footprint is
+# what its fill and stroke opacity show (range.cpp `Impl::footprint`), and the avoid stage
+# places by it (layout_avoid.cpp). Visible and Opacity, never: the avoid stage places by
+# presence, which reads Visible (range.cpp `Impl::visible`), and the footprint by Opacity.
+_COLOUR = frozenset({"fill_color", "stroke_color"})
+_PAINT = _COLOUR | {"fill_opacity", "stroke_opacity"}
 
 
-def _follows(top: Node, posed=frozenset(), layout: bool = False) -> tuple | None:
-    """(the node, the leaf, whether a layout moves what it reads) of a value in `top`'s family
-    that follows something that changes (`_varies`): time, an input, or a read of what
-    changes (a tracker a clip animates; a node a clip other than paint moves, or a layout
-    may: one in a layout container, one that avoids, or one a pose's subtree holds, `posed`
-    by id, where the scene's layout may vary, `layout`); None where nothing does. The model
-    fails closed: a layout counts as moving what it places wherever the scene has a pose, an
-    avoid or a layout length that is an expression. A clip of its own is not counted: only an
-    updater of an object the scene adds writes one, and Manim runs that too (manim/scene/
-    scene.py `Scene.update_mobjects`), so the object kept moves as Manim's does."""
-    memo: dict = {"posed": posed, "layout": layout, "by layout": False}
+def _follows(top: Node, scene: dict) -> tuple | None:
+    """(the node, the leaf) of a value in `top`'s family that follows something that changes
+    (`_varies`): time, an input, or a read of what changes (a tracker a clip animates; a node a
+    clip other than paint moves, or a layout may: one in a layout container, one that avoids,
+    or one a pose's subtree holds, where the scene's layout may vary); None where nothing does.
+    `scene`: `posed`, the ids of the poses' containers; `layout`, whether the scene has a pose,
+    an avoid or a layout length that is an expression; `avoids`, whether a node avoids. The
+    model fails closed: a layout counts as moving what it places wherever it may vary. A clip
+    of its own is not counted: only an updater of an object the scene adds writes one, and
+    Manim runs that too (manim/scene/scene.py `Scene.update_mobjects`), so the object kept
+    moves as Manim's does."""
+    memo: dict = {"scene": scene}
     for x in _subtree(top):
         for e in _stated_exprs(x):
             leaf = _varies(e, memo)
             if leaf is not None:
-                return x, leaf, memo["by layout"]
+                return x, leaf
     return None
+
+
+def _laid_out(x, scene: dict) -> bool:
+    """Whether a layout may move `x`: one in a layout container, one that avoids, or one a
+    pose's subtree holds (`scene["posed"]`), where the scene's layout may vary."""
+    from palladion.core import nodes as N
+
+    return scene["layout"] and (isinstance(x.parent, N._Container) or x.avoid is not None
+                                or id(x) in scene["posed"])
+
+
+def _scope(node) -> list:
+    """What a place or box read of `node` is computed from: its family, and its owners."""
+    scope, a = _subtree(node), node.parent
+    while a is not None:
+        scope.append(a)
+        a = a.parent
+    return scope
+
+
+def _reaches_layout(target, scene: dict) -> bool:
+    """Whether the read `target`, or a read the values it is computed from make in turn (clips'
+    included), lands on a place or a box a layout may move (`_laid_out`): every read walked,
+    whatever else moves it, so that a clip met first hides no layout behind it."""
+    from palladion.core import nodes as N
+    from palladion.expr import Expr
+
+    def flat(v) -> list:
+        return [x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr)]
+
+    stack, seen = [target], set()
+    while stack:
+        t = stack.pop()
+        key = (id(t.node), t.channel, t.property)
+        if key in seen:
+            continue
+        seen.add(key)
+        if t.channel == "property":
+            name = next((k for cls in type(t.node).__mro__ for k, v in vars(cls).items()
+                         if isinstance(v, N.Prop) and v.pid == t.property), None)
+            exprs = flat(t.node.base(name)) if name is not None else []
+            clips = [c for c in t.node.clips() if c.prop.pid == t.property]
+        else:
+            scope = _scope(t.node)
+            if any(_laid_out(x, scene) for x in scope):
+                return True
+            exprs = [e for x in scope for e in _stated_exprs(x)]
+            clips = [c for x in scope for c in x.clips()]
+        for c in clips:
+            for v in (c.start, c.end, c.rate, *c.expr):
+                exprs.extend(flat(v))
+        stack.extend(_read_targets(exprs))
+    return False
 
 
 def _layout_lengths_vary(nodes) -> bool:
@@ -1710,15 +1789,16 @@ def _varies(e, memo: dict):
 def _changes(target, memo: dict) -> bool:
     """Whether what the read `target` (`ReadTarget`) answers can change: for a property, a
     clip of it on the node, or its value varying; for a place or a box, on the node, an owner
-    or a member, a clip of other than paint (`_PAINT`), a place a layout may move (`_follows`),
-    or a value varying. A read met again while it is being answered (a cycle) adds nothing."""
+    or a member, a place a layout may move (`_laid_out`), a clip of other than paint (`_PAINT`,
+    `_COLOUR` where a node avoids), or a value varying. A read met again while it is being
+    answered (a cycle) adds nothing."""
     from palladion.core import nodes as N
 
     key = (id(target.node), target.channel, target.property)
     if key in memo:
         return memo[key]
     memo[key] = False
-    node = target.node
+    node, scene = target.node, memo["scene"]
     if target.channel == "property":
         name = next((k for cls in type(node).__mro__ for k, v in vars(cls).items()
                      if isinstance(v, N.Prop) and v.pid == target.property), None)
@@ -1727,20 +1807,11 @@ def _changes(target, memo: dict) -> bool:
         answer = any(c.prop.pid == target.property for c in node.clips()) or \
             any(_varies(x, memo) is not None for x in exprs)
     else:
-        scope, a = _subtree(node), node.parent
-        while a is not None:
-            scope.append(a)
-            a = a.parent
-
-        def laid_out(x) -> bool:
-            placed = isinstance(x.parent, N._Container) or x.avoid is not None or id(x) in memo["posed"]
-            if memo["layout"] and placed:
-                memo["by layout"] = True
-                return True
-            return False
-
-        answer = any(any(c.prop.name not in _PAINT for c in x.clips()) or laid_out(x)
-                     or any(_varies(e, memo) is not None for e in _stated_exprs(x)) for x in scope)
+        scope = _scope(node)
+        paint = _COLOUR if scene["avoids"] else _PAINT
+        answer = any(_laid_out(x, scene) for x in scope) or \
+            any(any(c.prop.name not in paint for c in x.clips()) or
+                any(_varies(e, memo) is not None for e in _stated_exprs(x)) for x in scope)
     memo[key] = answer
     return answer
 
