@@ -54,3 +54,21 @@ it does not ask the traced emitter for boundary values. At 79c44fb95,
 the 11 passing cases all have non-empty tracks and zero served reads.
 The same step in a Wait without the hold is traceable and still meets
 the named traced-clock refusal.
+
+CE 0.20.1 at 10 fps, boundary_controls.py and boundary_controls.jsonl.
+The event stream uses _lifecycle.py (a58054942); each event's calls
+column is the number of callbacks before it. The call and state columns
+are updater_calls.py's. All frame numbers are absolute and zero-based.
+
+case                  drawn   events   calls   last drawn x   after x
+second_attachment         4        4       1            .10       .10
+later_copy               15       61      34           1.68      1.75
+unheld                   20       46      24           1.80      1.80
+
+The two static waits freeze x = 0 then .1. The only call is the second
+attachment's at frame 2, even though the attachment is cleared before
+that frame draws. In later_copy the hold releases at frame 5: resume
+and after-loop reach .01 then .03 on the original, before Indicate's
+three copies each reach .06. They take 30 calls; the original takes
+the other four. In unheld, x stays at .9 from frame 9 to 10 through
+after-loop, wait entry and the first frame's update (three zero dts).
