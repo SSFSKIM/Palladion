@@ -141,7 +141,7 @@ Code | better | C2 | Code | as `Text` in a monospaced face, with Manim's rectang
 MathTex | better | C3 | MathTex | typeset in process by the typesetting library in Computer Modern, within A3's layout bar of Manim's LaTeX; parts are addressed by term and syntax node, never by glyph index, so a changed equation does not shift what a selection means; `engine="tex"` opts into real TeX
 SingleStringMathTex | same | C3 | SingleStringMathTex | one `MathTex` part
 MathTexPart | general | C3 | MathTex | what `MathTex` selections return: a term, addressed by its syntax node
-Tex | better | C3 | Tex | as `MathTex`, in text mode
+Tex | better | C3 | Tex | as `MathTex`, set as LaTeX sets it: a paragraph of text in its environment, each `$...$` in text style, lines broken as TeX breaks them, with Manim's group markers
 Title | same | C3 | Title |
 BulletedList | same | C3 | BulletedList |
 # -- numbers

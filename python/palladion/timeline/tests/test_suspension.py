@@ -832,8 +832,8 @@ def test_what_the_frame_does_where_the_capture_does_not_see_it_leaves_the_path_h
 @pytest.mark.parametrize("case", ["zero base", "zeroed before", "chained to zero", "expression", "edge-on",
                                   "running as it starts"])
 def test_a_path_whose_frame_may_not_invert_as_the_play_starts_follows_and_is_named(case) -> None:
-    """The identity warp would carry the points back through a frame that cannot be
-    inverted, and hold nothing: the path is left following, as before the hold, and named."""
+    """The build does not prove that the frame the identity warp captures the points in can
+    be inverted: the path is left following, as before the hold, and named."""
     import palladion as PL
     from palladion.timeline.compile import PointsNotHeldWarning
 
@@ -961,8 +961,9 @@ def test_end_to_end_a_frame_the_build_proves_holds_the_points_in_the_engine(case
 @pytest.mark.parametrize("case", ["edge-on", "zero base", "chained to zero"])
 def test_end_to_end_a_frame_the_build_does_not_prove_is_one_the_engine_cannot_hold(case, pld_ir, monkeypatch) -> None:
     """The mirror against the engine the other way: where the build does not prove the frame,
-    the path follows with its points in every frame; with the hold written anyway, the
-    engine's capture holds nothing."""
+    the path follows with its points in every frame. With the hold written anyway, the
+    engine's identity warp gives its start path back whatever the frame (captures.cpp
+    `warp`): the points the following path has as the play starts, held through it."""
     import warnings
 
     from palladion.timeline import compile as kernel
@@ -976,4 +977,5 @@ def test_end_to_end_a_frame_the_build_does_not_prove_is_one_the_engine_cannot_ho
     monkeypatch.setattr(kernel.Compiler, "_frame_unproved", lambda self, node, items: False)
     scene, start = _frame_case(case)
     forced = _evaluated_points(pld_ir, scene, "forced")
-    assert not forced[start + 12], forced[start + 12]
+    assert forced[start + 12] == forced[start] == got[start], (got[start], forced[start], forced[start + 12])
+    assert got[start + 12] != got[start]

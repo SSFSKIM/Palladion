@@ -45,7 +45,7 @@ namespace detail {
 std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
   g_typeset_calls.fetch_add(1, std::memory_order_relaxed);
   ++t_typeset_calls;
-  return pld_typeset(requests, count, out);
+  return pld_typeset_batch(requests, count, out);
 }
 
 const ir::DiagnosticCode& code_of(std::int32_t status) {
@@ -67,6 +67,7 @@ const char* status_name(std::int32_t status) {
     case PLD_TS_ERR_LIMIT: return "PLD_TS_ERR_LIMIT";
     case PLD_TS_ERR_GLYPH: return "PLD_TS_ERR_GLYPH";
     case PLD_TS_ERR_INTERNAL: return "PLD_TS_ERR_INTERNAL";
+    case PLD_TS_ERR_VERSION: return "PLD_TS_ERR_VERSION: the linked library's ABI version or request size is not this program's";
     default: return "PLD_TS_ERR";
   }
 }
@@ -88,8 +89,11 @@ struct Job {
   std::string file;
   std::uint32_t line = 0;
   std::string type_name;
-  bool math = false;
+  std::uint32_t kind = PLD_TS_TEXT;  // the library kind: PLD_TS_TEXT, PLD_TS_MATH or PLD_TS_TEX
   std::string source, font;
+  std::string environment;               // PLD_TS_TEX
+  std::vector<std::uint32_t> markers;    // PLD_TS_TEX
+  std::string invalid;  // why the stage refuses the equation's fields before any call, or empty
   std::uint32_t weight = 400;
   bool italic = false;
   double size = 1;  // frame units per em
@@ -103,10 +107,26 @@ std::optional<Job> job_of(const S::Node& n, std::uint32_t i, bool items) {
   const S::TextStyle* style = nullptr;
   Job j;
   if (const S::Equation* e = n.kind_as_Equation()) {
-    j.math = true;
+    // All of the request is the equation's: its mode, source, environment and markers.
     j.source = e->source() ? e->source()->str() : "";
     style = e->style();
     j.tex_engine = e->engine() == S::TexEngine::Tex;
+    if (e->environment()) j.environment = e->environment()->str();
+    if (e->markers()) j.markers.assign(e->markers()->begin(), e->markers()->end());
+    switch (e->mode()) {
+      case S::EquationMode::Math:
+        j.kind = PLD_TS_MATH;
+        if (!j.environment.empty() || !j.markers.empty())
+          j.invalid = "an Equation in Math mode states an environment or markers, which only a TexParagraph reads";
+        break;
+      case S::EquationMode::TexParagraph:
+        j.kind = PLD_TS_TEX;
+        break;
+      default:
+        j.kind = PLD_TS_MATH;
+        j.invalid = "its mode " + std::to_string(unsigned(e->mode())) + " is no EquationMode this build knows";
+        break;
+    }
   } else if (const S::Text* t = n.kind_as_Text()) {
     j.source = t->source() ? t->source()->str() : "";
     style = t->style();
@@ -140,17 +160,21 @@ std::vector<bool> glyph_parents(const flatbuffers::Vector<flatbuffers::Offset<S:
 }
 
 // Whether the stage sends the library a request for `j` (it refuses the rest before the call).
-bool requested(const Job& j) { return !j.tex_engine && j.size > 0 && std::isfinite(j.size); }
+bool requested(const Job& j) { return !j.tex_engine && j.invalid.empty() && j.size > 0 && std::isfinite(j.size); }
 
-// The stage's request for `j`, pointing into `j`'s strings.
+// The stage's request for `j`, pointing into `j`'s strings and markers.
 PldTsRequest request_of(const Job& j) {
   PldTsRequest r{};
-  r.kind = j.math ? PLD_TS_MATH : PLD_TS_TEXT;
-  r.flags = (!j.math && j.italic) ? PLD_TS_TEXT_ITALIC : 0;
+  r.kind = j.kind;
   r.source = {j.source.data(), j.source.size()};
-  if (!j.math) {
+  if (j.kind == PLD_TS_TEXT) {
+    r.flags = j.italic ? PLD_TS_TEXT_ITALIC : 0;
     r.font = {j.font.data(), j.font.size()};
     r.weight = j.weight;
+  } else if (j.kind == PLD_TS_TEX) {
+    r.environment = {j.environment.data(), j.environment.size()};
+    r.markers = j.markers.data();
+    r.marker_count = j.markers.size();
   }
   return r;
 }
@@ -235,13 +259,16 @@ std::unique_ptr<S::TypesetResultT> result_of(ir::PackageBuild& build, const Job&
 
 namespace detail {
 
-TypesetAsk::TypesetAsk(const TypesetAsk& o) : source(o.source), font(o.font), request(o.request), size(o.size) {
+TypesetAsk::TypesetAsk(const TypesetAsk& o)
+    : source(o.source), font(o.font), environment(o.environment), markers(o.markers), request(o.request), size(o.size) {
   point();
 }
 
 TypesetAsk& TypesetAsk::operator=(const TypesetAsk& o) {
   source = o.source;
   font = o.font;
+  environment = o.environment;
+  markers = o.markers;
   request = o.request;
   size = o.size;
   point();
@@ -251,6 +278,11 @@ TypesetAsk& TypesetAsk::operator=(const TypesetAsk& o) {
 void TypesetAsk::point() {
   request.source = {source.data(), source.size()};
   if (request.font.len > 0 || request.font.ptr != nullptr) request.font = {font.data(), font.size()};
+  if (request.kind == PLD_TS_TEX) {
+    request.environment = {environment.data(), environment.size()};
+    request.markers = markers.data();
+    request.marker_count = markers.size();
+  }
 }
 
 std::optional<TypesetAsk> typeset_ask(const S::ScenePackage& package, std::uint32_t node) {
@@ -261,6 +293,8 @@ std::optional<TypesetAsk> typeset_ask(const S::ScenePackage& package, std::uint3
   TypesetAsk a;
   a.source = j->source;
   a.font = j->font;
+  a.environment = j->environment;
+  a.markers = j->markers;
   a.request = request_of(*j);
   a.size = j->size;
   a.point();
@@ -348,6 +382,11 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
       note(diagnostics, ir::code("TYPESET_INVALID"), j,
            "engine=\"tex\" (external TeX, root I1's opt-in) is not built in Phase 1's foundation; use the default "
            "engine");
+      ok = false;
+      continue;
+    }
+    if (!j.invalid.empty()) {
+      note(diagnostics, ir::code("TYPESET_INVALID"), j, j.invalid);
       ok = false;
       continue;
     }

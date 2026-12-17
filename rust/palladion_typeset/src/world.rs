@@ -113,7 +113,7 @@ const TEXT_COMMANDS: &[(&str, &str)] = &[
 /// span at the call site (C1 FD13: mark-synthesizing constructs are native calls).
 const NATIVE: &[&str] = &[
     "frac", "sqrt", "root", "display", "inline", "limits", "overbrace", "underbrace",
-    "overbracket", "underbracket", "lr", "class", "stretch",
+    "overbracket", "underbracket", "lr", "class", "stretch", "accent",
 ];
 
 /// The allowlisted faces as Typst fonts. A face whose bytes do not carry the PostScript
@@ -188,11 +188,15 @@ impl Shared {
         for f in NATIVE {
             prelude.push_str(&format!("#let pldn{f} = math.{f}\n"));
         }
-        // the calls mitex's \not and \boxed make, written by the emitter at the call site
-        prelude.push_str("#let pldncancel = math.cancel\n#let pldnbox = std.box\n");
+        // the call mitex's \boxed makes, written by the emitter at the call site
+        prelude.push_str("#let pldnbox = std.box\n");
         // the row struts of emitter.rs (TeX's \strut, and its \arraystretch-1.2 form)
         prelude.push_str("#let pldnstrut() = std.box(height: 1.2em, baseline: 0.36em)\n");
         prelude.push_str("#let pldnarraystrut() = std.box(height: 1.44em, baseline: 0.432em)\n");
+        // a row's `\\[len]` (emitter.rs): a strut of a depth alone, and the skip below a row
+        // that the vendored layout reads (`math/run.rs`, `row_skip`)
+        prelude.push_str("#let pldndepth(d) = std.box(height: d, baseline: d)\n");
+        prelude.push_str("#let pldnrowskip(s) = metadata((\"pldn-rowskip\", s))\n");
         // a piece of a paragraph box (paragraph.rs): a run of text set as in \text, its
         // box from its glyphs' bounds as TeX's from their heights and depths
         prelude.push_str("#let pldnpiece(it) = std.box(std.text(top-edge: \"bounds\", bottom-edge: \"bounds\", overhang: false, math.equation(block: true, textmath(it))))\n");

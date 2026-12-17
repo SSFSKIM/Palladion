@@ -239,3 +239,48 @@ def test_foreign_process_stops_the_run(monkeypatch):
         executor.marker("palladion-l4")
     with pytest.raises(ValueError, match="busy"):
         executor.marker("standby-gpu")
+
+@pytest.mark.skipif(not hasattr(os, "pidfd_open"), reason="Linux daemon exit protocol")
+def test_socket_close_is_not_process_exit(tmp_path):
+    import sys
+    # A private process acknowledges the stop, then performs teardown.
+    # Only the last step leaves a marker on disk.
+    cli = tmp_path/"stop"
+    cli.write_text("#!/bin/sh\ntouch \"$PALLADION_RUNTIME_DIR/stop-sent\"\n")
+    cli.chmod(0o755)
+    sock = tmp_path/"palladiond-private.sock"
+    sock.touch()
+    env = dict(os.environ, PALLADION_RUNTIME_DIR=str(tmp_path))
+    with subprocess.Popen([sys.executable, "-I", "-c", """
+from pathlib import Path
+import time
+while not Path("stop-sent").exists():
+    time.sleep(.01)
+time.sleep(.15)
+Path("released").touch()
+"""], cwd=tmp_path) as child:
+        try:
+            (tmp_path/"palladiond-private.sock.log").write_text(
+                f"palladiond[{child.pid}]: serving build {'a'*64} at {sock}, idle exit 0 s\n")
+            executor.stop_private(cli, env)
+            assert (tmp_path/"released").is_file()
+            assert child.poll() == 0
+        finally:
+            (tmp_path/"stop-sent").touch()
+
+
+@pytest.mark.parametrize("probe,category", [
+    ("pld none gpu 7,551 apps 456:private:551", "gpu-client"),
+    ("pld none gpu 0,0 apps ?", "gpu-probe"),
+    ("pld none gpu ? apps none", "gpu-probe"),
+    ("pld 123:palladiond gpu 0,0 apps none", "pld-process"),
+])
+def test_refused_edge_has_a_reason_not_a_failed_edit_or_raw_process_names(tmp_path, probe, category):
+    from perf.c11 import pilot
+    job = dict(index=0, arm="redraw")
+    take = tmp_path/"0"
+    take.mkdir()
+    exc = subprocess.CalledProcessError(76, ["perf/tools/mark.sh", "--edge"], output="stamp "+probe+"\n")
+    for phase in ["before", "after"]:
+        assert pilot.failure(tmp_path, [job], exc) == dict(job, phase=phase, error=category)
+        (take/"edit.log").touch()

@@ -187,8 +187,8 @@ TEST(GraphCost, StampGaps) {
 
 // The test filter's calibration sweep (calibrate_filter.h), stamp-free: selected only by its exact filter
 // (cpp/graph/check/run_calibrate_filter.sh, the on-demand job graph-cost-calibrate-filter on the mini), never by
-// graph-cost's or graph-check's launches. Unvalidated it is the measurement and prints both fits; validated it runs the
-// same integrity checks and says it is not one. It writes no Cost: the coordinator names the run kinds.cpp takes.
+// graph-cost's or graph-check's launches. Unvalidated it is the measurement and prints both fits; validated it exercises
+// the two submission forms. The diagnostic job runs no sweep or fit. It writes no Cost: the coordinator names the run kinds.cpp takes.
 TEST(GraphCost, CalibrateFilter) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
   PLD_GPU_OPEN(d, testkit::options());
@@ -197,12 +197,21 @@ TEST(GraphCost, CalibrateFilter) {
     const std::optional<Exec> base = make_exec(*d, true, {}, &e);
     ASSERT_TRUE(base) << e;
     CalibrateFilterConfig cfg;
+    const auto on = [](const char* name) {
+      const char* v = std::getenv(name);
+      return v && std::string(v) == "1";
+    };
+    cfg.validate_only = on("PLD_CALIBRATE_VALIDATE");
+    cfg.preflight_only = on("PLD_CALIBRATE_PREFLIGHT");
+    ASSERT_EQ(d->validationState().on(), cfg.validate_only) << "calibration launch did not get the requested validation";
+    ASSERT_TRUE(d->facts().timestamps);
+    ASSERT_EQ(d->deviceClass(), gpu::DeviceClass::AppleTile);
     if (const char* id = std::getenv("PALLADION_GATE_RUN_ID"); id && *id) cfg.run_id = id;
-    if (const char* dir = std::getenv("PALLADION_GPU_ARTIFACTS"); dir && *dir)
+    if (const char* dir = std::getenv("PALLADION_GPU_ARTIFACTS"); dir && *dir && !cfg.validate_only && !cfg.preflight_only)
       cfg.points_file = std::string(dir) + "/calibrate-filter-points.txt";
     std::printf("calibrate-filter device executor=%s %s\n", testkit::executor().c_str(), testkit::validationTag(*d).c_str());
     const CalibrateFilterResult r = calibrate_filter_arm(*base, cfg);
-    EXPECT_EQ(r.points.size(), planned_points(cfg));
+    if (!cfg.validate_only && !cfg.preflight_only) EXPECT_EQ(r.points.size(), planned_points(cfg));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }

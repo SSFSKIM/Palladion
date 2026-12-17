@@ -7,16 +7,19 @@ from pathlib import Path
 
 import pytest
 
-from perf.c11 import evidence, transfer30
+from perf.c11 import evidence, stages, transfer30
 
 
-@pytest.mark.parametrize("name", ["recap", "physics", "cube_shell"])
+@pytest.mark.parametrize("name", ["recap", "physics", "cube_shell", "foundation_seams"])
 def test_mirrors_and_per_position_quality_reproduce_the_record(name):
     root = Path(__file__).with_name("screen30")
     record = json.loads((root/f"{name}.json").read_bytes())
     raw = (root/f"{name}.frames.json.gz").read_bytes()
     assert hashlib.sha256(raw).hexdigest() == record["frame_metrics_sha256"]
-    target = transfer30.panel()[name]
+    targets, shots = transfer30._frozen()
+    target = targets[name]
+    for key in ("first", "edit"):
+        assert shots[name]["cpu"][key]["package_hash"] == record["versions"][key]["clip"]["package_hash"]
     assert target["input_sha256"] == record["case"]["input_sha256"]
     assert record["score"]["forecast_sha256"] == transfer30.FROZEN
     takes = record["takes"]
@@ -27,6 +30,12 @@ def test_mirrors_and_per_position_quality_reproduce_the_record(name):
     control, candidate = ([dict(r, case=record["case"], link_mode="fixed")
                            for r in takes if r["arm"] == policy] for policy in ("redraw", "write-cache"))
     assert len(control) == len(candidate) == 4
+    if name == "foundation_seams":
+        for arm in (control, candidate):
+            for key, clock in (("first", "first_ns"), ("edit", "wall_ns")):
+                summary = stages.summarize((r["file_stages"][key], r[clock]) for r in arm)
+                assert summary == record["file_stages"][arm[0]["arm"]][key]
+                assert sum(summary["intervals_ns"].values()) + summary["rounding_ns"] == sum(r[clock] for r in arm)
     for label, phase, metric in [
             ("original", 0, lambda r: r["first_ns"]),
             ("edit", 1, lambda r: r["wall_ns"]),

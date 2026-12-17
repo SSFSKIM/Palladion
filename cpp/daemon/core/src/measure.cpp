@@ -16,6 +16,7 @@
 #include <random>
 #include <system_error>
 #include <unordered_map>
+#include <utility>
 
 #include "palladion/daemon/core/build_id.h"
 #include "palladion/daemon/core/item_outline.h"
@@ -168,7 +169,7 @@ MeasureStructure structure_of(const PldTsResults& results, const PldTsContent& c
     st.items.emplace_back(item.node, item.source_start, item.source_end, item.transform[4], item.transform[5],
                           (item.flags & PLD_TS_ITEM_RULE) != 0, facts->second.rectangle, ink.has_value(),
                           ink.value_or(wire::Ink()),
-                          flatbuffers::span<const std::uint8_t, 32>(facts->second.signature));
+                          flatbuffers::span<const std::uint8_t, 32>(facts->second.signature), item.line);
   }
   return st;
 }
@@ -208,6 +209,7 @@ std::string check_value(const MeasureInput& in, const MeasureValue& v) {
     return "more nodes, items or kinds than the library can index";
   }
   if (in.kind == PLD_TS_TEXT && !st.nodes.empty()) return "syntax nodes in a text result";
+  if (in.kind == PLD_TS_TEX && !st.items.empty() && st.nodes.empty()) return "a Tex paragraph's items with no tree";
   for (std::size_t i = 0; i < st.nodes.size(); ++i) {
     const wire::SyntaxNode& n = st.nodes[i];
     const std::string at = "syntax node " + std::to_string(i);
@@ -220,6 +222,13 @@ std::string check_value(const MeasureInput& in, const MeasureValue& v) {
     const std::string at = "item " + std::to_string(i);
     if (it.node() != PLD_TS_NONE && it.node() >= st.nodes.size()) return at + " names no syntax node";
     if (!range_ok(it.source_start(), it.source_end(), in.source.size())) return at + " has a range outside its source";
+    if (in.kind == PLD_TS_TEX) {
+      // Display order: line by line from the top.
+      if (it.line() == PLD_TS_NONE) return at + " of a Tex paragraph has no line";
+      if (i > 0 && it.line() < st.items[i - 1].line()) return at + " is on a line above the item before it";
+    } else if (it.line() != PLD_TS_NONE) {
+      return at + " has a line outside a Tex paragraph";
+    }
     const wire::Ink& k = it.ink();
     if (!it.inked() && (k.x0() != 0 || k.y0() != 0 || k.x1() != 0 || k.y1() != 0)) return at + " is uninked with an ink box";
     if (it.rectangle() && !it.inked()) return at + " is a rectangle with no ink";
@@ -237,6 +246,20 @@ TypesetCache::TypesetCache(std::filesystem::path dir, std::string_view build_id_
 CacheKey TypesetCache::key(const MeasureInput& in) const {
   blake3_hasher h;
   blake3_hasher_init(&h);
+  if (in.kind == PLD_TS_TEX) {
+    // What a Tex paragraph's result depends on, and nothing else (the text fields are not
+    // read for it): its markers are an input, so Tex("fi") and Tex("f", "i") never share
+    // an entry, and its plain and structured answers never share a key.
+    put_bytes(h, in.structure ? "palladion.typeset-cache/tex/structure/1" : "palladion.typeset-cache/tex/1");
+    put_bytes(h, build_id_);
+    put_bytes(h, in.source);
+    put_bytes(h, in.environment);
+    put_u32(h, static_cast<std::uint32_t>(in.markers.size()));
+    for (const std::uint32_t m : in.markers) put_u32(h, m);
+    CacheKey key;
+    blake3_hasher_finalize(&h, key.data(), key.size());
+    return key;
+  }
   // An answer with the structure has a key of its own; one without keeps the key it had
   // before the structure existed, so its entries are those it always read.
   put_bytes(h, in.structure ? "palladion.typeset-cache/structure/1" : "palladion.typeset-cache/1");
@@ -325,6 +348,13 @@ void TypesetCache::store(const CacheKey& key, const MeasureValue& value) const {
 
 void set_store_hook(StoreHook hook) noexcept { g_store_hook.store(hook); }
 
+std::string typeset_abi_mismatch() {
+  const std::uint32_t linked = pld_typeset_abi_version();
+  if (linked == PLD_TS_ABI_VERSION) return {};
+  return "the typesetting library linked is ABI version " + std::to_string(linked) +
+         ", and this program was built against version " + std::to_string(PLD_TS_ABI_VERSION);
+}
+
 std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs,
                                            std::vector<std::vector<ItemFace>>* faces, bool outlines) {
   std::vector<PldTsRequest> requests(inputs.size());
@@ -338,12 +368,27 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs,
     r.font = {in.font.data(), in.font.size()};
     r.weight = in.weight;
     r.wrap_width = in.wrap_width;
+    if (in.kind == PLD_TS_TEX) {
+      r.environment = {in.environment.data(), in.environment.size()};
+      r.markers = in.markers.data();
+      r.marker_count = in.markers.size();
+    }
   }
   if (requests.empty()) return {};
   PldTsResults* raw = nullptr;
-  const std::int32_t status = pld_typeset(requests.data(), requests.size(), &raw);
+  const std::int32_t status = pld_typeset_batch(requests.data(), requests.size(), &raw);
   // Owned from here, so nothing below that throws leaks the arena (Y6's deleter).
   const std::unique_ptr<PldTsResults, decltype(&pld_typeset_free)> results(raw, &pld_typeset_free);
+  if (status == PLD_TS_ERR_VERSION) {
+    // the version, else the request's size: the library takes neither but its own
+    std::string why = typeset_abi_mismatch();
+    if (why.empty()) {
+      why = "this program's PldTsRequest is " + std::to_string(sizeof(PldTsRequest)) +
+            " bytes under ABI version " + std::to_string(PLD_TS_ABI_VERSION) +
+            ", the version the linked library reports, so the library's request is another size";
+    }
+    throw JobError("the typesetting library refused the batch (PLD_TS_ERR_VERSION): " + why);
+  }
   if (status != PLD_TS_OK || results == nullptr) {
     throw JobError("the typesetting library refused the batch (status " + std::to_string(status) + ")");
   }
@@ -387,21 +432,42 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs,
   return out;
 }
 
+std::optional<std::uint32_t> library_kind(wire::MeasureKind kind) {
+  // The wire's numbers are the protocol's, the library's are Y6's: they part at 3
+  // (TexParagraph on the wire, PLD_TS_LAYOUT in the library), so no kind is cast across.
+  static constexpr std::pair<wire::MeasureKind, std::uint32_t> kTable[] = {
+      {wire::MeasureKind::Math, PLD_TS_MATH},
+      {wire::MeasureKind::Text, PLD_TS_TEXT},
+      {wire::MeasureKind::TexParagraph, PLD_TS_TEX},
+  };
+  for (const auto& [w, lib] : kTable)
+    if (w == kind) return lib;
+  return std::nullopt;
+}
+
 MeasureInput measure_input(const wire::MeasureItem& item) {
   MeasureInput in;
-  in.kind = static_cast<std::uint32_t>(item.kind());
+  in.wire_kind = static_cast<std::uint32_t>(item.kind());
+  in.kind = library_kind(item.kind()).value_or(0u);
   in.flags = item.italic() ? PLD_TS_TEXT_ITALIC : 0u;
   in.weight = item.weight();
   in.wrap_width = item.wrap_width();
   in.font = view(item.font());
   in.source = view(item.source());
   in.structure = item.structure();
+  if (in.kind == PLD_TS_TEX) {
+    in.environment = view(item.environment());
+    if (const flatbuffers::Vector<std::uint32_t>* m = item.markers()) in.markers = {m->data(), m->size()};
+  }
   return in;
 }
 
 std::optional<MeasureValue> refused_kind(const MeasureInput& in) {
-  if (in.kind == PLD_TS_MATH || in.kind == PLD_TS_TEXT) return std::nullopt;
-  return MeasureValue{PLD_TS_ERR_INVALID, "measure takes Math and Text items", 0, 0, 0, {}, {}};
+  if (in.kind == PLD_TS_MATH || in.kind == PLD_TS_TEXT || in.kind == PLD_TS_TEX) return std::nullopt;
+  const char* name = wire::EnumNameMeasureKind(static_cast<wire::MeasureKind>(in.wire_kind));
+  const std::string kind = std::to_string(in.wire_kind) + (name && *name ? std::string(" (") + name + ")" : "");
+  return MeasureValue{PLD_TS_ERR_INVALID,
+                      "measure takes Math, Text and TexParagraph items, not wire kind " + kind, 0, 0, 0, {}, {}};
 }
 
 std::vector<std::uint8_t> encode_reply(std::span<const MeasureValue> values, bool structured) {

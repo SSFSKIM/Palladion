@@ -1,5 +1,9 @@
 # Does a short 60 Hz result predict a longer 30 Hz revision?
 
+**Length picked the faster two-file policy on all four shots, but its
+mean absolute relative time error was 61.1%.** Always redrawing would
+have made the same choices. [Full screen and limits](#what-transferred).
+
 This is a **development stress test** of two intentionally simple forecasts,
 not an independent production holdout. [Inputs](inputs.json) are an untimed
 Linux CPU check of every original and revision at `ff98fed29`:
@@ -19,8 +23,15 @@ tools/env python3 -B -m perf.c11.transfer30 "$COLLECTED_SITTING"
 
 The first command reproduces the predictions; the second takes the
 directory from one accepted `revision-collect`, **not** a pending set
-of timings or a component benchmark. The decision is redraw (cache off)
-vs reading and writing the disk cache on both invocations. Four takes
+of timings or a component benchmark. Both built package hashes must
+match the frozen CPU inputs, not just one another across repeated takes:
+the same scene script can build differently after an SDK change.
+Offline scoring reconstructs the plan from the frozen catalog. Live
+collection still checks the input on disk. This matters for the mixed
+shot: the example's surface resolution argument changed from 40 to 39
+with the SDK's resolution convention. The old record belongs to the
+old pin, not today's sources. The decision is redraw (cache off) vs
+reading and writing the disk cache on both invocations. Four takes
 per policy, each a cold daemon and empty frame cache for the original
 then the edit, clocked through file close. Quality is measured separately.
 
@@ -111,8 +122,8 @@ or rerun the decoder.
 The first two shots plus the [prior campaign](../confidence.md) covered
 99.7 of 770.4 development seconds (12.9%) from four math and illustration
 originals. The [native 3D follow-up](#native-3d-follow-up-cube_shell)
-extends that coverage. Mixed delivery remains unmeasured here, as does
-independent production performance.
+and [mixed scene](#mixed-scene-validation-and-two-rejected-timings)
+extend that coverage. Independent production performance remains unmeasured.
 
 ## Native 3D follow-up: cube_shell
 
@@ -149,3 +160,93 @@ luma. The maximum held change was only 0.1662 code values RMS in each;
 the largest single-sample luma error anywhere rose from 27 to 33 at
 position 123. A per-frame extremum and a whole-plane temporal error
 answer different questions.
+
+## Mixed scene: validation and two rejected timings
+
+The 1,696-position foundation_seams edit changes the key light in the
+last 468 positions. The solve reads a locked speech blob to place cues;
+the file clock covers **silent video**, not audio delivery. Both package
+hashes matched the forecast inputs. At `6b5461696` on 2026-12-16:
+
+- Validation `20261216-182339-main-c11-foundation-6b54616-37591`:
+  82 K4 windows passed across both versions.
+- Timing `20261216-183940-main-c11-foundation-6b54616-94099`: refused
+  at the post-take GPU check after index 3, redraw.
+- Timing `20261216-184115-main-c11-foundation-6b54616-1140`: refused
+  at the same boundary after index 0, redraw.
+
+**No timing from either attempt is used.** The strict marker returned
+76, which could be an active compute client or an unreadable sample.
+The later outer samples saw no clients, but cannot establish the state
+at the refusal. The original failure summaries said “process” because
+the caller lost the marker's output. The CLI can observe shutdown by
+socket EOF before the server process finishes destroying device state.
+The next pin waits for actual Linux daemon exit by pidfd outside both
+clocks, with the same single strict GPU check and no retry within a
+take. This closes a race; it does not retrospectively identify a client.
+
+### Accepted pair
+
+[New sitting](foundation_seams.json) at `2d3cec4af`: 8/8 takes, same
+daemon binary as the rejected attempts, new validation and isolated timing
+on one boot. The validation receipts for the two versions, including every
+window digest, reproduced the earlier ones. Every measured file and the
+extra verification probe matched the validation bytes for its version.
+
+| Policy | Original (s) | Edit (s) | Both (s) | Length forecast (s) | Error |
+|---|---:|---:|---:|---:|---:|
+| Redraw | 3.339 | 2.873 | 6.212 | 12.956 | +108.6% |
+| Write-cache | 4.457 | 3.677 | 8.134 | 23.929 | +194.2% |
+
+The original has 1,353 immediate repeats and just 343 draws. The cache
+hit all 268 eligible prior keys on revision and cut new renders to 75.
+It still cost 1.810–2.034 seconds extra across the two mirrored blocks,
+**30.9% more time** by the paired estimates. The original and edit
+read back 2.845 and 0.622 GB to write the cache, respectively.
+
+The [stage breakdown](../README.md#one-paired-revision) shows where
+to investigate. Each row is an arithmetic mean over four takes, seconds
+per file. Only these disjoint client intervals sum to file wall time
+(before rounding). The encode request includes rendering, cache work
+and encoder drain. It is not a codec timer.
+
+| Invocation | Scene to wire | Build call | Encode call | Other |
+|---|---:|---:|---:|---:|
+| Redraw original | 0.159 | 0.023 | 2.671 | 0.486 |
+| Redraw edit | 0.043 | 0.005 | 2.352 | 0.473 |
+| Cache original | 0.156 | 0.022 | 3.802 | 0.476 |
+| Cache edit | 0.043 | 0.006 | 3.151 | 0.478 |
+
+The encode calls account for +1.929 s of the +1.922 s difference,
+with a small offset elsewhere. On every take the Vulkan host barrier
+counter was 75 on both redraws, 418 then 150 with cache writes. The
+media path's CPU frame bytes stayed zero on all four routes. Neither
+observation measures the time spent moving the cache bytes.
+
+One extra redraw original took **3.312 s to close and 36.181 s through
+verification**. This gap is not part of the delivery comparison. Across
+the [K4 series](foundation_seams.frames.json.gz), in each version 1,357
+adjacent source pairs had identical NV12; 1,028 changed luma after
+decode. The median held change was 0.00139 code values RMS; the largest
+was 0.325 at position 1,320 in both versions (rounded).
+
+## What transferred?
+
+The full four-shot 30 Hz screen tests the length baseline on 4,425
+positions per version. On original plus edit, its mean absolute relative
+error was 51.4% on redraw and 70.8% on write-cache. The 61.1% headline
+gives each shot and each policy equal weight: mean of the four
+`score.both.baseline.mean_absolute_error` values. The alternate forecast
+did not cover 3D or mixed work; there is no four-shot aggregate for it.
+The longest scene (mixed) finished both redraw files in less than a
+third of the time of the shorter physics shot. Counting total positions
+alone misses the cost of each new image and how often one is needed.
+
+Together with the two short 60 Hz originals, the revision campaigns
+cover **six originals from five origin groups**, 162.2 of 770.4
+development seconds (21.1%). The mixed scene shares the examples group
+with vertex_form. Testing the same math scene again on the mini adds
+a stack, not a project. These deliberately chosen shots do not supply
+a production distribution. The four replayable policy choices say
+nothing about the cost of a different number of edits, higher shutter
+counts, or a concurrent preview. No independent film was timed.

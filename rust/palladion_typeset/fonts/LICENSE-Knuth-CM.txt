@@ -1,0 +1,10 @@
+The Computer Modern fonts' TFM files in cm-tfm.bin are Donald E. Knuth's, from the cm
+package of TeX Live 2026 (CTAN /fonts/cm, catalogue licence "knuth"), copied byte for byte.
+
+Knuth's terms, as each of the fonts' sources states them (for instance cmr10.mf):
+
+  % THIS IS THE OFFICIAL COMPUTER MODERN SOURCE FILE cmr10.mf BY D E KNUTH.
+  % IT MUST NOT BE MODIFIED IN ANY WAY UNLESS THE FILE NAME IS CHANGED!
+
+The files may be copied and distributed freely; a modified file must not keep the name of
+the original. The files here are unmodified, and keep their names inside the bundle.

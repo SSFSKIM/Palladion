@@ -236,7 +236,10 @@ def test_each_lane_runs_its_slice_of_premerge_and_uploads_its_run():
         [up] = [s for s in steps(job) if s["uses"].startswith("actions/upload-artifact")
                 and "gate-linux-" in "\n".join(s["lines"])]
         assert up["if"] == "always()"
-        assert f"          name: gate-linux-{lane['name']}" + ("-${{ matrix.shard }}" if n > 1 else "") in up["lines"]
+        # named for its attempt, so a rerun keeps the earlier attempt's record (the judge reads the latest)
+        assert (f"          name: gate-linux-{lane['name']}" + ("-${{ matrix.shard }}" if n > 1 else "")
+                + "-a${{ github.run_attempt }}") in up["lines"]
+        assert not any("overwrite" in x for x in up["lines"])
 
 
 def test_a_lane_after_a_builder_starts_from_its_build_directory():

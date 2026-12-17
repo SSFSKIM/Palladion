@@ -1,6 +1,6 @@
 # palladion_typeset (K3)
 
-The typesetting library of C1's `FD13`: LaTeX equations, text and layout trees in; glyph
+The typesetting library of C1's `FD13`: LaTeX equations, `Tex` paragraphs, text and layout trees in; glyph
 outlines with provenance and solved boxes out, through one C call
 (`include/palladion_typeset.h`, contract `Y6`). `palladiond` links it; nothing else
 typesets.
@@ -11,6 +11,10 @@ typesets.
   a source map, and TeX's spacing model (below). Ported from `S2`'s spike.
 - `src/math.rs`, `src/text.rs`, `src/frame.rs`, `src/outline.rs`, `src/syntax.rs` — compile,
   read the frame into items, attribute each item to a node of the LaTeX syntax tree.
+- `src/texpar.rs`, `src/tfm.rs` — a `Tex` (`PLD_TS_TEX`) as LaTeX's paragraph in Manim's
+  environment: text set from cmr's TFM files as TeX sets it, each `$…$` a math list in text
+  style, lines broken by `src/paragraph.rs`; Manim's group markers end control words,
+  ligatures and kerns.
 - `src/layout.rs`, `src/css.rs` — taffy layout trees, styles as CSS declarations in em.
 - `src/ffi.rs` — the C interface; `src/bin/pld-typeset-corpus.rs` — the `typeset-corpus`
   job, latency measurement and diagnostics.
@@ -65,6 +69,11 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   closer than TeX's `\lineskip` puts them.
 - `cases`: `\arraystretch` 1.2 struts with abutting rows, a quad between the columns
   (one row: 11.5 pt up, 6.5 pt down, as LaTeX).
+- A `+` or `-` first in a row, a cell or a group is ordinary (rule 5), and its class is
+  always written out, since what Typst sees before it (a row's strut, the cell or group
+  before) is outside the list. The second column of each pair in the aligned family starts
+  with amsmath's `{}`, so a binary operator first there stays binary and a space or a
+  relation there is spaced from it (`tests/row_starts.rs`).
 - Primes are TeX's `^{\prime}` (LaTeX's `\prime@s`): one superscript of the primes and any
   `^{…}` after them, with a subscript before or after belonging to the same nucleus
   (`x_0'` = `x'_0`), stepping by cmsy7's prime width (0.2306 em).
@@ -90,12 +99,26 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   measured as `\text` sets it; LaTeX's own breaks for the owner's boxes are the fixture
   `corpus/paragraph_lines.jsonl`. Not modelled: hyphenation, a box's height and inner
   position (refused), and cmr's metrics (a glyph's ink, not its TFM height, bounds a line).
+- A `Tex` is LaTeX's paragraph in Manim's environment (`src/texpar.rs`; parameters read
+  with `\showthe` in standalone's preview box: `\hsize` 345pt, `\tolerance` 9999,
+  `\emergencystretch` 30pt): `center` sets `\leftskip` and `\rightskip` to 0pt plus 1fil and
+  `\parfillskip` to 0pt, none is justified. Its text is cmr's TFM metrics, ligatures and
+  kerns (`A\hfil B` 124.72225pt from A to B, `Hi` 10.27781pt, `f` marker `i` 5.83336pt, as
+  `\showbox` gives them), its accents TeX's `\accent`, its spaces the font's under the
+  space factor; each `$…$` is set in text style (`\frac{1}{2}` 8.59pt high, LaTeX's 8.45).
+  A natural paragraph reports the union of its boxes; a `minipage` TeX's box. Not built:
+  hyphenation, breaks inside a formula (`\relpenalty`, `\binoppenalty`), display math.
 - Ellipses are three punctuation dots in an Inner atom (`\cdotp` or `\ldotp`), amsmath's
   `\dots` choosing by the next token and adding `\,` or `\!` where amsmath does.
 - An operator followed by `\left…\right` or a delimited matrix takes TeX's thin Op–Inner
   space, which Typst, seeing an opening delimiter, would omit.
 - A fraction is flanked by `\nulldelimiterspace` (1.2 pt in every style, rule 15e).
 - Long arrows are LaTeX's joined relations (`\relbar\joinrel\rightarrow`, 1.611 em).
+- `\not` is cmsy's negation slash, a relation of no width set before whatever follows
+  (`\not\exists` a thick space apart); `\neq` and `\ne` are `\not=`, and `\notin` is
+  fontmath.ltx's `\c@ncel`, cmmi's slash over `\in` (`\hfil\mkern1mu/\hfil`). A symbol LaTeX
+  builds from several characters is written piece by piece in the order TeX ships them out
+  (the emitter's `composite`), which is Manim's order of glyphs.
 - Script glyphs take the widths of the fonts TeX loads at each size: cmr7, cmmi7, cmsy7
   in scripts, the 5 pt fonts below them (`p_{1\to 2\to 3}` = 3.287 em; the list of corrected
   advances is `fonts/PalladionMath-metrics.tsv`).
@@ -157,6 +180,8 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   population and check it reproduces `S2`'s count and draw; `holdout` draws `FD15`'s holdout
   once into `~/.local/share/palladion-k3/holdout-20261209/sample.json` and prints its
   identity. Both exit 77 (skipped) without the owner's data.
+- `fonts/make_cm_text.py [--check]` — the text fonts' TFM bundle and outlines a `Tex` is set
+  in (`fonts/README-CM-text.txt`); `--check` compares every outline with dvisvgm's.
 - `python3 mitex-specs/regen_spec.py` after editing the Typst scope (needs `typst` 0.15.1);
   `fonts/make_palladion_math.py`, `fonts/make_palladion_text.py` (needs fontTools and TeX
   Live's `tftopl`; reads `$PALLADION_LATIN_MODERN`), `gen/gen_texclass.py` and `gen/gen_dots.py` regenerate
