@@ -1,9 +1,10 @@
 // Ruling (B) is evidence for this installed row only. Delete the exception with its replacement.
 #include <gtest/gtest.h>
-#include <zlib.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -18,18 +19,23 @@ namespace {
 struct Registration {
   std::string_view name;
   gpu::DeviceClass device_class;
-  std::string_view run_id, artifact_path, row_digest, range_digest, ruling;
+  std::string_view run_id, artifact_path, artifact_digest, row_digest, range_digest, ruling;
 };
 
 constexpr Registration ruled[] = {
     {"g.run.filter", gpu::DeviceClass::AppleTile, "20261216-124225-c12-n3-gate-cal-2b2cd1a-30891",
-     "cpp/graph/check/calibration/g.run.filter.20261216-124225-c12-n3-gate-cal-2b2cd1a-30891.points.txt.gz",
+     "cpp/graph/check/calibration/g.run.filter.20261216-124225-c12-n3-gate-cal-2b2cd1a-30891.points.txt",
+     "blake3:549e59559db7ca5b25dce30214145d3e499492cfcad919e0965eca99f0b279c0",
      "blake3:e6d859e441b8308c708e7ec5db5c54678ea05e1c01289dbbe12db27fff4fa30a",
      "blake3:c2931bafccacec2c42bf568825f695d3a19c6b70cc2ccfb3439739ed1e622813", "e4, 2026-12-16"}};
 static_assert(std::size(ruled) == 1);
 constexpr auto& row = ruled[0];
 static_assert(row.name == "g.run.filter" && row.device_class == gpu::DeviceClass::AppleTile &&
               row.run_id == "20261216-124225-c12-n3-gate-cal-2b2cd1a-30891" && row.ruling == "e4, 2026-12-16");
+
+std::string digest(std::string_view bytes) {
+  return "blake3:" + ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}).hex();
+}
 
 // The sweep records the measured columns, not the out-of-range fallback. Pin both using
 // ranges-v1; this filter's term names are plain ASCII identifiers requiring no escaping.
@@ -45,7 +51,7 @@ std::string range_digest(const Cost& cost) {
   fallback.counts = cost.provisional->counts;
   fallback.dispatches = cost.dispatches;
   text += " fallback=" + calibration_row_digest(fallback);
-  return "blake3:" + ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}).hex();
+  return digest(text);
 }
 
 TEST(FilterAdoption, RulingE4_2026_12_16WholePsReplay) {
@@ -69,16 +75,11 @@ TEST(FilterAdoption, RulingE4_2026_12_16WholePsReplay) {
   ASSERT_EQ(range_digest(installed), row.range_digest);
 
   const std::string path(row.artifact_path);
-  ASSERT_EQ(path, "cpp/graph/check/calibration/g.run.filter." + std::string(row.run_id) + ".points.txt.gz");
-  gzFile file = gzopen(path.c_str(), "rb");
-  ASSERT_NE(file, nullptr) << path;
-  const bool compressed = !gzdirect(file);
-  std::string bytes;
-  char buffer[16384];
-  int n;
-  while ((n = gzread(file, buffer, sizeof buffer)) > 0) bytes.append(buffer, n);
-  ASSERT_EQ(gzclose(file), Z_OK);
-  ASSERT_TRUE(compressed && n == 0) << path;
+  ASSERT_EQ(path, "cpp/graph/check/calibration/g.run.filter." + std::string(row.run_id) + ".points.txt");
+  std::ifstream file(path, std::ios::binary);
+  ASSERT_TRUE(file) << path;
+  const std::string bytes(std::istreambuf_iterator<char>{file}, {});
+  ASSERT_EQ(digest(bytes), row.artifact_digest) << "artifact digest mismatch: " << path;
   std::string error;
   const auto artifact = parse_calibration_artifact(bytes, &error);
   ASSERT_TRUE(artifact) << error;
