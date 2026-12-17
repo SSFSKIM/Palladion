@@ -25,6 +25,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from palladion.animation import Add
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import Scene, Sequential, Wait
 
 from . import golden
@@ -59,7 +61,8 @@ def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: 
     chain = case["chain"][:plays]
     objs = _program(case)
     fps = case["fps"]
-    items, plays_ = [Wait(1 / fps), *(prelude(objs) if prelude is not None else [])], []
+    before = list(prelude(objs)) if prelude is not None else []
+    items, plays_ = [Wait(1 / fps), *before], []
     for j, link in enumerate(chain):
         anim = objs[link["play"]]
         assert anim.run_time == link["run_time"], f"play {j}: run time {anim.run_time}, Manim's {link['run_time']}"
@@ -124,8 +127,13 @@ def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: 
             assert ev.visible(key, o - 1) and not ev.visible(key, o), f"play {j - 1}'s {key}"
     for m in own:
         assert all(not ev.visible(m.node.key, f) for f in range(ev.spans["play0"][0], last + 1)), m.node.key
+    # What an animation before the plays acts on is on screen from it on, as Manim's play adds it
+    # (golden.py's `shown_before`), where Manim's program made the same end state in its steps
+    shown_before = frozenset(n.key for a in before for m in a.mobject.family_members_with_points()
+                             for n in [m.node] if n.key is not None)
     for m in targets:
-        assert all(not ev.visible(m.node.key, f) for f in range(last + 1)), f"{m.node.key}: a target drawn"
+        if m.node.key not in shown_before:
+            assert all(not ev.visible(m.node.key, f) for f in range(last + 1)), f"{m.node.key}: a target drawn"
     return ev
 
 
@@ -178,15 +186,18 @@ def test_a_later_link_reads_the_paint_the_earlier_bake_held(pld_ir, tmp_path) ->
     and the second is drawn at node opacity 0.5 (Manim's: filled from the start, and at
     paint opacity 0.5). The second link's opacity factor is computed from the first
     result's paint as its bake holds it, the animated fill, so both plays equal Manim's."""
-    def prelude(objs):
+    def prelude(objs, add=True):
         b, c = objs["b"], objs["c"]
         b.set_fill(opacity=0.0)
         c.set_fill(opacity=1.0)
         c.set_stroke(opacity=1.0)
         c.node.opacity = 0.5
-        return [b.animate.set_fill(opacity=1.0)]
+        return [*([Add(b)] if add else []), b.animate.set_fill(opacity=1.0)]
 
     case = next(c for c in CASES if c["name"] == PAINTED)
+    # Manim's play puts b, off screen, back on screen: refused unless Add(b) says so
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        compare(case, pld_ir, tmp_path / "refused", prelude=lambda objs: prelude(objs, add=False))
     compare(case, pld_ir, tmp_path, prelude=prelude)
 
 

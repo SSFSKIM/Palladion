@@ -3,7 +3,9 @@
 import pytest
 
 import palladion as P
+from palladion.animation import Add
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import using_measure_provider
 from palladion.morph import Transform
 from palladion.timeline.tests.wiremodel import Model
@@ -41,8 +43,11 @@ def test_a_glyph_moved_under_a_target_is_not_hidden_by_its_owner():
             if order is P.Parallel:
                 with pytest.raises(NotImplementedError, match="TRANSFORM_TARGET_MOVES.*Sequential"):
                     scene.to_wire()
-            else:
-                scene.to_wire()
+            else:  # Manim's play puts b[0], off screen, back on screen: refused unless Add(b[0]) says so
+                with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+                    scene.to_wire()
+                a, b = P.VGroup(P.Circle(), P.Square()), P.MathTex("a", "b")
+                _scene(a, Add(b[0]), order(b[0].animate.shift(P.RIGHT), Transform(a, b))).to_wire()
 
 
 def test_a_raw_clip_is_not_proved_ordered_by_the_absence_of_a_writer():
@@ -51,8 +56,11 @@ def test_a_raw_clip_is_not_proved_ordered_by_the_absence_of_a_writer():
     b.node.tween("translation", to=(1, 0, 0), during=scene.core.beat(1))
     with pytest.raises(NotImplementedError, match="TRANSFORM_TARGET_CLIP.*Sequential"):
         scene.to_wire()
+    a, b = P.Square(), P.Circle()  # Manim's play puts b back on screen: refused unless Add(b) says so
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        _scene(a, b.animate.shift(P.RIGHT), Transform(a, b)).to_wire()
     a, b = P.Square(), P.Circle()
-    _scene(a, b.animate.shift(P.RIGHT), Transform(a, b)).to_wire()
+    _scene(a, Add(b), b.animate.shift(P.RIGHT), Transform(a, b)).to_wire()
 
 
 def test_a_trimmed_target_cannot_be_repeated_as_an_untrimmed_padding_copy():
