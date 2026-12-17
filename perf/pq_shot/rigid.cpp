@@ -191,9 +191,8 @@ struct Curve {
     for(int j=0;j<3;++j) v[j]=clamp(p->q[j].value((x-p->start)/p->width),0.,1.);
     return v;
   }
-  V energy(double x,Cost& z) const {
+  V energyAt(double x,const Piece* p,Cost& z) const {
     V result;
-    auto p=find(x,z);
     if(!p) {
       bool end=x>=last;
       double origin=parts.empty()?0:end?last:parts.front().start;
@@ -205,6 +204,7 @@ struct Curve {
     }
     return result;
   }
+  V energy(double x,Cost& z) const {return energyAt(x,find(x,z),z);}
 };
 struct Leg {double from,to,weight;};
 struct Motion {
@@ -460,6 +460,7 @@ static void fixtures(const vector<Motion>& m) {
   work("dense",b,m);
 }
 } // namespace cam::rigid
+#ifndef ENDPOINT_STUDY
 int main(int argc,char** argv) {
   assert(argc==3);
   using namespace cam::rigid;
@@ -473,3 +474,4 @@ int main(int argc,char** argv) {
   rusage usage{};getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
 }
+#endif
