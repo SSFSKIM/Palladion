@@ -198,7 +198,10 @@ class BaseEditWarning(UserWarning):
 
     def __init__(self, message: str):
         self.code, self.text = CODE, message
-        super().__init__(f"{CODE}: {message}")
+        super().__init__(message)  # the args rebuild it (`type(w)(*w.args)`, as pytest-xdist does)
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.text}"
 
 
 def check(scene) -> None:

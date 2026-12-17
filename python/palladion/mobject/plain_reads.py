@@ -71,6 +71,27 @@ READS = ("get_critical_point", "get_edge_center", "get_corner", "get_center", "g
          "get_left", "get_zenith", "get_nadir", "length_over_dim", "get_width", "get_height", "get_depth",
          "get_coord", "get_x", "get_y", "get_z", "get_start", "get_end", "get_start_and_end")
 PROPERTIES = ("width", "height", "depth")
+# The play form's script state (`timeline/script_state.py`) answers these too, after a play, as
+# it answers the geometry reads above: a colour read, a point the shape gives (the control
+# points themselves among them), and a copy (a copy is of the object as it stands at the line). Not recorded for the warning, which names
+# geometry reads alone.
+SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity",
+                "get_fill_opacities", "get_stroke_color", "get_stroke_colors", "get_stroke_width",
+                "get_stroke_opacity", "get_stroke_opacities", "get_opacity", "get_sheen_direction",
+                "get_sheen_factor", "get_style", "get_all_points", "get_anchors", "get_start_anchors",
+                "get_end_anchors", "get_vertices", "get_arc_length", "point_from_proportion", "get_angle",
+                "get_length", "get_vector", "get_unit_vector", "get_slope", "get_projection", "get_arc_center",
+                "get_first_handle", "get_last_handle", "get_num_points", "c2p", "coords_to_point", "p2c",
+                "point_to_coords", "n2p", "number_to_point", "p2n", "point_to_number", "i2gp",
+                "input_to_graph_point", "get_origin", "copy", "get_nth_curve_points", "get_subpaths",
+                "get_anchors_and_handles", "get_points_defining_boundary", "get_last_point", "get_num_curves",
+                "get_nth_curve_function", "get_nth_curve_function_with_length", "get_nth_curve_length",
+                "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
+                "get_direction", "proportion_from_point", "get_subcurve")
+PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
+# The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
+# else None: set by the scene at its first play.
+HOOK: list = [None]
 _PLACING = ("translation", "rotation", "angle", "scale")  # a node above the handle moves it by these
 _SHAPING = _PLACING + ("geometry",)  # a node of its family by these and its points
 
@@ -83,7 +104,10 @@ class PlainReadWarning(UserWarning):
 
     def __init__(self, code: str, message: str):
         self.code, self.text = code, message
-        super().__init__(f"{code}: {message}")
+        super().__init__(code, message)  # the args rebuild it (`type(w)(*w.args)`, as pytest-xdist does)
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.text}"
 
 
 class Read:
@@ -147,8 +171,9 @@ def _held(a):
 
 def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> None:
     """Records a read of `handle` made by the author's code: the frame `depth` above this
-    call is the caller of the method that read (see the module's docstring)."""
-    if _OFF or _IN_CALL or "_real" in handle.__dict__:
+    call is the caller of the method that read (see the module's docstring). Nothing in the
+    play form, where a read after a play answers the state the plays leave."""
+    if _OFF or _IN_CALL or HOOK[0] is not None or "_real" in handle.__dict__:
         return
     caller = sys._getframe(depth)
     if _internal(caller.f_code.co_filename):
@@ -163,11 +188,29 @@ def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> Non
     entry[1].append(Read(next(SEQ), (caller.f_code.co_filename, caller.f_lineno), name, args, kwargs, number))
 
 
-def _recorded(name: str, fn):
+def _there(handle, name: str, depth: int):
+    """In the play form, the handle a read of `handle` answers from at the script's line (its
+    script state's shadow, `script_state.ScriptState.answer`), else None: outside a compile,
+    the hand-over, a stepped bake's call and a view. The frame `depth` above this call is the
+    read's caller: a read the package makes for the author's call (`SurroundingRectangle(a)`,
+    `next_to(a)`) answers the state too, as Manim's reads where `a` stands; one inside an
+    edit of the handle's own members (a number's `set_value` placing its new parts) reads
+    the handle itself (`answer`'s `inside_edit`)."""
+    state = HOOK[0]
+    if state is None or _OFF or _IN_CALL or "_real" in handle.__dict__:
+        return None
+    return state.answer(handle, name, inside_edit=_internal(sys._getframe(depth).f_code.co_filename))
+
+
+def _recorded(name: str, fn, *, record: bool = True):
     @functools.wraps(fn)
     def read(self, *args, **kwargs):
+        there = _there(self, name, 2)
+        if there is not None:
+            return fn(there, *args, **kwargs)
         out = fn(self, *args, **kwargs)
-        note(self, name, args, kwargs, out, 2)
+        if record:
+            note(self, name, args, kwargs, out, 2)
         return out
 
     read.plain_read = True
@@ -175,15 +218,18 @@ def _recorded(name: str, fn):
 
 
 def install(cls) -> None:
-    """Records the reads `cls` itself defines (`Placement`, and each subclass overriding one)."""
-    for name in READS:
-        fn = cls.__dict__.get(name)
-        if callable(fn) and not getattr(fn, "plain_read", False):
-            setattr(cls, name, _recorded(name, fn))
-    for name in PROPERTIES:
-        p = cls.__dict__.get(name)
-        if isinstance(p, property) and p.fget is not None and not getattr(p.fget, "plain_read", False):
-            setattr(cls, name, property(_recorded(name, p.fget), p.fset, p.fdel, p.__doc__))
+    """Records the reads `cls` itself defines (`Placement`, and each subclass overriding one),
+    and has the play form's script state answer them and `SCRIPT_READS` (`_there`)."""
+    for names, record in ((READS, True), (SCRIPT_READS, False)):
+        for name in names:
+            fn = cls.__dict__.get(name)
+            if callable(fn) and not getattr(fn, "plain_read", False):
+                setattr(cls, name, _recorded(name, fn, record=record))
+    for names, record in ((PROPERTIES, True), (PROPERTY_READS, False)):
+        for name in names:
+            p = cls.__dict__.get(name)
+            if isinstance(p, property) and p.fget is not None and not getattr(p.fget, "plain_read", False):
+                setattr(cls, name, property(_recorded(name, p.fget, record=record), p.fset, p.fdel, p.__doc__))
 
 
 class Base:
@@ -198,10 +244,16 @@ class Base:
     def __getattr__(self, name: str):
         h = object.__getattribute__(self, "_handle")
         if name in PROPERTIES:
-            return getattr(h, name)  # read here: its caller is this module, so it is not recorded
+            with Off():  # the base, never the play form's script state; not recorded
+                return getattr(h, name)
         if name in READS:
             method = getattr(h, name)
-            return lambda *args, **kwargs: method(*args, **kwargs)  # called from here: not recorded
+
+            def read(*args, **kwargs):
+                with Off():
+                    return method(*args, **kwargs)
+
+            return read
         raise AttributeError(f"`.base` reads where {h!r} is before the timeline: {', '.join(READS[:12])}, ... "
                              f"and {', '.join(PROPERTIES)}; {name} is not one of them (write `{name}` on the handle)")
 
@@ -450,6 +502,8 @@ def check(compiler) -> None:
     animation made before it moves (the module's docstring)."""
     from .animate import AnimationBuilder
 
+    if getattr(compiler.s, "_plays", None):
+        return  # the play form: a read after a play answered the state the plays leave
     named = set()
     for h in compiler._declaring_handles():
         entry = _READS.get(id(h))

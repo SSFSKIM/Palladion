@@ -216,6 +216,12 @@ class AnimationGroup(Animation):
             return _where(_ge(tau, s), 1.0, 0.0)
         return _clip01((tau - s) / (e - s))
 
+    def _member_changes(self, k: int, a) -> list[Change]:
+        """Member `a`'s (the `k`th) changes as the group composes them: its own. A group that
+        adds to a member's (Flash's placement of each line) does it here, so each change it
+        adds is that member's (`Change.by`)."""
+        return a.changes()
+
     def changes(self) -> list[Change]:
         """The members' changes composed, per node and property, as a function of the
         group's progress. A `Succession` among the members makes intervals of its own,
@@ -233,7 +239,7 @@ class AnimationGroup(Animation):
         for k, a in enumerate(members):
             if isinstance(a, Succession):
                 continue
-            for c in a.changes():
+            for c in self._member_changes(k, a):
                 key = (id(c.node), c.prop)
                 if key not in writers:
                     writers[key] = []

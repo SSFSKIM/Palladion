@@ -493,7 +493,11 @@ class Animation(Item):
         """Writes this animation's clips over `interval` (a core interval): by default
         its changes, a tween where one is, else a clip of progress and of the state at
         the start (AD7), then its own clips (`_write_clips`)."""
-        for c in self.changes():
+        changes = self.changes()
+        record = getattr(compiler, "_record_changes", None)
+        if record is not None:
+            record(self, changes)
+        for c in changes:
             compiler.change(c, interval)
         self._write_clips(compiler, interval)
 

@@ -71,6 +71,7 @@ FAMILY_CHILD = {
     ("cameras", "Camera: background"): "V7",
     ("cameras", "MovingCamera: auto-zoom"): "V7",
     ("scenes", "Scene: tree"): "V3",
+    ("scenes", "Scene: plays"): "V3",
     ("scenes", "Scene: layers"): "V3-M3",
     ("scenes", "Scene: marks"): "V3-marks",  # sections, sounds, subcaptions: marks and assets M3 did not build
     ("scenes", "Scene: sound"): "V3-marks",
@@ -203,6 +204,11 @@ KEPT = {
     ("hooks", "mobject-points", None): (
         "V3", "a shape class builds its points in `generate_points` (Z4), as Manim's do, and a class may define "
               "`init_points` and `add_tip` as Manim's Line and TipableVMobject do"),
+    ("hooks", "scene-construct", "scene.construct"): (
+        "V3", "Manim's body of a scene: the hand-over runs it once, where it has not run, with the subclass's "
+              "`setup` before it and `tear_down` after, as Manim's render does; its plays (`self.play`, "
+              "`self.wait`) are the timeline, in script order. Beside an assigned `scene.timeline` it is refused "
+              "(CONSTRUCT_NOT_RUN)"),
     ("hooks", "scene-construct", "scene.setup"): ("V3", "set-up code is ordinary script code"),
     ("hooks", "scene-construct", "scene.tear_down"): ("V3", "ordinary script code"),
     ("hooks", "scene-construct", "scene.begin"): ("V3", "ordinary script code"),
@@ -242,7 +248,7 @@ EXAMPLES = {
     ("scenes", "Scene: body"): "scene = Scene(); scene.add(...); scene.timeline = Sequential(...); run(scene)",
     ("animations", "base and timing", "Animation"): (
         "a change of state is `mob.animate.<method>(...)`; a custom animation as a traced function of "
-        "progress comes with V5's vocabulary"),
+        "progress is not a form here yet"),
     ("config", "tex-key"): (
         "a LaTeX template belongs to one equation here: `MathTex(..., engine=\"tex\")` with its template (V6); "
         "in-process typesetting takes its fonts and macros from the theme"),
@@ -279,7 +285,7 @@ DECOYS = {"Animation": "palladion.timeline.animation:Animation"}
 
 # Hooks diagnosed where the subclass is used (an animation constructed, a scene handed
 # over), the rest of their family being kept.
-HOOKS_AT_USE = {"scene.construct", "animation.interpolate_mobject", "animation.interpolate_submobject",
+HOOKS_AT_USE = {"animation.interpolate_mobject", "animation.interpolate_submobject",
                 "animation.interpolate", "animation.begin", "animation.finish", "animation.clean_up_from_scene",
                 "animation.create_target", "animation.create_starting_mobject"}
 
