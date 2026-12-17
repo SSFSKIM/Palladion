@@ -175,3 +175,23 @@ current recording for every range used, correct per-pass triangle
 charges, a test of within-draw primitive order on both backends and
 the same overflow/retry and ID checks. Do not compare timings or
 recommend a default from command counts alone.
+
+## Where this can matter outside the synthetic field
+
+The [W-3d generator](../../../../perf/tools/w3d/src/w3d.cpp) serializes
+positions, normals and indices into each mesh key. Its three axis bars
+have different baked positions. The two consecutive panes alone share
+a mesh; both are two-sided and translucent. See the corresponding
+assertions at `d0e03ca34:cpp/render/view3d/tests/prepare_test.cpp:39–50`.
+With no culling, batching that pair would take the 8-step indexed
+control from 104 to 96 mesh commands, or 112 to 104 including cards.
+It would save **no** per-instance vertex work. Keep the current
+one-draw-per-mesh trace as the control, including retries
+(`record_test.cpp:1109–1139` at the same pin).
+
+At the opposite extreme, 216 identical consecutive single-sided
+translucent [unit meshes](../../../../perf/c11/library/cube_shell/scene.py)
+would need one base+instance command per full view, no table.
+These are source-derived command predictions, not new runs, and
+neither workload justifies a universal table. For the alternating
+case see [mixed runs](../2026-12-17-mixed-runs/README.md).
