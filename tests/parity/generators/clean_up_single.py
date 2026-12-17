@@ -21,7 +21,9 @@ remover's end and the clean-up. The cases hold that for
 each at 15, 30 and 60 fps; at 30 fps, two plays whose lengths differ only in float64 (Manim's 0.1 + 0.2 against
 0.3), the remover's group the longer (no gap) and the shorter (a gap of one frame); and, as evidence of the case
 the rule refuses, a top-level Circumscribe under `squish_rate_func(linear, 0, 0.5)`, where the flash ends at half
-the play and Manim draws it ended (nothing) until the clean-up.
+the play and Manim draws it ended (nothing) until the clean-up; at 30 and 60 fps, a `LaggedStart` of three
+default Circumscribes at lag 0.5 (ap1-u5c01 S08b_TheAnswer's shape, refused too), where each flash but the last
+ends before the play and Manim draws it ended until the clean-up.
 
 Each case watches the remover's object (the flash's frame, or `b`) and records, per read, its points, style and
 presence (`_scene_loop.record` with `clock`). Each `expect` was stated before the cases were first recorded, save
@@ -113,9 +115,35 @@ def faded_before_the_end(after: float, fps: int):
     return expect
 
 
+FLASHES = [f"c{i}.animations.0.mobject" for i in (1, 2, 3)]
+
+
+def lagged_flashes_end_empty(fps: int):
+    """`LaggedStart(Circumscribe(a), Circumscribe(b), Circumscribe(d), lag_ratio=0.5)`: the flashes run [0, 1],
+    [0.5, 1.5] and [1, 2] of a play of 2 s. Each frame is in the play at every frame read and gone after the
+    clean-up; drawn strictly inside its own run; and drawn as nothing (alpha 1: `ShowPassingFlash._get_bounds`
+    gives (1, 1), an empty partial) from its own end to the play's last frame, the restore only at the clean-up.
+    Reads within 1e-9 s of a flash's start or end are left out."""
+    def expect(r):
+        n = len(r.present(0, FLASHES[0])) - 1
+        conds = {"frames": n == 2 * fps}
+        for i, name in enumerate(FLASHES):
+            pres, start, end = r.present(0, name), 0.5 * i, 0.5 * i + 1.0
+            inside = [k for k in range(n) if start + 1e-9 < k / fps < end - 1e-9]
+            after = [k for k in range(n) if k / fps > end + 1e-9]
+            conds[f"present{i}"] = all(pres[:n])
+            conds[f"gone{i}"] = not pres[n]
+            conds[f"drawn{i}"] = bool(inside) and all(extent(r, 0, name, k) > 1e-9 for k in inside)
+            conds[f"empty_after{i}"] = all(extent(r, 0, name, k) <= 1e-9 for k in after)
+            conds[f"gap{i}"] = bool(after) == (i < 2)
+        return ok(**conds)
+    return expect
+
+
 def case(name, steps, play, watch, expect, fps, **kw):
     plays = [play] if isinstance(play, list) else [[play]]
-    return {"name": name, "line": LINE, "steps": SUBJECTS + steps, "plays": plays, "watch": [watch],
+    return {"name": name, "line": LINE, "steps": SUBJECTS + steps, "plays": plays,
+            "watch": watch if isinstance(watch, list) else [watch],
             "add": ["a", "b"], "expect": expect, "fps": fps, "clock": True, **kw}
 
 
@@ -150,6 +178,16 @@ CASES.append(case("inexact, remover's group the shorter, 30 fps: play(Succession
                    ["new", "t", "Succession", "$w", "$i"]], ["s", "t"], "b", faded_before_the_end(0.3, 30), 30))
 CASES.append(case("circumscribe squish, 30 fps: Circumscribe(a, rate_func=squish_rate_func(linear, 0, 0.5))",
                   [["new", "c", "CircSquish", "$a"]], "c", FRAME, ended_half_way, 30, extra=EXTRA))
+# ap1-u5c01 S08b_TheAnswer's shape, which the rule refuses (the first two flashes are not the group's last member).
+for fps in (30, 60):
+    CASES.append(case(f"lagged circumscribes, {fps} fps: LaggedStart(Circumscribe(a), Circumscribe(b), "
+                      "Circumscribe(d), lag_ratio=0.5)",
+                      [["new", "d", "Square", {"side_length": 1.0}],
+                       ["do", "d", "move_to", [{"point": [1.5, -1.5, 0.0]}]],
+                       ["new", "c1", "Circumscribe", "$a"], ["new", "c2", "Circumscribe", "$b"],
+                       ["new", "c3", "Circumscribe", "$d"],
+                       ["new", "g", "LaggedStart", "$c1", "$c2", "$c3", {"lag_ratio": 0.5}]], "g", FLASHES,
+                      lagged_flashes_end_empty(fps), fps, add=["a", "b", "d"]))
 
 if __name__ == "__main__":
     out = write("clean_up_single", [record(**c) for c in CASES], __file__)
