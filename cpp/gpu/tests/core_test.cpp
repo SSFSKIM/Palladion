@@ -7186,6 +7186,45 @@ TEST(Room, S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever) 
     F->release();
 }
 
+// E17's shape on trace, as production stages it: a speculative prefix pending keeps the gate shut, so a frame's
+// retry for a new chunk in that interval is answered by the gate (not by the device: the gate is no room, so the frame
+// does not wait), every time, and its ticket is called once, when the free is acknowledged and the gate opens.
+TEST(Room, ARetryWhileASpeculativeFreeIsPendingWaitsOnTheGateAndIsCalledWhenItOpens) {
+    Fixture f;
+    auto holder = f.d().allocate(f.d().residentBudget(), 8 * KiB, "holder");  // persistent: E6 stays false
+    ASSERT_EQ(holder->state(), RangeState::Allocated);
+    auto F = f.admit(8 * KiB);
+    ASSERT_TRUE(F);
+    ASSERT_EQ(F->grow(kWholeFrame, 16 * KiB, nullptr), Grow::Granted);  // room in its reservation for a new chunk
+    // M: its scratch is made (the prefix) and its readback refused; the prefix, speculative, goes to its free, pending.
+    f.t->refuseAllocationsAfter(1);
+    Reservation rm;
+    rm.scratch = 8 * KiB, rm.readback = 8 * KiB;
+    const Admission m = f.d().admit(f.d().frameBudget(), rm);
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+    ASSERT_FALSE(m.frame);
+    ASSERT_TRUE(detail::pressureView(f.d()).gated);
+    ASSERT_FALSE(detail::pressureView(f.d()).available) << "the speculative prefix pending did not shut the gate";
+    Builder b;
+    b.compute({{b.scratch(16 * KiB), W, kStageCompute}});  // a new chunk for F
+    const PassGraph g = b.build();
+    std::atomic<int> calls{0};
+    for (int i = 0; i < 2; ++i) {
+        auto r = f.d().record(F, g);
+        ASSERT_EQ(r->state(), RecordingState::Refused) << "round " << i;
+        EXPECT_TRUE(r->refused().waits()) << r->refusal();
+        EXPECT_NE(r->refusal().find("wait for the gate"), std::string::npos) << "round " << i << ": " << r->refusal();
+        f.d().frameBudget().whenRoom(r->refused().ticket(), [&] { ++calls; });
+    }
+    EXPECT_EQ(calls.load(), 0) << "called while the gate was shut";
+    const Reclaimed freed = f.d().reclaim();  // the prefix freed and acknowledged: the gate opens
+    ASSERT_EQ(freed.speculativeBytes, 8 * KiB);
+    EXPECT_TRUE(detail::pressureView(f.d()).available);
+    EXPECT_EQ(calls.load(), 2) << "each registered gate ticket was not called once as the gate opened";
+    auto served = f.record(F, g);
+    EXPECT_EQ(served->state(), RecordingState::Recording) << served->refusal();
+}
+
 // G2 on trace: a placement's never-judgement leaves out the memory its target frame holds for itself, which comes back
 // only when the waiting caller gives the frame up. A frame holds a 1 MiB scratch chunk, the device can hold nothing
 // more, and a stream region needs a new 1 MiB chunk. Its first refusal (under no pressure) waits for its recovery; its
