@@ -1,0 +1,38 @@
+capture 51 visible 4413 faces 2009775 refs 316166 hits 229615
+chord 1.19122874 rank cosines 459230 lit 415737 folds 316166 pixelRenders 0
+flat 0 order 0 offGrid 0 denseFilms 28953693 denseRefs 2074365126 after1 3 after16 1 survivors 1 queries 4413 activeFaces 2008481 uniqueHits 229615 maxHere 336 films 10975 hitSums 334613 foldRefs 526144
+ firstAtMostOne queries 2 activeFaces 48 uniqueHits 35 maxHere 19 films 6564 hitSums 105033 foldRefs 210039
+flat 0 order 1 offGrid 0 denseFilms 28953693 denseRefs 2074365126 after1 3 after16 1 survivors 1 queries 4413 activeFaces 2008481 uniqueHits 229615 maxHere 336 films 10975 hitSums 334593 foldRefs 526150
+ firstAtMostOne queries 2 activeFaces 41 uniqueHits 25 maxHere 16 films 6564 hitSums 105003 foldRefs 210048
+flat 0 order 2 offGrid 0 denseFilms 28953693 denseRefs 2074365126 after1 81 after16 1 survivors 1 queries 4413 activeFaces 2008481 uniqueHits 229615 maxHere 336 films 11221 hitSums 446799 foldRefs 535366
+ firstAtMostOne queries 6 activeFaces 2434 uniqueHits 176 maxHere 32 films 6814 hitSums 217360 foldRefs 219424
+ survivors: 66:9
+flat 1 order 0 offGrid 0 denseFilms 15378984 denseRefs 492127488 after1 144 after16 76 survivors 1 queries 2344 activeFaces 64537 uniqueHits 24988 maxHere 27 films 12672 hitSums 140510 foldRefs 405504
+ firstAtMostOne queries 151 activeFaces 4175 uniqueHits 2018 maxHere 27 films 10479 hitSums 117540 foldRefs 335328
+flat 1 order 1 offGrid 0 denseFilms 15378984 denseRefs 492127488 after1 76 after16 22 survivors 1 queries 2344 activeFaces 64537 uniqueHits 24988 maxHere 27 films 13207 hitSums 131967 foldRefs 422624
+ firstAtMostOne queries 1305 activeFaces 36119 uniqueHits 14017 maxHere 25 films 12168 hitSums 120996 foldRefs 389376
+flat 1 order 2 offGrid 0 denseFilms 15378984 denseRefs 492127488 after1 76 after16 25 survivors 1 queries 2344 activeFaces 64537 uniqueHits 24988 maxHere 27 films 10194 hitSums 123953 foldRefs 326208
+ firstAtMostOne queries 118 activeFaces 2931 uniqueHits 1203 maxHere 18 films 7968 hitSums 100168 foldRefs 254976
+ survivors: 66:9
+flat 0 order 1 offGrid 1 denseFilms 28953693 denseRefs 2074365126 after1 14 after16 -1 survivors 0 queries 5 activeFaces 117 uniqueHits 70 maxHere 21 films 6578 hitSums 105147 foldRefs 210496
+ firstAtMostOne queries 2 activeFaces 41 uniqueHits 25 maxHere 16 films 6575 hitSums 105102 foldRefs 210400
+offGrid survivors 0
+chord 0.00137784597 rank cosines 459230 lit 448516 folds 316166 pixelRenders 0
+flat 0 order 0 offGrid 0 denseFilms 28953693 denseRefs 2074365126 after1 76 after16 68 survivors 2 queries 4413 activeFaces 2008481 uniqueHits 229615 maxHere 336 films 31790 hitSums 1802423 foldRefs 2256397
+flat 0 order 1 offGrid 0 denseFilms 28953693 denseRefs 2074365126 after1 76 after16 76 survivors 2 queries 4413 activeFaces 2008481 uniqueHits 229615 maxHere 336 films 27191 hitSums 1218813 foldRefs 1723618
+flat 0 order 2 offGrid 0 denseFilms 28953693 denseRefs 2074365126 after1 214 after16 34 survivors 2 queries 4413 activeFaces 2008481 uniqueHits 229615 maxHere 336 films 21251 hitSums 925156 foldRefs 1282572
+ survivors: 66:9 67:8
+flat 1 order 0 offGrid 0 denseFilms 15378984 denseRefs 492127488 after1 76 after16 76 survivors 76 queries 2344 activeFaces 64537 uniqueHits 24988 maxHere 27 films 184629 hitSums 1957453 foldRefs 5908128
+flat 1 order 1 offGrid 0 denseFilms 15378984 denseRefs 492127488 after1 76 after16 76 survivors 76 queries 2344 activeFaces 64537 uniqueHits 24988 maxHere 27 films 184629 hitSums 1957453 foldRefs 5908128
+flat 1 order 2 offGrid 0 denseFilms 15378984 denseRefs 492127488 after1 76 after16 76 survivors 76 queries 2344 activeFaces 64537 uniqueHits 24988 maxHere 27 films 184629 hitSums 1983393 foldRefs 5908128
+ survivors: 0:75 1:74 2:73 3:72 4:71 5:70 6:69 7:68 8:67 9:66 10:65 11:64 12:63 13:62 14:61 15:60 16:59 17:58 18:57 19:56 20:55 21:54 22:53 23:52 24:51 25:50 26:49 27:48 28:47 29:46 30:45 31:44 32:43 33:42 34:41 35:40 36:39 37:38 38:37 39:36 40:35 41:34 42:33 43:32 44:31 45:30 46:29 47:28 48:27 49:26 50:25 51:24 52:23 53:22 54:21 55:20 56:19 57:18 58:17 59:16 60:15 61:14 62:13 63:12 64:11 65:10 66:9 67:8 68:7 69:6 70:5 71:4 72:3 73:2 74:1 75:0
+flat 0 order 1 offGrid 1 denseFilms 28953693 denseRefs 2074365126 after1 77 after16 -1 survivors 0 queries 6 activeFaces 141 uniqueHits 78 maxHere 21 films 6946 hitSums 109750 foldRefs 222272
+ firstAtMostOne queries 6 activeFaces 141 uniqueHits 78 maxHere 21 films 6946 hitSums 109750 foldRefs 222272
+offGrid survivors 0
+capture 171 visible 4312 faces 2018589 refs 303863 hits 224822
+reverse chord 1.19122874
+flat 0 n 1 diameter 0 ambiguousPixels 0 gt1 0 cosines 449644 lit 199808 folds 303863 pixelRenders 4312
+flat 1 n 1 diameter 0 ambiguousPixels 0 gt1 0 cosines 449644 lit 199808 folds 303863 pixelRenders 4312
+reverse chord 0.00137784597
+flat 0 n 2 diameter 0.12757762 ambiguousPixels 25 gt1 0 cosines 899288 lit 334194 folds 607726 pixelRenders 8624
+flat 1 n 76 diameter 8.71130529 ambiguousPixels 1069 gt1 72 cosines 34172944 lit 12699372 folds 23093588 pixelRenders 327712
