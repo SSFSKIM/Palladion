@@ -4,7 +4,7 @@
 32-pose [contact sheet](sheet.md) a single static build needs 5,005,016
 bytes of immutable command and coverage data instead of 12,814,168.
 Given one publication of that range, the full sequence publishes
-6,096,808 u32 words vs 7,577,768 for the strongest two-page control
+6,096,808 u32 words vs 7,577,768 for the owner-filtered full-page control
 (19.5% less), 7,668,692 for [the previous merger](stream.md) and
 43,599,626 fresh. On broad contact the patch loses to fresh on pose
 one and to **both** two-page routes cumulatively on pose two. These
@@ -123,6 +123,17 @@ commands vs 65,587 fresh. Prefer fresh on a one-off broad change;
 for repeated dense contact compare filtered dual, not the earlier
 split-heavy merger. The residency budget and CPU recovery cost can
 reverse a publication-only decision.
+
+**How much is laziness worth?** The broad case also bounds a
+stronger eager control. It demands every possible static alternative,
+only 35,102 of which have payload. Packing just those 1,123,264 words
+once after a second build (or generating them eagerly from the row
+buckets) would remove 829,024 unused words from filtered. At matched
+tail lengths that projects to 6,748,744 words on the local sequence,
+so lazy recovery saves 9.7% against that projection. It would tie on
+the first dense pose, then lose. This is arithmetic, not a measured
+arm; charge the eager construction, compact indexing and any offset
+rewrites before treating it as a performance comparison.
 
 ## Reading the table
 
