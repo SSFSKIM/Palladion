@@ -135,6 +135,9 @@ public:
     void timestampChecks(bool held, bool refused = false);
     // The device grants `count` more allocations and refuses every one after (~0: all; the default).
     void refuseAllocationsAfter(uint64_t count);
+    // Testing: the device places `count` more textures in arenas (BackendImpl::placeTexture) and refuses every one
+    // after (~0: all; the default), as a driver out of memory refuses an image in memory it already has.
+    void refuseTexturePlacementsAfter(uint64_t count);
     // Testing: every free and unplacing answers `until` (does nothing) while submission `until` has not completed, as
     // a backend whose own queued work still names what it was asked to free answers (BackendImpl::free); 0 ends it.
     // And how many it answered so.

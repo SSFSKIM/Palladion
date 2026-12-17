@@ -6730,6 +6730,164 @@ TEST(Room, G2APlacementsOwnFrameIsNotMemoryThatCanComeBack) {
     if (b.frame) b.frame->release();
 }
 
+// ---- E17's independent read at 9d33554f5: two breaks inferred from the code, each shown here first (red at that
+// head, before any fix; ruling-third-form.md, "RULING: E17 changed after the independent read") --------------------
+
+// (a) A placement refused for its frame's credit is called when its frame's own slot comes back. Frame A holds a
+// scratch chunk and a stream chunk (U each) on a root of 3U beside another frame of U. An earlier recording holds A's
+// scratch; a second recording of the same graph fits A's reservation (used + size), misses first fit and needs a new
+// scratch arena, whose extra credit the full root refuses: a Budget ticket on the root's marks. The earlier recording
+// finishes with A open: its slot is A's again and the same request now places, yet only A's own generation moved.
+TEST(Room, APlacementRefusedForCreditIsCalledWhenItsFramesOwnSlotComesBack) {
+    constexpr uint64_t U = 64 * KiB;
+    DeviceOptions o;
+    o.budgets.frame = 3 * U;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto other = f.admit(U);  // another allocation charged U under the root
+    ASSERT_TRUE(other);
+    auto a = f.admit(U, U);  // A: scratch U and stream U; the root is full
+    ASSERT_TRUE(a);
+    ASSERT_EQ(f.d().frameBudget().used(), 3 * U);
+    Builder b;
+    b.compute({{b.scratch(U), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto earlier = f.record(a, g);  // holds A's scratch chunk whole
+    ASSERT_EQ(earlier->state(), RecordingState::Recording) << earlier->refusal();
+    auto refused = f.d().record(a, g);
+    ASSERT_EQ(refused->state(), RecordingState::Refused);
+    ASSERT_TRUE(refused->refused().waits()) << refused->refusal();
+    ASSERT_NE(refused->refusal().find("does not fit budget"), std::string::npos) << refused->refusal();
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(f.d().frameBudget().whenRoom(refused->refused().ticket(), [&] { ++calls; }));
+    ASSERT_EQ(calls.load(), 0) << "called while the earlier recording still holds the slot";
+    refused.reset();
+    ASSERT_NE(f.submitAll(earlier), 0u);
+    f.t->completeAll();  // the earlier recording finishes; A stays open
+    earlier.reset();
+    (void)f.d().finished();  // a device call: deferred callbacks run
+    EXPECT_EQ(calls.load(), 1) << "A's own scratch slot came back and the same request now places, but its Budget "
+                                  "ticket (the root's marks) was not called";
+    auto retry = f.record(a, g);
+    EXPECT_EQ(retry->state(), RecordingState::Recording) << "the retry was not served: " << retry->refusal();
+}
+
+// (a), the readback-hold form: the last drop of a readback hold on a live frame makes its chunk take placements again;
+// a placement refused for the extra credit of a new arena while the chunk was held is not called by it.
+TEST(Room, APlacementRefusedForCreditIsCalledWhenItsFramesReadbackHoldIsDropped) {
+    Fixture f;  // a frame root of 64 KiB
+    auto frame = f.admit(0, 0, 8 * KiB);  // one readback chunk of 8 KiB
+    std::unique_ptr<ReadbackHold> hold;
+    {
+        Builder g1;
+        const uint32_t rb = g1.readback(256);
+        g1.fill(rb);
+        auto r = f.record(frame, g1.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        r->onSegment([&](SegmentEvent&) { hold = r->holdReadback(rb).hold; });
+        f.submitAll(r);
+        f.t->completeAll();
+        ASSERT_TRUE(hold);
+    }
+    auto filler = f.admit(56 * KiB);
+    ASSERT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    Builder g2;
+    const uint32_t rb = g2.readback(4 * KiB);
+    g2.fill(rb);
+    const PassGraph graph = g2.build();
+    auto refused = f.d().record(frame, graph);  // a held chunk takes nothing new: a new arena, whose credit is refused
+    ASSERT_EQ(refused->state(), RecordingState::Refused);
+    ASSERT_TRUE(refused->refused().waits()) << refused->refusal();
+    ASSERT_NE(refused->refusal().find("does not fit budget"), std::string::npos) << refused->refusal();
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(f.d().frameBudget().whenRoom(refused->refused().ticket(), [&] { ++calls; }));
+    ASSERT_EQ(calls.load(), 0);
+    refused.reset();
+    hold.reset();  // the frame lives: its chunk is its own again
+    EXPECT_EQ(calls.load(), 1) << "the last readback hold went and the same request now places, but its Budget ticket "
+                                  "(the root's marks) was not called";
+    auto retry = f.record(frame, graph);
+    EXPECT_EQ(retry->state(), RecordingState::Recording) << "the retry was not served: " << retry->refusal();
+    filler->release();
+}
+
+// (b), no holder: a texture the device refuses to place in memory the frame already has (no fresh make), with nothing
+// else on the device. An isolated failure is final: within a few retries the answer is Never, not a Device ticket
+// that its registration calls at once, for ever.
+TEST(Room, ANoMakerDeviceRefusalWithNothingElseOnTheDeviceEndsInNever) {
+    Fixture f;
+    auto frame = f.admit(0, 0, 0, 8 * KiB);  // the target frame and its texture chunk: the only memory
+    Builder b;
+    const uint32_t t = b.texture(kTexStorage, Format::RGBA8Unorm, 16, 16);
+    b.compute({{t, W, kStageCompute}});
+    const PassGraph g = b.build();
+    f.t->refuseTexturePlacementsAfter(0);
+    int waits = 0, calledAtOnce = 0;
+    bool never = false;
+    for (int i = 0; i < 8; ++i) {
+        auto r = f.d().record(frame, g);
+        ASSERT_EQ(r->state(), RecordingState::Refused);
+        const Refusal answer = r->refused();
+        if (answer.never()) {
+            never = true;
+            break;
+        }
+        ASSERT_TRUE(answer.waits()) << r->refusal();
+        ++waits;
+        int called = 0;
+        f.d().frameBudget().whenRoom(answer.ticket(), [&] { ++called; });
+        calledAtOnce += called;
+    }
+    f.t->refuseTexturePlacementsAfter(~uint64_t(0));
+    EXPECT_TRUE(never) << waits << " retries answered Wait, " << calledAtOnce
+                       << " of their tickets called at once at registration, and no Never";
+    EXPECT_LE(calledAtOnce, 1) << "a no-maker Device ticket called at once at each registration";
+}
+
+// (b), a persistent holder: a texture the device refuses to place (no fresh make) while another maker's speculative
+// prefix is pending its free. The prefix drains (its free is acknowledged): the refusal gets that one cleanup
+// opportunity, a call, though no non-speculative memory returned and something (the holder) can still come back.
+TEST(Room, ANoMakerDeviceRefusalIsCalledOnceAfterTheSpeculativePrefixItMetDrains) {
+    Fixture f;
+    auto holder = f.d().allocate(f.d().residentBudget(), 8 * KiB, "holder");  // persistent: E6 stays false
+    ASSERT_EQ(holder->state(), RangeState::Allocated);
+    auto target = f.admit(0, 0, 0, 8 * KiB);  // the target frame and its texture chunk
+    ASSERT_TRUE(target);
+    Builder b;
+    const uint32_t t = b.texture(kTexStorage, Format::RGBA8Unorm, 16, 16);
+    b.compute({{t, W, kStageCompute}});
+    const PassGraph g = b.build();
+    // Another maker, M: its scratch is made (the prefix) and its readback refused; the prefix, speculative, goes to
+    // its free, pending.
+    f.t->refuseAllocationsAfter(1);
+    Reservation rm;
+    rm.scratch = 8 * KiB, rm.readback = 8 * KiB;
+    const Admission m = f.d().admit(f.d().frameBudget(), rm);
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+    ASSERT_FALSE(m.frame);
+    ASSERT_TRUE(m.refused.waits()) << m.what;
+    ASSERT_TRUE(detail::pressureView(f.d()).gated);
+    // The no-maker refusal, while the prefix is pending.
+    f.t->refuseTexturePlacementsAfter(0);
+    auto r = f.d().record(target, g);
+    f.t->refuseTexturePlacementsAfter(~uint64_t(0));
+    ASSERT_EQ(r->state(), RecordingState::Refused);
+    const Refusal answer = r->refused();
+    ASSERT_TRUE(answer.waits()) << r->refusal();
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(f.d().frameBudget().whenRoom(answer.ticket(), [&] { ++calls; }));
+    ASSERT_EQ(calls.load(), 0) << "called before the prefix drained";
+    int mCalls = 0;
+    f.d().frameBudget().whenRoom(m.refused.ticket(), [&] { ++mCalls; });
+    ASSERT_EQ(mCalls, 0);
+    const Reclaimed freed = f.d().reclaim();  // the prefix's free, acknowledged: speculative, no return
+    ASSERT_EQ(freed.speculativeBytes, 8 * KiB) << "the prefix was not freed by this step";
+    EXPECT_EQ(freed.freed(), 0u);
+    EXPECT_EQ(mCalls, 1) << "M's cohort recovery did not call M";
+    EXPECT_FALSE(detail::pressureView(f.d()).nothingBack);
+    EXPECT_EQ(calls.load(), 1) << "the no-maker refusal was not called after the speculative prefix it met drained "
+                                  "(no E2, no cohort, E6 false)";
+}
+
 // R2: a device waiter whose wait becomes a pool refusal is called, so its retry batches. A 2 MiB root, a resident
 // allocation live, the device capped at its live bytes: a 2 MiB readback request is refused by the device. The mark is
 // spent by a reclaim, the cap lifted, and a 2 MiB scratch frame admitted and released before the ticket registers (its
