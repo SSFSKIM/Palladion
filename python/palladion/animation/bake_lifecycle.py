@@ -480,7 +480,7 @@ class _Loop(bake._Loop):
             executed = {id(e.item) for e in self.events.order.get(k, ())
                         if isinstance(e, _Event) and e.phase in ("begin", "finish")}
             unchecked = {key: n for key, n in targets.items()
-                         if any(key[0] in ids and id(it) not in executed for it, ids in edges)}
+                         if any(key[0] in ids and id(it) not in executed for it, ids, _, _ in edges)}
             self._refuse_merged_write(unchecked, origin, k)
 
     def claim(self, node, prop, fn, frame):
