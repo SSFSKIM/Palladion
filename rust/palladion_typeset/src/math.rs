@@ -147,7 +147,7 @@ fn place_text_box(ts: &mut Typeset, m: &frame::Mark, boxes: &[(u32, crate::texpa
         let (s, e) = (base + g.source.0, base + g.source.1);
         let (node, src) = tree.glyph(s, e).unwrap_or((NONE, (NONE, NONE)));
         let advance = g.advance * scale;
-        ts.push_text(g.font.font.name, &g.font.font.ps_name, g.code, path, t.as_coeffs(), m.rgba, node, src, advance, 0);
+        ts.push_text(g.font.font.name, &g.font.font.ps_name, g.code, path, t.as_coeffs(), m.rgba, node, src, advance, NONE);
     }
 }
 

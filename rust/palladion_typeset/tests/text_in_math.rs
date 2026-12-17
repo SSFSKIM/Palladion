@@ -9,7 +9,7 @@
 //! cmmi10's 0.57153), hence the tolerance; a text run's own error is an extra space
 //! (0.111 em), a kern (0.0278 em) or a size (cmr7 against cmr10 scaled, 0.02 em a letter).
 
-use palladion_typeset::{Output, Request, typeset_batch};
+use palladion_typeset::{NONE, Output, Request, typeset_batch};
 
 /// Each drawn glyph's origin, in source order, from the first's.
 fn origins(tex: &str) -> Vec<(f64, f64)> {
@@ -51,6 +51,10 @@ const CASES: &[Case] = &[
     (r"x_{\mbox{ab}}", &[(0.00000, 0.00000), (0.57153, -0.35000), (1.07153, -0.35000)]),
     (r"x^{\text{a: } b}", &[(0.00000, 0.00000), (0.57153, 0.41289), (0.97014, 0.41289), (1.55209, 0.41289)]),
     // followed by a delimiter, a relation or math spacing: the box is an ordinary atom
+    // a kern in text: its ex the font's x-height; a phantom's text keeps its width, drawn
+    // nowhere
+    (r"\text{A\kern1ex B}", &[(0.00000, 0.00000), (1.18056, 0.00000)]),
+    (r"a\hphantom{\text{bc}}d", &[(0.00000, 0.00000), (1.55637, 0.00000)]),
     // the source's whitespace after the box is none in math: a group's leading space, a
     // line's end
     (r"\text{a: }  { {b} }", &[(0.00000, 0.00000), (0.50000, 0.00000), (1.22222, 0.00000)]),
@@ -77,4 +81,22 @@ fn text_runs_land_where_latex_puts_them() {
         }
     }
     assert!(failures.is_empty(), "{} of {} cases off:\n{}", failures.len(), CASES.len(), failures.join("\n"));
+}
+
+/// A run's glyphs are a math request's items: no line (a Tex paragraph's alone have one),
+/// each attributed to its own node, a punctuation character to its token and a command's
+/// character to the command.
+#[test]
+fn text_run_glyphs_carry_a_math_items_provenance() {
+    for (tex, kinds) in [
+        (r"x\text{ yes, }", &["Char", "Char", "Char", "Char", "TokenComma"][..]),
+        (r"\text{\AA}", &["ItemCmd", "ItemCmd"]),
+        (r"\phantom{\text{abc}}x", &["Char"]),
+    ] {
+        let b = typeset_batch(&[Request::Math(tex)]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}: {:?}", b.results[0]) };
+        assert!(c.items.iter().all(|i| i.line == NONE), "{tex}: {:?}", c.items);
+        let got: Vec<&str> = c.items.iter().map(|i| c.syntax[i.node as usize].kind).collect();
+        assert_eq!(got, kinds, "{tex}");
+    }
 }

@@ -1649,7 +1649,15 @@ impl Converter {
         if !faithful {
             return Ok(false);
         }
-        let Ok(b) = crate::texpar::text_box(name, &text, size) else { return Ok(false) };
+        let Ok(mut b) = crate::texpar::text_box(name, &text, size) else { return Ok(false) };
+        // inside a phantom the box keeps its size and draws nothing (Typst's `hide` keeps the
+        // metadata the glyphs are placed by)
+        let hidden = elem.as_node().into_iter().flat_map(|n| n.ancestors()).any(|a| {
+            CmdItem::cast(a).and_then(|c| c.name_tok()).is_some_and(|t| matches!(t.text(), "\\phantom" | "\\hphantom" | "\\vphantom"))
+        });
+        if hidden {
+            b.glyphs.clear();
+        }
         // TeX ignores spaces in math; Typst would set source whitespace next to the box
         trim_end(f);
         self.after_text = true;

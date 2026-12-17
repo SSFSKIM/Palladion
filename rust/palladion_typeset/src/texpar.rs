@@ -759,10 +759,11 @@ impl Ctx<'_> {
                         let (v, used) = crate::textmode::parameter_value(&text, true).ok_or_else(|| refuse("\\kern needs a length"))?;
                         let unit = &text[..used];
                         let f = c.style.font()?;
+                        // (`parameter_value` reads em and ex as cmr10's, 10pt and 4.30554pt)
                         let k = if unit.ends_with("em") {
                             v / 10.0 * pt(f.param(6))
                         } else if unit.ends_with("ex") {
-                            v / 10.0 * pt(f.param(5))
+                            v / 4.30554 * pt(f.param(5))
                         } else {
                             v
                         };
@@ -1599,6 +1600,9 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
     c.finish();
     if let Some((name, _)) = ctx.pending_param.take() {
         return Err(refuse(format!("\\{name} needs a value")));
+    }
+    if ctx.pending_kern {
+        return Err(refuse("\\kern needs a length"));
     }
     let (hsize, pos) = env.sized.unwrap_or((LINE_WIDTH, Pos::Top));
     let (mut set, m) = ctx.set(&c, hsize, pos);

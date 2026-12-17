@@ -91,13 +91,19 @@ impl Tree {
         if let Some(c) = self.cluster(start, end) {
             return Some(c);
         }
-        let mut best: Option<(u32, u32)> = None;
-        for (&(s, e, _), &n) in &self.index {
-            if s <= start && end <= e && best.is_none_or(|(w, _)| e - s < w) {
-                best = Some((e - s, n));
+        // the narrowest; of equal ones a token (the punctuation's own), then a command over
+        // its name, then the outermost
+        let rank = |kind: &str| if kind.starts_with("Token") { 0 } else if kind == "ItemCmd" { 1 } else { 2 };
+        let mut best: Option<(u32, u8, u32)> = None;
+        for (&(s, e, kind), &n) in &self.index {
+            if s <= start && end <= e {
+                let key = (e - s, rank(kind), n);
+                if best.is_none_or(|b| key < b) {
+                    best = Some(key);
+                }
             }
         }
-        let (_, n) = best?;
+        let (_, _, n) = best?;
         let node = &self.nodes[n as usize];
         Some((n, (node.start, node.end)))
     }
