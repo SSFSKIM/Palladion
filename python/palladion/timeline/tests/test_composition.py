@@ -1239,11 +1239,20 @@ def test_a_replacement_takes_the_sources_slot_at_the_start(pld_ir, case) -> None
     assert {f: "".join(paint_order(pld_ir, f)) for f in want} == want
 
 
-def test_a_succession_of_dependent_morphs_is_refused_naming_the_sequential() -> None:
+def test_a_succession_of_dependent_morphs_is_refused_naming_the_sequential(monkeypatch) -> None:
+    """The double is a class outside the SDK, so the clean-up cut takes its clean-up as
+    restoring (`restores.py`, failing closed) and, its first member handing off at frame 30
+    of 60, refuses it first; with the cut set aside for the double, the refusal this test
+    is about names the Sequential."""
+    from palladion.timeline import restores
+
     a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
     s = TL.Scene(fps=30)
     s.add(a)
     s.timeline = TL.Succession(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
+    with pytest.raises(NotImplementedError, match=r"ReplacementTransformish is on neither list of `restores.py`"):
+        s.to_wire()
+    monkeypatch.setattr(restores, "restores", lambda leaf: not isinstance(leaf, ReplacementTransformish))
     with pytest.raises(NotImplementedError, match=r"Sequential\(ReplacementTransformish"):
         s.to_wire()
     s.timeline = TL.Sequential(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
