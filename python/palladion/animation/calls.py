@@ -68,6 +68,7 @@ import struct
 import types
 import weakref
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from . import live_copies as LC
 
@@ -234,6 +235,7 @@ class _Model:
 # -- the trace: one per schedule ----------------------------------------------------------------
 
 _TRACES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_DOUBLE = struct.Struct("<d")  # a float's bits in the digest (`_Trace.digest`, `_state`)
 
 
 def _trace(schedule) -> _Trace:
@@ -314,8 +316,7 @@ KINDS = (LINE, BODY, ADD_PASS, CONSTRUCT, SETUP, COPY, BEGIN, SUSPEND, INTERPOLA
 VALUE_KINDS = frozenset((LINE, BODY, BEGIN, INTERPOLATE, FINISH, CLEANUP))
 
 
-@dataclass(frozen=True, eq=False)
-class Event:
+class Event(NamedTuple):
     """One event of the execution (`KINDS`), in order: `serial`, its index in the stream;
     `frame`, the frame it falls before (as `Record.frame`); `at`, the index of the root child
     whose run covers it; `item`, the release's item number (`Record.item`); `phase` and `side`,
@@ -327,7 +328,8 @@ class Event:
     pass's `dt`; `record`, a call's `Record`; `visit`, a call's visit (`Record.visit`); `count`,
     the frames a `DRAW` covers; `maker`, a body item's or line call's root child index; `source`,
     for a `COPY`, what Manim copies: the object, or the copy's `CopyRef` (a target's copy is the
-    target's, the author's for a given target)."""
+    target's, the author's for a given target). A tuple, so it is made at a tuple's cost and never
+    changes; two events of one stream are never equal (their serials differ)."""
 
     serial: int
     kind: str
@@ -363,7 +365,10 @@ class _Trace:
         self.places = loop.places  # id(item) -> (its play's item number, its path, its leaves' items, the item)
         self._labels = _labels(compiler, loop)  # id(object) -> its name across fresh runs of the script (`digest`)
         # id(updater) -> its instance's state (`_instance`), taken before any call runs, as every compile takes it
-        self._instances = {id(rec.fn): _instance(rec.fn) for rec in loop.records}
+        self._instances: dict = {}
+        for rec in loop.records:
+            if id(rec.fn) not in self._instances:
+                self._instances[id(rec.fn)] = _instance(rec.fn)
         self.total = loop.frame
         self.frames: dict = {}
         by_handle: dict = {}
@@ -406,31 +411,50 @@ class _Trace:
         its instance's state (`_instance`, taken when the trace is built, before any call runs):
         two compiles of one scene that execute the same events on the same objects give the same
         digest, and one whose updater moved to another object, or whose two lambdas, or two
-        instances of one factory, swapped, does not. The bake's samples carry it, so the compile that plays them can check that it
-        executes what the recording executed (`bake._begin`)."""
-        seen: dict = {}
+        instances of one factory, swapped, does not. The bake's samples carry it, so the compile
+        that plays them can check that it executes what the recording executed (`bake._begin`).
+
+        Each event is one line, `|` between its fields in `Event`'s order, then its call's (the
+        updater's `_callback` and `_instance`, the record's `occ` and `role`, its handle); the
+        objects are named in the order the line was always made: the call's handle, then the
+        event's `anim`, `subject` and `source` (a first appearance numbers what has no label). A
+        name and a callback's text are each made once per object (`refs`, `named`); the stream is
+        hashed whole, the bytes the lines would hash one by one."""
+        from .schedule import CopyRef
+
+        labels, seen, refs, named = self._labels, {}, {}, {}
+        pack = _DOUBLE.pack
 
         def ref(x) -> str:
             if x is None:
                 return "-"
-            from .schedule import CopyRef
+            got = refs.get(id(x))
+            if got is None:
+                if isinstance(x, CopyRef):
+                    got = f"copy({ref(x.play)},{ref(x.member)},{x.kind},{x.path})"
+                else:
+                    got = labels.get(id(x))
+                    if got is None:
+                        got = f"#{seen.setdefault(id(x), len(seen))}"
+                refs[id(x)] = got  # every object named is the stream's, alive while it runs: an id names one
+            return got
 
-            if isinstance(x, CopyRef):
-                return f"copy({ref(x.play)},{ref(x.member)},{x.kind},{x.path})"
-            got = self._labels.get(id(x))
-            return got if got is not None else f"#{seen.setdefault(id(x), len(seen))}"
-
-        def bits(v) -> str:
-            return "-" if v is None else struct.pack("<d", float(v)).hex()
-
-        h = hashlib.sha256()
-        for e in self.events:
-            r = e.record
-            call = "" if r is None else f"{_callback(r.fn)}/{self._instances[id(r.fn)]}/{r.occ}/{r.role}/{ref(r.handle)}"
-            h.update((f"{e.serial}|{e.kind}|{e.frame}|{e.at}|{bits(e.item)}|{e.phase}|{e.side}|{ref(e.anim)}|"
-                      f"{e.path}|{ref(e.subject)}|{e.j}|{bits(e.alpha)}|{bits(e.dt)}|{e.visit}|{e.count}|{e.maker}|"
-                      f"{ref(e.source)}|{call}\n").encode())
-        return h.hexdigest()
+        lines = []
+        for (serial, kind, frame, at, item, phase, side, anim, path, subject, j, alpha, dt, record, visit, count,
+             maker, source) in self.events:
+            if record is None:
+                call = ""
+            else:
+                fn = record.fn
+                head = named.get(id(fn))
+                if head is None:
+                    head = named[id(fn)] = f"{_callback(fn)}/{self._instances[id(fn)]}/"
+                call = f"{head}{record.occ}/{record.role}/{ref(record.handle)}"
+            lines.append(f"{serial}|{kind}|{frame}|{at}|{'-' if item is None else pack(float(item)).hex()}|{phase}|"
+                         f"{side}|{ref(anim)}|{path}|{ref(subject)}|{j}|"
+                         f"{'-' if alpha is None else pack(float(alpha)).hex()}|"
+                         f"{'-' if dt is None else pack(float(dt)).hex()}|{visit}|{count}|{maker}|{ref(source)}|{call}\n")
+        return hashlib.sha256("".join(lines).encode()).hexdigest()
 
     def _covering(self, runs, rec):
         for r in runs:
@@ -501,7 +525,7 @@ def _state(v) -> str:
     if isinstance(v, int):
         return f"i{int(v)}"
     if isinstance(v, float):
-        return "f" + struct.pack("<d", float(v)).hex()
+        return "f" + _DOUBLE.pack(float(v)).hex()
     if isinstance(v, str):
         return "s" + str(v).encode("utf-8", "surrogatepass").hex()
     if isinstance(v, bytes):
@@ -625,6 +649,9 @@ class _Loop:
         self.c, self.schedule, self.kids = compiler, schedule, kids
         self.T = 1.0 / float(compiler.s.frame_rate)  # Manim's 1 / fps over its float frame rate
         self.records: list = []
+        # id(updater) -> (the updater, whether Manim hands it dt: `_takes_dt`), its signature read once a trace;
+        # the updater kept, so its id names it while the trace runs
+        self.takes_dt: dict = {}
         self.stream: list = []  # the stream (`Event`), every record's call among its events
         self.visit = -1  # the serial of the running visit (`VISIT`), or -1 outside one
         self.j = None  # the running frame's index in its play
@@ -716,8 +743,11 @@ class _Loop:
 
         serial = len(self.stream)
         visit = self.visit if self.visit >= 0 else serial  # a direct invocation is a visit of its own
+        takes = self.takes_dt.get(id(fn))
+        if takes is None:
+            takes = self.takes_dt[id(fn)] = (fn, _takes_dt(fn))
         rec = Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
-                     float(dt) if _takes_dt(fn) else None, self.item, role, self.maker, occ, self.line_event,
+                     float(dt) if takes[1] else None, self.item, role, self.maker, occ, self.line_event,
                      serial, visit)
         self.records.append(rec)
         self.event(CALL, phase=self.phase, side=self.side, subject=bound, j=self.j, dt=rec.dt, record=rec,

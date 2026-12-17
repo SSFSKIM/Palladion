@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import hashlib
 import json
 import math
 import re
@@ -1909,3 +1910,53 @@ def test_the_list_edit_log_is_each_events_own_and_changes_no_package_byte(pld_ir
     for r in on:
         ends = [log for (_, kind), log in r.items() if kind == "end" and any(op == "remove" for _, _, op in log)]
         assert len(ends) == 1 and [(type(i).__name__, op) for i, _, op in ends[0]] == [("FadeOut", "remove")], ends
+
+
+# -- the stream's cost, cut with what it records kept (C3.BX's optimisation of M1's production cost) --------------
+
+# per case the compile plans (a strict xfail of `GOLDEN_XFAIL` is refused before the plan phase): the stream's
+# digest and its events' own fingerprint (`_stream_print`), as the stream recorded them before its cost was cut
+# (277b94faa, the head the optimisation started from)
+RECORDED = json.loads((Path(__file__).with_name("boundary_stream_prints.json")).read_text())
+
+
+def _stream_print(trace) -> str:
+    """The stream's events, field by field, in a form of the test's own (not the digest's): each object by its type
+    and first appearance, each float by its bits, each call's record whole, its script event (`Record.event`, a
+    count across the process's scripts) by its rank among the stream's."""
+    names: dict = {}
+    script = sorted({e.record.event for e in trace.events if e.record is not None and e.record.event is not None})
+    rank = {n: i for i, n in enumerate(script)}
+
+    def name(x) -> str:
+        if x is None:
+            return "-"
+        if isinstance(x, schedule.CopyRef):
+            return f"copy({name(x.play)},{name(x.member)},{x.kind},{x.path})"
+        return names.setdefault(id(x), f"{type(x).__name__}#{len(names)}")
+
+    def b(v) -> str:
+        return "-" if v is None else _bits(v).hex()
+
+    out = []
+    for e in trace.events:
+        r = e.record
+        rec = "" if r is None else "/".join(map(str, (
+            r.frame, r.at, r.phase, r.side, name(r.handle), getattr(r.fn, "__qualname__", type(r.fn).__name__),
+            name(r.bound), b(r.dt), b(r.item), r.role, r.maker, r.occ, rank.get(r.event, "-"), r.serial, r.visit)))
+        out.append("|".join(map(str, (e.serial, e.kind, e.frame, e.at, b(e.item), e.phase, e.side, name(e.anim), e.path,
+                                       name(e.subject), e.j, b(e.alpha), b(e.dt), rec, e.visit, e.count, e.maker,
+                                       name(e.source)))))
+    return hashlib.sha256("\n".join(out).encode()).hexdigest()
+
+
+def test_every_planned_case_has_its_recorded_stream():
+    assert sorted(RECORDED) == sorted(n for n, _, _ in CASES if n not in GOLDEN_XFAIL)
+
+
+@pytest.mark.parametrize("name", sorted(RECORDED), ids=[n[:70] for n in sorted(RECORDED)])
+def test_the_stream_and_its_digest_are_what_they_were_before_the_cost_was_cut(traced, name):
+    """Every case's stream, event by event, and its digest are byte for byte what 277b94faa recorded: the events made
+    as tuples and the digest made in one pass record and hash exactly what they did."""
+    trace = _trace_of(traced, name)
+    assert [trace.digest(), _stream_print(trace)] == RECORDED[name]

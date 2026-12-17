@@ -230,17 +230,20 @@ class _Compiled:
         self._parents = {id(n): n.parent for n in self.order}
         self._bases = {id(n): dict(n._props) for n in self.order}
         self._clips: dict = {}  # (id(node), prop) -> [(frames, or the refusal of a clip not placed, clip, origin)]
-        self._items: dict = {}  # id(clip) -> the timeline item whose write it is (`_clip_item`), or None
+        # id(clip) -> the timeline item whose write it is (`_clip_item`), or None; taken under the ledger's capture
+        self._items: dict = {}
         self._facts: dict = {}
         self._animated: set = set()
         self.placed = compiler is not None  # a compile that never reached the bake's emit (no bake) places none
         if compiler is None:
             return
+        named = ledger.self_check()  # each clip's writer is read only by the ledger's bindings, under its capture
         for n in self.order:
             for c in n.clips():
                 frames, origin = _placed(compiler, core, c, n)
                 self._clips.setdefault((id(n), c.prop.name), []).append((frames, c, origin))
-                self._items[id(c)] = _clip_item(compiler, core, c, n)
+                if named:
+                    self._items[id(c)] = _clip_item(compiler, core, c, n)
         for (nid, prop), clips in self._clips.items():
             n = self._nodes[nid]
             clips[:] = [(frames, _merged(compiler, core, c, n, frames), origin) for frames, c, origin in clips]
@@ -3371,7 +3374,8 @@ class _Loop:
         self.window_of: dict = {}  # (id(node), prop) -> the window of the run that last wrote it
         self.receipts = None  # under Manim's clock, every call's receipt (`ledger.Receipts`)
         self.fills: dict = {}  # (id(node), prop) -> {frame: the value it holds before its first write} (`_first_write`)
-        # ((id(node), prop), frame) -> (node, the updater that made each component): its last write there
+        # ((id(node), prop), frame) -> (node, the writing call's `Builder.origin`: `origin(key, c)` the updater that
+        # made component c): its last write there
         self.made: dict = {}
         self.wrote: set = set()  # (id(node), prop) a step wrote at the running frame
         w = self.working
@@ -3574,9 +3578,11 @@ class _Loop:
                 pending = self.overlaps.get(key)
                 if pending is not None and k >= pending[0]:
                     raise pending[1]
-                made = self.made[(key, k)] = (node, tuple(self.builder.origin(key, i) for i in range(len(value))))
+                # the updater that made each component, asked only where a refusal names it: this call's
+                # `origin`, which no later call changes
+                self.made[(key, k)] = (node, self.builder.origin)
                 self.wrote.add(key)
-                self._check_finite(made[1], node, key[1], value, k)
+                self._check_finite(self.builder.origin, key, node, value, k)
                 if id(node) not in self.p.nodes:
                     raise UpdaterRefused(f"{_updater_name(fn)} writes {key[1]} of {_node_text(node)}, a node "
                                          "on no tree the compile writes, so nothing draws it.")
@@ -3666,12 +3672,13 @@ class _Loop:
             if j not in hist:
                 hist[j] = fill[j] = before
 
-    def _check_finite(self, fns, node, prop, value, k) -> None:
-        """A write of a number that is not finite, refused at the write (`fns`: the updater that made
-        each component). Neighbouring differences are the samples' (`_refuse_overflow`)."""
+    def _check_finite(self, origin, key, node, value, k) -> None:
+        """A write of a number that is not finite, refused at the write (`origin(key, c)`: the updater
+        that made component `c`, `Builder.origin`). Neighbouring differences are the samples'
+        (`_refuse_overflow`)."""
         for c, x in enumerate(value):
             if not math.isfinite(x):
-                _not_finite(fns[c], node, prop, x, c, k, "a value that is not finite", None)
+                _not_finite(origin(key, c), node, key[1], x, c, k, "a value that is not finite", None)
 
     def _refuse_overflow(self, pairs) -> None:
         """Of `pairs` (`(key, k)`: a track's samples at frames k - 1 and k), the earliest whose
@@ -3680,21 +3687,24 @@ class _Loop:
         settled value (its last write, or before the first the fill, `_first_write`), never two
         visits of one frame."""
         worst = None
+        isfinite = math.isfinite
         for key, k in pairs:
             if worst is not None and k >= worst[0]:
                 continue
             hist = self.history[key]
             a, b = hist[k - 1], hist[k]
-            c = next((c for c, (x, y) in enumerate(zip(a, b, strict=True)) if not math.isfinite(y - x)), None)
-            if c is not None:
-                worst = (k, key, c, a[c], b[c])
+            for c, (x, y) in enumerate(zip(a, b, strict=True)):
+                if not isfinite(y - x):
+                    worst = (k, key, c, x, y)
+                    break
         if worst is None:
             return
         k, key, c, before, x = worst
         made = sorted(j for kk, j in self.made if kk == key)
         j = next((j for j in reversed(made) if j <= k), made[0])  # the write the sample at k holds
-        node, fns = self.made[(key, j)]
-        _not_finite(fns[c], node, key[1], x, c, k, "a value whose change from the frame before overflows", before)
+        node, origin = self.made[(key, j)]
+        _not_finite(origin(key, c), node, key[1], x, c, k, "a value whose change from the frame before overflows",
+                    before)
 
     def _stretches(self, runs) -> list:
         """The union of the windows of `runs` (a key's writers), each connected stretch one track:

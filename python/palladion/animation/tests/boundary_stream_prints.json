@@ -1,0 +1,234 @@
+{
+ "attach set_x where the ending play shifts x: dt": [
+  "20238cd729e0e40316457f980102154a288e2c87413b845c3d1fce9cdda05645",
+  "cf8107a30a198013c5aafabbe76d1786ff9c8cf3aa57b5471a8958885aa4ad0d"
+ ],
+ "attach set_x where the ending play shifts x: no dt": [
+  "4284299b9a943262ca385187b7d206200c251488192e7877b7bfa424168f6ca7",
+  "5e0af7f8d84ad9f47646e9aa990dd1caf1b231b62474f656369ff658f3a05915"
+ ],
+ "attach: before the first play": [
+  "90fc359f446c9b548e62d14b74e81a038fcfb63e0a1969bfef48beaa0edd1a8d",
+  "7b74fa7d40d01cd3a90357ac990514a90d0620f796971a26dad41b31e97d27e1"
+ ],
+ "attach: between plays, then a non-static wait": [
+  "c1c3edaadffee6e81e3fa338646d8922fafb6369bcb897ac90341f05534d1014",
+  "37773aa2c0b7a66cb1160a8a2847d62d953e870bb5949b944d83e446cb9b95be"
+ ],
+ "attach: between plays, then a play": [
+  "f85ea4c87cfdacc7912422af5c32b34f3894e6c943d0b59a7176f6d4abe30bf5",
+  "b0185bc9435e02742581b23c0eb74e0a33abbeba4c689c2c03f8e220193c0102"
+ ],
+ "attach: between plays, then a static wait": [
+  "a16bac21da50986735bc3285edab44b3a7729f9884bab7de00e1c3f202a54621",
+  "9b54f9d041098ad3ecaaa5970b53c861e1e7b64ec2459b2156ca1ffbbb553761"
+ ],
+ "body op: d.add_updater, with the keeper, then a FadeIn": [
+  "2035bd3063f3a33e29efcb8db4557660fde987e10c6073cf76bbf2cea843089b",
+  "677c189b008cb18e016a741277892aba9e6edc966790ebaf92ba4c17c94750d0"
+ ],
+ "body op: d.add_updater, with the keeper, then a wait": [
+  "28fc9b96e8aeed0e799bd6308c867b108d0e4840016250fa130a690a499cfcf7",
+  "af89f1f727233324b7f02b601704f215a74d329efc425688bf5364f7b17c3abf"
+ ],
+ "body op: d.add_updater, without the keeper, then a FadeIn": [
+  "24f9cce0539ded96b52ce8fbe42f55d3c75975770e702bc473f29793406f96a7",
+  "10d97babbc8a78c3bd2883337dfa527e2d3bdd84875c95317e588d948d69b447"
+ ],
+ "body op: d.add_updater, without the keeper, then a wait": [
+  "8f68f865354fabae43ed81e2f16a22b64b90b37ef093e2294f924a85d367292b",
+  "9dc2fab85749e473f5b7faa1e233fca90fec11ffc73b8f2cd1ed0df7e1891f0a"
+ ],
+ "body op: d.clear_updaters, with the keeper, then a FadeIn": [
+  "fb4d02812c7bad3843971142334be80326428a076087a535adbdf0bd3b4d55d6",
+  "4e55ef840fbac788cce8ee4927e238417fe62ff06adbda42c64a7956ab74134b"
+ ],
+ "body op: d.clear_updaters, with the keeper, then a wait": [
+  "766b7df8ac9e2b5c31cb9f1b445567bba95b38d87b2de67d1d0894a06079c996",
+  "7b9c2f746d3497bb17d9455993ba584559d5580a7626620bd20e76f72efc66fc"
+ ],
+ "body op: d.clear_updaters, without the keeper, then a FadeIn": [
+  "450849ffaca4e0f9189c93374244a5e327b2e201a36c219ebe87fab746b0603d",
+  "ec3cf0df60f6b8f52e8bcf46117e4726090b572fa0a855f4279099e635efe1d2"
+ ],
+ "body op: d.clear_updaters, without the keeper, then a wait": [
+  "20f3ebef1f3f73967df10732ae5ff85440f14bcd6210600574b4637686fb7111",
+  "ab2f742b8fe5f5f97cd018ecb2eb1530d344d0e40a4141927043f3fa9a69945a"
+ ],
+ "body op: d.remove_updater, with the keeper, then a FadeIn": [
+  "fb4d02812c7bad3843971142334be80326428a076087a535adbdf0bd3b4d55d6",
+  "149597399107f86319d39403127037b123e482dc91d6033b93df1596e8d991ce"
+ ],
+ "body op: d.remove_updater, with the keeper, then a wait": [
+  "766b7df8ac9e2b5c31cb9f1b445567bba95b38d87b2de67d1d0894a06079c996",
+  "78dda5f94f1f03630518979e2898f74657113ff2a09ab96be721c7284e44356b"
+ ],
+ "body op: d.remove_updater, without the keeper, then a FadeIn": [
+  "450849ffaca4e0f9189c93374244a5e327b2e201a36c219ebe87fab746b0603d",
+  "a28805ae39121db39797b469d163bb34d41eb526d78f51a2bb779e9c77251725"
+ ],
+ "body op: d.remove_updater, without the keeper, then a wait": [
+  "20f3ebef1f3f73967df10732ae5ff85440f14bcd6210600574b4637686fb7111",
+  "827917d2fbaba78e6897b627f393e837d7222f1790bbf2f3bf8921e80d778d11"
+ ],
+ "boundary counts: non-static": [
+  "8f1de62b52e7499d376c2628fa636533b6612047294b0dba28debd02fc4ed096",
+  "b01f2e721e93b0fbea4a13c4593a7d2119b7ee9cdc48210d4b01d49c50910b62"
+ ],
+ "boundary counts: static": [
+  "cda03ae6637a139977a6967d4c0fb29f059ee8948bc646cd51e2d7e84e2623e0",
+  "d4d8808215cceaa9ec0016d4e1d4f1fbfb66b99ac20df2488dea512ca40bffb9"
+ ],
+ "boundary counts: static after a play that leaves no time-based updater": [
+  "1ace0d2592c4f88bfe94ea856f1a871d1fcf766abbd5f203cb729669f0588355",
+  "fc8a484d95ee01d3ff0d2bb3416393eed6a758f64875230b2fbd2acc4eccd9d8"
+ ],
+ "call_updater=True between plays: non-static boundary, then a FadeIn": [
+  "a97d2529cc4c37c6d89378449b10bcd21df200f5c0a1bb1d6e2ad385f3c2b41c",
+  "5641c21d14b7aedd09b787470999f9f2da46497d548e540ac95f326d4f0bea3f"
+ ],
+ "call_updater=True between plays: non-static boundary, then a wait": [
+  "d3f8a41e65b5d88fa04777d4a622f4e2e1a92b10255e06d9763fb4fdabf5b311",
+  "7fc0a4ee52cf95248f7e50d69f917175c0382ee713afeb451264b33c8071e6a3"
+ ],
+ "call_updater=True between plays: static boundary, then a FadeIn": [
+  "945c3f04694cd24fae8cabe4029abd12bfa9d4316529de793681241d33695254",
+  "e3be0ecddd47078b4af51089b1ec4585825db96b0684f4c0d5ceabd69dedcb3d"
+ ],
+ "call_updater=True between plays: static boundary, then a wait": [
+  "60e7b0bad8d65a4d4bb18c949f8296f13a9a1d4794e2f1ec6b935f9be035249a",
+  "c2178498ac5a7bc02d6142a79bbf8ab2595279100e8dea5c80902454378b48d1"
+ ],
+ "control: the dt updater on the scene's object; a 0.52 s wait": [
+  "eab87840fb289668526141fc845e39c2b5e9c3534ce4156ecf2aa9127b2d8dba",
+  "85d73464eddd8d0bccbf840884a2230aeb9c536abe2abb9ae67d38847f7242e1"
+ ],
+ "count: increment_value(1) attached with call_updater=True, then two waits": [
+  "8aad71d22cf3167a28871aa7e4eef1c6bfe5d787d277d070770591ec42dd3847",
+  "156c89a601e4253aa236a394f2a8d10ca19614223d3b99da5983477e42bf756c"
+ ],
+ "dt-faded-out: the dt holder faded out and removed; a 0.52 s wait": [
+  "01c68b8ef82f7591fb5cac47909b968e38223b82ee4c5a2aa32aa5cae4453e40",
+  "73b0d82bd309ceb480436f678d1e3e4f5ac7637abf52f9f0146371bb50894dd5"
+ ],
+ "dt-off-scene: the only dt updater on an object off the scene; a 0.52 s wait": [
+  "cb89deba15a0205c6a8afb6a98d8aef4743c74de0128d64177ed223449331ba1",
+  "8b2a2533275871575cd7a8920e4278c7a73876bc8d6b56371f1d6ec59a835a07"
+ ],
+ "follower: a counter and its follower": [
+  "9dda96e6bf556931d7e63b785aefc2598a5ef5ec6657e290cd73bca650358384",
+  "8bd8b5205b6741ef69110d2e652ac64e2275f0323440f90ed246deed4587c006"
+ ],
+ "follower: the follower listed first": [
+  "d19f69c3c82856f365d5468a6a3643757fa9c6e6b8ed08c809c0902e7bf19d8d",
+  "1defbc8f482b97246b48f0e466171d2af570ae74ec62cded7a495537f9d24112"
+ ],
+ "follower: three handles": [
+  "4f5e84827b8ad4602def94a63951499651e5262d026df3dff17aecff49a161b0",
+  "1e1bb7ce8763a9d8ca9936af11fcd230fec8d9ed724c66d846e230fe5d3b3855"
+ ],
+ "forked number: n += dt under .animate.shift": [
+  "e52ad50ad8c858277a27e44823e1c2b7aa04d9ac1777fc49542b972c38792192",
+  "ec1b2460a402b38b63264025c7e825d5c9396593bba43327a2096f7c14335ba9"
+ ],
+ "forked number: n += dt under FadeOut": [
+  "0c8de75a36667e6f5ebad48eed4a98b68ae22c750820e7394ed7c767a0525bc6",
+  "9938a7017b58d733fabc86751859970ccc365d385813e84d262588203a1b6fd5"
+ ],
+ "group rate: a counter by t's value, t played after a wait by a group whose rate is 1 - p": [
+  "001acad293fe6f0c8a955ade5846a54980d64c52c45f90865491ad33e75498c3",
+  "c7f75d52243b98bda5c129498f49a2c0c3fd9af8b894cab8bdf492f1a41bb69b"
+ ],
+ "halve_x: set_x(get_x() * 0.5 + 1 + dt) on a listed dot over a wait, a play of a tracker and a wait": [
+  "451850c9e2ad01b1d9f7e1f55f8167f8745b039e4d66c101d5ef0bd0fb42af4e",
+  "64ebc903faf78b258fc4fa06c8edc4a189a574efd2b6d2991744636e7ef3b8bc"
+ ],
+ "holder: halve_a on the holder, fade_a on the member, over a wait": [
+  "9d0d40ae5059bd3e854f4ba10ef176fbf5760775248fefb40d11b8527971dc4e",
+  "edc2229375d164948cb44c546665ec4ed26e54e59d4dd6b35d32a57d761a7264"
+ ],
+ "member of a suspended holder: ResumeUpdating(C, recursive=False) with P suspended, then a play of P with suspend_mobject_updating=False and a wait": [
+  "ce05850f283f337d49ed720ad6ab61a7bd2440d1f94824cbb64cee7a38960c46",
+  "3fa54a327ef62cf2ede5010b4ea1e4d50ff3af2d40ada25759d281b4028d8195"
+ ],
+ "member of a suspended holder: SuspendUpdating(P, recursive=False), a wait, ResumeUpdating(P, recursive=False), a wait: C never suspended": [
+  "100d1f49e348e26d48e3b2151671d94ef0c318b7f538b022b25c7341d84e3291",
+  "9cc36746dbc2dc9e4a9073b407e37c5ea7572e518158716f8e774da93462978d"
+ ],
+ "mutual: place_a from the member's opacity, fade_a from its x, over a wait and a play of another object": [
+  "e11851fc99b75aa1140ad3d068bc8e89aed12a8e41c8c7befcb5922f0efb635b",
+  "20b4c39f469ec1b31c215a253c8ea19e5de8e6780d14d237c0e239ba02d684dc"
+ ],
+ "negative zero: a counter by the sign of t, t played from -0.0 to 1 after a wait": [
+  "3790f4975630f2e5f440882affc3e1aa56a1a30a1293dcdc9ad88179aaf29916",
+  "3255048ca0220e402860734766a4da46e94f8a16c1e6261cb0dbb5548e7080af"
+ ],
+ "proxy: a counter by a tracker made from t's value, t played with rate 1 - p between two waits": [
+  "6fc458acd97ffa8714ce9c272e2a8f3c100b0928601d75c528d9876b9114a737",
+  "82861f2b785d995d4872407345bae98c2f4cacc1c63d2fc7d3d553f0f8826868"
+ ],
+ "rate_inc: increment_value(rate.get_value()) under a linear play of rate from 1 to 2, then a wait": [
+  "5458961562fbdac6fef84b45fa89ec49fd61aabcca76bb146f23d9d7ef10de44",
+  "ffd1cc7fd1bfecc71084dd9806cf1406cf2fbc3fe51c306364c4c34b3b44dd48"
+ ],
+ "resume_counts: AnimationGroup(P.animate.shift, C.animate.shift), P the parent of C": [
+  "87b586923747483e529bfa193bc290cd8e1bbbc5d1e6970048532c001df4d600",
+  "6f61f3146159a6ee9513bd2fe5d851d2ff3ab77e88c5e3ce4d1d4d8e1efcdb97"
+ ],
+ "resume_counts: Succession(P.animate.shift(RIGHT), P.animate.shift(UP)), each 0.1 s": [
+  "b38e4c134b7ddb39e6d040ae792877901af4f039443ec30ead7560b3d115c26b",
+  "79bf749ef26c2885a5b8ae2db7cbe22e5613a8e8cf7089ea4c105e10e77be1c2"
+ ],
+ "resume_counts: a non-dt updater listed before a dt updater on a holder P, whose child C has a dt updater; a single .animate on P": [
+  "6fa97781cf3c0d9263f6a80d529eea9aa6d25d9597fa4a41db630ca661323d6b",
+  "716d5246f9ff5f92bd3053b15a29f40811a96087062f0c9425d8455710c72789"
+ ],
+ "resume_counts: a non-dt updater listed before a dt updater on one mobject P (no child)": [
+  "933c73ab865d277f67f4da866b796d10a18692d7afb79ba77a6b135472f7804d",
+  "2318fb4501fee86d9e27e3774299bb47aca3cd0708037638fba74516159d8ae0"
+ ],
+ "resume_counts: a single .animate on P with suspend_mobject_updating=False (two levels)": [
+  "9a16c32b5c8bf39e27f18d028e7e5ca5757065ce73cd96193f1ac7c61de23292",
+  "2c27d1b3d305ae81240b58cb45074f7880293b264e2b15c3ae2298bb89202ecd"
+ ],
+ "resume_counts: a single .animate on P; P and its child C each have a dt updater (two levels)": [
+  "2634a78153863da2727f0fe19532b5b4aa4fd73de6dfd6a8a6b6e80198cf26e8",
+  "47210e9d38072e77b0028b546341bd14b4c7f6e2f46260868215aeb1380216a3"
+ ],
+ "resume_counts: the same with three levels (P > C > G)": [
+  "ff1e42b47c0af5bef94e3dbcf46d88e2d5078b026002d05ec8757b617f4092fa",
+  "4dc9caf5511fc98cdbc95766d5ea6cfc4d6a736b78f260091d4597f41aa74969"
+ ],
+ "shift then fade: ClearUpdaters and AddUpdater of an opacity read of x between two plays": [
+  "34f5084b0063dad32c5b644607b2b57b36c5ac6b3e58ba5d361fd349399bda6f",
+  "18022bc38dade888f55814ad9ee208b7e1da53064dc3739fcc7b3274df409e22"
+ ],
+ "shift_right: attached with call_updater=True and cleared at one instant between two waits": [
+  "c10b5b005b8d872536254b038aa921118009f8ef625d3bb72ddb7fa1f1410b17",
+  "be3b83a08cebe4b3a0d700ea402b1f0fb8f8332033a72867d8f9f2f1d866083f"
+ ],
+ "step64: increment_value(dt + 1/64) attached after a play that writes the tracker": [
+  "d7ce03b065ca546665d6d0e9f6837b1df10c3a03fb0b0d27c583f135206d1e16",
+  "32917b4f1504dd936e042e127582cfd21a9cde746c65c65497a855e8a1c6cf1c"
+ ],
+ "suspend and resume a two-level holder between plays: .animates": [
+  "129cf763ddba0476e16ced74a125e850291a9ad2a9c167624f04ca829d08350e",
+  "2d09756d9d596a3bba16ad9d8c99b48808b046d634cbc5e42f3a13a90db646c7"
+ ],
+ "suspend and resume a two-level holder between plays: a wait and an .animate": [
+  "d8bddc19be80b3d09d10493eafa5204e0cbb95634e922a40353b131757e33c9c",
+  "535b501b8b1b5d51652e216005d6f04fc5db78723938fa11754f0e0e649604ae"
+ ],
+ "suspend and resume a two-level holder between plays: the holder animated while suspended": [
+  "5856cb739d428666818f5cdb404210771f7c440e3358b177fc0aadd700089334",
+  "44e5c9ac0daf86c2a009aa294f5113f9200d4c57c6ba357032c874dfb0898d75"
+ ],
+ "suspend and resume a two-level holder between plays: waits": [
+  "5086e628850a2d8ea51c574dcab6f86ff6efad63f708bb075e23e65f2c8f1194",
+  "c10b9007a8e3f7110fcdcf78e37ca5e91a2b6726edd94668e34a5bf19dc79931"
+ ],
+ "zero edit: a counter by t's value, t set at once between two waits": [
+  "1c28fbe4ed74ae8208712cc60ff91e24253ebab1b16655564a571e58e02743a2",
+  "6e5332e4d7bf35e75fbf9391aa2e8edfa533ca69301eabed9a2ff966d4160537"
+ ]
+}
