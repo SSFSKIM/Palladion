@@ -84,7 +84,7 @@ struct Patch {
     slot.tag=idx;
     return slot;
   }
-  void frame(Consume& w,const DisplayList& l,const std::vector<U>& tracks,bool initial) {
+  void prepare(Consume& w,const DisplayList& l,const std::vector<U>& tracks,bool initial) {
     auto& mix=w.mix;
     auto& p=mix.parts[0];
     auto& b=mix.observer;
@@ -150,6 +150,9 @@ struct Patch {
     for(auto& it:items) mem+=it.segs.capacity()*sizeof(curve::Segment)+
       (it.bucket.capacity()+it.bucket_off.capacity())*sizeof(U);
     c.extra=std::max(mem,c.extra);
+  }
+  void frame(Consume& w,const DisplayList& l,const std::vector<U>& tracks,bool initial) {
+    prepare(w,l,tracks,initial);
     w.finish(l,initial,true);
     c.ordinary=w.plan.spanChecks;
     c.tests=w.plan.ownerTests;

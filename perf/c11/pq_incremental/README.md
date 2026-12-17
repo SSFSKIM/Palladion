@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Single-buffer span sharing](spans.md): pack equal payloads once per
+  frame without device residency. Includes math and flat illustration.
 - [Single static encoding](patch.md): recover only newly complex edges;
   includes a matched two-page control and the dense loss boundary.
 - [Resident admission](admit.md): cold content identity, conflicting

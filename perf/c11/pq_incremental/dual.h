@@ -1,6 +1,9 @@
 // Recombine self-contained track strips. CPU only, fixed Hybrid64
 // wide width 64. Map records the actual pass-one and tmask decisions.
 #include <chrono>
+#ifdef PQ_SPANS
+#include "palladion/perf/pdl.h"
+#endif
 namespace palladion::render::tier0::point::dual {
 using Bits=std::vector<uint16_t>;
 struct Map {
@@ -420,14 +423,25 @@ void sheet_trial() {
 #include "stream.h"
 #ifdef PQ_PATCH
 #include "patch.h"
+#ifdef PQ_SPANS
+#include "spans.h"
+#endif
 #endif
 #endif
 }
+#ifdef PQ_SPANS
+int main(int argc,char** argv) {
+#else
 int main() {
+#endif
   try {
     using namespace palladion::render::tier0::point::dual;
 #ifdef PQ_STORE
     admit::run();
+#elif defined(PQ_SPANS)
+    if(argc==1) spans::test();
+    else if(argc==3) spans::captures(argv[1],argv[2]);
+    else throw std::runtime_error("expected either no arguments or W-math and W-illus-flat");
 #elif defined(PQ_PATCH)
     patch::test();
 #elif defined(PQ_STREAM)
