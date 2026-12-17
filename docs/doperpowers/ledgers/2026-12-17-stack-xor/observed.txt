@@ -1,0 +1,26 @@
+7ebbc9fb3adcb3d88d3fb78d95696a8feec1d394
+free_KiB=195281808 available_KiB=57560236 load=1.29
+free_KiB=195281692 available_KiB=57406444 load=1.34
+stress drawOnly 1 shared 2 edge 2 corner 2 front 5 8 8 erasedColour 0 correctFront 192 admittedOctants 1 shortRefused 1
+width 320 start 0 views 1 events 71186 comparisons 785596 enumerated 245900 probes 55581 spans 11038 refused 0
+marks 71186 maskWords 7200 columns 10858 laneSlots 33962 peakSlots 388 peakLane 100 maxCoincident 9 noColourDelta 0 drawOnlyDelta 0
+binnedEdits 71186 rankWords 158184 deposit32 89008 scan32 396722 carry32 57062 compactions 391419 peakXorB 8736 peakBinB 11024
+width 320 start 91 views 30 events 2135542 comparisons 23572298 enumerated 7374440 probes 1665905 spans 331004 refused 0
+marks 2135542 maskWords 216000 columns 325604 laneSlots 1018196 peakSlots 392 peakLane 100 maxCoincident 9 noColourDelta 0 drawOnlyDelta 0
+binnedEdits 2135542 rankWords 4745482 deposit32 2670264 scan32 11892064 carry32 1709744 compactions 11736087 peakXorB 8800 peakBinB 11064
+width 320 start 121 views 30 events 2108036 comparisons 23413724 enumerated 7188881 probes 1632153 spans 324248 refused 0
+marks 2108036 maskWords 216000 columns 318848 laneSlots 975878 peakSlots 407 peakLane 107 maxCoincident 13 noColourDelta 0 drawOnlyDelta 0
+binnedEdits 2108036 rankWords 4684420 deposit32 2635028 scan32 11329408 carry32 1590998 compactions 11197774 peakXorB 9136 peakBinB 11496
+width 1920 start 0 views 1 events 439154 comparisons 4867700 enumerated 3664114 probes 704908 spans 137961 refused 0
+marks 439154 maskWords 259200 columns 136881 laneSlots 300440 peakSlots 652 peakLane 167 maxCoincident 7 noColourDelta 0 drawOnlyDelta 0
+binnedEdits 439154 rankWords 975946 deposit32 548988 scan32 3536052 carry32 629768 compactions 3582048 peakXorB 13656 peakBinB 14984
+width 1920 start 120 views 1 events 439148 comparisons 4861357 enumerated 3672662 probes 702712 spans 137829 refused 0
+marks 439148 maskWords 259200 columns 136749 laneSlots 300113 peakSlots 650 peakLane 166 maxCoincident 7 noColourDelta 0 drawOnlyDelta 0
+binnedEdits 439148 rankWords 975940 deposit32 548978 scan32 3531360 carry32 628630 compactions 3580356 peakXorB 13616 peakBinB 14848
+width 1920 start 135 views 1 events 443498 comparisons 4936948 enumerated 3839160 probes 720260 spans 142263 refused 0
+marks 443498 maskWords 259200 columns 141183 laneSlots 297264 peakSlots 668 peakLane 170 maxCoincident 6 noColourDelta 0 drawOnlyDelta 0
+binnedEdits 443498 rankWords 985582 deposit32 554334 scan32 3495304 carry32 620034 compactions 3564990 peakXorB 14008 peakBinB 15472
+width 1920 start 150 views 1 events 421664 comparisons 4724055 enumerated 2979068 probes 628780 spans 123955 refused 0
+marks 421664 maskWords 259200 columns 122875 laneSlots 267348 peakSlots 568 peakLane 148 maxCoincident 6 noColourDelta 0 drawOnlyDelta 0
+binnedEdits 421664 rankWords 937020 deposit32 527104 scan32 3121096 carry32 529612 compactions 3105895 peakXorB 12552 peakBinB 14104
+OK

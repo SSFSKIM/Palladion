@@ -8,6 +8,37 @@ ordered lane keys, four-lane keys, run boundaries, current draw and
 row directory. A matching book implies identical input to the same
 replay; this is not another device, colour or package comparison.
 
+## Result: take the binned control seriously
+
+[CPU observations](observed.txt). Both alternatives agree with sorted
+discovery at **all 61** changing placements (including opening) at
+width 320 and four builds at 1920. No fallback there. The short-row
+case refused without publication. In stress, the shared face, edge and
+corner each give two box hits. The axial and opposite-octant cases
+refuse; the sorted first draw changes 5 → 8 → 8 across the sign test.
+The same-plane contact would erase colour to zero despite a front
+draw of 192. Conversely the adjacent-interval case changes draw while
+the colour delta correctly vanishes. No such cancellation occurred
+in the gapped fixture.
+
+| width / pose | sorted comparisons | binned edits | 64-bit rank words counted | XOR scan + carry (32-bit) | nibbles inspected | XOR / bin peak B |
+|---|---:|---:|---:|---:|---:|---:|
+| 320 / opening | 785,596 | 71,186 | 158,184 | 453,784 | 391,419 | 8,736 / 11,024 |
+| 320 / orbit, 30 builds | 23,413,724 | 2,108,036 | 4,684,420 | 12,920,406 | 11,197,774 | 9,136 / 11,496 |
+| 1920 / opening | 4,867,700 | 439,154 | 975,946 | 4,165,820 | 3,582,048 | 13,656 / 14,984 |
+| 1920 / 135 | 4,936,948 | 443,498 | 985,582 | 4,115,338 | 3,564,990 | 14,008 / 15,472 |
+
+Both pay the same discovery and sparse-directory work, including
+439,154 marks, 259,200 mask words and 136,881 changed columns at
+1920 opening. XOR adds 548,988 deposits there. Its nibble loop alone
+visits almost as many positions as the original's 3,664,114 active
+entries. The serial control needs only a few popcounts and shifts per
+endpoint but depends on the previous key through as many as 170 slots
+in one lane of a row at 1920. Prefer **binning** to reduce work; test
+the prefix only if its intra-row parallelism matters more than that
+work on device. Its smaller observed scratch does not prove admission:
+the configured event limit can exceed those peaks.
+
 ## Admission before XOR
 
 Take coordinates in the directions **away** from the camera. In the
