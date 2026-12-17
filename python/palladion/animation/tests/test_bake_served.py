@@ -1146,7 +1146,7 @@ def _release_rows(name: str) -> list:
     return [json.loads(x) for x in lines[1:]]
 
 
-def _shift_join(separated: bool):
+def _shift_join(separated: bool, **kwargs):
     """tests/parity/goldens/m1b_v13_shift_separated.jsonl's scene: a dot shifted right twice (0.3 s each, the default
     rate; `separated`: a 0.1 s wait between), another dot's updater following its x."""
     from palladion.theme import constants as C
@@ -1162,27 +1162,41 @@ def _shift_join(separated: bool):
         seen.append(x)
 
     b.add_updater(follow)
-    tl = [a.animate(run_time=0.3).shift(C.RIGHT), *([Wait(0.1)] if separated else []),
+    tl = [a.animate(run_time=0.3, **kwargs).shift(C.RIGHT), *([Wait(0.1)] if separated else []),
           a.animate(run_time=0.3).shift(C.RIGHT)]
     return _scene(a, b, timeline=Sequential(*tl)), seen
 
 
-@pytest.mark.parametrize("separated", [True, False], ids=["separated", "joined"])
-def test_a_read_of_a_shifted_objects_position_is_a_box_read(pld_ir, separated):
-    """A shift by a constant vector at the default rate is on the allow-list (the release's shift_join, separated:
-    tests/parity/goldens/m1b_v13_shift_separated.jsonl), but what the follower reads of the dot is its box, which this
-    build serves for no object an animation moves: refused as a box read, not as a play off the list, in either
-    form."""
-    s, seen = _shift_join(separated)
+def test_a_read_of_the_separated_shifts_is_served(pld_ir, tmp_path):
+    """The fixed-family adapter asks the ordinary clip, and the final package agrees."""
+    row = _release_rows("m1b_v13_shift_separated.jsonl")[0]
+    assert row["case"] == "separated"
+    s, seen = _shift_join(True)
+    got, ev = _built(pld_ir, s, tmp_path)
+    assert any(sample.prop == "translation" for sample in got.served)
+    assert seen == pytest.approx(row["calls"], abs=1e-9)
+    assert len(ev.frames) == len(row["drawn"]) + 1
+    for k, x in enumerate(row["drawn"]):
+        assert ev.prop("b", "translation", k)[0] == pytest.approx(x, abs=1e-9)
+
+
+def test_a_read_where_the_shifts_join_has_no_frame_to_serve(pld_ir):
+    s, _ = _shift_join(False)
     with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
-    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater follow at test_bake_served\.py:\d+ .*reads the anchor box "
-                        r"of Dot\['a'\], a box or position of an object an animation moves\. Read a ValueTracker that "
-                        r"the same animation moves, with get_value\(\), not the object's box or position\." + _FIX,
-                        str(e.value), re.S), str(e.value)
+    assert e.value.code == "BAKE_ANIMATED_READ"
+    assert "frame 3 Manim makes 2 writes" in str(e.value) and "Wait(1 / fps)" in str(e.value)
+
+
+def test_a_shift_at_an_unlisted_rate_is_not_served_even_with_the_gap(pld_ir):
+    from palladion.rate import linear
+
+    s, seen = _shift_join(True, rate_func=linear)
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert e.value.code == "BAKE_ANIMATED_READ"
+    assert "a play this build serves no read through" in str(e.value)
     assert not seen
-    row = _release_rows("m1b_v13_shift_separated.jsonl")[0]
-    assert row["case"] == "separated" and len(row["calls"]) == 11
 
 
 def _fade_in():

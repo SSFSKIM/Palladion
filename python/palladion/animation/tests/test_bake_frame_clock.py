@@ -33,6 +33,11 @@ CYCLE = (r"BAKE_ANIMATED_READ: the updater step reads translation of Dot at fram
          r"which an updater's step writes at \S+\.py:\d+ too: the scene does not show the value read once the step "
          r"writes")
 GROUP = r"this build does not draw an object two members of one group write"
+# a write, at an instant where two or more plays change things, of an object one of them changes (M1b's refusal of a
+# call that stands among those changes, `_Loop._refuse_merged_write`), met before the refusal the case had
+MERGED = (r"BAKE_LIVE_OBJECT_WRITE: the updater \w+ writes translation of (Dot|Square) at frame \d+, where Manim makes "
+          r"\d changes in turn, .* changing (Dot|Square) among them, and this call stands among them in an order this "
+          r"build does not follow\. No form of this write builds yet\.")
 BUILDERS = r"are two \.animate builders of Square in the play"
 NESTING = r"holds the Succession at .*: this build does not yet draw this nesting under Manim's frame clock"
 
@@ -42,7 +47,7 @@ REFUSED = {
     # and row 4's remove_updater variants now compare all drawn values in test_bake_parity.
     **{f"body op: d.clear_updaters, {k} the keeper, then a {n}": COPY
        for k in ("without", "with") for n in ("wait", "FadeIn")},
-    **{f"body op: d.add_updater, {k} the keeper, then a {n}": CYCLE
+    **{f"body op: d.add_updater, {k} the keeper, then a {n}": CYCLE if n == "wait" else MERGED
        for k in ("without", "with") for n in ("wait", "FadeIn")},
     "attach set_x where the ending play shifts x: dt": READ.replace(r"\w+", "set_x"),
     "attach set_x where the ending play shifts x: no dt": READ.replace(r"\w+", "set_x"),
