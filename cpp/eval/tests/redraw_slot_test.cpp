@@ -503,9 +503,11 @@ TEST(RedrawSlot, APointsScanIsMadeOncePerResourceHashInAProcess) {
   // validation's serves its publication), a process's loads scan each hash once, and a package that
   // shares a hash with one scanned before skips it while still refusing a bad resource of another hash.
   // Bytes no other test makes, so this process has scanned none of them before.
-  const auto clean = path_data({V::MoveTo, V::LineTo, V::LineTo}, {12345.25, 1, 12346.5, 2, 12347.75, 3});
+  static int run = 0;  // distinct bytes on each run in the process (--gtest_repeat)
+  const double u = 12345.25 + 1024.0 * run++;
+  const auto clean = path_data({V::MoveTo, V::LineTo, V::LineTo}, {u, 1, u + 1, 2, u + 2, 3});
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  const auto bad = path_data({V::MoveTo, V::LineTo}, {54321.5, nan, 1, 2});
+  const auto bad = path_data({V::MoveTo, V::LineTo}, {u, nan, 1, 2});
   Package s;
   s.t().root = s.frames(2);
   const auto n = slot(s, 0, {clean, clean}, {kIdentity, {2, 0, 0, 2, 0, 0}});
@@ -585,6 +587,32 @@ TEST(RedrawSlot, PastTheMemosCapAnEntryIsPlacedAgainAndDrawsTheSameBytes) {
     EXPECT_GT(impl_of(*e).placed.made(), 5u);  // placed again past the cap
   }
   EXPECT_EQ(impl_of(*reference).placed.entries(), 5u);  // under the default, every entry kept
+}
+
+TEST(RedrawSlot, TheMemosClockKeepsAWorkingSetThatFits) {
+  // Room for three equal paths, filled with A, B, C, then a Choice cycling over D, E, F: once the hand has
+  // passed every slot, D, E and F stay kept and nothing more is made (a hand that stalled would keep B
+  // forever and miss D, E, F on every visit).
+  auto path = [](double x) {
+    auto p = std::make_shared<EvaluatedPath>();
+    p->verbs = {std::uint8_t(V::MoveTo)};
+    p->points = {x, x};
+    return std::shared_ptr<const EvaluatedPath>(std::move(p));
+  };
+  const std::size_t one = PlacedMemo::bytes_of(*path(0));
+  PlacedMemo memo(3 * one);
+  for (std::uint64_t key : {1, 2, 3}) memo.get(key, [&] { return path(double(key)); });
+  std::uint64_t made = 0;
+  for (int round = 0; round < 4; ++round) {
+    for (std::uint64_t key : {4, 5, 6}) {
+      const auto p = memo.get(key, [&] { return path(double(key)); });
+      EXPECT_EQ(p->points[0], double(key));
+    }
+    if (round == 1) made = memo.made();
+  }
+  EXPECT_EQ(memo.made(), made);  // warm: rounds 2 and 3 made nothing
+  EXPECT_EQ(memo.entries(), 3u);
+  EXPECT_EQ(memo.bytes(), 3 * one);
 }
 
 TEST(RedrawSlot, APackageWithoutASlotOrAHeldClipIsUnchanged) {

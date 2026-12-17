@@ -180,6 +180,7 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
   bool ok = check_sampled_expressions(package, count, resource, diagnostics);
   const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
   if (nodes == nullptr) return ok;
+  std::vector<char> alternate_ok;  // a redraw slot's alternate resources found good (a pool names one many times)
   for (std::uint32_t i = 0; i < nodes->size(); ++i) {
     const S::Node& n = *nodes->Get(i);
     auto refuse = [&](const std::string& message) {
@@ -206,12 +207,15 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
                  " (node " + std::to_string(i) + "): " + why);
       if (const auto* c = path->source_as_SampledCurve()) check(c->data(), "sampled function", sampled_function_problem);
       if (const auto* c = path->source_as_PathChoice(); c && c->alternates()) {  // a redraw slot's (C3's redraw floor)
-        std::vector<char> seen(count, 0);  // a pool names one resource many times: each checked once
+        if (alternate_ok.empty()) alternate_ok.assign(count, 0);
         for (const S::PathAlt* a : *c->alternates()) {
           const std::uint32_t r = a->data().index();
-          if (r < count && seen[r]) continue;
-          if (r < count) seen[r] = 1;
+          if (r < count && alternate_ok[r]) continue;  // checked good already: a bad one is named at each node
+          const bool before = ok;
+          ok = true;
           check(&a->data(), "alternate path", path_data_problem);
+          if (ok && r < count) alternate_ok[r] = 1;
+          ok = ok && before;
         }
       }
     } else if (const S::Surface* s = n.kind_as_Surface()) {

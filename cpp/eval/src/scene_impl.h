@@ -284,8 +284,8 @@ struct NodePrep {
   std::vector<ChoiceItem> choice_items;  // per choice, for a glyph that chooses; per alternate, for a slot
   /// A slot's entries, parallel to `choice_items` (shared: NodePrep moves, the flags do not).
   std::shared_ptr<Entry[]> entries;
-  /// Slot item k's entry, its bounds made on first use.
-  const Entry& entry(std::uint32_t k) const;
+  /// Slot item k's entry, its bounds made on first use (from `placed`, item k's placed path, where given).
+  const Entry& entry(std::uint32_t k, const EvaluatedPath* placed = nullptr) const;
 
   /// A Glyph's number of choices, and choice k's item (`glyph_prep`'s layout behind these two).
   std::size_t glyph_choices() const { return glyph_prep.size(); }
@@ -470,8 +470,9 @@ class PlacedMemo {
   std::size_t cap_;
   mutable std::mutex mutex_;
   mutable std::unordered_map<std::uint64_t, std::size_t> index_;  // key -> its slot in ring_
-  mutable std::vector<Slot> ring_;
-  mutable std::size_t hand_ = 0, bytes_ = 0;
+  mutable std::vector<Slot> ring_;          // kept paths, and empty slots (no path) evicted ones left
+  mutable std::vector<std::size_t> free_;   // the empty slots
+  mutable std::size_t hand_ = 0, bytes_ = 0, live_ = 0;
   mutable std::uint64_t made_ = 0;
 };
 

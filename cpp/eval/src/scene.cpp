@@ -1307,22 +1307,17 @@ bool Preparer::tracks() {
 
 }  // namespace
 
-const NodePrep::Entry& NodePrep::entry(std::uint32_t k) const {
+const NodePrep::Entry& NodePrep::entry(std::uint32_t k, const EvaluatedPath* placed) const {
   Entry& e = entries[k];
   std::call_once(e.once, [&] {
     const ChoiceItem& item = choice_items[k];
     if (item.identity) {
       e.local_bounds = path_data_bounds(*item.path_data);  // drawn as its resource: a PathResource node's
-      return;
+    } else if (placed) {
+      e.local_bounds = path_bounds(*placed);  // an evaluated path's
+    } else {
+      e.local_bounds = path_bounds(placed_path(*item.path_data, item.place));
     }
-    // Its placed points' bounds, as path_bounds takes an evaluated path's, placed point by point.
-    if (const auto* pts = item.path_data->points())
-      for (std::uint32_t j = 0; j + 1 < pts->size(); j += 2) {
-        const double in[2] = {pts->Get(j), pts->Get(j + 1)};
-        double out[2];
-        place_points(in, item.place, out);
-        extend(e.local_bounds, out[0], out[1], 0);
-      }
   });
   return e;
 }
@@ -1343,26 +1338,33 @@ std::shared_ptr<const EvaluatedPath> PlacedMemo::get(
   if (size > cap_) return path;
   std::lock_guard lock(mutex_);
   if (index_.count(key)) return path;  // another thread kept the same bits first
-  // The clock: past the cap, the hand clears a used slot's mark and evicts an unused one.
-  while (bytes_ + size > cap_ && !ring_.empty()) {
+  // The clock: past the cap, the hand clears a used slot's mark and evicts an unused one, emptying
+  // its slot, and moves on either way, so every kept path comes under it in turn.
+  while (bytes_ + size > cap_ && live_ > 0) {
     if (hand_ >= ring_.size()) hand_ = 0;
-    Slot& slot = ring_[hand_];
+    Slot& slot = ring_[hand_++];
+    if (!slot.path) continue;
     if (slot.used) {
       slot.used = false;
-      ++hand_;
       continue;
     }
     bytes_ -= slot.bytes;
     index_.erase(slot.key);
-    if (hand_ != ring_.size() - 1) {  // the last slot fills the hole
-      slot = std::move(ring_.back());
-      index_[slot.key] = hand_;
-    }
-    ring_.pop_back();
+    slot = Slot{};
+    free_.push_back(std::size_t(&slot - ring_.data()));
+    --live_;
   }
-  index_[key] = ring_.size();
-  ring_.push_back({key, path, size, false});
+  std::size_t at = ring_.size();
+  if (!free_.empty()) {
+    at = free_.back();
+    free_.pop_back();
+  } else {
+    ring_.emplace_back();
+  }
+  ring_[at] = {key, path, size, false};
+  index_[key] = at;
   bytes_ += size;
+  ++live_;
   return path;
 }
 
@@ -1372,7 +1374,7 @@ std::size_t PlacedMemo::bytes() const {
 }
 std::size_t PlacedMemo::entries() const {
   std::lock_guard lock(mutex_);
-  return ring_.size();
+  return live_;
 }
 std::uint64_t PlacedMemo::made() const {
   std::lock_guard lock(mutex_);
@@ -1935,7 +1937,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     if (p.slot) {  // C3's redraw floor: the alternate placed, or at the identity its resource itself
       if (item.identity) n.geometry.resource = item.hash;
       else n.geometry = {NodeGeometry::Kind::Path, {}, placed_path_of(i, *k)};
-      local_bounds = p.entry(*k).local_bounds;
+      local_bounds = p.entry(*k, n.geometry.path.get()).local_bounds;
     } else {
       n.geometry.resource = item.hash;
       local_bounds = item.local_bounds;
