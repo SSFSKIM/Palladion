@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "palladion/render/loop/core.h"
+#include "palladion/render/loop/tally_view.h"
 
 namespace palladion::render::loop::model {
 
@@ -100,6 +101,10 @@ struct WorldConfig {
   std::uint32_t revokes = 0;           // external revocations (another stream's winner)
   std::uint32_t cancels = 0;           // attempts discarded and their positions produced again
   std::uint32_t loadSpikes = 0;        // a load sample above core.loadCeiling (a lower one follows while it is high)
+  // A split of a world by k, the spikes that fire before its first late job arrives (all of them if it never does), -1
+  // for none: before the arrival a spike may fire only while fewer than k have, and the arrival waits until k have; the
+  // state before the arrival is never final. Every run has one k in 0..loadSpikes, so the sub-worlds cover the world.
+  int spikesBeforeArrival = -1;
   std::uint32_t jobCancels = 0;        // a client's cancel of a whole job (Engine::cancel), at any point after it arrives
   JobId cancelOnly = 0;                // the job such a cancel names (0: any)
   std::uint32_t uncommittableCopies = 0;  // a Staged::commit() that finds nothing to commit
@@ -142,6 +147,13 @@ struct WorldConfig {
   std::uint32_t maxDepth = 400;
   std::uint32_t attemptBound = 6;  // attempts one position may take before the run counts as a cycle
   std::uint64_t maxStates = 4'000'000;
+  // The core's Tally (its counters' bookkeeping) in the state digest. Out of it, two paths to one state merge and a
+  // count is a lower bound that depends on the order of exploration; a world that asserts a count reached on a path
+  // (a directed check) digests it.
+  bool digestTally = false;
+  // The checker's test of its cycle rule: an action always enabled that flips one bit of the world and does nothing
+  // else, so a run can go round two states for ever.
+  bool spin = false;
   // Under the coverage run (coverageRun()): this world's budget, when the default does not reach its coverage (0: the
   // default). Raised per world, never the assertion dropped.
   std::uint64_t coverageStates = 0;
@@ -154,6 +166,7 @@ struct Action {
     InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt, AddJob, CancelJob, LoadHigh, LoadCalm, ReturnInWindow,
     Wake,      // the third form: the layer calls a room waiter it can now serve (index into ready)
     FreeDone,  // the third form: the reclaim thread completes the started frees
+    Spin,      // the checker's own test (WorldConfig::spin): flips a bit and nothing else
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -180,7 +193,7 @@ struct Witness {
                 loadPauses = 0, poolFallbacks = 0, maxLive = 0, silentCharges = 0, limitChanges = 0,
                 reserveLowers = 0, bindWaits = 0, budgetRefusals = 0, regrows = 0, bindBlocks = 0, selfUnwinds = 0, poolLoanCycles = 0, recordTooLarge = 0,
                 bindParks = 0, parkUnwinds = 0, arenaFresh = 0, arenaLends = 0, revokedForEdit = 0, coverDeferrals = 0, coverEndsRoom = 0, coverEndsNeed = 0,
-                coverEndsWinner = 0, coverReasks = 0, coverReasksNeed = 0, coverNeedsAbove = 0,
+                coverEndsWinner = 0, coverReasks = 0, coverReasksNeed = 0, coverNeedsAbove = 0, displacedUnwinds = 0, lossesAtBind = 0, lostReadmitsRevoked = 0, coverStalePasses = 0, staleRecorded = 0, staleRevoked = 0, staleWaited = 0, staleOther = 0, coverExclusionPasses = 0, coverLostAsksTogether = 0,
                 // The pool's third form
                 loans = 0, noLoanAdmits = 0, retirements = 0, needsOpened = 0, overtakes = 0, wakes = 0,
                 noLoanRefusals = 0, overtakenServed = 0,
@@ -198,6 +211,10 @@ struct Result {
   // The kinds of transition taken (an action's kind with the event or effect it carries: transitionKind).
   std::set<std::uint32_t> kinds;
   std::uint32_t walks = 0;  // seeded walks to the end (the coverage run): seeds 1..walks
+  // The rank check (rankCheckRun()): states that reached one digest a second time, each compared with the first; of
+  // them, pairs whose raw tokens differ (merged by the rank alone), those holding a none token beside present ones
+  // (case a), and those whose issue counter is past the tokens present (an id retired, case b).
+  std::uint64_t rankMerges = 0, rankRenamed = 0, rankSentinel = 0, rankRetired = 0;
 };
 
 // The coverage run (PLD_LOOP_MODEL_COVERAGE=1: the sanitizer builds' gate runs). Each world is explored to a budget,
@@ -205,6 +222,9 @@ struct Result {
 // asserts coverage in place of closure: every transition kind its exhaustive release run takes (the kinds manifest),
 // every named witness and every class of end. Mutants are the release run's (they check the checker, not memory).
 bool coverageRun();
+// PLD_LOOP_MODEL_RANK_CHECK=1: every state that reaches a digest already seen is compared with the first state that
+// reached it, through each enabled action: the effects emitted, every check's verdict and the successor's digest.
+bool rankCheckRun();
 std::uint64_t coverageStates();
 std::uint32_t coverageWalks();
 
@@ -219,7 +239,8 @@ class World {
   // Progress and no leak, at a final state (nothing left but injections).
   std::string checkFinal(const Core& core) const;
   bool final(const Core& core) const;
-  void digest(std::vector<std::uint64_t>& w, const Core& core) const;
+  // `reqAt` receives the index of every request token's word (Core::digest): hashOf ranks them.
+  void digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt, const Core& core) const;
   const Witness& witness() const { return witness_; }
   std::string describe(const Core& core) const;  // the state, for a violation's report
 
@@ -242,7 +263,7 @@ class World {
     std::uint64_t held = 0;  // a readback chunk held in it
     std::uint32_t liveRecs = 0;
     std::uint64_t order = 0;
-    Req growReq = 0;  // a growth waiting
+    Req growReq;  // a growth waiting
     std::uint64_t growBytes = 0;
     // The third form: the chunks it holds (what Frame::held() sums), and the bytes placed in them per kind.
     std::vector<Part> phys;
@@ -312,7 +333,7 @@ class World {
   struct Range {
     bool allocated = false, staged = false, published = false, failed = false, tainted = false;
     std::uint64_t bytes = 0, staging = 0;
-    Req copy = 0;
+    Req copy;
     Serial carrier = 0;
     bool queued = false;
   };
@@ -381,7 +402,6 @@ class World {
   std::map<RangeId, Range> ranges;
   std::uint64_t residentUsed = 0;
   std::vector<Req> queuedCopies;
-  std::map<Req, std::uint64_t> copyEstimates;
   std::uint64_t errorCount = 0, injected = 0;
   std::uint32_t idlePending = 0;  // idle errors the next non-mark submission carries
   std::vector<Incident> incidents;
@@ -400,7 +420,12 @@ class World {
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
                 usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLoadSpikes = 0, usedSyncGrow = 0;
   bool loadHigh = false;  // the last load sample the world gave was above the ceiling
+  bool spun = false;      // WorldConfig::spin's bit
   bool eagerGuards = true;  // guard writes run with their step when no commit is queued (they commute otherwise)
+  // The rank check's record, not state (never digested): with recordEffects, every effect the core emitted since
+  // lastEffects was last cleared.
+  bool recordEffects = false;
+  std::vector<Effect> lastEffects;
   std::string violation;  // set by apply for a breach seen at its moment (an effect on a released frame, ...)
   Witness witness_;
 
@@ -418,6 +443,9 @@ class World {
   void memoryReturned();
   void serveReturned();  // what memoryReturned serves: under the third form, once the planner has run
   void creditBound(std::uint64_t work, const char* what);
+  bool lateToCome() const;  // a late job has not arrived yet
+  // A committed copy's master estimate: its range's (r.copy names the copy, set once), 0 for an edit job's range.
+  std::uint64_t copyEstimate(Req c) const;
   void residentReturned();
   bool liveAnything() const;
   std::uint64_t idleBytes() const;

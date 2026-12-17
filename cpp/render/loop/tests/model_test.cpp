@@ -233,6 +233,21 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
   std::printf("  ends:");
   for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
   if (r.walks) std::printf("  (coverage: walks seeded 1..%u)", r.walks);
+  if (r.witness.displacedUnwinds) std::printf("  (displaced growers unwound)");
+  if (r.witness.lostReadmitsRevoked) std::printf("  (lost readmits revoked %llu)", (unsigned long long)r.witness.lostReadmitsRevoked);
+  if (r.witness.coverStalePasses)
+    std::printf("  (stale passes %llu: recorded %llu, revoked %llu, wait %llu, other %llu)",
+                (unsigned long long)r.witness.coverStalePasses, (unsigned long long)r.witness.staleRecorded,
+                (unsigned long long)r.witness.staleRevoked, (unsigned long long)r.witness.staleWaited,
+                (unsigned long long)r.witness.staleOther);
+  if (r.witness.coverExclusionPasses)
+    std::printf("  (exclusion passes %llu)", (unsigned long long)r.witness.coverExclusionPasses);
+  if (r.witness.coverLostAsksTogether > 1)
+    std::printf("  (lost asks in flight together %llu)", (unsigned long long)r.witness.coverLostAsksTogether);
+  if (rankCheckRun())
+    std::printf("  (rank check: merges %llu, renamed %llu, (a) none beside tokens %llu, (b) issued past retired %llu)",
+                (unsigned long long)r.rankMerges, (unsigned long long)r.rankRenamed,
+                (unsigned long long)r.rankSentinel, (unsigned long long)r.rankRetired);
   // A reported witness, not asserted: a lost waiter's re-ask deferred after a Wait, and of those, after the winner's
   // forecast changed while it waited (the long stage reports it; the unit bound does not reach it: see cover-same-stream).
   if (r.witness.coverReasks)
@@ -287,12 +302,31 @@ TEST(Model, TwoPositionsCommitInOrderUnderEveryInterleaving) {
   expectComplete(r);
 }
 
-TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
+WorldConfig threePositionsBudget1() {
   WorldConfig w = world("three-positions-budget-1", 1);
   w.jobs.push_back(job(1, 3));
-  const Result r = run(w);
+  return w;
+}
+TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
+  const Result r = run(threePositionsBudget1());
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
+}
+// A finished frame kept for in-order delivery holds the root's room while the head waits for it with nothing in flight:
+// S4 revokes it (Phase::Eligible is revocable), which answers #455's caller contract (a frame holding memory and waiting
+// on no ticket is ended by its owner without any waiting frame progressing). Held instead, the winner waits on bytes a
+// revocable holder keeps: the cover check names it before the stall becomes a progress failure.
+TEST(Mutant, EligibleHeld) { expectRed(threePositionsBudget1(), Mutation::EligibleHeld, "cover"); }
+
+// The checker's cycle rule, on its own: a world with no job whose one action flips a bit, so its only run goes round two
+// states for ever. Red as progress ("a run returns to a state it passed"), whatever mutants the suite holds.
+TEST(Checker, ACycleIsAProgressFailure) {
+  WorldConfig w = world("spin", 1);
+  w.spin = true;
+  const Result r = explore(w);
+  std::printf("[model] %-34s -> %s\n", w.name.c_str(), r.ok ? "GREEN" : r.violation.substr(0, r.violation.find('\n')).c_str());
+  EXPECT_FALSE(r.ok);
+  EXPECT_EQ(r.violation.rfind("progress: a run returns to a state it passed", 0), 0u) << r.violation;
 }
 
 TEST(Model, TwoJobsShareOneDevice) {
@@ -446,6 +480,22 @@ TEST(NamedCase, ParkInPrepareAndAfterGrant) {
   expectComplete(r);
   EXPECT_GT(r.witness.revokedWhilePreparing, 0u);
   EXPECT_GT(r.witness.revokedAfterGrant, 0u);
+  // S4's cover, condition 4: a lost position passes on the room its own ask in flight will take, which the winner's
+  // forecast already counts once (the exclusion); counting it again as held would have deferred it.
+  if (!coverageRun()) EXPECT_GT(r.witness.coverExclusionPasses, 0u);
+}
+// The same world counting the excluded ask twice: the pass the exclusion makes defers instead (0 by construction: the
+// counter is the pass the rule makes and this read refuses; not evidence on its own, the clean run's count above is).
+TEST(Mutant, CoverAsksCountedTwice) {
+  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
+  WorldConfig m = parks();
+  m.core.mutation = Mutation::CoverAsksCountedTwice;
+  m.name += "/cover-asks-counted-twice";
+  const Result r = explore(m);
+  ASSERT_TRUE(r.ok) << r.violation;
+  std::printf("[mutant] %-48s -> witness: exclusion passes %llu, cover deferrals %llu\n", m.name.c_str(),
+              (unsigned long long)r.witness.coverExclusionPasses, (unsigned long long)r.witness.coverDeferrals);
+  EXPECT_EQ(r.witness.coverExclusionPasses, 0u);
 }
 TEST(NamedCase, ParksWhenEffectsDoNotReadTheMark) {
   WorldConfig w = parks();
@@ -837,7 +887,7 @@ TEST(NamedCase, WinnerOnAdmittedProducer) {
   }
   ASSERT_TRUE(world.final(core)) << trace;
   EXPECT_EQ(world.checkFinal(core), "") << trace;
-  EXPECT_GT(core.counters().parkTakeovers, 0u);
+  EXPECT_GT(counters(core).parkTakeovers, 0u);
   const Result r = run(longWorld(w));
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
@@ -868,9 +918,9 @@ TEST(NamedCase, WinnerOnRunningProducer) {
     Core core(w.core);
     World world(w);
     EXPECT_EQ(walk({1}, core, world), "");
-    EXPECT_GT(core.counters().runnableWaits, 0u);
-    EXPECT_EQ(core.counters().takeovers, 0u);
-    EXPECT_EQ(core.counters().revocations, 0u);
+    EXPECT_GT(counters(core).runnableWaits, 0u);
+    EXPECT_EQ(counters(core).takeovers, 0u);
+    EXPECT_EQ(counters(core).revocations, 0u);
   }
   const Result r = run(winnerOnRunningProducer());
   ASSERT_TRUE(r.ok) << r.violation;
@@ -920,10 +970,10 @@ TEST(NamedCase, ProducerParksUnderWaitingWinner) {
   Core core(w.core);
   World world(w);
   EXPECT_EQ(walk({1}, core, world), "");
-  EXPECT_GT(core.counters().runnableWaits, 0u);
+  EXPECT_GT(counters(core).runnableWaits, 0u);
   // Its overflow verdict fails the generation at once (a publisher's rejection): the winner re-resolves and claims the
   // next one, so this departure from runnable ends the wait without a takeover of a live claim.
-  EXPECT_GT(core.counters().retries + core.counters().takeovers, 0u);
+  EXPECT_GT(counters(core).retries + counters(core).takeovers, 0u);
   const Result r = run(longWorld(w));
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
@@ -949,7 +999,7 @@ TEST(NamedCase, WinnerOnProducerWaitingOnClaim) {
   Core core(w.core);
   World world(w);
   EXPECT_EQ(walk({2, 1}, core, world), "");  // position 2 claims K+1, then 1 claims K and waits on K+1
-  EXPECT_GT(core.counters().chainTakeovers, 0u);
+  EXPECT_GT(counters(core).chainTakeovers, 0u);
   const Result r = run(longWorld(w));
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
@@ -1090,6 +1140,11 @@ WorldConfig sharedRangeMaker(bool cancel) {
   w.cancels = cancel ? 1 : 0;
   return w;
 }
+// S4's (iii) in its smallest closed world: Y's staging waits for room X's queued copy holds, and the step's flush is
+// what returns it; left to a later submission, nothing submits (the progress failure follows two steps on).
+TEST(Mutant, ResidentWaitStrandsDebt) {
+  expectRed(sharedRangeMaker(false), Mutation::ResidentWaitStrandsDebt, "resident (iii)");
+}
 TEST(NamedCase, SharedRangeMaker) {
   for (bool cancel : {false, true}) {
     WorldConfig w = sharedRangeMaker(cancel);
@@ -1145,7 +1200,7 @@ TEST(NamedCase, WinnerReadsSubmittedSibling) {
     Core core(w.core);
     World world(w);
     EXPECT_EQ(walk({1}, core, world), "");
-    EXPECT_EQ(core.counters().siblingWaits, 0u);
+    EXPECT_EQ(counters(core).siblingWaits, 0u);
   }
   WorldConfig w = winnerReadsSubmittedSibling(3);
   const Result r = run(longWorld(w));
@@ -1241,7 +1296,28 @@ TEST(Classes, EditBeforeMasterUnderOneFrame) {
     expectClosed(r, late);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
     if (late) EXPECT_GT(r.witness.lateJobs, 0u);
+    // Both master positions lost to the edit, their asks in flight at once: each counts the other's as held only until
+    // its answer, which is an event at which every deferral is judged again, so neither holds the other (S4's cover).
+    if (late && !coverageRun()) EXPECT_GE(r.witness.coverLostAsksTogether, 2u);
+    // A stale pass answered Wait: 0 by construction under the rule (its read counts the asks in flight, so the pass the
+    // frames-held-only read would make defers instead); not evidence on its own. The pre-fix read reaches one here.
+    if (!late) EXPECT_EQ(r.witness.staleWaited, 0u);
   }
+}
+// The pre-fix read (frames held only) in two-classes: the edit's attempt releases and master position 1's admission is
+// asked; in that window lost position 0's retry passes cover on the byte that ask will take, asks, and is answered Wait
+// (a wasted ask, its Wait and a room waiter: under the stacked commit's head of line, a Wait that holds back the first
+// asks behind it).
+TEST(Mutant, CoverReadsHeldOnly) {
+  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
+  WorldConfig m = twoClasses(false);
+  m.core.mutation = Mutation::CoverReadsHeldOnly;
+  m.name += "/cover-reads-held-only";
+  const Result r = explore(m);
+  ASSERT_TRUE(r.ok) << r.violation;
+  std::printf("[mutant] %-48s -> witness: stale passes answered Wait %llu\n", m.name.c_str(),
+              (unsigned long long)r.witness.staleWaited);
+  EXPECT_GT(r.witness.staleWaited, 0u) << "the pre-fix read went unseen";
 }
 TEST(Mutant, MasterAdmitUnderEdit) { expectRed(twoClasses(false), Mutation::MasterAdmitUnderEdit, "class"); }
 TEST(Mutant, MasterSubmitUnderEdit) {
@@ -1409,8 +1485,8 @@ std::optional<std::vector<Action>> toMasterCreditWait(const WorldConfig& w) {
   };
   const Goal goal = [](const World&, const Core& core) {
     const AttemptId p = core.current(1, 0, 1);
-    return p && core.phase(p) == Phase::Recorded && core.counters().creditWaits > 0 &&
-           core.counters().runnableWaits > 0;
+    return p && core.phase(p) == Phase::Recorded && counters(core).creditWaits > 0 &&
+           counters(core).runnableWaits > 0;
   };
   return steer(w, pick, goal);
 }
@@ -1520,7 +1596,7 @@ std::optional<std::vector<Action>> toSiblingWindow(const WorldConfig& w) {
     }
     return acts.size();
   };
-  const Goal goal = [](const World&, const Core& core) { return core.counters().siblingWaits > 0; };
+  const Goal goal = [](const World&, const Core& core) { return counters(core).siblingWaits > 0; };
   return steer(w, pick, goal);
 }
 TEST(NamedCase, WinnerReadsSubmittedSiblingKeepClean) {
@@ -1532,7 +1608,7 @@ TEST(NamedCase, WinnerReadsSubmittedSiblingKeepClean) {
     Core core(w.core);
     World world(w);
     for (const Action& a : *prefix) world.apply(core, a);
-    EXPECT_GT(core.counters().siblingWaits, 0u);
+    EXPECT_GT(counters(core).siblingWaits, 0u);
     for (int step = 0; step < 600 && !world.final(core); ++step) {
       const std::vector<Action> acts = world.actions(core);
       if (acts.empty()) break;
@@ -1669,13 +1745,11 @@ WorldConfig stagingReturnedAtCompletion() {
   w.jobs.push_back(e);
   return w;
 }
-// Bounded by design: its mutant turns red within the unit bound, which is what shows the case is reached.
+// Closes at the unit bound once tokens are hashed by rank (93,730 states); its mutant turns red within it.
 TEST(Classes, StagingReturnedAtCompletion) {
-  WorldConfig w = stagingReturnedAtCompletion();
-  w.name += " (bounded by design)";
-  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
-  const Result r = run(w);
+  const Result r = run(stagingReturnedAtCompletion());
   ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
 }
 
@@ -1824,12 +1898,22 @@ TEST(Mutant, StagingKeptAfterCarrier) {
   expectRed(stagingReturnedAtCompletion(), Mutation::StagingKeptAfterCarrier, "progress");
 }
 TEST(Mutant, CoverOwnRangesOnly) { expectRed(editOnSharedRange(), Mutation::CoverOwnRangesOnly, "progress"); }
-// Red within 40M transitions, not within the unit bound: the long job runs it.
+// Caught on S4's (i), a safety red, within the unit bound: 392,286 states, a trace of 45 actions (its progress
+// failure was not reached in 150M transitions). No smaller form closes: with the edit there from the start no growth is
+// displaced, and the clean world does not close in 20M transitions.
 TEST(Mutant, DisplacedGrowerWaits) {
-  if (!longRun()) GTEST_SKIP() << "the long job runs it (red within 40M transitions)";
+  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
   WorldConfig w = displacedGrower();
-  w.maxStates = 40'000'000;
-  expectRed(w, Mutation::DisplacedGrowerWaits, "progress");
+  w.core.mutation = Mutation::DisplacedGrowerWaits;
+  w.name += "/displaced-grower-waits";
+  const Result r = explore(w);
+  const std::string first = r.violation.substr(0, r.violation.find('\n'));
+  const std::size_t t = r.violation.find("trace (");
+  const std::string trace = t == std::string::npos ? "" : r.violation.substr(t, r.violation.find(':', t) - t);
+  std::printf("[mutant] %-48s -> %s (states %llu, %s)\n", w.name.c_str(), r.ok ? "GREEN (not caught)" : first.c_str(),
+              (unsigned long long)r.unique, trace.c_str());
+  EXPECT_FALSE(r.ok) << "mutant displaced-grower-waits was not caught";
+  EXPECT_EQ(first.rfind("wait-hold (i)", 0), 0u) << "mutant displaced-grower-waits broke " << first;
 }
 
 // ---- M2, point 2: credit and classes measured ------------------------------------------------------------------
@@ -1844,8 +1928,25 @@ WorldConfig loadGuard() {
   w.jobs.push_back(editJob(2, 1, 1, true));
   return w;
 }
+// Bounded by design at the long stage, its deep safety search: two spikes after the arrival are searched to 79.7M
+// states, depth 111, with no violation and no closure (palladion-eng3, 150M transitions). The unit run asserts its
+// witnesses; the split below closes the region where both spikes come before the arrival.
 TEST(Credit, LoadGuardPausesMasterWork) {
   WorldConfig w = loadGuard();
+  if (longRun()) w.name += " (bounded by design)";
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.loadPauses, 0u);
+}
+// load-guard's runs with both spikes before the edit arrives (spikesBeforeArrival = 2): before the arrival a spike may
+// fire only while fewer than two have, and the arrival waits until both have. It closes at the long bound (7,687,767
+// states, palladion-eng3), the closed proof that two spikes before the arrival are live. The runs with fewer before it
+// are as large as the whole world (no split by this count closes them): the bounded search above covers them.
+TEST(Credit, LoadGuardSpikesBeforeArrival) {
+  WorldConfig w = loadGuard();
+  w.name += "/spikes-before-arrival-2";
+  w.spikesBeforeArrival = 2;
   const Result r = run(longWorld(w));
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
@@ -2020,9 +2121,11 @@ TEST(Mutant, CoverWaitLatched) { expectRed(bindRefusedWaits(false), Mutation::Co
 // refused at bind while the head holds nothing. The head (position 0) and position 1 both read K; whichever claims it
 // produces it, and the head, waiting on position 1's admitted claim, has no round of its own. Position 1's record-time
 // charge of two meets job 2's frame in a budget of four and is refused: the room was not the winner's (its stream's
-// frames at or before the head, or its asks), so the refusal is no loss and no readmission of it is deferred. The
-// revert that counts the refused attempt's own frames as the winner's (lost-on-own-stream) defers it. Bounded: the
-// world does not close in minutes; the revert defers past a million transitions, so it runs at four.
+// frames at or before the head, or its asks), so the refusal is taken for no loss. The revert that counts the refused
+// attempt's own frames as the winner's (lost-on-own-stream) takes it for one. Asserted on the losses a refused bind
+// marks, not on deferrals: deeper runs (reached within the bound once tokens are hashed by rank) revoke job 2's frame by
+// the pool fallback, a loss by revocation whose readmission the rule rightly defers. Bounded: the world does not close
+// in minutes; the revert's loss comes within a million transitions, so it runs at four.
 // Not reached at the unit bound (reported by the long stage: cover re-asks): a lost waiter's ask answered Wait, then a
 // rise of the winner's forecast before the wake, which needs a third job's grant the layer has made and the core not.
 WorldConfig coverSameStream() {
@@ -2042,16 +2145,16 @@ TEST(Review4, CoverSameStream) {
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.bindRefusals, 0u);
-  EXPECT_EQ(r.witness.coverDeferrals, 0u) << "a refusal the winner's room did not cause was taken for a loss";
+  EXPECT_EQ(r.witness.lossesAtBind, 0u) << "a refusal the winner's room did not cause was taken for a loss";
   if (coverageRun()) return;
   WorldConfig m = coverSameStream();
   m.core.mutation = Mutation::LostOnOwnStream;
   m.name += "/lost-on-own-stream";
   const Result rm = explore(m);
   ASSERT_TRUE(rm.ok) << rm.violation;
-  std::printf("[mutant] %-48s -> witness: cover deferrals %llu\n", m.name.c_str(),
-              (unsigned long long)rm.witness.coverDeferrals);
-  EXPECT_GT(rm.witness.coverDeferrals, 0u) << "the revert of the read's first finding went unseen";
+  std::printf("[mutant] %-48s -> witness: losses at bind %llu\n", m.name.c_str(),
+              (unsigned long long)rm.witness.lossesAtBind);
+  EXPECT_GT(rm.witness.lossesAtBind, 0u) << "the revert of the read's first finding went unseen";
 }
 
 // cover-child-limited (the medium read of the cover rule, its third finding): a master frame refused at bind by the
@@ -2067,6 +2170,7 @@ WorldConfig coverChildLimited() {
   JobPlan e = job(2, 1, 1);
   e.positions[0].frame.bindCharge = 2;
   w.jobs.push_back(e);
+  w.digestTally = true;  // it asserts how deferrals end, a count reached on a path
   return w;
 }
 TEST(Review4, CoverChildLimited) {
@@ -2423,6 +2527,8 @@ TEST(Review2, PoolLoanCycleEndsByName) {
 }
 
 // ---- The pool's third form (#455; the plan's M2 entry item) ------------------------------------------------------
+// Each world here is named "(pool form pending #455)": the model's third form follows #455 as it stood, and its
+// verdicts are taken again when the model is realigned to the form #455 lands with; they gate nothing until then.
 // Chunks of a kind and a size class, needs that drive the planner's retirements, and service in no order
 // (WorldConfig::PoolForm::Third). Kinds: 0 scratch, 1 stream.
 
@@ -2433,7 +2539,8 @@ TEST(Review2, PoolLoanCycleEndsByName) {
 // cycles (to the interim cap, pool-loan-cycle). Replayed without a loan (Effect::noLoan), the producer is refused
 // stream memory, and its own need retires the three of stream.
 WorldConfig replayWithoutLoans(bool thread) {
-  WorldConfig w = world(thread ? "replay-without-loans/reclaim-thread" : "replay-without-loans", 4);
+  const std::string name = thread ? "replay-without-loans/reclaim-thread" : "replay-without-loans";
+  WorldConfig w = world(name + " (pool form pending #455)", 4);
   w.poolForm = WorldConfig::PoolForm::Third;
   w.initialIdle = {{0, 1}, {1, 3}};
   w.core.reclaimThread = thread;
@@ -2471,7 +2578,7 @@ TEST(Mutant, ReplayMayBorrow) {
 // replayed with a loan borrows the three again and the placement is refused again (the job then fails by name,
 // record-too-large, though it fits). Replayed without a loan, the producer's need retires the three of stream.
 WorldConfig bindRefusedReplay() {
-  WorldConfig w = world("bind-refused-replay-without-loans", 5);
+  WorldConfig w = world("bind-refused-replay-without-loans (pool form pending #455)", 5);
   w.poolForm = WorldConfig::PoolForm::Third;
   w.initialIdle = {{0, 1}, {0, 1}, {1, 3}};
   JobPlan j = job(1, 1, 1, 0, 1);
@@ -2499,10 +2606,37 @@ TEST(Mutant, BindRefusedReplayMayBorrow) {
             "progress: a job failed as impossible: a recording needs more");
 }
 
+// What the digest keeps (the coordinator's condition, 2026-12-16): a field read by decisions in one configuration and
+// inert in another is digested exactly where it is read. Position::noLoanUnits is read through Effect::noLoan only by a
+// layer with the no-loan admission (Config::noLoanAdmission, the model's third form); elsewhere the core marks nothing,
+// so the set stays empty and noLoanAdmits counts no admission the layer ignores. Attempt::coverLatch is read only by
+// CoverWaitLatched, the one configuration that digests it (Mutant.CoverWaitLatched).
+TEST(Digest, NoLoanMarkedOnlyWhereTheLayerReadsIt) {
+  WorldConfig second = world("pool-loan-cycle", 4);
+  second.poolChunks = true;
+  second.lendsLargerChunk = true;
+  second.idleFloor = 4;
+  second.core.reclaimThread = false;
+  JobPlan j = job(1, 2, 1, 0, 1);
+  j.positions[0].frame.bytes = 4;
+  j.positions[1].reads = {kK};
+  second.jobs.push_back(j);
+  second.products[kK] = UnitPlan{1, 1, 1};
+  second.impossibleAllowed = true;
+  const Result s = run(second);
+  ASSERT_TRUE(s.ok) << s.violation;
+  EXPECT_GT(s.witness.selfUnwinds, 0u);
+  EXPECT_EQ(s.witness.noLoanAdmits, 0u) << "the second form ignores noLoan, and a unit was marked";
+  // The third form's half: its verdict is taken again when the model's pool is realigned to #455's landed form.
+  const Result t = run(replayWithoutLoans(false));
+  ASSERT_TRUE(t.ok) << t.violation;
+  EXPECT_GT(t.witness.noLoanAdmits, 0u) << "the third form reads noLoan, and no unit was marked";
+}
+
 // pool-loan-cycle/third: pool-loan-cycle's world under the third form. The sibling's need is no exact match of the lent
 // chunk, so once the unwind returns it the need retires it, and the job finishes (the interim cap is not reached).
 WorldConfig poolLoanCycleThird() {
-  WorldConfig w = world("pool-loan-cycle/third", 4);
+  WorldConfig w = world("pool-loan-cycle/third (pool form pending #455)", 4);
   w.poolForm = WorldConfig::PoolForm::Third;
   JobPlan j = job(1, 2, 1, 0, 1);
   j.positions[0].frame.bytes = 4;
@@ -2527,7 +2661,7 @@ TEST(PoolThird, LoanCycleFinishes) {
 // its cover rule and its reading that nothing is admitted into the winner's room bound the overtaking: every job
 // finishes.
 WorldConfig poolOvertaking() {
-  WorldConfig w = world("pool-overtaking", 3);
+  WorldConfig w = world("pool-overtaking (pool form pending #455)", 3);
   w.poolForm = WorldConfig::PoolForm::Third;
   w.initialIdle = {{1, 1}};
   JobPlan a = job(1, 2, 2, 0, 1);

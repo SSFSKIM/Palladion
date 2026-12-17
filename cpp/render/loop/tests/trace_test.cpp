@@ -17,6 +17,7 @@
 #include <thread>
 
 #include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/tally_view.h"
 #include "support.h"
 
 namespace palladion::render::loop {
@@ -335,7 +336,7 @@ void checkCommitted(Rig& r, std::uint32_t expected) {
 // One line per run: what the schedule made happen (the report's evidence that each schedule was reached).
 void summary(Rig& r, const char* name) {
   r.engine->read([&](const Core& c) {
-    const Core::Counters& k = c.counters();
+    const Core::Counters& k = counters(c);
     std::uint32_t most = 0;
     for (const ReaderCount& rc : c.readers()) most = std::max(most, rc.consumers);
     std::printf("[trace] %-34s attempts %llu retries %llu cold %llu commits %llu drains %llu failClosed %llu "
@@ -408,7 +409,7 @@ TEST(TraceLoop, ForcedRetry) {
   EXPECT_TRUE(forced.load());
   checkCommitted(r, 4);
   checkLetGo(r);
-  r.engine->read([&](const Core& c) { EXPECT_GE(c.counters().retries + c.counters().cold, 1u); });
+  r.engine->read([&](const Core& c) { EXPECT_GE(counters(c).retries + counters(c).cold, 1u); });
 }
 
 // The two-holds control: position 0's commit I/O is held while position 1 completes and holds its own output; position
@@ -526,7 +527,7 @@ TEST(TraceLoop, TimeoutAtKAndAgain) {
   checkCommitted(r, n);
   // Interim: a timeout is terminal, never retried: no attempt of k starts after the one that timed out.
   r.engine->read([&](const Core& c) {
-    EXPECT_EQ(c.counters().retries, 0u);
+    EXPECT_EQ(counters(c).retries, 0u);
     for (const auto& [id, ar] : c.attemptRecords())
       if (ar.job == kJob && ar.pos == k) EXPECT_LE(id, timedOut.load()) << "position " << k << " was produced again";
   });
@@ -706,7 +707,7 @@ TEST(TraceLoop, PoolWaitIdleOtherSizeKeepsAdmitting) {
     for (std::uint32_t k = 0; k < got.size(); ++k) EXPECT_EQ(got[k], k);
   }
   std::uint64_t reclaims = 0;
-  r.engine->read([&](const Core& c) { reclaims = c.counters().reclaims; });
+  r.engine->read([&](const Core& c) { reclaims = counters(c).reclaims; });
   const gpu::trace::TraceDevice::FramePool fp = r.w.td->framePool();
   std::printf("[trace] %-34s reclaims %llu pool made %llu freed %llu reused %llu limit %llu\n", kName,
               (unsigned long long)reclaims, (unsigned long long)fp.made, (unsigned long long)fp.freed,
@@ -746,7 +747,7 @@ TEST(TraceLoop, EditUnderMaster) {
     // come first. A host so loaded that the master ran to its window's end before the edit was added judges nothing.
     if (before + kWindow + 1 < kMaster) EXPECT_LT(editLast, masterLast) << "the edit did not overtake the master";
     else std::printf("[trace] %-34s the edit arrived after %zu of %u commits: overtaking not judged\n", kName, before, kMaster);
-    const Core::Counters& k = c.counters();
+    const Core::Counters& k = counters(c);
     std::printf("[trace] %-34s edit added after %zu commits; master admits %llu submits %llu, edit admits %llu submits "
                 "%llu, edit takeovers %llu\n",
                 kName, before, (unsigned long long)k.masterAdmits, (unsigned long long)k.masterSubmits,
@@ -813,7 +814,7 @@ TEST(TraceLoop, RoundedChargesUnderEdit) {
   for (const auto& e : edits) EXPECT_EQ(e->committed().size(), 2u);
   EXPECT_TRUE(r.engine->settle(10s));
   r.engine->read([&](const Core& c) {
-    const Core::Counters& k = c.counters();
+    const Core::Counters& k = counters(c);
     std::printf("[trace] %-34s revocations %llu colds %llu edit submits %llu master submits %llu\n", kName,
                 (unsigned long long)k.revocations, (unsigned long long)k.cold, (unsigned long long)k.editSubmits,
                 (unsigned long long)k.masterSubmits);
@@ -844,8 +845,8 @@ TEST(TraceLoop, LoadGuardPausesMaster) {
   for (int i = 0; i < 200; ++i) {  // the pause reached the scheduler
     std::uint64_t pauses = 0;
     r.engine->read([&](const Core& c) {
-      pauses = c.counters().loadPauses;
-      submitsAtPause = c.counters().masterSubmits;
+      pauses = counters(c).loadPauses;
+      submitsAtPause = counters(c).masterSubmits;
     });
     if (pauses) break;
     std::this_thread::sleep_for(1ms);
@@ -855,19 +856,19 @@ TEST(TraceLoop, LoadGuardPausesMaster) {
   EXPECT_EQ(r.engine->failure(41), Failure::None) << r.engine->failureText(41);
   std::this_thread::sleep_for(20ms);
   std::uint64_t submitsPaused = 0;
-  r.engine->read([&](const Core& c) { submitsPaused = c.counters().masterSubmits; });
+  r.engine->read([&](const Core& c) { submitsPaused = counters(c).masterSubmits; });
   EXPECT_EQ(submitsPaused, submitsAtPause) << "a master submission was made while the load guard paused it";
   EXPECT_LT(master->committed().size(), 24u) << "the master ended under the pause";
   r.engine->sampleLoad(28.0);  // below the ceiling, above 0.9 of it: still paused
   std::this_thread::sleep_for(20ms);
-  r.engine->read([&](const Core& c) { EXPECT_EQ(c.counters().masterSubmits, submitsAtPause); });
+  r.engine->read([&](const Core& c) { EXPECT_EQ(counters(c).masterSubmits, submitsAtPause); });
   r.engine->sampleLoad(10.0);
   ASSERT_TRUE(r.engine->wait(40, 60s));
   EXPECT_EQ(r.engine->failure(40), Failure::None) << r.engine->failureText(40);
   EXPECT_EQ(master->committed().size(), 24u);
   EXPECT_EQ(edit->committed().size(), 3u);
   r.engine->read([&](const Core& c) {
-    const Core::Counters& k = c.counters();
+    const Core::Counters& k = counters(c);
     std::printf("[trace] %-34s pauses %llu, master submits at pause %llu of %llu\n", kName,
                 (unsigned long long)k.loadPauses, (unsigned long long)submitsAtPause,
                 (unsigned long long)k.masterSubmits);
@@ -901,7 +902,7 @@ TEST(TraceLoop, EditReserveLowersMasterLimit) {
     EXPECT_EQ(edit->committed().size(), 3u);
     ASSERT_TRUE(r.engine->settle(60s));
     r.engine->read([&](const Core& c) {
-      const Core::Counters& k = c.counters();
+      const Core::Counters& k = counters(c);
       std::printf("[trace] EditReserveLowersMasterLimit/%-10s lowers %llu raises %llu\n", name(form),
                   (unsigned long long)k.reserveLowers, (unsigned long long)k.reserveRaises);
       EXPECT_EQ(k.reserveLowers, 1u);
@@ -948,7 +949,7 @@ TEST(TraceLoop, ParkCountsUnderSaturatedMaster) {
     EXPECT_EQ(master->committed().size(), kUnits);
     ASSERT_TRUE(r.engine->settle(60s));
     r.engine->read([&](const Core& c) {
-      const Core::Counters& k = c.counters();
+      const Core::Counters& k = counters(c);
       const auto per = [&](std::uint64_t n) { return 1000.0 * double(n) / double(kUnits); };
       std::printf("[trace] ParkCounts/%-9s per 1000 master units: refused-bind waits %.1f, bind parks at admission %.1f, "
                   "at growth %.1f, park unwinds %.1f, credit waits %.1f, reserve unwinds %.1f (cold %.1f, revocations "
@@ -1046,7 +1047,7 @@ TEST(TraceLoop, EstimatesLearnedFromCompletions) {
   r.engine->read([&](const Core& c) {
     // With learned estimates under T_q the backlog lets more than one master submission be queued at once.
     std::printf("[trace] %-34s grants %llu credit waits %llu\n", "EstimatesLearnedFromCompletions",
-                (unsigned long long)c.counters().grants, (unsigned long long)c.counters().creditWaits);
+                (unsigned long long)counters(c).grants, (unsigned long long)counters(c).creditWaits);
   });
 }
 
