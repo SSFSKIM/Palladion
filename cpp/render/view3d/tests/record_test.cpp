@@ -1028,7 +1028,7 @@ struct Cut {
   U moving_frame = 0;
 };
 void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false,
-                  Cut cut = {}) {
+                  Cut cut = {}, bool hold_pick = false) {
   const auto [restart, failed_step, moving] = cut;
   const bool edges_only = fault == Fault::Edge;
   const bool large = schedule == Schedule::Large;
@@ -1224,6 +1224,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     auto a = d.admit(d.frameBudget(), inst.instance->units.front().reservation);
     ASSERT_TRUE(a.frame) << a.what;
     Pools pools{fault, failed_step, restart};
+    std::unique_ptr<gpu::ReadbackHold> held;
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
       const auto& instance = *inst.instance;
@@ -1309,12 +1310,37 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
         ASSERT_NO_FATAL_FAILURE(check_fold(instance, *ctx.plan, prefix));
       }
       ASSERT_NO_FATAL_FAILURE(pools.inject(*trace, *rec, instance, frame->producers.view->view3d, replay));
+      // Trace plays the kernel. Poison the first attempt so a stale
+      // readback cannot pass for a successful write by the replay.
+      U root = UINT32_MAX, last = UINT32_MAX;
+      std::size_t readable = 0;
+      if (hold_pick) {
+        for (U i = 0; i < u.slots.size(); ++i) {
+          const auto& site = u.slots[i];
+          if (site.role != SlotSite::Role::Product || !ctx.plan->products[site.index].root) continue;
+          ASSERT_EQ(ctx.plan->products[site.index].form, regions::kPicking);
+          ASSERT_EQ(root, UINT32_MAX);
+          root = i;
+          last = U(site.last_segment);
+        }
+        ASSERT_NE(root, UINT32_MAX);
+        ASSERT_EQ(u.graph.slots[root].memory, gpu::Memory::Readback);
+        if (last != UINT32_MAX) {
+          auto bytes = trace->bytes(*rec, root);
+          ASSERT_EQ(bytes.size(), 320u * 180 * 4);
+          std::memset(bytes.data(), replay ? 0xb2 : 0xa1, bytes.size());
+        }
+      }
       std::vector<gpu::SegmentRef> refs;
       for (U k = 0; k < u.graph.segments.size(); ++k) refs.push_back({rec, k});
       UnitOutcome out(refs.size(), {false, gpu::Outcome::Completed, {}});
       rec->onSegment([&](gpu::SegmentEvent& event) {
         const auto k = event.segment();
         out[k] = {true, event.completion().outcome, judge(instance, 0, k, *rec)};
+        if (k == last) {
+          readable = rec->readback(root).size();
+          held = rec->holdReadback(root);
+        }
       });
       auto serial = d.submit(refs);
       ASSERT_NE(serial, 0u) << rec->refusal();
@@ -1330,10 +1356,20 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
         ASSERT_EQ(o.outcome, gpu::Outcome::Completed);
         EXPECT_FALSE(o.verdict.reject);
       }
+      if (hold_pick) {
+        const auto& slot = u.graph.slots[root];
+        std::cout << "pick-hold " << gpu::className(cls) << " recycle=" << restart << " replay=" << replay
+                  << " cut=" << cutoff(out).value_or(UINT32_MAX) << " last=" << last
+                  << " kept=" << slot.kept << " carried=" << slot.carried << " readable=" << readable
+                  << " held=" << bool(held) << " charge=" << a.frame->reserved() << "\n";
+        if (last != UINT32_MAX) EXPECT_EQ(readable, 320u * 180 * 4);
+        if (replay || last < pools.failed) EXPECT_TRUE(held);
+      }
       if (replay) {
         EXPECT_FALSE(cutoff(out));
       } else {
         ASSERT_EQ(cutoff(out), pools.failed);
+        held.reset();  // discard the failed attempt before planning the suffix
         auto again = retry(instance, std::span(&out, 1), ctx);
         ASSERT_TRUE(again.instance) << again.error;
         ASSERT_EQ(again.instance->units.size(), 1u);
@@ -1343,10 +1379,22 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       }
     }
     a.frame->release();
+    if (hold_pick && held) {
+      EXPECT_EQ(held->bytes().size(), 320u * 180 * 4);
+      EXPECT_TRUE(std::ranges::all_of(held->bytes(), [](std::byte b) { return b == std::byte{0xb2}; }));
+      EXPECT_GT(d.frameBudget().used(), 0u);
+      held.reset();
+      EXPECT_EQ(d.frameBudget().used(), 0u);
+    }
     EXPECT_EQ(d.residentBudget().used(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u) << trace->lastLifetimeViolation();
     EXPECT_EQ(d.errorCount(), 0u);
   }
+}
+
+TEST(View3dRecord, TerminalPickOutlivesItsFrameAfterOverflow) {
+  for (bool recycle : {false, true})
+    check_replay(Fault::Queue, Schedule::Default, false, {recycle, 3}, true);
 }
 
 TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
