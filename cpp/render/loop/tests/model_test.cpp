@@ -1114,6 +1114,11 @@ WorldConfig sharedRangeMaker(bool cancel) {
   w.cancels = cancel ? 1 : 0;
   return w;
 }
+// S4's (iii) in its smallest closed world: Y's staging waits for room X's queued copy holds, and the step's flush is
+// what returns it; left to a later submission, nothing submits (the progress failure follows two steps on).
+TEST(Mutant, ResidentWaitStrandsDebt) {
+  expectRed(sharedRangeMaker(false), Mutation::ResidentWaitStrandsDebt, "resident (iii)");
+}
 TEST(NamedCase, SharedRangeMaker) {
   for (bool cancel : {false, true}) {
     WorldConfig w = sharedRangeMaker(cancel);
@@ -1846,12 +1851,22 @@ TEST(Mutant, StagingKeptAfterCarrier) {
   expectRed(stagingReturnedAtCompletion(), Mutation::StagingKeptAfterCarrier, "progress");
 }
 TEST(Mutant, CoverOwnRangesOnly) { expectRed(editOnSharedRange(), Mutation::CoverOwnRangesOnly, "progress"); }
-// Red within 40M transitions, not within the unit bound: the long job runs it.
+// Caught on S4's (i), a safety red, within the unit bound: 392,286 states, a trace of 45 actions (its progress
+// failure was not reached in 150M transitions). No smaller form closes: with the edit there from the start no growth is
+// displaced, and the clean world does not close in 20M transitions.
 TEST(Mutant, DisplacedGrowerWaits) {
-  if (!longRun()) GTEST_SKIP() << "the long job runs it (red within 40M transitions)";
+  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
   WorldConfig w = displacedGrower();
-  w.maxStates = std::max<std::uint64_t>(w.maxStates, 40'000'000);  // the long stage's bound when it is larger
-  expectRed(w, Mutation::DisplacedGrowerWaits, "progress");
+  w.core.mutation = Mutation::DisplacedGrowerWaits;
+  w.name += "/displaced-grower-waits";
+  const Result r = explore(w);
+  const std::string first = r.violation.substr(0, r.violation.find('\n'));
+  const std::size_t t = r.violation.find("trace (");
+  const std::string trace = t == std::string::npos ? "" : r.violation.substr(t, r.violation.find(':', t) - t);
+  std::printf("[mutant] %-48s -> %s (states %llu, %s)\n", w.name.c_str(), r.ok ? "GREEN (not caught)" : first.c_str(),
+              (unsigned long long)r.unique, trace.c_str());
+  EXPECT_FALSE(r.ok) << "mutant displaced-grower-waits was not caught";
+  EXPECT_EQ(first.rfind("wait-hold (i)", 0), 0u) << "mutant displaced-grower-waits broke " << first;
 }
 
 // ---- M2, point 2: credit and classes measured ------------------------------------------------------------------

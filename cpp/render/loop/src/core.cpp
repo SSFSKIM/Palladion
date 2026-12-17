@@ -60,6 +60,7 @@ const char* name(Mutation m) {
     case Mutation::EligibleHeld: return "eligible-held";
     case Mutation::CoverWaitLatched: return "cover-wait-latched";
     case Mutation::DisplacedGrowerWaits: return "displaced-grower-waits";
+    case Mutation::ResidentWaitStrandsDebt: return "resident-wait-strands-debt";
   }
   return "?";
 }
@@ -3835,7 +3836,7 @@ void Core::pump() {
     bool carrier = false, residentWait = false;
     for (const auto& [id, a] : attempts_) carrier |= a.death == Death::None && a.phase != Phase::Committed;
     for (const auto& [rid, r] : ranges_) residentWait |= r.waiting;
-    if (!carrier || residentWait) {
+    if (!carrier || (residentWait && config_.mutation != Mutation::ResidentWaitStrandsDebt)) {
       Effect f;
       f.kind = Effect::Kind::Flush;
       f.req = next();
@@ -3905,6 +3906,68 @@ std::uint32_t Core::liveAttempts() const {
   std::uint32_t n = 0;
   for (const auto& [id, a] : attempts_) n += a.death == Death::None && a.phase != Phase::Committed;
   return n;
+}
+
+// S4's waits (core.h). The model's waits are a retry's growth (a unit in GrowDone), an admission's room (a unit in
+// Room) and a range's resident room; derived products and surfaces keep no wait on a unit here, and would fall under
+// the same holding test.
+std::string Core::waitHolds() const {
+  const AttemptId w = winnerAttempt();
+  for (const auto& [id, a] : attempts_) {
+    if (id == w || a.death != Death::None || a.rounds.empty()) continue;
+    bool room = false;
+    for (const Unit& u : a.rounds.back().units) {
+      // (i) A growth asked while its attempt holds frames: only the winner waits so (a displaced grower unwinds).
+      if (u.wait == Unit::Wait::GrowDone && heldBy(a) > 0)
+        return "wait-hold (i): attempt " + std::to_string(id) + " waits to grow while holding, and is not the winner";
+      room |= u.wait == Unit::Wait::Room;
+    }
+    // (ii) A parked admission is not (i): its ask is a separate request that holds nothing. What its attempt holds
+    // meanwhile is revocable, or is a frame its own submitted work uses, which drains at that work's completion.
+    if (room && heldBy(a) > 0 && !revocableAttempt(a))
+      for (const auto& [fid, f] : frames_) {
+        if (f.att != id) continue;
+        bool drains = false;
+        for (const Unit& u : a.rounds.back().units) drains |= u.frame == fid && u.submitted;
+        if (!drains)
+          return "wait-hold (ii): attempt " + std::to_string(id) + " parks holding frame " + std::to_string(fid) +
+                 ", neither revocable nor used by its submitted work";
+      }
+  }
+  // (ii), resident: a non-winner's range waiting for room is a park in both scopes. Its maker is a candidate (ranges are
+  // taken before instantiation; a candidate holds no frame) that is revocable, and its resident holding is its own
+  // unpublished range, retired at its death. An allocating range holds nothing (its refused allocation is the ask); a
+  // staging one holds its allocation. Neither is (i): that clause is about frames; resident and staged requests answer
+  // only none, wait or never, so a resident wait cannot draw a holder-ends refusal; and growth-first orders frame growth
+  // only.
+  bool residentWait = false;
+  for (const auto& [rid, r] : ranges_) {
+    residentWait |= r.waiting;
+    if (r.waiting && r.maker && r.maker != w)
+      if (const Attempt* m = attempt(r.maker); m && m->death == Death::None)
+        if (m->phase != Phase::Candidate || heldBy(*m) > 0 || !revocableAttempt(*m))
+          return "wait-hold (ii): range " + std::to_string(rid) + " waits for resident room for attempt " +
+                 std::to_string(r.maker) + ", a non-winner past its candidate step, holding pool memory or not revocable";
+  }
+  if (!residentWait) return {};
+  // (iii) While a range waits for resident room, every resident return comes by an event that needs no pool request: a
+  // queued copy's staging has a flush in flight (ResidentWaitStrandsDebt leaves it to a later submission); a carried
+  // copy's staging returns at its carrier's completion on the GPU; an unpublished range's live maker is a candidate
+  // holding nothing in the pool (its return is its death or its own copy's carrier). A published range has no return
+  // (resident-wait-behind-published: point (1)'s open item, which point (3)'s eviction closes).
+  if (ledger_.uncarriedDebt() && !flushOut_)
+    return "resident (iii): a queued copy's staging returns only with a later submission while a range waits for room";
+  for (const auto& [rid, r] : ranges_) {
+    if (r.state != Range::State::Allocated && r.state != Range::State::Staging && r.state != Range::State::Staged &&
+        !(r.state == Range::State::Allocating && !r.waiting))
+      continue;
+    const Attempt* m = attempt(r.maker);
+    if (!m || m->death != Death::None) continue;  // its answer retires it
+    if (m->phase != Phase::Candidate || heldBy(*m) > 0)
+      return "resident (iii): range " + std::to_string(rid) + " holds resident memory for attempt " +
+             std::to_string(r.maker) + ", which is past its candidate step or holds pool memory";
+  }
+  return {};
 }
 
 bool Core::quiescent() const {

@@ -2337,6 +2337,7 @@ std::string World::coverCheck(const Core& core) const {
 
 std::string World::check(const Core& core) const {
   if (!violation.empty()) return violation;
+  if (std::string v = core.waitHolds(); !v.empty()) return v;  // S4's waits
   if (errorCount != injected) return "no refusal: the layer counted an error no world injected";
   // The third form: the pool never holds more than its root's limit, idle and freeing chunks counted.
   if (third() && held3() > cfg.core.frameLimit)
