@@ -170,3 +170,77 @@ entries on strip; memory and scheduling are additional to call counts.
 This is evidence against this particular online priority policy, not
 against representation of directional detail. More lobes alone did not
 make the shared angular tree reliably accurate at grazing incidence.
+
+## Split the light instead of traversing it
+
+[split.h](split.h), mode `split`, changes which integral is sampled.
+Keep the previous tracks, analytic white HDR maps without pedestal,
+constant .35 roughness and display. The tree still sees only texels.
+Where a query needs the panorama, give it **exact** analytic lookup,
+not a bilinear reconstruction or filtered mip. This is favourable to
+the new methods; charge map queries separately. The comparison target
+is still the discrete integral with the higher-rate subset check.
+
+- `visible` samples the visible GGX normal distribution by spherical
+  caps. In a normal frame with view in the xz-plane, stretch the view's
+  xy by α = roughness² and renormalize to W. Add to W a sphere sample
+  with uniform z in [−W.z,1] and uniform azimuth. Multiply xy of this
+  sum by α and normalize to get H. Reflect the view around H. Above
+  the horizon the reflected-direction density is
+  D(H) / [2(c+√(α²+(1−α²)c²))]. Below it, count a zero, don't retry.
+  Compare a unit environment integral with independent uniform polar
+  quadrature of the scalar GGX on 1024×2048 points.
+- `mis`: half the calls go to visible normals, half to fixed equal-flux
+  directions, using power heuristic p²/(p²+q²) at each, with panorama
+  density radiance / total flux. `clusterMIS` replaces the latter
+  quadrature with the baked centres; the split of the **integrand**
+  stays the same. This is deterministic integration, not a claim of
+  unbiased random sampling. N map lookups at most; the N/2 map-side
+  radiances can be baked with those directions. Visible normals still
+  pay the distribution warp and density.
+- `split` bakes a **different** centroid tree, on the positive excess
+  above eight times the panorama's spherical mean. Half of the GGX
+  calls integrate those centres. The other half sample the capped
+  panorama with visible normals, so large isolated lights can no longer
+  blow up single samples. Both sides sum to the original light before
+  quadrature. No material blur, no heap. Requires an additional pass to
+  get the mean, isolation of bright texels and tree construction for
+  every changed map. Only N/2 map fetches per site at most; unlike pure
+  centres the original map must stay accessible.
+- Use the same Hammersley point set throughout each track; report its
+  zero phase as well as peak range and worst adjacent error over four
+  separate fixed quarter-turn shifts of the azimuth coordinate. These
+  phases are robustness checks, **not** averaged or selected. At 512
+  calls `exactCappedPeak` replaces the capped contribution by its exact
+  discrete answer; only the 256 bright centres can then be wrong.
+
+[Output](split.txt) at `553cf9e05`. The unit-light comparison differed
+by at most .000095 in linear response. Grazing peak / adjacent RMS
+error in display codes at 512 calls per site, phase zero:
+
+| light | fixed centres | visible | MIS | cluster MIS | split |
+|---|---:|---:|---:|---:|---:|
+| room | 5.031 / .897 | 44.76 / 13.47 | 2.818 / .689 | 4.527 / 1.046 | **.583 / .124** |
+| strip | .976 / .163 | 75.21 / 16.01 | 2.317 / .449 | 2.111 / .453 | 1.035 / .284 |
+
+Room split stays below .60 peak over all four shifts. Even at 128
+calls it peaks at 2.58 or less vs 6.76 or more for MIS. At 32 its
+peak can exceed fixed equal-flux, though fewer pixels miss by >1
+at phase zero. On strip the failure is concentrated in the **bright**
+half: even perfect capped-light integration at 512 calls leaves a
+1.089 peak. The earlier heap ranked by local light actually peaks
+at .247 there. On the milder strip trajectory fixed centres beat the
+split on both peak and stability at every budget.
+
+Room isolates 27.7% of flux on 7,180 texels; strip isolates 87.5% on
+8,186. The excess trees here take 284,345 / 325,420 visits plus
+89,995 / 103,016 partition tests after scanning all 262,144 input
+texels for mean and extraction. The full-map tree used for controls
+is not required for the split. At 512 calls the bright list alone
+needs 8,192 bytes in doubles, plus the map (2 MiB at one double per
+texel, not a tested texture implementation). No hybrid handles the
+case of too few bright texels in this probe; use a different allocation
+or fall back there. These maps do not justify selecting a strategy by
+a flux threshold. **Keep the additive separation as a quality control
+for mixed lighting, not a universal policy.** Hundreds of evaluations
+and exact map lookup per shading point are not a Tier 1 speed result.

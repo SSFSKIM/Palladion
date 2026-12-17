@@ -1,0 +1,141 @@
+white 1.0000000 direct 0.0392854 vndf 0.0392857 visible 0.9853516
+white 0.2200000 direct 0.2004357 vndf 0.2004195 visible 0.9611883
+white 0.0300000 direct 0.3448199 vndf 0.3447256 visible 0.9912577
+map room threshold 0.7120913 excessTexels 7180 excessShare 0.2766303 visits 284345 partitions 89995
+grazing 0 denseDelta12 0.0000350
+budget 32
+ centres rms 1.5997198 peak 6.3557019 adjacent 0.7922386 negative 0 packed>1 30
+ equalFlux rms 1.3594750 peak 3.8889974 adjacent 0.4729075 negative 0 packed>1 31
+ visible rms 19.3266038 peak 66.4796404 adjacent 20.6318744 negative 0 packed>1 82
+  shifts peakRange 50.4359201 71.4921774 adjacentWorst 23.2857028
+ mis rms 2.4244028 peak 8.2753844 adjacent 1.0679432 negative 0 packed>1 38
+  shifts peakRange 8.2753844 10.8061612 adjacentWorst 1.2097925
+ clusterMIS rms 1.7534811 peak 8.2740903 adjacent 1.1073261 negative 0 packed>1 21
+  shifts peakRange 8.2607579 9.8520756 adjacentWorst 1.2583507
+ split rms 0.7947132 peak 3.4204544 adjacent 0.2974544 negative 0 packed>1 11
+  shifts peakRange 2.4839360 3.4204544 adjacentWorst 0.4282638
+budget 128
+ centres rms 0.4750292 peak 2.8615592 adjacent 0.3014353 negative 0 packed>1 2
+ equalFlux rms 0.8509197 peak 4.9348790 adjacent 0.3943878 negative 0 packed>1 5
+ visible rms 13.0836233 peak 57.4127097 adjacent 16.3182411 negative 0 packed>1 80
+  shifts peakRange 49.1148101 59.2662334 adjacentWorst 16.9454328
+ mis rms 0.8837114 peak 3.5189576 adjacent 0.5081895 negative 0 packed>1 12
+  shifts peakRange 3.5189576 3.6111624 adjacentWorst 0.5081895
+ clusterMIS rms 4.7303551 peak 12.7277245 adjacent 0.9275656 negative 0 packed>1 67
+  shifts peakRange 12.7277245 13.8278279 adjacentWorst 0.9617466
+ split rms 0.2019292 peak 0.7243959 adjacent 0.1691044 negative 0 packed>1 0
+  shifts peakRange 0.7243959 0.9660718 adjacentWorst 0.1829053
+budget 512 exactCappedPeak 0.0307126
+ centres rms 0.1471676 peak 0.4959283 adjacent 0.0718642 negative 0 packed>1 0
+ equalFlux rms 0.2329499 peak 1.2523028 adjacent 0.0955374 negative 0 packed>1 0
+ visible rms 4.7569060 peak 17.7717196 adjacent 5.9222869 negative 0 packed>1 66
+  shifts peakRange 16.8584085 19.3824556 adjacentWorst 7.0011813
+ mis rms 0.1599813 peak 0.6683037 adjacent 0.1845545 negative 0 packed>1 0
+  shifts peakRange 0.6683037 1.6139389 adjacentWorst 0.2988807
+ clusterMIS rms 0.6246836 peak 2.2652247 adjacent 0.2148433 negative 0 packed>1 9
+  shifts peakRange 2.2652247 3.0185109 adjacentWorst 0.3117330
+ split rms 0.0527491 peak 0.1989451 adjacent 0.0566645 negative 0 packed>1 0
+  shifts peakRange 0.1801142 0.2232549 adjacentWorst 0.0566645
+grazing 1 denseDelta12 0.0000095
+budget 32
+ centres rms 4.6859091 peak 14.2882908 adjacent 3.1218844 negative 0 packed>1 79
+ equalFlux rms 3.1226120 peak 7.8030552 adjacent 1.4768357 negative 0 packed>1 71
+ visible rms 32.5799795 peak 116.9050182 adjacent 38.3827896 negative 0 packed>1 73
+  shifts peakRange 96.0455581 116.9050182 adjacentWorst 38.3827896
+ mis rms 3.7089143 peak 20.5123299 adjacent 3.3537173 negative 0 packed>1 50
+  shifts peakRange 12.7353529 25.0692025 adjacentWorst 4.3348583
+ clusterMIS rms 3.4355973 peak 19.4632103 adjacent 3.8004016 negative 0 packed>1 47
+  shifts peakRange 12.0951422 23.7361200 adjacentWorst 4.8888791
+ split rms 1.9414053 peak 7.8948811 adjacent 1.4720108 negative 0 packed>1 31
+  shifts peakRange 6.3512073 8.8031487 adjacentWorst 1.4720108
+budget 128
+ centres rms 2.3780580 peak 12.2233939 adjacent 2.1805701 negative 0 packed>1 41
+ equalFlux rms 2.0135964 peak 7.8702960 adjacent 1.6742453 negative 0 packed>1 38
+ visible rms 17.7375668 peak 63.9707285 adjacent 21.2305759 negative 0 packed>1 68
+  shifts peakRange 63.2491282 76.8038009 adjacentWorst 23.2087342
+ mis rms 1.8583414 peak 6.7627172 adjacent 1.5508479 negative 0 packed>1 34
+  shifts peakRange 6.7627172 8.9783140 adjacentWorst 1.7776232
+ clusterMIS rms 9.1596955 peak 28.0128225 adjacent 3.7199821 negative 0 packed>1 62
+  shifts peakRange 26.6760890 29.0122490 adjacentWorst 4.3043700
+ split rms 0.5746578 peak 2.5705359 adjacent 0.3941869 negative 0 packed>1 4
+  shifts peakRange 2.3213841 2.5766973 adjacentWorst 0.3941869
+budget 512 exactCappedPeak 0.3844496
+ centres rms 0.8801901 peak 5.0313429 adjacent 0.8973431 negative 0 packed>1 10
+ equalFlux rms 0.9730617 peak 5.1946781 adjacent 0.9228157 negative 0 packed>1 12
+ visible rms 9.9795884 peak 44.7565688 adjacent 13.4653777 negative 0 packed>1 55
+  shifts peakRange 42.7624290 45.1524946 adjacentWorst 13.4804246
+ mis rms 0.6464764 peak 2.8183068 adjacent 0.6892746 negative 0 packed>1 6
+  shifts peakRange 2.8183068 3.0920378 adjacentWorst 0.7122349
+ clusterMIS rms 1.3633862 peak 4.5272813 adjacent 1.0455664 negative 0 packed>1 21
+  shifts peakRange 4.5272813 4.9861932 adjacentWorst 1.0545163
+ split rms 0.1336889 peak 0.5826934 adjacent 0.1237069 negative 0 packed>1 0
+  shifts peakRange 0.4422687 0.5979720 adjacentWorst 0.1289880
+map strip threshold 0.4393158 excessTexels 8186 excessShare 0.8746732 visits 325420 partitions 103016
+grazing 0 denseDelta12 0.0000487
+budget 32
+ centres rms 0.2449692 peak 0.9038249 adjacent 0.1335151 negative 0 packed>1 0
+ equalFlux rms 0.5540829 peak 2.4048026 adjacent 0.2608608 negative 0 packed>1 7
+ visible rms 19.2810930 peak 88.2571144 adjacent 15.8913721 negative 0 packed>1 93
+  shifts peakRange 88.2571144 104.8938255 adjacentWorst 24.0766503
+ mis rms 1.3563633 peak 7.6498413 adjacent 1.3344640 negative 0 packed>1 17
+  shifts peakRange 2.9245135 7.6498413 adjacentWorst 1.3344640
+ clusterMIS rms 1.3321145 peak 7.0740129 adjacent 1.3188451 negative 0 packed>1 16
+  shifts peakRange 2.8419469 7.0740129 adjacentWorst 1.3188451
+ split rms 0.4434772 peak 1.6781021 adjacent 0.3087829 negative 0 packed>1 2
+  shifts peakRange 1.6781021 2.1137451 adjacentWorst 0.3638672
+budget 128
+ centres rms 0.0883450 peak 0.3720216 adjacent 0.0458099 negative 0 packed>1 0
+ equalFlux rms 0.2577763 peak 1.2192080 adjacent 0.1517267 negative 0 packed>1 0
+ visible rms 18.1873394 peak 85.6308556 adjacent 26.1706604 negative 0 packed>1 89
+  shifts peakRange 69.8121414 121.1737455 adjacentWorst 29.6405864
+ mis rms 0.9325829 peak 3.5533813 adjacent 0.5261902 negative 0 packed>1 12
+  shifts peakRange 2.7281389 3.5533813 adjacentWorst 0.5261902
+ clusterMIS rms 0.6471276 peak 2.4467852 adjacent 0.4355144 negative 0 packed>1 8
+  shifts peakRange 2.4437983 4.1522948 adjacentWorst 0.4723467
+ split rms 0.1414298 peak 0.7859436 adjacent 0.1324018 negative 0 packed>1 0
+  shifts peakRange 0.4244562 0.7859436 adjacentWorst 0.1635420
+budget 512 exactCappedPeak 0.0848333
+ centres rms 0.0188576 peak 0.0759154 adjacent 0.0116667 negative 0 packed>1 0
+ equalFlux rms 0.1053021 peak 0.3440749 adjacent 0.0536160 negative 0 packed>1 0
+ visible rms 13.9960577 peak 79.3828374 adjacent 20.8386943 negative 0 packed>1 74
+  shifts peakRange 78.4714482 79.5456057 adjacentWorst 22.6572424
+ mis rms 0.1415957 peak 0.5885565 adjacent 0.1249301 negative 0 packed>1 0
+  shifts peakRange 0.4427834 0.5885565 adjacentWorst 0.1371071
+ clusterMIS rms 0.3864053 peak 1.2882634 adjacent 0.1364217 negative 0 packed>1 1
+  shifts peakRange 1.1740891 1.2882634 adjacentWorst 0.1538986
+ split rms 0.0314383 peak 0.1107374 adjacent 0.0438323 negative 0 packed>1 0
+  shifts peakRange 0.1062336 0.1482877 adjacentWorst 0.0492859
+grazing 1 denseDelta12 0.0000005
+budget 32
+ centres rms 2.4126429 peak 11.0621464 adjacent 2.8756111 negative 0 packed>1 38
+ equalFlux rms 3.4749595 peak 19.0780176 adjacent 3.0603850 negative 0 packed>1 36
+ visible rms 28.4283476 peak 112.7097927 adjacent 31.6458414 negative 0 packed>1 87
+  shifts peakRange 103.8692672 116.5282449 adjacentWorst 33.7682329
+ mis rms 3.1204082 peak 12.9409830 adjacent 3.3033465 negative 0 packed>1 43
+  shifts peakRange 12.2469255 19.6669613 adjacentWorst 3.9273697
+ clusterMIS rms 2.7316185 peak 10.7135335 adjacent 3.2994493 negative 0 packed>1 39
+  shifts peakRange 10.7135335 14.8822461 adjacentWorst 3.5270116
+ split rms 2.7602153 peak 10.9892863 adjacent 3.3272018 negative 0 packed>1 39
+  shifts peakRange 10.9892863 11.0319644 adjacentWorst 3.4724948
+budget 128
+ centres rms 0.7730413 peak 3.3189194 adjacent 0.7890561 negative 0 packed>1 8
+ equalFlux rms 2.9547394 peak 10.8112464 adjacent 1.7685198 negative 0 packed>1 34
+ visible rms 21.6750650 peak 110.2691696 adjacent 28.4848229 negative 0 packed>1 82
+  shifts peakRange 110.2691696 114.4530206 adjacentWorst 28.4848229
+ mis rms 1.5809678 peak 8.5796506 adjacent 1.4502206 negative 0 packed>1 21
+  shifts peakRange 6.8644536 8.6728630 adjacentWorst 1.4502206
+ clusterMIS rms 1.8181850 peak 7.3427236 adjacent 1.7385666 negative 0 packed>1 19
+  shifts peakRange 6.9995134 7.5527175 adjacentWorst 1.7385666
+ split rms 1.0047363 peak 3.4549936 adjacent 1.1138849 negative 0 packed>1 13
+  shifts peakRange 3.4549936 3.6158254 adjacentWorst 1.1146623
+budget 512 exactCappedPeak 1.0891254
+ centres rms 0.2220436 peak 0.9756385 adjacent 0.1626838 negative 0 packed>1 0
+ equalFlux rms 0.4851972 peak 2.0152448 adjacent 0.3682305 negative 0 packed>1 3
+ visible rms 14.4068864 peak 75.2115913 adjacent 16.0113103 negative 0 packed>1 76
+  shifts peakRange 74.1501654 76.3177612 adjacentWorst 18.2478135
+ mis rms 0.5140673 peak 2.3169415 adjacent 0.4489420 negative 0 packed>1 4
+  shifts peakRange 2.2077953 2.3235508 adjacentWorst 0.4540916
+ clusterMIS rms 0.6368199 peak 2.1107411 adjacent 0.4527149 negative 0 packed>1 12
+  shifts peakRange 2.0944902 2.1538141 adjacentWorst 0.4595883
+ split rms 0.2555216 peak 1.0349376 adjacent 0.2841349 negative 0 packed>1 0
+  shifts peakRange 0.9603153 1.0665412 adjacentWorst 0.2858266
