@@ -19,6 +19,14 @@ export TMPDIR="$PALLADION_RUNTIME_DIR"
 p=cpp/media/tests/delivery
 prefix="$(dirname "$(dirname "$(readlink -f "$PALLADION_INSTALL/bin/ffmpeg")")")"
 test -f "$prefix/include/libavformat/avformat.h"
+if [[ ${1-} == --sheet ]]; then
+    guard
+    c++ -std=c++20 -O1 -Wall -Wextra -Werror -I"$prefix/include" "$p/sheet.cpp" \
+        -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lavutil -lz -o "$PALLADION_RUNTIME_DIR/sheet"
+    guard
+    "$PALLADION_RUNTIME_DIR/sheet"
+    exit
+fi
 if [[ ${1-} == --retention ]]; then
     test -f "$p/schedule.csv"
     guard
