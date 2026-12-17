@@ -153,6 +153,7 @@ struct Fixture {
   }
 };
 #include "cold.h"
+#include "batch.h"
 struct Trial {
   ThreadPool pool{1};
   StripBuilder builder{pool};
@@ -191,6 +192,19 @@ struct Trial {
     } else for(auto [x,y]:q) test(x,y);
     return c;
   }
+  Batch batch(const Fixture& f,Config cfg,std::span<const XY> q,const char* label=nullptr) {
+    Batch bat;
+    auto ids=bat.pick(f.list,cfg,pool,q);
+    Batch plain{false};
+    check(ids==plain.pick(f.list,cfg,pool,q),"occupancy changed winners");
+    if(label) plain.print(label,b,q.size());
+    check(ids.size()==q.size(),"cold selection length");
+    for(size_t i=0;i<q.size();++i) check(ids[i]==truth.entity[q[i].y*b.width+q[i].x],"cold selection ID");
+    if(label) bat.print(label,b,q.size());
+    if(label && std::strcmp(label,"scatter")==0) check(3*bat.comparisons<plain.comparisons && 2*bat.skipped>bat.rows,"paying for empty bands");
+    check(bat.draws<=f.list.draws.size() && bat.segs<=b.stats.segments,"repeated draw work");
+    return bat;
+  }
   void controls() {
     Fixture f(67,9);
     f.add(rect(0,0,66,9),31);
@@ -217,6 +231,11 @@ struct Trial {
     scan();
     verify({{0,0},{66,8},{0,0},{30,1},{40,4},{40,0},{0,0},{11,2}});
     verify({});
+    batch(f,{},std::array<XY,8>{{{30,1},{66,8},{0,0},{11,2},{40,0},{40,4},{11,2},{20,1}}});
+    batch(f,{},{});
+    bool outside=false;
+    try { batch(f,{},std::array<XY,1>{{{67,0}}}); } catch(const std::invalid_argument&) { outside=true; }
+    check(outside,"invalid selection");
     bool refused=false;
     try { point_id(b,67,0,c); } catch(const std::out_of_range&) { refused=true; }
     check(refused,"outside frame");
@@ -233,6 +252,9 @@ struct Trial {
     build(hard);
     auto h=cold(hard,{});
     h.print("steep",b);
+    std::vector<XY> steep;
+    for(int y=0;y<b.height;++y) for(int x=0;x<b.width;++x) steep.push_back({x,y});
+    batch(hard,{},steep,"steep");
     check(h.near && h.far && h.edge && h.gap,"missing winding cases");
   }
   void mixed() {
@@ -259,6 +281,7 @@ struct Trial {
         std::vector<XY> all;
         for(int x=258;x>=0;--x) for(int y=0;y<103;++y) all.push_back({x,y});
         auto g=verify(all);
+        if(m!=Mode::Analytic) batch(f,{m,w,sp},all,w==64?"mixed":nullptr);
         if(w==64 && m==Mode::Hybrid64) g.print("mixed_group",b);
         if(m==Mode::Hybrid64) check(c.alpha && c.mask,"both encodings");
         if(w==64 || (w==8 && m==Mode::Hybrid64)) c.print("mixed",b);
@@ -296,6 +319,12 @@ struct Trial {
     cold(f,{},std::array<XY,1>{{{960,541}}}).print("deep",b);
     cold(f,{},r).print("box",b);
     cold(f,{},s).print("scatter",b);
+    auto one=batch(f,{},std::array<XY,1>{{{971,541}}},"click");
+    check(one.draws==1 && one.flats==1,"failed to retire");
+    batch(f,{},std::array<XY,1>{{{960,541}}},"deep");
+    auto boxpick=batch(f,{},r,"box");
+    auto sparse=batch(f,{},s,"scatter");
+    check(boxpick.segs*3<b.stats.segments && sparse.segs<=b.stats.segments,"box or scatter build");
     auto g=verify(r);
     g.print("box_group",b); verify(s).print("scatter_group",b);
     check(g.headers==4 && g.commands*10<box.commands && g.mask<=box.mask,"repeated box search");

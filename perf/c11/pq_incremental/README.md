@@ -3,7 +3,8 @@
 ## Start here
 
 - [Exact current picks](point.md): first-step overlay IDs directly
-  from current strips, separately from colour-only reuse.
+  from current strips, separately from colour-only reuse. Without
+  strips [batch cold picks](batch.md) in a single geometry pass.
 - [Repeated motifs](motif.md): certify narrow controls despite distinct
   double inputs. Includes shutter pressure and a phase-change failure.
 - [Moving stroke windows](reveal.md): generate caps at both changing

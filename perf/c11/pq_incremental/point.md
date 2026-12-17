@@ -141,8 +141,10 @@ ten pieces. The deep miss on foreground paints needed all 2,513 draws
 inspected, 10,052 control points transformed before flattening 589
 draws to 2,356 segments and building 5,710 pieces. The box and scatter
 needed **189,520 and 883,032** segments vs 10,052 once for the full
-section. Prefer the section for multiple queries. No recommendation
-to force a display list or synchronous section build on a colour hit.
+section. Prefer an existing section for multiple queries. If there is
+no section, [batch the cold requests](batch.md) rather than repeating
+the scalar probe. No recommendation to force a display list or
+synchronous section build on a colour hit.
 
 Run from this pin on the assigned Linux CPU:
 
@@ -151,6 +153,7 @@ set -eo pipefail
 d=perf/c11/pq_incremental
 bash "$d/point.sh"
 build/point >build/point.out
-grep -v '^cold' build/point.out | cmp - "$d/point.tsv"
+grep -Ev '^(cold|plain|batch)' build/point.out | cmp - "$d/point.tsv"
 grep '^cold' build/point.out | cmp - "$d/cold.tsv"
+grep -E '^(plain|batch)' build/point.out | cmp - "$d/batch.tsv"
 ```
