@@ -216,10 +216,14 @@ struct CoreCounters {
   // Revocations, by any path, of an attempt whose readmission was asked while its position was lost (any cause: the
   // winner's cover, the pool fallback, an Eligible frame the head waits behind; reported, not asserted).
   std::uint64_t lostReadmitsRevoked = 0;
-  // Revocations, by any path and before it recorded, of an attempt readmitted on a stale read: at its cover decision
-  // the rule passed reading frames held only and would not have counting the asks in flight (S4's cover rule; the
-  // CoverReadsHeldOnly mutant's harm, 0 by construction under the rule).
-  std::uint64_t staleReadmitsRevoked = 0;
+  // Stale passes: a lost position's readmission let through at its cover decision by the frames-held-only read that
+  // counting the asks in flight would have deferred (0 by construction under the rule; CoverReadsHeldOnly's), and what
+  // each readmission met next: recorded; revoked (any path) before recording; answered Wait (a wasted ask, its Wait and
+  // a room waiter); its attempt ended some other way. Reported; two-classes asserts the Wait column.
+  std::uint64_t coverStalePasses = 0, staleRecorded = 0, staleRevoked = 0, staleWaited = 0, staleOther = 0;
+  // Passes the forecast's exclusion decides: the rule's read (the asks of the attempt the forecast is the remainder of
+  // counted once, in the forecast) passes where counting them again as held would defer (CoverAsksCountedTwice's).
+  std::uint64_t coverExclusionPasses = 0;
   // The most lost positions' asks in flight at once (S4's cover rule: each counts the others' as held until answered).
   std::uint64_t coverLostAsksTogether = 0;
   std::uint64_t displacedUnwinds = 0;  // a grower the winner's place passed from, unwound cold (S4)
@@ -249,12 +253,13 @@ class Tally {
   void coverAnswered(Req r);  // an admission's first answer: a lost position's ask is no longer in flight
   // A lost position's readmission passed on a stale read (marked at its cover decision); an attempt revoked (any path).
   void coverStalePass(AttemptId a);
+  void staleOutcome(AttemptId a, int what);  // 1 recorded, 2 answered Wait, 3 ended otherwise
   void revoked(AttemptId a, bool recorded);
 
  private:
   friend class TallyView;
   struct Cover {
-    bool counted = false, waiting = false, asked = false, reasked = false, stale = false;
+    bool counted = false, waiting = false, asked = false, reasked = false, stale = false, resolved = false;
     AttemptId latch = 0;
     std::uint64_t needSeen = 0, askNeed = 0;
   };
@@ -897,8 +902,12 @@ class Core {
   std::uint32_t editUnsubmitted() const;           // edit attempts whose current round is not yet submitted
   bool editAdmissible() const;
   // `countAsks`: the room read counts the asks in flight (the rule); false is the held-only read (CoverReadsHeldOnly's).
-  bool coverMet(const Attempt& a, bool countAsks) const;
-  bool coverMet(const Attempt& a) const { return coverMet(a, config_.mutation != Mutation::CoverReadsHeldOnly); }
+  // `exclude`: the asks of the attempt the forecast is the remainder of are left out of the held (the forecast counts
+  // them); false counts them twice (CoverAsksCountedTwice's).
+  bool coverMet(const Attempt& a, bool countAsks, bool exclude) const;
+  bool coverMet(const Attempt& a) const {
+    return coverMet(a, config_.mutation != Mutation::CoverReadsHeldOnly, config_.mutation != Mutation::CoverAsksCountedTwice);
+  }
   void lostToWinner(Attempt& a);                   // S4's cover rule: its position lost to the winner           // the cover rule's room: the winner's next need and its own                     // an edit attempt with a unit not yet admitted or grown
   bool unitSubmittedOrSubmitting(const Attempt& p, Key key) const;
   void editClaims();                               // Takeover: an edit takes over a master's unsubmitted claim
