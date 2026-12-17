@@ -249,10 +249,12 @@ timeout = 60
 # On demand (no group: `tools/gate run build gpu-indexed --host <l4|mac>`; PR #515): the native indexed draw on every
 # executor of the host (cpp/gpu/testkit/run_indexed.sh). The indexed cases under each executor's validation, and only
 # if they pass, the same cases without it; then the fuzz arm with a third of the direct draws indexed
-# (PALLADION_DIFFERENTIAL_INDEXED=33), gpu-fuzz's warmed window and gpu-fuzz-fresh-par's fresh-memory one, validated. Each
-# step prints the head, its exit, and the [indexed] lines (the device's validation, the words compared, the mismatched
-# rounds of Indexed.RepeatedSameSubmissionUploadsMatchVertexPull, expected 0) and the device and driver lines. Reads no
-# blob. Untimed.
+# (PALLADION_DIFFERENTIAL_INDEXED=33), validated: gpu-fuzz's warmed window over the cases that take the share, then
+# gpu-fuzz-fresh's fresh-memory window. gpu-fuzz's SuccessiveGraphs and AProductsReaders cases are not run here: they
+# build their graphs without the share, so they repeat the base's work (gpu-fuzz runs them), at more than an hour on an
+# L4. Each step prints the head, its exit, and the [indexed] lines (the device's validation, the words compared, the
+# mismatched rounds of Indexed.RepeatedSameSubmissionUploadsMatchVertexPull, expected 0), the device and driver lines,
+# and the indexed share and draws. Reads no blob. Untimed.
 name = "gpu-indexed"
 hosts = ["mac", "l4"]
 needs = ["build"]
