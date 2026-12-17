@@ -46,10 +46,51 @@ no tile backdrop or corner repair. All 64 sample offsets are interior.
 Premultiplied Q24 source-over, original paint order, encoded background
 and rounded RGB codes; no Y5, colour management, IDs or encoder.
 
-Use W-illus-flat and W-math f51 at 1080 and translate **the already
+Use W-illus-flat f51 plus opening and midpoint controls f0 and f30,
+and W-math f51 at 1080. Translate **the already
 snapped geometry** and the crop together. The flattener, transforms,
 clipping domain and PDL simplification remain the private experiment's,
 not actual renderer byte captures. This is a numerical test of the
 mechanism and candidate alternative contracts; it cannot establish
 current production image quality. The two synthetic witnesses reuse
 the independent straight and monotone examples in [phase.md](phase.md).
+
+## An alternative contract that does not require knowing the future
+
+The pixel rule has a streaming formulation. A draw is an **edge draw**
+only when some nondegenerate boundary segment enters the pixel's open
+interior. Otherwise the paint is uniform over that pixel; evaluate at
+one interior point to decide whether it fills. A boundary-aligned edge
+can make the top-left corner a poor witness. Do not infer uniformity
+from the 64 lanes happening to agree.
+
+Walk the paints once back to front. After every certified uniform opaque
+fill reset to a single colour and zero edge draws. On the first edge
+draw, carry two answers: the simple result (analytic area for a suitable
+arc, otherwise mask population), and the state obtained by applying the
+mask to the uniform base. The latter needs at most two slots at this
+point. Apply any later uniform translucent fills to both branches,
+keeping the original arithmetic. A second distinct edge draw discards
+the simple alternative and commits to the original six-slot algorithm.
+Every subsequent uniform opaque fill resets both. Select the simple
+answer at the end if still undecided.
+
+Inductively this chooses exactly the class determined by the number of
+edge draws above the **last** uniform opaque fill. To preserve capped
+merge behavior, the provisional slots need to keep their original
+indices and equality-reuse decisions; do not regroup equal final
+colours after a translucent blend. Keep the original four point
+tests and ID rules separate. This is a hypothetical contract, **not**
+an output-neutral lowering of G2. A changed opaque flag can alter the
+selected branch, so kept coverage must support reevaluation or miss.
+
+[late.h](late.h) checks the saturating 0/1/2 state at each pixel against
+the independent last-two-draw census. It counts exposure to speculative
+work; it does not execute a new shader or prove slot-by-slot equivalence.
+The trial walks all drawing interiors without tile culling. An
+implementation may keep a sound tile cut to skip guaranteed-hidden work
+because any such cut is no later than the invariant pixel reset. A
+strong competing design first determines the last two edge draws and
+the last opaque reset, then chooses a single path. Do not assume that a
+smaller count of complex pixels justifies paying for both branches on
+every first edge.

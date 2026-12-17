@@ -254,11 +254,11 @@ static void witnesses() {
     evaluate(art,{{one24,one24,one24,one24},{0,0,0,one24}},0xff000000,32,16,arc?"w-arc":"w-line");
   }
 }
-static void trial(const List& l,const char* name) {
+static void trial(const List& l,const char* name,U frame) {
   Drawing art;vector<Color> colors;
   Stats st;Sweep s(1920,1080,st); vector<Line> lines; s.capture=&lines;
   for(auto d:l.draws) {
-    auto g=l.groups.at(51*l.h.ng+d.group);
+    auto g=l.groups.at(frame*l.h.ng+d.group);
     U ink=l.inks[d.paint].rgba;
     float alpha=float(ink>>24)/255.f*(d.alpha*g.alpha);
     if(!alpha) continue;
@@ -279,7 +279,11 @@ static void trial(const List& l,const char* name) {
 int main(int argc,char** argv) {
   assert(argc==3);
   impact::witnesses();
-  impact::trial(List(argv[1]),"math"); impact::trial(List(argv[2]),"parallax");
+  impact::trial(List(argv[1]),"math",51);
+  List art(argv[2]);
+  impact::trial(art,"parallax",51);
+  impact::trial(art,"opening",0);
+  impact::trial(art,"middle",30);
   rusage usage{};getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
 }
