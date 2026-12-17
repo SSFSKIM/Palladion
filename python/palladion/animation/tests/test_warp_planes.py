@@ -117,6 +117,24 @@ def test_an_affine_function_carries_a_group_and_one_that_bends_is_refused_by_nam
     _build(ApplyPointwiseFunction(lambda p: np.array([p[0], p[1] + 0.1 * p[0] * p[0], p[2]]), vg), vg)
 
 
+def test_a_flows_refusal_of_a_group_names_the_flows_own_line() -> None:
+    """The flow's receiver is asked as its warp is set up, inside the build: the refusal names
+    the line that wrote the flow, not the build's caller."""
+    from palladion import PhaseFlow
+
+    mob = Group(Square())
+    flow, line = PhaseFlow(lambda p: np.array([1.0, 0.0, 0.0]), mob), _line()
+    with pytest.raises(DiagnosticError, match=r"MANIM_FORM_UNSUPPORTED: PhaseFlow: .* is not a VMobject") as info:
+        _build(flow, mob)
+    assert (info.value.file, info.value.line) == (__file__, line)
+
+
+def _line() -> int:
+    import inspect
+
+    return inspect.currentframe().f_back.f_lineno
+
+
 @pytest.mark.parametrize("group", [Group, VGroup])
 def test_animate_apply_function_is_refused_naming_applypointwisefunction_which_builds(group) -> None:
     plane = _plane()
