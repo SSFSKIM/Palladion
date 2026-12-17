@@ -390,6 +390,7 @@ struct Cycle {
   bool early_test = false, requested = false;
   bool capture_large = false;
   U group_limit = 0;
+  bool indexed = false;
 };
 
 A node_capacity(const Work& w) {
@@ -1073,6 +1074,49 @@ TEST(ViewControlTrace, CycleRequiresEverySubmissionInterval) {
   EXPECT_FALSE(intervals.complete(3));
 }
 
+// Alternate registrations on one device and store. The only intentional
+// difference within each pair is the mesh fetch, including on replay.
+void check_indexed(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const perf::w3d::Workload workload;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  ir::Diagnostics diagnostics;
+  auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers), diagnostics);
+  ASSERT_TRUE(desc && desc->scene3);
+  const auto meshes = desc->scene3->draws.size();
+  ASSERT_GT(meshes, 0u);
+  ASSERT_FALSE(desc->scene3->cards.empty());
+  TestStore cache(d);
+  ShapeCache shapes;
+  for (bool requested : {false, true}) {
+    SCOPED_TRACE(requested);
+    for (bool recycle : {false, true}) {
+      SCOPED_TRACE(recycle);
+      Cycle cycle{.enabled = recycle, .fail = recycle ? 3u : UINT32_MAX, .requested = requested};
+      Result pulled, indexed;
+      const auto before = trace ? trace->indexedDraws().size() : 0;
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, pulled,
+                                        Fold::Whole, Arithmetic::Pinned, false, false, cycle));
+      if (trace) ASSERT_EQ(trace->indexedDraws().size(), before);
+      cycle.indexed = true;
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, indexed,
+                                        Fold::Whole, Arithmetic::Pinned, false, false, cycle));
+      if (trace) {
+        ASSERT_EQ(trace->indexedDraws().size() - before, meshes * indexed.views);
+      } else {
+        ASSERT_TRUE(std::ranges::any_of(pulled.entity, [](U id) { return id != 0; }));
+        ASSERT_NO_FATAL_FAILURE(exact(pulled, indexed));
+      }
+      EXPECT_NE(pulled.node_pool.implementation, indexed.node_pool.implementation);
+      EXPECT_EQ(indexed.attempts, recycle ? 2u : 1u);
+      EXPECT_EQ(indexed.views, pulled.views);
+      EXPECT_EQ(indexed.work.view_draws, pulled.work.view_draws);
+      EXPECT_EQ(indexed.work.view_triangles, pulled.work.view_triangles);
+      EXPECT_EQ(indexed.work.view_stream_bytes, pulled.work.view_stream_bytes);
+      EXPECT_EQ(indexed.initial_bytes, pulled.initial_bytes);
+    }
+  }
+}
+
 void check_cycles(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
@@ -1462,6 +1506,8 @@ void validated(Control check, bool intervals = false) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+TEST(ViewControlTrace, IndexedMeshes) { traced(check_indexed); }
+TEST(ViewControl, IndexedMeshes) { validated(check_indexed); }
 TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
 TEST(ViewControl, RecycledViews) { validated(check_cycles, true); }
 TEST(ViewControlTrace, LearnedViews) { traced(check_learning); }
