@@ -27,7 +27,8 @@ int pq_bank_new(PQBank **out, int grid, int rgb, int capacity, int positions);
 enum { PQ_BANK_EAGER, PQ_BANK_LAZY, PQ_BANK_PAD81 };
 int pq_bank_new_mode(PQBank **out, int grid, int rgb, int capacity, int positions, int mode);
 
-// Bounded PAD81. limit counts resident slice states, not bytes.
+// Bounded PAD81 (exact groups if limit<81). Limit counts resident
+// slice states, not bytes. Grid 225 only, capacity 1..79.
 // Every nonempty selection requires a successful offer at its opening.
 // A zero status with a nonzero reason means the caller can skip the
 // whole cut instead. No entropy history has advanced on that refusal.

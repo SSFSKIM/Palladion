@@ -43,7 +43,7 @@ def trial(root,rgb,limit,fault,truth,ref):
                         lib.fail_after(2)
                     if fault!='missing':
                         d.call(lib.pq_lag_admit,job,i,k,c.byref(offer))
-                    need = 81 if k>=70 else k
+                    need = 81 if k>=70 and limit>=81 else k
                     if fault!='missing':
                         assert offer.required==need and offer.resident<=limit
                     if i==6 and fault=='open':
@@ -80,7 +80,7 @@ def trial(root,rgb,limit,fault,truth,ref):
             assert row.bank.relocated==active
             if active:
                 assert row.bank.resident==offer.resident
-                assert row.bank.packets==(1 if active>=70 else active//16+active%16//4+active%4)
+                assert row.bank.packets==(1 if offer.required==81 else active//16+active%16//4+active%4)
                 pad += (offer.required-active)*36
             calls += row.bank.packets
             full += row.dense
@@ -90,6 +90,10 @@ def trial(root,rgb,limit,fault,truth,ref):
         lib.pq_lag_drop(job)
     result = d.check(path,rgb,truth,ref.packets)
     assert result.profile==ref.profile
+    if limit in (69,79):
+        assert full==(6 if limit==79 else 24) and not pad
+        assert all(x[-1]<=limit for x in ledger)
+        assert calls==(286 if limit==79 else 160)
     os.link(path,dest)
     print('file',rgb,limit,fault,'full',full,'groups',calls,'raw',raw,'pad cells',pad,
           'starts',sum(x[2] for x in ledger),'dropped',sum(x[3] for x in ledger),
@@ -106,8 +110,10 @@ if __name__=='__main__':
             ref = d.check(path,rgb,truth)
             print('fresh',rgb,ref.io['read'],flush=True)
         cases = [(160,None),(96,None),(96,'open')]
-        if not rgb:
-            cases += [(79,None),(32,'ignore'),(96,'missing'),(96,'different')]
+        if '--tight' in sys.argv:
+            cases = [(79,None),(69,None)]
+        elif not rgb:
+            cases += [(32,'ignore'),(96,'missing'),(96,'different')]
         for limit,fault in cases:
             with TemporaryDirectory(dir=temp) as tmp:
                 trial(Path(tmp),rgb,limit,fault,truth,ref)

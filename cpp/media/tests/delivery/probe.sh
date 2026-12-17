@@ -57,7 +57,7 @@ elif [[ ${1-} == --seek ]]; then
 elif [[ ${1-} == --lazy ]]; then
     source=("$p/lazy.c")
     driver=lazy
-elif [[ ${1-} == --admit ]]; then
+elif [[ ${1-} == --admit || ${1-} == --tight ]]; then
     source=("$p/admit.c")
     driver=admit
 elif [[ ${1-} == --verify ]]; then

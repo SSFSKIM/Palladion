@@ -146,8 +146,11 @@ int pq_bank_new_mode(PQBank **out, int grid, int rgb, int capacity, int position
 int pq_bank_new_bounded(PQBank **out, int grid, int rgb, int capacity, int positions, int limit) {
     REQUIRE_BANK(out);
     *out = NULL;
-    REQUIRE_BANK(limit>0);
-    int rc = pq_bank_new_mode(out,grid,rgb,capacity,positions,PQ_BANK_PAD81);
+    REQUIRE_BANK(limit>0 && grid==225 && capacity<=79);
+    // If the padded group itself cannot fit, keep the exact cover.
+    // A 79-state bank can admit all 79 real histories without filler.
+    int mode = limit>=81 ? PQ_BANK_PAD81 : PQ_BANK_LAZY;
+    int rc = pq_bank_new_mode(out,grid,rgb,capacity,positions,mode);
     if (!rc) (*out)->limit = limit;
     return rc;
 }
