@@ -1,0 +1,60 @@
+1e144d5752e7ccf323ef01a25c827270ef086e12
+free_KiB=195232428 available_KiB=63755632 load=1.00
+free_KiB=195232340 available_KiB=63617352 load=1.00
+frame 3840x2160 cell 480x270 unique 129600 maxArea 64 pixels 8294400 targetB 33177600 transferB 388800 gpuPeakPlusB 777600 cpuBothB 33566400
+source 8x8 groups 129600 whole 129600 split 0 updates 0 compactB 0 partialB 0 slots 8294400 earlyError 0
+source 64x4 groups 32400 whole 0 split 129600 updates 259200 compactB 1555200 partialB 3110400 slots 8294400 earlyError 71608
+post team 1 groups 2025 slots 8294400 sectors 8294400 maxRounds 64 rgbMerges 0 scratchPerGroup 256 barriersPerGroup 1 targetLoadB 33177600
+post team 16 groups 32400 slots 8294400 sectors 1036800 maxRounds 4 rgbMerges 1944000 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 33177600
+post team 64 groups 32400 slots 8294400 sectors 1036800 maxRounds 1 rgbMerges 8164800 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 33177600
+fused team 16 groups 32400 slots 8294400 sectors 1036800 maxRounds 4 rgbMerges 1944000 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 0
+fused team 64 groups 32400 slots 8294400 sectors 1036800 maxRounds 1 rgbMerges 8164800 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 0
+frame 3839x2159 cell 479x269 unique 128851 maxArea 81 pixels 8288401 targetB 33153604 transferB 386556 gpuPeakPlusB 773112 cpuBothB 33540160
+source 8x8 groups 129600 whole 2584 split 126267 updates 442416 compactB 1515204 partialB 5308992 slots 8294400 earlyError 51928
+source 64x4 groups 32400 whole 0 split 128851 updates 387430 compactB 1546212 partialB 4649160 slots 8294400 earlyError 58506
+post team 1 groups 2014 slots 8757792 sectors 8269047 maxRounds 81 rgbMerges 0 scratchPerGroup 256 barriersPerGroup 1 targetLoadB 33153604
+post team 16 groups 32213 slots 8360480 sectors 1497972 maxRounds 6 rgbMerges 1932780 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 33153604
+post team 64 groups 32213 slots 8578432 sectors 1944186 maxRounds 2 rgbMerges 8117676 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 33153604
+fused team 16 groups 32213 slots 8360480 sectors 1497972 maxRounds 6 rgbMerges 1932780 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 0
+fused team 64 groups 32213 slots 8578432 sectors 1944186 maxRounds 2 rgbMerges 8117676 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 0
+frame 4093x2159 cell 480x253 unique 121440 maxArea 81 pixels 8836787 targetB 35347148 transferB 364320 gpuPeakPlusB 728640 cpuBothB 35711468
+source 8x8 groups 138240 whole 493 split 120947 updates 454766 compactB 1451364 partialB 5457192 slots 8847360 earlyError 48290
+source 64x4 groups 34560 whole 0 split 121440 updates 393675 compactB 1457280 partialB 4724100 slots 8847360 earlyError 48883
+post team 1 groups 1898 slots 9326880 sectors 8252323 maxRounds 81 rgbMerges 0 scratchPerGroup 256 barriersPerGroup 1 targetLoadB 35347148
+post team 16 groups 30360 slots 10752000 sectors 1884688 maxRounds 6 rgbMerges 1821600 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 35347148
+post team 64 groups 30360 slots 13830016 sectors 2123406 maxRounds 2 rgbMerges 7650720 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 35347148
+fused team 16 groups 30360 slots 10752000 sectors 1884688 maxRounds 6 rgbMerges 1821600 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 0
+fused team 64 groups 30360 slots 13830016 sectors 2123406 maxRounds 2 rgbMerges 7650720 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 0
+frame 1920x1080 cell 480x270 unique 129600 maxArea 16 pixels 2073600 targetB 8294400 transferB 388800 gpuPeakPlusB 777600 cpuBothB 8683200
+source 8x8 groups 32400 whole 129600 split 0 updates 0 compactB 0 partialB 0 slots 2073600 earlyError 0
+source 64x4 groups 8100 whole 129600 split 0 updates 0 compactB 0 partialB 0 slots 2073600 earlyError 0
+post team 1 groups 2025 slots 2073600 sectors 1036800 maxRounds 16 rgbMerges 0 scratchPerGroup 256 barriersPerGroup 1 targetLoadB 8294400
+post team 16 groups 32400 slots 2073600 sectors 259200 maxRounds 1 rgbMerges 1944000 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 8294400
+post team 64 groups 32400 slots 8294400 sectors 518400 maxRounds 1 rgbMerges 8164800 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 8294400
+fused team 16 groups 32400 slots 2073600 sectors 259200 maxRounds 1 rgbMerges 1944000 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 0
+fused team 64 groups 32400 slots 8294400 sectors 518400 maxRounds 1 rgbMerges 8164800 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 0
+frame 311x701 cell 93x210 unique 19530 maxArea 16 pixels 218011 targetB 872044 transferB 58592 gpuPeakPlusB 117184 cpuBothB 930636
+source 8x8 groups 3432 whole 10268 split 9262 updates 21474 compactB 111144 partialB 257688 slots 219648 earlyError 4329
+source 64x4 groups 880 whole 8099 split 11431 updates 23814 compactB 137172 partialB 285768 slots 225280 earlyError 5436
+post team 1 groups 306 slots 269440 sectors 134044 maxRounds 16 rgbMerges 0 scratchPerGroup 256 barriersPerGroup 1 targetLoadB 872044
+post team 16 groups 4883 slots 312480 sectors 55959 maxRounds 1 rgbMerges 292980 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 872044
+post team 64 groups 4883 slots 1249920 sectors 84294 maxRounds 1 rgbMerges 1230516 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 872044
+fused team 16 groups 4883 slots 312480 sectors 55959 maxRounds 1 rgbMerges 292980 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 0
+fused team 64 groups 4883 slots 1249920 sectors 84294 maxRounds 1 rgbMerges 1230516 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 0
+frame 17x7 cell 23x9 unique 119 maxArea 1 pixels 119 targetB 476 transferB 360 gpuPeakPlusB 720 cpuBothB 836
+source 8x8 groups 3 whole 119 split 0 updates 0 compactB 0 partialB 0 slots 192 earlyError 0
+source 64x4 groups 2 whole 119 split 0 updates 0 compactB 0 partialB 0 slots 512 earlyError 0
+post team 1 groups 2 slots 128 sectors 15 maxRounds 1 rgbMerges 0 scratchPerGroup 256 barriersPerGroup 1 targetLoadB 476
+post team 16 groups 30 slots 1920 sectors 60 maxRounds 1 rgbMerges 1800 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 476
+post team 64 groups 30 slots 7616 sectors 119 maxRounds 1 rgbMerges 7560 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 476
+fused team 16 groups 30 slots 1920 sectors 60 maxRounds 1 rgbMerges 1800 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 0
+fused team 64 groups 30 slots 7616 sectors 119 maxRounds 1 rgbMerges 7560 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 0
+frame 512x65 cell 8x1 unique 8 maxArea 4160 pixels 33280 targetB 133120 transferB 24 gpuPeakPlusB 48 cpuBothB 133144
+source 8x8 groups 576 whole 0 split 8 updates 576 compactB 96 partialB 6912 slots 36864 earlyError 2
+source 64x4 groups 136 whole 0 split 8 updates 136 compactB 96 partialB 1632 slots 34816 earlyError 3
+post team 1 groups 1 slots 133120 sectors 33280 maxRounds 4160 rgbMerges 0 scratchPerGroup 256 barriersPerGroup 1 targetLoadB 133120
+post team 16 groups 2 slots 33280 sectors 4160 maxRounds 260 rgbMerges 120 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 133120
+post team 64 groups 2 slots 33280 sectors 4160 maxRounds 65 rgbMerges 504 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 133120
+fused team 16 groups 2 slots 33280 sectors 4160 maxRounds 260 rgbMerges 120 scratchPerGroup 768 barriersPerGroup 5 targetLoadB 0
+fused team 64 groups 2 slots 33280 sectors 4160 maxRounds 65 rgbMerges 504 scratchPerGroup 3072 barriersPerGroup 7 targetLoadB 0
+OK
