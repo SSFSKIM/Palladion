@@ -1839,6 +1839,8 @@ class Compiler(PresenceMixin):
             parts.append(ivk)
         if manim and N > bounds[-1]:  # its last member finished: nothing written to its own end
             parts.append(self.core.beat(T.Flicks((N - bounds[-1]) * f), label="Succession's end", site=g.site))
+            # its last member ends before the play: a restoring remover there is refused (`_check_clean_ups`)
+            self.__dict__.setdefault("_f1_padded", {})[id(g)] = (bounds[-1], N)
         return self.core.seq(*parts, label=g.key or "Succession", site=g.site)
 
     def _f1_bounds(self, g: Succession, ctx) -> tuple:
@@ -2820,41 +2822,60 @@ class Compiler(PresenceMixin):
         root child `Parallel` whose members all have fixed lengths, its run time at least
         each of theirs as the release computes them in float64 (`_manim_run_time`; Manim's
         play runs `max(run_time)`, `Scene.get_run_time`, and cleans up at its end). A length
-        the solve sets (elastic, `.until`) or a placement (`.at`) anywhere in the play refuses.
-        On Manim's frame clock every group of the path, one-member groups included, is under
-        `linear` or `smooth` itself as well: there a rate that reaches 1 early, even on a
-        one-member group, hands the remover off before the play's end (a squished Circumscribe
-        draws its frame restored from half-way, where the release draws the ended flash:
-        `tests/parity/goldens/clean_up_single.json`)."""
-        from palladion.animation.indication import Circumscribe
-        from palladion.rate import linear, smooth
-
-        if self._manim_clock() and not all(g.rate_func is linear or g.rate_func is smooth for g, _ in path):
+        the solve sets (elastic, `.until`) or a placement (`.at`) on any container of the path,
+        on the Parallel or on its members refuses: the solve could give the group slack past
+        the remover's end. On Manim's frame clock every group of the path, one-member groups
+        included, is under `linear` or `smooth` itself as well: there a rate that reaches 1
+        early, even on a one-member group, hands the remover off before the play's end (a
+        squished Circumscribe draws its frame restored from half-way, where the release draws
+        the ended flash: `tests/parity/goldens/clean_up_single.json`); and no `Succession` of
+        the path is one whose last member this compile finishes before the group's own end
+        (`_f1_padded`: Manim's loop hands it off early, and the build writes its restore there
+        while the release keeps the object listed to the play's end). The container rules are
+        `_path_holds`'s."""
+        if self._path_holds(path) is not None:
             return False
-        for g, k in path:
-            n = len(g.animations)
-            if k != n - 1:
-                return False
-            if n > 1 and not (type(g) in (Succession, Circumscribe) and g.lag_ratio == 1
-                              and (g.rate_func is linear or g.rate_func is smooth)):
-                return False
         top = path[-1][0]
         kids = self._root_children()[0]
-
-        def fixed(m) -> bool:
-            return isinstance(m, Animation) and m.length[0] == "fixed" and m._at is None and m._until is None
-
         if any(c is top for c in kids):
-            return fixed(top)
+            return True  # `_path_holds` held it fixed
         place = self.places.get(id(top))
         par = played(place.parent) if place is not None and place.parent is not None else None
-        if not isinstance(par, Parallel) or all(c is not par for c in kids):
-            return False
+        if not isinstance(par, Parallel) or all(c is not par for c in kids) or not _pinless(par):
+            return False  # a pinned Parallel's length is the solve's, not its longest member's
         members = [played(m) for m in par.items]
-        if not all(fixed(m) for m in members):
+        if not all(_fixed(m) for m in members):
             return False
         R = _manim_run_time(top)
         return all(R >= _manim_run_time(m) for m in members)
+
+    def _path_holds(self, path) -> str | None:
+        """Why the structure of `path` (innermost first) does not end the remover with its
+        outermost group, else None: at each level the remover's branch is the container's
+        last member; a container of more than one member is a `Succession` or `Circumscribe`
+        by identity with lag_ratio exactly 1 under `linear` or `smooth` itself; every
+        container has a fixed length and no placement (`.at`, `.until`), so the solve gives
+        it no slack; on Manim's frame clock each is under `linear` or `smooth` itself, and no
+        `Succession` of it is one this compile finished early (`_f1_padded`)."""
+        from palladion.animation.indication import Circumscribe
+        from palladion.rate import linear, smooth
+
+        manim, padded = self._manim_clock(), self.__dict__.get("_f1_padded", {})
+        for g, k in path:
+            G, n = f"the {type(g).__name__} at {_line(g)}", len(g.animations)
+            straight = g.rate_func is linear or g.rate_func is smooth
+            if manim and not straight:
+                return f"{G} is not under linear or smooth, which Manim's frame clock needs here"
+            if k != n - 1:
+                return f"the remover is not in the last member of {G}"
+            if n > 1 and not (type(g) in (Succession, Circumscribe) and g.lag_ratio == 1 and straight):
+                return (f"{G} has more than one member and is not a Succession or Circumscribe with lag_ratio 1 "
+                        "under linear or smooth")
+            if not _fixed(g):
+                return f"{G} has a length the solve sets or a placement (.at, .until)"
+            if manim and id(g) in padded:
+                return f"{G} finishes its last member before its own end under Manim's frame clock"
+        return None
 
     def _clean_up_message(self, top, offenders, movers) -> str:
         """The refusal of `_check_clean_ups`: the facts of the first remover (where this build
@@ -2932,7 +2953,11 @@ class Compiler(PresenceMixin):
         it), a group the author composed (not a library animation such as Circumscribe), and
         no group above a moved unit is a map constructor (LaggedStartMap: its members are
         made, not written), stands in for a wrapper (a ChangeSpeed of a group), or has a
-        run_time given (the move would retime it)."""
+        run_time given (the move would retime it); a moved unit, played on its own, passes
+        the refusal's container rules (`_path_holds` over the groups it keeps), so the move
+        does not leave a scene refused again; and nothing in the timeline is placed or
+        pinned (`.at`, `.until`), which the plays the move adds after the group would shift
+        or leave unsolvable."""
         from .composition import LaggedStart, LaggedStartMap
 
         G = type(top).__name__
@@ -2944,7 +2969,7 @@ class Compiler(PresenceMixin):
                     "so its members are not moved out")
         wrapped = self._wrapped()
         for leaf, path in movers:
-            _, at = self._moved_unit_at(leaf, path)
+            unit, at = self._moved_unit_at(leaf, path)
             for g, _ in path[at:]:
                 if isinstance(g, LaggedStartMap):
                     return f"the remover is one the LaggedStartMap at {_line(g)} makes"
@@ -2953,6 +2978,17 @@ class Compiler(PresenceMixin):
                     return f"the {type(w).__name__} at {_line(w)} holds a group above the remover"
                 if getattr(g, "_run_time_given", False):
                     return f"the {type(g).__name__} at {_line(g)} has a run_time given, which the move would change"
+            kept = path[:at]
+            if any(isinstance(g, Succession) for g, _ in kept):
+                why = self._path_holds(kept)
+                if why is not None:
+                    return (f"moved out as a play of its own, the {type(unit).__name__} at {_line(unit)} would be "
+                            f"refused again: {why}")
+        pins = [x for x in self.items if not _pinless(x)]
+        if pins:
+            p = pins[0]
+            return (f"the {type(p).__name__} at {_line(p)} is placed ({'.at' if p._at is not None else '.until'}), "
+                    f"and the plays the move adds after the {G} would shift what it is placed against")
         return None
 
     def tween(self, node: Node, prop: str, **kw):
@@ -4137,6 +4173,16 @@ def _line(item) -> str:
     """Where `item` was written, as a refusal names it."""
     site = getattr(item, "site", None)
     return f"{site[0]}:{site[1]}" if site is not None and site[1] > 0 else "an unknown line"
+
+
+def _pinless(item) -> bool:
+    """No placement (`.at`) and no end the solve meets (`.until`)."""
+    return getattr(item, "_at", None) is None and getattr(item, "_until", None) is None
+
+
+def _fixed(m) -> bool:
+    """An animation of fixed length with no placement: the solve gives it no slack."""
+    return isinstance(m, Animation) and m.length[0] == "fixed" and _pinless(m)
 
 
 def _seconds_of(v) -> float:

@@ -652,6 +652,73 @@ def test_a_zero_frame_window_is_refused_by_its_lag() -> None:
     _refused_at_clean_up(s, "Circle")
 
 
+_NO_FORM = "No form of this builds yet"
+
+
+def test_a_succession_manims_clock_finishes_early_is_refused_and_its_remedy_builds(pld_ir) -> None:
+    """The high read's C1: under Manim's frame clock at 30 fps, `Succession(FadeOut(b,
+    run_time=125/30))` plays 126 frames and its member finishes on frame 125, so the compile
+    pads the group's last frame (`_f1_padded`) and would write the restore there while Manim
+    keeps `b` listed, faded, to the play's end. Refused by the compile's own padding decision;
+    the remedy, the FadeOut a play of its own, builds as worded."""
+    s, a, b, c = _three()
+    s.frame_clock = "manim"
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=125 / 30)))
+    _moved(_refused_at_clean_up(s, "Circle"), r"FadeOut at \S+")
+    s.timeline = TL.Sequential(P.FadeOut(b, run_time=125 / 30))
+    assert pld_ir.build(s).returncode == 0
+
+
+def test_a_succession_handing_off_at_its_first_frame_on_manims_clock_is_refused() -> None:
+    """`Succession(FadeOut(b, run_time=0), run_time=1)`: Manim's loop hands the FadeOut off at
+    frame 0 and the compile pads the whole play. Refused; its run_time is given, so no move
+    is offered."""
+    s, a, b, c = _three()
+    s.frame_clock = "manim"
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=0), run_time=1))
+    msg = _refused_at_clean_up(s, "Circle")
+    assert _NO_FORM in msg and "has a run_time given" in msg, msg
+
+
+def test_a_pinned_parallel_around_the_removers_group_is_refused() -> None:
+    """The high read's I2: at 10 fps `Parallel(AnimationGroup(Succession(FadeOut(b,
+    run_time=0.34))), Wait(0.2)).until(0.4)`; the Parallel's `.until` lets the solve give
+    the group 3 to 4 frames while the Succession has 3, so the restore would land before
+    the play's end. A pin on any container up to the play refuses."""
+    s, a, b, c = _three(fps=10)
+    s.timeline = TL.Sequential(TL.Parallel(P.AnimationGroup(P.Succession(P.FadeOut(b, run_time=0.34))),
+                                           TL.Wait(0.2)).until(0.4))
+    _refused_at_clean_up(s, "Circle", "AnimationGroup")
+
+
+def test_no_move_is_offered_that_leaves_the_moved_unit_refused(pld_ir) -> None:
+    """The high read's I3: `AnimationGroup(Circumscribe(a, fade_in=True, fade_out=True,
+    lag_ratio=0.5))`. Moving the Circumscribe out would leave a Circumscribe of lag 0.5,
+    which the rule refuses again: no form is offered, and the form it would have worded is
+    refused indeed."""
+    s, a, b, c = _three()
+    s.timeline = TL.Sequential(P.AnimationGroup(P.Circumscribe(a, fade_in=True, fade_out=True, lag_ratio=0.5)))
+    msg = _refused_at_clean_up(s, ".+?", "AnimationGroup")
+    assert _NO_FORM in msg and "would be refused again" in msg and "lag_ratio 1" in msg, msg
+    s.timeline = TL.Sequential(P.Circumscribe(a, fade_in=True, fade_out=True, lag_ratio=0.5))
+    _refused_at_clean_up(s, ".+?", "Circumscribe")
+
+
+def test_no_move_is_offered_where_the_timeline_holds_a_pin(pld_ir) -> None:
+    """The high read's I4: `Sequential(LaggedStart(Circumscribe(a), Circumscribe(b),
+    lag_ratio=0), Wait(1).at(1))`. The move plays the Circumscribes after the group, which
+    the Wait's `.at` cannot follow: no form is offered, naming the pin. Without the pin the
+    move is offered and builds as worded."""
+    s, a, b, c = _three()
+    s.timeline = TL.Sequential(P.LaggedStart(P.Circumscribe(a), P.Circumscribe(b), lag_ratio=0), TL.Wait(1).at(1))
+    msg = _refused_at_clean_up(s, ".+?", "LaggedStart")
+    assert _NO_FORM in msg and "Wait at" in msg and "is placed (.at)" in msg, msg
+    s.timeline = TL.Sequential(P.LaggedStart(P.Circumscribe(a), P.Circumscribe(b), lag_ratio=0), TL.Wait(1))
+    _moved(_refused_at_clean_up(s, ".+?", "LaggedStart"), r"Circumscribe at \S+ and Circumscribe at \S+", "LaggedStart")
+    s.timeline = TL.Sequential(P.Circumscribe(a), P.Circumscribe(b), TL.Wait(1))
+    assert pld_ir.build(s).returncode == 0
+
+
 def test_a_group_members_remover_is_judged_by_its_class() -> None:
     """The high read's C1: Manim's Succession finishes the group, which finishes the FadeOut
     at its own progress 1, faded out, until the clean-up, whatever the group's rate: a
