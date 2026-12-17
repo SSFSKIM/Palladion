@@ -255,7 +255,7 @@ class Compiler(PresenceMixin):
         """Per timeline item, which owners Manim's clean-up has written into by its start and
         what each holds then (`owners.py`): the timeline as authored, played once through
         Manim's scene lists. The compile makes it once the solve is read (`compile`, step
-        4), and its one consumer is `owners.refuse`, there; asked of a compiler that has not
+        4) for `owners.refuse` and the lens; asked of a compiler that has not
         compiled, it is made then, from the tree alone."""
         got = self.__dict__.get("_owners")
         if got is None:
@@ -616,7 +616,7 @@ class Compiler(PresenceMixin):
             raise solve.NoSolverAnswered(solve.why_missing())
         if not solving:
             self.__dict__["_owners"] = owners.table(self)
-            owners.refuse(self)  # the one place the compile reads the owners' table
+            owners.refuse(self)
         self._check_frame_clock()
         self.present = self._present_now()
         if not solving:  # where a solve is read, the declaration pass follows it (B1's step 5, below)
@@ -648,8 +648,8 @@ class Compiler(PresenceMixin):
                 self.intervals[wid] = self.intervals[id(stand)]
         self.pins()
         # The solve page's B1: on the default clock the solve of the table as it stands, then
-        # the owners' table (the model's first order question) and its refusal, the one place
-        # the compile reads that table. (Manim's frame clock asks no solve: `_will_solve`.)
+        # the owners' table (the model's first order question) and its refusal.
+        # Manim's frame clock asks no solve (`_will_solve`).
         self._solve_now()
         if solving:
             self.__dict__["_owners"] = owners.table(self)
@@ -685,7 +685,7 @@ class Compiler(PresenceMixin):
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self.never_on_screen()
         self.trackers()
-        if "lens" in self.__dict__:
+        if "lens" in self.__dict__ or self.owners:
             self.lens.check_live()
         if self.frame_clock != "manim":
             from . import cowrites
