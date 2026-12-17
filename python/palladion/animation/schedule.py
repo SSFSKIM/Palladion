@@ -537,7 +537,9 @@ class Call:
     `maker`, under Manim's frame clock, the root child index of the body item that makes the
     call (`calls.Record.maker`); `event`, for a call the script makes before the first play, its
     event's place in the script (`_Event.n`), by which the bake knows the call made at the line
-    (`updaters.made_at_the_line`) or left pending, None for every other call; `serial` and `visit`,
+    (`updaters.made_at_the_line`) or left pending, None for every other call; `fn`, the
+    updater object the call runs (the script's own, compared by identity: two equal bound
+    methods are two attachments), where the producer or the line gives it; `serial` and `visit`,
     under that clock, the call's event in the producer's stream and its visit's
     (`calls.Record.serial`, `calls.Record.visit`), else None."""
 
@@ -549,6 +551,7 @@ class Call:
     seq: int = 0
     maker: int | None = None
     event: int | None = None
+    fn: object = None
     serial: int | None = None
     visit: int | None = None
 
@@ -738,7 +741,8 @@ class Schedule:
             if r.handle is h:
                 for key, f, _ in r.entries:
                     if f is fn:
-                        out.append((r, Call(0.0 if takes_dt(fn) else None, h, phase, "before", key, len(out), event=n)))
+                        out.append((r, Call(0.0 if takes_dt(fn) else None, h, phase, "before", key, len(out), event=n,
+                                            fn=fn)))
                         return
 
     def calls(self, run: Run, frame: int) -> list:

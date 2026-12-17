@@ -1264,8 +1264,8 @@ def _refuse_unkeyed(sched, items) -> None:
 
     t = calls._trace(sched)
     for rec in t.uncovered:  # by attachment: a second attachment of a function no run holds is one
-        if rec.event is not None and (any(n == rec.event and f == rec.fn for n, f in made_at_the_line(rec.handle))
-                                      or any(p.n == rec.event and p.fn == rec.fn
+        if rec.event is not None and (any(n == rec.event and f is rec.fn for n, f in made_at_the_line(rec.handle))
+                                      or any(p.n == rec.event and p.fn is rec.fn
                                              for p in pending_calls(rec.handle))):
             continue
         it = next((i for i in items if isinstance(i, _UpdaterItem) and i.kind == "add"
@@ -3291,12 +3291,13 @@ class _Loop:
         (CALL_UPDATER, BODY_RESUME at frame 0) that was made there (`updaters._call_now`); one
         left pending there is made here, once, in the script's order, as is a timeline item's
         (an `AddUpdater` with `call_updater`, a `ResumeUpdating`), which nothing made before.
-        A script call is matched to what its line did by its event (`Call.event`) and its
-        updater, never by the updater alone: an entry a call left uncovered
+        A script call is matched to what its line did by its event (`Call.event`) and its own
+        updater object (`Call.fn`, by identity: an equal bound method of another attachment is
+        not it), never by the updater alone: an entry a call left uncovered
         (`calls._Trace.uncovered`) leaves never consumes another call, a timeline item's least."""
         if c.phase not in (CALL_UPDATER, BODY_RESUME) or c.event is None:
             return True
-        fn = self._fn_of(c)
+        fn = c.fn if c.fn is not None else self._fn_of(c)
         made = self.made_at_line.get(id(c.bound), [])
         for j, (n, f) in enumerate(made):
             if n == c.event and f is fn:

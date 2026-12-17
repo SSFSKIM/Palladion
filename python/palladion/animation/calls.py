@@ -248,8 +248,9 @@ class Record:
     (`original`, or the copy's class and attribute, `" member"` inside it), as the updater-calls
     golden writes them; `maker`, the root child index of the body item that makes the call (an
     `AddUpdater` with `call_updater`, a `ResumeUpdating`), None for a call no body item makes;
-    `occ`, which attachment of `fn` on the object it is, counting the equal functions before it in
-    Manim's list (a function attached twice is called twice, once as each); `event`, for a call
+    `occ`, which attachment of `fn` on the object it is, counting the same function objects before it
+    in Manim's list (a function attached twice is called twice, once as each; two equal bound
+    methods, each made by its own attribute lookup, are two attachments, never one counted twice); `event`, for a call
     the script makes before the first play, its event's place in the script (`_Event.n`, the
     `n` of `updaters.made_at_the_line` and `Pending`), None for every other call; `serial`, the
     call's event in the stream (`Event.serial`); `visit`, the serial of its visit (`VISIT`: the one
@@ -356,13 +357,13 @@ class _Trace:
         self.uncovered: list = []  # records no run's entry keys: calls Manim makes that no run holds
         for rec in self.records:
             run = self._covering(by_handle.get(id(rec.handle), ()), rec)
-            keys = [] if run is None else [k for k, f, _ in run.entries if f == rec.fn]
+            keys = [] if run is None else [k for k, f, _ in run.entries if f is rec.fn]  # its own attachment
             if rec.occ >= len(keys):
                 self.uncovered.append(rec)
                 continue
             out = self.frames.setdefault(rec.frame, [])
             out.append((run, Call(rec.dt, rec.bound, rec.phase, rec.side, keys[rec.occ], len(out), rec.maker,
-                                   rec.event, rec.serial, rec.visit)))
+                                   rec.event, rec.fn, rec.serial, rec.visit)))
 
     def _range(self, run) -> tuple[int, int]:
         def index(pt) -> int:
@@ -415,7 +416,7 @@ class _Trace:
     def _covering(self, runs, rec):
         for r in runs:
             a, b = self._ranges[id(r)]
-            if a <= rec.at < b and any(f == rec.fn for _, f, _ in r.entries):
+            if a <= rec.at < b and any(f is rec.fn for _, f, _ in r.entries):
                 return r
         return None
 
@@ -432,10 +433,10 @@ class _Trace:
 
 def _occ(fns: list, fn, index) -> int:
     """Which attachment of `fn` the one just inserted into `fns` at `index` (None: appended) is:
-    the equal functions before it."""
+    the same function objects before it."""
     n = len(fns)
     at = n - 1 if index is None else max(0, min(index if index >= 0 else n - 1 + index, n - 1))
-    return sum(1 for g in fns[:at] if g == fn)
+    return sum(1 for g in fns[:at] if g is fn)
 
 
 class _Copy:
@@ -592,7 +593,7 @@ class _Loop:
             if fns:
                 was = self.visiting(obj, fns, dt)
                 for i, fn in enumerate(fns):
-                    self.call(obj, fn, obj, dt, "original", sum(1 for g in fns[:i] if g == fn))
+                    self.call(obj, fn, obj, dt, "original", sum(1 for g in fns[:i] if g is fn))
                 self.visit = was
         if recursive:
             for m in self.members(obj):
@@ -603,7 +604,7 @@ class _Loop:
         if not cp.suspended and cp.fns:
             was = self.visiting(cp.bound, cp.fns, dt)
             for i, fn in enumerate(cp.fns):
-                self.call(cp.source, fn, cp.bound, dt, cp.role, sum(1 for g in cp.fns[:i] if g == fn))
+                self.call(cp.source, fn, cp.bound, dt, cp.role, sum(1 for g in cp.fns[:i] if g is fn))
             self.visit = was
         for k in cp.kids:
             self.update_copy(k, dt)
