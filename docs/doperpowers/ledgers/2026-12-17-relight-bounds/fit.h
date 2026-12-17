@@ -231,7 +231,7 @@ struct Study {
         }
     }
 };
-void sweep(const World& w,int frame,int camera,bool train,array<Study,2>& set){
+vector<Camera> cameras(const World& w,int frame,int camera){
     vector<Camera> cams;
     for(int i=0;i<8;i++){
         double dt=i/16.;
@@ -244,6 +244,10 @@ void sweep(const World& w,int frame,int camera,bool train,array<Study,2>& set){
             c.right=normalize(cross(c.forward,{0,0,1}));c.up=cross(c.right,c.forward);
         }
     }
+    return cams;
+}
+void sweep(const World& w,int frame,int camera,bool train,array<Study,2>& set){
+    auto cams=cameras(w,frame,camera);
     Count capture;
     Pixel p;
     for(auto& study:set)study.reset();
@@ -263,6 +267,9 @@ void sweep(const World& w,int frame,int camera,bool train,array<Study,2>& set){
     }
 }
 } // namespace fit
+#ifdef PALETTE
+#include "palette.h"
+#else
 int main(int argc,char** argv){
     if(argc!=2||string(argv[1])!="fit")return 2;
     cout<<setprecision(8);
@@ -273,3 +280,4 @@ int main(int argc,char** argv){
     fit::sweep(w,51,171,false,studies);
     fit::sweep(w,17,17,false,studies);
 }
+#endif
