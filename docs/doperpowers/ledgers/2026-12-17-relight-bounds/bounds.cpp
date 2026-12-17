@@ -147,9 +147,11 @@ struct Affine {
         return {x-radius,x+radius};
     }
 };
+#include "correlated.h"
 struct Stats {
     long n=0,active=0,ties=0,unsafe=0,fragments=0,refs=0,visits=0;
     struct Edit {
+        Work work;
         long admitted=0,skipped=0,folds=0,wrong=0,channels=0,uncertain=0;
         double width=0,worst=0;
     };
@@ -160,11 +162,14 @@ void test(const World& world,int f,int width,int steps,int x0,int y0,int nx,int 
     vector<Camera> cams;
     for(int j=0;j<steps;j++)cams.emplace_back(world,width,f+.5*j/steps);
     array<V,5> lights={fp(E),fp(E*(7.25/3)),fp({.18,.21,.27}),fp({12,.7,.125}),V{}};
-    Display film;Stats stat;Pixel p;vector<Words> colors;
+    Display film;Joint joint{film};Stats stat;Pixel p;vector<Words> colors;
     for(int y=y0;y<y0+ny;y++)for(int x=x0;x<x0+nx;x++){
         ++stat.n;
         p.collect(cams,x,y,stat.visits);
-        if(!p.refs)continue;
+        if(!p.refs){
+            for(auto& r:stat.edits)r.work.add(0,0,false);
+            continue;
+        }
         stat.maxDepth=max(stat.maxDepth,p.depth);
         ++stat.active;stat.refs+=p.refs;stat.fragments+=p.factors.size();stat.ties+=p.tied;
         Affine a;
@@ -174,11 +179,21 @@ void test(const World& world,int f,int width,int steps,int x0,int y0,int nx,int 
             if(!i){a.compile(p,truth.env);stat.unsafe+=!a.ok;}
             assert(truth.env.w==a.env.w&&peak(truth.env.o-a.env.o)==0);
             auto goal=film.direct(truth.s,a.env.w,a.env.o);
-            if(!a.ok)continue;
             auto& r=stat.edits[i];
+            if(!a.ok){r.work.add(p.refs,p.factors.size(),false);continue;}
             auto box=a.scene(energy);
             auto range=film.bound(box,a.env.w,a.env.o);
             assert(inside(truth.s,box)&&inside(goal,range));
+            Range tight;
+            bool good=joint.enclose(box,a.env,tight);
+            r.work.gaveUp+=!good;
+            if(good){
+                assert(inside(goal,tight));
+                r.work.width+=peak(tight.hi-tight.lo);
+            }
+            bool skip=good&&pack(tight.lo)==pack(tight.hi);
+            if(skip)assert(pack(goal)==pack(tight.lo));
+            r.work.add(p.refs,p.factors.size(),skip);
             auto naive=film.direct(a.base+a.slope*energy,a.env.w,a.env.o);
             r.wrong+=pack(naive)!=pack(goal);
             r.worst=max(r.worst,peak(naive-goal));r.width+=peak(range.hi-range.lo);
@@ -193,12 +208,14 @@ void test(const World& world,int f,int width,int steps,int x0,int y0,int nx,int 
     cout<<"f "<<f<<" width "<<width<<" poses "<<steps<<" n "<<stat.n<<" active "<<stat.active
         <<" faces "<<stat.visits<<" tests "<<4*stat.visits<<" captured "<<stat.fragments
         <<" refs "<<stat.refs<<" depth "<<stat.maxDepth<<" ties "<<stat.ties<<" refused "<<stat.unsafe
-        <<" coeffBytes "<<40*stat.active<<" lutInterior "<<film.knots<<"\n";
+        <<" coeffBytes "<<40*stat.active<<" lutInterior "<<film.knots<<" jointSlopes "<<joint.slopes<<"\n";
     int i=0;
     for(auto r:stat.edits){
         cout<<"energy "<<i++<<" pass "<<r.admitted<<" boundary "<<r.uncertain<<" channels "<<r.channels
             <<" skipFactors "<<r.skipped<<" skipFolds "<<r.folds<<" uncheckedWrong "<<r.wrong
-            <<" worst "<<r.worst<<" meanWidth "<<r.width/max(1L,stat.active-stat.unsafe)<<"\n";
+            <<" worst "<<r.worst<<" meanWidth "<<r.width/max(1L,stat.active-stat.unsafe);
+        r.work.print();
+        cout<<" jointWidth "<<r.work.width/max(1L,stat.active-stat.unsafe-r.work.gaveUp)<<"\n";
     }
 }
 void controls(){
@@ -215,10 +232,11 @@ void controls(){
     cout<<"tie changed and refused; excessive depth refused\n";
 }
 int main(int argc,char** argv){
-    if(argc!=2||string(argv[1])!="bounds")return 2;
+    if(argc!=2||string(argv[1])!="joint")return 2;
     cout<<fixed<<setprecision(6);
     controls();World w;
     test(w,51,320,1,0,0,320,180);
     test(w,51,320,8,0,0,320,180);
     test(w,17,1920,8,768,336,192,144);
+    test(w,83,320,8,0,0,320,180);
 }

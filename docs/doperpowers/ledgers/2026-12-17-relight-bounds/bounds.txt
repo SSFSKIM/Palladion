@@ -1,0 +1,19 @@
+tie changed and refused; excessive depth refused
+f 51 width 320 poses 1 n 57600 active 34210 faces 2044640 tests 8178560 captured 230807 refs 314202 depth 11 ties 0 refused 0 coeffBytes 1368400 lutInterior 376121
+energy 0 pass 17916 boundary 16294 channels 83133 skipFactors 117515 skipFolds 162419 uncheckedWrong 656 worst 0.037661 meanWidth 0.280744
+energy 1 pass 17390 boundary 16820 channels 83478 skipFactors 123764 skipFolds 165912 uncheckedWrong 454 worst 0.031596 meanWidth 0.256509
+energy 2 pass 23206 boundary 11004 channels 90004 skipFactors 123231 skipFolds 182314 uncheckedWrong 390 worst 0.035035 meanWidth 0.276735
+energy 3 pass 16487 boundary 17723 channels 83466 skipFactors 122047 skipFolds 162357 uncheckedWrong 805 worst 0.040303 meanWidth 0.195985
+energy 4 pass 28654 boundary 5556 channels 96432 skipFactors 157109 skipFolds 232027 uncheckedWrong 342 worst 0.029581 meanWidth 0.259134
+f 51 width 320 poses 8 n 57600 active 34275 faces 16366785 tests 65467140 captured 1847184 refs 2514782 depth 11 ties 0 refused 1 coeffBytes 1371000 lutInterior 377249
+energy 0 pass 18028 boundary 16246 channels 83300 skipFactors 947092 skipFolds 1305644 uncheckedWrong 362 worst 0.029347 meanWidth 0.280347
+energy 1 pass 17359 boundary 16915 channels 83467 skipFactors 981834 skipFolds 1318027 uncheckedWrong 311 worst 0.024528 meanWidth 0.256107
+energy 2 pass 23215 boundary 11059 channels 90071 skipFactors 988633 skipFolds 1459650 uncheckedWrong 229 worst 0.030178 meanWidth 0.276423
+energy 3 pass 16555 boundary 17719 channels 83676 skipFactors 976298 skipFolds 1298947 uncheckedWrong 432 worst 0.032749 meanWidth 0.195552
+energy 4 pass 28610 boundary 5664 channels 96404 skipFactors 1246541 skipFolds 1842754 uncheckedWrong 370 worst 0.029581 meanWidth 0.258837
+f 17 width 1920 poses 8 n 27648 active 26723 faces 4606195 tests 18424780 captured 1413375 refs 2463725 depth 8 ties 0 refused 0 coeffBytes 1068920 lutInterior 284240
+energy 0 pass 12488 boundary 14235 channels 62940 skipFactors 681056 skipFolds 1175277 uncheckedWrong 332 worst 0.025670 meanWidth 0.348257
+energy 1 pass 14039 boundary 12684 channels 64912 skipFactors 741855 skipFolds 1288918 uncheckedWrong 304 worst 0.026434 meanWidth 0.303299
+energy 2 pass 11463 boundary 15260 channels 60888 skipFactors 615395 skipFolds 1069834 uncheckedWrong 211 worst 0.023970 meanWidth 0.442081
+energy 3 pass 14503 boundary 12220 channels 65131 skipFactors 775502 skipFolds 1344633 uncheckedWrong 279 worst 0.029972 meanWidth 0.222958
+energy 4 pass 22081 boundary 4642 channels 74651 skipFactors 1060878 skipFolds 1915127 uncheckedWrong 27 worst 0.027867 meanWidth 0.477574
