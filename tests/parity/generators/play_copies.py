@@ -530,6 +530,24 @@ def _fade_transform_pair(scene):
     return {"a": a, "b": b}
 
 
+def _fade_transform_stepped(scene):
+    """The square of `_fade_transform_pair` with an `add_updater` callback setting its fill opacity, the
+    circle plain."""
+    a = manim.Square(0.5).move_to(LEFT * 2)
+    b = manim.Circle(0.4).move_to(RIGHT * 2)
+    a.add_updater(lambda m: m.set_fill(opacity=0.8), call_updater=True)
+    scene.add(a)
+    return {"a": a, "b": b}
+
+
+def _stepped_fill(scene):
+    """A square whose fill opacity an add_updater callback sets to 0.8."""
+    sq = manim.Square(0.5)
+    sq.add_updater(lambda m: m.set_fill(opacity=0.8), call_updater=True)
+    scene.add(sq)
+    return {"sq": sq}
+
+
 def _fade_transform(cls):
     """`cls(a, b)` in one play; `drawn_b` is the copy of `b` its group draws (`FadeTransform.__init__`,
     transform.py:846: `Group(mobject, target_mobject.copy())`)."""
@@ -542,10 +560,14 @@ def _fade_transform(cls):
     return plays
 
 
-def _copied_follower(scene):
-    """`a` follows a constant opacity; `b = a.copy()` (Manim's copy carries the updater)."""
+def _copied_follower(scene, resumed: bool = False):
+    """`a` follows a constant opacity; `b = a.copy()` (Manim's copy carries the updater), with
+    `resumed` after `a`'s updating was suspended and resumed (the copy keeps the flag: live)."""
     a = manim.Square(0.5).move_to(LEFT * 2)
     a.add_updater(lambda m: m.set_opacity(0.8), call_updater=True)
+    if resumed:
+        a.suspend_updating()
+        a.resume_updating()
     b = a.copy().move_to(RIGHT * 2)
     scene.add(a, b)
     return {"a": a, "b": b}
@@ -583,9 +605,23 @@ FAIL_CLOSED = {
                                         ["a", "drawn_b"], "b"),
     "x_fade_transform_pieces_target_follows": (_fade_transform_pair, _fade_transform(manim.FadeTransformPieces),
                                                ["a", "drawn_b"], "b"),
+    # FadeTransformPieces of a square whose fill an add_updater callback sets
+    "x_fade_transform_pieces_stepped": (_fade_transform_stepped, _fade_transform(manim.FadeTransformPieces),
+                                        ["a", "drawn_b"], "a"),
+    # a group's .animate member on a square whose fill an add_updater callback sets: the target, made at the
+    # line before the group suspends the square, runs the callback every frame
+    "x_group_member_stepped_fill": (_stepped_fill, lambda o: [(None, lambda: [manim.AnimationGroup(
+        o["sq"].animate.set_fill(opacity=0))], None)], ["sq"], "sq"),
     # a copy of a follower (`b = a.copy()`) faded out
     "x_copy_of_follower_fadeout": (_copied_follower, lambda o: [(None, lambda: [manim.FadeOut(o["b"])], None)],
                                    ["b"], "b"),
+    # the same, the original's updating suspended and resumed before the copy
+    "x_copy_of_resumed_follower_fadeout": (lambda s: _copied_follower(s, True), lambda o: [
+        (None, lambda: [manim.FadeOut(o["b"])], None)], ["b"], "b"),
+    # a FadeIn of one frame of a constant opacity follower: the first frame draws the faded starting copy
+    # as its follow leaves it
+    "x_one_frame_fadein_opacity": (_constant_opacity, lambda o: [(None, lambda: [manim.FadeIn(
+        o["sq"], run_time=1 / FPS)], None)], ["sq"], "sq"),
     # an author's subclass of FadeOut on a constant opacity follower
     "x_subclass_fadeout": (_constant_opacity, lambda o: [(None, lambda: [_MyFade(o["sq"])], None)], ["sq"], "sq"),
     # ApplyMatrix (the SDK's MatrixTransform) on a place follower of a still dot: a quarter turn
@@ -600,6 +636,10 @@ FAIL_CLOSED = {
     # a still following number flipped by a negative scale
     "x_number_scale_negative": (lambda s: _number(s, True), lambda o: [(None, lambda: [o["d"].animate.scale(-1)],
                                                                          None)], ["d"], "d"),
+    # a constant opacity follower faded by its own .animate, which suspends it: its finish resumes the
+    # follow, which puts 0.8 back
+    "x_constant_restored_by_finish": (_constant_opacity, lambda o: [
+        (None, lambda: [o["sq"].animate.set_opacity(0)], None)], ["sq"], "sq"),
 }
 
 
@@ -669,6 +709,28 @@ REMEDY_ROWS = {
         (o["sq"].suspend_updating, lambda: [o["dot"].animate.set_color(RED)], None),
         (None, lambda: [o["sq"].animate.shift(UP)], None),
         (None, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
+    # the same span as one Succession: the square's shift a member after the dot's move, then after a
+    # recolour that leaves the dot still, and a recolour of the square after the dot's move
+    "z_held_into_succession_member": (_mover, lambda o: [
+        (o["sq"].suspend_updating, lambda: [manim.Succession(o["dot"].animate.shift(RIGHT),
+                                                             o["sq"].animate.shift(UP))], None),
+        (None, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
+    "z_held_still_into_succession_member": (_mover, lambda o: [
+        (o["sq"].suspend_updating, lambda: [manim.Succession(o["dot"].animate.set_color(RED),
+                                                             o["sq"].animate.shift(UP))], None),
+        (None, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
+    "z_held_over_succession_recolour": (_mover, lambda o: [
+        (o["sq"].suspend_updating, lambda: [manim.Succession(o["dot"].animate.shift(RIGHT),
+                                                             o["sq"].animate.set_color(RED))], None),
+        (None, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
+    # a constant opacity follower faded out, which its finish resumes while it is off, then brought
+    # back: by an Add beside a wait, or by a FadeIn
+    "x_constant_faded_out_then_added": (_constant_opacity, lambda o: [
+        (None, lambda: [manim.FadeOut(o["sq"])], None),
+        (None, lambda: [manim.Add(o["sq"]), manim.Wait(0.5)], None)], ["sq"], "sq"),
+    "x_constant_faded_out_then_faded_in": (_constant_opacity, lambda o: [
+        (None, lambda: [manim.FadeOut(o["sq"])], None), (None, lambda: [manim.FadeIn(o["sq"])], None)],
+        ["sq"], "sq"),
     "z_constant_restored_at_resume": (lambda s: _opacity_follower(s, 0.8), lambda o: [
         (o["sq"].suspend_updating, lambda: [o["sq"].animate.set_opacity(0)], o["sq"].resume_updating),
         (None, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
