@@ -331,6 +331,9 @@ fn scripts_are_placed_by_their_tex_boxes() {
         (r"\sin^2 x", &[("2", 0.420639)]),
         (r"\cosh^2 x", &[("2", 0.447224)]),
         (r"\mathrm{m/s}^2", &[("2", 0.50278)]),
+        (r"\mathrm{min}^{-1}", &[("-", 0.420639)]),
+        // a text's box is its characters', not its line's
+        (r"\text{ m}^2", &[("2", 0.412892)]),
         // ... but a braced group of one ordinary atom is that atom (TeX §1186), a number's
         // scripts go on its last digit, and TeX makes one character of a styled letter and
         // of an accented letter with scripts
@@ -385,12 +388,12 @@ fn scripts_are_placed_by_their_tex_boxes() {
 }
 
 #[test]
-fn an_overlined_nucleus_is_a_box() {
-    // TeX's overline and underline are boxes (rules 9 and 10): θ of clearance beyond the
+fn a_decorated_nucleus_is_a_box() {
+    // TeX's overline and underline are boxes (rules 9 and 10) with θ of clearance beyond the
     // rule, so a superscript sits sup_drop (cmsy7's, 0.247220 em) below the rule's top plus
     // θ, a subscript sub_drop (0.05 em) below its bottom less θ. latex: \overline{A}^2
     // puts the 2 at 0.636101, \underline{y}_1 the 1 at -0.444432. Read from the rules this
-    // layout draws, which rules 9 and 10 place apart from TeX's (the placement census).
+    // layout draws, which rules 9, 10 and 11 place apart from TeX's (the placement census).
     let rule = |tex: &str| {
         let b = typeset_batch(&[Request::Math(tex)]);
         let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}") };
@@ -404,6 +407,11 @@ fn an_overlined_nucleus_is_a_box() {
     let v = y(r"\underline{y}_1", "1");
     let bottom = rule(r"\underline{y}_1")[1];
     assert!(near(v, bottom - 0.04 - 0.05, 5e-5), "{v} {bottom}");
+    // a radical's box holds θ of clearance over its rule too (rule 11): latex puts the 2
+    // of \sqrt{2}^2 at 0.708817
+    let u = baselines(r"\sqrt{2}^2").into_iter().filter(|(s, _)| s == "2").map(|(_, y)| y).fold(f64::MIN, f64::max);
+    let top = rule(r"\sqrt{2}^2")[3];
+    assert!(near(u, top + 0.04 - 0.247220, 5e-5), "{u} {top}");
 }
 
 #[test]

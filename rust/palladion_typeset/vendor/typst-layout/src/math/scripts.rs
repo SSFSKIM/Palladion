@@ -524,45 +524,33 @@ fn compute_script_shifts(
 
 /// Palladion: a fragment's box as TeX sizes it, (height, depth): each glyph drawn as a
 /// Computer Modern character counts its TFM height and depth (`crate::TEX_GLYPH_BOX`),
-/// where Typst sizes a fragment by its glyphs' ink. Rules and other shapes count their
-/// extent, as TeX's rules do. Where the fragment reaches beyond its ink (a phantom's hidden
-/// content, a strut, a radical's clearance above its rule), that reach is kept: TeX's box
-/// holds it too. Without TeX's boxes, or for a fragment that draws nothing, its own size.
+/// where Typst sizes a fragment by its glyphs' ink, and rules and other shapes count
+/// their extent, as TeX's rules do. A frame that draws nothing (a strut, a phantom's
+/// hidden content) counts its own size, as TeX's empty boxes do; the line metrics of a
+/// text run do not, TeX's box of a text being its characters'. Without TeX's boxes, or
+/// for a fragment that draws nothing, its own size.
 fn tex_box(frag: &MathFragment) -> (Abs, Abs) {
     let (ascent, descent) = (frag.ascent(), frag.descent());
     let Some(glyph_box) = crate::TEX_GLYPH_BOX.get() else { return (ascent, descent) };
     let frame = frag.clone().into_frame();
     let mut ext = Extents::default();
     extents(&frame, Abs::zero(), 1.0, *glyph_box, &mut ext);
-    let (Some(tex), Some(ink)) = (ext.tex, ext.ink) else { return (ascent, descent) };
+    let Some(tex) = ext.tex else { return (ascent, descent) };
     let baseline = frame.baseline();
-    let (mut height, mut depth) = (baseline - tex.0, tex.1 - baseline);
-    let slack = Abs::pt(1e-3);
-    if ascent > baseline - ink.0 + slack {
-        height.set_max(ascent);
-    }
-    if descent > ink.1 - baseline + slack {
-        depth.set_max(descent);
-    }
-    (height, depth)
+    (baseline - tex.0, tex.1 - baseline)
 }
 
-/// Palladion: vertical extents in a frame's coordinates (y down), as (top, bottom): of the
-/// TeX boxes (`tex`) and of the ink (`ink`) of what the frame draws.
+/// Palladion: the vertical extent of TeX's boxes in a frame's coordinates (y down), as
+/// (top, bottom), None while nothing counts.
 #[derive(Default)]
 struct Extents {
     tex: Option<(Abs, Abs)>,
-    ink: Option<(Abs, Abs)>,
 }
 
 impl Extents {
-    fn add(&mut self, tex: (Abs, Abs), ink: (Abs, Abs)) {
-        let join = |a: Option<(Abs, Abs)>, (t, b): (Abs, Abs)| {
-            let (t, b) = (t.min(b), t.max(b));
-            Some(a.map_or((t, b), |(t0, b0)| (t0.min(t), b0.max(b))))
-        };
-        self.tex = join(self.tex, tex);
-        self.ink = join(self.ink, ink);
+    fn add(&mut self, (t, b): (Abs, Abs)) {
+        let (t, b) = (t.min(b), t.max(b));
+        self.tex = Some(self.tex.map_or((t, b), |(t0, b0)| (t0.min(t), b0.max(b))));
     }
 }
 
@@ -572,7 +560,16 @@ fn extents(frame: &Frame, dy: Abs, sy: f64, glyph_box: crate::TexGlyphBox, out: 
         match item {
             FrameItem::Group(group) => {
                 let t = group.transform;
-                extents(&group.frame, dy + (pos.y + t.ty) * sy, sy * t.sy.get(), glyph_box, out);
+                let (gy, gs) = (dy + (pos.y + t.ty) * sy, sy * t.sy.get());
+                let draws = group.frame.items().any(|(_, i)| {
+                    matches!(i, FrameItem::Group(_) | FrameItem::Text(_) | FrameItem::Shape(..) | FrameItem::Image(..))
+                });
+                if draws {
+                    extents(&group.frame, gy, gs, glyph_box, out);
+                } else if group.frame.height() > Abs::zero() {
+                    // an empty box: TeX's box of a strut or a phantom
+                    out.add((gy, gy + group.frame.height() * gs));
+                }
             }
             FrameItem::Text(text) => {
                 let ttf = text.font.ttf();
@@ -582,21 +579,21 @@ fn extents(frame: &Frame, dy: Abs, sy: f64, glyph_box: crate::TexGlyphBox, out: 
                     let base = pos.y - g.y_offset.at(text.size) - pen;
                     pen += g.y_advance.at(text.size);
                     let at = |up: Abs| dy + (base - up) * sy;
-                    let Some(bbox) = ttf.glyph_bounding_box(ttf_parser::GlyphId(g.id)) else { continue };
-                    let ink = (
-                        at(text.font.to_em(bbox.y_max).at(text.size)),
-                        at(text.font.to_em(bbox.y_min).at(text.size)),
-                    );
-                    let tex = glyph_box(&text.font, g.id).map_or(ink, |(h, d)| {
-                        (at(Em::new(h).at(text.size)), at(-Em::new(d).at(text.size)))
-                    });
-                    out.add(tex, ink);
+                    // TeX's box where the glyph is a Computer Modern character, else its ink
+                    let span = match glyph_box(&text.font, g.id) {
+                        Some((h, d)) => (at(Em::new(h).at(text.size)), at(-Em::new(d).at(text.size))),
+                        None => {
+                            let Some(bbox) = ttf.glyph_bounding_box(ttf_parser::GlyphId(g.id)) else { continue };
+                            (at(text.font.to_em(bbox.y_max).at(text.size)), at(text.font.to_em(bbox.y_min).at(text.size)))
+                        }
+                    };
+                    out.add(span);
                 }
             }
             FrameItem::Shape(shape, _) => {
                 let r = shape.bbox(true);
                 let span = (dy + (pos.y + r.min.y) * sy, dy + (pos.y + r.max.y) * sy);
-                out.add(span, span);
+                out.add(span);
             }
             _ => {}
         }
