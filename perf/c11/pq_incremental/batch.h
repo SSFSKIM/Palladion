@@ -5,6 +5,7 @@ struct Batch {
   N draws=0,controls=0,flats=0,segs=0,rows=0,buckets=0,pieces=0,events=0;
   N comparisons=0,intervals=0,visits=0,wins=0,workspace=0;
   std::vector<U> pick(const DisplayList& list,Config cfg,ThreadPool& pool,std::span<const XY> q) {
+    *this=Batch{skip}; // All counters, including retirement, are per request.
     if(list.width<1 || list.width>16384 || list.height<1 || list.height>16384 ||
        q.size()>65536 || cfg.mode==Mode::Analytic) throw std::invalid_argument("batch domain");
     const int wa=(list.width+cfg.wide_w-1)/cfg.wide_w*cfg.wide_w;

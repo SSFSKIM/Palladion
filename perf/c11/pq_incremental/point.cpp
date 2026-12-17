@@ -220,6 +220,9 @@ struct Trial {
     check(sample(0,0,c)==31 && sample(11,2,c)==0 && sample(20,1,c)==31 &&
           sample(30,1,c)==45 && sample(40,0,c)==31 && sample(40,4,c)==62,"endpoint semantics");
     cold(f,{});
+    Batch repeated;
+    const std::array<XY,1> origin{{{0,0}}};
+    check(repeated.pick(f.list,{},pool,origin).at(0)==31,"first batch");
     auto prior=truth;
     auto old=b;
     f.list.draws[0].entity=77;
@@ -227,6 +230,7 @@ struct Trial {
     check(prior.rgba==truth.rgba && prior.alpha_at==truth.alpha_at && prior.entity!=truth.entity,
           "same colour witness");
     check(b.tiles==old.tiles && b.commands==old.commands && b.data==old.data,"changed geometry");
+    check(repeated.pick(f.list,{},pool,origin).at(0)==77,"stale batch retirement");
     check(point_id(old,0,0,c)==31 && sample(0,0,c)==77,"stale entity");
     scan();
     verify({{0,0},{66,8},{0,0},{30,1},{40,4},{40,0},{0,0},{11,2}});
