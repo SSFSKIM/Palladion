@@ -104,7 +104,17 @@ every first edge.
 
 ## Measured changes under integer panning
 
-Private `67b314bd0`, runner argument `impact`, [raw results](impact.txt).
+Private `69a2c1bf6`, runner `24a90a1e3` argument `ranked` (includes the
+impact control), [raw results](impact.txt). **Correction:** supersedes
+the RGB results at `67b314bd0`. That version resolved the original
+colours at the edge draw before collecting the subsequent translucent
+fills. Comparing against a freshly recomputed [ranked](ranked.md)
+alternative exposed the error. Both now see the full paint stack, with
+an assertion that the unchanged branches agree. F51 has 6,488 such
+suffix blends on surviving single-edge pixels. This is a subset of
+the 6,632 after the last reset while waiting for a possible second
+edge: some of those get that second edge. No change to classification,
+coverage or synthetic examples.
 Linux GCC 11.4, standalone untimed numerical test, no production code
 or device runs. Load initially refused; admitted on the next granted
 turn. All checks passed, including both earlier 11 and 50 code witnesses
@@ -115,16 +125,16 @@ lines. No interpolation, final Y5 storage, tone mapping or video.
 
 | W-illus-flat position | +1 x: pixels, >1, peak | +4 x: pixels, >1, peak | +(7,9): pixels, >1, peak |
 |---|---:|---:|---:|
-| 0 | 155, 19, 4 | 450, 52, 6 | 765, 80, 6 |
-| 30 | 171, 19, 5 | 518, 63, 5 | 891, 92, 5 |
-| 51 | 95, 11, 4 | 435, 55, 4 | 906, 97, 4 |
+| 0 | 151, 19, 4 | 448, 52, 6 | 753, 80, 6 |
+| 30 | 167, 19, 5 | 512, 63, 5 | 883, 92, 5 |
+| 51 | 92, 11, 4 | 422, 55, 4 | 888, 97, 4 |
 
 F51 +1 is the revealing negative. Of 2,532 classification changes,
-only 277 are in the one-surviving-edge domain. Of those, only 95 made
+only 277 are in the one-surviving-edge domain. Of those, only 92 made
 a different RGB code. Expanded closed bins, half-open contact and open
-contact with the original cut still produced 94 each. The pixel cut
-gave zero by construction and changes the original f51 image at 2,886
-pixels before any movement (272 by more than one code). It therefore
+contact with the original cut still produced 91 each. The pixel cut
+gave zero by construction and changes the original f51 image at 2,935
+pixels before any movement (237 by more than one code). It therefore
 cannot inherit an existing key. Math f51 showed no RGB phase changes.
 
 The requested mask-only control uses population as a Q16 alpha in
@@ -134,8 +144,8 @@ bound: the two arithmetic orders still differ. Forcing the comparison
 at **all** 77,766 surviving one-edge pixels at f51, not just changed
 classes, gave 18 one-code differences between simple and complex with
 the same mask. Replacing the eligible open arc's area by population
-instead would change 34,877 pixels against the simple-mask control,
-5,720 by more than one code, max 8. Those numbers concern coverage
+instead would change 34,653 pixels against the simple-mask control,
+5,537 by more than one code, max 8. Those numbers concern coverage
 estimator choice, not pan artifacts.
 
 The speculative single-pass classifier has a real cost. On f51 art
@@ -186,14 +196,14 @@ area oracle.
 | | RGB | 132 | 116 | 102 | 10 | 0 | 0 | 7 |
 | | Byte | 135 | 113 | 104 | 8 | 0 | 0 | 7 |
 | Flat 0 | Area | 17,161 | 24,765 | 40,841 | 12,980 | 488 | 0 | 11 |
-| | RGB | 79,414 | 14,417 | 2,353 | 51 | 0 | 0 | 8 |
-| | Byte | 79,593 | 14,237 | 2,349 | 56 | 0 | 0 | 8 |
+| | RGB | 79,489 | 14,445 | 2,252 | 49 | 0 | 0 | 8 |
+| | Byte | 79,674 | 14,273 | 2,234 | 54 | 0 | 0 | 8 |
 | Flat 30 | Area | 16,492 | 26,018 | 40,102 | 12,529 | 514 | 0 | 12 |
-| | RGB | 79,420 | 14,055 | 2,107 | 73 | 0 | 0 | 8 |
-| | Byte | 79,500 | 13,902 | 2,176 | 77 | 0 | 0 | 7 |
+| | RGB | 79,540 | 14,030 | 2,015 | 70 | 0 | 0 | 8 |
+| | Byte | 79,636 | 13,884 | 2,061 | 74 | 0 | 0 | 7 |
 | Flat 51 | Area | 16,403 | 26,909 | 39,500 | 12,559 | 458 | 0 | 13 |
-| | RGB | 79,835 | 13,726 | 2,212 | 56 | 0 | 0 | 7 |
-| | Byte | 79,822 | 13,670 | 2,279 | 58 | 0 | 0 | 7 |
+| | RGB | 79,946 | 13,718 | 2,111 | 54 | 0 | 0 | 7 |
+| | Byte | 79,947 | 13,675 | 2,151 | 56 | 0 | 0 | 7 |
 
 Of the eligible f51 art coverage comparisons 40,089 move up and 39,337
 down. The bias is not one-sided. Keep the 64-lane point tests where

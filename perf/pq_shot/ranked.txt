@@ -1,0 +1,47 @@
+straight=1044484 changed=588483 labelsChanged=35163 refused=64 labelsOnAdmitted=35163 halfUpBroken=32640 worstQ16=2816 pinnedQ16=832
+same pairs=1044484 holes=0 overlap=0 maxMissing=0 maxExtra=0 worst=0:0
+samePinned pairs=1044484 holes=0 overlap=0 maxMissing=0 maxExtra=0 worst=0:0
+split pairs=522242 holes=156440 overlap=138001 maxMissing=3 maxExtra=3 worst=28:788
+splitReverse pairs=522242 holes=138001 overlap=156440 maxMissing=3 maxExtra=3 worst=143:351
+offsetRaw pairs=1044484 holes=64087 overlap=0 maxMissing=4 maxExtra=0 worst=88:1
+offset pairs=1044484 holes=65300 overlap=0 maxMissing=1 maxExtra=0 worst=1:22
+offsetPinned pairs=1044484 holes=68496 overlap=3196 maxMissing=2 maxExtra=2 worst=341:682
+midpointRaw pairs=522242 holes=8593 overlap=0 maxMissing=2 maxExtra=0 worst=16:59
+midpoint pairs=522242 holes=141284 overlap=153237 maxMissing=3 maxExtra=3 worst=141:354
+w-line oneInFour=3 hidden=2 corrected=1 labelViolations=0 refused=0 noSide=0 visibleChanged=1 visibleLines=1 directionComparisons=10 extraRanks=3
+w-line raw=2,0,0,0,1,0,max:11 residual=2,1,0,0,0,0,max:1 rawRgb=2,0,0,0,1,0,max:11 rgbToArea=2,1,0,0,0,0,max:1 rgbToByte=2,1,0,0,0,0,max:1
+w-line shift=1,0 pop=3,0,0,0,0,0,max:0 adjust=2,1,0,0,0,0,max:1 same=3,0,0,0,0,0,max:0
+w-line shift=4,0 pop=3,0,0,0,0,0,max:0 adjust=2,1,0,0,0,0,max:1 same=3,0,0,0,0,0,max:0
+w-line shift=0,1 pop=3,0,0,0,0,0,max:0 adjust=3,0,0,0,0,0,max:0 same=3,0,0,0,0,0,max:0
+w-line shift=7,9 pop=3,0,0,0,0,0,max:0 adjust=2,1,0,0,0,0,max:1 same=3,0,0,0,0,0,max:0
+w-arc oneInFour=2 hidden=2 corrected=0 labelViolations=0 refused=0 noSide=0 visibleChanged=0 visibleLines=0 directionComparisons=0 extraRanks=0
+w-arc raw=2,0,0,0,0,0,max:0 residual=2,0,0,0,0,0,max:0 rawRgb=2,0,0,0,0,0,max:0 rgbToArea=2,0,0,0,0,0,max:0 rgbToByte=2,0,0,0,0,0,max:0
+w-arc shift=1,0 pop=3,0,0,0,0,0,max:0 adjust=2,0,0,0,0,1,max:50 same=3,0,0,0,0,0,max:0
+w-arc shift=4,0 pop=3,0,0,0,0,0,max:0 adjust=2,0,0,0,0,1,max:50 same=3,0,0,0,0,0,max:0
+w-arc shift=0,1 pop=3,0,0,0,0,0,max:0 adjust=3,0,0,0,0,0,max:0 same=3,0,0,0,0,0,max:0
+w-arc shift=7,9 pop=3,0,0,0,0,0,max:0 adjust=2,0,0,0,0,1,max:50 same=3,0,0,0,0,0,max:0
+math oneInFour=319 hidden=74 corrected=25 labelViolations=4 refused=0 noSide=0 visibleChanged=18 visibleLines=8143 directionComparisons=44632 extraRanks=16872
+math raw=16,159,139,5,0,0,max:6 residual=23,166,130,0,0,0,max:2 rawRgb=118,109,91,1,0,0,max:5 rgbToArea=122,112,85,0,0,0,max:2 rgbToByte=122,112,85,0,0,0,max:2
+math shift=1,0 pop=11558,0,0,0,0,0,max:0 adjust=11558,0,0,0,0,0,max:0 same=11558,0,0,0,0,0,max:0
+math shift=4,0 pop=11558,0,0,0,0,0,max:0 adjust=11558,0,0,0,0,0,max:0 same=11558,0,0,0,0,0,max:0
+math shift=0,1 pop=11558,0,0,0,0,0,max:0 adjust=11558,0,0,0,0,0,max:0 same=11558,0,0,0,0,0,max:0
+math shift=7,9 pop=11558,0,0,0,0,0,max:0 adjust=11558,0,0,0,0,0,max:0 same=11558,0,0,0,0,0,max:0
+parallax oneInFour=74940 hidden=48572 corrected=30181 labelViolations=2493 refused=305 noSide=305 visibleChanged=6984 visibleLines=56394 directionComparisons=1256710 extraRanks=251170
+parallax raw=13610,21905,29880,9241,304,0,max:11 residual=20635,36955,17350,0,0,0,max:4 rawRgb=64014,9588,1301,37,0,0,max:7 rgbToArea=67539,7360,41,0,0,0,max:2 rgbToByte=67510,7349,81,0,0,0,max:2
+parallax shift=1,0 pop=77766,0,0,0,0,0,max:0 adjust=77698,63,5,0,0,0,max:3 same=77766,0,0,0,0,0,max:0
+parallax shift=4,0 pop=77766,0,0,0,0,0,max:0 adjust=77432,317,17,0,0,0,max:4 same=77766,0,0,0,0,0,max:0
+parallax shift=0,1 pop=77766,0,0,0,0,0,max:0 adjust=77657,104,5,0,0,0,max:3 same=77766,0,0,0,0,0,max:0
+parallax shift=7,9 pop=77766,0,0,0,0,0,max:0 adjust=77065,666,35,0,0,0,max:4 same=77765,1,0,0,0,0,max:1
+opening oneInFour=75233 hidden=47904 corrected=31351 labelViolations=2567 refused=303 noSide=303 visibleChanged=7408 visibleLines=57421 directionComparisons=1263295 extraRanks=251704
+opening raw=14421,19858,31032,9597,325,0,max:11 residual=21707,35523,18003,0,0,0,max:3 rawRgb=63702,10092,1406,33,0,0,max:7 rgbToArea=67602,7549,82,0,0,0,max:2 rgbToByte=67704,7451,78,0,0,0,max:2
+opening shift=1,0 pop=79398,0,0,0,0,0,max:0 adjust=79286,103,9,0,0,0,max:2 same=79398,0,0,0,0,0,max:0
+opening shift=4,0 pop=79397,1,0,0,0,0,max:1 adjust=79048,321,29,0,0,0,max:4 same=79398,0,0,0,0,0,max:0
+opening shift=0,1 pop=79398,0,0,0,0,0,max:0 adjust=79279,108,11,0,0,0,max:4 same=79398,0,0,0,0,0,max:0
+opening shift=7,9 pop=79397,1,0,0,0,0,max:1 adjust=78800,560,38,0,0,0,max:4 same=79398,0,0,0,0,0,max:0
+middle oneInFour=74909 hidden=48568 corrected=30382 labelViolations=2278 refused=340 noSide=340 visibleChanged=7114 visibleLines=56838 directionComparisons=1266447 extraRanks=250612
+middle raw=13670,21086,30607,9194,352,0,max:11 residual=20738,36059,18112,0,0,0,max:4 rawRgb=63758,9874,1232,45,0,0,max:8 rgbToArea=67427,7435,47,0,0,0,max:2 rgbToByte=67456,7369,84,0,0,0,max:2
+middle shift=1,0 pop=78171,0,0,0,0,0,max:0 adjust=78038,130,3,0,0,0,max:3 same=78171,0,0,0,0,0,max:0
+middle shift=4,0 pop=78171,0,0,0,0,0,max:0 adjust=77780,377,14,0,0,0,max:3 same=78171,0,0,0,0,0,max:0
+middle shift=0,1 pop=78171,0,0,0,0,0,max:0 adjust=78054,111,6,0,0,0,max:4 same=78171,0,0,0,0,0,max:0
+middle shift=7,9 pop=78171,0,0,0,0,0,max:0 adjust=77506,630,35,0,0,0,max:4 same=78171,0,0,0,0,0,max:0
+peakKiB=167128

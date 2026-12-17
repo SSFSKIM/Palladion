@@ -24,7 +24,8 @@ for the same reuse:
   do not use global sample-mask identity as a hybrid reuse proof.
   [Opaque cuts](cut.md) account for most changes. [Colour impact](impact.md)
   separates these from actual RGB changes and includes a 4×4 lone-edge
-  coverage census for the 2D lane.
+  coverage census for the 2D lane. [Ranked masks](ranked.md) improve
+  isolated lines but can introduce holes at geometrically exact seams.
 
 * [Strict winding compiler](winding.md) — an end-to-end alternative using
   [the sample lattice](lattice.md) to emit a sparse derivative instead of
