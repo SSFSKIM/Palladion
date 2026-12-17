@@ -137,3 +137,24 @@ fn neighbours_keep_their_one_glyph() {
     assert_in_order(r"x = y", &[("x", 0.0, 0.0), ("=", 0.8493, 0.0), ("y", 1.9048, 0.0)], TOL);
     assert_in_order(r"x \in y", &[("x", 0.0, 0.0), (r"\in", 0.8493, 0.0), ("y", 1.7937, 0.0)], TOL);
 }
+
+#[test]
+fn notin_in_a_label_takes_the_labels_style() {
+    // amsmath sets an extensible arrow's label in \scriptstyle, \overset's upper argument
+    // as a limit and \sqrt's index in \scriptscriptstyle, so \notin's kerns are the script
+    // fonts'. latex: the label's glyphs, in the DVI's order, relative to its a
+    let cases: &[(&str, f64, f64, f64)] = &[
+        (r"\xrightarrow{a\notin B}", 0.5211, 0.4338, 0.9727),
+        (r"\overset{a\notin B}{=}", 0.5211, 0.4338, 0.9727),
+        (r"\sqrt[a\notin B]{x}", 0.4597, 0.3872, 0.8594),
+    ];
+    for &(tex, slash, inn, b) in cases {
+        let label: Vec<_> = items(tex).into_iter().filter(|(s, ..)| ["a", r"\notin", "B"].contains(&s.as_str())).collect();
+        let want = [("a", 0.0), (r"\notin", slash), (r"\notin", inn), ("B", b)];
+        assert_eq!(label.len(), want.len(), "{tex}: {label:?}");
+        let (x0, y0) = (label[0].1, label[0].2);
+        for ((src, x, y, _), (wsrc, wx)) in label.iter().zip(want) {
+            assert!(src == wsrc && (x - x0 - wx).abs() <= TOL_SCRIPT && (y - y0).abs() <= TOL_SCRIPT, "{tex}: {label:?}");
+        }
+    }
+}

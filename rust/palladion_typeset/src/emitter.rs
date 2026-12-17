@@ -2446,7 +2446,7 @@ fn lone_symbol(body: &str) -> bool {
 }
 
 /// The arrow of amsmath's and mathtools' extensible arrows (mitex's `arrow-handle` list).
-fn x_arrow(name: &str) -> Option<&'static str> {
+pub(crate) fn x_arrow(name: &str) -> Option<&'static str> {
     const ARROWS: &[(&str, &str)] = &[
         ("xleftarrow", "arrow.l"), ("xrightarrow", "arrow.r"), ("xLeftarrow", "arrow.l.double"),
         ("xRightarrow", "arrow.r.double"), ("xleftrightarrow", "arrow.l.r"),

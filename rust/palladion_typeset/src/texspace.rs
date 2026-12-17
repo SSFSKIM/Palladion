@@ -521,6 +521,19 @@ fn arg_style(name: &str, style: Style) -> Style {
         _ => style,
     }
 }
+/// The style of an argument TeX sets as a script of the command: the label of an
+/// extensible arrow (amsmath's `\ext@arrow` sets both in `\scriptstyle`), the upper or
+/// lower argument of `\overset`, `\underset` and `\stackrel` (a limit of a `\mathop`, rule
+/// 18), a radical's index (`\root` sets it in `\scriptscriptstyle`). None for the others,
+/// which take `arg_style`.
+fn label_style(name: &str, k: usize, n: usize, style: Style) -> Option<Style> {
+    match name {
+        _ if crate::emitter::x_arrow(name).is_some() => Some(Style::S),
+        "overset" | "underset" | "stackrel" if k == 0 && n == 2 => Some(style.sup()),
+        "sqrt" if k == 0 && n == 2 => Some(Style::SS),
+        _ => None,
+    }
+}
 /// amsmath's relations padded with `\;` on both sides.
 pub(crate) fn padded_relation(name: &str) -> bool {
     matches!(name, "iff" | "implies" | "impliedby")
@@ -791,9 +804,9 @@ fn collect(
                 // atom after it in the new style, here the command is one ordinary atom of
                 // the outer list.)
                 if !big_delimiter(&name) {
-                    let inner = arg_style(&name, style);
-                    for a in n.children().filter(|x| x.kind() == K::ClauseArgument) {
-                        list(&a, inner, d, sym_char);
+                    let args: Vec<_> = n.children().filter(|x| x.kind() == K::ClauseArgument).collect();
+                    for (k, a) in args.iter().enumerate() {
+                        list(a, label_style(&name, k, args.len(), style).unwrap_or_else(|| arg_style(&name, style)), d, sym_char);
                     }
                 }
             }
