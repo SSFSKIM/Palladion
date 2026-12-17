@@ -402,6 +402,8 @@ class _Loop:
                 self.ups[id(h)] = []
             elif e.kind == "suspend":
                 self.susp[id(h)] = True
+            elif e.kind == "resume" and e.copied:  # its source's resume, before the copy: the copy is live as made
+                self.susp.pop(id(h), None)
             elif e.kind == "resume" and n not in resumed:  # one call of Manim's recursive method
                 resumed.add(n)
                 self.phase = "body_resume"

@@ -492,10 +492,17 @@ class _Event:
     call: bool = False  # `add_updater(..., call_updater=True)`: Manim calls it once at the line
     top: object = None  # a `resume_updating` call's own handle (its family's events name it), else None
     recursive: bool = True  # a `resume_updating` call's `recursive`
+    on: object = None  # a clear's, suspension's or resume's handle, as a weak reference (a copy keeps it)
+    copied: bool = False  # made on the handle this one was copied from (`_events`, from `on`)
 
 
 def _record(handle, event: _Event) -> None:
-    if isinstance(event.fn, Attachment):
+    if event.fn is None:
+        # a clear, suspension or resume: the handle it was made on, by a weak reference, which a
+        # copy of the handle keeps (its deep copy maps the handle itself in the log to the copy)
+        event = dataclasses.replace(event, on=weakref.ref(handle))
+        own = None
+    elif isinstance(event.fn, Attachment):
         own = handle  # its carrier: a copy of the handle carries it (Manim's copy keeps the updater list)
     else:
         own = event.fn.__self__ if isinstance(event.fn, types.MethodType) and event.fn.__self__ is handle else None
@@ -508,7 +515,9 @@ _BOUND = "_palladion_attachments_bound"  # id(logged attachment) -> its copy bou
 def _events(handle) -> list:
     """The handle's record as events, a method bound to the handle bound to this one, and an
     attachment recorded on the handle it was copied from bound to this one (the same object
-    on every read, so a clear or a refusal can name it)."""
+    on every read, so a clear or a refusal can name it). A clear, suspension or resume made on
+    the handle it was copied from is marked `copied`: Manim's copy keeps the flag it leaves,
+    not a call on the copy (its resume resumes the copy alone, `calls._Loop.start`)."""
     out = []
     for e, own in handle.__dict__.get(_LOG, ()):
         if isinstance(e.fn, Attachment):
@@ -518,6 +527,9 @@ def _events(handle) -> list:
                 if got is None or got.carrier() is not own:
                     got = bound[id(e.fn)] = dataclasses.replace(e.fn, carrier=weakref.ref(own))
                 e = _Event(e.kind, got, e.index, e.site, e.item, e.n, e.call, e.top, e.recursive)
+        elif e.fn is None:
+            if e.on is not None and e.on() is not handle:
+                e = dataclasses.replace(e, copied=True)
         elif own is not None and e.fn.__self__ is not own:
             e = _Event(e.kind, types.MethodType(e.fn.__func__, own), e.index, e.site, e.item, e.n, e.call, e.top,
                        e.recursive)
@@ -3877,7 +3889,7 @@ def emit(compiler, handles) -> None:
     held = None
     try:  # a play Manim draws from copies that run an `.always` (`Attachment`)
         copies.refuse(compiler, handles)
-    except (copies.CopyRefused, copies.StoppedRefused) as e:
+    except (copies.CopyRefused, copies.StoppedRefused, copies.UnmodelledRefused, copies.ConstantRefused) as e:
         held = e
     try:
         _emit(compiler, handles)
@@ -4228,7 +4240,8 @@ def _holds(compiler, anim, node) -> bool:
 def _is_transform(item) -> bool:
     from palladion.morph.morphing import Morphing
 
-    return isinstance(item, Morphing) or type(item).__name__.endswith("Transform")
+    name = type(item).__name__
+    return isinstance(item, Morphing) or name.endswith("Transform") or name == "FadeTransformPieces"
 
 
 def _point_text(pt: _Pt) -> str:
