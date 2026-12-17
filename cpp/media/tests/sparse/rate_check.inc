@@ -1,0 +1,143 @@
+// Include once after delivery/bridge.c. Use its forward pull, strict
+// dual decode, drain and disposal without changing the legacy begin ABI.
+#include "rate_check.h"
+#include <libavutil/intreadwrite.h>
+#include <sys/stat.h>
+
+static int64_t rate_ms(int i, int num, int den) {
+    // The whitelist bounds the largest numerator below 2^51 at INT_MAX.
+    return (1000LL*i*den+num/2)/num;
+}
+
+static int rate_open(Session *s, const char *path, int rgb, int n, int num, int den,
+                     PQRateSeal *receipt) {
+    Pipe *p = &s->in;
+    s->out.fd = -1;
+    s->rgb = rgb;
+    p->fd = open(path,O_RDONLY);
+    s->pkt = av_packet_alloc();
+    s->image = av_frame_alloc();
+    s->tight = av_sha_alloc();
+    p->digest = av_sha_alloc();
+    CHECK(s->pkt && s->image && s->tight && p->digest);
+    OK(av_sha_init(p->digest,256));
+    p->fmt = avformat_alloc_context();
+    int rc = attach(p,0);
+    if (rc) return rc;
+    OK(avformat_open_input(&p->fmt,NULL,av_find_input_format("matroska"),NULL));
+    CHECK(p->fmt->nb_streams == 1);
+    AVStream *st = p->fmt->streams[0];
+    AVCodecParameters *v = st->codecpar;
+    CHECK(v->codec_type == AVMEDIA_TYPE_VIDEO && v->codec_id == AV_CODEC_ID_FFV1);
+    CHECK(v->width == 1920 && v->height == 1080 && v->extradata_size > 0);
+    CHECK(v->color_primaries == AVCOL_PRI_BT709 && v->color_trc == AVCOL_TRC_IEC61966_2_1);
+    CHECK(rgb || (v->color_range == AVCOL_RANGE_MPEG && v->color_space == AVCOL_SPC_BT709
+                  && v->chroma_location == AVCHROMA_LOC_CENTER));
+    CHECK(!av_cmp_q(st->time_base,((AVRational){1,1000})));
+    const AVDictionaryEntry *tag = av_dict_get(st->metadata,"PQ_RATE",NULL,0);
+    char expected[48];
+    snprintf(expected,sizeof(expected),"v1:%d/%d",num,den);
+    int64_t end = rate_ms(n,num,den);
+    if (!tag || strcmp(tag->value,expected) || av_cmp_q(st->avg_frame_rate,((AVRational){num,den}))
+        || p->fmt->duration != end*1000)
+        fprintf(stderr,"clock %s tag=%s avg=%d/%d r=%d/%d us=%lld want=%lld\n",expected,
+                tag?tag->value:"-",st->avg_frame_rate.num,st->avg_frame_rate.den,
+                st->r_frame_rate.num,st->r_frame_rate.den,(long long)p->fmt->duration,(long long)end*1000);
+    CHECK(tag && !strcmp(tag->value,expected));
+    CHECK(!av_cmp_q(st->avg_frame_rate,((AVRational){num,den})));
+    CHECK(p->fmt->duration == end*1000);
+    receipt->end_ms = end;
+    // Preserve the old digest as a component, never as a clock credential.
+    uint8_t tags[] = {rgb,v->color_range,v->color_space,v->color_primaries,v->color_trc,
+                      v->chroma_location};
+    OK(av_sha_init(s->tight,256));
+    av_sha_update(s->tight,tags,sizeof(tags));
+    av_sha_update(s->tight,v->extradata,v->extradata_size);
+    av_sha_final(s->tight,receipt->profile);
+    static const uint8_t label[] = "PQ/FFV1/G6/clock-v1";
+    uint8_t fields[16];
+    AV_WB32(fields,num); AV_WB32(fields+4,den); AV_WB32(fields+8,1); AV_WB32(fields+12,1000);
+    OK(av_sha_init(s->tight,256));
+    av_sha_update(s->tight,label,sizeof(label)-1);
+    av_sha_update(s->tight,receipt->profile,32);
+    av_sha_update(s->tight,fields,sizeof(fields));
+    av_sha_final(s->tight,receipt->domain);
+    return 0;
+}
+
+static int rate_packets(Session *s, int n, int num, int den, const uint8_t *truth,
+                        uint8_t *cuts, PQRateSeal *receipt, struct AVSHA *part,
+                        struct AVSHA *packets) {
+    OK(av_sha_init(packets,256));
+    for (int i=0; i<n; ++i) {
+        AVPacket *p = s->pkt;
+        av_packet_unref(p);
+        OK(av_read_frame(s->in.fmt,p));
+        CHECK(!p->stream_index && p->size>0 && !p->side_data_elems);
+        CHECK(p->flags == (i%6 ? 0 : AV_PKT_FLAG_KEY));
+        int64_t lo = rate_ms(i,num,den), hi = rate_ms(i+1,num,den);
+        CHECK(p->pts == lo && p->dts == lo);
+        // Matroska's nominal duration may be used on every packet.
+        // Actual boundaries are PTS through final Segment Duration.
+        CHECK(p->duration >= 1000LL*den/num && p->duration <= (1000LL*den+num-1)/num);
+        if (!i || p->duration < receipt->duration_min) receipt->duration_min = p->duration;
+        if (!i || p->duration > receipt->duration_max) receipt->duration_max = p->duration;
+        receipt->not_adjacent += p->duration != hi-lo;
+        uint8_t fields[16], digest[32];
+        if (!(i%6)) {
+            OK(av_sha_init(part,256));
+            av_sha_update(part,receipt->domain,32);
+            AV_WB32(fields,i); AV_WB32(fields+4,n-i < 6 ? n-i : 6);
+            av_sha_update(part,fields,8);
+        }
+        OK(av_sha_init(s->tight,256));
+        av_sha_update(s->tight,p->data,p->size);
+        av_sha_final(s->tight,digest);
+        av_sha_update(packets,digest,32);
+        AV_WB64(fields,lo); AV_WB64(fields+8,hi);
+        av_sha_update(part,fields,16);
+        av_sha_update(part,digest,32);
+        av_sha_update(part,truth+(size_t)i*32,32);
+        int rc = prove(s,truth+(size_t)i*32);
+        if (rc) return rc;
+        if (i%6 == 5 || i+1 == n) av_sha_final(part,cuts+(size_t)(i/6)*32);
+    }
+    av_sha_final(packets,receipt->packets);
+    int64_t io[5];
+    int rc = finish(s,receipt->file,io);
+    if (rc) return rc;
+    struct stat info;
+    CHECK(!fstat(s->in.fd,&info) && io[0] == info.st_size);
+    receipt->read_bytes = io[0];
+    return 0;
+}
+
+int pq_rate_check(const char *path, int rgb, int n, int num, int den, const uint8_t *truth,
+                  size_t truth_bytes, uint8_t *cuts, size_t cut_bytes, PQRateSeal *seal) {
+    CHECK(seal);
+    *seal = (PQRateSeal){0};
+    CHECK(path && n>0 && (rgb==0 || rgb==1) && pq_rate_valid(num,den));
+    CHECK(truth && truth_bytes==32ULL*n && cuts && cut_bytes==32ULL*(1+(n-1)/6));
+    PQRateSeal result = {0};
+    Session *s = calloc(1,sizeof(*s));
+    CHECK(s);
+    int rc = rate_open(s,path,rgb,n,num,den,&result);
+    struct AVSHA *part = av_sha_alloc(), *packets = av_sha_alloc();
+    if (!part || !packets) rc = __LINE__;
+    if (!rc) rc = rate_packets(s,n,num,den,truth,cuts,&result,part,packets);
+    int closed = dispose(s);
+    av_free(packets);
+    if (!rc && !closed) {
+        uint8_t count[4];
+        AV_WB32(count,n);
+        av_sha_init(part,256);
+        av_sha_update(part,result.domain,32);
+        av_sha_update(part,count,4);
+        av_sha_update(part,cuts,cut_bytes);
+        av_sha_update(part,result.file,32);
+        av_sha_final(part,result.publication);
+        *seal = result;
+    }
+    av_free(part);
+    return rc ? rc : closed;
+}

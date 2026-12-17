@@ -48,6 +48,9 @@ elif [[ ${1-} == --phase ]]; then
 elif [[ ${1-} == --retire ]]; then
     source=("$p/lag_test.c")
     driver=retire
+elif [[ ${1-} == --rates ]]; then
+    source=("$p/rates.c")
+    driver=rates
 elif [[ ${1-} == --verify ]]; then
     source=("$p/verify.c")
     driver=verify
