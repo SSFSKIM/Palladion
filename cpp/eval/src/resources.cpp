@@ -1,5 +1,6 @@
 #include "palladion/eval/resources.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <string>
@@ -204,6 +205,15 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
           refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
                  " (node " + std::to_string(i) + "): " + why);
       if (const auto* c = path->source_as_SampledCurve()) check(c->data(), "sampled function", sampled_function_problem);
+      if (const auto* c = path->source_as_PathChoice(); c && c->alternates()) {  // a redraw slot's (C3's redraw floor)
+        std::vector<std::uint32_t> seen;  // a pool names one resource many times: each checked once
+        for (const S::PathAlt* a : *c->alternates()) {
+          const std::uint32_t r = a->data().index();
+          if (std::find(seen.begin(), seen.end(), r) != seen.end()) continue;
+          seen.push_back(r);
+          check(&a->data(), "alternate path", path_data_problem);
+        }
+      }
     } else if (const S::Surface* s = n.kind_as_Surface()) {
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
     }

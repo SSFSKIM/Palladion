@@ -30,6 +30,7 @@
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
+#include "palladion/eval/path_place.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
@@ -116,12 +117,16 @@ struct ClipEval {
   /// wherever the frame lies in the clip: what the static path (K1.e, static_path.cpp)
   /// asks of a running clip, and no more. A ProgressClip that reads neither time, its
   /// progress nor its elapsed time (progress_clip_varies): it is constant. A StepClip of a
-  /// discrete property (C3 AD13): it changes at every frame's start and nowhere else, and so
+  /// discrete property (C3 AD13) or a held one (`copies`): it changes at every frame's start and nowhere else, and so
   /// holds only because shutter steps start at the frame's start (step_times; the preparer
   /// says so where it sets this). Every other running clip varies: a Tween, an ExprClip, a
   /// Spring's bake, a warp, a StepClip of any other property (mixed as a tween between its
   /// samples).
   bool holds = false;
+  /// A StepClip that copies sample i over all of frame i, never mixing it with sample i + 1
+  /// (bake.h step_copies): its sample_mode is Hold (the redraw floor's item 11), or its property
+  /// is discrete. The clip's hold fact; such a clip `holds`.
+  bool copies = false;
 };
 
 inline bool Activation::leaves_out(const ClipEval& c) const {
@@ -250,32 +255,57 @@ struct NodePrep {
   MorphPrep morph_prep;
   bool glyph = false;
   std::vector<GlyphPrep> glyph_prep;  // per choice: [0] its own item, [k] alternates[k - 1]'s
-  /// A Glyph that chooses (C3 AD9): one with alternates, or whose Choice is set or tracked. Its
-  /// item at an instant is its Choice's (chosen()), each with what `geometry`, `local_bounds`,
-  /// `path_data` and `ops_source` hold for a glyph that does not choose, which hold choice 0's.
+  /// A node that chooses by its Choice: a Glyph that chooses (C3 AD9), one with alternates or whose
+  /// Choice is set or tracked, or a redraw slot (`slot`). Its item at an instant is its Choice's
+  /// (chosen()), each with what `geometry`, `local_bounds`, `path_data` and `ops_source` hold for a
+  /// glyph that does not choose, which hold choice 0's.
   bool chooses = false;
-  struct GlyphItem {
-    ir::Hash hash;  // its outline's
+  /// A redraw slot (C3's redraw floor; package.fbs PathChoice): a Path2D whose Choice k, 1 <= k <= n,
+  /// draws alternates[k - 1], choice_items[k - 1], placed (path_place.h); any other value is the empty
+  /// choice. Its own `geometry` is a PathResource with no hash and its `local_bounds` empty: each
+  /// instant takes its item's (run_geometry).
+  bool slot = false;
+  /// An entry's placed geometry and local bounds, made once, at its first use (entry()).
+  struct Entry {
+    std::once_flag once;
+    std::shared_ptr<const EvaluatedPath> placed;  // null where the place is the identity
     Bounds local_bounds;
+  };
+  struct ChoiceItem {
+    ir::Hash hash;  // its outline's; a slot's alternate's PathData's
+    Bounds local_bounds;  // a glyph's (a slot's are its entry's)
     const S::PathData* path_data = nullptr;
     std::shared_ptr<const EvaluatedPath> ops_source;  // with `ops` on the resource
+    // A slot's: its place, and whether that is the identity (path_place.h identity_place).
+    Place place{};
+    bool identity = true;
   };
-  std::vector<GlyphItem> choice_items;  // per choice, for a glyph that chooses
+  std::vector<ChoiceItem> choice_items;  // per choice, for a glyph that chooses; per alternate, for a slot
+  /// A slot's entries, parallel to `choice_items` (shared: NodePrep moves, the flags do not).
+  std::shared_ptr<Entry[]> entries;
+  /// Slot item k's entry, made on first use: its placed path (none at the identity place, drawn
+  /// as its resource) and its local bounds, the PathData's or the placed path's, as a PathResource
+  /// node's and an evaluated path's are taken.
+  const Entry& entry(std::uint32_t k) const;
 
   /// A Glyph's number of choices, and choice k's item (`glyph_prep`'s layout behind these two).
   std::size_t glyph_choices() const { return glyph_prep.size(); }
   const GlyphPrep& glyph_item(std::uint32_t k) const { return glyph_prep[k]; }
-  /// The choice drawn at an instant whose evaluated node is `n`: k, or nothing at the empty
-  /// choice (glyph_nodes.h glyph_choice); 0 for a node that does not choose.
+  /// The item drawn at an instant whose evaluated node is `n`, an index into `choice_items`, or
+  /// nothing at the empty choice: a glyph's choice k (glyph_nodes.h glyph_choice), a slot's k - 1
+  /// for its Choice k (slot_choice); 0 for a node that does not choose.
   std::optional<std::uint32_t> chosen(const EvaluatedNode& n) const {
     if (!chooses) return 0;
+    if (slot) return slot_choice(n[S::PropertyId::Choice][0], choice_items.size());
     return glyph_choice(n[S::PropertyId::Choice][0], glyph_choices());
   }
-  /// The points a box read or a capture takes of its path resource at that instant.
+  /// The points a box read or a capture takes of its path resource at that instant: none at the
+  /// empty choice, nor for a slot's entry that is placed (its geometry is the placed path).
   const S::PathData* path_data_at(const EvaluatedNode& n) const {
     if (!chooses) return path_data;
     const auto k = chosen(n);
-    return k ? choice_items[*k].path_data : nullptr;
+    if (!k || (slot && !choice_items[*k].identity)) return nullptr;
+    return choice_items[*k].path_data;
   }
   /// The resource's points its path operations cut at that instant (`ops_source`).
   const std::shared_ptr<const EvaluatedPath>& ops_source_at(const EvaluatedNode& n) const {

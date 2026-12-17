@@ -5,6 +5,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -13,6 +15,7 @@
 
 #include <flatbuffers/reflection.h>
 
+#include "palladion/eval/properties.h"
 #include "palladion/eval/validate.h"
 #include "palladion/ir/schema.h"
 
@@ -1412,46 +1415,190 @@ TEST(StepClip, AStepDefinesNPlusThreeParameters) {
   }
 }
 
-// ------------------------------------------------- C3's redraw floor: refused until it is evaluated
+// ------------------------------------------------- C3's redraw floor (package.fbs PathChoice, SampleMode)
 
-/// A redraw slot's geometry (package.fbs PathChoice) of one alternate, resource 0 placed by the identity.
-S::PathChoiceT path_choice() {
-  const double identity[6] = {1, 0, 0, 1, 0, 0};
+/// A redraw slot's geometry (package.fbs PathChoice) of `n` alternates, each resource 0 placed by `place`.
+S::PathChoiceT path_choice(std::uint32_t n = 1, std::array<double, 6> place = {1, 0, 0, 1, 0, 0}) {
   S::PathChoiceT choice;
-  choice.alternates.emplace_back(S::ResourceRef(0), S::Affine2d(flatbuffers::span<const double, 6>(identity)));
+  for (std::uint32_t k = 0; k < n; ++k)
+    choice.alternates.emplace_back(S::ResourceRef(0), S::Affine2d(flatbuffers::span<const double, 6>(place)));
   return choice;
 }
 
-TEST(RedrawFloor, APathChoiceSourceIsRefusedByName) {
-  Pkg p;
-  p.node(group(), 1);
-  add_path(p, 7, [](S::Path2DT& x) { x.source.Set(path_choice()); });
-  const ir::Diagnostics d = p.validate();
-  ASSERT_EQ(d.items().size(), 1u) << all(d);
-  const ir::Diagnostic& x = d.items()[0];
-  EXPECT_EQ(std::string_view(x.code->code), "SCHEMA_MEMBER_UNIMPLEMENTED");
-  EXPECT_EQ(x.message, "N (node 1): a redraw slot (PathChoice) is not evaluated yet");
-  EXPECT_EQ(x.node_id, 0x1007u);
-  EXPECT_EQ(x.line, 7u);
+/// StepPkg with node 1 a redraw slot of three alternates (line 4): a StepClip on its Choice is p.step(Choice, ...).
+struct SlotPkg : StepPkg {
+  explicit SlotPkg(std::function<void(S::Path2DT&)> style = {}) {
+    S::Path2DT path;
+    path.source.Set(path_choice(3));
+    if (style) style(path);
+    pkg->composition->nodes[1]->kind.Set(std::move(path));
+  }
+  S::ClipT& clip(std::uint32_t t = 0) { return *pkg->composition->tracks[t]->clips[0]; }
+};
+
+TEST(RedrawFloor, ASlotWithAChoiceStepValidates) {
+  // Its Choice set (0 to 3) and stepped, read by another node, a StepClip held or mixed: nothing to refuse.
+  for (const S::SampleMode mode : {S::SampleMode::Mix, S::SampleMode::Hold})
+    for (const double base : {0.0, 1.0, 3.0}) {
+      SlotPkg p;
+      p.base_of(1, S::PropertyId::Choice, p.b.constant(base));
+      p.step(S::PropertyId::Choice, {p.b.param(1) + 1.0});
+      p.clip().content.AsStepClip()->sample_mode = mode;
+      p.base_of(2, S::PropertyId::Opacity, p.read(1, S::PropertyId::Choice));
+      const ir::Diagnostics d = p.validate();
+      EXPECT_TRUE(d.items().empty()) << all(d);
+    }
+  // With no Choice at all (the empty choice throughout), and with no alternates.
+  SlotPkg p;
+  EXPECT_TRUE(p.validate().items().empty());
+  SlotPkg none([](S::Path2DT& x) { x.source.Set(path_choice(0)); });
+  EXPECT_TRUE(none.validate().items().empty());
+  // A held StepClip on any other property validates too.
+  StepPkg q;
+  q.step(S::PropertyId::Opacity, {q.b.param(1) + q.b.param(3)});
+  q.pkg->composition->tracks[0]->clips[0]->content.AsStepClip()->sample_mode = S::SampleMode::Hold;
+  EXPECT_TRUE(q.validate().items().empty()) << all(q.validate());
 }
 
-TEST(RedrawFloor, AHeldStepClipIsRefusedByNameAndAMixedOneValidates) {
-  for (const S::SampleMode mode : {S::SampleMode::Mix, S::SampleMode::Hold}) {
-    StepPkg p;
-    p.step(S::PropertyId::Opacity, {p.b.param(1) + p.b.param(3)});
-    p.pkg->composition->tracks[0]->clips[0]->content.AsStepClip()->sample_mode = mode;
-    const ir::Diagnostics d = p.validate();
-    if (mode == S::SampleMode::Mix) {
-      EXPECT_TRUE(d.items().empty()) << all(d);
-      continue;
-    }
-    ASSERT_EQ(d.items().size(), 1u) << all(d);
-    const ir::Diagnostic& x = d.items()[0];
-    EXPECT_EQ(std::string_view(x.code->code), "SCHEMA_MEMBER_UNIMPLEMENTED");
-    EXPECT_EQ(x.message, "Composition.tracks[0].clips[0]: a held StepClip (sample_mode Hold) is not evaluated yet");
-    EXPECT_EQ(x.node_id, 0x1004u);
-    EXPECT_EQ(x.line, 9u);  // the clip's provenance
+/// The one PACKAGE_INVALID `d` holds, its message.
+std::string refusal(const ir::Diagnostics& d) {
+  EXPECT_EQ(d.items().size(), 1u) << all(d);
+  if (d.items().empty()) return {};
+  EXPECT_EQ(std::string_view(d.items()[0].code->code), "PACKAGE_INVALID");
+  EXPECT_EQ(d.items()[0].node_id, 0x1004u);  // the slot
+  return d.items()[0].message;
+}
+
+TEST(RedrawFloor, APathOperationOrAWarpOnASlotIsRefused) {
+  constexpr const char* kSlot = "N (node 1): a redraw slot's Path2D takes no path operation or warp: ";
+  {
+    SlotPkg p([](S::Path2DT& x) { x.dash = std::make_unique<S::DashT>(); });
+    EXPECT_EQ(refusal(p.validate()), std::string(kSlot) + "it has a dash (C3's redraw floor)");
   }
+  {
+    SlotPkg p([](S::Path2DT& x) { x.trim_mode = S::TrimMode::Length; });
+    EXPECT_EQ(refusal(p.validate()), std::string(kSlot) + "its trim_mode is Length, not Proportion (C3's redraw floor)");
+  }
+  {  // a trim base off its default; at its default it states nothing
+    SlotPkg p;
+    p.base_of(1, S::PropertyId::TrimStart, p.b.constant(0.0));
+    p.base_of(1, S::PropertyId::TrimEnd, p.b.constant(1.0));
+    EXPECT_TRUE(p.validate().items().empty()) << all(p.validate());
+    SlotPkg q;
+    q.base_of(1, S::PropertyId::TrimEnd, q.b.constant(0.5));
+    EXPECT_EQ(refusal(q.validate()), std::string(kSlot) + "it sets trim_end (its base is not 1) (C3's redraw floor)");
+  }
+  for (const S::PropertyId id : {S::PropertyId::TrimStart, S::PropertyId::TrimEnd, S::PropertyId::DashOffset}) {
+    SlotPkg p;
+    p.step(id, {p.b.param(1)});
+    const ir::Diagnostics d = p.validate();
+    EXPECT_NE(all(d).find(std::string("PACKAGE_INVALID: ") + kSlot + "Composition.tracks[0] animates its " +
+                          property_info(id)->name + " (C3's redraw floor)"),
+              std::string::npos)
+        << all(d);
+  }
+  {  // a warp
+    SlotPkg p;
+    auto track = std::make_unique<S::TrackT>();
+    track->node = 1;
+    track->property = S::PropertyId::Geometry;
+    auto clip = std::make_unique<S::ClipT>();
+    S::WarpClipT w;
+    w.map = std::make_unique<S::ExprRefT>();
+    w.map->outputs = {p.b.param(1).id, p.b.param(2).id};
+    clip->content.Set(std::move(w));
+    track->clips.push_back(std::move(clip));
+    p.pkg->composition->tracks.push_back(std::move(track));
+    const ir::Diagnostics d = p.validate();
+    EXPECT_NE(all(d).find(std::string(kSlot) + "Composition.tracks[0] animates its geometry (C3's redraw floor)"),
+              std::string::npos)
+        << all(d);
+  }
+}
+
+TEST(RedrawFloor, APlaceThatIsNotFiniteIsRefused) {
+  for (const double v : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+    SlotPkg p([&](S::Path2DT& x) { x.source.Set(path_choice(2, {1, 0, 0, 1, v, 0})); });
+    const ir::Diagnostics d = p.validate();
+    ASSERT_EQ(d.items().size(), 2u) << all(d);  // one per alternate
+    EXPECT_EQ(d.items()[1].message, "N (node 1): a redraw slot's alternates[1].place holds " +
+                                        std::string(std::isnan(v) ? "nan" : "inf") +
+                                        " (term 4), not finite: a placement is finite (C3's redraw floor)");
+  }
+}
+
+TEST(RedrawFloor, AMorphOfASlotIsRefused) {
+  for (const bool target : {false, true}) {
+    SlotPkg p;
+    S::MorphT m;
+    m.source = target ? 2 : 1;
+    m.target = target ? 1 : 2;
+    S::Path2DT path;
+    path.source.Set(std::move(m));
+    S::NodeKindUnion k;
+    k.Set(std::move(path));
+    p.node(std::move(k), 8);
+    const ir::Diagnostics d = p.validate();
+    const std::string want = std::string("N (node 3): its morph's ") + (target ? "target" : "source") +
+                             " N (node 1) is a redraw slot, whose points are the alternate its Choice selects at each "
+                             "instant, not a shape a morph can take (C3's redraw floor)";
+    EXPECT_NE(all(d).find("PACKAGE_INVALID: " + want), std::string::npos) << all(d);
+  }
+}
+
+TEST(RedrawFloor, AChoiceClipThatIsNotAStepClipIsRefused) {
+  SlotPkg p;
+  auto track = std::make_unique<S::TrackT>();
+  track->node = 1;
+  track->property = S::PropertyId::Choice;
+  auto clip = std::make_unique<S::ClipT>();
+  S::TweenT tw;
+  tw.from = constant(1);
+  tw.to = constant(2);
+  clip->content.Set(std::move(tw));
+  track->clips.push_back(std::move(clip));
+  p.pkg->composition->tracks.push_back(std::move(track));
+  EXPECT_EQ(refusal(p.validate()), "N (node 1): a redraw slot's Choice takes StepClips only: "
+                                   "Composition.tracks[0].clips[0] is a Tween (C3's redraw floor)");
+}
+
+TEST(RedrawFloor, AChoiceBaseThatIsNotAnIntegerFromZeroToTheAlternatesIsRefused) {
+  const std::string tail = ": it is an integer from 0 (none) to 3, the number of its alternates; a StepClip selects "
+                           "one per frame (C3's redraw floor)";
+  for (const double v : {0.5, 4.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
+    SlotPkg p;
+    p.base_of(1, S::PropertyId::Choice, p.b.constant(v));
+    EXPECT_EQ(refusal(p.validate()),
+              "N (node 1): a redraw slot's Choice base is " + (std::isnan(v) ? std::string("nan") : [&] {
+                char out[32];
+                return std::string(out, std::to_chars(out, out + sizeof out, v).ptr);
+              }()) + ", which selects no alternate" + tail);
+  }
+  {  // a constant expression is evaluated
+    SlotPkg p;
+    p.base_of(1, S::PropertyId::Choice, p.b.constant(1.0) + 1.0);
+    EXPECT_TRUE(p.validate().items().empty()) << all(p.validate());
+  }
+  {  // one that varies is not a constant (fails closed)
+    SlotPkg p;
+    p.base_of(1, S::PropertyId::Choice, floor(p.b.time()));
+    EXPECT_EQ(refusal(p.validate()), "N (node 1): a redraw slot's Choice base is not a constant validation evaluates" + tail);
+  }
+}
+
+TEST(RedrawFloor, ChoiceIsRefusedOnEveryOtherNodeThatIsNotAGlyph) {
+  // On a Path2D of another source, set or read: refused as before, the slot named as the other node it may sit on.
+  Pkg p;
+  p.node(group(), 1);
+  add_path(p, 7, [](S::Path2DT&) {});
+  p.pkg->composition->nodes[1]->properties.push_back(std::make_unique<S::PropertyT>());
+  p.pkg->composition->nodes[1]->properties.back()->id = S::PropertyId::Choice;
+  p.pkg->composition->nodes[1]->properties.back()->value = constant(0);
+  const ir::Diagnostics d = p.validate();
+  EXPECT_NE(all(d).find("node 1 (Path2D): choice selects the item a Glyph draws; this node is not a Glyph or a redraw "
+                        "slot (a PathChoice Path2D) (C3 AD9)"),
+            std::string::npos)
+      << all(d);
 }
 
 TEST(RedrawFloor, ASampleModeTheSchemaDoesNotDeclareIsInvalid) {

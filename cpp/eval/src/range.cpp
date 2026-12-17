@@ -931,8 +931,8 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
                          "a StepTrail's polyline is the trail stage's output, which runs after layout");
         case S::PathSource::PathChoice:  // C3's redraw floor (package.fbs PathChoice)
           return refused(ir::code("LAYOUT_UNSUPPORTED"),
-                         "a redraw slot (PathChoice) draws the alternate its Choice selects at each instant, "
-                         "which layout does not enclose yet");
+                         "a redraw slot (PathChoice) draws the alternate its Choice selects at each instant, a "
+                         "StepClip's sample, which the bake stage makes after layout; its points are not enclosed");
         case S::PathSource::NONE:
           return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
       }

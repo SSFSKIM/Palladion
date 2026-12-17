@@ -324,13 +324,19 @@ bool check_stroke_styles(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+/// Whether `n` is a redraw slot (C3's redraw floor; package.fbs PathChoice): a Path2D whose source is a PathChoice.
+bool is_slot(const schema::Node& n) {
+  const schema::Path2D* p = n.kind_as_Path2D();
+  return p && p->source_type() == schema::PathSource::PathChoice;
+}
+
 /// Whether property `id` is one valid on some node kinds only, and `n` is of none of them.
 bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
   const schema::NodeKind kind = n.kind_type();
   switch (id) {
     case schema::PropertyId::TrimStart:
     case schema::PropertyId::TrimEnd: return kind != schema::NodeKind::Path2D && kind != schema::NodeKind::Glyph;
-    case schema::PropertyId::Choice: return kind != schema::NodeKind::Glyph;
+    case schema::PropertyId::Choice: return kind != schema::NodeKind::Glyph && !is_slot(n);  // C3 AD9; a redraw slot
     default: return false;
   }
 }
@@ -372,7 +378,8 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                              (choice ? " selects the item a Glyph draws" : " is a path's visible range, a Path2D's or a Glyph's");
     const bool typeset = kind == schema::NodeKind::Text || kind == schema::NodeKind::Equation;
     const char* hint = typeset ? (choice ? "; set it on its Glyph nodes" : "; trim the glyphs (its Glyph nodes)")
-                               : (choice ? "; this node is not a Glyph" : "; this node has no path");
+                               : (choice ? "; this node is not a Glyph or a redraw slot (a PathChoice Path2D)"
+                                         : "; this node has no path");
     refuse(i, what, hint, choice ? " (C3 AD9)" : " (C3 AD8)");
   }
   // A read of a Choice: the node read is a Glyph (read entries are in range: checked before).
@@ -383,7 +390,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(e.node(),
              "Composition.reads[" + std::to_string(r) + "] reads choice of node " + std::to_string(e.node()) + " (" +
                  kind_name(e.node()) + "), which selects the item a Glyph draws",
-             "; this node is not a Glyph", " (C3 AD9)");
+             "; this node is not a Glyph or a redraw slot (a PathChoice Path2D)", " (C3 AD9)");
     }
   return ok;
 }
@@ -427,42 +434,180 @@ std::string node_named(const schema::Composition& comp, std::uint32_t i) {
   return s + " (node " + std::to_string(i) + ")";
 }
 
-/// The redraw floor's members (C3; package.fbs PathChoice, SampleMode), refused by name until their
-/// evaluation lands, so no package is drawn half-understood: a Path2D whose source is a PathChoice (a
-/// redraw slot) and a StepClip held (sample_mode Hold) are SCHEMA_MEMBER_UNIMPLEMENTED, a sample_mode
-/// SampleMode does not declare is PACKAGE_INVALID (the container's load refuses it first).
-bool refuse_redraw_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+/// A redraw slot's alternates' count.
+std::uint32_t slot_alternates(const schema::Node& n) {
+  const auto* alts = n.kind_as_Path2D()->source_as_PathChoice()->alternates();
+  return alts ? alts->size() : 0;
+}
+
+/// Whether `v` is an integer k with 0 <= k <= n: a value a slot's Choice may hold (0 the empty choice).
+bool slot_value(double v, std::uint32_t n) { return std::isfinite(v) && v >= 0 && v <= double(n) && v == std::floor(v); }
+
+std::string shortest(double v);
+
+/// What package.fbs PathChoice refuses (C3's redraw floor), PACKAGE_INVALID naming the slot: an alternate
+/// whose PathData has no points; a value that is not finite in an alternate's place or points; on the
+/// Path2D a dash, a trim_mode other than Proportion, a TrimStart or TrimEnd base off its default (0, 1),
+/// or a TrimStart, TrimEnd, DashOffset or Geometry track with a clip (a path operation or a warp on a
+/// slot); a Morph whose source or target is a slot; on a slot's Choice a clip that is not a StepClip, and
+/// a StepClip sample (its BakedTrackData values, Baked.tracks) that is not an integer from 0 to the
+/// number of alternates. The checks of points and samples read the package's resources, where they are
+/// given (validate_expressions at build and at load); check_choices checks the Choice's base. And a
+/// StepClip whose sample_mode SampleMode does not declare (the container's load refuses it first).
+bool check_redraw_slots(const schema::ScenePackage& pkg, ir::Diagnostics& d, const PackageResources* resources) {
   bool ok = true;
-  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
-    if (p.source_type() != schema::PathSource::PathChoice) return;
-    ir::Diagnostic& x = d.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
-                              node_named(*pkg.composition(), i) + ": a redraw slot (PathChoice) is not evaluated yet");
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  if (nodes == nullptr) return true;
+  const std::uint32_t count = nodes->size();
+  auto refuse = [&](std::uint32_t node, const std::string& why, const flatbuffers::Table* provenance = nullptr) {
+    ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"), why);
     Context ctx;
-    ctx.node = i;
+    ctx.node = node;
+    ctx.provenance = provenance;
     locate(x, pkg, ctx);
     ok = false;
-  });
-  const auto* tracks = pkg.composition() ? pkg.composition()->tracks() : nullptr;
+  };
+  constexpr const char* kFloor = " (C3's redraw floor)";
+  std::vector<char> slot(count, 0);
+  bool any = false;
+  for (std::uint32_t i = 0; i < count; ++i) any = (slot[i] = is_slot(*nodes->Get(i))) || any;
+
+  // A StepClip's sample_mode, on any node.
+  const auto* tracks = comp->tracks();
   for (std::uint32_t t = 0; tracks && t < tracks->size(); ++t) {
     const schema::Track& tr = *tracks->Get(t);
     for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
       const schema::Clip& clip = *tr.clips()->Get(c);
       const schema::StepClip* step = clip.content_as_StepClip();
-      if (step == nullptr || step->sample_mode() == schema::SampleMode::Mix) continue;
-      const std::string at = "Composition.tracks[" + std::to_string(t) + "].clips[" + std::to_string(c) + "]: ";
-      const bool hold = step->sample_mode() == schema::SampleMode::Hold;
-      ir::Diagnostic& x =
-          hold ? d.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
-                       at + "a held StepClip (sample_mode Hold) is not evaluated yet")
-               : d.add(ir::code("PACKAGE_INVALID"), at + "a StepClip's sample_mode is " +
-                                                        std::to_string(unsigned(step->sample_mode())) +
-                                                        ", not a member of SampleMode");
-      Context ctx;
-      ctx.node = tr.node();
-      ctx.provenance = reinterpret_cast<const flatbuffers::Table*>(clip.provenance());
-      locate(x, pkg, ctx);
-      ok = false;
+      if (step == nullptr || step->sample_mode() == schema::SampleMode::Mix ||
+          step->sample_mode() == schema::SampleMode::Hold)
+        continue;
+      refuse(tr.node(),
+             "Composition.tracks[" + std::to_string(t) + "].clips[" + std::to_string(c) + "]: a StepClip's sample_mode is " +
+                 std::to_string(unsigned(step->sample_mode())) + ", not a member of SampleMode",
+             reinterpret_cast<const flatbuffers::Table*>(clip.provenance()));
     }
+  }
+  if (!any) return ok;
+
+  // Each slot's own members: its alternates, its stroke's path operations.
+  std::vector<std::uint32_t> checked_resource;  // resources whose points were checked (a pool names one many times)
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (!slot[i]) continue;
+    const schema::Node& n = *nodes->Get(i);
+    const schema::Path2D& path = *n.kind_as_Path2D();
+    const std::string name = node_named(*comp, i) + ": a redraw slot's ";
+    const auto* alts = path.source_as_PathChoice()->alternates();
+    for (std::uint32_t k = 0; alts && k < alts->size(); ++k) {
+      const schema::PathAlt& alt = *alts->Get(k);
+      const std::string at = "alternates[" + std::to_string(k) + "]";
+      for (std::uint32_t j = 0; j < 6; ++j)
+        if (const double v = alt.place().m()->Get(j); !std::isfinite(v)) {
+          refuse(i, name + at + ".place holds " + shortest(v) + " (term " + std::to_string(j) +
+                        "), not finite: a placement is finite" + kFloor);
+          break;
+        }
+      if (resources == nullptr) continue;
+      const std::uint32_t r = alt.data().index();
+      if (r >= resources->count) continue;  // check_geometry_resources and the loader name it
+      const auto bytes = resources->bytes(r);
+      flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+      if (!verifier.VerifyBuffer<schema::PathData>(nullptr)) continue;  // likewise
+      const auto* pts = flatbuffers::GetRoot<schema::PathData>(bytes.data())->points();
+      if (pts == nullptr || pts->size() == 0) {
+        refuse(i, name + at + " has no points (resource " + std::to_string(r) +
+                      "): a member with no points selects no alternate, Choice 0" + kFloor);
+        continue;
+      }
+      if (std::binary_search(checked_resource.begin(), checked_resource.end(), r)) continue;
+      checked_resource.insert(std::upper_bound(checked_resource.begin(), checked_resource.end(), r), r);
+      for (std::uint32_t j = 0; j < pts->size(); ++j)
+        if (const double v = pts->Get(j); !std::isfinite(v)) {
+          refuse(i, name + at + " holds a point that is not finite (resource " + std::to_string(r) + ", points[" +
+                        std::to_string(j) + "] is " + shortest(v) + ")" + kFloor);
+          break;
+        }
+    }
+    const char* op = " takes no path operation or warp: ";
+    if (path.dash()) refuse(i, name + "Path2D" + op + "it has a dash" + kFloor);
+    if (path.trim_mode() != schema::TrimMode::Proportion)
+      refuse(i, name + "Path2D" + op + "its trim_mode is " + std::string(schema::EnumNameTrimMode(path.trim_mode())) +
+                    ", not Proportion" + kFloor);
+    if (const auto* props = n.properties())
+      for (const schema::Property* p : *props) {
+        if (p->id() != schema::PropertyId::TrimStart && p->id() != schema::PropertyId::TrimEnd) continue;
+        const double unset = p->id() == schema::PropertyId::TrimStart ? 0.0 : 1.0;
+        const schema::Constant* c = p->value_as_Constant();
+        if (c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == unset) continue;
+        refuse(i, name + "Path2D" + op + "it sets " + std::string(property_info(p->id())->name) + " (its base is not " +
+                      shortest(unset) + ")" + kFloor);
+      }
+  }
+  // Their tracks: no path operation or warp; on Choice, StepClips only.
+  for (std::uint32_t t = 0; tracks && t < tracks->size(); ++t) {
+    const schema::Track& tr = *tracks->Get(t);
+    if (tr.node() >= count || !slot[tr.node()] || !tr.clips() || tr.clips()->size() == 0) continue;
+    const std::string name = node_named(*comp, tr.node()) + ": a redraw slot's ";
+    const std::string at = "Composition.tracks[" + std::to_string(t) + "]";
+    switch (tr.property()) {
+      case schema::PropertyId::TrimStart:
+      case schema::PropertyId::TrimEnd:
+      case schema::PropertyId::DashOffset:
+      case schema::PropertyId::Geometry:
+        refuse(tr.node(), name + "Path2D takes no path operation or warp: " + at + " animates its " +
+                              std::string(property_info(tr.property())->name) + kFloor);
+        break;
+      case schema::PropertyId::Choice:
+        for (std::uint32_t c = 0; c < tr.clips()->size(); ++c) {
+          const schema::Clip& clip = *tr.clips()->Get(c);
+          if (clip.content_type() == schema::ClipContent::StepClip) continue;
+          refuse(tr.node(),
+                 name + "Choice takes StepClips only: " + at + ".clips[" + std::to_string(c) + "] is a " +
+                     std::string(schema::EnumNameClipContent(clip.content_type())) + kFloor,
+                 reinterpret_cast<const flatbuffers::Table*>(clip.provenance()));
+        }
+        break;
+      default: break;
+    }
+  }
+  // A Morph's endpoints.
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Path2D* path = nodes->Get(i)->kind_as_Path2D();
+    const schema::Morph* m = path ? path->source_as_Morph() : nullptr;
+    if (m == nullptr) continue;
+    const std::pair<const char*, std::uint32_t> ends[2] = {{"source", m->source()}, {"target", m->target()}};
+    for (const auto& [role, end] : ends)
+      if (end < count && slot[end])
+        refuse(i, node_named(*comp, i) + ": its morph's " + role + " " + node_named(*comp, end) +
+                      " is a redraw slot, whose points are the alternate its Choice selects at each instant, not a "
+                      "shape a morph can take" + kFloor);
+  }
+  // A slot's Choice samples (Baked.tracks), where the package carries them.
+  const auto* rows = resources && pkg.baked() ? pkg.baked()->tracks() : nullptr;
+  for (std::uint32_t k = 0; rows && k < rows->size(); ++k) {
+    const schema::BakedTrack& row = *rows->Get(k);
+    if (!tracks || row.track() >= tracks->size() || !row.data()) continue;  // the loader names it
+    const schema::Track& tr = *tracks->Get(row.track());
+    if (tr.property() != schema::PropertyId::Choice || tr.node() >= count || !slot[tr.node()]) continue;
+    if (!tr.clips() || row.clip() >= tr.clips()->size()) continue;
+    const schema::Clip& clip = *tr.clips()->Get(row.clip());
+    if (clip.content_type() != schema::ClipContent::StepClip || row.data()->index() >= resources->count) continue;
+    const auto bytes = resources->bytes(row.data()->index());
+    flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+    if (!verifier.VerifyBuffer<schema::BakedTrackData>(nullptr)) continue;  // the loader names it
+    const auto* values = flatbuffers::GetRoot<schema::BakedTrackData>(bytes.data())->values();
+    const std::uint32_t n = slot_alternates(*nodes->Get(tr.node()));
+    for (std::uint32_t j = 0; values && j < values->size(); ++j)
+      if (const double v = values->Get(j); !slot_value(v, n)) {
+        refuse(tr.node(),
+               node_named(*comp, tr.node()) + ": Composition.tracks[" + std::to_string(row.track()) + "].clips[" +
+                   std::to_string(row.clip()) + "]'s sample " + std::to_string(j) + " is " + shortest(v) +
+                   ", which selects no alternate: a redraw slot's Choice sample is an integer from 0 (none) to " +
+                   std::to_string(n) + ", the number of its alternates" + kFloor,
+               reinterpret_cast<const flatbuffers::Table*>(clip.provenance()));
+        break;
+      }
   }
   return ok;
 }
@@ -1576,7 +1721,8 @@ bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::spa
   for (std::uint32_t i = 0; i < nodes->size(); ++i) {
     const schema::Node& n = *nodes->Get(i);
     const schema::Glyph* g = n.kind_as_Glyph();
-    if (g == nullptr) continue;
+    const bool slot = is_slot(n);
+    if (g == nullptr && !slot) continue;
     const schema::Property* base = nullptr;
     if (const auto* props = n.properties())
       for (const schema::Property* p : *props)
@@ -1595,6 +1741,31 @@ bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::spa
     }
     Context ctx;
     ctx.node = i;
+    if (slot) {
+      // A redraw slot's base (C3's redraw floor; package.fbs PathChoice): an integer from 0 (none) to the
+      // number of its alternates, a constant validation evaluates; refused otherwise (fails closed).
+      const std::uint32_t alternates = slot_alternates(n);
+      std::optional<double> v = base ? std::nullopt : std::optional<double>(0.0);
+      if (const schema::Constant* c = base ? base->value_as_Constant() : nullptr; c && c->values()) {
+        if (c->values()->size() == 1) v = c->values()->Get(0);
+      } else if (base && outputs.size() == 1 && valid && !inputs && !(outputs[0] < facts.size() && facts[outputs[0]].has_time)) {
+        if (!constants) {
+          if (resources) bound = package_graph(pkg, *resources);
+          constants.emplace(pkg, resources ? bound : graph);
+        }
+        if (auto x = constants->value(outputs)) v = (*x)[0];
+      }
+      if (v && slot_value(*v, alternates)) continue;
+      const std::string what = v ? "is " + shortest(*v) + ", which selects no alternate"
+                                 : std::string("is not a constant validation evaluates");
+      locate(d.add(ir::code("PACKAGE_INVALID"),
+                   node_named(*comp, i) + ": a redraw slot's Choice base " + what +
+                       ": it is an integer from 0 (none) to " + std::to_string(alternates) +
+                       ", the number of its alternates; a StepClip selects one per frame (C3's redraw floor)"),
+             pkg, ctx);
+      ok = false;
+      continue;
+    }
     auto invalid = [&](const std::string& why) {
       locate(d.add(ir::code("PACKAGE_INVALID"), "node " + std::to_string(i) + " (Glyph): " + why + " (C3 AD9)"), pkg,
              ctx);
@@ -1701,7 +1872,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
   members = check_glyph_nodes(pkg, diagnostics) && members;
-  members = refuse_redraw_members(pkg, diagnostics) && members;  // C3's redraw floor, until it is evaluated
+  members = check_redraw_slots(pkg, diagnostics, resources) && members;  // C3's redraw floor (package.fbs PathChoice)
   if (!members) return false;
   // V8's (C3 Z6). Malformed, the package stops here, so every value the walk below reaches in a pose's set is
   // one the set names, and every obstacle avoidance names exists.

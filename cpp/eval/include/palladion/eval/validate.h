@@ -54,7 +54,7 @@ namespace palladion::eval {
 /// here (the shape's to refuse).
 enum class ReadRule : std::uint8_t {
   Fine,
-  ChoiceNotGlyph,         // a Choice read of a node that is not a Glyph (C3 AD9)
+  ChoiceNotGlyph,         // a Choice read of a node that is not a Glyph or a redraw slot (C3 AD9)
   BoxHoldsViewGroup,      // a box of a node that holds Composition.view_group: it takes in the camera's content
   UnframedUnderViewGroup,  // a World or box read of the group or under it, in world coordinates
   FramedOutsideViewGroup,  // the same, framed at a node that is neither the group nor under it

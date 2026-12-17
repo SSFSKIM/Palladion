@@ -104,7 +104,7 @@ std::optional<TrailRange> trail_range(const TrailPrep& prep, std::int64_t t) {
     // between frame starts shows the holder's value mixed toward sample k + 1.
     const std::int64_t local = t - c.start, k = local / c.step;
     reached = c.before + std::uint64_t(k);
-    if (local != k * c.step && reached > 0 && c.data) {
+    if (local != k * c.step && reached > 0 && c.data && !c.copies) {
       std::array<double, 4> v{};
       const std::uint32_t dims = std::min<std::uint32_t>(c.data->dims(), 4);
       sample_step(*c.data, prep.property, local, std::span<double>(v.data(), dims));
@@ -219,6 +219,7 @@ std::optional<TrailPrep> prepare_trail(
     x.samples = std::uint64_t(s.end() - s.start());
     x.before = p.total;
     x.data = bake(p.track, c);
+    if (const S::StepClip* step = tr.clips()->Get(c)->content_as_StepClip()) x.copies = step_copies(*step, p.property);
     if (!p.clips.empty() && x.start < p.clips.back().end)
       return refuse("clip " + std::to_string(c) + " of its track (Composition.tracks[" + std::to_string(p.track) +
                     "]) starts at frame " + std::to_string(s.start()) + ", before clip " +
