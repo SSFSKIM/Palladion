@@ -62,6 +62,9 @@ Refused by name (`UpdaterRefused`): an updater reaching what an animation copies
 
 from __future__ import annotations
 
+import functools
+import hashlib
+import types
 import weakref
 from dataclasses import dataclass
 
@@ -388,11 +391,11 @@ class _Trace:
         """The stream as the bytes of its events' places (`Event`), objects by names that survive a
         fresh run of the script (`_labels`: a node by its place in the trees the compile writes, an
         animation by its place in its play, an item by its place among the compile's), else by
-        their first appearance in it: two compiles of one scene that execute the same events on
-        the same objects give the same digest, and one whose updater moved to another object does
+        their first appearance in it, and each call's updater by its definition (`_callback`): two
+        compiles of one scene that execute the same events on the same objects give the same
+        digest, and one whose updater moved to another object, or whose two lambdas swapped, does
         not. The bake's samples carry it, so the compile that plays them can check that it
         executes what the recording executed (`bake._begin`)."""
-        import hashlib
         import struct
 
         seen: dict = {}
@@ -413,8 +416,7 @@ class _Trace:
         h = hashlib.sha256()
         for e in self.events:
             r = e.record
-            call = "" if r is None else (f"{getattr(r.fn, '__qualname__', type(r.fn).__name__)}/{r.occ}/{r.role}/"
-                                         f"{ref(r.handle)}")
+            call = "" if r is None else f"{_callback(r.fn)}/{r.occ}/{r.role}/{ref(r.handle)}"
             h.update((f"{e.serial}|{e.kind}|{e.frame}|{e.at}|{bits(e.item)}|{e.phase}|{e.side}|{ref(e.anim)}|"
                       f"{e.path}|{ref(e.subject)}|{e.j}|{bits(e.alpha)}|{bits(e.dt)}|{e.visit}|{e.count}|{e.maker}|"
                       f"{call}\n").encode())
@@ -434,6 +436,55 @@ class _Trace:
             if i in self.child_frames:
                 return self.child_frames[i]
         return self.total
+
+
+def _callback(fn) -> str:
+    """A callback's name across fresh runs of the script (`_Trace.digest`): its definition, the
+    code object's file (relative to the repository holding it), first line, column and a hash of
+    its code, so two lambdas that share a qualified name are two names; a bound method by its
+    function's (its receiver is the call's own, named apart), a partial by its function's, a
+    callable object by its class's `__call__`; a callable with no code by its type's name."""
+    f = getattr(fn, "__func__", fn)
+    while isinstance(f, functools.partial):
+        f = f.func
+    code = getattr(f, "__code__", None)
+    if code is None:
+        code = getattr(getattr(type(f), "__call__", None), "__code__", None)
+    if code is None:
+        return type(f).__qualname__
+    return _definition(code)
+
+
+@functools.cache
+def _definition(code) -> str:
+    cols = [c for line, _, c, _ in code.co_positions() if line == code.co_firstlineno and c is not None]
+    h = hashlib.sha256()
+
+    def feed(c):
+        h.update(c.co_code)
+        h.update(repr((c.co_names, c.co_varnames)).encode())
+        for k in c.co_consts:
+            if isinstance(k, types.CodeType):
+                feed(k)
+            elif isinstance(k, frozenset):  # its repr's order follows string hashing, which differs per process
+                h.update(repr(sorted(map(repr, k))).encode())
+            else:
+                h.update(repr(k).encode())
+
+    feed(code)
+    return f"{_in_repository(code.co_filename)}:{code.co_firstlineno}:{min(cols, default=-1)}:{h.hexdigest()[:16]}"
+
+
+@functools.cache
+def _in_repository(filename: str) -> str:
+    """`filename` relative to the nearest directory above it that holds a `.git`, else its name."""
+    from pathlib import Path
+
+    p = Path(filename)
+    for parent in p.parents:
+        if (parent / ".git").exists():
+            return p.relative_to(parent).as_posix()
+    return p.name
 
 
 def _labels(compiler, loop) -> dict:

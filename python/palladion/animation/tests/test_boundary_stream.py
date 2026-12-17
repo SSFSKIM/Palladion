@@ -135,8 +135,8 @@ def traced(monkeypatch):
     return got
 
 
-def _trace_of(traced, name):
-    s = _make(name)()
+def _trace_of(traced, name, build=None):
+    s = (build or _make(name))()
     try:
         s.to_wire()
     except Exception:  # noqa: BLE001, S110  the trace is read in the plan phase; what the compile refuses later is not its
@@ -413,8 +413,9 @@ def test_a_reads_forced_bake_keeps_its_outcome(pld_ir, key):
     assert name in STREAM
 
 
-def _plain_trace(name):
-    """The traced compile's trace of the case (`traced`'s patches, applied only around it)."""
+def _plain_trace(name, build=None):
+    """The traced compile's trace of the case (`traced`'s patches, applied only around it), its scene
+    from `build` (by default the calls golden's builder)."""
     got: dict = {}
     with pytest.MonkeyPatch.context() as mp:
         def plan(compiler, handles):
@@ -427,7 +428,7 @@ def _plain_trace(name):
         mp.setattr(updaters, "emit", lambda compiler, handles: None)
         mp.setattr(CM.Compiler, "_f1_cowrites", lambda self: None)
         mp.setattr(CM.Compiler, "_guard", lambda self: None)
-        return _trace_of(got, name)
+        return _trace_of(got, name, build)
 
 
 @pytest.mark.parametrize("name", [pytest.param(n, id=n[:70]) for n in _baked_names()])
@@ -443,7 +444,7 @@ def test_the_bake_executes_the_stream_with_the_releases_private_values(pld_ir, e
     receipts, trace = executed["receipts"], executed["trace"]
     assert receipts is not None, "the bake checked no receipts"
     assert {r.serial for r in receipts.out} == {rec.serial for rec in trace.records}
-    plain = _plain_trace(name)
+    plain = _plain_trace(name, build)  # one builder on both sides: the digest names each updater by its definition
     assert plain.digest() == trace.digest(), "the bake executed another stream than the traced compile's"
     want = _decode(CALLS[name]["calls"]["value"])
     index = {rec.serial: i for i, rec in enumerate(trace.records)}
@@ -997,3 +998,21 @@ def test_a_step_invoked_with_another_dt_than_its_event_publishes_nothing(pld_ir,
     done = _one_dt_zeroed(monkeypatch)
     _refused_and_unpublished(_make(FAULT_CASE)(), r"invoked .*, and the stream's call")
     assert done
+
+
+def test_two_lambdas_swapped_before_playback_publish_nothing(pld_ir):
+    """Two lambdas on one handle share a qualified name and each is its function's first attachment: the digest names
+    a callback by its definition (file, line, column, code), so swapping them between the recording and the playback
+    (their attachment records exchanged whole) is another stream."""
+    d = P.Dot()
+    d.node.key = "d"
+    d.add_updater(lambda m, dt: m.shift(np.array([dt, 0.0, 0.0])))
+    d.add_updater(lambda m, dt: m.shift(np.array([0.0, dt, 0.0])))
+    s = _manim_scene(d, timeline=Sequential(Wait(0.2)))
+    samples = _forced_record(s)
+    log = d.__dict__[updaters._LOG]
+    (e0, own0), (e1, own1) = log
+    log[:] = [(dataclasses.replace(e0, fn=e1.fn), own0), (dataclasses.replace(e1, fn=e0.fn), own1)]
+    bake.provide(s, samples)
+    with bake.forced(s), pytest.raises(RuntimeError, match=r"another stream of events"):
+        s.to_wire()
