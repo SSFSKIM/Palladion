@@ -68,6 +68,7 @@ import struct
 import types
 import weakref
 from dataclasses import dataclass
+from dataclasses import fields as _fields
 from typing import NamedTuple
 
 from . import live_copies as LC
@@ -455,6 +456,45 @@ class _Trace:
                          f"{'-' if alpha is None else pack(float(alpha)).hex()}|"
                          f"{'-' if dt is None else pack(float(dt)).hex()}|{visit}|{count}|{maker}|{ref(source)}|{call}\n")
         return hashlib.sha256("".join(lines).encode()).hexdigest()
+
+    def fingerprint(self, schedule) -> list:
+        """The trace as lines of text, for two compiles of one scene to compare (`bake._same_stream`):
+        its digest; every event, every field of it and of its call's record, objects named by their
+        labels (`_labels`), else by their first appearance, floats by their bits; the records no run
+        covers (`uncovered`, by serial); and each frame's calls, each by its run's place among
+        `schedule`'s runs, its key and its place in the frame. What the compile reads of the trace
+        (the refusals, the frames, the digest) is a function of these."""
+        from .schedule import CopyRef
+
+        labels, seen = self._labels, {}
+
+        def ref(x) -> str:
+            if x is None:
+                return "-"
+            if isinstance(x, CopyRef):
+                return f"copy({ref(x.play)},{ref(x.member)},{x.kind},{x.path})"
+            got = labels.get(id(x))
+            return got if got is not None else f"#{seen.setdefault(id(x), len(seen))}"
+
+        def text(v) -> str:
+            if v is None:
+                return "-"
+            if isinstance(v, float):
+                return _DOUBLE.pack(v).hex()
+            if isinstance(v, (bool, int, str, tuple)):
+                return repr(v)
+            return ref(v)
+
+        lines = [f"digest|{self.digest()}"]
+        for e in self.events:
+            r = e.record
+            lines.append("|".join(text(v) for v in e[:13]) + "|" + "|".join(text(v) for v in e[14:]) + "|" + (
+                "" if r is None else "/".join(text(getattr(r, f.name)) for f in _fields(r))))
+        lines.append("uncovered|" + ",".join(str(r.serial) for r in self.uncovered))
+        place = {id(run): i for i, run in enumerate(schedule.runs())}
+        for f in sorted(self.frames):
+            lines.append(f"frame {f}|" + ";".join(f"{place[id(run)]}/{c.key!r}/{c.seq}" for run, c in self.frames[f]))
+        return lines
 
     def _covering(self, runs, rec):
         for r in runs:

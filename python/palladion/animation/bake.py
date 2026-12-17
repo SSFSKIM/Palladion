@@ -193,12 +193,13 @@ def _without_bakes(scene) -> "_Compiled":
             undo[:] = [(it, {k: it.__dict__[k] for k in ("_members_before", "_layout_undo") if k in it.__dict__})
                        for it in fresh if getattr(it, "_adopted", None) is not None]
 
-    _PLAIN.scene, _PLAIN.compiler = scene, None
+    _PLAIN.scene, _PLAIN.compiler, _PLAIN.stream = scene, None, None
     core_scene.WRITTEN_CHECKS.append(emitted)
     try:
         wire = scene.to_wire()
+        stream = _PLAIN.stream
     finally:
-        _PLAIN.scene = _PLAIN.compiler = None
+        _PLAIN.scene = _PLAIN.compiler = _PLAIN.stream = None
         core_scene.WRITTEN_CHECKS.remove(emitted)
     for it, state in undo:
         it.__dict__.update(state)
@@ -207,6 +208,7 @@ def _without_bakes(scene) -> "_Compiled":
         raise RuntimeError(f"internal: letting go of what the compile without the bakes adopted raised {errors[0]!r}")
     if not got or got[0].wire != wire:
         raise RuntimeError("internal: the compile without the bakes returned a wire its emit did not write")
+    got[0].stream = stream
     return got[0]
 
 
@@ -225,6 +227,7 @@ class _Compiled:
 
     def __init__(self, wire: bytes, core, compiler):
         self.wire = wire
+        self.stream = None  # under the ledger's capture and Manim's clock, its producer trace (`_same_stream`)
         self.order = _preorder(core.root)
         self._nodes = {id(n): n for n in self.order}
         self._parents = {id(n): n.parent for n in self.order}
@@ -1193,13 +1196,22 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     runs = list(sched.produce(handles))
     _refuse_blocked(compiler, sched, runs, handles, items)
     cuts = None if manim else _cuts(sched, runs)
-    if manim:
-        _refuse_unkeyed(sched, items)
     scene = compiler.s
     plain = getattr(_PLAIN, "scene", None) is scene
     recording = not plain and getattr(_RECORDING, "scene", None) is scene
     if manim and plain and ledger.self_check():  # each presence write's direction, for the bindings (`_Compiled`)
         compiler.__dict__["presence_written"] = {}
+    # one producer trace a recording: the compile without the bakes, which reads it only for these refusals, makes
+    # none outside the ledger's capture, and the recording's compile refuses what it would have; under the capture
+    # it makes its own, which the recording's must equal (`_same_stream`)
+    if manim and (not plain or ledger.self_check()):
+        _refuse_unkeyed(sched, items)
+    if manim and plain and ledger.self_check():
+        from . import calls
+
+        _PLAIN.stream = calls._trace(sched).fingerprint(sched)
+    if manim and recording:
+        _same_stream(scene, sched)
     samples = None if recording or plain else _SAMPLES.pop(scene, None)
     if samples is not None:
         _played(scene, samples)
@@ -1337,6 +1349,29 @@ def _cuts(sched, runs) -> list:
                                      "which of them Manim calls in a frame.")
         out.append(first)
     return out
+
+
+def _same_stream(scene, sched) -> None:
+    """Under the ledger's capture, the proof that lets a recording without it make one producer
+    trace (`_begin`): the recording's compile executes the stream its compile without the bakes
+    executed, line for line (`calls._Trace.fingerprint`), so the refusals that compile would
+    have made of its own trace are the recording's. A difference is refused by the scene's name
+    and the first line that differs. Nothing to compare where that compile made none."""
+    plain = getattr(getattr(_RECORDING, "compiled", None), "stream", None)
+    if plain is None:
+        return
+    from . import calls
+
+    ours = calls._trace(sched).fingerprint(sched)
+    if ours == plain:
+        return
+    i = next((i for i, (a, b) in enumerate(zip(plain, ours)) if a != b), min(len(plain), len(ours)))
+    raise RuntimeError(f"internal: the producer traces of {_stem(scene)} differ between the compile that records "
+                       f"its bakes and its compile without the bakes, from line {i} of the trace "
+                       f"({plain[i] if i < len(plain) else 'its end'!r} without the bakes, "
+                       f"{ours[i] if i < len(ours) else 'its end'!r} recording): a recording outside the ledger's "
+                       "capture makes the recording's trace alone, which stands for both only where they are the "
+                       "same; nothing is published")
 
 
 def _refuse_unkeyed(sched, items) -> None:

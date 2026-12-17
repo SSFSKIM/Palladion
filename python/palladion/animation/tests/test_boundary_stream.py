@@ -2312,3 +2312,81 @@ def test_the_stream_and_its_digest_are_what_they_were_before_the_cost_was_cut(tr
     as tuples and the digest made in one pass record and hash exactly what they did."""
     trace = _trace_of(traced, name)
     assert [trace.digest(), _stream_print(trace)] == RECORDED[name]
+
+
+# -- one producer trace a recording outside the capture, two proved the same within (C3.BX, round 4 residue 1) -------
+
+def test_a_recording_makes_one_producer_trace_outside_the_capture_and_proves_its_two_the_same_within(pld_ir,
+                                                                                                    monkeypatch):
+    """Outside the ledger's capture the compile without the bakes makes no producer trace: the recording's compile
+    makes the one. Under it, both compiles make their own and the recording's fingerprint is compared with the
+    other's (`bake._same_stream`). The samples, the digest among them, are the same either way, and they play."""
+    built, printed = [], []
+    real_init, real_print = CL._Trace.__init__, CL._Trace.fingerprint
+
+    def init(self, schedule):
+        built.append(id(schedule.compiler))
+        real_init(self, schedule)
+
+    def fingerprint(self, schedule):
+        printed.append(real_print(self, schedule))
+        return printed[-1]
+
+    monkeypatch.setattr(CL._Trace, "__init__", init)
+    monkeypatch.setattr(CL._Trace, "fingerprint", fingerprint)
+    out = {}
+    for on in (False, True):
+        monkeypatch.setattr(ledger, "_SELF_CHECK", on)
+        built.clear()
+        printed.clear()
+        s = _entropy_at_a_boundary(True)
+        samples = _forced_record(s)
+        assert len(built) == len(set(built)) == (2 if on else 1), (on, built)  # each a compile's own trace
+        assert len(printed) == (2 if on else 0), on
+        assert not on or printed[0] == printed[1]
+        (track,) = [t for t in samples.tracks if t.prop == "translation"]
+        out[on] = (samples.stream, tuple(_bits(np.ravel(np.asarray(v, dtype=float))[0]).hex() for v in track.values))
+        bake.provide(s, samples)
+        with bake.forced(s):  # the playing compile's own trace, its digest the recording's
+            s.to_wire()
+    assert out[False] == out[True] and out[True][1] == BASELINE_DRAWS[True]
+
+
+@pytest.mark.parametrize("where", ["in the digest", "beyond the digest"])
+def test_a_recording_whose_two_producer_traces_differ_publishes_nothing(pld_ir, monkeypatch, where):
+    """Under the capture, a recording compile whose trace differs from its compile without the bakes' is refused by
+    the scene's name and the first line that differs: a call's dt (which the digest carries, so the digest's line
+    differs), or the visit its record names (which the digest does not carry, so the event's own line differs)."""
+    monkeypatch.setattr(ledger, "_SELF_CHECK", True)
+    real_init = CL._Trace.__init__
+    made: list = []
+
+    def init(self, schedule):
+        real_init(self, schedule)
+        made.append(self)
+        if len(made) == 2:  # the recording compile's
+            i = next(i for i, e in enumerate(self.events) if e.kind == CL.CALL)
+            e = self.events[i]
+            self.events[i] = (e._replace(dt=12.5) if where == "in the digest" else
+                              e._replace(record=dataclasses.replace(e.record, visit=e.record.visit + 1000)))
+            made.append(i)
+
+    monkeypatch.setattr(CL._Trace, "__init__", init)
+    s = _entropy_at_a_boundary(True)
+    s.name = "two_traces"
+    with bake.forced(s), pytest.raises(RuntimeError, match=r"internal: the producer traces of two_traces differ "
+                                       r"between the compile that records its bakes and its compile without the bakes, "
+                                       r"from line \d+ .* nothing is published") as e:
+        bake.record(s)
+    got = int(re.search(r"from line (\d+)", str(e.value)).group(1))
+    assert got == (0 if where == "in the digest" else made[2] + 1), (got, made[2])
+
+
+def test_a_refusal_the_trace_makes_holds_outside_the_capture(pld_ir, monkeypatch):
+    """A call no run covers, which `_refuse_unkeyed` refuses of the trace, is refused outside the capture as within:
+    by the recording's compile, where the compile without the bakes made no trace."""
+    monkeypatch.setattr(ledger, "_SELF_CHECK", False)
+    s = READS["shift_right"](frame_clock="manim")
+    with bake.forced(s), pytest.raises((UpdaterRefused, DiagnosticError, NotImplementedError)) as err:
+        bake.record(s)
+    assert re.search(READ_REFUSED["shift_right"], str(err.value)), str(err.value)
