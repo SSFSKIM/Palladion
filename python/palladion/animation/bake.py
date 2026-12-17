@@ -3364,7 +3364,7 @@ class _Loop:
         for d in p.dos:
             dos.setdefault(_frames(self.compiler, d, f"{d._text()} at {_where(d.site)}")[0], []).append(d)
         last = max([w[1] for w in self.frames if w is not None] + list(dos), default=0)
-        fam = [x for h in p.handles for x in h.get_family()]
+        fam = list({id(x): x for h in p.handles for x in h.get_family()}.values())  # each object once
         self.pending = {id(x): list(pending_calls(x)) for x in fam if pending_calls(x)}
         self.made_at_line = {id(x): list(made_at_the_line(x)) for x in fam if made_at_the_line(x)}
         if self.compiler.frame_clock == "manim":  # the stream's every call gets one receipt (`ledger`)

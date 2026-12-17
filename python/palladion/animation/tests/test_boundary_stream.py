@@ -1452,3 +1452,23 @@ def test_a_recording_on_one_clock_given_to_the_other_publishes_nothing(pld_ir, r
     bake.provide(other, samples)
     with bake.forced(other), pytest.raises(RuntimeError, match=match):
         other.to_wire()
+
+
+def test_a_call_the_line_completed_made_again_by_the_loop_publishes_nothing(pld_ir, monkeypatch):
+    """The inverse of `test_a_frame_call_receipted_at_the_line_publishes_nothing`: the `count` witness's
+    call_updater call, completed at the script's line, made again by the loop (its increment twice): the line's
+    completion is consumed by no receipt at the line."""
+    real = bake._Loop._due
+    forced = []
+
+    def due(self, c):
+        got = real(self, c)
+        if not got and c.phase == "call_updater":
+            forced.append(c)
+            return True
+        return got
+
+    monkeypatch.setattr(bake._Loop, "_due", due)
+    _refused_and_unpublished(READS["count"](frame_clock="manim"), r"the script's line made .* and no receipt at the "
+                                                                  r"line consumed it")
+    assert forced

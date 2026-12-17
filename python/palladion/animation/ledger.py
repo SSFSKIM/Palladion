@@ -294,6 +294,10 @@ class Receipts:
                                      f"on {rec.bound!r}, script event {rec.event}) has a receipt at the script's line, "
                                      "and no call made at the script's line completed it")
             del completed[j]
+        if completed:  # each call the line made, consumed by one receipt at the line
+            n, h, f = completed[0]
+            raise LedgerMismatch(f"internal: the script's line made {_name(f)} on {h!r} (script event {n}), and no "
+                                 "receipt at the line consumed it: the loop made the call again, or never receipted it")
         for r in self.out:  # a read through a version no executed event names is never served
             for b in r.bindings:
                 if b.unmapped:
