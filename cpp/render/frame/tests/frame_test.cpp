@@ -6,7 +6,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -17,9 +19,11 @@
 #include <vector>
 
 #include "palladion/ir/diagnostics.h"
+#include "palladion/perf/w3d.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/render/frame/view_transform.h"
 #include "palladion/render/tier0/gpu_resolve.h"
+#include "palladion/render/tier0/overlay.h"
 #include "palladion/shaders/pld_frame_shaders.h"
 
 #include "../../tier0/tests/scene.h"
@@ -279,5 +283,85 @@ TEST(ShutterSeam, EqualPrefixesCanSplitAfterAUniformVeil) {
       std::printf("%s L=0/%g joined=%d split=%d steady=%d\n", view, light, joined, separate, steady);
       if (light == 12.) EXPECT_GT(joined - separate, 10) << view;
     }
+  }
+}
+
+// No 3D work. Count the actual runs and a transform ceiling (W' unknown).
+TEST(ShutterSeam, DISABLED_StockOverlayCensus) {
+  namespace t0 = palladion::render::tier0;
+  namespace S = palladion::schema;
+  const palladion::perf::w3d::Workload w;
+  const auto paths = [&](const S::Hash256& h) -> std::span<const uint8_t> {
+    palladion::ir::Hash k;
+    std::memcpy(k.bytes.data(), h.bytes()->data(), 32);
+    return w.resources().at(k);
+  };
+  t0::ThreadPool pool(1);
+  t0::StripBuilder builder(pool);
+  t0::StripBuffer strips;
+  for (int width : {320, 3840}) {
+    const int height = width * 9 / 16;
+    const size_t pixels = size_t(width) * height;
+    using Record = std::array<uint16_t, 8>;
+    std::vector<Record> prev(pixels);
+    std::vector<uint8_t> changed(pixels);
+    t0::Overlay o;
+    size_t frames = 0, total = 0, tiny = 0, small = 0, outside = 0, distinct = 0;
+    for (unsigned f = 0; f < w.options().frames; ++f) {
+      const bool report = f == 17 || f == 51 || f == 83;
+      if (width > 320 && !report) continue;
+      const auto bytes = w.snapshot(f);
+      const auto& snap = *flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data());
+      t0::OverlayLists lists;
+      t0::overlay_lists(snap, width, height, paths, t0::kFlattenTolerance, lists);
+      ASSERT_EQ(lists.steps.size(), 8u);
+      ++frames;
+      std::fill(changed.begin(), changed.end(), 0);
+      size_t different = 0, nonopaque = 0, potential = 0, active_changes = 0;
+      for (size_t k = 0; k < lists.steps.size(); ++k) {
+        builder.build(lists.steps[k], {}, strips);
+        t0::resolve(strips, pool, o);
+        ASSERT_EQ(o.rgba.size(), pixels * 4);
+        ASSERT_EQ(o.alpha_at.size(), pixels * 4);
+        for (size_t i = 0; i < pixels; ++i) {
+          Record now;
+          for (size_t j = 0; j < 4; ++j) {
+            now[j] = t0::to_half(o.rgba[4 * i + j]);
+            now[4 + j] = t0::to_half(o.alpha_at[4 * i + j]);
+          }
+          const bool translucent = now[3] != 0x3c00;
+          nonopaque += translucent;
+          const bool boundary = !k || prev[i] != now;
+          potential += boundary && translucent;
+          if (k && boundary) {
+            ++different;
+            active_changes += translucent && prev[i][3] != 0x3c00;
+            changed[i] = 1;
+            const auto row = i / width;
+            outside += row < size_t(1040 * width / 1920) || row >= size_t((1048 * width + 1919) / 1920);
+            int distance = 0;
+            float maximum = 0;
+            for (size_t j = 0; j < now.size(); ++j) {
+              distance += std::abs(int(prev[i][j]) - int(now[j]));
+              maximum = std::max(maximum, std::abs(t0::from_half(prev[i][j]) - t0::from_half(now[j])));
+            }
+            tiny += distance == 1;
+            small += maximum <= 1.f / 255;
+          }
+          prev[i] = now;
+        }
+      }
+      const size_t moved = std::count(changed.begin(), changed.end(), 1);
+      distinct += moved;
+      total += different;
+      if (report)
+        std::printf("width=%d f=%u changedPairs=%zu pixels=%zu nonopaquePairsChanged=%zu runCap=%zu stepCap=%zu\n",
+                    width, f, different, moved, active_changes, potential, nonopaque);
+    }
+    std::printf("width=%d frames=%zu pairs=%zu changed=%zu pixels=%zu oneHalf=%zu small=%zu outsideBarRows=%zu\n",
+                width, frames, frames * pixels * 7, total, distinct, tiny, small, outside);
+    EXPECT_EQ(frames, width == 320 ? 120u : 3u);
+    EXPECT_GT(total, 0u);
+    EXPECT_EQ(outside, 0u);
   }
 }
