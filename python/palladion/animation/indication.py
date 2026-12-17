@@ -288,12 +288,13 @@ class Flash(HandOver, AnimationGroup):
     def _set_up(self):
         return None if self.focus is None else at_start(self.focus).get_center()
 
-    def changes(self) -> list[Change]:
-        out = super().changes()
-        centre = self._ready()
+    def _member_changes(self, k: int, a) -> list[Change]:
+        # Each line's placement about the focus is its own flash's change (k: the line's flash).
+        out = super()._member_changes(k, a)
         if self.focus is not None:
-            out.extend(Change(line.node, "translation",
-                              lambda p, cur: tuple(cur[i] + centre[i] for i in range(3))) for line in self.lines)
+            centre = self._ready()
+            out.append(Change(self.lines[k].node, "translation",
+                              lambda p, cur: tuple(cur[i] + centre[i] for i in range(3))))
         return out
 
 
