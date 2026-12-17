@@ -8,6 +8,7 @@ namespace t0=palladion::render::tier0;
 #include "motion.h"
 #include "classes.h"
 #include "conditional.h"
+#include "mesh.h"
 
 int main(int argc,char** argv) {
     cout<<setprecision(8);
@@ -16,6 +17,7 @@ int main(int argc,char** argv) {
         string cmd=argv[1];
         if(cmd=="check") {
             witnesses();
+            permutationCheck();
             validate();
             resolveCheck();
             auto p=choose();
@@ -30,6 +32,7 @@ int main(int argc,char** argv) {
         else if(cmd=="patterns") patterns();
         else if(cmd=="motion") series();
         else if(cmd=="cache") classes();
+        else if(cmd=="mesh") meshTrial();
         else if(cmd=="conditional") ::conditional();
         else return 2;
     } catch(const exception& e) {cerr<<e.what()<<endl;return 1;}
