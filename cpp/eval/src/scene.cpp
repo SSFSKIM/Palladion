@@ -433,8 +433,10 @@ bool Preparer::run(std::span<const double> inputs) {
   for (const PropertyInfo& info : properties()) e_.blank.properties[std::size_t(info.id)] = info.unset;
 
   // Expressions and track shapes: what the build's validation stage checked.
+  // A redraw slot's points, scanned once per resource hash in the process (validate.h hashed_points_memo).
+  const std::optional<PathPointsMemo> points = hashed_points_memo(*e_.container);
   const PackageResources resources{[&](std::uint32_t r) { return e_.container->resource(r); },
-                                   std::uint32_t(e_.container->resources.size())};
+                                   std::uint32_t(e_.container->resources.size()), points ? &*points : nullptr};
   std::vector<NodeFacts> through;  // facts through reads, as validation computed them
   if (!validate_expressions(pkg, d_, through, &resources) || !check_tracks(pkg, d_) ||
       !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
@@ -1311,13 +1313,77 @@ const NodePrep::Entry& NodePrep::entry(std::uint32_t k) const {
     const ChoiceItem& item = choice_items[k];
     if (item.identity) {
       e.local_bounds = path_data_bounds(*item.path_data);  // drawn as its resource: a PathResource node's
-    } else {
-      auto placed = std::make_shared<const EvaluatedPath>(placed_path(*item.path_data, item.place));
-      e.local_bounds = path_bounds(*placed);  // an evaluated path's
-      e.placed = std::move(placed);
+      return;
     }
+    // Its placed points' bounds, as path_bounds takes an evaluated path's, placed point by point.
+    if (const auto* pts = item.path_data->points())
+      for (std::uint32_t j = 0; j + 1 < pts->size(); j += 2) {
+        const double in[2] = {pts->Get(j), pts->Get(j + 1)};
+        double out[2];
+        place_points(in, item.place, out);
+        extend(e.local_bounds, out[0], out[1], 0);
+      }
   });
   return e;
+}
+
+std::shared_ptr<const EvaluatedPath> PlacedMemo::get(
+    std::uint64_t key, const std::function<std::shared_ptr<const EvaluatedPath>()>& make) const {
+  {
+    std::lock_guard lock(mutex_);
+    if (auto it = index_.find(key); it != index_.end()) {
+      Slot& slot = ring_[it->second];
+      slot.used = true;
+      return slot.path;
+    }
+    ++made_;
+  }
+  std::shared_ptr<const EvaluatedPath> path = make();  // outside the lock: instants place in parallel
+  const std::size_t size = bytes_of(*path);
+  if (size > cap_) return path;
+  std::lock_guard lock(mutex_);
+  if (index_.count(key)) return path;  // another thread kept the same bits first
+  // The clock: past the cap, the hand clears a used slot's mark and evicts an unused one.
+  while (bytes_ + size > cap_ && !ring_.empty()) {
+    if (hand_ >= ring_.size()) hand_ = 0;
+    Slot& slot = ring_[hand_];
+    if (slot.used) {
+      slot.used = false;
+      ++hand_;
+      continue;
+    }
+    bytes_ -= slot.bytes;
+    index_.erase(slot.key);
+    if (hand_ != ring_.size() - 1) {  // the last slot fills the hole
+      slot = std::move(ring_.back());
+      index_[slot.key] = hand_;
+    }
+    ring_.pop_back();
+  }
+  index_[key] = ring_.size();
+  ring_.push_back({key, path, size, false});
+  bytes_ += size;
+  return path;
+}
+
+std::size_t PlacedMemo::bytes() const {
+  std::lock_guard lock(mutex_);
+  return bytes_;
+}
+std::size_t PlacedMemo::entries() const {
+  std::lock_guard lock(mutex_);
+  return ring_.size();
+}
+std::uint64_t PlacedMemo::made() const {
+  std::lock_guard lock(mutex_);
+  return made_;
+}
+
+std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::placed_path_of(std::uint32_t i, std::uint32_t k) const {
+  const NodePrep::ChoiceItem& item = nodes[i].choice_items[k];
+  return placed.get(std::uint64_t(i) << 32 | k, [&] {
+    return std::make_shared<const EvaluatedPath>(placed_path(*item.path_data, item.place));
+  });
 }
 
 void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, std::span<const double> reads,
@@ -1867,10 +1933,9 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     }
     const NodePrep::ChoiceItem& item = p.choice_items[*k];
     if (p.slot) {  // C3's redraw floor: the alternate placed, or at the identity its resource itself
-      const NodePrep::Entry& entry = p.entry(*k);
-      if (entry.placed) n.geometry = {NodeGeometry::Kind::Path, {}, entry.placed};
-      else n.geometry.resource = item.hash;
-      local_bounds = entry.local_bounds;
+      if (item.identity) n.geometry.resource = item.hash;
+      else n.geometry = {NodeGeometry::Kind::Path, {}, placed_path_of(i, *k)};
+      local_bounds = p.entry(*k).local_bounds;
     } else {
       n.geometry.resource = item.hash;
       local_bounds = item.local_bounds;
@@ -2075,6 +2140,7 @@ std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& packag
   auto impl = std::make_unique<Impl>();
   impl->container = &package;
   impl->defer_missing_bakes = options.defer_missing_bakes;
+  impl->placed.set_cap(options.placed_bytes);
   impl->step_stage = options.step_stage && options.defer_missing_bakes;
   // Keys name resources by digest, so the bytes evaluated must be the bytes named:
   // a package not yet verified in full is verified here, once.

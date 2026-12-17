@@ -178,6 +178,20 @@ std::uint32_t PackageBuild::add_resource(std::vector<std::uint8_t> bytes) {
   return std::uint32_t(resources_.size() - 1);
 }
 
+namespace {
+/// A redraw slot's points scan remembered by resource index for the whole build
+/// (PackageBuild::redraw_points_finite).
+eval::PathPointsMemo redraw_points_memo(PackageBuild& build) {
+  return {[&build](std::uint32_t r) {
+            return r < build.redraw_points_finite.size() && build.redraw_points_finite[r] != 0;
+          },
+          [&build](std::uint32_t r) {
+            if (build.redraw_points_finite.size() <= r) build.redraw_points_finite.resize(r + 1, 0);
+            build.redraw_points_finite[r] = 1;
+          }};
+}
+}  // namespace
+
 std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics) {
   // Resources: keep the referenced ones (a stage may have replaced what referred to
   // one), hash, sort by hash, merge equal ones, and rewrite every reference.
@@ -236,8 +250,9 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
   // C3's redraw floor: a redraw slot that a stage wrote or changed after validation is checked before
   // publication, as validation checks one (eval::check_redraw_slots).
   {
+    const eval::PathPointsMemo points = redraw_points_memo(*this);
     const eval::PackageResources bytes{[&](std::uint32_t i) { return resource(i); },
-                                       std::uint32_t(resource_count())};
+                                       std::uint32_t(resource_count()), &points};
     if (!eval::check_redraw_slots(view(), diagnostics, &bytes)) return std::nullopt;
   }
   // A Morph draws its bake and nothing else (C3 AD8), and an evaluator takes one without a
@@ -337,8 +352,9 @@ schema::BakedT& baked(PackageBuild& build) {
 
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   // The resources bind Sampled tables where validation evaluates a constant (a Glyph's Choice).
+  const eval::PathPointsMemo points = redraw_points_memo(build);
   const eval::PackageResources bytes{[&](std::uint32_t i) { return build.resource(i); },
-                                     std::uint32_t(build.resource_count())};
+                                     std::uint32_t(build.resource_count()), &points};
   const bool expressions = eval::validate_expressions(build.view(), diagnostics, bytes, &build.deferred_choices);
   const bool tracks = eval::check_tracks(build.view(), diagnostics);
   const bool resources = eval::check_geometry_resources(

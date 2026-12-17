@@ -1,12 +1,14 @@
 #include "palladion/eval/validate.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <charconv>
 #include <functional>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
@@ -445,6 +447,8 @@ bool slot_value(double v, std::uint32_t n) { return std::isfinite(v) && v >= 0 &
 
 std::string shortest(double v);
 
+std::atomic<std::uint64_t> g_points_scans{0};  // points_scans()
+
 /// check_redraw_slots (validate.h). What package.fbs PathChoice refuses (C3's redraw floor), PACKAGE_INVALID naming the slot: an alternate
 /// whose PathData has no points; a value that is not finite in an alternate's place or points; on the
 /// Path2D a dash, a trim_mode other than Proportion, a TrimStart or TrimEnd base off its default (0, 1),
@@ -492,7 +496,8 @@ bool redraw_slots(const schema::ScenePackage& pkg, ir::Diagnostics& d, const Pac
   if (!any) return ok;
 
   // Each slot's own members: its alternates, its stroke's path operations.
-  std::vector<std::uint32_t> checked_resource;  // resources whose points were checked (a pool names one many times)
+  std::vector<char> checked_resource;  // resources whose points were checked here (a pool names one many times)
+  if (resources) checked_resource.assign(resources->count, 0);
   for (std::uint32_t i = 0; i < count; ++i) {
     if (!slot[i]) continue;
     const schema::Node& n = *nodes->Get(i);
@@ -520,14 +525,19 @@ bool redraw_slots(const schema::ScenePackage& pkg, ir::Diagnostics& d, const Pac
                       "): a member with no points selects no alternate, Choice 0" + kFloor);
         continue;
       }
-      if (std::binary_search(checked_resource.begin(), checked_resource.end(), r)) continue;
-      checked_resource.insert(std::upper_bound(checked_resource.begin(), checked_resource.end(), r), r);
-      for (std::uint32_t j = 0; j < pts->size(); ++j)
+      if (checked_resource[r]) continue;
+      checked_resource[r] = 1;
+      const PathPointsMemo* memo = resources->points;
+      if (memo && memo->finite(r)) continue;
+      g_points_scans.fetch_add(1, std::memory_order_relaxed);
+      bool finite = true;
+      for (std::uint32_t j = 0; j < pts->size() && finite; ++j)
         if (const double v = pts->Get(j); !std::isfinite(v)) {
           refuse(i, name + at + " holds a point that is not finite (resource " + std::to_string(r) + ", points[" +
                         std::to_string(j) + "] is " + shortest(v) + ")" + kFloor);
-          break;
+          finite = false;
         }
+      if (finite && memo) memo->mark(r);
     }
     const char* op = " takes no path operation or warp: ";
     if (path.dash()) refuse(i, name + "Path2D" + op + "it has a dash" + kFloor);
@@ -1269,6 +1279,31 @@ bool unimplemented(ir::Diagnostics& diagnostics, std::string message) {
 
 bool check_redraw_slots(const schema::ScenePackage& pkg, ir::Diagnostics& d, const PackageResources* resources) {
   return redraw_slots(pkg, d, resources);
+}
+
+std::uint64_t points_scans() { return g_points_scans.load(std::memory_order_relaxed); }
+
+std::optional<PathPointsMemo> hashed_points_memo(const ir::Container& container) {
+  if (container.verified != ir::Verify::Full) return std::nullopt;
+  // The process's hashes found finite; past a million of them (32 MiB) the set starts again.
+  struct Set {
+    std::mutex mutex;
+    std::set<ir::Hash> finite;
+  };
+  static Set set;
+  const ir::Container* c = &container;
+  return PathPointsMemo{
+      [c](std::uint32_t r) {
+        if (r >= c->resources.size()) return false;
+        std::lock_guard lock(set.mutex);
+        return set.finite.count(c->resources[r].hash) != 0;
+      },
+      [c](std::uint32_t r) {
+        if (r >= c->resources.size()) return;
+        std::lock_guard lock(set.mutex);
+        if (set.finite.size() >= (std::size_t(1) << 20)) set.finite.clear();
+        set.finite.insert(c->resources[r].hash);
+      }};
 }
 
 namespace {

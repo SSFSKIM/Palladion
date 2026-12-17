@@ -265,10 +265,11 @@ struct NodePrep {
   /// choice. Its own `geometry` is a PathResource with no hash and its `local_bounds` empty: each
   /// instant takes its item's (run_geometry).
   bool slot = false;
-  /// An entry's placed geometry and local bounds, made once, at its first use (entry()).
+  /// An entry's local bounds, made once, at its first use (entry()): the PathData's at the identity
+  /// place, as a PathResource node's are taken; else its placed points', as an evaluated path's are.
+  /// Its placed path is the evaluator's PlacedMemo's, under a byte cap.
   struct Entry {
     std::once_flag once;
-    std::shared_ptr<const EvaluatedPath> placed;  // null where the place is the identity
     Bounds local_bounds;
   };
   struct ChoiceItem {
@@ -283,9 +284,7 @@ struct NodePrep {
   std::vector<ChoiceItem> choice_items;  // per choice, for a glyph that chooses; per alternate, for a slot
   /// A slot's entries, parallel to `choice_items` (shared: NodePrep moves, the flags do not).
   std::shared_ptr<Entry[]> entries;
-  /// Slot item k's entry, made on first use: its placed path (none at the identity place, drawn
-  /// as its resource) and its local bounds, the PathData's or the placed path's, as a PathResource
-  /// node's and an evaluated path's are taken.
+  /// Slot item k's entry, its bounds made on first use.
   const Entry& entry(std::uint32_t k) const;
 
   /// A Glyph's number of choices, and choice k's item (`glyph_prep`'s layout behind these two).
@@ -438,6 +437,44 @@ bool mark_framed_subtree(std::uint32_t node, const std::vector<std::vector<std::
   return any;
 }
 
+/// The placed paths of an evaluator's redraw slots (C3's redraw floor; path_place.h), by (node, alternate):
+/// made at an entry's use and kept while their bytes stay under the cap (EvaluatorOptions::placed_bytes).
+/// Past it the clock hand evicts (second chance: an entry used since the hand last passed is kept once
+/// more), so a few alternates a Choice revisits stay while a walk through many cycles through; an evicted
+/// or uncached entry is placed again, the same bits (placement is pure), never refused. One larger than
+/// the cap is placed for its use and not kept. Freed with the evaluator. Thread-safe.
+class PlacedMemo {
+ public:
+  explicit PlacedMemo(std::size_t cap = 0) : cap_(cap) {}
+  /// The path for `key`, made by `make` where it is not kept.
+  std::shared_ptr<const EvaluatedPath> get(std::uint64_t key,
+                                           const std::function<std::shared_ptr<const EvaluatedPath>()>& make) const;
+  std::size_t bytes() const;    // the bytes kept: each path's verbs and points
+  std::size_t entries() const;  // the paths kept
+  std::uint64_t made() const;   // paths made (a miss), over the evaluator's life
+  std::size_t cap() const { return cap_; }
+  /// Sets the cap, before the evaluator's first use.
+  void set_cap(std::size_t cap) { cap_ = cap; }
+  /// A path's bytes as the cap counts them.
+  static std::size_t bytes_of(const EvaluatedPath& p) {
+    return sizeof(EvaluatedPath) + p.verbs.size() + p.points.size() * sizeof(double);
+  }
+
+ private:
+  struct Slot {
+    std::uint64_t key = 0;
+    std::shared_ptr<const EvaluatedPath> path;
+    std::size_t bytes = 0;
+    bool used = false;
+  };
+  std::size_t cap_;
+  mutable std::mutex mutex_;
+  mutable std::unordered_map<std::uint64_t, std::size_t> index_;  // key -> its slot in ring_
+  mutable std::vector<Slot> ring_;
+  mutable std::size_t hand_ = 0, bytes_ = 0;
+  mutable std::uint64_t made_ = 0;
+};
+
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
   ir::Container verified;
@@ -459,6 +496,10 @@ struct SceneEvaluator::Impl {
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   EvaluatedNode blank;  // every property at its unset value: the start of each evaluated node
+  /// The redraw slots' placed paths (PlacedMemo), under EvaluatorOptions::placed_bytes.
+  PlacedMemo placed{kPlacedBytes};
+  /// Slot `i`'s item k placed (NodePrep::ChoiceItem): the memo's, or made again.
+  std::shared_ptr<const EvaluatedPath> placed_path_of(std::uint32_t i, std::uint32_t k) const;
 
   // Bakes missing, accepted under EvaluatorOptions::defer_missing_bakes: each Spring's
   // and StepClip's node, property, track and clip, and each Morph's node (prepare_morph

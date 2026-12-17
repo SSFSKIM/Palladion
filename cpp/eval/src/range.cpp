@@ -976,8 +976,9 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   comp = pkg ? pkg->composition() : nullptr;
   if (comp == nullptr) return invalid(d, -1, "the package has no composition");
   {  // C3's redraw floor: what a slot may not be (validate.h); layout encloses none (geometry)
+    const std::optional<PathPointsMemo> points = hashed_points_memo(*container);
     const PackageResources resources{[&](std::uint32_t r) { return container->resource(r); },
-                                     std::uint32_t(container->resources.size())};
+                                     std::uint32_t(container->resources.size()), points ? &*points : nullptr};
     if (!check_redraw_slots(*pkg, d, &resources)) return false;
   }
   const S::Rational* fps = pkg->frame_rate();

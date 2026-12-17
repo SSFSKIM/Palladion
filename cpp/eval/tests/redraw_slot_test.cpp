@@ -10,6 +10,7 @@
 #include <array>
 #include <bit>
 #include <charconv>
+#include <cstdint>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -69,6 +70,20 @@ void shown(Package& s, std::uint32_t node) {
 std::vector<std::uint8_t> triangle() { return path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 2, 0, 1, 3}); }
 std::vector<std::uint8_t> curve() {
   return path_data({V::MoveTo, V::QuadTo, V::CubicTo}, {-1, 0, 0, 2, 1, 0, 1.5, -1, 2.5, -1, 3, 0.25});
+}
+
+/// A polygon of `points` points, rotated by `k` (no two alternates alike).
+std::vector<std::uint8_t> polygon(std::uint32_t points, std::uint32_t k) {
+  std::vector<V> verbs{V::MoveTo};
+  std::vector<double> xy;
+  for (std::uint32_t j = 0; j < points; ++j) {
+    const double a = 6.283185307179586 * (double(j) / points) + 1e-4 * k;
+    xy.push_back(std::cos(a));
+    xy.push_back(std::sin(a));
+    if (j) verbs.push_back(V::LineTo);
+  }
+  verbs.push_back(V::Close);
+  return path_data(verbs, xy);
 }
 
 /// A Choice StepClip over `frames` frames whose samples the test writes (hand_bake), track `t`.
@@ -469,6 +484,95 @@ TEST(RedrawSlot, WhatTheResourcesShowIsRefusedAtBuildAndAtLoad) {
   }
 }
 
+TEST(RedrawSlot, APointsScanIsMadeOncePerResourceHashInAProcess) {
+  // The scan of a resource's points is a pure function of its bytes: a build scans each once (its
+  // validation's serves its publication), a process's loads scan each hash once, and a package that
+  // shares a hash with one scanned before skips it while still refusing a bad resource of another hash.
+  // Bytes no other test makes, so this process has scanned none of them before.
+  const auto clean = path_data({V::MoveTo, V::LineTo, V::LineTo}, {12345.25, 1, 12346.5, 2, 12347.75, 3});
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto bad = path_data({V::MoveTo, V::LineTo}, {54321.5, nan, 1, 2});
+  Package s;
+  s.t().root = s.frames(2);
+  const auto n = slot(s, 0, {clean, clean}, {kIdentity, {2, 0, 0, 2, 0, 0}});
+  s.base(n, P::Choice, constant({2}));
+  std::uint64_t at = points_scans();
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  EXPECT_EQ(points_scans() - at, 2u);  // the build: validation's scan of each index, which publication reuses
+  at = points_scans();
+  for (int k = 0; k < 3; ++k) {
+    ir::Diagnostics d;
+    EXPECT_TRUE(SceneEvaluator::create(*b->container, d)) << messages(d);
+    EXPECT_TRUE(RangeEvaluator::create(*b->container, d)) << messages(d);
+  }
+  EXPECT_EQ(points_scans() - at, 1u);  // three loads and three range evaluators: the first scans it
+  // Another package naming the same bytes beside a bad resource: the bad one is scanned and refused, every time.
+  Package t;
+  t.t().root = t.frames(2);
+  const auto m = slot(t, 0, {clean, clean}, {kIdentity, kIdentity});
+  at = points_scans();
+  expect_refused_after_validation(
+      t,
+      [&](ir::PackageBuild& pb) {
+        const std::uint32_t r = pb.add_resource(std::vector<std::uint8_t>(bad));
+        pb.object().composition->nodes[m]->kind.AsPath2D()->source.AsPathChoice()->alternates[1] =
+            S::PathAlt(S::ResourceRef(r), S::Affine2d(flatbuffers::span<const double, 6>(kIdentity)));
+      },
+      "PACKAGE_INVALID: Slot (node 1): a redraw slot's alternates[1] holds a point that is not finite");
+  // Its build's validation scanned its two indices of `clean` (a build has no hashes yet); its
+  // publication, `bad` alone; the load and the range evaluator skipped `clean` by hash and scanned `bad`.
+  EXPECT_EQ(points_scans() - at, 5u);
+}
+
+TEST(RedrawSlot, PastTheMemosCapAnEntryIsPlacedAgainAndDrawsTheSameBytes) {
+  // The placed paths kept under a byte cap (EvaluatorOptions::placed_bytes): with the cap at 0, at about
+  // one entry, and at the default, a Choice walking and revisiting alternates draws the same bytes at
+  // every frame, 1 and 8 steps, and keeps no more than its cap.
+  Package s;
+  const auto iv = s.frames(12);
+  s.t().root = iv;
+  std::vector<std::vector<std::uint8_t>> data;
+  std::vector<Place> places;
+  for (std::uint32_t k = 0; k < 5; ++k) {
+    data.push_back(polygon(16, k));
+    places.push_back({1.5, 0.25, -0.25, 1.5, 0.125 * k, -0.25 * k});
+  }
+  const auto n = slot(s, 0, data, places);
+  shown(s, n);
+  choice_step(s, n, iv);
+  std::vector<E> boxes;
+  for (std::uint32_t c = 0; c < 6; ++c) boxes.push_back(read(s, n, C::PointsBox, c));
+  E sum = s.b.constant(0);
+  for (const E& r : boxes) sum = sum + r;
+  s.base(s.group(), P::Opacity, expr({sum.id}));
+  auto b = build(s, [&](ir::PackageBuild& pb) {
+    add_bakes(pb, {hand_bake(s, 0, {1, 2, 3, 4, 5, 1, 2, 1, 2, 5, 0, 3, 3})});
+  });
+  ASSERT_TRUE(b);
+  const std::size_t one = PlacedMemo::bytes_of(placed_path(
+      *flatbuffers::GetRoot<S::PathData>(data[0].data()), places[0]));
+  ir::Diagnostics d;
+  auto reference = SceneEvaluator::create(*b->container, d);
+  ASSERT_TRUE(reference) << messages(d);
+  for (const std::size_t cap : {std::size_t(0), one + one / 2}) {
+    SCOPED_TRACE(cap);
+    EvaluatorOptions options;
+    options.placed_bytes = cap;
+    auto e = SceneEvaluator::create(*b->container, d, {}, options);
+    ASSERT_TRUE(e) << messages(d);
+    for (std::int64_t f = 0; f < 13; ++f)
+      for (const std::uint32_t steps : {1u, 8u}) {
+        EXPECT_EQ(snapshot_of(*e, f, steps), snapshot_of(*reference, f, steps)) << f << " " << steps;
+        const EvaluatedScene x = e->evaluate(e->grid().frame_start(f)), y = reference->evaluate(e->grid().frame_start(f));
+        EXPECT_TRUE(same_bits(x.reads, y.reads)) << f;
+      }
+    EXPECT_LE(impl_of(*e).placed.bytes(), cap);
+    EXPECT_GT(impl_of(*e).placed.made(), 5u);  // placed again past the cap
+  }
+  EXPECT_EQ(impl_of(*reference).placed.entries(), 5u);  // under the default, every entry kept
+}
+
 TEST(RedrawSlot, APackageWithoutASlotOrAHeldClipIsUnchanged) {
   // No slot and no held clip: the evaluator holds no slot state, and every StepClip mixes as before
   // (scene_test's AHeldStepClip... covers the values; this, that nothing is prepared for the floor).
@@ -486,89 +590,85 @@ TEST(RedrawSlot, APackageWithoutASlotOrAHeldClipIsUnchanged) {
     EXPECT_FALSE(p.slot);
     EXPECT_FALSE(p.entries);
   }
+  EXPECT_EQ(impl.placed.made(), 0u);
   for (const TrackEval& tr : impl.tracks)
     for (const ClipEval& c : tr.clips) EXPECT_FALSE(c.copies);
 }
 
 // ------------------------------------------------------------------ performance (run by hand)
 
-/// A polygon of `points` points, rotated by `k` (no two alternates alike).
-std::vector<std::uint8_t> polygon(std::uint32_t points, std::uint32_t k) {
-  std::vector<V> verbs{V::MoveTo};
-  std::vector<double> xy;
-  for (std::uint32_t j = 0; j < points; ++j) {
-    const double a = 6.283185307179586 * (double(j) / points) + 1e-4 * k;
-    xy.push_back(std::cos(a));
-    xy.push_back(std::sin(a));
-    if (j) verbs.push_back(V::LineTo);
+/// One row: a slot of `alternates` alternates (`points`-point polygons, placed) against, with `alternates`
+/// 0, one PathResource node of such a polygon whose Translation steps each frame. Its Choice walks the
+/// alternates in order (`revisit` 0) or cycles over the first `revisit`, a new one each frame, over
+/// `frames` frames, with the memo capped at `cap` bytes: evaluation per frame on a first pass and a
+/// second, a box read per read, the memo's bytes and the paths it made.
+void eval_row(std::uint32_t alternates, std::uint32_t points, std::uint32_t frames, std::uint32_t revisit,
+              std::size_t cap) {
+  using Clock = std::chrono::steady_clock;
+  Package s;
+  const auto iv = s.frames(frames);
+  s.t().root = iv;
+  std::uint32_t n = 0;
+  std::vector<double> samples{1};
+  if (alternates) {
+    std::vector<std::vector<std::uint8_t>> data;
+    std::vector<Place> places;
+    for (std::uint32_t k = 0; k < alternates; ++k) {
+      data.push_back(polygon(points, k));
+      places.push_back({1.5, 0.25, -0.25, 1.5, 0.001 * k, -0.002 * k});
+    }
+    n = slot(s, 0, data, places);
+    choice_step(s, n, iv);
+    for (std::uint32_t f = 1; f <= frames; ++f) samples.push_back(double(revisit ? 1 + f % revisit : 1 + (f - 1) % alternates));
+  } else {
+    n = s.path(0, polygon(points, 0));
+    s.step(n, P::Translation, iv, {(s.b.param(1) + 0.001).id, s.b.param(2).id, s.b.param(3).id});
   }
-  verbs.push_back(V::Close);
-  return path_data(verbs, xy);
+  std::vector<E> reads;
+  for (std::uint32_t c = 0; c < 6; ++c) reads.push_back(read(s, n, C::AnchorBox, c));
+  E sum = s.b.constant(0);
+  for (const E& r : reads) sum = sum + r;
+  s.base(s.group(), P::Opacity, expr({sum.id}));
+  auto b = alternates ? build(s, [&](ir::PackageBuild& pb) { add_bakes(pb, {hand_bake(s, 0, samples)}); }) : build(s);
+  if (!b) return;
+  EvaluatorOptions options;
+  options.placed_bytes = cap;
+  ir::Diagnostics d;
+  auto e = SceneEvaluator::create(*b->container, d, {}, options);
+  if (!e) return;
+  double pass[2] = {};
+  for (int k = 0; k < 2; ++k) {
+    const auto t0 = Clock::now();
+    for (std::uint32_t f = 0; f < frames; ++f) (void)e->evaluate(e->grid().frame_start(f));
+    pass[k] = std::chrono::duration<double, std::micro>(Clock::now() - t0).count() / frames;
+  }
+  const auto& impl = impl_of(*e);
+  EvaluatedScene sc = e->evaluate(e->grid().frame_start(frames / 2));
+  constexpr int kReads = 100'000;
+  double sink = 0;
+  const auto t0 = Clock::now();
+  for (int k = 0; k < kReads; ++k) sink += impl.read_box(impl.read_entries[0], StepScene(sc), Activation{})[0];
+  const double per_read = std::chrono::duration<double, std::nano>(Clock::now() - t0).count() / kReads;
+  char cap_text[32];
+  if (cap == SIZE_MAX) std::snprintf(cap_text, sizeof cap_text, "uncapped");
+  else std::snprintf(cap_text, sizeof cap_text, "cap %zu MiB", cap >> 20);
+  std::printf("%-26s %5u pt, %-15s %-12s: eval %.3f us/frame (first pass), %.3f (second); box read %.1f ns; memo "
+              "%.1f MB, %llu made (sink %g)\n",
+              alternates ? "slot of alternates" : "one PathResource node", points, cap_text,
+              alternates ? (revisit ? "revisit 8" : "walk") : "-", pass[0], pass[1], per_read,
+              double(impl.placed.bytes()) / 1e6, static_cast<unsigned long long>(impl.placed.made()), sink);
 }
 
 TEST(RedrawSlotPerf, DISABLED_TenThousandAlternatesChangingEveryFrame) {
-  // A slot of 10,000 alternates (64-point polygons, placed), its Choice a new one each frame, against a
-  // PathResource node of one such polygon whose Translation steps every frame: evaluation per frame
-  // (first pass: each entry placed at its first selection; second: memoised), a box read per read, and
-  // the memo's resident bytes.
-  constexpr std::uint32_t kAlternates = 10'000, kPoints = 64;
-  auto run = [&](bool slotted) {
-    Package s;
-    const auto iv = s.frames(kAlternates);
-    s.t().root = iv;
-    std::uint32_t n = 0;
-    std::vector<double> samples{1};
-    if (slotted) {
-      std::vector<std::vector<std::uint8_t>> data;
-      std::vector<Place> places;
-      for (std::uint32_t k = 0; k < kAlternates; ++k) {
-        data.push_back(polygon(kPoints, k));
-        places.push_back({1.5, 0.25, -0.25, 1.5, 0.001 * k, -0.002 * k});
-      }
-      n = slot(s, 0, data, places);
-      choice_step(s, n, iv);
-      for (std::uint32_t k = 1; k <= kAlternates; ++k) samples.push_back(double(k));
-    } else {
-      n = s.path(0, polygon(kPoints, 0));
-      s.step(n, P::Translation, iv, {(s.b.param(1) + 0.001).id, s.b.param(2).id, s.b.param(3).id});
-    }
-    std::vector<E> reads;
-    for (std::uint32_t c = 0; c < 6; ++c) reads.push_back(read(s, n, C::AnchorBox, c));
-    E sum = s.b.constant(0);
-    for (const E& r : reads) sum = sum + r;
-    s.base(s.group(), P::Opacity, expr({sum.id}));
-    auto b = slotted ? build(s, [&](ir::PackageBuild& pb) { add_bakes(pb, {hand_bake(s, 0, samples)}); }) : build(s);
-    if (!b) return;
-    auto e = evaluator(*b);
-    if (!e) return;
-    using Clock = std::chrono::steady_clock;
-    double pass[2] = {};
-    for (int k = 0; k < 2; ++k) {
-      const auto t0 = Clock::now();
-      for (std::uint32_t f = 0; f < kAlternates; ++f) (void)e->evaluate(e->grid().frame_start(f));
-      pass[k] = std::chrono::duration<double, std::micro>(Clock::now() - t0).count() / kAlternates;
-    }
-    // A box read per read, over one evaluated frame: the read's computation alone.
-    const auto& impl = impl_of(*e);
-    EvaluatedScene sc = e->evaluate(e->grid().frame_start(kAlternates / 2));
-    const std::uint32_t r = 0;
-    constexpr int kReads = 200'000;
-    double sink = 0;
-    const auto t0 = Clock::now();
-    for (int k = 0; k < kReads; ++k) sink += impl.read_box(impl.read_entries[r], StepScene(sc), Activation{})[0];
-    const double per_read = std::chrono::duration<double, std::nano>(Clock::now() - t0).count() / kReads;
-    std::size_t memo = 0;
-    if (slotted)
-      for (std::uint32_t k = 0; k < kAlternates; ++k)
-        if (const auto& placed = impl.nodes[n].entries[k].placed)
-          memo += sizeof(EvaluatedPath) + placed->verbs.capacity() + placed->points.capacity() * sizeof(double);
-    std::printf("%s: eval %.3f us/frame (first pass), %.3f us/frame (memoised); box read %.1f ns/read; memo %zu bytes"
-                " (sink %g)\n",
-                slotted ? "slot of 10,000 alternates" : "one PathResource node", pass[0], pass[1], per_read, memo,
-                sink);
-  };
-  run(false);
-  run(true);
+  // The 10,000-alternate fixture (64-point polygons), and a pool at S14_Payoff's scale (10,000 x 1,100
+  // points, about 177 MB of PathData), each uncapped and at the default cap (64 MiB), a Choice that walks
+  // every alternate in order and one that revisits eight.
+  eval_row(0, 64, 10'000, 0, SIZE_MAX);
+  for (const std::uint32_t points : {64u, 1'100u}) {
+    if (points != 64) eval_row(0, points, 10'000, 0, SIZE_MAX);
+    for (const std::size_t cap : {SIZE_MAX, kPlacedBytes})
+      for (const std::uint32_t revisit : {0u, 8u}) eval_row(10'000, points, 10'000, revisit, cap);
+  }
 }
 
 /// The validation scan a slot's pool costs at each boundary that runs check_redraw_slots (validation at
@@ -612,13 +712,17 @@ void scan_row(std::uint32_t alternates, std::uint32_t points) {
     check_redraw_slots(*b->container->package(), d, nullptr);
     structural = std::min(structural, ms(t0));
   }
-  t0 = Clock::now();
   ir::Diagnostics d;
-  auto e = SceneEvaluator::create(*b->container, d);
-  const double created = ms(t0);
+  double created[2] = {};
+  for (int k = 0; k < 2; ++k) {  // the first load in the process scans; the second finds every hash scanned
+    t0 = Clock::now();
+    auto e = SceneEvaluator::create(*b->container, d);
+    created[k] = ms(t0);
+    if (!e) std::printf("refused: %s\n", messages(d).c_str());
+  }
   std::printf("pool of %u alternates x %u points (%.1f MB of PathData): scan with points %.2f ms, structural only "
-              "%.2f ms; C++ build %.1f ms; evaluator creation %.1f ms (%s)\n",
-              alternates, points, double(bytes) / 1e6, scan, structural, built, created, e ? "ok" : "refused");
+              "%.2f ms; C++ build %.1f ms; evaluator creation %.1f ms (first load), %.1f ms (second)\n",
+              alternates, points, double(bytes) / 1e6, scan, structural, built, created[0], created[1]);
 }
 
 TEST(RedrawSlotPerf, DISABLED_TheValidationScanAtEachBoundary) {

@@ -32,6 +32,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -170,5 +171,21 @@ bool unimplemented(ir::Diagnostics& diagnostics, std::string message);
 /// validation is checked too. True when it adds nothing.
 bool check_redraw_slots(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
                         const PackageResources* resources = nullptr);
+
+/// What check_redraw_slots' points scan found of the resources it read (PackageResources::points): the
+/// scan of a resource, that its PathData's points are all finite, is a pure function of the resource's
+/// bytes, so a resource found so need not be scanned again where its bytes are known to be the same:
+/// by index within one build (a PackageBuild's resources never change), by hash across a process's
+/// loads of packages verified in full (hashed_points_memo). Only a resource found finite is marked; a
+/// bad one is scanned, and refused, every time.
+struct PathPointsMemo {
+  std::function<bool(std::uint32_t)> finite;  // resource r was found so before
+  std::function<void(std::uint32_t)> mark;    // it is found so now
+};
+/// A memo over the process's set of resource hashes found finite, for `container` verified in full
+/// (ir::Verify::Full: its bytes are the bytes its hashes name); nothing for any other container.
+std::optional<PathPointsMemo> hashed_points_memo(const ir::Container& container);
+/// Resources the points scan has read in this process, for tests.
+std::uint64_t points_scans();
 
 }  // namespace palladion::eval

@@ -89,6 +89,11 @@ class PackageBuild {
   /// in its place sets it. ir runs no layout stage (it does not link the typesetting library).
   bool laid_out = false;
 
+  /// The resources whose PathData points a redraw slot's scan found finite in this build (C3's redraw
+  /// floor; eval::PathPointsMemo), by index: a build's resources never change, so validation's scan
+  /// serves finish's.
+  std::vector<char> redraw_points_finite;
+
  private:
   PackageBuild() = default;
   std::unique_ptr<schema::ScenePackageT> package_;
