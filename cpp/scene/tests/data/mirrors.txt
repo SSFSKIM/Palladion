@@ -1,0 +1,14 @@
+# D2's tripwire (mirrors_test.cpp): per mirrored region of cpp/eval/, its recorded digest. Edited only
+# after N1's side has read the change to the region (the plan's D2).
+frame_snapshot.cpp	17d59dd3ee91757a2f8e7fbd6e4a432a
+static_path.cpp	a06ba6048b4f698d2af65e60dd868798
+read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
+progress_clip_varies	5bcc5ed5579282b70a74feb53d830ae9
+facts_through_reads	6755ecf974123284af1258683e4e97e8
+read_graph	0742d24ce73bf6cac5a7cf78c03fdfae
+point_frames	9627fd6f8811129b3784611e7effeac3
+subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
+subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
+run_geometry	10451789e8fd471104a219e626158072
+run_step's geometry case	8105eb7c642fff417379df8211d33115
+warp	b7989f3d92227f3868bdff761082b26d
