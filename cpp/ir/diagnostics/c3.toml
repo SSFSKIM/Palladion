@@ -201,6 +201,21 @@ severity = "error"
 summary = "An object follows something through .always or as a number that follows a value, and its follow is stopped outside a SuspendUpdating item: its updaters are cleared (clear_updaters(), ClearUpdaters) or its updating is suspended on the handle (suspend_updating()), while the scene still draws it other than in a play of its own. Manim leaves the object as it was from there; this build lowers the follow to an expression, which goes on following. The message names the follow and its line, the line that stops it, and the play or wait that draws the object then."
 fix = "Put SuspendUpdating(obj) on the timeline where the follow should stop, in place of that line (for a line before the timeline, as the timeline's first child). This changes what Manim draws too where a later play of obj finishes, which resumes its updating; this build then draws the same."
 
+[PLAY_COPIES_UNMODELLED]
+severity = "error"
+summary = "A play of a class whose copies this build has no row for (FadeTransform, FadeTransformPieces, or a class of the vocabulary no row places) draws an object or target whose family carries an updater (attached with add_updater or .always, or a number that follows a value), suspended or not. Manim draws the play from copies of them it makes and updates each frame; this build has no record of those copies. The message names the play and its line, the object, and the updater and its line."
+fix = "No form of this play on an object or target that carries an updater builds yet."
+
+[FOLLOW_HELD_INTO_PLAY]
+severity = "error"
+summary = "An object follows something (an updater attached with .always, or a number that follows a value), a SuspendUpdating of it holds what the follow writes, and a later play in the span writes that property, after something else in the span has run (a play before it, or a group's member before it at a Succession's hand-off), while what the follow reads may move before that play. Manim starts the play from the value held at the suspension and runs the follow again at the play's finish; this build cannot hold a value into a later play and let the follow show after it. The message names the follow and its line, the suspension's line, the play and its line, and what may move."
+fix = "No form of this span builds while what the follow reads may move before that play; it builds where nothing does."
+
+[FOLLOW_CONSTANT_RESTORED]
+severity = "error"
+summary = "An object carries an .always call that sets a property to a value that follows nothing (a constant), and a play writes that property while the object's updating is suspended (by a SuspendUpdating span or by the play itself), with a resume after it (a ResumeUpdating, or the finish of a play that resumes the object) that leaves the object drawn. Manim's resume runs the call again and puts the constant back; this build keeps the play's value. The message names the play and its line, the call and its line, and the resume."
+fix = "No form of a play that changes a property a constant .always sets builds yet."
+
 # -- The SDK's Manim surface: a Manim form, or a value of one, the SDK does not draw as the
 # pinned release draws it, refused where it is written rather than drawn differently.
 
