@@ -240,7 +240,7 @@ class _Compiled:
             for c in n.clips():
                 frames, origin = _placed(compiler, core, c, n)
                 self._clips.setdefault((id(n), c.prop.name), []).append((frames, c, origin))
-                self._items[id(c)] = _clip_item(compiler, core, c)
+                self._items[id(c)] = _clip_item(compiler, core, c, n)
         for (nid, prop), clips in self._clips.items():
             n = self._nodes[nid]
             clips[:] = [(frames, _merged(compiler, c, n, frames), origin) for frames, c, origin in clips]
@@ -315,22 +315,44 @@ def _placed(compiler, core, c, node):
     return frames, _origin(frames)
 
 
-def _clip_item(compiler, core, c):
-    """The timeline item whose write clip `c` is: the item whose interval it is (`_item_of`), else,
-    for a clip the compile made after the solve (presence's steps), the item whose interval its
-    start is pinned to (`_anchored`'s constraint); None where neither is found."""
+def _clip_item(compiler, core, c, node=None):
+    """The timeline item whose write clip `c` (of `node`) is: the item whose interval it is
+    (`_item_of`), else, for a clip the compile made after the solve (presence's steps), the item
+    whose interval its start is pinned to (`_anchored`'s constraint); None where neither is found.
+    Never a Parallel: a clip over a Parallel's interval is a branch leaf's that Manim's frame clock
+    stretched over its root child (`Compiler._f1_resolve`), named by the compile's own record of
+    its writers (`_branch_writer`), else None."""
     from palladion.core import timing as T
+    from palladion.timeline.animation import Parallel
 
     item = _item_of(compiler, c.interval)
+    if isinstance(item, Parallel):
+        return _branch_writer(compiler, c.interval, c, node)
     if item is not None:
         return item
     for k in getattr(core, "_constraints", ()):
         a = k.a.target
         if k.b.target is c.interval and k.b.kind == 1 and isinstance(a, T.Interval) and a is not c.interval:
             got = _item_of(compiler, a)
+            if isinstance(got, Parallel):
+                return _branch_writer(compiler, a, c, node)
             if got is not None:
                 return got
     return None
+
+
+def _branch_writer(compiler, iv, c, node):
+    """The leaf that wrote clip `c` of `node` over a Parallel's interval `iv`: the one leaf whose
+    frame clock runs over `iv` (`Compiler._f1`, each clock made as the leaf is planned) among the
+    leaves the compile recorded writing `c`'s property of `node` as it emitted them
+    (`Compiler.leaf_writers`); None unless exactly one (the frame clock refuses two leaves of one
+    play writing one object, `Compiler._f1_cowrites`)."""
+    if node is None:
+        return None
+    on = {aid for aid, clock in compiler.__dict__.get("_f1", {}).items() if clock.interval is iv}
+    writers = compiler.__dict__.get("leaf_writers", {}).get((id(node), c.prop.name), ())
+    got = {id(w): w for w in writers if id(w) in on}
+    return next(iter(got.values())) if len(got) == 1 else None
 
 
 def _held_constant(c) -> bool:

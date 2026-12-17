@@ -261,6 +261,8 @@ def executed(monkeypatch):
 
     def init(self, source, *a, **k):
         real_init(self, source, *a, **k)
+        if isinstance(source, bake._Working):
+            got["working"] = source
 
         def after(fn, handle):  # the receipt of the step running (`ledger.Receipts.step`)
             receipts = got.get("open")
@@ -609,17 +611,26 @@ def test_a_leafs_copies_made_at_its_begin_are_born_before_its_starting_copy(trac
 
 
 def test_a_read_of_a_clip_beside_another_in_a_parallel_is_bound(pld_ir, executed):
-    """A tracker animated 0.2 s beside an unrelated 0.5 s animation in one Parallel: the clip's item is the Parallel's
-    branch whose object holds the node, never unmapped, and each binding is what the served frame shows."""
+    """A tracker animated 0.2 s beside an unrelated 0.5 s animation in one Parallel: Manim's frame clock stretches the
+    tracker's clip over the Parallel's interval, and the clip's item is the branch that wrote it (`bake._clip_item`,
+    never the Parallel), its bindings never unmapped, each what the served frame shows."""
     from palladion.rate import linear
     from palladion.timeline import Parallel
+    from palladion.timeline.animation import played
 
     x, t, sq = P.ValueTracker(0.0), P.ValueTracker(1.0), P.Square()
     _by(t.get_value, x)
-    s = _manim_scene(x, t, sq, timeline=Sequential(
-        Wait(0.2), Parallel(t.animate(run_time=0.2, rate_func=linear).set_value(2.0),
-                            sq.animate(run_time=0.5).shift(np.array([1.0, 0.0, 0.0]))), Wait(0.2)))
+    par = Parallel(t.animate(run_time=0.2, rate_func=linear).set_value(2.0),
+                   sq.animate(run_time=0.5).shift(np.array([1.0, 0.0, 0.0])))
+    s = _manim_scene(x, t, sq, timeline=Sequential(Wait(0.2), par, Wait(0.2)))
     _forced_record(s)
+    compiled = executed["working"].compiled
+    clips = [c for _, c, _ in compiled._clips[(id(t.node), "value")]]
+    assert clips
+    branch = played(par.items[0])
+    for c in clips:
+        item = compiled.item(c)
+        assert item is branch or item is par.items[0], (item, branch)
     bound = [b for r in executed["receipts"].out for b in r.bindings]
     assert bound
     bad = [b.text() for b in bound if b.bound.absolute.kind == ledger.UNMAPPED or not b.agrees]
