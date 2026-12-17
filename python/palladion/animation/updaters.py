@@ -2935,20 +2935,29 @@ def _admit(compiler, handles) -> _Admission | None:
     return _Admission(ups, written)
 
 
-def _attached(compiler, handles) -> list:
-    """Every updater attached in the scene, as `_Updater`s, in Manim's update order: the
-    handles in order, and each one's attachments by call in the script's order, then its
-    `AddUpdater` items in the timeline's; an updater attached to one handle twice once."""
+def attachments(compiler, handles) -> list:
+    """The scene's one record of what is attached, as `_Updater`s, in Manim's update order:
+    the handles in order, and each one's attachments by call in the script's order (`.always`
+    and a following number's `Attachment`s, `add_updater` callbacks), then its `AddUpdater`
+    items in the timeline's; an updater attached to one handle twice once. What the emitter
+    steps (`_attached`) and whether a play draws an object that carries an updater
+    (`copies`) are both read from it."""
     items = [it for it in compiler.items if isinstance(it, _AddUpdater)]
     out = []
     for h in handles:
         mine: list = []
-        for fn, site in ([(e.fn, e.site) for e in _events(h) if e.kind == "add" and not _expr_form(e.fn)]
+        for fn, site in ([(e.fn, e.site) for e in _events(h) if e.kind == "add"]
                          + [(it.update_function, it.site) for it in items if it.mobject is h]):
             if not any(f == fn for f, _ in mine):  # Manim matches an updater by `==`
                 mine.append((fn, site))
         out += [_Updater(h, fn, site) for fn, site in mine]
     return out
+
+
+def _attached(compiler, handles) -> list:
+    """Every updater the emitter steps (`attachments`, an `Attachment` left out: it is lowered
+    to the live expression the base edit wrote)."""
+    return [u for u in attachments(compiler, handles) if not _expr_form(u.fn)]
 
 
 def _known(compiler, handles) -> list:

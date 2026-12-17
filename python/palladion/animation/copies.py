@@ -240,29 +240,111 @@ ALIASES = {"AnimationBuilder": "_MethodAnimation", "MatrixTransform": "ApplyMatr
 SDK_OWN = frozenset({"Do", "SpringTo", "Hold"})
 
 
+# the SDK's modules that define its plays (`_registry`)
+_SDK_MODULES = (
+    "palladion.animation.add", "palladion.animation.do", "palladion.animation.creation", "palladion.animation.fading",
+    "palladion.animation.growing", "palladion.animation.indication", "palladion.animation.movement",
+    "palladion.animation.rotation", "palladion.animation.specialized", "palladion.animation.speedmodifier",
+    "palladion.animation.spring", "palladion.animation.transform", "palladion.animation.movement_warp",
+    "palladion.animation.homotopies", "palladion.animation.phaseflow", "palladion.animation.pointwise",
+    "palladion.morph.transform", "palladion.morph.kin", "palladion.morph.fade", "palladion.morph.matching",
+    "palladion.mobject.animate", "palladion.timeline.animation", "palladion.timeline.composition",
+    "palladion.tex.changing")
+_REGISTRY: dict = {}
+
+
+def _registry() -> dict:
+    """The SDK's play classes, by identity, to the Manim class each plays as: each class the
+    modules of `_SDK_MODULES` define whose name (through `ALIASES`) is one of the release's
+    (`MANIM_CLASSES`) or the SDK's own (`SDK_OWN`)."""
+    if not _REGISTRY:
+        import importlib
+
+        for mod in _SDK_MODULES:
+            m = importlib.import_module(mod)
+            for v in vars(m).values():
+                if isinstance(v, type) and v.__module__ == m.__name__:
+                    n = ALIASES.get(v.__name__, v.__name__)
+                    if n in SDK_OWN or n in MANIM_CLASSES:
+                        _REGISTRY[v] = n
+    return _REGISTRY
+
+
 def manim_class(item) -> str:
-    """The Manim class `item` plays as: the first of its MRO that is one of the release's
-    (`MANIM_CLASSES`, through `ALIASES`) or the SDK's own (`SDK_OWN`); Manim's base
-    `Animation` for an author's own subclass of the timeline's `Animation` that reaches none
-    (its `changes()` is the play); else its own class's name, a class of the vocabulary
-    (`HandOver`) no row places, refused where it carries (`refuse`)."""
+    """The Manim class `item` plays as: the first class of its MRO that is one of the SDK's
+    registered plays (`_registry`, by identity: an author's class named as a Manim class plays
+    as the SDK class it subclasses, not the one it is named after); Manim's base `Animation`
+    for an author's own subclass of the timeline's `Animation` that reaches none (its
+    `changes()` is the play); else its own class's name, which no row places (`refuse`)."""
     from palladion.timeline.animation import Animation
 
     from ._base import HandOver
 
+    reg = _registry()
     mro = type(item).__mro__
     for c in mro:
-        n = ALIASES.get(c.__name__, c.__name__)
-        if n in SDK_OWN or n in MANIM_CLASSES:
+        n = reg.get(c)
+        if n is not None:
             return n
     if Animation in mro and HandOver not in mro:
         return "Animation"
     return type(item).__name__
 
 
+# The classes whose copies the release's golden pins, each by a per-class row of
+# `play_copies.json` (its live and suspended frames, which `test_the_consumption_table_is_the_releases`
+# holds the model's rows to): a play of one of these over an object or target that carries an
+# updater builds; a play of any other is refused (`PLAY_COPIES_UNMODELLED`). The SDK's own plays,
+# which no Manim scene writes, draw from no copy (`SDK_OWN`).
+CE_ROWS = frozenset({
+    "_MethodAnimation", "Indicate", "Rotate", "FadeIn", "FadeOut", "GrowFromCenter", "Create", "Uncreate", "Write",
+    "DrawBorderThenFill", "Homotopy", "ApplyWave", "Wiggle", "Rotating", "ApplyPointwiseFunction", "ApplyMatrix",
+    "FadeToColor", "ScaleInPlace", "MoveAlongPath", "Animation", "Add", "Transform", "ReplacementTransform",
+    "TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransform", "GrowFromPoint", "GrowFromEdge",
+    "SpinInFromNothing", "ShrinkToCenter", "ApplyComplexFunction", "ComplexHomotopy", "PhaseFlow", "ShowPassingFlash",
+    "Unwrite", "FocusOn"})
+
+
 def placed(name: str) -> bool:
-    """Whether a row places the copies of class `name` (else refused where they carry)."""
-    return name in SDK_OWN or (name in ROWS and name not in UNMODELLED)
+    """Whether a CE row places the copies of class `name` (`CE_ROWS`; else refused where they
+    carry)."""
+    return name in SDK_OWN or (name in CE_ROWS and name in ROWS and name not in UNMODELLED)
+
+
+def _default_rate(item):
+    """The rate function `item`'s class plays with unless told otherwise: the default of the
+    first `rate_func` parameter its MRO's `__init__`s declare."""
+    import inspect
+
+    for c in type(item).__mro__:
+        init = vars(c).get("__init__")
+        if init is None:
+            continue
+        try:
+            p = inspect.signature(init).parameters.get("rate_func")
+        except (TypeError, ValueError):
+            continue
+        if p is not None and p.default is not inspect.Parameter.empty:
+            return p.default
+    return None
+
+
+def _first_frame_proved(compiler, item) -> bool:
+    """Whether the record of a play no frame shows past its start holds for `item`: it and
+    each group above it play their class's own rate function, not reversed, so the first
+    frame draws progress 0 (Manim's `interpolate(0)` after the copies' updaters ran)."""
+    from palladion.timeline.animation import played
+
+    x = played(item)
+    while x is not None:
+        if getattr(x, "reverse_rate_function", False):
+            return False
+        rate = getattr(x, "rate_func", None)
+        if rate is not None and rate is not _default_rate(x):
+            return False
+        place = getattr(compiler, "places", {}).get(id(x))
+        x = place.parent if place is not None else None
+    return True
 
 
 # -- the births --------------------------------------------------------------------------------
@@ -366,6 +448,7 @@ class Unmodelled:
     attachment: object
     site: tuple = ("<unknown>", 0)
     nested: bool = False
+    first_frame: bool = False  # a placed class, one frame long, under a rate this build's record does not hold for
 
 
 @dataclass(frozen=True, eq=False)
@@ -394,6 +477,15 @@ class Lifecycle:
     # the `.animate` plays whose object is suspended as they begin (by their group's begin): where
     # Manim's ApplyMethod form, which makes its target there, draws the play alone
     held_at_begin: frozenset = frozenset()
+
+
+def _overwrites(g, f) -> bool:
+    """Whether attachment `g` writes every output of attachment `f`: each `(member path,
+    property)` `f` writes, whole or in the components `f` writes."""
+    mine: dict = {}
+    for q, prop, comp in g.writes:
+        mine.setdefault((q, prop), set()).add(comp)
+    return all(None in mine.get((q, prop), ()) or comp in mine.get((q, prop), ()) for q, prop, comp in f.writes)
 
 
 class _Replay(calls._Loop):
@@ -572,6 +664,9 @@ class _Replay(calls._Loop):
                 continue
             now = [f for f in self.ups.get(cid, ()) if _expr_form(f)]
             gone = [f for f in ever if not any(f is g for g in now)]  # cleared, whatever was attached after
+            # a cleared call whose every output a later one writes leaves nothing of its own: the later
+            # call's expression replaced its lowering (CE row `z_constant_overwritten_after_clear`)
+            gone = [f for f in gone if not any(_overwrites(g, f) for g in now)]
             how = "cleared" if gone else "suspended" if self.susp.get(cid) and cid not in self._item_held else None
             if how is None:
                 continue
@@ -607,8 +702,12 @@ class _Replay(calls._Loop):
 
         it = played(a.item)
         nested = isinstance(it, (Parallel, Sequential))  # a container inside a play: its leaves are not placed
+        first_frame = False
         if not nested and placed(manim_class(a.item)):
-            return
+            at = self.c.member_group.get(id(a.item), a.item)
+            if _inside(self.c, at) or _first_frame_proved(self.c, a.item):
+                return
+            first_frame = True  # one frame, under a rate or a reversal the first frame's record does not hold for
         stack = [x for leaf in (_items(it) if nested else [it])
                  for x in (getattr(leaf, "mobject", None), getattr(leaf, "target_mobject", None)) if x is not None]
         while stack:
@@ -623,7 +722,7 @@ class _Replay(calls._Loop):
             if f is not None:
                 site = getattr(f, "site", None) or next(
                     (e.site for e in _events(x) if e.kind == "add" and e.fn == f), ("<unknown>", 0))
-                self.unmodelled.append(Unmodelled(self.at, a.item, _ref(x), f, site, nested))
+                self.unmodelled.append(Unmodelled(self.at, a.item, _ref(x), f, site, nested, first_frame))
                 return
 
     # a group holding the play's object, not copied by the play
@@ -736,11 +835,12 @@ def _leaves(item) -> set:
 # -- the boundary ------------------------------------------------------------------------------
 
 def _carriers(compiler, handles, stepped: bool = False) -> bool:
-    """Whether a handle carries an `Attachment`, or with `stepped` any updater."""
-    from .updaters import _events, _expr_form
+    """Whether a handle carries an `Attachment`, or with `stepped` any updater: a handle's or
+    one the timeline adds (`AddUpdater`), read from the scene's one record of what is attached
+    (`updaters.attachments`)."""
+    from .updaters import _expr_form, attachments
 
-    return any(e.kind == "add" and (stepped or _expr_form(e.fn)) for x in _handles(compiler, handles).values()
-               for e in _events(x))
+    return any(stepped or _expr_form(u.fn) for u in attachments(compiler, list(_handles(compiler, handles).values())))
 
 
 def note(compiler, handles) -> None:
@@ -1075,7 +1175,7 @@ def _stepped(compiler):
     (`Compiler.stepped`); where the scene bakes, which traces nothing, every node of a handle
     that carries such an updater varies, whatever it writes."""
     from . import bake
-    from .updaters import _AddUpdater, _events, _expr_form, _family
+    from .updaters import _attached
 
     if compiler not in bake._PLANS:
         keys = compiler.__dict__.get("_stepped", set())
@@ -1091,10 +1191,8 @@ def _stepped(compiler):
             return False
         return varies
     out = set()
-    stepped = [h for h in _handles(compiler, compiler.__dict__.get("_copies_handles", ())).values()
-               if any(e.kind == "add" and not _expr_form(e.fn) for e in _events(h))]
-    stepped += [h for it in compiler.items if isinstance(it, _AddUpdater) and not _expr_form(it.update_function)
-                for h in _family(it.mobject, True)]
+    hs = list(_handles(compiler, compiler.__dict__.get("_copies_handles", ())).values())
+    stepped = {id(u.h): u.h for u in _attached(compiler, hs)}.values()
     for h in stepped:
         out |= {id(x) for n, _ in _paths(h).values() for x in _subtree(n)}
     return lambda node, prop: id(node) in out
@@ -1248,9 +1346,16 @@ def _unmodelled_text(w: Unmodelled) -> str:
                 f"suspended then and carry {shown}, attached at {_where(w.site)}: Manim runs it on those copies "
                 f"every frame of the play. This build has no record of the copies the plays inside "
                 f"{type(played(item)).__name__} make, and does not run a follow on a play's copies.")
+    if w.first_frame:
+        how = "reversed" if getattr(item, "reverse_rate_function", False) else "under a rate function of its own"
+        return (f"{play} at {_where(item.site)} draws {member!r}, which carries {shown}, attached at "
+                f"{_where(w.site)}, and no frame shows the play past its start, which it plays {how} (or within a "
+                "group that does): Manim draws that frame from the copies it makes as their updaters leave them, at "
+                "the progress the rate gives there, and this build's record of that first frame holds only for "
+                f"{manim_class(item)}'s own rate function, not reversed.")
     return (f"{play} at {_where(item.site)} draws {member!r}, which carries {shown}, attached at {_where(w.site)}: "
             f"Manim draws the play from copies of its object and its target that it makes and updates each frame, "
-            f"suspended or not, and this build has no record of which copies {type(item).__name__} makes.")
+            f"suspended or not, and this build has no CE record of which copies {manim_class(item)} makes.")
 
 
 def _stopped_text(w: Stopped) -> str:
@@ -1434,9 +1539,10 @@ def _constant_restores(compiler, handles) -> list:
             return None
 
         for f in fns:
-            outs = [(nodes[q], prop) for q, prop, _ in f.writes if q in nodes and prop != "geometry"]
-            if not outs or any(_follows(node, prop) for node, prop in outs):
-                continue  # it follows something: lowered to an expression the release restores
+            # each output on its own: one that follows something is lowered to an expression the
+            # release restores; the rest are constants the resume puts back
+            outs = [(nodes[q], prop) for q, prop, _ in f.writes
+                    if q in nodes and prop != "geometry" and not _follows(nodes[q], prop)]
             for node, prop in outs:
                 for w in writers.get((id(node), prop), ()):
                     i = child_of.get(id(w))
@@ -1451,14 +1557,45 @@ def _constant_restores(compiler, handles) -> list:
                         # (`x_constant_faded_out_then_added`)
                         continue
                     r = resumed(i)
-                    if r is None:
-                        continue
+                    if r is None or _ends_at(compiler, node, prop, w):
+                        continue  # nothing resumes it, or the play ends on the constant the resume puts back
                     out.append((i, -1, ConstantRefused(_constant_text(x, f, prop, w, span, r, kids[i]), w.site)))
                     break
                 else:
                     continue
                 break
     return out
+
+
+def _ends_at(compiler, node, prop, w) -> bool:
+    """Whether every clip leaf `w` writes on `node.prop` ends on the property's base, the
+    constant the `.always` set, as the compile computes those ends from the value held at `w`'s
+    start (`Compiler.written`, `Compiler.held`): a play that comes back to where it began
+    (`Indicate`'s `there_and_back`, CE row `z_indicate_back_to_constant_colour`) leaves what the
+    resume puts back. False wherever a value is not a number known at compile."""
+    import numpy as np
+
+    from palladion.timeline.compile import _numbers
+
+    n = getattr(type(node), prop).components
+    try:
+        want = _numbers(node.base(prop), n)
+        start = compiler.held(node, prop, at=w)
+    except (TypeError, ValueError, AttributeError, ArithmeticError):
+        return False
+    ends = [end for leaf, _, end, _ in getattr(compiler, "written", {}).get((id(node), prop), []) if leaf is w]
+    if want is None or start is None or not ends:
+        return False
+    for end in ends:
+        if end is None:
+            return False
+        try:
+            got = _numbers(end(start), n)
+        except (TypeError, ValueError, AttributeError, ArithmeticError):
+            return False
+        if got is None or not np.allclose(np.asarray(got, float), np.asarray(want, float), atol=1e-9):
+            return False
+    return True
 
 
 def _constant_text(x, f, prop, w, span, r, child) -> str:

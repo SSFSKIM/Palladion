@@ -659,8 +659,8 @@ def test_the_consumption_table_is_the_releases():
             seen.add("paint")
         reads, recorded = copies.consumes(name)
         table = set().union(*reads.values()) if reads else set()
-        if not row["suspends"]:  # its object is not suspended: its own follow runs, and no copy is read
-            assert not copies.ROWS[name].suspends and seen == {"points", "paint"}, name
+        if not row["suspends"]:  # the square is not suspended by it: its own follow runs, and no copy is read
+            assert not table and seen == {"points", "paint"}, name
             seen = set()
         if not recorded or table != seen:
             wrong.append((name, sorted(table), sorted(seen)))
@@ -981,7 +981,7 @@ def test_a_fade_transform_of_a_follower_is_refused_until_a_row_places_it(cls, ca
     row = release()[f"x_{'fade_transform' if cls == 'FadeTransform' else 'fade_transform_pieces'}_target_follows"]
     assert apart(row) > 0.1
     text = unmodelled(_fade_transform_scene(cls, carrier, remedy=remedy))
-    assert f"{cls} at" in text and f"has no record of which copies {cls} makes" in text
+    assert f"{cls} at" in text and f"has no CE record of which copies {cls} makes" in text
 
 
 @pytest.mark.parametrize("cls", ["FadeTransform", "FadeTransformPieces"])
@@ -1106,7 +1106,7 @@ def test_a_class_no_row_places_is_refused_where_its_object_carries_a_follow():
 
     sq, _ = opacity_follower(0.8)
     text = unmodelled(scene(sq, timeline=Sequential(glow(ManimAnimation)(sq, run_time=1))))
-    assert "Glow at" in text and "has no record of which copies Glow makes" in text
+    assert "Glow at" in text and "has no CE record of which copies Glow makes" in text
     sq, _ = opacity_follower(0.8)
     assert copies.manim_class(glow(Animation)(sq)) == "Animation"
     scene(sq, timeline=Sequential(glow(Animation)(sq, run_time=1))).to_wire()
@@ -1383,3 +1383,120 @@ def test_a_constant_follow_cleared_before_the_play_is_not_put_back():
     play is not refused for it (a later wait meets the clear's own refusal, `FOLLOW_STOPPED`)."""
     sq, t = opacity_follower(0.8)
     scene(sq, t, timeline=Sequential(ClearUpdaters(sq), sq.animate(run_time=1).set_opacity(0))).to_wire()
+
+
+# -- the plain rule: one record of what is attached; a play builds on its class's CE row --------
+
+def test_the_placed_classes_are_the_releases_rows():
+    """A class is placed only by a per-class row of the release's golden (`CE_ROWS`), each of
+    which `test_the_consumption_table_is_the_releases` holds the model's row to."""
+    rows = {k for k, v in release().items() if "class" in v}
+    assert copies.CE_ROWS == rows - copies.UNMODELLED
+
+
+def test_a_stepped_updater_added_on_the_timeline_is_read_from_the_one_record():
+    """A callback the timeline adds (`AddUpdater`), with no updater on any handle, is in the
+    scene's one record of what is attached, so the group member's target made at its line is
+    refused as the handle's callback is (`x_group_member_added_stepped_fill`: the fill held at 0.8
+    live, faded where suspended first)."""
+    from palladion import AddUpdater
+
+    assert apart(release()["x_group_member_added_stepped_fill"]) > 0.5
+    sq = keyed(Square(0.5), "sq")
+    text = refused(scene(sq, timeline=Sequential(
+        AddUpdater(sq, lambda m: m.set_fill(opacity=0.8)), AnimationGroup(sq.animate(run_time=1).set_fill(opacity=0)))))
+    assert "a member of a group that suspends <Square key='sq'>" in text
+
+
+def test_a_one_frame_play_reversed_is_refused_as_unrecorded():
+    """Reversed, a FadeOut of one frame draws its first frame at progress 1 (`x_one_frame_reversed_fadeout`:
+    0.8, the follow on the faded copy undone by the reversal), which this build's record of a first
+    frame, at progress 0, does not cover: refused by name, no form of it building yet."""
+    want = release()["x_one_frame_reversed_fadeout"]
+    assert want["frames"][0][0][1][3] == pytest.approx(0.8, abs=1e-6)
+    sq, t = opacity_follower(0.8)
+    text = unmodelled(scene(sq, t, timeline=Sequential(FadeOut(sq, run_time=1 / FPS, reverse_rate_function=True))))
+    assert "no frame shows the play past its start, which it plays reversed" in text
+
+
+def test_an_authors_class_named_as_a_manim_class_plays_as_the_class_it_derives_from():
+    """Classes are resolved by identity along the MRO: an author's `class Create(FadeOut)` plays as
+    FadeOut, its SDK parent, not as Manim's Create it is named after, and is refused as a fade of a
+    constant follower is (`x_subclass_fadeout`, an author's subclass of FadeOut that changes nothing)."""
+    assert apart(release()["x_subclass_fadeout"]) > 0.5
+    Create_ = type("Create", (FadeOut,), {})
+    sq, t = opacity_follower(0.8)
+    play = Create_(sq, run_time=1)
+    assert copies.manim_class(play) == "FadeOut"
+    refused(scene(sq, t, timeline=Sequential(play)))
+
+
+def test_a_class_with_a_row_but_no_ce_row_is_refused():
+    """The model's row is not enough: GrowArrow has one (`Transform`'s kin), and no per-class CE row
+    pins it, so its play of a follower is refused by name (`CE_ROWS`)."""
+    from palladion import Arrow
+    from palladion.animation import GrowArrow
+
+    assert "GrowArrow" in copies.ROWS and "GrowArrow" not in copies.CE_ROWS
+    arrow = keyed(Arrow(C.LEFT, C.RIGHT), "arrow")
+    arrow.always.set_opacity(0.8)
+    unmodelled(scene(arrow, timeline=Sequential(GrowArrow(arrow, run_time=1))))
+
+
+def _live_and_constant_fill(span: bool):
+    sq, t = keyed(Square(0.5), "sq"), keyed(ValueTracker(0.8), "t")
+    sq.always.set_fill(color=RED, opacity=t.live.get_value())
+    blue = sq.animate(run_time=1).set_fill(color="#58C4DD")
+    return scene(sq, t, timeline=around(sq, blue) if span else Sequential(blue, Wait(0.5)))
+
+
+@pytest.mark.parametrize("span", [False, True], ids=["live", "suspended"])
+def test_a_constant_output_beside_a_following_one_is_refused_where_a_resume_puts_it_back(span):
+    """Each output on its own: the fill's opacity follows the tracker, and its colour is a constant
+    Manim's resume puts back (`z_live_and_constant_fill_restored`: red again after the resume), where
+    this build keeps the blue. Refused by name, live or suspended, and no text offers the
+    suspension, which does not draw Manim's frames here."""
+    want = release()["z_live_and_constant_fill_restored"]["frames"]
+    assert want[-1][0][1][:3] == pytest.approx(want[0][0][1][:3], abs=1e-6)  # red after the resume
+    assert want[FPS - 1][0][1][:3] != pytest.approx(want[0][0][1][:3], abs=1e-3)  # blue before it
+    text = coded(_live_and_constant_fill(span), "FOLLOW_CONSTANT_RESTORED", CONSTANT_FIX)
+    assert "SuspendUpdating(obj)" not in text
+
+
+def _indicated(rate=None):
+    sq = keyed(Square(0.5), "sq")
+    sq.always.set_color(RED)
+    indicate = Indicate(sq, run_time=1) if rate is None else Indicate(sq, run_time=1, rate_func=rate)
+    return scene(sq, timeline=Sequential(SuspendUpdating(sq), indicate, ResumeUpdating(sq), Wait(0.5)))
+
+
+def test_a_play_that_ends_on_the_constant_a_resume_puts_back_is_manims_frames(pld_ir, tmp_path):
+    """Indicate comes back to where it began (`there_and_back`), so the red the resume puts back is
+    what it ends on: built, every frame Manim's (`z_indicate_back_to_constant_colour`)."""
+    ev = golden.Evaluated(pld_ir, _indicated(), tmp_path)
+    for k, rec in _frames(release()["z_indicate_back_to_constant_colour"]):
+        box, style, _ = drawn(ev, "sq", k)
+        assert box == pytest.approx(rec[0], abs=1e-6), k
+        assert style[:3] == pytest.approx(rec[1][:3], abs=1e-6), k
+
+
+def test_a_play_that_ends_off_the_constant_is_still_refused():
+    """Played linearly, Indicate ends yellow, which the resume turns red again
+    (`z_constant_restored_at_resume`'s kind): refused."""
+    from palladion.rate import linear
+
+    coded(_indicated(linear), "FOLLOW_CONSTANT_RESTORED", CONSTANT_FIX)
+
+
+def test_a_cleared_follow_whose_outputs_a_later_one_writes_is_not_stopped(pld_ir, tmp_path):
+    """Cleared and replaced by a call that writes every output it wrote, the first leaves nothing
+    of its own: built, at the second's 0.5 (`z_constant_overwritten_after_clear`). A later call of
+    another output still leaves the cleared one stopped (`x_cleared_then_new_follow`)."""
+    sq = keyed(Square(0.5), "sq")
+    sq.always.set_opacity(0.8)
+    sq.clear_updaters()
+    sq.always.set_opacity(0.5)
+    ev = golden.Evaluated(pld_ir, scene(sq, timeline=Sequential(Wait(0.5))), tmp_path)
+    ((rec,),) = release()["z_constant_overwritten_after_clear"]["frames"]
+    assert rec[1][3] == pytest.approx(0.5, abs=1e-6)
+    assert drawn(ev, "sq", len(ev.frames) - 1)[1][3] == pytest.approx(rec[1][3], abs=1e-6)
