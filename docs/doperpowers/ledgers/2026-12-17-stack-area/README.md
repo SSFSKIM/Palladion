@@ -6,7 +6,7 @@ Instead of interning just the four labels, integrate the area of
 opening-pick sample independent. No production change. A new
 estimator would require its own key and explicit comparison.
 
-Private CPU [driver](area.cpp), [geometry](arrange.h) at 48b797f09,
+Private CPU [driver](area.cpp), [geometry](arrange.h) at 6c3d74d7b,
 authored. In an assigned checkout:
 `bash docs/doperpowers/ledgers/2026-12-17-stack-area/run.sh`.
 
@@ -46,7 +46,9 @@ sample, never the largest covered region.
 
 ## Comparisons and cost
 
-Width 320: revised light at position 75 on the same program, then
+Width 320: original at position 75, counting changed RGB8 pixels
+under a light revision on that same area program (`revisedChanged`);
+spatial errors are measured at original lighting only. Then
 the 31-position camera motion 120…150 at original lighting. Width
 1920: original opening. Errors include blank pixels. `multiRms`
 restricts to more than one positive-area stack. `adjRms` differences

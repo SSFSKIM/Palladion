@@ -1,6 +1,6 @@
 # Can repeated shading classes predict changed encoder histories?
 
-Private [producer-only CPU check](slices.cpp) d6c28dfe2, authored.
+Private [producer-only CPU check](slices.cpp) 6c3d74d7b, authored.
 From a permitted checkout:
 `bash docs/doperpowers/ledgers/2026-12-17-stack-delivery/run.sh`.
 No codec, GPU calls, package reads or clock measurements. The

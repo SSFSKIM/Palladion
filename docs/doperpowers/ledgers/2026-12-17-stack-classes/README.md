@@ -1,7 +1,7 @@
 # One fold per distinct ordered stack, not one per covered sample
 
 Private [CPU experiment](cube.cpp), [representation and shading](classes.h),
-c3609f52a, authored. Run in an assigned Linux checkout:
+6c3d74d7b, authored. Run in an assigned Linux checkout:
 `bash docs/doperpowers/ledgers/2026-12-17-stack-classes/run.sh`.
 This is a favorable mechanism test, not a C11 measurement or production
 render. The experiment reads the pinned [Cube Shell source](../../../../perf/c11/library/cube_shell/scene.py)
@@ -36,6 +36,11 @@ perspective half4s at sparse pixel centres. Curved surfaces like the
 foundation bowl also fail the premise; no curved scene was run here.
 
 ## Two independent routes to visibility
+
+The routes share the camera, conservative row candidates and the
+four sample pairs imported directly from [the shader](../../../../shaders/common/palladion/msaa.slang).
+The area and delivery probes use the same pinned table. A mutual
+comparison would not detect a wrong shared grid or missing row.
 
 * **Fresh:** project conservative row and column bounds. Test each
   candidate cube against the four standard sample rays by three slab
