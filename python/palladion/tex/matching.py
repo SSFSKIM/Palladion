@@ -360,8 +360,12 @@ class _View:
             for k in ks:
                 it = st.items[k]
                 here = (self._chars(it) if word else lab) or f"drawn {_drawn(it)!r}"
-                self.key[k] = (here, it.rule, seen.get((here, it.rule), 0))
-                seen[(here, it.rule)] = seen.get((here, it.rule), 0) + 1
+                # a word's letters are its items: a repeated letter counts only among the
+                # items over the same characters, so `book`'s two o's pair with `bo ok`'s
+                # by reading order (`_atoms`), not by their place in the word
+                at = (here, it.rule, it.source) if word else (here, it.rule)
+                self.key[k] = (here, it.rule, seen.get(at, 0))
+                seen[at] = seen.get(at, 0) + 1
         roots = []
         for r in self._kids.get(None, []):
             roots.extend(self._norm(r))

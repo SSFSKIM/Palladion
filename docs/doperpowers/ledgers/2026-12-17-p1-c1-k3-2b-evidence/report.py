@@ -87,6 +87,8 @@ def judge(case, res, latex, paragraph: bool):
     unmeasured, a failure, never a one-line success."""
     if res is None or res.get("status") != "ok":
         return False, "refused", None, None, None, None
+    if paragraph and (not res["all_items"] or any(i.get("line") is None for i in res["all_items"])):
+        return False, "unmeasured", None, None, None, None
     if latex.get("box"):  # the box's lines that hold text, and the box's width
         want = [ln for ln in latex["box"]["lines"] if ln["text"]]
         ours = [r for r in rows_of(case, res) if r[1]]

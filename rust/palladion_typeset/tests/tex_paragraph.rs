@@ -337,3 +337,12 @@ fn a_marker_in_spaces_keeps_each_side() {
     let (c, _) = tex_in(r"A\quad B", "center", &[0, 6, 8]);
     assert!(close(c.width, em(27.91672), 2e-5), "{}", c.width * 10.0);
 }
+
+/// A control word takes the line's end after it, not the blank line that follows: TeX
+/// ends the paragraph there (`A\quad` then a blank line then `B` sets two lines).
+#[test]
+fn a_blank_line_after_a_control_word_ends_the_paragraph() {
+    let c = tex("A\\quad\n\nB");
+    let lines: std::collections::BTreeSet<u32> = c.items.iter().map(|i| i.line).collect();
+    assert_eq!(lines.len(), 2, "{:?}", c.items.iter().map(|i| i.line).collect::<Vec<_>>());
+}

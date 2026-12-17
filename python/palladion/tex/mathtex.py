@@ -482,10 +482,12 @@ def _find_tex(tex: str, spans, first: bool, eq) -> list[int]:
         # the first occurrence holding glyphs is the selection, and only it is validated
         for sp in spans:
             got = [k for k, it in enumerate(items) if it.source is not None and sp.holds(it.source)]
-            if eq._PARAGRAPH:
-                _refuse_cut(tex, (sp,), eq)
             if got:
+                if eq._PARAGRAPH:
+                    _refuse_cut(tex, (sp,), eq)
                 return got
+        if eq._PARAGRAPH and spans:  # no occurrence holds a whole glyph: the first is refused if cut
+            _refuse_cut(tex, spans[:1], eq)
         return []
     if eq._PARAGRAPH:
         _refuse_cut(tex, spans, eq)

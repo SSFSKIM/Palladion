@@ -607,3 +607,14 @@ def test_every_frozen_case_puts_each_item_in_manims_group(daemon) -> None:
         if outcome is not None:
             got[case["id"]] = outcome
     assert got == FROZEN_PART_OUTCOME
+
+
+def test_a_first_match_query_takes_the_first_occurrence_holding_glyphs(daemon) -> None:
+    """`get_part_by_tex` returns the first occurrence that holds glyphs and validates only
+    it: an occurrence before it inside a ligature, or a cut one after it, does not refuse."""
+    a = Tex("office off")  # the ff of office is inside ffi; off's ff is whole
+    assert [g.item.source for g in a.get_part_by_tex("ff")] == [(8, 10)]
+    b = Tex("f office")  # the first f is whole; the later ones are inside ffi
+    assert [g.item.source for g in b.get_part_by_tex("f")] == [(0, 1)]
+    with pytest.raises(ValueError, match="cuts the glyph 'ffi'"):
+        Tex("office").get_part_by_tex("ff")._submobjects

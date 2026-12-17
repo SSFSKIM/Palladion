@@ -787,9 +787,12 @@ impl Ctx<'_> {
                         self.skip_next_space = false;
                         continue;
                     }
-                    if self.skip_next_space {
+                    // a control word takes the line's end, not the blank line after it (TeX's
+                    // state S, then \par)
+                    if self.skip_next_space && text_of(&elem).matches('\n').count() < 2 {
                         continue;
                     }
+                    self.skip_next_space = false;
                     let had = c.newlines;
                     c.newlines += text_of(&elem).matches('\n').count() as u32;
                     if c.newlines >= 2 {

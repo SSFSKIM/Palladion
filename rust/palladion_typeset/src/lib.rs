@@ -324,7 +324,7 @@ impl Typeset {
             let t = [t[0], t[1], t[2], t[3], t[4] + dx, t[5] + dy];
             let src = if it.source.0 == NONE { it.source } else { source(it.source) };
             let nd = if it.node == NONE { NONE } else { node(it.node) };
-            self.push_item(map[it.outline as usize], it.rule, t, it.rgba, nd, src, f64::from(it.advance), line);
+            self.push_item(map[it.outline as usize], it.rule, t, it.rgba, nd, src, f64::from(it.advance) * scale, line);
         }
     }
 
