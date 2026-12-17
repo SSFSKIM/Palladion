@@ -139,6 +139,37 @@ soft partition fails on translating detail; neither colour-only
 alternative is a general replacement. Changing which invariant is
 preferred is a design decision, not an implementation optimization.
 
+## Is the one-step effect peculiar to the artificial pulse?
+
+No, but **large cases are rare in this sample**. [Orbit survey](orbit.h)
+on the authored W3d meshes, materials and animated camera, 320×180,
+frames 0–95, CPU AgX as in [the Screen study](../screen/README.md).
+Standard four positions and eight left times. One pseudorandom fixed site
+per 20×20 tile plus the previous eight stress sites separately. At each
+site posit either a uniform 50% veil or an opaque left half-pixel stroke
+exposing just lanes 1 and 3. These are hypothetical local grey overlays,
+not an estimate of how often an authored label changes. PM steps from
+.25 to .25+1/4096 on poses j through 7. Same scene samples on both sides
+of the edit; the only issue under test is sensitivity of the composite.
+
+- At j=4 the uniform veil shifts a channel by more than 4 codes in
+  7/13,824 tile observations, the stroke in 17/13,824. In every case
+  exceeding one code, a channel darkens. A constant edit across all
+  poses reaches only .06226. The seven possible change times are also
+  screened separately. These are not independent observations.
+- The largest stroke change at j=4 is (135,124), frame 20. The peak
+  shift of 21.35 remains **19.60** under dense integration, with signed
+  RGB change (−19.60, −6.19, +1.32). The same veil shifts 16.86,
+  still 14.50 dense. These are not mainly spatial misses. Conversely
+  at (166,129) f21 j=6 the 32.22 peak drops to 14.32 at dense space
+  only and 9.10 at dense space and time. Do not quote the entire peak
+  as a pure exposure discontinuity.
+- [Dense checks](dense.txt) for six selected maxima intersect directly
+  over the exposed part of the pixel, 1,597 shifted samples at each of
+  96 midpoints. The overlay transition stays at the same physical time.
+  Varying to 610 points or 48 times changes the measured jump by ≤.033
+  or ≤.021 code, respectively. Same CPU film, no device rounding.
+
 ## Replay
 
 From an admitted Linux CPU checkout run
@@ -147,4 +178,7 @@ same script with the relevant stage. `motion.txt` is `check motion` at
 2da93375b, `colour.txt` is `check colour` at ced5442fb and `limits.txt`
 is `limits` at a65fed09c. Colour modes 0/1/2 are one-step edit, aligned
 and opposed. Bound cases 0/1/2 are aligned, single outlier and one-step
-edit. Unrounded codes, no production or hardware results.
+edit. [orbit.txt](orbit.txt) is `check orbit` at 21deb90b5 and
+[dense.txt](dense.txt) is `check dense` at 4dc8ca2be. `over4` means
+strictly over four unrounded codes; `byte4` means at least four
+after rounding. No production or hardware results.
