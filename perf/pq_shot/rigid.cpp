@@ -28,9 +28,15 @@ struct Cost {
 struct Quad {
   double a,b,c;
   double value(double t) const {return a+t*(b+t*c);}
-  double integral(double t,Cost& z) const {
+  double integral(double t,Cost& z,double* moment=nullptr) const {
+    if(moment) *moment=0;
     if(t<=0) return 0;
-    if(!c && !b) {++z.constant;return t*decode(a);}
+    if(!c && !b) {
+      ++z.constant;
+      double u=t*decode(a);
+      if(moment) *moment=.5*t*u;
+      return u;
+    }
     // Split at the sRGB knee and the turning point. A partial prefix
     // integrates at most four monotone pieces, no motion-length loop.
     double cuts[5]={0,t};int n=2;
@@ -53,10 +59,15 @@ struct Quad {
       double l=cuts[i-1],r=cuts[i],mid=(l+r)*.5,h=(r-l)*.5;
       if(!h) continue;
       if(value(mid)<=toe) {
-        sum+=2*h*(value(mid)+c*h*h/3)/12.92;++z.low;
+        double part=2*h*(value(mid)+c*h*h/3)/12.92;
+        sum+=part;++z.low;
+        if(moment) *moment+=mid*part+2*h*h*h*(b+2*c*mid)/(3*12.92);
       } else {
         for(int j=0;j<6;++j) {
-          sum+=h*weights[j]*(decode(value(mid-h*nodes[j]))+decode(value(mid+h*nodes[j])));
+          double x=mid-h*nodes[j],y=mid+h*nodes[j];
+          double u=decode(value(x)),v=decode(value(y));
+          sum+=h*weights[j]*(u+v);
+          if(moment) *moment+=h*weights[j]*(x*u+y*v);
           z.powers+=2;
         }
       }
@@ -76,9 +87,15 @@ struct Piece {
   double start,width;
   array<Quad,3> q;
   V prefix;
+#ifdef DWELL_STUDY
+  Wide f{},g{};
+#endif
 };
 struct Curve {
   V bg,tail{};
+#ifdef DWELL_STUDY
+  Wide totalF{},totalG{};
+#endif
   double last=0;
   vector<Piece> parts;
   Curve(V back,const vector<Ramp>& row,Cost& z):bg(back) {
@@ -154,7 +171,16 @@ struct Curve {
           p.q[j]={double(value[j]),double(linear),double(square)};
           quad|=abs(square)>1e-12;
           p.prefix[j]=double(energy[j]);
+#ifdef DWELL_STUDY
+          p.f[j]=energy[j];p.g[j]=totalG[j];
+          double moment=0;
+          long double mass=(long double)h*p.q[j].integral(1,z,&moment);
+          energy[j]+=mass;
+          totalG[j]+=last*mass+(long double)h*h*moment;
+          totalF[j]=energy[j];
+#else
           energy[j]+=h*p.q[j].integral(1,z);
+#endif
           value[j]+=linear+square;
         }
         z.quadratic+=quad;parts.push_back(p);
