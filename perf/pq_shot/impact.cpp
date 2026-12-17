@@ -117,6 +117,9 @@ static U difference(U x,U y) {
   return d;
 }
 #include "lone.h"
+#ifdef RANKED_STUDY
+#include "ranked.h"
+#endif
 struct Error {
   L distinct=0,gt1=0,gt4=0,sq=0;
   U peak=0,x=0,y=0;
@@ -217,6 +220,10 @@ static void evaluate(const Drawing& art,const vector<Color>& colors,U bg,int w,i
   Four four(art,w,h);
   for(auto& t:work) four.assess(t,c.c[t.y*w+t.x]);
   four.show(name);
+#ifdef RANKED_STUDY
+  rankStudy(work,c,four,states,shifts,name,bg);
+  return;
+#endif
   erase_if(work,[&](auto& t){return t.edge<=c.c[t.y*w+t.x].cut;});
   cout<<name<<" sole="<<work.size()<<" center="<<center<<" contacts="<<incident<<" edgeTests="<<visits<<endl;
   Error fixedCoverage,areaCost;
@@ -297,6 +304,9 @@ static void trial(const List& l,const char* name,U frame) {
 } // namespace impact
 int main(int argc,char** argv) {
   assert(argc==3);
+#ifdef RANKED_STUDY
+  impact::seams();
+#endif
   impact::witnesses();
   impact::trial(List(argv[1]),"math",51);
   List art(argv[2]);
