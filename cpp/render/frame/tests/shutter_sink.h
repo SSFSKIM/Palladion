@@ -26,7 +26,8 @@ void add(Registry& r, gpu::DeviceClass cls, bool video) {
   out.exec.sizes = [video](const SizeContext& c) {
     Sizes s;
     const unsigned stride = video ? 2 : 1;
-    if (video && ((c.width | c.height) & 1u)) s.error = "even raster required for packed 4:2:0";
+    if (video && (!c.width || !c.height || c.width % 4 || c.height % 2))
+      s.error = "packed NV12 writer needs whole 4x2 blocks";
     s.counts = {{"stripes", c.height / stride, 1},
                 {"pixels", uint64_t(c.width) * c.height, uint64_t(c.width) * stride}};
     return s;
@@ -108,7 +109,7 @@ void placement(InstanceContext c, const scene::FrameDescription& desc, bool scre
                bool video, bool cache, bool ids) {
   const auto& reg = *c.registry;
   auto& d = *c.device;
-  const auto built = build_today(desc, reg, {{video ? OutputKind::Nv12 : OutputKind::Rgba8}, cache && video, ids});
+  const auto built = build_today(desc, reg, {{video ? OutputKind::Nv12 : OutputKind::Rgba8}, cache, ids});
   ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
   c.graph = &*built.graph;
   const auto canon = canonical(*c.graph);
