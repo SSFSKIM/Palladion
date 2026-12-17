@@ -1,0 +1,156 @@
+blocked half=0.5 coincident=0.5 swept=0.375
+slope=0 midpointDelta=1.3603338e-06
+slope=-0.417 midpointDelta=1.0981365e-06
+slope=1.25 midpointDelta=1.3714481e-06
+white-on-bright=144.12267 white-on-dark=255
+32 exact labels in one pattern
+fixed n=16 fieldRuns=8 value=255 pool=255
+shot=slow
+transitions=82656 changedN=0 equalNNewField=0 activeMiss=0 constantKFrames=1728 mixed32=121 uniform32=2 sparseDelta=8.5265128e-14
+countVsField peak=0 xyf=0,0,0
+active n=11808 bias=-0.9209478 rms=4.0337022 peak=46.761707 adj=3.5900516 p95=8.7361518 flip%=2.7043218 over4%=11.40752 streak=15 commonAdj=0.87678086
+active tracks=123 dc=1.5881023 low=2.5574122 band=2.3820031 high=1.2387043
+runs=68064 views=68064 mixed=32281 laneReads=24005 fallback=5760
+field n=11808 bias=-0.25115422 rms=3.2794638 peak=46.761707 adj=3.2137543 p95=7.0607218 flip%=1.6688062 over4%=7.5626694 streak=13 commonAdj=0.70654659
+field tracks=123 dc=1.1563098 low=2.0734593 band=1.8863755 high=1.2490735
+runs=11808 views=11808 mixed=32281 laneReads=24005 fallback=5760
+count n=11808 bias=-0.25115422 rms=3.2794638 peak=46.761707 adj=3.2137543 p95=7.0607218 flip%=1.6688062 over4%=7.5626694 streak=13 commonAdj=0.70654659
+count tracks=123 dc=1.1563098 low=2.0734593 band=1.8863755 high=1.2490735
+runs=11808 views=11808 mixed=32281 laneReads=24005 fallback=5760
+stock n=11808 bias=-1.9136125 rms=10.194653 peak=82.586326 adj=11.966473 p95=27.941062 flip%=9.4993582 over4%=20.27439 streak=12 commonAdj=2.6862284
+stock tracks=123 dc=2.4594115 low=5.8214459 band=6.5647179 high=4.5713771
+runs=11808 views=11808 mixed=32322 laneReads=25028 fallback=9984
+pin n=11808 bias=-1.3280073 rms=9.6242737 peak=80.787578 adj=11.360548 p95=27.811853 flip%=9.0286692 over4%=20.968835 streak=15 commonAdj=2.6760334
+pin tracks=123 dc=2.3865364 low=5.492807 band=6.1650657 high=4.3303723
+runs=11808 views=11808 mixed=32019 laneReads=23679 fallback=5376
+midField n=11808 bias=-0.24960691 rms=3.1851594 peak=46.761707 adj=3.0892145 p95=6.8120506 flip%=1.7715019 over4%=7.2323848 streak=13 commonAdj=0.67947707
+midField tracks=123 dc=1.1193658 low=2.0301266 band=1.8403189 high=1.1764662
+countVsField n=11808 bias=-8.5989632e-16 rms=1.734401e-14 peak=2.8421709e-14 adj=1.8258315e-14 p95=4.2632564e-14 flip%=0 over4%=0 streak=0 commonAdj=3.313682e-15
+activeVsField n=11808 bias=-0.66979358 rms=2.0710486 peak=13.877551 adj=2.0130432 p95=5.4210816 flip%=0.31664527 over4%=6.6141599 streak=6 commonAdj=0.48473577
+time n=11808 bias=0 rms=0 peak=0 adj=0 p95=0 flip%=0 over4%=0 streak=0 commonAdj=0
+shot=hdr
+transitions=82656 changedN=0 equalNNewField=0 activeMiss=0 constantKFrames=1728 mixed32=121 uniform32=2 sparseDelta=8.5265128e-14
+countVsField peak=0 xyf=0,0,0
+active n=11808 bias=-8.1350757 rms=19.396165 peak=134.19792 adj=23.773518 p95=54.997574 flip%=2.6700899 over4%=26.295732 streak=3 commonAdj=1.0858768
+active tracks=123 dc=8.6984186 low=4.1209749 band=14.551876 high=8.4740307
+runs=68064 views=68064 mixed=32387 laneReads=24221 fallback=5760
+field n=11808 bias=-3.1224916 rms=14.486875 peak=134.19792 adj=20.219695 p95=50.691909 flip%=4.0051348 over4%=15.853659 streak=3 commonAdj=1.4875631
+field tracks=123 dc=3.7755913 low=4.9870323 band=10.432013 high=7.8687396
+runs=11808 views=11808 mixed=32387 laneReads=24221 fallback=5760
+count n=11808 bias=-3.1224916 rms=14.486875 peak=134.19792 adj=20.219695 p95=50.691909 flip%=4.0051348 over4%=15.853659 streak=3 commonAdj=1.4875631
+count tracks=123 dc=3.7755913 low=4.9870323 band=10.432013 high=7.8687396
+runs=11808 views=11808 mixed=32387 laneReads=24221 fallback=5760
+stock n=11808 bias=-7.0778426 rms=23.883957 peak=163.95794 adj=33.915145 p95=87.233454 flip%=5.6910569 over4%=19.723916 streak=3 commonAdj=1.9976869
+stock tracks=123 dc=7.7558498 low=5.637098 band=17.591005 high=13.002687
+runs=11808 views=11808 mixed=27898 laneReads=21578 fallback=9984
+pin n=11808 bias=-6.6886674 rms=23.546606 peak=170.19287 adj=33.754462 p95=86.346464 flip%=6.1446299 over4%=19.817073 streak=3 commonAdj=2.1692804
+pin tracks=123 dc=7.3974979 low=5.6482518 band=17.259351 high=13.035787
+runs=11808 views=11808 mixed=27897 laneReads=20899 fallback=5376
+midField n=11808 bias=-3.1178799 rms=14.257782 peak=127.63711 adj=19.853084 p95=49.498976 flip%=3.8083012 over4%=16.268631 streak=2 commonAdj=1.443687
+midField tracks=123 dc=3.780511 low=4.9050658 band=10.292202 high=7.6813407
+countVsField n=11808 bias=-1.8293106e-16 rms=9.7986948e-15 peak=2.8421709e-14 adj=1.3874871e-14 p95=2.8421709e-14 flip%=0 over4%=0 streak=0 commonAdj=1.1635342e-15
+activeVsField n=11808 bias=-5.0125841 rms=12.733419 peak=58.54489 adj=15.608823 p95=37.285314 flip%=1.7800599 over4%=19.139566 streak=3 commonAdj=0.96095551
+time n=11808 bias=0 rms=0 peak=0 adj=0 p95=0 flip%=0 over4%=0 streak=0 commonAdj=0
+shot=fade
+transitions=82656 changedN=0 equalNNewField=0 activeMiss=0 constantKFrames=1728 mixed32=121 uniform32=2 sparseDelta=1.7053026e-13
+countVsField peak=0 xyf=0,0,0
+active n=11808 bias=-7.3917219 rms=18.13457 peak=100.578 adj=22.735423 p95=56.901259 flip%=1.8741977 over4%=23.136856 streak=3 commonAdj=0.81497478
+active tracks=123 dc=7.611947 low=3.8508543 band=13.876025 high=7.9716843
+runs=68064 views=68064 mixed=32387 laneReads=24221 fallback=0
+field n=11808 bias=-2.207542 rms=11.890266 peak=98.782006 adj=16.910657 p95=44.739776 flip%=4.7411211 over4%=14.871274 streak=2 commonAdj=0.95479595
+field tracks=123 dc=2.4645814 low=4.4507539 band=8.363876 high=6.7483802
+runs=11808 views=11808 mixed=32387 laneReads=24221 fallback=0
+count n=11808 bias=-2.207542 rms=11.890266 peak=98.782006 adj=16.910657 p95=44.739776 flip%=4.7411211 over4%=14.871274 streak=2 commonAdj=0.95479595
+count tracks=123 dc=2.4645814 low=4.4507539 band=8.363876 high=6.7483802
+runs=11808 views=11808 mixed=32387 laneReads=24221 fallback=0
+stock n=11808 bias=-7.6966472 rms=26.036677 peak=164.23385 adj=37.993572 p95=96.399505 flip%=8.68635 over4%=19.732385 streak=2 commonAdj=1.9434788
+stock tracks=123 dc=7.9811388 low=5.8601763 band=18.950602 high=14.857422
+runs=11808 views=11808 mixed=27898 laneReads=21578 fallback=0
+pin n=11808 bias=-7.6594217 rms=26.205153 peak=170.4472 adj=38.282502 p95=97.37689 flip%=8.6350021 over4%=19.867886 streak=2 commonAdj=2.0152686
+pin tracks=123 dc=7.9566535 low=5.9456111 band=19.053007 high=15.001145
+runs=11808 views=11808 mixed=27897 laneReads=20899 fallback=0
+midField n=11808 bias=-2.2152964 rms=11.782061 peak=102.02363 adj=16.681565 p95=41.828329 flip%=4.0308087 over4%=14.591802 streak=2 commonAdj=0.91179372
+midField tracks=123 dc=2.4746171 low=4.4380151 band=8.292716 high=6.6504214
+countVsField n=11808 bias=-6.8599146e-17 rms=9.7119131e-15 peak=2.8421709e-14 adj=1.3734024e-14 p95=2.8421709e-14 flip%=0 over4%=0 streak=0 commonAdj=1.2263836e-15
+activeVsField n=11808 bias=-5.1841799 rms=12.452622 peak=56.48026 adj=14.098117 p95=35.156224 flip%=0.051347882 over4%=20.723238 streak=3 commonAdj=0.53418276
+time n=11808 bias=0 rms=0 peak=0 adj=0 p95=0 flip%=0 over4%=0 streak=0 commonAdj=0
+shot=fast
+transitions=82656 changedN=0 equalNNewField=0 activeMiss=0 constantKFrames=1728 mixed32=121 uniform32=2 sparseDelta=8.5265128e-14
+countVsField peak=0 xyf=0,0,0
+active n=11808 bias=-17.902038 rms=26.825407 peak=104.61462 adj=27.709145 p95=61.895698 flip%=2.3791185 over4%=65.430217 streak=96 commonAdj=1.451551
+active tracks=123 dc=21.126773 low=8.7101241 band=2.5891559 high=13.809125
+runs=68064 views=68064 mixed=38004 laneReads=28447 fallback=5760
+field n=11808 bias=-3.1497367 rms=16.402243 peak=104.61462 adj=23.233149 p95=51.19587 flip%=2.9439452 over4%=34.535908 streak=11 commonAdj=1.4782567
+field tracks=123 dc=6.5357594 low=9.1807732 band=3.104991 high=11.50608
+runs=11808 views=11808 mixed=38004 laneReads=28447 fallback=5760
+count n=11808 bias=-3.1497367 rms=16.402243 peak=104.61462 adj=23.233149 p95=51.19587 flip%=2.9439452 over4%=34.535908 streak=11 commonAdj=1.4782567
+count tracks=123 dc=6.5357594 low=9.1807732 band=3.104991 high=11.50608
+runs=11808 views=11808 mixed=38004 laneReads=28447 fallback=5760
+stock n=11808 bias=-7.8743246 rms=22.421267 peak=130.30973 adj=31.772265 p95=71.852752 flip%=4.6041934 over4%=35.154133 streak=28 commonAdj=1.6081422
+stock tracks=123 dc=11.764821 low=10.237585 band=3.0797832 high=15.811673
+runs=11808 views=11808 mixed=40789 laneReads=30899 fallback=9984
+pin n=11808 bias=-7.0305211 rms=23.529335 peak=141.79371 adj=33.43464 p95=75.690021 flip%=7.0175439 over4%=39.380081 streak=40 commonAdj=1.4265103
+pin tracks=123 dc=12.803999 low=10.15356 band=3.1792265 high=16.627837
+runs=11808 views=11808 mixed=40574 laneReads=30406 fallback=5376
+midField n=11808 bias=-2.8441529 rms=15.387551 peak=107.35547 adj=21.738622 p95=50.419807 flip%=0.68463843 over4%=32.317073 streak=7 commonAdj=1.5895205
+midField tracks=123 dc=5.4934076 low=9.0349076 band=3.0286042 high=10.76091
+countVsField n=11808 bias=3.2614682e-16 rms=1.3798079e-14 peak=2.8421709e-14 adj=1.946684e-14 p95=2.8421709e-14 flip%=0 over4%=0 streak=0 commonAdj=1.713216e-15
+activeVsField n=11808 bias=-14.752302 rms=23.87458 peak=85.375055 adj=23.683026 p95=55.638365 flip%=1.5062045 over4%=50.813008 streak=96 commonAdj=1.3635613
+time n=11808 bias=0 rms=0 peak=0 adj=0 p95=0 flip%=0 over4%=0 streak=0 commonAdj=0
+shot=linked
+transitions=78897 changedN=30132 equalNNewField=648 activeMiss=81 constantKFrames=417 mixed32=0 uniform32=0 sparseDelta=1.1368684e-13
+countVsField peak=31.102704 xyf=15,10,31
+active n=11271 bias=-3.7198057 rms=13.458879 peak=89.881751 adj=10.049679 p95=25.345832 flip%=4.2237443 over4%=14.319936 streak=6 commonAdj=1.5399435
+runs=71724 views=71724 mixed=28665 laneReads=22146 fallback=8202
+field n=11271 bias=-2.3573642 rms=11.788742 peak=86.710144 adj=10.431375 p95=27.31404 flip%=4.0810502 over4%=11.55177 streak=6 commonAdj=1.8117993
+runs=42051 views=42051 mixed=28665 laneReads=22146 fallback=8202
+count n=11271 bias=-2.2494586 rms=11.671575 peak=86.710144 adj=10.348123 p95=27.018973 flip%=4.119102 over4%=10.992813 streak=6 commonAdj=1.7959284
+runs=41403 views=41403 mixed=28665 laneReads=22146 fallback=8202
+stock n=11271 bias=-4.8386782 rms=20.046637 peak=179.80069 adj=22.678975 p95=51.297537 flip%=4.1476408 over4%=10.194304 streak=6 commonAdj=2.6780486
+runs=42747 views=42747 mixed=28779 laneReads=21063 fallback=12762
+pin n=11271 bias=-4.2159166 rms=19.083656 peak=179.83787 adj=23.008891 p95=43.707726 flip%=4.119102 over4%=11.498536 streak=6 commonAdj=4.1096972
+runs=41469 views=41469 mixed=28977 laneReads=22371 fallback=7452
+midField n=11271 bias=-2.2311257 rms=11.478772 peak=84.75312 adj=9.8209193 p95=22.704367 flip%=2.9394977 over4%=11.844557 streak=6 commonAdj=1.6643406
+countVsField n=11271 bias=0.10790565 rms=1.2508164 peak=31.102704 adj=1.7108103 p95=4.2632564e-14 flip%=0.057077626 over4%=0.66542454 streak=2 commonAdj=0.20601933
+activeVsField n=11271 bias=-1.3624414 rms=4.9187558 peak=43.298445 adj=5.6301238 p95=13.889338 flip%=1.7598935 over4%=9.1296247 streak=6 commonAdj=0.73318164
+time n=11271 bias=-2.497193e-05 rms=0.0011885397 peak=0.02944039 adj=0.0017385799 p95=0.00034731585 flip%=0 over4%=0 streak=0 commonAdj=0.0004341666
+shot=cross
+transitions=78897 changedN=30132 equalNNewField=648 activeMiss=81 constantKFrames=417 mixed32=0 uniform32=0 sparseDelta=1.1368684e-13
+countVsField peak=39.573228 xyf=24,11,89
+active n=11271 bias=-7.176367 rms=18.151312 peak=130.25912 adj=22.12343 p95=53.561726 flip%=4.8325723 over4%=27.894597 streak=4 commonAdj=1.1812705
+runs=71724 views=71724 mixed=30930 laneReads=23754 fallback=8202
+field n=11271 bias=-4.8764599 rms=15.833657 peak=130.25912 adj=20.418752 p95=50.312311 flip%=6.6971081 over4%=23.777837 streak=4 commonAdj=1.3475884
+runs=42051 views=42051 mixed=30930 laneReads=23754 fallback=8202
+count n=11271 bias=-4.8247805 rms=15.792149 peak=130.25912 adj=20.407281 p95=50.312311 flip%=6.6971081 over4%=23.644752 streak=4 commonAdj=1.3589855
+runs=41403 views=41403 mixed=30930 laneReads=23754 fallback=8202
+stock n=11271 bias=-9.0147404 rms=25.341322 peak=157.98804 adj=33.410242 p95=84.252369 flip%=7.7340183 over4%=24.886878 streak=4 commonAdj=2.5599164
+runs=42747 views=42747 mixed=26635 laneReads=19407 fallback=12762
+pin n=11271 bias=-8.4357348 rms=24.640756 peak=153.43261 adj=32.780542 p95=84.832689 flip%=7.77207 over4%=25.188537 streak=4 commonAdj=2.4800067
+runs=41469 views=41469 mixed=26647 laneReads=20801 fallback=7452
+midField n=11271 bias=-4.8382464 rms=15.528341 peak=136.30668 adj=19.959729 p95=49.717178 flip%=7.2012938 over4%=23.786709 streak=4 commonAdj=1.3844733
+countVsField n=11271 bias=0.051679437 rms=0.80147834 peak=39.573228 adj=0.99049614 p95=2.8421709e-14 flip%=0.047564688 over4%=0.2927868 streak=2 commonAdj=0.13548435
+activeVsField n=11271 bias=-2.2999071 rms=6.4648017 peak=58.321104 adj=8.462809 p95=20.483307 flip%=1.7313546 over4%=15.908083 streak=4 commonAdj=0.85647485
+time n=11271 bias=7.1226308e-05 rms=0.0010927247 peak=0.01039414 adj=0.0015919524 p95=0.0035656076 flip%=0 over4%=0 streak=0 commonAdj=0.00012329053
+shot=bars
+transitions=21504 changedN=0 equalNNewField=21504 activeMiss=3072 constantKFrames=3072 mixed32=0 uniform32=0 sparseDelta=0
+countVsField peak=81.894641 xyf=0,0,41
+active n=3072 bias=-11.277857 rms=18.059709 peak=65.70608 adj=22.949761 p95=48.901516 flip%=17.730263 over4%=61.263021 streak=45 commonAdj=2.9831615
+active tracks=32 dc=11.689483 low=7.2852102 band=2.4650803 high=11.417451
+runs=21504 views=21504 mixed=9728 laneReads=9728 fallback=0
+field n=3072 bias=-12.775234 rms=19.185164 peak=65.70608 adj=23.536962 p95=48.901516 flip%=15.328947 over4%=64.941406 streak=53 commonAdj=2.9740789
+field tracks=32 dc=13.47068 low=6.612463 band=2.3744648 high=11.715312
+runs=24576 views=24576 mixed=9728 laneReads=9728 fallback=0
+count n=3072 bias=11.537673 rms=26.88165 peak=69.958096 adj=33.502632 p95=58.754976 flip%=5.1315789 over4%=64.778646 streak=96 commonAdj=3.7341317
+count tracks=32 dc=16.389628 low=12.714588 band=4.0209886 high=16.618486
+runs=3072 views=3072 mixed=9728 laneReads=9728 fallback=0
+stock n=3072 bias=-4.6853803 rms=16.746741 peak=63.937948 adj=22.489623 p95=48.901516 flip%=24.901316 over4%=53.190104 streak=51 commonAdj=3.6833425
+stock tracks=32 dc=6.7190666 low=10.062086 band=3.1436713 high=11.143573
+runs=6144 views=6144 mixed=10399 laneReads=10399 fallback=0
+pin n=3072 bias=-2.5202694 rms=28.830625 peak=81.168348 adj=42.467026 p95=70.499057 flip%=43.618421 over4%=59.375 streak=60 commonAdj=8.57499
+pin tracks=32 dc=14.91101 low=12.189105 band=3.6035315 high=21.149634
+runs=6144 views=6144 mixed=10420 laneReads=10420 fallback=0
+midField n=3072 bias=-12.72279 rms=17.926244 peak=55.691427 adj=20.508843 p95=42.272907 flip%=14.638158 over4%=65.917969 streak=96 commonAdj=2.5709033
+midField tracks=32 dc=13.163373 low=6.2340243 band=2.3954523 high=10.172246
+countVsField n=3072 bias=24.312907 rms=35.416986 peak=81.894641 adj=37.375048 p95=68.56621 flip%=2.6973684 over4%=56.510417 streak=96 commonAdj=2.3225733
+activeVsField n=3072 bias=1.4973769 rms=4.1989387 peak=16.66666 adj=4.9359174 p95=13.341226 flip%=3.6513158 over4%=13.606771 streak=28 commonAdj=0.54045791
+time n=3072 bias=0.0010840114 rms=0.00539715 peak=0.024854735 adj=0.0077340445 p95=0.016352753 flip%=0 over4%=0 streak=0 commonAdj=0.00081382319
