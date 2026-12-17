@@ -990,29 +990,3 @@ def test_the_grid_draws_manims_frames_where_admitted_and_as_made_would_not_where
     monkeypatch.setattr(reuse, "check", lambda compiler, r: None)
     with pytest.raises(AssertionError, match=r"px apart|paths drawn, Manim"):
         _like_manim(golden.Evaluated(pld_ir, build("manim"), tmp_path), ROWS[name])
-
-
-@pytest.mark.parametrize("clock", CLOCKS)
-def test_where_the_model_cannot_say_a_source_held_in_one_group_is_swapped_there(clock, monkeypatch) -> None:
-    """With the scene-list model stopped, the listing falls back on what put the source's family
-    on the lists. Manim's `Scene.replace` swaps the first place that holds the source, a group's
-    slot included (an owner's glyph inside its owner), so a source held by one group alone
-    leaves nothing listed (built); listed on its own as well, or a member of it held by another
-    group, it stays listed (refused)."""
-    from palladion.timeline.compile import Compiler
-
-    monkeypatch.setattr(Compiler, "model_reached", lambda self, item, at: False)
-    for case in ("in a group", "on its own too", "a member held apart"):
-        x, y, m = Square(), Circle().shift(RIGHT * 3), Triangle().shift(LEFT * 3)
-        if case == "a member held apart":
-            src = VGroup(x, m)
-            on = [src, VGroup(Square().shift(DOWN * 3), m)]  # the source listed: its add at the play takes nothing off
-        else:
-            src = x
-            on = [VGroup(x, m), *([x] if case == "on its own too" else [])]
-        s = _scene(clock, *on)
-        s.timeline = Sequential(ReplacementTransform(src, y), Wait(1))
-        if case == "in a group":
-            s.to_wire()
-        else:
-            assert "is put on Manim's lists apart from" in str(_refused(s)), case

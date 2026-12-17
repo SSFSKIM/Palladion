@@ -730,35 +730,16 @@ def _apart(compiler, r, m) -> bool:
             continue
         put += [(h, "item") for h, role in _named(x) if role in ("target", "added")]
         put += [(h, "item") for h in x.introduces() if isinstance(h, Mobject)]
-    held = list({id(h): h for h, _ in put if h is not s}.values())
-    # Manim's `Scene.replace` swaps the first place that holds the source, a group's slot included
-    # (an owner's glyph is swapped inside its owner): another place keeps it (the foreground
-    # listing it again, a second group; an item adding it twice does not)
-    places = sum(_slots(e, s) for e in entries) + sum(1 for h in held if _slots(h, s))
-    if places > 1 and id(m) in mine:
+    listed = sum(1 for e in entries if e is s)  # the foreground lists it again (an item adding it twice does not)
+    if listed > 1 and id(m) in mine:
         return True
-    s_on = places > 0 or any(h is s for h, _ in put)
-    for h in [*entries, *held]:
-        if h is s:
+    s_on = any(id(s) in _family_ids(e) for e in entries) or any(id(s) in _family_ids(h) for h, _ in put)
+    for h in [*entries, *(h for h, _ in put)]:
+        if h is s or id(m) not in _family_ids(h):
             continue
-        if id(h) in mine:  # a member of the source listed on its own
-            if s_on and id(m) in _family_ids(h):
-                return True
-        elif m is not s and _holds_apart(h, m, s):
+        if id(h) not in mine or s_on:
             return True
     return False
-
-
-def _slots(h, s) -> int:
-    """How many places in `h`'s tree hold `s` (`h` itself, or a slot of a group in it)."""
-    if h is s:
-        return 1
-    return sum(_slots(k, s) for k in members_now(_real(h)))
-
-
-def _holds_apart(h, m, s) -> bool:
-    """Whether `h` holds `m` other than through `s` (whose members the swap takes with it)."""
-    return any(k is m or (k is not s and _holds_apart(k, m, s)) for k in members_now(_real(h)))
 
 
 # -- live reads at later frames -----------------------------------------------------------------
