@@ -1274,6 +1274,9 @@ TEST(Classes, EditBeforeMasterUnderOneFrame) {
     expectClosed(r, late);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
     if (late) EXPECT_GT(r.witness.lateJobs, 0u);
+    // Both master positions lost to the edit, their asks in flight at once: each counts the other's as held only until
+    // its answer, which is an event at which every deferral is judged again, so neither holds the other (S4's cover).
+    if (late && !coverageRun()) EXPECT_GE(r.witness.coverLostAsksTogether, 2u);
   }
 }
 TEST(Mutant, MasterAdmitUnderEdit) { expectRed(twoClasses(false), Mutation::MasterAdmitUnderEdit, "class"); }
