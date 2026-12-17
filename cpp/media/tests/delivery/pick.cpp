@@ -91,22 +91,24 @@ static void negatives() {
     Buffer b;
     Stats bad;
     assert(read(f,{},arm,8,b,bad).empty());
+    assert(!bad.submits && !bad.maps && !bad.alloc);
     try { read(f,{0,0,103},arm,8,b,bad); assert(false); } catch (std::out_of_range&) {}
+    assert(!bad.submits && !bad.maps && !bad.alloc && bad.valid==3);
     f.entity=false;
     for (List p:std::array<List,2>{{{}, {999}}}) {
       try { read(f,p,arm,8,b,bad); assert(false); } catch (std::invalid_argument&) {}
+      assert(!bad.submits && !bad.maps && !bad.alloc && !bad.valid);
     }
     f.entity=true;
-    assert(!bad.submits && !bad.maps && !bad.alloc);
     Stats s;
     auto first=read(f,q,arm,8,b,s);
     assert(first==oracle(f,q));
     // Same RGBA, replaced IDs after retry. A prior ID map isn't an answer.
-    Words rgba(f.ids.size(),0xff808080);
     auto retry=plane(f.ids.size(),42);
     retry.last=12;
-    auto oldColour=rgba;
-    assert(rgba==oldColour && first!=oracle(retry,q));
+    // Both synthetic planes are paired with the same constant grey.
+    // Replaying even this identical query by colour alone would fail.
+    assert(first!=oracle(retry,q));
     auto good=[&](Slot& out) {
       Stats st;
       auto got=read(out,q,arm,8,b,st);
@@ -145,6 +147,7 @@ static void negatives() {
   b.stale=true;
   try { read(f,two,Spans,2,b,st,OmitClear); assert(false); }
   catch (Failure e) { assert(e.reason==Refusal::Mapping); }
+  assert(st.copy==2 && st.maps==1 && !st.clear);
   Stats bad;
   try { read(f,{0,1,2,3,7,8,9,12},Grid,8,b,bad); assert(false); }
   catch (Failure e) { assert(e.reason==Refusal::Domain); }
@@ -193,13 +196,21 @@ static void trial(const char* label,const Slot& f,const List& p,U cap) {
 
 static void warm(const Slot& f,const List& first,const List& second) {
   for (Arm arm:{Spans,Unique}) {
-    Buffer b;
-    for (auto p:{&first,&second,&first}) {
+    for (bool trim:{false,true}) {
+      Buffer b,tiny;
       Stats s;
-      auto got=read(f,*p,arm,8,b,s);
-      assert(got==oracle(f,*p));
-      std::printf("warm %s n=%zu grow=%u copy=%llu clear=%llu map=%llu\n",
-                  name[arm],p->size(),s.alloc,4ull*s.copy,4ull*s.clear,4ull*s.map);
+      const List few{f.ids.size()-1,0,f.ids.size()/2,0};
+      for (auto p:{&first,&second,&few,&first}) {
+        // Never map a previous giant batch for a four-point request.
+        bool small=p->size()<=8;
+        auto got=read(f,*p,small?Stock:arm,8,small?tiny:b,s,None,0,trim);
+        assert(got==oracle(f,*p));
+        if (small) assert(s.map==8);
+        if (trim) assert(s.map<=2*s.copy);
+        std::printf("warm %s trim=%d n=%zu alloc=%u copy=%llu clear=%llu map=%llu held=%zu\n",
+                    name[arm],int(trim),p->size(),s.alloc,4ull*s.copy,4ull*s.clear,4ull*s.map,
+                    4*(tiny.bytes.size()+b.bytes.size()));
+      }
     }
   }
 }

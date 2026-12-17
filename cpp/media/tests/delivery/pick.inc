@@ -11,7 +11,8 @@ struct Gap {
 };
 
 static Words read(const Slot& f,const List& p,Arm arm,U cap,Buffer& b,Stats& s,
-                  Fault fault=None,U penalty=0) {
+                  Fault fault=None,U penalty=0,bool trim=false) {
+  s=Stats{}; // readback allocation persists, not the command list or destination cursor
   if (!f.entity) throw std::invalid_argument("requires IDs");
   bool asc=true,desc=true;
   const Q n=p.size(), count=f.ids.size();
@@ -107,7 +108,7 @@ static Words read(const Slot& f,const List& p,Arm arm,U cap,Buffer& b,Stats& s,
   s.scratch=sizeof(U)*(order.capacity()+upload.capacity())+sizeof(Gap)*cuts.capacity();
   s.up=upload.size();
   Q required=sparse?cap:total;
-  if (b.bytes.size()<required) {
+  if (b.bytes.size()<required || (trim && b.bytes.size()>2*required)) {
     b.bytes=Words(required);
     b.stale=false;
     ++s.alloc;
@@ -119,10 +120,11 @@ static Words read(const Slot& f,const List& p,Arm arm,U cap,Buffer& b,Stats& s,
     std::fill(b.bytes.begin(),b.bytes.end(),0);
     whole=true;
   }
+  Q cursor=0;
   auto copy=[&](const Words& src,Q begin,Q len) {
-    assert(len && begin+len<=src.size() && s.copy+len<=b.bytes.size());
-    std::copy_n(src.data()+begin,len,b.bytes.data()+s.copy);
-    s.copy+=len;
+    assert(len && begin+len<=src.size() && cursor+len<=b.bytes.size());
+    std::copy_n(src.data()+begin,len,b.bytes.data()+cursor);
+    cursor+=len;
     ++s.commands;
   };
   if (arm==Spans) {
@@ -144,7 +146,8 @@ static Words read(const Slot& f,const List& p,Arm arm,U cap,Buffer& b,Stats& s,
   } else if (sparse) {
     for (Q x:p) copy(f.ids,x,1);
   } else copy(f.ids,0,count);
-  assert(s.copy==total);
+  assert(cursor==total);
+  s.copy=cursor;
   // Prior to wait these counters are the recorded/requested work,
   // not evidence it executed. A refused upload spends this submission.
   ++s.submits;
