@@ -1,0 +1,33 @@
+slit opacity=0.5 visible=0.046875 expected=0.046875
+slit opacity=1 visible=0.03125 expected=0.03125
+matched S1=8,8 clearMomentsDelta=0 joint=0,0.125
+gap=0.625 ink=1 sites=294912 nonzero=25708 fallback=3380 mixed=20896 missed=4812 noLit=3728 noInk=5672 inkEdge=54508 gate=28036 pieces=35440 momentPeak=2.775557562e-15
+poses=768 rowIDs=132288 edgeMarks=165662 triIDs=215424 peakIDs=526 setupPlanes=13824 setupVertices=41472 localRowTests=896744 wedges=547225 localPlanes=1435719 localVertices=5727238 allEdgeInkOnlyPlanes=1092522 oraclePlanes=24223107
+rawJoint nonzero=144836 rms=0.064646016 peak=0.3778013923
+noCovariance nonzero=25708 rms=0.02323544634 peak=0.2422061101
+sampleCovariance nonzero=25572 rms=0.01998272371 peak=0.3042965742
+repairFallback nonzero=23648 rms=0.01965339504 peak=0.3042965742
+repairMixed nonzero=4812 rms=0.003457188745 peak=0.09782506936
+repairGeometry nonzero=0 rms=5.213535666e-17 peak=1.609823386e-15
+rawPlusLocal nonzero=118572 rms=0.05878017579 peak=0.125
+sampleCovarianceU8 nonzero=3676 rms=0.01472395681 peak=0.1995806374
+gap=0.625 ink=0.5 sites=294912 nonzero=25708 fallback=0 mixed=20896 missed=4812 noLit=3728 noInk=5672 inkEdge=54508 gate=28036 pieces=35440 momentPeak=1.887379142e-15
+poses=768 rowIDs=132288 edgeMarks=165662 triIDs=215424 peakIDs=526 setupPlanes=13824 setupVertices=41472 localRowTests=896744 wedges=547225 localPlanes=1435719 localVertices=5727238 allEdgeInkOnlyPlanes=1092522 oraclePlanes=24223107
+rawJoint nonzero=146412 rms=0.06345369669 peak=0.2091744732
+noCovariance nonzero=25708 rms=0.01161772317 peak=0.1211030551
+sampleCovariance nonzero=25708 rms=0.009322287316 peak=0.1048063884
+repairFallback nonzero=25708 rms=0.009322287316 peak=0.1048063884
+repairMixed nonzero=4812 rms=0.001728594372 peak=0.04891253468
+repairGeometry nonzero=0 rms=2.787093456e-17 peak=7.771561172e-16
+rawPlusLocal nonzero=118572 rms=0.05878017579 peak=0.125
+sampleCovarianceU8 nonzero=3676 rms=0.006798376362 peak=0.07474532359
+gap=0.0625 ink=1 sites=294912 nonzero=16308 fallback=3380 mixed=3760 missed=12548 noLit=12348 noInk=3540 inkEdge=54508 gate=17724 pieces=17724 momentPeak=2.72004641e-15
+poses=768 rowIDs=132288 edgeMarks=165662 triIDs=107712 peakIDs=446 setupPlanes=13824 setupVertices=41472 localRowTests=500368 wedges=302164 localPlanes=786436 localVertices=3145744 allEdgeInkOnlyPlanes=1092522 oraclePlanes=21198581
+rawJoint nonzero=99000 rms=0.06031048571 peak=0.4209314477
+noCovariance nonzero=16308 rms=0.003692862684 peak=0.05351586749
+sampleCovariance nonzero=16308 rms=0.01080049892 peak=0.3302880512
+repairFallback nonzero=15092 rms=0.01077494896 peak=0.3302880512
+repairMixed nonzero=12548 rms=0.003195158304 peak=0.05351586749
+repairGeometry nonzero=0 rms=5.709499706e-18 peak=4.510281038e-16
+rawPlusLocal nonzero=83652 rms=0.0566110351 peak=0.1875
+sampleCovarianceU8 nonzero=2568 rms=0.004561223934 peak=0.07958088803
