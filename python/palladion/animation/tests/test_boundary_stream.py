@@ -13,19 +13,22 @@ the number):
 - the reads' calls are the release's: frame, item, place, updater, role and `dt` bit for bit (the
   47 are `test_schedule_golden.py`'s);
 - the stepped bake (`bake.forced`) executes that stream: every call receipted once against it
-  (`ledger.Receipts`), each step the builder ran by the updater object it ran, the same stream as
-  the traced compile's, the private value each step leaves equal to the release's (within the
-  parity tests' tolerance) where nothing it follows was served, and each read the bake serves bound
-  to an executed version (`ledger.Bindings`) that is the release's own last write of that animation
-  before the call and, for the served witnesses, names the value the release read. A read whose
-  bindings are not what the served frame shows is a finding, recorded here (`FINDINGS`) and
-  reported to C3, not served differently: M1 serves nothing new;
+  (`ledger.Receipts`), each step by what the builder invoked (the updater object, the receiver,
+  the frame, the `dt` bit for bit, the builder call), the same stream as the traced compile's, the
+  private value each step leaves equal to the release's (within the parity tests' tolerance) where
+  nothing it follows was served, and each read the bake serves bound to an executed version
+  (`ledger.Bindings`) that is the release's own last write of that animation before the call and,
+  for the served witnesses (their calls, reads and bindings pinned, `SERVED_CALLS`), names the
+  value the release read. A read whose bindings are not what the served frame shows is a finding,
+  recorded here (`FINDINGS`) and reported to C3, not served differently: M1 serves nothing new;
 - a dropped, duplicated or reordered event or receipt, a stream cut at its tail, a step run with
-  another updater or skipped, a changed write, a sample no receipt settled, and a stream that
-  drifts between the recording and playback (another receiver included, or no digest) stop
-  publication.
+  another updater, receiver or `dt`, or skipped, a visit split over builder calls, a write no
+  step's journal made, a changed write, a frame call receipted at the line, a served read through
+  an unmapped version, a sample no receipt settled, and a stream that drifts between the
+  recording and playback (another receiver or callback included, or no digest) stop publication.
 
-The M1 review's findings are pinned at the end, each by its own scene; then shape A's pending rows.
+The M1 reviews' findings are pinned at the end, each by its own scene, round 1 then round 2; then
+shape A's pending rows.
 """
 
 from __future__ import annotations
@@ -1254,9 +1257,9 @@ def _births(traced, s):
 
 
 def test_an_animations_copies_are_born_whatever_rides_them(traced):
-    """Manim makes an animation's copies whether or not an updater rides them: a tracker's `.animate` (its target at
-    construction, the target's copy and the starting copy at begin) and a ReplacementTransform to a given target (the target's
-    copy, then the starting copy), with no updater on either."""
+    """Manim makes an animation's copies whether or not an updater rides them: a tracker's `.animate` (its target
+    at construction, the target's copy and the starting copy at begin) and a ReplacementTransform to a given target
+    (the target's copy, then the starting copy), with no updater on either."""
     from .test_schedule_golden import counting
 
     x, rate, a, b = P.ValueTracker(0.0), P.ValueTracker(1.0), P.Square(), P.Circle()

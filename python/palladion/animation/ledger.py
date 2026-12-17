@@ -8,29 +8,41 @@ Under `Scene(frame_clock="manim")` every call the producer records gets exactly 
 - **dispatched**, when the loop hands it to the builder (one builder call per visit,
   `calls.VISIT`), with its place (frame, serial, phase, side, the receiver or copy, its run's
   entry, `dt` or none); then, as the builder runs each step (`bake.Builder.step_hook`), what the
-  step actually invoked (the updater object, the handle, the frame, the `dt` or none), compared
-  with the stream's call before its effects are taken, and whether it returned;
+  step actually invoked (the updater object, the handle, the frame, the `dt` or none, the
+  builder call it ran in), compared with the stream's call before its effects are taken, and
+  whether it returned;
 - **at the line**, when the script's line made it before the timeline (`updaters._call_now`), so
-  the loop does not.
+  the loop does not; each consumes one call the line recorded making.
 
-Each step's receipt carries its reads (what the working values served it, `bake._Working.log`,
-each read the step's own though the log holds a value once) and its effects (each key it
-changed, with the value). Each write's disposition is then settled against
-the frame's emitted value (`bake._Loop.history`, what the samples are cut from): **emitted**,
-the frame's last write of its key, equal bit for bit to the frame's value; or **superseded**, by
-the later receipt of that frame that writes the key again.
+Each field is the record of the operation that made it, compared with the stream and never
+taken from it: a step's reads are what the serving path served it (`bake._Working.serve`, each
+read the step's own, a value an earlier step read too), its writes the keys its journal's
+operations wrote (`bake.Builder.step_changes`, an equal value included), with the values they
+gave. Each write's disposition is then settled against the frame's emitted value
+(`bake._Loop.history`, what the samples are cut from): **emitted**, the frame's last write of
+its key, equal bit for bit to the frame's value; or **superseded**, by the later receipt of that
+frame that writes the key again.
 
-`Receipts.check` stops the recording (an internal error: no samples, so nothing is published)
-on a stream whose serials are not its order or that is not sealed (one `calls.END`, last), a
-receipt of no known kind, a receipt at the line that consumes no call the line made (by its
-event, receiver and updater, once each), a call with no receipt or two, a receipt for no event of the stream, receipts out of the stream's
-order (a call's at the line among them), a dispatched call whose step never ran or never
-returned, a step that ran another updater than its call's (the stream's updater object, by
-identity, and its occurrence among its run's entries), a step no dispatched call holds, or a
-write that is neither emitted nor superseded; `Receipts.reconcile` then stops it on samples
-that are not the emitted writes (a sample no receipt settled, an emitted write no sample
-holds). A mismatch is a defect of the producer or the loop, never an author's: it names the
-event and what is missing.
+Each served read also carries its bindings (`Bindings`): the version of each input the
+execution holds where the call runs, beside the one the served frame shows (the last executed
+write before that frame's picture, `Bindings.cut`), each producer the compile's record of the
+clip's writer. Where no record names one, the version is unmapped, and a read through it is
+refused: it never counts as agreeing.
+
+`Receipts.check` stops the recording (no samples, so nothing is published) on a stream whose
+serials are not its order or that is not sealed (one `calls.END`, last), a receipt of no known
+kind, a receipt at the line that consumes no call the line made (by its event, receiver and
+updater, once each), a call with no receipt or two, a receipt for no event of the stream,
+receipts out of the stream's order (a call's at the line among them), a dispatched call whose
+step never ran or never returned, a step whose invocation is not its call's (the updater
+object, by identity, and its occurrence among its run's entries; the receiver, the frame, the
+`dt` bit for bit or its absence), a visit run over several builder calls or a builder call
+holding several, a step no dispatched call holds, a served read through an unmapped version,
+or a write that is neither emitted nor superseded; `Receipts.returned` stops it on a written
+value no step's journal wrote; `Receipts.reconcile` then on samples that are not the emitted
+writes (a sample no receipt settled, an emitted write no sample holds, a value before a key's
+first write that is not the fill the loop recorded). Every mismatch but the unmapped read is a
+defect of the producer or the loop, never an author's: it names the event and what is missing.
 
 The playback compile checks that it executes what the recording executed (`calls._Trace.digest`
 against `bake.Samples.stream`, in `bake._begin`)."""
@@ -187,9 +199,9 @@ class Receipts:
         if not ran:  # no step ran for the visit (`check`: never ran)
             return
         if changes is None or len(changes) != len(ran):
-            raise LedgerMismatch(f"internal: the builder returned the writes of {0 if changes is None else len(changes)} "
-                                 f"steps for the visit of event {ran[0].serial} at frame {ran[0].frame}, which ran "
-                                 f"{len(ran)}")
+            n = 0 if changes is None else len(changes)
+            raise LedgerMismatch(f"internal: the builder returned the writes of {n} steps for the visit of event "
+                                 f"{ran[0].serial} at frame {ran[0].frame}, which ran {len(ran)}")
         for key, (node, value) in writes.items():
             who = [i for i, ch in enumerate(changes) if key in ch]
             if not who:

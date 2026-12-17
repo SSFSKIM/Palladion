@@ -3318,7 +3318,8 @@ class _Loop:
         self.window_of: dict = {}  # (id(node), prop) -> the window of the run that last wrote it
         self.receipts = None  # under Manim's clock, every call's receipt (`ledger.Receipts`)
         self.fills: dict = {}  # (id(node), prop) -> {frame: the value it holds before its first write} (`_first_write`)
-        self.made: dict = {}  # ((id(node), prop), frame) -> (node, the updater that made each component): its last write
+        # ((id(node), prop), frame) -> (node, the updater that made each component): its last write there
+        self.made: dict = {}
         self.wrote: set = set()  # (id(node), prop) a step wrote at the running frame
         w = self.working
         w.written = self.writers
