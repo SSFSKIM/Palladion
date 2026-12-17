@@ -1,0 +1,118 @@
+frame 17 stable 30607 single 10113 empty 22602 back 0 collect 460800 faces 15557458 tests 62229832 hits 2481916 uniqueCenters 1720654 perLane 2361798 backProjected 0
+label n above.25 above1 above3 max
+0:oneLane 10113 0 0 0 0.000010
+0:oneTime 10113 0 0 0 0.002029
+0:sheetLane 20494 850 233 3 3.123545
+0:sheetTime 20494 710 124 0 1.855103
+0:changeLane 4391 225 61 4 4.610347
+0:changeTime 4391 205 19 0 1.847513
+1:oneLane 10113 0 0 0 0.000021
+1:oneTime 10113 0 0 0 0.002733
+1:sheetLane 20494 90 6 0 1.321218
+1:sheetTime 20494 53 0 0 0.496364
+1:changeLane 4391 61 3 0 1.510404
+1:changeTime 4391 93 0 0 0.695627
+pick 0 p 17 152 71 mask 192 gradient 0.116449 stable 1 oneFace 0 chord 0.201487 projectedBack 0 directTests 896118
+lamp 0 refDelta 0.041416 beauty 3.226326 specOnly 3.247733 space 3.257782 time 0.013282 laneErr 0.102781 endErr 0.187183 exactSpecErr 0.044011 allLaneErr 0.104631
+lamp 1 refDelta 0.000088 beauty 0.064132 specOnly 0.001093 space 0.000102 time 0.001194 laneErr 0.064104 endErr 0.064510 exactSpecErr 0.064500 allLaneErr 0.061955
+pick 0 p 17 149 73 mask 192 gradient 0.116735 stable 1 oneFace 0 chord 0.208684 projectedBack 0 directTests 864197
+lamp 0 refDelta 0.052896 beauty 3.418529 specOnly 3.440052 space 3.198002 time 0.240564 laneErr 0.335111 endErr 0.045443 exactSpecErr 0.044707 allLaneErr 0.337125
+lamp 1 refDelta 0.000038 beauty 0.041827 specOnly 0.001029 space 0.000202 time 0.001232 laneErr 0.041767 endErr 0.042181 exactSpecErr 0.042170 allLaneErr 0.041252
+pick 0 p 17 146 75 mask 2240 gradient 0.111125 stable 1 oneFace 0 chord 0.208357 projectedBack 0 directTests 977668
+lamp 0 refDelta 0.046171 beauty 3.151630 specOnly 3.168370 space 3.099602 time 0.064449 laneErr 0.123900 endErr 0.103950 exactSpecErr 0.040897 allLaneErr 0.124899
+lamp 1 refDelta 0.001328 beauty 0.103521 specOnly 0.002743 space 0.001010 time 0.001755 laneErr 0.103108 endErr 0.102341 exactSpecErr 0.102298 allLaneErr 0.072620
+pick 1 p 17 137 61 mask 128 gradient 0.082356 stable 1 oneFace 0 chord 0.195350 projectedBack 0 directTests 330161
+lamp 0 refDelta 0.025371 beauty 0.662566 specOnly 0.709880 space 2.381883 time 1.701521 laneErr 1.662055 endErr 0.079232 exactSpecErr 0.083527 allLaneErr 1.666931
+lamp 1 refDelta 0.000522 beauty 0.021063 specOnly 0.003030 space 0.000142 time 0.002894 laneErr 0.020977 endErr 0.018134 exactSpecErr 0.018034 allLaneErr 0.026638
+pick 1 p 17 134 61 mask 128 gradient 0.137983 stable 1 oneFace 0 chord 0.238211 projectedBack 0 directTests 382353
+lamp 0 refDelta 0.033971 beauty 2.681172 specOnly 2.711550 space 1.118149 time 1.618325 laneErr 1.538524 endErr 0.228573 exactSpecErr 0.056580 allLaneErr 1.532610
+lamp 1 refDelta 0.000478 beauty 0.036567 specOnly 0.002460 space 0.000557 time 0.001912 laneErr 0.036075 endErr 0.034179 exactSpecErr 0.034107 allLaneErr 0.051018
+pick 1 p 17 133 64 mask 128 gradient 0.085135 stable 1 oneFace 0 chord 0.197700 projectedBack 0 directTests 329462
+lamp 0 refDelta 0.003326 beauty 0.152835 specOnly 0.117969 space 1.414533 time 1.560570 laneErr 1.633153 endErr 0.107080 exactSpecErr 0.067607 allLaneErr 1.637063
+lamp 1 refDelta 0.000584 beauty 0.098233 specOnly 0.004722 space 0.000339 time 0.004404 laneErr 0.097958 endErr 0.093603 exactSpecErr 0.093511 allLaneErr 0.117414
+pick 2 p 17 210 73 mask 896 gradient 0.037335 stable 0 oneFace 0 chord 0.074278 projectedBack 0 directTests 785210
+lamp 0 refDelta 0.001469 beauty 0.019451 specOnly 0.004338 space 0.003248 time 0.001125 laneErr 0.016919 endErr 0.015979 exactSpecErr 0.015747 allLaneErr 0.027486
+lamp 1 refDelta 0.007449 beauty 1.391188 specOnly 1.395814 space 1.387408 time 0.009133 laneErr 0.069970 endErr 0.071908 exactSpecErr 0.005460 allLaneErr 0.070038
+pick 2 p 17 128 84 mask 2498 gradient 0.036009 stable 0 oneFace 0 chord 0.083144 projectedBack 0 directTests 3082124
+lamp 0 refDelta 0.000984 beauty 0.044216 specOnly 0.002357 space 0.001881 time 0.000633 laneErr 0.044635 endErr 0.044906 exactSpecErr 0.045255 allLaneErr 0.050208
+lamp 1 refDelta 0.016907 beauty 1.315513 specOnly 1.319834 space 1.246216 time 0.074283 laneErr 0.109483 endErr 0.018491 exactSpecErr 0.013074 allLaneErr 0.107967
+pick 2 p 17 127 87 mask 2498 gradient 0.030542 stable 1 oneFace 0 chord 0.141422 projectedBack 0 directTests 1152884
+lamp 0 refDelta 0.000452 beauty 0.038475 specOnly 0.003920 space 0.001532 time 0.002382 laneErr 0.039116 endErr 0.040191 exactSpecErr 0.040302 allLaneErr 0.041959
+lamp 1 refDelta 0.011332 beauty 1.283425 specOnly 1.288053 space 1.164535 time 0.124349 laneErr 0.174980 endErr 0.034214 exactSpecErr 0.007358 allLaneErr 0.173352
+pick 3 p 17 126 85 mask 2498 gradient 0.027513 stable 0 oneFace 0 chord 0.031281 projectedBack 0 directTests 3150393
+lamp 0 refDelta 0.001763 beauty 0.038858 specOnly 0.001433 space 0.001450 time 0.000212 laneErr 0.039188 endErr 0.039284 exactSpecErr 0.039473 allLaneErr 0.044209
+lamp 1 refDelta 0.015695 beauty 1.223847 specOnly 1.179914 space 0.688604 time 0.497487 laneErr 0.575193 endErr 0.085740 exactSpecErr 0.043933 allLaneErr 0.576380
+pick 3 p 17 210 78 mask 960 gradient 0.036417 stable 1 oneFace 0 chord 0.075308 projectedBack 0 directTests 1127254
+lamp 0 refDelta 0.000610 beauty 0.039356 specOnly 0.018612 space 0.013186 time 0.005316 laneErr 0.030378 endErr 0.026754 exactSpecErr 0.025991 allLaneErr 0.040109
+lamp 1 refDelta 0.004729 beauty 0.679931 specOnly 0.676786 space 0.200587 time 0.473366 laneErr 0.476510 endErr 0.012582 exactSpecErr 0.003156 allLaneErr 0.476691
+pick 3 p 17 208 75 mask 960 gradient 0.032713 stable 0 oneFace 0 chord 0.164446 projectedBack 0 directTests 3456788
+lamp 0 refDelta 0.003694 beauty 0.033288 specOnly 0.029741 space 0.020283 time 0.009218 laneErr 0.014506 endErr 0.008510 exactSpecErr 0.007441 allLaneErr 0.022898
+lamp 1 refDelta 0.008133 beauty 0.339470 specOnly 0.339518 space 0.810379 time 0.466239 laneErr 0.430580 endErr 0.043649 exactSpecErr 0.004713 allLaneErr 0.431753
+pick 4 p 17 319 111 mask 2 gradient 0.000000 stable 0 oneFace 1 chord 0.000000 projectedBack 0 directTests 10951
+lamp 0 refDelta 0.050791 beauty 0.292396 specOnly 0.020622 space 0.017691 time 0.000388 laneErr 0.292400 endErr 0.292787 exactSpecErr 0.271774 allLaneErr 0.292400
+lamp 1 refDelta 0.049986 beauty 0.290398 specOnly 0.031688 space 0.024390 time 0.002731 laneErr 0.290409 endErr 0.287676 exactSpecErr 0.258710 allLaneErr 0.290407
+pick 4 p 17 316 110 mask 2 gradient 0.000000 stable 0 oneFace 1 chord 0.000000 projectedBack 0 directTests 21902
+lamp 0 refDelta 0.205577 beauty 2.982919 specOnly 0.211638 space 0.184214 time 0.000394 laneErr 2.982922 endErr 2.983316 exactSpecErr 2.771280 allLaneErr 2.982922
+lamp 1 refDelta 0.202267 beauty 2.937126 specOnly 0.294104 space 0.253230 time 0.002710 laneErr 2.937136 endErr 2.934424 exactSpecErr 2.643022 allLaneErr 2.937135
+pick 4 p 17 313 110 mask 2 gradient 0.000000 stable 1 oneFace 0 chord 0.000000 projectedBack 0 directTests 26096
+lamp 0 refDelta 0.000001 beauty 0.000393 specOnly 0.000403 space 0.000003 time 0.000398 laneErr 0.000389 endErr 0.000008 exactSpecErr 0.000009 allLaneErr 0.000390
+lamp 1 refDelta 0.000004 beauty 0.002297 specOnly 0.002654 space 0.000013 time 0.002664 laneErr 0.002308 endErr 0.000359 exactSpecErr 0.000356 allLaneErr 0.002306
+frame 51 stable 29828 single 9481 empty 23325 back 1 collect 460800 faces 16366785 tests 65467140 hits 2556617 uniqueCenters 1847184 perLane 2514782 backProjected 1
+label n above.25 above1 above3 max
+0:oneLane 9481 0 0 0 0.000026
+0:oneTime 9481 0 0 0 0.001790
+0:sheetLane 20347 186 54 0 2.322227
+0:sheetTime 20347 342 21 0 1.685960
+0:changeLane 4447 180 19 0 2.903132
+0:changeTime 4447 405 33 0 2.307771
+1:oneLane 9481 0 0 0 0.000005
+1:oneTime 9481 0 0 0 0.000589
+1:sheetLane 20347 33 1 0 1.006558
+1:sheetTime 20347 33 0 0 0.401485
+1:changeLane 4447 25 0 0 0.970021
+1:changeTime 4447 37 0 0 0.460535
+pick 0 p 51 162 68 mask 128 gradient 0.074601 stable 1 oneFace 0 chord 0.143214 projectedBack 0 directTests 277270
+lamp 0 refDelta 0.026879 beauty 2.546821 specOnly 2.546027 space 2.454096 time 0.091325 laneErr 0.224594 endErr 0.127216 exactSpecErr 0.002277 allLaneErr 0.226458
+lamp 1 refDelta 0.000331 beauty 0.010996 specOnly 0.000849 space 0.000574 time 0.000300 laneErr 0.011511 endErr 0.011809 exactSpecErr 0.011845 allLaneErr 0.030880
+pick 0 p 51 171 94 mask 2498 gradient 0.067789 stable 1 oneFace 0 chord 0.280069 projectedBack 0 directTests 1592322
+lamp 0 refDelta 0.033528 beauty 2.533317 specOnly 2.535653 space 2.384991 time 0.153266 laneErr 0.275460 endErr 0.100817 exactSpecErr 0.007126 allLaneErr 0.278193
+lamp 1 refDelta 0.000334 beauty 0.043050 specOnly 0.000003 space 0.000470 time 0.000481 laneErr 0.043279 endErr 0.043019 exactSpecErr 0.043049 allLaneErr 0.006471
+pick 0 p 51 166 66 mask 128 gradient 0.075962 stable 1 oneFace 0 chord 0.158191 projectedBack 0 directTests 280998
+lamp 0 refDelta 0.028431 beauty 1.795361 specOnly 1.792111 space 2.199747 time 0.408898 laneErr 0.284848 endErr 0.180607 exactSpecErr 0.008547 allLaneErr 0.282484
+lamp 1 refDelta 0.000365 beauty 0.011447 specOnly 0.001927 space 0.001015 time 0.000932 laneErr 0.010580 endErr 0.009656 exactSpecErr 0.009521 allLaneErr 0.053096
+pick 1 p 51 109 174 mask 8 gradient 0.000000 stable 0 oneFace 1 chord 0.000000 projectedBack 0 directTests 65007
+lamp 0 refDelta 0.631011 beauty 7.255636 specOnly 2.333009 space 1.104854 time 0.906151 laneErr 7.254775 endErr 5.989145 exactSpecErr 5.787301 allLaneErr 7.254697
+lamp 1 refDelta 0.269088 beauty 2.616516 specOnly 0.069521 space 0.043609 time 0.019744 laneErr 2.616469 endErr 2.586452 exactSpecErr 2.558371 allLaneErr 2.616469
+pick 1 p 51 127 157 mask 8 gradient 0.000000 stable 0 oneFace 0 chord 1.414214 projectedBack 0 directTests 52192
+lamp 0 refDelta 0.175640 beauty 5.427729 specOnly 1.239078 space 0.080751 time 0.765776 laneErr 5.430108 endErr 4.920182 exactSpecErr 4.988866 allLaneErr 5.429842
+lamp 1 refDelta 0.018833 beauty 1.485095 specOnly 0.128010 space 0.096158 time 0.121259 laneErr 1.485103 endErr 1.480166 exactSpecErr 1.517546 allLaneErr 1.485103
+pick 1 p 51 130 154 mask 8 gradient 0.000000 stable 0 oneFace 0 chord 1.414214 projectedBack 0 directTests 57318
+lamp 0 refDelta 0.147061 beauty 7.592863 specOnly 1.786799 space 0.565423 time 1.467742 laneErr 7.594578 endErr 7.148909 exactSpecErr 6.975771 allLaneErr 7.594255
+lamp 1 refDelta 0.015486 beauty 1.506845 specOnly 0.082829 space 0.061530 time 0.043841 laneErr 1.506858 endErr 1.502009 exactSpecErr 1.527785 allLaneErr 1.506858
+pick 2 p 51 180 70 mask 128 gradient 0.029199 stable 0 oneFace 0 chord 0.117829 projectedBack 0 directTests 1163602
+lamp 0 refDelta 0.052993 beauty 0.265488 specOnly 0.004202 space 0.015380 time 0.009408 laneErr 0.265854 endErr 0.269522 exactSpecErr 0.266693 allLaneErr 0.287488
+lamp 1 refDelta 0.013724 beauty 0.978127 specOnly 1.013115 space 1.070947 time 0.059196 laneErr 0.030765 endErr 0.046348 exactSpecErr 0.034988 allLaneErr 0.032319
+pick 2 p 51 172 83 mask 2498 gradient 0.026669 stable 0 oneFace 0 chord 0.059906 projectedBack 0 directTests 1629369
+lamp 0 refDelta 0.002655 beauty 0.822315 specOnly 0.044333 space 0.018987 time 0.025128 laneErr 0.822634 endErr 0.808741 exactSpecErr 0.797678 allLaneErr 0.815878
+lamp 1 refDelta 0.008020 beauty 0.923555 specOnly 0.976368 space 0.984721 time 0.008294 laneErr 0.131180 endErr 0.124007 exactSpecErr 0.155162 allLaneErr 0.137115
+pick 2 p 51 177 71 mask 128 gradient 0.027907 stable 1 oneFace 0 chord 0.197284 projectedBack 0 directTests 670807
+lamp 0 refDelta 0.000388 beauty 0.253785 specOnly 0.005827 space 0.003898 time 0.009802 laneErr 0.254846 endErr 0.252013 exactSpecErr 0.252102 allLaneErr 0.276153
+lamp 1 refDelta 0.000914 beauty 0.484657 specOnly 0.484962 space 0.649385 time 0.168354 laneErr 0.123778 endErr 0.067490 exactSpecErr 0.000482 allLaneErr 0.125904
+pick 3 p 51 179 69 mask 128 gradient 0.029535 stable 1 oneFace 0 chord 0.216522 projectedBack 0 directTests 724164
+lamp 0 refDelta 0.000440 beauty 0.233178 specOnly 0.001892 space 0.007600 time 0.009577 laneErr 0.235254 endErr 0.232468 exactSpecErr 0.232627 allLaneErr 0.258475
+lamp 1 refDelta 0.007864 beauty 0.844640 specOnly 0.845451 space 0.462470 time 0.387834 laneErr 0.414263 endErr 0.016905 exactSpecErr 0.001105 allLaneErr 0.417567
+pick 3 p 51 182 71 mask 384 gradient 0.035051 stable 1 oneFace 0 chord 0.186879 projectedBack 0 directTests 2629871
+lamp 0 refDelta 0.006092 beauty 0.475462 specOnly 0.012813 space 0.015243 time 0.002305 laneErr 0.461587 endErr 0.463442 exactSpecErr 0.462649 allLaneErr 0.140732
+lamp 1 refDelta 0.007308 beauty 0.024237 specOnly 0.040131 space 0.381645 time 0.345788 laneErr 0.334451 endErr 0.022884 exactSpecErr 0.016128 allLaneErr 0.312243
+pick 3 p 51 182 68 mask 128 gradient 0.037213 stable 1 oneFace 0 chord 0.221149 projectedBack 0 directTests 812238
+lamp 0 refDelta 0.000400 beauty 0.269599 specOnly 0.003185 space 0.004907 time 0.008155 laneErr 0.270934 endErr 0.268561 exactSpecErr 0.268674 allLaneErr 0.294087
+lamp 1 refDelta 0.002090 beauty 0.357473 specOnly 0.349789 space 0.021597 time 0.331537 laneErr 0.339395 endErr 0.016953 exactSpecErr 0.010438 allLaneErr 0.344441
+pick 4 p 51 278 92 mask 2 gradient 0.000000 stable 0 oneFace 1 chord 0.000000 projectedBack 0 directTests 15145
+lamp 0 refDelta 0.046599 beauty 0.045014 specOnly 0.002487 space 0.000010 time 0.001791 laneErr 0.045026 endErr 0.046816 exactSpecErr 0.042527 allLaneErr 0.045024
+lamp 1 refDelta 0.044975 beauty 0.045422 specOnly 0.003954 space 0.000005 time 0.000472 laneErr 0.045427 endErr 0.044954 exactSpecErr 0.041468 allLaneErr 0.045426
+pick 4 p 51 270 95 mask 2 gradient 0.000000 stable 1 oneFace 0 chord 0.000000 projectedBack 0 directTests 23766
+lamp 0 refDelta 0.000001 beauty 0.001571 specOnly 0.001786 space 0.000011 time 0.001772 laneErr 0.001559 endErr 0.000212 exactSpecErr 0.000215 allLaneErr 0.001561
+lamp 1 refDelta 0.000002 beauty 0.000429 specOnly 0.000443 space 0.000005 time 0.000449 laneErr 0.000433 endErr 0.000016 exactSpecErr 0.000015 allLaneErr 0.000433
+pick 4 p 51 283 93 mask 2 gradient 0.000000 stable 1 oneFace 0 chord 0.000000 projectedBack 0 directTests 22368
+lamp 0 refDelta 0.000001 beauty 0.001547 specOnly 0.001761 space 0.000010 time 0.001748 laneErr 0.001536 endErr 0.000211 exactSpecErr 0.000214 allLaneErr 0.001538
+lamp 1 refDelta 0.000002 beauty 0.000461 specOnly 0.000480 space 0.000005 time 0.000486 laneErr 0.000466 endErr 0.000020 exactSpecErr 0.000019 allLaneErr 0.000466

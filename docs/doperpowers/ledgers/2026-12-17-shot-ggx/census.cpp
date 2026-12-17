@@ -60,13 +60,14 @@ struct Parts {
     }
 };
 struct Dose {
-    Parts center,lanes;
-    V first{},last{};
-    void pose(const Parts& c,const Parts& p,int j) {
+    Parts center,lanes,centroid,begin,end;
+    V first{},last{},laneFirst{},laneLast{};
+    void pose(const Parts& c,const Parts& p,const Parts& b,int j) {
         center.add(c,1./T);
         lanes.add(p,1./T);
-        if(!j)first=c.spec;
-        if(j==T-1)last=c.spec;
+        centroid.add(b,1./T);
+        if(!j){first=c.spec;begin=b;laneFirst=p.spec;}
+        if(j==T-1){last=c.spec;end=b;laneLast=p.spec;}
     }
 };
 struct Meter {
@@ -82,17 +83,23 @@ struct Sample {
     int x,y,f;
     double gradient=0;
     bool extrapolated=false;
+    int moved=0,visible=0,lanes=0;
 };
 struct Query {
     vector<Face> faces;
     Stack hits;
-    struct Fragment {int id;array<Light,2> lighting;};
+    struct Fragment {
+        int id;
+        array<Light,2> lighting;
+        int count=0;
+        double weight=0,x=0,y=0;
+    };
     vector<Fragment> unique;
     Meter w;
     void pose(const Camera& cam,Sample& a,int j) {
         cam.collect(a.x,a.y,faces);w.faceVisits+=faces.size();++w.bins;
         unique.clear();
-        Parts center[2],point[2];
+        Parts center[2],point[2],centroid[2];
         V origin=cam.ray(a.x+.5,a.y+.5);
         for(int k=0;k<4;k++){
             V ray=cam.ray(a.x+sx[k],a.y+sy[k]);
@@ -125,12 +132,27 @@ struct Query {
                     center[i].add(it->lighting[i],alpha*m.opacity*.25);
                     point[i].add(shade(m,h.normal,normalize(ray)*(-1),lamps[i]),alpha*m.opacity*.25);
                 }
-                ++w.extra;
+                it->weight+=alpha*m.opacity*.25;
+                ++it->count;it->x+=sx[k];it->y+=sy[k];
+                ++w.extra;++a.lanes;
                 alpha*=1-m.opacity;
                 if(!alpha)break;
             }
         }
-        for(int i:{0,1})a.d[i].pose(center[i],point[i],j);
+        for(auto& item:unique){
+            ++a.visible;
+            if(item.count==4){
+                for(int i:{0,1})centroid[i].add(item.lighting[i],item.weight);
+                continue;
+            }
+            ++a.moved;
+            auto& face=faces[item.id];
+            V r=cam.ray(a.x+item.x/item.count,a.y+item.y/item.count),n{};
+            double z=face.plane(r,n,true);
+            assert(z>0);
+            for(int i:{0,1})centroid[i].add(shade(face.draw->m,n,normalize(r)*(-1),lamps[i]),item.weight);
+        }
+        for(int i:{0,1})a.d[i].pose(center[i],point[i],centroid[i],j);
     }
     Sample get(const vector<Camera>& poses,int x,int y,int frame) {
         Sample s{};s.x=x;s.y=y;s.f=frame;
@@ -183,13 +205,13 @@ struct Reference {
     Signature sig;
     Parts value[2];
     long tests=0;
-    Reference(const World& w,Site p,int samples,int times,int mode=0) {
+    Reference(const World& w,Site p,int samples,int times,int mode=0,int width=W) {
         vector<Face> faces;Stack hits;
         int stride=samples==89?55:samples==233?144:samples==610?377:0;
         assert(stride||samples==4);
         for(int j=0;j<times;j++){
             double t=p.frame+.5*(j+(mode==1?0:.5))/times;
-            Camera cam(w,W,t);
+            Camera cam(w,width,t);
             cam.collect(p.x,p.y,faces);
             for(int i=0;i<samples;i++){
                 double u=samples==4?sx[i]:(i+fmod(.72+j*.41421356237,1.))/samples;
@@ -263,9 +285,12 @@ void survey(const World& world,int frame) {
     cout<<flush;
 }
 } // namespace broad
+#include "check.h"
 int main(int argc,char**argv){
-    if(argc!=2||string(argv[1])!="survey")return 2;
+    if(argc!=2)return 2;
     cout<<fixed<<setprecision(6);
     World w;
-    for(int frame:{17,51})broad::survey(w,frame);
+    if(string(argv[1])=="survey")for(int frame:{17,51})broad::survey(w,frame);
+    else if(string(argv[1])=="check")broad::check(w);
+    else return 2;
 }
