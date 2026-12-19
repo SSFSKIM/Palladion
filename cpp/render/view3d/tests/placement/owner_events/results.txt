@@ -1,0 +1,6 @@
+cross sites=864 ungatedWrong=796 first=0,0 ungatedPeak=0.077541961480771 peak=4.6073171319772e-16 mass=105.48968297038 orderedMass=105.48968297038
+ordered pairs=90720 arcs=6448 slices=19344 timeIntervals=49628
+local lines=10368 endpointRoots=20736 triples=6912 activeLines=3616 endpointArcs=6932 jumpPieces=1156 momentArgs=6904 maxArgs=19 maxArcs=17 maxPieces=9
+wide sites=864 ungatedWrong=864 first=0,-4 ungatedPeak=0.024567134339729 peak=1.4187463053331e-16 mass=30.544768364934 orderedMass=30.544768364934
+ordered pairs=90720 arcs=14456 slices=43368 timeIntervals=139716
+local lines=10368 endpointRoots=20736 triples=6912 activeLines=8064 endpointArcs=15880 jumpPieces=2636 momentArgs=14084 maxArgs=26 maxArcs=25 maxPieces=13

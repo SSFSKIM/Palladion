@@ -6,10 +6,39 @@ the times of two unrelated edge crossings. They can exchange order
 without changing the contribution of either crossing. Only a *third edge
 at that very location* can change whether a crossing matters.
 
-This is a closed-form reference and a work bound for the strip model,
-not a device algorithm or an execution against the full archive. Compare
-[inputs](../aperture/track.h) at 40b6ccb69 and [measurements](../aperture/results.txt)
-at 28b195d20. No new renderer, build, timing or pose convention.
+This is a closed-form reference and a work bound for the strip model.
+The [local solver](local.h) and [comparison](compare.cpp) at 1d80bd866
+were checked on a single CPU against the [archived tracks](../aperture/track.h)
+at 40b6ccb69 and [ordered control](../aperture/results.txt) at 28b195d20.
+No renderer or GPU build, timing or pose convention change.
+
+## Measured scope and falsifier
+
+All 96 frames × nine columns (−4…4) for **each** of crossing and wide,
+on their original dyadic inputs. Compared each site, not just the totals.
+The comparison shares the input generator, disk moment primitives and
+pointwise visible-length function. The independent part is reconstructing
+the integral; this is not an independent check of the physical lens model.
+
+| Track | Max absolute error | Errors >1e−9 without third gates | Peak without gates | Endpoint V evaluations | Jump pieces | Ordered V evaluations |
+|---|---:|---:|---:|---:|---:|---:|
+| Crossing | 4.61e−16 | 796/864 | .07754 | 6,932 | 1,156 | 49,628 |
+| Wide | 1.42e−16 | 864/864 | .02457 | 15,880 | 2,636 | 139,716 |
+
+The ungated calculation keeps the same endpoints but deliberately applies
+each jump even when the crossing is irrelevant. Its extra polynomial
+evaluations are excluded from candidate work. Its disk arguments were
+already cached by the endpoint pass. The ordered counts reproduce the
+archive. Per-site maxima for the local path are 25 endpoint arcs, 13
+jump pieces and 26 cached disk arguments including ±1. The map is only
+a sharing/counting control. No scratch allocation or hardware inference.
+
+[Raw output](results.txt). Single translation unit (Linux, c++ -std=c++20
+-O1 -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off compare.cpp).
+The included archived main, renamed to avoid a second entry point, warns
+that control reaches the end of a non-void function. It is never called;
+the real main runs only the two comparisons. The archive's other tracks
+and near-degenerate perturbations were not executed.
 
 ## A local formula
 
