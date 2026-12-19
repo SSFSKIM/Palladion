@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Cubic capture support](cubic.md): how much the current line-only
+  proof misses, with [two extracted blinks](cubic_blink.tsv) for comparison.
 - [Pre-strip shutter proof](projection.md): bound changing rows under
   reorders, duplicates, changing camera headers and ID-only edits.
 - [When a colour hit still rebuilds strips](shadow.md): opening IDs,
