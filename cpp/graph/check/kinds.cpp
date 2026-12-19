@@ -1058,27 +1058,13 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
     // carry depth at 0 ps, Provisional. The kind's domain is radius 0 to 4 (kFilterMaxRadius, refused above), and the
     // sweep takes every radius in it.
     //
-    // THE ROW (apple_tile only, the declared table under RunCosts::Taps): relative envelope in femtoseconds per
-    // counted unit, preserving the whole-ps fit: 4,489,641,000 fs a dispatch, 21,000 a tap, 166,000 a texel and
-    // 190,508,000 a level of depth per dispatch, Calibrated; B (kinds.h, filter_bracket_ns) 3,083 ns.
-    // Same sitting 20261216-124225-c12-n3-gate-cal-2b2cd1a-30891 on the mini (Apple M2 Pro), slack 1.1769. The
-    // absolute envelope (8,655,797, 22, 129, 107,229 ps; slack 1.1865) let long runs put their noise into fixed.
-    // Weighting by inverse target (calibrate.h) gives the short runs a say without relaxing any constraint.
-    // Swept: taps 320 to 170,035,200 a chunk, texels 160 to 2,073,600 a chunk, depth 2 to 82 a dispatch, 1 to 36
-    // dispatches a run; Calibrated only inside the swept ranges, which the Cost carries (Cost::swept, swept_run): a
-    // chunk past one is priced at the larger of the row and today's Taps placeholder (Cost::provisional), Provisional
-    // and named, and a run past 36 dispatches gets no (a) verdict. Calibrated on the sweep's envelope only; the
-    // production-chain (a) check did not exist at its sitting and is owed at the quiet re-sit. Taken under post-boot
-    // load (mediaanalysisd running, launch load 3.86; the after-read logged 68% device utilization). It prices the
-    // awake device: the cold arm (2.495x after 5 s idle) and any wake cost are reported and never fitted. A quiet
-    // re-sit is owed and replaces this row if it passes. At the six tight points the fit is within 0.49%
-    // of target before headroom; whole-ps rounding adds at most 0.46% to any term after headroom.
-    // At 1440p r1 and r4 and 4K r4, the swept texel cap sets the default chunks, not the calibrated row reaching
-    // the time bound: 810 rows at 2560 wide, 540 at 3840. One more row invokes the costlier placeholder. Before
-    // raising that cap, recheck 1440p r1: the relative fit raised its two estimates about 7%, from 733,414 + 572,595
-    // to 786,068 + 612,808 ns. Every other class (vulkan_core, on hardware or trace) keeps the Taps placeholder,
-    // Provisional, and has no B; on every class the raised arms and chunk runs (an explicit texel_ps), the Sweep
-    // form and the Reference fixture are never the row.
+    // THE ROW (apple_tile only, declared Taps table): Calibrated on the guarded v3 sweep and production chains,
+    // run 20261217-115209-c12-n3-gate-resit-90088820c-748e5de-18245. These prices hold only inside the swept
+    // ranges of fixed (one dispatch a chunk) and depth (2 to 82 taps a texel per dispatch), which trade against
+    // each other near-collinearly on the growing shapes. Do not extrapolate the individual coefficients.
+    // The row carries the measured per-chunk limits and the run's 1 to 128 dispatches. A chunk above a limit
+    // takes the larger of this estimate and the Taps placeholder, Provisional; a run above its bound gets no
+    // envelope verdict. The explicit, reference, sweep and non-Apple forms keep their provisional prices.
     const bool row = declared && costs == RunCosts::Taps;
     i.exec.plan = [texel, costs, row, candidate = std::move(candidate)](std::span<const NodeShape> s, const PlanContext& ctx) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
@@ -1095,15 +1081,15 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
                 Cost::Terms{p.cost->fixed,
                             p.cost->unit,
                             {{std::string("taps"), texel}, {std::string(kTexels), {}}, {std::string("depth"), {}}}};
-            p.cost->fixed = Cost::Fs::fs(4'489'641'000);
+            p.cost->fixed = Cost::Fs::fs(4'972'639'227);
             p.cost->unit = {};
-            p.cost->counts = {{"taps", Cost::Fs::fs(21'000)}, {std::string(kTexels), Cost::Fs::fs(166'000)},
-                               {"depth", Cost::Fs::fs(190'508'000)}};
+            p.cost->counts = {{"taps", Cost::Fs::fs(20'977)}, {std::string(kTexels), Cost::Fs::fs(161'607)},
+                               {"depth", Cost::Fs::fs(132'995'634)}};
             p.cost->swept = {{"fixed", 1, 1},
-                             {"taps", 320, 170'035'200},
-                             {std::string(kTexels), 160, 2'073'600},
+                             {"taps", 320, 680'140'800},
+                             {std::string(kTexels), 160, 8'294'400},
                              {"depth", 2, 82}};
-            p.cost->swept_run = Cost::RunRange{1, 36};
+            p.cost->swept_run = Cost::RunRange{1, 128};
             p.cost->provenance = Cost::Provenance::Calibrated;
             continue;
           }
