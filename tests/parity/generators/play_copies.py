@@ -1193,6 +1193,24 @@ SUBJECTS.update({f"n_var_{name}": (_variable(name not in ("Write", "FadeIn")),
                                     *WHOLE_CHANGES.items())})
 
 
+# A MathTex of three string arguments that follows a still tracker, faded in (`n_mtex_FadeIn`): the tree Manim
+# makes of a multi-string MathTex, recorded as the play's subject, against which the SDK's undeclared equation is
+# read (`copies._parts_undeclared`)
+def _mathtex_parts(*args):
+    def setup(scene):
+        t = manim.ValueTracker(0.0)
+        m = manim.MathTex(*args)
+        m.add_updater(lambda x: x.set_x(t.get_value()), call_updater=True)
+        scene.add(t)
+        return {"m": m}
+    return setup
+
+
+# ... and of one argument whose `{{ }}` group Manim splits off as a part of its own (`n_mtex_group_FadeIn`)
+SUBJECTS.update({row: (_mathtex_parts(*args), lambda o: [(None, lambda: [manim.FadeIn(o["m"])], None)], ["m"], "m")
+                 for row, args in (("n_mtex_FadeIn", ("a", "=", "b")), ("n_mtex_group_FadeIn", ("{{a}}=b",)))})
+
+
 # Three kinds of updater whose calls differ under copies, each a square's own, under FadeIn, FadeOut and
 # Animation at their own keywords: `k_dt_` takes dt (a drift), `k_plain_` takes none (the still dot's place),
 # `k_state_` keeps its state outside the square (a count, advanced once per call on each live copy)

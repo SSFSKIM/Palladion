@@ -530,19 +530,33 @@ def shape(x) -> tuple:
     if own and not members and cls.__name__ in _MANIM_TREES:
         return _MANIM_TREES[cls.__name__]
     kinds = {shape(m) for m in members}
-    if own and _parts_undeclared(x, members):  # in Manim, its parts are its members, one kind: a part of paths
+    if own and _parts_undeclared(x, members):  # in Manim, its parts are its members: each a part of paths
         kinds.add(_PART)
     return (name, tuple(sorted(kinds)))
 
 
+# The characters of a TeX string each of which Manim's MathTex draws as at least one path, wherever it stands
+# alone or among the others (no control sequence, group, script, alignment or space): a part made of them holds
+# paths, and its kind is `_PART`
+_INKED = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789=+-<>()[]|/*!?.,;:'")
+
+
 def _parts_undeclared(x, members) -> bool:
     """Whether `x` is an equation of parts (the SDK's MathTex, Manim's MathTex of MathTexParts) whose parts it
-    does not hold yet: it declares them on demand, and what it holds now is only what was added to it (a
-    Variable's "=" on its label)."""
+    does not hold yet, and whose parts' tree its arguments alone fix: it declares them on demand, and what it
+    holds now is only what was added to it (a Variable's "=" on its label). Its arguments fix that tree where
+    each is a string of `_INKED` characters, so that Manim makes one part of paths for it (`_PART`), and nothing
+    splits them further (no `substrings_to_isolate` or `tex_to_color_map`). Its `tex_strings` are already split
+    at `{{ }}` groups as Manim splits them (`tex.source.split_double_braces`); braces a `{{` keeps where it opens
+    no group are not `_INKED`. Any other equation keeps the members it holds, and matches no row."""
     from palladion.tex.mathtex import MathTex
     from palladion.tex.parts import TexSelection
 
-    return isinstance(x, MathTex) and type(x)._PARTS and not any(isinstance(m, TexSelection) for m in members)
+    if not (isinstance(x, MathTex) and type(x)._PARTS) or any(isinstance(m, TexSelection) for m in members):
+        return False
+    if x.substrings_to_isolate or x.tex_to_color_map:
+        return False
+    return bool(x.tex_strings) and all(s and set(s) <= _INKED for s in x.tex_strings)
 
 
 def _subject(name, x):

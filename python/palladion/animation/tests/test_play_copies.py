@@ -615,6 +615,46 @@ def test_a_variable_faded_whole_draws_the_numbers_fill_and_presence_as_the_relea
             assert fill == pytest.approx(rec[1][3], abs=1e-4), k
 
 
+def _typeset(tool, make):
+    from palladion.glyphs.structure import TypesetToolProvider
+    from palladion.mobject.typeset import using_measure_provider
+
+    with using_measure_provider(TypesetToolProvider(tool)):
+        return copies.shape(make())
+
+
+@pytest.mark.parametrize("row", sorted(f"n_var_{k}" for k in VARIABLE_PLAYS) + ["n_mtex_FadeIn", "n_mtex_group_FadeIn"])
+def test_an_undeclared_equation_reads_as_the_tree_manim_made_of_the_same_arguments(built, row):
+    """The SDK's MathTex declares its parts on demand (a Variable's label holds only its "="), and its shape reads
+    them as Manim's MathTex makes them of the same arguments (`copies._parts_undeclared`): equal, kind for kind, to
+    the subject every `n_var_*` row played (`Variable(1, "x")`), to a MathTex of three arguments (`n_mtex_FadeIn`:
+    `MathTex("a", "=", "b")`), and to one whose leading `{{ }}` group Manim splits off (`n_mtex_group_FadeIn`:
+    `MathTex("{{a}}=b")`; the SDK's split is Manim's, `tex.source.split_double_braces`)."""
+    from palladion.tex import MathTex, Variable
+
+    make = {"n_mtex_FadeIn": lambda: MathTex("a", "=", "b"),
+            "n_mtex_group_FadeIn": lambda: MathTex("{{a}}=b")}.get(row, lambda: Variable(1, "x"))
+    assert _typeset(built[1], make) == _shape(release()[row]["played"][0]["subject"])
+
+
+@pytest.mark.parametrize("how", ["substrings_to_isolate", "tex_to_color_map", "a group after a sign",
+                                 "control sequence", "space"])
+def test_an_equation_whose_parts_its_arguments_do_not_fix_keeps_what_it_holds(how):
+    """Where Manim would split an argument further (an isolated substring, a colour map's key), or an argument
+    holds a character Manim may draw as no path (a control sequence, a space, the braces a `{{` keeps where it
+    opens no group), the shape reads only what the equation holds, adding no part of its own."""
+    from palladion.mobject.membership import members_now
+    from palladion.tex import MathTex
+
+    make = {"substrings_to_isolate": lambda: MathTex("a=b", substrings_to_isolate=["a"]),
+            "tex_to_color_map": lambda: MathTex("a=b", tex_to_color_map={"b": RED}),
+            "a group after a sign": lambda: MathTex("a={{b}}"), "control sequence": lambda: MathTex(r"\alpha"),
+            "space": lambda: MathTex("a", "= b")}[how]
+    with _numbers():
+        m = make()
+        assert not copies._parts_undeclared(m, members_now(m))
+
+
 def test_a_variable_written_or_unwritten_whole_is_refused(built):
     """The release's Write and Unwrite of a Variable draw from an outline whose copied number Manim restyles
     (`n_var_Write`, `n_var_Unwrite`: live and held apart), where the freeze draws it: the Write is the copies' own
