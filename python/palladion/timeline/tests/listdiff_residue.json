@@ -26,6 +26,9 @@
  "gen0041": {
   "refused": "ModelStopped"
  },
+ "gen0049": {
+  "refused": "NotImplementedError"
+ },
  "gen0052": {
   "refused": "NotImplementedError"
  },
@@ -61,6 +64,9 @@
  },
  "gen0122": {
   "rejected": true
+ },
+ "gen0124": {
+  "refused": "NotImplementedError"
  },
  "gen0134": {
   "refused": "ModelStopped"
@@ -99,7 +105,7 @@
   "refused": "PresenceRefused"
  },
  "gen0204": {
-  "refused": "DiagnosticError"
+  "refused": "NotImplementedError"
  },
  "gen0206": {
   "refused": "NotImplementedError"
@@ -164,6 +170,9 @@
  "gen0306": {
   "refused": "NotImplementedError"
  },
+ "gen0309": {
+  "refused": "NotImplementedError"
+ },
  "gen0317": {
   "refused": "NotImplementedError"
  },
@@ -180,7 +189,7 @@
   "refused": "NotImplementedError"
  },
  "gen0362": {
-  "rejected": true
+  "refused": "NotImplementedError"
  },
  "gen0369": {
   "refused": "NotImplementedError"
@@ -195,12 +204,7 @@
   "refused": "NotImplementedError"
  },
  "gen0398": {
-  "causes": [
-   "Manim draws: another entry",
-   "order: held once"
-  ],
-  "order": 1,
-  "presence": 2
+  "refused": "NotImplementedError"
  },
  "gen0402": {
   "refused": "NotImplementedError"
@@ -230,12 +234,7 @@
   "refused": "NotImplementedError"
  },
  "gen0429": {
-  "causes": [
-   "order: held once",
-   "order: held several"
-  ],
-  "order": 2,
-  "presence": 0
+  "refused": "NotImplementedError"
  },
  "gen0434": {
   "refused": "ModelStopped"
@@ -277,7 +276,7 @@
   "refused": "ModelStopped"
  },
  "gen0483": {
-  "rejected": true
+  "refused": "NotImplementedError"
  },
  "gen0484": {
   "refused": "DiagnosticError"
@@ -289,6 +288,9 @@
   "rejected": true
  },
  "gen0491": {
+  "refused": "NotImplementedError"
+ },
+ "gen0495": {
   "refused": "NotImplementedError"
  },
  "gen0497": {
@@ -329,6 +331,9 @@
  },
  "gen0562": {
   "refused": "DiagnosticError"
+ },
+ "gen0568": {
+  "refused": "NotImplementedError"
  },
  "gen0575": {
   "refused": "NotImplementedError"
@@ -394,7 +399,7 @@
   "refused": "NotImplementedError"
  },
  "own0060": {
-  "refused": "DiagnosticError"
+  "refused": "NotImplementedError"
  },
  "own0061": {
   "refused": "NotImplementedError"
@@ -537,6 +542,9 @@
  "own0197": {
   "refused": "OwnerRefused"
  },
+ "own0198": {
+  "refused": "NotImplementedError"
+ },
  "own0200": {
   "refused": "NotImplementedError"
  },
@@ -559,6 +567,9 @@
   "rejected": true
  },
  "own0219": {
+  "refused": "NotImplementedError"
+ },
+ "own0220": {
   "refused": "NotImplementedError"
  },
  "own0223": {
@@ -670,7 +681,7 @@
   "refused": "NotImplementedError"
  },
  "own0348": {
-  "rejected": true
+  "refused": "NotImplementedError"
  },
  "own0350": {
   "refused": "NotImplementedError"
@@ -679,7 +690,7 @@
   "refused": "LiveMemberRefused"
  },
  "own0352": {
-  "refused": "DiagnosticError"
+  "refused": "NotImplementedError"
  },
  "own0354": {
   "refused": "NotImplementedError"
@@ -799,7 +810,7 @@
   "refused": "NotImplementedError"
  },
  "own0483": {
-  "refused": "DiagnosticError"
+  "refused": "NotImplementedError"
  },
  "own0498": {
   "refused": "OwnerRefused"
@@ -852,6 +863,9 @@
  "own0528": {
   "rejected": true
  },
+ "own0529": {
+  "refused": "NotImplementedError"
+ },
  "own0532": {
   "refused": "ModelStopped"
  },
@@ -866,6 +880,9 @@
  },
  "own0549": {
   "refused": "DiagnosticError"
+ },
+ "own0552": {
+  "refused": "NotImplementedError"
  },
  "own0554": {
   "refused": "NotImplementedError"
@@ -908,7 +925,7 @@
   "refused": "NotImplementedError"
  },
  "own0607": {
-  "refused": "DiagnosticError"
+  "refused": "NotImplementedError"
  },
  "own0608": {
   "rejected": true
@@ -1040,6 +1057,9 @@
  "own0743": {
   "refused": "NotImplementedError"
  },
+ "own0750": {
+  "refused": "NotImplementedError"
+ },
  "own0753": {
   "refused": "ModelStopped"
  },
@@ -1053,7 +1073,7 @@
   "rejected": true
  },
  "own0768": {
-  "refused": "DiagnosticError"
+  "refused": "NotImplementedError"
  },
  "own0769": {
   "refused": "ModelStopped"
@@ -1163,6 +1183,9 @@
  "own0849": {
   "refused": "NotImplementedError"
  },
+ "own0855": {
+  "refused": "NotImplementedError"
+ },
  "own0857": {
   "refused": "NotImplementedError"
  },
@@ -1170,7 +1193,7 @@
   "refused": "ModelStopped"
  },
  "own0863": {
-  "rejected": true
+  "refused": "NotImplementedError"
  },
  "own0868": {
   "refused": "ModelStopped"

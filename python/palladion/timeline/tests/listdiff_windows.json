@@ -21,9 +21,6 @@
  "own0257": {
   "refused": "ModelStopped"
  },
- "own0348": {
-  "refused": "DiagnosticError"
- },
  "own0503": {
   "refused": "ModelStopped"
  },
@@ -35,9 +32,6 @@
  },
  "own0843": {
   "refused": "OrderRefused"
- },
- "own0863": {
-  "refused": "DiagnosticError"
  },
  "own0890": {
   "refused": "DiagnosticError"
