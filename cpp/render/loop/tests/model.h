@@ -144,6 +144,11 @@ struct WorldConfig {
   // submitted, ends Failed (no incident) instead of Invalidated. The loop must treat the two alike. The model applies
   // it to every dependency stop.
   bool dependencyStopFails = false;
+  // The hang guard: no submission's completion comes (a hung GPU), and with `watchdog` the layer's watchdog ends each
+  // withheld one as device-lost (an incident counted against it, then its delivery), an action that always comes, not
+  // an injection: without it the progress check must report the wait with no exit.
+  bool deliveryWithheld = false;
+  bool watchdog = false;
   std::uint32_t maxDepth = 400;
   std::uint32_t attemptBound = 6;  // attempts one position may take before the run counts as a cycle
   std::uint64_t maxStates = 4'000'000;
@@ -167,6 +172,7 @@ struct Action {
     Wake,      // the third form: the layer calls a room waiter it can now serve (index into ready)
     FreeDone,  // the third form: the reclaim thread completes the started frees
     Spin,      // the checker's own test (WorldConfig::spin): flips a bit and nothing else
+    DeviceLost,  // the layer's watchdog (WorldConfig::watchdog): a submission withheld past its deadline ends lost
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -197,6 +203,7 @@ struct Witness {
                 // The pool's third form
                 loans = 0, noLoanAdmits = 0, retirements = 0, needsOpened = 0, overtakes = 0, wakes = 0,
                 noLoanRefusals = 0, overtakenServed = 0,
+                bindWakes = 0, deviceLosts = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);

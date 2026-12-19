@@ -38,6 +38,7 @@ const char* name(Action::Kind k) {
     case Action::Kind::Wake: return "wake";
     case Action::Kind::FreeDone: return "free-done";
     case Action::Kind::Spin: return "spin";
+    case Action::Kind::DeviceLost: return "device-lost";
   }
   return "?";
 }
@@ -393,8 +394,13 @@ std::vector<Action> World::actions(const Core& core) const {
   for (std::uint32_t s = 0; s < streamQ.size(); ++s)
     if (!streamQ[s].empty()) v.push_back({Action::Kind::Stream, s});
   // The completion thread: one submission at a time, in serial order (hooks, then the final re-read and onComplete).
-  for (const Sub& s : subs) {
+  for (std::uint32_t i = 0; i < subs.size(); ++i) {
+    const Sub& s = subs[i];
     if (s.final) continue;
+    if (cfg.deliveryWithheld && !s.hooks && s.errors == 0) {  // hung: only the watchdog's verdict moves it
+      if (cfg.watchdog) v.push_back({Action::Kind::DeviceLost, i});
+      break;
+    }
     v.push_back({s.hooks ? Action::Kind::Finalize : Action::Kind::Deliver, 0});
     break;
   }
@@ -2035,12 +2041,15 @@ void World::apply(Core& core, const Action& a) {
       break;
     case Action::Kind::Finalize: finalize(core); break;
     case Action::Kind::InjectSubmission:
-    case Action::Kind::InjectLate: {
+    case Action::Kind::InjectLate:
+    case Action::Kind::DeviceLost: {
       Sub& s = subs[a.index];
       ++s.errors;
       ++errorCount;
       ++injected;
-      if (a.kind == Action::Kind::InjectSubmission) {
+      if (a.kind == Action::Kind::DeviceLost) {
+        ++witness_.deviceLosts;
+      } else if (a.kind == Action::Kind::InjectSubmission) {
         ++usedSubmissionFaults;
         ++witness_.countBeforeDelivery;
       } else {
@@ -2229,6 +2238,7 @@ void World::apply(Core& core, const Action& a) {
   witness_.poolFallbacks = std::max(witness_.poolFallbacks, c.poolFallbacks);
   witness_.reserveLowers = std::max(witness_.reserveLowers, c.reserveLowers);
   witness_.bindWaits = std::max(witness_.bindWaits, c.bindWaits);
+  witness_.bindWakes = std::max(witness_.bindWakes, c.bindWakes);
   witness_.regrows = std::max(witness_.regrows, c.regrows);
   for (const JobPlan& jp : cfg.jobs) {
     const JobCounts k = jobCounts(core, jp.spec.id);

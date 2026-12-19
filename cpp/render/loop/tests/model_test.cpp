@@ -2240,6 +2240,15 @@ TEST(Credit, BindRefusedAlone) {
     expectComplete(ri);
     EXPECT_EQ(ri.witness.ends, std::set<std::string>{"impossible;"});
     EXPECT_EQ(ri.witness.recordTooLarge, 1u);
+    // Exactly one readmission before the name (its reclaim's), on every path: the count digested, so no path's count
+    // is merged away.
+    WorldConfig d = bindRefusedAlone(false);
+    d.core.reclaimThread = reclaimThread;
+    d.digestTally = true;
+    d.name += std::string(reclaimThread ? "/reclaim-thread" : "") + "/counted";
+    const Result rd = run(d);
+    ASSERT_TRUE(rd.ok) << rd.violation;
+    EXPECT_EQ(rd.witness.bindWakes, 1u) << "a placement that cannot fit is readmitted exactly once before its name";
   }
 }
 TEST(Mutant, BindAloneLoops) { expectRed(bindRefusedAlone(false), Mutation::BindAloneLoops, "progress"); }
@@ -2846,6 +2855,29 @@ TEST(Mutant, PrepareBeforeProducer) {
   expectRed(lateErrorSeedsReader(), Mutation::PrepareBeforeProducer, "order");
 }
 
+
+// The hang guard: a GPU that never completes. Without the layer's watchdog the run's wait has no exit, and the progress
+// check reports it (a hang is caught, never passed); with it, the watchdog's device-lost verdict is the exit: the
+// submission is delivered failed, and the job ends by name.
+WorldConfig hungGpu(bool watchdog) {
+  WorldConfig w = world(watchdog ? "hung-gpu/watchdog" : "hung-gpu", 4);
+  w.deliveryWithheld = true;
+  w.watchdog = watchdog;
+  w.jobs.push_back(job(1, 1, 1));
+  return w;
+}
+TEST(Hang, DeliveryNeverComes) {
+  if (coverageRun()) GTEST_SKIP() << "the hang's verdict is the release run's";
+  const Result hung = run(hungGpu(false));
+  EXPECT_FALSE(hung.ok) << "a GPU that never completes passed";
+  EXPECT_NE(hung.violation.find("a wait with no exit"), std::string::npos) << hung.violation.substr(0, 400);
+  const Result lost = run(hungGpu(true));
+  ASSERT_TRUE(lost.ok) << lost.violation;
+  expectComplete(lost);
+  EXPECT_GT(lost.witness.deviceLosts, 0u) << "no run took the watchdog's exit";
+  EXPECT_EQ(lost.witness.ends.count("none;"), 0u) << "a hung submission's job completed";
+  for (const std::string& e : lost.witness.ends) std::printf("[hang] watchdog end %s\n", e.c_str());
+}
 
 }  // namespace
 }  // namespace palladion::render::loop::model
