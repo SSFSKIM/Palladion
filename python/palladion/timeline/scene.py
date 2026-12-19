@@ -284,6 +284,8 @@ class Scene:
                 raise TypeError(f"s.play({type(a).__name__}(...), {given}...): a {type(a).__name__} is a group of the "
                                 f"timeline and takes no {given}; to scale it as one animation, write "
                                 f"`s.play({form}({inner}), {given}...)`")
+            if run_time is not None or rate_func is not None:
+                a._guard_recording("play overrides")
         for a in animations:
             if run_time is not None:
                 a.length = _length(run_time, "s.play(run_time=)")

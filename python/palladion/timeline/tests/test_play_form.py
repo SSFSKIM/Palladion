@@ -6,6 +6,7 @@ refused, naming the play that does it there, which builds as worded."""
 
 from __future__ import annotations
 
+import copy
 import sys
 import warnings
 
@@ -583,3 +584,71 @@ def test_played_wrapper_cannot_replace_or_retime_the_recorded_cut(edit):
         else:
             wrapped.at(1)
     assert s.to_wire() == wire
+
+
+@pytest.mark.parametrize("edit", ["replace", "delete"])
+def test_a_played_turn_keeps_the_pose_used_for_copies(pld_ir, tmp_path, edit):
+    from palladion import ORIGIN, Rotate
+    from palladion.animation.tests.golden import Evaluated
+
+    s, a = Scene(fps=10), Square(key="a").shift(RIGHT)
+    s.add(a)
+    turn = Rotate(a, angle=np.pi / 2, about_point=ORIGIN)
+    s.play(turn)
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
+        if edit == "replace":
+            turn.angle = np.pi
+        else:
+            del turn.angle
+    pose = copy.deepcopy(a).get_center()
+    np.testing.assert_allclose(pose, UP, atol=1e-9)
+    s.wait(.1)
+    points = Evaluated(pld_ir.exe, s, tmp_path).points("a", 10)
+    np.testing.assert_allclose((points.max(axis=0) + points.min(axis=0)) / 2, pose, atol=1e-9)
+
+
+@pytest.mark.parametrize("method", ["move_to", "scale"])
+def test_a_played_camera_chain_cannot_record_again_after_hand_over(method):
+    s, a = Scene(), Square()
+    s.add(a)
+    pan = s.camera.frame.animate.shift(RIGHT)
+    record = getattr(pan, method)
+    s.play(a.animate.shift(UP))
+    s.play(pan)
+
+    def export():  # keep the camera's source location the same across exports
+        return s.to_wire()
+
+    wire = export()
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
+        record(a if method == "move_to" else 2)
+    assert export() == wire
+
+
+@pytest.mark.parametrize("clone", [copy.copy, copy.deepcopy])
+def test_copying_a_played_score_list_detaches_the_list_not_its_aliases(clone):
+    s = Scene()
+    s.wait(.5)
+    items = s.timeline.items
+    detached = clone(items)
+    assert detached[0].run_time == .5
+    detached.clear()
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
+        items.clear()
+    assert len(s.timeline.items) == 1
+    s.to_wire()
+
+
+def test_play_preflights_every_argument_before_overriding_any():
+    from palladion.rate import smooth
+
+    s = Scene()
+    played = Wait()
+    s.play(played)
+    fresh = AnimationGroup(Wait())
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
+        s.play(fresh, played, run_time=3, rate_func=smooth)
+    # Under the Manim clock the group must still inherit its members' duration.
+    assert (fresh.run_time, fresh.rate_func, fresh._run_time_given) == (1, linear, False)
+    s.play(fresh)
+    s.to_wire()

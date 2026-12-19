@@ -78,6 +78,15 @@ def _list_edit(method):
 class _ScoreList(list):
     """Public score lists, including aliases saved before play or before a bake."""
 
+    # A copy is a plain list, not another alias to the score. In particular
+    # the updater tracer can probe copyability without replaying guarded writes.
+    __copy__ = list.copy
+
+    def __deepcopy__(self, memo):
+        detached = memo[id(self)] = []
+        detached.extend(_copy.deepcopy(item, memo) for item in self)
+        return detached
+
     _played = False
     __setitem__ = _list_edit(list.__setitem__)
     __delitem__ = _list_edit(list.__delitem__)
@@ -180,9 +189,6 @@ def _stamping(init):
 
 
 _SCORE_LISTS = ("items", "animations", "timings")
-# A wrapper records the held animation as `anim`. Its rate and placement also
-# matter: a later read can already have used the item's original end pose.
-_PLAY_FIELDS = (*_SCORE_LISTS, "anim", "length", "rate_func", "lag_ratio", "_at", "_until")
 
 
 class Item:
@@ -203,19 +209,23 @@ class Item:
             if isinstance(values, _ScoreList):
                 values._played = True
 
-    def __setattr__(self, name, value):
+    def _guard_write(self, name):
         if _IN_CALL or _stepping.TRACING.traces:
             _guard_score(f"{type(self).__name__}.{name.lstrip('_')}")
-        if name in _PLAY_FIELDS and "_play_site" in self.__dict__:
+        # Every public parameter can affect the pose already replayed by
+        # ScriptState. The anchors are the private storage of at()/until().
+        # Compile-local results and projected operands go directly in vars(item).
+        if "_play_site" in self.__dict__ and (not name.startswith("_") or name in ("_at", "_until")):
             _refuse_played_edit()
+
+    def __setattr__(self, name, value):
+        self._guard_write(name)
         if name in _SCORE_LISTS and isinstance(value, list) and not isinstance(value, _ScoreList):
             value = _ScoreList(value)
         super().__setattr__(name, value)
 
     def __delattr__(self, name):
-        _guard_score(f"{type(self).__name__}.{name.lstrip('_')}")
-        if name in _PLAY_FIELDS and "_play_site" in self.__dict__:
-            _refuse_played_edit()
+        self._guard_write(name)
         super().__delattr__(name)
 
     def __init__(self):

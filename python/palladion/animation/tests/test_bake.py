@@ -1270,6 +1270,33 @@ def test_admission_cannot_edit_the_score_even_if_caught(pld_ir, tmp_path, target
     assert x(ev, "d", 3) == pytest.approx(.3)
 
 
+@pytest.mark.parametrize("edit", [False, True])
+def test_a_trace_can_read_but_not_edit_captured_group_timings(pld_ir, tmp_path, edit):
+    d = dot("d")
+    group = AnimationGroup(Wait(.3))
+    timings = group.timings
+
+    def step(m, dt):
+        if edit:
+            timings.clear()
+        m.shift(C.RIGHT * dt * len(timings))
+
+    d.add_updater(step)
+    s = Scene(fps=FPS)
+    s.add(d)
+    s.play(group)
+    if edit:
+        with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE"):
+            s.to_wire()
+    else:
+        # A captured list still needs a bake under clause 3. Admission's
+        # copyability probe is a read and must let that bake proceed.
+        baked(s)
+        ev = golden.Evaluated(pld_ir, s, tmp_path)
+        assert x(ev, "d", 3) == pytest.approx(.3)
+    assert len(timings) == 1
+
+
 @pytest.mark.parametrize("target", ["anchor", "timings", "clock", "animate", "layout"])
 def test_a_saved_method_or_alias_cannot_edit_retained_score_values(pld_ir, tmp_path, target):
     from palladion import Flex

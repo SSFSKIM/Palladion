@@ -441,6 +441,7 @@ class FrameAnimation(Animation):
         self._sealed = False
 
     def __call__(self, **kwargs) -> FrameAnimation:
+        self._guard_recording("__call__")
         if self._sealed:
             raise TypeError("camera.frame.animate(...) takes its arguments once, before its first method")
         bad = [k for k in kwargs if k not in self._ARGS]
@@ -460,6 +461,7 @@ class FrameAnimation(Animation):
 
     # -- the chain ------------------------------------------------------------------------
     def move_to(self, point_or_mobject, aligned_edge=None, coor_mask=None) -> FrameAnimation:
+        self._guard_recording("move_to")
         if aligned_edge is not None or coor_mask is not None:
             raise NotImplementedError("camera.frame.animate.move_to centres the frame on the point: drop "
                                       "aligned_edge and coor_mask")
@@ -471,6 +473,7 @@ class FrameAnimation(Animation):
         return self._chain()
 
     def shift(self, *vectors) -> FrameAnimation:
+        self._guard_recording("shift")
         dx = math.fsum(float(v[0]) for v in vectors)
         dy = math.fsum(float(v[1]) for v in vectors)
         if self._center is None:
@@ -481,6 +484,7 @@ class FrameAnimation(Animation):
         return self._chain()
 
     def scale(self, scale_factor, about_point=None, about_edge=None) -> FrameAnimation:
+        self._guard_recording("scale")
         if about_point is not None or about_edge is not None:
             raise NotImplementedError("camera.frame.animate.scale about a point moves the frame's centre by an amount "
                                       "its start decides: scale it about its centre, and move_to the centre wanted")
@@ -493,12 +497,14 @@ class FrameAnimation(Animation):
         return self._chain()
 
     def set_height(self, height, stretch: bool = False) -> FrameAnimation:
+        self._guard_recording("set_height")
         if stretch:
             _stretch("stretch_to_fit_height")(self._frame)
         self._height = ("height", _number(height, "height"))
         return self._chain()
 
     def set_width(self, width, stretch: bool = False) -> FrameAnimation:
+        self._guard_recording("set_width")
         if stretch:
             _stretch("stretch_to_fit_width")(self._frame)
         self._height = ("height", _number(width, "width") / self._frame._aspect())
