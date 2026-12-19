@@ -187,18 +187,21 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
 // edit-parks-behind-master's budget is its whole space (3.33 million transitions): it takes a discarded hold only there;
 // so is empty-after-refusal's (354 thousand), and edit-reserve/none/2's is its release run's bound (a million): below
 // those, walks included, they miss a dropped schedule (empty-after-refusal) or a discarded hold (edit-reserve/none/2).
-// cover-same-stream's refused bind lies past a million transitions depth first; 3,000 walks reach it.
+// cover-same-stream's reclaim (its Reclaim, the Reclaimed answer and the Room after it) lies past two million
+// transitions depth first and past 300,000 walks; three million reach it. edit-reserve/standing/2's dropped recording
+// and winner-on-two-neighbours' reclaim are past 300 thousand (since the rank form's digest: 5e41aa909's run takes them).
 // Keyed by the world's name up to its first " (".
 void coverageBudget(WorldConfig& w) {
   static const std::map<std::string, std::pair<std::uint64_t, std::uint32_t>> budgets = {
       {"bind-block-ends-with-the-edit", {100'000, 0}},
       {"carried-arena-order/4", {100'000, 0}},
-      {"cover-same-stream", {0, 3'000}},
+      {"cover-same-stream", {3'000'000, 0}},
       {"cross-instance-reader/before-bind", {300'000, 0}},
       {"cross-instance-reader/after-bind", {300'000, 0}},
       {"cross-instance-reader/after-submit", {300'000, 0}},
       {"edit-parks-behind-master", {3'400'000, 0}},
       {"edit-reserve/none/2", {1'000'000, 0}},
+      {"edit-reserve/standing/2", {0, 3'000}},
       {"empty-after-refusal", {360'000, 0}},
       {"lent-master-over-backlog", {300'000, 0}},
       {"pack-quarantine-retry", {300'000, 0}},
@@ -209,7 +212,7 @@ void coverageBudget(WorldConfig& w) {
       {"queued-x-stage-y/early-room-retired", {1'000'000, 0}},
       {"shared-claim-two-classes/takeover", {0, 3'000}},
       {"winner-on-producer-waiting-on-claim", {300'000, 0}},
-      {"winner-on-two-neighbours", {300'000, 0}},
+      {"winner-on-two-neighbours", {1'000'000, 0}},
       {"winner-reads-submitted-sibling/three-jobs/keep-clean/from-window", {100'000, 0}},
   };
   const auto it = budgets.find(w.name.substr(0, w.name.find(" (")));
