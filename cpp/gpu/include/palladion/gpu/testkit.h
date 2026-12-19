@@ -303,7 +303,8 @@ uint64_t commandBuffersRecycledUncommitted(Device&);
 // resets it, only once no command buffer begun from it lives (Metal asks each to be complete before the reset; the
 // device waits for each to go). pooledWithLive: allocators put back for reuse while one lived; takenWithLive:
 // allocators taken for reuse while one lived (both 0 but for Hook::PoolAllocatorBeforeItsCommandBuffers); waited:
-// allocators that waited after the device let their command buffers go; waiting: those waiting now.
+// allocators that waited after the device let their command buffers go; waiting: those waiting now, after the device
+// puts back every one whose command buffers have all gone, as its next take would.
 struct AllocatorRule {
     uint64_t pooledWithLive = 0, takenWithLive = 0, waited = 0, waiting = 0;
 };

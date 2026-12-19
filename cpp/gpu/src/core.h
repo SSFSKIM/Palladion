@@ -507,7 +507,7 @@ public:
     struct AllocatorRuleCounts {
         uint64_t pooledWithLive = 0, takenWithLive = 0, waited = 0, waiting = 0;
     };
-    virtual AllocatorRuleCounts allocatorRule() const { return {}; }
+    virtual AllocatorRuleCounts allocatorRule() { return {}; }
     virtual bool holdCommandBuffers(bool) { return false; }
     // The message id of each validation error the backend raised, in the order raised, the first 16 kept (Vulkan's
     // pMessageIdName; empty elsewhere): the error's text stays as the driver gave it, its id a field beside it.

@@ -469,8 +469,9 @@ public:
         std::lock_guard<std::mutex> l(m);
         return recycledUncommitted;
     }
-    AllocatorRuleCounts allocatorRule() const override {
+    AllocatorRuleCounts allocatorRule() override {
         std::lock_guard<std::mutex> l(m);
+        if (!settling.empty()) settleAllocators();  // as the next take would: `waiting` is those whose buffers live now
         return {pooledWithLive, takenWithLive, allocatorWaits, settling.size()};
     }
     bool holdCommandBuffers(bool on) override {
