@@ -137,3 +137,14 @@ def test_a_copy_is_an_unkeyed_node_of_the_original_type() -> None:
     p = Path(*SQUARE, key="p", type_name="Square")
     c = p.copy()
     assert c.key is None and c.type_name == "Square"
+
+
+def test_stdlib_deepcopy_of_a_bare_node_keeps_its_graph_and_keys() -> None:
+    import copy
+
+    child = Path(*SQUARE, key="child")
+    root = Group(child, key="root")
+    copied, parent = copy.deepcopy([child, root])
+    assert copied is not child and parent is not root
+    assert copied.parent is parent and parent.children == [copied]
+    assert (copied.key, parent.key) == ("child", "root")

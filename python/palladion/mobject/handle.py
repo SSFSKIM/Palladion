@@ -579,9 +579,9 @@ class Mobject(Placement, StyleMixin):
         family; identities are new (a copy is unkeyed) and the family's sharing is kept.
         It sits where the original is drawn: a copy that leaves an owner carries the
         owners' mapping in its own state."""
-        from .copying import copy_placed
+        from .plain_reads import deepcopy_at_line
 
-        return copy_placed(self)
+        return deepcopy_at_line(self, {})
 
     def deepcopy(self) -> Mobject:
         return self.copy()
