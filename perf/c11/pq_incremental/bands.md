@@ -163,6 +163,16 @@ one common decomposition across *all* steps, include any shared
 suffix and any other possible ink, or fall back. Pairwise equality
 with opening only proves held outside the varying union, not zero.
 
+With ready **whole-step** may-ink masks there is a simpler rule.
+Substitute all ones for each unknown mask. Outside the independent
+varying union use their **intersection**: just one known-empty step
+proves all eight zero there, even with different pairwise trims.
+Inside it use their **union** for the zero test: one unknown step
+prevents that shortcut. An empty/live/empty blink would disappear
+under intersection here. Otherwise read the individual possible
+steps or all of them. This alternative needs no shared-list scan;
+the table below prices the pre-strip common-list rule instead.
+
 | Selection | 8×8 record blocks read, all 15 | Mean Y5 MB |
 |---|---:|---:|
 | Read once outside varying, eight inside | 594,220 | 40.565 |
