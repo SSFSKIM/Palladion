@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from palladion import Create, Line, Parallel, ParametricFunction, Scene, Sequential, ValueTracker, Wait
+from palladion import Create, FadeIn, Line, Parallel, ParametricFunction, Scene, Sequential, ValueTracker, Wait
 from palladion.rate import linear
 from palladion.timeline import view
 from palladion.plot.tests.test_reveal import _stroked_paths
@@ -64,7 +64,8 @@ def test_retime_and_formula_revision_keep_followers_attached(pld_ir_build):
         ray = Line(tip.point, tip.point + tip.tangent)
         s = Scene(fps=30)
         s.add(a, g, ray)
-        s.timeline = Parallel(Create(g, run_time=seconds, rate_func=linear, suspend_mobject_updating=False),
+        s.timeline = Parallel(Create(g, run_time=seconds, rate_func=linear),
+                              FadeIn(ray, run_time=seconds, rate_func=linear),
                               a.animate(run_time=seconds, rate_func=linear).set_value(1.5))
         built = pld_ir_build(s)
         assert built.returncode == 0, built.stderr
