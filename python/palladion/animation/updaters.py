@@ -80,7 +80,8 @@ written to evade the watch, not an authoring idiom (root I1: residue, below).
    them, `_admit_together`) has no suspender of its family anywhere in the scene, by V3's read or a
    structural walk wider than it (`_held_by`, `_walked`): anything but a class the walk knows
    as a leaf (`_known_leaf`, `_MANIM_LEAVES`) counts as a group, which suspends its family
-   whatever its flag and its members'. And no updater's family has a hold the walk finds that
+   whatever its flag and its members' (V5's `Remove`, Manim's `Scene.remove` between plays,
+   is no play and suspends nothing). And no updater's family has a hold the walk finds that
    the scene's lifecycle read (V3's) does not cover (`_refuse_unread_hold`; an item read
    inside a group covers it only where the tree proves it starts and ends with it): the emitter
    splits a write only around the holds the read places, so it refuses every write on that
@@ -3363,9 +3364,12 @@ def _walked(compiler) -> dict:
             out += g.family_nodes()
         return out
 
+    from .remove import Remove
+
     for it in (*compiler.items, *wrappers):
-        if not isinstance(it, Animation) or isinstance(it, _UpdaterItem):
-            continue
+        if not isinstance(it, Animation) or isinstance(it, _UpdaterItem) or type(it) is Remove:
+            continue  # `Remove` is Manim's `Scene.remove` between plays, no play: it suspends nothing (its
+            # subject's updaters are not called once it is off the lists, which `on_lists` places)
         grouped = id(it) in stood or not _known_leaf(it)
         if not grouped and not getattr(it, "suspend_mobject_updating", True):
             continue

@@ -662,6 +662,103 @@ def moved_after(s):
     return {"t": _centre(t), "r": _centre(r), "p": _centre(p)}
 
 
+def swap(s):
+    """A structure-sensitive item after the replacement: `Swap` moves each operand to the next
+    one's centre, so the owner's members in Manim's order decide the picture."""
+    p, r, t, g, d = _placed()
+    s.add(g, d)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(M.Swap(g, d))
+    return {"t": _centre(t), "r": _centre(r), "d": _centre(d)}
+
+
+def remove_split(s):
+    """`self.remove(r)` splits the listed `g` into its other members, so a later
+    `self.remove(g)` takes nothing off: `t`, which Manim's replace wrote into `g`, stays."""
+    p, r, t = M.Square(), M.Circle(), M.Triangle()
+    g = M.VGroup(p, r)
+    s.add(g)
+    s.play(M.ReplacementTransform(p, t))
+    s.remove(r)
+    s.remove(g)
+    s.wait(1)
+    return _on(s, {"p": p, "r": r, "t": t})
+
+
+def emptied(s):
+    """Manim's replace takes `t` out of `h`, its one member, so `h` is empty at the fade:
+    the fade takes nothing off and `t` stays (in `g`)."""
+    p, r, t = M.Square(), M.Circle(), M.Triangle()
+    h, g = M.VGroup(t), M.VGroup(p, r)
+    s.add(h, g)
+    s.play(M.ReplacementTransform(p, t))
+    _held("emptied", h, {})
+    s.play(M.FadeOut(h))
+    return _on(s, {"p": p, "r": r, "t": t})
+
+
+def empty_fade(s):
+    """Whether Manim 0.20.1 plays `FadeOut(VGroup())` (the empty operand's form)."""
+    try:
+        s.play(M.FadeOut(M.VGroup()))
+    except Exception as e:  # noqa: BLE001 - recorded, not raised
+        return {"raises": type(e).__name__}
+    return {"raises": None}
+
+
+def swap_group(s):
+    """`Swap` of a Group holding a curve whose handles reach past its anchors: a Group
+    places by all its points (a VGroup by its anchors), so the dot ends at the Group's
+    centre, which a VGroup of the same members would not have."""
+    p, t = M.Square(), M.Triangle().shift(2 * M.UP + 3 * M.LEFT)
+    c = M.CubicBezier([2, 0, 0], [2, -4, 0], [4, -4, 0], [4, 0, 0])
+    g, d = M.Group(p, c), M.Dot().shift(3 * M.RIGHT)
+    s.add(g, d)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(M.Swap(g, d))
+    return {"t": _centre(t), "c": _centre(c), "d": _centre(d)}
+
+
+def remove_split_d(s):
+    """`remove_split` with a listed dot removed beside `g`: Manim's remove of `g` takes
+    nothing off, and the dot goes off all the same."""
+    p, r, t, d = M.Square(), M.Circle(), M.Triangle(), M.Dot()
+    g = M.VGroup(p, r)
+    s.add(g, d)
+    s.play(M.ReplacementTransform(p, t))
+    s.remove(r)
+    s.remove(g, d)
+    s.wait(1)
+    return _on(s, {"p": p, "r": r, "t": t, "d": d})
+
+
+def same_line(s):
+    """A group made on its fade's line, holding another group, each written into."""
+    p, q, w, t, u = M.Square(), M.Star(), M.Circle(), M.Triangle(), M.Dot()
+    h = M.VGroup(q, w)
+    g = M.VGroup(p, h)
+    s.add(g)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(M.ReplacementTransform(q, u))
+    s.play(M.FadeOut(g))
+    return _on(s, {"p": p, "q": q, "w": w, "t": t, "u": u})
+
+
+def decided(s):
+    """`a` replaced by `h = VGroup(q, w)`, then `q` by `u` in a play of its own, then a dot
+    placed next to `g`, which holds `h` holding `u` by then."""
+    a, b, q, w = M.Square(), M.Circle(), M.Star(), M.Triangle()
+    u = M.Square().shift(4 * M.RIGHT)
+    dot = M.Dot().shift(3 * M.DOWN)
+    h = M.VGroup(q, w)
+    g = M.VGroup(a, b)
+    s.add(g, dot)
+    s.play(M.ReplacementTransform(a, h))
+    s.play(M.ReplacementTransform(q, u, run_time=2))
+    s.play(dot.animate.next_to(g))
+    return {"dot": _centre(dot)}
+
+
 def guards(s):
     """The guards' cases (`test_owners`' guard tests): own0844 as written for Manim, which
     guard P1 #2 spares (what is on the scene at the end); and the read's
@@ -690,7 +787,7 @@ def guards(s):
 
 CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, read_after,
          moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet, review, review3, review4,
-         guards]
+         guards, swap, remove_split, emptied, empty_fade, swap_group, remove_split_d, same_line, decided]
 
 
 def _writable(case) -> bool:

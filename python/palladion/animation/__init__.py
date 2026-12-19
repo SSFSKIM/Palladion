@@ -1,6 +1,7 @@
 """palladion.animation — the animation vocabulary (C3 AD1; V5)."""
 
 from .add import Add
+from .remove import Remove
 from .do import Do
 from .creation import (Create, DrawBorderThenFill, ShowIncreasingSubsets, ShowSubmobjectsOneByOne, SpiralIn,
                        Uncreate, Unwrite, Write)
@@ -39,6 +40,7 @@ __all__ += ["TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransfor
 __all__ += ["FadeTransform", "FadeTransformPieces"]
 __all__ += ["TransformMatchingShapes"]
 __all__ += ["Do"]
+__all__ += ["Remove"]
 
 # The updater items (V5's emitter): their names are `updaters.ITEMS`, read from one place.
 from . import updaters as _updaters  # noqa: E402
