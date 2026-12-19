@@ -7124,6 +7124,56 @@ TEST(Room, ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds) {
     A.frame->release();
 }
 
+// A local deficit its frame's own room has answered closes no growth circle (the medium read of ae72c4742, finding 2):
+// A and B each hold 1 MiB of a full 2 MiB child. A's first recording places a 1 MiB scratch slot in A's reservation; a
+// second one needs another and answers a frame-local deficit (a Frame ticket). The first recording ends, returning its
+// slot: the deficit's ticket wakes (A's room came back), no growth registered and no callback. B's 512 KiB grow then
+// waits alone (A no longer waits): nothing is refused. A's ticket, registered late, is called at once, and its retry
+// fits with no growth. Counted as waiting to grow, A's answered deficit would close the circle with B, whose growth
+// would be refused (done(false)).
+TEST(Room, ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget* c = f.d().frameBudget().child("c", 2 * MiB);
+    ASSERT_TRUE(c);
+    Reservation one;
+    one.scratch = 1 * MiB;
+    Admission A = f.d().admit(*c, one), B = f.d().admit(*c, one);
+    ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+    Builder b;
+    b.compute({{b.scratch(1 * MiB), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto first = f.d().record(A.frame, g);
+    ASSERT_EQ(first->state(), RecordingState::Recording) << first->refusal();
+    auto second = f.d().record(A.frame, g);
+    ASSERT_EQ(second->state(), RecordingState::Refused);
+    ASSERT_TRUE(second->refused().waits()) << second->refusal();
+    ASSERT_EQ(second->refused().obstacle(), RoomObstacle::Frame) << second->refusal();
+    const RoomTicket deficit = second->refused().ticket();
+    second.reset();
+    first.reset();  // its slot back: A's room came back, which answers the deficit
+    std::atomic<int> bDone{0}, bGranted{0};
+    ASSERT_EQ(B.frame->grow(kWholeFrame, 512 * KiB,
+                            [&](bool g2, const std::string&) {
+                                ++bDone;
+                                bGranted += g2;
+                            }),
+              Grow::Waiting);
+    EXPECT_EQ(bDone.load(), 0) << "B's growth was refused in a circle with A's answered deficit";
+    int late = 0;
+    ASSERT_TRUE(c->whenRoom(deficit, [&] { ++late; }));
+    EXPECT_EQ(late, 1) << "A's deficit ticket, registered after its room came back, was not called at once";
+    auto retry = f.d().record(A.frame, g);
+    EXPECT_EQ(retry->state(), RecordingState::Recording) << retry->refusal();
+    EXPECT_EQ(bDone.load(), 0);
+    retry.reset();
+    A.frame->release();  // c's credit back: B's growth is served
+    EXPECT_EQ(bDone.load(), 1);
+    EXPECT_EQ(bGranted.load(), 1);
+    B.frame->release();
+}
+
 // A stale ticket's wake ends no waiting (the medium read of c33a3227d, finding 2): under a 2 MiB child A holds 1 MiB and
 // B starts empty. B's 1 MiB stream region answers a frame-local deficit (a Frame ticket, kept); B grows 1 MiB, granted
 // (its generation moves), then registers a further 512 KiB grow, which waits. B's old Frame ticket, registered now,

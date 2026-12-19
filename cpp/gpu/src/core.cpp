@@ -2657,6 +2657,10 @@ std::vector<DeviceImpl::StallGroup> DeviceImpl::stalledGroups() const {
         if (f->waiting) {
             w.need = f->waitBytes;
         } else if (f->deficitWaiting_) {
+            // An answered local deficit waits while its Frame ticket does not wake (the model's stallWaiter): its
+            // frame's room come back (a slot returned) answers it, whether or not a callback is registered.
+            const RoomSample& r = f->waitRec_;
+            if (wakesOf(r.token, r.budget, r.bytes, seq, r.frameGen)) continue;
             w.need = f->waitNeed_, w.deficit = true;
         } else {
             const RoomSample& r = f->waitRec_;
