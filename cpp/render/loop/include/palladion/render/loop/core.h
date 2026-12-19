@@ -150,6 +150,9 @@ enum class Mutation : std::uint8_t {
   // S4's (iii): a queued copy's staging, under a resident wait, is left for a later submission (which needs a pool
   // admission) rather than flushed.
   ResidentWaitStrandsDebt,   // the step's flush drops its resident-wait trigger                       -> resident (iii)
+  // The engine's (its trace test's red arm, not the model's): an instantiation with a product answered Never waits on
+  // a sibling product's Wait instead of failing, so the two trade the Never for ever       -> the job never ends
+  ProductNeverIgnored,
 };
 const char* name(Mutation);
 

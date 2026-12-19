@@ -26,6 +26,7 @@ namespace palladion::render::loop {
 struct EngineTestPeer {
   static std::string lastStageRefusal(const Engine& e) { return e.lastStageRefusal(); }
   static void callLastStageWaiter(Engine& e) { e.callLastStageWaiter(); }
+  static std::uint64_t productTicketsOutstanding(const Engine& e) { return e.productTicketsOutstanding(); }
 };
 namespace {
 
@@ -687,6 +688,35 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
     EXPECT_NE(r.failureText().find("nothing the device holds can come back"), std::string::npos)
         << site.name << ": " << r.failureText();
     EXPECT_TRUE(r.sink->committed().empty()) << site.name;
+  }
+}
+
+// Two products of one instantiation under a device that refuses every make (today's 3D frame: the view's and the
+// overlay's). Each round one product presents its lineage and is answered Never while its sibling, an arrival, waits:
+// the instantiation fails by the Never's name and does not wait on the sibling, whose next try would make the refused
+// product an arrival again and the two trade the Never for ever (ProductNeverIgnored, the red arm). Nothing registered
+// for the failed instantiation outlives it: every product ticket the engine registered has been called (a late call
+// would find no waiting attempt: a stale Room), and the engine holds nothing once the job has ended.
+TEST(TraceLoop, ProductNeverEndsThoughSiblingWaits) {
+  {
+    Rig r;
+    r.w.td->refuseAllocationsAfter(0);
+    r.start(1, 1);
+    EXPECT_EQ(r.end(), Failure::Instantiation) << r.failureText();
+    EXPECT_NE(r.failureText().find("nothing the device holds can come back"), std::string::npos) << r.failureText();
+    ASSERT_TRUE(r.engine->settle(10s));
+    EXPECT_EQ(EngineTestPeer::productTicketsOutstanding(*r.engine), 0u);
+    const Engine::Holding h = r.engine->holding();
+    EXPECT_EQ(h.attempts + h.products + h.frames, 0u) << h.attempts << " " << h.products << " " << h.frames;
+  }
+  {
+    Rig r;
+    r.reopen([](EngineOptions& o) { o.core.mutation = Mutation::ProductNeverIgnored; });
+    r.w.td->refuseAllocationsAfter(0);
+    r.start(1, 1);
+    EXPECT_FALSE(r.engine->wait(kJob, 3s)) << "the red arm ended: " << r.failureText();
+    r.engine->cancel(kJob);
+    EXPECT_TRUE(r.engine->wait(kJob, 10s));
   }
 }
 

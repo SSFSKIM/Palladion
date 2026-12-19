@@ -183,6 +183,8 @@ class Engine {
   // Calls that staged copy's room waiter as the layer may spuriously (a test's way to make a retry while no mark the
   // layer reads has moved: the one retry whose answer the lineage changes).
   void callLastStageWaiter();
+  // Product tickets registered and not yet called.
+  std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called; }
   class Resolver;
   class Capacities;
   struct UnitTrack;
@@ -289,6 +291,11 @@ class Engine {
   RecordTimes recordTimes_;
   std::string lastStageRefusal_;  // under eM_
   Req lastStageWait_;             // under eM_
+  // Product tickets registered (whenRoom) and called, a test's check that none outlives its instantiation.
+  struct TicketCounts {
+    std::atomic<std::uint64_t> registered{0}, called{0};
+  };
+  std::shared_ptr<TicketCounts> productTickets_ = std::make_shared<TicketCounts>();
   gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
   std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick
   std::mutex sM_;

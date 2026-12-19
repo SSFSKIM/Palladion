@@ -1384,19 +1384,23 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
       made = graph::instantiate(ctx);
     }
   }
-  if (!resolver->refused.empty() && resolver->waitOn && !resolver->never) {
+  if (!resolver->refused.empty() && resolver->waitOn &&
+      (!resolver->never || options_.core.mutation == Mutation::ProductNeverIgnored)) {
     // A product answered Wait: the instantiation waits on its ticket (registered after the answer is posted, so the
     // Room, called at once when the ticket is due already, comes after it), then asks again. A product's ticket is
     // root-scoped (its budget lives as long as the device): whenRoom never refuses it freshly given.
     d.answer = Answer::Wait;
     post(d);
-    const bool kept = dev_.derivedBudget().whenRoom(resolver->waitOn, [in = inbox_, req = e.req] {
+    productTickets_->registered.fetch_add(1);
+    const bool kept = dev_.derivedBudget().whenRoom(resolver->waitOn, [in = inbox_, req = e.req, n = productTickets_] {
+      n->called.fetch_add(1);
       Event x;
       x.kind = Event::Kind::Room;
       x.req = req;
       in->post(x);
     });
     if (!kept) {
+      productTickets_->called.fetch_add(1);
       Event x;  // none to keep: the retry is due now (a spurious call is allowed)
       x.kind = Event::Kind::Room;
       x.req = e.req;
