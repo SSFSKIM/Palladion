@@ -167,7 +167,7 @@ enough to invalidate the entire clean-history assumption.
   without silently adding `-g`, `-slices`, `-coder`, or `-slicecrc`.
   The [1080p default observation](2026-12-17-ffv1-grid.md) of 20
   slices / GOP 12 came from **libavcodec**, not this CLI. Even if
-  repeated, a ≈12-frame dependency, unknown coordinate boundaries,
+  repeated, a different reset interval, unknown coordinate boundaries,
   prefixes, coder and flags do not license the 450/G6 template.
   Inspect actual packets and CodecPrivate. A successful dense
   CLI comparison with forced grid/GOP (`8ef988915:cpp/media/tests/sparse/flight.cpp:237–244`)
@@ -188,3 +188,54 @@ enough to invalidate the entire clean-history assumption.
   tail, stale mask, swapped coordinates with valid CRC and changed
   background. Verify the exact ordered output against the independent
   full fold; a perfectly checked encoding can preserve a wrong fold.
+
+## File-only test of the assumption
+
+[blank_first.c](../../../cpp/media/tests/delivery/blank_first.c)
+is a single private Linux TU for the optional export from
+`a213d1239:cpp/render/regions/tests/grid_test.cpp:341–392`.
+**Not compiled or run.** For a future authorized CPU lane use the
+same C11 pinned FFmpeg [build recipe](2026-12-20-orbit-exterior.md#closed-file-result),
+substituting this TU. In a new empty private scratch directory:
+
+    blank_first history.txt grid.rgba fresh.rgba [stock.mkv]
+
+Use absolute paths outside scratch, trusted immutable inputs from one
+successful export. Supply **only** the 15 LF-terminated
+`history=i hot=...` lines, i=0…14, preserving leading zeros.
+`std::bitset` puts ordinal 449 on the **left**. These masks came from
+the unpruned *reference* headers in this diagnostic. A real crossover
+needs the same bits from the current producer **before** discarding
+held pages. It cannot charge that reference pass to somebody else.
+The files are tight little-endian packed RGBA, no padding. Supply the
+unaltered CLI output if available, not a re-encode of a candidate.
+
+Both candidates deliberately use only the **coarser 450-bit records**
+that actually exist. Each reads 72 × 256 B by offset per marked
+slice-position in `grid.rgba`, never a pixel of a certified empty
+slice. Count short reads and failed attempts; not a model of disk
+transactions. At H hot slice-positions both request 18,432H B;
+bank replay fills 18,432(K−H) B locally. This is **not** the 4.42 MB
+span handoff above. The upstream test still materializes two whole
+124,416,000 B streams; no GPU transfer saving in this diagnostic.
+
+* First write `sparse.mkv`. Derive the track from the calibration
+  encoder, free it before opening the representative, and never feed
+  any prior file into the bank. `blank.mkv` separately exercises all
+  templates, including fragments replaced in the real arm. Require
+  both closed decodes to get the exact background everywhere **and**
+  refuse this otherwise valid file against the real math truth.
+* Next `canvas.mkv` uses the very same hot blocks, one writable frame
+  and write/restore counts including any copy-on-write. Only then
+  open `fresh.rgba` and encode `dense.mkv`, hashing the independent
+  RGBA rows before swizzling. Require both candidates to match all
+  three cut commitments and ordered payloads after strict checks.
+  All three use the explicit private grid. No timing, link, retry
+  or fallback in this diagnostic. A failure leaves only scratch.
+* The optional CLI read comes **last**, never a header or residual
+  source. Observe flags, trailer walk (−1 means unsupported), profile
+  and ordered payload equality, sizes and nominal rate. Require tight
+  picture hashes continuously and from actual demuxed keys, all
+  starts and the exact 250 ms end. This does not validate its tag
+  policy, slice boundaries, cues, CLI invocation or encoder options.
+  The private pass alone is **not** a CLI result.
