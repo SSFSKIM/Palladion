@@ -193,7 +193,7 @@ void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc
   EXPECT_EQ(pieces, 5u);
 }
 
-enum class Fault { NodeAndEdge, Edge, Queue };
+enum class Fault { NodeAndEdge, Edge, Queue, Deferred };
 struct Pools {
   Fault fault;
   U fail_step = 3;
@@ -246,6 +246,13 @@ struct Pools {
         tickets = report[11] + report[12];
       }
       if (fault == Fault::Queue && replay) EXPECT_EQ(report[11], tickets);
+      if (fault == Fault::Deferred) {
+        // Both large queues start at zero under 50 us. Only tail4096
+        // gets a request. Read the headers uploaded for every reissued view.
+        EXPECT_EQ(report[19], 0u);
+        EXPECT_EQ(report[23], replay ? 6u : 0u);
+        if (!replay && k == fail_step) report[24] = 6;  // three refused tickets
+      }
       ASSERT_GT(report[1], 0u);
       ASSERT_GT(report[5], 0u);
       // The initial counter consumed by the GPU must describe the actual
@@ -271,7 +278,7 @@ struct Pools {
         nodes = report[1] + report[2];
       }
       if (!replay && k == (fault == Fault::NodeAndEdge ? 6u : fail_step)) {
-        if (fault != Fault::Queue) {
+        if (fault == Fault::NodeAndEdge || fault == Fault::Edge) {
           report[4] = report[5];
           report[6] = 32;  // two more unresolved pixels
         }
@@ -887,7 +894,12 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
       } else if (pass.kind == gpu::PassKind::Compute) {
         ASSERT_TRUE(site.estimated);
         if (bound_ps && site.estimate_ps > bound_ps) {
-          EXPECT_EQ(work.implementation, "abuf_px_cs");  // Vulkan only
+          if (!vulkan) {
+            EXPECT_GT(work.sizes.counts.at(3).total, 0u);
+            EXPECT_EQ(work.sizes.counts.at(3).worst, 1u);
+            EXPECT_LE(site.estimate_ps, 1000 * hard_dispatch_ns(gpu::DeviceClass::AppleTile));
+          }
+          EXPECT_TRUE(work.cuts.at(site.tmpl).over);
           EXPECT_EQ(pass.name, "tail");
           EXPECT_FALSE(instance.reports.empty());
         }
@@ -1007,6 +1019,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   ASSERT_TRUE(built.graph) << built.errors.front().to_string();
   const auto canon = canonical(*built.graph);
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    if (fault == Fault::Deferred && cls != gpu::DeviceClass::AppleTile) continue;
     auto trace = gpu::trace::TraceDevice::create(cls);
     auto& d = trace->device();
     TestStore cache(d);
@@ -1276,6 +1289,11 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
 
 TEST(View3dRecord, EdgeOnlyGrowthRewritesTheGuardWithoutResizingPrivateSlots) {
   check_replay(Fault::Edge);
+}
+
+TEST(View3dRecord, DeferredAppleQueueRewritesOnlyTheRequestedGrantOnReplay) {
+  for (bool recycle : {false, true})
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Deferred, Schedule::Tight, false, {recycle, 3}));
 }
 
 TEST(View3dRecord, QueueOverflowAloneRegrowsTheTicketStoreAndKeepsThreeViews) {
