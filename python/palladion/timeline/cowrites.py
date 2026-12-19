@@ -45,6 +45,9 @@ def refuse(message: str) -> NoReturn:
 # the visible subset. None: no author receiver, or no CE play (SDK only).
 WRITES = {
     "AnimationBuilder": "whole",  # transform.py:405,442-450 (_MethodAnimation)
+    "Transform": "whole",  # transform.py:231-248 (points and paint from aligned copies)
+    "MoveToTarget": "whole",  # transform.py:405,431-433 (Transform to mobject.target)
+    "Restore": "whole",  # transform.py:597,619-620 (ApplyMethod, a Transform at 453)
     "ReplacementTransform": "whole",  # transform.py:296-303
     "TransformFromCopy": "whole",  # transform.py:306-313 (target, backwards)
     "ClockwiseTransform": "whole",  # transform.py:316

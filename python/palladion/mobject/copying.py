@@ -65,6 +65,28 @@ def _copy_value(v, memo: dict):
 
 
 _NODES_FIRST = "palladion: nodes copied"  # a memo key no id can equal
+_POSES = "palladion: unknown copy slots"
+
+
+class ShadowMemo(dict):
+    """A play's persistent shadows. A pose enters only when reached in its own right,
+    never via its owner's slot: the author can still edit an off-screen pose."""
+
+
+def snapshot(handle, memo=None):
+    """An author's copy. A play shadow proves the shape, not any nested poses."""
+    from .plain_reads import HOOK
+
+    state = HOOK[0]
+    scene = state._scene() if state is not None else None
+    if scene is not None and scene._plays:
+        from palladion.expr import call_site
+        from .handle import _UnknownPose
+
+        if memo is None:
+            memo = {}
+        memo[_POSES] = _UnknownPose(call_site(), scene._plays[-1]._play_site)
+    return copy_placed(handle, memo)
 
 
 def copy_handle(handle, memo: dict):
@@ -79,7 +101,13 @@ def copy_handle(handle, memo: dict):
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
+    unknown = memo.get(_POSES)
+    if unknown is not None:
+        new.__dict__.update(_unknown_target=unknown, _unknown_saved_state=unknown)
+    skip_poses = unknown is not None or isinstance(memo, ShadowMemo)
     for name, v in list(vars(handle).items()):
+        if skip_poses and name in ("target", "saved_state", "_unknown_target", "_unknown_saved_state"):
+            continue
         if name == "_members_view":  # the copy makes its own when read
             continue
         if name in ("_taken_by", "_read_only", "_named", "_edits"):  # a copy is a new handle: not taken, named

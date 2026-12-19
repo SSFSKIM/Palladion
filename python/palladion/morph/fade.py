@@ -119,15 +119,14 @@ class FadeTransform(ManimAnimation):
         return sum(len(g.handle.family_members_with_points()) for g in ghosts)
 
     def _set_up(self):
+        from palladion.mobject.animate import AnimationBuilder
+
         ghosts = self._ghosts()
         count = self._count(ghosts)
         self.__dict__["_staggered"] = [m for g in ghosts for m in g.handle.family_members_with_points()]
         for g in ghosts:
             members = g.handle.family_members_with_points()
-            if self.lag_ratio:
-                g.chain = g.handle.animate(lag_ratio=self.lag_ratio)
-            else:
-                g.chain = g.handle.animate()
+            g.chain = AnimationBuilder(g.handle)(lag_ratio=self.lag_ratio)
             g.chain.site = self.site
             self._fit(g)
             if not self.lag_ratio:
@@ -383,9 +382,11 @@ class FadeTransformPieces(FadeTransform):
         return self._pieces_count
 
     def _set_up(self):
+        from palladion.mobject.animate import AnimationBuilder
+
         ghosts = self._ghosts()
         for g in ghosts:
-            g.chain = g.handle.animate()
+            g.chain = AnimationBuilder(g.handle)()
             g.chain.site = self.site
             self._fit(g)
             g.fading = [(g.handle.node, g.index)]
