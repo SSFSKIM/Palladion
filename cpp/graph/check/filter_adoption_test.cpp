@@ -1,15 +1,15 @@
-// Ruling (B) is evidence for this installed row only. Delete the exception with its replacement.
+// Verify the filter's installed prices and bounds against the guarded v3 sweep. No numerical refit.
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
-#include <limits>
+#include <map>
 #include <string>
 #include <string_view>
 
-#include "calibrate_filter_fit.h"
+#include "palladion/graph/check/calibrate_io.h"
 #include "harness.h"
 #include "palladion/ir/hash.h"
 
@@ -19,19 +19,15 @@ namespace {
 struct Registration {
   std::string_view name;
   gpu::DeviceClass device_class;
-  std::string_view run_id, artifact_path, artifact_digest, row_digest, range_digest, ruling;
+  std::string_view run_id, artifact_path, artifact_digest, row_digest, range_digest;
 };
 
-constexpr Registration ruled[] = {
-    {"g.run.filter", gpu::DeviceClass::AppleTile, "20261216-124225-c12-n3-gate-cal-2b2cd1a-30891",
-     "cpp/graph/check/calibration/g.run.filter.20261216-124225-c12-n3-gate-cal-2b2cd1a-30891.points.txt",
-     "blake3:549e59559db7ca5b25dce30214145d3e499492cfcad919e0965eca99f0b279c0",
-     "blake3:e6d859e441b8308c708e7ec5db5c54678ea05e1c01289dbbe12db27fff4fa30a",
-     "blake3:c2931bafccacec2c42bf568825f695d3a19c6b70cc2ccfb3439739ed1e622813", "e4, 2026-12-16"}};
-static_assert(std::size(ruled) == 1);
-constexpr auto& row = ruled[0];
-static_assert(row.name == "g.run.filter" && row.device_class == gpu::DeviceClass::AppleTile &&
-              row.run_id == "20261216-124225-c12-n3-gate-cal-2b2cd1a-30891" && row.ruling == "e4, 2026-12-16");
+constexpr Registration row{
+    "g.run.filter", gpu::DeviceClass::AppleTile, "20261217-115209-c12-n3-gate-resit-90088820c-748e5de-18245",
+    "cpp/graph/check/calibration/g.run.filter.20261217-115209-c12-n3-gate-resit-90088820c-748e5de-18245.points.txt",
+    "blake3:1f8bd174831971c3abb1367b567bd51527bc26f0809d82790df0ebf2a519a572",
+    "blake3:8ec90ed5af08fd72df1d8f29ccf69b88de2f1a4d148a7ec16e0eb7d0b2183aca",
+    "blake3:682f45d40a357ee5e6c3cce45a84c7b3c2f17661e2211076940d824a289928c8"};
 
 std::string digest(std::string_view bytes) {
   return "blake3:" + ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}).hex();
@@ -54,7 +50,7 @@ std::string range_digest(const Cost& cost) {
   return digest(text);
 }
 
-TEST(FilterAdoption, RulingE4_2026_12_16WholePsReplay) {
+TEST(FilterAdoption, GuardedSweepMatchesInstalledAppleRow) {
   SCOPED_TRACE(row.name);
   Registry registry(*world());
   register_runs(registry);
@@ -72,10 +68,11 @@ TEST(FilterAdoption, RulingE4_2026_12_16WholePsReplay) {
   ASSERT_EQ(installed.provenance, Cost::Provenance::Calibrated);
   ASSERT_EQ(calibration_row_digest(installed), row.row_digest);
   ASSERT_TRUE(installed.swept_run && installed.provisional);
-  ASSERT_EQ(range_digest(installed), row.range_digest);
 
   const std::string path(row.artifact_path);
   ASSERT_EQ(path, "cpp/graph/check/calibration/g.run.filter." + std::string(row.run_id) + ".points.txt");
+  const auto status = calibration_status(path);
+  ASSERT_EQ(status.state, CalibrationState::Calibrated) << status.reason;
   std::ifstream file(path, std::ios::binary);
   ASSERT_TRUE(file) << path;
   const std::string bytes(std::istreambuf_iterator<char>{file}, {});
@@ -85,35 +82,55 @@ TEST(FilterAdoption, RulingE4_2026_12_16WholePsReplay) {
   ASSERT_TRUE(artifact) << error;
   ASSERT_EQ(artifact->run_id, row.run_id);
   ASSERT_EQ(artifact->device_class, row.device_class);
-  ASSERT_EQ(artifact->version, 2);
-  ASSERT_EQ(artifact->status.state, CalibrationState::Legacy);
-  ASSERT_TRUE(!artifact->refused && artifact->status.allow_numerical_claim) << artifact->status.reason;
+  ASSERT_EQ(artifact->version, 3);
+  ASSERT_EQ(artifact->status.state, CalibrationState::Calibrated);
+  ASSERT_EQ(artifact->row_digest, row.row_digest);
+  ASSERT_FALSE(artifact->specs.empty());
+  ASSERT_EQ(artifact->row_name, artifact->specs.front().name);
+  const auto& spec = artifact->specs.front().spec;
+  ASSERT_EQ(spec.dispatches, installed.dispatches);
 
-  const auto spec = calibrate_filter_specs(artifact->run_id, row.device_class).front();
-  auto fit = refit_calibration(*artifact, spec.name, spec.spec);
-  ASSERT_EQ(fit.provenance, Cost::Provenance::Calibrated) << fit.refusal;
-  ASSERT_EQ(fit.bracket_ns, filter_bracket_ns(row.device_class));
-  ASSERT_EQ(fit.swept.size(), installed.swept.size());
-  for (const auto& r : fit.swept)
-    ASSERT_NE(std::ranges::find(installed.swept, Cost::Range{r.name, r.min, r.max}), installed.swept.end()) << r.name;
-  const auto fixed = std::ranges::find(fit.fit, "fixed", &TermFit::name);
-  ASSERT_NE(fixed, fit.fit.end());
-  ASSERT_EQ(installed.swept_run->min, fixed->run_min);
-  ASSERT_EQ(installed.swept_run->max, fixed->run_max);
-
-  // The original sitting rounded each term up to a whole picosecond, not the sum.
-  const auto plain = calibration_row_digest(fit.envelope);
-  const auto whole_ps = [](Cost::Fs& price) {
-    if (price.value() > std::numeric_limits<std::uint64_t>::max() - 999) return false;
-    price = Cost::Fs::fs((price.value() + 999) / 1000 * 1000);
-    return true;
-  };
-  ASSERT_TRUE(whole_ps(fit.envelope.fixed) && whole_ps(fit.envelope.unit));
-  for (auto& count : fit.envelope.counts) ASSERT_TRUE(whole_ps(count.price));
-  const auto replayed = calibration_row_digest(fit.envelope);
-  ASSERT_EQ(replayed, row.row_digest);
-  std::printf("g.run.filter apple_tile: accepted by ruling, legacy v2 (%s) run=%s replayed=%s plain_fs=%s ranges=%s\n",
-              row.ruling.data(), artifact->run_id.c_str(), replayed.c_str(), plain.c_str(), row.range_digest.data());
+  // Each filter chunk records one dispatch. Read the limits from the sealed work, not the
+  // coefficients: fixed is the declaration, each other column is per chunk, K is per run.
+  ASSERT_EQ(spec.dispatches, 1u);
+  std::map<std::string, Cost::Range> bounds;
+  for (const auto& term : spec.terms) bounds[term] = {term, UINT64_MAX, 0};
+  ASSERT_TRUE(bounds.contains("fixed"));
+  bounds.at("fixed") = {"fixed", spec.dispatches, spec.dispatches};
+  Cost::RunRange runs{UINT64_MAX, 0};
+  ASSERT_FALSE(artifact->points.empty());
+  for (const auto& point : artifact->points) {
+    SCOPED_TRACE(point.shape);
+    ASSERT_EQ(point.declared_dispatches, spec.dispatches);
+    ASSERT_GT(point.chunks, 0u);
+    ASSERT_EQ(point.chunk_dispatches.size(), point.chunks);
+    ASSERT_EQ(point.chunk_columns.size(), point.chunks);
+    for (const auto count : point.chunk_dispatches) ASSERT_EQ(count, 1u);
+    runs.min = std::min<std::uint64_t>(runs.min, point.chunks);
+    runs.max = std::max<std::uint64_t>(runs.max, point.chunks);
+    for (auto& [term, range] : bounds) {
+      if (term == "fixed") continue;
+      const auto col = std::ranges::find(point.columns, term, &decltype(point.columns)::value_type::first);
+      ASSERT_NE(col, point.columns.end()) << term;
+      const auto index = std::size_t(col - point.columns.begin());
+      for (const auto& chunk : point.chunk_columns) {
+        ASSERT_LT(index, chunk.size()) << term;
+        range.min = std::min(range.min, chunk[index]);
+        range.max = std::max(range.max, chunk[index]);
+      }
+    }
+  }
+  Cost measured = installed;  // the fallback is pinned, not measured
+  measured.swept.clear();
+  for (const auto& [term, range] : bounds) {
+    ASSERT_LE(range.min, range.max) << term;
+    measured.swept.push_back(range);
+  }
+  measured.swept_run = runs;
+  ASSERT_EQ(range_digest(measured), row.range_digest);
+  ASSERT_EQ(range_digest(installed), row.range_digest);
+  std::printf("g.run.filter apple_tile: Calibrated v3 run=%s row=%s ranges=%s artifact=%s\n",
+              artifact->run_id.c_str(), artifact->row_digest.c_str(), row.range_digest.data(), row.artifact_digest.data());
 }
 
 }  // namespace

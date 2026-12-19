@@ -1789,6 +1789,101 @@ TEST(Demands, AFreshInstanceIsSizedByTheDemandsItIsGivenWithCapacitiesOff) {
   EXPECT_EQ(table.get(id), std::optional<std::uint64_t>(300));
 }
 
+// SizeContext::demanded and demand tell this frame's demands from history, indexed as `learned`: history alone reads
+// false (and no demand), whatever its value; a demand given fresh, carried by a retry, or reseeded from one reads true,
+// and `learned` and demand() are that demand, history unread, whether it is larger or smaller than the demand. An
+// index outside the fragment's capacities reads false and no demand.
+TEST(Demands, DemandedTellsThisFramesDemandFromHistory) {
+  struct Seen {
+    std::optional<std::uint64_t> learned, demand, outside_demand;
+    bool demanded = false, outside = true;
+    bool operator==(const Seen&) const = default;
+  };
+  auto seen = std::make_shared<std::vector<Seen>>();
+  ExecOptions o;
+  o.wrap = [seen](const std::string& id, Executable& x) {
+    if (id != "t.pool") return;
+    x.sizes = [seen, inner = x.sizes](const SizeContext& c) {
+      seen->push_back({c.learned.empty() ? std::nullopt : c.learned[0], c.demand(0), c.demand(1), c.demanded(0),
+                       c.demanded(1)});
+      return inner(c);
+    };
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const CapacityId id{"t.pool", "t.pool", "pool", pr.key};
+  // What every t.pool sizing of an instance saw (they share one capacity), after `make` instantiates.
+  const auto one = [&](const std::string& where, const auto& make, Instantiated* keep = nullptr) -> std::optional<Seen> {
+    seen->clear();
+    Instantiated in = make();
+    EXPECT_TRUE(in.instance) << where << ": " << in.error;
+    if (keep) *keep = std::move(in);
+    EXPECT_FALSE(seen->empty()) << where;
+    if (seen->empty()) return std::nullopt;
+    for (const Seen& s : *seen) EXPECT_EQ(s, seen->front()) << where;
+    return seen->front();
+  };
+  const auto fresh = [&](std::optional<std::uint64_t> history, std::optional<std::uint64_t> demand) {
+    return [&, history, demand] {
+      LocalCapacityTable table;
+      if (history) table.learn(id, *history);
+      InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      ctx.capacities = &table;
+      if (demand) ctx.demands[id] = *demand;
+      return instantiate(ctx);
+    };
+  };
+  const auto expect = [](const std::optional<Seen>& s, const std::string& where, std::optional<std::uint64_t> learned,
+                         bool demanded) {
+    ASSERT_TRUE(s) << where;
+    EXPECT_EQ(s->learned, learned) << where;
+    EXPECT_EQ(s->demanded, demanded) << where;
+    EXPECT_EQ(s->demand, demanded ? learned : std::nullopt) << where;
+    EXPECT_FALSE(s->outside) << where << ": an index outside the capacities";
+    EXPECT_EQ(s->outside_demand, std::nullopt) << where;
+  };
+  expect(one("no value", fresh(std::nullopt, std::nullopt)), "no value", std::nullopt, false);
+  expect(one("history only", fresh(10, std::nullopt)), "history only", 10, false);
+  expect(one("demand this frame", fresh(std::nullopt, 4)), "demand this frame", 4, true);
+  expect(one("history 4 + demand 10", fresh(4, 10)), "history 4 + demand 10", 10, true);
+  expect(one("history 10 + demand 4", fresh(10, 4)), "history 10 + demand 4", 4, true);
+
+  // Carried: pool B's judged segment overflows (over(1024, 500): 1,524), and the retry is sized from its carried demand.
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated first = instantiate(ctx);
+  ASSERT_TRUE(first.instance) << first.error;
+  const Unit& u = first.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*first.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  Instantiated retried;
+  expect(one("carried", [&] { return retry(*first.instance, out, ctx); }, &retried), "carried", 1524, true);
+  run.release();
+  ASSERT_TRUE(retried.instance);
+  ASSERT_EQ(retried.instance->demands.size(), 1u);
+  EXPECT_EQ(retried.instance->demands.begin()->first, id);
+  // Reseeded: a fresh instance given the retry's demands, over a history that learned less.
+  expect(one("reseeded",
+             [&] {
+               LocalCapacityTable table;
+               table.learn(id, 300);
+               InstanceContext again = w.context(g, p.canonical, *p.plan, pr, res);
+               again.capacities = &table;
+               again.demands = retried.instance->demands;
+               return instantiate(again);
+             }),
+         "reseeded", 1524, true);
+}
+
 TEST(Demands, AGivenDemandIsUsedBeforeTheLearnedTable) {
   Grown f({});
   ASSERT_TRUE(f.retried.instance) << f.retried.error;
@@ -3317,6 +3412,41 @@ TEST(Judge, TimedReportCopyKeepsTheClosingStampButNeverTheNextOpeningStamp) {
   }
 }
 
+// A judged capacity of a work with no `sizes` callback is held to the same stop: learned at kUnmeetableDemand (a demand
+// no size can meet), the work is refused at sizing, Unsizable, naming the capacity, never admitted again; a finite
+// demand instantiates.
+TEST(Judge, AnUnmeetableDemandStopsAWorkWithNoSizesCallback) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    return many_capacities(1, 1);
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const CapacityId id{"t.tint", "t.tint", "c0", pr.key};
+  for (const std::uint64_t demand : {std::uint64_t(100), kUnmeetableDemand}) {
+    auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.demands[id] = demand;
+    const Instantiated in = instantiate(ctx);
+    if (demand != kUnmeetableDemand) {
+      ASSERT_TRUE(in.instance) << in.error;
+      EXPECT_FALSE(in.instance->works.at(in.instance->units.back().judged.at(0).work).exec->sizes)
+          << "the case is a work with no sizes callback";
+      continue;
+    }
+    ASSERT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal) << in.error;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::Unsizable);
+    EXPECT_EQ(in.refusal->node, node_of(p, "t.tint"));
+    EXPECT_NE(in.error.find("capacity 'c0'"), std::string::npos) << in.error;
+    EXPECT_NE(in.error.find("repeat identical work"), std::string::npos) << in.error;
+  }
+}
+
 TEST(Judge, EveryCapacityAJudgeReportsReachesTheVerdict) {
   // Five capacities overflow at one point: M2's Judgement held four and dropped the fifth, whose retry would then be
   // sized at the capacity that overflowed, and overflow again.
@@ -3347,6 +3477,223 @@ TEST(Judge, EveryCapacityAJudgeReportsReachesTheVerdict) {
   for (std::size_t k = 0; k < v.count; ++k) demands.insert(v.demands[k].second);
   EXPECT_EQ(demands, (std::set<std::uint64_t>{100, 101, 102, 103, 104}));
   run.release();
+}
+
+// A judge that reports a demand at an index outside its fragment's capacities: the verdict still withholds the frame
+// (retry), records the work and the index (Verdict::stray), and the retry refuses the frame by name, typed Defect,
+// rather than drop the demand and repeat identical work. An in-range report retries as usual.
+TEST(Judge, ADemandOutsideTheFragmentsCapacitiesIsTerminalNotARetry) {
+  for (const std::uint32_t index : {0u, 5u}) {
+    const std::string where = "capacity index " + std::to_string(index);
+    ExecOptions o;
+    o.replace = [index](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.tint") return std::nullopt;
+      Implementation i = many_capacities(1, 1);
+      i.exec.judge = [index](std::uint32_t, std::span<const std::span<const std::byte>>) {
+        Judgement j;
+        j.overflowed(index, 300);
+        return j;
+      };
+      return i;
+    };
+    World w(false, DeviceClass::VulkanCore, o);
+    const ResolvedPreset pr = w.preset();
+    const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+    ASSERT_EQ(out.size(), 1u) << e;
+    const Unit& u = in.instance->units[0];
+    ASSERT_EQ(u.judged.size(), 1u);
+    const Verdict& v = out[0][u.judged[0].segment].verdict;
+    EXPECT_TRUE(v.retry) << where << ": the frame is withheld either way";
+    const Instantiated rt = retry(*in.instance, out, ctx);
+    run.release();
+    if (index == 0) {
+      EXPECT_FALSE(v.stray) << where;
+      ASSERT_EQ(v.count, 1u) << where;
+      EXPECT_EQ(v.demands[0].second, 300u) << where;
+      EXPECT_TRUE(rt.instance) << where << ": " << rt.error;
+      continue;
+    }
+    EXPECT_TRUE(v.stray) << where;
+    EXPECT_EQ(v.stray_work, u.judged[0].work) << where;
+    EXPECT_EQ(v.stray_capacity, 5u) << where;
+    EXPECT_EQ(v.count, 0u) << where << ": no demand is recorded for it";
+    ASSERT_FALSE(rt.instance) << where;
+    ASSERT_TRUE(rt.refusal) << where << ": " << rt.error;
+    EXPECT_EQ(rt.refusal->kind, Refusal::Kind::Defect) << where;
+    EXPECT_EQ(rt.refusal->node, node_of(p, "t.tint")) << where;
+    for (const std::string want : {"node " + std::to_string(node_of(p, "t.tint")), std::string("capacity index 5"),
+                                   std::string("declares 1"), std::string("repeat identical work")})
+      EXPECT_NE(rt.error.find(want), std::string::npos) << where << ": " << want << ": " << rt.error;
+  }
+}
+
+// A judge's fixed storage holds kMax distinct capacities. On a fragment of eight, a judge reporting indices 0 to 7 and
+// then 8 fills it before 8 arrives: 8 is kept as dropped, never lost, and the verdict treats it as outside the
+// capacities: the frame is withheld and the retry refuses it by name, typed Defect, with the eight demands recorded.
+TEST(Judge, AnIndexPastTheJudgesStorageIsKeptAndIsTerminal) {
+  {
+    Judgement j;
+    for (std::uint32_t c = 0; c < 8; ++c) j.overflowed(c, 100 + c);
+    j.overflowed(8, 999);
+    j.overflowed(9, 999);
+    EXPECT_EQ(j.count, 8u);
+    EXPECT_EQ(j.dropped, std::optional<std::uint32_t>(8)) << "the first dropped index";
+    EXPECT_FALSE(j.fits());
+  }
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    Implementation i = many_capacities(8, 1);
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) {
+      Judgement j;
+      for (std::uint32_t c = 0; c < 8; ++c) j.overflowed(c, 100 + c);
+      j.overflowed(8, 999);
+      return j;
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  Runner run(*w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  const Unit& u = in.instance->units[0];
+  ASSERT_EQ(u.judged.size(), 1u);
+  const Verdict& v = out[0][u.judged[0].segment].verdict;
+  EXPECT_TRUE(v.retry);
+  EXPECT_EQ(v.count, 8u);
+  EXPECT_TRUE(v.stray);
+  EXPECT_EQ(v.stray_capacity, 8u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  run.release();
+  ASSERT_FALSE(rt.instance);
+  ASSERT_TRUE(rt.refusal) << rt.error;
+  EXPECT_EQ(rt.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_EQ(rt.refusal->node, node_of(p, "t.tint"));
+  EXPECT_NE(rt.error.find("capacity index 8, and its fragment declares 8"), std::string::npos) << rt.error;
+}
+
+// Provenance is per index: a fragment of four capacities, c1 demanded this frame (7) and c2 known from history alone
+// (11), c0 and c3 with neither, reads each at its own index in both `sizes` and `outputs`; an index past the four reads
+// false and no demand.
+TEST(Demands, DemandedIsReadPerCapacityIndexInSizesAndOutputs) {
+  struct Seen {
+    std::vector<std::optional<std::uint64_t>> learned, demand;
+    std::vector<bool> demanded;
+  };
+  auto seen = std::make_shared<std::map<std::string, Seen>>();
+  const auto look = [seen](const std::string& where, const SizeContext& c) {
+    Seen& s = (*seen)[where];
+    s = {};
+    for (std::size_t k = 0; k < 5; ++k) {
+      s.learned.push_back(k < c.learned.size() ? c.learned[k] : std::nullopt);
+      s.demand.push_back(c.demand(k));
+      s.demanded.push_back(c.demanded(k));
+    }
+  };
+  ExecOptions o;
+  o.replace = [look](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    Implementation i = many_capacities(4, 1);
+    i.exec.sizes = [look](const SizeContext& c) {
+      look("sizes", c);
+      return Sizes{};
+    };
+    i.exec.outputs = [look](const SizeContext& c) {
+      look("outputs", c);
+      return std::vector<std::vector<std::uint64_t>>{};
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  LocalCapacityTable table;
+  table.learn({"t.tint", "t.tint", "c2", pr.key}, 11);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.capacities = &table;
+  ctx.demands[{"t.tint", "t.tint", "c1", pr.key}] = 7;
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  using V = std::optional<std::uint64_t>;
+  for (const char* where : {"sizes", "outputs"}) {
+    ASSERT_TRUE(seen->count(where)) << where << " was not called";
+    const Seen& s = seen->at(where);
+    EXPECT_EQ(s.learned, (std::vector<V>{std::nullopt, 7, 11, std::nullopt, std::nullopt})) << where;
+    EXPECT_EQ(s.demanded, (std::vector<bool>{false, true, false, false, false})) << where;
+    EXPECT_EQ(s.demand, (std::vector<V>{std::nullopt, 7, std::nullopt, std::nullopt, std::nullopt})) << where;
+  }
+}
+
+// A valid judge that fills its storage: an eight-capacity fragment reporting each of 0 to 7, then one of them again,
+// keeps nothing as dropped, records no stray, and the retry is made, sized from the eight demands.
+TEST(Judge, AJudgeFillingItsStorageWithValidIndicesRetriesAsUsual) {
+  {
+    Judgement j;
+    for (std::uint32_t c = 0; c < 8; ++c) j.overflowed(c, 100 + c);
+    j.overflowed(3, 999);
+    EXPECT_EQ(j.count, 8u);
+    EXPECT_EQ(j.dropped, std::nullopt) << "a repeated index is no new one";
+    EXPECT_EQ(j.overflows[3].demand, 999u) << "the repeat raises its demand";
+  }
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    Implementation i = many_capacities(8, 1);
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) {
+      Judgement j;
+      for (std::uint32_t c = 0; c < 8; ++c) j.overflowed(c, 100 + c);
+      j.overflowed(3, 999);
+      return j;
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  Runner run(*w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  const Unit& u = in.instance->units[0];
+  ASSERT_EQ(u.judged.size(), 1u);
+  const Verdict& v = out[0][u.judged[0].segment].verdict;
+  EXPECT_TRUE(v.retry);
+  EXPECT_FALSE(v.stray);
+  ASSERT_EQ(v.count, 8u);
+  std::set<std::uint64_t> demands;
+  for (std::size_t k = 0; k < v.count; ++k) demands.insert(v.demands[k].second);
+  EXPECT_EQ(demands, (std::set<std::uint64_t>{100, 101, 102, 999, 104, 105, 106, 107}));
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  run.release();
+  ASSERT_TRUE(rt.instance) << rt.error;
+  EXPECT_EQ(rt.instance->demands.size(), 8u);
 }
 
 TEST(Judge, AJudgedReadbackNoPassWritesIsRefusedNamingThePointAndTheSlot) {
