@@ -189,7 +189,8 @@ struct Engine::RangeRt {
 
 // The resolver an attempt's instantiation asks (S3): the core decides publish or read by generation; the engine makes
 // one gpu::Product per generation. A product the derived budget refused is never handed out (binding it is a counted
-// error): the instantiation fails by its name instead.
+// error): answered Wait, the instantiation waits on its ticket and asks again (the product's retry presenting its
+// lineage); answered Never, it fails by the layer's reason.
 class Engine::Resolver final : public graph::Resolver {
   static bool sameLayout(const gpu::Product& p, const std::vector<std::uint32_t>& split,
                          const graph::ProductRequest& r) {
@@ -205,7 +206,8 @@ class Engine::Resolver final : public graph::Resolver {
 
  public:
   Resolver(Engine& e, AttemptId att) : e_(e), att_(att) {}
-  std::string refused;  // set when a product was refused; the instantiation then fails by it
+  std::string refused;  // set when a product was refused; the instantiation then fails by it, or waits (below)
+  gpu::RoomTicket waitOn;  // a product answered Wait: the ticket the instantiation waits on
   graph::Resolution resolve(const graph::ProductRequest& r) override {
     if (r.fresh) return {graph::Answer::Keep, nullptr, {}};
     const Key k = e_.keyOf(r.key);
@@ -230,15 +232,28 @@ class Engine::Resolver final : public graph::Resolver {
         return {graph::Answer::Keep, nullptr, {}};
       }
       if (!held.first) {
-        held.first = e_.dev_.product(e_.dev_.derivedBudget(), r.components, r.label);
+        // A retry of a refused creation presents its lineage: the same budget and component descriptions (another
+        // shape is an arrival, which is never answered Never).
+        auto lin = e_.productLineage_.find(k);
+        held.first = e_.dev_.product(e_.dev_.derivedBudget(), r.components, r.label,
+                                     lin != e_.productLineage_.end() ? lin->second : gpu::Lineage{});
         held.second = r.split;
+        const gpu::Refusal why = held.first->refused();
+        if (why.waits())
+          e_.productLineage_[k] = why.lineage();
+        else
+          e_.productLineage_.erase(k);
       }
       p = held.first;
       split = held.second;
       if (p->state() == gpu::ProductState::Refused) e_.products_.erase({k, gen});
     }
     if (p->state() == gpu::ProductState::Refused) {
-      if (refused.empty()) refused = "the derived budget refused product '" + r.label + "': " + p->refusal();
+      const gpu::Refusal why = p->refused();
+      if (why.waits() && !waitOn) waitOn = why.ticket();
+      if (refused.empty())
+        refused = why.waits() ? "the derived budget has no room yet for product '" + r.label + "'"
+                              : "the derived budget refused product '" + r.label + "': " + p->refusal();
       return {graph::Answer::Keep, nullptr, {}};
     }
     if (res == Resolved::Publish) return {graph::Answer::Publish, p, {}};
@@ -267,8 +282,14 @@ std::uint64_t frameCharge(const gpu::Reservation& r) {
 
 namespace {
 Config configFor(gpu::Device& d, Config c) {
-  if (!c.frameLimit) c.frameLimit = d.frameBudget().limit();
-  if (!c.residentLimit) c.residentLimit = d.residentBudget().limit();
+  // The frame limit likewise: the core's cover, its pool fallback and its size check judge room against it, and a figure
+  // above the device's would count room that is not there.
+  if (!c.frameLimit || c.frameLimit > d.frameBudget().limit()) c.frameLimit = d.frameBudget().limit();
+  // The resident limit is the device's, or a smaller share: never above it. The core's guard against a staged range
+  // whose peak (the range and its staging) no limit can hold reads it, and the layer answers such a staging Wait, not
+  // Never (the range's own allocation is the obstacle, and its owner can retire it), so a configured limit above the
+  // device's would turn the guard off and leave the job waiting for ever.
+  if (!c.residentLimit || c.residentLimit > d.residentBudget().limit()) c.residentLimit = d.residentBudget().limit();
   c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
   if (!c.loadCeiling)
     if (const char* v = std::getenv("PALLADION_LOAD_CEILING"); v && *v) {
@@ -517,6 +538,11 @@ Engine::RecordTimes Engine::recordTimes() const {
   return recordTimes_;
 }
 
+std::string Engine::lastStageRefusal() const {
+  std::lock_guard l(eM_);
+  return lastStageRefusal_;
+}
+
 Engine::Holding Engine::holding() {
   std::lock_guard l(eM_);
   Holding h;
@@ -736,11 +762,13 @@ void Engine::reclaim() {
   std::vector<std::shared_ptr<const Described>> dropDescribed;
   {
     std::lock_guard l(eM_);
-    for (AttemptId id : gone)
+    for (AttemptId id : gone) {
       if (auto it = atts_.find(id); it != atts_.end()) {
         drop.push_back(std::move(it->second));
         atts_.erase(it);
       }
+      admitLineage_.erase(admitLineage_.lower_bound({id, 0, 0}), admitLineage_.lower_bound({id + 1, 0, 0}));
+    }
     for (auto it = products_.begin(); it != products_.end();) {
       // Passed: older than the generation the store held when read, or that generation failed or was abandoned. A
       // generation newer than that read (published since) is kept.
@@ -804,16 +832,26 @@ void Engine::execSched(const Effect& e) {
     }
     case Effect::Kind::Admit: {
       gpu::Reservation res;
+      const auto unitKey = std::make_tuple(e.att, e.round, e.unit);
       {
         std::lock_guard l(eM_);
         auto it = atts_.find(e.att);
         if (it == atts_.end() || e.round >= it->second->rounds.size()) return;
         res = it->second->rounds[e.round]->units[e.unit].reservation;
+        // A re-ask after a Wait presents that refusal's lineage (a replay with noLoan has another shape: an arrival).
+        if (auto lin = admitLineage_.find(unitKey); lin != admitLineage_.end()) res.retryOf = lin->second;
       }
       // A replay after an unwind its sibling's refusal caused takes no loan (Reservation::noLoan; the core's mark).
       res.noLoan = e.noLoan;
       gpu::Budget& budget = e.flag && masterBudget_ ? *masterBudget_ : dev_.frameBudget();
       gpu::Admission adm = dev_.admit(budget, res);
+      {
+        std::lock_guard l(eM_);
+        if (!adm.frame && adm.refused.waits())
+          admitLineage_[unitKey] = adm.refused.lineage();
+        else
+          admitLineage_.erase(unitKey);  // granted or refused for good: the request is done
+      }
       Event a;
       a.kind = Event::Kind::Admitted;
       a.req = e.req;
@@ -886,14 +924,20 @@ void Engine::execSched(const Effect& e) {
     }
     case Effect::Kind::Release: {
       std::shared_ptr<gpu::Frame> f;
+      std::vector<std::pair<Req, gpu::RoomTicket>> tickets;
       {
         std::lock_guard l(eM_);
         if (auto it = frames_.find(e.frame); it != frames_.end()) {
           f = std::move(it->second);
           frames_.erase(it);
         }
+        if (auto it = placementTickets_.find(e.frame); it != placementTickets_.end()) {
+          tickets = std::move(it->second);
+          placementTickets_.erase(it);
+        }
       }
       if (f) f->release();
+      for (const auto& [req, ticket] : tickets) registerPlacement(req, ticket);
       Event r;
       r.kind = Event::Kind::Released;
       r.frame = e.frame;
@@ -939,7 +983,19 @@ void Engine::execSched(const Effect& e) {
       return;
     }
     case Effect::Kind::Allocate: {
-      auto r = dev_.allocate(dev_.residentBudget(), e.value, "loop range " + std::to_string(e.range));
+      gpu::Lineage retryOf;
+      {
+        std::lock_guard l(eM_);
+        if (auto lin = allocLineage_.find(e.range); lin != allocLineage_.end()) retryOf = lin->second;
+      }
+      auto r = dev_.allocate(dev_.residentBudget(), e.value, "loop range " + std::to_string(e.range), retryOf);
+      {
+        std::lock_guard l(eM_);
+        if (r->state() == gpu::RangeState::Refused && r->refused().waits())
+          allocLineage_[e.range] = r->refused().lineage();
+        else
+          allocLineage_.erase(e.range);
+      }
       Event a;
       a.kind = Event::Kind::RangeAnswer;
       a.req = e.req;
@@ -984,7 +1040,20 @@ void Engine::execSched(const Effect& e) {
         post(a);
         return;
       }
-      std::unique_ptr<gpu::Staged> s = dev_.stage(r);
+      gpu::Lineage retryOf;
+      {
+        std::lock_guard l(eM_);
+        if (auto lin = stageLineage_.find(e.range); lin != stageLineage_.end()) retryOf = lin->second;
+      }
+      std::unique_ptr<gpu::Staged> s = dev_.stage(r, retryOf);
+      {
+        std::lock_guard l(eM_);
+        if (s && s->bytes().empty() && s->refused().waits()) {
+          stageLineage_[e.range] = s->refused().lineage();
+          lastStageRefusal_ = s->refusal();
+        } else
+          stageLineage_.erase(e.range);
+      }
       if (!s || s->bytes().empty()) {
         const gpu::Refusal why = s ? s->refused() : gpu::Refusal{};
         if (why.waits() && dev_.residentBudget().whenRoom(why.ticket(), [in = inbox_, req = e.req] {
@@ -997,10 +1066,7 @@ void Engine::execSched(const Effect& e) {
         } else {
           const std::string text = s ? s->refusal() : std::string("the layer returned no staged copy");
           a.answer = Answer::Never;
-          if (!why.never())
-            a.text = contractBreach("a staged copy", why, text);
-          else
-            a.text = text.empty() ? "staging for loop range " + std::to_string(e.range) + " refused for good" : text;
+          a.text = why.never() ? text : contractBreach("a staged copy", why, text);
         }
         post(a);
         return;
@@ -1083,6 +1149,8 @@ void Engine::execSched(const Effect& e) {
           r = std::move(it->second);
           ranges_.erase(it);
         }
+        allocLineage_.erase(e.range);
+        stageLineage_.erase(e.range);
       }
       if (r && r->range) r->range->retire();
       return;
@@ -1281,6 +1349,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     }
   graph::Instantiated made;
   resolver->refused.clear();
+  resolver->waitOn = gpu::RoomTicket{};
   {
     standin::WorkerScope scope;  // S12: around instantiate and retry, which run sizes
     (void)scope;
@@ -1294,6 +1363,26 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     } else {
       made = graph::instantiate(ctx);
     }
+  }
+  if (!resolver->refused.empty() && resolver->waitOn) {
+    // A product answered Wait: the instantiation waits on its ticket (registered after the answer is posted, so the
+    // Room, called at once when the ticket is due already, comes after it), then asks again. A product's ticket is
+    // root-scoped (its budget lives as long as the device): whenRoom never refuses it freshly given.
+    d.answer = Answer::Wait;
+    post(d);
+    const bool kept = dev_.derivedBudget().whenRoom(resolver->waitOn, [in = inbox_, req = e.req] {
+      Event x;
+      x.kind = Event::Kind::Room;
+      x.req = req;
+      in->post(x);
+    });
+    if (!kept) {
+      Event x;  // none to keep: the retry is due now (a spurious call is allowed)
+      x.kind = Event::Kind::Room;
+      x.req = e.req;
+      post(x);
+    }
+    return;
   }
   if (!resolver->refused.empty()) {
     d.text = resolver->refused;  // a refused product is never bound: the instantiation fails by its name
@@ -1458,20 +1547,72 @@ void Engine::doRecord(const Effect& e) {
     recordTimes_.encodeNs += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());
     recordTimes_.contended = placeContended_;
   }
+  gpu::RoomTicket placementWait;  // a placement answered Wait: its ticket, registered once the answer is posted
   if (!ok) {
-    // Refused: a counted error (its onDone delivers it), or uncounted (a bind the growth's aggregate could not place).
-    r.refusal = dev_.errorCount() != before ? Refusal::Counted : Refusal::Bind;
+    // Refused: a counted error (its onDone delivers it), or a placement's refusal by the layer's answer (gpu.h,
+    // Refusal: Wait, OwnEvent(AHolderEnds), OwnEvent(LoansEnd) or Never).
+    const gpu::Refusal why = rec->refused();
     r.text = err.empty() ? rec->refusal() : err;
+    if (dev_.errorCount() != before) {
+      r.refusal = Refusal::Counted;
+    } else if (why.waits()) {
+      r.refusal = Refusal::Bind;
+      placementWait = why.ticket();
+      r.flag = true;
+    } else if (why.state() == gpu::Refusal::State::OwnEvent && why.action() == gpu::Refusal::Action::AHolderEnds) {
+      r.refusal = Refusal::HolderEnds;
+    } else if (why.state() == gpu::Refusal::State::OwnEvent && why.action() == gpu::Refusal::Action::LoansEnd) {
+      r.refusal = Refusal::LoansEnd;
+    } else if (why.never()) {
+      r.refusal = Refusal::BindNever;
+    } else {
+      // A refusal a placement's contract excludes (no state, or another own event): the job ends by name.
+      r.refusal = Refusal::BindNever;
+      r.text = contractBreach("a placement", why, r.text);
+    }
   } else {
     r.value = rec->id();
   }
   // The handoff, under the track's lock: Recorded, then what the hooks made before it, then direct posting. A hook of a
   // submission the core grants after Recorded waits on the lock, so none of its events can overtake the handoff.
-  std::lock_guard l(t->m);
-  post(r);
-  for (auto& [s, x] : t->held) inbox_->postSerial(s, std::move(x));
-  t->held.clear();
-  t->recordedPosted = true;
+  {
+    std::lock_guard l(t->m);
+    post(r);
+    for (auto& [s, x] : t->held) inbox_->postSerial(s, std::move(x));
+    t->held.clear();
+    t->recordedPosted = true;
+  }
+  // The placement's ticket is registered once its frame is released (the core's cold unwind sends the Release after
+  // this answer), or now if it is gone already; its Room always comes after the answer.
+  if (placementWait) {
+    bool now = false;
+    {
+      std::lock_guard l(eM_);
+      if (frames_.count(e.frame))
+        placementTickets_[e.frame].emplace_back(e.req, placementWait);
+      else
+        now = true;
+    }
+    if (now) registerPlacement(e.req, placementWait);
+  }
+}
+
+// gpu.h (Budget::whenRoom): a ticket due already calls at once, on this thread. A Frame ticket (a frame-local shortage)
+// whose frame is gone is answered false, keeping nothing: the obstacle was the released frame itself, so the retry is
+// due now (the core readmits, sized by the cold route). A root ticket is never answered false freshly given.
+void Engine::registerPlacement(Req req, const gpu::RoomTicket& ticket) {
+  const bool kept = dev_.frameBudget().whenRoom(ticket, [in = inbox_, req] {
+    Event x;
+    x.kind = Event::Kind::Room;
+    x.req = req;
+    in->post(x);
+  });
+  if (!kept) {
+    Event x;
+    x.kind = Event::Kind::Room;
+    x.req = req;
+    post(x);
+  }
 }
 
 void Engine::doSubmit(const Effect& e) {

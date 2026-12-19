@@ -316,10 +316,15 @@ const char* name(Failure);
 // ---- Events ------------------------------------------------------------------------------------------------------
 
 enum class Answer : std::uint8_t { Granted, Wait, Never };
-// Bind: a record-time memory refusal of the physical kind (the pool or the backend: no grant can satisfy it; a room
-// condition). BindBudget: of the reservation or budget kind, carrying the graph's shortfall (Event::demand): N2's typed
-// refusal (#439); until it lands the engine maps today's untyped uncounted refusal to Bind.
-enum class Refusal : std::uint8_t { None, BeforeRecord, Bind, Counted, Skipped, BindBudget };
+// A record-time placement refusal, by the layer's answer (gpu.h, Refusal; #455's fourth form):
+//  - Bind: Wait, a room condition; Event::flag: its ticket is registered, and its Room names the record's request;
+//  - HolderEnds: OwnEvent(AHolderEnds), its scope stalled (the refusal closed it, or a pass reported it): this frame
+//    ends (cold); the action's two conditions hold only while some holder of the scope survives (core.cpp, Bind);
+//  - LoansEnd: OwnEvent(LoansEnd): its own loans are the obstacle: redone at once without loans;
+//  - BindNever: Never, refused for good: the job ends by name.
+// BindBudget: of the reservation or budget kind, carrying the graph's shortfall (Event::demand): N2's typed refusal
+// (#439); the engine maps no answer to it yet.
+enum class Refusal : std::uint8_t { None, BeforeRecord, Bind, Counted, Skipped, BindBudget, HolderEnds, LoansEnd, BindNever };
 enum class Outcome : std::uint8_t { Completed, Failed, Invalidated };
 enum class CommitResult : std::uint8_t { Done, Stale, Stopped, Gate, Delivered };
 
@@ -337,13 +342,13 @@ struct Event {
     AddJob,          // spec
     Cancel,          // job
     Described,       // stream, pos; ranges the position needs
-    Instantiated,    // att, req; units (round's), or text on failure
+    Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket kept)
     Admitted,        // att, req; answer; frame; value = reserved bytes
-    Room,            // req: the room waiter of an admission, an allocation or a staging
+    Room,            // req: the room waiter of an admission, an allocation, a staging, a placement or a product
     GrowAnswer,      // att, req; answer (Granted, Wait, Never = Refused)
     GrowDone,        // att, req; flag = granted
     Prepared,        // att, req; refusal
-    Recorded,        // att, req; refusal; value = recording id
+    Recorded,        // att, req; refusal (text: a BindNever's reason); value = recording id; flag: a Bind's ticket registered
     Submitted,       // req; serial (0: refused, or skipped when every attempt was dead); value = count before;
                      // copies = the queued copies it carried
     SegmentDone,     // att, unit (round in seg's high half), serial; outcome; errors; retry, reject, demand
@@ -514,6 +519,8 @@ enum class Cause : std::uint8_t {
   None, OverflowGrowth, OverflowCapacity, BackendFault, MetalTimeout, PackRejection, LostSource, Revoked, Cancelled,
   Stopped, RefusedBeforeRecord, BindRefused, Superseded,
   RecordTooLarge,  // a recording refused at record with no other holder, again after its reclaim and readmission
+  HolderEnds,      // a placement answered OwnEvent(AHolderEnds): its scope stalled, this frame ended
+  LoansEnd,        // a placement answered OwnEvent(LoansEnd): redone without loans
   PoolLoanCycle,   // the winner's own frames kept from fitting by a larger pool chunk lent to one of them, again
 };
 const char* name(Source);
@@ -755,6 +762,9 @@ class Core {
     Death death = Death::None;
     bool cold = false;            // instantiated with its demands first (S4's cold route)
     bool coverDeferred = false;   // the cover rule defers its readmission now (judged again at every pump)
+    // A derived product its instantiation needs was answered Wait: it instantiates again on that ticket's Room (its
+    // pending request kept), never resolving again for nothing.
+    bool productWait = false;
     // The winner's attempt when a deferral began: read only by the CoverWaitLatched mutant, and digested only under it.
     AttemptId coverLatch = 0;
     std::uint32_t leases = 0;     // effects in flight (S4)
@@ -786,6 +796,8 @@ class Core {
     // A refused bind's room condition: the refused attempt, while its cold successor's admission waits for memory
     // another attempt may return (0: none).
     AttemptId bindWait = 0;
+    // The refused record's request while its placement's ticket is registered (a Room on it wakes the bind wait too).
+    Req bindReq;
     // A refused bind with no other attempt holding a frame: a reclaim is asked and the position readmitted once; refused
     // so again, the request is impossible whatever that reclaim freed (S4). `bindAlone`: that reclaim and readmission
     // are under way.
@@ -870,6 +882,7 @@ class Core {
     std::vector<Effect::Entry> entries;
     RangeId range = 0;
     std::uint32_t stream = 0;
+    std::uint32_t pos = 0;  // a refused record's position (its placement's room waiter)
     bool roomWait = false;  // an admission answered "wait": the layer keeps its room waiter until it runs
   };
 
@@ -948,6 +961,7 @@ class Core {
   FrameId chargedFrame(const Event&) const;
   void reserveStep();
   void bindWake(AttemptId except, bool byReclaim = false);
+  void reinstantiate(Attempt& a, Effect::Kind kind);  // after a derived product's Room
   bool aloneBindWaiting() const;
   bool parkedBehindBind(const Attempt& a) const;  // a refused bind ahead of `a` waits for the room `a` would take
   int bindPark(Attempt& a, bool grow);  // 0: not parked; 1: parked, holding nothing; 2: it held frames and was unwound cold

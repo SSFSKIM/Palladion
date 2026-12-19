@@ -112,8 +112,8 @@ class TestSink final : public Sink {
 class TodaySource final : public JobSource {
  public:
   TodaySource(std::shared_ptr<const graph::Graph> g, std::shared_ptr<const graph::Canonical> c,
-         std::shared_ptr<const graph::Plan> p)
-      : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)) {}
+         std::shared_ptr<const graph::Plan> p, std::vector<RangeNeed> ranges = {})
+      : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)), ranges_(std::move(ranges)) {}
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
     auto d = std::make_shared<Described>();
     d->context = std::make_shared<standin::FrameContext>();
@@ -121,6 +121,7 @@ class TodaySource final : public JobSource {
     d->canonical = c_;
     d->plan = p_;
     d->frameKey = 1000 + pos;
+    d->ranges = ranges_;  // resident ranges every position needs (none by default)
     return d;
   }
 
@@ -128,6 +129,7 @@ class TodaySource final : public JobSource {
   std::shared_ptr<const graph::Graph> g_;
   std::shared_ptr<const graph::Canonical> c_;
   std::shared_ptr<const graph::Plan> p_;
+  std::vector<RangeNeed> ranges_;
 };
 
 // ---- The GPU, played by the test ----------------------------------------------------------------------------------
@@ -584,13 +586,116 @@ TEST(TraceLoop, OffsetPlanRefusedByName) {
   EXPECT_TRUE(r.sink->committed().empty());
 }
 
-// A product the derived budget refuses is never bound: the instantiation fails by its name.
+// A product the derived budget can never hold is never bound: the instantiation fails by its name (the layer's size
+// Never, on the first creation already).
 TEST(TraceLoop, RefusedProductFailsByName) {
   Rig r(0, 0, 3, /*derived=*/256);
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("refused"), std::string::npos) << r.failureText();
   EXPECT_TRUE(r.sink->committed().empty());
+}
+
+// An admission and a resident range's allocation larger than the device's budget can ever hold, with the core's own
+// limit configured above the device's: each ends its job by name (the frame limit clamped to the device's, the core's
+// size check; the allocation, which no core check guards, the layer's size Never, which needs no lineage).
+gpu::DeviceOptions budgetsOf(std::uint64_t frame, std::uint64_t resident) {
+  gpu::DeviceOptions o;
+  o.budgets.frame = frame;
+  o.budgets.resident = resident;
+  return o;
+}
+TEST(TraceLoop, TooLargeAdmissionEndsByName) {
+  Rig r(0, 0, 3, 0, {}, false, budgetsOf(/*frame=*/4096, 0));
+  r.reopen([](EngineOptions& o) { o.core.frameLimit = std::uint64_t(1) << 40; });
+  r.start(2, 1);
+  EXPECT_EQ(r.end(), Failure::Impossible);
+  EXPECT_NE(r.failureText().find("ever hold"), std::string::npos) << r.failureText();
+  EXPECT_TRUE(r.sink->committed().empty());
+}
+TEST(TraceLoop, TooLargeAllocationEndsByName) {
+  Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, /*resident=*/1 << 20));
+  r.reopen([](EngineOptions& o) { o.core.residentLimit = std::uint64_t(1) << 40; });
+  r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan,
+                                           std::vector<RangeNeed>{RangeNeed{1, 16 << 20, false, true, 0}});
+  r.start(2, 1);
+  EXPECT_EQ(r.end(), Failure::Impossible);
+  EXPECT_NE(r.failureText().find("can ever hold"), std::string::npos) << r.failureText();
+  EXPECT_TRUE(r.sink->committed().empty());
+}
+// A staged range (2 MiB, not mappable) that fits the resident budget (3 MiB) while its staging beside it never can.
+// The layer answers that staging Wait, not Never: the range's own allocation is the obstacle, and its owner can retire
+// it. The core's own guard ends it by name before anything is staged (its peak, the range and its staging, exceeds the
+// resident limit), with the limit the device's (0 configured) or configured above it (the engine clamps it to the
+// device's: above, the guard would be off and the job would wait for ever). No stage answer can depend on its lineage
+// (the range it stages is held memory that can come back: N2), so its carriage, through the same per-range map as the
+// allocation's, is checked there (DeviceRefusalEndsByName).
+TEST(TraceLoop, ImpossibleStagingEndsByName) {
+  for (std::uint64_t configured : {std::uint64_t(0), std::uint64_t(1) << 40}) {
+    Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, /*resident=*/3 << 20));
+    r.reopen([&](EngineOptions& o) { o.core.residentLimit = configured; });
+    r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan,
+                                             std::vector<RangeNeed>{RangeNeed{1, 2 << 20, true, false, 1}});
+    r.start(2, 1);
+    EXPECT_EQ(r.end(), Failure::Impossible) << "configured " << configured;
+    EXPECT_NE(r.failureText().find("exceeds the resident limit"), std::string::npos) << r.failureText();
+    EXPECT_TRUE(r.sink->committed().empty());
+  }
+}
+
+// The lineage carried (gpu.h, the gate form): the device refuses every make, with nothing else held on the device. The
+// first call is refused and puts the device under pressure (Wait), the second makes a gated entry and is refused again
+// (Wait, handing back a lineage), and the third, presenting that lineage with nothing moved, gets the standing refusal:
+// Never, since nothing the device holds can come back. Without the lineage the third is an arrival, refused at a fresh
+// gated entry and answered Wait again, and so on for ever: the end's bound fails the test. One test each for the entries
+// a retry presents a lineage to: a derived product (today's graph, whose first make is one), an admission (a graph of
+// no products, whose first make is the frame's) and a resident range's allocation (made before instantiation).
+TEST(TraceLoop, DeviceRefusalEndsByName) {
+  struct Site {
+    const char* name;
+    Failure expected;
+    std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build;
+    std::vector<RangeNeed> ranges;
+  };
+  const std::vector<Site> sites = {
+      {"product", Failure::Instantiation, {}, {}},
+      {"admission", Failure::Impossible, [](const graph::RegistrySnapshot& s) { return graph::test::test_graph(s, 3); }, {}},
+      {"allocation", Failure::Impossible, {}, {RangeNeed{1, 1 << 20, false, true, 0}}},
+  };
+  for (const Site& site : sites) {
+    Rig r(0, 0, 3, 0, site.build);
+    if (!site.ranges.empty()) r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan, site.ranges);
+    r.w.td->refuseAllocationsAfter(0);
+    r.start(1, 1);
+    EXPECT_EQ(r.end(), site.expected) << site.name << ": " << r.failureText();
+    EXPECT_NE(r.failureText().find("nothing the device holds can come back"), std::string::npos)
+        << site.name << ": " << r.failureText();
+    EXPECT_TRUE(r.sink->committed().empty()) << site.name;
+  }
+}
+
+// The stage's lineage (gpu.h, the gate form): a staged range's staging memory is refused by the device after its
+// resident allocation is granted. The range the job holds is memory that can come back, so the standing refusal is a
+// Wait, never a Never (N2), and no end shows the lineage; its text does: a retry carrying the lineage is answered by its
+// last attempt's marks, which name it ("the device refused its last attempt ... nothing it waits on has moved since"),
+// while a retry without it is an arrival, refused afresh by the device. The job is cancelled once the text is read.
+TEST(TraceLoop, StageRetryPresentsItsLineage) {
+  Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, /*resident=*/8 << 20));
+  r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan,
+                                           std::vector<RangeNeed>{RangeNeed{1, 1 << 20, true, false, 1}});
+  r.w.td->refuseAllocationsAfter(1);
+  r.start(1, 1);
+  const std::string standing = "has moved since";
+  std::string text;
+  const auto deadline = std::chrono::steady_clock::now() + 20s;
+  while (std::chrono::steady_clock::now() < deadline) {
+    text = r.engine->lastStageRefusal();
+    if (text.find(standing) != std::string::npos) break;
+    std::this_thread::sleep_for(10ms);
+  }
+  r.engine->cancel(kJob);
+  EXPECT_NE(text.find(standing), std::string::npos) << "the last staged-copy refusal: " << text;
+  r.end();
 }
 
 // A description with no plan fails its instantiation by name, before anything reads the plan.

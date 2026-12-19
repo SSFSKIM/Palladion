@@ -172,6 +172,9 @@ class Engine {
     std::uint64_t units = 0, placeNs = 0, encodeNs = 0, contended = 0;
   };
   RecordTimes recordTimes() const;
+  // The refusal text of the last staged copy the layer answered Wait (a test's check of what a retry presented: a
+  // stage's standing Wait names its last attempt only when the retry carries its lineage).
+  std::string lastStageRefusal() const;
   // How many unit shapes S6's estimates have learned from completions.
   std::size_t learnedShapes();
 
@@ -205,6 +208,7 @@ class Engine {
   void doInstantiate(const Effect& e, bool retry);
   void doRecord(const Effect& e);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
+  void registerPlacement(Req req, const gpu::RoomTicket& ticket);  // a refused placement's ticket, its frame released
   bool reclaimFreed();  // the reclaim step; whether it freed anything (the seam N2's reporting reclaim replaces)
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
@@ -233,7 +237,7 @@ class Engine {
   std::atomic<std::uint32_t> streamBusy_{0};
   std::uint64_t steps_ = 0;     // the scheduler's, for its reclaim
 
-  std::mutex eM_;  // the engine's state below
+  mutable std::mutex eM_;  // the engine's state below
   std::map<JobId, std::unique_ptr<JobRt>> jobs_;
   std::vector<std::unique_ptr<StreamRt>> streams_;  // by the core's stream index
   std::map<AttemptId, std::unique_ptr<AttRt>> atts_;
@@ -242,6 +246,21 @@ class Engine {
   std::map<ir::Hash, Key> keys_;
   std::map<std::pair<Key, std::uint64_t>, std::pair<std::shared_ptr<gpu::Product>, std::vector<std::uint32_t>>> products_;
   std::map<RangeId, std::unique_ptr<RangeRt>> ranges_;
+  // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
+  // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to
+  // the retry's grant or Never. An admission's by its unit (attempt, round, unit), dropped with its attempt; a resident
+  // range's allocation and staging by the loop's range id (each retry makes a new range object), dropped when the range
+  // retires; a derived product's by its key (each retry makes a new product).
+  std::map<std::tuple<AttemptId, std::uint32_t, std::uint32_t>, gpu::Lineage> admitLineage_;
+  std::map<RangeId, gpu::Lineage> allocLineage_, stageLineage_;
+  std::map<Key, gpu::Lineage> productLineage_;
+  // A refused placement's ticket, kept until its frame is released (the core's cold unwind) and registered then. Its
+  // place in the stall rule is unchanged by when it is registered (gpu.h, Stalls: "A frame waits from a refusal of one
+  // of its own requests ..., before its ticket is registered too"; "a ticket's registration: waiting starts at the
+  // refusal"): the frame waits from the refusal until its release. A Frame ticket registered while its frame lives is
+  // called at release(); registered after the release, whenRoom calls it at once, and once the frame object is gone it
+  // answers false, which is room now (registerPlacement). Either way the Room comes after the answer.
+  std::map<FrameId, std::vector<std::pair<Req, gpu::RoomTicket>>> placementTickets_;
   std::vector<JobId> accepted_;  // every job add() took
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
@@ -264,6 +283,7 @@ class Engine {
   std::set<const gpu::Frame*> placing_;  // under placeM_: frames inside their placement call
   std::uint64_t placeContended_ = 0;
   RecordTimes recordTimes_;
+  std::string lastStageRefusal_;  // under eM_
   gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
   std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick
   std::mutex sM_;

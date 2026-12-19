@@ -159,6 +159,8 @@ const char* name(Cause c) {
     case Cause::RefusedBeforeRecord: return "refused-before-record";
     case Cause::BindRefused: return "bind-refused";
     case Cause::RecordTooLarge: return "record-too-large";
+    case Cause::HolderEnds: return "holder-ends";
+    case Cause::LoansEnd: return "loans-end";
     case Cause::PoolLoanCycle: return "pool-loan-cycle";
     case Cause::Superseded: return "superseded";
   }
@@ -1046,11 +1048,26 @@ void Core::onDescribed(const Event& e) {
 void Core::onInstantiated(const Event& e) {
   auto pit = pending_.find(e.req);
   if (pit == pending_.end()) return;
+  const Effect::Kind kind = pit->second.kind;
   pending_.erase(pit);
+  if (e.answer == Answer::Wait) {
+    // A derived product it needs was answered Wait (gpu.h, Product::refused): the layer keeps the ticket's waiter, and
+    // its Room instantiates again (onRoom), the product's retry presenting its lineage (the engine's).
+    Pending w;
+    w.att = e.att;
+    w.kind = kind;
+    w.roomWait = true;
+    pending_[e.req] = w;
+  }
   Attempt* a = attempt(e.att);
   if (!a) return;
   if (a->leases) --a->leases;
   if (a->req == e.req) a->req = Req{};
+  if (e.answer == Answer::Wait && a->death == Death::None) {
+    note(*a, StageNote::Stage::Instantiate, 0, false, "a derived product waits for room");
+    a->productWait = true;
+    return;
+  }
   if (a->death != Death::None) {
     abandonClaims(*a);  // claims its resolve made while it was being revoked
     maybeGone(*a);
@@ -1746,6 +1763,28 @@ void Core::onLoad(const Event& e) {
   }
 }
 
+// An instantiation asked again after its derived product's ticket (Effect::Kind::Instantiate or Retry, as first asked).
+void Core::reinstantiate(Attempt& a, Effect::Kind kind) {
+  a.req = next();
+  Effect x;
+  x.kind = kind;
+  x.att = a.id;
+  x.req = a.req;
+  x.job = a.job;
+  x.stream = a.stream;
+  x.pos = a.pos;
+  if (kind == Effect::Kind::Instantiate) {
+    x.flag = a.cold;
+    x.value = streams_[a.stream].positions[a.pos].learned;
+  }
+  Pending pd;
+  pd.att = a.id;
+  pd.kind = kind;
+  pending_[x.req] = pd;
+  ++a.leases;
+  emit(x);
+}
+
 void Core::onRoom(const Event& e) {
   auto pit = pending_.find(e.req);
   if (pit == pending_.end()) {
@@ -1753,6 +1792,33 @@ void Core::onRoom(const Event& e) {
     return;
   }
   const Pending pd = pit->second;
+  if (pd.kind == Effect::Kind::Instantiate || pd.kind == Effect::Kind::Retry) {
+    // A derived product's ticket: the waiting attempt instantiates again; a waiter whose attempt is gone has run.
+    pending_.erase(pit);
+    if (Attempt* a = attempt(pd.att);
+        a && a->death == Death::None && a->productWait && a->phase == Phase::Instantiating && !a->req) {
+      a->productWait = false;
+      reinstantiate(*a, pd.kind);
+    }
+    return;
+  }
+  if (pd.kind == Effect::Kind::Record) {
+    // A refused placement's ticket (Refusal::Bind): its position's bind wait ends, as another holder's return ends it.
+    pending_.erase(pit);
+    if (pd.stream < streams_.size() && pd.pos < streams_[pd.stream].positions.size()) {
+      Position& p = streams_[pd.stream].positions[pd.pos];
+      if (p.bindReq == e.req) {
+        p.bindReq = Req{};
+        if (p.bindWait && !p.bindAlone) {  // an alone one ends on its reclaim's answer
+          tally_.add(&CoreCounters::bindWakes);
+          p.reclaimWoke = p.reclaimDeaf = false;
+          p.bindWait = 0;
+          bindWaiting_.erase({pd.stream, pd.pos});
+        }
+      }
+    }
+    return;
+  }
   if (pd.kind == Effect::Kind::Allocate || pd.kind == Effect::Kind::Stage) {
     auto rit = ranges_.find(pd.range);
     if (rit != ranges_.end() && rit->second.req == e.req) {
@@ -1910,6 +1976,17 @@ void Core::onRecorded(const Event& e) {
   const Pending pd = pit->second;
   pending_.erase(pit);
   Attempt* a = attempt(pd.att);
+  if (e.refusal == Refusal::Bind && e.flag) {
+    // A placement answered Wait whose ticket the layer keeps (Event::flag): its waiter is kept until it runs (onRoom),
+    // whatever became of this attempt.
+    Pending w;
+    w.att = pd.att;
+    w.kind = Effect::Kind::Record;
+    w.stream = a ? a->stream : ~std::uint32_t(0);
+    w.pos = a ? a->pos : 0;
+    w.roomWait = true;
+    pending_[e.req] = w;
+  }
   if (!a) return;
   if (a->leases) --a->leases;
   Unit& u = a->rounds[pd.round].units[pd.unit];
@@ -1924,7 +2001,7 @@ void Core::onRecorded(const Event& e) {
   }
   if (a->death != Death::None) {
     // A refusal met by work that lost its attempt meanwhile is pressure its job met all the same: counted once.
-    if (e.refusal == Refusal::Bind) tally_.job(a->job, &JobCounts::bindRefusals);
+    if (e.refusal == Refusal::Bind || e.refusal == Refusal::HolderEnds) tally_.job(a->job, &JobCounts::bindRefusals);
     if (e.refusal == Refusal::BindBudget) tally_.job(a->job, &JobCounts::budgetRefusals);
     if (u.recorded && !u.dropped) dropUnit(*a, pd.round, pd.unit);
     releaseFrames(*a);
@@ -1941,6 +2018,22 @@ void Core::onRecorded(const Event& e) {
             Claim& c = claims_[key];
             if (c.gen == gen && c.producer == a->id && c.state <= ClaimState::Admitted) c.state = ClaimState::Bound;
           }
+      break;
+    case Refusal::BindNever:
+      // Refused for good (the layer's Never: the device's final refusal, or larger than its budget can ever hold).
+      note(*a, StageNote::Stage::Record, pd.unit, false, "placement refused for good");
+      cause(*a, Cause::RecordTooLarge);
+      tally_.job(a->job, &JobCounts::recordTooLarge);
+      failJob(jobs_.at(a->job), Failure::Impossible, e.text.empty() ? "a placement was refused for good" : e.text);
+      break;
+    case Refusal::LoansEnd:
+      // Its own loans are the obstacle: redone at once without loans (the units it admitted replay with noLoan), not
+      // counted toward the retry bound, waiting on nothing.
+      note(*a, StageNote::Stage::Record, pd.unit, false, "own loans end");
+      cause(*a, Cause::LoansEnd);
+      markNoLoan(*a, pd.unit);
+      unwindCold(*a);
+      if (a->death == Death::None) kill(*a, Death::Cold);
       break;
     case Refusal::BindBudget:
       // The reservation's kind, after a grant (N2's named exception: a range of the frame returned between the dry run
@@ -1960,6 +2053,7 @@ void Core::onRecorded(const Event& e) {
         break;
       }
       [[fallthrough]];
+    case Refusal::HolderEnds:
     case Refusal::Bind: {
       // A record-time memory refusal (uncounted: a placement past the frame's usable chunks with no room for a new one,
       // or a growth granted in aggregate whose slots could not bind): a room condition, not a fault (the coordinator's
@@ -1968,11 +2062,20 @@ void Core::onRecorded(const Event& e) {
       // return, which gives it nothing new — with the pool fallback as the backstop. With no other attempt holding a
       // frame, only the reclaim step can make room: it is asked, and the position readmitted once after its answer;
       // refused so again with nothing freed, the request is impossible and ends by name (S4), spending no retries.
-      note(*a, StageNote::Stage::Record, pd.unit, false, "bind refused");
+      // HolderEnds (OwnEvent(AHolderEnds): a scope stalled with this frame counted) ends this frame the same way. The
+      // action's two conditions (gpu.h, Refusal::Action::AHolderEnds) are kept only when some frame holding memory in
+      // the scope is not ended by the loop: (i) a survivor; (ii) this frame's successor readmitted only after a survivor
+      // was served there. The answer comes when the refusal closes a stall (gpu.h, Stalls: waiting starts at the
+      // refusal, and a frame waits until its release), so a frame refused Wait and not yet released counts as waiting:
+      // two refused non-winners of one scope inside that window both end, one on its Wait, one here, and then no
+      // survivor need remain. Whether that case meets (i) and (ii) is the model's open question (not yet ruled); the
+      // successor waits on the bind wait, which a reclaim's wake or the pool fallback can also end.
+      const bool holderEnds = e.refusal == Refusal::HolderEnds;
+      note(*a, StageNote::Stage::Record, pd.unit, false, holderEnds ? "a holder ends (scope stalled)" : "bind refused");
       tally_.add(&CoreCounters::bindRefusals);
-      if (e.refusal == Refusal::Bind) tally_.job(a->job, &JobCounts::bindRefusals);  // a budget kind is counted above
+      if (e.refusal != Refusal::BindBudget) tally_.job(a->job, &JobCounts::bindRefusals);  // a budget kind is counted above
       if (bindPending_.insert({a->stream, a->pos}).second && a->cls == Class::Edit) tally_.job(a->job, &JobCounts::bindBlocks);
-      bool others = false;
+      bool others = holderEnds;
       for (const auto& [id, f] : frames_) others |= f.att != a->id;
       // A master on the class's child while a passing reserve lowers it: the raise is a known future return (the core's
       // own), so it waits for it as for another holder's return, and is judged alone only against the restored limit.
@@ -2043,7 +2146,7 @@ void Core::onRecorded(const Event& e) {
       }
       const bool terminal = !others && p.bindAlone && config_.mutation != Mutation::BindCountsTowardRetry &&
                             config_.mutation != Mutation::BindAloneLoops;
-      cause(*a, terminal ? Cause::RecordTooLarge : Cause::BindRefused);
+      cause(*a, terminal ? Cause::RecordTooLarge : holderEnds ? Cause::HolderEnds : Cause::BindRefused);
       if (config_.mutation == Mutation::BindCountsTowardRetry) {
         if (refusedPast(*a)) break;
       } else if (others) {
@@ -2052,6 +2155,7 @@ void Core::onRecorded(const Event& e) {
         p.reclaimDeaf = p.reclaimWoke;
         p.reclaimWoke = false;
         p.bindWait = a->id;
+        if (e.refusal == Refusal::Bind && e.flag) p.bindReq = e.req;  // its ticket's Room wakes it too
         bindWaiting_.insert({a->stream, a->pos});
         tally_.add(&CoreCounters::bindWaits);
       } else if (config_.mutation == Mutation::BindAloneLoops) {
@@ -4121,6 +4225,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
         std::uint64_t(p.selfUnwinds) << 34 | std::uint64_t(p.reclaimWoke) << 32 | std::uint64_t(p.reclaimDeaf) << 33);
     for (const Position& p : st.positions) {
       h(std::uint64_t(p.lostToWinner) ^ 0x10570000ull);
+      h(p.bindReq);
       for (const auto& [i, n] : p.lostNeeds) h(std::uint64_t(i) << 48 ^ n ^ 0x10580000ull);
       for (std::uint64_t r : p.noLoanUnits) h(r ^ 0x10590000ull);
     }
@@ -4131,7 +4236,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(id);
     h(std::uint64_t(a.phase) | std::uint64_t(a.death) << 8 | std::uint64_t(a.leases) << 16 | std::uint64_t(a.cold) << 32 |
       std::uint64_t(a.reresolve) << 33 | std::uint64_t(a.holdsOutput) << 34 |
-      std::uint64_t(a.sourcesLost) << 36 | std::uint64_t(a.coverDeferred) << 37);
+      std::uint64_t(a.sourcesLost) << 36 | std::uint64_t(a.coverDeferred) << 37 | std::uint64_t(a.productWait) << 38);
     // The counters and the bookkeeping that feeds them are the Tally's, which no decision reads (core.h): out of the
     // digest. coverLatch decides only under its mutant, and is digested only there.
     if (config_.mutation == Mutation::CoverWaitLatched) h(a.coverLatch);
@@ -4200,6 +4305,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   for (const auto& [r, p] : pending_) {
     h(r);
     h(std::uint64_t(p.kind) | std::uint64_t(p.roomWait) << 8);
+    if (p.kind == Effect::Kind::Record) h(std::uint64_t(p.stream) << 32 | p.pos);
   }
   for (const auto& [r, b] : earlyRoom_) h(r);
   h(ledger_.backlog);
