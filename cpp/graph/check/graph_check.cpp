@@ -25,6 +25,7 @@
 #include "library_from_data.h"
 #include "text_to_library.h"
 #endif
+#include "graph_open.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_graph_probe_free_shaders.h"
 #include "palladion/shaders/pld_graph_probe_shaders.h"
@@ -61,7 +62,7 @@ Exec exec(gpu::Device& d) {
 
 #define PLD_ARM(name, fn)                                  \
   TEST(GraphCheck, name) {                                 \
-    PLD_GPU_OPEN(d, testkit::options());                   \
+    PLD_GRAPH_OPEN(d, graphCheckOptions());                \
     ASSERT_TRUE(validated(*d));                            \
     testkit::writeManifest(*d);                            \
     {                                                      \
@@ -101,7 +102,7 @@ PLD_ARM(TimestampsAgainstEstimates, timestamps_at_sizes)
 
 // Every pointwise kind alone against the CPU's model, word for word (arms.h): required, on the real kernels.
 TEST(GraphCheck, PointwiseKindsEqualTheModel) {
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(validated(*d));
   {
     const Exec ex = exec(*d);
@@ -117,7 +118,7 @@ TEST(GraphCheck, PointwiseKindsEqualTheModel) {
 // Recorded, failing nothing but a run that does not run: whether the target's own pack and unpack give the unfused
 // chain's bytes, per form, printed and written to the artifacts (<executor>/hardware-rounding.txt).
 TEST(GraphCheck, HardwareRoundingRecorded) {
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(validated(*d));
   {
     const Exec ex = exec(*d);
@@ -136,7 +137,7 @@ TEST(GraphCheck, HardwareRoundingRecorded) {
 // store to binary16 and 8-bit textures, and whether the device keeps the binary16 cast pair). Printed and written to
 // <executor>/pin-evidence.txt, beside N2's manifest (which this case does not touch).
 TEST(GraphCheck, PinEvidenceRecorded) {
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(validated(*d));
   {
     std::string pinned_error, free_error, store_error, fragment_error;
@@ -170,7 +171,7 @@ TEST(GraphCheck, PinEvidenceRecorded) {
 // per executor, not assumed. The model differs from exact round-half-up at 128 binary32 values in [0, 1] (check_test's
 // Unorm8EncodeAtEveryHalfCodePoint); the device must differ exactly as it does.
 TEST(GraphCheck, Unorm8EncodeEqualsTheModel) {
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(validated(*d));
   {
     const std::vector<float> in = unorm8_boundary_inputs();
@@ -218,7 +219,7 @@ testkit::Case whole_job(bool reuse_scratch = true, std::uint32_t lifetime_fill =
 // validation part of its shader cache, so nothing this case compiles warms what graph-cost's arms measure.
 TEST(GraphCheck, SaltedCopyUnderValidation) {
   constexpr std::uint32_t kFixedSalt = 0xF0C0FFEEu;
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(validated(*d));
   {
     std::string e;
@@ -335,7 +336,7 @@ TEST(GraphCheck, SaltedCopyUnderValidation) {
 // correctness meeting: its times mean nothing (validation instruments every pipeline; Apple's cache keeps a part of
 // its own for validated processes, and a fixed salt is warm there from the second run on).
 TEST(GraphCheck, SaltedClassOnAPoolUnderValidation) {
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(validated(*d));
   {
     const Exec plain = exec(*d);
@@ -389,13 +390,13 @@ TEST(GraphCheck, SaltedClassOnAPoolUnderValidation) {
 // and each of the first-touch arm's distinct outputs is the same-buffer form's output. A device per line, as the cost
 // arm opens them.
 TEST(GraphCheck, MemoryArmsWriteTheSameBytes) {
-  gpu::DeviceOptions o = testkit::options();
+  gpu::DeviceOptions o = graphCheckOptions();
   o.poison = true;
   for (const memory::Line& l : memory::lines()) {
     const memory::Plan& p0 = l.forms.front();
     const std::string line = l.arm + " " + std::to_string(p0.w) + "x" + std::to_string(p0.h) +
                              (l.arm == "first touch" ? "" : p0.width == memory::Width::H16 ? " binary16" : " binary32");
-    PLD_GPU_OPEN(d, o);
+    PLD_GRAPH_OPEN(d, o);
     ASSERT_TRUE(validated(*d));
     {
       const memory::Kernels k = memory::kernels(*d);
@@ -472,7 +473,7 @@ TEST(GraphCheck, TheWholeJobUnderThePoison) {
 // lifetime never wrote): its bytes under two fills, reuse on, must differ, or the fill could not catch what it is for.
 // The positive (g.lifetime) runs in the whole job above, equal under both fills and to reuse off.
 TEST(GraphCheck, TheLifetimeFillCatchesAFalseDeclaration) {
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(validated(*d));
   {
     const Exec base = exec(*d);

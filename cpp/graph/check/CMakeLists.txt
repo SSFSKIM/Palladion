@@ -46,6 +46,10 @@ pld_graph_test(pld_graph_check_test SOURCES check_test.cpp DEPS pld_graph_check 
 # graph-cost's memory arms (memory_arms.h) without a GPU: their schedules on the CPU and their graphs on the trace device.
 pld_graph_test(pld_graph_memory_test SOURCES memory_test.cpp DEPS pld_graph_check pld_gpu_trace)
 
+# graph-check's frame pool (frame_pool.h): the helper every graph-check and graph-cost device starts from, on the
+# trace device (no GPU).
+pld_graph_test(pld_graph_frame_pool_test SOURCES frame_pool_test.cpp DEPS pld_gpu_testkit)
+
 # The pin's evidence at build time: the compiled modules read on the CPU (SPIR-V everywhere, Metal's intermediate code
 # where the host has Apple's compiler).
 pld_graph_test(pld_graph_pin_test SOURCES pin_test.cpp DEPS pld_graph_check)
