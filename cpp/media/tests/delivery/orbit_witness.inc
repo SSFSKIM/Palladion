@@ -1,6 +1,6 @@
 // Private comparison fragment, after bridge.c. One changed phase (51,
-// or 3 in the six-picture control), BGRA 1080p, 60 Hz. Not wired into
-// the measured checker. See 2026-12-20-orbit-comparison.md for the splice.
+// or 3 in the six-picture control), BGRA 1080p, 60 Hz. Used only in
+// the source-only --revision fixture, not the previous measured run.
 // Both patches are immutable tight RGBA in absolute screen row order.
 // The old one is untrusted; the new one must come from the producer.
 typedef struct {
@@ -12,8 +12,10 @@ typedef struct {
 // Instead of prove() on the single edited packet, after all the same
 // demux checks. old_truth belongs to the verified seed, NOT the supplier.
 // As for prove(), an error poisons this session: dispose, never resume.
-static int orbit_prove_edit(Session *s, int i, const OrbitWitness *w,
+enum { ORBIT_PATCH = -101, ORBIT_RESTORE = -102 };
+static int orbit_prove_edit(Session *s, int i, const void *witness,
                             const uint8_t *old_truth, uint8_t *successor) {
+    const OrbitWitness *w = witness;
     CHECK(s && s->rgb == 1 && s->pkt && s->whole && s->part && s->image && s->tight);
     CHECK((i == 51 || i == 3) && !s->pkt->flags && s->pkt->pts == (i == 51 ? 850 : 50));
     CHECK(w && w->before && w->after && old_truth && successor);
@@ -41,13 +43,13 @@ static int orbit_prove_edit(Session *s, int i, const OrbitWitness *w,
         }
         if (y >= w->y && y < w->y + w->height) {
             size_t offset = (size_t)(y - w->y) * stride;
-            CHECK(!memcmp(row + 4*w->x, w->after + offset, stride));
+            if (memcmp(row + 4*w->x, w->after + offset, stride)) return ORBIT_PATCH;
             memcpy(row + 4*w->x, w->before + offset, stride);
         }
         av_sha_update(s->tight, row, sizeof(row));
     }
     av_sha_final(s->tight, restored);
-    CHECK(!memcmp(restored, old_truth, 32));
+    if (memcmp(restored, old_truth, 32)) return ORBIT_RESTORE;
     rc = release_image(s->whole, f);
     if (rc) return rc;
     rc = decode(s, &s->part, reset);

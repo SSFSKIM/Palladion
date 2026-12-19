@@ -11,7 +11,7 @@ selection decision under the work model below, not a timing result.
 The reusable piece is [an undo check](#no-extra-cold-pass): prove the
 new exterior with the old *whole-frame* digest during the required
 closed check. No need for a cold index of every possible raw history.
-Private source analysis and a reviewable, **uncompiled** checker fragment.
+Private source analysis and an [integrated, **uncompiled** comparison](#file-only-discriminator).
 Only the [six-picture synthetic trial](2026-12-20-orbit-exterior.md#closed-file-result)
 ran. At `ff3c9a0e3` full decoders verified closed files; **neither** a
 matched full supplier run nor any W-3d colour/file pair was measured.
@@ -221,19 +221,16 @@ on the 120-picture original and every successor or 288,000 B of
 per-history digests per file. Late disagreement costs the attempt.
 
 [orbit_witness.inc](../../../cpp/media/tests/delivery/orbit_witness.inc)
-is the private comparison fragment for `ff3c9a0e3`, after `bridge.c`.
-It uses both existing decoder contexts; no changes to the tested TU.
-In a private copy of `cpp/media/tests/sparse/rate_check.inc:168–170`
-carry the witness and a scratch successor truth array initialized from
-the old one. For exactly the selected index (51, or 3 for the excerpt),
-replace `prove` with `orbit_prove_edit(s,i,w,truth+32*i,next+32*i)`;
-otherwise keep `prove`. **After** success append `next+32*i` to the
-part hash instead of appending old truth before checking. Require
-exactly one such substitution, previously matched domain, correct
-absolute source, rectangle and regenerated keys. No bypass of packet,
-clock, count, close or whole-file checks. Discard the scratch array
-on any failure. Keep the strong full alternative of deriving expected
-truth directly from the checked full old #51 plus patch if cheaper.
+uses both existing decoder contexts. The private `rate_check_impl`
+in [rate_check.inc](../../../cpp/media/tests/sparse/rate_check.inc)
+calls it only at #51 in this comparison, using the old truth and a
+scratch successor. **After** success append the new digest to the cut
+hash. Every other position goes through `prove`; the ordinary
+`pq_rate_check` has no substitution. No bypass of packet, clock,
+count, close or whole-file checks. `shot_check` requires the old
+domain and 19 unchanged cut commitments before returning a successor.
+Keep the strong full alternative of deriving expected truth directly
+from checked full old #51 plus patch if cheaper.
 
 A discriminating negative already follows from the archived swap:
 at phase 3 the wrong two slots cover [1280,1408) × [648,720).
@@ -246,6 +243,54 @@ error, and stale old identity. A too-small producer certificate
 with matching stale output can pass all three; check it separately
 against a fresh matched whole picture. These are derived falsifiers,
 not executed tests of the new fragment.
+
+## File-only discriminator
+
+[orbit_revision.inc](../../../cpp/media/tests/delivery/orbit_revision.inc)
+is included by the **same single TU** `orbit_inverse.c`. Use the
+[earlier compiler recipe](2026-12-20-orbit-exterior.md#closed-file-result)
+with **all** private sources from this revision, not a mixture with
+the original. The earlier six-picture result belongs to `20f2577e7`
+only. The new code and arguments have not been built or run. For a
+future authorized CPU comparison, in a new empty scratch directory:
+
+* `--revision OLD.rgba FRESH.rgba REGIONAL.rgba` consumes two separate
+  120 × 1920 × 1080 × 4 = 995,328,000 B streams in absolute order
+  and one 208,384 B regional result. All tight RGBA8, top row first,
+  no header, stride padding or trailing data. Trusted immutable inputs
+  outside scratch. Use the exact same render configuration and
+  120-frame parent above. Prove provenance, bounds, key schedule and
+  independent regional execution outside this file-only probe.
+* Absent those inputs, `--revision` alone generates stress colours:
+  version 10 at 48–53 (all patch channels XOR 1 at 51), two-frame
+  holds with motion elsewhere. This is a synthetic crossing only.
+
+The probe creates five scratch MKVs. `original` is encoded from the
+old source, independently checked and closed. `full` uses only that
+seed and the new patch, including the 15+1 mapping. The patch proof
+must succeed **before** opening `FRESH` to encode `reference`. Require
+exactly #51 different in the full raw sources, all 120 revised tight
+hashes, 20 cut commitments and ordered payload commitment equal to
+fresh. Recheck `full` twice with the last new alpha or first old red
+wrong. Separately encode `exterior` with an alpha error at (1280,576)
+outside P in active history 260, not in the checked filler. Require
+the exact rejection (patch vs restored digest), not just any error.
+Report this full-supplier result before attempting `small`. The latter
+is also a **full-size file**; only the old decoder is small. Get the
+local configuration from a new 16-slice encoder open, not an oracle
+file. Require the same checks against fresh.
+
+This is **one differential fixture**, not independent timed arms.
+It shares an original, opens it three more times for assembly, and
+does extra work for refusals. A complete success entails 960 full
+closed decoder pictures (four files × 120 × 2), another 309 for
+rejections (three × (51 × 2 + 1)), 12 full supplier pictures and
+six small ones. The output counters distinguish whole old reads,
+local packet bytes, AVIO writes and final sizes. The probe leaves
+private scratch files, not published links; no seek, hardware, cache
+integration or reuse of verification results. Never subtract those
+negative tests or the oracle from an elapsed fixture run to infer
+end-to-end speed.
 
 ## Missing observation
 

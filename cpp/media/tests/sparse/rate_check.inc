@@ -133,9 +133,19 @@ static int rate_open(Session *s, const char *path, int rgb, int n, int num, int 
     return 0;
 }
 
+// Private differential fixture only. At one non-key packet prove the
+// replacement against prior truth and return its actual tight digest.
+// The normal pq_rate_check always uses the supplied truth at every index.
+typedef struct {
+    int position;
+    const void *witness;
+    int (*prove_edit)(Session *, int, const void *, const uint8_t *, uint8_t *);
+    uint8_t *successor;  // 32 bytes of scratch; invalid on any failure
+} RateCorrection;
+
 static int rate_packets(Session *s, int n, int num, int den, const uint8_t *truth,
                         uint8_t *cuts, PQRateSeal *receipt, struct AVSHA *part,
-                        struct AVSHA *packets) {
+                        struct AVSHA *packets, const RateCorrection *edit) {
     OK(av_sha_init(packets,256));
     for (int i=0; i<n; ++i) {
         AVPacket *p = s->pkt;
@@ -165,9 +175,14 @@ static int rate_packets(Session *s, int n, int num, int den, const uint8_t *trut
         AV_WB64(fields,lo); AV_WB64(fields+8,hi);
         av_sha_update(part,fields,16);
         av_sha_update(part,digest,32);
-        av_sha_update(part,truth+(size_t)i*32,32);
-        int rc = prove(s,truth+(size_t)i*32);
+        const uint8_t *frame = truth+(size_t)i*32;
+        int rc;
+        if (edit && i == edit->position) {
+            rc = edit->prove_edit(s,i,edit->witness,frame,edit->successor);
+            frame = edit->successor;
+        } else rc = prove(s,frame);
         if (rc) return rc;
+        av_sha_update(part,frame,32);
         if (i%6 == 5 || i+1 == n) av_sha_final(part,cuts+(size_t)(i/6)*32);
     }
     av_sha_final(packets,receipt->packets);
@@ -180,12 +195,15 @@ static int rate_packets(Session *s, int n, int num, int den, const uint8_t *trut
     return 0;
 }
 
-int pq_rate_check(const char *path, int rgb, int n, int num, int den, const uint8_t *truth,
-                  size_t truth_bytes, uint8_t *cuts, size_t cut_bytes, PQRateSeal *seal) {
+static int rate_check_impl(const char *path, int rgb, int n, int num, int den,
+                           const uint8_t *truth, size_t truth_bytes, uint8_t *cuts,
+                           size_t cut_bytes, PQRateSeal *seal, const RateCorrection *edit) {
     CHECK(seal);
     *seal = (PQRateSeal){0};
     CHECK(path && n>0 && (rgb==0 || rgb==1) && pq_rate_valid(num,den));
     CHECK(truth && truth_bytes==32ULL*n && cuts && cut_bytes==32ULL*(1+(n-1)/6));
+    CHECK(!edit || (edit->position>0 && edit->position<n && edit->position%6 &&
+                    edit->witness && edit->successor && edit->prove_edit));
     PQRateSeal result = {0};
     Session *s = calloc(1,sizeof(*s));
     CHECK(s);
@@ -193,7 +211,7 @@ int pq_rate_check(const char *path, int rgb, int n, int num, int den, const uint
     int rc = rate_open(s,path,rgb,n,num,den,&result,&tap);
     struct AVSHA *part = av_sha_alloc(), *packets = av_sha_alloc();
     if (!part || !packets) rc = __LINE__;
-    if (!rc) rc = rate_packets(s,n,num,den,truth,cuts,&result,part,packets);
+    if (!rc) rc = rate_packets(s,n,num,den,truth,cuts,&result,part,packets,edit);
     int closed = dispose(s);
     av_free(packets);
     if (!rc && !closed) {
@@ -209,4 +227,9 @@ int pq_rate_check(const char *path, int rgb, int n, int num, int den, const uint
     }
     av_free(part);
     return rc ? rc : closed;
+}
+
+int pq_rate_check(const char *path, int rgb, int n, int num, int den, const uint8_t *truth,
+                  size_t truth_bytes, uint8_t *cuts, size_t cut_bytes, PQRateSeal *seal) {
+    return rate_check_impl(path,rgb,n,num,den,truth,truth_bytes,cuts,cut_bytes,seal,NULL);
 }

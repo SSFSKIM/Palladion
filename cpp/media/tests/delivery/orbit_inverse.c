@@ -1,8 +1,9 @@
-// One private CPU TU. Trusted generated files only. Run inside an empty scratch directory.
+// One private CPU TU. Trusted fixture inputs only. Run inside an empty scratch directory.
 // Does reversing a grouped FFV1 relocation recover exactly the missing old exterior?
 #include "grid.c"
 #include "../sparse/packet_bank.c"
 #include "../sparse/rate_check.inc"
+#include "orbit_witness.inc"
 #include <sys/resource.h>
 
 #define MUST(x) do { if (!(x)) { fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x); exit(1); } } while(0)
@@ -14,7 +15,7 @@ static const uint32_t ids[16] = {
     290,291,292,293, 320,321,322,323, 350,351,352,353, 380,381,382,383
 };
 
-static PQRateSeal verify(const char *name, const Truth truth) {
+static PQRateSeal verify(const char *name, const uint8_t *truth) {
     PQRateSeal seal;
     uint8_t cut[32];
     PASS(pq_rate_check(name,1,Phases,60,1,truth,sizeof(Truth),cut,sizeof(cut),&seal));
@@ -41,33 +42,31 @@ static AVFormatContext *mux(const char *name, const AVCodecParameters *params) {
 
 static void emit_phase(AVFormatContext *file, AVPacket *p, int i) {
     MUST(count_slices(p)==(file->streams[0]->codecpar->width==Width ? 16 : 450));
-    p->flags=i ? 0 : AV_PKT_FLAG_KEY;
+    p->flags=i%Phases ? 0 : AV_PKT_FLAG_KEY;
     p->pts=p->dts=(1000*i+30)/60;
     p->duration=(1000*(i+1)+30)/60-p->pts;
     PASS(av_write_frame(file,p));
     av_packet_unref(p);
 }
 
-static void close_file(AVFormatContext *file) {
+static int64_t close_file(AVFormatContext *file) {
     PASS(av_write_trailer(file));
+    avio_flush(file->pb);
+    MUST(!file->pb->error);
+    int64_t written=file->pb->bytes_written;
     PASS(avio_closep(&file->pb));
     avformat_free_context(file);
+    return written;
 }
 
-// Independent controls: old full file, fresh full edit, directly encoded small crop.
-// Release each big encoder before starting any decoder.
-static void control(const char *name, int small, int edit, uint8_t *truth) {
+static AVCodecContext *orbit_encoder(int small, AVCodecParameters *par) {
     const AVCodec *codec=avcodec_find_encoder(AV_CODEC_ID_FFV1);
+    MUST(codec && par);
     AVCodecContext *c=avcodec_alloc_context3(codec);
-    AVCodecParameters *par=avcodec_parameters_alloc();
-    AVFrame *f=av_frame_alloc();
-    AVPacket *p=av_packet_alloc();
-    struct AVSHA *h=av_sha_alloc();
-    MUST(codec && c && par && f && p && h);
-    c->width=f->width=small ? Width : 1920;
-    c->height=f->height=small ? Height : 1080;
+    MUST(c);
+    c->width=small ? Width : 1920;
+    c->height=small ? Height : 1080;
     c->pix_fmt=AV_PIX_FMT_BGRA;
-    f->format=c->pix_fmt;
     c->time_base=(AVRational){1,60};
     c->color_primaries=AVCOL_PRI_BT709;
     c->color_trc=AVCOL_TRC_IEC61966_2_1;
@@ -80,6 +79,22 @@ static void control(const char *name, int small, int edit, uint8_t *truth) {
     PASS(av_opt_set_int(c->priv_data,"slicecrc",1,0));
     PASS(avcodec_open2(c,codec,NULL));
     PASS(avcodec_parameters_from_context(par,c));
+    MUST(par->extradata_size>0);
+    return c;
+}
+
+// Independent controls: old full file, fresh full edit, directly encoded small crop.
+// Release each big encoder before starting any decoder.
+static void control(const char *name, int small, int edit, uint8_t *truth) {
+    AVCodecParameters *par=avcodec_parameters_alloc();
+    AVCodecContext *c=orbit_encoder(small,par);
+    AVFrame *f=av_frame_alloc();
+    AVPacket *p=av_packet_alloc();
+    struct AVSHA *h=av_sha_alloc();
+    MUST(f && p && h);
+    f->width=c->width;
+    f->height=c->height;
+    f->format=c->pix_fmt;
     AVFormatContext *file=mux(name,par);
     PASS(av_frame_get_buffer(f,32));
     for (int i=0;i<Phases;i++) {
@@ -120,12 +135,13 @@ static AVCodecContext *reader(const AVCodecParameters *par) {
 
 // Use only the dense packet, never the miniature oracle, to reconstruct small payloads.
 // A wrong permutation gets its own valid CRCs and continuous entropy histories.
-static AVPacket *inverse(PQBank *b, AVPacket *old, int swap) {
+static AVPacket *inverse(PQBank *b, AVPacket *old, const uint32_t *map, int swap) {
     Fragment parts[450];
     PASS(bank_split(old->data,old->size,450,parts));
     int bytes=0;
     for (int k=0;k<16;k++) {
-        int src=ids[(swap && k<2) ? 1-k : k], dst=k/4*30+k%4;
+        int src=map[(swap && k<2) ? 1-k : k], dst=k/4*30+k%4;
+        MUST(parts[src].bytes>8+b->lengths[src]-'0' && parts[dst].bytes>8+b->lengths[dst]-'0');
         MUST(!av_crc(b->crc,0,parts[src].data,parts[src].bytes));
         MUST(!av_crc(b->crc,0,parts[dst].data,parts[dst].bytes));
         bytes+=parts[src].bytes-b->lengths[src]+b->lengths[dst];
@@ -137,7 +153,7 @@ static AVPacket *inverse(PQBank *b, AVPacket *old, int swap) {
     p->flags=old->flags;
     uint8_t *q=p->data;
     for (int k=0;k<16;k++) {
-        int src=ids[(swap && k<2) ? 1-k : k], dst=k/4*30+k%4;
+        int src=map[(swap && k<2) ? 1-k : k], dst=k/4*30+k%4;
         int a=b->lengths[src]-'0', z=b->lengths[dst]-'0';
         int payload=parts[src].bytes-a-8, n=z+payload;
         MUST(payload>0 && n<(1<<24) && parts[dst].bytes>z+8);
@@ -190,7 +206,13 @@ static void restitch(AVFrame *f, int i, uint8_t *strip, uint32_t *order) {
     av_frame_free(&patch);
 }
 
-int main(void) {
+#include "orbit_revision.inc"
+
+int main(int argc, char **argv) {
+    if (argc>1) {
+        MUST(!strcmp(argv[1],"--revision") && (argc==2 || argc==5));
+        return revision(argc==5 ? argv+2 : NULL);
+    }
     Truth original, revised;
     control("seed.mkv",0,0,original);
     control("fresh.mkv",0,1,revised);
@@ -228,7 +250,7 @@ int main(void) {
         MUST(old->pts==rate_ms(i,60,1) && old->pts==direct->pts &&
              old->flags==(i ? 0 : AV_PKT_FLAG_KEY) && old->flags==direct->flags);
         pattern(ref,i,10,1,450,1280,648);
-        AVPacket *p=inverse(bank,old,0), *swapped=inverse(bank,old,1);
+        AVPacket *p=inverse(bank,old,ids,0), *swapped=inverse(bank,old,ids,1);
         MUST(p->size==direct->size && !memcmp(p->data,direct->data,p->size));
         mini_bytes+=p->size;
         int diff=check_crop(bad,swapped,wrong,ref);
