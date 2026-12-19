@@ -1187,10 +1187,11 @@ TEST(TraceLoop, LoneBindWithHeldFreeCompletes) {
   EXPECT_EQ(run.failure, Failure::None) << run.text;
 }
 
-// Its red arm: the lone refusal readmitted without the reclaim step first (Mutation::BindAloneNoReclaim). With no
-// reclaim thread nothing else frees the held chunks, so the job must not complete within the bound.
+// Its red arm: the core never asks the reclaim step (Mutation::NoReclaim). With no reclaim thread nothing else frees
+// the held chunks, so the job must not complete within the bound. Dropping only the lone refusal's own reclaim
+// (BindAloneNoReclaim) stays green: the readmission's admission waits, and that wait asks the step.
 TEST(TraceLoop, LoneBindWithHeldFreeNeedsTheReclaim) {
-  const HeldFreeRun run = loneBindWithHeldFree(8, "LoneBindHeldFree/no-reclaim", 3s, Mutation::BindAloneNoReclaim);
+  const HeldFreeRun run = loneBindWithHeldFree(8, "LoneBindHeldFree/no-reclaim", 3s, Mutation::NoReclaim);
   EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
   EXPECT_FALSE(run.ended && run.failure == Failure::None) << "completed without the reclaim: the test shows nothing";
 }
