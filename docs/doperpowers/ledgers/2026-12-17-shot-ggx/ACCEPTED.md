@@ -143,8 +143,9 @@ accepted sample there is no invocation on which to depend.
 
 ## What a later pass would actually have to redo
 
-[Archived counts](check.txt), `ac45d5caf`, from [census.cpp](census.cpp)
-Query::pose and [check.h](check.h) region. Sum over **all** collected
+[Archived counts](check.txt) committed at `113155d86`, from probe
+`ac45d5caf`, [census.cpp](census.cpp) Query::pose and
+[check.h](check.h) region. Sum over **all** collected
 pixels and eight poses, not the eligible subset. Let C = uniqueCenters
 (visible faces counted once per pixel-pose), P = allPartial (those
 with 1–3 surviving lanes), L = perLane (sum of lane multiplicities).
@@ -187,6 +188,18 @@ gates execution on raw coverage, not necessarily m. Neither
 is a final tie-winner mask. The opaque and tile paths cannot
 be assumed to have the same information. The census is CPU
 visibility after deduplication, not a count of native invocations.
+
+**How many must actually be translucent?** The table alone does
+not identify them. Apply the same bound separately to the
+archive's eligible subset (visible, partial, lanes instead of
+uniqueCenters, allPartial, perLane). At f31 the lower bound is
+4×1,363,811−2×1,225,277−1,941,184 = 1,063,506 singletons.
+Each of 30,167 eligible pixels has at most 32 surviving opaque
+lane-hits over eight poses, so at least 98,162 singletons are
+translucent. Even charging the entire frame's 51,711 extra hits
+leaves 46,451. At f83 the analogous floors are 35,126 and 9,797;
+at the two high-resolution crops this argument gives zero.
+Do not assign all the table's savings to the list shader.
 
 A producer bit at every f31 visible record would be 230,869 B
 packed, or 7,387,792 B if a whole extra word per record. OR down
