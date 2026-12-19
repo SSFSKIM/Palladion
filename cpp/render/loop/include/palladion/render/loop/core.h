@@ -984,6 +984,8 @@ class Core {
   void dropClaimsKeepingAdopted(Attempt& a);  // a re-resolve: every claim but those it took over
   void wakeWaiters(Claim& c);
   void stopJob(Job& j, Failure f, const std::string& text);
+  void stopEnds(const Job& j, Attempt& a);                               // a stop's end of an attempt of its job
+  void stopEnds(const Job& j, std::uint32_t stream, std::uint32_t pos);  // ... and of a position not committed
   void failJob(Job& j, Failure f, const std::string& text) { stopJob(j, f, text); }
   void readCount();
   void liveUp(JobId);
