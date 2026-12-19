@@ -265,6 +265,25 @@ future authorized CPU comparison, in a new empty scratch directory:
   version 10 at 48–53 (all patch channels XOR 1 at 51), two-frame
   holds with motion elsewhere. This is a synthetic crossing only.
 
+The matching producer is `81efdcad7:docs/doperpowers/ledgers/2026-12-20-orbit-bundle.md`,
+using the separate `e4960e866` harness; consumer pin **280755395**.
+In the producer's `.inc`, `gather` takes the 704 bytes at
+`7680*(632+j)+5184` from Strips **before** splice or fresh render.
+This is exactly row j of `shot_strip`'s patch, including alpha.
+Require a successful, non-skipped whole producer test, not just
+preflight, and the consumer's final **PASS supplied** (not synthetic
+or the earlier full-supplier line). Keep the three files from that
+same run immutable. The consumer hashes what it reads; it cannot
+attest the producer's BLAKE3 log. For example the same wrong exterior
+byte in both raw streams can pass file parity. If the bundle moves,
+verify the destination against the original logged frame digests.
+
+Producer write, producer re-read and consumer read cost **5,972,593,152 B**
+of logical raw file traffic (three times 1,990,864,384), before any
+transport, additional identity check or MKV I/O. The producer still
+reads back complete graph outputs; 208,384 B is the handoff size,
+not measured device traffic. Neither side of this crossing has run.
+
 The probe creates five scratch MKVs. `original` is encoded from the
 old source, independently checked and closed. `full` uses only that
 seed and the new patch, including the 15+1 mapping. The patch proof
