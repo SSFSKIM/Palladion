@@ -3007,6 +3007,16 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                                            budget_, needs);
                 return failed(AllocFail::Never, TA::never());
             }
+            // A limit lowered below the pool undid this call's make (makeChunk): its exit answers the cut (never, or a
+            // Bound wait on the marks before the cut, which the cut moved: called as it registers; the model's undo),
+            // not this placement decided again, whose credit or growth order would wait on the marks after it.
+            if (DeviceImpl::Call* call = DeviceImpl::tlCall; call && call->met == DeviceImpl::Call::Met::Cut) {
+                why = "the frame pool's limit (" + std::to_string(budget_->root()->limit()) +
+                      " bytes) was lowered below what it holds before a new " + memKindName(kind) + " chunk of " +
+                      std::to_string(chunk) + " bytes was made";
+                call->budget = budget_, call->bytes = needs, call->frame = this;
+                return failed(AllocFail::Physical, {});
+            }
             // The frame's own loan as the obstacle at the pool or its credit (the model's ownLoan): the request fits
             // both with the loan not the frame's.
             BudgetImpl* const root = budget_->root();
