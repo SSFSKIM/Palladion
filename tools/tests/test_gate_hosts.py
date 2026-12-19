@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -394,6 +395,101 @@ def test_a_node_left_without_a_verdict_by_a_machine_that_restarted_is_lost(world
     n = nodes(s)[("build", "g")]
     assert n["status"] == "lost" and "restarted while the node ran" in n["reason"], r.stdout + r.stderr
     assert r.returncode == 75
+
+
+# A build cut off by a power loss: its first execution marks build/rel, leaves a file there and dies
+# with no verdict ({boot} is what the machine's boot id becomes as it does); every later one records
+# the tree as its job sees it.
+CUT_BUILD = """
+    [[job]]
+    name = "build"
+    hosts = ["g"]
+    run = 'cmake() {{ :; }}; cmake --build --preset rel; t=build/rel; if [ ! -e "$HOME/once" ]; then touch "$HOME/once"; echo bin > $t/bin; ls -a $t > "$HOME/first.txt"; {boot}; kill -9 $PPID; exit 0; fi; ls -a $t > "$PALLADION_ARTIFACTS/seen.txt"'
+"""
+
+
+def cut_build(world, tmp_path, boot):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    write(checkout, "ci/jobs.d/k0.toml", CUT_BUILD.format(boot=boot))
+    (machines / "main/boot_id").write_text("first\n")
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", extra={"PALLADION_GATE_BOOT_ID": "$HOME/boot_id"})
+    assert ".gate-building." in (machines / "main/first.txt").read_text(), "the build ran unmarked"
+    return r, s, rd
+
+
+def tree_marks(machines):
+    return sorted(p.name for p in (machines / "main/c1").glob("*/build/*/.gate-building.*"))
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["fresh", "resume"])
+def test_a_tree_a_build_was_cut_off_in_by_a_new_boot_is_built_again_from_nothing(world, tmp_path, resume):
+    """The defect: a power loss left a tree's files at their size but all zeros, and the next run's
+    build held them up to date."""
+    _, machines, _ = world
+    r, s, rd = cut_build(world, tmp_path, 'echo second > "$HOME/boot_id"')
+    assert nodes(s)[("build", "g")]["status"] == "lost", r.stdout + r.stderr
+    if resume:
+        shutil.copytree(rd, tmp_path / "resumed")
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", extra={"PALLADION_GATE_BOOT_ID": "$HOME/boot_id"},
+                   run_dir="resumed" if resume else "run2")
+    assert nodes(s)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+    assert "gate: g: removed build/rel: a build into it was under way when this machine lost power" in r.stdout
+    seen = (rd / "g/build/artifacts/seen.txt").read_text().split()
+    assert "bin" not in seen and [x for x in seen if x.startswith(".gate-building.")], seen
+    assert tree_marks(machines) == [], "a build that ended left its marker"
+
+
+def test_a_tree_a_build_was_cut_off_in_within_the_same_boot_is_kept(world, tmp_path):
+    """Killed, not powered off: its files are whole in the page cache, so the tree stays, and the next
+    build's flush takes the dead node's marker away with its own."""
+    _, machines, _ = world
+    r, s, _ = cut_build(world, tmp_path, ":")
+    assert nodes(s)[("build", "g")]["status"] == "fail", r.stdout + r.stderr
+    assert len(tree_marks(machines)) == 1
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", extra={"PALLADION_GATE_BOOT_ID": "$HOME/boot_id"},
+                   run_dir="run2")
+    assert nodes(s)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+    assert "removed build/" not in r.stdout
+    assert "bin" in (rd / "g/build/artifacts/seen.txt").read_text().split()
+    assert tree_marks(machines) == []
+
+
+def test_build_trees_marks_only_what_a_node_builds_and_clears_any_tree_of_another_boot(tmp_path, monkeypatch):
+    g = gate_lib()
+    lines = {j["name"]: j["run"] for f in sorted((REPO / "ci/jobs.d").glob("*.toml"))
+             for j in tomllib.loads(f.read_text()).get("job", [])}
+    assert g.BuildTrees(tmp_path, [lines["build"]]).presets == ["release"]
+    assert g.BuildTrees(tmp_path, [lines["build-sanitize"]]).presets == ["sanitize"]
+    assert g.BuildTrees(tmp_path, [lines["unit"], lines["unit-sanitize"]]).presets == []  # ctest only reads
+    assert g.BuildTrees(tmp_path, ["cmake --build --preset ../x; xcmake --preset=y; cmake --preset='z'"]).presets == ["z"]
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    boot = tmp_path / "boot_id"
+    monkeypatch.setattr(g, "BOOT_ID", str(boot))
+    root = tmp_path / "co"
+    for t in ("rel", "other", "kept", "garbled"):
+        (root / "build" / t).mkdir(parents=True)
+        (root / "build" / t / "obj").write_text("x")
+    boot.write_text("old\n")
+    (root / "build/other/.gate-building.1").write_text("old 1 -\n")
+    (root / "build/garbled/.gate-building.2").write_bytes(b"\0" * 9)  # a marker the power loss zeroed
+    boot.write_text("new\n")
+    (root / "build/kept/.gate-building.3").write_text(f"new {os.getpid()} {g.BuildTrees.start_of(os.getpid())}\n")
+    trees = g.BuildTrees(root, ["cmake --build --preset rel"])
+    said = trees.enter()
+    assert sorted(p.name for p in (root / "build").iterdir() if not p.name.startswith(".")) == ["kept", "rel"]
+    assert len(said) == 2 and "removed build/garbled" in said[0] and "removed build/other" in said[1]
+    assert (root / "build/rel/obj").exists()  # a tree no other boot marked stays whole
+    assert (root / f"build/rel/.gate-building.{os.getpid()}").read_text().split()[0] == "new"
+    logged = []
+    trees.leave(logged.append)
+    assert not (root / f"build/rel/.gate-building.{os.getpid()}").exists() and "flushed build/rel" in logged[0]
+    assert (root / "build/kept/.gate-building.3").exists()  # a live node's (this one stands for it)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")  # the hosted runner: nothing written, nothing flushed
+    hosted = g.BuildTrees(root, ["cmake --build --preset rel"])
+    assert hosted.enter() == [] and not list((root / "build/rel").glob(".gate-building.*"))
+    hosted.leave(logged.append)
+    assert len(logged) == 1
 
 
 def test_a_standby_may_be_named_and_its_runs_post_the_roles_status(world, monkeypatch, capsys):

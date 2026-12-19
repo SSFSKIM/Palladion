@@ -1103,12 +1103,158 @@ def shard_env(n: Node) -> dict[str, str]:
     return {"PALLADION_GATE_SHARD": str(n.shard[0]), "PALLADION_GATE_SHARDS": str(n.shard[1])} if n.shard else {}
 
 
+# ------------------------------------------------------------------ build trees across a power loss
+
+TREE_MARK = ".gate-building."  # build/<preset>/.gate-building.<pid>: "<boot> <pid> <its start>"
+TREES_LOCK = ".gate-trees.lock"  # in build/: one node at a time clears or marks the checkout's trees
+# A line that configures or builds by preset writes build/<preset> (every preset's binaryDir is
+# build/${presetName}, and each build preset is named as its configure preset: CMakePresets.json).
+BUILDS_RE = re.compile(r"(?<![\w./-])cmake\s+(?:--build\s+)?--preset(?:\s+|=)['\"]?([A-Za-z0-9_][A-Za-z0-9_.-]*)")
+
+
+def boot_id() -> str:
+    """This machine's boot, as its kernel names it ("" when it cannot be read): Linux's boot id
+    (BOOT_ID, which a test points at its fake machine's file), else macOS's boot session uuid."""
+    try:
+        return Path(os.path.expandvars(BOOT_ID)).read_text().strip()
+    except OSError:
+        pass
+    if sys.platform == "darwin":
+        r = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    return ""
+
+
+def flush_filesystem(path: Path) -> None:
+    """Write what the page cache holds for `path`'s filesystem to its disk: syncfs(2) on Linux;
+    elsewhere sync(2), which on Darwin may return before the writes finish (best effort)."""
+    if not sys.platform.startswith("linux"):
+        os.sync()
+        return
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        if libc.syncfs(fd) != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, f"syncfs: {os.strerror(err)}")
+    finally:
+        os.close(fd)
+
+
+class BuildTrees:
+    """A node's build trees across a power loss. A build the machine lost power under can leave files
+    of their full size and a valid mtime whose bytes never reached the disk (delayed allocation: all
+    zeros), and ninja holds them up to date, so no later build replaces them. So while a node builds
+    into build/<preset> (BUILDS_RE over its lines), a marker there names this boot, written to the disk
+    before its jobs start; the node flushes the filesystem before it takes the marker away, whatever its
+    jobs did. Before any node's jobs start, a tree of its checkout holding a marker of another boot (or
+    one that cannot be read) is removed whole, so a fresh run and a resumed one alike build it from
+    nothing. A marker of this boot whose node has ended (killed, say) leaves its tree in place: its files
+    are whole in the page cache, and the next node to leave flushes them and takes that marker away. Not
+    on the hosted runner, whose trees never outlive its job."""
+
+    def __init__(self, root: Path, runs: list[str]):
+        self.build = root / "build"
+        self.presets = sorted({p for r in runs for p in BUILDS_RE.findall(r)})
+        self.marks: list[Path] = []
+        self.boot = ""
+
+    @contextlib.contextmanager
+    def locked(self):
+        with open(self.build / TREES_LOCK, "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+    def trees(self) -> list[Path]:
+        return sorted(t for t in self.build.iterdir()
+                      if not t.name.startswith(".") and t.is_dir() and not t.is_symlink())
+
+    @staticmethod
+    def marked(tree: Path) -> list[tuple[Path, list[str]]]:
+        """The tree's markers, each with its fields ([] when unreadable)."""
+        out = []
+        for m in tree.glob(f"{TREE_MARK}*"):
+            try:
+                out.append((m, m.read_text().split()))
+            except OSError:
+                out.append((m, []))
+        return out
+
+    @staticmethod
+    def start_of(pid: int) -> str:
+        return started_at(pid).replace(" ", "_") or "-"  # one field (macOS's is a date)
+
+    def names(self) -> str:
+        return ", ".join(f"build/{p}" for p in self.presets)
+
+    def enter(self) -> list[str]:
+        """Clear the checkout's trees another boot's build was cut off in, and mark this node's;
+        what it removed, one line each."""
+        if os.environ.get("GITHUB_ACTIONS") == "true" or not (self.presets or self.build.is_dir()):
+            return []
+        self.boot = boot_id()
+        if not self.boot:
+            return []
+        said = []
+        self.build.mkdir(exist_ok=True)
+        with self.locked():
+            for tree in self.trees():
+                other = next((f for _, f in self.marked(tree) if len(f) != 3 or f[0] != self.boot), None)
+                if other is not None:
+                    shutil.rmtree(tree)
+                    which = f"a marker of boot {other[0][:8]}" if len(other) == 3 else "a marker that cannot be read"
+                    said.append(f"removed build/{tree.name}: a build into it was under way when this machine lost "
+                                f"power ({which}), so none of its files is trusted; it is built again from nothing")
+            pid = os.getpid()
+            line = f"{self.boot} {pid} {self.start_of(pid)}\n".encode()
+            for p in self.presets:
+                tree = self.build / p
+                tree.mkdir(exist_ok=True)
+                m = tree / f"{TREE_MARK}{pid}"
+                fd = os.open(m, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+                try:
+                    os.write(fd, line)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                self.marks.append(m)
+                for x in (tree, self.build):  # its name too, and a new tree's own
+                    fd = os.open(x, os.O_RDONLY)
+                    try:
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
+        return said
+
+    def leave(self, log) -> None:
+        """Flush the filesystem, then take away this node's markers and those of this boot's ended
+        nodes (the flush wrote their files too). One that cannot be is left: after a new boot its tree
+        is built again, which costs time and never trusts a file."""
+        if not self.marks:
+            return
+        t0 = time.monotonic()
+        try:
+            flush_filesystem(self.build)
+            with self.locked():
+                for m in self.marks:
+                    m.unlink(missing_ok=True)
+                for tree in self.trees():
+                    for m, f in self.marked(tree):
+                        if len(f) == 3 and f[0] == self.boot and not (f[1].isdigit() and self.start_of(int(f[1])) == f[2]):
+                            m.unlink(missing_ok=True)
+        except OSError as err:
+            log(f"=== could not flush and unmark {self.names()}: {err}; after a new boot they are built again\n")
+            return
+        log(f"=== flushed {self.names()} to disk and unmarked in {time.monotonic() - t0:.1f} s\n")
+
+
 def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
                  run_id: str, extra: dict | None = None, job_record: Path | None = None,
-                 inputs: Path | None = None) -> tuple[str, str]:
+                 inputs: Path | None = None, say=None) -> tuple[str, str]:
     """Run the node's entries on this machine, then measure its artifacts; return
     (status, reason). Artifacts over the cap fail the node, whatever its job did."""
-    status, reason = run_entries(root, job, host, entries, d, log, run_id, extra, job_record, inputs)
+    status, reason = run_entries(root, job, host, entries, d, log, run_id, extra, job_record, inputs, say)
     size = artifacts_bytes(d / "artifacts")
     log(f"\n{ARTIFACTS}{size}\n")  # on a line of its own, whatever the job's last output was
     if why := over_cap(size):
@@ -1126,10 +1272,12 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
 
 def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
                 run_id: str, extra: dict | None = None, job_record: Path | None = None,
-                inputs: Path | None = None) -> tuple[str, str]:
+                inputs: Path | None = None, say=None) -> tuple[str, str]:
     """Run the entries one by one, each in a process group of its own; with `job_record` (a detached
     node's), each group and its leader's start are written there while it runs (end_job). Its jobs
-    read their inputs from `inputs` (default: the node directory's `inputs`)."""
+    read their inputs from `inputs` (default: the node directory's `inputs`). Its build trees are
+    guarded across a power loss (BuildTrees); what that says goes to `say` (default: a notice in
+    the log)."""
     art = d / "artifacts"
     shutil.rmtree(art, ignore_errors=True)  # this execution's alone: what an earlier one made never stands in
     shutil.rmtree(d / OVER_CAP, ignore_errors=True)
@@ -1171,6 +1319,20 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
         except gate_blobs.BlobError as err:
             log(f"=== {err}\n")
             return "fail", str(err)
+    trees = BuildTrees(root, [e.run for e in entries])
+    try:
+        for s in trees.enter():
+            (say or (lambda s: log(f"{NOTICE}{s}\n")))(s)
+    except OSError as err:
+        return "fail", f"could not clear or mark its build trees: {err}"
+    try:
+        return run_each(root, job, host, entries, log, env, blob_dirs, job_record)
+    finally:
+        trees.leave(log)
+
+
+def run_each(root: Path, job: str, host: str, entries: list[Entry], log, env: dict, blob_dirs: dict[int, Path],
+             job_record: Path | None) -> tuple[str, str]:
     for i, e in enumerate(entries):
         env.pop("PALLADION_GATE_BLOBS", None)
         if i in blob_dirs:
@@ -2280,7 +2442,7 @@ class Machine:
                     return "fail", held["refused"]
                 t0 = time.time()
                 try:
-                    return execute_here(root, node.job, node.host, node.entries, d, log, run_id, extra)
+                    return execute_here(root, node.job, node.host, node.entries, d, log, run_id, extra, say=say)
                 finally:
                     node.run_s = time.time() - t0
         wanted = self.blobs_wanted(node)
