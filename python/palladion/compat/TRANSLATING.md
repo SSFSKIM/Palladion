@@ -83,6 +83,36 @@ s.play(FadeOut(c, run_time=0))  # for s.remove(c)
 s.to_wire()
 ```
 
+## Transform and ReplacementTransform
+
+Both are Manim's, with Manim's point correspondence; they differ in which object later
+lines name.
+
+- `Transform(a, b)` morphs what `a` shows into `b`'s shape and keeps `a` as its handle: a
+  later play of `a` (a move, a fade, an `Indicate`, another `Transform`) acts on that
+  drawing. `b` is never shown by it, and stays an object of its own that nothing done to
+  `a` edits. Use it for a display that persists, such as a counter updated in a loop.
+- `ReplacementTransform(a, b)` puts `b` in `a`'s place: later lines name `b`, and a play of
+  `a` after it moves nothing visible.
+
+`b` holds still while either plays: Manim copies it when the play begins, so a target that
+anything moves or changes during the play is refused, naming it.
+
+```python
+from palladion import *
+
+s = Scene()
+a, b = Square(), Circle().shift(2 * RIGHT)
+s.play(Create(a))
+s.play(Transform(a, b))  # a now shows b's shape; b is not on screen
+s.play(a.animate.shift(UP))  # moves what a shows
+s.play(FadeIn(b))  # b where it was written: the plays of a never edited it
+c = Triangle().shift(2 * LEFT)
+s.play(ReplacementTransform(b, c))  # c takes b's place
+s.play(c.animate.shift(DOWN))  # later lines name c
+s.to_wire()
+```
+
 ## The frame clock
 
 Use the default clock (`"exact"`). The same solver places plays and waits as an explicit

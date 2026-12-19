@@ -2406,7 +2406,7 @@ def _exported_fixtures(a, b, line, arrow):
         "FadeTransformPieces": P.FadeTransformPieces(a, b), "TransformFromCopy": P.TransformFromCopy(b, a),
         "ClockwiseTransform": P.ClockwiseTransform(a, b), "CounterclockwiseTransform": P.CounterclockwiseTransform(a, b),
         "TransformMatchingShapes": P.TransformMatchingShapes(a, b),
-        "ReplacementTransform": P.ReplacementTransform(a, b),
+        "Transform": P.Transform(a, b), "ReplacementTransform": P.ReplacementTransform(a, b),
         "Wait": TL.Wait(1.0), "Hold": TL.Hold(),
         "SmoothedVectorizedHomotopy": P.SmoothedVectorizedHomotopy(lambda x, y, z, t: (x, y, z), a),
         "AnimationGroup": P.AnimationGroup(P.Rotate(a)),
@@ -2455,6 +2455,7 @@ _RECEIVERS = {
     "Add": ("a", "b"),  # puts both on
     "GrowArrow": ("arrow",),
     "TransformFromCopy": ("a", "own"),  # made as (b, a): the release's Transform(a, b.copy()) backwards
+    "Transform": ("a", "own"),  # a stands for the morph nodes it makes; b is read and never shown
     "ReplacementTransform": ("a", "b", "own"),  # writes a, then puts b on in its place
     "ClockwiseTransform": ("a", "b", "own"),  # the release's Transform(a, b) copies b; this build puts b on
     "CounterclockwiseTransform": ("a", "b", "own"),

@@ -2087,41 +2087,41 @@ text = "builds"
 
 
 [Transform]
-arrow = {refused = "MANIM_IDIOM"}
+arrow = "builds"
 
-axes = {refused = "MANIM_IDIOM"}
+axes = "builds"
 
-brace = {refused = "MANIM_IDIOM"}
+brace = "builds"
 
-dashed = {refused = "MANIM_IDIOM"}
+dashed = "builds"
 
-equation = {refused = "MANIM_IDIOM"}
+equation = "builds"
 
-"flex layout" = {refused = "MANIM_IDIOM"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
-graph = {refused = "MANIM_IDIOM"}
+graph = "builds"
 
-"grid layout" = {refused = "MANIM_IDIOM"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
-group = {refused = "MANIM_IDIOM"}
+group = "builds"
 
-"group with text" = {refused = "MANIM_IDIOM"}
+"group with text" = "builds"
 
-letter = {refused = "MANIM_IDIOM"}
+letter = {gap = "V5", why = "a persistent morph of a letter drawn inside its text, an owner with a node of its own", saw = "NotImplementedError"}
 
-number = {refused = "MANIM_IDIOM"}
+number = "builds"
 
-part = {refused = "MANIM_IDIOM"}
+part = {gap = "V5", why = "a persistent morph of a part drawn inside its equation, an owner with a node of its own", saw = "NotImplementedError"}
 
-shape = {refused = "MANIM_IDIOM"}
+shape = "builds"
 
-surface = {refused = "MANIM_IDIOM"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
-table = {refused = "MANIM_IDIOM"}
+table = "builds"
 
-text = {refused = "MANIM_IDIOM"}
+text = "builds"
 
-"world group" = {refused = "MANIM_IDIOM"}
+"world group" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "NotImplementedError"}
 
 
 [TransformFromCopy]
