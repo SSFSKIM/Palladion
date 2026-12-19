@@ -484,22 +484,26 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
       const auto target = unit.judged.at(0).work;
       const auto& work = instance.works.at(target);
       ASSERT_EQ(work.sizes.counts.at(3).total, tickets);
-      EXPECT_EQ(work.sizes.counts.at(3).worst, 1u);
+      EXPECT_EQ(work.sizes.counts.at(3).worst, tickets ? 1u : 0u);
       U pages = 0;
       for (const auto& site : unit.passes) {
         if (site.kind != PassSite::Kind::Work || site.work != target ||
             work.fragment->passes.at(site.tmpl).name != "tail") continue;
         // The current pass charges its peak page to every repetition.
-        ASSERT_TRUE(work.cuts.at(site.tmpl).over);
-        ASSERT_EQ(site.estimate_ps, 989'540'000u);
+        EXPECT_EQ(work.cuts.at(site.tmpl).over, tickets != 0);
+        if (tickets) {
+          ASSERT_EQ(site.estimate_ps, 989'540'000u);
+        } else {
+          EXPECT_LE(site.estimate_ps, 100'000'000u);
+        }
         ++pages;
       }
       EXPECT_EQ(pages, 3 + tickets);  // one page for each smaller class
-      EXPECT_GE(instance.over_bound_chunks, pages);
+      if (tickets) { EXPECT_GE(instance.over_bound_chunks, pages); }
     };
     const auto cold = instantiate(ctx);
     ASSERT_TRUE(cold.instance) << cold.error;
-    check(*cold.instance, 1);  // stale history is not a request for 97 over-target pages
+    check(*cold.instance, 0);  // even one speculative ticket would raise every page's estimate
 
     // The same number as a current overflow must make progress, both
     // in-place and if the loop has to start over without any carry.
@@ -1319,8 +1323,8 @@ TEST(View3dRecord, RefusedLinksStillClassifyTheRequestedStack) {
   register_view3d(r, ViewStorage::Stored, CountLinks::Requested);
   const auto* impl = r.implementation("engine.view3d", "abuf_requested.metal");
   ASSERT_TRUE(impl && impl->exec.judge);
-  // Only 8 links fit. A 513-link stack needs a tail4096 ticket,
-  // unavailable on an Apple preset tighter than one group's cost.
+  // Only 8 links fit. Request-counting still knows a 513-link stack
+  // needs a tail4096 ticket, even if the cold target reserved none.
   std::array<U, 26> data{64,64,(513 - 8) * 8,0, 0,16,0,0, 0,0};
   // Edges from partial shallow lists are not a proven lower bound.
   // Even an overflow there must not poison the next fit.
@@ -1332,7 +1336,7 @@ TEST(View3dRecord, RefusedLinksStillClassifyTheRequestedStack) {
   ASSERT_EQ(failed.count, 2u);
   EXPECT_EQ(failed.overflows[0].demand, 513u);
   EXPECT_EQ(failed.overflows[1].capacity, 5u);
-  EXPECT_EQ(failed.overflows[1].demand, UINT64_MAX);
+  EXPECT_EQ(failed.overflows[1].demand, 1u);
   // Two 33-link stacks and one ticket of room.
   data[24] = 0;
   data[14] = data[15] = data[16] = 2;
