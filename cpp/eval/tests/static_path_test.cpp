@@ -1798,5 +1798,95 @@ TEST(StaticPath, ConcurrentSnapshotsNeverShareAFrameSteps) {
   EXPECT_EQ(free_count(), 2u);  // at most one a caller at once: the two already kept serve them
 }
 
+// (C12 N1, after #506) The memory a frame reuses from earlier ones (the evaluator's kept
+// snapshot builder, and the later steps' node storage, which holds an earlier frame's nodes
+// until a frame's own are copied in) never shows in a frame: frames taken out of order and
+// again on one evaluator, a frame of fewer moving nodes and fewer draws right after one of
+// more, are each the bytes a fresh evaluator gives for that frame. Every node differs from the
+// others in what its varying steps do not write (its shape and paint), so a node left from an
+// earlier frame in a later step's storage would show.
+TEST(StaticPath, FramesOnReusedMemoryAreAFreshEvaluatorsInAnyOrder) {
+  using V = S::PathVerb;
+  Package s;
+  Spans span{s, {}};
+  int shape = 0;
+  // A quadrilateral of its own and a paint of its own, per path.
+  const auto own_path = [&](std::uint32_t parent) {
+    const double k = 0.25 * ++shape;
+    const auto p = s.path(parent, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                            {-1, -1, 1 + k, -1, 1, 1 + k, -1 - k, 1}));
+    s.base(p, P::FillColor, constant({0.07 * shape, 1 - 0.05 * shape, 0.5}));
+    s.base(p, P::FillOpacity, constant({0.5 + 0.03 * shape}));
+    s.base(p, P::StrokeWidth, constant({0.01 * shape}));
+    return p;
+  };
+  // Frames 2-10: eight paths under a group move, each its own way (many nodes a later step owns).
+  const auto many = s.group();
+  for (int k = 0; k < 8; ++k)
+    s.tween(own_path(many), P::Translation, span(2, 8), constant({0, double(k), 0}),
+            constant({double(k + 1), double(k) * 0.5, 0}));
+  // Frames 4-12: a curve revealed by a tracker (a later step's own geometry, which changes each step).
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({0, 0}));
+  s.tween(r, P::Value, span(4, 8), from_current(), constant({1, 0}));
+  const E t = s.b.param(0);
+  const E reach = read(s, r, C::Property, 0, P::Value);
+  const auto plot = s.curve(0, t * reach * 2.0, sin(t * reach * 6.0), 0, 1);
+  s.base(plot, P::StrokeWidth, constant({0.04}));
+  s.base(plot, P::StrokeOpacity, constant({1}));
+  // Frames 12-16: three paths fade out (fewer draws from there on).
+  for (int k = 0; k < 3; ++k) {
+    const auto p = own_path(0);
+    s.base(p, P::Translation, constant({-2, double(k), 0}));
+    s.tween(p, P::Opacity, span(12, 4), constant({1}), constant({0}));
+  }
+  // Frames 18-22: two paths move (few nodes a later step owns); held after.
+  for (int k = 0; k < 2; ++k)
+    s.tween(own_path(0), P::Translation, span(18, 4), constant({0, double(k), 0}), constant({1, -3, 0}));
+  span.finish(26);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto reused = evaluator(*built);
+  ASSERT_TRUE(reused);
+  const auto fresh = [&](std::int64_t f, std::uint32_t steps) {
+    auto e = evaluator(*built);
+    EXPECT_TRUE(e);
+    return e ? snapshot_of(*e, f, steps) : std::vector<std::uint8_t>{};
+  };
+  const auto draws = [](const std::vector<std::uint8_t>& b) {
+    std::size_t n = 0;
+    for (const auto* st : *root(b).overlay()->steps()) n += st->draws()->size();
+    return n;
+  };
+  // The sequence crosses every span from every other, at 8, 1 and 2 steps, and takes frames again.
+  const std::vector<std::pair<std::int64_t, std::uint32_t>> order{
+      {6, 8},  {20, 8}, {6, 8},  {24, 8}, {14, 8}, {8, 8}, {17, 8}, {3, 1},  {9, 8},  {20, 2},
+      {0, 8},  {11, 8}, {19, 8}, {5, 2},  {25, 8}, {6, 8}, {13, 8}, {7, 1},  {20, 8}, {10, 8}};
+  bool fewer_after_more = false;
+  std::size_t last_draws = 0;
+  std::uint32_t last_steps = 0;
+  for (const auto& [f, steps] : order) {
+    const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(steps) + " steps";
+    const std::vector<std::uint8_t> want = fresh(f, steps);
+    ASSERT_FALSE(want.empty()) << at;
+    EXPECT_EQ(snapshot_of(*reused, f, steps), want) << at;
+    const std::size_t n = draws(want);
+    fewer_after_more = fewer_after_more || (steps == 8 && last_steps == 8 && n < last_draws);
+    last_draws = n;
+    last_steps = steps;
+  }
+  EXPECT_TRUE(fewer_after_more);
+  // The memory was kept: one builder and one FrameSteps at rest, as snapshots ran one at a time.
+  const SceneEvaluator::Impl& impl = impl_of(*reused);
+  {
+    const std::lock_guard lock(impl.builder_scratch.mutex);
+    EXPECT_EQ(impl.builder_scratch.free.size(), 1u);
+  }
+  {
+    const std::lock_guard lock(impl.step_scratch.mutex);
+    EXPECT_EQ(impl.step_scratch.free.size(), 1u);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test
