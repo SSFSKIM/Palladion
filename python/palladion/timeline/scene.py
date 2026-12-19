@@ -31,10 +31,14 @@ from palladion.core import Scene as CoreScene
 from palladion.core.invocation import scene_script
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import stepping as _stepping
 from palladion.theme.colors import color
 from palladion.theme.default import current_theme
 
-from .animation import Item
+from .animation import Item, _guard_score
+
+_IN_CALL = False
+_stepping.register(globals())
 
 
 # The scenes this process made, for the exit hook `import palladion` installs: weak references,
@@ -210,6 +214,7 @@ class Scene:
 
     @timeline.setter
     def timeline(self, item) -> None:
+        _guard_score("Scene.timeline")
         if item is not None and not isinstance(item, Item):
             raise TypeError(f"scene.timeline is a Sequential, Parallel or animation, not {type(item).__name__}")
         if self._plays:
@@ -235,6 +240,7 @@ class Scene:
         A scene plays or sets `timeline`, never both (PLAY_AND_TIMELINE). An edit to
         an object already in the timeline is refused (BASE_EDIT_AFTER_TIMELINE),
         naming the zero-length play of the same edit."""
+        _guard_score("Scene.play")  # before overriding even the first argument's length or rate
         from palladion.mobject.handle import Mobject
 
         from .animation import Animation, Parallel, Sequential, _length
@@ -276,6 +282,7 @@ class Scene:
         """Append a `Wait` to the same timeline as `play`.
         A `stop_condition` is Python asked each frame, which a package does not run: refused,
         naming its form."""
+        _guard_score("Scene.wait")
         from palladion.compat import idioms as _idioms
 
         from .animation import Wait
@@ -509,6 +516,8 @@ class Scene:
         frame, where Manim's takes effect at the line. Not the SDK's own (`plain_reads.Off`)."""
         from palladion.mobject import plain_reads
 
+        if _IN_CALL and (call := _stepping.CALL.get()) is not None:
+            call.refuse_scene_edit(method, mobjects)
         if not self._plays or plain_reads._OFF:
             return
         first = self._plays[0]._play_site
@@ -673,6 +682,7 @@ class Scene:
     def _unique(self, asset_id: str) -> None:
         """Asset ids are unique across every kind of request in a scene: a second one is C6's
         MANIFEST_INVALID, raised at the author's line (the runner's diagnostic exit)."""
+        _guard_score("the scene's asset declarations")
         if any(d.asset_id == asset_id for d in self._declared):
             from palladion.generation.generation import RequestRefused
 

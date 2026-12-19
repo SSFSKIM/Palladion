@@ -126,6 +126,11 @@ severity = "error"
 summary = "A scene with Python stepped bakes was compiled to a package in one process. A bake runs the author's step functions on the author's own objects, so the package is built by a second, fresh run of the script that reads no Python state the bake touched, and one process cannot do both."
 fix = "No form builds in one process: a scene with a Python stepped bake builds only from two runs of the script, the first recording the bake's samples and the second reading them."
 
+[BAKE_EDITS_TIMELINE]
+severity = "error"
+summary = "A Python bake step or Do tried to edit the scene or its timeline after the build had already scheduled it."
+fix = "Author the change on the timeline before the bake runs. In the callback, change only the bake's state or outputs."
+
 [BAKE_EDITS_UPDATERS]
 severity = "error"
 summary = "A Python stepped bake's step called add_updater, remove_updater, clear_updaters, suspend_updating or resume_updating while it stepped. The message names the updater, its line, the method and the object."

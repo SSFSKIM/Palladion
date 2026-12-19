@@ -17,12 +17,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import AddUpdater, Dot, FadeIn, Indicate, ValueTracker, VGroup
+from palladion import Add, AddUpdater, AnimationGroup, Dot, FadeIn, Indicate, ValueTracker, VGroup
 from palladion.animation import bake, running, updaters
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
 from palladion.expr import time
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.rate import linear, smooth
 from palladion.theme import constants as C
 from palladion.timeline import Scene, Sequential, Wait
 
@@ -995,6 +996,123 @@ def test_a_do_in_a_scene_without_updaters_is_refused_and_its_remedy_builds(pld_i
         s.to_wire()
     st.v = 1  # the remedy: the scene's state before the timeline
     scene(dot("d"), timeline=Sequential(Wait(0.2), Wait(0.2))).to_wire()
+
+
+@pytest.mark.filterwarnings("ignore:BASE_EDIT_AFTER_ITEM")  # intentional probe after constructing Add
+def test_caught_do_insertion_cannot_publish_samples_or_change_the_next_build(pld_ir, tmp_path):
+    """A prebuilt Add needs no constructor. Silently appending it after indexing used to
+    return samples for a different timeline. Even a bound method saved before recording
+    must refuse before taking the Add's handle or changing the children."""
+    d, extra = dot("d"), dot("extra")
+    d.add_updater(_runner(SimpleNamespace(v=1.0)))
+    delayed = Add(extra)
+    caught = []
+    attempt = True
+
+    def insert():
+        if attempt:
+            try:
+                append(delayed)
+            except DiagnosticError as e:
+                caught.append(e)
+
+    before, action, after = Wait(0.2), Do(insert), Wait(0.2)
+    root = Sequential(before, action, after)
+    append = root.add
+    s = scene(d, timeline=root)
+    with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE") as err:
+        bake.record(s)
+    assert caught == [err.value] and "Do(insert)" in str(err.value)
+    assert root.items == [before, action, after]
+    with pytest.raises(DiagnosticError, match="BAKE_NEEDS_RUNNER"):
+        s.to_wire()
+
+    # The refused insertion never took the handle. Author it now and rebuild this very scene.
+    attempt = False
+    extra.shift(C.RIGHT)
+    append(delayed, Wait(0.1))
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [ev.visible("extra", k) for k in range(6)] == [False] * 4 + [True, True]
+    assert [x(ev, "d", k) for k in range(6)] == pytest.approx([0, .1, .2, .3, .4, .5])
+
+
+@pytest.mark.parametrize("method", ["play", "wait"])
+def test_step_cannot_extend_script_or_rewrite_play_arguments(pld_ir, method):
+    s = Scene(fps=FPS)
+    append = getattr(s, method)
+    delayed = Add(dot("extra"))
+    rate = delayed.rate_func
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        if dt:
+            if method == "play":
+                append(delayed, run_time=2, rate_func=linear)
+            else:
+                append(1)
+
+    d = dot("d")
+    d.add_updater(step)
+    s.add(d)
+    s.wait(0.2)
+    s.play(Do(lambda: None))
+    s.wait(0.2)
+    items = list(s.timeline.items)
+    with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE") as err:
+        bake.record(s)
+    assert "step" in str(err.value) and f"Scene.{method}" in str(err.value)
+    assert delayed.run_time == 0 and delayed.rate_func is rate
+    assert s.timeline.items == items
+
+
+@pytest.mark.parametrize("edit", [
+    lambda s, a: setattr(s, "timeline", a),
+    lambda s, a: s.timeline.items.insert(1, a),
+    lambda s, a: s.timeline.items[0].until(3),
+    lambda s, a: s.timeline.items[0].at(1),
+    lambda s, a: a.set_rate_func(smooth),
+    lambda s, a: setattr(a, "length", ("fixed", 4)),
+    lambda s, a: a.animations.clear(),
+    lambda s, a: s.clear(),
+    lambda s, a: s.narrate("late", "Too late"),
+], ids=["root", "insert", "until", "at", "rate", "length", "members", "scene-list", "narration"])
+def test_do_cannot_edit_the_score_through_an_existing_object(pld_ir, edit):
+    d = dot("d")
+    d.add_updater(_runner(SimpleNamespace(v=1.0)))
+    a = AnimationGroup(Wait(0.1))
+    before, after = Wait(0.2), Wait(0.2)
+    action = Do(lambda: edit(s, a))
+    root = Sequential(before, action, after)
+    s = scene(d, timeline=root)
+    with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE"):
+        bake.record(s)
+    assert s.timeline is root and root.items == [before, action, after]
+    assert a.run_time == 0.1 and len(a.animations) == 1 and a.rate_func is linear
+    assert s.requests == []
+
+
+def test_a_saved_scene_add_is_still_a_scene_edit_in_a_do(pld_ir):
+    d, extra = dot("d"), dot("extra")
+    d.add_updater(_runner(SimpleNamespace(v=1.0)))
+    s = Scene(fps=FPS)
+    s.add(d)
+    s.timeline = Sequential(Wait(0.2), Do(s.add, extra), Wait(0.2))
+    with pytest.raises(DiagnosticError, match="BAKE_MAKES_MOBJECT"):
+        bake.record(s)
+
+
+def test_a_do_cannot_change_defaults_for_the_next_build(pld_ir):
+    d = dot("d")
+    d.add_updater(_runner(SimpleNamespace(v=1.0)))
+    change = Do(Wait.set_default, run_time=7)
+    s = scene(d, timeline=Sequential(Wait(0.2), change, Wait(0.2)))
+    try:
+        with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE"):
+            bake.record(s)
+        assert Wait().run_time == 1
+    finally:
+        Wait.set_default()
 
 
 def test_a_do_that_makes_a_timeline_item_is_refused_and_the_item_on_the_timeline_builds(pld_ir):

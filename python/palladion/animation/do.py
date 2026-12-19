@@ -10,8 +10,9 @@ to Python state a bake reads: a scene that holds one and an updater is a bake sc
 calls Manim makes before the body and those after, with reads of a handle served as a step's.
 
 Refused: a `Do` in a scene with no updater (it changes nothing any updater reads); inside
-`fn`, an edit of a handle's base (`BASE_EDIT_AFTER_TIMELINE`); and making or removing a
-mobject (`BAKE_MAKES_MOBJECT`)."""
+`fn`, an edit of a handle's base (`BASE_EDIT_AFTER_TIMELINE`), making or removing a
+mobject (`BAKE_MAKES_MOBJECT`), or editing the scheduled timeline (`BAKE_EDITS_TIMELINE`).
+Even a prebuilt animation must be placed before the bake runs."""
 
 from __future__ import annotations
 
