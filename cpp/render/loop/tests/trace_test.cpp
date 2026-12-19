@@ -1170,7 +1170,13 @@ HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chro
                     int(ar.cold));
   });
   summary(r, name);
-  if (!out.ended) r.engine->cancel(81);
+  if (!out.ended) {
+    // The layer keeps a held free until its serial is delivered, which for a holder past the loop never comes (lifting
+    // the device's hold does not answer it), so the Rig's settle would wait its full bound: the engine goes here, its
+    // inbox closed to the waiter's late answer (Engine::~Engine).
+    r.engine->cancel(81);
+    r.engine.reset();
+  }
   return out;
 }
 
