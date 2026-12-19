@@ -420,15 +420,18 @@ fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
 pub enum Schedule {
     /// In parallel on the typesetting pool (`pld-typeset-*` threads, `STACK_BYTES` each).
     Pooled,
-    /// One after another on the calling thread, on its stack; no pool is built.
+    /// One after another on one thread made for the batch and joined before the call
+    /// returns (`sequential`); no thread is shared with another batch.
     Sequential,
 }
 
 /// The schedule `typeset_batch` uses: the pool, except in a build with the `sequential`
 /// feature, which only the thread-sanitize preset turns on. The crate is not built with
 /// ThreadSanitizer, so it cannot see the pool hand a request's memory back to the caller
-/// (rayon's latches are atomics in code it does not instrument). Every allocation a pool
-/// thread made and the caller later touched or freed would read as a race.
+/// (rayon's latches are atomics and futexes in code it does not instrument). Every
+/// allocation a pool thread made and the caller later touched or freed would read as a
+/// race. It does see a thread's start and join (pthread_create and pthread_join), the only
+/// hand-offs the sequential schedule makes.
 pub const SCHEDULE: Schedule = if cfg!(feature = "sequential") { Schedule::Sequential } else { Schedule::Pooled };
 
 /// Typeset a batch. Requests run in parallel (`SCHEDULE`); the results, and the outline
@@ -452,12 +455,42 @@ fn batch(requests: &[Request], schedule: Schedule) -> Batch {
     };
     let partials: Vec<Result<Partial, TsError>> = match schedule {
         Schedule::Pooled => pool().install(|| requests.par_iter().map(one).collect()),
-        Schedule::Sequential => requests.iter().map(one).collect(),
+        Schedule::Sequential => sequential(requests, one),
     };
     // Keep memoized layout from recent batches only, so a long-lived daemon's memory
     // stays bounded.
     phases::timed(phases::Phase::Evict, || comemo::evict(10));
     assemble(partials)
+}
+
+/// The sequential schedule. The batch runs on a thread of its own, which has the pool's
+/// stack (a caller's thread may have far less, and the recursion is deep) and is joined
+/// before this returns. Typst lays out a document's pages with rayon (`Engine::parallelize`),
+/// which outside a pool would start rayon's global pool and could hand it work; so the
+/// thread first makes itself the only worker of a pool of one, which spawns nothing and
+/// runs that nested work in place. Rayon never releases a thread it takes over, so each
+/// batch leaks that worker's record (a few kilobytes): acceptable in the one build that
+/// uses this schedule.
+fn sequential<F>(requests: &[Request], one: F) -> Vec<Result<Partial, TsError>>
+where
+    F: Fn(&Request) -> Result<Partial, TsError> + Sync,
+{
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .name("pld-typeset-sequential".into())
+            .stack_size(STACK_BYTES)
+            .spawn_scoped(s, || {
+                let here = rayon::ThreadPoolBuilder::new()
+                    .num_threads(1)
+                    .use_current_thread()
+                    .build()
+                    .expect("a pool of the current thread");
+                here.install(|| requests.iter().map(&one).collect())
+            })
+            .expect("typesetting thread")
+            .join()
+            .unwrap_or_else(|p| std::panic::resume_unwind(p))
+    })
 }
 
 /// Build the batch's outline table in request order and remap item indices into it.

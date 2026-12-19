@@ -10,7 +10,7 @@
 mod common;
 use common::crate_dir;
 
-use palladion_typeset::{Batch, LayoutNode, Leaf, Request, STACK_BYTES, Schedule, TexRequest, TextRequest, typeset_batch_on};
+use palladion_typeset::{Batch, LayoutNode, Leaf, Request, Schedule, TexRequest, TextRequest, typeset_batch_on};
 use serde_json::Value;
 
 /// Public-corpus requests per batch: a batch's results are held whole until it is compared.
@@ -31,9 +31,8 @@ fn bytes(b: &Batch) -> Vec<u8> {
 }
 
 /// Typeset `requests` on each schedule from an empty memo cache (so the second schedule's
-/// results are computed, not recalled from the first's) and require equal bytes. The
-/// sequential batch runs on a thread with the pool's stack, so the comparison is of the
-/// schedules and not of the test harness's stack. Returns how many requests succeeded.
+/// results are computed, not recalled from the first's) and require equal bytes. Returns
+/// how many requests succeeded.
 fn same_on_both(name: &str, requests: &[Request]) -> usize {
     assert!(!requests.is_empty(), "{name}: no requests");
     comemo::evict(0);
@@ -42,14 +41,7 @@ fn same_on_both(name: &str, requests: &[Request]) -> usize {
     let pooled = bytes(&batch);
     drop(batch);
     comemo::evict(0);
-    let sequential = std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .stack_size(STACK_BYTES)
-            .spawn_scoped(s, || bytes(&typeset_batch_on(requests, Schedule::Sequential)))
-            .expect("spawns")
-            .join()
-            .expect("no panic")
-    });
+    let sequential = bytes(&typeset_batch_on(requests, Schedule::Sequential));
     if pooled != sequential {
         let (p, q) = (String::from_utf8_lossy(&pooled), String::from_utf8_lossy(&sequential));
         let line = p.lines().zip(q.lines()).position(|(a, b)| a != b);
