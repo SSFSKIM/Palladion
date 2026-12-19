@@ -53,8 +53,14 @@ inline std::vector<std::string> calibration_terms(Row r = Row::Fused) {
     case Row::Fused: return {"fixed", "unit", kCommands, kDataWords, kDepthThreadCommands, kDepthThreadDataWords};
     case Row::Simple: return {"fixed", "unit", kSimpleDataWords, kSimpleDepthThreadCommands, kSimpleDepthThreadDataWords};
     case Row::Complex:
-      return {"fixed",           "unit", kComplexDataWords, kComplexBoundBlends, kComplexBoundCuts, kComplexDepthThreadCommands,
-              kComplexDepthThreadDataWords};
+      return {"fixed",
+              "unit",
+              kComplexDataWords,
+              kComplexBoundBlends,
+              kComplexBoundCuts,
+              kComplexDepthThreadCommands,
+              kComplexDepthThreadDataWords,
+              kComplexDepthThreadBoundCuts};
   }
   return {};
 }
@@ -127,10 +133,12 @@ inline std::vector<std::string> column_names(Row r = Row::Fused) {
   for (const std::string& n : calibration_counts(r)) c.push_back(n);
   return c;
 }
-/// The per-dispatch columns of a row's points: the fixed term and its depths.
+/// The per-dispatch columns of a row's points: the fixed term and its depths (cost.h's *depth_thread* counts).
 inline std::vector<std::string> per_dispatch_columns(Row r = Row::Fused) {
-  const auto t = calibration_terms(r);
-  return {"fixed", t[t.size() - 2], t[t.size() - 1]};
+  std::vector<std::string> out{"fixed"};
+  for (const std::string& t : calibration_terms(r))
+    if (t.find("depth_thread") != std::string::npos) out.push_back(t);
+  return out;
 }
 
 /// A row's sweep fixture Cost (a STAND-IN never taken by production): 1 ns a group, so dispatch_ns = g cuts chunks of g
