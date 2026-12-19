@@ -3597,7 +3597,10 @@ TEST(LateJudge, APassedReaderOfAnInvalidatedProductReplays) {
 
 // Step zero uses two store pieces before learning. The shared retry demand would lay it out
 // as one; a reader must see both original pieces, or a fresh production if either is missing.
-void check_store_split(bool missing) {
+enum class Missing { None, LastPart, WholeView };
+
+void check_store_split(Missing unavailable) {
+  const bool missing = unavailable != Missing::None;
   ExecOptions o;
   o.wrap = [](const std::string& id, Executable& x) {
     if (id == "standin.composite") {
@@ -3658,12 +3661,16 @@ void check_store_split(bool missing) {
   std::size_t pieces = 0;
   for (std::size_t k = 0; k < u.slots.size(); ++k) {
     const auto& s = u.slots[k];
-    if (s.role != SlotSite::Role::Product || s.node != accepted.node || s.component != 4) continue;
-    ASSERT_EQ(s.parts, 2u);
+    if (s.role != SlotSite::Role::Product || s.index != *p.plan->nodes[accepted.node].main) continue;
     ASSERT_TRUE(u.graph.slots[k].kept);
     ASSERT_LT(s.last_segment, std::int32_t(last.segment));
-    ++pieces;
-    if (missing && s.part == 1) u.graph.slots[k].kept = false;  // simulate a piece unavailable for adoption
+    if (s.component == 4) {
+      ASSERT_EQ(s.parts, 2u);
+      ++pieces;
+    }
+    // Leave the early pick intact: only the missing input can force it to replay.
+    if (unavailable == Missing::WholeView || (unavailable == Missing::LastPart && s.part == 1))
+      u.graph.slots[k].kept = false;
   }
   ASSERT_EQ(pieces, 2u);
   const auto again = retry(*first.instance, out, ctx);
@@ -3692,8 +3699,161 @@ void check_store_split(bool missing) {
   EXPECT_EQ(all_completed(done), "");
 }
 
-TEST(LateJudge, ANewSmallerSplitCannotTruncateAnAcceptedView) { check_store_split(false); }
-TEST(LateJudge, AnUnavailablePieceReplaysTheWholeView) { check_store_split(true); }
+TEST(LateJudge, ANewSmallerSplitCannotTruncateAnAcceptedView) { check_store_split(Missing::None); }
+TEST(LateJudge, AnUnavailablePieceReplaysTheWholeView) { check_store_split(Missing::LastPart); }
+TEST(LateJudge, NoAvailablePiecesReplayTheAcceptedViewsReader) { check_store_split(Missing::WholeView); }
+
+// A is written by fill, updated by B (offset) before the cutoff, then read and
+// updated by C (mix) in the failed segment. Re-making A alone loses B's update.
+TEST(LateJudge, TheCutoffWriterSeesThePrefixWritersUpdate) {
+  ExecOptions o;
+  o.fusions = false;
+  bool overflow = true;
+  o.wrap = [&](const std::string& id, Executable& x) {
+    if (id == "t.offset") {
+      x.plan = [](std::span<const NodeShape> s, const PlanContext& c) {
+        auto f = generic(s, c);
+        f.passes.front().uses.front().access = gpu::Access::ReadWrite;
+        return f;
+      };
+    }
+    if (id != "t.mix") return;
+    x.plan = [](std::span<const NodeShape> s, const PlanContext& c) {
+      auto f = many_capacities(1, 2).exec.plan(s, c);
+      f.passes[1].uses.push_back(use(SlotRef::input(1), gpu::Access::ReadWrite, kC));
+      std::swap(f.passes[1], f.passes[2]);  // first report before C reads its two inputs
+      f.judged = {{"first", {1}}, {"last", {2}}};
+      return f;
+    };
+    x.judge = [&](std::uint32_t point, std::span<const std::span<const std::byte>>) {
+      Judgement j;
+      if (point == 1 && overflow) j.overflowed(0, 4096);
+      return j;
+    };
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const auto pr = w.preset();
+  GraphBuilder b(*w.snapshot());
+  const auto a = b.add("t.fill", den1());
+  const auto offset = b.add("t.offset", amount(1), {{Input::of(a)}});
+  const auto mix = b.add("t.mix", {}, {{Input::of(offset)}, {Input::of(a)}});
+  b.picture(mix);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(mix)}}));
+  const auto g = built(b.build());
+  const auto p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const auto first = instantiate(ctx);
+  ASSERT_TRUE(first.instance) << first.error;
+  const auto& u = first.instance->units.back();
+  const auto sa = slot_of(u, "t.fill#"), sb = slot_of(u, "t.offset#");
+  ASSERT_GE(sa, 0);
+  ASSERT_GE(sb, 0);
+  ASSERT_EQ(u.slots[sa].last_segment, 1);
+  ASSERT_EQ(u.slots[sb].last_segment, 0);
+  ASSERT_TRUE(u.graph.slots[sb].kept);
+  Runner run(*w.td);
+  std::string error;
+  const auto out = run.run(*first.instance, ctx, &error);
+  ASSERT_EQ(out.size(), 1u) << error;
+  ASSERT_EQ(cutoff(out.front()), 1u);
+  const auto next = retry(*first.instance, out, ctx);
+  ASSERT_TRUE(next.instance) << next.error;
+  const auto& r = next.instance->units.back();
+  const auto input = slot_of(r, "t.fill#");
+  ASSERT_GE(input, 0);
+  std::vector<std::string> updates;
+  for (std::size_t i = 0; i < r.passes.size(); ++i) {
+    const auto& pass = r.graph.passes[i];
+    for (std::uint32_t j = 0; j < pass.useCount; ++j) {
+      const auto& use = r.graph.uses[pass.firstUse + j];
+      if (use.slot == std::uint32_t(input) && use.access == gpu::Access::ReadWrite)
+        updates.push_back(next.instance->works[r.passes[i].work].implementation);
+    }
+  }
+  EXPECT_EQ(updates, (std::vector<std::string>{"t.offset", "t.mix"}));
+  overflow = false;
+  const auto done = run.run(*next.instance, ctx, &error);
+  ASSERT_EQ(done.size(), 1u) << error;
+  EXPECT_EQ(all_completed(done), "");
+}
+
+// A resolver hit leaves a private shadow for the ids root. Its fill is
+// modified in place, but the accepted ids need neither shadow on retry.
+TEST(LateJudge, AnAcceptedShadowIdsRootSurvivesAnUnrelatedOverflow) {
+  ExecOptions o;
+  o.fusions = false;
+  o.wrap = [](const std::string& id, Executable& x) {
+    if (id != "t.ids_shared") return;
+    x.plan = [](std::span<const NodeShape> s, const PlanContext& c) {
+      auto f = generic(s, c);
+      if (s.front().ids) f.passes.front().uses.front().access = gpu::Access::ReadWrite;
+      return f;
+    };
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const auto pr = w.preset();
+  GraphBuilder b(*w.snapshot());
+  const auto fill = b.add("t.fill", den1());
+  const auto ids = b.add("t.ids_shared", tint(0.3f), {{Input::of(fill)}});
+  const auto a = b.add("t.pool", seed(1), {{Input::of(ids)}});
+  const auto last = b.add("t.pool", seed(2), {{Input::of(a)}});
+  b.picture(last);
+  b.root(RootKind::Ids, ids);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(last)}}));
+  const auto g = built(b.build());
+  const auto p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Publish);
+  const auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  Runner run(*w.td);
+  std::string error;
+  {
+    const auto pub = instantiate(ctx);
+    ASSERT_TRUE(pub.instance) << pub.error;
+    const auto out = run.run(*pub.instance, ctx, &error);
+    ASSERT_EQ(out.size(), pub.instance->units.size()) << error;
+    ASSERT_EQ(all_completed(out), "");
+    run.release();
+  }
+  res.by = [](const ProductRequest&) { return Answer::Read; };
+  const auto first = instantiate(ctx);
+  ASSERT_TRUE(first.instance) << first.error;
+  const auto& n = p.plan->nodes[node_of(p, "t.ids_shared")];
+  ASSERT_EQ(first.instance->answers[*n.main].answer, Answer::Read);
+  const auto& u = first.instance->units.back();
+  ASSERT_EQ(u.judged.size(), 2u);
+  const auto& cut = u.judged[1];
+  const auto root = [&](const Unit& unit) {
+    for (std::size_t i = 0; i < unit.slots.size(); ++i)
+      if (unit.slots[i].role == SlotSite::Role::Product && unit.slots[i].index == *n.ids) return i;
+    return unit.slots.size();
+  };
+  ASSERT_LT(root(u), u.slots.size());
+  ASSERT_TRUE(u.graph.slots[root(u)].kept);
+  ASSERT_LT(u.slots[root(u)].last_segment, std::int32_t(cut.segment));
+  ASSERT_TRUE(std::ranges::any_of(u.works, [&](auto i) {
+    const auto& x = first.instance->works[i];
+    return x.shadow && x.ids && x.implementation == "t.ids_shared";
+  }));
+  run.before = [&](std::uint32_t, std::uint32_t segment, gpu::Recording& rec) {
+    if (segment == cut.segment) run.words(rec, cut.readbacks[0], over(356, 0));
+  };
+  const auto out = run.run(*first.instance, ctx, &error);
+  ASSERT_EQ(out.size(), 1u) << error;
+  ASSERT_EQ(cutoff(out.front()), cut.segment);
+  const auto next = retry(*first.instance, out, ctx);
+  ASSERT_TRUE(next.instance) << next.error;
+  const auto& r = next.instance->units.back();
+  ASSERT_LT(root(r), r.slots.size());
+  EXPECT_TRUE(r.graph.slots[root(r)].carried);
+  EXPECT_TRUE(std::ranges::none_of(r.works, [&](auto i) { return next.instance->works[i].shadow; }));
+  run.before = nullptr;
+  const auto done = run.run(*next.instance, ctx, &error);
+  ASSERT_EQ(done.size(), 1u) << error;
+  EXPECT_EQ(all_completed(done), "");
+}
 
 TEST(Judge, TimedReportCopyKeepsTheClosingStampButNeverTheNextOpeningStamp) {
   ExecOptions o;
