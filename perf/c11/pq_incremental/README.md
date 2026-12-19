@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Skip zero writes and read directly](pages.md): pair the real producer
+  and 8×8 consumers; guarded dense versus packed cells, including slot costs.
 - [Zero-default Y5](blank.md): store only certified support and read
   exact dense records on demand; compare lookup and edit relocation.
 - [Whole dense scheduling](schedule.md): exact interval placement, return
