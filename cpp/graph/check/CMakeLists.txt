@@ -28,7 +28,9 @@ target_compile_options(graph-calibrate-refit PRIVATE -Wall -Wextra ${_pld_graph_
 target_link_libraries(graph-calibrate-refit PRIVATE pld_graph_calibrate_io)
 set_target_properties(graph-calibrate-refit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 pld_graph_test(pld_graph_calibrate_io_test SOURCES calibrate_io_test.cpp DEPS pld_graph_calibrate_io)
-target_compile_definitions(pld_graph_calibrate_io_test PRIVATE PLD_GRAPH_CALIBRATE_REFIT="$<TARGET_FILE:graph-calibrate-refit>")
+target_compile_definitions(pld_graph_calibrate_io_test PRIVATE
+  PLD_GRAPH_CALIBRATE_REFIT="$<TARGET_FILE:graph-calibrate-refit>"
+  PLD_GRAPH_CALIBRATE_SINGLE_V3="${CMAKE_CURRENT_SOURCE_DIR}/calibration/tape.fixup.20261217-115602.v3.seal.txt")
 add_dependencies(pld_graph_calibrate_io_test graph-calibrate-refit)
 
 add_library(pld_graph_check OBJECT kinds.cpp harness.cpp arms.cpp run_arms.cpp exact.cpp evidence.cpp salt.cpp

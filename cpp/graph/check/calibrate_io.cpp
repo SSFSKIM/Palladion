@@ -1,6 +1,7 @@
 // A calibration sitting's artifact (palladion/graph/check/calibrate_io.h).
 #include "palladion/graph/check/calibrate_io.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -165,6 +166,7 @@ class Fields {
     }
     return true;
   }
+  bool contains(const std::string& key) const { return f_.contains(key); }
   /// The value of `key`, taken; none (and `error` set) where it is missing.
   std::optional<std::string_view> take(const std::string& key) {
     const auto it = f_.find(key);
@@ -214,7 +216,7 @@ std::string point_line(const SweepPoint& p, std::size_t index, const std::string
          " refusal=" + esc(p.refusal) + "\n";
 }
 
-std::string head_of(std::span<const NamedSpec> specs) {
+std::string head_of(std::span<const NamedSpec> specs, const std::vector<std::string>& candidates = {}) {
   const std::string run_id = specs.empty() ? "" : specs.front().spec.run_id;
   const std::optional<gpu::DeviceClass> dc = specs.empty() ? std::nullopt : specs.front().spec.device_class;
   std::string s = std::string(kMagic) + " " + std::to_string(kCalibrationArtifactVersion) + "\n";
@@ -222,7 +224,9 @@ std::string head_of(std::span<const NamedSpec> specs) {
        "the order calibrate_cost read them; fields key=value, strings percent-escaped, lists ',' (chunk_columns ';' "
        "between chunks), na absent; complete only with its 'end' line.\n";
   s += "run run_id=" + esc(run_id) + " device_class=" + class_of(dc) +
-       " publish=" + (specs.empty() ? "" : esc(specs.front().name)) + "\n";
+       " publish=" + (specs.empty() ? "" : esc(specs.front().name));
+  if (candidates.size() > 1) s += " candidates=" + strings(candidates);
+  s += "\n";
   for (const NamedSpec& n : specs) {
     char h[24];
     std::snprintf(h, sizeof h, "%016llx", (unsigned long long)calibration_spec_hash(n.spec));
@@ -266,6 +270,21 @@ CostCalibration refused_refit(const std::string& run_id, std::size_t points, con
   c.refusal = "refit refused: " + why;
   c.lines.push_back("calibrate " + run_id + ": " + c.refusal);
   return c;
+}
+
+// A singleton has no candidates field on the wire: omitting it must preserve the selection.
+std::string candidate_error(std::span<const NamedSpec> specs, const std::vector<std::string>& candidates) {
+  if (candidates.empty()) return "no candidate fit";
+  for (auto it = candidates.begin(); it != candidates.end(); ++it) {
+    if (it->empty()) return "empty candidate fit name";
+    if (std::find(candidates.begin(), it, *it) != it) return "duplicate candidate fit " + *it;
+    const auto count = std::ranges::count(specs, *it, &NamedSpec::name);
+    if (!count) return "no recorded spec for candidate fit " + *it;
+    if (count > 1 && candidates.size() > 1) return "ambiguous candidate fit " + *it;
+  }
+  if (candidates.size() == 1 && candidates.front() != specs.front().name)
+    return "single candidate fit " + candidates.front() + " must be the first spec";
+  return "";
 }
 
 std::string specs_disagree(std::span<const NamedSpec> specs) {
@@ -347,8 +366,8 @@ CalibrationStatus verdict::decide(const Key& key, const Reasons& why) {
       {seal == Seal::Malformed, {S::Unreadable, why.syntax}},
       {digests == Digests::SweepMismatch, {S::Unreadable, "verdict sweep digest mismatch"}},
       {digests == Digests::RowMismatch, {S::Unreadable, "chain-verdict row digest mismatch"}},
-      {fit != Fit::Publishable, {S::Unreadable, "verdict does not name the publishable fit"}},
-      {chain == Chain::Mismatch, {S::Unreadable, "chain-verdict names another fit"}},
+      {fit != Fit::Publishable, {S::Unreadable, "verdict does not name a unique publishable fit: " + why.fit}},
+      {chain == Chain::Mismatch, {S::Unreadable, "chain-verdict names another fit: " + why.fit}},
       {(sweep_ok && (legacy || !recorded)) || (chain_ok && (!sweep_ok || !paired)),
        {S::Unreadable, "guard clearance without its verdict"}},
       // Old files never have typed verdicts. Their notes can veto a numerical claim, never authorize publication.
@@ -387,12 +406,19 @@ CalibrationArtifactWriter::~CalibrationArtifactWriter() {
 }
 
 bool CalibrationArtifactWriter::open(const std::string& path, std::span<const NamedSpec> specs, std::string* error) {
+  return open(path, specs, specs.empty() ? std::vector<std::string>{} : std::vector{specs.front().name}, error);
+}
+
+bool CalibrationArtifactWriter::open(const std::string& path, std::span<const NamedSpec> specs,
+                                     std::vector<std::string> candidates, std::string* error) {
   const auto fail = [&](const std::string& w) {
     if (error) *error = w;
     return false;
   };
   if (f_) return fail("the writer is already open");
   if (const std::string d = specs_disagree(specs); !d.empty()) return fail(d);
+  if (const std::string d = candidate_error(specs, candidates); !d.empty()) return fail(d);
+  verdict_fit_.reset();
   digest_.clear();
   sealed_bytes_.clear();
   path_ = path;
@@ -400,9 +426,9 @@ bool CalibrationArtifactWriter::open(const std::string& path, std::span<const Na
   if (!f_) return fail("the artifact does not open for writing");
   failed_ = false;  // a new artifact: an earlier artifact's failed write is not this one's (a refused open keeps it)
   run_id_ = specs.front().spec.run_id;
-  publish_ = specs.front().name;
+  candidates_ = std::move(candidates);
   points_ = 0;
-  if (!write(head_of(specs))) {
+  if (!write(head_of(specs, candidates_))) {
     failed_ = true;
     return fail("the artifact's head does not write");
   }
@@ -471,12 +497,20 @@ std::string calibration_chain_attempt() {
 
 bool CalibrationArtifactWriter::verdict(std::string_view fit, const Cost& row, std::string_view sweep_failure,
                                         std::optional<std::string_view> chain_failure, std::string* error) {
-  if (digest_.empty() || (sweep_failure.empty() && row.provenance != Cost::Provenance::Calibrated)) {
-    if (error) *error = digest_.empty() ? "no sealed sweep awaiting a verdict" : "a provisional row cannot pass";
+  if (verdict_fit_) {
+    if (error) *error = "a second verdict for " + std::string(fit) + " after " + *verdict_fit_;
     return false;
   }
-  if (fit != publish_) {
-    if (error) *error = "the verdict is not for the publishable fit " + publish_;
+  if (digest_.empty()) {
+    if (error) *error = "no sealed sweep awaiting a verdict";
+    return false;
+  }
+  if (std::ranges::find(candidates_, fit) == candidates_.end()) {
+    if (error) *error = "not a publishable fit: " + std::string(fit);
+    return false;
+  }
+  if (sweep_failure.empty() && row.provenance != Cost::Provenance::Calibrated) {
+    if (error) *error = "a provisional row cannot pass";
     return false;
   }
   const std::string binding = " run_id=" + esc(run_id_) + " digest=" + digest_ + " fit=" + esc(fit) +
@@ -486,6 +520,7 @@ bool CalibrationArtifactWriter::verdict(std::string_view fit, const Cost& row, s
   };
   std::string lines = "verdict" + binding + " covers=overcharge" + (chain_failure ? ",chain" : "") + result(sweep_failure);
   if (chain_failure) lines += "chain-verdict" + binding + " attempt=" + calibration_chain_attempt() + result(*chain_failure);
+  verdict_fit_ = fit;
   digest_.clear();  // a short write may have appended one verdict; do not append a second
   const bool ok = append(path_, lines);
   if (!ok && error) *error = "the verdict does not append";
@@ -551,6 +586,7 @@ void legacy_notes(const CalibrationArtifact& a, verdict::Key& key, verdict::Reas
 std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict::Key& key, verdict::Reasons& reasons) {
   using namespace verdict;
   CalibrationArtifact r;
+  std::string publish;
   bool versioned = false, run = false, ended = false, refused = false;
   bool pending = false, sweep_seen = false, chain = false;
   std::size_t line_no = 0;
@@ -602,7 +638,7 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
       if (!ended) return fail("a verdict before the end line");
       if (next > text.size()) return fail("an unterminated " + std::string(kind));
       if (is_chain && !sweep_seen) return fail("a chain-verdict before the sweep verdict");
-      if (is_chain ? chain : sweep_seen) return fail("a second " + std::string(kind));
+      if (is_chain ? chain : sweep_seen) return fail("a second " + std::string(kind) + " after fit " + r.row_name);
     } else if (ended) {
       return fail("a line after the end line");
     } else if (pending && kind != "end") {
@@ -612,6 +648,7 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
     if (!f.read(sp == std::string_view::npos ? std::string_view() : line.substr(sp + 1), &why)) return fail(why);
     if (kind == "pending") {
       if (r.specs.empty()) return fail("pending before any spec line");
+      if (const auto e = candidate_error(r.specs, r.candidates); !e.empty()) return fail(e);
       std::string run_id;
       f.get("run_id", str(&run_id));
       if (const std::string e = f.finish(); !e.empty()) return fail(e);
@@ -687,13 +724,16 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
         r.chain_verdict_digest = receipt;
         std::get<Coverage>(key) = Coverage::Both;
         std::get<Chain>(key) = fit != r.row_name ? Chain::Mismatch : passed ? Chain::Pass : Chain::Fail;
+        if (fit != r.row_name && reasons.fit.empty()) reasons.fit = fit;
         if (row != r.row_digest) std::get<Digests>(key) = Digests::RowMismatch;
         if (!passed) reasons.chain = "chain: " + reason;
       } else {
-        std::size_t matches = 0;
-        for (const auto& spec : r.specs)
-          if (spec.name == fit) ++matches;
-        if (matches != 1 || fit != r.row_name) std::get<Fit>(key) = Fit::Other;
+        if (std::ranges::count(r.specs, fit, &NamedSpec::name) != 1 ||
+            std::ranges::find(r.candidates, fit) == r.candidates.end()) {
+          std::get<Fit>(key) = Fit::Other;
+          reasons.fit = fit;
+        }
+        r.row_name = fit;
         sweep_seen = true;
         r.sweep_verdict_digest = receipt;
         r.inline_chain = std::get<Coverage>(key) == Coverage::Both;
@@ -716,7 +756,15 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
     } else if (kind == "run") {
       if (run) return fail("a second run line");
       f.get("run_id", str(&r.run_id));
-      if (r.version == 3) f.get("publish", str(&r.row_name));
+      if (r.version == 3) {
+        f.get("publish", str(&publish));
+        if (f.contains("candidates")) {
+          f.get("candidates", [&](std::string_view v) { return parse_strings(v, &r.candidates) && r.candidates.size() > 1; });
+        } else {
+          r.candidates = {publish};
+          r.row_name = publish;  // a single candidate is known even before the verdict
+        }
+      }
       f.get("device_class", [&](std::string_view v) { return parse_class(v, &r.device_class); });
       run = true;
     } else if (kind == "spec") {
@@ -827,7 +875,7 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
   if (!ended) reasons.syntax = "no end line after " + std::to_string(r.points.size()) + " points: the artifact is incomplete";
   if (!ended && r.version < 3) return std::nullopt;
   if (ended && r.specs.empty()) return fail("no spec line");
-  if (r.version == 3 && !r.specs.empty() && r.row_name != r.specs.front().name)
+  if (r.version == 3 && !r.specs.empty() && publish != r.specs.front().name)
     return fail("publishable fit must be the first spec");
   if (r.version < 3) legacy_notes(r, key, reasons);
   std::get<Seal>(key) = ended ? Seal::Sealed : Seal::Prefix;
@@ -964,6 +1012,9 @@ CostCalibration refit_calibration(const CalibrationArtifact& a, const std::strin
   else if (a.refused)
     why = "the run was refused by the GPU-quiet guard " + a.refused->when + " it measured: " + a.refused->rule + ": " +
           a.refused->found;
+  else if (a.version == 3 && !a.sweep_verdict_digest.empty() &&
+           std::ranges::find(a.candidates, a.row_name) == a.candidates.end())
+    why = "the verdict names a fit outside the candidate set: " + a.row_name;
   else if (!recorded) why = "no spec named " + name + " is recorded";
   else if (times > 1) why = "the fit " + name + " is recorded " + std::to_string(times) + " times";
   else if (const std::string m = calibration_spec_mismatch(recorded->spec, rebuilt); !m.empty())
@@ -983,6 +1034,7 @@ CostCalibration refit_calibration(const CalibrationArtifact& a, const std::strin
 }
 
 CostCalibration refit_calibration(const CalibrationArtifact& a, const CalibrationSpec& rebuilt) {
+  if (a.version == 3 && !a.sweep_verdict_digest.empty()) return refit_calibration(a, a.row_name, rebuilt);
   if (a.specs.size() != 1)
     return refused_refit(rebuilt.run_id, a.points.size(),
                          "the artifact records " + std::to_string(a.specs.size()) + " specs; name the one to refit");
