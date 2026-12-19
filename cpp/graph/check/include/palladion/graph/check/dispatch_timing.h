@@ -234,6 +234,8 @@ struct RunTime {
 };
 
 struct RunTimes {
+  /// The optional hand-over control, separate from runs so no selector can fit it or take it for B.
+  std::optional<std::uint64_t> handover_ns;
   bool timestamps = false;
   RunGranularity granularity = RunGranularity::Node;
   std::vector<RunTime> runs;            // the empty bracket first where the unit holds one, then each bracket in pass order

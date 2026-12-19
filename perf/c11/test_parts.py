@@ -1,4 +1,7 @@
 """Closed part replay accounts for every position, including holds and short last parts."""
+import gzip
+import json
+
 import pytest
 
 from perf.c11 import parts
@@ -77,6 +80,45 @@ def test_full_flight_matches_actual_lossless_part_counts():
     assert p["position"]["decode"] == p["distinct"]["decode"] == 90
     assert p["piped"] * 1920 * 1080 * 3 // 2 == 279936000
     assert parts.replay(a, b, cut=1, slots=0)["piped"] == 89
+
+
+def test_stale_live_sources_do_not_relabel_frozen_producer_runs(monkeypatch, tmp_path):
+    # A change of font can preserve the entire equality pattern. Neither that
+    # pattern nor the shot name authenticates the original producer decisions.
+    records = json.loads(gzip.decompress(parts.ARCHIVE.read_bytes()))
+    records["recap"]["input_sha256"] = "0"*64
+    different = tmp_path/"other.json.gz"
+    different.write_bytes(gzip.compress(json.dumps(records).encode()))
+    monkeypatch.setattr(parts, "ARCHIVE", different)
+    with pytest.raises(ValueError, match="stale keys"):
+        parts.inputs()
+    assert parts.study(height=1080, cut=6, budget=0, conditioned=True)["totals"]["piped"] == 11390
+    monkeypatch.setattr(parts, "PRODUCER_KEYS", different)
+    with pytest.raises(ValueError, match="another panel"):
+        parts.study(height=1080, cut=6, budget=0, conditioned=True)
+
+
+def test_noto_part_labels_and_digests_match_the_independent_cpu_catalog():
+    directory = parts.ARCHIVE.parent
+    cpu = json.loads((directory/"screen30/noto/inputs.json").read_bytes())
+    shots = {s["name"]: s for s in cpu["shots"]}
+    assert not cpu["gaps"] and len(shots) == 23
+    for shot in shots.values():
+        for phase in ("first", "edit"):
+            assert shot["cpu"][phase]["schema_version"] == 32  # this recording, not the current SDK
+    archive = json.loads(gzip.decompress(parts.ARCHIVE.read_bytes()))
+    for name, (before, after) in parts.inputs().items():
+        record, shot = archive[name], shots[name]
+        assert record["input_sha256"] == shot["edit_sha256"]
+        for keys, stream, phase in [(before, "original_keys", "first"), (after, "edited_keys", "edit")]:
+            info = shot["cpu"][phase]
+            assert record[stream] == info["key_digest"]
+            assert len(set(keys)) == info["distinct"]
+            assert 1 + sum(a != b for a, b in zip(keys, keys[1:])) == info["runs"]
+        changed = [i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b]
+        assert shot["cpu"]["revision"] == dict(changed=len(changed), first=changed[0], last=changed[-1],
+                                               shared_distinct=len(set(before) & set(after)),
+                                               new_distinct=len(set(after) - set(before)))
 
 
 @pytest.mark.parametrize("a,b,cut,slots", [("ab", "a", 1, 1), ("", "", 1, 1), ("a", "b", 0, 1),

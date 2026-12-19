@@ -29,10 +29,17 @@ when a pose declared there gives the width. Declaring the letters is not refused
 per-glyph animation of a wrapped text works; the build draws each letter where the lines
 put it.
 
+**Its face.** `font` names a linked family ("Noto Serif", "Palladion Text"); left empty,
+the text takes the current theme's `font` when it is built (`palladion.theme.default`),
+Noto Serif unless a project set another: the face Manim's own default resolves to where
+the owner's videos were rendered. The family is written into the node, so a text's face
+is part of its value. `MathTex` is not set in it: its text keeps the LaTeX face.
+
 Differences from Manim 0.20.1, named. The count at a ligature follows the face, as it
-does in Manim (`Text("office")` is 4 members in the bundled face, measured in both;
-Manim's default face gives 5). Manim's `text` attribute drops spaces and line breaks
-after construction; here it is the string given.
+does in Manim (`Text("office")` is 4 members in Noto Serif and in Palladion Text, whose
+"ffi" is one glyph; measured in both; a face without that ligature gives 5). Manim's
+`text` attribute drops spaces and line breaks after construction; here it is the string
+given.
 """
 
 from __future__ import annotations
@@ -44,6 +51,7 @@ from palladion.glyphs.parts import GlyphSelection, Ref, TypesetGlyph, copy_ran
 from palladion.glyphs.typeset import GlyphTypeset
 from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
+from palladion.theme.default import current_theme
 from palladion.theme.text import ITALIC, NORMAL, OBLIQUE, SLANTS, WEIGHTS
 
 EM_PER_FONT_SIZE = 1 / 72
@@ -82,7 +90,9 @@ class Text(GlyphTypeset):
             raise ValueError(f"slant is one of {', '.join(SLANTS)}, not {slant!r}")
         if not font_size > 0:
             raise ValueError("font_size must be greater than 0")
-        style = TextStyle(font_family=font, font_size=font_size * EM_PER_FONT_SIZE, weight=WEIGHTS[weight],
+        if not isinstance(font, str):
+            raise TypeError(f"font is a family's name, not {font!r}")
+        style = TextStyle(font_family=font or current_theme().font, font_size=font_size * EM_PER_FONT_SIZE, weight=WEIGHTS[weight],
                           italic=slant in (ITALIC, OBLIQUE))
         node = CoreText(text, style=style, key=key, type_name="Text")
         self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))

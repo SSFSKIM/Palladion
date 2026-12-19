@@ -1,0 +1,45 @@
+a mirror over CE 0.20.1, not SDK builds
+scenes recorded 792 of 792 picked; missing 0
+newly refused 4: wrong-read 0, right-read 4, unclassified 0
+refused by both rules 8; answered by both (or no read after a play) 780; newly answered 37; errors 0
+  right: amc10-u1c01-answer-choices|scenes.py|S10_MersennePose: get_num_points of Text at None after AddTextLetterByLetter (rate0 0.0, rate1 1.0, reverse False, lag 0.0; AddTextLetterByLetter is not on the proved list); ce [0.0] old [0.0] diff 0.0
+  right: calcab-u1c04-squeeze|scenes.py|S08_UnitCircle: get_num_points of Dot at None after MoveAlongPath (rate0 0.0, rate1 1.0, reverse False, lag 0.0; operand moved in the play); ce [32.0] old [32.0] diff 0.0
+  right: ranal-u1c01-counting-infinity|repair/scenes.py|S12_Payoff: get_num_points of VGroup at None after _MethodAnimation (rate0 0.0, rate1 1.0, reverse False, lag 0.0; overwritten chain the build composes); ce [0.0] old [0.0] diff 0.0
+  right: scratch-kube23-assembled|S21_Commands.py|S21_Commands: get_num_points of VGroup at None after AddTextLetterByLetter (rate0 0.0, rate1 1.0, reverse False, lag 0.0; AddTextLetterByLetter is not on the proved list); ce [0.0] old [0.0] diff 0.0
+  newly answered: alg1-slope-as-rate|scenes.py|S07_Formalize
+  newly answered: alg1-slope-as-rate|scenes.py|S08_EitherWay
+  newly answered: amc10-u1c03-deduction|scenes.py|S02_Arrows
+  newly answered: amc10-u1c03-deduction|scenes.py|S03_Contrapositive
+  newly answered: amc10-u2c03-averages|scenes.py|S13_SolveB19Count
+  newly answered: amc10-u3c03-overcounting|repair/scenes.py|S10_ChoosePair
+  newly answered: amc10-u5c03-parity|repair/scenes.py|S06_LucasSolve
+  newly answered: amc10-u5c05-digits-bases|scenes.py|S04_DigitSum
+  newly answered: amc10-u6c03-similar-triangles|scenes.py|S12_TangentLengths
+  newly answered: apchem-u5c01-rates-rate-law|scenes.py|S04_OneRate
+  newly answered: apchem-u4c05-redox-half-reactions|repair/scenes.py|S03_ElectronsMove
+  newly answered: c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90|S37_WhenTheChainBreaks.py|S37_WhenTheChainBreaks
+  newly answered: c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd|S10_OrderBook.py|S10_OrderBook
+  newly answered: c42val-u2c01-vector-spaces|scenes.py|S11_Echo
+  newly answered: calcab-u2c03-derivative-rules|scenes.py|S05_PowerRule
+  newly answered: calcab-u3c02-implicit|scenes.py|S05b_Answer
+  newly answered: calcab-u5c04-concavity|scenes.py|S09_SameReadings
+  newly answered: calcab-u6c01-accumulation|repair/scenes.py|S06_Units
+  newly answered: calcab-u6c04-evaluating-integrals|scenes.py|S09_Additivity
+  newly answered: calcab-u8c04-cross-sections|scenes.py|S05_Rectangles
+  newly answered: fleetval-u1c01-moles-mass-spectra|scenes.py|S08_ReadSpectrum
+  newly answered: geminival-u1c01-moles-mass-spectra|scenes.py|S04_MoleBridge
+  newly answered: hostval-u1c01-moles-mass-spectra|repair/scenes.py|S08_ReadingSpectrum
+  newly answered: linalg-u1c03-lu|scenes.py|S03_Undo
+  newly answered: linalg-u1c03-lu|scenes.py|S05_Untangle
+  newly answered: local-chemcmp2-u8c04-structure-strength-ph-pka|S06_PkaRuler.py|S06_PkaRuler
+  newly answered: local-chemcmp1-u8c04-structure-strength-ph-pka|S17_BothAnswered.py|S17_BothAnswered
+  newly answered: pilot-r1b-u2c01-defining-derivative-k1|scenes.py|S04_ZeroOverZero
+  newly answered: pilot-spot55f-u3c01-kinetic-energy-work-k2|scenes.py|S03_Derivation
+  newly answered: pilot-walka-u3c01-kinetic-energy-work-k2|scenes.py|S03_Derivation
+  newly answered: pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1|scenes.py|S06_Kelvin
+  newly answered: ranal-u1c01-counting-infinity|repair/scenes.py|S09_CountableUnions
+  newly answered: regress-g2-w5-eval927-tz2rpp|S02_OneAminoAcid.py|S02_OneAminoAcid
+  newly answered: regress-c416-581d9246-eval69-kmy0vm|scene.py|S04_Superposition
+  newly answered: regress-g2-w7-eval933-ctvinm|scene.py|S03_IceLattice
+  newly answered: scratch-kube23-assembled|S08_AskByName.py|S08_AskByName
+  newly answered: whitehole-a1-u1c01-where-white-holes-come-from|repair/scenes.py|S11_RealCollapse

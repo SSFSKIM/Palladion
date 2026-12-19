@@ -124,7 +124,7 @@ def _refused(read_of, timeline_of, match: str, *, after=None):
 def test_a_change_of_the_geometry_is_refused_at_the_read(anim, what) -> None:
     text = _refused(_start, anim, CHANGES + what)
     assert REMEDY in text
-    assert text.startswith(f"get_start at {__file__}:{_start.__code__.co_firstlineno + 1} ")  # the read's own line
+    _at_line(text, "get_start", _start)  # the read's own line
 
 
 def _start(line):
@@ -216,7 +216,7 @@ def test_a_write_the_proof_cannot_classify_is_refused() -> None:
 def test_an_edit_of_the_points_after_the_read_is_refused(edit) -> None:
     text = _refused(lambda l: l.live.get_end(), lambda l, o: [P.Wait(1)],
                     "the path the scene draws for it is not those points", after=edit)
-    assert text.rstrip().endswith("before the read")
+    assert text.rstrip().endswith("before the read Fix: Write the form the message names instead, which builds today.")
 
 
 def test_an_expression_path_keeps_its_refusal() -> None:
@@ -246,8 +246,10 @@ OLD_REFUSAL = "reads its points as the engine has them|reads or edits the contro
 
 
 def _at_line(text: str, method: str, fn) -> None:
-    """The refusal names the read and the line it was made on (`fn`'s body's first line)."""
-    assert text.startswith(f"{method} at {__file__}:{fn.__code__.co_firstlineno + 1} "), text[:200]
+    """The refusal names the read and the line it was made on (`fn`'s body's first line), as
+    MANIM_FORM_UNSUPPORTED."""
+    head = f"{__file__}:{fn.__code__.co_firstlineno + 1}: MANIM_FORM_UNSUPPORTED: {method} reads "
+    assert text.startswith(head), text[:200]
 
 
 def test_a_morph_of_an_owner_refuses_a_read_of_what_it_draws() -> None:
@@ -449,7 +451,7 @@ def test_a_read_made_while_a_wire_is_written_fails_the_wire() -> None:
     s.add(a)
     core_scene.WIRE_CHECKS.append(late)
     try:
-        with pytest.raises(RuntimeError, match="get_end at .* while a wire is being written"):
+        with pytest.raises(RuntimeError, match="get_end reads the points of .* live while a wire is being written"):
             s.to_wire()
     finally:
         core_scene.WIRE_CHECKS.remove(late)

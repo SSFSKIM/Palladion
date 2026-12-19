@@ -65,6 +65,8 @@ gpu_quiet_host() {
     args)
       if [ "$(uname -s)" = Linux ]; then tr '\0' '\n' < "/proc/$2/cmdline" 2>/dev/null
       else ps -o args= -p "$2" 2>/dev/null | tr ' ' '\n'; fi ;;
+    media-cpu)
+      LC_ALL=C ps -axo %cpu=,comm= | LC_ALL=C awk '$NF ~ /(^|\/)mediaanalysisd$/ { cpu += $1 } END { printf "%.1f\n", cpu }' ;;
     ioreg-util) ioreg -r -c IOAccelerator -d 1 -w 0 2>/dev/null ;;
     ioreg-clients) ioreg -r -c IOAccelerator -l -w 0 2>/dev/null ;;
     mark) bash "$gpu_quiet_lib_dir/../../../perf/tools/mark.sh" 2>/dev/null ;;
@@ -124,6 +126,9 @@ gpu_quiet_read() {
       samples="$samples ${v:-none}"
       gpu_quiet_say "device utilization sample $i: ${v:-none reported}"
     done
+    # Sum across users; an absent process is 0%, a failed read is unknown. Evidence, never a veto.
+    v="$(gpu_quiet_ask media-cpu 2>/dev/null)" || v=""
+    gpu_quiet_say "mediaanalysisd cpu ${v:-unknown} %"
     # A median only over samples that all read: BEFORE needs five, AFTER its one.
     if [[ " $samples " != *" none "* ]]; then
       util="$(tr ' ' '\n' <<< "$samples" | grep -E '^[0-9]+$' | LC_ALL=C sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)] }')"

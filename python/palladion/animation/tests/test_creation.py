@@ -425,7 +425,9 @@ def test_the_remedy_beside_a_warp_builds_and_draws_the_engines_composition(pld_i
     release shows only the animation listed last (here `Create`, from its unsheared start: every
     frame from 1 differs, by 1.5 units at the end), so this is held to the engine's composition,
     not to the release."""
-    plot, ev = _remedy_evaluated("beside", pld_ir, tmp_path)
+    with pytest.warns(UserWarning, match="PLAY_COWRITE_COMPOSED") as warnings:
+        plot, ev = _remedy_evaluated("beside", pld_ir, tmp_path)
+    assert [w.message.code for w in warnings] == ["PLAY_COWRITE_COMPOSED"]
     n = len(plot.points) // 4
     for frame, k, shear in ((15, n // 2, 0.25), (len(ev.frames) - 1, n, 0.5)):
         want = plot.points[:4 * k, :2] @ np.array([[1.0, shear], [0.0, 1.0]]).T

@@ -1,0 +1,69 @@
+2026-12-16T23:08:57Z morph-dry start, load 0.61
+admit-morph.py b2975fbd6c0d8861ada390fa0eccbd70dab1c8cdaacc1d802809c02dbdd23e33
+admit-ratio.py 9174e12d649f857885380fee6b0aed1ae776b105510ede316c9930600d58f29f
+2026-12-16T23:08:58Z dry: morph_dry.py under admit-morph.py, exit 0
+2026-12-16T23:08:58Z dry: morph_dry.py under admit-ratio.py, exit 0
+2026-12-16T23:08:59Z dry: morph_dry.py under admit-census.py, exit 0
+dry: admit lines under morph vs census: 13 vs 13, identical (ids normalised): True differing fields: []
+dry: admit lines under ratio vs census: 13 vs 13, identical (ids normalised): True differing fields: []
+dry: admit lines under census vs census: 13 vs 13, identical (ids normalised): True differing fields: []
+dry: ratio lines under morph vs ratio: 13 vs 13, identical (ids normalised): True differing fields: []
+dry: ratio lines under ratio vs ratio: 13 vs 13, identical (ids normalised): True differing fields: []
+dry: P1PosRight error None morphs 1 gated 1 1 counts {'P1': 1} split {'P1': {'right': 1}} rates {'other: <lambda>': 1} errors {}
+    P1 morph_dry.py:14 ReplacementTransform <lambda> main_wrong False None
+dry: P1PosWrong error None morphs 1 gated 1 1 counts {'P1': 1} split {'P1': {'right': 1}} rates {'other: ease_out_back': 1} errors {}
+    P1 morph_dry.py:21 ReplacementTransform ease_out_back main_wrong False None
+dry: P1NegSmooth error None morphs 1 gated 1 1 counts {} split {} rates {'smooth': 1} errors {}
+dry: P1NegNoCopy error None morphs 1 gated 0 0 counts {} split {} rates {} errors {}
+dry: P2PosSmoothstep error None morphs 1 gated 1 1 counts {'P2': 1} split {'P2': {'right': 1}} rates {'smoothstep': 1} errors {}
+    P2 morph_dry.py:42 ReplacementTransform smoothstep main_wrong False None
+dry: P2PosRushInto error None morphs 1 gated 1 1 counts {'P2': 1} split {'P2': {'right': 1}} rates {'rush_into': 1} errors {}
+    P2 morph_dry.py:49 TransformFromCopy rush_into main_wrong False None
+dry: P2NegNoCopy error None morphs 1 gated 0 0 counts {} split {} rates {} errors {}
+dry: P3Pos error None morphs 1 gated 1 1 counts {'P3': 1} split {'P3': {'wrong': 1}} rates {'smooth': 1} errors {}
+    P3 morph_dry.py:69 ReplacementTransform smooth main_wrong True a=0.114 fill off by 0.0505
+dry: P3Neg error None morphs 1 gated 1 1 counts {} split {} rates {'smooth': 1} errors {}
+dry: P4Pos error None morphs 1 gated 1 1 counts {'P4': 1} split {'P4': {'wrong': 1}} rates {'smooth': 1} errors {}
+    P4 morph_dry.py:92 ReplacementTransform smooth main_wrong True width 4 at the start
+dry: P4Neg error None morphs 1 gated 1 1 counts {} split {} rates {'smooth': 1} errors {}
+dry: GroupRate error None morphs 1 gated 1 1 counts {} split {} rates {'smooth': 1} errors {}
+dry: Wrapped error None morphs 1 gated 1 1 counts {'P1': 1} split {'P1': {'right': 1}} rates {'other: result': 1} errors {}
+    P1 morph_dry.py:117 ReplacementTransform result main_wrong False None
+missing rate names: []
+2026-12-16T23:08:59Z morph-dry end
+2026-12-17T00:48:30Z morph-dry start, load 2.48
+admit-morph.py 4ea20844b1a2fdbd4cb253b55e80aa65515b61d51b9568d3a7e00321e602d4e0
+admit-ratio.py 9174e12d649f857885380fee6b0aed1ae776b105510ede316c9930600d58f29f
+2026-12-17T00:48:31Z dry: morph_dry.py under admit-morph.py, exit 0
+2026-12-17T00:48:31Z dry: morph_dry.py under admit-ratio.py, exit 0
+2026-12-17T00:48:32Z dry: morph_dry.py under admit-census.py, exit 0
+dry: admit lines under morph vs census: 15 vs 15, identical (ids normalised): True differing fields: []
+dry: admit lines under ratio vs census: 15 vs 15, identical (ids normalised): True differing fields: []
+dry: admit lines under census vs census: 15 vs 15, identical (ids normalised): True differing fields: []
+dry: ratio lines under morph vs ratio: 15 vs 15, identical (ids normalised): True differing fields: []
+dry: ratio lines under ratio vs ratio: 15 vs 15, identical (ids normalised): True differing fields: []
+dry: P1PosRight error None morphs 1 gated 1 1 counts {'P1': 1} split {'P1': {'right': 1}} rates {'other: <lambda>': 1} frozen 0 0 0 errors {}
+    P1 morph_dry.py:14 ReplacementTransform <lambda> main_wrong False None
+dry: P1PosStroke1 error None morphs 1 gated 1 1 counts {'P1': 1} split {'P1': {'right': 1}} rates {'other: ease_out_back': 1} frozen 0 0 0 errors {}
+    P1 morph_dry.py:21 ReplacementTransform ease_out_back main_wrong False None
+dry: P1PosWrong error None morphs 1 gated 1 1 counts {'P1': 1} split {'P1': {'wrong': 1}} rates {'other: ease_out_back': 1} frozen 0 0 0 errors {}
+    P1 morph_dry.py:29 ReplacementTransform ease_out_back main_wrong True a=1.029 stroke off by 0.0145
+dry: P1NegSmooth error None morphs 1 gated 1 1 counts {} split {} rates {'smooth': 1} frozen 0 0 0 errors {}
+dry: P1NegNoCopy error None morphs 1 gated 0 0 counts {} split {} rates {} frozen 0 0 0 errors {}
+dry: P2PosSmoothstep error None morphs 1 gated 1 1 counts {'P2': 1} split {'P2': {'right': 1}} rates {'smoothstep': 1} frozen 0 0 0 errors {}
+    P2 morph_dry.py:50 ReplacementTransform smoothstep main_wrong False None
+dry: P2PosRushInto error None morphs 1 gated 1 1 counts {'P2': 1} split {'P2': {'right': 1}} rates {'rush_into': 1} frozen 0 0 0 errors {}
+    P2 morph_dry.py:57 TransformFromCopy rush_into main_wrong False None
+dry: P2NegNoCopy error None morphs 1 gated 0 0 counts {} split {} rates {} frozen 0 0 0 errors {}
+dry: P3Pos error None morphs 1 gated 1 1 counts {'P3': 1} split {'P3': {'wrong': 1}} rates {'smooth': 1} frozen 0 0 0 errors {}
+    P3 morph_dry.py:77 ReplacementTransform smooth main_wrong True a=0.114 fill off by 0.0505
+dry: P3Neg error None morphs 1 gated 1 1 counts {} split {} rates {'smooth': 1} frozen 1 1 1 errors {}
+dry: P4Pos error None morphs 1 gated 1 1 counts {'P4': 1} split {'P4': {'wrong': 1}} rates {'smooth': 1} frozen 0 0 0 errors {}
+    P4 morph_dry.py:100 ReplacementTransform smooth main_wrong True width 4 at the start
+dry: P4Neg error None morphs 1 gated 1 1 counts {} split {} rates {'smooth': 1} frozen 1 1 1 errors {}
+dry: GroupRate error None morphs 1 gated 1 1 counts {} split {} rates {'smooth': 1} frozen 0 0 0 errors {}
+dry: Wrapped error None morphs 1 gated 1 1 counts {'P1': 1} split {'P1': {'right': 1}} rates {'other: result': 1} frozen 0 0 0 errors {}
+    P1 morph_dry.py:125 ReplacementTransform result main_wrong False None
+dry: FrozenUpd error None morphs 0 gated 0 0 counts {} split {} rates {} frozen 1 1 1 errors {}
+missing rate names: []
+2026-12-17T00:48:32Z morph-dry end
