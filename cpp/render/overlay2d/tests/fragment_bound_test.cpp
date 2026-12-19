@@ -152,6 +152,11 @@ const Count* count_named(const Sizes& s, const char* name) {
 TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripes) {
   PathStore res;
   tier0::ThreadPool pool(4);
+  Options boundary;
+  boundary.form = ResolveForm::Boundary;
+  const auto boundary_reg = registry(boundary);
+  PlanContext apple;
+  apple.device_class = gpu::DeviceClass::AppleTile;
   for (const char* kind : {"crossing_full", "stripes", "crossing_full_opaque", "stripes_opaque"})
     for (const std::uint32_t n : {4u, 16u, 48u}) {
       SCOPED_TRACE(std::string(kind) + " n" + std::to_string(n));
@@ -163,15 +168,28 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
       for (const Node& x : f.graph->nodes())
         if (x.kind->id == kKind) node = &x;
       ASSERT_NE(node, nullptr);
-      const Implementation& impl = *f.reg->implementation(kKind, kImplementation);
       NodeShape shape;
       shape.kind = kKind;
       shape.ids = true;
-      const Fragment frag = impl.exec.plan(std::span<const NodeShape>(&shape, 1), PlanContext{});
       const Node* const nodes[] = {node};
-      SizeContext sc{nodes, frag, 512, 32, 0, 0, {}, f.ctx->context()};
-      const Sizes s = impl.exec.sizes(sc);
+      // Sized under a plan of the boundary cut on apple_tile, whose complex row prices the bounds; under the fused
+      // form's plan (the default, whose row prices none) the node counts none.
+      const auto sized = [&](const graph::RegistrySnapshot& reg) {
+        const Implementation& impl = *reg.implementation(kKind, kImplementation);
+        const Fragment frag = impl.exec.plan(std::span<const NodeShape>(&shape, 1), apple);
+        SizeContext sc{nodes, frag, 512, 32, 0, 0, {}, f.ctx->context()};
+        return impl.exec.sizes(sc);
+      };
+      const Sizes s = sized(*boundary_reg);
       ASSERT_TRUE(s.error.empty()) << s.error;
+      {
+        const Sizes fused = sized(*f.reg);
+        ASSERT_TRUE(fused.error.empty()) << fused.error;
+        const Count* b = count_named(fused, kComplexBoundBlends);
+        const Count* k = count_named(fused, kComplexBoundCuts);
+        ASSERT_TRUE(b && k);
+        EXPECT_EQ(b->total + k->total, 0u) << "the fused form's row prices no bound: the node counts none";
+      }
       const Count* blends = count_named(s, kComplexBoundBlends);
       const Count* cuts = count_named(s, kComplexBoundCuts);
       ASSERT_TRUE(blends && cuts && blends->worst && cuts->worst);

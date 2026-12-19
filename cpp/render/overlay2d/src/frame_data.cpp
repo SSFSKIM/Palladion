@@ -48,7 +48,7 @@ void finish(Section& s) {
   u.out_base = 0;
   s.words = at;
   s.paints = b.paints.size();
-  s.work = work_of(b);
+  s.work = work_of(b, false);  // the fragment bounds where a row prices them (node.cpp's sizes)
 }
 
 }  // namespace

@@ -180,7 +180,17 @@ Sizes sizes(const SizeContext& c) {
     else if (paints > limit) s.error = too_large("paints", paints, limit);
     if (!s.error.empty()) return s;
     s.slots = {words, paints};
-    s.counts = counts(sec->work);
+    // The fragment bounds walk every complex pixel's masks: counted only where a pass of the plan prices them (the
+    // boundary cut's complex row), else they read 0 and the frame pays nothing for them.
+    const bool bounds = std::any_of(c.fragment.passes.begin(), c.fragment.passes.end(),
+                                    [](const PassTemplate& t) { return t.cost && prices_fragment_bounds(*t.cost); });
+    if (bounds) {
+      Work w = sec->work;
+      add_fragment_bounds(sec->strips, w);
+      s.counts = counts(w);
+    } else {
+      s.counts = counts(sec->work);
+    }
   } catch (const std::exception& e) {
     s.error = e.what();
   }

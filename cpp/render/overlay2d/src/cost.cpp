@@ -99,7 +99,7 @@ void fragment_bounds(const tier0::StripBuffer& s, std::uint32_t tile, TileWork& 
 /// A tile's work, in one pass over its commands: a covered thread reads 2 words for each MASK or ALPHA command over
 /// its column (cover(): the pixel's mask, or the column's coverage and point bits), so its busiest column's reads are
 /// twice the most non-FILL commands over any one column, from a difference array over the tile's 64 columns.
-TileWork tile_work(const tier0::StripBuffer& s, std::uint32_t tile) {
+TileWork tile_work(const tier0::StripBuffer& s, std::uint32_t tile, bool fragments) {
   TileWork w;
   const std::uint32_t start = s.tiles[std::size_t(tile) * tier0::kTileWords];
   const std::uint32_t count = s.tiles[std::size_t(tile) * tier0::kTileWords + 1];
@@ -121,12 +121,13 @@ TileWork tile_work(const tier0::StripBuffer& s, std::uint32_t tile) {
     for (int c = 0; c < 64; ++c) most = std::max(most, over += edge[c]);
     w.thread_words = std::uint64_t(most) * 2;
   }
-  fragment_bounds(s, tile, w);
+  if (fragments) fragment_bounds(s, tile, w);
   return w;
 }
 
 /// The list's counts; a group is `tpg` consecutive entries of the list, as the kernel's workgroup takes them.
-ListWork list_work(const tier0::StripBuffer& s, std::span<const std::uint32_t> list, std::uint32_t tpg) {
+ListWork list_work(const tier0::StripBuffer& s, std::span<const std::uint32_t> list, std::uint32_t tpg,
+                   bool fragments) {
   ListWork l;
   l.tiles = std::uint32_t(list.size());
   l.groups = std::uint32_t((std::uint64_t(l.tiles) + tpg - 1) / tpg);
@@ -134,7 +135,7 @@ ListWork list_work(const tier0::StripBuffer& s, std::span<const std::uint32_t> l
     TileWork group;
     const std::uint64_t first = std::uint64_t(g) * tpg, end = std::min<std::uint64_t>(l.tiles, first + tpg);
     for (std::uint64_t k = first; k < end; ++k) {
-      const TileWork w = tile_work(s, list[k]);
+      const TileWork w = tile_work(s, list[k], fragments);
       group.commands = sat_add(group.commands, w.commands);
       group.data_words = sat_add(group.data_words, w.data_words);
       group.bound_blends = sat_add(group.bound_blends, w.bound_blends);
@@ -157,20 +158,33 @@ ListWork list_work(const tier0::StripBuffer& s, std::span<const std::uint32_t> l
 
 }  // namespace
 
-Work work_of(const tier0::StripBuffer& s) {
+Work work_of(const tier0::StripBuffer& s, bool fragment_bounds) {
   Work w;
   w.tiles_per_group = std::uint32_t(std::max(1, 64 / std::max(1, s.wide_w)));
-  w.simple = list_work(s, s.simple, w.tiles_per_group);
-  w.complex = list_work(s, s.complex, w.tiles_per_group);
+  w.simple = list_work(s, s.simple, w.tiles_per_group, false);  // a simple tile has no complex sub-tile
+  w.complex = list_work(s, s.complex, w.tiles_per_group, fragment_bounds);
   w.thread_commands = std::max(w.simple.worst_tile_commands, w.complex.worst_tile_commands);
   w.thread_data_words = std::max(w.simple.worst_thread_data_words, w.complex.worst_thread_data_words);
   return w;
 }
 
-ListWork range_work(const tier0::StripBuffer& s, const ListRange& r, std::uint32_t tpg) {
+void add_fragment_bounds(const tier0::StripBuffer& s, Work& w) {
+  w.complex = list_work(s, s.complex, w.tiles_per_group, true);
+}
+
+bool prices_fragment_bounds(const graph::Cost& cost) {
+  const auto prices = [](const std::vector<graph::Cost::CountPrice>& counts) {
+    return std::any_of(counts.begin(), counts.end(), [](const graph::Cost::CountPrice& c) {
+      return c.name == kComplexBoundBlends || c.name == kComplexBoundCuts;
+    });
+  };
+  return prices(cost.counts) || (cost.provisional && prices(cost.provisional->counts));
+}
+
+ListWork range_work(const tier0::StripBuffer& s, const ListRange& r, std::uint32_t tpg, bool fragment_bounds) {
   const std::vector<std::uint32_t>& list = r.complex ? s.complex : s.simple;
   if (std::size_t(r.first) + r.count > list.size()) return {};
-  return list_work(s, std::span<const std::uint32_t>(list).subspan(r.first, r.count), tpg);
+  return list_work(s, std::span<const std::uint32_t>(list).subspan(r.first, r.count), tpg, r.complex && fragment_bounds);
 }
 
 std::string partition_error(const tier0::StripBuffer& s) {

@@ -95,7 +95,14 @@ struct Work {
   std::uint64_t thread_commands = 0, thread_data_words = 0;  // the deepest thread's over both lists (kDepthThread*)
   bool operator==(const Work&) const = default;
 };
-Work work_of(const tier0::StripBuffer& strips);
+/// `fragment_bounds`: whether the complex list's fragment bounds (kComplexBound*: a walk over every complex pixel's
+/// masks) are counted; without them they read 0. Only a row that prices them needs them (prices_fragment_bounds), so
+/// a section's work leaves them out and the node's sizes counts them where its plan's rows price them.
+Work work_of(const tier0::StripBuffer& strips, bool fragment_bounds = true);
+/// The complex list's fragment bounds added to `w` (work_of(strips, false)'s), as work_of(strips, true) counts them.
+void add_fragment_bounds(const tier0::StripBuffer& strips, Work& w);
+/// Whether `cost` prices a fragment-bound count (its counts or its provisional figure's).
+bool prices_fragment_bounds(const graph::Cost& cost);
 
 /// Why `strips`' two lists do not partition its raster's wide tiles ("" where they do): each of the tiles_x x tiles_y
 /// tiles in exactly one of `simple` and `complex`, each index in range and listed once. The node refuses a section
@@ -120,7 +127,8 @@ std::optional<ListRange> list_chunk(const Work& w, bool complex, std::uint64_t b
 
 /// The work of one list range (a chunk's dispatch on that list), counted as work_of counts a list: the timed sweep's
 /// per-chunk counts (tests/sweep_gpu_test.cpp). Nothing where the range is outside the list.
-ListWork range_work(const tier0::StripBuffer& strips, const ListRange& r, std::uint32_t tiles_per_group);
+ListWork range_work(const tier0::StripBuffer& strips, const ListRange& r, std::uint32_t tiles_per_group,
+                    bool fragment_bounds = true);
 
 /// Today's grid for a dispatch over `tiles` tiles: (min(groups, 65535), ceil(groups / 65535)).
 struct Grid {
