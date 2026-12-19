@@ -29,8 +29,11 @@ def _scene(*handles, timeline, clock="exact"):
     return s
 
 
-_FIX = re.escape(" Fix: No form of this builds yet: an updater run in Python is not yet given what an animation, an "
-                  "Add or a Remove changes.")
+_FIX = re.escape(" No form of this builds yet: an updater run in Python is not yet given what an animation, an Add "
+                  "or a Remove changes. Fix: Apply the one remedy the message gives: where each updater that does not "
+                  "trace meets only a read it can keep an expression, make the updaters trace as the message says. "
+                  "Where the message says no form of this builds yet, none does.")
+_TRACE_FIX = re.escape(" Fix: Apply the one remedy the message gives:")
 
 
 def _refusal(updater: str, play: str) -> str:
@@ -69,18 +72,62 @@ def test_a_baked_updater_beside_an_animation_or_an_add_refuses_the_scene(pld_ir,
     assert re.fullmatch(_refusal("follow", text), str(e.value), re.S), str(e.value)
 
 
-def test_an_updater_that_does_not_trace_beside_a_fade_in_is_refused_with_why_the_scene_bakes(pld_ir):
-    """Not forced: the admission's refusal makes the scene bake, and the refusal says so before naming the play."""
+def test_an_updater_reading_a_number_beside_a_fade_in_is_refused_and_tracing_it_as_told_builds(pld_ir, tmp_path):
+    """Not forced: the scene bakes only because an updater reads a value as a Python number, so the one remedy is to
+    make it trace, naming that read and the tracer's own way to keep it an expression; done as told, the scene no
+    longer bakes, and the FadeIn beside the traced updater builds."""
     t = ValueTracker(1.0, key="t")
     d = _baked(t.get_value)
-    s = _scene(t, d, timeline=Sequential(Wait(0.2), FadeIn(Circle(), run_time=0.5)), clock="manim")
+    s = _scene(t, d, timeline=Sequential(Wait(0.2), FadeIn(Circle(), run_time=0.5)))
     with pytest.raises(DiagnosticError) as e:
         bake.record(s)
-    msg = str(e.value)
-    assert e.value.code == "BAKE_UPDATER_BESIDE_ANIMATION", msg
+    assert re.fullmatch(r".*test_bake_phase1\.py:\d+: BAKE_UPDATER_BESIDE_ANIMATION: the scene runs its updaters in "
+                        r"Python, since an updater does not trace; and the scene plays FadeIn at test_bake_phase1\.py:"
+                        r"\d+\. Make the updaters trace; the first read that does not is float\(\) of a value that "
+                        r"varies with time \(read\(.*\)\) at test_bake_phase1\.py:\d+: keep it an expression \(attach "
+                        r"it to a property, or use where\(\) for a choice\)\." + _TRACE_FIX + ".*", str(e.value), re.S), \
+        str(e.value)
+    t = ValueTracker(1.0, key="t")
+    d = Dot()
+    d.node.key = "d"
+    d.add_updater(lambda m, dt: m.set_x(t.get_value()))  # the read kept an expression, attached to a property
+    s = _scene(t, d, timeline=Sequential(Wait(0.2), FadeIn(Circle(), run_time=0.5)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path, "scene")
+    assert ev.prop("d", "translation", 3)[0] == pytest.approx(1.0)
+
+
+def test_under_manims_clock_a_number_read_beside_a_fade_in_is_refused_with_no_form(pld_ir):
+    """Under Manim's frame clock a traced updater is refused in its turn, so tracing is no way out: no form."""
+    t = ValueTracker(1.0, key="t")
+    s = _scene(t, _baked(t.get_value), timeline=Sequential(Wait(0.2), FadeIn(Circle(), run_time=0.5)), clock="manim")
+    with pytest.raises(DiagnosticError) as e:
+        bake.record(s)
     assert re.search(r"BAKE_UPDATER_BESIDE_ANIMATION: the scene runs its updaters in Python, since an updater does "
-                     r"not trace: test_bake_phase1\.py:\d+: TIME_VARYING_READ: float\(\) of a value that varies with "
-                     r"time .*; and the scene plays FadeIn at test_bake_phase1\.py:\d+\." + _FIX + "$", msg, re.S), msg
+                     r"not trace: .*; and the scene plays FadeIn at test_bake_phase1\.py:\d+\." + _FIX + "$",
+                     str(e.value), re.S), str(e.value)
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_an_updater_keeping_python_state_beside_a_fade_in_is_refused_with_no_form(pld_ir, beside):
+    """Where an updater keeps Python state (alone, or beside one that only reads a number), tracing is no way out:
+    no form builds."""
+    t = ValueTracker(1.0, key="t")
+    kept = {"x": 0.0}
+    e = Dot()
+    e.node.key = "e"
+
+    def keep(m, dt):
+        kept["x"] += dt
+        m.set_x(kept["x"])
+
+    e.add_updater(keep)
+    handles = [t, e, _baked(t.get_value)] if beside else [t, e]
+    s = _scene(*handles, timeline=Sequential(Wait(0.2), FadeIn(Circle(), run_time=0.5)), clock="manim")
+    with pytest.raises(DiagnosticError) as err:
+        bake.record(s)
+    assert re.search(r"BAKE_UPDATER_BESIDE_ANIMATION: the scene runs its updaters in Python, since an updater does "
+                     r"not trace: .*; and the scene plays FadeIn at test_bake_phase1\.py:\d+\." + _FIX + "$",
+                     str(err.value), re.S), str(err.value)
 
 
 def test_a_do_beside_a_traced_updater_and_a_fade_in_is_refused_naming_the_do(pld_ir):

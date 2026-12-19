@@ -788,6 +788,12 @@ def _refuse_beside_animation(compiler, handles, whole: bool = True, dos=(), caus
     it = next((x for x in items if not _not_a_play(x) and named(x)), None)
     if it is None:
         return
+    played = f"the scene plays {_play(it)} at {_where(it.site)}"
+    # under Manim's frame clock a traced updater is refused in its turn (`_check_frame_clock`): no way out by tracing
+    traced = None if dos or compiler.frame_clock == "manim" else _trace_remedy(cause)
+    if traced is not None:  # every updater that does not trace meets a read it can keep an expression (C3's split)
+        raise _diagnostic("BAKE_UPDATER_BESIDE_ANIMATION", f"the scene runs its updaters in Python, since an updater "
+                          f"does not trace; and {played}. {traced}", (cause.file, cause.line))
     if cause is None and not dos:  # a test's `forced`: the updater the scene attaches
         who = _an_attached_updater(compiler, handles)
         why = (f"{_who_at(lambda: _updater_name(who[0]), who[1])} runs in Python" if who is not None
@@ -797,8 +803,34 @@ def _refuse_beside_animation(compiler, handles, whole: bool = True, dos=(), caus
         why = f"the scene runs its updaters in Python, since {_why(cause, dos)}"
         site = ((cause.file, cause.line) if isinstance(cause, DiagnosticError) and cause.file is not None
                 else dos[0].site if cause is None else None)
-    raise _diagnostic("BAKE_UPDATER_BESIDE_ANIMATION",
-                      f"{why}; and the scene plays {_play(it)} at {_where(it.site)}.", site)
+    raise _diagnostic("BAKE_UPDATER_BESIDE_ANIMATION", f"{why}; and {played}. {_NO_FORM_BESIDE}", site)
+
+
+_NO_FORM_BESIDE = ("No form of this builds yet: an updater run in Python is not yet given what an animation, an Add "
+                   "or a Remove changes.")
+
+
+def _trace_remedy(cause) -> str | None:
+    """BAKE_UPDATER_BESIDE_ANIMATION's remedy where the scene bakes only because updaters read a value as a Python
+    number (root I1's refusal of the read: no updater keeps Python state, fails another clause, or bakes for a `Do`):
+    make them trace, naming the first such read and the tracer's own way to keep it an expression. Followed, the
+    scene no longer bakes, and a play beside traced updaters builds. None for any other cause."""
+    from palladion.expr import _ESCAPES
+    from palladion.ir.diagnostics import DiagnosticError
+
+    reads = {"TIME_VARYING_READ", "RUNTIME_INPUT_READ", *_ESCAPES}
+
+    def a_read(e) -> bool:
+        return isinstance(e, DiagnosticError) and e.code in reads and e.file is not None
+
+    if not a_read(cause) or not all(a_read(e) for e in getattr(cause, "read_alone", [cause])):
+        return None
+    body = str(cause).partition(f"{cause.code}: ")[2].rpartition(" Fix: ")[0]
+    read, sep, hint = body.partition("): ")
+    if not sep:
+        return None
+    return (f"Make the updaters trace; the first read that does not is {read}) at "
+            f"{os.path.basename(cause.file)}:{cause.line}: {hint}")
 
 
 def _refuse_unrecorded(compiler, handles, whole: bool = True) -> None:
@@ -2978,13 +3010,14 @@ def _guards(who):
     def item(self, *args, **kwargs):  # reached through the class's own constructors, whoever calls them
         site = _author_site()
         name = type(self).__name__
-        facts = (f"{_who_at(who, site)} makes a {name} while it runs; the timeline is fixed when the scene is "
-                 "built, and a bake's call or a Do changes only Python state")
         if not _SERVING and not _not_a_play(self):  # Phase 1: no play beside the bake (`_refuse_beside_animation`)
-            raise UpdaterRefused(f"{facts}, and in this build the timeline of a scene that runs its updaters in "
-                                 f"Python holds no {name}. No form of this builds yet.")
-        raise UpdaterRefused(f"{facts}. Put the {name} on the timeline, between two children of the scene's root "
-                             "Sequential.")
+            raise UpdaterRefused(f"{_who_at(who, site)} makes a {name} while it runs. The timeline is fixed when the "
+                                 "scene is built, and a bake's call or a Do changes only Python state; in this build, a "
+                                 "scene that runs its updaters in Python plays no animation, Add or Remove. No form of "
+                                 "this builds yet.")
+        raise UpdaterRefused(f"{_who_at(who, site)} makes a {name} while it runs; the timeline is fixed when the scene "
+                             f"is built, and a bake's call or a Do changes only Python state. Put the {name} on the "
+                             "timeline, between two children of the scene's root Sequential.")
 
     from palladion.mobject import animate as A
 

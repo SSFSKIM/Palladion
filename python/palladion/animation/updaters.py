@@ -2668,6 +2668,7 @@ def _admit(compiler, handles) -> _Admission | None:
     pins = None
     for u in ups:
         if u.failed is not None:
+            u.failed.read_alone = [x.failed for x in ups if x.failed is not None]  # every updater's, for the bake
             raise u.failed
         if u.unclassified:
             raise _inadmissible(4, u.who(), u.unclassified)

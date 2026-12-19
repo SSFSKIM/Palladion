@@ -154,7 +154,7 @@ fix = "Apply the one remedy the message gives: it is chosen by what the value re
 [BAKE_UPDATER_BESIDE_ANIMATION]
 severity = "error"
 summary = "A scene runs its updaters in Python, and its timeline also plays an animation, an Add or a Remove. A scene runs every updater in Python where one of them does not trace (its step uses a value it reads as a Python number, for example in float() or an if, or it keeps Python state) or where a Do runs beside them. In this build such a scene builds only where its timeline holds nothing but waits, holds, Do items and the updaters' own add, remove, suspend and resume items. The message says why the scene runs its updaters in Python, and names the first animation, Add or Remove and its line."
-fix = "No form of this builds yet: an updater run in Python is not yet given what an animation, an Add or a Remove changes."
+fix = "Apply the one remedy the message gives: where each updater that does not trace meets only a read it can keep an expression, make the updaters trace as the message says. Where the message says no form of this builds yet, none does."
 
 [BAKE_UPDATER_BESIDE_MORPH]
 severity = "error"

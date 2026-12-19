@@ -1047,10 +1047,10 @@ def test_a_do_that_makes_a_timeline_item_is_refused_with_no_form_in_phase_1(pld_
     d, e = dot("d"), dot("e")
     d.add_updater(_runner(st))
     s = scene(d, e, timeline=Sequential(Wait(0.2), Do(lambda: FadeIn(e)), Wait(0.2)))
-    with pytest.raises(UpdaterRefused, match=r"^Do\(.*\) at test_bake\.py:\d+ makes a FadeIn while it runs; the "
+    with pytest.raises(UpdaterRefused, match=r"^Do\(.*\) at test_bake\.py:\d+ makes a FadeIn while it runs\. The "
                                              r"timeline is fixed when the scene is built, and a bake's call or a Do "
-                                             r"changes only Python state, and in this build the timeline of a scene "
-                                             r"that runs its updaters in Python holds no FadeIn\. No form of this "
+                                             r"changes only Python state; in this build, a scene that runs its "
+                                             r"updaters in Python plays no animation, Add or Remove\. No form of this "
                                              r"builds yet\.$"):
         bake.record(s)
     d, e = dot("d"), dot("e")
