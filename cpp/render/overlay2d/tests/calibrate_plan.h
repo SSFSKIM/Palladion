@@ -215,6 +215,10 @@ inline std::vector<CalPoint> calibration_plan() {
       {"stripes", 1, 64, 4, 4, k3, true},
       {"crossing_full", 2, 64, 1, 1, k3, true},
       {"crossing_full", 2, 64, 4, 4, k3, true},
+      // And of the sparse complex pattern (one 4 x 4 sub-tile a wide tile, below), whose large chunks alone spread the
+      // fixed term across seeds (sd 0.087 with these, 0.186 without).
+      {"crossing_sparse", 2, 64, 1, 1, k3, true},
+      {"crossing_sparse", 2, 64, 4, 4, k3, true},
       {"stripes", 32, 64, 2, 2, k3},
       {"stripes", 8, 64, 2, 2, k3, false, 24},
       // Groups alone, and the fixed term against them (g up to 32,768).
