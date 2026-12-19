@@ -33,9 +33,11 @@ namespace S = palladion::schema;
 
 namespace {
 
-std::uint32_t typeset_node(et::Package& p, bool math, std::string source, double size, std::uint32_t line = 0) {
+std::uint32_t typeset_node(et::Package& p, bool math, std::string source, double size, std::uint32_t line = 0,
+                           std::string font = "") {
   S::TextStyleT style;
   style.font_size = size;
+  style.font_family = std::move(font);
   style.weight = 400;
   S::NodeKindUnion k;
   if (math) {
@@ -134,7 +136,7 @@ struct Library {
     PldTsRequest q{};
     q.kind = math ? PLD_TS_MATH : PLD_TS_TEXT;
     q.source = {source.data(), source.size()};
-    if (pld_typeset(&q, 1, &r) != PLD_TS_OK || r->results[0].status != PLD_TS_OK)
+    if (pld_typeset_batch(&q, 1, &r) != PLD_TS_OK || r->results[0].status != PLD_TS_OK)
       throw std::runtime_error("the library refused " + source);
   }
   ~Library() { pld_typeset_free(r); }
@@ -320,6 +322,30 @@ TEST(GlyphStage, AlternatesBindToTheItemsOfTheirKeysAndTheEntityNamesChoiceZero)
   }
 }
 
+// A text's family is part of its value: the same string in two faces draws two frames with two
+// keys (the outlines the stage writes are resources the snapshot names by hash), and the same
+// face built twice keys the same frame.
+TEST(BuildJob, ATextsFamilyIsInItsFramesKey) {
+  auto key = [](const std::string& font) {
+    et::Package p;
+    filled(p, typeset_node(p, false, "Area under a curve", 0.5, 0, font));
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    auto built = jobs::build_package(p.wire(), d);
+    EXPECT_TRUE(built) << et::messages(d);
+    auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+    EXPECT_TRUE(c) << et::messages(d);
+    auto e = palladion::eval::SceneEvaluator::create(*c, d);
+    EXPECT_TRUE(e) << et::messages(d);
+    return et::key_of(*e, 0);
+  };
+  const ir::Hash noto = key("Noto Serif"), latex = key("Palladion Text");
+  EXPECT_NE(noto, latex);
+  EXPECT_NE(key(""), noto) << "the library's own default is Palladion Text; the SDK names Noto Serif";
+  EXPECT_EQ(key(""), latex);
+  EXPECT_EQ(key("Noto Serif"), noto);
+}
+
 TEST(GlyphStage, TextGlyphsBindByTheirShapedBytes) {
   const std::string text = "Tea, tea";
   const Library lib(text, false);
@@ -362,6 +388,152 @@ TEST(GlyphStage, AStaleDeclarationIsRefusedNamingTheTypesetNodeAndLine) {
     ir::Diagnostics d;
     EXPECT_FALSE(build(p, d));
     EXPECT_TRUE(d.contains("GLYPH_STRUCTURE_STALE")) << et::messages(d);
+  }
+}
+
+// ------------------------------------------------------------- Tex paragraphs (K3 2b)
+
+// A Tex paragraph straight through the library (PLD_TS_TEX): the reference the build is checked
+// against.
+struct Paragraph {
+  PldTsResults* r = nullptr;
+  Paragraph(const std::string& source, const std::string& environment, const std::vector<std::uint32_t>& markers) {
+    PldTsRequest q{};
+    q.kind = PLD_TS_TEX;
+    q.source = {source.data(), source.size()};
+    q.environment = {environment.data(), environment.size()};
+    q.markers = markers.data();
+    q.marker_count = markers.size();
+    if (pld_typeset_batch(&q, 1, &r) != PLD_TS_OK || r->results[0].status != PLD_TS_OK)
+      throw std::runtime_error("the library refused the paragraph " + source);
+  }
+  ~Paragraph() { pld_typeset_free(r); }
+  const PldTsContent& content() const { return r->results[0].content; }
+  std::vector<palladion::eval::GlyphKey> keys() const {
+    std::vector<std::array<std::uint32_t, 2>> ranges;
+    for (std::size_t i = 0; i < content().item_count; ++i)
+      ranges.push_back({content().items[i].source_start, content().items[i].source_end});
+    return palladion::eval::item_keys(ranges);
+  }
+};
+
+std::uint32_t paragraph_node(et::Package& p, std::string source, std::string environment,
+                             std::vector<std::uint32_t> markers, double size,
+                             S::EquationMode mode = S::EquationMode::TexParagraph, std::uint32_t line = 0) {
+  S::TextStyleT style;
+  style.font_size = size;
+  style.weight = 400;
+  S::EquationT e;
+  e.source = std::move(source);
+  e.style = std::make_unique<S::TextStyleT>(style);
+  e.mode = mode;
+  e.environment = std::move(environment);
+  e.markers = std::move(markers);
+  S::NodeKindUnion k;
+  k.Set(std::move(e));
+  const std::uint32_t n = p.add(std::move(k), 0, "Tex");
+  if (line) p.pkg->composition->nodes[n]->provenance = et::at_line(line);
+  return n;
+}
+
+TEST(BuildJob, AParagraphEquationIsSetFromItsModeEnvironmentAndMarkersWithItsGlyphsBound) {
+  // Tex("fi") and Tex("f", "i"): one source, the marker stops the ligature. Each builds as the
+  // library sets its own request, and its glyphs, declared by its own keys, bind.
+  for (const std::vector<std::uint32_t>& markers : {std::vector<std::uint32_t>{}, std::vector<std::uint32_t>{1}}) {
+    SCOPED_TRACE(markers.empty() ? "fi" : "f|i");
+    const Paragraph lib("fi", "center", markers);
+    const std::size_t n = lib.content().item_count;
+    EXPECT_EQ(n, markers.empty() ? 1u : 2u);
+    et::Package p;
+    const std::uint32_t eq = paragraph_node(p, "fi", "center", markers, kSize);
+    filled(p, eq);
+    for (const auto& k : lib.keys()) glyph(p, eq, k);
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    auto built = build(p, d);
+    ASSERT_TRUE(built) << et::messages(d);
+    auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+    ASSERT_TRUE(c && palladion::eval::SceneEvaluator::create(*c, d)) << et::messages(d);
+    const S::ScenePackage& pkg = *c->package();
+    const S::Equation* e = pkg.composition()->nodes()->Get(eq)->kind_as_Equation();
+    EXPECT_EQ(e->mode(), S::EquationMode::TexParagraph);
+    EXPECT_EQ(e->environment()->str(), "center");
+    EXPECT_EQ(e->markers() ? e->markers()->size() : 0u, markers.size());
+    const S::TypesetResult* r = pkg.baked()->typeset()->Get(0);
+    EXPECT_EQ(r->width(), kSize * double(lib.content().width));
+    ASSERT_TRUE(r->items());
+    ASSERT_EQ(r->items()->size(), n);
+    for (std::uint32_t i = 0; i < n; ++i) {
+      const S::TypesetItem& it = *r->items()->Get(i);
+      const PldTsItem& want = lib.content().items[i];
+      EXPECT_EQ(it.source_start(), want.source_start);
+      EXPECT_EQ(it.source_end(), want.source_end);
+      for (int k = 0; k < 6; ++k) EXPECT_EQ(it.transform()->Get(k), kSize * double(want.transform[k]));
+      const auto bytes = c->resource(it.outline().index());
+      const auto expected = palladion::daemon::item_outline(*lib.r, want);
+      EXPECT_TRUE(std::equal(bytes.begin(), bytes.end(), expected.begin(), expected.end())) << "item " << i;
+      EXPECT_EQ(pkg.composition()->nodes()->Get(eq + 1 + i)->kind_as_Glyph()->item(), i);
+    }
+  }
+}
+
+TEST(BuildJob, AParagraphsGlyphsDeclaredFromTheOtherMarkersAreStale) {
+  // The marked pair's keys differ (f and i apart against the fi ligature): glyphs declared from
+  // one and built as the other are refused, never bound to the other's items.
+  const Paragraph lig("fi", "center", {});
+  et::Package p;
+  const std::uint32_t eq = paragraph_node(p, "fi", "center", {1}, kSize, S::EquationMode::TexParagraph, 12);
+  filled(p, eq);
+  for (const auto& k : lig.keys()) glyph(p, eq, k);
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  EXPECT_FALSE(build(p, d));
+  ASSERT_TRUE(d.contains("GLYPH_STRUCTURE_STALE")) << et::messages(d);
+  EXPECT_EQ(d.items().front().line, 12u);
+}
+
+TEST(BuildJob, AnEquationsParagraphFieldsAreRefusedWhereTheyCannotBeRead) {
+  auto refused = [](et::Package p, std::string_view code, std::string_view says) {
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    const std::uint64_t before = jobs::typeset_calls();
+    EXPECT_FALSE(build(p, d));
+    EXPECT_TRUE(d.contains(std::string(code))) << et::messages(d);
+    EXPECT_NE(et::messages(d).find(says), std::string::npos) << et::messages(d);
+    EXPECT_EQ(jobs::typeset_calls(), before) << "refused before the library is called";
+  };
+  {
+    et::Package p;
+    paragraph_node(p, "x", "center", {}, 1.0, S::EquationMode::Math);
+    refused(std::move(p), "TYPESET_INVALID", "only a TexParagraph reads");
+  }
+  {
+    et::Package p;
+    paragraph_node(p, "x", "", {0}, 1.0, S::EquationMode::Math);
+    refused(std::move(p), "TYPESET_INVALID", "only a TexParagraph reads");
+  }
+  {
+    // A mode the schema does not list is refused with the package, before any stage.
+    et::Package p;
+    paragraph_node(p, "x", "center", {}, 1.0, static_cast<S::EquationMode>(7));
+    refused(std::move(p), "PACKAGE_INVALID", "not a member of EquationMode");
+  }
+  {
+    // External TeX stays refused, a paragraph as a math body.
+    et::Package p;
+    const std::uint32_t n = paragraph_node(p, "x", "center", {}, 1.0);
+    p.pkg->composition->nodes[n]->kind.AsEquation()->engine = S::TexEngine::Tex;
+    refused(std::move(p), "TYPESET_INVALID", "engine=\"tex\"");
+  }
+  {
+    // The library's own refusal of a paragraph's fields reaches the diagnostic, naming it.
+    et::Package p;
+    paragraph_node(p, "x", "itemize", {}, 1.0);
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    EXPECT_FALSE(build(p, d));
+    EXPECT_TRUE(d.contains("TYPESET_INVALID")) << et::messages(d);
+    EXPECT_NE(et::messages(d).find("itemize"), std::string::npos) << et::messages(d);
   }
 }
 

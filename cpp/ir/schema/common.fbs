@@ -52,6 +52,10 @@ struct Vec4f { x:float; y:float; z:float; w:float; }
 struct Mat4f { m:[float:16]; }
 /// A 2D affine map [a b c d e f]: x' = a x + c y + e, y' = b x + d y + f.
 struct Affine2f { m:[float:6]; }
+/// A 2D affine map in double [a b c d e f]: x' = (a x + c y) + e, y' = (b x + d y) + f,
+/// each operation rounded separately (no fused multiply-add), so every host computes the
+/// same bits.
+struct Affine2d { m:[double:6]; }
 
 /// A resource of the package: an index into ScenePackage.resources. A built
 /// package sorts that table by hash, so indices are canonical and the hash of the

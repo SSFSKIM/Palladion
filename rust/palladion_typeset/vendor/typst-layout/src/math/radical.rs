@@ -1,7 +1,7 @@
 use typst_library::diag::SourceResult;
 use typst_library::foundations::StyleChain;
 use typst_library::layout::{
-    Abs, Axis, Corners, Frame, FrameItem, Point, Rel, Sides, Size,
+    Abs, Axis, Corners, Frame, FrameItem, GroupItem, Point, Rel, Sides, Size,
 };
 use typst_library::math::ir::{MathProperties, RadicalItem};
 use typst_library::math::{EquationElem, MathSize};
@@ -146,6 +146,14 @@ pub fn layout_radical(
     }
 
     frame.push_frame(radicand_pos, radicand);
+
+    // Palladion: the clearance above the rule (TeX's kern t on top of the radical's box,
+    // rule 11) as a box that draws nothing, so that rule 18 reads the radical's height
+    // with it (scripts.rs, `tex_box`)
+    frame.push(
+        Point::new(radicand_x, ascent - inner_ascent),
+        FrameItem::Group(GroupItem::new(Frame::soft(Size::new(Abs::zero(), extra_ascender)))),
+    );
 
     ctx.push(FrameFragment::new(props, styles, frame));
     Ok(())

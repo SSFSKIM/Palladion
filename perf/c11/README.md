@@ -3,6 +3,13 @@
 [What the delivery benchmark represents](confidence.md): count original
 shots and screen time separately from files, edits and repeated takes.
 
+**Text changed with #444.** The [Noto Serif recording](screen30/noto/README.md)
+separates that build from earlier trials. Identical scene names, durations
+and cache-hit counts do not imply the same pictures. The CPU catalog
+records the schema, package hash and ordered one-step keys for each
+version. It contains no serialized packages. Rebuild from source after
+a schema change; use the original pin to reproduce a historical trial.
+
 Use the terminal event to interpret a row. *Frame replay* is a warm renderer
 completion, *synthetic sink* starts with supplied frames, *file* in the first
 revision experiment starts before Python and ends on successful process exit

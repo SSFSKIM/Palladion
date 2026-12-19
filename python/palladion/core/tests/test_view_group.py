@@ -74,7 +74,7 @@ def test_a_view_group_is_a_node_of_the_scene() -> None:
     with pytest.raises(TypeError, match="view group is a node"):
         s.view_group = 3  # type: ignore[assignment]
     s.view_group = Group()  # not in the tree: refused when the package is written
-    with pytest.raises(ValueError, match="not a node of this scene"):
+    with pytest.raises(ValueError, match="which is not on this scene"):
         s.to_wire()
 
 

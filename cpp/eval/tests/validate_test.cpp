@@ -1412,5 +1412,60 @@ TEST(StepClip, AStepDefinesNPlusThreeParameters) {
   }
 }
 
+// ------------------------------------------------- C3's redraw floor: refused until it is evaluated
+
+/// A redraw slot's geometry (package.fbs PathChoice) of one alternate, resource 0 placed by the identity.
+S::PathChoiceT path_choice() {
+  const double identity[6] = {1, 0, 0, 1, 0, 0};
+  S::PathChoiceT choice;
+  choice.alternates.emplace_back(S::ResourceRef(0), S::Affine2d(flatbuffers::span<const double, 6>(identity)));
+  return choice;
+}
+
+TEST(RedrawFloor, APathChoiceSourceIsRefusedByName) {
+  Pkg p;
+  p.node(group(), 1);
+  add_path(p, 7, [](S::Path2DT& x) { x.source.Set(path_choice()); });
+  const ir::Diagnostics d = p.validate();
+  ASSERT_EQ(d.items().size(), 1u) << all(d);
+  const ir::Diagnostic& x = d.items()[0];
+  EXPECT_EQ(std::string_view(x.code->code), "SCHEMA_MEMBER_UNIMPLEMENTED");
+  EXPECT_EQ(x.message, "N (node 1): a redraw slot (PathChoice) is not evaluated yet");
+  EXPECT_EQ(x.node_id, 0x1007u);
+  EXPECT_EQ(x.line, 7u);
+}
+
+TEST(RedrawFloor, AHeldStepClipIsRefusedByNameAndAMixedOneValidates) {
+  for (const S::SampleMode mode : {S::SampleMode::Mix, S::SampleMode::Hold}) {
+    StepPkg p;
+    p.step(S::PropertyId::Opacity, {p.b.param(1) + p.b.param(3)});
+    p.pkg->composition->tracks[0]->clips[0]->content.AsStepClip()->sample_mode = mode;
+    const ir::Diagnostics d = p.validate();
+    if (mode == S::SampleMode::Mix) {
+      EXPECT_TRUE(d.items().empty()) << all(d);
+      continue;
+    }
+    ASSERT_EQ(d.items().size(), 1u) << all(d);
+    const ir::Diagnostic& x = d.items()[0];
+    EXPECT_EQ(std::string_view(x.code->code), "SCHEMA_MEMBER_UNIMPLEMENTED");
+    EXPECT_EQ(x.message, "Composition.tracks[0].clips[0]: a held StepClip (sample_mode Hold) is not evaluated yet");
+    EXPECT_EQ(x.node_id, 0x1004u);
+    EXPECT_EQ(x.line, 9u);  // the clip's provenance
+  }
+}
+
+TEST(RedrawFloor, ASampleModeTheSchemaDoesNotDeclareIsInvalid) {
+  // The container's load refuses it first (Container.RefusesAnEnumValueNoMemberDeclares); a package
+  // validated without that load is refused here too, never read as Mix.
+  StepPkg p;
+  p.step(S::PropertyId::Opacity, {p.b.param(1)});
+  p.pkg->composition->tracks[0]->clips[0]->content.AsStepClip()->sample_mode = S::SampleMode(2);
+  const ir::Diagnostics d = p.validate();
+  ASSERT_EQ(d.items().size(), 1u) << all(d);
+  EXPECT_EQ(std::string_view(d.items()[0].code->code), "PACKAGE_INVALID");
+  EXPECT_EQ(d.items()[0].message,
+            "Composition.tracks[0].clips[0]: a StepClip's sample_mode is 2, not a member of SampleMode");
+}
+
 }  // namespace
 }  // namespace palladion::eval

@@ -446,12 +446,40 @@ SlotCounts OpenedScene::slot_counts() const {
 void OpenedScene::empty_slots() const {
   const std::size_t runs = impl_->run_starts.empty() ? 0 : impl_->run_starts.size() - 1;
   auto fresh = std::make_shared<detail::Resident>(impl_->e->nodes.size(), runs);
-  std::shared_ptr<detail::Resident> old;  // freed outside the lock, when no frame holds it
+  // Freed outside the lock, when no frame or description holds them: the old generation and the
+  // workers' holds on it (a worker holds its own weakly, so one that never describes again keeps
+  // nothing alive).
+  std::shared_ptr<detail::Resident> old;
+  std::vector<std::shared_ptr<const detail::ResidentHold>> holds;
   std::lock_guard lock(impl_->resident_mutex);
   old = std::move(impl_->resident_set);
+  holds.swap(impl_->resident_holds);
   impl_->resident_set = std::move(fresh);
   impl_->resident_epoch.fetch_add(1, std::memory_order_release);
   impl_->resident_emptied.fetch_add(1, std::memory_order_relaxed);
+}
+
+std::shared_ptr<const detail::ResidentHold> OpenedScene::Impl::hold(std::shared_ptr<const OpenedScene> scene,
+                                                                    std::uint64_t& epoch) const {
+  auto h = std::make_shared<detail::ResidentHold>();
+  h->scene = std::move(scene);
+  std::lock_guard lock(resident_mutex);
+  epoch = resident_epoch.load(std::memory_order_relaxed);
+  h->generation = resident_set;
+  resident_holds.push_back(h);
+  return h;
+}
+
+void OpenedScene::Impl::release(const std::weak_ptr<const detail::ResidentHold>& held) const {
+  std::shared_ptr<const detail::ResidentHold> out;  // dropped outside the lock
+  std::lock_guard lock(resident_mutex);
+  for (auto& h : resident_holds)
+    if (!h.owner_before(held) && !held.owner_before(h)) {  // the same block: the weak pointer keeps its address
+      std::swap(h, resident_holds.back());
+      out = std::move(resident_holds.back());
+      resident_holds.pop_back();
+      break;
+    }
 }
 
 RealizedSlots OpenedScene::realized() const {

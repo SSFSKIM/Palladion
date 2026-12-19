@@ -11,7 +11,7 @@ edit is named, never refused, in the timeline form (a scene that plays handles a
 own line). A handle is still refused once a timeline item takes it (`handle.take`).
 
 So each base edit the guard lets through is recorded (`record`, from `handle._guard_edit`) with
-the making order the items share (`plain_reads.SEQ`; an item takes its number when its
+the making order the items share (`making_order.SEQ`; an item takes its number when its
 construction ends, `timeline.animation.Item`), on the handles an item has named (`name`: the
 families of what an item is given, members of a named group and groups holding a named member
 alike, since a family's edits reach each of its members; a view as its real handle, a lazy
@@ -34,7 +34,7 @@ from __future__ import annotations
 
 from palladion.expr import call_site
 
-from .plain_reads import SEQ
+from .making_order import SEQ
 
 
 class Edit:
@@ -198,7 +198,10 @@ class BaseEditWarning(UserWarning):
 
     def __init__(self, message: str):
         self.code, self.text = CODE, message
-        super().__init__(f"{CODE}: {message}")
+        super().__init__(message)  # the args rebuild it (`type(w)(*w.args)`, as pytest-xdist does)
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.text}"
 
 
 def check(scene) -> None:

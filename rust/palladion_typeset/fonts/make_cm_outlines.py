@@ -373,7 +373,8 @@ def check(fonts, outlines):
             subprocess.run(["dvisvgm", f"--page={page}", "--no-fonts", "--verbosity=0", f"--output={svg}",
                             "c.dvi"], cwd=work, check=True)
             defs = dict((int(c), d) for c, d in re.findall(r"<path id='g\d+-(\d+)' d='([^']*)'", open(svg).read()))
-            size = int(re.search(r"\d+$", n).group()) if re.search(r"\d+$", n) else 10
+            # the design size, from the TFM header (cmr17's is 17.28pt)
+            size = struct.unpack(">I", open(kpse(n + ".tfm"), "rb").read()[28:32])[0] / 2**20
             s = size * 72 / 72.27 / 1000
             for code, verbs, points in by_font[n]:
                 if not verbs:

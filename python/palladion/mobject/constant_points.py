@@ -64,6 +64,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 
 from .frame import add
 from .values import Static, Vector, fold, is_expr
@@ -169,6 +170,19 @@ _WRITING = [0]  # wires being written now: a read made meanwhile is refused (`se
 _MISSING = object()
 
 
+class PointsReadRefused(DiagnosticError, NotImplementedError):
+    """A read of points served as constant geometry that the scene may draw otherwise
+    (MANIM_FORM_UNSUPPORTED), at the read's line, naming the form that builds."""
+
+    def __init__(self, site, message: str):
+        super().__init__("MANIM_FORM_UNSUPPORTED", message, *site[:2])
+
+
+class PointsReadWhileWriting(DiagnosticError, RuntimeError):
+    """A live read of points made while a wire is written, after its proof ran
+    (MANIM_FORM_UNSUPPORTED), at the read's line."""
+
+
 class Read:
     """One handle's points as one read took them."""
 
@@ -204,9 +218,10 @@ def serve(view, method: str, call):
     ctx = vs.reading_points = _Reading(method, view._real)  # its line: the author's, outside the SDK
     try:
         if _WRITING[0] and not vs.captured:
-            raise RuntimeError(f"{method} at {ctx.site[0]}:{ctx.site[1]} reads the points of {view._real!r} live "
-                               "while a wire is being written, after the proof of what such reads hold has run: "
-                               "it would not be proved. Make the read before the scene is written")
+            raise PointsReadWhileWriting(
+                "MANIM_FORM_UNSUPPORTED", f"{method} reads the points of {view._real!r} live while a wire is being "
+                "written, after the proof of what such reads hold has run: it would not be proved. Make the read "
+                "before the scene is written", *ctx.site[:2])
         out = call()
     except Exception:
         vs.reading_points = None
@@ -455,8 +470,8 @@ def check_written(scene, wire: bytes, node_index: dict) -> None:
             cause = written.change(index)
         if cause is not None:
             h = r.handle()
-            raise NotImplementedError(
-                f"{r.method} at {r.site[0]}:{r.site[1]} reads the points of {h if h is not None else node.type_name!r} "
+            raise PointsReadRefused(
+                r.site, f"{r.method} reads the points of {h if h is not None else node.type_name!r} "
                 f"as constant geometry (its own points under its node's transform at each instant), and {cause}: it "
                 "changed after they were proved, while the wire was being written (a function the writing calls, "
                 "such as a trail's resolver). Make the change before the scene is written")
@@ -623,23 +638,25 @@ def _prove_tree(root, done) -> None:
 
 def _prove(node, r: Read, done, morphed: set) -> None:
     h = r.handle()
-    head = (f"{r.method} at {r.site[0]}:{r.site[1]} reads the points of {h if h is not None else node.type_name!r} "
+    head = (f"{r.method} reads the points of {h if h is not None else node.type_name!r} "
             "as constant geometry (its own points under its node's transform at each instant)")
     if h is None or h.__dict__.get("node") is not node:
-        raise NotImplementedError(f"{head}, and that handle no longer stands for the node the scene draws: what the "
-                                  "read took cannot be compared with it. Keep the handle the read was made on, and "
-                                  "add that one to the scene")
+        raise PointsReadRefused(r.site, f"{head}, and that handle no longer stands for the node the scene draws: "
+                                "what the read took cannot be compared with it. Keep the handle the read was made "
+                                "on, and add that one to the scene")
     from .embed import _card_above
 
     card = _card_above(node)
     if card is not None:
-        raise NotImplementedError(
+        raise PointsReadRefused(
+            r.site,
             f"{head}, and it is drawn on an in-world card ({card.type_name!r} above it), whose plane flattens what "
             "lies below it: the drawn path is not its points under the transform the read takes. Read a handle "
             "drawn on the screen, outside the card")
     untrusted = done.replacements.untrusted if isinstance(done, _Compiled) else ()
     if untrusted:
-        raise NotImplementedError(
+        raise PointsReadRefused(
+            r.site,
             f"{head}, and the scene plays a replacement that is not the SDK's own ({'; '.join(untrusted)}): a read of "
             "points is served only against the SDK's own `replaces`, so this scene serves none. Make the swap with "
             "the SDK's transforms (`ReplacementTransform`, `Transform`), whose replacements the proof reads")
@@ -647,17 +664,17 @@ def _prove(node, r: Read, done, morphed: set) -> None:
     got_v, got_p = getattr(node, "verbs", None), getattr(node, "points", None)
     if not (isinstance(got_v, np.ndarray) and got_v.dtype == np.uint8 and np.array_equal(got_v, verbs)
             and isinstance(got_p, np.ndarray) and got_p.dtype == np.float64 and np.array_equal(got_p, points)):
-        raise NotImplementedError(f"{head}, and the path the scene draws for it is not those points (an edit after "
-                                  "that line, of it or of a copy sharing its node): the read holds the points as "
-                                  f"they were. Write the edit of {h!r} before the read")
+        raise PointsReadRefused(r.site, f"{head}, and the path the scene draws for it is not those points (an edit "
+                                "after that line, of it or of a copy sharing its node): the read holds the points "
+                                f"as they were. Write the edit of {h!r} before the read")
     if _shape(h) != r.shape:
-        raise NotImplementedError(f"{head}, and its members or tips changed after that line: the read took them as "
-                                  "they were. Change them before the read")
+        raise PointsReadRefused(r.site, f"{head}, and its members or tips changed after that line: the read took "
+                                "them as they were. Change them before the read")
     cause = _change(node, done, morphed)
     if cause is not None:
-        raise NotImplementedError(f"{head}, and the geometry changes: {cause}. Read a copy that nothing reshapes "
-                                  f"(`{type(h).__name__.lower()}.copy()`, made before the change), placed where "
-                                  "the read needs it")
+        raise PointsReadRefused(r.site, f"{head}, and the geometry changes: {cause}. Read a copy that nothing "
+                                f"reshapes (`{type(h).__name__.lower()}.copy()`, made before the change), placed "
+                                "where the read needs it")
 
 
 def _at(x) -> str:
