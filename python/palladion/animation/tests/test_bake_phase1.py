@@ -30,10 +30,9 @@ def _scene(*handles, timeline, clock="exact"):
 
 
 _FIX = re.escape(" No form of this builds yet: an updater run in Python is not yet given what an animation, an Add "
-                  "or a Remove changes. Fix: Apply the one remedy the message gives: where each updater that does not "
-                  "trace meets only a read it can keep an expression, make the updaters trace as the message says. "
-                  "Where the message says no form of this builds yet, none does.")
-_TRACE_FIX = re.escape(" Fix: Apply the one remedy the message gives:")
+                  "or a Remove changes. Fix: Apply the remedy the message gives; where it says no form of this builds "
+                  "yet, none does.")
+_TRACE_FIX = re.escape(" Fix: Apply the remedy the message gives;")
 
 
 def _refusal(updater: str, play: str) -> str:
