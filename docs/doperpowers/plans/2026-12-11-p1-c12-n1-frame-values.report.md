@@ -1844,3 +1844,512 @@ The peer's retime of W-math at 8 steps (steady frames, median of 12 plain-lld li
 | `Varies::steps`, `still_holds_exact`, `keeps_plain`, `Leaf4Hasher::hash`, `leaf_group_hash` | | | identical to lean | |
 
 #421's column is from its links of the earlier record (they are gone from palladion-cpu since); `advance` grew by the planned hops' lookup, which runs once per step.
+
+## M4 (branch `c12/n1-m4` from #462's head `29d835f4e`; #462's `6f2cd4447` merged)
+
+The untimed part: the gate job, the timed batch's scripts, the rehearsal. Nothing here is timed; every figure below is a rehearsal figure from `palladion-eng1` (16 vCPUs, shared, one-minute load 8 to 18 from other lanes), labelled so and quoted nowhere as a result.
+
+### What M4's text no longer fits, and what replaces it (C12's writer, 2026-12-16)
+
+- **Hosts and protocol.** The L4 is dropped (no row of N1 opens a GPU device); spike C's L4 figures are spike-time figures. On `palladion-cpu` every row that compares N1 with production runs on 12 lld-shuffled links of one source (`-ffunction-sections`, `--shuffle-sections=.text*=<seed>`), interleaved by seed, the host alone, judged on medians over seeds of per-seed ratios; thread scaling on 3 seeds, its ratios per seed and their median. The mini has no section shuffle: `orderfile.sh check` decides between one link per head and seeded order-file links, and `mini_links` records the choice.
+- **"Best of three, a fresh worker per repetition"** becomes one process per seed.
+- **`pld-scene cost` had no random access, floor or thread modes, no count of a plot's reruns and no timed sheet.** Added (below); no existing output field changed.
+- **N1's figure in `cost` has no repeat-frame shortcut** (`holds_between` is the caller's, and `cost` never takes it), where spike C's main column had one. N1 in order compares with spike C's "no repeat shortcut" column; the static rows sit far above spike C's 3 µs for that reason.
+- **Spike C's split** (evaluate / generate / values / 3D / key) does not exist in N1; N1's is `n1_frame_split_ms` (advance, varies, sections, walk, list hash) and the overlay step's hash, list and walk.
+- **Entry 16 (the million-table verifier) is fixed in `cpp/ir`** (`kVerifierMaxTables`): glyph tiling at 10^5 draws at 8 steps is an ordinary complete row (rehearsal: 12 of 12 complete at both step counts).
+- **`scene-values-timed`** stays a gate job on the `mini` only. The `palladion-cpu` batch runs outside the gate, by the scripts, in booked slices, because the gate's `linux` host is shared by three slots and cannot hold the host alone.
+
+### What was built
+
+- `pld-scene` (`cpp/scene/tools/pld_scene.cpp`):
+  - `cost --order in|shuffled|random [--seed n]`. Random access never asks the same frame twice in a row: a repeat at the same instant is free to a worker and not to production. Production and N1 take the same asked frames.
+  - `cost --every-step --no-memo`: with `--order random`, the floor.
+  - `threads <package> [--steps n] [--threads 1,2,...]`, the frames dealt in contiguous blocks. Everything a thread uses is made before the clock: production, an evaluator per thread over its own parse; N1, the scene opened afresh per thread count and a worker per thread. The sides alternate which goes first. Per worker it prints the frames, scene copies, steps run and each memo's made, hits, misses and evictions.
+  - `reruns <package>`: per frame, the geometry memo's outputs made (a generator run), hits and misses, and the frames with a generator run as ranges.
+  - `sheet` now times the sheet itself (`SheetResult::sheet_ms`: the first open and the first worker's descriptions) and production's sheet of the same frames (parse, create, snapshot and `frame_key`) after it.
+- D2's tripwire (`cpp/scene/tests/mirrors_test.cpp`, `tests/data/mirrors.txt`): 12 regions with their recorded digests (BLAKE3, 128 bits) at `29d835f4e`'s `cpp/eval`:
+  - `frame_snapshot.cpp` and `static_path.cpp`, whole;
+  - `reads.cpp`'s `read_dependencies`, `progress_clip_varies`, `facts_through_reads`, `read_graph`, `point_frames` and both `subtree_box`;
+  - `scene.cpp`'s `run_geometry` and `run_step`'s geometry case;
+  - `captures.cpp`'s `warp`.
+
+  Each region is found by its signature and braces (comments, strings, character literals and digit separators masked); a case region runs from its label to the next label of its switch. The failure message names the file, the region, both digests, the mirror, what to check and the line of the table to edit. Its own tests run on a source written in the test: an edit outside a region passes, one inside fails, and a renamed function fails by name. **Placement:** in `pld_scene_test`, so `unit` runs it beside D19's readers' census (the same form), and `scene-values` runs `Mirrors.*` and `ReadersCensus.*` by name.
+- `ci/jobs.d/n1.toml` (D14):
+  - `scene-values` on `mac`, consuming `replay@mac`, and on `cross`, consuming `replay@mac` and `replay@l4`, in `premerge`. It runs `cpp/scene/tools/m4/scene_values.sh`: the tripwire; `verify --all-modes` and `sheet` with the self-check on for each SUPPORTED scene of each root; D9's workloads built in scratch and verified the same way, the long ones over their first frames.
+  - `scene-values-timed` on `mini`, `timed = true`, in no group: `mini.sh`, which runs prep, then the whole batch with the links `mini_links` names.
+- `cpp/scene/perf/`: spike C's camera scene and morph scene, written again for trunk's SDK (both build unchanged in substance), and `plot_edit.py` (spike C's edit 6: foundation_seams' plot made to read a tracker tweened at the end, and its base from the same builder).
+- `cpp/scene/tools/m4/`:
+  - `prep.sh` (build, bytecode, packages, shuffle or orderfile; done-marker `.m4/prep/done`);
+  - `shuffle.sh` (12 lld links, checked distinct by the hot functions' addresses);
+  - `batch.sh` (the blocks; per row a load gate, `SLICE_END`, `tools/measure` with its wait bounded to a minute, `PALLADION_SELF_CHECK=0`, the run's own runtime directory; stamps before and after; `M4_COMMIT` checks the checkout's and the links' commit; done-marker with the stop reason);
+  - `table.py` (rejects every row that is not complete or has a refused frame, or whose exit status was not recorded as 0, and every run without a done-marker or with moved stamps);
+  - `orderfile.sh` (`check`, `link`, `selftest`; the selftest passed on a Mac with file-local functions: their addresses swap with the order file);
+  - `mini.sh`, `scene_values.sh`.
+
+### The rehearsal (palladion-eng1, untimed)
+
+- `prep.sh build bytecode packages shuffle`: 13 packages; 12 links, 12 distinct layouts of the five hot functions.
+- `batch.sh` over every block (`RUN=rehearsal`, 18:24:47Z to 19:02:27Z): 712 rows, 0 failed, stamps unchanged.
+
+Minutes per block, summed over each block's seeds: verdict 11.0, random 13.1, floor 10.1, threads 2.0, open and sheet 1.4, reruns 0.0. Total 37.7 minutes.
+
+Threads ran at 1 to 16 threads there. On `palladion-cpu` the counts run to 64, so the thread minutes are a lower bound.
+
+The reruns rows already answer item (d), as counts (untimed): foundation_seams' base runs no generator on any frame (its constant plot is resident); the edited plot runs its generator on frame 0 and on frames 1273 to 1302 at 1 step (31 frames), and on 1272 to 1302 at 8 steps (32 frames, 241 runs), of 1,696.
+
+The review at medium (`doperpowers:review-code`, `29d835f4e..7527783b4`, a static read) returned seven findings, all fixed in `980694302`:
+
+- the sheet timed the audit and the second open, and is now timed as a sheet;
+- the floor's random draw could repeat a frame, free to a worker;
+- the reader read runs with no done-marker or with moved stamps;
+- the reader read rows whose exit status was not recorded;
+- the lock wait was unbounded and could start a row past the slice;
+- under bash 3.2 (the mini), an empty argument array was an unbound variable;
+- `mini.sh` swallowed copy and table failures.
+
+After the fixes and the merge of `6f2cd4447`, synced by commit at `530155458` on palladion-eng1:
+- `prep.sh build shuffle`: 12 links whose PROVENANCE names the commit.
+- `Mirrors.*` and `ReadersCensus.*`: passed.
+- `pld_scene_tool_test`: 7 of 7.
+- A one-seed run of every block with `M4_COMMIT` set: 69 rows, 0 failed, stamps unchanged.
+- `scene_values.sh` over `.m4/pk` as its root: every check passed. One root's scenes took about 30 s and the workloads about 5.5 minutes, plus the build.
+
+### Launch parameters and the allocator's state (ruled by C12's writer, 2026-12-16, after the prep on palladion-cpu)
+
+The prep ran on palladion-cpu at `5f3e0524e`, synced by commit, from 19:51:52Z to 19:53:30Z: exit 0, 12 links, and 13 packages. After it, two script-only changes went in; the links stay those built at `5f3e0524e`.
+
+- **Seeds and repeats are launch parameters.** `M4_SEEDS` is a list or ranges (`1-12`), with `M4_SEEDS_<block>` for one block. `M4_REPS` sets rows per seed, which are repeats of one link, with `M4_REPS_<block>` for one block; each round of repeats is interleaved by seed. `table.py` takes a seed's figure as the median over its repeats, then medians over seeds. Beside each verdict, random and floor row it prints two spreads: the spread within a seed (over its repeats, the median over seeds) and the spread across seeds. Those two show whether run-to-run noise or link layout dominates.
+- **The allocator's state.** Production's deep snapshot maps and zeroes about 1.33 GB a frame, so its cost moves with the allocator by up to about 2×, while N1's judged phase takes no page fault. That fault table comes from the probe on branch `c12/n1-faults-probe` (`814c80cb4`, local, not for merge).
+  - Each run records THP's mode and defrag, the glibc version and `GLIBC_TUNABLES` (`allocator.txt`), and each row records its own `GLIBC_TUNABLES` (`rows.tsv`).
+  - `table.py` refuses a row whose seeds ran under more than one state.
+  - On glyph tiling at 10^5 draws in the verdict block, at 1 and 8 steps, a second row per seed runs production with `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=4294967296:glibc.malloc.trim_threshold=4294967296:glibc.malloc.top_pad=1073741824` for that process only. It is interleaved with the default row: the default first on odd seeds, the arm first on even ones.
+  - The report states that arm's ratio as the one that does not credit N1 with production's page zeroing.
+  - N1's rows take no second state, and no other scene has the arm.
+- **Rehearsal** (palladion-eng1, untimed, `RUN=tun1`, 2 seeds): each arm row took about 7 s, against 8 s for the default row. Production was 97 ms under the tunables against 124 ms by default at 1 step, and the ratio 106× against 136×. These are rehearsal figures under shared load, not results.
+
+### The timed slices (palladion-cpu, the host alone, 2026-12-16; read by C12's writer)
+
+Both slices ran on the 12 links built at `5f3e0524e`, with `M4_SEEDS=1-12` and `M4_REPS=1`, each under a host-alone hold. Both finished with exit 0, no failed row, and stamps unmoved.
+
+- **Slice A**, 20:20:04–20:38:03Z, 304 rows:
+  - verdict: 168
+  - the tunables arm: 24
+  - floor: 84
+  - threads: 24 (4 packages, 1 and 8 steps, seeds 1–3)
+  - reruns: 4
+- **Slice B**, 20:39:04–20:48:03Z, 432 rows:
+  - random: 168
+  - open: 132
+  - sheet: 132
+
+The tables below are `table.py` over both runs, as C12's writer read them, printed to 0.1 µs. With one row per seed, the within-seed spread is not measurable, so it shows "-"; every spread given is across the 12 links.
+
+**The deep ratio, both ways.** On glyph tiling at 10^5 draws (verdict block), N1 is:
+- 130× by default: 129.96× at 1 step and 129.45× at 8 steps (production 121.2 and 122.7 ms).
+- 95–97× against production under the tunables: 95.23× at 1 step and 96.99× at 8 steps (production 92.4 and 92.5 ms).
+
+The second ratio is the one that does not credit N1 with production's page zeroing.
+
+**The floor ratios, as measured.** morph_algebra's 0.99× is parity on the first frame, not a regression. Later frames are the judged figure.
+
+
+#### verdict
+
+| package | steps | seeds x rows | production ms | N1 ms (describe) | production / N1, median (IQR) | N1 later frames ms | N1 first frame ms | spread within a seed, production / N1 (median over seeds) | spread across seeds, production / N1 |
+|---|---|---|---|---|---|---|---|---|---|
+| camera_grid | 1 | 12 x 1 | 0.5212 | 0.0028 | 187.70x (185.11-193.65) | 0.0024 | 0.1537 | - | 2.5% / 3.6% |
+| camera_grid | 8 | 12 x 1 | 2.5415 | 0.0081 | 312.58x (309.92-316.12) | 0.0077 | 0.1882 | - | 2.9% / 2.5% |
+| foundation_seams | 1 | 12 x 1 | 0.0437 | 0.0038 | 11.65x (11.43-11.80) | 0.0037 | 0.0311 | - | 3.2% / 2.6% |
+| foundation_seams | 8 | 12 x 1 | 0.0776 | 0.0089 | 8.72x (8.62-8.76) | 0.0089 | 0.0256 | - | 3.1% / 2.2% |
+| glyph_tiling_7143_glyph | 1 | 12 x 1 | 121.1623 | 0.9401 | 129.96x (112.79-133.54) | 0.0012 | 22.5322 | - | 6.1% / 27.3% |
+| glyph_tiling_7143_glyph | 8 | 12 x 1 | 122.6934 | 0.9389 | 129.45x (114.07-134.91) | 0.0013 | 22.5038 | - | 7.0% / 27.0% |
+| glyph_tiling_7143_glyph (tunables) | 1 | 12 x 1 | 92.3986 | 0.9734 | 95.23x (89.33-100.66) | 0.0012 | 23.3348 | - | 8.8% / 25.1% |
+| glyph_tiling_7143_glyph (tunables) | 8 | 12 x 1 | 92.4761 | 0.9790 | 96.99x (88.70-101.17) | 0.0013 | 23.4671 | - | 9.1% / 25.3% |
+| morph_algebra | 1 | 12 x 1 | 0.0687 | 0.0198 | 3.49x (3.43-3.50) | 0.0195 | 0.1101 | - | 4.8% / 4.1% |
+| morph_algebra | 8 | 12 x 1 | 0.1559 | 0.1391 | 1.12x (1.11-1.12) | 0.1386 | 0.3746 | - | 1.7% / 2.9% |
+| static_paths | 1 | 12 x 1 | 12.7535 | 0.0207 | 609.72x (574.99-625.16) | 0.0012 | 3.9084 | - | 3.5% / 18.8% |
+| static_paths | 8 | 12 x 1 | 12.6946 | 0.0205 | 616.49x (562.08-625.85) | 0.0013 | 3.8448 | - | 4.9% / 19.0% |
+| vertex_form | 1 | 12 x 1 | 0.0566 | 0.0210 | 2.66x (2.61-2.70) | 0.0209 | 0.0685 | - | 11.8% / 15.7% |
+| vertex_form | 8 | 12 x 1 | 0.3050 | 0.1585 | 1.91x (1.90-1.92) | 0.1585 | 0.1117 | - | 20.4% / 18.7% |
+| w_math | 1 | 12 x 1 | 1.4388 | 0.1440 | 9.96x (9.82-10.14) | 0.1432 | 0.6201 | - | 4.0% / 6.5% |
+| w_math | 8 | 12 x 1 | 5.9110 | 1.1280 | 5.26x (5.21-5.31) | 1.1266 | 2.0295 | - | 4.2% / 2.7% |
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES glibc.malloc.mmap_threshold=4294967296:glibc.malloc.trim_threshold=4294967296:glibc.malloc.top_pad=1073741824
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES unset
+
+#### random
+
+| package | steps | seeds x rows | production ms | N1 ms (describe) | production / N1, median (IQR) | N1 later frames ms | N1 first frame ms | spread within a seed, production / N1 (median over seeds) | spread across seeds, production / N1 |
+|---|---|---|---|---|---|---|---|---|---|
+| camera_grid | 1 | 12 x 1 | 0.5238 | 0.0028 | 187.07x (186.64-188.97) | 0.0025 | 0.1474 | - | 5.3% / 3.6% |
+| camera_grid | 8 | 12 x 1 | 2.6439 | 0.0082 | 324.39x (321.31-327.54) | 0.0074 | 0.3425 | - | 2.4% / 3.7% |
+| foundation_seams | 1 | 12 x 1 | 0.0442 | 0.0058 | 7.62x (7.55-7.66) | 0.0057 | 0.0671 | - | 4.3% / 1.7% |
+| foundation_seams | 8 | 12 x 1 | 0.0778 | 0.0126 | 6.17x (6.11-6.24) | 0.0126 | 0.1058 | - | 3.6% / 1.6% |
+| glyph_tiling_7143_glyph | 1 | 12 x 1 | 121.4197 | 0.9318 | 131.29x (113.45-135.10) | 0.0012 | 22.3331 | - | 6.8% / 27.1% |
+| glyph_tiling_7143_glyph | 8 | 12 x 1 | 121.0761 | 0.9345 | 130.42x (111.97-133.32) | 0.0013 | 22.3978 | - | 7.0% / 27.6% |
+| morph_algebra | 1 | 12 x 1 | 0.0723 | 0.0264 | 2.74x (2.72-2.75) | 0.0263 | 0.0788 | - | 2.4% / 3.4% |
+| morph_algebra | 8 | 12 x 1 | 0.1648 | 0.1366 | 1.21x (1.20-1.22) | 0.1366 | 0.0927 | - | 1.8% / 2.4% |
+| static_paths | 1 | 12 x 1 | 12.7787 | 0.0207 | 617.93x (565.64-625.58) | 0.0012 | 3.8735 | - | 1.4% / 17.9% |
+| static_paths | 8 | 12 x 1 | 12.7111 | 0.0205 | 615.44x (567.30-620.56) | 0.0013 | 3.8473 | - | 6.9% / 17.6% |
+| vertex_form | 1 | 12 x 1 | 0.0573 | 0.0171 | 3.29x (3.27-3.32) | 0.0170 | 0.0703 | - | 11.3% / 11.7% |
+| vertex_form | 8 | 12 x 1 | 0.3038 | 0.1206 | 2.53x (2.52-2.55) | 0.1202 | 0.2931 | - | 15.0% / 13.5% |
+| w_math | 1 | 12 x 1 | 1.4377 | 0.1568 | 9.17x (9.13-9.21) | 0.1561 | 0.6129 | - | 3.6% / 3.4% |
+| w_math | 8 | 12 x 1 | 5.9018 | 1.2027 | 4.91x (4.84-4.95) | 1.2013 | 2.0447 | - | 2.9% / 4.1% |
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES unset
+
+#### floor
+
+| package | steps | seeds x rows | production ms | N1 ms (describe) | production / N1, median (IQR) | N1 later frames ms | N1 first frame ms | spread within a seed, production / N1 (median over seeds) | spread across seeds, production / N1 |
+|---|---|---|---|---|---|---|---|---|---|
+| camera_grid | 1 | 12 x 1 | 0.5200 | 0.2828 | 1.83x (1.81-1.85) | 0.2826 | 0.3342 | - | 2.4% / 4.5% |
+| foundation_seams | 1 | 12 x 1 | 0.0442 | 0.0304 | 1.45x (1.44-1.45) | 0.0304 | 0.0799 | - | 3.8% / 2.3% |
+| glyph_tiling_7143_glyph | 1 | 12 x 1 | 121.4401 | 82.5499 | 1.48x (1.42-1.51) | 80.6365 | 126.9381 | - | 7.9% / 11.8% |
+| morph_algebra | 1 | 12 x 1 | 0.0726 | 0.0736 | 0.99x (0.98-0.99) | 0.0735 | 0.1092 | - | 3.0% / 2.2% |
+| static_paths | 1 | 12 x 1 | 12.7075 | 7.0669 | 1.80x (1.75-1.81) | 7.0583 | 8.4830 | - | 6.0% / 11.9% |
+| vertex_form | 1 | 12 x 1 | 0.0567 | 0.0446 | 1.26x (1.25-1.27) | 0.0445 | 0.0776 | - | 13.9% / 13.7% |
+| w_math | 1 | 12 x 1 | 1.4392 | 1.0806 | 1.33x (1.32-1.35) | 1.0792 | 1.9248 | - | 3.3% / 3.5% |
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES unset
+
+#### threads
+
+| package | steps | threads | seeds | N1 / production (frames a second), median of seeds (each seed) | scaling from 1 thread, production | scaling, N1 | N1 frames/s (median) | memo hits / misses, all workers |
+|---|---|---|---|---|---|---|---|---|
+| camera_grid | 1 | 1 | 3 | 182.56 (183.17, 182.56, 177.30) | 1.00 | 1.00 | 348091 | 0 / 0 |
+| camera_grid | 1 | 2 | 3 | 137.40 (138.09, 134.56, 137.40) | 1.70 | 1.28 | 444418 | 0 / 0 |
+| camera_grid | 1 | 4 | 3 | 91.74 (87.39, 92.57, 91.74) | 3.38 | 1.71 | 597862 | 0 / 0 |
+| camera_grid | 1 | 8 | 3 | 52.68 (52.83, 51.62, 52.68) | 6.63 | 1.92 | 667628 | 0 / 0 |
+| camera_grid | 1 | 16 | 3 | 33.71 (24.77, 34.83, 33.71) | 12.10 | 2.30 | 785174 | 0 / 0 |
+| camera_grid | 1 | 32 | 3 | 19.40 (19.40, 19.00, 19.66) | 18.67 | 2.05 | 701968 | 0 / 0 |
+| camera_grid | 1 | 64 | 3 | 14.62 (15.92, 14.62, 13.86) | 17.05 | 1.40 | 490313 | 0 / 0 |
+| camera_grid | 8 | 1 | 3 | 305.52 (307.85, 300.32, 305.52) | 1.00 | 1.00 | 120000 | 0 / 0 |
+| camera_grid | 8 | 2 | 3 | 270.50 (270.69, 269.71, 270.50) | 1.69 | 1.51 | 178815 | 0 / 0 |
+| camera_grid | 8 | 4 | 3 | 194.22 (194.22, 183.15, 199.86) | 3.07 | 1.95 | 233680 | 0 / 0 |
+| camera_grid | 8 | 8 | 3 | 187.70 (176.77, 187.70, 188.80) | 4.52 | 2.80 | 329538 | 0 / 0 |
+| camera_grid | 8 | 16 | 3 | 108.66 (105.62, 108.66, 108.95) | 8.65 | 3.00 | 356029 | 0 / 0 |
+| camera_grid | 8 | 32 | 3 | 80.07 (80.07, 84.69, 68.76) | 13.18 | 3.55 | 417487 | 0 / 0 |
+| camera_grid | 8 | 64 | 3 | 62.16 (60.07, 62.31, 62.16) | 12.92 | 2.63 | 316300 | 0 / 0 |
+| morph_algebra | 1 | 1 | 3 | 3.39 (3.44, 3.31, 3.39) | 1.00 | 1.00 | 49363 | 2253 / 9276 |
+| morph_algebra | 1 | 2 | 3 | 3.11 (3.17, 3.02, 3.11) | 1.88 | 1.72 | 84995 | 2253 / 9477 |
+| morph_algebra | 1 | 4 | 3 | 2.70 (2.72, 2.68, 2.70) | 3.65 | 2.90 | 142970 | 2253 / 9822 |
+| morph_algebra | 1 | 8 | 3 | 2.33 (2.38, 2.30, 2.33) | 6.87 | 4.72 | 233040 | 2250 / 10596 |
+| morph_algebra | 1 | 16 | 3 | 2.15 (2.14, 2.16, 2.15) | 11.59 | 7.35 | 362854 | 2250 / 12150 |
+| morph_algebra | 1 | 32 | 3 | 1.34 (1.34, 1.30, 1.35) | 14.08 | 5.48 | 271072 | 2187 / 15252 |
+| morph_algebra | 1 | 64 | 3 | 3.22 (3.42, 3.22, 2.83) | 9.70 | 9.46 | 467202 | 2031 / 21468 |
+| morph_algebra | 8 | 1 | 3 | 1.12 (1.13, 1.11, 1.12) | 1.00 | 1.00 | 7192 | 30990 / 72156 |
+| morph_algebra | 8 | 2 | 3 | 1.09 (1.11, 1.09, 1.07) | 1.70 | 1.66 | 11834 | 30990 / 72357 |
+| morph_algebra | 8 | 4 | 3 | 0.99 (0.99, 0.99, 0.99) | 3.08 | 2.73 | 19623 | 30990 / 72702 |
+| morph_algebra | 8 | 8 | 3 | 0.91 (0.92, 0.91, 0.91) | 6.00 | 4.90 | 34743 | 30987 / 73476 |
+| morph_algebra | 8 | 16 | 3 | 0.77 (0.79, 0.76, 0.77) | 8.12 | 5.57 | 40073 | 30987 / 75030 |
+| morph_algebra | 8 | 32 | 3 | 0.79 (0.79, 0.79, 0.78) | 11.80 | 8.39 | 59524 | 30219 / 78141 |
+| morph_algebra | 8 | 64 | 3 | 1.15 (1.15, 1.59, 1.02) | 10.88 | 11.29 | 81724 | 28686 / 84366 |
+| vertex_form | 1 | 1 | 3 | 2.58 (2.61, 2.58, 2.53) | 1.00 | 1.00 | 42170 | 24 / 5112 |
+| vertex_form | 1 | 2 | 3 | 2.16 (2.19, 2.16, 2.13) | 1.85 | 1.56 | 65578 | 24 / 5112 |
+| vertex_form | 1 | 4 | 3 | 1.64 (1.67, 1.64, 1.61) | 3.71 | 2.36 | 99654 | 12 / 5136 |
+| vertex_form | 1 | 8 | 3 | 1.61 (1.61, 1.86, 1.56) | 7.31 | 4.50 | 189920 | 12 / 5148 |
+| vertex_form | 1 | 16 | 3 | 1.62 (1.55, 1.63, 1.62) | 13.12 | 8.25 | 348067 | 12 / 5196 |
+| vertex_form | 1 | 32 | 3 | 1.32 (1.41, 1.32, 1.16) | 17.10 | 9.22 | 393627 | 6 / 5280 |
+| vertex_form | 1 | 64 | 3 | 2.62 (2.65, 2.62, 2.11) | 14.30 | 13.65 | 585709 | 6 / 5442 |
+| vertex_form | 8 | 1 | 3 | 1.91 (1.89, 1.93, 1.91) | 1.00 | 1.00 | 5591 | 24 / 40896 |
+| vertex_form | 8 | 2 | 3 | 1.52 (1.52, 1.53, 1.52) | 1.94 | 1.55 | 8644 | 24 / 40896 |
+| vertex_form | 8 | 4 | 3 | 1.25 (1.25, 1.26, 1.19) | 3.75 | 2.43 | 13569 | 12 / 40920 |
+| vertex_form | 8 | 8 | 3 | 1.21 (1.21, 1.21, 1.21) | 7.30 | 4.66 | 26065 | 12 / 40932 |
+| vertex_form | 8 | 16 | 3 | 1.20 (1.20, 1.21, 1.19) | 13.70 | 8.58 | 47978 | 12 / 40980 |
+| vertex_form | 8 | 32 | 3 | 1.07 (1.09, 1.05, 1.07) | 24.45 | 14.05 | 78740 | 6 / 41064 |
+| vertex_form | 8 | 64 | 3 | 1.78 (1.89, 1.66, 1.78) | 23.07 | 20.90 | 117105 | 6 / 41226 |
+| w_math | 1 | 1 | 3 | 10.00 (10.00, 10.19, 9.86) | 1.00 | 1.00 | 7000 | 0 / 0 |
+| w_math | 1 | 2 | 3 | 9.80 (9.91, 9.73, 9.80) | 1.80 | 1.76 | 12089 | 0 / 0 |
+| w_math | 1 | 4 | 3 | 9.87 (9.87, 10.21, 9.71) | 3.54 | 3.53 | 24316 | 0 / 0 |
+| w_math | 1 | 8 | 3 | 9.86 (9.69, 9.86, 9.86) | 6.32 | 6.13 | 42880 | 0 / 0 |
+| w_math | 1 | 16 | 3 | 11.41 (11.01, 11.41, 12.59) | 9.67 | 10.83 | 75884 | 0 / 0 |
+| w_math | 1 | 32 | 3 | 7.03 (6.20, 7.10, 7.03) | 13.87 | 9.67 | 67781 | 0 / 0 |
+| w_math | 1 | 64 | 3 | 10.41 (10.41, 10.69, 10.27) | 12.34 | 12.85 | 88112 | 0 / 0 |
+| w_math | 8 | 1 | 3 | 5.16 (5.16, 5.31, 4.93) | 1.00 | 1.00 | 879 | 0 / 0 |
+| w_math | 8 | 2 | 3 | 5.01 (5.01, 5.15, 5.01) | 1.88 | 1.83 | 1617 | 0 / 0 |
+| w_math | 8 | 4 | 3 | 4.91 (4.99, 4.91, 4.79) | 3.75 | 3.60 | 3109 | 0 / 0 |
+| w_math | 8 | 8 | 3 | 5.55 (5.57, 5.55, 5.43) | 6.74 | 7.29 | 6370 | 0 / 0 |
+| w_math | 8 | 16 | 3 | 5.82 (5.89, 5.82, 5.69) | 11.81 | 13.41 | 11791 | 0 / 0 |
+| w_math | 8 | 32 | 3 | 3.70 (3.70, 3.65, 5.24) | 18.83 | 13.91 | 12401 | 0 / 0 |
+| w_math | 8 | 64 | 3 | 4.76 (4.76, 4.72, 4.78) | 20.42 | 18.86 | 16175 | 0 / 0 |
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES unset
+
+#### opening (ms, medians over seeds)
+
+| package | seeds | production read / verify / create | N1 read / verify / create / analysis / resident / records | cold sheet, production | cold sheet, N1 |
+|---|---|---|---|---|---|
+| camera_grid | 12/12 | 0.54 / 1.11 / 2.06 | 0.33 / 0.80 / 1.67 / 0.12 / 0.22 / 0.08 | 8.9 | 4.0 |
+| camera_pixels | 12/12 | 0.08 / 0.28 / 0.42 | 0.03 / 0.09 / 0.28 / 0.02 / 0.03 / 0.01 | 0.6 | 0.9 |
+| circle_area | 12/12 | 0.08 / 0.24 / 0.14 | 0.04 / 0.06 / 0.08 / 0.01 / 0.01 / 0.01 | 0.3 | 0.5 |
+| expr_surface | 12/12 | 0.15 / 0.24 / 0.18 | 0.10 / 0.07 / 0.13 / 0.01 / 0.01 / 0.01 | 0.3 | 0.6 |
+| foundation_seams | 12/12 | 0.27 / 0.36 / 0.42 | 0.17 / 0.19 / 0.33 / 0.02 / 0.28 / 0.01 | 1.4 | 1.3 |
+| glyph_tiling_7143_glyph | 12/12 | 69.95 / 193.19 / 614.64 | 64.12 / 182.51 / 606.66 / 47.71 / 75.86 / 11.74 | 924.5 | 1029.6 |
+| glyph_tiling_715_glyph | 12/12 | 7.26 / 19.22 / 56.94 | 5.08 / 15.48 / 51.09 / 4.32 / 4.84 / 0.99 | 77.9 | 94.6 |
+| morph_algebra | 12/12 | 0.68 / 1.18 / 3.58 | 0.47 / 0.92 / 3.23 / 0.11 / 0.12 / 0.02 | 5.1 | 5.9 |
+| static_paths | 12/12 | 5.20 / 15.00 / 48.70 | 3.92 / 12.84 / 42.33 / 4.05 / 4.38 / 0.90 | 206.6 | 82.5 |
+| vertex_form | 12/12 | 0.35 / 1.16 / 3.14 | 0.22 / 0.82 / 2.95 / 0.15 / 0.04 / 0.01 | 4.5 | 5.2 |
+| w_math | 12/12 | 15.95 / 13.61 / 12.70 | 13.18 / 12.73 / 10.98 / 0.60 / 1.33 / 0.21 | 42.5 | 35.2 |
+
+#### reruns (foundation_seams' read-driven plot)
+
+| package | steps | frames | frames with a generator run | generator runs | ranges |
+|---|---|---|---|---|---|
+| foundation_seams_base | 1 | 1696 | 0 | 0 | [] |
+| foundation_seams_base | 8 | 1696 | 0 | 0 | [] |
+| foundation_seams_plot | 1 | 1696 | 31 | 31 | [[0, 0], [1273, 1302]] |
+| foundation_seams_plot | 8 | 1696 | 32 | 241 | [[0, 0], [1272, 1302]] |
+
+#### The links across rows (`links.py`, `55db3b16f`; untimed, from the slices' own logs)
+
+`links.py` at `4c5f82837` ranked tied seeds in file order (s1, s10, s11, s12, …). `55db3b16f` gives ties their average rank. It also lists, but leaves out of the aggregates, any row with fewer than 10 distinct figures among its 12 seeds.
+- For N1 that is 23 of 37 rows: their later frames sit at 1.2–1.3 µs, which the 0.1 µs print leaves at 1 to 3 distinct figures. `1a8560c11` now prints pld-scene's millisecond fields to the nanosecond.
+- For production it is 5 of 37 rows.
+
+| figure | resolved rows | pairwise Spearman, median (range) | fastest link (mean rank) | slowest link (mean rank) |
+|---|---|---|---|---|
+| N1 later frames | 14 | −0.01 (−0.77 to +0.93) | s1 (5.1) | s4 (8.9) |
+| production, snapshot with frame_key | 32 | +0.12 (−0.65 to +0.97) | s9 (4.5) | s11 (9.9) |
+
+**Where a row's own slowest link loses to its fastest, by phase of N1's judged describe:**
+- **vertex_form:** advance, 98–100% of the gap.
+- **w_math:** walk 54–75%, varies 10–46%. At the floor, advance 75%.
+- **morph_algebra at 8 steps:** walk and varies.
+- **The floor's glyph and static_paths rows:** advance about 54%, walk about 46%.
+
+**The layout attribution stops here, by its own bound (C12's writer).** For N1 the order of the links does not recur across rows: the median pairwise rank correlation is −0.01 over 14 resolved rows, and the phase that dominates a gap changes with the package (walk on glyph and w_math, advance on vertex_form). So there is no profiling booking and no new link variant, and the 12-seed rule stays the way to compare heads.
+
+Production's mild recurrence, with s11 the slowest link in 10 of 32 rows, is noted and not chased: that code is C3's.
+
+### N1's thread scaling, split (palladion-eng1, untimed, 2026-12-16 20:58–21:05Z)
+
+In slice A, N1's own scaling at 16 threads was 2.30× on camera_grid, against production's 12.10×. C12's writer asked for the harness to be checked before the worker, in three parts:
+- (a) the per-lane counters sat in adjacent slots of one vector;
+- (b) a lane's cold first frame was inside a short block;
+- (c) one shared scene against one scene per worker.
+
+`e9d7380ed` adds these to `pld-scene threads` as options:
+- `--counters shared|local`: local is now the default, and shared is the slices' form, kept as an arm.
+- `--laps n`.
+- `--open shared|per-worker`.
+- Each lane's start after the release, its first frame and the end of its first lap.
+
+`threads_split.sh` runs four arms over 4 packages at 1 step: the slices' form, local counters, 20 laps, and 20 laps with a scene per worker. Each arm runs at 1, 2, 4, 8 and 16 threads, three repeats, interleaved, 48 runs, all exit 0. `threads_split.py` reads them.
+
+These are untimed figures. eng1 has 16 vCPUs, and other lanes held its load at 8–15 throughout, so figures at 8 and 16 threads show this host's scheduling, not a ceiling.
+
+| camera_grid, N1 scaling from 1 thread | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|
+| the slices' form (shared counters, 1 lap) | 1.75× | 2.63× | 2.29× | 2.09× |
+| (a) lane-local counters, 1 lap | 1.71× | 2.61× | 2.41× | 1.54× |
+| (b) lane-local, 20 laps | 1.86× | 3.67× | 4.12× | 4.78× |
+| (c) lane-local, 20 laps, a scene per worker | 1.92× | 3.68× | 4.13× | 3.59× |
+| production, same runs | 1.8–1.95× | 3.5–3.65× | 4.4–4.7× | 5.9–6.5× |
+
+**What explains how much:**
+- **(a) explains nothing measurable.** Local counters equal the shared ones to within 0.02× at 2 and 4 threads. Above that, the noise is larger than any difference.
+- **(b) explains the gap.** camera_grid has 420 frames. At 16 threads a lane's block is 26 frames, about 80 µs of warm work, behind a cold first frame of 0.15–0.3 ms. Lanes also started 0.5–6 ms after the release at 8 and 16 threads on this loaded host, and the whole N1 block lasts about 1 ms, so the slices' figure measured the first frame and the release. With 20 laps, camera_grid reaches 3.67× at 4 threads (from 2.61×), and morph_algebra, vertex_form and w_math scale like production within this host's noise (6.8×, 6.8× and 8.6× at 16 threads, against production's 5.2×, 7.0× and 3.2× in the same runs).
+- **(c) is small.** The cost of a warm frame per lane, which no lane's start skew enters, stays flat on camera_grid up to 16 threads: 3.18 µs at 1 thread against 3.47 µs at 16 with the shared scene (+9%), and 3.15 against 3.25 µs with a scene per worker (+3%). So the shared scene costs at most about 6% a frame at 16 threads. On morph_algebra and vertex_form the per-frame cost rises 1.5–1.65× at 16 threads, equally with one scene per worker, so that rise is the host and not the shared scene.
+- **No search for a shared write in `scene::Worker` follows,** because no gap survives (a) and (b). A grep of `cpp/scene/src` for atomics, locks and copies of the scene's `shared_ptr` on the describe path finds none: the scene cache's mutex is taken at open only, and a description's pins are its own.
+
+What the slices' 2.30× was is a block too short for its cold start, not a describe that stops scaling.
+
+The slices' one-lap thread rows above are the whole block, each worker's cold start and the release's skew included, and not N1's scaling. Laps (`--laps 20`) are now the threads block's form (`batch.sh`, `M4_THREAD_LAPS`); its run on palladion-cpu follows.
+
+### `scene-values` in premerge: wall time and placement
+
+The job is serial: one `pld-scene` process at a time, single-threaded, not sharded. Each host's run builds `pld-scene`, `pld-ir`, `pld_eval_paths_test` and `pld_scene_test`, incrementally after `build`. It then runs, in order:
+- the tripwire;
+- `verify --all-modes` and `sheet` with the self-check on, for each SUPPORTED scene of each package root;
+- the D9 workloads, built in scratch (Python SDK bytecode, `GlyphTiling.DISABLED_WritePackages`, `pld-ir`) and verified the same way.
+
+It needs `replay`'s kept packages from each root it reads, and it runs on two hosts:
+- **`mac`**: on the mini's one slot, after `build`, consuming `replay@mac`.
+- **`cross`**: on the palladion-l4 machine (2 slots), with no `needs`, building its own targets as `rhi-xbackend` does, and consuming `replay@mac` and `replay@l4`.
+
+It does not run on `l4` or on `linux`.
+
+Measured: the rehearsal on palladion-eng1 (`.m4/sv`, 19:40Z, one root, under shared load), with the check times as `scene_values.sh` records them:
+- tripwire: 1 s;
+- one root's five SUPPORTED scenes: 27 s, of which foundation_seams 14 s and vertex_form 11 s;
+- workloads: 330 s, of which w_math 116 s, static_paths 80 s, glyph 7,143 at 74 s, glyph 715 at 19 s, and the two leaf packages 19 s each.
+
+The workloads' build step was not timed: about a minute, by its parts.
+
+**Estimates.** Neither host has had a gate run yet.
+- **`cross`:** two roots (27 s × 2) plus the same 330 s of workloads, on a CPU like eng1's: about 7–9 minutes with its build.
+- **`mac`:** one root plus the workloads. The mini's cores are faster per thread than eng1's vCPUs, but N1 has no mac figure to scale by. The estimate is the eng1 time, 6–7 minutes, as an upper bound, and perhaps 4–5 minutes. All of it lands on the mini's one slot, on top of the mac half's roughly 80 minutes.
+
+**Accepted (C12's recommendation, placed by the Phase 1 writer, 2026-12-16) and built at `772f54bf1`: `scene_values.sh --workload-frames first --no-tripwire` on `mac`; the job file says what each host runs and why.** As first proposed: Move the workloads' full frame ranges to `cross`. Keep on `mac` the SUPPORTED scenes in full, plus each workload over its first frames only, for example:
+- w_math 0:24;
+- static_paths 0:6;
+- glyph 715 0:4 and glyph 7,143 0:1;
+- the leaf packages, each over its first frames.
+
+This drops the tripwire from `mac`: it reads only sources, and `unit` runs it on `mac` anyway. That brings `mac`'s share to about 1.5–2 minutes.
+
+What `mac` uniquely proves is that the description's bytes equal production's on arm64 under Apple's toolchain. That covers floating-point contraction, the NEON hashing path, and the standard library's containers. Every frame of every mode exercises it, so a few frames of each workload keep every code path under that proof on arm64.
+
+What moves to Linux only: the later frames of the workloads on arm64, that is, the kept-record and adoption paths over many frames. Those paths are the same logic on both architectures, and `cross` runs them in full on both hosts' packages.
+
+*The mac share, rehearsed* (palladion-eng1, untimed, 21:08–21:11Z, exit 0, every check passed): the SUPPORTED scenes 21 s, the workloads over their first frames 75 s (glyph 7,143 over frame 0 alone 46 s, nearly all of it its ten modes' opening; w_math 13 s; static_paths 10 s; glyph 715 5 s; the leaf packages 1 s), so about 1.6 minutes of checks, plus the build and the workloads' build.
+
+### The threads block in the laps form (palladion-cpu, the host alone, 2026-12-16 21:35:28–21:38:31Z)
+
+The block ran at `e33c0eebd` on links s1–s3, built by the 21:11Z prep (`M4_LINK_SEEDS="1 2 3"`, 9 s with the compile cached). The form was `M4_BLOCKS=threads M4_SEEDS_threads=1-3 M4_THREAD_LAPS=20`: 24 rows, exit 0, no failed row, stamps unmoved, under a 15-minute hold released at 21:38:44Z. The release's skew was about 1 µs at every thread count, so these are warm describes.
+
+
+#### threads (laps 20)
+
+N1's laps: 1 is the whole block, each worker's cold first frame and the release's skew included (M4's slices of 2026-12-16); more is warm describes, every lap counted (`pld-scene threads --laps`).
+
+| package | steps | N1 laps | threads | seeds | N1 / production (frames a second), median of seeds (each seed) | scaling from 1 thread, production | scaling, N1 | N1 frames/s (median) | memo hits / misses, all workers |
+|---|---|---|---|---|---|---|---|---|---|
+| camera_grid | 1 | 20 | 1 | 3 | 210.09 (213.67, 210.09, 209.82) | 1.00 | 1.00 | 403943 | 0 / 0 |
+| camera_grid | 1 | 20 | 2 | 3 | 201.22 (186.08, 202.72, 201.22) | 1.70 | 1.63 | 657469 | 0 / 0 |
+| camera_grid | 1 | 20 | 4 | 3 | 148.66 (144.99, 148.66, 149.59) | 3.37 | 2.38 | 962455 | 0 / 0 |
+| camera_grid | 1 | 20 | 8 | 3 | 126.63 (126.63, 113.01, 127.08) | 6.63 | 3.96 | 1617288 | 0 / 0 |
+| camera_grid | 1 | 20 | 16 | 3 | 95.12 (93.11, 95.12, 104.07) | 12.24 | 5.44 | 2197530 | 0 / 0 |
+| camera_grid | 1 | 20 | 32 | 3 | 76.89 (76.89, 70.83, 77.53) | 19.60 | 7.09 | 2866223 | 0 / 0 |
+| camera_grid | 1 | 20 | 64 | 3 | 90.67 (88.38, 90.67, 105.86) | 16.98 | 7.29 | 2947747 | 0 / 0 |
+| camera_grid | 8 | 20 | 1 | 3 | 337.93 (336.65, 337.93, 338.49) | 1.00 | 1.00 | 132907 | 0 / 0 |
+| camera_grid | 8 | 20 | 2 | 3 | 321.06 (328.79, 321.06, 319.93) | 1.71 | 1.62 | 215686 | 0 / 0 |
+| camera_grid | 8 | 20 | 4 | 3 | 295.45 (296.32, 277.21, 295.45) | 3.06 | 2.67 | 354690 | 0 / 0 |
+| camera_grid | 8 | 20 | 8 | 3 | 297.29 (272.69, 326.66, 297.29) | 4.54 | 3.99 | 530098 | 0 / 0 |
+| camera_grid | 8 | 20 | 16 | 3 | 259.55 (235.11, 259.55, 274.64) | 8.59 | 6.70 | 890728 | 0 / 0 |
+| camera_grid | 8 | 20 | 32 | 3 | 211.08 (226.61, 211.08, 200.60) | 13.30 | 8.43 | 1120079 | 0 / 0 |
+| camera_grid | 8 | 20 | 64 | 3 | 257.78 (257.78, 236.47, 259.49) | 13.23 | 10.01 | 1331092 | 0 / 0 |
+| morph_algebra | 1 | 20 | 1 | 3 | 5.00 (5.05, 5.00, 4.91) | 1.00 | 1.00 | 71989 | 221304 / 9276 |
+| morph_algebra | 1 | 20 | 2 | 3 | 4.50 (4.47, 4.54, 4.50) | 1.88 | 1.71 | 122770 | 221304 / 9477 |
+| morph_algebra | 1 | 20 | 4 | 3 | 3.91 (3.81, 3.92, 3.91) | 3.67 | 2.87 | 206609 | 221304 / 9822 |
+| morph_algebra | 1 | 20 | 8 | 3 | 3.58 (3.61, 3.57, 3.58) | 6.95 | 4.96 | 359109 | 221301 / 10596 |
+| morph_algebra | 1 | 20 | 16 | 3 | 3.13 (2.92, 3.13, 3.14) | 11.16 | 7.09 | 510463 | 221301 / 12150 |
+| morph_algebra | 1 | 20 | 32 | 3 | 3.35 (3.35, 3.36, 3.32) | 17.79 | 11.92 | 848686 | 220668 / 15252 |
+| morph_algebra | 1 | 20 | 64 | 3 | 9.27 (10.17, 9.27, 8.67) | 9.82 | 18.22 | 1325223 | 219942 / 21468 |
+| morph_algebra | 8 | 20 | 1 | 3 | 1.77 (1.77, 1.78, 1.77) | 1.00 | 1.00 | 11333 | 2008092 / 72156 |
+| morph_algebra | 8 | 20 | 2 | 3 | 1.61 (1.60, 1.62, 1.61) | 1.69 | 1.54 | 17428 | 1998060 / 72357 |
+| morph_algebra | 8 | 20 | 4 | 3 | 1.35 (1.35, 1.37, 1.35) | 3.11 | 2.38 | 26922 | 1999884 / 72702 |
+| morph_algebra | 8 | 20 | 8 | 3 | 1.03 (1.03, 1.05, 1.03) | 6.00 | 3.51 | 39956 | 1999881 / 73476 |
+| morph_algebra | 8 | 20 | 16 | 3 | 0.85 (0.84, 0.85, 0.85) | 8.38 | 4.00 | 45599 | 1990761 / 75030 |
+| morph_algebra | 8 | 20 | 32 | 3 | 1.06 (1.06, 1.07, 0.98) | 12.27 | 7.31 | 83550 | 1976199 / 78141 |
+| morph_algebra | 8 | 20 | 64 | 3 | 1.99 (1.72, 2.18, 1.99) | 10.22 | 11.97 | 135657 | 1948104 / 84366 |
+| vertex_form | 1 | 20 | 1 | 3 | 9.04 (9.18, 8.66, 9.04) | 1.00 | 1.00 | 148862 | 97608 / 5112 |
+| vertex_form | 1 | 20 | 2 | 3 | 8.58 (8.74, 8.09, 8.58) | 1.89 | 1.80 | 267296 | 97608 / 5112 |
+| vertex_form | 1 | 20 | 4 | 3 | 7.27 (7.34, 6.87, 7.27) | 3.70 | 2.96 | 440489 | 97596 / 5136 |
+| vertex_form | 1 | 20 | 8 | 3 | 6.46 (6.50, 6.27, 6.46) | 7.34 | 5.24 | 774163 | 97596 / 5148 |
+| vertex_form | 1 | 20 | 16 | 3 | 6.79 (7.34, 6.47, 6.79) | 12.62 | 9.74 | 1436152 | 97596 / 5196 |
+| vertex_form | 1 | 20 | 32 | 3 | 5.89 (6.42, 5.54, 5.89) | 22.03 | 14.29 | 2127455 | 97476 / 5280 |
+| vertex_form | 1 | 20 | 64 | 3 | 14.39 (13.49, 14.39, 15.15) | 13.28 | 22.08 | 3302510 | 97476 / 5442 |
+| vertex_form | 8 | 20 | 1 | 3 | 7.66 (7.66, 7.09, 7.72) | 1.00 | 1.00 | 22436 | 777504 / 40896 |
+| vertex_form | 8 | 20 | 2 | 3 | 7.33 (7.33, 6.93, 7.33) | 1.95 | 1.88 | 41726 | 777504 / 40896 |
+| vertex_form | 8 | 20 | 4 | 3 | 6.27 (6.35, 5.79, 6.27) | 3.73 | 3.05 | 69157 | 777492 / 40920 |
+| vertex_form | 8 | 20 | 8 | 3 | 5.42 (5.42, 5.28, 5.56) | 7.38 | 5.31 | 119125 | 777492 / 40932 |
+| vertex_form | 8 | 20 | 16 | 3 | 5.73 (5.80, 5.53, 5.73) | 13.86 | 10.79 | 240321 | 777492 / 40980 |
+| vertex_form | 8 | 20 | 32 | 3 | 5.57 (5.93, 5.31, 5.57) | 24.81 | 18.59 | 423944 | 777372 / 41064 |
+| vertex_form | 8 | 20 | 64 | 3 | 9.85 (9.85, 9.98, 9.19) | 21.93 | 27.27 | 618573 | 777372 / 41226 |
+| w_math | 1 | 20 | 1 | 3 | 9.89 (10.14, 9.73, 9.89) | 1.00 | 1.00 | 6866 | 0 / 0 |
+| w_math | 1 | 20 | 2 | 3 | 10.25 (10.43, 10.20, 10.25) | 1.78 | 1.83 | 12755 | 0 / 0 |
+| w_math | 1 | 20 | 4 | 3 | 9.57 (9.57, 9.79, 9.47) | 3.56 | 3.40 | 23658 | 0 / 0 |
+| w_math | 1 | 20 | 8 | 3 | 11.11 (11.11, 11.44, 11.02) | 6.40 | 7.13 | 49337 | 0 / 0 |
+| w_math | 1 | 20 | 16 | 3 | 14.08 (14.08, 14.25, 13.96) | 9.71 | 14.00 | 95956 | 0 / 0 |
+| w_math | 1 | 20 | 32 | 3 | 17.78 (17.78, 17.20, 17.97) | 13.67 | 24.50 | 168249 | 0 / 0 |
+| w_math | 1 | 20 | 64 | 3 | 22.65 (22.90, 22.65, 22.28) | 12.10 | 27.27 | 190819 | 0 / 0 |
+| w_math | 8 | 20 | 1 | 3 | 5.13 (5.13, 5.11, 5.18) | 1.00 | 1.00 | 877 | 0 / 0 |
+| w_math | 8 | 20 | 2 | 3 | 5.09 (4.95, 5.09, 5.09) | 1.90 | 1.85 | 1626 | 0 / 0 |
+| w_math | 8 | 20 | 4 | 3 | 5.06 (4.83, 5.06, 5.07) | 3.76 | 3.67 | 3228 | 0 / 0 |
+| w_math | 8 | 20 | 8 | 3 | 5.51 (5.44, 5.52, 5.51) | 6.83 | 7.26 | 6383 | 0 / 0 |
+| w_math | 8 | 20 | 16 | 3 | 6.02 (6.02, 6.10, 5.87) | 11.97 | 13.93 | 12237 | 0 / 0 |
+| w_math | 8 | 20 | 32 | 3 | 5.66 (6.07, 5.16, 5.66) | 19.73 | 22.30 | 19596 | 0 / 0 |
+| w_math | 8 | 20 | 64 | 3 | 5.72 (5.40, 5.74, 5.72) | 21.14 | 23.17 | 20188 | 0 / 0 |
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES unset
+
+Each lane's warm cost per frame against 1 thread, at 2 / 4 / 8 / 16 / 32 / 64 threads (from the rows' per-lane times, no start skew in them):
+- **camera_grid:** 1.21 / 1.59 / 1.79 / 2.45 / 3.67 / 5.90× at 1 step; 1.89× at 16 and 4.34× at 64 at 8 steps.
+- **vertex_form:** 1.41× at 16 and 2.49× at 64 at 1 step.
+- **morph_algebra and w_math:** 1.02–1.09× up to 16 or 32 threads.
+
+eng1's flat camera_grid figure (1.09× at 16) came from a host whose 16 vCPUs share one small die.
+
+**The shared write (static count; sent to C12's writer for a ruling).** The resident generation is one `std::shared_ptr<detail::Resident>` per opened scene (`program.h:425`), and every worker shares it. A later-frame describe takes and drops references to its control block:
+- the weak lock (`worker.cpp:576`);
+- the context's pin (`worker.cpp:609`);
+- the resident overlay's aliasing list, once per shutter step (`writer.cpp:2202`);
+- the description's pin (`writer.cpp:239`).
+
+That comes to about 8 atomic read-modify-writes on one shared line a frame at 1 step, and about 22 at 8 steps. That is enough to matter for a 2.5–3 µs frame on a host with several dies, and invisible for morph_algebra's and w_math's longer frames.
+
+The proposed row is a worker-local pin that holds the generation, so the describe path's references stay on a worker-private line, and the worker drops the pin when it sees the epoch move.
+
+*Ruled (C12's writer, 2026-12-16).* The one-lap figure was the harness. On 64 cores, camera_grid's warm per-lane cost really rises, as measured above.
+
+The removal is its own row, branch `c12/n1-resident-pin`, off this head, and M4 does not wait for it. Its target property: a later-frame describe performs no atomic read-modify-write on a line shared between workers, and copies no `shared_ptr` per shutter step. That gives one pin per description, from a worker-private control block, and the worker holds the generation strongly, refreshed on an epoch move. No generation may be kept alive only by workers that are not describing, past an event the frame loop already produces.
+
+The cause above is a reading. The row's own block in this form on palladion-cpu tests it.
+
+### C3's #506 through M4's harness (palladion-cpu, the host alone, 2026-12-16 22:37–23:01Z)
+
+The row: production alone (`cost --production-only`) on the deep vertical-zoom tiling at 7,143 glyphs, frames 0:24, at 1 and 8 steps. Its figure is the snapshot-and-key pass, every frame of which is a later frame.
+- Base `f294daa56` against `c4537d0ef`, each on 12 shuffled links built with `shuffle.sh` beside it: `27fa2c02e` and `0bb69a44d`.
+- Default malloc and the three tunables (the `prod` block, `pair.sh`), interleaved by seed. Read with `pair.py`.
+
+It ran in two consecutive parts in one host-alone sitting: seeds 1–10 until the first part's clean stop at 22:56Z, then seeds 11–12 under a renewed hold. That is 96 rows, all complete.
+
+C3 made one ssh read of the host at 22:37:36Z, during seed 1's before-rows. Seed 1's ratios lie inside the other eleven seeds' range in all four rows, so it is kept. The median without it is given beside each row.
+
+| steps | allocator | before ms | after ms | after / before, median (range) | without seed 1 | seeds lower |
+|---|---|---|---|---|---|---|
+| 1 | default | 103.2 | 72.8 | 0.706 (0.650–0.776) | 0.696 | 12 of 12 |
+| 8 | default | 672.0 | 358.9 | 0.541 (0.438–0.597) | 0.509 | 12 of 12 |
+| 1 | tunables | 73.2 | 73.3 | 1.005 (0.903–1.106) | 0.982 | 6 of 12 |
+| 8 | tunables | 371.8 | 359.3 | 0.991 (0.762–1.207) | 0.981 | 6 of 12 |
+
+*In the daemon* (an NVIDIA L4 host, untimed, hand run by C12's writer on 2026-12-17 with `cpp/scene/tools/m4/daemon_faults.sh`; preset `preview`, which is one shutter step like every built-in preset today). A keys job on the deep tiling at 1 frame against 24 frames gives the daemon's minor faults per extra frame:
+- before #506 (`e33c0eebd`): 38,496 and 40,564 in two rounds;
+- with #506 (`c6b5dbd59`): 0 (the 24-frame job's 494,966 and 494,967 against the 1-frame job's 561,646 and 523,647; the printed −2,899 and −1,246 are the 1-frame job's start-up spread).
+
+camera_grid's figure is 0 per extra frame at both heads. The daemon at `c6b5dbd59` peaked at 1.17 GB (VmHWM), held 268 MB at the end (VmRSS), and ran 8 threads. So #506's gain holds on the daemon's job thread at the step count production uses today. Site 1 (`c12/n1-eval-scratch`) refaults only at 8 steps, which no built-in preset uses, so today's daemon jobs gain nothing from it.
+
+### The resident-pin row's curve (palladion-cpu, the host alone, 2026-12-16 23:03:08–23:03:52Z)
+
+The threads block, laps 20, on camera_grid and vertex_form at 1–64 threads, 3 seeds, before and after interleaved (`pair.sh`, 24 rows, all complete):
+- before: M4's links at `e33c0eebd`;
+- after: `a38af4df3` on `c12/n1-resident-pin`.
+
+Each lane's warm cost per frame against 1 thread (`lanes.py`), before and after:
+
+| package, steps | 16 threads | 32 threads | 64 threads |
+|---|---|---|---|
+| camera_grid, 1 | 2.63× → 1.08× | 3.88× → 1.22× | 5.22× → 1.53× |
+| camera_grid, 8 | 2.01× → 1.41× | 2.72× → 1.49× | 4.28× → 1.66× |
+| vertex_form, 1 | 1.35× → 1.11× | 1.72× → 1.21× | 2.32× → 1.49× |
+| vertex_form, 8 | 1.16× → 1.11× | 1.26× → 1.15× | 1.72× → 1.54× |
+
+N1's own scaling on camera_grid at 1 step went from 5.08× to 10.09× at 16 threads (production's is 12.0–12.4×), and from 7.79× to 13.21× at 64.
+
+At one thread the cost moved by −0.4% to −1.5%. That is not claimed: three seeds cannot resolve it.
+
+What remains at 64 threads, about 1.5×, matches morph_algebra's and w_math's figures in the earlier block.
+
+## WarpClip identity, stage 1 (branch `c12/n1-warp-identity` from main `a4a95c816`; the writer's ruling of 2026-12-16)
+
+The ruled form for every warp is a displacement with no inverse: drawn = F(t) · (q + F0⁺ · (w(F0·q) − F0·q)), q the local start points, F0 the frame at the clip's start, F0⁺ the pseudo-inverse of its linear part. Stage 1 is its zero-displacement case.
+
+- **What was built.** A WarpClip whose map is (x, y) as written (its two outputs are Params 1 and 2 themselves) and that does not smooth its handles is recognised at compile time (`ClipEval::warp_identity`, beside `warp_fixed`), and `warp()` returns its start path as it is. No determinant is read, so a zero, near-singular (a stretch of 1e-9) or edge-on frame at the clip's start holds the path. A non-identity map is unchanged, the empty path at a singular start included. An identity map with smoothing is not a pass-through: `make_smooth` recomputes the handles from the anchors, which moves them, so it stays a warp; stage 2's displacement form serves it.
+- **The verb form, the rule both stages keep.** An identity warp is the path itself in its own verbs: a held polyline stays a polyline, a held quadratic stays quadratic. Checks:
+  - Where a non-identity warp is followed by its held identity, the identity's start is the first warp's result (cubics), so the path does not step (`AnIdentityWarpAfterAWarpHoldsItsResult`, against a twin with no second clip, bit for bit).
+  - Where an identity hold begins on an unwarped path, main switched its verbs to cubics at the clip's start; now they stay the path's. The curves trim and dash address are the same count either way, because the spline counts a close's line as a curve and the warp keeps that count (curve/warp.h, spline.h). The geometry is the same up to the round trip's last bits, so a proportion or arc-length trim and a dash fall where they did.
+  - The curve clip cuts the held polyline at the view, as it cuts that polyline unheld (curve_clip.h, its comment updated). The cut box is 2⁸ frames wide, so nothing visible moves.
+  - A traced plot's partial proportion trim under an identity hold is still refused as PLOT_TRIM_UNDER_WARP (`warped` is set for any warp clip). Main refuses it too; the identity now carries the plot's parameter, so the refusal could be lifted there (residue).
+- **Displacement in curve::warp (decides stage 2's size).** warp never subdivides. It raises lines and quadratics to cubics and turns a close's line into a cubic, maps the anchors, and carries the handles (pulled to 1/100, mapped, pushed back ×100). So every output control point has an image of its own start control point in the same Manim layout, and the displacement (warped − F0·raised q) is a well-defined vector per point, smoothing included: there it is a difference of vectors, not pointwise in the map, but still defined. Stage 2 is a small change in `apply_warp`: raise q in local units first with warp's own raise, map the raised points by F0, warp them (no further raise), and add F0⁺ of the difference to the raised q. warp need not return displacements.
+- **Stage 2 (open, not started): the non-identity displacement form.** "Singular" must be a numerical rule. F0's 2×2 linear part has singular values σ1 ≥ σ2. Options:
+  - The full inverse while σ2 > τ·σ1, and the rank-1 pseudo-inverse (or zero, when σ1 ≤ τ·|F0|) below it.
+  - The pseudo-inverse is discontinuous where the rank changes, so τ decides which side of the jump a near-singular frame lands on. Today a near-singular frame amplifies the displacement by 1/σ2, about 10⁹ at a stretch of 1e-9. A τ such as 2⁻⁴⁰ would keep today's pictures for every frame a scene draws at a sane scale, and would hand the displacement's component along the collapsed axis to the pseudo-inverse, where it is dropped.
+  - The writer picks τ; the identity case is independent of it, since its displacement is exactly 0.
+- **Tests.**
+  - `AnIdentityWarpIsItsStartPathWhateverTheStartTransform`: zero scale (C3's reproduction), a 1e-9 stretch, edge-on (quaternion (0.5, 0.5, 0.5, 0.5)), and a turned and stretched frame. Verbs and points equal the start path exactly at frames 0, 5, 10 and 14, and the bounds are drawn. Red on main: `3e0a9ea39`, pld_eval_paths_test `Warp.*`, 1 failed of 20.
+  - `OnlyAnIdentityMapWithoutSmoothingPassesThrough`: an identity map with smoothing still gives cubics, and so does a map that moves nothing but reads its progress.
+  - `AnIdentityWarpAfterAWarpHoldsItsResult`.
+  - The N1 corpus fixture `AnIdentityWarpOverAScaleThatOpensFromZero` (the worker against production, every mode).
+  - The existing warp tests are unchanged.

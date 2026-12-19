@@ -1,6 +1,6 @@
 use typst_library::diag::SourceResult;
 use typst_library::foundations::{Resolve, StyleChain};
-use typst_library::layout::{Abs, Frame, FrameItem, Point, Size};
+use typst_library::layout::{Abs, Frame, FrameItem, GroupItem, Point, Size};
 use typst_library::math::ir::{LineItem, MathProperties, Position};
 use typst_library::text::TextElem;
 use typst_library::visualize::{FixedStroke, Geometry};
@@ -16,7 +16,7 @@ pub fn layout_line(
     styles: StyleChain,
     props: &MathProperties,
 ) -> SourceResult<()> {
-    let (extra_height, content, line_pos, content_pos, baseline, thickness, line_adjust);
+    let (extra_height, content, line_pos, content_pos, baseline, thickness, line_adjust, clearance);
     match item.position {
         Position::Below => {
             content = ctx.layout_into_fragment(&item.base, styles)?;
@@ -31,6 +31,7 @@ pub fn layout_line(
             content_pos = Point::zero();
             baseline = content.ascent();
             line_adjust = -content.italics_correction();
+            clearance = (content.height() + gap + thickness, sep);
         }
         Position::Above => {
             content = ctx.layout_into_fragment(&item.base, styles)?;
@@ -45,6 +46,7 @@ pub fn layout_line(
             content_pos = Point::with_y(extra_height);
             baseline = content.ascent() + extra_height;
             line_adjust = Abs::zero();
+            clearance = (Abs::zero(), sep);
         }
     }
 
@@ -70,6 +72,12 @@ pub fn layout_line(
             .stroked(FixedStroke::from_pair(text_fill, thickness)),
     };
     frame.push(line_pos, FrameItem::Shape(line, props.span));
+    // Palladion: the clearance beyond the rule (TeX's kern t, rules 9 and 10) as a box
+    // that draws nothing, so that rule 18 reads it (scripts.rs, `tex_box`)
+    frame.push(
+        Point::with_y(clearance.0),
+        FrameItem::Group(GroupItem::new(Frame::soft(Size::new(Abs::zero(), clearance.1)))),
+    );
 
     ctx.push(
         FrameFragment::new(props, styles, frame)

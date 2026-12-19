@@ -608,7 +608,7 @@ def test_a_compile_nested_in_another_keeps_the_outer_ones_history() -> None:
     rank = {"a": 0, "b": 1, "c": 2}
 
     def key(m):
-        with pytest.raises(ValueError, match="not in this scene"):  # its pose is declared, then refused
+        with pytest.raises(ValueError, match="which is on another scene"):  # its pose is declared, then refused
             inner.to_wire()
         return rank[m.node.key]
 

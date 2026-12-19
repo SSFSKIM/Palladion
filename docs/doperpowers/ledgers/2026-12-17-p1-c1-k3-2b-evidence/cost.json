@@ -1,0 +1,116 @@
+{
+ "load_before": "8.55 9.57 9.51",
+ "load_after": "8.70 9.54 9.51",
+ "scenes": [
+  {
+   "class": "Tex",
+   "n": 1,
+   "strings": "distinct",
+   "cold_s": 0.511,
+   "warm_s": 0.356,
+   "runs": 3
+  },
+  {
+   "class": "Tex",
+   "n": 1,
+   "strings": "repeated",
+   "cold_s": 0.516,
+   "warm_s": 0.355,
+   "runs": 3
+  },
+  {
+   "class": "Tex",
+   "n": 10,
+   "strings": "distinct",
+   "cold_s": 0.552,
+   "warm_s": 0.348,
+   "runs": 3
+  },
+  {
+   "class": "Tex",
+   "n": 10,
+   "strings": "repeated",
+   "cold_s": 0.528,
+   "warm_s": 0.378,
+   "runs": 3
+  },
+  {
+   "class": "Tex",
+   "n": 100,
+   "strings": "distinct",
+   "cold_s": 0.726,
+   "warm_s": 0.496,
+   "runs": 3
+  },
+  {
+   "class": "Tex",
+   "n": 100,
+   "strings": "repeated",
+   "cold_s": 0.647,
+   "warm_s": 0.453,
+   "runs": 3
+  },
+  {
+   "class": "MathTex \\text",
+   "n": 1,
+   "strings": "distinct",
+   "cold_s": 0.539,
+   "warm_s": 0.341,
+   "runs": 3
+  },
+  {
+   "class": "MathTex \\text",
+   "n": 1,
+   "strings": "repeated",
+   "cold_s": 0.53,
+   "warm_s": 0.345,
+   "runs": 3
+  },
+  {
+   "class": "MathTex \\text",
+   "n": 10,
+   "strings": "distinct",
+   "cold_s": 0.549,
+   "warm_s": 0.339,
+   "runs": 3
+  },
+  {
+   "class": "MathTex \\text",
+   "n": 10,
+   "strings": "repeated",
+   "cold_s": 0.553,
+   "warm_s": 0.362,
+   "runs": 3
+  },
+  {
+   "class": "MathTex \\text",
+   "n": 100,
+   "strings": "distinct",
+   "cold_s": 0.765,
+   "warm_s": 0.533,
+   "runs": 3
+  },
+  {
+   "class": "MathTex \\text",
+   "n": 100,
+   "strings": "repeated",
+   "cold_s": 0.688,
+   "warm_s": 0.485,
+   "runs": 3
+  }
+ ],
+ "measure": [
+  {
+   "kind": "tex",
+   "strings": 100,
+   "cold_ms_per_string": 0.481,
+   "warm_ms_per_string": 0.352
+  },
+  {
+   "kind": "math",
+   "strings": 100,
+   "cold_ms_per_string": 0.493,
+   "warm_ms_per_string": 0.22
+  }
+ ]
+}

@@ -1,5 +1,9 @@
 # When hitting the frame cache is slower than redrawing
 
+This vertex_form campaign predates Noto Serif. The rider edit still
+exists, but a rebuild changes the frame keys of the title. See the
+[versioned input comparison](screen30/noto/README.md).
+
 On a second NVIDIA L4, **ignore the disk cache for this shot**. Even
 reading without writing lost about a second per edit. This measures
 a policy choice, including uploads, lookups and the rendering avoided,

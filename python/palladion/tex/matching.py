@@ -77,7 +77,11 @@ gives, ink included).
 structure a selection reads is never changed. Wrappers (`ItemText`, `TokenWord`,
 `ClauseArgument`, a brace group with one member) are transparent, except that in the
 argument of a text command (`\\text`, `\\mbox`, ...) each word is a term, so `no where`
-is not `now here`. Members split by `\\\\` and `&` are the grid they make (rows of
+is not `now here`. A `Tex` paragraph's tree (`PLD_TS_TEX`: the paragraph, its text runs,
+words and formulas) is typeset text outside its formulas: a text run is transparent, and a
+word is a term whose atoms are its glyphs, each keyed by its own characters, so what
+stage 1 and the subtrees leave of a word pairs letter by letter with the same letters of
+another (`the` into `then`: t, h and e pair, n fades in). Members split by `\\\\` and `&` are the grid they make (rows of
 cells, empty cells and empty rows included, one final empty row dropped as TeX ignores a
 terminal `\\\\`), so a row is not a column, `&a\\\\b` is not `a\\\\b`, and `a & b \\\\` is
 `a & b`; an empty argument `{}` stays in a term's signature, so `\\frac{1}{}` is not
@@ -231,7 +235,10 @@ def _align(a, b, out: list, rule: str, fade: bool, fa: bool = False, fb: bool = 
 
 # -- the normalised view of a structure ---------------------------------------------------
 
-_WRAPPERS = frozenset({"ItemText", "TokenWord", "ClauseArgument"})
+_WRAPPERS = frozenset({"ItemText", "TokenWord", "ClauseArgument", "TextRun"})
+# A Tex paragraph's nodes (`PLD_TS_TEX`): its root, and its words, whose glyphs are
+# keyed each by its own characters (a word is a term, its letters atoms).
+_PARAGRAPH, _FORMULA, _WORD = "TexParagraph", "Formula", "Word"
 # Separators that draw nothing but make an array's grid: rows split at `\\\\`, cells at
 # `&`. They never pair.
 _ROW, _CELL = "ItemNewLine", "TokenAmpersand"
@@ -349,11 +356,16 @@ class _View:
         for n, ks in on.items():
             seen: dict[tuple, int] = {}
             lab = self._label(n)
+            word = syn[n].kind == _WORD
             for k in ks:
                 it = st.items[k]
-                here = lab or f"drawn {_drawn(it)!r}"
-                self.key[k] = (here, it.rule, seen.get((here, it.rule), 0))
-                seen[(here, it.rule)] = seen.get((here, it.rule), 0) + 1
+                here = (self._chars(it) if word else lab) or f"drawn {_drawn(it)!r}"
+                # a word's letters are its items: a repeated letter counts only among the
+                # items over the same characters, so `book`'s two o's pair with `bo ok`'s
+                # by reading order (`_atoms`), not by their place in the word
+                at = (here, it.rule, it.source) if word else (here, it.rule)
+                self.key[k] = (here, it.rule, seen.get(at, 0))
+                seen[at] = seen.get(at, 0) + 1
         roots = []
         for r in self._kids.get(None, []):
             roots.extend(self._norm(r))
@@ -381,15 +393,28 @@ class _View:
             out.setdefault(n, ())
         return out
 
+    def _chars(self, it) -> str:
+        """An item's own characters (a letter, a ligature's cluster): a word's atom key."""
+        if it.source is None:
+            return ""
+        return self.src[it.source[0]:it.source[1]].decode(errors="replace")
+
     def _text_nodes(self) -> set[int]:
-        """The nodes inside the argument of a text command."""
+        """The nodes of typeset text: inside the argument of a text command, and a
+        paragraph's own nodes outside its formulas."""
         out: set[int] = set()
+        syn = self.structure.syntax
         stack = [(r, False) for r in self._kids.get(None, [])]
         while stack:
             n, inside = stack.pop()
+            kind = syn[n].kind
+            if kind == _FORMULA:
+                inside = False  # a formula is mathematics, in a paragraph's text or not
+            elif kind == _PARAGRAPH:
+                inside = True
             if inside:
                 out.add(n)
-            here = inside or (self.structure.syntax[n].kind == "ItemCmd" and self._command(n) in _TEXT_COMMANDS)
+            here = inside or (kind == "ItemCmd" and self._command(n) in _TEXT_COMMANDS)
             stack.extend((c, here) for c in self._kids.get(n, []))
         return out
 

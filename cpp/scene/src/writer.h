@@ -171,8 +171,7 @@ struct Clock {
 struct FrameContext {
   std::int64_t frame = 0;          // for a defect's message
   std::uint32_t steps = 0;
-  Resident* resident = nullptr;    // the generation the frame reads (the description pins it)
-  std::shared_ptr<const void> resident_pin;
+  Resident* resident = nullptr;    // the generation the frame reads (run()'s pin holds it)
   const Scene* resident_view = nullptr;  // the worker's ResidentView: how the writer reads the resident scene
   std::span<Kept* const> kept;     // per shutter step of the frame (one when the frame holds)
   Clock* clock = nullptr;          // the worker's scene's (null: nothing kept, as the oracle)
@@ -207,7 +206,9 @@ class Writer {
          FrameContext& ctx);
 
   /// The frame's sections, or null with `unresolved()` set when a draw reads a curve that is not
-  /// resolved. `pin` is held by the description (the opened scene), and so is the generation.
+  /// resolved. `pin` is the description's one pin: what holds the opened scene and the generation
+  /// ctx.resident (a worker's detail::ResidentHold; the opened scene alone for the oracle, which
+  /// reads no generation).
   std::shared_ptr<FrameDescription> run(std::shared_ptr<const void> pin);
   /// The curves a draw of run() read while they were incomplete: (node, Flicks), in the order the
   /// snapshot names them.

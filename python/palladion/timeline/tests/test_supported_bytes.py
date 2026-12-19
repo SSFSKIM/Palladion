@@ -1,15 +1,15 @@
-"""The supported examples' packages (C3 AD17): each scene of examples/SUPPORTED is compiled as
-the examples job builds it (from the repository's root: a wire's sites name files from the
-working directory). Its wire on the tree's presence (`listpresence.TREE`, the default before
-stage C) is byte-equal to its wire with the model never run (`listpresence.TREE_ONLY`) and,
-by digest, to TRUNK's (the base f5d13d3a0's, retaken when Tex glyphs became LaTeX's Computer
-Modern outlines; a package is `pld-ir build` of the wire and the blobs it names, so equal wires are
-equal packages); its default wire (the scene-list model's arm since stage C) is compared with
-the digest stage C took. The digests were taken on linux; a platform without its own is
-compared with the tree-only wire alone. Measuring needs `pld-measure`
-(PALLADION_REQUIRE_TYPESET_TOOL) and a narrated example its speech in the local blob store
-(the gate's `ci/blobs/k9.json`); without them the example is skipped, naming why. (The
-docstring's length keeps `_wire`'s call on WIRE_LINE.)"""
+"""The supported examples' packages (C3 AD17): each scene of examples/SUPPORTED is compiled as the
+examples job builds it (from the repository's root: a wire's sites name files from the working
+directory). Its wire on the tree's presence (`listpresence.TREE`, the default before stage C) is
+byte-equal to its wire with the model never run (`listpresence.TREE_ONLY`) and, by digest, to
+TRUNK's (the base f5d13d3a0's, retaken when Tex glyphs became LaTeX's Computer Modern outlines
+and when Text's default face became Noto Serif; a package is `pld-ir build` of the wire and the
+blobs it names, so equal wires are equal packages); its default wire (the scene-list model's arm
+since stage C) is compared with the digest stage C took. The digests were taken on linux; a
+platform without its own is compared with the tree-only wire alone. Measuring needs
+`pld-measure` (PALLADION_REQUIRE_TYPESET_TOOL) and a narrated example its speech in the local
+blob store (the gate's `ci/blobs/k9.json`); without them the example is skipped, naming why.
+(The docstring's length keeps `_wire`'s call on WIRE_LINE.)"""
 
 from __future__ import annotations
 
@@ -46,16 +46,20 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # (OPENBLAS_CORETYPE), and the other four examples' wires do not move. All four digests here and
 # in MODEL were retaken when MathTex's glyphs became LaTeX's own Computer Modern outlines
 # (rust/palladion_typeset/src/cm.rs), which moved the glyph shapes and ink boxes the wires carry.
+# foundation_seams', vertex_form's and circle_area's were retaken again when Text's default face
+# became Noto Serif (the theme's `font`, written into each Text node): their titles and labels
+# carry the family and Noto Serif's outlines and advances. With no family written, as before, the
+# composed tree gives the digests these replaced, so nothing else moved them.
 TRUNK = {
     "linux": {
-        "foundation_seams": "ed5468fcff24345bb4419bf1ba50cf7ed66ed7ebd269c8c6027ae7fd62f09ddb",
+        "foundation_seams": "3d4194b5cc039d593992489e4f221e9c3ed0651a0caa590b418710bf8b7417b6",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above TRUNK)
         # moved by the freeze's hold of a path's following points (#495): two released identity warps
         # over `stretch_in`, on `drop` and `tangent`, held as the FadeIn starts beside `rider`, whose
         # place was held already; retaken on the thirty-third landing's tree, which also carries #472's
-        # Computer Modern outlines
-        "vertex_form": "3c9f14aa8ec33b03a70b5dec318520b237f9a0a49a9a36d1b5566d1d9cd643e3",
-        "circle_area": "2d1c6ed42ef36e6dc768e4a698d45e80802589828acda9b6c745f52c9cd2fbde",
+        # Computer Modern outlines; then its title's face, Noto Serif (the note above TRUNK)
+        "vertex_form": "d5e733cebe4bf11d5619b170b2dc83ccc36b43555b68edce02ae8b8a39ea4f31",
+        "circle_area": "2e84b02b00279a28adf6e5107f0bac435e6fcecee0b75d019fb43a88d92eda8f",
         "camera_pixels": "675fc99d8a9eef1dc9a8458fcfac33976f60bc3bb627c86d77c78c8ca31971a6",
     },
 }
@@ -69,10 +73,10 @@ TRUNK = {
 # picture of a supported example moved.
 MODEL = {
     "linux": {
-        "foundation_seams": "ed5468fcff24345bb4419bf1ba50cf7ed66ed7ebd269c8c6027ae7fd62f09ddb",
+        "foundation_seams": "3d4194b5cc039d593992489e4f221e9c3ed0651a0caa590b418710bf8b7417b6",
         "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
-        "vertex_form": "74d3d70995c675b41d1be6e7ca42410bce6c187335136a8f9ce50c94bb7ad20f",  # moved as TRUNK's
-        "circle_area": "db4a837f762e2a309b07a7ba609de08a41e5234e5ad6d4eed8fe86ad5e09ccf8",
+        "vertex_form": "31f840c2ab2533c88d433d5fd490989b07a5edf73f7c7fd60dde1168f72e1902",  # moved as TRUNK's
+        "circle_area": "06c43f13f3a4bf87a3895d9fb984ae11e46f2b5aa30246b7215b2bb03c2bf63d",
         "camera_pixels": "d304086212fb9911dfbddff5f170fc0e423177f921463e61e104db6c5db48832",
     },
 }

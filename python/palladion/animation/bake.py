@@ -398,9 +398,11 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     manim = compiler.frame_clock == "manim"
     if manim and dos:  # its place among the frame's calls is not read under that clock yet
         d = dos[0]
-        raise UpdaterRefused(f"{d._text()} at {_where(d.site)} runs in a scene on Manim's frame clock "
-                             "(Scene(frame_clock=\"manim\")), where this build does not yet place a Do among a "
-                             "frame's updater calls. Build the scene on the default clock.")
+        from palladion.timeline.clock_fallback import clock_only
+
+        raise clock_only(UpdaterRefused(f"{d._text()} at {_where(d.site)} runs in a scene on Manim's frame clock "
+                                        "(Scene(frame_clock=\"manim\")), where this build does not yet place a Do "
+                                        "among a frame's updater calls. Build the scene on the default clock."))
     sched = Schedule(compiler, items, handles)
     for d in dos:
         _placed(sched.clock, d)

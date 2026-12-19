@@ -1,0 +1,10 @@
+{
+  "format": "palladion.gate-blobs/1",
+  "blobs": [
+    {
+      "name": "s14-manim-call0.tar",
+      "blob": "sha256:5cb77b7fafec0c54d4ba19dde4d3bad809bde3348b3c57602d588c3173f2ad84",
+      "size": 847872
+    }
+  ]
+}

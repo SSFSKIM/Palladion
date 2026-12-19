@@ -136,6 +136,34 @@ names all 55. It is the only refusal of 5 [8] scenes, which count as builds on e
 - apchem-u2c03 S06_ResonanceHybrid;
 - apchem-u8c02 S02_ProtonTransfer.
 
+**Named differences beside AD18.**
+- **The place follower, on the default clock** (C3's ruling: a named difference, not a defect, since the default
+  clock means true time; the scene keeps building there). A stepped place follower (an updater with no dt, e.g.
+  `follower.add_updater(lambda m: m.move_to(dot), call_updater=True)`) is faded in, in the same play as an animation
+  that moves its input. CE's FadeIn copies run the follow before the input's own animation moves it that frame, so CE
+  draws the follower one frame behind its input; the build on the default clock (and main) draws it on its input at
+  true time.
+  - Evidence: the om_FadeIn_text and om_FadeIn_dot rows of tests/parity/goldens/play_copies_subjects.json, CE 0.20.1
+    at 30 fps. The follower's y at frames 1, 2, 15 and 30: CE 0, 0.00266, 0.41631, 1.0; the build 0.00266, 0.00635,
+    0.5, 1.0.
+  - On Manim's clock, main (56f00d41a) already refuses it by name (traced: frame_clock, UpdaterRefused; baked: live
+    copy), so the census's new refusals are 0.
+  - Reach, measured (census mirror), own fps: 1 [1], pilot-spec2-fable S03_TwoParticleCM (589), its input moved by a
+    sibling FadeIn(heavy, scale=0.5) at scenes.py:232 and :234.
+- **PLAY_PAINT_ORDER, on both clocks.** Where the list model stops, the build keeps the tree's paint order while CE
+  moves members to the top of its drawing order. The warning's fixed part: "this build keeps {members} at their place
+  in the drawing order; Manim CE may move them to the top here ({case})". The cases: "case members: a subject holds
+  members" and "case adds: the play adds or introduces a subject".
+  - It fires once per scene (C3's ruling): its site is the scene's first firing play, by the C3 codes' location
+    convention, followed by "and N later plays"; then the handles across the scene, deduplicated and capped at 8,
+    with "and K more"; then the case phrases that fired anywhere in the scene, joined by "; ". The register counts
+    cases per scene, not per play.
+  - Reach, measured (census mirror), own fps, against warn_order at bbe6d0b67 (`items/po/`): it fires in 563 [757] |
+    16 [18] | 188 [231] (589 | 605 less 589 | rest), an upper bound since the stopped model is not decided CE-side;
+    CE's order differs from the tree's in 277 [374] | 7 [8] | 130 [164]; the picture may differ (an upper bound, by
+    padded bounding boxes) in 126 [173] | 2 [3] | 71 [88]. Grouped: undrawn parents unrecorded (at most 2 [2] | 0 |
+    1 [1] scenes could change bucket).
+
 **always_redraw** (`sum/redraw.md`, `redraw_census.py`):
 - **What it fires on.** The SDK raises on the name `always_redraw` itself (`compat/table.py`, the `always_redraw` row:
   `names`, `raise`). The mirror fires on every always_redraw call by the author: a run, or a shape match where no call
@@ -723,6 +751,20 @@ later play and no later author add touches their subjects.
 | fin-quant-b S19_LiveTrading | 589 | 60 | 24 (L112 ×5 plays, L145 ×3) | 0 | 0 |
 | calcab-u8c02 S03_UnitsOfArea | rest of the 793 | 30 | 3 (L351) | 0 | 0 |
 | fin-quant-b S08_OrderBook | rest of the 793 | 60 | 6 (L206, L214) | 0 | 0 |
+
+### PLAY_PAINT_ORDER's reach (`items/po/`), measured (census mirror), own fps
+
+A head-independent recorder of CE's drawing order at each play (queue item po, origin/main 4aa0eb368, width 8, admit
+lines 793/793 against the own-fps rerun), decided against warn_order at c3/v3-group-readd bbe6d0b67, with two tree
+models (re-add at old slot, primary; re-add on top). The headline is under the named differences above;
+`items/po/README.md` has every bucket, both models, the first three cases as sub-splits, CE's mechanisms per play, and
+the grouped gap. A re-decide against V3's next head follows from these records, with no rerun.
+
+### V3's Succession cut (`items/succ-cut/`), measured (census mirror), own fps
+
+From the own-fps leaf records, no run: 1 [1] | 0 [0] | 7 [8] on every column. The 589's scene, ap1-u5c01
+S08b_TheAnswer (scenes.py:1183), is unmeasured, likely main-wrong (V3). The predicate is from V3's grid commit
+2d0a69212.
 
 ## Run
 

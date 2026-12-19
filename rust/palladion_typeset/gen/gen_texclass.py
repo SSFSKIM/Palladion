@@ -8,7 +8,8 @@ through `kpsewhich`. A character's class is its mathcode's (\\DeclareMathSymbol)
 command's the class it is declared with (\\DeclareMathSymbol, \\DeclareMathDelimiter,
 \\mathchardef), or that of the \\mathrel/\\mathbin/... it expands to. \\mathalpha is
 ordinary. Commands built from other atoms (`\\neq` = `\\not=`, the long arrows,
-`\\ldots`) are listed in SUPPLEMENT with the class TeX ends up giving them.
+`\\ldots`) are listed in SUPPLEMENT with the class TeX ends up giving them; a command
+amsfonts.sty lets be another (`\\Diamond` is `\\lozenge`) has the other's class.
 """
 import re
 import subprocess
@@ -60,6 +61,10 @@ for name in ("fontmath.ltx", "amsfonts.sty", "amssymb.sty"):
         table.setdefault(("m", m.group(1)), DIGITS[int(m.group(2))])
     for m in re.finditer(r"\\DeclareRobustCommand\s*\{?\\([A-Za-z]+)\}?\s*\{\\math(rel|bin|op|open|close|punct|inner)\b", text):
         table.setdefault(("m", m.group(1)), m.group(2))
+    # a command amsfonts makes another's (\\global\\let\\Diamond\\lozenge) takes its class
+    for m in re.finditer(r"\\global\\let\\([A-Za-z]+)\\([A-Za-z]+)", text):
+        if ("m", m.group(2)) in table:
+            table.setdefault(("m", m.group(1)), table[("m", m.group(2))])
 for key, cls in SUPPLEMENT.items():
     table[("m", key)] = cls
 
