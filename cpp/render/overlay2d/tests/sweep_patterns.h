@@ -106,6 +106,25 @@ inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string&
         points.insert(points.end(), {{l, t - px}, {l + pxw, t - px}, {l + pxw, t}, {l, t}});
       }
     draws.push_back(fill(scene::make_path32(verbs, points), id, {0.2f, 0.5f, 0.8f, 1.f}, 1, 10));
+  } else if (kind == "crossing_sparse") {
+    // One 4 x 4 sub-tile complex in each 64-pixel span of a 4-row band (each width-64 wide tile's first): n translucent
+    // layers alternating two 2 x 2 pixel squares at its top-left corner, the second half a pixel right of and below
+    // the first, every other pixel empty. A complex group then carries a sixteenth of crossing_full's complex pixels,
+    // its words, cuts and depths set by n alone: the group term apart from the bound's cuts, which every full-tile
+    // pattern grows with its groups.
+    std::vector<std::uint8_t> verbs[2];
+    std::vector<scene::Vec2> points[2];
+    for (std::uint32_t y = 0; y < height; y += 4)
+      for (std::uint32_t x = 0; x < width; x += 64)
+        for (int k = 0; k < 2; ++k) {
+          const float l = -fw / 2 + (float(x) + 0.5f + 0.5f * float(k)) * pxw;
+          const float t = fh / 2 - (float(y) + 0.5f + 0.5f * float(k)) * px;
+          verbs[k].insert(verbs[k].end(), {M, L, L, L, Z});
+          points[k].insert(points[k].end(), {{l, t - 2 * px}, {l + 2 * pxw, t - 2 * px}, {l + 2 * pxw, t}, {l, t}});
+        }
+    const auto first = scene::make_path32(verbs[0], points[0]), second = scene::make_path32(verbs[1], points[1]);
+    for (std::uint32_t i = 0; i < n; ++i)
+      draws.push_back(fill(i % 2 ? second : first, id, {0.3f, 0.4f, 0.6f, 0.3f}, 1, 10 + i));
   } else if (kind == "crossing" || kind == "crossing_full") {
     // Over the top fifth of the frame (the rest empty: the band holds the heaviest groups, at a fifth of the strip
     // building), layers alternate rows (even i) and columns (odd i) of half-pixel stripes, shifted by crossing_shift(i)

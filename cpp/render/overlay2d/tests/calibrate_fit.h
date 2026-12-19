@@ -162,8 +162,10 @@ inline void print_overlay_fit(const std::string& prefix, const std::string& fit,
   // A Calibrated row, or one fitted whose chain verdict is owed (not Calibrated, not offered: written as such): the
   // fused row's "row", a list row's "simple.row" or "complex.row".
   const bool owed = !c.refused && c.refusal.find(kChainOwed) != std::string::npos;
-  const bool publishable = fit == "row" || fit == "simple.row" || fit == "complex.row";
-  const std::string var = fit == "simple.row" ? "apple_simple" : fit == "complex.row" ? "apple_complex" : "apple";
+  const bool publishable = fit == "row" || fit == "simple.row" || fit == "complex.row" || fit == "complex.fallback";
+  const std::string var = fit == "simple.row"                                 ? "apple_simple"
+                          : fit == "complex.row" || fit == "complex.fallback" ? "apple_complex"
+                                                                              : "apple";
   if (publishable && (c.provenance == graph::Cost::Provenance::Calibrated || owed)) {
     const graph::Cost& e = c.envelope;
     std::printf("%s row (for the coordinator's read; committed only from a refit%s): run %s, B %llu ns\n", prefix.c_str(),

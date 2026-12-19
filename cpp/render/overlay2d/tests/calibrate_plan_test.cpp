@@ -396,12 +396,15 @@ TEST(Overlay2dCalibratePlan, NoisySyntheticTimesRecoverEveryTermWithinItsFactor)
 // The refit's round trip, through the tool itself (pld-overlay2d-refit): a sitting's artifact written under the shared
 // specs refits to the sitting's own fit, term for term; a spec rebuilt otherwise, an unreadable artifact and every kind
 // of point that is not an unvalidated apple_tile hardware measurement are refused by name with the tool's exit codes.
-std::vector<graph::check::SweepPoint> synthetic_sitting_points(const std::string& run_id, Row row = Row::Fused) {
+/// `without`: a term whose column carries nothing in these times (a sitting whose sweep does not show it).
+std::vector<graph::check::SweepPoint> synthetic_sitting_points(const std::string& run_id, Row row = Row::Fused,
+                                                               const std::string& without = "") {
   std::vector<graph::check::SweepPoint> points = plan_points(run_id, row);
   const graph::check::SyntheticSitting s = sitting(row);
   for (graph::check::SweepPoint& p : points) {
     long double ps = 0;
-    for (const auto& [name, v] : p.columns) ps += (long double)truth_of(row, name) * (long double)v;
+    for (const auto& [name, v] : p.columns)
+      if (name != without) ps += (long double)truth_of(row, name) * (long double)v;
     p.samples_ns.assign(graph::check::kTimingRepeats, std::uint64_t(std::llround(double(ps) / 1000.0)) + s.bracket_ns);
     p.median_ps = graph::check::median_of_ns(p.samples_ns);
     p.empty_samples_ns.assign(graph::check::kTimingRepeats, s.bracket_ns);
@@ -441,7 +444,8 @@ std::string temp_path(const std::string& name) {
 std::string write_sitting(const std::string& name, const std::vector<graph::check::NamedSpec>& specs,
                           const std::vector<graph::check::SweepPoint>& points, const graph::Cost* row,
                           std::optional<std::string> sweep_failure, std::optional<std::string> chain_failure = std::nullopt,
-                          const std::optional<graph::check::ArtifactRefusal>& refusal = std::nullopt, bool clear = false) {
+                          const std::optional<graph::check::ArtifactRefusal>& refusal = std::nullopt, bool clear = false,
+                          const std::string& fit = "row") {
   namespace check = graph::check;
   const std::string path = temp_path(name);
   check::CalibrationArtifactWriter w;
@@ -451,7 +455,7 @@ std::string write_sitting(const std::string& name, const std::vector<graph::chec
   EXPECT_TRUE(w.note("{\"calibrate\": \"warm_up\", \"round\": 0}", &e)) << name << ": " << e;
   EXPECT_TRUE(w.close(&e, refusal)) << name << ": " << e;
   if (row && sweep_failure)
-    EXPECT_TRUE(w.verdict("row", *row, *sweep_failure, chain_failure ? std::optional<std::string_view>(*chain_failure)
+    EXPECT_TRUE(w.verdict(fit, *row, *sweep_failure, chain_failure ? std::optional<std::string_view>(*chain_failure)
                                                                      : std::nullopt, &e))
         << name << ": " << e;
   if (clear) EXPECT_TRUE(check::clear_calibration_guard(path, false, &e)) << name << ": the clearance: " << e;
@@ -1247,16 +1251,41 @@ TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
      // row (Calibrated on its own) offers no initializer beside it
     const ToolRun t = run_refit({clean[Row::Simple], digest_differs});
     EXPECT_EQ(t.exit, 8) << t.out;
-    EXPECT_NE(t.out.find("{\"refit\": \"row_outcome\", \"row\": \"simple\", \"outcome\": \"fitted\"}"),
+    EXPECT_NE(t.out.find("{\"refit\": \"row_outcome\", \"row\": \"simple\", \"fit\": \"row\", \"outcome\": \"fitted\"}"),
               std::string::npos)
         << t.out;
-    EXPECT_NE(t.out.find("{\"refit\": \"row_outcome\", \"row\": \"complex\", \"outcome\": \"digest_mismatch\"}"),
+    EXPECT_NE(t.out.find("{\"refit\": \"row_outcome\", \"row\": \"complex\", \"fit\": \"row\", \"outcome\": \"digest_mismatch\"}"),
               std::string::npos)
         << t.out;
     EXPECT_NE(t.out.find("refit refused: the boundary pair of boundary is rejected: row complex digest_mismatch"),
               std::string::npos)
         << t.out;
     EXPECT_EQ(t.out.find("Provenance::Calibrated};"), std::string::npos) << t.out;
+  }
+  {  // the ruling's preference (publishable_fit): a complex sitting whose sweep does not show the deepest thread's bound
+     // cuts leaves that term unpriced in "row", so the sitting checks its "fallback" (seven terms), and the refit
+     // publishes it: the complex initializer without the term, the "row" fit held as a comparison
+    const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile, ResolveForm::Boundary, Row::Complex);
+    ASSERT_EQ(specs.size(), 3u);
+    ASSERT_EQ(specs[1].name, kFallbackFit);
+    const std::vector<check::SweepPoint> points = synthetic_sitting_points(run, Row::Complex, kComplexDepthThreadBoundCuts);
+    const check::CostCalibration full = check::calibrate_cost(points, specs[0].spec);
+    const check::CostCalibration fallback = check::calibrate_cost(points, specs[1].spec);
+    EXPECT_NE(full.provenance, graph::Cost::Provenance::Calibrated) << "the unshown term is zero-priced";
+    ASSERT_EQ(fallback.provenance, graph::Cost::Provenance::Calibrated) << fallback.refusal;
+    const std::string path = write_sitting("boundary-fallback-complex", specs, points, &fallback.envelope, "", "",
+                                           std::nullopt, true, kFallbackFit);
+    const ToolRun t = run_refit({clean[Row::Simple], path});
+    EXPECT_EQ(t.exit, 0) << t.out;
+    EXPECT_NE(t.out.find("{\"refit\": \"row_outcome\", \"row\": \"complex\", \"fit\": \"fallback\", \"outcome\": \"fitted\"}"),
+              std::string::npos)
+        << t.out;
+    const std::size_t at = t.out.find("static const graph::Cost apple_complex{");
+    ASSERT_NE(at, std::string::npos) << t.out;
+    EXPECT_EQ(t.out.substr(at, t.out.find('\n', at) - at).find(kComplexDepthThreadBoundCuts), std::string::npos)
+        << "the fallback's initializer prices seven terms";
+    EXPECT_NE(t.out.find("not the publishable fit (fallback is"), std::string::npos) << t.out;
+    std::remove(path.c_str());
   }
   for (const auto& m : {clean, pending})
     for (const auto& [_, path] : m) std::remove(path.c_str());
