@@ -1,31 +1,45 @@
-"""`Title` and `BulletedList` (C3 V6), ported from `manim/mobject/text/tex_mobject.py` of
-Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file).
+"""`Title` and `BulletedList` (C3 V6; K3 2b), ported from `manim/mobject/text/tex_mobject.py`
+of Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file).
 
 A title is a `Tex` moved to the top edge with Manim's underline, a line drawn in the
-title's frame (`mathtex.py`, a mobject added to an equation). A bulleted list is a
-`Tex` whose parts are its items, each led by a bullet and arranged down the left
-edge with Manim's arithmetic; the bullet is a `\\cdot` of the list's own source at the
-size of Manim's (a `MathTex("\\cdot")` at the default font size, scaled by
-`dot_scale_factor`, whatever the list's own size and transform), the first glyph of its
-item's part, as Manim adds it to the back of the part, painted as Manim's independent
-dot (white, opaque, no stroke) rather than in the list's colours.
+title's frame (`mathtex.py`, a mobject added to an equation). A bulleted list is a `Tex`
+paragraph of its items, each followed by `\\\\`, set with `tex_environment=None`; its
+members are its items (`BulletedItem`), each its bullet first and then its part's glyphs,
+arranged down the left edge with Manim's arithmetic.
+
+**The bullet is its own equation**, as Manim 0.20.1 makes one per part (`dot =
+MathTex("\\cdot")`, then `part.add_to_back(dot)`): a `MathTex(r"\\cdot")` at Manim's
+default size times `dot_scale_factor`, white, opaque and with no stroke whatever the
+list's own size and paint, `SMALL_BUFF` left of its item's first glyph. Its glyph's key is
+in its own source and its own result holds it, so no key of the paragraph moves or is
+shared. `lst[i][0]` is the dot, and indexing, `Write` and `fade_all_but` walk it first.
 """
 
 from __future__ import annotations
 
-import numpy as np
-
 from palladion.mobject.collection import VGroup
-from palladion.mobject.frame import frame_of
 from palladion.mobject.vmobject import VMobject
-from palladion.theme.constants import (DEFAULT_FONT_SIZE, DOWN, LEFT, MED_LARGE_BUFF, MED_SMALL_BUFF, RIGHT, SMALL_BUFF,
-                                       UP)
-from palladion.theme.colors import WHITE
+from palladion.theme.constants import DOWN, LEFT, MED_LARGE_BUFF, MED_SMALL_BUFF, RIGHT, SMALL_BUFF, UP
 from palladion.theme.default import current_theme
 
-from .mathtex import Tex
+from .mathtex import MathTex, Tex
 
-BULLET = r"{\cdot}"
+
+class BulletedItem(VGroup):
+    """One item of a `BulletedList`, Manim's `MathTexPart` with its dot added to the back: its
+    bullet (a `MathTex` of its own) first, then the glyphs of its part of the list's
+    paragraph (`part`, the list's selection of that argument), in TeX's order. It is a
+    collection of its own type, distinct from a part (`TexSelection`, which holds only its
+    equation's glyphs); like Manim's part it carries the item's `tex_string`."""
+
+    def __init__(self, dot, part):
+        self.tex_string = part.tex_string
+        self.part = part
+        self.dot = dot
+        super().__init__(dot, *part.submobjects)
+
+    def get_tex_string(self) -> str:
+        return self.tex_string
 
 
 class BulletedList(Tex):
@@ -35,22 +49,27 @@ class BulletedList(Tex):
         self.dot_scale_factor = dot_scale_factor
         super().__init__(*[s + "\\\\" for s in items], tex_environment=tex_environment, **kwargs)
         self._resolve_for_view()
-        # Manim's dot is made after the list is sized and transformed, so it keeps its own
-        # size: undo the list's font size and the scale its constructor applied.
-        frame_scale = float(np.linalg.norm(frame_of(self).M[:, 1]))
-        size = dot_scale_factor * DEFAULT_FONT_SIZE / self._font_size / frame_scale
-        for i, part in enumerate(self._parts):
-            span = self._source.inserted[i]
-            dots = [g for g in part.submobjects if g.item.source is not None and span.holds(g.item.source)]
-            rest = [g for g in part.submobjects if not any(g is d for d in dots)]
-            if dots:
-                bullet = VGroup(*dots).scale(size).set_fill(WHITE, opacity=1).set_stroke(width=0)
-                if rest:
-                    bullet.next_to(rest[0], LEFT, SMALL_BUFF)
+        added = [m for m in self._submobjects if not self._is_own(m)]
+        bullets = []
+        for part in self._parts:
+            # Manim's dot: made after the list is sized and transformed, at its own default size
+            dot = MathTex("\\cdot").scale(self.dot_scale_factor)
+            glyphs = part.submobjects
+            if glyphs:
+                dot.next_to(glyphs[0], LEFT, SMALL_BUFF)
+            bullets.append(BulletedItem(dot, part))
+        self.__dict__["_bullets"] = bullets
+        self.submobjects = bullets + added
         self.arrange(DOWN, aligned_edge=LEFT, buff=self.buff)
 
-    def _prefixes(self, strings: list[str]):
-        return [BULLET] * len(strings)
+    def _keeps_its_own(self, proposed: list) -> None:
+        """Its own members are its items (each its dot and its part's glyphs) once made."""
+        bullets = self.__dict__.get("_bullets")
+        if bullets is None:
+            return super()._keeps_its_own(proposed)
+        gone = next((m for m in bullets if not any(p is m for p in proposed)), None)
+        if gone is not None:
+            raise ValueError(f"{self._typeset_label()}: its item {gone.tex_string!r} is its own, " + self._KEEP_ALL)
 
     def fade_all_but(self, index_or_string, opacity: float = 0.5) -> None:
         arg = index_or_string
@@ -90,4 +109,4 @@ class Title(Tex):
             self.underline = underline
 
 
-__all__ = ["Title", "BulletedList"]
+__all__ = ["Title", "BulletedList", "BulletedItem"]

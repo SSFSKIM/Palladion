@@ -24,6 +24,7 @@ import pytest
 
 import palladion as P
 from palladion import timeline as TL
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import listpresence as LP
 
 from . import arms as A
@@ -52,12 +53,17 @@ def _verdicts(case) -> LP.Verdicts:
     real = PR.PresenceMixin.presence
 
     def presence(self):
-        real(self)
-        got["v"] = self.model_verdicts
+        try:
+            real(self)
+        finally:
+            got["v"] = getattr(self, "model_verdicts", None)
 
     PR.PresenceMixin.presence = presence
     try:
         LD.scene_of(case).to_wire()
+    except DiagnosticError as e:  # the verdicts stand where the tree's presence refuses a later play by name
+        if e.code != "PLAY_READD_UNKNOWN":
+            raise
     finally:
         PR.PresenceMixin.presence = real
     return got["v"]
@@ -79,6 +85,16 @@ def built_windows():
         return _built()
 
 
+def _refused_or(case, arm):
+    """The case's wire on `arm`, or "refused" where the tree's re-add refuses it by name."""
+    try:
+        return _wire(case, arm)
+    except DiagnosticError as e:
+        if e.code != "PLAY_READD_UNKNOWN":
+            raise
+        return "refused"
+
+
 def _built() -> dict:
     out = {}
     for name, case in LD.cases().items():
@@ -87,7 +103,10 @@ def _built() -> dict:
         except Exception:  # noqa: BLE001 (refused: on every arm, below)
             out[name] = None
             continue
-        out[name] = (tree, _wire(case, None), _wire(case, A.MODEL), _verdicts(case), _wire(case, A.TREE))
+        # where the model stops, the tree's presence refuses what it cannot follow (PLAY_READD_UNKNOWN):
+        # each of the model's arms is read alone, that refusal its "refused" entry, the tree's arm draws it
+        out[name] = (tree, _refused_or(case, None), _refused_or(case, A.MODEL), _verdicts(case),
+                     _wire(case, A.TREE))
     return out
 
 
@@ -104,7 +123,13 @@ def test_the_trees_arm_draws_every_case_as_the_tree_alone_does(built) -> None:
 def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
     stopped = {n: w for n, w in built.items() if w is not None and w[3].stop is not None}
     assert len(stopped) >= 20
-    assert [n for n, w in stopped.items() if w[1] != w[0]] == []
+    # where the re-add pass adds a subject or puts a group's members on top (Manim's play adding what its
+    # lists do not hold as itself), the wire is the tree's plus that: it reads Manim's lists no worse
+    cases = LD.cases()
+    differ = [n for n, w in stopped.items() if w[1] != "refused" and w[1] != w[0]]
+    assert [n for n in differ if LD.reading(cases[n]) not in (None, LD.reading(cases[n], arm=LP.TREE_ONLY))] == []
+    refused = [n for n, w in built.items() if w is not None and w[1] == "refused"]
+    assert refused and all(built[n][3].stop is not None for n in refused), refused  # only where the model stops
 
 
 def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(built) -> None:

@@ -1,8 +1,13 @@
 // C1's condition on the layout stage (C3 V8): a package in which no container item has a
-// non-identity constant base Rotation, Angle or Scale bakes the same `baked.layout` as K9's
-// stage at 0b7d42e2. Each fixture's boxes below were baked by that stage and are compared
-// exactly, bit for bit as doubles, in order: a box that moves by its last bit fails here.
-// Never re-record them; a fixture that has to move is a finding for the report.
+// non-identity constant base Rotation, Angle or Scale, laid out from the same measurements,
+// bakes the same `baked.layout` as K9's stage at 0b7d42e2. The condition is on the stage, not
+// on what the typesetting library measures: each fixture's equations take fixed extents,
+// those the library measured for K9's stage (kK9Extents, written over the typeset stage's
+// results before layout), so a better typeset measurement moves nothing here; the library's
+// measurements are the typeset tests' to pin. Each fixture's boxes below were baked by that
+// stage and are compared exactly, bit for bit as doubles, in order: a box that moves by its
+// last bit fails here. Never re-record them; a fixture that has to move under its fixed
+// measurements is a finding for the report.
 //
 // One ruled exception (C1, V8's stage part 2): a nested container's `baseline` is its true first
 // baseline, where K9's stage wrote min.y. Two values moved for it and nothing else did, each
@@ -11,6 +16,7 @@
 // value: its first text has no depth, so its baseline is the row's bottom edge.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
 #include <cinttypes>
 #include <cstdio>
@@ -18,7 +24,11 @@
 #include <string>
 #include <vector>
 
+#include <map>
+#include <optional>
+
 #include "layout_fixtures.h"
+#include "palladion/ir/build.h"
 
 namespace et = palladion::eval::test;
 namespace ev = palladion::eval;
@@ -48,9 +58,60 @@ std::string row(const Box& b) {
 
 bool same(double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
 
+// Each fixture equation's typeset box as the library measured it for K9's stage, in em
+// (width, height, depth, the library's single precision): the extents the layout stage is
+// pinned under.
+const std::map<std::string, std::array<float, 3>> kK9Extents = {
+    {"x^2 + y_1", {3.1810443f, 0.877692f, 0.205f}},
+    {"(\\sum_{k=1}^{n} k^2)", {3.3988667f, 1.4657f, 1.1098f}},
+    {"\\frac{a}{b} + y_1", {2.9297445f, 1.119f, 0.697f}},
+    {"e^{i\\pi} + 1 = 0", {4.8476f, 0.876992f, 0.083f}},
+    {"x", {0.572f, 0.442f, 0.011f}},
+    {"\\int_0^1 f(t)\\,dt", {4.3986335f, 1.5785803f, 0.9249996f}},
+    {"y = mx + c", {4.965f, 0.583f, 0.205f}},
+};
+
+// build_package's stages with its default options, and, when `fixed`, every equation's typeset
+// box set to its kK9Extents entry (times its font size, as the typeset stage scales the
+// library's em) before the layout stage. Unfixed, it is build_package itself
+// (TheFixedBuildIsBuildPackageWithoutTheOverride holds it there).
+std::optional<jt::Laid> build_fixed(et::Package& p, ir::Diagnostics& d, bool fixed = true) {
+  const palladion::daemon::jobs::BuildOptions options;
+  const std::vector<std::uint8_t> wire = p.wire();
+  std::optional<ir::PackageBuild> b = ir::PackageBuild::from_wire(wire, d);
+  if (!b || !ir::validate_stage(*b, d) || !palladion::daemon::jobs::typeset_stage(*b, d)) return std::nullopt;
+  const S::Baked* baked = b->view().baked();
+  if (fixed && baked && baked->typeset() && baked->typeset()->size() > 0) {  // object() only when there is a box to set
+    S::ScenePackageT& pkg = b->object();
+    for (auto& r : pkg.baked->typeset) {
+      const auto* eq = pkg.composition->nodes[r->node]->kind.AsEquation();
+      if (!eq) continue;
+      const auto it = kK9Extents.find(eq->source);
+      EXPECT_NE(it, kK9Extents.end()) << "no fixed extent for " << eq->source;
+      if (it == kK9Extents.end() || !eq->style) return std::nullopt;
+      const double em = eq->style->font_size;
+      r->width = em * double(it->second[0]);
+      r->height = em * double(it->second[1]);
+      r->depth = em * double(it->second[2]);
+    }
+  }
+  if (!palladion::daemon::jobs::glyph_stage(*b, d) || !ir::solve_stage(*b, d) || !ir::resolve_stage(*b, d) ||
+      !palladion::daemon::jobs::layout_stage(*b, d) || !ir::bake_stage(*b, d, options.threads) ||
+      !palladion::daemon::jobs::blob_stage(*b, options.blob_root, d) || !ir::entity_stage(*b, d))
+    return std::nullopt;
+  auto built = b->finish(d);
+  if (!built) return std::nullopt;
+  jt::Laid l;
+  l.file = std::move(built->file);
+  auto c = ir::parse_container(l.file, ir::Verify::Full, d);
+  if (!c) return std::nullopt;
+  l.c = std::make_unique<ir::Container>(std::move(*c));
+  return l;
+}
+
 void expect_baked(et::Package& p, const std::vector<Box>& expected) {
   ir::Diagnostics d;
-  auto l = jt::build(p, d);
+  auto l = build_fixed(p, d);
   ASSERT_TRUE(l) << et::messages(d);
   std::vector<Box> got;
   if (const auto* layout = l->baked().layout())
@@ -228,7 +289,7 @@ TEST(LayoutBytes, PythonTimelineGrid) {
 
 // Three root containers in one package, each its own tree: typeset items of awkward sizes in
 // a row aligned to the end with padding, a stretched column, and a 2 by 2 grid.
-TEST(LayoutBytes, MixedItemsInThreeRoots) {
+et::Package mixed_items_in_three_roots() {
   et::Package p;
   const std::uint32_t row = jt::flex(p, 0, et::constant({0.3}), S::FlexAlign::End, S::FlexDirection::Row,
                                      et::constant({0.1}));
@@ -246,6 +307,11 @@ TEST(LayoutBytes, MixedItemsInThreeRoots) {
   p.path(g, et::unit_square());
   jt::equation(p, g, "\\int_0^1 f(t)\\,dt");
   p.t().root = p.seq({p.frames(1)});
+  return p;
+}
+
+TEST(LayoutBytes, MixedItemsInThreeRoots) {
+  et::Package p = mixed_items_in_three_roots();
   expect_baked(p, {
     {2, 0, -0x1.8c5f033p+1, -0x1.ffffff8p-1, -0x1.276ae43p+1, -0x1.971758p-1, -0x1.8c5f033p+1, -0x1.ffffff6666666p-1, -0x1.ffffff6666666p-1},
     {3, 0, -0x1.01047ep+1, -0x1.fffffep-1, -0x1.18db9p-1, -0x1.86bap-4, -0x1.01047ep+1, -0x1.4e3c0da0ff0b2p-1, -0x1.4e3c0da0ff0b2p-1},
@@ -259,6 +325,18 @@ TEST(LayoutBytes, MixedItemsInThreeRoots) {
     {13, 0, -0x1.631d5cp+1, -0x1.47152ap+0, -0x1.8c757p-1, 0x1.71d5acp-1, -0x1.c63ab8p+0, -0x1.1c54a8p-2, -0x1.47152ap+0},
     {14, 0, -0x1.7f514p-2, -0x1.0caff4p-1, 0x1.d117ap+0, 0x1.71d5acp-1, -0x1.7f514p-2, -0x1.062d4ae113728p-4, -0x1.062d4ae113728p-4},
   });
+}
+
+// The fixtures' build bypasses build_package to set the extents; without the override it makes
+// build_package's file, byte for byte, so a stage build_package adds or reorders fails here
+// rather than leaving the fixtures green on the old sequence.
+TEST(LayoutBytes, TheFixedBuildIsBuildPackageWithoutTheOverride) {
+  et::Package p = mixed_items_in_three_roots();
+  ir::Diagnostics d;
+  const auto ours = build_fixed(p, d, false);
+  const auto theirs = jt::build(p, d);
+  ASSERT_TRUE(ours && theirs) << et::messages(d);
+  EXPECT_TRUE(ours->file == theirs->file) << "build_fixed's stages are no longer build_package's";
 }
 
 // What the measured linear part leaves alone: a translation (never measured), a scale or turn

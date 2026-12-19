@@ -7,6 +7,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 script="$here/run_graph_check.sh"
 jobs="$here/../../../ci/jobs.d/n3.toml"
 tmp="$(mktemp -d)"
+. "$here/gpu_quiet.sh"
 trap 'rm -rf "$tmp"' EXIT
 n=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -37,6 +38,7 @@ tests+=(GraphCostMsl.W GraphCostOffline.L)
 [ "${STUB_LIST-}" = nomemory ] || tests+=(GraphCostMemory.F GraphCostMemory.C GraphCostMemory.B)
 [ "${STUB_LIST-}" = noruns ] || tests+=(Sizes/GraphCostRuns.R/2560x1440 Sizes/GraphCostRuns.R/3840x2160)
 [ "${STUB_LIST-}" = nojudge ] || tests+=(GraphCost.TimestampsAgainstEstimates)
+tests+=(GraphCost.StampGaps GraphCost.CalibrateFilter)  # listed by the binary, launched by no cost launch (want_ran below)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
   for t in "${tests[@]}"; do for p in $1; do [[ "$t" == $p ]] && { echo "$t"; break; }; done; done
@@ -113,7 +115,7 @@ while read -r t; do
     [ "${PALLADION_GRAPH_COST_LAUNCH-}" = first ] && r="  FAILED  "
   [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_PROBE_FAIL-}" = 1 ] && r="  FAILED  "
   case "$t" in
-    Sizes/*|GraphCostMemory.*|GraphCost.TimestampsAgainstEstimates) ;;
+    Sizes/*|GraphCostMemory.*|GraphCost.TimestampsAgainstEstimates|GraphCost.StampGaps|GraphCost.CalibrateFilter) ;;
     GraphCostMsl.W)
       if [ -n "${PALLADION_GRAPH_COST_MSL_DIR-}" ]; then
         k=12; [ "${STUB_WRITER-}" = short ] && k=11
@@ -228,11 +230,20 @@ cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost
 
 # 1. N3's jobs are graph-check and graph-cost, and linux is a host of neither (graph-check's until the lock defines
 #    the extra; graph-cost's never, a CPU driver's cost being no GPU's).
-[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" ' ] || fail "n3.toml's jobs"
+[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-stamp-gaps" name = "graph-cost-calibrate-filter" name = "graph-cost-preflight" ' ] || fail "n3.toml's jobs"
 for j in graph-check graph-cost; do
   hosts="$(awk -v j="name = \"$j\"" '$0==j{f=1} f&&/^hosts/{print; exit}' "$jobs")"
   [ "$hosts" = 'hosts = ["mac", "l4"]' ] || fail "$j's hosts: $hosts"
-done; pass
+done
+#    graph-cost-stamp-gaps: the mini alone, timed, in no group, and its one filter GraphCost.StampGaps (run_stamp_gaps.sh).
+sg="$(awk '/^\[\[job\]\]/{f=0} /^name = "graph-cost-stamp-gaps"/{f=1} f' "$jobs")"
+[[ "$(grep '^hosts' <<<"$sg")" == 'hosts = ["mini"]' && "$sg" == *"timed = true"* && "$sg" != *groups* ]] || fail "graph-cost-stamp-gaps: $sg"
+grep -qx "filter='GraphCost.StampGaps'" "$here/run_stamp_gaps.sh" || fail "run_stamp_gaps.sh's filter"
+#    graph-cost-calibrate-filter: the same, with its one filter GraphCost.CalibrateFilter (run_calibrate_filter.sh).
+cf="$(awk '/^\[\[job\]\]/{f=0} /^name = "graph-cost-calibrate-filter"/{f=1} f' "$jobs")"
+[[ "$(grep '^hosts' <<<"$cf")" == 'hosts = ["mini"]' && "$cf" == *"timed = true"* && "$cf" != *groups* ]] || fail "graph-cost-calibrate-filter: $cf"
+grep -qx "filter='GraphCost.CalibrateFilter'" "$here/run_calibrate_filter.sh" || fail "run_calibrate_filter.sh's filter"
+pass
 
 # 2. The test's own environment holds the gate's role (its unit jobs on linux): an unset-role run still takes the
 #    non-linux branch, since every run starts cleared.
@@ -880,5 +891,353 @@ else
   [[ "$o" != *offline* && ! -e "$tmp/xcrun-calls" ]] || fail "the offline arm on Linux: $o"
   pass
 fi
+
+# run_stamp_gaps.sh (the job graph-cost-stamp-gaps): inside the measurement lock it refuses (75, the binary not
+# started) on a one-minute load of 4 or more, a Runner.Worker or a CI VM, and its patterns do not match a command line
+# that merely carries them; quiet, it runs the binary unvalidated on GraphCost.StampGaps alone, and fails a skip and a
+# "not a measurement". Stand-ins: sysctl and pgrep on PATH (pgrep matches its last argument as an extended regex
+# against STUB_PROCS's lines), tools/measure (PLD_MEASURE, inside TMPDIR) and the binary.
+sgd="$tmp/stampgaps"; mkdir -p "$sgd/path"
+printf '#!/usr/bin/env bash\necho "{ ${STUB_LOAD:-1.50} 1.00 1.00 }"\n' > "$sgd/path/sysctl"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${STUB_PROCS-}" | grep -Eq -- "${@: -1}"\n' > "$sgd/path/pgrep"
+printf '#!/usr/bin/env bash\necho "measure: locked"\nexec "$@"\n' > "$tmp/measure"
+cat > "$sgd/bin" <<'R'
+#!/usr/bin/env bash
+echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_GRAPH_COST-unset} require=${PALLADION_REQUIRE_GPU-unset} mtl=${MTL_DEBUG_LAYER-unset} gtest=${GTEST_FILTER-unset}"
+: > "$TMPDIR/gq-ran"
+[ "${STUB_SG-}" = notmeasured ] && echo "stampgaps: not a measurement (the device validates)"
+echo "stampgaps chain=short repeat=1 warmup=0 index=0 serial=1 commit=1 rec_stamp=0 bracket_ns=9000"
+if [ "${STUB_SG-}" = skip ]; then echo "[  SKIPPED ] GraphCost.StampGaps (0 ms)"; else echo "[       OK ] GraphCost.StampGaps (5 ms)"; fi
+[ "${STUB_SG-}" = nonl ] && printf 'stampgaps a line cut short'
+# tee creates the log when it opens it, so once the file exists tee holds a descriptor that still writes after the chmod
+# (the wait is bounded, 120 s: a host loaded in the hundreds can take seconds to start tee)
+if [ "${STUB_SG-}" = readonly ]; then
+  for _ in $(seq 2400); do [ -e "$PALLADION_GPU_ARTIFACTS/stamp-gaps.log" ] && break; sleep 0.05; done
+  chmod 444 "$PALLADION_GPU_ARTIFACTS/stamp-gaps.log" || { echo "stand-in: stamp-gaps.log never appeared" >&2; exit 3; }
+fi
+exit 0
+R
+# The GPU-quiet guard's host (gpu_quiet.sh, PLD_GPU_QUIET_HOST), in the shapes the real reads print: a process table as
+# `ps -axo pid=,ppid=,comm=` (comm is argv[0], or a parenthesized short name where ps cannot read the arguments) and the
+# executables as `lsof -n -d txt -Fpn` (p, f and n lines, the executable a process's first n, a library after it; none
+# for a process lsof cannot read), built around the script's pid (an ancestor that is a Palladion binary, a child and a
+# grandchild that are: all the job's own), plus the foreign processes STUB_GQ_BEFORE and STUB_GQ_AFTER name by pid
+# (after: once the binary has run, $TMPDIR/gq-ran); ioreg's utilization,
+# one sample a call from STUB_GQ_UTIL (default all 0; STUB_GQ_UTIL_AFTER after) beside a second accelerator at 1 (a
+# sample is the larger);
+# its clients (STUB_GQ_CLIENT_AFTER added after); mark.sh's line with STUB_GQ_APPS (SELF is the script's pid), or
+# without nvidia-smi under STUB_GQ_MARK=nosmi; an NVIDIA device present under STUB_GQ_NVIDIA=1. A utilization sample `-`
+# is an ioreg read with no "Device Utilization %" at all.
+#   900010 palladiond in $tmp/rt     900011 palladiond in /tmp/palladion-0     900012 palladiond, no --socket
+#   900013 ps's `(palladiond)` alone (no lsof entry, no arguments)
+#   900020 graph-check under a Palladion build tree, its argv[0] `node`     900021 a pld_ binary, under a home directory
+#   900022 a binary under another project's build tree (never Palladion's)
+#   900023 python3 whose argv[0] names a Palladion graph-check (argv is never matched)
+mkdir -p "$tmp/ck/build/release/bin" "$tmp/other/build/release/bin"
+echo 'CMAKE_PROJECT_NAME:STATIC=Palladion' > "$tmp/ck/build/release/CMakeCache.txt"
+echo 'CMAKE_PROJECT_NAME:STATIC=Other' > "$tmp/other/build/release/CMakeCache.txt"
+cat > "$tmp/gq-host" <<'R'
+#!/usr/bin/env bash
+after=0; [ -e "$TMPDIR/gq-ran" ] && after=1
+case "$1" in
+  os) echo "${STUB_GQ_OS:-Darwin}" ;;
+  procs|exes)
+    self="$2" t="$TMPDIR" b="$TMPDIR/ck/build/release/bin"
+    # pid ppid comm exe (- where lsof has none)
+    rows="    1 0 /sbin/launchd -
+800001 1 palladion $b/palladion
+$self 800001 bash /bin/bash
+800002 $self ./graph-check $b/graph-check
+800003 800002 /opt/x/pld_child -
+800004 1 /usr/sbin/unrelated /usr/sbin/unrelated"
+    for p in $([ "$after" = 1 ] && echo "${STUB_GQ_AFTER-}" || echo "${STUB_GQ_BEFORE-}"); do
+      case "$p" in
+        900010|900011|900012) rows+=$'\n'"$p 1 palladiond $b/palladiond" ;;
+        900013) rows+=$'\n'"$p 1 (palladiond) -" ;;
+        900020) rows+=$'\n'"$p 1 node $b/graph-check" ;;
+        900021) rows+=$'\n'"$p 1 pld_frame_test /home/builder/x/bin/pld_frame_test" ;;
+        900022) rows+=$'\n'"$p 1 tool $t/other/build/release/bin/tool" ;;
+        900023) rows+=$'\n'"$p 1 $b/graph-check /usr/bin/python3" ;;
+      esac
+    done
+    if [ "$1" = procs ]; then
+      echo "$self" > "$TMPDIR/gq-self"  # for mark's SELF: every read takes the table before mark.sh's line
+      while read -r p q c e; do printf '%5s %5s %s\n' "$p" "$q" "$c"; done <<< "$rows"
+    else  # STUB_GQ_LSOF (before) and STUB_GQ_LSOF_AFTER: fail (exit 1, no records), missing (127)
+      case "$([ "$after" = 1 ] && echo "${STUB_GQ_LSOF_AFTER-}" || echo "${STUB_GQ_LSOF-}")" in
+        fail) echo "lsof: WARNING: can't stat() something" >&2; exit 1 ;;
+        missing) exit 127 ;;
+      esac
+      while read -r p q c e; do
+        if [ "$e" != - ]; then printf 'p%s\nftxt\nn%s\nftxt\nn/usr/lib/dyld\n' "$p" "$e"; fi
+      done <<< "$rows"
+    fi
+    exit 0 ;;
+  args)
+    case "$2" in
+      900010) printf '%s\n' "$TMPDIR/ck/build/release/bin/palladiond" --socket "$TMPDIR/rt/palladiond-ab.sock" --detach ;;
+      900011) printf '%s\n' "$TMPDIR/ck/build/release/bin/palladiond" --socket=/tmp/palladion-0/palladiond-ab.sock ;;
+      *) echo palladiond ;;
+    esac ;;
+  media-cpu) if [ "$after" = 1 ]; then echo 187.3; else echo 205.0; fi ;;
+  ioreg-util)
+    if [ "$after" = 1 ]; then u="${STUB_GQ_UTIL_AFTER:-0}";
+    elif [ -e "$TMPDIR/gq-validated" ]; then u="${STUB_GQ_UTIL_LAUNCH:-0}"; else
+      i=$(($(cat "$TMPDIR/gq-util" 2>/dev/null || echo 0) + 1)); echo "$i" > "$TMPDIR/gq-util"
+      set -- ${STUB_GQ_UTIL:-0 0 0 0 0}; u="${!i}"; fi
+    if [ "$u" = - ]; then echo '  | "PerformanceStatistics" = {"Tiler Utilization %"=2,"Alloc system memory"=9}'; exit 0; fi
+    echo '  | "PerformanceStatistics" = {"Tiler Utilization %"=2,"Device Utilization %"=1,"Alloc system memory"=9}'
+    echo "  | \"PerformanceStatistics\" = {\"Renderer Utilization %\"=2,\"Device Utilization %\"=$u,\"SplitSceneCount\"=0}" ;;
+  ioreg-clients)
+    echo '    | "IOUserClientCreator" = "pid 30528, WindowServer"'
+    [ "$after" = 1 ] && [ -n "${STUB_GQ_CLIENT_AFTER-}" ] && echo "    | \"IOUserClientCreator\" = \"$STUB_GQ_CLIENT_AFTER\""
+    [ "$after" = 1 ] || echo '    | "IOUserClientCreator" = "pid 4100, Finder"' ;;
+  mark) if [ "${STUB_GQ_MARK-}" = nosmi ]; then echo "2026-12-15T00:00:00Z up 9 load 0.10 0.10 0.10 cpus 8 gpu -"; else
+          echo "2026-12-15T00:00:00Z up 9 load 0.10 0.10 0.10 cpus 8 gpu 0+120 apps ${STUB_GQ_APPS:-none}" | sed "s/SELF/$(cat "$TMPDIR/gq-self")/g"; fi ;;
+  nvidia-device) [ "${STUB_GQ_NVIDIA-}" = 1 ] ;;
+esac
+R
+chmod +x "$sgd/path/sysctl" "$sgd/path/pgrep" "$tmp/measure" "$sgd/bin" "$tmp/gq-host"
+gq=(PLD_GPU_QUIET_HOST="$tmp/gq-host" PLD_GPU_QUIET_SAMPLE_GAP=0)
+sg() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util "$tmp"/gq-validated; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
+       MTL_DEBUG_LAYER=1 GTEST_FILTER='*' "${gq[@]}" "$@" bash "$here/run_stamp_gaps.sh" "$sgd/bin" "$sgd/out" 2>&1; }
+o="$(sg)" || fail "a quiet stamp-gaps run: $o"
+[[ "$o" == *"measure: locked"*"quiet: one-minute load 1.50"*"ran --gtest_filter=GraphCost.StampGaps novalidation=1 cost=1 require=1 mtl=unset gtest=unset"*"1 stampgaps lines"* ]] \
+  || fail "a quiet stamp-gaps run: $o"; pass
+rc=0; o="$(sg STUB_LOAD=4.00 PLD_STAMPGAPS_LOAD_WAIT=0)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: one-minute load 4.00"* && "$o" != *"ran "* ]] || fail "a load of 4: $rc $o"; pass
+rc=0; o="$(sg STUB_PROCS='/opt/actions-runner/bin/Runner.Worker spawnclient 1 2')" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: another project's CI job"* && "$o" != *"ran "* ]] || fail "a Runner.Worker: $rc $o"; pass
+rc=0; o="$(sg STUB_PROCS='tart run ci-macos-vm --no-graphics')" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: a CI VM"* && "$o" != *"ran "* ]] || fail "a CI VM: $rc $o"; pass
+o="$(sg STUB_PROCS="bash -c pgrep -f 'tart [r]un' && pgrep -f 'Runner[.]Worker'")" || fail "a line carrying the patterns: $o"
+[[ "$o" == *"ran --gtest_filter=GraphCost.StampGaps"* ]] || fail "a line carrying the patterns refused: $o"; pass
+if o="$(sg STUB_SG=skip)"; then fail "a skipped StampGaps passed: $o"; fi
+[[ "$o" == *"GraphCost.StampGaps did not pass"* ]] || fail "a skip: $o"; pass
+if o="$(sg STUB_SG=notmeasured)"; then fail "a validated StampGaps passed: $o"; fi
+[[ "$o" == *"not a measurement"* ]] || fail "not a measurement: $o"; pass
+
+# run_calibrate_filter.sh (the job graph-cost-calibrate-filter): the same quiet checks inside the lock; quiet, it runs
+# the binary unvalidated on GraphCost.CalibrateFilter alone, and fails a skip, a "not a measurement" and a missing or
+# incomplete artifact.
+cat > "$sgd/cbin" <<'R'
+#!/usr/bin/env bash
+echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_GRAPH_COST-unset} require=${PALLADION_REQUIRE_GPU-unset} mtl=${MTL_DEBUG_LAYER-unset} gtest=${GTEST_FILTER-unset}"
+if [ -z "${PALLADION_GPU_NO_VALIDATION-}" ]; then
+  : > "$TMPDIR/gq-validated"
+  echo "calibrate-filter device class=apple_tile validation=on timestamps=yes run=test"
+  if [ "${STUB_CF-}" = badvalidation ]; then exit 1; fi
+  echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"
+  exit 0
+fi
+: > "$TMPDIR/gq-ran"
+if [ "${PLD_CALIBRATE_PREFLIGHT-}" = 1 ]; then
+  echo "calibrate-filter preflight verdict=work-spread"
+  echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"
+  exit 0
+fi
+[ "${STUB_CF-}" = notmeasured ] && echo "calibrate-filter: not a measurement (the device validates)"
+echo "calibrate-filter point shape=grow.1920x16.r1 growing=1 radius=1 width=1920 rows=16 chunks=4 pass=0 median_ps=9000"
+[ "${STUB_CF-}" = noartifact ] || printf 'palladion-calibration-artifact 2\npoint index=0\n%s\n' \
+  "$([ "${STUB_CF-}" = incomplete ] || echo 'end points=1')" > "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
+if [ "${STUB_CF-}" = readonly ]; then  # a complete artifact that reads (its one spec's hash is its fields'), made unwritable
+  printf 'palladion-calibration-artifact 2\nrun run_id=r device_class=na\nspec name=fit hash=00e719a2db6babb1 terms=fixed dispatches=1 headroom=1 run_id=r device_class=na min_passes=1\nend points=0\n' \
+    > "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
+  chmod 444 "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
+fi
+[ "${STUB_CF-}" = note ] && printf '# note a short write' >> "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
+if [ "${STUB_CF-}" = skip ]; then echo "[  SKIPPED ] GraphCost.CalibrateFilter (0 ms)"; else echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"; fi
+case "$STUB_CF" in negative|passedfail) exit 1 ;; esac
+R
+cat > "$sgd/graph-calibrate-refit" <<'R'
+#!/usr/bin/env bash
+[ "$1" = --guard-clear ] || exit 2
+if [ "$2" = --refusal-only ]; then
+  echo "stub refusal-only"
+  [ "$STUB_CF" = negative ] || exit 2
+  shift
+fi
+[ "$2" = "$(dirname "$0")/out/calibrate-filter-points.txt" ] || exit 2
+echo "stub guard-clear"
+[ "$STUB_CF" != clearfail ]
+R
+chmod +x "$sgd/cbin" "$sgd/graph-calibrate-refit"
+cfr() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util "$tmp"/gq-validated; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
+        MTL_DEBUG_LAYER=1 GTEST_FILTER='*' "${gq[@]}" "$@" bash "$here/run_calibrate_filter.sh" "$sgd/cbin" "$sgd/out" 2>&1; }
+o="$(cfr)" || fail "a quiet calibrate-filter run: $o"
+[[ "$o" == *"gpu-quiet after: quiet"*"stub guard-clear"* ]] || fail "clear only after the after-read: $o"; pass
+if cfr STUB_CF=clearfail > /dev/null; then fail "failed guard-clear passed"; fi
+[[ "$o" == *"measure: locked"*"quiet: one-minute load 1.50"*"ran --gtest_filter=GraphCost.CalibrateFilter novalidation=1 cost=1 require=1 mtl=unset gtest=unset"*"artifact calibrate-filter-points.txt, 1 points, complete"*"1 calibrate-filter points"* ]] \
+  || fail "a quiet calibrate-filter run: $o"; pass
+[[ "$o" == *"mediaanalysisd cpu 205.0 %"*"novalidation=unset"*"novalidation=1"*"mediaanalysisd cpu 187.3 %"* ]] ||
+  fail "high mediaanalysisd CPU is logged, validation precedes measurement: $o"; pass
+if o="$(cfr STUB_CF=badvalidation)"; then fail "failed validation passed: $o"; fi
+[[ "$o" == *"novalidation=unset"* && "$o" != *"novalidation=1"* ]] || fail "timed despite validation failure: $o"; pass
+for kind in negative passedfail; do
+  if o="$(cfr STUB_CF="$kind")"; then fail "failed job passed: $kind $o"; fi
+  [[ "$o" == *"gpu-quiet after: quiet"*"stub refusal-only"*"binary exited 1"* ]] || fail "no refusal-only: $o"
+  if [ "$kind" = negative ]; then
+    [[ "$o" == *"stub guard-clear"* ]] || fail "refusal not cleared: $o"
+  else
+    [[ "$o" != *"stub guard-clear"* ]] || fail "passing verdict on failed job cleared: $o"
+  fi
+  pass
+done
+for probe in 0 1; do
+  rc=0; o="$(cfr PLD_CALIBRATE_PREFLIGHT=$probe STUB_GQ_UTIL_LAUNCH=92)" || rc=$?
+  [[ "$rc" = 75 && "$o" == *"novalidation=unset"*"gpu-quiet before: device utilization sample 5: 92"* &&
+     "$o" != *"novalidation=1"* ]] || fail "GPU became busy during validation, probe=$probe: $rc $o"; pass
+done
+o="$(cfr PLD_CALIBRATE_PREFLIGHT=1)" || fail "preflight-only failure on verdict: $o"
+[[ "$o" == *"novalidation=unset"*"novalidation=1"*"verdict=work-spread"* && "$o" != *"calibrate-filter point "* &&
+   ! -e "$sgd/out/calibrate-filter-points.txt" ]] || fail "preflight-only: $o"; pass
+for a in noartifact incomplete; do
+  if o="$(cfr STUB_CF=$a)"; then fail "a CalibrateFilter run with an artifact $a passed: $o"; fi
+  [[ "$o" == *"the artifact calibrate-filter-points.txt is "*"no complete artifact"* ]] || fail "an artifact $a: $o"; pass
+done
+# A reused output directory: an earlier run's complete artifact is removed inside the lock before the binary starts.
+rm -rf "$sgd/out"; mkdir -p "$sgd/out"; printf 'palladion-calibration-artifact 2\nend points=0\n' > "$sgd/out/calibrate-filter-points.txt"
+if o="$("${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" STUB_CF=noartifact "${gq[@]}" \
+         bash "$here/run_calibrate_filter.sh" "$sgd/cbin" "$sgd/out" 2>&1)"; then fail "a stale artifact passed: $o"; fi
+[[ "$o" == *"the artifact calibrate-filter-points.txt is missing"* ]] || fail "a stale artifact: $o"; pass
+rc=0; o="$(cfr STUB_LOAD=4.00 PLD_CALIBRATE_LOAD_WAIT=0)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: one-minute load 4.00"* && "$o" != *"ran "* ]] || fail "calibrate-filter at a load of 4: $rc $o"; pass
+rc=0; o="$(cfr STUB_PROCS='tart run ci-macos-vm --no-graphics')" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: a CI VM"* && "$o" != *"ran "* ]] || fail "calibrate-filter beside a CI VM: $rc $o"; pass
+if o="$(cfr STUB_CF=skip)"; then fail "a skipped CalibrateFilter passed: $o"; fi
+[[ "$o" == *"GraphCost.CalibrateFilter did not pass"* ]] || fail "a calibrate-filter skip: $o"; pass
+if o="$(cfr STUB_CF=notmeasured)"; then fail "a validated CalibrateFilter passed: $o"; fi
+[[ "$o" == *"not a measurement"* ]] || fail "calibrate-filter not a measurement: $o"; pass
+
+# The GPU-quiet guard (gpu_quiet.sh), sourced by both timed scripts. A quiet run reads BEFORE (five utilization samples,
+# then the process table) and AFTER, every item a line; the job's own processes (its ancestor, child and grandchild,
+# Palladion binaries all) and a non-Palladion build tree's binary are not refused.
+ttmp="$(gpu_quiet_path <<< "$tmp")"  # the test's directory as the guard prints it (a home directory as ~)
+o="$(cfr)" || fail "a quiet guarded run: $o"
+[[ "$o" == *"gpu-quiet before: device utilization sample 1: 1"*"sample 5: 1"*"gpu-quiet before: processes 6, the job's own 5"* &&
+   "$o" == *"gpu-quiet before: palladion binary pid 800001 the job's own: $ttmp/ck/build/release/bin/palladion"* &&
+   "$o" == *"gpu-quiet before: palladion binary pid 800002 the job's own"* && "$o" == *"pid 800003 the job's own: /opt/x/pld_child"* &&
+   "$o" == *"gpu-quiet before: device utilization 1 % (the median of 1 1 1 1 1)"* && "$o" == *"gpu-quiet before: gpu client pid 4100, Finder"* &&
+   "$o" == *"gpu-quiet before: quiet"*"ran --gtest_filter"*"gpu-quiet after: device utilization sample 1: 1"*"gpu-quiet after: quiet"* &&
+   "$o" != *"sample 2"*"ran --gtest"*"after: device utilization sample 2"* && "$o" != *unrelated* ]] || fail "a quiet guarded run: $o"; pass
+o="$(cfr STUB_GQ_BEFORE=900022 STUB_GQ_AFTER=900022)" || fail "another project's build tree: $o"; pass
+
+# R1 before: a foreign palladiond refuses (75, nothing measured), reported as R1 though a foreign binary (R2) runs too.
+rc=0; o="$(cfr STUB_GQ_BEFORE='900020 900011')" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R1: palladiond pid 900011 ($ttmp/ck/build/release/bin/palladiond, runtime directory /tmp/palladion-0)"* &&
+   "$o" == *"gpu-quiet before: palladiond pid 900011 foreign"* && "$o" == *"gpu-quiet before: palladion binary pid 900020 foreign"* &&
+   "$o" == *"nothing was measured"* && "$o" != *"ran "* ]] || fail "R1 before: $rc $o"; pass
+# The job's own daemon: its runtime directory is the job's PALLADION_RUNTIME_DIR, or its pid the one the script started.
+o="$(cfr STUB_GQ_BEFORE=900010 STUB_GQ_AFTER=900010 PALLADION_RUNTIME_DIR="$tmp/rt/")" || fail "the job's own daemon: $o"
+[[ "$o" == *"palladiond pid 900010 the job's own"*"runtime directory $ttmp/rt"* ]] || fail "the job's own daemon: $o"; pass
+rc=0; o="$(cfr STUB_GQ_BEFORE=900010 PALLADION_RUNTIME_DIR="$tmp/rt2")" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R1: palladiond pid 900010"* ]] || fail "another runtime directory: $rc $o"; pass
+o="$(cfr STUB_GQ_BEFORE=900012 STUB_GQ_AFTER=900012 gpu_quiet_daemon_pid=900012)" || fail "the daemon the script started: $o"; pass
+
+# R1 from ps's parenthesized short name where lsof gives no executable; R2 from the executable, never argv[0].
+rc=0; o="$(cfr STUB_GQ_BEFORE=900013)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R1: palladiond pid 900013 ((palladiond), runtime directory unknown)"* ]] \
+  || fail "R1 from ps's short name: $rc $o"; pass
+o="$(cfr STUB_GQ_BEFORE=900023 STUB_GQ_AFTER=900023)" || fail "an argv[0] naming a Palladion binary: $o"; pass
+
+# A scan that worked but omits processes (800003 and the like: lsof cannot read them) keeps ps's name for those; a scan
+# that failed, or no lsof, refuses as R1 before (75) and after (1).
+rc=0; o="$(cfr STUB_GQ_LSOF=fail)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R1: the process table did not read (lsof: exit 1, no p/n records)"* && "$o" != *"ran "* ]] \
+  || fail "a failed lsof before: $rc $o"; pass
+rc=0; o="$(cfr STUB_GQ_LSOF=missing)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R1: the process table did not read (lsof: not found)"* ]] || fail "no lsof: $rc $o"; pass
+rc=0; o="$(cfr STUB_GQ_LSOF_AFTER=fail)" || rc=$?
+[[ "$rc" = 1 && "$o" == *"refused: gpu-quiet after: R1: the process table did not read (lsof: exit 1, no p/n records)"* &&
+   "$(tail -1 "$sgd/out/calibrate-filter-points.txt")" == "refused when=after rule=R1 found=the%20process%20table%20did%20not%20read%20(lsof%3A%20exit%201%2C%20no%20p/n%20records)" ]] \
+  || fail "a failed lsof after: $rc $o"; pass
+
+# R1 after: the measurement is void (1, never 75) and the artifact is marked refused (calibrate_io.h's version 2).
+rc=0; o="$(cfr STUB_GQ_AFTER=900011)" || rc=$?
+[[ "$rc" = 1 && "$o" != *"stub guard-clear"* && "$o" == *"ran --gtest_filter"*"refused: gpu-quiet after: R1: palladiond pid 900011"* &&
+   "$(tail -1 "$sgd/out/calibrate-filter-points.txt")" == "refused when=after rule=R1 found=palladiond%20pid%20900011%20($(gpu_quiet_pct "$ttmp")/ck/build/release/bin/palladiond%2C%20runtime%20directory%20/tmp/palladion-0)" ]] \
+  || fail "R1 after: $rc $o $(tail -1 "$sgd/out/calibrate-filter-points.txt")"; pass
+
+# R2 before: a Palladion binary under a build tree (its executable, never its argv).
+rc=0; o="$(cfr STUB_GQ_BEFORE=900020)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R2: pid 900020 $ttmp/ck/build/release/bin/graph-check"* && "$o" != *"ran "* ]] \
+  || fail "R2 before: $rc $o"; pass
+# R2 after: a binary by its name, under a home directory the log shows as ~.
+rc=0; o="$(cfr STUB_GQ_AFTER=900021)" || rc=$?
+[[ "$rc" = 1 && "$o" == *"refused: gpu-quiet after: R2: pid 900021 ~/x/bin/pld_frame_test"* && "$o" != *builder* &&
+   "$(tail -1 "$sgd/out/calibrate-filter-points.txt")" == "refused when=after rule=R2 found=pid%20900021%20~/x/bin/pld_frame_test" ]] \
+  || fail "R2 after: $rc $o"; pass
+# A last line left without its newline (a `# note` cut short) does not swallow the refused record.
+rc=0; o="$(cfr STUB_GQ_AFTER=900021 STUB_CF=note)" || rc=$?
+[[ "$rc" = 1 && "$(tail -2 "$sgd/out/calibrate-filter-points.txt" | head -1)" == "# note a short write" &&
+   "$(tail -1 "$sgd/out/calibrate-filter-points.txt")" == "refused when=after rule=R2 found=pid%20900021%20~/x/bin/pld_frame_test" ]] \
+  || fail "a refusal after an unterminated note: $rc $o $(cat "$sgd/out/calibrate-filter-points.txt")"; pass
+# An append that fails (the artifact unwritable here, a full disk on the mini) leaves no artifact that can be fitted:
+# the complete one is removed, under any name, and the diagnostic is printed all the same.
+if [ "$(id -u)" != 0 ]; then  # root writes a read-only file
+  rc=0; o="$(cfr STUB_GQ_AFTER=900021 STUB_CF=readonly)" || rc=$?
+  [[ "$rc" = 1 && "$o" == *"refused: gpu-quiet after: R2: pid 900021"* && -z "$(ls "$sgd/out" | grep calibrate-filter-points)" &&
+     "$o" == *"the artifact was removed: it could not be marked refused"* ]] \
+    || fail "a refused line that does not append: $rc $o $(ls "$sgd/out")"; pass
+fi
+# A run whose binary wrote no artifact is void all the same.
+rc=0; o="$(cfr STUB_GQ_AFTER=900021 STUB_CF=noartifact)" || rc=$?
+[[ "$rc" = 1 && "$o" == *"refused: gpu-quiet after: R2"* && ! -e "$sgd/out/calibrate-filter-points.txt" ]] || fail "R2 after, no artifact: $rc $o"; pass
+
+# R3 before, macOS: the median of five samples above 5 refuses; a stale first sample alone does not.
+o="$(cfr STUB_GQ_UTIL='71 0 0 0 0')" || fail "a stale first sample: $o"
+[[ "$o" == *"sample 1: 71"*"device utilization 1 % (the median of 71 1 1 1 1)"*"ran --gtest"* ]] || fail "a stale first sample: $o"; pass
+rc=0; o="$(cfr STUB_GQ_UTIL='9 40 7 3 6')" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R3: Device Utilization % 7, above 5"* && "$o" != *"ran "* ]] || fail "R3 before: $rc $o"; pass
+# ... and AFTER logs it, refusing nothing; L1 logs the clients AFTER added and removed.
+o="$(cfr STUB_GQ_UTIL_AFTER=90 STUB_GQ_CLIENT_AFTER='pid 777, palladiond')" || fail "R3 after: $o"
+[[ "$o" == *"gpu-quiet after: R3 (logged, not refused after): Device Utilization % 90, above 5"* &&
+   "$o" == *"gpu-quiet after: gpu client added pid 777, palladiond"* && "$o" == *"gpu-quiet after: gpu client removed pid 4100, Finder"* ]] \
+  || fail "R3 after: $o"; pass
+# R3 before, Linux: a compute application on mark.sh's list that is not the job's own refuses; the job's own does not.
+o="$(cfr STUB_GQ_OS=Linux STUB_GQ_APPS='SELF:bash:10')" || fail "the job's own compute app: $o"
+[[ "$o" == *"gpu-quiet before: compute app "*":bash:10 the job's own"* && "$o" != *"utilization"* ]] || fail "the job's own compute app: $o"; pass
+rc=0; o="$(cfr STUB_GQ_OS=Linux STUB_GQ_APPS='SELF:bash:10+4321:render:300')" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R3: compute app pid 4321 (render:300)"* && "$o" != *"ran "* ]] || fail "R3 before, Linux: $rc $o"; pass
+# R3 before, Linux: with an NVIDIA device present, an app list that does not read (nvidia-smi missing or failing)
+# refuses; with none, it is logged and refuses nothing.
+for m in 'STUB_GQ_MARK=nosmi' 'STUB_GQ_APPS=?'; do
+  rc=0; o="$(cfr STUB_GQ_OS=Linux STUB_GQ_NVIDIA=1 "$m")" || rc=$?
+  [[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R3: the GPU's app list did not read"* && "$o" != *"ran "* ]] \
+    || fail "an unread app list beside an NVIDIA device ($m): $rc $o"; pass
+done
+o="$(cfr STUB_GQ_OS=Linux STUB_GQ_MARK=nosmi)" || fail "no NVIDIA device and no nvidia-smi: $o"
+[[ "$o" == *"gpu-quiet before: compute apps: no nvidia-smi"*"ran --gtest"* ]] || fail "no NVIDIA device and no nvidia-smi: $o"; pass
+# R3 before, macOS: the median is claimed only over five samples that read; one with no Device Utilization refuses,
+# never reads as a quiet GPU. AFTER's sample missing is logged.
+rc=0; o="$(cfr STUB_GQ_UTIL='0 0 - 0 0')" || rc=$?
+[[ "$rc" = 75 && "$o" == *"sample 3: none reported"*"refused: gpu-quiet before: R3: the GPU's utilization did not read"* &&
+   "$o" != *"ran "* ]] || fail "utilization unread: $rc $o"; pass
+o="$(cfr STUB_GQ_UTIL_AFTER=-)" || fail "AFTER's utilization unread: $o"
+[[ "$o" == *"ran --gtest"*"gpu-quiet after: device utilization: none reported"* ]] || fail "AFTER's utilization unread: $o"; pass
+
+# run_stamp_gaps.sh sources the same guard: a refusal before (75) and after (1).
+rc=0; o="$(sg STUB_GQ_BEFORE=900011)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"run_stamp_gaps.sh: refused: gpu-quiet before: R1: palladiond pid 900011"* && "$o" != *"ran "* ]] || fail "stamp-gaps R1 before: $rc $o"; pass
+rc=0; o="$(sg STUB_GQ_AFTER=900020)" || rc=$?
+[[ "$rc" = 1 && "$o" == *"run_stamp_gaps.sh: refused: gpu-quiet after: R2: pid 900020"* &&
+   "$(tail -1 "$sgd/out/stamp-gaps.log")" == "refused: gpu-quiet after: R2: pid 900020 $ttmp/ck/build/release/bin/graph-check" ]] \
+  || fail "stamp-gaps R2 after: $rc $o"; pass
+# Its refusal is a line of its own after a last line cut short; a log it cannot append to is renamed
+# stamp-gaps.refused.log (evidence, never fitted).
+rc=0; o="$(sg STUB_GQ_AFTER=900020 STUB_SG=nonl)" || rc=$?
+[[ "$rc" = 1 && "$(tail -2 "$sgd/out/stamp-gaps.log" | head -1)" == "stampgaps a line cut short" &&
+   "$(tail -1 "$sgd/out/stamp-gaps.log")" == "refused: gpu-quiet after: R2: pid 900020 $ttmp/ck/build/release/bin/graph-check" ]] \
+  || fail "a stamp-gaps refusal after a line cut short: $rc $o"; pass
+if [ "$(id -u)" != 0 ]; then
+  rc=0; o="$(sg STUB_GQ_AFTER=900020 STUB_SG=readonly)" || rc=$?
+  [[ "$rc" = 1 && ! -e "$sgd/out/stamp-gaps.log" && -f "$sgd/out/stamp-gaps.refused.log" &&
+     "$o" == *"stamp-gaps.log could not be marked refused; renamed stamp-gaps.refused.log"* ]] \
+    || fail "a stamp-gaps log that does not append: $rc $o $(ls "$sgd/out")"; pass
+fi
+
+# The refused line's escaping is calibrate_io.h's (calibrate_io_test pins the same text through calibration_refused_line).
+[ "$(gpu_quiet_pct 'pid 4242 ~/ck/build/release/bin/graph-check')" = 'pid%204242%20~/ck/build/release/bin/graph-check' ] &&
+  [ "$(gpu_quiet_pct 'a=b,c:d;e%f')" = 'a%3Db%2Cc%3Ad%3Be%25f' ] || fail "gpu_quiet_pct"; pass
 
 echo "run_graph_check.sh: $n cases pass"

@@ -183,6 +183,7 @@ class PathSource(object):
     Morph = 5
     LatticeLines = 6
     StepTrail = 7
+    PathChoice = 8
 
 
 # How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
@@ -228,6 +229,16 @@ class TrimMode(object):
 class TexEngine(object):
     Typst = 0
     Tex = 1
+
+
+# How an Equation's source is set (C1 K3 2b).
+#   - Math: a LaTeX math body in display style, as Manim's MathTex (the typesetting
+#     library's PLD_TS_MATH); `environment` and `markers` are empty.
+#   - TexParagraph: a Manim Tex's string set as LaTeX sets it, a paragraph of text mode
+#     with $...$ mathematics in text style, in `environment` (PLD_TS_TEX).
+class EquationMode(object):
+    Math = 0
+    TexParagraph = 1
 
 
 class FlexDirection(object):
@@ -365,6 +376,19 @@ class ReadState(object):
     Capture = 1
     Shown = 2
     ShownBefore = 3
+
+
+# How a StepClip's samples are read inside a frame (the redraw floor's item 11). Mix
+# reads them as StepClip states. Hold reads every property the clip writes as the
+# registry reads a discrete one: v[i], copied, at every instant of frame i (piecewise
+# constant, changing only at frame starts), so one pose per frame at any shutter step
+# count. Values are only appended; one the loader does not know is refused at load.
+# Nothing in the package marks the reserved blend: a render preset may later read a Hold
+# clip on a PathChoice's Choice track as a mix of consecutive alternates whose PathData
+# verbs are byte-equal (congruent).
+class SampleMode(object):
+    Mix = 0
+    Hold = 1
 
 
 class ClipContent(object):
@@ -743,6 +767,49 @@ def CreateAffine2f(builder, m):
     builder.Prep(4, 24)
     for _idx0 in range(6 , 0, -1):
         builder.PrependFloat32(m[_idx0-1])
+    return builder.Offset()
+
+
+# A 2D affine map in double [a b c d e f]: x' = (a x + c y) + e, y' = (b x + d y) + f,
+# each operation rounded separately (no fused multiply-add), so every host computes the
+# same bits.
+class Affine2d(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 48
+
+    # Affine2d
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Affine2d
+    def M(self, j = None):
+        if j is None:
+            return [self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0 + i * 8)) for i in range(self.MLength())]
+        elif j >= 0 and j < self.MLength():
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0 + j * 8))
+        else:
+            return None
+
+    # Affine2d
+    def MAsNumpy(self):
+        return self._tab.GetArrayAsNumpy(flatbuffers.number_types.Float64Flags, self._tab.Pos + 0, self.MLength())
+
+    # Affine2d
+    def MLength(self):
+        return 6
+
+    # Affine2d
+    def MIsNone(self):
+        return False
+
+
+def CreateAffine2d(builder, m):
+    builder.Prep(8, 48)
+    for _idx0 in range(6 , 0, -1):
+        builder.PrependFloat64(m[_idx0-1])
     return builder.Offset()
 
 
@@ -2043,6 +2110,118 @@ def StepTrailEnd(builder):
 
 
 
+# An entry of a redraw slot's pool (C3, the redraw floor): PathData `data` placed by
+# `place` into the node's local units. Fill, stroke width, joins and caps apply after the
+# placement, in those units, as on any Path2D: `place` moves points and nothing else.
+class PathAlt(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 56
+
+    # PathAlt
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # PathAlt
+    def Data(self, obj):
+        obj.Init(self._tab.Bytes, self._tab.Pos + 0)
+        return obj
+
+    # PathAlt
+    def Place(self, obj):
+        obj.Init(self._tab.Bytes, self._tab.Pos + 8)
+        return obj
+
+
+def CreatePathAlt(builder, data_index, place_m):
+    builder.Prep(8, 56)
+    builder.Prep(8, 48)
+    for _idx0 in range(6 , 0, -1):
+        builder.PrependFloat64(place_m[_idx0-1])
+    builder.Pad(4)
+    builder.Prep(4, 4)
+    builder.PrependUint32(data_index)
+    return builder.Offset()
+
+
+# A redraw slot's geometry (C3, the redraw floor). The node's Choice property selects
+# alternates[k - 1] at an instant where it is k, 1 <= k <= the number of alternates; at
+# 0 (the base) the node has the empty choice: it draws nothing, has no geometry and adds
+# nothing to a box. The chosen alternate's points are `place` applied per point as
+# Affine2d states; an alternate whose `place` is bit-identical to the identity
+# [1 +0 +0 1 +0 +0] has its PathData's points as they are (the formula would turn a -0.0
+# into +0.0); the node draws them, and a box read counts them, as any Path2D's points
+# (through the node's transform as the box channels define it). A subtree of only empty
+# choices has Manim's empty box.
+# Refused at load (PACKAGE_INVALID): an alternate whose PathData has no points; a
+# non-finite value in an alternate's points or in its `place`; on the Path2D, a `dash`,
+# a non-default `trim_mode`, or a TrimStart, TrimEnd, DashOffset or Geometry track (a
+# path operation or a warp on a slot); a Morph whose source or target is such a node;
+# on such a node's Choice property, a base value that is not an integer k with
+# 0 <= k <= the number of alternates, a clip that is not a StepClip, or a StepClip
+# sample (a BakedTrackData value) that is not such an integer (a held fraction or NaN
+# would mean "empty" for a whole frame unnoticed; 0 is the empty choice written as such).
+class PathChoice(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = PathChoice()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsPathChoice(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def PathChoiceBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # PathChoice
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # PathChoice
+    def Alternates(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 56
+            obj = PathAlt()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # PathChoice
+    def AlternatesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # PathChoice
+    def AlternatesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+def PathChoiceStart(builder):
+    builder.StartObject(1)
+
+def PathChoiceAddAlternates(builder, alternates):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(alternates), 0)
+
+def PathChoiceStartAlternatesVector(builder, numElems):
+    return builder.StartVector(56, numElems, 8)
+
+def PathChoiceEnd(builder):
+    return builder.EndObject()
+
+
+
 # A dash pattern (C3 AD8). With `pattern` empty, Manim's DashedVMobject: `count`
 # dashes, each `ratio` of its period dashed, of equal arc length when
 # `equal_lengths`, else of equal parameter steps; DashOffset shifts it by that
@@ -2416,6 +2595,9 @@ def TextEnd(builder):
 
 
 # A LaTeX-syntax equation, typeset at build (`engine` Tex is root I1's opt-in path).
+# Its request is all of (mode, source, environment, markers): the build and every
+# measure of it read the same four fields, so it is never measured as one thing and
+# built as another.
 class Equation(object):
     __slots__ = ['_tab']
 
@@ -2462,8 +2644,55 @@ class Equation(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # Equation
+    def Mode(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # TexParagraph: the environment as Manim writes it ("center", "" for
+    # tex_environment=None, "minipage}{14.5cm", "flushleft", "flushright").
+    # Equation
+    def Environment(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # TexParagraph: the sorted byte offsets in `source` of Manim's group markers (each
+    # part's and each isolated substring's boundary), as the SDK resolved them once. An
+    # input of the result: Tex("fi") and Tex("f", "i") share a source and set different
+    # glyphs.
+    # Equation
+    def Markers(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Equation
+    def MarkersAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Equation
+    def MarkersLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Equation
+    def MarkersIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
 def EquationStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(6)
 
 def EquationAddSource(builder, source):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
@@ -2473,6 +2702,18 @@ def EquationAddStyle(builder, style):
 
 def EquationAddEngine(builder, engine):
     builder.PrependUint8Slot(2, engine, 0)
+
+def EquationAddMode(builder, mode):
+    builder.PrependUint8Slot(3, mode, 0)
+
+def EquationAddEnvironment(builder, environment):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(environment), 0)
+
+def EquationAddMarkers(builder, markers):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(markers), 0)
+
+def EquationStartMarkersVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def EquationEnd(builder):
     return builder.EndObject()
@@ -5094,8 +5335,9 @@ def CreateExternalRead(builder, read, state):
 # frame). The clip's kind decides the interpolation, and a step clip's bake carries no
 # derivatives. Evaluation reads only the samples: at a time t, with i = floor((t -
 # start) / frame) in integer Flicks, v[i], copied, for a property the property
-# registry marks discrete (today Visible and Choice) and for any property when t is a
-# frame's start; otherwise v[i] and v[i+1] mixed at u = (t - frame i's start) / frame
+# registry marks discrete (today Visible and Choice), for every property the clip writes
+# when its sample_mode is Hold (SampleMode), and for any property when t is a frame's
+# start; otherwise v[i] and v[i+1] mixed at u = (t - frame i's start) / frame
 # as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the
 # property holds it after. Absolute only; a zero-length StepClip is refused. `step` is
 # baked: no runtime input may reach it.
@@ -5177,8 +5419,15 @@ class StepClip(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # StepClip
+    def SampleMode(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def StepClipStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def StepClipAddStep(builder, step):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(step), 0)
@@ -5194,6 +5443,9 @@ def StepClipAddReads(builder, reads):
 
 def StepClipStartReadsVector(builder, numElems):
     return builder.StartVector(8, numElems, 4)
+
+def StepClipAddSampleMode(builder, sampleMode):
+    builder.PrependUint8Slot(4, sampleMode, 0)
 
 def StepClipEnd(builder):
     return builder.EndObject()

@@ -98,10 +98,18 @@ def refusal(case) -> str | None:
     """The compile's own refusal of the case, established before any read is asked (read a17c742f, finding 8): the
     scene is compiled with no probe installed, and the one refusal the grid's scenes meet, the default clock's
     refusal of `Wait(frozen_frame=...)` (a `ValueError` naming it), on a case whose text writes `frozen_frame`, is a
-    refusal; any other exception fails the case. None where the compile succeeds."""
+    refusal; so is the group re-add's PLAY_READD_UNKNOWN on the `an introducer member with no group=` rows (C3's
+    fail-closed cut, an accepted cost: where the model stops, a plain Indicate(x) beside the group whose FadeIn
+    brings x on is refused by name); any other exception fails the case. None where the compile succeeds."""
+    from palladion.ir.diagnostics import DiagnosticError
+
     s, _, _ = build(case)
     try:
         s.to_wire()
+    except DiagnosticError as e:
+        if e.code == "PLAY_READD_UNKNOWN" and "an introducer member with no group=" in case["name"]:
+            return f"DiagnosticError: {str(e)[:120]}"
+        raise
     except ValueError as e:
         if str(e).startswith("Wait(frozen_frame=") and FROZEN in str(e) and \
                 any("frozen_frame" in t for p in case["plays"] for t in p):

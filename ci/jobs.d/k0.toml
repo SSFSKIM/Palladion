@@ -60,10 +60,16 @@ exit $(( p ? p : c ? c : w ))'''
 groups = ["premerge"]
 
 [[job]]
+# A hosted shard runs its slice one test per CPU (-j the runner's CPUs, 4), not at the preset's 8:
+# under ASan, 8 tests on 4 vCPU slowed each other by up to 90% (pld_scene_sparse_test took 675 s
+# in one run and 1,283 s in the next beside heavier neighbours), so every weight in ci/shards.toml
+# was a function of its slice. Every other run keeps the preset's jobs. Main's decision for the
+# thirty-fourth landing, judged by the slowest sanitize slice and by each test's time holding
+# within about 15% between two hosted runs.
 name = "unit-sanitize"
 hosts = ["mac", "linux"]
 needs = ["build-sanitize"]
-run = "tools/lib/py tools/lib/shard.py ctest --preset sanitize -LE gpu"  # a hosted shard's slice, as `unit`'s
+run = 'tools/lib/py tools/lib/shard.py ctest --preset sanitize -LE gpu ${PALLADION_GATE_SHARDS:+-j "$(getconf _NPROCESSORS_ONLN)"}'  # a hosted shard's slice, as `unit`'s
 groups = ["premerge"]
 
 [[job]]

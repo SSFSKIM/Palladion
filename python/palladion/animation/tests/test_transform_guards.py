@@ -3,7 +3,9 @@
 import pytest
 
 import palladion as P
+from palladion.animation import Add
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import using_measure_provider
 from palladion.morph import Transform
 from palladion.timeline.tests.wiremodel import Model
@@ -41,8 +43,11 @@ def test_a_glyph_moved_under_a_target_is_not_hidden_by_its_owner():
             if order is P.Parallel:
                 with pytest.raises(NotImplementedError, match="TRANSFORM_TARGET_MOVES.*Sequential"):
                     scene.to_wire()
-            else:
-                scene.to_wire()
+            else:  # Manim's play puts b[0], off screen, back on screen: refused unless Add(b[0]) says so
+                with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+                    scene.to_wire()
+                a, b = P.VGroup(P.Circle(), P.Square()), P.MathTex("a", "b")
+                _scene(a, Add(b[0]), order(b[0].animate.shift(P.RIGHT), Transform(a, b))).to_wire()
 
 
 def test_a_raw_clip_is_not_proved_ordered_by_the_absence_of_a_writer():
@@ -51,8 +56,11 @@ def test_a_raw_clip_is_not_proved_ordered_by_the_absence_of_a_writer():
     b.node.tween("translation", to=(1, 0, 0), during=scene.core.beat(1))
     with pytest.raises(NotImplementedError, match="TRANSFORM_TARGET_CLIP.*Sequential"):
         scene.to_wire()
+    a, b = P.Square(), P.Circle()  # Manim's play puts b back on screen: refused unless Add(b) says so
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        _scene(a, b.animate.shift(P.RIGHT), Transform(a, b)).to_wire()
     a, b = P.Square(), P.Circle()
-    _scene(a, b.animate.shift(P.RIGHT), Transform(a, b)).to_wire()
+    _scene(a, Add(b), b.animate.shift(P.RIGHT), Transform(a, b)).to_wire()
 
 
 def test_a_trimmed_target_cannot_be_repeated_as_an_untrimmed_padding_copy():
@@ -82,3 +90,24 @@ def test_a_failed_second_alignment_leaves_no_projection_on_the_source():
     wire = export()
     assert export() == wire
     assert not a.submobjects and c.node.parent is None
+
+
+def test_a_plot_that_follows_a_tracker_is_refused_as_a_source_and_the_named_form_builds():
+    """A traced plot whose function reads a tracker follows it as Manim's redrawn plot does:
+    Manim redraws it from its function when the morph ends, where a result keeps the target's
+    shape. The refusal names ReplacementTransform, which builds."""
+    from palladion.mobject import RecordedBoxes
+    from palladion.plot import Axes
+
+    def scene(cls):
+        with using_measure_provider(RecordedBoxes(default=(-0.3, -0.35, 0.3, 0.35))):
+            ax, a = Axes(), P.ValueTracker(1.0)
+            g = ax.plot(lambda x: a.get_value() * x ** 2 / 4, key="g")
+            s = _scene(g, cls(g, P.Square()))
+            s.add(ax, a)
+            return s.to_wire()
+
+    with pytest.raises(NotImplementedError, match=r"Transform at .*: g, of its source <ParametricFunction key='g'>, "
+                                                  r"follows something \(its function: .*Write ReplacementTransform\(a, b\)"):
+        scene(Transform)
+    assert scene(P.ReplacementTransform)

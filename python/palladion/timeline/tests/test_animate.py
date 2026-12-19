@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from palladion import mobject as M
+from palladion.animation import Add
 from palladion import timeline as TL
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -201,7 +202,7 @@ def test_animation_arguments_come_once_before_the_methods() -> None:
 
 @pytest.mark.parametrize("write, match", [
     (lambda sq: sq.animate.get_start(), "reads the points"),
-    (lambda sq: sq.animate.apply_function(lambda p: p), "warp"),
+    (lambda sq: sq.animate.apply_function(lambda p: p), "a map of the points.*ApplyPointwiseFunction"),
     (lambda sq: sq.animate.rotate(1.0, C.UP), "about an axis other than OUT"),
     (lambda sq: sq.animate.set_z_index(2), "z_index"),
     (lambda sq: sq.animate.rotate(0.5).stretch(2, 0, about_point=C.ORIGIN), "shear"),
@@ -889,8 +890,12 @@ def test_an_introduction_of_the_container_includes_an_adopted_member_only_when_p
     if later:  # after the pose in a Sequential: the fade brings it back
         s.add(box)
         s.timeline = TL.Sequential(box.animate.add(new), FadeOut(box), FadeIn(box))
-    else:  # earlier in the tree, later in time: the fade at 0 does not bring it on
+    else:  # earlier in the tree, later in time: the tree leaves the fade unordered against the pose's
+        # begin, where Manim's play would add the box back were the pose first (C3's fail-closed cut)
         s.timeline = TL.Parallel(box.animate.add(new).at(2.0), FadeIn(box).at(0.0))
+        with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+            s.to_wire()
+        return
     model = Model(s.to_wire())
     i = model.node("new")
     assert model.base[(i, P.Visible)] == (0.0,)
@@ -1469,13 +1474,20 @@ def test_a_released_member_stays_out_of_a_later_introduction_of_its_container() 
     s.timeline = TL.Sequential(row.animate.remove(y), _Remove(row), TL.Wait(1), FadeIn(row))
     model = Model(s.to_wire())
     assert model.clips(model.node("y"), P.Visible)[-1].end == (0.0,)
-    x, y = square(), square(at=(2.0, 0.0))  # the container brought on by the fade alone
-    y.node.key = "y"
+    x, y = square(), square(at=(2.0, 0.0))  # never added: Manim's play of `.animate` puts the container
+    y.node.key = "y"  # on screen, refused unless Add(row) says so (PLAY_READD_UNKNOWN)
     row = PosedContainer(x, y)
     s = TL.Scene(fps=30)
     s.timeline = TL.Sequential(row.animate.remove(y), TL.Wait(1), FadeIn(row))
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN"):
+        s.to_wire()
+    x, y = square(), square(at=(2.0, 0.0))  # brought on by Add, the member released, the fade brings it not
+    y.node.key = "y"
+    row = PosedContainer(x, y)
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(Add(row), row.animate.remove(y), TL.Wait(1), FadeIn(row))
     model = Model(s.to_wire())
-    assert all(c.end == (0.0,) for c in model.clips(model.node("y"), P.Visible))
+    assert model.clips(model.node("y"), P.Visible)[-1].end == (0.0,)
 
 
 def test_a_copied_builder_records_its_own_edits() -> None:

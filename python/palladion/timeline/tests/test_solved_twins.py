@@ -85,14 +85,29 @@ def test_the_solve_orders_the_shared_pair_and_the_replacement_writes_where_manim
     assert (w.owner is None) == (want["E"] == ["s", "b"])
 
 
-def test_the_solve_places_the_three_branches_and_the_scene_builds(monkeypatch, needs_solver) -> None:
+def test_the_solve_places_the_three_branches_and_the_fade_is_refused_by_name(monkeypatch, needs_solver) -> None:
     """test_branches_the_solve_places_…'s placed scene: every branch after an elastic hold
     of none, the three edits at frame 0 in authored order (`Add(h)`, the indication's
     begin, `Add(j)`) and the indication's removal of `j` at 30. The replacement then writes
     into `h`, which `FadeOut(j)` does not name: it builds. (The pinned Manim's record is of
-    the ordered scene, another order.)"""
-    comp, h = _solved(monkeypatch, "three_branches_placed")
-    [w] = comp.owners.scene_list.writes
+    the ordered scene, another order.) The fade of `j`, which the indication takes off in an
+    order the tree leaves open, is then refused by name (PLAY_READD_UNKNOWN, C3's fail-closed
+    cut: Manim's fade puts `j` back where the indication took it off first)."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    s, h = SCENES["three_branches_placed"]()
+    got: dict = {}
+    real = C.Compiler.presence
+
+    def presence(self):
+        got["c"] = self
+        return real(self)
+
+    monkeypatch.setattr(C.Compiler, "presence", presence)
+    with pytest.raises(DiagnosticError, match="PLAY_READD_UNKNOWN: FadeOut .* whose order against"):
+        s.to_wire()
+    assert got["c"].order_route == "solved"
+    [w] = got["c"].owners.scene_list.writes
     assert w.owner is h["h"]
 
 
@@ -271,11 +286,21 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # the timeline takes off by identity at the top level), which decides it on the windows route too;
 # own0348 and own0863 left it with C3 V3's clean-up refusal (a Succession's remover whose end state
 # differs from its clean-up's, with a frame between), which refuses them on both routes.
-NEWLY_DECIDED = {"gen0079", "own0120", "own0577", "own0890"}
+# gen0352 joined it when its TransformFromCopy of a source never on screen came to build: the solve
+# draws its record, and the windows route differs as listdiff_windows.json lists.
+NEWLY_DECIDED = {"gen0079", "gen0352", "own0120", "own0577", "own0890"}
 # Decided cases whose model's-arm wire the engine rejects on the solved route (as
 # `PROVISIONAL`): none since stage B' writes one rank step per solved frame (own0120's two rank
 # steps of one node solve to one frame: `test_rank_steps_of_one_node_on_one_solved_frame_are_one_step`).
-PROVISIONAL_SOLVED: dict = {}
+PROVISIONAL_SOLVED: dict = {
+    # built since its TransformFromCopy of a source never on screen no longer refuses: the engine
+    # rejects the model's arm with PROPERTY_CONFLICT, `Indicate(x2)` beside an Indicate of a group
+    # holding x2 (base_outcomes' note). ("scale",) is that note's reading, not checked against the
+    # engine (no test reads this list's properties). Two writers of one property in a play show
+    # the last listed inside their windows (AD18), so the rejection is an over-refusal: it comes off
+    # this list with the PROPERTY_CONFLICT admission work
+    "own0065": (("scale",), "two Indicates of one node at once, its own and its group's"),
+}
 
 
 @pytest.fixture(scope="module")

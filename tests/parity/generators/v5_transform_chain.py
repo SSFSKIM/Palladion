@@ -16,7 +16,15 @@ curves, subdivided, not the previous target's own. A case's `chain` holds, per p
 - `points`: per pair, frames x n x 3; `style`: frames x pairs x 9 (`_v5.style_of`);
 - `after_points`, `after_style`: the source's members with points once the play is
   cleaned up, what stays on screen in its place; `present_after`: whether they are on
-  the scene then (a `FadeOut` removes them, and leaves them as its progress 0 shows them).
+  the scene then (a `FadeOut` removes them, and leaves them as its progress 0 shows them);
+- `targets_on`, `targets_after`: for each member with points of each `Transform`'s target
+  in the chain (in chain order), whether it is among the scene's family members while
+  the play runs (after `add_mobjects_from_animations`) and once it is cleaned up.
+
+A case's `targets_before` is the same before the first play (the scene as `add` left it).
+A case with a `prelude` (`add`: objects put on the scene, then `call`: `[object, method,
+kwargs]` played as `object.animate.method(**kwargs)`) plays it before the chain as `Scene.play`
+does, its `frames` at the case's rate, and records its `targets_on` and `targets_after`.
 
 A play after the transforms that is not one (`FadeOut`, `Indicate` of the source) is
 recorded the same way: Manim's are `Transform`s of the source too.
@@ -39,11 +47,44 @@ from _v5 import FPS, Namespace, f64, run_program, style_of, write  # noqa: E402
 BLUE, RED, YELLOW, GREEN = ({"color": c} for c in ("#58C4DD", "#FC6255", "#FFFF00", "#83C167"))
 
 
-def record(name: str, steps: list, plays: list, frames: list, source: str, add=()) -> dict:
+def _on(scene, members) -> list:
+    family = {id(x) for x in scene.get_mobject_family_members()}
+    return [id(m) in family for m in members]
+
+
+def _run_prelude(name: str, scene, objs, prelude: dict, targets: list) -> dict:
+    for n in prelude["add"]:
+        scene.add(objs[n])
+    who, method, kwargs = prelude["call"]
+    anim = manim.animation.animation.prepare_animation(getattr(objs[who].animate, method)(**kwargs))
+    times = np.arange(0, anim.run_time, 1 / FPS)
+    if len(times) != prelude["frames"]:
+        sys.exit(f"{name}: the prelude steps {len(times)} frames, not {prelude['frames']}")
+    scene.add_mobjects_from_animations([anim])
+    anim._setup_scene(scene)
+    anim.begin()
+    on = _on(scene, targets)
+    last = 0.0
+    for t in times:
+        anim.update_mobjects(t - last)
+        anim.interpolate(t / anim.run_time)
+        scene.update_mobjects(t - last)
+        last = t
+    anim.finish()
+    anim.clean_up_from_scene(scene)
+    scene.update_mobjects(0)
+    return {**prelude, "targets_on": on, "targets_after": _on(scene, targets)}
+
+
+def record(name: str, steps: list, plays: list, frames: list, source: str, add=(), prelude=None) -> dict:
     objs = run_program(steps, Namespace(), manim.ManimColor, lambda step, v: None)
     scene = manim.Scene()
     for n in add:
         scene.add(objs[n])
+    targets = [m for p in plays if type(objs[p]).__name__ == "Transform"
+               for m in objs[p].target_mobject.family_members_with_points()]
+    before = _on(scene, targets)
+    ran = _run_prelude(name, scene, objs, prelude, targets) if prelude is not None else None
     chain = []
     for play, count in zip(plays, frames, strict=True):
         anim = manim.animation.animation.prepare_animation(objs[play])
@@ -51,6 +92,7 @@ def record(name: str, steps: list, plays: list, frames: list, source: str, add=(
         if len(times) != count:
             sys.exit(f"{name}: Manim steps a run of {anim.run_time} s at {FPS} fps in {len(times)} frames, not {count}")
         scene.add_mobjects_from_animations([anim])
+        targets_on = _on(scene, targets)
         anim._setup_scene(scene)
         anim.begin()
         units = [z[0] for z in anim.get_all_families_zipped()]
@@ -78,8 +120,13 @@ def record(name: str, steps: list, plays: list, frames: list, source: str, add=(
                       "rate_func": anim.rate_func.__name__, "lag_ratio": float(anim.lag_ratio), "pairs": len(units),
                       "points": [f64(np.array(p)) for p in points], "style": f64(np.array(style)),
                       "after_points": [f64(np.array(m.points, dtype=float).reshape(-1, 3)) for m in held],
-                      "after_style": f64(np.array([style_of(m) for m in held]))})
-    return {"name": name, "steps": steps, "add": list(add), "source": source, "fps": FPS, "chain": chain}
+                      "after_style": f64(np.array([style_of(m) for m in held])),
+                      "targets_on": targets_on, "targets_after": _on(scene, targets)})
+    out = {"name": name, "steps": steps, "add": list(add), "source": source, "fps": FPS, "chain": chain,
+           "targets_before": before}
+    if ran is not None:
+        out["prelude"] = ran
+    return out
 
 
 def transform(name: str, target: str, kwargs=None) -> list:
@@ -128,6 +175,12 @@ CHAIN_FADED = CIRCLE_TRIANGLE_SQUARE + [["new", "f", "FadeOut", "$a"]]
 PAINTED = [["new", "a", "Circle"], ["new", "b", "Triangle", {"fill_opacity": 1.0}],
            ["new", "c", "Square", {"fill_opacity": 1.0}], ["do", "c", "set_opacity", [0.5]],
            transform("t0", "b"), transform("t1", "c")]
+# The same, the first target unfilled and filled by a play before the chain, as Palladion's
+# side writes it (`Add(b)` and `b.animate.set_fill(opacity=1.0)`): the play puts it on the
+# scene, where it stays through the chain.
+PAINTED_ADDED = [["new", "a", "Circle"], ["new", "b", "Triangle"],
+                 ["new", "c", "Square", {"fill_opacity": 1.0}], ["do", "c", "set_opacity", [0.5]],
+                 transform("t0", "b"), transform("t1", "c")]
 
 CASES = [
     dict(name="a circle into a triangle, then into a square", steps=CIRCLE_TRIANGLE_SQUARE, plays=["t0", "t1"],
@@ -146,6 +199,9 @@ CASES = [
          plays=["t0", "t1"], frames=[30, 30], source="a", add=["a"]),
     dict(name="a circle into a triangle, then indicated", steps=INDICATED, plays=["t0", "f"], frames=[30, 30],
          source="a", add=["a"]),
+    dict(name="a chain whose first target was added and filled by a play before it, into one at half opacity",
+         steps=PAINTED_ADDED, plays=["t0", "t1"], frames=[30, 30], source="a", add=["a"],
+         prelude={"add": ["b"], "call": ["b", "set_fill", {"opacity": 1.0}], "frames": 30}),
 ]
 
 if __name__ == "__main__":

@@ -39,8 +39,8 @@
     "reference_method": "CPU decode of the scene movie, zero-based frame numbers. Play boundaries from frame differences (a Write's first stroke appears one frame after its play's start, at magnitudes above 150; the start frame itself differs only by encoder noise below 15). Layout and ink from the finished card, frame 993, at 1080p: boxes of pixels whose largest channel exceeds 50, glyphs merged into lines.",
     "checks": [
       "Total 1439 frames, and all 18 play starts (9, 81, 190, ..., 994, 1036) equal the movie's. The same timeline on the default clock builds 1445.",
-      "Every PDL-representable frame (1399 of 1439, at 480x270, pld-tier0 hybrid64) against the movie: frame-to-frame ink increments correlate best at lag 0 (0.740, against 0.710 at either neighbour). Each Write's active span matches (title 10-55 in both).",
-      "Finished card, port geometry against movie ink (1080p): ring centres within 3 px vertically, the rows' stagger within 4 px, the card 13-17 px left; miniatures centred at x = 1547 and within 8 px of the movie's widths; text widths and heights 0.92-1.06 of the movie's (mean 0.99).",
+      "Before Noto Serif: every PDL-representable frame (1399 of 1439, at 480x270, pld-tier0 hybrid64) against the movie: frame-to-frame ink increments correlate best at lag 0 (0.740, against 0.710 at either neighbour). Each Write's active span matches (title 10-55 in both).",
+      "Finished card with Noto Serif, CPU geometry against movie ink (1080p): all five ring centres within 0.42 px vertically and 7 px horizontally. The eleven Text widths and heights range from 0.970 to 1.055 of the movie's (mean 0.999).",
       "Indicate at frame 1005: the first glyph of y dy = -x dx is (164.7, 218.5, 244.8), Manim's colour interpolation at smooth(22/42) = 0.56, in the package snapshot.",
       "Separate 1080p CPU check of frames 994-1036, including all 40 fractional-colour positions. One step, SceneEvaluator snapshot -> tier0::overlay_lists with the evaluator's path resources at kFlattenTolerance -> one-thread Hybrid64 strip build (width 64) and resolve, RGB rounded to bytes over black. The 40 positions average 7.58 absolute RGB codes per channel against the decoded movie, worst frame 8.52, minimum ink IoU 0.202 at max channel >40. The weight and layout differences matter for pixel overlap. This is not an exact-area comparison.",
       "Last frame: the badge rings filled with DIM_C at 0.45, the foreshadow at its place (lines centred at y = 883 and 997, as in the movie)."
@@ -48,7 +48,7 @@
   },
   "limitations": [
     "Silent. Narration only drives the timing; its cues are computed from the storyboard's word counts and the measured length, as the source does, so neither speech nor its files are needed.",
-    "Palladion Text (Latin Modern Roman) replaces the image's Pango default serif. One size factor (INK_SCALE 1.09) matches the ink boxes, but the face is lighter: text carries about 0.68 of the movie's ink, against 0.95-0.97 for the equations. Glyph shapes, spacing, hinting and antialiasing differ.",
+    "Text now uses Noto Serif at the authored sizes. The old Latin Modern raster comparisons, including the pulse check, do not measure this version. Matching ink boxes does not establish pixel equality.",
     "The CPU overlay converter refuses the 40 tweened frames of the pulse (995-1014 and 1016-1035): PDL v1 stores 8-bit colour codes. They required the direct CPU mirror rather than the exact-area path.",
     "Validation used CPU evaluation and CPU rasterisation, not the GPU renderer, encoding or pixel parity."
   ]

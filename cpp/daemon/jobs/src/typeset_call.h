@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "palladion/ir/build.h"
 
@@ -26,11 +27,14 @@ struct Arena {
 };
 
 /// What the typeset stage asks of the library for one Text or Equation node, and the node's font
-/// size. `request` points into `source` and `font`, which this object owns; a copy points into
-/// its own (copying re-points, so a moved or copied ask stays valid).
+/// size. `request` points into `source`, `font`, `environment` and `markers`, which this object
+/// owns; a copy points into its own (copying re-points, so a moved or copied ask stays valid).
 struct TypesetAsk {
   std::string source, font;
-  PldTsRequest request{};  // kind, flags, source, font, weight as the stage sets them; wrap_width 0
+  std::string environment;             // a Tex paragraph's (PLD_TS_TEX)
+  std::vector<std::uint32_t> markers;  // a Tex paragraph's (PLD_TS_TEX)
+  PldTsRequest request{};  // kind, flags, source, font, weight, and a paragraph's environment and
+                           // markers, as the stage sets them; wrap_width 0
   double size = 1;         // frame units per em (TextStyle.font_size)
 
   TypesetAsk() = default;
@@ -40,8 +44,9 @@ struct TypesetAsk {
 };
 
 /// The typeset stage's request for `node`, composed as the stage composes it. Nothing for a node
-/// the stage sends no request for (not a Text or an Equation, the external-TeX engine, a font
-/// size that is not a positive finite number). Reads only the node: no library call, no
+/// the stage sends no request for (not a Text or an Equation, the external-TeX engine, an
+/// Equation whose mode fields the stage refuses, a font size that is not a positive finite
+/// number). Reads only the node: no library call, no
 /// diagnostic.
 std::optional<TypesetAsk> typeset_ask(const schema::ScenePackage& package, std::uint32_t node);
 

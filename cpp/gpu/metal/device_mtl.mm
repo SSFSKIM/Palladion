@@ -531,6 +531,7 @@ private:
     // bytes, whatever objects it removed (a buffer and its heap).
     std::vector<id> removing;
     uint64_t removingBytes = 0;
+    uint64_t removingSpeculative = 0;  // of removingBytes, a speculative allocation's (Allocation::speculative)
     uint64_t removingTextures = 0;  // textures among `removing`: Released(Texture) is counted as they are released
     std::vector<FreeKey> removingHeld;
     mutable std::mutex parkM;
@@ -539,6 +540,7 @@ private:
         std::vector<id> objects;
         uint64_t bytes = 0;
         uint64_t textures = 0;  // textures among `objects` (counted as released when they are)
+        uint64_t speculativeBytes = 0;  // of `bytes`, a speculative allocation's (released as such)
     };
     std::vector<Parked> parked;
     std::map<FreeKey, Serial> heldFrees;
@@ -589,14 +591,15 @@ private:
             parked.erase(it, parked.end());
         }
         if (go.empty()) return;
-        uint64_t bytes = 0, textures = 0;
-        for (const Parked& x : go) bytes += x.bytes, textures += x.textures;
+        uint64_t bytes = 0, textures = 0, spec = 0;
+        for (const Parked& x : go) bytes += x.bytes, textures += x.textures, spec += x.speculativeBytes;
         {
             Pool pool;
             go.clear();
         }
         if (textures) countDriver(DriverOp::Released, DriverClass::Texture, textures);  // as on Vulkan: destroyed now
-        releasedHere(bytes);  // after the objects went
+        if (bytes > spec) releasedHere(bytes - spec, false);  // after the objects went
+        if (spec) releasedHere(spec, true);
     }
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
     ResidencyStats resStats;
@@ -629,8 +632,8 @@ private:
             for (const FreeKey& k : removingHeld)  // the serial they are released after, as their next answer
                 if (auto it = heldFrees.find(k); it != heldFrees.end()) it->second = std::max(it->second, at);
             removingHeld.clear();
-            parked.push_back({at, std::move(removing), removingBytes, removingTextures});
-            removing.clear(), removingBytes = 0, removingTextures = 0;
+            parked.push_back({at, std::move(removing), removingBytes, removingTextures, removingSpeculative});
+            removing.clear(), removingBytes = 0, removingTextures = 0, removingSpeculative = 0;
         }
         return at;
     }
@@ -838,6 +841,40 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
     F.subgroupSize = 32;  // a SIMD group on every Apple GPU
     F.sampleCounts = 1u | ([device supportsTextureSampleCount:2] ? 2u : 0u) |
                      ([device supportsTextureSampleCount:4] ? 4u : 0u) | ([device supportsTextureSampleCount:8] ? 8u : 0u);
+    {
+        // MsaaFacts. Metal has no per-format query, so a format's counts are sampleCounts (supportsTextureSampleCount:,
+        // format-blind) where Apple's pixel-format table gives the format MSAA, and Color for a colour format, in the
+        // device's family: "Metal Feature Set Tables" (developer.apple.com/metal/Metal-Feature-Set-Tables.pdf, the
+        // edition of 2026-10-23), "Texture capabilities by pixel format", read for Apple2 to Apple11. Its rows:
+        //   RGBA16Float   "All" (Color and MSAA among them) from Apple2;
+        //   R32Uint       Color from Apple2, MSAA from Apple7 (Apple6 has none);
+        //   Depth32Float  MSAA from Apple2.
+        // The table states shader reads for every format ("All graphics and compute kernels can read or sample a
+        // texture with any pixel format"), so a sampled target's mask is its target's; and memoryless render targets
+        // from Apple2, so targetDepth32Float holds memoryless too. apple_tile is Apple7 or later, so on every device of
+        // the class all four are sampleCounts; the battery proves each combined creation.
+        constexpr struct {
+            Format format;
+            uint32_t msaaFrom;  // the first Apple family whose row has MSAA (and Color, for a colour format)
+        } kTable[] = {{Format::RGBA16Float, 2}, {Format::R32Uint, 7}, {Format::Depth32Float, 2}};
+        const auto counts = [&](Format f) -> uint32_t {
+            for (const auto& row : kTable)
+                if (row.format == f) return F.appleFamily >= row.msaaFrom ? F.sampleCounts : 1u;
+            return 0;
+        };
+        F.msaa.targetDepth32Float = counts(Format::Depth32Float);
+        F.msaa.sampledTargetRGBA16Float = counts(Format::RGBA16Float);
+        F.msaa.sampledTargetR32Uint = counts(Format::R32Uint);
+        F.msaa.sampledTargetDepth32Float = counts(Format::Depth32Float);
+        // The standard 4x positions (Vulkan's standard sample locations), compared with the default ones as cpp/rhi
+        // compares them; a device without 4x has none to compare and states false.
+        static const float kStd[4][2] = {{0.375f, 0.125f}, {0.875f, 0.375f}, {0.125f, 0.625f}, {0.625f, 0.875f}};
+        MTLSamplePosition pos[4] = {};
+        bool standard = (F.sampleCounts & 4) != 0;
+        if (standard) [device getDefaultSamplePositions:pos count:4];
+        for (int i = 0; i < 4; ++i) standard = standard && pos[i].x == kStd[i][0] && pos[i].y == kStd[i][1];
+        F.msaa.standardSampleLocations = standard;
+    }
     F.encoderInterop = kInteropVideoToolbox;
     F.timestamps = freq != 0;
     F.limits.maxSlotBytes = device.maxBufferLength;
@@ -860,7 +897,12 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
         o << ",\"Metal4\":true},\"unifiedMemory\":" << (F.unifiedMemory ? "true" : "false")
           << ",\"recommendedMaxWorkingSetSize\":" << device.recommendedMaxWorkingSetSize
           << ",\"maxBufferLength\":" << device.maxBufferLength << ",\"timestampFrequency\":" << freq
-          << ",\"sampleCounts\":" << F.sampleCounts << ",\"apiValidation\":" << (apiValidation ? "true" : "false")
+          << ",\"sampleCounts\":" << F.sampleCounts << ",\"msaa\":{\"targetDepth32Float\":" << F.msaa.targetDepth32Float
+          << ",\"sampledTargetRGBA16Float\":" << F.msaa.sampledTargetRGBA16Float
+          << ",\"sampledTargetR32Uint\":" << F.msaa.sampledTargetR32Uint
+          << ",\"sampledTargetDepth32Float\":" << F.msaa.sampledTargetDepth32Float
+          << ",\"standardSampleLocations\":" << (F.msaa.standardSampleLocations ? "true" : "false") << "}"
+          << ",\"apiValidation\":" << (apiValidation ? "true" : "false")
           << ",\"validation\":{\"api\":" << (validationRead.api ? "true" : "false")
           << ",\"shader\":" << (validationRead.shader ? "true" : "false") << ",\"detail\":\""
           << jsonEscape(validationRead.detail) << "\"}"
@@ -894,7 +936,7 @@ MtlBackend::~MtlBackend() {
         }
         // Released inside this pool: their deallocation autoreleases. The removals still held (item G) go first: no
         // submission is left to complete, and the set goes below.
-        removing.clear(), removingHeld.clear(), removingBytes = 0;
+        removing.clear(), removingHeld.clear(), removingBytes = 0, removingSpeculative = 0;
         parked.clear(), heldFrees.clear();
         mems.clear();
         textures.clear();
@@ -1038,6 +1080,7 @@ Serial MtlBackend::free(const Allocation& a) {
             removing.push_back(t->texture);  // released after the removal's commit and what was in flight then
             t.reset();  // its only reference is now `removing`'s, before answerFree can publish the removal
             removingBytes += a.bytes;
+            if (a.speculative) removingSpeculative += a.bytes;
             ++removingTextures;  // Released(Texture) counted when it is released (releaseParked)
             countDriver(DriverOp::Residency, DriverClass::ResidencySet);
             ++resRemoved;
@@ -1046,7 +1089,7 @@ Serial MtlBackend::free(const Allocation& a) {
         }
         t.reset();  // released at once
         countDriver(DriverOp::Released, DriverClass::Texture);
-        releasedHere(a.bytes);
+        releasedHere(a.bytes, a.speculative);
         return 0;
     }
     MtlMem mem;
@@ -1063,6 +1106,7 @@ Serial MtlBackend::free(const Allocation& a) {
     if (mem.buffer) [residency removeAllocation:mem.buffer], removing.push_back(mem.buffer);
     if (mem.heap) [residency removeAllocation:mem.heap], removing.push_back(mem.heap);
     removingBytes += a.bytes;
+    if (a.speculative) removingSpeculative += a.bytes;
     countDriver(DriverOp::Residency, DriverClass::ResidencySet);
     ++resRemoved;
     residencyDirty = true;
@@ -1081,6 +1125,9 @@ void MtlBackend::reclaim() {
 }
 
 TextureFootprint MtlBackend::footprint(const TextureDesc& d) {
+    // A multisampled description the facts deny never reaches the driver (an assertion under the debug layer): its
+    // plain bytes, and the recording that binds it is refused by name (msaaRefusal).
+    if (!msaaRefusal(facts_, d).empty()) return {textureBytes(d), 1};
     Pool pool;
     const MTLSizeAndAlign sa = [device heapTextureSizeAndAlignWithDescriptor:textureDescriptor(d, MTLStorageModePrivate)];
     return {sa.size, std::max<uint64_t>(1, sa.align)};

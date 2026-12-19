@@ -51,6 +51,34 @@ struct DeviceLimits {
     bool operator==(const DeviceLimits&) const = default;
 };
 
+// Multisampling by format and use, for exactly the textures the 3D view makes (not a table of every format). Each mask
+// is one fact, in sampleCounts' form (bit n: 2^n samples), and each states one creation: a 2D texture of that format,
+// one level and one layer, optimal tiling, no flags, with exactly that use. A multisampled texture of any other format,
+// use, level count or layer count is refused by name where it is made (msaaRefusal, gpu.h); nothing a mask does not
+// state is a default.
+//  - Vulkan: one vkGetPhysicalDeviceImageFormatProperties each, for the combined usage the layer creates (a target that
+//    is also sampled is one query with both usages; separate queries intersected do not state the combined image).
+//  - Metal has no per-format query (supportsTextureSampleCount: is format-blind): a count is stated where
+//    supportsTextureSampleCount: allows it and Apple's pixel-format table gives the format MSAA (and Color, for a colour
+//    format) in the device's family. Apple states shader reads as independent of format, so on Metal a sampled target's
+//    mask adds no condition to the target's; the battery proves the combined creation.
+//  - The trace device states 1, 2 and 4 samples everywhere, and standard locations.
+struct MsaaFacts {
+    // Depth32Float as a depth target only (kTexDepthTarget; with kTexTransient too, memoryless on apple_tile).
+    uint32_t targetDepth32Float = 0;
+    // A target that a shader also reads per sample: kTexColorTarget | kTexSampled (Vulkan: COLOR_ATTACHMENT | SAMPLED;
+    // for R32Uint the integer colour-target limit is part of the one query), and for Depth32Float kTexDepthTarget |
+    // kTexSampled (DEPTH_STENCIL_ATTACHMENT | SAMPLED).
+    uint32_t sampledTargetRGBA16Float = 0;
+    uint32_t sampledTargetR32Uint = 0;
+    uint32_t sampledTargetDepth32Float = 0;
+    // Samples sit at Vulkan's standard locations (Vulkan: VkPhysicalDeviceLimits::standardSampleLocations; Metal: the
+    // default 4x positions are the standard 4x ones, as cpp/rhi compares them). No creation is refused for it: the layer
+    // depends on no position, and a pass whose shaders do states the need when its preset is resolved.
+    bool standardSampleLocations = false;
+    bool operator==(const MsaaFacts&) const = default;
+};
+
 // What a device reports beside its class. A fact may set tuning and splits only, and neither changes a bit: where a
 // frame target lives, the upload route by size, frames per submission, frames in flight, the transfer queue, and,
 // where a limit forces structure (a band count from the largest binding), the split size. Each is a tuning field of the
@@ -72,7 +100,8 @@ struct DeviceFacts {
     uint64_t deviceLocalMappedBytes = 0;
     bool transferQueue = false;
     uint32_t subgroupSize = 0;
-    uint32_t sampleCounts = 1;  // bit n: 2^n samples per pixel supported for a colour target
+    uint32_t sampleCounts = 1;  // bit n: 2^n samples per pixel supported for a colour target (by format and use: msaa)
+    MsaaFacts msaa;
     uint32_t encoderInterop = 0;  // EncoderInterop bits
     // A Vulkan device on an Apple GPU (KosmicKrisp) reports none, by the layer's decision: its timestamps do not bracket
     // the work (cpp/rhi measured it), so none is given out rather than a wrong one.

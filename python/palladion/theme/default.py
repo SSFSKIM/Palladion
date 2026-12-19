@@ -14,6 +14,16 @@ another, its background). A `Scene` given a frame other than the theme's is refu
 at the author's line, so what is rendered is the frame placement reads. Set the
 theme before building the objects it should reach. `MathTex` and `Text` take their
 sizes and colours from their constructors (AD12).
+
+`font` is the family a `Text` (Manim's text set through Pango: `Text`, and the
+`MarkupText` and `Paragraph` that set text the same way) is set in when its own `font`
+is empty. Manim's is whatever the machine's Pango resolves an unnamed family to; the
+owner's videos were rendered where that is Noto Serif (Debian's fonts-noto-core), so
+that is the default, and translated scenes set their text as the videos do. A project
+that wants another face states it once,
+`set_theme(replace(current_theme(), font=...))`, before its texts are built; a text
+given `font=` keeps its own. Equations (`MathTex`, `Tex`) are not Pango's text: they
+keep the LaTeX faces whatever this is, `\text{}` included.
 """
 
 from __future__ import annotations
@@ -36,8 +46,11 @@ class Theme:
     line_join: str = "miter"
     miter_limit: float = 10.0
     line_cap: str = "butt"
+    font: str = "Noto Serif"
 
     def __post_init__(self) -> None:
+        if not isinstance(self.font, str) or not self.font:
+            raise ValueError(f"a theme's font is a family's name, not {self.font!r}")
         # An author's paint, checked and coerced as a style keyword is (`color()`): a number
         # tuple outside [0, 1] is refused here, not read back later as a computed colour.
         for name in ("background", "color"):
