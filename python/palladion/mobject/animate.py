@@ -754,7 +754,7 @@ def _membership(real, name: str, via: str = ".animate") -> Exception:
 
 
 # -- views --------------------------------------------------------------------------------------
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True, eq=False, repr=False)
 class RoleBox(ReadTarget):
     """A handle's live box, distinct from a raw read of its authored node.
 
@@ -1083,10 +1083,13 @@ class _View:
         c = self._vs.captured
 
         def edge(d):
-            if c:
-                return Lin.of(node.read_box(which, d, captured=True))
-            return Lin.of(X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False,
-                                         role=self._real if role is None else role, carrier=self._real)))
+            # Running views can serve a concrete edge instead of a read.
+            # Only a symbolic, live edge needs a role at compile time.
+            value = node.read_box(which, d, captured=c)
+            if not c and is_expr(value) and value.op == X.Op.Read:
+                value = X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False,
+                                       role=self._real if role is None else role, carrier=self._real))
+            return Lin.of(value)
 
         lo = [edge(d) for d in range(3)]
         hi = [edge(d + 3) for d in range(3)]
