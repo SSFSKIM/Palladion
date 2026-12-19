@@ -169,10 +169,10 @@ struct Piece {
   gpu::ComponentDesc desc;
 };
 
-using PieceKey = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // product, component, part
+using Kept = std::map<std::uint32_t, std::vector<Piece>>;  // product -> whole layout at its written size
 
 struct Carry {
-  std::map<std::uint32_t, std::map<PieceKey, gpu::SlotDecl>> units;  // per unit identity
+  std::map<std::uint32_t, Kept> units;  // per unit identity
   std::map<std::uint32_t, std::uint32_t> continues;
   std::map<std::uint32_t, std::map<std::uint32_t, StreamWrite>> written;  // per unit identity: Unit::written
   bool frame_done = false;
@@ -1054,10 +1054,7 @@ class Build {
   bool carried_in(std::uint32_t unit_id, std::uint32_t q) const {
     if (!carry_) return false;
     auto it = carry_->units.find(unit_id);
-    if (it == carry_->units.end() || layout_[q].empty()) return false;
-    for (const Piece& pc : layout_[q])
-      if (!it->second.count({q, pc.component, pc.part})) return false;
-    return true;
+    return it != carry_->units.end() && !layout_[q].empty() && it->second.contains(q);
   }
   bool carried_anywhere(std::uint32_t q) const {
     if (!carry_) return false;
@@ -1682,10 +1679,17 @@ class Build {
     return shadow && !own_layout_[q].empty() ? own_layout_[q] : layout_[q];
   }
 
+  // A carry belongs to this unit alone. Another unit or a shadow may still produce the
+  // same product at the newly learned size. Bind the old split for reads and pass-through alike.
+  const std::vector<Piece>& bound_pieces(const Asm& a, std::uint32_t q, bool shadow = false) const {
+    if (!shadow && carried_in(a.id, q)) return carry_->units.at(a.id).at(q);
+    return pieces_of(q, shadow);
+  }
+
   std::uint32_t slot_product(Asm& a, std::uint32_t q, std::uint32_t k, bool shadow = false) {
     if (auto it = a.product.find({q, k, shadow}); it != a.product.end()) return it->second;
     const PlanProduct& pp = ctx_.plan->products[q];
-    const Piece& pc = pieces_of(q, shadow)[k];
+    const Piece& pc = bound_pieces(a, q, shadow)[k];
     const ProductAnswer& ans = I_.answers[q];
     gpu::SlotDecl d;
     gpu::SlotBinding b;
@@ -1742,13 +1746,7 @@ class Build {
       } else {
         d.key = *key;
       }
-      if (carry_)
-        if (auto it = carry_->units.find(a.id); it != carry_->units.end())
-          if (auto c = it->second.find({q, pc.component, pc.part}); c != it->second.end() && carried_in(a.id, q)) {
-            d.carried = true;
-            d.bytes = c->second.bytes;
-            d.texture = c->second.texture;
-          }
+      d.carried = carried_in(a.id, q);
     }
     SlotSite s;
     s.role = SlotSite::Role::Product;
@@ -1809,7 +1807,7 @@ class Build {
     std::vector<std::pair<std::uint32_t, bool>> out;
     const bool per_rep = u.parts == UseTemplate::kPerRepetition;
     const auto pieces = [&](std::uint32_t q, std::uint32_t component, bool shadow) {
-      const std::vector<Piece>& all = pieces_of(q, shadow);
+      const std::vector<Piece>& all = bound_pieces(a, q, shadow);
       for (std::uint32_t k = 0; k < all.size(); ++k) {
         const Piece& pc = all[k];
         if (component != SlotRef::kAll && pc.component != component) continue;
@@ -2330,10 +2328,11 @@ class Build {
     if (carry_)
       for (std::uint32_t q = 0; q < P.products.size(); ++q) {
         if (elided_[q] || !carried_in(unit_id, q)) continue;
+        const auto n = bound_pieces(a, q).size();
         bool here = P.products[q].root;
-        for (std::uint32_t k = 0; k < layout_[q].size() && !here; ++k) here = a.product.count({q, k, false}) != 0;
+        for (std::uint32_t k = 0; k < n && !here; ++k) here = a.product.count({q, k, false}) != 0;
         if (here)
-          for (std::uint32_t k = 0; k < layout_[q].size(); ++k) slot_product(a, q, k);
+          for (std::uint32_t k = 0; k < n; ++k) slot_product(a, q, k);
       }
     if (!a.error.empty()) return assembly_error(a);
 
@@ -3887,6 +3886,126 @@ std::uint64_t growth(const Unit& u, const gpu::Frame& f) {
   return need > free ? need - free : 0;
 }
 
+namespace {
+
+// Only whole products can stop the retry walk. Check against the old part counts, not
+// the split that a fresh production would get from the retry's (possibly smaller) demand.
+bool complete_layout(std::vector<Piece>& pieces, const Form& form) {
+  std::ranges::sort(pieces, {}, [](const Piece& p) { return std::pair{p.component, p.part}; });
+  std::size_t i = 0;
+  for (std::size_t c = 0; c < form.components.size(); ++c) {
+    if (i == pieces.size()) return false;
+    const auto count = pieces[i].parts;
+    if (!count || count > pieces.size() - i) return false;
+    for (std::uint32_t part = 0; part < count; ++part) {
+      const auto& pc = pieces[i++];
+      if (pc.component != c || pc.part != part || pc.parts != count || pc.desc.kind != form.components[c].kind)
+        return false;
+    }
+  }
+  return i == pieces.size();
+}
+
+// Only the prefix could leave reusable results. In particular a fold's later reads of
+// failed views did not contribute to the earlier opening pick. The judgments belong to
+// this unit's concrete works (one per view), not to the learned ids shared by all steps.
+Kept retry_prefix(const Instance& prev, const Unit& u, std::uint32_t cut, const Plan& plan) {
+  Kept kept;
+  if (!cut && std::ranges::none_of(u.graph.slots, &gpu::SlotDecl::carried)) return kept;
+  std::set<std::uint32_t> main_here;
+  for (std::uint32_t s = 0; s < u.slots.size(); ++s) {
+    const auto& d = u.graph.slots[s];
+    const auto& site = u.slots[s];
+    if (site.role != SlotSite::Role::Product || site.shadow) continue;
+    const auto& product = plan.products[site.index];
+    if (product.port == Port::Main && (d.carried || d.own == gpu::Ownership::SharedDerived)) main_here.insert(site.node);
+    if (d.own != gpu::Ownership::FrameLocal || !d.kept || site.last_segment >= std::int32_t(cut)) continue;
+    Piece pc;
+    pc.component = site.component;
+    pc.part = site.part;
+    pc.parts = site.parts;
+    pc.desc.kind = d.kind;
+    pc.desc.bytes = d.bytes;
+    pc.desc.texture = d.texture;
+    kept[site.index].push_back(std::move(pc));
+  }
+  if (kept.empty()) return kept;
+
+  // Carry dependencies: https://github.com/SSFSKIM/Palladion/issues/2#issuecomment-7869772703
+  // Edges work -> every product it wrote; product -> its readers AND writers. Replaying
+  // an in-place writer must restore its input too, even if another writer invalidated
+  // its output. Recover logical names from the emitted template uses: compaction can
+  // put unrelated successive lifetimes in one physical slot (including recycled views).
+  using Product = std::pair<std::uint32_t, bool>;  // plan product, shadow
+  std::map<std::uint32_t, std::set<Product>> written;
+  std::map<Product, std::set<std::uint32_t>> users;
+  std::vector<std::uint32_t> replay;
+  for (const auto& j : u.judged)
+    if (j.segment >= cut) replay.push_back(j.work);
+  for (auto w : u.works)
+    if (!prev.works[w].shadow) main_here.insert(prev.works[w].node);
+  const auto& g = u.graph;
+  const auto end = cut < g.segments.size() ? g.lists[g.segments[cut].firstList].firstPass : g.passes.size();
+  for (std::size_t p = 0; p < end; ++p) {
+    const auto& site = u.passes[p];
+    if (site.kind != PassSite::Kind::Work) continue;
+    const auto& w = prev.works[site.work];
+    const auto& uses = w.fragment->passes[site.tmpl].uses;
+    for (std::size_t k = 0; k < uses.size(); ++k) {
+      const auto& ref = uses[k].slot;
+      if (ref.space == SlotRef::Space::Own || site.uses[k].empty()) continue;
+      const bool input = ref.space == SlotRef::Space::Input;
+      auto node = w.links[ref.link];
+      if (input) {
+        const auto& port = plan.nodes[node].wiring[ref.index];
+        const auto e = ref.element == SlotRef::kStep ? (port.size() == 1 ? 0 : site.repetition) : std::uint32_t(ref.element);
+        node = port[e].node;
+      }
+      const bool ids = input ? ref.product == Port::Ids : ref.index == std::uint32_t(Port::Ids);
+      const auto& n = plan.nodes[node];
+      const Product product{ids ? *n.ids : *n.main, !ids && w.shadow && (!input || !main_here.contains(node))};
+      users[product].insert(site.work);
+      if (!writes(uses[k].access)) continue;
+      written[site.work].insert(product);
+      // A writer whose result is not retained must start from an unmodified input.
+      // An ids-only replay can re-run a link even when the main product carried.
+      if (!input) continue;
+      const bool missing_ids = w.ids && std::ranges::any_of(w.links, [&](auto v) {
+        const auto q = plan.nodes[v].ids;
+        return q && !kept.contains(*q);
+      });
+      if (w.shadow || !kept.contains(*plan.nodes[w.node].main) || missing_ids) replay.push_back(site.work);
+    }
+  }
+  const auto invalidate = [&](Product product) {
+    if (!product.second) kept.erase(product.first);
+    if (auto batch = users.extract(product); !batch.empty())
+      replay.insert(replay.end(), batch.mapped().begin(), batch.mapped().end());
+  };
+  for (auto it = kept.begin(); it != kept.end();) {
+    auto& [q, pieces] = *it++;
+    const auto& name = plan.products[q].form;
+    const auto& form = *prev.registry->form(name);
+    if (!complete_layout(pieces, form)) {
+      invalidate({q, false});
+      continue;
+    }
+    for (auto& pc : pieces) {
+      pc.desc.label = name + "." + form.components[pc.component].name;
+      if (pc.parts > 1) pc.desc.label += ".p" + std::to_string(pc.part);
+    }
+  }
+  while (!replay.empty()) {
+    const auto w = replay.back();
+    replay.pop_back();
+    if (auto batch = written.extract(w); !batch.empty())
+      for (const auto& product : batch.mapped()) invalidate(product);
+  }
+  return kept;
+}
+
+}  // namespace
+
 Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, const InstanceContext& ctx) {
   if (outcomes.size() != prev.units.size())
     return {std::nullopt, "the retry is given " + std::to_string(outcomes.size()) + " units' outcomes for " +
@@ -3937,14 +4056,7 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
       if (prepared) written[d.key] = stream_write(prev.works[u.slots[s].index], d.bytes);
       else written.erase(d.key);
     }
-    auto& kept = carry.units[id];
-    for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
-      const gpu::SlotDecl& d = u.graph.slots[s];
-      const SlotSite& site = u.slots[s];
-      if (site.role != SlotSite::Role::Product || site.shadow || d.own != gpu::Ownership::FrameLocal || !d.kept) continue;
-      if (site.last_segment >= std::int32_t(*c)) continue;
-      kept[{site.index, site.component, site.part}] = d;
-    }
+    if (ctx.plan && prev.registry) carry.units[id] = retry_prefix(prev, u, *c, *ctx.plan);
   }
   // A retry is made against its instance's registry snapshot and warmed set, never newer ones a package brought since.
   InstanceContext same = ctx;

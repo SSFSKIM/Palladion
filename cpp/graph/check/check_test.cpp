@@ -1293,6 +1293,124 @@ RecycleHook recycle_hook(gpu::trace::TraceDevice& td) {
     }
   };
 }
+
+// The eight steps share a learned id, not a judgment. Only step 7 overflows; the fold must
+// still see the original stores of the seven accepted steps, and the grown store of the eighth.
+TEST_P(Trace, OnlyTheFailedViewGrowsAndTheFoldReadsTheWrittenSizes) {
+  std::string error;
+  const auto ex = recycle_exec(ex_, false, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  const auto simulate = recycle_hook(*td_);
+  for (const auto& g : recycle::gpu_subset()) {
+    if (g.cell.cls != GetParam() || g.overflow != 7) continue;
+    std::map<std::uint32_t, std::uint32_t> steps;
+    std::set<std::uint32_t> reads;
+    const auto observe = [&](const Instance& in, std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec,
+                             std::uint32_t attempt) {
+      simulate(in, ui, seg, rec, attempt);
+      if (seg || attempt > 1) return;
+      const auto& u = in.units[ui];
+      if (!attempt) {
+        ASSERT_EQ(u.judged.size(), 8u);
+        for (const auto& j : u.judged) {
+          const auto& w = in.works[j.work];
+          steps.emplace(w.node, w.nodes.front()->params[0].u);
+        }
+        ASSERT_EQ(in.capacities.size(), 1u);
+        return;
+      }
+      ASSERT_EQ(in.demands.size(), 1u);
+      EXPECT_EQ(in.demands.begin()->first.role, "store");
+      EXPECT_EQ(in.demands.begin()->second, 356u);
+      ASSERT_EQ(u.judged.size(), 1u);
+      EXPECT_EQ(steps.at(in.works[u.judged.front().work].node), 7u);
+      for (std::size_t p = 0; p < u.passes.size(); ++p) {
+        const auto& site = u.passes[p];
+        if (site.kind != PassSite::Kind::Work || in.works[site.work].implementation != "g.rfold") continue;
+        ASSERT_GE(site.uses.size(), 5u);
+        for (std::size_t i = 0; i < 5; ++i) {
+          ASSERT_EQ(site.uses[i].size(), 1u);
+          const auto& use = u.graph.uses[u.graph.passes[p].firstUse + site.uses[i][0]];
+          EXPECT_EQ(use.access, gpu::Access::Read);
+          const auto step = steps.at(u.slots[use.slot].node);
+          EXPECT_EQ(step, site.tmpl);
+          const auto& d = u.graph.slots[use.slot];
+          EXPECT_EQ(d.carried, step < 7) << step << ":" << i;
+          if (i == 4) {
+            EXPECT_EQ(d.bytes, (step < 7 ? 256u : 356u) * 64) << step;
+            reads.insert(step);
+          }
+        }
+      }
+    };
+    const auto result = recycle_run(ex, g.cell, g.overflow, observe, {});
+    ASSERT_EQ(result.error, "") << g.cell.name();
+    ASSERT_EQ(result.cutoffs.size(), 2u);
+    EXPECT_EQ(reads.size(), 8u);
+    return;
+  }
+  FAIL() << "no streamed step-7 overflow cell";
+}
+
+// Only the recycle arm asks for retries. Each view here is a single work and its five product
+// pieces are consumed by the fold. Count the previously reusable prefix in bytes of product data,
+// not backend allocation sizes. The plan probe only inspects first instances.
+TEST_P(Trace, JudgedCarryDiagnostic) {
+  std::size_t attempts = 0, losses = 0, replay_works = 0;
+  std::uint64_t replay_bytes = 0;
+  for (bool recycled : {false, true}) {
+    std::string error;
+    const auto ex = recycle_exec(ex_, recycled, &error);
+    ASSERT_TRUE(ex.pipelines) << error;
+    for (const auto& g : recycle::gpu_subset()) {
+      if (g.cell.cls != GetParam() || g.overflow < 0) continue;
+      const auto simulate = recycle_hook(*td_);
+      const Unit* first = nullptr;
+      std::map<std::uint32_t, std::uint64_t> prefix;
+      std::uint64_t bytes = 0, carried_bytes = 0;
+      std::size_t works = 0;
+      const auto observe = [&](const Instance& in, std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec,
+                               std::uint32_t attempt) {
+        simulate(in, ui, seg, rec, attempt);
+        const auto& u = in.units[ui];
+        if (!attempt) first = &u;
+        if (attempt != 1 || seg) return;
+        for (auto w : u.works)
+          if (const auto it = prefix.find(in.works[w].node); it != prefix.end()) {
+            ++works;
+            bytes += it->second;
+          }
+        for (std::size_t s = 0; s < u.slots.size(); ++s)
+          if (const auto& d = u.graph.slots[s]; d.carried)
+            carried_bytes += d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) : d.bytes;
+      };
+      const auto before = [&](const std::vector<UnitOutcome>& outcomes) {
+        const auto c = cutoff(outcomes.back());
+        if (!first || !c) return;
+        for (std::size_t s = 0; s < first->slots.size(); ++s) {
+          const auto& site = first->slots[s];
+          const auto& d = first->graph.slots[s];
+          if (site.role != SlotSite::Role::Product || site.shadow || !d.kept || d.own != gpu::Ownership::FrameLocal ||
+              site.last_segment < 0 || site.last_segment >= std::int32_t(*c)) continue;
+          prefix[site.node] += d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) : d.bytes;
+        }
+      };
+      const auto result = recycle_run(ex, g.cell, g.overflow, observe, before);
+      ASSERT_EQ(result.error, "") << g.cell.name();
+      ASSERT_EQ(result.cutoffs.size(), 2u);
+      ++attempts;
+      if (works) ++losses;
+      replay_works += works;
+      replay_bytes += bytes;
+      std::printf("carry diagnostic: %s %s overflow=%d earlier_works=%zu retained_bytes=%llu replay_works=%zu replay_bytes=%llu\n",
+                  g.cell.name().c_str(), recycled ? "recycled" : "staged", g.overflow, prefix.size(),
+                  (unsigned long long)carried_bytes, works, (unsigned long long)bytes);
+    }
+  }
+  std::printf("carry diagnostic: %s lost=%zu retries=%zu replay_works=%zu replay_bytes=%llu plan_probe_retries=0\n",
+              gpu::className(GetParam()), losses, attempts, replay_works, (unsigned long long)replay_bytes);
+}
+
 TEST_P(Trace, TheRecycleArmRuns) { recycle_arm(ex_, recycle_hook(*td_)); }
 
 // The hook writes what the GPU's resolve writes, so a retry that did not grow the overflowing view's store overflows
