@@ -129,6 +129,18 @@ struct WorldConfig {
   // in no order). Not modelled, conservatively (fewer frees make the loop's case harder, and the model does not claim
   // the layer has none): the idle point's trim past its floor, and the frees the device's own refusals cause.
   enum class PoolForm : std::uint8_t { Second, Third } poolForm = PoolForm::Second;
+  // The third form's stall rule (gpu.h, Stalls; #455's fourth form): a frame waits from a refusal of one of its own
+  // placements (or while its growth waits) until its next call or its release; a placement refused at the pool's bound
+  // whose refusal leaves every frame holding memory waiting (two at least), with nothing else able to give room (no
+  // free started, no idle chunk, no readback hold), is answered OwnEvent(AHolderEnds), its own answer closing the
+  // stall. Wherever it is answered the action's contract is asserted: (i) a survivor: not every frame holding memory
+  // then is ended by the loop (released while its attempt is dead) before one of them is served (a placement or a
+  // growth granted, or its work completed); (ii) readmission after service: the position of the frame the answer
+  // ended is not admitted again before a survivor was served.
+  bool stalls = false;
+  // The contract's breaks counted (Witness::holderEndsNoSurvivor, holderEndsEarlyReadmit) instead of stopping the run:
+  // whether the run then still makes progress (a lost frame of work) or cycles (a livelock).
+  bool holderEndsCounted = false;
   std::vector<Part> initialIdle;  // the third form: idle chunks at the start, least recently used first
   // The layer at its pool's bound lends a frame an idle chunk larger than it asked for and charges the budget only what
   // it asked (reserved() is the request): the pool holds more than the budget, and the core's view of free bytes is
@@ -197,6 +209,9 @@ struct Witness {
                 // The pool's third form
                 loans = 0, noLoanAdmits = 0, retirements = 0, needsOpened = 0, overtakes = 0, wakes = 0,
                 noLoanRefusals = 0, overtakenServed = 0,
+                // The stall rule (WorldConfig::stalls)
+                holderEndsAnswers = 0, holderEndsServed = 0, holderEndsReadmits = 0, holderEndsNoSurvivor = 0,
+                holderEndsEarlyReadmit = 0, readmittedCloser = 0, keptPlacements = 0, placementRetries = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -268,6 +283,16 @@ class World {
     // The third form: the chunks it holds (what Frame::held() sums), and the bytes placed in them per kind.
     std::vector<Part> phys;
     std::uint64_t placed[4] = {0, 0, 0, 0};
+    bool refused = false;
+    Req placement;  // ticket of this frame's kept placement
+    bool waiting = false;  // the stall rule (WorldConfig::stalls): from its placement's refusal to its next call or end
+  };
+  // An AHolderEnds answer's contract, kept until every frame then holding memory is released (WorldConfig::stalls).
+  struct HolderEndsCase {
+    std::set<FrameId> holders, ended;  // the frames holding memory at the answer; those the loop has ended since
+    bool served = false;               // a holder was served since (a placement, a growth, its work completed)
+    bool noSurvivor = false;           // (i) broke (counted once)
+    std::set<Core::PositionKey> answered;  // the positions of the frames the answer itself ended
   };
   // The third form's open needs, by owner: (0, position key, unit role) an admission's handle (the role: the product
   // the unit publishes, or ~0 for the frame's own), (1, frame, unit) a refused placement's, (2, frame, 0) a waiting
@@ -382,6 +407,11 @@ class World {
   std::map<NeedKey, Need> needs;
   std::map<Req, Wait3> waits3;
   std::vector<Req> ready;
+  std::vector<HolderEndsCase> holderEnds;          // the stall rule's open answers
+  std::map<Core::PositionKey, bool> readmissions;  // a position the answer ended: whether a survivor was served
+  bool closesStall(FrameId refused) const;         // the stall rule: this refusal closes a stall
+  void releaseFrame(const Core&, FrameId id, bool immediate);
+  void holderServed(FrameId f);                    // the stall rule's service of a frame
   bool serveDue = false;             // memory came back: served after the planner has run (not state: within an action)
   std::set<NeedKey> overtaken;       // owners a younger admission overtook while they waited, not yet served
   std::uint32_t lateAdded = 0;              // late jobs that have arrived

@@ -295,6 +295,7 @@ Config configFor(gpu::Device& d, Config c) {
   // Never (the range's own allocation is the obstacle, and its owner can retire it), so a configured limit above the
   // device's would turn the guard off and leave the job waiting for ever.
   if (!c.residentLimit || c.residentLimit > d.residentBudget().limit()) c.residentLimit = d.residentBudget().limit();
+  c.noLoanAdmission = true;  // Reservation::noLoan is honoured by this layer
   c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
   if (!c.loadCeiling)
     if (const char* v = std::getenv("PALLADION_LOAD_CEILING"); v && *v) {
@@ -942,20 +943,14 @@ void Engine::execSched(const Effect& e) {
     }
     case Effect::Kind::Release: {
       std::shared_ptr<gpu::Frame> f;
-      std::vector<std::pair<Req, gpu::RoomTicket>> tickets;
       {
         std::lock_guard l(eM_);
         if (auto it = frames_.find(e.frame); it != frames_.end()) {
           f = std::move(it->second);
           frames_.erase(it);
         }
-        if (auto it = placementTickets_.find(e.frame); it != placementTickets_.end()) {
-          tickets = std::move(it->second);
-          placementTickets_.erase(it);
-        }
       }
-      if (f) f->release();
-      for (const auto& [req, ticket] : tickets) registerPlacement(req, ticket);
+      if (f) f->release();  // r2 may already have released it on its worker
       Event r;
       r.kind = Event::Kind::Released;
       r.frame = e.frame;
@@ -1504,7 +1499,28 @@ void Engine::doRecord(const Effect& e) {
     std::lock_guard pl(placeM_);
     if (!placing_.insert(frame.get()).second) ++placeContended_;
   }
+  // r2 serialises only the placement and an immediate refusal-release, never the encoding. No other
+  // placement can meet this non-winner as a waiting holder between the two calls.
+  std::unique_lock placement(placementM_);
   std::shared_ptr<gpu::Recording> rec = dev_.record(frame, u.graph, u.bindings, u.labels);
+  bool kept = false;
+  if (rec->state() == gpu::RecordingState::Refused) {
+    const gpu::Refusal why = rec->refused();
+    {
+      std::lock_guard l(coreM_);
+      const AttemptId winner = core_.winnerAttempt();
+      kept = why.waits() && winner == e.att;
+      if (why.action() == gpu::Refusal::Action::AHolderEnds) r.survivor = winner;
+    }
+    if (!kept) {
+      {
+        std::lock_guard l(eM_);
+        frames_.erase(e.frame);
+      }
+      frame->release();
+    }
+  }
+  placement.unlock();
   {
     std::lock_guard pl(placeM_);
     placing_.erase(frame.get());
@@ -1581,8 +1597,11 @@ void Engine::doRecord(const Effect& e) {
       r.refusal = Refusal::Counted;
     } else if (why.waits()) {
       r.refusal = Refusal::Bind;
-      placementWait = why.ticket();
-      r.flag = true;
+      // Only the kept frame registers: a released placement's ticket is already due, not evidence of room.
+      if (kept) {
+        placementWait = why.ticket();
+        r.flag = true;
+      }
     } else if (why.state() == gpu::Refusal::State::OwnEvent && why.action() == gpu::Refusal::Action::AHolderEnds) {
       r.refusal = Refusal::HolderEnds;
     } else if (why.state() == gpu::Refusal::State::OwnEvent && why.action() == gpu::Refusal::Action::LoansEnd) {
@@ -1606,24 +1625,11 @@ void Engine::doRecord(const Effect& e) {
     t->held.clear();
     t->recordedPosted = true;
   }
-  // The placement's ticket is registered once its frame is released (the core's cold unwind sends the Release after
-  // this answer), or now if it is gone already; its Room always comes after the answer.
-  if (placementWait) {
-    bool now = false;
-    {
-      std::lock_guard l(eM_);
-      if (frames_.count(e.frame))
-        placementTickets_[e.frame].emplace_back(e.req, placementWait);
-      else
-        now = true;
-    }
-    if (now) registerPlacement(e.req, placementWait);
-  }
+  // The room callback may run inside whenRoom. Recorded must be in the inbox first.
+  if (placementWait) registerPlacement(e.req, placementWait);
 }
 
-// gpu.h (Budget::whenRoom): a ticket due already calls at once, on this thread. A Frame ticket (a frame-local shortage)
-// whose frame is gone is answered false, keeping nothing: the obstacle was the released frame itself, so the retry is
-// due now (the core readmits, sized by the cold route). A root ticket is never answered false freshly given.
+// An already due ticket is called immediately; a frame gone in the meantime leaves no waiter.
 void Engine::registerPlacement(Req req, const gpu::RoomTicket& ticket) {
   const bool kept = dev_.frameBudget().whenRoom(ticket, [in = inbox_, req] {
     Event x;

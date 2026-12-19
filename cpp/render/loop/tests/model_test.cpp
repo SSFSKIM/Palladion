@@ -799,7 +799,7 @@ TEST(NamedCase, CrossInstanceReader) {
 // hold-then-retry-same-frame (the plan author, from N2's M3d checkpoint): an attempt holds the readback chunk of an
 // output root written in an earlier segment; a later judged segment overflows; the carried retry on the same frame
 // needs a readback. Either its growth was sized to include the held chunk and it records, or its readback is refused
-// at record, uncounted, and the attempt goes cold (S4) onto a fresh frame, the held chunk discarded with the old one.
+// at record, uncounted, and the frame grows by the shortfall before the same placement is retried.
 WorldConfig holdThenRetrySameFrame(bool growthCoversHold) {
   WorldConfig w = world(growthCoversHold ? "hold-then-retry-same-frame/growth-covers-hold"
                                          : "hold-then-retry-same-frame/refused-at-record",
@@ -822,8 +822,9 @@ TEST(NamedCase, HoldThenRetrySameFrame) {
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
   EXPECT_GT(r.witness.heldRefusals, 0u);
-  EXPECT_EQ(r.witness.heldRecorded, 0u);
-  EXPECT_GT(r.witness.colds, 0u);
+  EXPECT_GT(r.witness.heldRecorded, 0u);
+  EXPECT_EQ(r.witness.colds, 0u);
+  EXPECT_EQ(r.witness.regrows, 1u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
@@ -2188,24 +2189,8 @@ TEST(Review4, CoverChildLimited) {
 }
 TEST(Mutant, LearnRootRoom) { expectRed(coverChildLimited(), Mutation::LearnRootRoom, "cover-need"); }
 
-TEST(Mutant, BindCountsTowardRetry) {
-  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's: they check the checker, not memory";
-  // Under the cover rule a position is refused at bind at most once here, inside a retry bound of one: with no retries
-  // left, the one refusal the mutant counts fails the job, where the core (a refused bind never counts) finishes.
-  WorldConfig w = bindRefusedWaits(false);
-  w.core.retryLimit = 0;
-  w.name += "/no-retries";
-  const Result r = explore(w);
-  ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_GT(r.witness.bindRefusals, 0u);
-  expectRed(w, Mutation::BindCountsTowardRetry, "progress");
-}
-
-// bind-refused-alone (the dispatcher's ruling on point 2): a refused bind with no other attempt holding a frame. Only
-// the reclaim step can make room, so it is asked, and the position readmitted once after its answer. `freed`: the pool
-// keeps an idle chunk of one from the job's first frame, so the second frame's record-time charge of two refuses
-// until the reclaim frees it, and then fits. Otherwise a frame of three meets a charge of two under a budget of four:
-// refused again after a reclaim that freed nothing, the job ends by name as impossible, spending no retries.
+// A lone frame meets a two-byte charge. An idle byte can come back: reclaim and retry on the same frame.
+// Without it, three plus two exceeds four: layer Never sends the warm frame cold, then ends the position.
 WorldConfig bindRefusedAlone(bool freed) {
   WorldConfig w = world(freed ? "bind-refused-alone/reclaim-frees" : "bind-refused-alone/impossible", 4);
   if (freed) {
@@ -2232,6 +2217,8 @@ TEST(Credit, BindRefusedAlone) {
     expectComplete(rf);
     EXPECT_EQ(rf.witness.ends, std::set<std::string>{"none;"});
     EXPECT_GT(rf.witness.bindRefusals, 0u);
+    EXPECT_GT(rf.witness.keptPlacements, 0u);
+    EXPECT_EQ(rf.witness.colds, 0u);
     WorldConfig i = bindRefusedAlone(false);
     i.core.reclaimThread = reclaimThread;
     i.name += reclaimThread ? "/reclaim-thread" : "";
@@ -2242,7 +2229,7 @@ TEST(Credit, BindRefusedAlone) {
     EXPECT_EQ(ri.witness.recordTooLarge, 1u);
   }
 }
-TEST(Mutant, BindAloneLoops) { expectRed(bindRefusedAlone(false), Mutation::BindAloneLoops, "progress"); }
+
 
 // ---- Point 2's review (high): the waits' exits ---------------------------------------------------------------
 
@@ -2307,7 +2294,7 @@ TEST(Review2, ConservativeMasterYieldsToEdit) {
   EXPECT_EQ(r.witness.maxLive, 1u);
 }
 // bind-refused-behind-gated-master: a master holds two of four, recorded, its submission held by the edit gate; a
-// late edit of one meets a record-time charge of two. The edit's cold successor waits for the master's return, which
+// late edit of one meets a record-time charge of two. The edit keeps its frame until the master returns room, which
 // only revoking the master gives: the winner's room condition reaches the pool fallback, with a reclaim thread and
 // without.
 TEST(Review2, BindRefusedBehindGatedMaster) {
@@ -2344,10 +2331,7 @@ TEST(Review2, LentChunkOwnPartialSet) {
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   }
 }
-// The second read's worlds. bind-refused-alone/pooled: the impossible world with a frame pool, whose reclaim frees the
-// refused attempt's own returned chunk every time: the one readmission is spent whatever the reclaim freed, and the
-// job ends by name. bind-refused-alone/producer: a producer of one records before the two-byte frame that meets the
-// record-time charge of two: the position's marker holds until the whole round records, so the job still ends by name.
+// A cold Never is final regardless of idle chunks returned on release or an earlier producer's successful bind.
 TEST(Review2, LoneBindBoundedWhateverTheReclaimFrees) {
   WorldConfig w = bindRefusedAlone(false);
   w.name += "/pooled";
@@ -2410,10 +2394,8 @@ TEST(Mutant, WinnerRoomTaken) { expectRed(twoRefusedBinds(), Mutation::WinnerRoo
 
 // parked-holder (the low read of the second read's fixes): the winner's frame of two meets a record-time charge of two
 // in a budget of four, beside a younger master of one whose first try overflows (its retry carries the frame and grows
-// it by one). Refused at its bind, the winner waits for the room the younger frame holds; parked behind it, the younger
-// attempt holds nothing (it is unwound cold), so the winner's next record fits. Both finish. `pooled`: with the frame
-// pool, the winner's returned chunk stays idle, so its reclaim frees something whatever the younger job holds: once
-// woken so and refused again, the wait ends only on another holder's return (or a reclaim that frees nothing).
+// it by one). The younger attempt parked behind the winner's refused bind must give its frame back,
+// even when the pool keeps its returned chunk idle until reclaimed.
 WorldConfig parkedHolder(bool pooled) {
   WorldConfig w = world(pooled ? "parked-holder/pooled" : "parked-holder", 4);
   w.poolChunks = pooled;
@@ -2501,7 +2483,25 @@ TEST(Mutant, ParkHolding) {
 TEST(Mutant, CoverOneShort) {
   expectRed(editParksBehindMaster(), Mutation::CoverOneShort, "cover");
 }
-TEST(Mutant, ReclaimWakesAlways) { expectRed(parkedHolder(true), Mutation::ReclaimWakesAlways, "progress"); }
+// The head is busy. The next two positions may both be admitted; the second holds enough to refuse the
+// first's placement. Every unwind makes one idle chunk: reclaiming it cannot give the replay more room.
+WorldConfig ownReclaim() {
+  WorldConfig w = world("non-winner-own-reclaim", 3);
+  w.poolChunks = true;
+  JobPlan j = job(1, 3, 1, 0, 3);
+  j.positions[1].frame.bindCharge = 2;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Review3, OwnReclaimDoesNotSpin) {
+  WorldConfig w = ownReclaim();
+  const Result r = run(longWorld(w));
+  expectClosed(r, true);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_GT(r.witness.bindRefusals, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, ReclaimWakesAlways) { expectRed(ownReclaim(), Mutation::ReclaimWakesAlways, "progress"); }
 
 // pool-loan-cycle (the coordinator's ruling on point 2: M2's interim, a named cap): lent-chunk-own-partial-set with
 // the layer's idle floor. The pool keeps the returned four-byte chunk at an idle point (no admission waits when the
@@ -2571,15 +2571,15 @@ TEST(PoolThird, ReplayWithoutLoans) {
 }
 // The replay borrows as any admission does: the pair cycles to the interim cap, a job failed by name.
 TEST(Mutant, ReplayMayBorrow) {
-  expectRed(replayWithoutLoans(false), Mutation::ReplayMayBorrow, "progress: a job failed as impossible: pool-loan-cycle");
+  expectRed(replayWithoutLoans(false), Mutation::ReplayMayBorrow, "progress");
 }
 
 // bind-refused-replay-without-loans (the medium read of the third form): five bytes idle, two of scratch of one and
 // three of stream. The producer takes one of scratch and, at the bound, is lent the three of stream; the frame unit
 // takes the other of scratch, and its placement past its part (one more of scratch) is refused at record. The unwind
 // returns the producer's chunks, restoring the placement's exact match, so its need retires nothing; a producer
-// replayed with a loan borrows the three again and the placement is refused again (the job then fails by name,
-// record-too-large, though it fits). Replayed without a loan, the producer's need retires the three of stream.
+// replayed with a loan borrows the three again and the placement is refused again. Replayed without a loan,
+// the producer's need retires the three of stream.
 WorldConfig bindRefusedReplay() {
   WorldConfig w = world("bind-refused-replay-without-loans (pool form pending #455)", 5);
   w.poolForm = WorldConfig::PoolForm::Third;
@@ -2605,8 +2605,7 @@ TEST(PoolThird, BindRefusedReplayWithoutLoans) {
   EXPECT_GT(r.witness.retirements, 0u);
 }
 TEST(Mutant, BindRefusedReplayMayBorrow) {
-  expectRed(bindRefusedReplay(), Mutation::ReplayMayBorrow,
-            "progress: a job failed as impossible: a recording needs more");
+  expectRed(bindRefusedReplay(), Mutation::ReplayMayBorrow, "progress");
 }
 
 // What the digest keeps (the coordinator's condition, 2026-12-16): a field read by decisions in one configuration and
@@ -2846,6 +2845,99 @@ TEST(Mutant, PrepareBeforeProducer) {
   expectRed(lateErrorSeedsReader(), Mutation::PrepareBeforeProducer, "order");
 }
 
+// ---- The stall rule (gpu.h, Stalls; #455's fourth form) ------------------------------------------------------------
+// stall-two-placements (the coordinator's F1/F2 world): the head position asks two bytes and waits while positions 1
+// and 2 hold one each under a pool bound of three; both record a placement past their part (two more each) at the
+// bound. The first refusal (A) answers Wait: the other holder does not wait yet. The second (B) leaves both holders
+// waiting (A until its release), nothing else able to give room: its own answer is OwnEvent(AHolderEnds). Under the
+// port A goes cold on its own Wait and B on the answer, so no holder survives: (i) breaks, and (ii) can never be met.
+WorldConfig stallTwoPlacements() {
+  WorldConfig w = world("stall-two-placements (pool form pending #455)", 3);
+  w.poolForm = WorldConfig::PoolForm::Third;
+  w.stalls = true;
+  JobPlan j = job(1, 3, 1, 0, 3);
+  j.positions[0].frame.bytes = 2;
+  j.positions[0].frame.parts = {{0, 2}};
+  for (std::uint32_t p : {1u, 2u}) {
+    j.positions[p].frame.parts = {{0, 1}};
+    j.positions[p].frame.bindCharge = 2;
+  }
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Stall, LateRelease) { expectRed(stallTwoPlacements(), Mutation::LateRelease, "holder-ends (i)"); }
+WorldConfig waitingWinner() {
+  WorldConfig w = world("kept-winner-and-refused-neighbour", 3);
+  w.poolForm = WorldConfig::PoolForm::Third;
+  w.stalls = true;
+  JobPlan j = job(1, 2);
+  for (PositionPlan& pp : j.positions) pp.frame.bindCharge = 2;
+  w.jobs.push_back(j);
+  return w;
+}
+// An edit can take the winner's place between a placement refusal and the reclaim which would wake it.
+WorldConfig displacedPlacement() {
+  WorldConfig w = bindRefusedAlone(true);
+  w.name = "displaced-kept-placement";
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+TEST(Stall, DisplacedPlacement) {
+  const Result r = run(displacedPlacement());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.displacedUnwinds, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+TEST(Stall, DisplacedPlacementWaits) {
+  expectRed(displacedPlacement(), Mutation::DisplacedPlacementWaits, "wait-hold (i)");
+}
+
+TEST(Stall, SurvivorServedBeforeReadmission) {
+  const Result r = run(waitingWinner());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holderEndsAnswers, 0u);
+  EXPECT_GT(r.witness.holderEndsServed, 0u);
+  EXPECT_GT(r.witness.holderEndsReadmits, 0u);
+  EXPECT_GT(r.witness.placementRetries, 0u);
+}
+TEST(Stall, WinnerCloses) { expectRed(waitingWinner(), Mutation::NonWinnerKept, "winner closes stall"); }
+TEST(Stall, EarlyReadmission) { expectRed(waitingWinner(), Mutation::EarlyReadmit, "holder-ends (ii)"); }
+// Both units overflow. The producer's new arena can wait at the physical bound while a neighbour
+// holds the credit the frame's growth needs. No interleaving may leave both waits registered.
+WorldConfig growthAndPlacement() {
+  WorldConfig w = world("growth-beside-kept-placement", 4);
+  w.poolForm = WorldConfig::PoolForm::Third;
+  w.stalls = true;
+  w.initialIdle = {{1, 1}};
+  JobPlan j = job(1, 1);
+  j.positions[0].frame = UnitPlan{1, 1, 1, true, 2};
+  j.positions[0].reads = {kK};
+  w.products[kK] = UnitPlan{1, 1, 1, true, 2};
+  w.jobs = {j, job(2, 1)};
+  return w;
+}
+TEST(Stall, GrowthAndPlacement) {
+  WorldConfig w = growthAndPlacement();
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_GT(r.witness.retries, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+TEST(Stall, BothWait) { expectRed(growthAndPlacement(), Mutation::BothWait, "two waits"); }
+TEST(Stall, ReadmitTogether) { expectRed(stallTwoPlacements(), Mutation::ReadmitTogether, "progress"); }
+TEST(Stall, TwoRefusedPlacements) {
+  WorldConfig w = stallTwoPlacements();
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.bindRefusals, 0u);
+  EXPECT_GT(r.witness.readmittedCloser, 0u) << "no readmitted neighbour closed the winner's stall";
+}
 
 }  // namespace
 }  // namespace palladion::render::loop::model

@@ -214,7 +214,7 @@ class Engine {
   void doInstantiate(const Effect& e, bool retry);
   void doRecord(const Effect& e);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
-  void registerPlacement(Req req, const gpu::RoomTicket& ticket);  // a refused placement's ticket, its frame released
+  void registerPlacement(Req req, const gpu::RoomTicket& ticket);  // a kept placement's ticket, after Recorded
   bool reclaimFreed();  // the reclaim step; whether it freed anything (the seam N2's reporting reclaim replaces)
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
@@ -260,13 +260,9 @@ class Engine {
   std::map<std::tuple<AttemptId, std::uint32_t, std::uint32_t>, gpu::Lineage> admitLineage_;
   std::map<RangeId, gpu::Lineage> allocLineage_, stageLineage_;
   std::map<Key, gpu::Lineage> productLineage_;
-  // A refused placement's ticket, kept until its frame is released (the core's cold unwind) and registered then. Its
-  // place in the stall rule is unchanged by when it is registered (gpu.h, Stalls: "A frame waits from a refusal of one
-  // of its own requests ..., before its ticket is registered too"; "a ticket's registration: waiting starts at the
-  // refusal"): the frame waits from the refusal until its release. A Frame ticket registered while its frame lives is
-  // called at release(); registered after the release, whenRoom calls it at once, and once the frame object is gone it
-  // answers false, which is room now (registerPlacement). Either way the Room comes after the answer.
-  std::map<FrameId, std::vector<std::pair<Req, gpu::RoomTicket>>> placementTickets_;
+  // r2: one frame root today, and the refusing scope is not known until record decides the obstacle. A per-scope
+  // lock needs the layer to expose that root before the call. N2 form 2 (yields on refusal) replaces this mutex.
+  std::mutex placementM_;
   std::vector<JobId> accepted_;  // every job add() took
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 

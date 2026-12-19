@@ -118,9 +118,15 @@ enum class Mutation : std::uint8_t {
   LoadGuardIgnored,          // master work admitted and submitted while the load guard pauses it  -> load
   NoPoolFallback,            // a winner's pool wait no return can end is left waiting               -> progress
   ForecastCharges,           // a frame is accounted at its forecast, its re-read charge ignored   -> charge
-  BindCountsTowardRetry,     // a refused bind counts toward the retry bound and waits for nothing -> progress
-  BindAloneLoops,            // a refused bind with no other holder goes cold again, unjudged      -> progress
-  BindAloneNoReclaim,        // ... readmitted without the reclaim step first                       -> progress
+  LateRelease,               // refused holders overlap inside the layer                          -> holder-ends (i)
+  EarlyReadmit,              // readmit before a surviving holder was served                      -> holder-ends (ii)
+  NonWinnerKept,             // leave a refused non-winner in the layer                           -> winner closes stall
+  BothWait,                  // overlap the winner's growth and placement                        -> two waits
+  DisplacedPlacementWaits,   // a kept placement outlives its winner                             -> wait-hold (i)
+  ReadmitTogether,           // release every refused position's readmission at once              -> progress
+  ReleasedTicket,            // retry on the released frame's ticket                             -> progress
+  BindAloneLoops,            // unwind the winner instead of keeping its lineage                   -> progress
+  BindAloneNoReclaim,        // leave the winner waiting on idle chunks                           -> progress
   RegrowNever,               // a budget-kind refusal after a grant goes cold at once               -> regrow
   RegrowUnbounded,           // ... regrown at its shortfall without a bound                        -> progress
   BindBlockOutlivesJob,      // an edit position's bind block is kept after its job ends            -> progress
@@ -324,7 +330,7 @@ enum class Answer : std::uint8_t { Granted, Wait, Never };
 //  - HolderEnds: OwnEvent(AHolderEnds), its scope stalled (the refusal closed it, or a pass reported it): this frame
 //    ends (cold); the action's two conditions hold only while some holder of the scope survives (core.cpp, Bind);
 //  - LoansEnd: OwnEvent(LoansEnd): its own loans are the obstacle: redone at once without loans;
-//  - BindNever: Never, refused for good: the job ends by name.
+//  - BindNever: Never, refused for good on this frame: go cold once, then end by name.
 // BindBudget: of the reservation or budget kind, carrying the graph's shortfall (Event::demand): N2's typed refusal
 // (#439); the engine maps no answer to it yet.
 enum class Refusal : std::uint8_t { None, BeforeRecord, Bind, Counted, Skipped, BindBudget, HolderEnds, LoansEnd, BindNever };
@@ -387,6 +393,7 @@ struct Event {
   Outcome outcome = Outcome::Completed;
   CommitResult commit = CommitResult::Done;
   bool flag = false;
+  AttemptId survivor = 0;  // HolderEnds: winner whose service this position owes before readmission
   bool retry = false, reject = false;
   std::uint64_t value = 0, tag = 0, demand = 0, errors = 0;
   FrameId frame = 0;
@@ -521,7 +528,7 @@ enum class End : std::uint8_t { None, Committed, Delivered, Abandoned };
 enum class Cause : std::uint8_t {
   None, OverflowGrowth, OverflowCapacity, BackendFault, MetalTimeout, PackRejection, LostSource, Revoked, Cancelled,
   Stopped, RefusedBeforeRecord, BindRefused, Superseded,
-  RecordTooLarge,  // a recording refused at record with no other holder, again after its reclaim and readmission
+  RecordTooLarge,  // a cold placement refused for good
   HolderEnds,      // a placement answered OwnEvent(AHolderEnds): its scope stalled, this frame ended
   LoansEnd,        // a placement answered OwnEvent(LoansEnd): redone without loans
   PoolLoanCycle,   // the winner's own frames kept from fitting by a larger pool chunk lent to one of them, again
@@ -602,9 +609,8 @@ struct Config {
   // The layer's reclaim thread (DeviceOptions::reclaimThread). Without one, the core asks Device::reclaim() when an
   // admission waits and no frame of the device is in flight (gpu.h, Budget "Release").
   bool reclaimThread = true;
-  // The layer admits without a loan when asked (#455's Reservation::noLoan). Without it the core marks no unit for a
-  // no-loan replay (Effect::noLoan, markNoLoan), so the state and noLoanAdmits hold nothing the layer ignores. The
-  // engine sets it once its layer has the admission.
+  // The engine enables #455's Reservation::noLoan. The legacy pool model cannot replay without loans
+  // and retains the two-unwind cap instead.
   bool noLoanAdmission = false;
   // S5's load guard: master admission and master submission pause while the sampled one-minute load is above this
   // (PALLADION_LOAD_CEILING, in hundredths), and resume once it is below 0.9 of it. 0: nothing pauses.
@@ -733,7 +739,7 @@ class Core {
     FrameId frame = 0;
     bool admitted = false, grownOk = false;  // grownOk: a continuing unit's growth is granted (or none was needed)
     Req req;                               // the admission or growth request outstanding
-    enum class Wait : std::uint8_t { None, Admit, Room, Grow, GrowDone } wait = Wait::None;
+    enum class Wait : std::uint8_t { None, Admit, Room, Grow, GrowDone, Placement } wait = Wait::None;
     bool roomSeen = false;                     // its room waiter ran before the admission's answer
     bool onChild = false;                      // asked for on the master class's child budget (the edit reserve)
     bool granted = false;                      // a growth of its frame was granted (a grant's guarantee is owed)
@@ -795,16 +801,12 @@ class Core {
     bool described = false, describing = false, committed = false, stopped = false;
     std::vector<RangeNeed> ranges;
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
-    std::uint32_t refusals = 0;  // attempts refused before recording, or at bind with no other holder (no progress)
+    std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
     // A refused bind's room condition: the refused attempt, while its cold successor's admission waits for memory
     // another attempt may return (0: none).
     AttemptId bindWait = 0;
-    // The refused record's request while its placement's ticket is registered (a Room on it wakes the bind wait too).
-    Req bindReq;
-    // A refused bind with no other attempt holding a frame: a reclaim is asked and the position readmitted once; refused
-    // so again, the request is impossible whatever that reclaim freed (S4). `bindAlone`: that reclaim and readmission
-    // are under way.
-    bool bindAlone = false;
+    AttemptId survivor = 0;  // AHolderEnds: another holder must be served before this position can return
+    AttemptId refused = 0;   // original order until the replay is served or independently ended
     bool unwindWait = false;      // the wait is the pool fallback's self-unwind's (its reclaim), not a refused bind's
     std::uint8_t selfUnwinds = 0;  // self-unwinds since it last recorded a round (bounded: the layer's loan cycle)
     // A refused bind's wait woken by a reclaim that freed something (reclaimWoke), then refused again: the reclaim may
@@ -965,20 +967,23 @@ class Core {
   void reserveStep();
   void bindWake(AttemptId except, bool byReclaim = false);
   void reinstantiate(Attempt& a, Effect::Kind kind);  // after a derived product's Room
-  bool aloneBindWaiting() const;
+  bool unwindReclaimDue() const;
   bool parkedBehindBind(const Attempt& a) const;  // a refused bind ahead of `a` waits for the room `a` would take
   int bindPark(Attempt& a, bool grow);  // 0: not parked; 1: parked, holding nothing; 2: it held frames and was unwound cold
   // Its admitted units but `refused` replay without a loan (an unwind a sibling's refusal caused).
   void markNoLoan(Attempt& a, std::optional<std::uint32_t> refused = std::nullopt);
   static std::uint64_t unitRole(const Unit& u);  // the product a unit publishes, or ~0 for the frame's own unit
-  void selfUnwind(Attempt& w);  // a position waits for the reclaim its refused bind with no other holder asked  // memory another attempt held may be back: the bind waits not of `except` end
+  void selfUnwind(Attempt& w);
+  void placementFinal(Attempt& a, const std::string& text);
+  void served(AttemptId id);
+  AttemptId readmitting_ = 0;  // one replay between its first ask and service or end
   std::set<std::pair<std::uint32_t, std::uint32_t>> bindWaiting_;  // (stream, pos) of positions with a bind wait
   // (stream, pos) of positions refused at bind and not yet recorded since: an edit's keeps master admission out (S5).
   std::set<std::pair<std::uint32_t, std::uint32_t>> bindPending_;
   std::uint64_t masterLimit() const;   // the master class's frame limit now
   bool winnerRoomWait() const;
   void poolFallback();
-  void unwindDisplacedGrowers();  // a growth wait whose attempt is no longer the winner goes cold
+  void unwindDisplacedWaiters();  // displaced growth or placement waits go cold
   void unwindCold(Attempt& a);
   void kill(Attempt& a, Death d);
   void maybeGone(Attempt& a);
