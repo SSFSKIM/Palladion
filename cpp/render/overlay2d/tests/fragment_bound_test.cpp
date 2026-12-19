@@ -27,9 +27,11 @@ using namespace graph;
 /// (tier0_resolve_common.slang's Fragments) in 64-bit masks and fixed.h's colours: a translucent MASK's split and merge
 /// read the masks alone; an opaque MASK takes the samples from every fragment, then joins the fragment of its colour, or
 /// a free one, or merges into the nearest colour; FILL and ALPHA blend all KF (an opaque full one resets to one).
-/// `blends` counts the fragments an application touches: a translucent MASK's occupied ones it covers, else KF.
+/// `blends` counts the fragments an application touches: a translucent MASK's occupied ones it covers, else KF; `cuts`
+/// the applications that split or merge a fragment (a mask covering an occupied fragment in part), which the bound's
+/// cuts must reach.
 struct Model {
-  std::uint64_t frag_px = 0, bound_blends = 0, bound_cuts = 0, blends = 0, merges = 0;
+  std::uint64_t frag_px = 0, bound_blends = 0, bound_cuts = 0, blends = 0, merges = 0, cuts = 0;
 };
 Model model(const tier0::StripBuffer& fb) {
   constexpr int kf = tier0::kFragments;
@@ -63,6 +65,7 @@ Model model(const tier0::StripBuffer& fb) {
               std::fill(fm, fm + kf, 0ull);
               fm[0] = ~0ull;
               std::copy(c, c + 4, fc[0]);
+              distinct = 0, any = false;  // the bound: one fragment again
             } else {
               for (auto& f : fc) {
                 std::uint32_t nc[4];
@@ -80,6 +83,10 @@ Model model(const tier0::StripBuffer& fb) {
           out.bound_blends += opaque || any ? kf : partial && known ? 1u << (distinct - 1) : 1u << distinct;
           if (partial && (opaque || any || !known)) ++out.bound_cuts;
           if (partial && opaque) any = true;
+          if (!partial && opaque) distinct = 0, any = false;  // the bound: one fragment again
+          bool cut = false;
+          for (int f = 0; f < kf; ++f) cut |= (fm[f] & M) && (fm[f] & ~M);
+          out.cuts += cut ? 1 : 0;
           if (partial && !opaque && !known) {
             if (distinct < 2) seen[distinct++] = M;
             else any = true;
@@ -189,6 +196,7 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
       // The bound bounds: the blends, and the merges an application that can cut makes (at most KF).
       EXPECT_GE(m.bound_blends, m.blends);
       EXPECT_GE(m.bound_cuts * tier0::kFragments, m.merges);
+      EXPECT_GE(m.bound_cuts, m.cuts) << "every application that splits or merges is a bound cut";
       const std::string k = kind;
       if (k.ends_with("_opaque")) {
         // Every application is an opaque partial mask: KF blends and a cut each. Stripes' one colour reuses its
@@ -285,6 +293,73 @@ TEST(Overlay2dFragmentBounds, EachRuleOfTheBoundOnAHandBuiltTile) {
   // No complex sub-tile, no count: the simple list's tiles hold none.
   s.tiles[3] = 0;
   EXPECT_EQ(work_of(s).complex.bound_blends, 0u);
+}
+
+// An opaque full paint (applyAll's and applyMask's opaque paths) leaves a pixel one fragment, so a mask seen before it
+// cuts again after it: on one 4x4-complex sub-tile, each order below of translucent and opaque paints, every command
+// over the sub-tile's four columns, the bound's cuts reach every application that splits or merges a fragment, the
+// node's bound is the model's, and the model's merges are the mirror's.
+TEST(Overlay2dFragmentBounds, AnOpaqueFullPaintForgetsTheMasksBeforeIt) {
+  const std::uint64_t A = 0x00000000FFFFFFFFull, B = 0x0F0F0F0F0F0F0F0Full;
+  enum class Op { MaskT, MaskO, FillO, Alpha255O, Alpha128O };
+  struct Case {
+    const char* name;
+    std::vector<std::pair<Op, std::uint64_t>> ops;
+    std::uint64_t cuts_a_pixel;  // the model's: what the bound's cuts must reach
+  };
+  const std::vector<Case> cases{
+      {"A, an opaque fill, A", {{Op::MaskT, A}, {Op::FillO, 0}, {Op::MaskT, A}}, 2},
+      {"A, an opaque full mask, A", {{Op::MaskT, A}, {Op::MaskO, ~0ull}, {Op::MaskT, A}}, 2},
+      {"A, an opaque alpha at 255, A", {{Op::MaskT, A}, {Op::Alpha255O, 0}, {Op::MaskT, A}}, 2},
+      {"A, B, an opaque fill, B, A, B",
+       {{Op::MaskT, A}, {Op::MaskT, B}, {Op::FillO, 0}, {Op::MaskT, B}, {Op::MaskT, A}, {Op::MaskT, B}},
+       4},
+      {"opaque A, an opaque fill, A, A", {{Op::MaskO, A}, {Op::FillO, 0}, {Op::MaskT, A}, {Op::MaskT, A}}, 2},
+      {"A, an opaque alpha at 128, A", {{Op::MaskT, A}, {Op::Alpha128O, 0}, {Op::MaskT, A}}, 1},
+  };
+  for (const Case& k : cases) {
+    SCOPED_TRACE(k.name);
+    tier0::StripBuffer s;
+    s.width = 64;
+    s.height = 4;
+    s.wide_w = 64;
+    s.tiles_x = 1;
+    s.tiles_y = 1;
+    s.complex = {0};
+    s.paints.resize(2);
+    for (int i = 0; i < 4; ++i) s.paints[0].fixed[i] = 1u << 12, s.paints[1].fixed[i] = 1u << 20;
+    s.paints[1].flags = tier0::kPaintOpaque;
+    const auto command = [&](std::uint32_t op, std::uint32_t paint, const std::vector<std::uint32_t>& words) {
+      const std::uint32_t off = std::uint32_t(s.data.size());
+      s.data.insert(s.data.end(), words.begin(), words.end());
+      s.commands.push_back(op | (0u << 4) | (3u << 10) | (paint << 16));
+      s.commands.push_back(off);
+    };
+    for (const auto& [op, M] : k.ops) {
+      std::vector<std::uint32_t> words;
+      if (op == Op::MaskT || op == Op::MaskO)
+        for (int i = 0; i < 4 * 4; ++i) words.push_back(std::uint32_t(M)), words.push_back(std::uint32_t(M >> 32));
+      if (op == Op::Alpha255O || op == Op::Alpha128O)
+        for (int i = 0; i < 4; ++i) words.push_back(op == Op::Alpha255O ? ~0u : 0x80808080u), words.push_back(15u);
+      const std::uint32_t code = op == Op::FillO ? tier0::kOpFill : op == Op::MaskT || op == Op::MaskO ? tier0::kOpMask
+                                                                                                 : tier0::kOpAlpha;
+      command(code, op == Op::MaskT ? 0u : 1u, words);
+    }
+    s.tiles = {0, std::uint32_t(s.commands.size() / 2), 0, 1u};
+    const Work w = work_of(s);
+    const Model m = model(s);
+    const std::uint64_t px = 4 * 4;
+    EXPECT_EQ(m.frag_px, px);
+    EXPECT_EQ(m.cuts, k.cuts_a_pixel * px);
+    EXPECT_GE(w.complex.bound_cuts, m.cuts) << "the bound's cuts miss a split or merge";
+    EXPECT_EQ(w.complex.bound_cuts, m.bound_cuts);
+    EXPECT_EQ(w.complex.bound_blends, m.bound_blends);
+    EXPECT_GE(w.complex.bound_blends, m.blends);
+    tier0::ThreadPool pool(1);
+    tier0::Overlay ov;
+    tier0::resolve(s, pool, ov);
+    EXPECT_EQ(m.merges, ov.overflows);
+  }
 }
 
 }  // namespace

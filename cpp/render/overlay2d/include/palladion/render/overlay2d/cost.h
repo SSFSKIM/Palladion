@@ -69,6 +69,8 @@ inline constexpr char kComplexDepthThreadDataWords[] = "overlay2d.complex_depth_
 /// - kComplexBoundCuts counts the applications that can cut a fragment (split or overflow merge): every partial MASK
 ///   application but a translucent one whose mask the pixel has already seen while it has seen at most two (a mask
 ///   that is a union of the fragments cuts none).
+/// An opaque full paint (a FILL, an ALPHA at coverage 255, a MASK of every sample) leaves the pixel one fragment again,
+/// as at its start (applyAll's and applyMask's opaque paths), so the masks seen before it are forgotten.
 /// Every thread of a complex wide tile runs its commands, the frame's edge included, so the edge's pixels count.
 inline constexpr char kComplexBoundBlends[] = "overlay2d.complex_bound_blends";
 inline constexpr char kComplexBoundCuts[] = "overlay2d.complex_bound_cuts";

@@ -51,12 +51,23 @@ void fragment_bounds(const tier0::StripBuffer& s, std::uint32_t tile, TileWork& 
     if (x1 < x0) continue;
     const std::uint64_t cols = frag & columns(x0, x1);
     if (!cols) continue;
+    const bool opaque = (s.paints[w0 >> 16].flags & tier0::kPaintOpaque) != 0;
     if (op != tier0::kOpMask) {  // applyAll: every fragment
       w.bound_blends = sat_add(w.bound_blends,
                                sat_mul(std::uint64_t(std::popcount(cols)) * tier0::kTileRows, kFragments));
+      if (!opaque) continue;
+      // An opaque full paint (a FILL, or an ALPHA at coverage 255) leaves the pixel one fragment (applyAll's opaque
+      // path), as it started: what the masks before it cut no longer bounds what the masks after it cut.
+      for (std::uint64_t c = cols; c; c &= c - 1) {
+        const std::uint32_t lx = std::uint32_t(std::countr_zero(c));
+        const std::uint32_t aw = op == tier0::kOpAlpha ? s.data[std::size_t(dbase) + off + (lx - x0) * 2] : ~0u;
+        for (std::uint32_t ly = 0; ly < std::uint32_t(tier0::kTileRows); ++ly) {
+          Seen& p = seen[lx * tier0::kTileRows + ly];
+          if (((aw >> (8 * ly)) & 255u) == 255u) p.n = 0, p.many = false;
+        }
+      }
       continue;
     }
-    const bool opaque = (s.paints[w0 >> 16].flags & tier0::kPaintOpaque) != 0;
     for (std::uint64_t c = cols; c; c &= c - 1) {
       const std::uint32_t lx = std::uint32_t(std::countr_zero(c));
       const std::uint32_t* m = &s.data[std::size_t(dbase) + off + (lx - x0) * tier0::kTileRows * 2];
@@ -68,7 +79,12 @@ void fragment_bounds(const tier0::StripBuffer& s, std::uint32_t tile, TileWork& 
         w.bound_blends = sat_add(w.bound_blends, (opaque || p.many)  ? kFragments
                                                  : partial && known ? std::uint64_t(1) << (p.n - 1)
                                                                     : std::uint64_t(1) << p.n);
-        if (!partial) continue;
+        if (!partial) {
+          // An opaque full mask takes every sample from every fragment into one (applyMask's opaque path): one
+          // fragment again, as at the start.
+          if (opaque) p.n = 0, p.many = false;
+          continue;
+        }
         if (opaque || p.many || !known) w.bound_cuts = sat_add(w.bound_cuts, 1);
         if (opaque) p.many = true;
         else if (!known) {
