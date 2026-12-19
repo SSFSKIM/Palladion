@@ -12,13 +12,12 @@ import warnings
 import numpy as np
 import pytest
 
-from palladion import RIGHT, UP, Add, AnimationGroup, Circle, Dot, FadeIn, FadeOut, Sequential, Square, Wait
+from palladion import RIGHT, UP, Add, AnimationGroup, Circle, Dot, FadeIn, FadeOut, Parallel, Sequential, Square, Wait
 from palladion.animation.updaters import UpdaterRefused
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
+from palladion.rate import linear
 from palladion.timeline import Scene
-from palladion.timeline.clock_fallback import CODE as FALLBACK
-from palladion.timeline.clock_fallback import FrameClockWarning
 from palladion.timeline.scene import SCRIPT_DROPPED, ScriptDroppedWarning
 from palladion.tex.tests.conftest import fake  # noqa: F401 (fixture)
 
@@ -55,8 +54,85 @@ def test_plays_and_waits_are_the_roots_children_in_script_order(pld_ir):
     root = s.timeline
     assert isinstance(root, Sequential) and len(root.items) == 3 and root.items[0] is first
     assert isinstance(root.items[1], Wait)
-    assert s.frame_clock == "manim"  # a scene that plays, with no clock given
+    assert s.frame_clock == "exact"
     _built(pld_ir, s)
+
+
+@pytest.mark.parametrize("form", ["play", "tree"])
+@pytest.mark.parametrize("tail", ["none", "narration", "elastic"])
+def test_fixed_motion_does_not_depend_on_authoring_form_or_tail(pld_ir, tmp_path, form, tail):
+    """23/30 s and 4.1 s at 30 fps: the historical frame loop took 24 and 122
+    frames respectively. Check each cut; the total alone could hide both errors."""
+    from .test_timeline import _opacity, by_label, narrated, square
+
+    if tail == "narration":
+        s, n, _ = narrated(tmp_path)
+    else:
+        s = Scene(fps=30)
+    fade = FadeIn(square("a"), key="fade", run_time=23 / 30, rate_func=linear)
+    if form == "play":
+        s.play(fade)
+        s.wait(4.1)
+        if tail == "narration":
+            s.play(n)
+        elif tail == "elastic":
+            s.wait((1, None))
+    else:
+        rest = [n] if tail == "narration" else [Wait((1, None))] if tail == "elastic" else []
+        s.timeline = Sequential(fade, Wait(4.1), *rest)
+
+    _built(pld_ir, s)
+    spans = by_label(pld_ir.spans())
+    assert spans["fade"] == (0, 23)
+    assert spans["Wait"] == (23, 146)
+    assert _opacity(pld_ir, 22) == pytest.approx(22 / 23)
+    assert _opacity(pld_ir, 23) == 1
+
+
+@pytest.mark.parametrize("form", ["play", "tree"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(("word", "start"), [("curve", 15), ("graph", 37)])
+def test_only_the_action_using_a_cue_moves(pld_ir, tmp_path, form, reverse, word, start):
+    from .test_timeline import by_label, narrated, square
+
+    s, n, _ = narrated(tmp_path)
+    fixed = FadeIn(square("a"), run_time=23 / 30, key="fixed")
+    cued = FadeIn(square("b").shift(2 * RIGHT), run_time=1, key="cued").at(n.cue(word))
+    args = (cued, fixed, n) if reverse else (n, fixed, cued)
+    if form == "play":
+        s.play(*args)
+    else:
+        s.timeline = Sequential(Parallel(*args))
+    _built(pld_ir, s)
+    spans = by_label(pld_ir.spans())
+    assert spans["fixed"] == (0, 23)
+    assert spans["cued"] == (start, start + 30)
+    assert len(pld_ir.entities(start - 1)) == 1
+    assert len(pld_ir.entities(start + 1)) == 2
+
+
+def test_an_instant_edit_settles_before_the_next_play_at_the_solved_cut(pld_ir, tmp_path):
+    """A plain read of a known pose must agree with the next clip's actual start.
+    The historical frame loop applied the instant shift a frame later."""
+    from palladion.animation.tests.golden import Evaluated
+
+    s = Scene(fps=30)
+    x = Square(key="x")
+    s.add(x)
+    s.play(x.animate.shift(RIGHT), run_time=23 / 30, rate_func=linear)
+    s.play(x.animate.shift(UP), run_time=0)
+    pose = x.get_center()
+    s.play(x.animate.shift(RIGHT), run_time=1, rate_func=linear)
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+
+    def center(frame):
+        points = ev.points("x", frame)
+        return (points.max(axis=0) + points.min(axis=0)) / 2
+
+    np.testing.assert_allclose(pose, [1, 1, 0])
+    np.testing.assert_allclose(center(22), [22 / 23, 0, 0])
+    np.testing.assert_allclose(center(23), pose)
+    np.testing.assert_allclose(center(24), [1 + 1 / 30, 1, 0])
 
 
 def test_a_plain_read_after_a_play_answers_where_the_plays_leave_it():
@@ -127,7 +203,7 @@ def test_a_base_edit_after_a_play_names_its_zero_length_play_which_builds(pld_ir
 
 
 def test_a_read_of_what_an_updater_moves_is_named_and_its_remedy_builds(pld_ir):
-    s = Scene(fps=10, frame_clock="exact")
+    s = Scene(fps=10)
     sq, d, other = Square(), Dot(), Circle()
     d.add_updater(lambda m, dt: m.shift(RIGHT * dt))
     s.add(sq, d)
@@ -160,64 +236,20 @@ def _held(*, frozen=None, **clock):
     return s
 
 
-def _exact_wire(s) -> bytes:
+def test_the_default_builds_an_updater_without_trying_the_historical_clock(pld_ir):
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", FrameClockWarning)
-        return s.to_wire()
-
-
-def test_a_scene_manims_clock_refuses_with_no_clock_given_builds_on_the_exact_clock_named(pld_ir):
-    s = _held()
-    with pytest.warns(FrameClockWarning) as caught:
-        _built(pld_ir, s)
-    w = caught[0]
-    assert s.frame_clock == "exact" and str(w.message).startswith(f"{FALLBACK}: ")
-    assert "Scene(frame_clock=\"exact\")" in str(w.message) and w.filename == __file__
-    given = _held(frame_clock="exact")  # the warning's remedy: the same frames, no warning
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", FrameClockWarning)
-        _built(pld_ir, given)
-    assert _exact_wire(_held()) == _exact_wire(_held(frame_clock="exact"))  # bit-equal frames
-    with pytest.raises(UpdaterRefused, match="frame_clock='manim'"):
-        _held(frame_clock="manim").to_wire()  # a clock the author chose is never changed
-
-
-def test_a_frozen_wait_keeps_the_manim_clock_refusal_whose_remedy_builds(pld_ir):
-    with pytest.raises(UpdaterRefused, match="drop frozen_frame"):
-        _held(frozen=False).to_wire()
-    with pytest.warns(FrameClockWarning):
+        warnings.simplefilter("error")
         _built(pld_ir, _held())
-    assert _exact_wire(_held()) == _exact_wire(_held(frame_clock="exact"))  # the remedy's frames: the exact clock's
+    assert _held().to_wire() == _held(frame_clock="exact").to_wire()
+    with pytest.raises(UpdaterRefused, match="frame_clock='manim'"):
+        _held(frame_clock="manim").to_wire()
 
 
-def test_a_scene_that_plays_with_no_updater_stays_on_manims_clock():
-    s = Scene(fps=10)
-    s.play(FadeIn(Square()))
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", FrameClockWarning)
-        s.to_wire()
-    assert s.frame_clock == "manim"
-
-
-@pytest.mark.parametrize("what", ["narration", "elastic"])
-def test_a_scene_that_plays_what_the_solve_places_builds_on_the_exact_clock_unwarned(pld_ir, tmp_path, what):
-    """A narration, an elastic length, `.at` and `.until` are the solve's, with no count of
-    Manim's frames to match: with no clock given, the scene that plays one builds on the
-    exact clock, and nothing is said."""
-    from .test_timeline import narrated
-
-    if what == "narration":
-        s, n, _ = narrated(tmp_path)
-        s.play(FadeIn(Square()))
-        s.play(n)
-    else:
-        s = Scene(fps=10)
-        s.play(FadeIn(Square()))
-        s.wait((1, None))
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", FrameClockWarning)
-        _built(pld_ir, s)
-    assert s.frame_clock == "exact"
+@pytest.mark.parametrize("frozen", [False, True])
+def test_a_frozen_wait_is_not_an_implicit_clock_switch(pld_ir, frozen):
+    with pytest.raises(ValueError, match="drop frozen_frame"):
+        _held(frozen=frozen).to_wire()
+    _built(pld_ir, _held())
 
 
 def _nested(**clock):
@@ -228,35 +260,12 @@ def _nested(**clock):
     return s
 
 
-def test_a_play_manims_clock_cannot_place_builds_on_the_exact_clock_where_none_was_given(pld_ir):
-    """A group nested in a group is a valid Manim play this build does not yet place on
-    Manim's clock, whose one remedy is the exact clock: with no clock given, the scene builds
-    there, and the warning names the nesting; with Manim's clock given, it is refused, and
-    its remedy (dropping the clock) builds."""
-    s = _nested()
-    with pytest.warns(FrameClockWarning) as caught:
-        _built(pld_ir, s)
-    assert s.frame_clock == "exact" and "holds the AnimationGroup at" in str(caught[0].message)
-    assert "those frames add up across plays, so a later play can start several frames from where Manim's starts" \
-        in str(caught[0].message)
-    with pytest.raises(NotImplementedError, match='drop frame_clock="manim"') as e:
+def test_nested_groups_build_without_retry_and_an_explicit_clock_is_not_changed(pld_ir):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _built(pld_ir, _nested())
+    with pytest.raises(NotImplementedError, match='drop frame_clock="manim"'):
         _nested(frame_clock="manim").to_wire()
-    assert e.value.clock_only
-    with pytest.warns(FrameClockWarning):
-        _built(pld_ir, _nested())
-
-
-def test_a_frozen_wait_beside_a_play_manims_clock_cannot_place_is_named_and_dropping_it_builds(pld_ir):
-    s = _nested()
-    s.wait(0.5, frozen_frame=True)
-    with pytest.raises(NotImplementedError) as e:
-        s.to_wire()
-    said = str(e.value)
-    assert "the exact clock, which does not take the Wait at test_play_form.py:" in said, said
-    assert "frozen_frame=... is read by Manim's clock alone." in said and "and the scene builds" not in said
-    assert s.frame_clock == "manim"
-    with pytest.warns(FrameClockWarning):
-        _built(pld_ir, _nested())
 
 
 # -- the script state answers its own scene's reads, and the package's reads for the author's call
@@ -336,195 +345,18 @@ def test_a_scene_made_while_another_that_played_is_not_handed_over_is_named_once
     assert not [w for w in got if issubclass(w.category, ScriptDroppedWarning)]
 
 
-# -- the fallback is generic: a play-form scene never builds less than on the exact clock ----
-def _played(**clock):
-    s = Scene(fps=10, **clock)
-    a, b = Square(), Circle()
-    s.play(FadeIn(a), FadeIn(b))
-    s.wait(0.5)
-    return s
-
-
-def _refusing(monkeypatch, make):
-    """Every compile on Manim's clock raises `make()`: a stand-in for any site of Manim's clock."""
-    from palladion.timeline.compile import Compiler
-
-    compile_ = Compiler.compile
-
-    def on_manims(self, *args, **kwargs):
-        if self.s.frame_clock == "manim":
-            raise make()
-        return compile_(self, *args, **kwargs)
-
-    monkeypatch.setattr(Compiler, "compile", on_manims)
-
-
-def test_any_refusal_on_manims_clock_falls_back_to_what_the_exact_clock_builds_byte_for_byte(monkeypatch):
-    """An unmarked NotImplementedError (a lowering's refusal) and a diagnostic: with no clock
-    given, the play form builds what `frame_clock="exact"` builds, the same bytes, named."""
-    want = _played(frame_clock="exact").to_wire()
-    for make in (lambda: NotImplementedError("a lowering Manim's clock lacks"),
-                 lambda: DiagnosticError("MANIM_IDIOM", "a shape Manim's clock refuses")):
-        with monkeypatch.context() as m:
-            _refusing(m, make)
-            s = _played()
-            with pytest.warns(FrameClockWarning) as caught:
-                got = s.to_wire()
-        assert got == want and s.frame_clock == "exact"
-        assert "Manim's clock lacks" in str(caught[0].message) or "Manim's clock refuses" in str(caught[0].message)
-
-
-def test_a_fault_on_manims_clock_surfaces_and_is_not_rebuilt(monkeypatch):
-    """A bare TypeError may be a fault of the path on Manim's clock: it is raised, never
-    rebuilt on the exact clock under a warning that blames the clock."""
-    _refusing(monkeypatch, lambda: TypeError("a fault"))
-    s = _played()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", FrameClockWarning)
-        with pytest.raises(TypeError, match="a fault"):
-            s.to_wire()
-    assert s.frame_clock == "manim"
-
-
-def test_a_warning_then_a_fault_on_manims_clock_surfaces_the_fault_and_its_warning_once(monkeypatch):
-    """A warning the try on Manim's clock gives before a bare fault is given again once, and
-    the fault surfaces (giving it again inside the recording walked a list it grew)."""
-    from palladion.timeline.compile import Compiler
-
-    compile_ = Compiler.compile
-
-    def on_manims(self, *args, **kwargs):
-        if self.s.frame_clock == "manim":
-            warnings.warn("said before the fault", UserWarning)
-            raise TypeError("a fault")
-        return compile_(self, *args, **kwargs)
-
-    monkeypatch.setattr(Compiler, "compile", on_manims)
-    s = _played()
-    with warnings.catch_warnings(record=True) as got:
-        warnings.simplefilter("always")
-        with pytest.raises(TypeError, match="a fault"):
-            s.to_wire()
-    assert [str(w.message) for w in got if issubclass(w.category, UserWarning)
-            and not issubclass(w.category, FrameClockWarning)].count("said before the fault") == 1
-    assert s.frame_clock == "manim"
-
-
-@pytest.mark.parametrize("builtin", [TypeError, ValueError])
-def test_a_named_refusal_with_a_builtin_second_base_falls_back_where_the_bare_builtin_surfaces(monkeypatch, builtin):
-    """A diagnostic class that keeps TypeError or ValueError as its second base, for older
-    `except`s (B3's SuccessionClockRefused, NeverOnScreen), is the SDK's refusal: it falls
-    back; the bare builtin, a possible fault, still surfaces."""
-    Named = type("Named", (DiagnosticError, builtin), {})
-    want = _played(frame_clock="exact").to_wire()
-    with monkeypatch.context() as m:
-        _refusing(m, lambda: Named("MANIM_IDIOM", "a shape Manim's clock refuses"))
-        s = _played()
-        with pytest.warns(FrameClockWarning):
-            got = s.to_wire()
-    assert got == want and s.frame_clock == "exact"
-    with monkeypatch.context() as m:
-        _refusing(m, lambda: builtin("a fault"))
-        s = _played()
-        with pytest.raises(builtin, match="a fault"):
-            s.to_wire()
-    assert s.frame_clock == "manim"
-
-
-def test_two_writers_of_one_object_in_a_play_fall_back_and_the_exact_clock_names_the_composition():
-    """AD18 (the owner's choice A): where the play form chose Manim's clock, its PLAY_COWRITE
-    refusal falls back like any other; the exact build composes the two per property, the
-    same bytes as `frame_clock="exact"`, and names that difference itself
-    (PLAY_COWRITE_COMPOSED) beside FRAME_CLOCK_FALLBACK, which names Manim's refusal."""
+def test_two_writers_of_one_object_in_a_play_name_only_the_actual_composition():
     from palladion import Write
 
-    def scene(**clock):
-        s = Scene(fps=10, **clock)
-        z = Dot([2, 2, 0], key="z")
-        s.add(z)
-        s.play(Write(z, run_time=1), FadeIn(z, run_time=1))
-        s.wait(1)
-        return s
-
-    with warnings.catch_warnings(record=True):
-        warnings.simplefilter("always")
-        want = scene(frame_clock="exact").to_wire()
-    s = scene()
+    s = Scene(fps=10)
+    z = Dot([2, 2, 0], key="z")
+    s.add(z)
+    s.play(Write(z, run_time=1), FadeIn(z, run_time=1))
+    s.wait(1)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        got = s.to_wire()
-    assert got == want and s.frame_clock == "exact"
-    codes = [getattr(w.message, "code", None) for w in caught]
-    assert "PLAY_COWRITE_COMPOSED" in codes and FALLBACK in codes, codes
-    fell = next(str(w.message) for w in caught if getattr(w.message, "code", None) == FALLBACK)
-    assert "PLAY_COWRITE" in fell and "To show both animations" not in fell and " Fix: " not in fell, fell
-
-
-def _with_facts(e, facts: str):
-    e.facts = facts
-    return e
-
-
-_REMEDY_FORMS = {
-    "a diagnostic's fix": lambda: DiagnosticError("MANIM_IDIOM", "the facts of it."),
-    "separate plays": lambda: NotImplementedError("the facts of it. To show both animations, put them in separate "
-                                                  "plays, one after the other in a root Sequential."),
-    "a kept fade": lambda: NotImplementedError("the facts of it. Manim shows the fade without the scale. Keep FadeOut "
-                                               "alone at the play's run time."),
-    "a length taken": lambda: NotImplementedError("the facts of it. Taking the remedy changes X's length, so its "
-                                                  "frames move. Give `X` its play's run time, `run_time=1.0`."),
-    "the guard's own": lambda: _with_facts(NotImplementedError("the facts of it. Append `Wait(0.5)` to the "
-                                                               "Succession, so that it ends with its play."),
-                                           "the facts of it."),
-}
-
-
-@pytest.mark.parametrize("form", sorted(_REMEDY_FORMS))
-def test_the_fallback_states_a_refusals_facts_and_none_of_its_remedies_for_manims_clock(monkeypatch, form):
-    """A refusal on Manim's clock carries a remedy for that clock, which the scene no longer
-    builds on: the warning (where the exact clock builds) and the note (where it refuses too)
-    state the refusal's facts alone."""
-    from palladion.timeline.compile import Compiler
-
-    gone = ("Fix:", "To show both", "Keep FadeOut", "Taking the remedy", "Give `", "Append `Wait")
-    with monkeypatch.context() as m:
-        _refusing(m, _REMEDY_FORMS[form])
-        s = _played()
-        with pytest.warns(FrameClockWarning) as caught:
-            s.to_wire()
-    said = str(next(w.message for w in caught if issubclass(w.category, FrameClockWarning)))
-    assert "the facts of it" in said and not any(g in said for g in gone), said
-
-    make = _REMEDY_FORMS[form]
-
-    def everywhere(self, *args, **kwargs):
-        raise make() if self.s.frame_clock == "manim" else NotImplementedError("refused on exact")
-
-    monkeypatch.setattr(Compiler, "compile", everywhere)
-    with pytest.raises(NotImplementedError, match="refused on exact") as e:
-        _played().to_wire()
-    [note] = [n for n in e.value.__notes__ if "on Manim's frame clock it was refused first" in n]
-    assert "the facts of it" in note and not any(g in note for g in gone), note
-
-
-def test_the_scene_lists_named_refusals_fall_back_to_what_the_exact_clock_builds(monkeypatch):
-    """`OrderRefused` and `OwnerRefused` are the SDK's refusals (ValueErrors the owners' table
-    raises before the clock is checked): on Manim's clock they fall back, the same bytes as
-    `frame_clock="exact"`, named."""
-    from palladion.timeline.owners import OwnerRefused
-    from palladion.timeline.scenelist import OrderRefused
-
-    want = _played(frame_clock="exact").to_wire()
-    for make in (lambda: OrderRefused("an order Manim's clock refuses"),
-                 lambda: OwnerRefused("an owner's later use Manim's clock refuses", item=None, site=None, owner=None,
-                                      members=())):
-        with monkeypatch.context() as m:
-            _refusing(m, make)
-            s = _played()
-            with pytest.warns(FrameClockWarning) as caught:
-                got = s.to_wire()
-        assert got == want and s.frame_clock == "exact"
-        assert "Manim's clock refuses" in str(caught[0].message)
+        s.to_wire()
+    assert [w.message.code for w in caught] == ["PLAY_COWRITE_COMPOSED"]
 
 
 def _owners_pair(**clock):
@@ -542,11 +374,7 @@ def _owners_pair(**clock):
 
 
 @pytest.mark.parametrize("route", ["solved", "windows"])
-def test_a_scene_list_refusal_on_manims_clock_is_tried_on_the_exact_clock(route, request):
-    """The owners' table refuses this pair on Manim's clock (OrderRefused, before the clock is
-    checked); with no clock given it is tried on the exact clock, which refuses it too (its
-    solved route by the owner's later use, its windows route by the order): the exact clock's
-    refusal is raised, as `frame_clock="exact"` raises it, noting Manim's."""
+def test_a_scene_list_refusal_is_the_native_refusal_without_a_second_attempt(route, request):
     from palladion.timeline.owners import OwnerRefused
     from palladion.timeline.scenelist import OrderRefused
 
@@ -556,23 +384,7 @@ def test_a_scene_list_refusal_on_manims_clock_is_tried_on_the_exact_clock(route,
         _owners_pair(frame_clock="exact").to_wire()
     with pytest.raises(type(want.value)) as got:
         _owners_pair().to_wire()
-    notes = getattr(got.value, "__notes__", ())
-    assert any("on Manim's frame clock it was refused first (The model cannot establish the order" in n
-               for n in notes), notes
-
-
-def test_a_refusal_on_both_clocks_is_the_exact_ones_noting_manims(monkeypatch):
-    from palladion.timeline.compile import Compiler
-
-    def refusing(self, *args, **kwargs):
-        raise NotImplementedError(f"refused on {self.s.frame_clock}")
-
-    monkeypatch.setattr(Compiler, "compile", refusing)
-    s = _played()
-    with pytest.raises(NotImplementedError, match="refused on exact") as e:
-        s.to_wire()
-    assert any("on Manim's frame clock it was refused first (refused on manim)" in n for n in e.value.__notes__)
-    assert s.frame_clock == "manim"
+    assert getattr(got.value, "__notes__", ()) == getattr(want.value, "__notes__", ())
 
 
 _POINT_READS = {
@@ -646,19 +458,17 @@ def test_a_play_of_another_made_scene_names_the_dropped_script_at_that_play():
     assert np.allclose(a.get_center(), (0.0, 0.0, 0.0))  # the first scene's state answers nothing now
 
 
-def test_a_frozen_wait_in_a_scene_the_play_form_puts_on_the_exact_clock_names_the_rule_not_a_clock():
-    """A scene that plays an elastic wait is on the exact clock (no clock given), which does
-    not take a frozen wait; Manim's clock, which would, refuses the elastic one: the refusal
-    states the rule and offers no clock."""
-    s = Scene(fps=10)
-    s.play(FadeIn(Square()))
-    s.wait((1, None))
-    s.wait(0.5, frozen_frame=True)
-    with pytest.raises(ValueError) as e:
-        s.to_wire()
-    said = str(e.value)
-    assert "plays on the exact clock because it holds what only that clock places" in said, said
-    assert "A scene holds a frozen wait or those, not both." in said and "Set `Scene(" not in said
+def test_a_frozen_wait_with_an_elastic_one_names_the_same_remedy(pld_ir):
+    def scene(**kw):
+        s = Scene(fps=10)
+        s.play(FadeIn(Square()))
+        s.wait((1, None))
+        s.wait(0.5, **kw)
+        return s
+
+    with pytest.raises(ValueError, match="drop frozen_frame"):
+        scene(frozen_frame=True).to_wire()
+    _built(pld_ir, scene())
 
 
 def test_a_clear_after_a_play_states_the_rule_over_what_is_on_screen_there_and_following_it_builds(pld_ir):

@@ -71,17 +71,16 @@ def test_frozen_frame_beside_other_animations_has_no_effect_under_the_option(fro
 
 @pytest.mark.parametrize("frozen", [True, False])
 def test_frozen_frame_under_the_default_clock_is_refused_and_the_remedy_builds(frozen) -> None:
-    """B8: never accepted and ignored. The remedy as worded: the option set, the same timeline."""
+    """Never accept a historical wait option and ignore it on the native timeline."""
     def scene(**kw):
-        s = TL.Scene(fps=30, **kw)
-        s.timeline = TL.Sequential(P.FadeIn(P.Square()), TL.Wait(1, frozen_frame=frozen))
+        s = TL.Scene(fps=30)
+        s.timeline = TL.Sequential(P.FadeIn(P.Square()), TL.Wait(1, **kw))
         return s
 
     with pytest.raises(ValueError, match=r"^Wait\(frozen_frame=" + str(frozen) + r"\) at .*test_frame_clock\.py:\d+: "
-                       + re.escape("`Wait(frozen_frame=...)` takes effect only under Manim's frame clock; this scene "
-                                   "uses the default clock. Set `Scene(frame_clock=\"manim\")`.") + "$"):
-        scene().to_wire()
-    scene(frame_clock="manim").to_wire()
+                       + ".*drop frozen_frame"):
+        scene(frozen_frame=frozen).to_wire()
+    scene().to_wire()
 
 
 # -- B2's counts and B3's declaration pass -------------------------------------------------

@@ -219,11 +219,6 @@ severity = "error"
 summary = "The scene's lists (add, remove, ...) were edited after a play: they are where the plays start from, so the edit would take effect from the first frame, where Manim's takes effect at that line."
 fix = "Write the zero-length play that does it at that line (s.play(Add(x)) for add, s.play(FadeOut(x, run_time=0)) for remove), or make the edit before the first play."
 
-[FRAME_CLOCK_FALLBACK]
-severity = "warning"
-summary = "A scene that plays (s.play, s.wait) and gives no frame_clock builds on Manim's frame clock, where this build cannot yet place something it holds (a group nested in a group, a composite outside the admitted ones, three groups in one play, an updater), whose one remedy is the exact clock: it builds on the exact clock instead, which does not round each play to Manim's whole frames: a play can take a frame more or fewer than Manim's, and those frames add up across plays, so a later play can start several frames from where Manim's starts; within a play motion can lead or trail Manim by up to a frame, and updaters step by the scene's true time."
-fix = "Give Scene(frame_clock=\"exact\") to choose the exact clock and drop the warning; the message names what Manim's clock could not place."
-
 [BASE_EDIT_AFTER_ITEM]
 severity = "warning"
 summary = "A base edit (a value, a style, a place, members, or a write on the node) of an object was made after an animation of it, and the timeline plays that animation: every animation plays from the base, so the edit shows from the first frame, before that animation. Where it was meant at that point of the timeline, as an edit between two of Manim's plays is, the frame is not the one meant. The scene builds; the warning names the edit."
@@ -236,7 +231,7 @@ fix = "Build one scene per script, or hand the first scene over (first.to_wire()
 
 [PLAY_COWRITE]
 severity = "error"
-summary = "Two animations write one object in the same play under Manim's frame clock (Scene(frame_clock=\"manim\")). On Manim's frame clock this build cannot draw both writers in release order: a later transform can overwrite an earlier change from its own starting copy. The refusal names an alternative where one is proved to keep Manim's frames. A scene that gives no frame_clock builds on the exact clock instead (FRAME_CLOCK_FALLBACK, PLAY_COWRITE_COMPOSED)."
+summary = "Two animations write one object in the same play under Manim's frame clock (Scene(frame_clock=\"manim\")). On Manim's frame clock this build cannot draw both writers in release order: a later transform can overwrite an earlier change from its own starting copy. The refusal names an alternative where one is proved to keep Manim's frames."
 fix = "To show both animations, put them in separate plays, one after the other in a root Sequential. This changes the frames. Or build on the default clock, where each keeps its own change (PLAY_COWRITE_COMPOSED); the message names a rewrite where one is proved."
 
 [PLAY_COWRITE_COMPOSED]
