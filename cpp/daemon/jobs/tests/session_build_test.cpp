@@ -808,10 +808,11 @@ TEST(Session, InjectedSourceThroughTheSession) {
       EXPECT_EQ(builder.got, want[id]) << error;
     }
   }
-  // Full .pldn, no queries, built independently at 872d3d50a. The
-  // cross-query comparison above alone would miss an across-the-board drift.
+  // Full .pldn, no queries, built independently at 41505e14a (main after the thirty-fourth
+  // landing, without M2). The cross-query comparison above alone would miss an
+  // across-the-board drift.
   if (variant.empty())
-    EXPECT_EQ(ir::blake3(golden).hex(), "ac9f227b1fbeb1245a96c980bc0e24c54c2b08b9725cab77e7362af0c70d30d7");
+    EXPECT_EQ(ir::blake3(golden).hex(), "da039bc54e4d4ebeb1be716758caa98e7216770b965969494d8dca5bd24d7cf4");
   std::string why;
   ASSERT_TRUE(ir::write_file_atomic(package, golden, why)) << why;
 }
