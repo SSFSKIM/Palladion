@@ -170,6 +170,8 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
             from .view import emit
 
             emit(scene, compiler)
+            if "lens" in compiler.__dict__ and not compiler._manim_clock():
+                compiler.lens.bind_live_boxes()
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read
@@ -3429,16 +3431,23 @@ class Compiler(PresenceMixin):
             return False
 
         def box(t) -> bool:
+            # A prebound role can move while its original node stands still.
+            # Include the published drawings before deciding to omit a hold.
+            if "lens" in self.__dict__ and not self._manim_clock():
+                return any(drawing(n, t.frame) for n in self.lens.box_drawings(t))
+            return drawing(t.node, t.frame)
+
+        def drawing(node, frame) -> bool:
             curve = False
-            for m in _subtree(t.node):
+            for m in _subtree(node):
                 if any(value(m, k) for k in _GEOMETRY_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):
                     return True
-                if geometry(m) or world(m, t.frame):
+                if geometry(m) or world(m, frame):
                     return True
                 if has(m, "geometry") and any(c.kind == "warp" for c in m.clips("geometry")) and world(m, None):
                     return True
                 curve = curve or isinstance(m, N.ParametricCurve)
-            m = t.frame if curve else None
+            m = frame if curve else None
             while m is not None:
                 if any(value(m, k) for k in _LINEAR_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):
                     return True
@@ -3574,15 +3583,16 @@ class Compiler(PresenceMixin):
 
     def _assign_during(self) -> None:
         """Each animation's own interval (`Animation.during`), before any is asked anything."""
+        # A compile result, not an edit to a played animation's parameters.
         for it in self.items:
             if isinstance(it, Animation):
-                it.during = None
+                vars(it)["during"] = None
         for a, iv in self.leaves:
-            a.during = iv
+            vars(a)["during"] = iv
         for *_, a, iv in self.remapped:
-            a.during = iv
+            vars(a)["during"] = iv
         for a, iv in self.member_clips:
-            a.during = iv
+            vars(a)["during"] = iv
 
     def _clip_written(self, node: Node, prop: str, by: tuple, end, begin=_current) -> None:
         """Records a clip written on `node.prop` for `held`: the leaf it is written over,

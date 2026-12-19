@@ -81,6 +81,9 @@ def set_theme(theme: Theme) -> Theme:
     """Makes `theme` the one placement, new paths and collections, and new scenes read;
     returns the previous one. Objects already built keep what they took."""
     global _current
+    from palladion.mobject.stepping import guard_score
+
+    guard_score("set_theme")
     if not isinstance(theme, Theme):
         raise TypeError(f"set_theme takes a Theme, not {type(theme).__name__}")
     previous, _current = _current, theme
