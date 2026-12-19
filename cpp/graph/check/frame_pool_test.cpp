@@ -89,5 +89,26 @@ TEST(FramePool, EveryDeviceOfTheHelperHasThePinnedPoolAndSaysSo) {
     }
 }
 
+// PLD_GRAPH_OPEN pins whatever options it is given, empty ones included, and keeps an arm's own frame budget: on the
+// trace executor, through testkit's own open.
+TEST(FramePool, AGraphOpenPinsWhateverItIsGiven) {
+  ASSERT_EQ(::unsetenv(kFramePoolEnv), 0);
+  ASSERT_EQ(::setenv("PALLADION_GPU_EXECUTOR", "trace-vulkan", 1), 0);
+  {
+    PLD_GRAPH_OPEN(d, {});
+    EXPECT_EQ(d->frameBudget().limit(), kGraphCheckFramePool);
+    EXPECT_EQ(d->options().budgets.frame, kGraphCheckFramePool);
+    EXPECT_EQ(lineOf(*d), "[graph-check] frame pool 3221225472 bytes: pinned (kGraphCheckFramePool)\n");
+  }
+  {
+    gpu::DeviceOptions own;
+    own.budgets.frame = 64 * MiB;
+    PLD_GRAPH_OPEN(d, own);
+    EXPECT_EQ(d->frameBudget().limit(), 64 * MiB);
+    EXPECT_EQ(lineOf(*d), "[graph-check] frame pool 67108864 bytes: the arm's own\n");
+  }
+  ASSERT_EQ(::unsetenv("PALLADION_GPU_EXECUTOR"), 0);
+}
+
 }  // namespace
 }  // namespace palladion::graph::check

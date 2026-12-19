@@ -1,49 +1,67 @@
 #!/usr/bin/env bash
 # Every device graph-check and graph-cost open has the pinned frame pool and prints its line (frame_pool.h): it opens
-# through graph_open.h (PLD_GRAPH_OPEN with graphCheckOptions(), or a testkit comparison given graphCheckOptions() and
-# a framePoolCase). This refuses, in the sources under cpp/graph/check, any other device open: testkit::open,
-# PLD_GPU_OPEN, testkit::options(), a testkit comparison that opens its own devices (derivedEqualsOracle, poisonRuns,
-# hazardProof) without graphCheckOptions(), Device::create, TraceDevice::running and a raw MTLCreateSystemDefaultDevice.
-# The CPU unit tests' TraceDevice::create is not graph-check's and is not refused. A source scan, not a run: it sees
-# every arm on every host, the ones a CPU run cannot open included.
+# through graph_open.h, whose PLD_GRAPH_OPEN and pinned comparisons pin whatever options they are given. This refuses,
+# in every source of cpp/graph/check (recursively, and each source its CMakeLists.txt names outside it), any of the
+# tokens that reach a device another way, wherever they appear, call or not, comment or not: testkit::open,
+# testkit::options, PLD_GPU_OPEN, testkit's own comparisons (testkit::derivedEqualsOracle, ::poisonRuns,
+# ::hazardProof), Device::create (not TraceDevice::create: the CPU unit tests' trace devices are not graph-check's),
+# TraceDevice::running and MTLCreateSystemDefaultDevice; and a `using namespace` of testkit or an alias of it under
+# another name, which would hide them. graph_open.h is the one file that may name them. A source scan, not a run: it
+# sees every arm on every host, the ones a CPU run cannot open included.
 # Usage: check_opens.sh [directory of the sources] (default: this script's own).
 set -euo pipefail
 dir="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)}"
-# The named exceptions, `file|the line's text, trimmed`. Each must still match a line: a stale one is refused too.
+dir="${dir%/}"
+# The named exceptions, `path relative to the directory|the line's text, trimmed`. Each matches exactly one line.
 allow=(
-  # validated(): reads the validation the process asks for; opens nothing.
-  'graph_check.cpp|if (!testkit::options().validation)'
-  # The helper itself, and PLD_GRAPH_OPEN's own PLD_GPU_OPEN.
-  'graph_open.h|inline gpu::DeviceOptions graphCheckOptions() { return pinFramePool(gpu::testkit::options(), graphCheckFramePool()); }'
-  'graph_open.h|PLD_GPU_OPEN(dev, opts);        \'
-  # frame_pool_test.cpp: the helper's own test compares it with what testkit asks for; opens nothing.
+  # The helper's own test compares it with what testkit asks for; it opens nothing.
   'frame_pool_test.cpp|const gpu::DeviceOptions base = gpu::testkit::options();'
-  # The raw Metal arms' own devices (no Palladion device, no pool; their tests validate the override instead).
+  # The raw Metal arms' own devices: no Palladion device, so no pool; their tests validate the override instead.
   'text_to_library.mm|id<MTLDevice> device = MTLCreateSystemDefaultDevice();'
   'library_from_data.mm|id<MTLDevice> device = MTLCreateSystemDefaultDevice();'
 )
-# Device::create, not TraceDevice::create: the CPU unit tests' trace devices are not graph-check's.
-opens='testkit::open\(|PLD_GPU_OPEN\(|testkit::options\(|(^|[^A-Za-z0-9_])Device::create\(|TraceDevice::running\(|MTLCreateSystemDefaultDevice\('
-bad=0 used=" "
+s='[[:space:]]*'
+tokens="testkit${s}::${s}(open|options|derivedEqualsOracle|poisonRuns|hazardProof)([^A-Za-z0-9_]|$)|PLD_GPU_OPEN([^A-Za-z0-9_]|$)"
+tokens+="|(^|[^A-Za-z0-9_])Device${s}::${s}create([^A-Za-z0-9_]|$)|TraceDevice${s}::${s}running([^A-Za-z0-9_]|$)"
+tokens+="|MTLCreateSystemDefaultDevice|using${s}namespace[^;]*testkit"
+tokens+="|namespace${s}([A-Za-z_][A-Za-z0-9_]*)${s}=[^;]*testkit"
+fail() { echo "check_opens: $*"; exit 1; }
+[ -d "$dir" ] || fail "no directory $dir"
+[ -f "$dir/CMakeLists.txt" ] || fail "no CMakeLists.txt in $dir"
+# The sources: every C, C++ and Objective-C++ file under the directory, and each one its CMakeLists.txt names outside
+# it (a path with ../); a named one that is missing fails the scan.
+inside="$(find "$dir" -type f \( -name '*.cpp' -o -name '*.cc' -o -name '*.h' -o -name '*.hpp' -o -name '*.mm' \
+  -o -name '*.inc' \) | LC_ALL=C sort)" || fail "the scan of $dir failed"
+outside="$({ grep -oE '(\.\./)+[A-Za-z0-9_./-]+\.(cpp|cc|h|hpp|mm|inc)' "$dir/CMakeLists.txt" || true; } | LC_ALL=C sort -u)"
+files=()
+while IFS= read -r f; do [ -n "$f" ] && files+=("${f#"$dir"/}"); done <<< "$inside"
 while IFS= read -r f; do
-  base="${f##*/}" n=0
-  while IFS= read -r line; do
+  [ -n "$f" ] || continue
+  [ -f "$dir/$f" ] || fail "CMakeLists.txt names $f, which does not exist"
+  files+=("$f")
+done <<< "$outside"
+[ "${#files[@]}" -gt 0 ] || fail "no source under $dir"
+count=()
+for i in "${!allow[@]}"; do count[$i]=0; done
+bad=0
+for f in "${files[@]}"; do
+  [ "$f" = graph_open.h ] && continue
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
+    [[ "$line" =~ $tokens ]] || continue
+    # `namespace testkit = palladion::gpu::testkit;` alone: the alias under its own name hides nothing.
+    [[ "$line" =~ ^${s}namespace${s}testkit${s}=${s}(::)?palladion${s}::${s}gpu${s}::${s}testkit${s}\;${s}$ ]] && continue
     t="$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<< "$line")"
-    case "$t" in //*|'*'*) continue ;; esac  # a comment line
-    hit=""
-    [[ "$t" =~ $opens ]] && hit=1
-    [[ "$t" =~ (derivedEqualsOracle|poisonRuns|hazardProof)\( && ! "$t" =~ graphCheckOptions\(\) ]] && hit=1
-    [ -n "$hit" ] || continue
-    ok=""
+    key="$f|$t" ok=""
     for i in "${!allow[@]}"; do
-      if [ "$base|$t" = "${allow[$i]}" ]; then ok=1; used+="$i "; fi
+      if [ "$key" = "${allow[$i]}" ]; then ok=1; count[$i]=$((count[i] + 1)); fi
     done
-    [ -n "$ok" ] || { echo "check_opens: $base:$n opens a device outside graph_open.h: $t"; bad=1; }
-  done < "$f"
-done < <(find "$dir" -maxdepth 1 -type f \( -name '*.cpp' -o -name '*.h' -o -name '*.mm' -o -name '*.inc' \) | LC_ALL=C sort)
-for i in "${!allow[@]}"; do
-  [[ "$used" == *" $i "* ]] || { echo "check_opens: an exception matches no line (stale): ${allow[$i]}"; bad=1; }
+    [ -n "$ok" ] || { echo "check_opens: $f:$n reaches a device outside graph_open.h: $t"; bad=1; }
+  done < "$dir/$f" || fail "could not read $f"
 done
-[ "$bad" = 0 ] && echo "check_opens: every device open under ${dir##*/} comes through graph_open.h (${#allow[@]} named exceptions)"
+for i in "${!allow[@]}"; do
+  [ "${count[$i]}" = 1 ] || { echo "check_opens: the exception matches ${count[$i]} lines, not exactly one: ${allow[$i]}"; bad=1; }
+done
+[ "$bad" = 0 ] && echo "check_opens: ${#files[@]} sources, every device opened through graph_open.h (${#allow[@]} named exceptions)"
 exit "$bad"
