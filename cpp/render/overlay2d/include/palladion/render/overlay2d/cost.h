@@ -57,6 +57,21 @@ inline constexpr char kSimpleDepthThreadCommands[] = "overlay2d.simple_depth_thr
 inline constexpr char kSimpleDepthThreadDataWords[] = "overlay2d.simple_depth_thread_data_words";
 inline constexpr char kComplexDepthThreadCommands[] = "overlay2d.complex_depth_thread_commands";
 inline constexpr char kComplexDepthThreadDataWords[] = "overlay2d.complex_depth_thread_data_words";
+/// The fragment work of the complex list's 4x4-complex sub-tiles (each pixel keeps up to KF = 6 fragments,
+/// tier0_resolve_common.slang's Fragments), bounded from the strips alone: a fragment's state exists only as the kernel
+/// runs, but its masks are in the strips. Per pixel of a complex sub-tile (tiles[3]'s bit), over its commands in order:
+/// - kComplexBoundBlends bounds the fragments blended (overFixed). A FILL or ALPHA command blends all KF (applyAll). A
+///   MASK command with a non-empty mask blends at most the fragments the masks so far cut the samples into: while the
+///   pixel has seen at most two distinct partial masks, all translucent, no fragment can overflow (at most 4 cells) and
+///   the fragments are the cells, so a mask already seen covers at most 2^(distinct - 1) of them and any other mask
+///   meets at most 2^distinct; after a third distinct partial mask, or an opaque partial one (which may merge into a
+///   fragment of its colour), at most KF.
+/// - kComplexBoundCuts counts the applications that can cut a fragment (split or overflow merge): every partial MASK
+///   application but a translucent one whose mask the pixel has already seen while it has seen at most two (a mask
+///   that is a union of the fragments cuts none).
+/// Every thread of a complex wide tile runs its commands, the frame's edge included, so the edge's pixels count.
+inline constexpr char kComplexBoundBlends[] = "overlay2d.complex_bound_blends";
+inline constexpr char kComplexBoundCuts[] = "overlay2d.complex_bound_cuts";
 
 /// One list's work, in the strip buffer's own counts: its tiles and groups, and its commands and data words in all and
 /// in its heaviest group; and its deepest thread's (kDepthThread*), with its heaviest tile's words.
@@ -67,6 +82,8 @@ struct ListWork {
   std::uint64_t worst_tile_commands = 0;                   // its heaviest tile's commands (a thread's loop)
   std::uint64_t worst_tile_data_words = 0;                 // its heaviest tile's data words
   std::uint64_t worst_thread_data_words = 0;               // the most words one thread reads
+  std::uint64_t bound_blends = 0, bound_cuts = 0;          // over the list (kComplexBoundBlends, kComplexBoundCuts)
+  std::uint64_t worst_bound_blends = 0, worst_bound_cuts = 0;  // in its heaviest group of each
   bool operator==(const ListWork&) const = default;
 };
 

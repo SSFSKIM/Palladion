@@ -53,7 +53,8 @@ inline std::vector<std::string> calibration_terms(Row r = Row::Fused) {
     case Row::Fused: return {"fixed", "unit", kCommands, kDataWords, kDepthThreadCommands, kDepthThreadDataWords};
     case Row::Simple: return {"fixed", "unit", kSimpleDataWords, kSimpleDepthThreadCommands, kSimpleDepthThreadDataWords};
     case Row::Complex:
-      return {"fixed", "unit", kComplexDataWords, kComplexDepthThreadCommands, kComplexDepthThreadDataWords};
+      return {"fixed",           "unit", kComplexDataWords, kComplexBoundBlends, kComplexBoundCuts, kComplexDepthThreadCommands,
+              kComplexDepthThreadDataWords};
   }
   return {};
 }

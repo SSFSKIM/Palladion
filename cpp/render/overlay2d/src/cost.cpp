@@ -1,6 +1,7 @@
 #include "palladion/render/overlay2d/cost.h"
 
 #include <algorithm>
+#include <bit>
 #include <limits>
 #include <string>
 
@@ -17,7 +18,67 @@ std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b) { return b && a > kMost 
 struct TileWork {
   std::uint64_t commands = 0, data_words = 0;
   std::uint64_t thread_words = 0;  // the most words one of its threads reads (its busiest column's)
+  std::uint64_t bound_blends = 0, bound_cuts = 0;  // its 4x4-complex sub-tiles' (kComplexBoundBlends, kComplexBoundCuts)
 };
+
+constexpr std::uint64_t kFragments = 6;  // KF, tier0_resolve_common.slang (tier0::kFragments, resolve.h)
+
+/// The columns c0..c1 (at most 63) of a wide tile, a bit each.
+std::uint64_t columns(std::uint32_t c0, std::uint32_t c1) {
+  return (c1 >= 63 ? ~0ull : (1ull << (c1 + 1)) - 1) & ~((1ull << c0) - 1);
+}
+
+/// cost.h's fragment bounds over one wide tile's 4x4-complex sub-tiles, command by command over each command's own
+/// columns of them, every pixel's masks read once.
+void fragment_bounds(const tier0::StripBuffer& s, std::uint32_t tile, TileWork& w) {
+  const std::uint32_t* tw = &s.tiles[std::size_t(tile) * tier0::kTileWords];
+  const std::uint32_t start = tw[0], count = tw[1], dbase = tw[2], complex4 = tw[3];
+  if (!complex4) return;
+  const int ww = std::clamp(s.wide_w, 1, 64);
+  std::uint64_t frag = 0;  // the complex sub-tiles' columns
+  for (int c = 0; c < ww; c += 4)
+    if ((complex4 >> (c / 4)) & 1u) frag |= columns(std::uint32_t(c), std::uint32_t(std::min(c + 3, ww - 1)));
+  struct Seen {
+    std::uint64_t d[2];
+    std::uint8_t n;
+    bool many;  // a third distinct partial mask, or an opaque partial one: any application may cut, KF may blend
+  };
+  Seen seen[64 * tier0::kTileRows];
+  for (Seen& p : seen) p.n = 0, p.many = false;
+  for (std::uint32_t k = 0; k < count; ++k) {
+    const std::uint32_t w0 = s.commands[2 * (std::size_t(start) + k)], off = s.commands[2 * (std::size_t(start) + k) + 1];
+    const std::uint32_t op = w0 & 15u, x0 = (w0 >> 4) & 63u, x1 = std::min((w0 >> 10) & 63u, std::uint32_t(ww - 1));
+    if (x1 < x0) continue;
+    const std::uint64_t cols = frag & columns(x0, x1);
+    if (!cols) continue;
+    if (op != tier0::kOpMask) {  // applyAll: every fragment
+      w.bound_blends = sat_add(w.bound_blends,
+                               sat_mul(std::uint64_t(std::popcount(cols)) * tier0::kTileRows, kFragments));
+      continue;
+    }
+    const bool opaque = (s.paints[w0 >> 16].flags & tier0::kPaintOpaque) != 0;
+    for (std::uint64_t c = cols; c; c &= c - 1) {
+      const std::uint32_t lx = std::uint32_t(std::countr_zero(c));
+      const std::uint32_t* m = &s.data[std::size_t(dbase) + off + (lx - x0) * tier0::kTileRows * 2];
+      for (std::uint32_t ly = 0; ly < std::uint32_t(tier0::kTileRows); ++ly) {
+        const std::uint64_t M = std::uint64_t(m[2 * ly]) | (std::uint64_t(m[2 * ly + 1]) << 32);
+        if (!M) continue;  // applyMask returns at once
+        Seen& p = seen[lx * tier0::kTileRows + ly];
+        const bool partial = M != ~0ull, known = (p.n > 0 && p.d[0] == M) || (p.n > 1 && p.d[1] == M);
+        w.bound_blends = sat_add(w.bound_blends, (opaque || p.many)  ? kFragments
+                                                 : partial && known ? std::uint64_t(1) << (p.n - 1)
+                                                                    : std::uint64_t(1) << p.n);
+        if (!partial) continue;
+        if (opaque || p.many || !known) w.bound_cuts = sat_add(w.bound_cuts, 1);
+        if (opaque) p.many = true;
+        else if (!known) {
+          if (p.n < 2) p.d[p.n++] = M;
+          else p.many = true;
+        }
+      }
+    }
+  }
+}
 
 /// A tile's work, in one pass over its commands: a covered thread reads 2 words for each MASK or ALPHA command over
 /// its column (cover(): the pixel's mask, or the column's coverage and point bits), so its busiest column's reads are
@@ -44,6 +105,7 @@ TileWork tile_work(const tier0::StripBuffer& s, std::uint32_t tile) {
     for (int c = 0; c < 64; ++c) most = std::max(most, over += edge[c]);
     w.thread_words = std::uint64_t(most) * 2;
   }
+  fragment_bounds(s, tile, w);
   return w;
 }
 
@@ -59,6 +121,8 @@ ListWork list_work(const tier0::StripBuffer& s, std::span<const std::uint32_t> l
       const TileWork w = tile_work(s, list[k]);
       group.commands = sat_add(group.commands, w.commands);
       group.data_words = sat_add(group.data_words, w.data_words);
+      group.bound_blends = sat_add(group.bound_blends, w.bound_blends);
+      group.bound_cuts = sat_add(group.bound_cuts, w.bound_cuts);
       l.worst_tile_commands = std::max(l.worst_tile_commands, w.commands);
       l.worst_tile_data_words = std::max(l.worst_tile_data_words, w.data_words);
       l.worst_thread_data_words = std::max(l.worst_thread_data_words, w.thread_words);
@@ -67,6 +131,10 @@ ListWork list_work(const tier0::StripBuffer& s, std::span<const std::uint32_t> l
     l.data_words = sat_add(l.data_words, group.data_words);
     l.worst_commands = std::max(l.worst_commands, group.commands);
     l.worst_data_words = std::max(l.worst_data_words, group.data_words);
+    l.bound_blends = sat_add(l.bound_blends, group.bound_blends);
+    l.bound_cuts = sat_add(l.bound_cuts, group.bound_cuts);
+    l.worst_bound_blends = std::max(l.worst_bound_blends, group.bound_blends);
+    l.worst_bound_cuts = std::max(l.worst_bound_cuts, group.bound_cuts);
   }
   return l;
 }
@@ -127,6 +195,8 @@ std::vector<graph::Count> counts(const Work& w) {
       {kSimpleDepthThreadDataWords, w.simple.worst_thread_data_words, w.simple.worst_thread_data_words, true},
       {kComplexDepthThreadCommands, w.complex.worst_tile_commands, w.complex.worst_tile_commands, true},
       {kComplexDepthThreadDataWords, w.complex.worst_thread_data_words, w.complex.worst_thread_data_words, true},
+      {kComplexBoundBlends, w.complex.bound_blends, w.complex.worst_bound_blends},
+      {kComplexBoundCuts, w.complex.bound_cuts, w.complex.worst_bound_cuts},
   };
 }
 
@@ -228,8 +298,18 @@ std::span<const CostRow> cost_rows() {
                        graph::Cost::Provenance::Provisional};
   };
   static const graph::Cost apple_simple = list_row(kSimpleDataWords, kSimpleDepthThreadCommands, kSimpleDepthThreadDataWords);
-  static const graph::Cost apple_complex =
-      list_row(kComplexDataWords, kComplexDepthThreadCommands, kComplexDepthThreadDataWords);
+  // The complex row also prices its fragment bounds (cost.h's kComplexBoundBlends, kComplexBoundCuts), so a Calibrated
+  // complex row that fits them has a provisional figure for each (a chunk outside its swept ranges is priced at the
+  // larger). PROVISIONAL: 1 ns a bound blend and 10 ns a bound cut, about 14 and 16 times what the offline refit of
+  // sitting 151105's complex points, rebuilt from its gate log (not a sealed artifact), fitted with its headroom
+  // (69.6 ps, 618 ps). Beside the data-word term they move a frame's charge little: a 4K W-math frame bounds about
+  // 81,000 blends and 6,300 cuts, 0.15 ms here, against its data words' 150 ms.
+  static const graph::Cost apple_complex = [&] {
+    graph::Cost c = list_row(kComplexDataWords, kComplexDepthThreadCommands, kComplexDepthThreadDataWords);
+    c.counts.insert(c.counts.begin() + 1, {{kComplexBoundBlends, graph::Cost::Fs::fs(1'000'000)},
+                                           {kComplexBoundCuts, graph::Cost::Fs::fs(10'000'000)}});
+    return c;
+  }();
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.
   static const CostRow rows[] = {{gpu::DeviceClass::AppleTile, apple, apple_simple, apple_complex},
                                  {gpu::DeviceClass::VulkanCore, std::nullopt, std::nullopt, std::nullopt}};

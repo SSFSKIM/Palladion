@@ -234,9 +234,17 @@ std::vector<graph::check::SweepPoint> plan_points(const std::string& run_id = "s
 // number of ns over every point's columns (data words come in fours), so the noise-free targets are exact; B, 6 us.
 //
 // A list row's truth is the same figures under its list's names, and no commands term (the ruling of 2026-12-16): its
-// commands column is carried (the with-commands comparison reads it) and priced nothing.
+// commands column is carried (the with-commands comparison reads it) and priced nothing. The complex row's fragment
+// bounds (cost.h) at 125 ps a bound blend and 250 ps a bound cut, and its group at 250 ns (the order of the offline
+// refit of sitting 151105's points, rebuilt from its log: 70 ps, 618 ps and 260 ns), so its group term, beside the
+// fragment work a complex group carries, stays determined under the perturbations below.
 std::vector<double> truth(Row row = Row::Fused) {
-  return row == Row::Fused ? std::vector<double>{5e6, 3e4, 5e3, 250, 6e5, 4e6} : std::vector<double>{5e6, 3e4, 250, 6e5, 4e6};
+  switch (row) {
+    case Row::Fused: return {5e6, 3e4, 5e3, 250, 6e5, 4e6};
+    case Row::Simple: return {5e6, 3e4, 250, 6e5, 4e6};
+    case Row::Complex: return {5e6, 2.5e5, 250, 125, 250, 6e5, 4e6};
+  }
+  return {};
 }
 /// The truth's figure a unit of a column, by name (0 for a column the row does not fit).
 double truth_of(Row row, const std::string& column) {
@@ -259,7 +267,9 @@ const std::map<std::string, double> kRecoveryFactor{{"fixed", 1.6},
                                                     {kSimpleDepthThreadDataWords, 1.25},
                                                     {kComplexDataWords, 1.25},
                                                     {kComplexDepthThreadCommands, 1.25},
-                                                    {kComplexDepthThreadDataWords, 1.25}};
+                                                    {kComplexDepthThreadDataWords, 1.25},
+                                                    {kComplexBoundBlends, 1.25},
+                                                    {kComplexBoundCuts, 1.25}};
 
 graph::check::SyntheticSitting sitting(Row row = Row::Fused) {
   graph::check::SyntheticSitting s;
