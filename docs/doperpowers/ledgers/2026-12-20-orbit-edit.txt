@@ -1,0 +1,7 @@
+e910ae4bffdc0293cb3b39617bf3eda4a80c9984
+load=0.31 available_KiB=64589008 disk_KiB=224593748 tmp_KiB=224593748
+load=0.31 available_KiB=64589008 disk_KiB=224593720 tmp_KiB=224593720
+load=0.36 available_KiB=64423336 disk_KiB=224593632 tmp_KiB=224593632
+accepted 30022994 revised 30075804 rawPatch 1167491 peak 146472 keepB 40341600 reopenedLanes 122390 lostLanes 3824 newLinks 55913 changedEnds 715274 openingDrawChanges 394
+outsideChecked 16216064 patchCandidates 2319931 patchAccepted 2128879 patchLinks 1056613 wrongExteriorEnds 433013 wrongMasks 37705 wrongOpening 391
+OK

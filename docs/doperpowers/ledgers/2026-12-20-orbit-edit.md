@@ -7,6 +7,12 @@ compare corresponding poses of two revisions. For a local opaque edit,
 bound the old and new effect, keep the rest of an already successful
 picture, and regenerate everything that could enter those pixels.
 
+**The cut passed the [CPU candidate comparison](2026-12-20-orbit-edit.txt)
+at e910ae4bf.** The old admitted list alone would miss 55,913 new
+links. The proposed triangle rejection lost no raw candidate in the
+guard rectangle. This promotes a local fresh raster comparison, not
+a change to a preset.
+
 Worked analytical fixture at 60a36a37b, not device results or a
 change to rendering. Start with frame 51 of W-3d, 1920×1080, eight
 steps, 60 fps and half-frame shutter. Keep the full orbit and all 13
@@ -47,9 +53,11 @@ would invalidate the locality argument.
   66,355,200 logical read + write bytes. Include seed, any discovery,
   publication, holds and whole output. A repeated edit inside a known
   bounded region might justify keeping **regional** raw hits instead;
-  at this rectangle even the eight full directories cost only
-  2,981,888 B there, but the archived evidence doesn't give its raw
-  link count. Don't multiply total links by area fraction.
+  the eight directories cost 2,981,888 B here. The new CPU run
+  counts 1,167,491 raw patch links (peak 146,472 per pose), so
+  40,341,600 B for all eight lists plus those directories. This
+  excludes exterior colour, opaque ends, other scratch, publication
+  and history. Don't multiply total links by area fraction.
 
 ## Support of the edit
 
@@ -161,7 +169,33 @@ slot reduction or change to a public product. Test this cut first for
 a colour-only local revision with a validated exterior, not for a new
 frame at another time or a relight.
 
-## Archived-model falsifier (source only, not run)
+## CPU comparison
+
+One untimed serial Linux CPU run, 1 GiB limit. Both revisions share
+the archived scan converter; the test filters a full candidate stream,
+not two physical draw submissions. In the edited rectangle a lane-first
+walk restricted to retained faces matched the full face sequence,
+per-lane opaque ends, admission bits and sample-zero front draw.
+Every exterior pixel-step matched its seed on raw transparent
+identity and coverage, accepted masks, opaque ends and front draw.
+
+| Quantity, eight poses unless noted | Count |
+|---|---:|
+| Exterior pixel-steps checked | 16,216,064 |
+| All accepted transparent links, original → edited | 30,022,994 → 30,075,804 |
+| Patch accepted links, original (by subtraction) → edited | 1,003,803 → 1,056,613 |
+| Patch transparent lane candidates → edited admissions | 2,319,931 → 2,128,879 |
+| Reopened / newly blocked lane occurrences | 122,390 / 3,824 |
+| Newly nonempty / newly empty links (latter by subtraction) | 55,913 / 3,103 |
+| Changed opaque lane ends | 715,274 |
+| Opening draw changes | 394 |
+
+The wrong-exterior control leaves x<1400 stale within the edit
+rectangle. It misses **433,013** changed opaque ends, **37,705**
+changed transparent masks and **391 of 394** opening draw changes.
+An unchanged count or a visually hidden edit isn't a sufficient
+test. This is a hit comparison, not a colour measurement: no native
+interpolation, light evaluation, glyphs, graph replay or encoder.
 
 [orbit-edit.cpp](2026-12-20-orbit-edit.cpp) consumes the archived
 two-sided, snapped rasterizer **before** opaque clipping. On both
@@ -170,11 +204,8 @@ any omitted face sample inside its 4 px guard. Inside the rectangle
 it pairs raw transparent hits by original face and four-bit coverage,
 rechecks admission against each opaque end, and counts reopened
 lanes, wholly new records, and sample-zero opening draw changes.
-Exterior equality follows from no raw sphere sample there and the
-same remaining inputs. It doesn't evaluate the lighting or video.
-The unedited count must reproduce bc28d3a60. Zero reopened lanes
-would mean this edit is not a good disocclusion stress; the
-geometry bound would still stand.
+The full seed for the exterior check is verifier-only. The unedited
+link count reproduced bc28d3a60.
 
 One C++20 TU, serial, assertions on, 1 GiB limit. In an assigned CPU
 checkout use the [pick probe's](2026-12-17-pick-front/run.sh) guarded
