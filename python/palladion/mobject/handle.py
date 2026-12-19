@@ -586,10 +586,13 @@ class Mobject(Placement, StyleMixin):
     def deepcopy(self) -> Mobject:
         return self.copy()
 
-    def __deepcopy__(self, memo):
-        from .copying import copy_placed
+    def __copy__(self):
+        # A second Python wrapper sharing a drawable is not an independent handle.
+        return self.copy()
 
-        return copy_placed(self, memo)
+    def __deepcopy__(self, memo):
+        from . import plain_reads
+        return plain_reads.deepcopy_at_line(self, memo)
 
 
 def _refuse_updater_after_play(handle, method: str, item: str) -> None:

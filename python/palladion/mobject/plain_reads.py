@@ -202,6 +202,19 @@ def _there(handle, name: str, depth: int):
     return state.answer(handle, name, inside_edit=_internal(sys._getframe(depth).f_code.co_filename))
 
 
+def deepcopy_at_line(handle, memo):
+    """The same whole-pose check as .copy(), retaining Python's alias map."""
+    from .copying import copy_placed
+
+    state = HOOK[0]
+    if state is None or _OFF or _IN_CALL or "_real" in handle.__dict__:
+        return copy_placed(handle, memo)
+    there = state.answer(handle, "copy", copy_memo=memo)
+    if id(handle) in memo:  # answer assembled a new selection directly in this memo
+        return memo[id(handle)]
+    return copy_placed(handle if there is None else there, memo)
+
+
 def _recorded(name: str, fn, *, record: bool = True):
     @functools.wraps(fn)
     def read(self, *args, **kwargs):

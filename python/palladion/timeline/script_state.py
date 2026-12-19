@@ -879,7 +879,7 @@ class ScriptState:
         self.pinned.append(source)
 
     # -- a read ------------------------------------------------------------------------
-    def answer(self, h, name: str, *, inside_edit: bool = False):
+    def answer(self, h, name: str, *, inside_edit: bool = False, copy_memo=None):
         """The handle a read of `h` reads from at the script's line: its shadow, a copy made
         for this read over the shadows its family holds, or None (`h` itself). Raises
         `PLAY_READ_UNKNOWN` where the state is not known here. None where this state's scene
@@ -936,7 +936,7 @@ class ScriptState:
             if not partly:
                 self._keep(h, version, "self")
             return None
-        return self._made_for_read(h, family)
+        return self._made_for_read(h, family, copy_memo)
 
     def _keep(self, h, version, decision: str) -> None:
         try:
@@ -944,7 +944,7 @@ class ScriptState:
         except TypeError:  # a handle no weak reference reaches: asked again each read
             pass
 
-    def _made_for_read(self, h, family):
+    def _made_for_read(self, h, family, copy_memo):
         """A copy of the untouched `h` whose touched members are fresh copies of their
         shadows (the shadows themselves stay as they are)."""
         from palladion.mobject.copying import copy_placed
@@ -952,12 +952,15 @@ class ScriptState:
 
         from palladion.mobject.plain_reads import Off
 
-        pre: dict = {}
+        # For deepcopy of a new group containing played members, use the
+        # outer memo for both the shadows and the original handles. Either
+        # the group or one of its members may already have been visited.
+        pre = {} if copy_memo is None else copy_memo
         done: set[int] = set()
         for x in family:
             if id(x) in done or not self.shadowed(x):
                 continue
-            fresh: dict = {}
+            fresh = {} if copy_memo is None else copy_memo
             with Off():
                 copy_placed(self.memo[id(x)], fresh)
             for real in reachable([x]):
