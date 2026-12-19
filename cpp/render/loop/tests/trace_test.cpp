@@ -137,6 +137,7 @@ struct Decision {
   bool raise = false;  // a validation message on no recording thread: counted against every outstanding submission
   std::string what;
   bool overflow = false;  // its judged readbacks report a pool that overflowed
+  std::uint32_t scale = 1;  // an overflow's words scaled by this (a later retry that needs more again)
 };
 
 class Gpu {
@@ -186,7 +187,7 @@ class Gpu {
           std::span<std::byte> b = td_.bytes(*s.recording, slot);
           std::memset(b.data(), 0, b.size());
           if (d.overflow && b.size() >= sizeof(gpu::BumpCounterWords)) {
-            const gpu::BumpCounterWords w{1024, 256, 64, 0};  // used past its capacity, 64 more refused
+            const gpu::BumpCounterWords w{1024 * d.scale, 256, 64 * d.scale, 0};  // used past its capacity, more refused
             std::memcpy(b.data(), &w, sizeof w);
           }
         }
@@ -1049,6 +1050,148 @@ TEST(TraceLoop, EstimatesLearnedFromCompletions) {
     std::printf("[trace] %-34s grants %llu credit waits %llu\n", "EstimatesLearnedFromCompletions",
                 (unsigned long long)counters(c).grants, (unsigned long long)counters(c).creditWaits);
   });
+}
+
+
+// ---- A lone bind refusal whose room sits in a free the backend still holds ------------------------------------------
+
+// The shape (Core::onRecorded's Refusal::Bind with no other holder, its terminal branch): a position alone on the device
+// whose record asks a chunk past its frame's admission, refused uncounted at the frame pool's bound, while the room it
+// needs is idle memory the reclaim step freed and the backend still holds (holdFrees: Retired::after undelivered).
+// On this layer the record-time chunk is a retry round's: Frame::grow(kWholeFrame) charges the budget and takes no
+// chunk, so the grown block's chunk is asked at record (FrameImpl::allocBlock, newChunk); a round 0 record fits the
+// chunks its admission took (admitOnce: one per part of Device::need).
+//
+// The setup: a device with no reclaim thread (only the core asks the reclaim step) and a frame budget of a warm frame's
+// chunks, a lone frame's and 4096 bytes (the lone frame's first learned delta). Pressure steps free the warm job's idle
+// chunks while frees are held until serial `last + past`, and a chunk of 4096 while they are held until the lone job's
+// first submission; frees are real after. Each of the lone job's first four attempts' producer overflows (each asking
+// twice the last), so each retry's grown block is asked at record, past the pool's bound while the warm chunks count.
+struct HeldFreeRun {
+  Failure failure = Failure::None;
+  std::string text;
+  bool ended = false;
+  std::uint64_t bindRefusals = 0;
+};
+
+HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chrono::milliseconds bound = 20s) {
+  HeldFreeRun out;
+  constexpr std::uint32_t kSide = 64, kWarm = 128;
+  constexpr std::uint64_t kGrowth = 4096;  // the lone frame's learned delta after one overflow (measured)
+  constexpr std::uint32_t kOverflows = 4;
+  const std::uint64_t warmBytes = frameBytesAt(kWarm), loneBytes = frameBytesAt(kSide);
+  gpu::DeviceOptions o;
+  o.reclaimThread = false;
+  o.budgets.frame = warmBytes + loneBytes + kGrowth;
+  Rig r(0, 0, 3, 0, {}, false, o);
+  gpu::trace::TraceDevice& td = *r.w.td;
+  gpu::Device& dev = td.device();
+  r.gpu->start();
+  auto warm = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.engine->add(jobAt(r, 80, Class::Master, kWarm, 1, 1, warm));
+  EXPECT_TRUE(r.engine->wait(80, 30s));
+  EXPECT_EQ(r.engine->failure(80), Failure::None) << r.engine->failureText(80);
+  EXPECT_TRUE(r.engine->settle(10s));
+  const std::vector<gpu::Serial> before = td.submitted();
+  const gpu::Serial last = before.empty() ? 0 : before.back();
+  // An admission past the pool's bound, with only idle chunks that do not hold it: pressure, then the step frees every
+  // idle chunk (each answered as the hold says).
+  const auto pressureStep = [&] {
+    gpu::Reservation big{};
+    big.scratch = warmBytes / 2 + loneBytes;
+    gpu::Admission a = dev.admit(dev.frameBudget(), big);
+    EXPECT_FALSE(a.frame) << "the pressure admission was granted";
+    if (a.frame) a.frame->release();
+    dev.reclaim();
+  };
+  // The warm frame's chunks: held until serial `last + past`.
+  td.holdFrees(last + past);
+  pressureStep();
+  const std::uint64_t held = td.heldFrees();
+  // One chunk of the growth's room (kGrowth): held until the lone job's first submission, so that the reclaim after the
+  // first refusal frees it and the readmission's admission fits.
+  {
+    gpu::Reservation one{};
+    one.scratch = kGrowth;
+    gpu::Admission a = dev.admit(dev.frameBudget(), one);
+    EXPECT_TRUE(a.frame) << a.what;
+    if (a.frame) a.frame->release();
+  }
+  td.holdFrees(last + 1);
+  pressureStep();
+  td.holdFrees(0);
+  const gpu::trace::TraceDevice::FramePool fp0 = td.framePool();
+  std::printf("[trace] %-34s warm %llu lone %llu: held frees %llu until %llu (and %llu until %llu), pool chunks %llu "
+              "bytes %llu idle %llu limit %llu\n",
+              name, (unsigned long long)warmBytes, (unsigned long long)loneBytes, (unsigned long long)held,
+              (unsigned long long)(last + past), (unsigned long long)(td.heldFrees() - held),
+              (unsigned long long)(last + 1), (unsigned long long)fp0.chunks, (unsigned long long)fp0.bytes,
+              (unsigned long long)fp0.idleChunks, (unsigned long long)fp0.limit);
+  EXPECT_GT(held, 0u) << "no free was held";
+  EXPECT_EQ(fp0.idleChunks, 0u);
+  std::atomic<std::uint32_t> overflows{0};
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    Decision d;
+    for (const SubmittedSegment& s : segs)
+      if (s.job == 81 && s.producer && !s.readbacks.empty() && s.round == 0 && overflows < kOverflows) {
+        d.overflow = true;
+        d.scale = 1u << overflows.fetch_add(1);
+      }
+    return d;
+  };
+  auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.engine->add(jobAt(r, 81, Class::Master, kSide, 1, 1, sink));
+  out.ended = r.engine->wait(81, bound);
+  if (!out.ended) r.engine->read([&](const Core& c) { std::printf("%s", c.describe().substr(0, 3000).c_str()); });
+  out.failure = r.engine->failure(81);
+  out.text = r.engine->failureText(81);
+  const gpu::trace::TraceDevice::FramePool fp = td.framePool();
+  std::uint64_t reclaims = 0, bindWaits = 0, bindWakes = 0, cold = 0, retries = 0;
+  r.engine->read([&](const Core& c) {
+    const Core::Counters& k = counters(c);
+    reclaims = k.reclaims, out.bindRefusals = k.bindRefusals, bindWaits = k.bindWaits, bindWakes = k.bindWakes;
+    cold = k.cold, retries = k.retries;
+  });
+  std::printf("[trace] %-34s ended %d failure %s overflows %u reclaims %llu bindRefusals %llu bindWaits %llu bindWakes "
+              "%llu cold %llu retries %llu submitted %zu (after the warm job's %zu) pool chunks %llu bytes %llu idle "
+              "%llu freed %llu\n",
+              name, int(out.ended), loop::name(out.failure), overflows.load(), (unsigned long long)reclaims,
+              (unsigned long long)out.bindRefusals, (unsigned long long)bindWaits, (unsigned long long)bindWakes,
+              (unsigned long long)cold, (unsigned long long)retries, td.submitted().size(), before.size(),
+              (unsigned long long)fp.chunks, (unsigned long long)fp.bytes, (unsigned long long)fp.idleChunks,
+              (unsigned long long)fp.freed);
+  if (!out.text.empty()) std::printf("[trace] %-34s text: %s\n", name, out.text.c_str());
+  r.engine->read([&](const Core& c) {
+    for (const auto& [id, ar] : c.attemptRecords())
+      if (ar.job == 81)
+        std::printf("[trace] %-34s attempt %llu cause %s cold %d\n", name, (unsigned long long)id, loop::name(ar.cause),
+                    int(ar.cold));
+  });
+  summary(r, name);
+  if (!out.ended) r.engine->cancel(81);
+  return out;
+}
+
+// The loop's own serial (`past` 8: the readmission's first submission, after the warm job's one and the seven before
+// it): the warm chunks are still held when the first lone refusal's reclaim runs, and due once that submission is
+// delivered. The job completes. Each refusal comes after its own attempt's submission is delivered, so the core's
+// in-flight gate (Core::maybeReclaim) is already open; and a readmission's round 0 records whole (its admission took
+// every chunk it needs), which ends the position's bind marker (onRecorded), so its retry's refusal is judged as a first
+// lone refusal again and the terminal branch is not reached on this layer.
+TEST(TraceLoop, LoneBindWithHeldFreeCompletes) {
+  const HeldFreeRun run = loneBindWithHeldFree(8, "LoneBindHeldFree/own");
+  EXPECT_TRUE(run.ended);
+  EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
+  EXPECT_EQ(run.failure, Failure::None) << run.text;
+}
+
+// A holder the loop does not see (a serial no submission reaches): the free stays held through every refusal. The room
+// is the warm job's memory, so the request is not impossible: the job must not fail by that name. It waits at admission
+// (its learned reservation moved the shortfall there) and cannot complete here: nothing delivers the serial.
+TEST(TraceLoop, LoneBindWithFreeHeldPastTheLoopIsNotImpossible) {
+  const HeldFreeRun run = loneBindWithHeldFree(1000, "LoneBindHeldFree/past", 2s);
+  EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
+  EXPECT_NE(run.failure, Failure::Impossible) << run.text;
 }
 
 }  // namespace
