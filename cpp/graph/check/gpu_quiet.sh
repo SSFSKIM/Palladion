@@ -21,7 +21,8 @@
 #       basename). The same executable decides what is a palladiond for R1.
 #   R3  GPU busy, BEFORE only (AFTER logs it): on macOS the median of five samples, 0.5 s apart, of the largest
 #       "Device Utilization %" ioreg reports, above 5 (a first read can be stale: 71 on an idle mini, then 0s); R1 and
-#       R2 are read at the end of that sampling; AFTER takes one sample. A sample with no Device Utilization refuses
+#       R2 are read at the end of that sampling; AFTER takes the same five and logs their median (one sample read just
+#       as the timed run's last work drains says little either way). A sample with no Device Utilization refuses
 #       ("the GPU's utilization did not read": the mini reports it, so a missing value is a fault, never a quiet GPU).
 #       On Linux any compute application on mark.sh's nvidia-smi list whose pid is not the job's own (nor its daemon);
 #       where an NVIDIA device is present (/dev/nvidia0), a list that does not read (nvidia-smi missing or failing)
@@ -120,7 +121,6 @@ gpu_quiet_read() {
   local samples="" util="" i
   if [ "$os" = Darwin ]; then
     for i in 1 2 3 4 5; do
-      [ "$when" = after ] && [ "$i" -gt 1 ] && break
       [ "$i" = 1 ] || sleep "${PLD_GPU_QUIET_SAMPLE_GAP:-0.5}"
       v="$(gpu_quiet_util_sample)"
       samples="$samples ${v:-none}"
@@ -129,7 +129,7 @@ gpu_quiet_read() {
     # Sum across users; an absent process is 0%, a failed read is unknown. Evidence, never a veto.
     v="$(gpu_quiet_ask media-cpu 2>/dev/null)" || v=""
     gpu_quiet_say "mediaanalysisd cpu ${v:-unknown} %"
-    # A median only over samples that all read: BEFORE needs five, AFTER its one.
+    # A median only over samples that all read: five, BEFORE and AFTER alike.
     if [[ " $samples " != *" none "* ]]; then
       util="$(tr ' ' '\n' <<< "$samples" | grep -E '^[0-9]+$' | LC_ALL=C sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)] }')"
     fi
@@ -213,8 +213,7 @@ gpu_quiet_read() {
       gpu_quiet_say "device utilization: none reported"
       busy="the GPU's utilization did not read"
     else
-      if [ "$when" = before ]; then gpu_quiet_say "device utilization $util % (the median of$samples)"
-      else gpu_quiet_say "device utilization $util %"; fi
+      gpu_quiet_say "device utilization $util % (the median of$samples)"
       [ "$util" -gt 5 ] && busy="Device Utilization % $util, above 5"
     fi
     local clients

@@ -10,6 +10,8 @@ mkdir -p "$tmp/cpp/render/overlay2d/tests" "$tmp/cpp/gpu/testkit" "$tmp/examples
   "$tmp/build/release/cpp/ir"
 cp "$here/check.sh" "$tmp/cpp/render/overlay2d/check.sh"
 cp "$here/runtime_dir.sh" "$tmp/cpp/render/overlay2d/runtime_dir.sh"
+mkdir -p "$tmp/tools/lib"
+cp "$here/../../../tools/lib/gate.py" "$tmp/tools/lib/gate.py"  # the artifact guard reads the gate's cap from it
 printf 'vertex_form\ncircle_area  # narrated\n' > "$tmp/examples/SUPPORTED"
 for exe in pld-overlay2d-strips palladiond; do printf '#!/bin/sh\nexit 0\n' > "$tmp/build/release/bin/$exe"; done
 printf '#!/bin/sh\nexit 0\n' > "$tmp/build/release/cpp/ir/pld-ir"
@@ -66,11 +68,23 @@ if [[ $e == lavapipe ]]; then [[ ${PLD_OVERLAY2D_REFERENCE-} == determinism ]]; 
 echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}${PLD_OVERLAY2D_PDL:+ pdl${PLD_OVERLAY2D_PDL_SCALES-}}" >> "$CALLS"
 [[ $PLD_OVERLAY2D_FRAMES != all ]] || { : > "$PHASE"; rm -f "$PHASE.n"; }  # the quiet stubs answer the read after from here on
 echo "== $e"
+# STUB_SIG=<n>: a covering run prints n per-frame shape-signature lines, as the real harness does
+if [[ $PLD_OVERLAY2D_FRAMES == cover ]]; then
+  for ((k = 0; k < ${STUB_SIG:-0}; k++)); do echo "{\"signature\": \"stub $k\", \"frames\": 1}"; done
+fi
+# STUB_DIAG="<bytes>...": the timed run leaves a diagnostic file of each size under its battery directory
+if [[ $PLD_OVERLAY2D_FRAMES == all && -n ${STUB_DIAG-} ]]; then
+  mkdir -p "$2"
+  for b in $STUB_DIAG; do head -c "$b" /dev/zero > "$2/diag-$b.bin"; done
+fi
 if [[ $PLD_OVERLAY2D_FRAMES == all && -n ${STUB_SITTING-} && -n ${PLD_OVERLAY2D_SWEEP_ARTIFACT-} ]]; then
   # The boundary cut's sitting: an artifact a row, -simple and -complex before the base path's extension.
   for row in simple complex; do
     a=${PLD_OVERLAY2D_SWEEP_ARTIFACT%.txt}-$row.txt
-    printf 'palladion-calibration-artifact 1\nend points=0\n' > "$a"
+    # STUB_SEALED_PAD=<bytes>: the simple row's artifact carries a note line of about that many bytes
+    { echo 'palladion-calibration-artifact 1'
+      [[ $row != simple || -z ${STUB_SEALED_PAD-} ]] || echo "# note pad $(head -c "$STUB_SEALED_PAD" /dev/zero | tr '\0' x)"
+      echo 'end points=0'; } > "$a"
     # STUB_SITTING=readonly: an artifact the guard's refused line cannot append to (a full disk's stand-in)
     [[ $STUB_SITTING != readonly ]] || chmod 444 "$a"
     # STUB_SITTING=refused: a sealed artifact whose sweep verdict refused, and the battery fails on it (as the sweep
@@ -241,6 +255,16 @@ part=gpu scope=scenes harness=frames expect 0 l4 ok
 [[ -f $tmp/out-l4-ok/frames/n4-2d-vulkan-cover.log ]] || { echo "FAIL: the frames harness's logs are not under frames/"; exit 1; }
 grep -q 'Overlay2dFrames.TheControlEquals' "$tmp/out-l4-ok/frames/n4-2d-vulkan-identity.log" ||
   { echo "FAIL: the frames identity arm did not run its case"; exit 1; }
+# The shape-signature lines go to the job's log alone: the artifact copy leaves them out and ends with their count; a
+# run that printed none carries no count. Every run measures its artifact tree against the cap read from the gate.
+expect 0 l4 ok STUB_SIG=3
+cov=$tmp/out-l4-ok/n4-2d-vulkan-cover.log
+[[ $(grep -c '^{"signature": ' "$tmp/log") == 3 ]] && ! grep -q '^{"signature": ' "$cov" &&
+  [[ $(tail -1 "$cov") == "n4-2d: vulkan cover: 3 shape-signature lines left out of this copy (the job log has them)" ]] &&
+  grep -q '^\[       OK \] Overlay2dCheck.NodeLevelIdentityWithTodaysResolve' "$cov" &&
+  ! grep -q 'shape-signature' "$tmp/out-l4-ok/n4-2d-vulkan-identity.log" &&
+  grep -qE "^n4-2d: artifacts [0-9]+ bytes \([0-9.]+ MiB\), within the near mark of 48\.0 MiB, three quarters of the gate's cap of 64 MiB\$" "$tmp/log" ||
+  { echo "FAIL: the signature lines' artifact copy, or the guard's reading of the gate's cap"; cat "$tmp/log" "$cov"; exit 1; }
 expect 1 mac missingcase
 expect 1 mac skip
 expect 1 l4 skip
@@ -418,7 +442,8 @@ sweep_run 0 QPS_BEFORE="83 1 $tmp/build/release/bin/palladiond\n84 1 $tmp/other/
   grep -qx "gpu-quiet before: device utilization sample 1: 71" "$tmp/log" &&
   grep -qx "gpu-quiet before: device utilization sample 5: 0" "$tmp/log" &&
   grep -qx "gpu-quiet before: device utilization 0 % (the median of 71 0 0 0 0)" "$tmp/log" &&
-  grep -qx "gpu-quiet after: device utilization 90 %" "$tmp/log" &&
+  grep -qx "gpu-quiet after: device utilization sample 5: 90" "$tmp/log" &&
+  grep -qx "gpu-quiet after: device utilization 90 % (the median of 90 90 90 90 90)" "$tmp/log" &&
   grep -qx "gpu-quiet before: mediaanalysisd cpu 0.0 %" "$tmp/log" &&
   grep -qx "gpu-quiet after: mediaanalysisd cpu 0.0 %" "$tmp/log" &&
   grep -qx "gpu-quiet after: gpu client added pid 2, Safari" "$tmp/log" &&
@@ -430,6 +455,33 @@ sweep_run 0 QPS_BEFORE="83 1 $tmp/build/release/bin/palladiond\n84 1 $tmp/other/
   grep -q "the sitting's artifact standing (graph-calibrate-refit --status $art2): exit 6" "$tmp/log" &&
   (($(grep -n "gpu-quiet after:" "$tmp/log" | tail -1 | cut -d: -f1) < $(grep -n "guard-cleared" "$tmp/log" | head -1 | cut -d: -f1))) ||
   { echo "FAIL: a quiet sitting"; cat "$tmp/log"; exit 1; }
+# The artifact guard, under a gate whose cap is 1 MiB (a near mark of 768 KiB): past the mark, diagnostic files are
+# dropped largest first until the tree is within it, never a sealed point file however large (the simple row's here is
+# the largest file), each drop said and noted; the job keeps its exit. With the sealed files alone past the mark the job
+# fails by name and they stay. A gate file the cap does not read from is said, and 64 MiB taken.
+cp "$tmp/tools/lib/gate.py" "$tmp/gate.py.real"
+printf 'ARTIFACT_CAP_MIB = 1  # a node'"'"'s artifacts\n' > "$tmp/tools/lib/gate.py"
+rm -rf "$tmp/out-mac-ok"
+sweep_run 0 STUB_SEALED_PAD=680000 STUB_DIAG="120000 110000 1000"
+d=$tmp/out-mac-ok/sweep/metal-timed
+[[ -f $art && $(wc -c < "$art") -gt 680000 && -f $art2 && ! -e $d/diag-120000.bin && ! -e $d/diag-110000.bin ]] &&
+  [[ -f $d/diag-1000.bin && -f $tmp/out-mac-ok/sweep/n4-2d-sweep-refit.txt && -f $tmp/out-mac-ok/sweep/n4-2d-sweep-fit.txt ]] &&
+  grep -q "past the near mark of 0.8 MiB, three quarters of the gate's cap of 1 MiB: diagnostic files dropped, largest first" "$tmp/log" &&
+  [[ $(grep '^n4-2d: dropped ' "$tmp/log" | paste -sd'|' -) == "n4-2d: dropped sweep/metal-timed/diag-120000.bin (120000 bytes)|n4-2d: dropped sweep/metal-timed/diag-110000.bin (110000 bytes)" ]] &&
+  [[ $(cat "$tmp/out-mac-ok/n4-2d-artifacts-dropped.txt") == "dropped sweep/metal-timed/diag-120000.bin (120000 bytes)"$'\n'"dropped sweep/metal-timed/diag-110000.bin (110000 bytes)" ]] &&
+  grep -q "after the drops, the sealed point files ([0-9]* bytes) kept" "$tmp/log" ||
+  { echo "FAIL: the guard's drops"; ls -lR "$tmp/out-mac-ok"; cat "$tmp/log"; exit 1; }
+rm -rf "$tmp/out-mac-ok"
+sweep_run 1 STUB_SEALED_PAD=900000 STUB_DIAG=1000
+[[ -f $art && $(wc -c < "$art") -gt 900000 && -f $art2 && ! -e $tmp/out-mac-ok/sweep/metal-timed/diag-1000.bin ]] &&
+  grep -q "past the near mark of 0.8 MiB, three quarters of the gate's cap of 1 MiB: only the sealed point files are left (sealed point files [0-9]* bytes); the job fails" "$tmp/log" &&
+  grep -q "n4-2d: refit (.*): exit 6" "$tmp/log" ||
+  { echo "FAIL: sealed point files past the near mark must fail the job by name and stay"; cat "$tmp/log"; exit 1; }
+rm -f "$tmp/tools/lib/gate.py"
+expect 0 l4 ok
+grep -qx "n4-2d: the gate's artifact cap did not read from tools/lib/gate.py; taking 64 MiB" "$tmp/log" ||
+  { echo "FAIL: an unread cap"; cat "$tmp/log"; exit 1; }
+mv "$tmp/gate.py.real" "$tmp/tools/lib/gate.py"
 # A validated run that fails: the timed run never starts (no gpu-quiet read, no artifact) and the job fails.
 smode=failcover sweep_run 1
 [[ $(calls) == "metal cover skipped=" && ! -e $tmp/out-mac-failcover/sweep/n4-2d-sweep-points-simple.txt ]] && ! grep -q "gpu-quiet" "$tmp/log" &&
@@ -479,6 +531,8 @@ echo "ok: check.sh runs every case once per executor, clears overrides, requires
   "makes its own runtime directory outside the gate and waits for another battery's lock;" \
   "metal's unvalidated arm starts without Metal's validation switches through the real launcher;" \
   "the sweep and the judge run Metal alone on mac, validated before timed, and the sweep's fit is read from its timed log;" \
+  "the battery logs' artifact copies leave out the shape-signature lines; the artifact tree is kept within three" \
+  "quarters of the gate's cap by dropping diagnostics largest first, never a sealed point file, or the job fails by name;" \
   "gpu-quiet refuses a timed run by name before it (exit 75: a foreign palladiond or Palladion binary, a busy GPU, an" \
   "executable scan that failed) or after it (a foreign palladiond or binary: its artifact marked refused after a" \
   "newline, the refit refusing it, or removed where the line does not append), and a quiet sitting" \

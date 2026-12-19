@@ -35,6 +35,7 @@
 #   (Overlay2dJudge.Timed), each frame's resolve run judged by graph-check's judge_runs and the bound at run level.
 set -euo pipefail
 out=${1:?missing artifact directory}
+art_root=$out  # the node's artifact tree, the one the gate measures against its cap (artifact_guard)
 mode=${2:-gpu}
 scope=${3:-scenes}
 harness=${4:-node}
@@ -63,9 +64,74 @@ source "$(dirname "${BASH_SOURCE[0]}")/runtime_dir.sh"
 pld_runtime_dir pld-n4-2d || exit 1
 bin=build/release/bin
 scratch=""
+# artifact_guard: the gate copies a node's artifact tree back only while its bytes (every file's lstat size) are within
+# ARTIFACT_CAP_MIB (tools/lib/gate.py, read from there; 64 MiB, said so, where it does not read); over it the node fails
+# and the whole tree is deleted, the sealed point files with it. So at exit (every exit: one invocation of a job that
+# runs this script twice, as n4-2d-resit does, measures the tree both have written) the tree is measured, and past the
+# near mark, three quarters of the cap (48 MiB of 64: room left for what a job may still write after this script, and a
+# job that comes near is told by name long before it can lose its sitting), files are dropped largest first until it is
+# within it, the fit and the refit last and the sealed point files (n4-2d-sweep-points*: each row's artifact and its
+# sidecars) never; each drop is a line here and in n4-2d-artifacts-dropped.txt. A tree still past the mark with only
+# sealed files left fails the job by name. Returns 1 then.
+artifact_guard() {
+  [[ -d $art_root ]] || return 0
+  local cap
+  cap=$(sed -n -E 's/^ARTIFACT_CAP_MIB = ([0-9]+)([ #].*)?$/\1/p' tools/lib/gate.py 2>/dev/null | head -1)
+  [[ -n $cap ]] || { cap=64; echo "n4-2d: the gate's artifact cap did not read from tools/lib/gate.py; taking $cap MiB"; }
+  python3 -I - "$art_root" "$cap" <<'PY'
+import os, sys
+root, cap_mib = sys.argv[1], int(sys.argv[2])
+cap = cap_mib << 20
+near = cap * 3 // 4
+note_name, sealed_prefix = "n4-2d-artifacts-dropped.txt", "n4-2d-sweep-points"
+last = {"n4-2d-sweep-fit.txt", "n4-2d-sweep-refit.txt", note_name}
+files = []
+for d, _, names in os.walk(root):
+    for n in names:
+        p = os.path.join(d, n)
+        try:
+            files.append((os.path.relpath(p, root), n, os.lstat(p).st_size))
+        except OSError:
+            pass
+total = sum(f[2] for f in files)
+mib = lambda b: f"{b / 2**20:.1f} MiB"
+mark = f"the near mark of {mib(near)}, three quarters of the gate's cap of {cap_mib} MiB"
+if total <= near:
+    print(f"n4-2d: artifacts {total} bytes ({mib(total)}), within {mark}")
+    sys.exit(0)
+print(f"n4-2d: artifacts {total} bytes ({mib(total)}), past {mark}: diagnostic files dropped, largest first")
+sealed = sum(f[2] for f in files if f[1].startswith(sealed_prefix))
+lines, kept = [], []
+for rel, name, size in sorted((f for f in files if not f[1].startswith(sealed_prefix)),
+                              key=lambda f: (f[1] in last, -f[2], f[0])):
+    if total <= near:
+        break
+    try:
+        os.remove(os.path.join(root, rel))
+    except OSError as e:
+        kept.append(f"{rel} ({e.strerror})")
+        continue
+    total -= size
+    lines.append(f"dropped {rel} ({size} bytes)")
+    print(f"n4-2d: {lines[-1]}")
+if lines:
+    with open(os.path.join(root, note_name), "a") as f:
+        f.write("".join(l + "\n" for l in lines))
+if total <= near:
+    print(f"n4-2d: artifacts {total} bytes ({mib(total)}) after the drops, the sealed point files ({sealed} bytes) kept")
+    sys.exit(0)
+why = f"{', '.join(kept)} could not be dropped" if kept else "only the sealed point files are left"
+print(f"n4-2d: the artifact tree stays at {total} bytes ({mib(total)}), past {mark}: {why} (sealed point files"
+      f" {sealed} bytes); the job fails")
+sys.exit(1)
+PY
+}
 finish() {
+  local st=$?
   pld_runtime_dir_finish "$bin/palladion"
   [[ -z $scratch ]] || rm -rf "$scratch"
+  artifact_guard || { ((st != 0)) || st=1; }
+  exit "$st"
 }
 trap finish EXIT
 blobs=0
@@ -228,7 +294,10 @@ wait_for_battery() {
 }
 
 # battery <binary> <executor> <run> <cases> [VAR=value...]: one run_battery.sh process over exactly <cases>; fails
-# unless the executor ran once, its process completed once, and every case passed once.
+# unless the executor ran once, its process completed once, and every case passed once. Every line goes to stdout (the
+# job's log); the artifact copy, n4-2d-<executor>-<run>.log, leaves out the covering run's per-frame shape-signature
+# lines (`{"signature": ...}`, tens of kilobytes each: 2,448 of them were 75 MB of one re-sit's 76) and ends with
+# their count.
 battery() {
   local binary=$1 executor=$2 run=$3 cases=$4
   shift 4
@@ -236,17 +305,20 @@ battery() {
   set +e
   env "$@" PALLADION_BATTERY_EXECUTORS="$executor" GTEST_FILTER="${cases//,/:}" \
     cpp/gpu/testkit/run_battery.sh "$binary" "$out/$executor-$run" 2>&1 \
-    | awk -v ex="$executor" -v run="$run" -v cases="$cases" -v scratch="$scratch" -v home="$HOME" '
-      BEGIN { m=split(cases,test,",") }
+    | awk -v ex="$executor" -v run="$run" -v cases="$cases" -v scratch="$scratch" -v home="$HOME" \
+        -v art="$out/n4-2d-$executor-$run.log" '
+      function emit(l) { print l; if (l ~ /^\{"signature": /) sig++; else print l > art }
+      BEGIN { m=split(cases,test,","); printf "" > art }
       /^== / { ran[$2]++ }
       /^\[ +OK +\]/ { ok[$4]++ }
       /^\[==========\].* ran\./ { done++ }
-      { gsub(scratch, "<scratch>"); if (home != "") gsub(home, "~"); print }
+      { gsub(scratch, "<scratch>"); if (home != "") gsub(home, "~"); emit($0) }
       END {
-        if (ran[ex] != 1 || done != 1) { print "n4-2d: " ex " " run ": the run did not complete once"; bad=1 }
-        for (j=1;j<=m;j++) if (ok[test[j]] != 1) { print "n4-2d: " ex " " run ": " test[j] " did not pass once"; bad=1 }
+        if (ran[ex] != 1 || done != 1) { emit("n4-2d: " ex " " run ": the run did not complete once"); bad=1 }
+        for (j=1;j<=m;j++) if (ok[test[j]] != 1) { emit("n4-2d: " ex " " run ": " test[j] " did not pass once"); bad=1 }
+        if (sig) print "n4-2d: " ex " " run ": " sig " shape-signature lines left out of this copy (the job log has them)" > art
         exit bad
-      }' | tee "$out/n4-2d-$executor-$run.log"
+      }'
   local s=("${PIPESTATUS[@]}")
   set -e
   [[ ${s[0]} -eq 0 && ${s[1]} -eq 0 ]]
