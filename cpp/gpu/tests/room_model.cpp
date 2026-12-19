@@ -795,6 +795,8 @@ bool wakesNow(const State& s, const World& w, int i);
 // Waiting in the stall, the runnable wakes settled first: a registered token its hold's changes call is no waiter.
 bool stallWaiter(const State& s, const World& w, int j) {
     const Own& o = s.o[j];
+    // A refused recheck has installed its wait record, but is still a maker until its exit.
+    if (o.ph == InCall && o.sub == 4) return o.t.st == Answered;
     return roomWait(o) &&
            (o.growth || !(o.ph == Waiting && (o.t.st == Registered || o.t.st == Answered) && wakesNow(s, w, j)));
 }
@@ -1201,17 +1203,20 @@ Asked ask(State& s, const World& w, int i) {
     // On the make's retry the credit and loan decisions below run again, before taking the claimed chunk.
     // If it leaves unclaimed the exit retires it as speculative (40: left idle and the gate opens on it).
     // The device served that entry: it carries no lineage (58: kept).
-    auto unclaim = [&] {
+    auto unclaim = [&](np::Obstacle ticket = np::Obstacle::None) {
         if (!recheck) return;
         if (gMut == 40) pushIdle(s, chunk(sp.pk, 1, sp.sz[0]));
         else retire(s, sp.sz[0], true, true);
-        mark(s, w, kF);
         leaveCall(s, w, i, np::Exit::Undone, gMut == 40 ? 0 : sp.sz[0]);
         if (gMut != 58) o.gl = 0;
+        // allocBlock sampled the ticket before exitCall released the claim. Its own rollback marks
+        // that ticket too: registration calls it even before the speculative free is acknowledged.
+        if (ticket != np::Obstacle::None) answerWait(o, ticket);
+        mark(s, w, kF);
     };
     auto wait = [&](np::Obstacle x) {
-        unclaim();
-        answerWait(o, x);
+        if (recheck) unclaim(x);
+        else answerWait(o, x);
         a.r = RWait;
         return a;
     };
@@ -1291,10 +1296,15 @@ Asked ask(State& s, const World& w, int i) {
     }
     // A wait, or the stall's answer (form S): AHolderEnds while the scope is stalled, with this frame counted waiting.
     auto stallOr = [&](np::Obstacle x, bool cohort = false) {
-        wait(x);
+        // placementAnswer judges before the exit, with the maker still counted. Keep its entry
+        // intact for leaveCall; the exit converts this in-call record to the caller's waiting state.
+        if (recheck) o.t.ob = ob(x), o.t.st = Answered;
+        else wait(x);
         if (cohort) o.t.cohort = 1;
-        if (formS() && stalledWith(s, w, i, counted)) {
-            a.bad = checkStallAnswer(s, w, i);
+        const bool told = formS() && stalledWith(s, w, i, counted);
+        if (told) a.bad = checkStallAnswer(s, w, i);
+        if (recheck) wait(x);
+        if (told) {
             o.ph = Told;
             a.r = RTold;
         }
@@ -2429,6 +2439,33 @@ TEST(FramePool, TheRoomModelRechecksCreditBeforeClaimingAMadeChunk) {
         EXPECT_EQ(s.o[0].ph, blocked ? Ended : Holding);
         EXPECT_EQ(pendSpec(s), blocked ? 1u : 0u);
         EXPECT_GE(findExact(s, 0, 2), 0);
+    }
+}
+// The placement samples before its own exit releases the claim. Both refusals get one call before
+// reclamation; retrying unchanged encounters the same obstacle without entering another make.
+TEST(FramePool, TheRoomModelCallsTheUnclaimedPlacementBeforeItsFree) {
+    for (const bool growth : {false, true}) {
+        SCOPED_TRACE(growth ? "Growth" : "Budget");
+        World w = world("unclaimed", plc(1, 1, 1), plc(1, 1, 0, 1), 5, growth ? 4 : 3);
+        if (growth) {  // B registers behind its child's last credit; otherwise its grow takes the root's.
+            w.o[1].root = kC1, w.L[kC1] = 2, w.holder = 1, w.holderRoot = kC1;
+        }
+        State s = initial(w);
+        auto step = [&](T t, int i = 0) { return takeStep(s, w, t, i); };
+        ASSERT_TRUE(step(T::Arrive) && step(T::Drive) && step(T::Lock));
+        ASSERT_TRUE(step(T::Arrive, 1) && step(T::Grow, 1) && step(T::Recheck));
+        const auto obstacle = ob(growth ? np::Obstacle::Growth : np::Obstacle::Budget);
+        ASSERT_EQ(s.o[0].t.ob, obstacle);
+        ASSERT_EQ(pendSpec(s), 1u);
+        ASSERT_TRUE(step(T::Register));
+        ASSERT_EQ(s.o[0].t.st, Called);
+        ASSERT_FALSE(s.o[0].t.stall);
+        ASSERT_TRUE(step(T::Retry));
+        ASSERT_EQ(s.o[0].ph, Waiting);
+        EXPECT_EQ(s.o[0].t.ob, obstacle);
+        EXPECT_EQ(pendSpec(s), 1u);
+        ASSERT_TRUE(step(T::Register));
+        EXPECT_EQ(s.o[0].t.st, Registered);
     }
 }
 TEST(FramePool, TheRoomModelReservesBothGenerationsDuringResize) {
