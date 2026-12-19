@@ -3222,7 +3222,9 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
         out.refused = TA::never();
         return out;
     }
-    dev_->setRoomWaiting(*this, false);  // its next call ends its waiting; a refusal in this hold restarts it
+    // Its next call ends a refusal's waiting (a refusal in this hold restarts it); a registered growth waits on until
+    // it is served or refused (setWaiting), whatever the frame asks meanwhile.
+    if (!waiting) dev_->setRoomWaiting(*this, false);
     reqKey_ = DeviceImpl::lineageKey(2, key, bytes);  // a stream region: its key and exact bytes
     auto it = streams.find(key);
     Block* cur = it == streams.end() ? nullptr : it->second;
@@ -4074,7 +4076,7 @@ Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
         // Not waited for: the bytes are readable only inside this hook (readbackLocked), so the caller copies or
         // consumes them there, or ends the frame (gpu.h, Refusal::Action::ReadsInHook). No ticket.
         if (waits || !frame->budget_->fits(rest)) {
-            dev->setRoomWaiting(*frame, false);  // its call ends its waiting
+            if (!frame->waiting) dev->setRoomWaiting(*frame, false);  // its call ends its waiting (not a growth's)
             frame->waitChunk_ = {};             // its credit alone: no fresh chunk
             // In a scope stalled with the frame counted: a holder must end (AHolderEnds); else not waitable.
             const Refusal r = dev->placementAnswer(
@@ -4085,7 +4087,7 @@ Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
                 out.refused = r;
                 return out;
             }
-            dev->setRoomWaiting(*frame, false);  // the request is consumed: the caller reads in its hook
+            if (!frame->waiting) dev->setRoomWaiting(*frame, false);  // consumed: the caller reads in its hook
             out.refused = TA::ownEvent(Refusal::Action::ReadsInHook);
             return out;
         }
@@ -5843,7 +5845,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
         } else if (!r->frame || r->frame->released_) {
             refuse("the frame is released");
         } else {
-            setRoomWaiting(*r->frame, false);  // its next call ends its waiting; a refusal in this hold restarts it
+            // Its next call ends a refusal's waiting (a refusal in this hold restarts it), never a registered growth's.
+            if (!r->frame->waiting) setRoomWaiting(*r->frame, false);
             r->frame->reqKey_ = r->reqKey_ = requestKey(g);  // its lineage's request: a different one replaces it
             r->frame->recs_[r->id_] = r;
             r->segs.resize(g.segments.size());

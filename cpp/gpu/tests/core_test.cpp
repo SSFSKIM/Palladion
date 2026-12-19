@@ -7091,6 +7091,39 @@ TEST(Room, TheGrowthCircleRefusesTheYoungestRegisteredGrowthOnceAndItsEndServesT
     A.frame->release();
 }
 
+// A registered growth waits on through its frame's other calls (the medium read of ae72c4742, finding 1): A and B each
+// hold 1 MiB of a full 2 MiB child, A's as a stream region. A registers a 512 KiB grow, then asks for its region again
+// (served from what it holds). B's 512 KiB grow registers and closes the circle: both wait to grow where only they
+// hold, so the youngest registered growth, B's, is refused. Had A's call ended A's waiting, the circle would count one
+// waiter and neither growth would ever be answered.
+TEST(Room, ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget* c = f.d().frameBudget().child("c", 2 * MiB);
+    ASSERT_TRUE(c);
+    Reservation a1, b1;
+    a1.stream = 1 * MiB, b1.scratch = 1 * MiB;
+    Admission A = f.d().admit(*c, a1), B = f.d().admit(*c, b1);
+    ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+    ASSERT_FALSE(A.frame->stream(1, 512 * KiB).bytes.empty()) << "A's region was not served from its reservation";
+    std::atomic<int> aDone{0}, bDone{0}, bGranted{0};
+    ASSERT_EQ(A.frame->grow(kWholeFrame, 512 * KiB, [&](bool, const std::string&) { ++aDone; }), Grow::Waiting);
+    ASSERT_FALSE(A.frame->stream(1, 512 * KiB).bytes.empty()) << "A's region, which it holds, was not served";
+    ASSERT_EQ(B.frame->grow(kWholeFrame, 512 * KiB,
+                            [&](bool g, const std::string&) {
+                                ++bDone;
+                                bGranted += g;
+                            }),
+              Grow::Waiting);
+    EXPECT_EQ(bDone.load(), 1) << "the circle of two registered growths was not refused: A's call ended its waiting";
+    EXPECT_EQ(bGranted.load(), 0);
+    EXPECT_EQ(aDone.load(), 0);
+    B.frame->release();  // the end the refusal asked for: A's growth is served
+    EXPECT_EQ(aDone.load(), 1);
+    A.frame->release();
+}
+
 // A stale ticket's wake ends no waiting (the medium read of c33a3227d, finding 2): under a 2 MiB child A holds 1 MiB and
 // B starts empty. B's 1 MiB stream region answers a frame-local deficit (a Frame ticket, kept); B grows 1 MiB, granted
 // (its generation moves), then registers a further 512 KiB grow, which waits. B's old Frame ticket, registered now,
