@@ -2799,6 +2799,9 @@ void Core::onRevoke(const Event& e) {
 
 void Core::onCancelAttempt(const Event& e) {
   if (Attempt* a = attempt(e.att); a && a->death == Death::None && a->phase != Phase::Committed) {
+    // Its job has stopped (only an attempt whose commit is in flight outlives the stop): the stop came first and its
+    // commit's answer ends it as the stop does. A cancel taken before the stop stays pending (stopEnds honours it).
+    if (auto jit = jobs_.find(a->job); jit != jobs_.end() && jit->second.stopped) return;
     // Its commit is in flight and cannot be recalled: the cancel's guard goes out now, so a check not yet run refuses,
     // and the answer decides (onCommitted: Done delivers it and counts the cancel as lost; any other ends it Cancelled).
     if (a->commitReq && config_.mutation != Mutation::CancelKillsCommitting) {
