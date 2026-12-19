@@ -426,7 +426,8 @@ struct Fragment {
   /// dispatch (a multiple of it, at least one; a quantum above dispatch_ns is one over-bound chunk), and at a lagged
   /// stage's band start (its lag rounded up to it). A node whose height is not a multiple of it is refused at sizing,
   /// by name. Printed in the plan only where it is not 1, so a plan without one keeps its hash; at least 1, and other
-  /// than 1 only where the implementation is regional (refused by name when lowered otherwise).
+  /// than 1 only where the implementation is regional and its node writes no Records (refused by name when lowered
+  /// otherwise: a table has no rows).
   std::uint32_t row_quantum = 1;
   bool operator==(const Fragment&) const = default;
 };

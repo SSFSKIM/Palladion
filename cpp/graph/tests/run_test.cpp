@@ -3160,6 +3160,22 @@ void register_quantum_kinds(Registry& r) {
   };
   add(r, std::move(nv));
   line(r, "t.nv12", {"t.nv12"});
+  // t.rq4, t.rq6: `in`, `reach`, regional, writing t.rgba16 at a row quantum of 4 and of 6; one pass at 1 us and 1 us a
+  // row.
+  for (const auto& [id, q] : {std::pair{"t.rq4", 4u}, std::pair{"t.rq6", 6u}}) {
+    r.add_kind(reaching(id));
+    Implementation i = impl(id, id, "", {"t.rgba16", "", {}}, [q](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(1'000'000'000), {}};
+      f.row_quantum = q;
+      return f;
+    });
+    i.exec.regional = true;
+    i.exec.record = capture();
+    add(r, std::move(i));
+    line(r, id, {id});
+  }
 }
 
 struct QuantumRuns : Runs {
@@ -3271,6 +3287,36 @@ TEST(RowQuantum, FourKNv12OnVulkanGets248Rows) {
   EXPECT_EQ(rows_hold(u), "");
 }
 
+// Mixed quanta: 4 and 6 make a run's quantum of 12, larger than either. At 24 rows, the second stage reaching 1 row,
+// and a time limit of 9 us (8 rows of the first stage, 6 of the second, both under 12), the band is the floor of 12
+// rows; the second stage's lag of 1 rounds up to 6; and each band's rectangle of each stage, the last one carried to
+// the raster's end included, is cut again at its time rule into dispatches that start and end on its own quantum.
+TEST(RowQuantum, MixedQuantaTakeTheirLeastCommonMultipleAndATimeLimitedLastBandStaysAligned) {
+  QuantumRuns w;
+  w.height = 24;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rq4", reach(0)}, {"t.rq6", reach(1)}}),
+                      {{"band_bytes", std::uint64_t(1) << 30}, {"dispatch_ns", 9'000}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+  const RunSite& x = u.runs[0];
+  EXPECT_NE(x.run, RunSite::kAlone);
+  EXPECT_EQ(x.quanta, (std::vector<std::uint32_t>{4, 6}));
+  EXPECT_EQ(x.cut_rows, (std::vector<std::uint32_t>{8, 6}));
+  EXPECT_EQ(x.lags, (std::vector<std::uint32_t>{0, 6}));
+  EXPECT_EQ(x.band_rows, 12u) << "the floor of the run's quantum, above both stages' time rules";
+  EXPECT_EQ(x.bands, 2u);
+  EXPECT_EQ(off_quantum(u, "t.rq4", 4), "") << m->instance().print();
+  EXPECT_EQ(off_quantum(u, "t.rq6", 6), "") << m->instance().print();
+  EXPECT_EQ(bands_of(u, "t.rq4"), (std::vector<std::array<std::uint32_t, 3>>{{0, 0, 8}, {0, 8, 4}, {1, 12, 8}, {1, 20, 4}}));
+  EXPECT_EQ(bands_of(u, "t.rq6"), (std::vector<std::array<std::uint32_t, 3>>{{0, 0, 6}, {1, 6, 6}, {1, 12, 6}, {1, 18, 6}}))
+      << "the last band carries the second stage from 6 to the raster's end, in dispatches of 6";
+  for (const PassSite& s : u.passes)
+    if (s.kind == PassSite::Kind::Work && s.run >= 0) EXPECT_LE(s.estimate_ps, us(9));
+  EXPECT_EQ(rows_hold(u), "");
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
 // The time rule's rows per dispatch are whole quanta, at least one: 1 us + 1 us a row within 6 us is 5 rows, so 4; and
 // a quantum above the bound (3 us against 2.5) is one over-bound chunk of 2 rows, counted per chunk emitted. (t.fill's
 // and t.encode's whole passes, 12 us at their placeholder, are over both bounds: one over-bound chunk each, in both.)
@@ -3310,11 +3356,59 @@ TEST(RowQuantum, TheTimeRulesRowsPerDispatchAreWholeQuantaAndAQuantumAboveTheBou
   EXPECT_EQ(rows_hold(v), "");
 }
 
+// A row quantum on a node that writes Records is refused when lowered, by name and typed Defect: a table has no rows, so
+// it would take no effect at an even height and refuse an odd one. The same kind at the default quantum lowers.
+TEST(RowQuantum, AQuantumOnANodeThatWritesRecordsIsRefusedByName) {
+  RecordRuns w;
+  NodeKind make;
+  make.id = "t.rrec.q2";
+  make.stage = Stage::Data;
+  make.params = {u32("rows")};
+  make.output = fixed(records());
+  w.r.add_kind(std::move(make));
+  Implementation i = impl("t.rrec.q2", "t.rrec.q2", "", {"t.rrows", "", {}}, [](std::span<const NodeShape> s, const PlanContext& c) {
+    Fragment f = generic(s, c);
+    f.row_quantum = 2;
+    return f;
+  });
+  i.exec.regional = true;
+  i.exec.outputs = [](const SizeContext& c) {
+    return std::vector<std::vector<std::uint64_t>>{{std::uint64_t(c.nodes[0]->params[0].u) * 16}};
+  };
+  add(w.r, std::move(i));
+  line(w.r, "t.rrec.q2", {"t.rrec.q2"});
+  const auto graph = [&](const std::string& table) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef use = b.add("t.rrec.use", {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(b.add(table, {Value::u32(37)}))}});
+    b.picture(use);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(use)}}));
+    return built(b.build());
+  };
+  const Graph g = graph("t.rrec.q2");
+  const Planned p = plan_of(g, w.preset(), w.r);
+  defect_at(p, node_of(p, "t.rrec.q2"), "t.rrec.q2");
+  EXPECT_NE(p.error.find("(t.rrec.q2), implementation 't.rrec.q2': it declares a row quantum of 2 "
+                         "(Fragment::row_quantum), and it writes Records"),
+            std::string::npos)
+      << p.error;
+  const Graph plain = graph("t.rrec.make");
+  const Planned ok = plan_of(plain, w.preset(), w.r);
+  EXPECT_TRUE(ok.plan) << ok.error;
+}
+
 // Quantum-free plans keep their hashes: a quantum of 1 is printed nowhere, so a plan with none prints and hashes as it
 // did before the field (the plan probe checks that against the base's own outputs); one other than 1 is printed once
 // per fragment declaring it, and only there. A quantum of 0, or one other than 1 on an implementation that is not
 // regional, is refused when lowered, by name.
 TEST(RowQuantum, QuantumFreePlansKeepTheirHashes) {
+  // A plan both revisions hold, pinned at 992fb32f1 (before the field), so drift of the print elsewhere fails too.
+  for (const auto& [cls, hex] : {std::pair{DeviceClass::VulkanCore, "784bb28c97b0d73df89b1ff36c2dca19bc3ad252f13f82a4ed1cb488794e2da3"}, std::pair{DeviceClass::AppleTile, "da031c4e00d95376b06e0c487dfad96acbac87d7a25d9ee15660ff25268bf1c5"}}) {
+    Runs r(cls);
+    const Graph g = chain(*r.snapshot(), {{"t.blur", radius(1)}, {"t.tint", tint(0.3f)}});
+    const Planned q = plan_of(g, r.preset(), r.r);
+    ASSERT_TRUE(q.plan) << q.error;
+    EXPECT_EQ(q.plan->hash().hex(), hex) << gpu::className(cls) << "\n" << q.plan->print();
+  }
   QuantumRuns w;
   const Graph plain = chain(*w.snapshot(), {{"t.rpic", reach(0)}, {"t.blur", radius(1)}, {"t.tint", tint(0.3f)}});
   const Planned a = plan_of(plain, w.preset(), w.r);

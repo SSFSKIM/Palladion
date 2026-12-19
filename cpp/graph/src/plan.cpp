@@ -1259,6 +1259,28 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
           return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e,
                       c.nodes.back());
   }
+  // A row quantum (Fragment::row_quantum) on a node that writes Records would take no effect: a table has no rows, so it
+  // is never cut by rows (instance.cpp, by_rows), and the quantum could only refuse an odd height. Refused by name, of
+  // an implementation's fragments and a fused form's alike.
+  const auto records_quantum = [](const Fragment& f) {
+    return "it declares a row quantum of " + std::to_string(f.row_quantum) +
+           " (Fragment::row_quantum), and it writes Records: a table has no rows for a quantum to divide";
+  };
+  for (std::uint32_t i = 0; i < N; ++i) {
+    if (s.nodes[i].type.structure != Structure::Records) continue;
+    const PlanNode& pn = P.nodes[i];
+    for (std::size_t m = 0; m < impls[i].size(); ++m)
+      for (const Fragment* f : {&pn.fragments[m], m < pn.ids_fragments.size() ? &pn.ids_fragments[m] : nullptr})
+        if (f && f->row_quantum != 1)
+          return fail(who(i) + ", implementation '" + impls[i][m]->id + "': " + records_quantum(*f), i);
+  }
+  for (const PlanChain& c : P.chains) {
+    if (s.nodes[c.nodes.back()].type.structure != Structure::Records) continue;
+    for (const Fragment* f : {&c.fragment, c.with_ids ? &c.ids_fragment : nullptr})
+      if (f && f->row_quantum != 1)
+        return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + records_quantum(*f),
+                    c.nodes.back());
+  }
   if (P.context.tuning_value("band_bytes") != 0) runs(P, s, kinds, impls, readers, reg);
   P.roots = s.roots;
   P.picture = s.picture;
