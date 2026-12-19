@@ -6823,6 +6823,48 @@ TEST(Room, AFramesOwnLoanWithABlockInItAnswersLoansEndAndARedoWithoutLoansIsServ
     ad.frame->release();
 }
 
+// A placement's batch beside the frame's own blocked loan (D3; the model's "Batch beside the frame's own loan"): the
+// pool at its bound holds the frame's 2 MiB scratch loan, a block in it, and an idle 1 MiB readback chunk. A stream
+// region's new chunk does not fit, but sending the idle chunk to its free would make it fit: the decision schedules
+// that batch, and the region waits for it (a Bound ticket), not LoansEnd: the frame is not ended for room the batch
+// gives. Once the batch's free completes its waiter is called and the retry is served.
+TEST(Room, APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed) {
+    DeviceOptions o;
+    o.budgets.frame = 3 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    {
+        auto x = f.admit(2 * MiB);
+        auto y = f.admit(0, 0, 1 * MiB);
+        ASSERT_TRUE(x && y);
+        x->release(), y->release();  // idle: a 2 MiB scratch chunk and a 1 MiB readback chunk, the pool at its bound
+    }
+    auto F = f.admit(1 * MiB);  // lent the 2 MiB scratch chunk at the bound, charged 1 MiB
+    ASSERT_TRUE(F);
+    ASSERT_EQ(detail::poolView(f.d(), fb).idle.size(), 1u) << "F was not lent the scratch chunk";
+    Builder b;
+    b.compute({{b.scratch(256 * KiB), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto r = f.record(F, g);  // its scratch slot sits in the loan: the loan is blocked
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+    ASSERT_TRUE(a.bytes.empty());
+    EXPECT_NE(a.refused.action(), Refusal::Action::LoansEnd) << "a batch beside the frame's own loan ended the frame";
+    ASSERT_TRUE(a.refused.waits()) << "the region did not wait for its batch";
+    EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Bound);
+    const detail::PoolView v = detail::poolView(f.d(), fb);
+    EXPECT_EQ(v.idle.size(), 0u) << "the batch did not send the idle chunk to its free";
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
+    EXPECT_EQ(calls.load(), 0);
+    f.d().reclaim();  // the batch's free completes
+    EXPECT_EQ(calls.load(), 1) << "the region's waiter was not called when its batch's free completed";
+    a = F->stream(1, 512 * KiB);
+    EXPECT_FALSE(a.bytes.empty()) << "the region was not served after its batch";
+    r.reset();
+    F->release();
+}
+
 // Form S's stall answer with three independent holders (the model's caller; gpu.h, "Stalls"): A, B and D each hold
 // 1 MiB under a child budget of 3 MiB, and each asks a stream region whose new chunk needs 512 KiB of credit the child
 // lacks. A and B are refused while D does not wait (no stall: a Wait each, registered). D's refusal closes the stall:

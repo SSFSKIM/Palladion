@@ -2166,6 +2166,10 @@ public:
     // hold), its entry and samples, which the device's answer is built from.
     struct Took {
         AllocFail fail = AllocFail::None;
+        // Bound: the pool's decision scheduled a batch (its victims sent to their free) of `shortfall` idle bytes for
+        // this request, which waits for it; else a plain wait at the bound.
+        bool batched = false;
+        uint64_t shortfall = 0;
         bool ownMaker = false;
         MakerEntry entry;
         AtCommit at;
@@ -3129,13 +3133,17 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             if (!dev_->takeChunk(budget_->root(), kind, chunk, ar.alloc, need, took)) {
                 if (need && *need) return nullptr;  // made outside the lock, then the caller retries
                 Block* anew = nullptr;
-                if (took.fail == AllocFail::Bound && loanRule(anew)) return anew;
+                // The frame's own loan as the obstacle only at a plain wait at the bound: a batch scheduled for this
+                // request is its room, which it waits for (the model's), not a reason to give back or end the frame.
+                if (took.fail == AllocFail::Bound && !took.batched && loanRule(anew)) return anew;
                 Refusal a;
                 switch (took.fail) {
                     case AllocFail::Bound:
-                        why = "the frame pool is at its bound (" + std::to_string(root->limit()) +
-                              " bytes) with no chunk of " + memKindName(kind) + " that holds " + std::to_string(chunk) +
-                              " bytes: physical memory, which no growth answers";
+                        why = "the frame pool is at its bound (" + std::to_string(root->limit()) + " bytes) with no chunk of " +
+                              memKindName(kind) + " that holds " + std::to_string(chunk) + " bytes" +
+                              (took.batched ? ": " + std::to_string(took.shortfall) +
+                                                  " idle bytes sent to their free for this request"
+                                            : std::string(": physical memory, which no growth answers"));
                         a = dev_->roomWait(needplan::Obstacle::Bound, budget_, needs);
                         break;
                     case AllocFail::Gate:
@@ -5015,6 +5023,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         }
         case needplan::Step::None:
             took.fail = AllocFail::Bound;
+            took.batched = pl.outcome == needplan::Outcome::Batch, took.shortfall = pl.shortfall;
             return false;
     }
     assert(false && "a step needplan::decide chose found nothing to take");
