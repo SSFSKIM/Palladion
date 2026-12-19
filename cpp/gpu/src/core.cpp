@@ -2845,10 +2845,11 @@ void DeviceImpl::judgeStall(Deferred& d) {
             // answer): the youngest registered growth of the group is refused; that frame stops waiting, still holds its
             // memory and owes its end, its caller's own step. With none registered yet, the deficits' grows are their
             // answer.
-            FrameImpl* youngest = nullptr;
-            for (FrameImpl* f : g.frames)
-                if (f->waiting && (!youngest || f->seq_ > youngest->seq_)) youngest = f;
-            if (!youngest) continue;
+            const size_t y = needplan::youngestGrowth(
+                g.frames.size(), [&](size_t i) { return g.frames[i]->waiting; },
+                [&](size_t i, size_t j) { return g.frames[i]->seq_ < g.frames[j]->seq_; });
+            if (y == needplan::kNotAGrowth) continue;
+            FrameImpl* const youngest = g.frames[y];
             youngest->setWaiting(false);
             std::string why = "every frame holding memory on budget '" + youngest->budget_->name() +
                               "' and the budgets it shares room with waits to grow: the youngest's growth is refused "
