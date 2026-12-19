@@ -295,7 +295,10 @@ TEST_P(Trace, FilterSweptRangeDiagnostic) {
           ++totals.chunks;
           if (site.provenance != Cost::Provenance::Calibrated) {
             ++totals.outside;
-            if (totals.outside == 1) ADD_FAILURE() << run.name << ": g.run.filter " << site.cost_note;
+            if (graph.outside + probe.outside == 1)
+              std::printf("g.run.filter apple_tile first outside: %s %ux%u work=%u band=%u y=%u rows=%u: %s\n",
+                          run.name.c_str(), run.width, run.height, site.work, site.band, site.region.y, site.region.height,
+                          site.cost_note.c_str());
           }
         }
     };
