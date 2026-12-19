@@ -3,7 +3,8 @@
 ## Start here
 
 - [When a colour hit still rebuilds strips](shadow.md): opening IDs,
-  graph shadow production and a scene-keyed CPU replay with live labels.
+  graph shadow production, [CPU relabel check](ordinal.cpp) and the
+  limit of looking past camera-header changes.
 - [Skip zero writes and read directly](pages.md): pair the real producer
   and 8×8 consumers; guarded dense versus packed cells, including slot costs.
 - [Zero-default Y5](blank.md): store only certified support and read

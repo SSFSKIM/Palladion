@@ -7,8 +7,9 @@ those labels while packing. It can avoid parsing, stroke expansion,
 flattening and strip construction on a later demand even when colours
 hit but IDs must be regenerated. It cannot eliminate the graph's
 second dense output. Don't put this lookup before graph demand.
-This is a source derivation with archived cost inputs, not an
-implementation, a claim of cache hit rate, or a new picking contract.
+The [bounded CPU check](#bounded-cpu-check) below tests the mechanism
+under a synthetic input boundary. The graph and scene parts are source
+derivations, not a deployed cache, hit-rate estimate or picking change.
 
 ## Where work survives
 
@@ -157,14 +158,99 @@ of ID requests, nonempty inputs, unique sections or resident hits.
 No credit for an ordinary Read without IDs. No reason to retain
 every frame or eagerly touch its paths.
 
-**Decision:** test ordinal replay on repeated *demanded* sections
-before inventing an ID-only graph product. A decisive CPU check
-needs one serial worker, two independently owned descriptions, no
-GPU, and one cached entry (under 1 MiB of packed payload for math 0).
-Compare every packed word and paint to a fresh second build on
-relabel, suppressed/empty/offscreen draws, duplicate step hashes,
-and after eviction. Require zero new geometry builds on an admitted
-hit, one after eviction, zero probes for a pruned no-ID Read. Charge
-the cold build, retained capacity and each actual pack. If trace
-demand is absent or the retained copy costs more than the avoided
-preparation, drop it. Keep the existing graph and shader contracts.
+## Bounded CPU check
+
+[One translation unit](ordinal.cpp) at **0c3f3015c**,
+[output](ordinal.tsv). A finite seven-source program defines all
+geometry, with labels in a separate array. Two independently owned
+values, compared by every non-label input rather than a hash. Raw
+suppression and demand are fixture inputs. Actual curve::stroke_draw,
+Tier0 StripBuilder and CPU resolve, one worker, Hybrid64. No generated
+scene types, graph/store, real resolver hit, package or shader.
+This tests label rebinding after both filters, **not** key production,
+resource validity, cost of scene evaluation or graph pruning.
+
+* 160×90, width 159 on the last two cases. First reject stale labels
+  and rank-as-ordinal on the same seed. Both matched colour and
+  point alpha but each disagreed on **1,523 pixels** of opening IDs.
+  A tiny foreground with current ID zero must replace a prior label.
+* Four hits among ten deliberately constructed demands. Cold: one
+  stroke expansion, 42 flattened segments, 6,508 B words + paints.
+  Relabel, another set of labels, then return: four gathers apiece,
+  **zero** new stroke or strip builds. Forced eviction restored the
+  cold cost. Pan, stroke suppression, positive-to-zero paint alpha
+  and extent change all missed. Last relabel on the shortened program
+  hit with two gathers. Explicitly not demanding a section made no
+  probe. This sequence was not sampled from playback.
+* Every demand compared the concatenated five word arrays, paint
+  bytes, strip metadata via same_content, float RGBA and point alpha
+  bytes, merge count and every ID with a fresh non-ordinal build.
+  The probe actually copies the StripBuffer for the mirror; do not
+  count a copy-free path. Its entry lives alongside the current
+  copy and the check's fresh oracle. No allocator or timing result.
+  Rows after the negative controls: case, hit, builds, expansions,
+  segments, paints gathered, logical bytes packed.
+
+Reproduce on an assigned Linux CPU with an isolated temporary
+directory, observing the host's admission rules:
+
+```bash
+set -eo pipefail
+d=perf/c11/pq_incremental
+clang++-20 -std=c++23 -O1 -fno-fast-math -ffp-contract=off -Wall -Wextra -pthread \
+  -I. -Icpp/curve/include -Icpp/render/tier0/include "$d/ordinal.cpp" -o "$TMPDIR/ordinal"
+"$TMPDIR/ordinal" | cmp - "$d/ordinal.tsv"
+```
+
+**Decision:** keep ordinal replay as a candidate for repeated
+*demanded* sections, not an ID-only graph product. The next
+discriminator is actual repeated, unpruned section demand under a
+bounded host budget. Charge cold preparation, retained capacity
+and each pack. Drop it if requests don't recur or the retained
+copy costs more than the preparation saved.
+
+## Would a different camera header still hit?
+
+**Do not add a general second lookup on header changes.** A same-list
+miss can be tested without accessing paths: apply the old and new
+headers to the **current** ordered list. For every InView record,
+compare composed_shows; for surviving records compare all bits of
+composed_transform and, for strokes, composed_width. The scene-unit
+map is header-independent. Direct and Own require no work. This
+requires the old 56 B of header values, not just their digest,
+and a matching list hash and fixed context. It can stop at the
+first mismatch. Otherwise it costs a full list walk, up to two
+affine compositions and twelve float narrowings per InView draw,
+plus width and presence checks. A pass allows the same ordinal
+template; it doesn't merge graph nodes. Use the exact functions at
+60a36a37b `cpp/scene/src/compose.cpp:9–71`, not a tolerance.
+
+Two arithmetic controls for identity placement with x translation
++1, header x scale a and x translation t, other axes unchanged:
+
+* Comparing float headers first is **unsafe**. With t = −1,
+  a = 1 and a = 1 + 2⁻²⁵ both narrow to 1, but the composed
+  translations narrow to 0 and 2⁻²⁵.
+* Inferring the whole box between two equal composed endpoints
+  is also unsafe. (a,t) = (1,0) and (1 + 2⁻²⁴,−2⁻²⁴) both give
+  float scale and translation 1 (ties to even). The mixed corner
+  (1,−2⁻²⁴) translates by the preceding float. These are input
+  counterexamples, not claims about visible pixel differences.
+
+Bound the opportunity **only** for the old single-step comparison
+against the immediately preceding position or same-position seed,
+with identical remaining snapshot inputs (including view, 3D and
+labels). Passing this check then implies equal projected snapshot
+keys: the bridge emits precisely those surviving composed draws
+(`cpp/scene/src/bridge.cpp:394–406`). The converse isn't needed.
+In [description.tsv](description.tsv), fresh rows,
+[the reducer](description_totals.py) counts extra projected-key
+hits after full description equality. Across the 16 development
+pairs, zero extra among 14,488 cold and 8,324 revision probes.
+Even crediting **all** four extra hits on the separate zoom edit
+saves at most 64 draws and 5,428 of 1,311,946 segments (0.414%)
+over its 262 revision probes. The logs do not prove those four
+have equal lists. This is not a bound for other donors, changed
+non-overlay inputs, new packages or shutter positions. Keep the
+cheap exact step lookup; don't pay to walk a moving list on this
+evidence.
