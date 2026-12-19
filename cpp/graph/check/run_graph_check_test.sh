@@ -927,7 +927,8 @@ R
 # sample is the larger);
 # its clients (STUB_GQ_CLIENT_AFTER added after); mark.sh's line with STUB_GQ_APPS (SELF is the script's pid), or
 # without nvidia-smi under STUB_GQ_MARK=nosmi; an NVIDIA device present under STUB_GQ_NVIDIA=1. A utilization sample `-`
-# is an ioreg read with no "Device Utilization %" at all.
+# is an ioreg read with no "Device Utilization %" at all. After, each scan (procs, exes) and utilization read appends
+# its name to $TMPDIR/gq-clock, the line number its timestamp on one strict clock (no two reads tie, whatever the gap).
 #   900010 palladiond in $tmp/rt     900011 palladiond in /tmp/palladion-0     900012 palladiond, no --socket
 #   900013 ps's `(palladiond)` alone (no lsof entry, no arguments)
 #   900020 graph-check under a Palladion build tree, its argv[0] `node`     900021 a pld_ binary, under a home directory
@@ -939,6 +940,7 @@ echo 'CMAKE_PROJECT_NAME:STATIC=Other' > "$tmp/other/build/release/CMakeCache.tx
 cat > "$tmp/gq-host" <<'R'
 #!/usr/bin/env bash
 after=0; [ -e "$TMPDIR/gq-ran" ] && after=1
+[ "$after" = 1 ] && case "$1" in procs|exes|ioreg-util) echo "$1" >> "$TMPDIR/gq-clock" ;; esac
 case "$1" in
   os) echo "${STUB_GQ_OS:-Darwin}" ;;
   procs|exes)
@@ -999,7 +1001,7 @@ esac
 R
 chmod +x "$sgd/path/sysctl" "$sgd/path/pgrep" "$tmp/measure" "$sgd/bin" "$tmp/gq-host"
 gq=(PLD_GPU_QUIET_HOST="$tmp/gq-host" PLD_GPU_QUIET_SAMPLE_GAP=0)
-sg() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util "$tmp"/gq-validated; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
+sg() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util "$tmp"/gq-validated "$tmp"/gq-clock; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
        MTL_DEBUG_LAYER=1 GTEST_FILTER='*' "${gq[@]}" "$@" bash "$here/run_stamp_gaps.sh" "$sgd/bin" "$sgd/out" 2>&1; }
 o="$(sg)" || fail "a quiet stamp-gaps run: $o"
 [[ "$o" == *"measure: locked"*"quiet: one-minute load 1.50"*"ran --gtest_filter=GraphCost.StampGaps novalidation=1 cost=1 require=1 mtl=unset gtest=unset"*"1 stampgaps lines"* ]] \
@@ -1062,7 +1064,7 @@ echo "stub guard-clear"
 [ "$STUB_CF" != clearfail ]
 R
 chmod +x "$sgd/cbin" "$sgd/graph-calibrate-refit"
-cfr() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util "$tmp"/gq-validated; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
+cfr() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util "$tmp"/gq-validated "$tmp"/gq-clock; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
         MTL_DEBUG_LAYER=1 GTEST_FILTER='*' "${gq[@]}" "$@" bash "$here/run_calibrate_filter.sh" "$sgd/cbin" "$sgd/out" 2>&1; }
 o="$(cfr)" || fail "a quiet calibrate-filter run: $o"
 [[ "$o" == *"gpu-quiet after: quiet"*"stub guard-clear"* ]] || fail "clear only after the after-read: $o"; pass
@@ -1110,16 +1112,23 @@ if o="$(cfr STUB_CF=notmeasured)"; then fail "a validated CalibrateFilter passed
 [[ "$o" == *"not a measurement"* ]] || fail "calibrate-filter not a measurement: $o"; pass
 
 # The GPU-quiet guard (gpu_quiet.sh), sourced by both timed scripts. A quiet run reads BEFORE (five utilization samples,
-# then the process table) and AFTER, every item a line; the job's own processes (its ancestor, child and grandchild,
-# Palladion binaries all) and a non-Palladion build tree's binary are not refused.
+# then the process table) and AFTER (the process table at the run's boundary, then five samples, only their median
+# logged), every item a line; the job's own processes (its ancestor, child and grandchild, Palladion binaries all) and a
+# non-Palladion build tree's binary are not refused.
 ttmp="$(gpu_quiet_path <<< "$tmp")"  # the test's directory as the guard prints it (a home directory as ~)
 o="$(cfr)" || fail "a quiet guarded run: $o"
 [[ "$o" == *"gpu-quiet before: device utilization sample 1: 1"*"sample 5: 1"*"gpu-quiet before: processes 6, the job's own 5"* &&
    "$o" == *"gpu-quiet before: palladion binary pid 800001 the job's own: $ttmp/ck/build/release/bin/palladion"* &&
    "$o" == *"gpu-quiet before: palladion binary pid 800002 the job's own"* && "$o" == *"pid 800003 the job's own: /opt/x/pld_child"* &&
    "$o" == *"gpu-quiet before: device utilization 1 % (the median of 1 1 1 1 1)"* && "$o" == *"gpu-quiet before: gpu client pid 4100, Finder"* &&
-   "$o" == *"gpu-quiet before: quiet"*"ran --gtest_filter"*"gpu-quiet after: device utilization sample 1: 1"*"gpu-quiet after: quiet"* &&
-   "$o" != *"sample 2"*"ran --gtest"*"after: device utilization sample 2"* && "$o" != *unrelated* ]] || fail "a quiet guarded run: $o"; pass
+   "$o" == *"gpu-quiet before: quiet"*"ran --gtest_filter"*"gpu-quiet after: device utilization 1 % (the median of 1 1 1 1 1)"*"gpu-quiet after: quiet"* &&
+   "$o" != *"after: device utilization sample"* && "$o" != *unrelated* ]] || fail "a quiet guarded run: $o"; pass
+# AFTER's scan comes first: its last process read is timestamped before its first utilization sample, and five follow.
+clock="$(tr '\n' ' ' < "$tmp/gq-clock" 2>/dev/null || true)"
+scan="$({ grep -nE '^(procs|exes)$' "$tmp/gq-clock" 2>/dev/null || true; } | tail -1 | cut -d: -f1)"
+sample="$({ grep -n '^ioreg-util$' "$tmp/gq-clock" 2>/dev/null || true; } | head -1 | cut -d: -f1)"
+[[ -n "$scan" && -n "$sample" && "$scan" -lt "$sample" && "$(grep -c '^ioreg-util$' "$tmp/gq-clock")" = 5 ]] \
+  || fail "AFTER's scan precedes its first sample (scan at ${scan:-none}, sample at ${sample:-none}): $clock"; pass
 o="$(cfr STUB_GQ_BEFORE=900022 STUB_GQ_AFTER=900022)" || fail "another project's build tree: $o"; pass
 
 # R1 before: a foreign palladiond refuses (75, nothing measured), reported as R1 though a foreign binary (R2) runs too.
@@ -1209,7 +1218,7 @@ done
 o="$(cfr STUB_GQ_OS=Linux STUB_GQ_MARK=nosmi)" || fail "no NVIDIA device and no nvidia-smi: $o"
 [[ "$o" == *"gpu-quiet before: compute apps: no nvidia-smi"*"ran --gtest"* ]] || fail "no NVIDIA device and no nvidia-smi: $o"; pass
 # R3 before, macOS: the median is claimed only over five samples that read; one with no Device Utilization refuses,
-# never reads as a quiet GPU. AFTER's sample missing is logged.
+# never reads as a quiet GPU. AFTER's samples missing are logged.
 rc=0; o="$(cfr STUB_GQ_UTIL='0 0 - 0 0')" || rc=$?
 [[ "$rc" = 75 && "$o" == *"sample 3: none reported"*"refused: gpu-quiet before: R3: the GPU's utilization did not read"* &&
    "$o" != *"ran "* ]] || fail "utilization unread: $rc $o"; pass
