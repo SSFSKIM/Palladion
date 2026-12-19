@@ -3287,6 +3287,17 @@ class Compiler(PresenceMixin):
         def push(v) -> None:
             stack.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
 
+        def settled(clip) -> bool:
+            # An absolute assignment holds its endpoint; subsequent releases
+            # return to that endpoint, never to the tracker's original driver.
+            if clip.release or clip.additive:
+                return False
+            writer = self.item_of.get(id(clip.interval))
+            if writer is not None and id(writer) in self.places and self._before(writer, item):
+                return True
+            frames = self._solved_pair(clip.interval, span) if span is not None else None
+            return frames is not None and frames[0][1] <= frames[1][0]
+
         def value(n, prop) -> bool:
             if prop is None or not has(n, prop) or (id(n), prop) in values:
                 return False
@@ -3301,6 +3312,8 @@ class Compiler(PresenceMixin):
                 return True
             elif prop == "visible" and not leaves and len(n.clips(prop)) > len(steps):
                 return True  # a visibility clip neither an animation nor presence wrote (a core tween)
+            if prop == "value" and not self._manim_clock() and any(settled(c) for c in n.clips(prop)):
+                return False  # no writer overlaps, and the base no longer contributes
             if prop != "geometry":
                 push(n.base(prop))
                 return isinstance(n, N.Morph) and prop in _MORPH_STYLE_PROPS and value(n, "morph_progress")

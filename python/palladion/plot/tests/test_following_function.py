@@ -323,3 +323,44 @@ def test_create_draws_the_live_parabola_at_the_current_reveal_endpoint(pld_ir_bu
     live = _draw_points(pld_ir_build, scene(lambda a: (lambda x: a.get_value() * x ** 2)), 15)
     assert len(still) and len(live)
     np.testing.assert_allclose(live[-1], still[-1], atol=1e-3)
+
+
+@pytest.mark.parametrize("duration,parallel", [(0., False), (.5, False), (.5, True)])
+def test_a_settled_capture_breaks_the_plots_dependency_on_the_old_driver(pld_ir_build, duration, parallel):
+    def make(s, ax, a):
+        saved = ValueTracker(a.value)
+        g = ax.plot(lambda x: saved.value * x, x_range=(0, 2))
+        s.add(saved, g)
+        reveal = Parallel(Create(g, rate_func=R.linear, suspend_mobject_updating=True),
+                          a.animate(run_time=1.).set_value(3.))
+        if parallel:
+            return Parallel(saved.animate(run_time=duration).set_value(2.), Sequential(Wait(1.), reveal))
+        return Sequential(a.animate(run_time=1.).set_value(2.),
+                          saved.animate(run_time=duration).set_value(a.value), reveal)
+
+    def still(s, ax, a):
+        g = ax.plot(lambda x: 2*x, x_range=(0, 2))
+        s.add(g)
+        return Create(g, rate_func=R.linear)
+
+    expected = _draw_points(pld_ir_build, _scene(still, axes=False), 15)
+    midpoint = 45 if parallel else 45 + round(30 * duration)
+    actual = _draw_points(pld_ir_build, _scene(make, axes=False), midpoint)
+    assert len(expected)
+    np.testing.assert_allclose(actual, expected, atol=1e-6)
+
+
+@pytest.mark.parametrize("when", ["during", "later"])
+def test_a_tracker_write_does_not_excuse_moving_geometry_before_it_settles(when):
+    def make(s, ax, a):
+        saved = ValueTracker(a.value)
+        g = ax.plot(lambda x: saved.value * x, x_range=(0, 2))
+        s.add(saved, g)
+        draw = Create(g, suspend_mobject_updating=True)
+        write = saved.animate(run_time=1.).set_value(4.)
+        if when == "during":
+            return Sequential(saved.animate(run_time=0).set_value(2.), Parallel(write, draw))
+        return Sequential(Parallel(a.animate(run_time=1.).set_value(3.), draw), write)
+
+    with pytest.raises(FollowingFunctionRefused):
+        _wire(_scene(make, axes=False))
