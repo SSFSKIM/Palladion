@@ -226,6 +226,10 @@ inline std::vector<CalPoint> calibration_plan() {
       {"crossing_full", 8, 8, 64, 8, k3},
       {"crossing_full", 32, 64, 32, 8, k3},
       {"crossing_full", 32, 8, 32, 8, k3},
+      // Opaque stripe layers (Fragments::applyMask's opaque path, production's commonest: every fragment a mask, then
+      // reuse, a free one or a merge): KF blends and a cut every application, one colour reused or sixteen merging.
+      {"crossing_full_opaque", 8, 64, 64, 8, k3},
+      {"stripes_opaque", 8, 64, 256, 16, k3},
       // The complex list's groups against its words: shallow complex groups (crossing at n 2, few words a group), at
       // both widths; and its depth commands against its depth words (stripes under translucent fills).
       {"crossing_full", 2, 64, 1024, 32, k3},
@@ -288,6 +292,8 @@ inline std::vector<CalPoint> calibration_plan() {
   for (std::uint32_t n : {1u, 2u, 4u, 16u, 48u}) one_chunk("depth", "solid", n, 64, 8);
   for (std::uint32_t n : {2u, 16u, 48u}) one_chunk("depth", "crossing_full", n, 64, 8);
   for (std::uint32_t n : {4u, 16u, 48u}) one_chunk("depth", "stripes", n, 64, 8);
+  for (std::uint32_t n : {2u, 16u, 48u}) one_chunk("depth", "crossing_full_opaque", n, 64, 8);
+  for (std::uint32_t n : {4u, 16u, 48u}) one_chunk("depth", "stripes_opaque", n, 64, 8);
   for (std::uint32_t g : {4u, 16u, 256u, 4096u}) one_chunk("shallow", "solid", 1, g, std::min(g, 64u));
   // A fixed total split K ways: only the fixed and per-dispatch terms grow with K.
   for (std::uint32_t k : {4u, 16u, 64u}) {

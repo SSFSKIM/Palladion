@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fixtures.h"
@@ -27,9 +29,19 @@ inline std::uint32_t crossing_shift(std::uint32_t i) { return i < 2 ? 0 : 1 + (i
 /// translucent fills over the whole frame interleaved with the `n` stripe layers (from the first), so a complex tile's
 /// commands are n + n2 while its thread reads the stripes' words alone (a fill covering the tile is no mask): the depth
 /// commands move apart from the depth data words, which every other complex shape keeps at 2 a command.
-inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, std::uint32_t n,
+/// `stripes_opaque` and `crossing_full_opaque`: the same frames with every stripe layer opaque (alpha 1, kPaintOpaque),
+/// so each MASK takes Fragments::applyMask's opaque path (tier0_resolve_common.slang: the samples leave every fragment and
+/// join one of their colour, or a free one, or merge into the nearest colour): stripes' one colour a layer pattern reuses
+/// the fragment of its colour; crossing's 16 colours fill the six fragments and merge from there. Production's 2D content
+/// is mostly opaque; the translucent patterns alone would leave that path unswept.
+inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string& name, std::uint32_t n,
                                                               std::uint32_t width, std::uint32_t height,
                                                               std::uint32_t n2 = 0) {
+  constexpr std::string_view kOpaque = "_opaque";
+  const bool opaque = name.size() > kOpaque.size() && name.ends_with(kOpaque);
+  const std::string kind = opaque ? name.substr(0, name.size() - kOpaque.size()) : name;
+  if (opaque && kind != "stripes" && kind != "crossing_full") throw std::invalid_argument("no opaque " + kind + " pattern");
+  const float layer_alpha = opaque ? 1.f : 0.3f;  // the stripe layers'
   const float fw = 8.f, fh = fw * float(height) / float(width), px = fh / float(height), pxw = fw / float(width);
   // Half-pixel stripes on pixel rows [r0, r1) (or columns, `vertical`, over the top `rows` pixel rows), each shifted by
   // `shift` of a pixel.
@@ -62,7 +74,7 @@ inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string&
     const auto stripes = stripes_of(0, height, false, 0.f);
     const auto full = scene::make_path32({M, L, L, L, Z}, {{-fw, -fh}, {fw, -fh}, {fw, fh}, {-fw, fh}});
     for (std::uint32_t i = 0, z = 10; i < std::max(n, n2); ++i) {
-      if (i < n) draws.push_back(fill(stripes, id, {0.8f, 0.4f, 0.2f, 0.3f}, 1, z++));
+      if (i < n) draws.push_back(fill(stripes, id, {0.8f, 0.4f, 0.2f, layer_alpha}, 1, z++));
       if (i < n2) draws.push_back(fill(full, id, {0.2f, 0.5f, 0.8f, 0.3f}, 1, z++));
     }
   } else if (kind == "mixed") {
@@ -115,7 +127,7 @@ inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string&
       const std::uint32_t j = crossing_shift(i);
       auto& p = i % 2 ? cols[j] : rows[j];
       if (!p) p = i % 2 ? stripes_of(0, width, true, float(j) / 8.f, band) : stripes_of(0, band, false, float(j) / 8.f);
-      draws.push_back(fill(p, id, {0.3f + 0.02f * float(i % 16), 0.4f, 0.6f, 0.3f}, 1, 10 + i));
+      draws.push_back(fill(p, id, {0.3f + 0.02f * float(i % 16), 0.4f, 0.6f, layer_alpha}, 1, 10 + i));
     }
   }
   scene::DescriptionBuilder b;

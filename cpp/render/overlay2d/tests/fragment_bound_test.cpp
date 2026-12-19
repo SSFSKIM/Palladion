@@ -1,5 +1,5 @@
 // The complex row's fragment bounds (cost.h: kComplexBoundBlends, kComplexBoundCuts), exact on the sweep's patterns: on
-// the trace device, the node's own sizes for crossing_full and stripes at n 4, 16 and 48 (the sweep's one-chunk depth
+// the trace device, the node's own sizes for crossing_full and stripes, translucent and opaque, at n 4, 16 and 48 (the sweep's one-chunk depth
 // frames, 512 x 32, every tile complex) against an independent per-pixel model of the kernel's fragments
 // (tier0_resolve_common.slang's Fragments, as tier0's resolve.cpp mirrors it), which also gives the exact blends and
 // merges; against the CPU mirror's overflow count; and against each pattern's closed form. Then each rule of the bound
@@ -8,9 +8,11 @@
 
 #include <algorithm>
 #include <bit>
+#include <iostream>
 
 #include "frame_fixture.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/resolve.h"
 #include "palladion/render/tier0/thread_pool.h"
 #include "sweep_patterns.h"
@@ -21,8 +23,11 @@ namespace {
 using namespace graph;
 
 /// The model: per pixel of a 4x4-complex sub-tile, every command of its tile in order, scanned pixel by pixel (cost.cpp
-/// walks each command over its columns instead). The bound's rule as cost.h states it, and the kernel's fragment masks
-/// (a translucent MASK's split and merge read the masks alone; FILL and ALPHA blend all KF).
+/// walks each command over its columns instead). The bound's rule as cost.h states it, and the kernel's fragments
+/// (tier0_resolve_common.slang's Fragments) in 64-bit masks and fixed.h's colours: a translucent MASK's split and merge
+/// read the masks alone; an opaque MASK takes the samples from every fragment, then joins the fragment of its colour, or
+/// a free one, or merges into the nearest colour; FILL and ALPHA blend all KF (an opaque full one resets to one).
+/// `blends` counts the fragments an application touches: a translucent MASK's occupied ones it covers, else KF.
 struct Model {
   std::uint64_t frag_px = 0, bound_blends = 0, bound_cuts = 0, blends = 0, merges = 0;
 };
@@ -37,21 +42,40 @@ Model model(const tier0::StripBuffer& fb) {
         if (!((complex4 >> (lx / 4)) & 1)) continue;
         ++out.frag_px;
         std::uint64_t fm[kf] = {~0ull, 0, 0, 0, 0, 0}, seen[2] = {0, 0};
+        std::uint32_t fc[kf][4] = {};
         int distinct = 0;
         bool any = false;
         for (std::uint32_t ci = first; ci < first + count; ++ci) {
           const std::uint32_t w0 = fb.commands[2 * ci], off = fb.commands[2 * ci + 1];
-          const std::uint32_t op = w0 & 15, x0 = (w0 >> 4) & 63, x1 = (w0 >> 10) & 63;
+          const std::uint32_t op = w0 & 15, x0 = (w0 >> 4) & 63, x1 = (w0 >> 10) & 63, col = std::uint32_t(lx) - x0;
           if (std::uint32_t(lx) < x0 || std::uint32_t(lx) > x1) continue;
+          const tier0::Paint& paint = fb.paints[w0 >> 16];
+          const bool opaque = (paint.flags & tier0::kPaintOpaque) != 0;
+          std::uint32_t c[4];
+          std::copy(paint.fixed, paint.fixed + 4, c);
           if (op != tier0::kOpMask) {
             out.bound_blends += kf;
             out.blends += kf;
+            const std::uint32_t cov255 =
+                op == tier0::kOpAlpha ? (fb.data[dbase + off + col * 2] >> (8 * ly)) & 255 : 255;
+            for (std::uint32_t& v : c) v = (v * cov255 + 127) / 255;
+            if (opaque && cov255 == 255) {
+              std::fill(fm, fm + kf, 0ull);
+              fm[0] = ~0ull;
+              std::copy(c, c + 4, fc[0]);
+            } else {
+              for (auto& f : fc) {
+                std::uint32_t nc[4];
+                tier0::blend_fixed(nc, f, c);
+                std::copy(nc, nc + 4, f);
+              }
+            }
             continue;
           }
-          const std::uint32_t* m = &fb.data[dbase + off + ((std::uint32_t(lx) - x0) * 4 + std::uint32_t(ly)) * 2];
+          const std::uint32_t* m = &fb.data[dbase + off + (col * 4 + std::uint32_t(ly)) * 2];
           const std::uint64_t M = std::uint64_t(m[0]) | (std::uint64_t(m[1]) << 32);
           if (!M) continue;
-          const bool opaque = (fb.paints[w0 >> 16].flags & tier0::kPaintOpaque) != 0, partial = M != ~0ull;
+          const bool partial = M != ~0ull;
           const bool known = std::find(seen, seen + distinct, M) != seen + distinct;
           out.bound_blends += opaque || any ? kf : partial && known ? 1u << (distinct - 1) : 1u << distinct;
           if (partial && (opaque || any || !known)) ++out.bound_cuts;
@@ -60,8 +84,25 @@ Model model(const tier0::StripBuffer& fb) {
             if (distinct < 2) seen[distinct++] = M;
             else any = true;
           }
-          if (opaque) {  // no sweep pattern paints opaque; the model's fragments are the translucent kernel's
-            ADD_FAILURE() << "an opaque paint in a sweep pattern";
+          if (opaque) {
+            out.blends += kf;
+            int same = -1, free_slot = -1;
+            for (int f = 0; f < kf; ++f) {
+              fm[f] &= ~M;
+              if (fm[f] && same < 0 && std::equal(fc[f], fc[f] + 4, c)) same = f;
+              if (!fm[f] && free_slot < 0) free_slot = f;
+            }
+            int g = same >= 0 ? same : free_slot;
+            if (g < 0) {
+              std::uint32_t best = ~0u;
+              for (int f = 0; f < kf; ++f)
+                if (const std::uint32_t d = tier0::distance_fixed(fc[f], c); d < best) best = d, g = f;
+              tier0::mean_fixed(fc[g], std::uint32_t(std::popcount(fm[g])), c, std::uint32_t(std::popcount(M)));
+              ++out.merges;
+            } else if (g == free_slot) {
+              std::copy(c, c + 4, fc[g]);
+            }
+            fm[g] |= M;
             continue;
           }
           std::uint32_t taken = 0;
@@ -72,13 +113,20 @@ Model model(const tier0::StripBuffer& fb) {
             const std::uint64_t in = fm[f] & M, rest = fm[f] & ~M;
             if (!in) continue;
             ++out.blends;
-            if (!rest) continue;
+            std::uint32_t nc[4];
+            tier0::blend_fixed(nc, fc[f], c);
+            if (!rest) {
+              std::copy(nc, nc + 4, fc[f]);
+              continue;
+            }
             const int g = std::countr_one(taken);
             if (g < kf) {
               taken |= 1u << g;
               fm[g] = in;
+              std::copy(nc, nc + 4, fc[g]);
               fm[f] = rest;
             } else {
+              tier0::mean_fixed(fc[f], std::uint32_t(std::popcount(rest)), nc, std::uint32_t(std::popcount(in)));
               ++out.merges;
             }
           }
@@ -97,7 +145,7 @@ const Count* count_named(const Sizes& s, const char* name) {
 TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripes) {
   PathStore res;
   tier0::ThreadPool pool(4);
-  for (const char* kind : {"crossing_full", "stripes"})
+  for (const char* kind : {"crossing_full", "stripes", "crossing_full_opaque", "stripes_opaque"})
     for (const std::uint32_t n : {4u, 16u, 48u}) {
       SCOPED_TRACE(std::string(kind) + " n" + std::to_string(n));
       const auto d = pattern(kind, n, 512, 32);
@@ -141,7 +189,16 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
       // The bound bounds: the blends, and the merges an application that can cut makes (at most KF).
       EXPECT_GE(m.bound_blends, m.blends);
       EXPECT_GE(m.bound_cuts * tier0::kFragments, m.merges);
-      if (std::string(kind) == "stripes") {
+      const std::string k = kind;
+      if (k.ends_with("_opaque")) {
+        // Every application is an opaque partial mask: KF blends and a cut each. Stripes' one colour reuses its
+        // fragment (no merge); crossing's merges are the mirror's, whatever their count.
+        EXPECT_EQ(m.bound_blends, tier0::kFragments * n * px);
+        EXPECT_EQ(m.bound_cuts, n * px);
+        EXPECT_EQ(m.blends, m.bound_blends) << "the bound is exact on opaque masks";
+        if (k == "stripes_opaque") EXPECT_EQ(m.merges, 0u);
+        std::cout << "[ info     ] " << k << " n" << n << ": merges " << m.merges << " over " << px << " px\n";
+      } else if (k == "stripes") {
         // Every layer is one path: its mask at a pixel is the same partial mask each time, cutting the one fragment
         // into two at the first layer and covering one of them whole after (one blend an application, no merge).
         EXPECT_EQ(m.bound_blends, n * px);
@@ -215,12 +272,16 @@ TEST(Overlay2dFragmentBounds, EachRuleOfTheBoundOnAHandBuiltTile) {
   EXPECT_EQ(w.complex.bound_blends, 4 * (1 + 1 + 2 + 2 + 2 + kf + kf) + 4 * 4 * kf);
   EXPECT_EQ(w.complex.bound_cuts, 4u * 4u);
   EXPECT_EQ(w.complex.worst_bound_blends, w.complex.bound_blends) << "one group";
-  // The model agrees on the bound (it fails on the opaque paint by design: the sweep paints none; drop it here).
-  s.paints[1].flags = 0;
-  const Work wt = work_of(s);
+  // The model agrees on the bound, and its merges are the mirror's.
   const Model m = model(s);
-  EXPECT_EQ(wt.complex.bound_blends, m.bound_blends);
-  EXPECT_EQ(wt.complex.bound_cuts, m.bound_cuts);
+  EXPECT_EQ(w.complex.bound_blends, m.bound_blends);
+  EXPECT_EQ(w.complex.bound_cuts, m.bound_cuts);
+  {
+    tier0::ThreadPool pool(1);
+    tier0::Overlay ov;
+    tier0::resolve(s, pool, ov);
+    EXPECT_EQ(m.merges, ov.overflows);
+  }
   // No complex sub-tile, no count: the simple list's tiles hold none.
   s.tiles[3] = 0;
   EXPECT_EQ(work_of(s).complex.bound_blends, 0u);
