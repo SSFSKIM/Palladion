@@ -854,7 +854,7 @@ TEST(View3dRecord, SerialCapacityAdmitsAfterIdleScratchChangesClass) {
   ASSERT_TRUE(next.frame) << next.what;
   EXPECT_EQ(next.frame->reserved(), 12 * mib);
   next.frame->release();
-  EXPECT_TRUE(testing::serial_admit(d, {.scratch = 19 * mib}).never);
+  EXPECT_TRUE(testing::serial_admit(d, {.scratch = 19 * mib}).refused.never());
   EXPECT_EQ(budget.used(), 0u);
   EXPECT_EQ(d.errorCount(), 0u);
 }
