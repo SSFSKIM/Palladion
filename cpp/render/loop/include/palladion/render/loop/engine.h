@@ -54,9 +54,17 @@
 #include "palladion/graph/preset.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/loop/core.h"
+#include "palladion/render/loop/estimates.h"
 #include "palladion/render/loop/sink.h"
 
 namespace palladion::render::loop {
+
+// What admitting `r` charges the frame budget: each part a chunk of the frame pool, exact up to 1 MiB and above it
+// rounded up to one of eight sizes per doubling (gpu.h, Budget "Release"). The core's view of the budget is in these
+// charges, not in what the reservation asks for: a wait the core judged coverable by the free bytes of its view, when
+// the layer charges more, is a wait no return would end while the edit gate holds what could. A mirror of the layer's
+// rule until the layer names it (an R-item); a test holds it to what the trace device's admission reserves.
+std::uint64_t frameCharge(const gpu::Reservation& r);
 
 namespace standin {
 // regions::FrameContext's names (S11): const fields description, settings, resources, producers; context() is what
@@ -103,7 +111,7 @@ struct EngineJob {
   std::shared_ptr<const graph::Pipelines> pipelines;
   ir::Hash renderEpoch;
   std::vector<std::shared_ptr<Sink>> sinks;  // per stream
-  std::uint64_t estimateNs = 100'000;        // each unit's estimated GPU time until estimates are learned (S6, M2)
+  std::uint64_t estimateNs = 0;  // each unit's estimated GPU time, fixed (a test's); 0: learned per (plan, extent) (S6)
 };
 
 // One submitted segment, as a test playing the GPU needs it (EngineOptions::onSubmitted).
@@ -121,6 +129,10 @@ struct EngineOptions {
   std::uint32_t poolThreads = 3;
   // Nonzero: the pool takes its tasks in an order drawn from this seed (a schedule test's shuffle), not FIFO.
   std::uint64_t shuffleSeed = 0;
+  // S5's load guard: core.loadCeiling (hundredths of the one-minute load) when set, else PALLADION_LOAD_CEILING from the
+  // process's environment (which only tools/env gives the daemon); while one is set, the load is sampled this often on
+  // a thread of the engine's (0: never; a test injects samples with sampleLoad).
+  std::uint32_t loadSampleMs = 1000;
   // Called on the submitting thread after each submission is made (tests only).
   std::function<void(gpu::Serial, const std::vector<SubmittedSegment>&)> onSubmitted;
 };
@@ -136,6 +148,8 @@ class Engine {
 
   void add(EngineJob job);
   void cancel(JobId job);
+  // A load sample, as the sampler takes one (getloadavg's one-minute figure): tests inject them.
+  void sampleLoad(double oneMinute);
   // Blocks until the job finished or failed, at most `bound`; false when the bound passed.
   bool wait(JobId job, std::chrono::milliseconds bound);
   // Blocks until every job added has ended, the core is quiescent (every attempt drained), every counted layer callback
@@ -152,6 +166,14 @@ class Engine {
     std::size_t attempts = 0, products = 0, described = 0, frames = 0;
   };
   Holding holding();
+  // Where a unit's record step goes: the placement call (gpu::Device::record) against the encoding (graph::record), and
+  // the placement token's contentions (two placement calls on one frame at once; none by the core's order).
+  struct RecordTimes {
+    std::uint64_t units = 0, placeNs = 0, encodeNs = 0, contended = 0;
+  };
+  RecordTimes recordTimes() const;
+  // How many unit shapes S6's estimates have learned from completions.
+  std::size_t learnedShapes();
 
  private:
   class Resolver;
@@ -168,6 +190,11 @@ class Engine {
   void reclaim();  // on the scheduler thread: drops what gone attempts, passed generations and committed positions held
 
   void schedulerLoop();
+  void readCharge(Event& e);
+  void learnTiming(const Event& e);
+  Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
+                             std::uint32_t unit);
+  std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
   void dispatch(Effect e);
@@ -177,6 +204,8 @@ class Engine {
 
   void doInstantiate(const Effect& e, bool retry);
   void doRecord(const Effect& e);
+  std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
+  bool reclaimFreed();  // the reclaim step; whether it freed anything (the seam N2's reporting reclaim replaces)
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
   bool dead(AttemptId att) const;
@@ -222,6 +251,24 @@ class Engine {
 
   std::thread scheduler_;
   std::vector<std::thread> pool_;
+  // S6's estimates and the submissions they learn from (any thread that instantiates or submits; the scheduler learns).
+  struct Timing {
+    std::uint64_t submitNs = 0;
+    std::vector<Estimates::Key> units;
+  };
+  std::mutex estM_;
+  Estimates estimates_;
+  std::map<const graph::Plan*, std::pair<std::weak_ptr<const graph::Plan>, std::uint64_t>> planHash_;
+  std::map<gpu::Serial, Timing> timing_;
+  mutable std::mutex placeM_;
+  std::set<const gpu::Frame*> placing_;  // under placeM_: frames inside their placement call
+  std::uint64_t placeContended_ = 0;
+  RecordTimes recordTimes_;
+  gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
+  std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick
+  std::mutex sM_;
+  std::condition_variable sCv_;
+  bool sStop_ = false;
 };
 
 }  // namespace palladion::render::loop
