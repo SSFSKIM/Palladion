@@ -1128,9 +1128,10 @@ public:
     // Freed: the reclaim step's frees made, before it takes the lock again. Driven: a creation's driver call returned,
     // before the core counts what it made.
     // Claimed: a chunk made for a call's retry (makeChunk) published under the lock, the lock released, the retry not
-    // yet begun.
+    // yet begun. Reserved: a placement's fresh chunk reserved in its pool (takeChunk), its make (makeChunk) not begun.
     enum class ParkPoint : uint8_t {
         Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven, Claimed,
+        Reserved,
     };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there

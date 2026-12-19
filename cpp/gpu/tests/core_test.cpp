@@ -7161,6 +7161,52 @@ TEST(Room, ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst) {
     EXPECT_TRUE(resized(p->resize(0, 8 * KiB)));
 }
 
+// The placement arm of a limit lowered before an unstarted make (pin 6; M2's admission arm,
+// FramePool.ALimitLoweredBeforeAnUnstartedMakeUndoesTheAdmission): F's stream region reserves a fresh 512 KiB chunk in
+// the pool and is held before its make (ParkPoint::Reserved); the root's limit is cut.
+//  - Below the request (F's reservation with the region's credit): never at once, nothing made.
+//  - To the request but below what the pool holds (an idle readback chunk beside it): the region waits on the pool's
+//    bound, a ticket on the marks before the cut, called as it registers; nothing is made past the limit.
+TEST(FramePool, ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion) {
+    for (const bool below : {true, false}) {
+        SCOPED_TRACE(below ? "cut below the request" : "cut below the pool");
+        DeviceOptions o;
+        o.budgets.frame = 3 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        Budget& fb = f.d().frameBudget();
+        auto& core = detail::coreOf(f.d());
+        {
+            auto x = f.admit(0, 0, 1 * MiB);  // an idle readback chunk: no match for the region
+            ASSERT_TRUE(x);
+            x->release();
+        }
+        auto F = f.admit(1 * MiB);
+        ASSERT_TRUE(F);
+        const uint64_t made = f.t->framePool().made;
+        core.armPark(detail::Core::ParkPoint::Reserved);
+        Frame::StreamAnswer a;
+        std::thread t([&] { a = F->stream(1, 512 * KiB); });
+        const bool parked = core.waitParked(detail::Core::ParkPoint::Reserved, 5000);
+        if (parked) fb.setLimit(below ? 1 * MiB + 256 * KiB : 2 * MiB);
+        core.releasePark(detail::Core::ParkPoint::Reserved);
+        t.join();
+        ASSERT_TRUE(parked) << "the region reserved no fresh chunk";
+        EXPECT_TRUE(a.bytes.empty()) << "a chunk was made past the lowered limit";
+        EXPECT_EQ(f.t->framePool().made, made) << "the region's chunk was made";
+        if (below) {
+            EXPECT_TRUE(a.refused.never()) << "cut below the request, the region waits";
+        } else {
+            ASSERT_TRUE(a.refused.waits());
+            EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Bound);
+            int calls = 0;
+            ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
+            EXPECT_EQ(calls, 1) << "the cut's ticket, on the marks before it, was not called as it registered";
+        }
+        EXPECT_EQ(detail::poolView(f.d(), fb).growing, 0u);
+        F->release();
+    }
+}
+
 // An attempt a lowered limit undid hands back no lineage (D11, P1's text: the entry is cleared as it leaves), so the
 // retry that presents what it was handed is an arrival. H holds 1 MiB of the 4 MiB frame root. The device refuses R
 // (1 MiB scratch + 1 MiB stream) under no pressure, then at a gated entry: lineage L. With the device's memory back

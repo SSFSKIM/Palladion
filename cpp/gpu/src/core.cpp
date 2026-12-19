@@ -2393,7 +2393,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[12];  // by ParkPoint
+    Park parks_[13];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -4865,6 +4865,14 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         out = c.alloc;
         return true;
     }
+    Call* call = tlCall;
+    // A limit lowered below the pool undid this call's reservation (makeChunk): the retry decides nothing again and
+    // reports the cut, which the call's exit answers (never, or a Bound wait on the marks before the cut, which the cut
+    // moved: called as it registers; the model's undo). A decision anew would wait at the bound on the marks after it.
+    if (call && call->met == Call::Met::Cut) {
+        took.fail = AllocFail::Physical;
+        return false;
+    }
     // The one decision, for the one part (gpu.h, "Release", "Room"): a Batch it schedules is performed by the
     // placement's retry (its owner waits for the completed frees, a marked change).
     uint64_t parts[4] = {};
@@ -4877,7 +4885,6 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         if (!c.fresh) ++p.reused;
         return true;
     };
-    Call* call = tlCall;
     switch (step) {
         case needplan::Step::Exact:
             if (p.idle.takeExact(kind, size, c)) return take();
@@ -4944,6 +4951,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
 bool DeviceImpl::makeChunk(Growth& g) {
     Call* call = tlCall;
     assert(call && "a chunk made for a retry outside a placement call");
+    parkAt(ParkPoint::Reserved);  // testing: its room reserved, its make not begun (a limit cut may land here)
     {
         // A limit lowered below the pool since the room was reserved: no new chunk until the pool is within it
         // (Budget::setLimit). The reservation goes back, a marked change, and the call's retry reports the cut.
