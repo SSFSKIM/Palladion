@@ -142,8 +142,11 @@ class Transform(Morphing):
         self._refuse_inner(source)
         self._refuse_followers(source)
         self._aligned = source
+        return self._pair_ends(source, target)
+
+    def _pair_ends(self, source, target):
         return [(s, End(_FadedCopy(t.handle, self)) if t.faded and not isinstance(t.handle.node, Glyph) else t)
-                for s, t in align(source, target, what)]
+                for s, t in align(source, target, type(self).__name__)]
 
     def _end_node(self, end: End):
         from palladion.core import Group as CoreGroup

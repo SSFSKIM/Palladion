@@ -739,7 +739,7 @@ ROWS = (
         'classification-classes.txt:271'),
     Row('TransformMatchingTex', 'animations', 'transforms', 'better', 'TransformMatchingTex', 'construct',
         'top', 'call', 'V6',
-        "Manim's result where its string keys match; beyond it, terms are matched on the equations' syntax trees, so repeated terms, reordering, many-to-one and one-to-many (`x + x -> 2x`, `a(b + c) -> ab + ac`) resolve deterministically with no `key_map` and no isolated substrings",
+        "Keeps the source role. A `term_pairs` pin takes priority over equal parts and syntax-tree correspondence. Repeated atoms split or merge; unpaired glyphs fade in place. Without syntax, only parts match.",
         'classification-classes.txt:272'),
     Row('UpdateFromFunc', 'animations', 'updaters as animations', 'general', '`always`, or a `.live` read', 'raise',
         'top', 'call', 'V3',
