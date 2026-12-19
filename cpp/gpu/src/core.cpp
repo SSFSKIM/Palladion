@@ -2190,7 +2190,8 @@ public:
     // after a mark the gate's decision reads moved since (kGateReads: E2, E3 under its root); else it gets the standing
     // refusal without entering. Gate availability and a frame-local wake are no such mark.
     bool lineageHeld(bool entered, uint64_t e2, uint64_t e3, const BudgetImpl* root) const {
-        return pressureState_.gated && entered && pressureState_.returnGen == e2 && root->creditsLocked() == e3;
+        return needplan::lineageHeld(pressureState_.gated, entered,
+                                     pressureState_.returnGen != e2 || root->creditsLocked() != e3);
     }
     static uint64_t lineageKey(uint64_t request, uint64_t kind, uint64_t bytes) {
         uint64_t h = request ^ 0x9e3779b97f4a7c15ull;
