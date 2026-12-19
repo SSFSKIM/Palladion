@@ -1,0 +1,389 @@
+{
+"amc10-u3c02-complement|scenes.py|S03_SubsetsCount": [
+"default",
+"manim"
+],
+"amc10-u3c03-overcounting|repair/scenes.py|S03_Blocks": [
+"default",
+"manim"
+],
+"amc10-u4c03-geometric-expected|scenes.py|S01_Hook": [
+"default",
+"manim"
+],
+"amc10-u5c04-remainders-cycles|scenes.py|S09_ProcessRho": [
+"default",
+"manim"
+],
+"ap1-u1c03-frames-projectiles|repair/scenes.py|S04_Acceleration": [
+"default",
+"manim"
+],
+"ap1-u5c03-rotational-equilibrium-dynamics|scenes.py|S09_BreakTheSecondPromise": [
+"default",
+"manim"
+],
+"ap1-u5c03-rotational-equilibrium-dynamics|scenes.py|S11_SolveTheCoupledSystem": [
+"default",
+"manim"
+],
+"ap1-u6c01-rotational-energy-rolling|repair/scenes.py|S02_SpinningEnergy": [
+"default",
+"manim"
+],
+"ap1-u6c01-rotational-energy-rolling|repair/scenes.py|S06_TotalKE": [
+"default",
+"manim"
+],
+"ap1-u6c01-rotational-energy-rolling|repair/scenes.py|S08_RampRace": [
+"default",
+"manim"
+],
+"ap1-u6c01-rotational-energy-rolling|repair/scenes.py|S10_Payoff": [
+"default",
+"manim"
+],
+"ap2-u10c01-charge-coulomb|scenes.py|S12_Polarization": [
+"default",
+"manim"
+],
+"ap2-u10c03-potential-energy-potential|repair/scenes.py|S03_PairFormula": [
+"default",
+"manim"
+],
+"ap2-u10c03-potential-energy-potential|repair/scenes.py|S05_SquareExample": [
+"default",
+"manim"
+],
+"ap2-u10c03-potential-energy-potential|repair/scenes.py|S12_Echo": [
+"default",
+"manim"
+],
+"ap2-u11c04-capacitors-in-circuits|scenes.py|S01_Hook": [
+"default",
+"manim"
+],
+"ap2-u14c01-waves-sound-doppler|repair/scenes.py|S05_WavelengthAmplitude": [
+"default",
+"manim"
+],
+"ap2-u14c01-waves-sound-doppler|repair/scenes.py|S07_SpeedLambdaF": [
+"default",
+"manim"
+],
+"ap2-u14c01-waves-sound-doppler|repair/scenes.py|S11_SineInSpace": [
+"default",
+"manim"
+],
+"ap2-u15c04-nucleus-decay-fission-fusion|scenes.py|S05_BindingEnergy": [
+"default",
+"manim"
+],
+"ap2-u9c02-heat-specific-heat-conduction|repair/scenes.py|S13_Window": [
+"default",
+"manim"
+],
+"apchem-u1c02-empirical-formulas-mixtures|repair/scenes.py|S04_OxygenByDifference": [
+"default",
+"manim"
+],
+"apchem-u1c02-empirical-formulas-mixtures|repair/scenes.py|S09_MixtureLever": [
+"default",
+"manim"
+],
+"apchem-u2c01-bonds-potential-energy|scenes.py|S01_Hook": [
+"default",
+"manim"
+],
+"apchem-u2c01-bonds-potential-energy|scenes.py|S10_ElectronSea": [
+"default",
+"manim"
+],
+"apchem-u2c02-ionic-solids-metals-alloys|scenes.py|S11_Predict": [
+"default"
+],
+"apchem-u2c02-ionic-solids-metals-alloys|scenes.py|S12_Payoff": [
+"default",
+"manim"
+],
+"apchem-u3c03-ideal-gas-kmt-real-gases|scenes.py|S01_Hook": [
+"default",
+"manim"
+],
+"apchem-u3c04-solutions-molarity-representations|repair/scenes.py|S05_Molecular": [
+"default",
+"manim"
+],
+"apchem-u3c04-solutions-molarity-representations|repair/scenes.py|S09_Ions": [
+"default",
+"manim"
+],
+"apchem-u4c01-evidence-equations-particulate|repair/scenes.py|S02_Evidence": [
+"default",
+"manim"
+],
+"apchem-u4c05-redox-half-reactions|repair/scenes.py|S11_Payoff": [
+"default",
+"manim"
+],
+"apchem-u5c02-integrated-rate-laws-half-life|repair/scenes.py|S01_Hook": [
+"default",
+"manim"
+],
+"apchem-u5c02-integrated-rate-laws-half-life|repair/scenes.py|S07_ZeroAndSecond": [
+"default",
+"manim"
+],
+"apchem-u6c02-calorimetry-phase-changes|scenes.py|S03_SpecificHeat": [
+"default",
+"manim"
+],
+"apchem-u6c04-formation-enthalpies-hess|scenes.py|S04_WhyTheyAgree": [
+"default",
+"manim"
+],
+"apchem-u6c04-formation-enthalpies-hess|scenes.py|S11_Recap": [
+"default",
+"manim"
+],
+"apchem-u7c03-magnitude-properties-of-k|scenes.py|S01_Hook": [
+"default",
+"manim"
+],
+"apchem-u7c03-magnitude-properties-of-k|scenes.py|S07_TwoSteps": [
+"default",
+"manim"
+],
+"apchem-u8c05-buffers-henderson-hasselbalch-capacity|scenes.py|S01_Hook": [
+"default",
+"manim"
+],
+"apchem-u8c05-buffers-henderson-hasselbalch-capacity|scenes.py|S03_AddAcid": [
+"default",
+"manim"
+],
+"apchem-u8c06-ph-and-solubility|scenes.py|S03_Equilibrium": [
+"default",
+"manim"
+],
+"apchem-u8c06-ph-and-solubility|scenes.py|S04_AcidArrives": [
+"default",
+"manim"
+],
+"c2-2-proof-d2-white-holes-d1-762584d9-20261103-072027-fcc1|S17_Partner.py|S17_Partner": [
+"default",
+"manim"
+],
+"c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1|S13_ETFArbitrage.py|S13_ETFArbitrage": [
+"default",
+"manim"
+],
+"c2-2-proof-rlay-interest-rates-d0-2dffbb86-20261111-193719-0c32|S12_WhyFedMoves.py|S12_WhyFedMoves": [
+"default",
+"manim"
+],
+"c2-2-proof-rlay-interest-rates-d0-2dffbb86-20261111-193719-0c32|S17_Payoff.py|S17_Payoff": [
+"default",
+"manim"
+],
+"c43fork-u9c01-kinetic-theory-ideal-gas|S03_RoundTrip.py|S03_RoundTrip": [
+"default",
+"manim"
+],
+"c46val-higgs-mass-d0|S03_HangingShove.py|S03_HangingShove": [
+"default",
+"manim"
+],
+"c46val-higgs-mass-d0|S06_WiggleMagnet.py|S06_WiggleMagnet": [
+"default",
+"manim"
+],
+"calcab-u1c01-instant-change|scenes.py|S10_Payoff": [
+"default",
+"manim"
+],
+"calcab-u1c07-asymptotes|scenes.py|S01_TwoErrors": [
+"default",
+"manim"
+],
+"calcab-u3c01-chain-rule|scenes.py|S13_LongerChain": [
+"default",
+"manim"
+],
+"fleetval-u1c01-moles-mass-spectra|scenes.py|S02_Washers": [
+"default",
+"manim"
+],
+"fleetval-u1c01-moles-mass-spectra|scenes.py|S06_Conversions": [
+"default",
+"manim"
+],
+"geminival-u1c01-moles-mass-spectra|scenes.py|S01_Hook": [
+"default",
+"manim"
+],
+"geminival-u1c01-moles-mass-spectra|scenes.py|S11_Payoff": [
+"default",
+"manim"
+],
+"linalg-u2c02-complete-solution|scenes.py|S04_ColumnSpace": [
+"default",
+"manim"
+],
+"linalg-u2c02-complete-solution|scenes.py|S06_Particular": [
+"default",
+"manim"
+],
+"linalg-u7c02-transformations|scenes.py|S12_Payoff": [
+"default",
+"manim"
+],
+"local-apcmp1-u12c03-induction-faraday|S01_Hook.py|S01_Hook": [
+"default",
+"manim"
+],
+"local-apcmp1-u12c03-induction-faraday|forks/work/S01_Hook/dbg.py|T": [
+"default",
+"manim"
+],
+"local-c43-m5-control|scenes.py|S04_ManyMolecules": [
+"default",
+"manim"
+],
+"local-c43-m5-control|scenes.py|S09_TemperatureIsEnergy": [
+"default",
+"manim"
+],
+"local-c43-m5-control|scenes.py|S10_SpeedDistribution": [
+"default",
+"manim"
+],
+"local-chemcmp2-u8c04-structure-strength-ph-pka|S01_Hook.py|S01_Hook": [
+"default",
+"manim"
+],
+"pilot-holda-u3c01-kinetic-energy-work-k1|scenes.py|S02_ParallelPart": [
+"default",
+"manim"
+],
+"pilot-holda-u3c01-kinetic-energy-work-k1|scenes.py|S07_KineticEnergy": [
+"default",
+"manim"
+],
+"pilot-holda-u3c01-kinetic-energy-work-k1|scenes.py|S08_FramesDisagree": [
+"default",
+"manim"
+],
+"pilot-spec2-opus-u5c02-torque-rotational-inertia|scenes.py|S08_BroomQuestion": [
+"default",
+"manim"
+],
+"pilot-spot55-u2c01-defining-derivative|scenes.py|S02_AverageRate": [
+"default",
+"manim"
+],
+"pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1|scenes.py|S01_Hook": [
+"default",
+"manim"
+],
+"pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1|scenes.py|S04_ThreeDirections": [
+"default",
+"manim"
+],
+"pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1|scenes.py|S01_Hook": [
+"default",
+"manim"
+],
+"pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1|scenes.py|S11_TirePayoff": [
+"default",
+"manim"
+],
+"pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2|scenes.py|S01_Hook": [
+"default",
+"manim"
+],
+"pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2|scenes.py|S10_LightAndHeavy": [
+"default",
+"manim"
+],
+"precalc-unit-circle-opusnew|scenes.py|S08_WrapTheLine": [
+"default",
+"manim"
+],
+"quantum-u1c01-why-quantum-computers-are-fast|repair/scenes.py|S02_Amplitudes": [
+"default",
+"manim"
+],
+"quantum-u1c01-why-quantum-computers-are-fast|repair/scenes.py|S11_Offset": [
+"default",
+"manim"
+],
+"regress-cand-91f7c536-eval69-dw8zpk|scene.py|S02_OneCharge": [
+"default",
+"manim"
+],
+"regress-cand-91f7c536-eval69-dw8zpk|scene.py|S05_DialItUp": [
+"default",
+"manim"
+],
+"regress-cand-abdfd910-eval23-ykecp5|scenes.py|S02_TraceTheSlope": [
+"default",
+"manim"
+],
+"regress-cand-abdfd910-eval46-3nmtvj|scene.py|S03_Formalize": [
+"default",
+"manim"
+],
+"regress-cand-abdfd910-eval46-3nmtvj|scene.py|S04_EveryRegion": [
+"default",
+"manim"
+],
+"regress-cand-abdfd910-eval75-qs1fut|scene.py|S02_IntoTheBox": [
+"default",
+"manim"
+],
+"regress-cand-abdfd910-eval75-qs1fut|scene.py|S04_TheSpread": [
+"default",
+"manim"
+],
+"regress-g2-w3-eval922-jo0okw|scene.py|S03_Mixtures": [
+"default",
+"manim"
+],
+"regress-g2-w3-eval922-jo0okw|scene.py|S06_MoreGreen": [
+"default",
+"manim"
+],
+"regress-g2-w5-eval926-94e87j|forks/work/S05_BodyCentred/dbg.py|NoGuard": [
+"default",
+"manim"
+],
+"regress-g2-w5-eval926-94e87j|forks/work/S05_BodyCentred/dbg.py|WithGuard": [
+"default",
+"manim"
+],
+"regress-g2-w8-eval936-2lb9z8|scene.py|S01_Hook": [
+"default",
+"manim"
+],
+"regress-g2-w8-eval936-2lb9z8|scene.py|S05_CommutatorOrder": [
+"default",
+"manim"
+],
+"regress-pin-e3a922fd-eval69-pfo1uz|scene.py|S02_OneCharge": [
+"default",
+"manim"
+],
+"regress-pin-e3a922fd-eval69-pfo1uz|scene.py|S06_FieldLines": [
+"default",
+"manim"
+],
+"regress-pin-e3a922fd-eval69-pfo1uz|scene.py|S07_TestCharge": [
+"default",
+"manim"
+],
+"rescue-escalated-calcab-u4c01-motion|repair/scenes.py|S08_Ponder": [
+"default",
+"manim"
+]
+}

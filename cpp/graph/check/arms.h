@@ -35,6 +35,7 @@
 #include "harness.h"
 #include "recycle_cells.h"
 #include "kinds.h"
+#include "palladion/graph/check/dispatch_timing.h"
 
 namespace palladion::graph::check {
 
@@ -73,7 +74,7 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
 /// explicit figure for the placeholder form on every class. `costs` Reference is the whole-extent oracle's fixture
 /// (kinds.h, RunCosts), for reference_run alone.
 Exec runs_exec(const Exec& base, std::string* error, std::optional<std::uint64_t> texel_ps = std::nullopt,
-               RunCosts costs = RunCosts::Taps);
+               RunCosts costs = RunCosts::Taps, std::optional<Cost> candidate = std::nullopt);
 /// The whole-extent oracle, graph-check's standing oracle: `ch` at `width` x `height` with band_bytes 0 over
 /// `reference` (runs_exec(..., RunCosts::Reference)), each dispatch bracketed on its own. On every class it fails unless
 /// the instance lowered no run and no time cut (no cut arm is compared with a baseline itself cut), and it prints its
@@ -112,6 +113,19 @@ std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig&
 void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
 void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::uint32_t w, std::uint32_t h,
                   const std::vector<std::uint8_t>* oracle, const std::string& oracle_name);
+class KeepAwake;
+/// The calibration job alone brackets just the filter and reports the submission controls separately.
+struct ChainMeasurement {
+  const KeepAwake* awake = nullptr;
+  std::vector<std::uint64_t> handovers_ns;
+  std::uint32_t max_commits = 0;
+};
+std::string chain_handover_line(const std::string& name, const ChainMeasurement& timing);
+
+/// The envelope arm alone: production cuts, each stage bracketed once beside the empty pair. The
+/// calibration job and the ordinary timestamps arm use the same execution and judgement.
+RunJudgement judge_chain(const Exec& ex, const RunChain& ch, std::string name, std::uint32_t width,
+                         std::uint32_t height, const RunJudgeOptions& options, ChainMeasurement* calibration = nullptr);
 /// The timestamps against the estimates (case f, dispatch_timing.h): every run chain whole (band_bytes 0) at each size,
 /// in two sets of executions, each executed kTimingWarmups + kTimingRepeats times and judged on medians. (b) the bound:
 /// each dispatch bracketed on its own (Run::time_each_dispatch, its recorded dispatches counted), judged by

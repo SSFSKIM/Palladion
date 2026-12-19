@@ -17,8 +17,10 @@
 //
 // Ownership (the pin of the plan's D7): a description is immutable and holds shared ownership
 // of everything it references: its sections, the record blocks its overlay steps point into,
-// every generated Path32, and whatever its producer pins (`pins`: the opened scene). Holding the
-// description is the pin; a consumer holds it until its frame completes.
+// every generated Path32, and whatever its producer pins (`pins`: the opened scene, and the
+// resident records a worker's steps point into, held by the pin and not by each step). Holding
+// the description is the pin; a consumer holds it until its frame completes, and reads a section
+// only while it holds the description.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -197,8 +199,9 @@ struct OverlayHeader {
 /// One shutter step's overlay section: its header, present exactly when the composition has a
 /// view group and the step holds a draw in view (a step the camera cannot change keys without
 /// one), and its draws in resolved paint order. The draws, and the order that lists them,
-/// live in blocks the step holds (`blocks`), which may be shared with other steps and frames: steps
-/// that differ only by the camera share one order. `list` is the draws' list hash and `hash` the
+/// live in blocks the step holds (`blocks`), which may be shared with other steps and frames, or in
+/// what its description pins (a worker's resident records): steps that differ only by the camera
+/// share one order. `list` is the draws' list hash and `hash` the
 /// step's (over the header and `list`), so steps that differ only by the camera have equal lists.
 struct OverlayStep {
   std::optional<OverlayHeader> header;

@@ -1,0 +1,2698 @@
+{
+ "author": {
+  "alg1-slope-as-rate|scenes.py|S03_Staircase": {
+   "sites": [
+    "scenes.py:302"
+   ],
+   "first": {
+    "read": "width",
+    "obj": "Group",
+    "at": null,
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1030",
+   "leaves": [
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "Create",
+     "Line",
+     "noop"
+    ]
+   ]
+  },
+  "alg1-slope-as-rate|scenes.py|S10_NotWhole": {
+   "sites": [
+    "scenes.py:1067"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "Line",
+    "at": "scenes.py:1067",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1030",
+   "leaves": [
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "alg1-slope-as-rate|scenes.py|S11_Compare": {
+   "sites": [
+    "style.py:208"
+   ],
+   "first": {
+    "read": "get_all_points",
+    "obj": "ParametricFunction",
+    "at": "style.py:208",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1030",
+   "leaves": [
+    [
+     "Indicate",
+     "ParametricFunction",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "ParametricFunction",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u1c01-answer-choices|scenes.py|S10_MersennePose": {
+   "sites": [
+    "scenes.py:611"
+   ],
+   "first": {
+    "read": "get_y",
+    "obj": "VGroup",
+    "at": "scenes.py:611",
+    "wrong": false
+   },
+   "play_at": "style.py:62",
+   "leaves": [
+    [
+     "FadeIn",
+     "Text",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u1c01-answer-choices|scenes.py|S17_Echo": {
+   "sites": [
+    "scenes.py:1075"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "RoundedRectangle",
+    "at": "scenes.py:1075",
+    "wrong": false
+   },
+   "play_at": "style.py:62",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u2c08-functions-graphs|repair/scenes.py|S11_P7Solve": {
+   "sites": [
+    "repair/scenes.py:895"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "Line",
+    "at": "repair/scenes.py:895",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1878",
+   "leaves": [
+    [
+     "GrowFromPoint",
+     "Line",
+     "noop"
+    ],
+    [
+     "GrowFromPoint",
+     "Line",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u2c09-which-idea-algebra|scenes.py|S08_P2Solve": {
+   "sites": [
+    "scenes.py:491"
+   ],
+   "first": {
+    "read": "get_bottom",
+    "obj": "RoundedRectangle",
+    "at": "scenes.py:491",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "Create",
+     "RoundedRectangle",
+     "noop"
+    ],
+    [
+     "Create",
+     "RoundedRectangle",
+     "noop"
+    ],
+    [
+     "Create",
+     "RoundedRectangle",
+     "noop"
+    ],
+    [
+     "Create",
+     "RoundedRectangle",
+     "noop"
+    ],
+    [
+     "Create",
+     "RoundedRectangle",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u3c03-overcounting|repair/scenes.py|S19_VanDerange": {
+   "sites": [
+    "repair/scenes.py:1338"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "VGroup",
+    "at": "repair/scenes.py:1338",
+    "wrong": false
+   },
+   "play_at": "repair/style.py:75",
+   "leaves": [
+    [
+     "_MethodAnimation",
+     "VGroup",
+     "edit"
+    ],
+    [
+     "_MethodAnimation",
+     "VGroup",
+     "edit"
+    ],
+    [
+     "_MethodAnimation",
+     "VGroup",
+     "edit"
+    ]
+   ]
+  },
+  "amc10-u3c04-choosing|scenes.py|S15_Wrap": {
+   "sites": [
+    "scenes.py:1044"
+   ],
+   "first": {
+    "read": "get_y",
+    "obj": "MathTex",
+    "at": "scenes.py:1044",
+    "wrong": false
+   },
+   "play_at": "style.py:67",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Tex",
+     "noop"
+    ],
+    [
+     "Write",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u3c05-counting-two-ways|scenes.py|S01_MagicPose": {
+   "sites": [
+    "scenes.py:148"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "Square",
+    "at": "scenes.py:148",
+    "wrong": false
+   },
+   "play_at": "style.py:44",
+   "leaves": [
+    [
+     "Create",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Text",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u4c03-geometric-expected|scenes.py|S11_SwapPose": {
+   "sites": [
+    "scenes.py:1251"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "VGroup",
+    "at": "scenes.py:1251",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c01-prime-factorization|repair/scenes.py|S04_SumDivisors": {
+   "sites": [
+    "repair/scenes.py:420"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "MathTexPart",
+    "at": "repair/scenes.py:420",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1878",
+   "leaves": [
+    [
+     "Create",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c01-prime-factorization|repair/scenes.py|S07_TrailingZeros": {
+   "sites": [
+    "repair/scenes.py:736"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "Dot",
+    "at": "repair/scenes.py:736",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c04-remainders-cycles|scenes.py|S08_ProcessPose": {
+   "sites": [
+    "scenes.py:774"
+   ],
+   "first": {
+    "read": "get_corner",
+    "obj": "MathTexPart",
+    "at": "scenes.py:774",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "Tex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Text",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c04-remainders-cycles|scenes.py|S12_BasePose": {
+   "sites": [
+    "scenes.py:1092"
+   ],
+   "first": {
+    "read": "get_corner",
+    "obj": "MathTexPart",
+    "at": "scenes.py:1092",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "Tex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Text",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c06-integer-equations|repair/scenes.py|S03_FactorPairs": {
+   "sites": [
+    "repair/scenes.py:276"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "Dot",
+    "at": "repair/scenes.py:276",
+    "wrong": false
+   },
+   "play_at": "repair/style.py:57",
+   "leaves": [
+    [
+     "Write",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "GrowFromCenter",
+     "Dot",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c06-integer-equations|repair/scenes.py|S06_BrowniesSetup": {
+   "sites": [
+    "repair/scenes.py:510",
+    "repair/scenes.py:514"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "MathTex",
+    "at": "repair/scenes.py:510",
+    "wrong": false
+   },
+   "play_at": "repair/style.py:57",
+   "leaves": [
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c06-integer-equations|repair/scenes.py|S11_LinearOne": {
+   "sites": [
+    "repair/scenes.py:866"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "Dot",
+    "at": "repair/scenes.py:866",
+    "wrong": false
+   },
+   "play_at": "repair/style.py:57",
+   "leaves": [
+    [
+     "GrowFromCenter",
+     "Dot",
+     "noop"
+    ],
+    [
+     "Write",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c06-integer-equations|repair/scenes.py|S14_SquareExponents": {
+   "sites": [
+    "repair/scenes.py:1081",
+    "repair/scenes.py:1082",
+    "repair/scenes.py:1103",
+    "repair/scenes.py:1104",
+    "repair/scenes.py:1105"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "VGroup",
+    "at": "repair/scenes.py:1081",
+    "wrong": false
+   },
+   "play_at": "repair/style.py:57",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c06-integer-equations|repair/scenes.py|S16_By5Solve": {
+   "sites": [
+    "repair/scenes.py:1176"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "DashedVMobject",
+    "at": "repair/scenes.py:1176",
+    "wrong": false
+   },
+   "play_at": "repair/style.py:57",
+   "leaves": [
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Create",
+     "DashedVMobject",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c06-integer-equations|repair/scenes.py|S19_FactorialPairs": {
+   "sites": [
+    "repair/scenes.py:1380"
+   ],
+   "first": {
+    "read": "get_top",
+    "obj": "MathTex",
+    "at": "repair/scenes.py:1380",
+    "wrong": false
+   },
+   "play_at": "repair/style.py:57",
+   "leaves": [
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c06-integer-equations|repair/scenes.py|S21_Recap": {
+   "sites": [
+    "repair/scenes.py:1470"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "ParametricFunction",
+    "at": "repair/scenes.py:1470",
+    "wrong": false
+   },
+   "play_at": "repair/style.py:57",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Write",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "amc10-u5c07-whole-numbers|scenes.py|S16_SequenceSearch": {
+   "sites": [
+    "scenes.py:1286"
+   ],
+   "first": {
+    "read": "get_top",
+    "obj": "MathTex",
+    "at": "scenes.py:1286",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "ap1-u2c01-systems-cm-fbds|repair/scenes.py|S08_FBDRules": {
+   "sites": [
+    "repair/scenes.py:776"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "Rectangle",
+    "at": "repair/scenes.py:776",
+    "wrong": false
+   },
+   "play_at": "repair/style.py:103",
+   "leaves": [
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "GrowFromCenter",
+     "Rectangle",
+     "noop"
+    ]
+   ]
+  },
+  "ap2-u10c01-charge-coulomb|scenes.py|S01_Hook": {
+   "sites": [
+    "scenes.py:41",
+    "scenes.py:47"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "Ellipse",
+    "at": "scenes.py:41",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Text",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Rectangle",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "ap2-u10c01-charge-coulomb|scenes.py|S14_Echo": {
+   "sites": [
+    "scenes.py:1280",
+    "scenes.py:1309"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "Ellipse",
+    "at": "scenes.py:1280",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "Rectangle",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Rectangle",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "ap2-u15c01-blackbody-photoelectric|repair/scenes.py|S11_ZincNumbers": {
+   "sites": [
+    "repair/scenes.py:1058"
+   ],
+   "first": {
+    "read": "get_top",
+    "obj": "Rectangle",
+    "at": "repair/scenes.py:1058",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1878",
+   "leaves": [
+    [
+     "GrowFromEdge",
+     "Rectangle",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Text",
+     "noop"
+    ]
+   ]
+  },
+  "ap2-u15c03-bohr-atom-spectra|repair/scenes.py|S03_Notation": {
+   "sites": [
+    "repair/scenes.py:283"
+   ],
+   "first": {
+    "read": "get_right",
+    "obj": "VGroup",
+    "at": "repair/scenes.py:283",
+    "wrong": false
+   },
+   "play_at": "repair/style.py:240",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "apchem-u2c01-bonds-potential-energy|scenes.py|S09_Classify": {
+   "sites": [
+    "style.py:257"
+   ],
+   "first": {
+    "read": "point_from_proportion",
+    "obj": "Line",
+    "at": "style.py:257",
+    "wrong": false
+   },
+   "play_at": "style.py:103",
+   "leaves": [
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "apchem-u3c04-solutions-molarity-representations|repair/scenes.py|S01_Hook": {
+   "sites": [
+    "repair/scenes.py:106",
+    "repair/scenes.py:117"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "VGroup",
+    "at": "repair/scenes.py:106",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "apchem-u4c01-evidence-equations-particulate|repair/scenes.py|S07_CompleteIonic": {
+   "sites": [
+    "repair/scenes.py:632"
+   ],
+   "first": {
+    "read": "get_corner",
+    "obj": "MathTex",
+    "at": "repair/scenes.py:632",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Tex",
+     "noop"
+    ]
+   ]
+  },
+  "apchem-u7c04-ice-tables-representations|scenes.py|S12_Recap": {
+   "sites": [
+    "scenes.py:1114"
+   ],
+   "first": {
+    "read": "n2p",
+    "obj": "NumberLine",
+    "at": "scenes.py:1114",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "Create",
+     "NumberLine",
+     "noop"
+    ],
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Dot",
+     "noop"
+    ]
+   ]
+  },
+  "apchem-u7c06-ksp-common-ion|repair/scenes.py|S01_Hook": {
+   "sites": [
+    "repair/scenes.py:107"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "Rectangle",
+    "at": "repair/scenes.py:107",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "Write",
+     "Tex",
+     "noop"
+    ]
+   ]
+  },
+  "apchem-u7c06-ksp-common-ion|repair/scenes.py|S06_CompareSalts": {
+   "sites": [
+    "repair/scenes.py:685",
+    "repair/scenes.py:686"
+   ],
+   "first": {
+    "read": "n2p",
+    "obj": "NumberLine",
+    "at": "repair/scenes.py:685",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1878",
+   "leaves": [
+    [
+     "Create",
+     "NumberLine",
+     "noop"
+    ],
+    [
+     "Create",
+     "NumberLine",
+     "noop"
+    ]
+   ]
+  },
+  "apchem-u8c04-structure-strength-ph-pka|scenes.py|S15_Payoff": {
+   "sites": [
+    "scenes.py:1467",
+    "scenes.py:1498"
+   ],
+   "first": {
+    "read": "n2p",
+    "obj": "NumberLine",
+    "at": "scenes.py:1467",
+    "wrong": false
+   },
+   "play_at": "style.py:272",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "apchem-u9c03-free-energy-equilibrium-coupling|scenes.py|S14_Payoff": {
+   "sites": [
+    "scenes.py:1482",
+    "scenes.py:1490"
+   ],
+   "first": {
+    "read": "get_right",
+    "obj": "Tex",
+    "at": "scenes.py:1482",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "Create",
+     "DashedLine",
+     "noop"
+    ],
+    [
+     "GrowArrow",
+     "Arrow",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Tex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Tex",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u1c02-reading-limits|repair/scenes.py|S08_Tables": {
+   "sites": [
+    "repair/scenes.py:769"
+   ],
+   "first": {
+    "read": "get_corner",
+    "obj": "VGroup",
+    "at": "repair/scenes.py:769",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1186",
+   "leaves": [
+    [
+     "GrowFromCenter",
+     "Dot",
+     "noop"
+    ],
+    [
+     "GrowFromCenter",
+     "Dot",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u2c03-derivative-rules|scenes.py|S10_Assemble": {
+   "sites": [
+    "scenes.py:1090",
+    "scenes.py:1092"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "MathTexPart",
+    "at": "scenes.py:1090",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1186",
+   "leaves": [
+    [
+     "Indicate",
+     "MathTexPart",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "MathTexPart",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "MathTexPart",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "MathTexPart",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u2c03-derivative-rules|scenes.py|S11_Rewrite": {
+   "sites": [
+    "scenes.py:1199"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "MathTex",
+    "at": "scenes.py:1199",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1186",
+   "leaves": [
+    [
+     "Write",
+     "MathTexPart",
+     "noop"
+    ],
+    [
+     "Write",
+     "MathTexPart",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u3c01-chain-rule|scenes.py|S10_OrderMatters": {
+   "sites": [
+    "scenes.py:940"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "VGroup",
+    "at": "scenes.py:940",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1186",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u3c03-inverse-derivatives|scenes.py|S09_Triangle": {
+   "sites": [
+    "scenes.py:801"
+   ],
+   "first": {
+    "read": "get_length",
+    "obj": "Line",
+    "at": "scenes.py:801",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1186",
+   "leaves": [
+    [
+     "Indicate",
+     "Angle",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u3c04-toolkit|scenes.py|S02_Lookalikes": {
+   "sites": [
+    "scenes.py:186"
+   ],
+   "first": {
+    "read": "get_color",
+    "obj": "MathTex",
+    "at": "scenes.py:186",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1186",
+   "leaves": [
+    [
+     "Write",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "_MethodAnimation",
+     "MathTexPart",
+     "edit"
+    ],
+    [
+     "_MethodAnimation",
+     "MathTexPart",
+     "edit"
+    ],
+    [
+     "_MethodAnimation",
+     "MathTexPart",
+     "edit"
+    ]
+   ]
+  },
+  "calcab-u3c04-toolkit|scenes.py|S04_Tree": {
+   "sites": [
+    "scenes.py:376"
+   ],
+   "first": {
+    "read": "width",
+    "obj": "Group",
+    "at": null,
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1186",
+   "leaves": [
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "_MethodAnimation",
+     "MathTex",
+     "edit"
+    ]
+   ]
+  },
+  "calcab-u3c04-toolkit|scenes.py|S05_Peel": {
+   "sites": [
+    "scenes.py:497"
+   ],
+   "first": {
+    "read": "width",
+    "obj": "Group",
+    "at": null,
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1186",
+   "leaves": [
+    [
+     "Write",
+     "MathTexPart",
+     "noop"
+    ],
+    [
+     "Write",
+     "MathTexPart",
+     "noop"
+    ],
+    [
+     "Write",
+     "MathTexPart",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u3c04-toolkit|scenes.py|S08_DerivativeIsAFunction": {
+   "sites": [
+    "scenes.py:819"
+   ],
+   "first": {
+    "read": "get_bottom",
+    "obj": "MathTex",
+    "at": "scenes.py:819",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1186",
+   "leaves": [
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u3c04-toolkit|scenes.py|S09_LeibnizNotation": {
+   "sites": [
+    "scenes.py:918",
+    "scenes.py:920"
+   ],
+   "first": {
+    "read": "get_corner",
+    "obj": "MathTexPart",
+    "at": "scenes.py:918",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1186",
+   "leaves": [
+    [
+     "Indicate",
+     "MathTexPart",
+     "noop"
+    ],
+    [
+     "Indicate",
+     "MathTexPart",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u5c02-extrema|scenes.py|S09_CriticalDefinition": {
+   "sites": [
+    "scenes.py:1058"
+   ],
+   "first": {
+    "read": "get_bottom",
+    "obj": "MathTex",
+    "at": "scenes.py:1058",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1186",
+   "leaves": [
+    [
+     "Write",
+     "Tex",
+     "noop"
+    ],
+    [
+     "Write",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u6c07-integration-strategy|repair/scenes.py|S11_Menu": {
+   "sites": [
+    "repair/scenes.py:1153"
+   ],
+   "first": {
+    "read": "get_right",
+    "obj": "VGroup",
+    "at": "repair/scenes.py:1153",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1220",
+   "leaves": [
+    [
+     "FadeIn",
+     "Tex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Tex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Tex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Tex",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u7c01-modeling|scenes.py|S02_Translate": {
+   "sites": [
+    "scenes.py:306",
+    "scenes.py:309"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "Text",
+    "at": "scenes.py:306",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1220",
+   "leaves": [
+    [
+     "Write",
+     "Text",
+     "noop"
+    ],
+    [
+     "Write",
+     "Text",
+     "noop"
+    ],
+    [
+     "Write",
+     "Text",
+     "noop"
+    ],
+    [
+     "Write",
+     "Text",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u8c02-integrals-in-context|scenes.py|S09_WorkedSetup": {
+   "sites": [
+    "scenes.py:1126"
+   ],
+   "first": {
+    "read": "get_color",
+    "obj": "Polygon",
+    "at": "scenes.py:1126",
+    "wrong": false
+   },
+   "play_at": "style.py:68",
+   "leaves": [
+    [
+     "FadeIn",
+     "Polygon",
+     "noop"
+    ],
+    [
+     "Write",
+     "Text",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Polygon",
+     "noop"
+    ],
+    [
+     "Write",
+     "Text",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Polygon",
+     "noop"
+    ],
+    [
+     "Write",
+     "Text",
+     "noop"
+    ]
+   ]
+  },
+  "calcab-u8c05-disc-method|scenes.py|S11_Payoff": {
+   "sites": [
+    "scenes.py:1243"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "Cylinder",
+    "at": "scenes.py:1243",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1220",
+   "leaves": [
+    [
+     "FadeOut",
+     "Surface",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Cylinder",
+     "noop"
+    ]
+   ]
+  },
+  "hostval-u1c01-moles-mass-spectra|repair/scenes.py|S11_Payoff": {
+   "sites": [
+    "repair/scenes.py:1287"
+   ],
+   "first": {
+    "read": "coords_to_point",
+    "obj": "Axes",
+    "at": null,
+    "wrong": false
+   },
+   "play_at": "repair/style.py:249",
+   "leaves": [
+    [
+     "Create",
+     "Axes",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Tex",
+     "noop"
+    ]
+   ]
+  },
+  "linalg-u1c03-lu|scenes.py|S11_Transpose": {
+   "sites": [
+    "scenes.py:1087",
+    "scenes.py:1088"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "MathTex",
+    "at": "scenes.py:1087",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "Matrix",
+     "noop"
+    ],
+    [
+     "Write",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "linalg-u2c03-basis|repair/scenes.py|S13_Dimension": {
+   "sites": [
+    "repair/scenes.py:1287",
+    "repair/scenes.py:1288"
+   ],
+   "first": {
+    "read": "get_end",
+    "obj": "Arrow",
+    "at": "repair/scenes.py:1287",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "Polygon",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "GrowArrow",
+     "Arrow",
+     "noop"
+    ],
+    [
+     "GrowArrow",
+     "Arrow",
+     "noop"
+    ]
+   ]
+  },
+  "linalg-u5c01-eigen|scenes.py|S01_Hook": {
+   "sites": [
+    "scenes.py:61",
+    "scenes.py:63"
+   ],
+   "first": {
+    "read": "get_top",
+    "obj": "MathTex",
+    "at": "scenes.py:61",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "linalg-u6c03-svd|scenes.py|S11_FourSubspaceBases": {
+   "sites": [
+    "scenes.py:1157"
+   ],
+   "first": {
+    "read": "get_bottom",
+    "obj": "Rectangle",
+    "at": "scenes.py:1157",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "Create",
+     "Rectangle",
+     "noop"
+    ],
+    [
+     "Create",
+     "Rectangle",
+     "noop"
+    ],
+    [
+     "Create",
+     "Rectangle",
+     "noop"
+    ],
+    [
+     "Create",
+     "Rectangle",
+     "noop"
+    ]
+   ]
+  },
+  "linalg-u7c03-applied|scenes.py|S07_Cost": {
+   "sites": [
+    "scenes.py:728"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "VGroup",
+    "at": "scenes.py:728",
+    "wrong": false
+   },
+   "play_at": "style.py:61",
+   "leaves": [
+    [
+     "_MethodAnimation",
+     "VGroup",
+     "edit"
+    ],
+    [
+     "_MethodAnimation",
+     "VGroup",
+     "edit"
+    ]
+   ]
+  },
+  "mom-fr|scenes.py|S03_C1_Statement": {
+   "sites": [
+    "scenes.py:201"
+   ],
+   "first": {
+    "read": "get_right",
+    "obj": "Rectangle",
+    "at": "scenes.py:201",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1540",
+   "leaves": [
+    [
+     "GrowFromCenter",
+     "Rectangle",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Text",
+     "noop"
+    ]
+   ]
+  },
+  "mom-fr|scenes.py|S23_C6_FramesAgree": {
+   "sites": [
+    "scenes.py:1968",
+    "scenes.py:1969"
+   ],
+   "first": {
+    "read": "get_right",
+    "obj": "Square",
+    "at": "scenes.py:1968",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1540",
+   "leaves": [
+    [
+     "Create",
+     "Line",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "pilot-r1a-u2c01-defining-derivative-k2|scenes.py|S11_Payoff": {
+   "sites": [
+    "scenes.py:1457"
+   ],
+   "first": {
+    "read": "get_left",
+    "obj": "DecimalNumber",
+    "at": "scenes.py:1457",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1865",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "pilot-r1a-u3c01-kinetic-energy-work-k2|scenes.py|S10_Conservative": {
+   "sites": [
+    "scenes.py:1205",
+    "scenes.py:1215"
+   ],
+   "first": {
+    "read": "get_bottom",
+    "obj": "Rectangle",
+    "at": "scenes.py:1205",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1865",
+   "leaves": [
+    [
+     "Create",
+     "DashedLine",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Rectangle",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "pilot-spec2-fable-u2c01-systems-cm-fbds|scenes.py|S03_TwoParticleCM": {
+   "sites": [
+    "scenes.py:238"
+   ],
+   "first": {
+    "read": "n2p",
+    "obj": "NumberLine",
+    "at": "scenes.py:238",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1540",
+   "leaves": [
+    [
+     "Create",
+     "NumberLine",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Text",
+     "noop"
+    ]
+   ]
+  },
+  "pilot-spec2-fable-u2c01-systems-cm-fbds|scenes.py|S05_Symmetry": {
+   "sites": [
+    "scenes.py:414"
+   ],
+   "first": {
+    "read": "copy",
+    "obj": "Square",
+    "at": "scenes.py:414",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1540",
+   "leaves": [
+    [
+     "FadeIn",
+     "Square",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Square",
+     "noop"
+    ]
+   ]
+  },
+  "pilot-spec2-fable-u2c01-systems-cm-fbds|scenes.py|S12_NeverComponents": {
+   "sites": [
+    "scenes.py:1092",
+    "scenes.py:1095",
+    "scenes.py:1101"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "Dot",
+    "at": "scenes.py:1092",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1540",
+   "leaves": [
+    [
+     "Create",
+     "RoundedRectangle",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Text",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Dot",
+     "noop"
+    ]
+   ]
+  },
+  "pilot-spec2-fable-u5c02-torque-rotational-inertia|scenes.py|S08_ShapesFromSums": {
+   "sites": [
+    "scenes.py:1023"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "Dot",
+    "at": "scenes.py:1023",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1540",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "pilot-spec2-opus-u2c01-systems-cm-fbds|scenes.py|S03_InternalExternal": {
+   "sites": [
+    "scenes.py:419"
+   ],
+   "first": {
+    "read": "get_critical_point",
+    "obj": "Line",
+    "at": null,
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1540",
+   "leaves": [
+    [
+     "Write",
+     "Text",
+     "noop"
+    ],
+    [
+     "Create",
+     "Line",
+     "noop"
+    ]
+   ]
+  },
+  "pilot1-noplugin-geo-similar-triangles|scenes/video.py|Scene06AA": {
+   "sites": [
+    "scenes/video.py:433",
+    "scenes/video.py:434"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "Arc",
+    "at": "scenes/video.py:433",
+    "wrong": false
+   },
+   "play_at": "scenes/video.py:430",
+   "leaves": [
+    [
+     "Create",
+     "Arc",
+     "noop"
+    ],
+    [
+     "Create",
+     "Arc",
+     "noop"
+    ]
+   ]
+  },
+  "quantum-u1c01-why-quantum-computers-are-fast|repair/scenes.py|S01_Hook": {
+   "sites": [
+    "repair/style.py:134",
+    "repair/style.py:135"
+   ],
+   "first": {
+    "read": "width",
+    "obj": "RoundedRectangle",
+    "at": "repair/style.py:134",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1878",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "ranal-u1c01-counting-infinity|repair/scenes.py|S02_Bijection": {
+   "sites": [
+    "repair/scenes.py:94"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "Dot",
+    "at": "repair/scenes.py:94",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1540",
+   "leaves": [
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Dot",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Dot",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Dot",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Dot",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Dot",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Dot",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Dot",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "Dot",
+     "noop"
+    ]
+   ]
+  },
+  "ranal-u1c01-counting-infinity|repair/scenes.py|S03_PartEqualsWhole": {
+   "sites": [
+    "repair/scenes.py:225"
+   ],
+   "first": {
+    "read": "get_bottom",
+    "obj": "MathTex",
+    "at": "repair/scenes.py:225",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1540",
+   "leaves": [
+    [
+     "_MethodAnimation",
+     "VGroup",
+     "edit"
+    ],
+    [
+     "_MethodAnimation",
+     "VGroup",
+     "edit"
+    ],
+    [
+     "_MethodAnimation",
+     "Text",
+     "edit"
+    ]
+   ]
+  },
+  "ranal-u1c01-counting-infinity|repair/scenes.py|S12_Payoff": {
+   "sites": [
+    "repair/scenes.py:1303"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "MathTex",
+    "at": "repair/scenes.py:1303",
+    "wrong": false
+   },
+   "play_at": "repair/scene_checks.py:1540",
+   "leaves": [
+    [
+     "Create",
+     "DashedLine",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "MathTex",
+     "noop"
+    ]
+   ]
+  },
+  "regress-pin-e3a922fd-eval69-pfo1uz|scene.py|S01_Hook": {
+   "sites": [
+    "scene.py:99"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "VGroup",
+    "at": "scene.py:99",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1937",
+   "leaves": [
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  },
+  "regress-pin-e3a922fd-eval69-pfo1uz|scene.py|S04_AddAtOnePoint": {
+   "sites": [
+    "scene.py:291"
+   ],
+   "first": {
+    "read": "get_center",
+    "obj": "VGroup",
+    "at": "scene.py:291",
+    "wrong": false
+   },
+   "play_at": "scene_checks.py:1937",
+   "leaves": [
+    [
+     "FadeOut",
+     "ArrowVectorField",
+     "noop"
+    ],
+    [
+     "FadeOut",
+     "VGroup",
+     "noop"
+    ],
+    [
+     "_MethodAnimation",
+     "VGroup",
+     "edit"
+    ],
+    [
+     "FadeIn",
+     "VGroup",
+     "noop"
+    ]
+   ]
+  }
+ },
+ "author_files": [
+  "alg1-slope-as-rate|scenes.py",
+  "amc10-u1c01-answer-choices|scenes.py",
+  "amc10-u2c08-functions-graphs|repair/scenes.py",
+  "amc10-u2c09-which-idea-algebra|scenes.py",
+  "amc10-u3c03-overcounting|repair/scenes.py",
+  "amc10-u3c04-choosing|scenes.py",
+  "amc10-u3c05-counting-two-ways|scenes.py",
+  "amc10-u4c03-geometric-expected|scenes.py",
+  "amc10-u5c01-prime-factorization|repair/scenes.py",
+  "amc10-u5c04-remainders-cycles|scenes.py",
+  "amc10-u5c06-integer-equations|repair/scenes.py",
+  "amc10-u5c07-whole-numbers|scenes.py",
+  "ap1-u2c01-systems-cm-fbds|repair/scenes.py",
+  "ap2-u10c01-charge-coulomb|scenes.py",
+  "ap2-u15c01-blackbody-photoelectric|repair/scenes.py",
+  "ap2-u15c03-bohr-atom-spectra|repair/scenes.py",
+  "apchem-u2c01-bonds-potential-energy|scenes.py",
+  "apchem-u3c04-solutions-molarity-representations|repair/scenes.py",
+  "apchem-u4c01-evidence-equations-particulate|repair/scenes.py",
+  "apchem-u7c04-ice-tables-representations|scenes.py",
+  "apchem-u7c06-ksp-common-ion|repair/scenes.py",
+  "apchem-u8c04-structure-strength-ph-pka|scenes.py",
+  "apchem-u9c03-free-energy-equilibrium-coupling|scenes.py",
+  "calcab-u1c02-reading-limits|repair/scenes.py",
+  "calcab-u2c03-derivative-rules|scenes.py",
+  "calcab-u3c01-chain-rule|scenes.py",
+  "calcab-u3c03-inverse-derivatives|scenes.py",
+  "calcab-u3c04-toolkit|scenes.py",
+  "calcab-u5c02-extrema|scenes.py",
+  "calcab-u6c07-integration-strategy|repair/scenes.py",
+  "calcab-u7c01-modeling|scenes.py",
+  "calcab-u8c02-integrals-in-context|scenes.py",
+  "calcab-u8c05-disc-method|scenes.py",
+  "hostval-u1c01-moles-mass-spectra|repair/scenes.py",
+  "linalg-u1c03-lu|scenes.py",
+  "linalg-u2c03-basis|repair/scenes.py",
+  "linalg-u5c01-eigen|scenes.py",
+  "linalg-u6c03-svd|scenes.py",
+  "linalg-u7c03-applied|scenes.py",
+  "mom-fr|scenes.py",
+  "pilot-r1a-u2c01-defining-derivative-k2|scenes.py",
+  "pilot-r1a-u3c01-kinetic-energy-work-k2|scenes.py",
+  "pilot-spec2-fable-u2c01-systems-cm-fbds|scenes.py",
+  "pilot-spec2-fable-u5c02-torque-rotational-inertia|scenes.py",
+  "pilot-spec2-opus-u2c01-systems-cm-fbds|scenes.py",
+  "pilot1-noplugin-geo-similar-triangles|scenes/video.py",
+  "quantum-u1c01-why-quantum-computers-are-fast|repair/scenes.py",
+  "ranal-u1c01-counting-infinity|repair/scenes.py",
+  "regress-pin-e3a922fd-eval69-pfo1uz|scene.py"
+ ],
+ "author_wrong_first_read": [],
+ "checker_only": 325,
+ "library_only": 299
+}
