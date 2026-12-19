@@ -1,5 +1,6 @@
-# Palladion Math: the positions of cmr, cmmi and cmsy that change 6 does not correct
-# (make_palladion_math.py, SLOTS). Columns: TFM family, octal position, reason.
+# Palladion Math: the positions of cmr, cmmi and cmsy that change 6 does not correct, and
+# of msam and msbm that change 12 does not (make_palladion_math.py, SLOTS and AMS_SLOTS).
+# Columns: TFM family, octal position, reason.
 cmr	013	a text character: no math code of fontmath.ltx or plain.tex reaches it
 cmr	014	a text character: no math code of fontmath.ltx or plain.tex reaches it
 cmr	015	a text character: no math code of fontmath.ltx or plain.tex reaches it
@@ -59,3 +60,43 @@ cmsy	060	\prime: change 2 (cmsy7's and cmsy5's widths)
 cmsy	066	\not: change 9 (a glyph of its own at each size)
 cmsy	067	residue: \mapstochar, a piece of \mapsto; no Unicode character
 cmsy	163	residue: mitex sets \smallint as \int's character, the cmex integral
+msam	071	no math code of amsfonts.sty or amssymb.sty reaches it
+msam	113	no math code of amsfonts.sty or amssymb.sty reaches it
+msam	114	no math code of amsfonts.sty or amssymb.sty reaches it
+msam	141	residue: the library has no command for it (\smallfrown)
+msbm	000	residue: the library has no command for it (\lvertneqq)
+msbm	001	residue: the library has no command for it (\gvertneqq)
+msbm	056	residue: the library has no command for it (\nshortmid)
+msbm	057	residue: the library has no command for it (\nshortparallel)
+msbm	101	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	102	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	103	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	104	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	105	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	106	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	107	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	110	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	111	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	112	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	113	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	114	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	115	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	116	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	117	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	120	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	121	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	122	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	123	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	124	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	125	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	126	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	127	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	130	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	131	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	132	a \mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the face's glyph is
+msbm	133	a wide accent: change 9
+msbm	134	a wide accent: change 9
+msbm	135	a wide accent: change 9
+msbm	136	a wide accent: change 9
+msbm	160	residue: the library has no command for it (\shortmid)
+msbm	174	residue: the library has no command for it (\Bbbk)

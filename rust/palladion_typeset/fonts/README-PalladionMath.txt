@@ -13,7 +13,7 @@ or later (LPPL-1.3c.txt), together with GUST's request that derived fonts and
 their files be renamed. This derived work is distributed under the same terms.
 
 Changes (the only ones; make_palladion_math.py makes them reproducibly). Each of
-1-7 and 11 restores a metric of Computer Modern, the fonts classic LaTeX sets mathematics
+1-7, 11 and 12 restores a metric of Computer Modern, the fonts classic LaTeX sets mathematics
 in, as TeX reads it: a value of its TFM files (read with tftopl) or a parameter of
 its METAFONT sources.
   1. Four constants of the OpenType MATH table are set to the classic TeX values
@@ -174,6 +174,24 @@ its METAFONT sources.
      sans B 57 -> 0 (1/1000 em); PalladionMath-metrics.tsv lists them.
      Their advances already are CHARWD, except \mathsf's capital Greek
      (sans bold glyphs, 7-12% wider than cmss10's), which keep theirs.
+ 12. The AMS symbols (\angle, \therefore, \nmid and every other symbol
+     amsfonts.sty and amssymb.sty declare) take, as change 6 does for cmr,
+     cmmi and cmsy, the width and italic correction of the TFM TeX loads at
+     each style size: msam10/msbm10 for text and display, msam7/msbm7 for
+     scripts, msam5/msbm5 for second-level scripts (\angle 778 -> 722 at
+     10 pt, \therefore 516 -> 667, \nmid 388 -> 278; 1/1000 em).
+       - 164 advances corrected (140 at 10 pt, 24 of existing script
+         variants), each outline centred in its new advance, and one
+         italic correction (\yen);
+       - 394 script variants added, two for each of 197 characters that had
+         none, made as change 6 makes them, after change 9's glyphs, so
+         that every earlier glyph keeps its id.
+     \yen, \checkmark, \circledR and \maltese, which amsfonts.sty sets in
+     an \mbox at text size in every style, take their 10 pt metrics only.
+     PalladionMath-metrics.tsv lists every change (families msam and msbm);
+     PalladionMath-slots.tsv gives the reason for each position of msam10
+     and msbm10 left as it is (among them \mathbb's letters, whose 7 and
+     5 pt widths are msbm10's scaled, as the face's glyphs already are).
 Every other glyph, metric and table is untouched.
 
 This file is not the original New Computer Modern Math and must not be

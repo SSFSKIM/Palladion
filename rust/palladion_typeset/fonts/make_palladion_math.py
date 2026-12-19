@@ -97,6 +97,10 @@ TFM_SHA256 = {
     "cmsy5": "6b7dc18cba9ca8996d7b146f1ed78d9227577b26248083310fec227692198ca5",
     "msam10": "3b54bde5cb0e0bd071eea7bc702ed3a1a284f786779ef8e75b06eba4104bb9f2",
     "msbm10": "d9f5f519ec718e9dbccb8527c1f5d3b4a008dfb946377f97f71611b385d3d010",
+    "msam7": "719d100c110fa1cfae9ad0b63e6c21753f4980f925fa516c1a04961e206f69d5",
+    "msam5": "c800d1dfd533040219fcc06d52e0e00c2a20fb9b0039fe9f58ccec53fd003a9f",
+    "msbm7": "361b5530a4b410c6274e9330c11e993843c62e394323aeaa6e0aee61e8042444",
+    "msbm5": "9e0909a297a3097e50960158d324006ddd5302db665400fa1fdf966df14e1a17",
     "cmbx10": "ae296e8e41b2b0f73e9a17fdc42c743b9ddcc58d23c30acaa3411206f7824780",
     "cmbx7": "e7b284f0ee98b7773be9b57ca652b4bb14391370509a424b5b62b06b5cae86e4",
     "cmbx5": "a746151d8e3a521965bbfae2666e1528374a514375daa7d620e9b89ebbbfb0ae",
@@ -353,6 +357,77 @@ ALPHABETS = {
                                                  0o122: 0x211C, 0o132: 0x2128}),
 }
 
+# 12. The AMS symbols: amsfonts.sty and amssymb.sty set \angle, \therefore, \nmid and the
+# other symbols they declare from msam and msbm (umsa.fd: `<-6>msam5 <6-8>msam7 <8->msam10`, a
+# 7 pt and a 5 pt design, wider in proportion than msam10 as cmsy7 is than cmsy10), where New Computer
+# Modern's advances are its own (\angle 0.778 em against msam10's 0.722, \therefore 0.516
+# against 0.667). As change 6 does for cmr, cmmi and cmsy, each character the library sets
+# for one of their math codes takes CHARWD as its advance and CHARIC as its italic
+# correction at each style size, a script variant made where none exists; the variants are
+# made after change 9's glyphs, so every earlier glyph keeps its id. AMS_CHARS maps a code
+# point the library sets to the position (two code points may share one: \rhd and
+# \vartriangleright are one character). \yen, \checkmark, \circledR and \maltese are
+# \mathhexbox characters, set at text size in every style, so AMS_TEXT takes their 10 pt
+# metrics only. AMS_SLOTS gives the reason each other position is not corrected here.
+AMS_CHARS = {
+    "msam": {0x22A1: 0o000, 0x229E: 0o001, 0x22A0: 0o002, 0x25A1: 0o003, 0x220E: 0o004,
+             0x22C5: 0o005, 0x25CA: 0o006, 0x29EB: 0o007, 0x21BB: 0o010, 0x21BA: 0o011,
+             0x21CC: 0o012, 0x21CB: 0o013, 0x229F: 0o014, 0x22A9: 0o015, 0x22AA: 0o016,
+             0x22A8: 0o017, 0x21A0: 0o020, 0x219E: 0o021, 0x21C7: 0o022, 0x21C9: 0o023,
+             0x21C8: 0o024, 0x21CA: 0o025, 0x21BE: 0o026, 0x21C2: 0o027, 0x21BF: 0o030,
+             0x21C3: 0o031, 0x21A3: 0o032, 0x21A2: 0o033, 0x21C6: 0o034, 0x21C4: 0o035,
+             0x21B0: 0o036, 0x21B1: 0o037, 0x21DD: 0o040, 0x21AD: 0o041, 0x21AB: 0o042,
+             0x21AC: 0o043, 0x2257: 0o044, 0x227F: 0o045, 0x2273: 0o046, 0x2A86: 0o047,
+             0x22B8: 0o050, 0x2234: 0o051, 0x2235: 0o052, 0x2251: 0o053, 0x225C: 0o054,
+             0x227E: 0o055, 0x2272: 0o056, 0x2A85: 0o057, 0x2A95: 0o060, 0x2A96: 0o061,
+             0x22DE: 0o062, 0x22DF: 0o063, 0xEB0A: 0o064, 0x2266: 0o065, 0x2A7D: 0o066,
+             0x2276: 0o067, 0x2035: 0o070, 0x2253: 0o072, 0x2252: 0o073, 0xEB0B: 0o074,
+             0x2267: 0o075, 0x2A7E: 0o076, 0x2277: 0o077, 0x228F: 0o100, 0x2290: 0o101,
+             0x22B3: 0o102, 0x25B7: 0o102, 0x22B2: 0o103, 0x25C1: 0o103, 0x22B5: 0o104,
+             0x22B4: 0o105, 0x2606: 0o106, 0x226C: 0o107, 0x25BC: 0o110, 0x25B6: 0o111,
+             0x25C0: 0o112, 0x25B5: 0o115, 0x25B2: 0o116, 0x25BF: 0o117, 0x2256: 0o120,
+             0x22DA: 0o121, 0x22DB: 0o122, 0x2A8B: 0o123, 0x2A8C: 0o124, 0x21DB: 0o126,
+             0x21DA: 0o127, 0x22BB: 0o131, 0x22BC: 0o132, 0x2A5E: 0o133, 0x2220: 0o134,
+             0x2221: 0o135, 0x2222: 0o136, 0xEB0D: 0o137, 0xEB0C: 0o140, 0x22D0: 0o142,
+             0x22D1: 0o143, 0x22D3: 0o144, 0x22D2: 0o145, 0x22CF: 0o146, 0x22CE: 0o147,
+             0x22CB: 0o150, 0x22CC: 0o151, 0x2AC5: 0o152, 0x2AC6: 0o153, 0x224F: 0o154,
+             0x224E: 0o155, 0x22D8: 0o156, 0x22D9: 0o157, 0x231C: 0o160, 0x231D: 0o161,
+             0x24C8: 0o163, 0x22D4: 0o164, 0x2214: 0o165, 0x223D: 0o166, 0x22CD: 0o167,
+             0x231E: 0o170, 0x231F: 0o171, 0x2201: 0o173, 0x22BA: 0o174, 0x229A: 0o175,
+             0x229B: 0o176, 0x229D: 0o177},
+    "msbm": {0x2270: 0o002, 0x2271: 0o003, 0x226E: 0o004, 0x226F: 0o005, 0x2280: 0o006,
+             0x2281: 0o007, 0x2268: 0o010, 0x2269: 0o011, 0xEB02: 0o012, 0xEB03: 0o013,
+             0x2A87: 0o014, 0x2A88: 0o015, 0x22E0: 0o016, 0x22E1: 0o017, 0x22E8: 0o020,
+             0x22E9: 0o021, 0x22E6: 0o022, 0x22E7: 0o023, 0xEB00: 0o024, 0xEB01: 0o025,
+             0x2AB5: 0o026, 0x2AB6: 0o027, 0x2AB9: 0o030, 0x2ABA: 0o031, 0x2A89: 0o032,
+             0x2A8A: 0o033, 0x2241: 0o034, 0x2247: 0o035, 0x2571: 0o036, 0x2572: 0o037,
+             0xEB06: 0o040, 0xEB07: 0o041, 0xEB04: 0o042, 0xEB05: 0o043, 0x2ACB: 0o044,
+             0x2ACC: 0o045, 0xEB08: 0o046, 0xEB09: 0o047, 0x228A: 0o050, 0x228B: 0o051,
+             0x2288: 0o052, 0x2289: 0o053, 0x2226: 0o054, 0x2224: 0o055, 0x22AC: 0o060,
+             0x22AE: 0o061, 0x22AD: 0o062, 0x22AF: 0o063, 0x22ED: 0o064, 0x22EC: 0o065,
+             0x22EA: 0o066, 0x22EB: 0o067, 0x219A: 0o070, 0x219B: 0o071, 0x21CD: 0o072,
+             0x21CF: 0o073, 0x21CE: 0o074, 0x21AE: 0o075, 0x22C7: 0o076, 0xEB10: 0o077,
+             0x2204: 0o100, 0x2132: 0o140, 0x2141: 0o141, 0x2127: 0o146, 0x00F0: 0o147,
+             0x2242: 0o150, 0x2136: 0o151, 0x2137: 0o152, 0x2138: 0o153, 0x22D6: 0o154,
+             0x22D7: 0o155, 0x22C9: 0o156, 0x22CA: 0o157, 0x2225: 0o161, 0x2216: 0o162,
+             0xEB0E: 0o163, 0xEB0F: 0o164, 0x224A: 0o165, 0x2AB8: 0o166, 0x2AB7: 0o167,
+             0x21B6: 0o170, 0x21B7: 0o171, 0x03DD: 0o172, 0x1D718: 0o173, 0xEB11: 0o175,
+             0x210F: 0o176, 0x220D: 0o177},
+}
+AMS_TEXT = {"msam": {0x00A5: 0o125, 0x2713: 0o130, 0x00AE: 0o162, 0x2720: 0o172}}
+_AMS_NONE = "no math code of amsfonts.sty or amssymb.sty reaches it"
+_AMS_MISSING = "residue: the library has no command for it"
+AMS_SLOTS = {
+    "msam": {0o071: _AMS_NONE, 0o113: _AMS_NONE, 0o114: _AMS_NONE,
+             0o141: _AMS_MISSING + " (\\smallfrown)"},
+    "msbm": {0o000: _AMS_MISSING + " (\\lvertneqq)", 0o001: _AMS_MISSING + " (\\gvertneqq)",
+             0o056: _AMS_MISSING + " (\\nshortmid)", 0o057: _AMS_MISSING + " (\\nshortparallel)",
+             0o160: _AMS_MISSING + " (\\shortmid)", 0o174: _AMS_MISSING + " (\\Bbbk)",
+             **{0o101 + i: "a \\mathbb letter: msbm7's and msbm5's are msbm10's scaled, as the "
+                           "face's glyph is" for i in range(26)},
+             **{p: "a wide accent: change 9" for p in (0o133, 0o134, 0o135, 0o136)}},
+}
+
 FAMILY = "Palladion Math"
 POSTSCRIPT = "PalladionMath-Regular"
 NOTICES = {0, 7}  # name records: copyright, trademark notice
@@ -475,24 +550,47 @@ def shifted(font, name, dx):
     return draw
 
 
-def script_metrics(font, ssty):
+def script_metrics(font, ssty, done):
     """Change 6: every TFM_CHARS character at each size takes its TFM's CHARWD as advance
     (outline centred) and CHARIC as italic correction, a script variant made where none
     exists. Returns ({glyph: italic correction}, rows for the record of changes)."""
+    fonts = [(family, sorted(chars.items()), [tfm(family + size) for _, size in SIZES], (0, 1, 2))
+             for family, chars in TFM_CHARS.items()]
+    fonts.append(("cmex", sorted(CMEX_OPS.items()), [tfm("cmex10"), tfm("cmex7"), tfm("cmex7")], (1, 2)))
+    return tfm_metrics(font, ssty, done, fonts)
+
+
+def ams_metrics(font, ssty, done):
+    """Change 12: as change 6, for the characters of msam and msbm (AMS_CHARS at each size,
+    AMS_TEXT at 10 pt only)."""
+    fonts = []
+    for family, chars in AMS_CHARS.items():
+        metrics = [tfm(family + size) for _, size in SIZES]
+        fonts.append((family, sorted((p, c) for c, p in chars.items()), metrics, (0, 1, 2)))
+    for family, chars in AMS_TEXT.items():
+        fonts.append((family, sorted((p, c) for c, p in chars.items()), [tfm(family + "10")], (0,)))
+    return tfm_metrics(font, ssty, done, fonts)
+
+
+def tfm_metrics(font, ssty, done, fonts):
+    """Each (family, [(position, code point)], [TFM per level], levels) character takes, at
+    each of those style sizes, its TFM's CHARWD as advance (outline centred) and CHARIC as
+    italic correction, a script variant made where none exists. `done` maps each glyph set
+    to its character, and a glyph two characters would set stops the generator. Returns
+    ({glyph: italic correction}, rows for the record of changes)."""
     math_table = font["MATH"].table
     info = math_table.MathGlyphInfo
     accents = info.MathTopAccentAttachment
     extended = info.ExtendedShapeCoverage.glyphs
     corrections = info.MathItalicsCorrectionInfo
     before = {g: r.Value for g, r in zip(corrections.Coverage.glyphs, corrections.ItalicsCorrection)}
-    italics, rows, done = {}, [], {}
+    italics, rows = {}, []
     cmap = font.getBestCmap()
-    fonts = [(family, chars, [tfm(family + size) for _, size in SIZES], 0) for family, chars in TFM_CHARS.items()]
-    fonts.append(("cmex", CMEX_OPS, [tfm("cmex10"), tfm("cmex7"), tfm("cmex7")], 1))
-    for family, chars, metrics, first in fonts:
-        for position, code in sorted(chars.items()):
+    for family, chars, metrics, levels in fonts:
+        for position, code in chars:
             base = cmap[code]
-            for level, (suffix, size) in list(enumerate(SIZES))[first:]:
+            for level in levels:
+                suffix, size = SIZES[level]
                 wd, _, _, ic = metrics[level][position]
                 if family == "cmex":
                     wd += ic  # an extended shape's advance includes its italic correction
@@ -823,18 +921,27 @@ def own_glyphs(font, ssty):
 
 
 def write_slots(path):
-    """Every position of cmr10, cmmi10 and cmsy10 that change 6 does not correct, with why;
-    a position with neither a character nor a reason stops the generator."""
+    """Every position of cmr10, cmmi10 and cmsy10 that change 6 does not correct, and of
+    msam10 and msbm10 that change 12 does not, with why; a position with neither a character
+    nor a reason stops the generator."""
+    covered = {family: set(chars) for family, chars in TFM_CHARS.items()}
+    reasons = dict(SLOTS)
+    for family in AMS_CHARS:
+        covered[family] = set(AMS_CHARS[family].values()) | set(AMS_TEXT.get(family, {}).values())
+        reasons[family] = AMS_SLOTS[family]
     with open(path, "w") as f:
-        f.write("# Palladion Math: the positions of cmr, cmmi and cmsy that change 6 does not correct\n"
-                "# (make_palladion_math.py, SLOTS). Columns: TFM family, octal position, reason.\n")
-        for family in TFM_CHARS:
+        f.write("# Palladion Math: the positions of cmr, cmmi and cmsy that change 6 does not correct, and\n"
+                "# of msam and msbm that change 12 does not (make_palladion_math.py, SLOTS and AMS_SLOTS).\n"
+                "# Columns: TFM family, octal position, reason.\n")
+        for family in covered:
             for position in sorted(tfm(family + "10")):
-                if position in TFM_CHARS[family]:
+                if position in covered[family]:
+                    if position in reasons[family]:
+                        sys.exit(f"make_palladion_math.py: {family} '{position:03o} has a character and a reason")
                     continue
-                if position not in SLOTS[family]:
+                if position not in reasons[family]:
                     sys.exit(f"make_palladion_math.py: {family} '{position:03o} has no character and no reason")
-                f.write(f"{family}\t{position:03o}\t{SLOTS[family][position]}\n")
+                f.write(f"{family}\t{position:03o}\t{reasons[family][position]}\n")
 
 
 def main(src, dst, record_path, kerns_path):
@@ -882,17 +989,21 @@ def main(src, dst, record_path, kerns_path):
     own_variants(font)
 
     ssty = {base: list(alts) for base, alts in ssty.items()}
-    widths, rows = script_metrics(font, ssty)
+    done = {}
+    widths, rows = script_metrics(font, ssty, done)
     italics.update(widths)
     alphabet_italics, alphabet_rows = alphabet_metrics(font, ssty)
     italics.update(alphabet_italics)
     rows += alphabet_rows
     own_glyphs(font, ssty)
+    ams_italics, ams_rows = ams_metrics(font, ssty, done)
+    italics.update(ams_italics)
+    rows += ams_rows
     set_ssty(font, ssty)
     sort_math(font)
     set_italics(font, italics)
     with open(record_path, "w") as f:
-        f.write("# Palladion Math: the advances and italic corrections changes 6, 7 and 11 set from the TFM files\n"
+        f.write("# Palladion Math: the advances and italic corrections changes 6, 7, 11 and 12 set from the TFM files\n"
                 "# (make_palladion_math.py; README-PalladionMath.txt). Columns: glyph, TFM family,\n"
                 "# octal position, size (pt), old advance, new advance, 'new' for a variant made from\n"
                 "# the 10 pt outline, old italic correction, new italic correction; 1/1000 em.\n")
