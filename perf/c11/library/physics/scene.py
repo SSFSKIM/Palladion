@@ -13,10 +13,6 @@ SOURCE, LISTENER = RED_C, PURPLE_B
 SOUND, PERIOD, R_MAX = 0.74, 0.8, 12.0
 WALK_SPEED = 0.30
 Y = -0.9
-# Match the reference's text ink, not Pango's nominal size. At frame 1109
-# the 28-point row labels span 53 px vertically, the 30-point rules 56–58.
-# The bundled face also sets the rules (including arrows) relatively wide.
-INK_SCALE = 1.12
 # Beat.cue_time: 19 of 62 words precede "let a listener walk"; segment two
 # starts at 19.8. Include the producer's 0.3 s preroll and the two cue offsets.
 WALK_IN = 0.3 + 19 / 62 * 18.8 - 0.2
@@ -85,9 +81,9 @@ def build(*, walk_speed=WALK_SPEED):
         ring.visible = a > 0.03
         scene.add(ring)
 
-        name = Text(label, font_size=28 * INK_SCALE, key=f"label{i}")
+        name = Text(label, font_size=28, key=f"label{i}")
         names.append(name.move_to((-6.55, row_y, 0), aligned_edge=LEFT).set_z_index(2))
-        tag = Text(pitch, font_size=28 * INK_SCALE, color=LISTENER, key=f"pitch{i}")
+        tag = Text(pitch, font_size=28, color=LISTENER, key=f"pitch{i}")
         tags.append(tag.move_to((5.6, row_y, 0)).set_z_index(3))
         for j in range(60):
             tx = -3.3 + 0.14 * j
@@ -104,7 +100,7 @@ def build(*, walk_speed=WALK_SPEED):
     card = plate(9.4, 1.95, -2.95, "card")
     words = ("distance shrinking  →  higher pitch", "distance growing  →  lower pitch",
              "distance not changing  →  no shift")
-    rules = [Text(word, font_size=30 * INK_SCALE, key=f"rule{i}").stretch(0.92, 0).set_z_index(3)
+    rules = [Text(word, font_size=30, key=f"rule{i}").set_z_index(3)
              for i, word in enumerate(words)]
     VGroup(*rules).arrange(DOWN, buff=0.3).move_to(card)
 

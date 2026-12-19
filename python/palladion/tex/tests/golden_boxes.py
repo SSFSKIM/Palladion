@@ -107,7 +107,7 @@ class GoldenBoxes(MeasureProvider):
                 u = UNIT * TEXT_EM
                 self.text[b["strings"][0]] = (-w / 2 / u, -h / 2 / u, w / 2 / u, h / 2 / u)
                 continue
-            src = Source(b["strings"], b["separator"], text_mode=b["kind"] == "tex")
+            src = Source(b["strings"], b["separator"], paragraph=b["kind"] == "tex")
             items, syntax, x = [], [SyntaxNode(None, 0, len(src.source.encode()), "ScopeRoot")], 0.0
             for (w, h), span in zip(b["parts"], src.part_spans, strict=True):
                 w, h = w / unit, h / unit

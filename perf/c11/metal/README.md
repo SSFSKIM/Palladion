@@ -1,5 +1,9 @@
 # Does a cache choice travel from Vulkan to Metal?
 
+Both vertex_form comparisons used the earlier Text face. The
+[Noto Serif refresh](../screen30/noto/README.md) checks that example's
+CPU inputs, not a new Metal delivery.
+
 **Redraw won for an original plus one edit on both stacks. For the
 edit alone the winner changed.** On the mini, the cache saved 39.54 ms
 on the edit, too little to recover its first-file cost of 142.05 ms.

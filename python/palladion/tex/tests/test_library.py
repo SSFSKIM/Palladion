@@ -54,8 +54,12 @@ def test_measured_cases_on_the_library(tool) -> None:
     # wide and white, whatever the list's colour and size.
     assert len(MathTex("")) == 0 and MathTex("{{}}").width == 0
     # A part seam is a token boundary (Manim compiles each of these to parts [1, 1]).
-    for eq in (MathTex(r"\pi", "x", arg_separator=""), Tex(r"$\pi", "x$"), Tex(r"$\pi$", "$x$")):
-        assert [len(p) for p in eq] == [1, 1] and eq.node.source == r"\pi x"
+    pi = MathTex(r"\pi", "x", arg_separator="")
+    assert [len(p) for p in pi] == [1, 1] and pi.node.source == r"\pi x"
+    # A Tex keeps the author's string; the marker between the parts ends the control word.
+    for eq, markers in ((Tex(r"$\pi", "x$"), (0, 4, 6)), (Tex(r"$\pi$", "$x$"), (0, 5, 8))):
+        assert [len(p) for p in eq] == [1, 1] and eq.node.source == eq.tex_string
+        assert eq.node.markers == markers
     quad = MathTex("a", "b", arg_separator=r"\quad")  # the boundary follows the separator
     assert [len(p) for p in quad] == [1, 1] and quad.node.source == r"a\quad b"
     assert MathTex(r"\sin", "x", arg_separator="h ").node.source == r"\sinh x"
@@ -114,7 +118,9 @@ def test_unknown_items_ligatures_and_extensibles_on_the_library(tool) -> None:
     assert [len(p) for p in script] == [1, 2] and script[0][0].item.source is None
     assert list(script.get_part_by_tex(r"\mathscr{A}"))[0] is script[0][0]  # through its part
     office = Tex("office")  # one item over its three characters: taken only whole
-    assert [texts(office, office.select_tex(s)) for s in ("ffi", "ff")] == [["ffi"], []]
+    assert texts(office, office.select_tex("ffi")) == ["ffi"]
+    with pytest.raises(ValueError, match="'ff' cuts the glyph 'ffi'.*isolate 'ff' at construction"):
+        office.select_tex("ff").submobjects  # a span cutting a ligature is refused, not a partial selection
     arrow = MathTex(r"\overrightarrow{AB}")
     assert len(arrow[0]) == 3 and len(arrow.select_tex("A")) == 1 and len(arrow.select_tex(r"\overrightarrow{AB}")) == 3  # an assembly is one item carrying its command's range (40 pieces before the library merged them)
     typst = MathTex("typst:x")  # the source is TeX, whatever it starts with

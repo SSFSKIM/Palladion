@@ -125,9 +125,12 @@ def probes():
             styled(ALPHABET, f"\\{a}{{{c}}}")
     for a in accents:
         styled(CONSTRUCT, f"{a}{{}}")
-        styled(CONSTRUCT, f"{a}{{a}}", ("D",))
+        # over a wide base too: an accent TeX does not grow keeps its glyph
+        for body in ("a", "abc"):
+            styled(CONSTRUCT, f"{a}{{{body}}}", ("D",))
     for w in WIDE:
-        for body in ("a", "ab", "abc", "abcd"):
+        # past 2 em, amsfonts.sty's msbm10 sizes
+        for body in ("a", "ab", "abc", "abcd", "x+y", "abcde"):
             styled(CONSTRUCT, f"\\{w}{{{body}}}", ("D",))
     for d in DELIMITERS:
         for b in BIG:
@@ -260,11 +263,11 @@ def ink_boxes(faces):
 def resolve(votes, boxes, cm):
     """The character each glyph draws: of the votes at the glyph's largest scale, at the
     TeX font's own size, of the best-ranked kind and outside SECONDARY, the character of
-    the command users write. The library draws one glyph for commands LaTeX sets apart
-    (\\hat and \\widehat over one letter, \\emptyset and \\varnothing, \\leqq and
-    \\nleqq); counted over the owner's and the public corpus, users write base LaTeX's
-    command before the AMS fonts' variant, a symbol before its negation or `var` form, the
-    shorter name. Then the most votes, then the ink box nearest the glyph's."""
+    the command users write. Where the library draws one glyph for commands LaTeX sets
+    apart (none since Palladion Math's change 9 gave each its own; a tie is reported),
+    counted over the owner's and the public corpus, users write base LaTeX's command
+    before the AMS fonts' variant, a symbol before its negation or `var` form, the shorter
+    name. Then the most votes, then the ink box nearest the glyph's."""
     rows, ties, scaled = [], [], []
     for (face, gid), vs in sorted(votes.items()):
         top = max(v[5] for v in vs)

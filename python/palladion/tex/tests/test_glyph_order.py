@@ -60,11 +60,32 @@ def test_ink_that_only_touches_does_not_make_a_column() -> None:
 
 
 def test_top_to_bottom_goes_by_the_middle_of_the_ink() -> None:
-    # \sqrt[3]{x}: the index tucked over the sign's hook comes first, though the sign
-    # reaches higher.
+    # \stackrel{?}{=}: the ? above the = comes first, whichever the typesetter emits first.
+    syntax = tree((None, "ScopeRoot"), (0, "ItemCmd"), (1, "ClauseArgument"), (1, "ClauseArgument"))
+    eq, q = item(3, (0.06, 0.13, 0.72, 0.37)), item(2, (0.25, 0.62, 0.53, 1.07))
+    assert Structure((eq, q), syntax).order == (1, 0)
+    assert Structure((q, eq), syntax).order == (0, 1)
+
+
+def test_pieces_drawn_over_one_another_keep_the_typesetters_order() -> None:
+    # Where ink lies over ink, geometry cannot tell TeX's order; the typesetter emits it.
+    # \sqrt[3]{x}: the index over the sign's hook, which reaches higher, emitted first.
     syntax = tree((None, "ScopeRoot"), (0, "ItemCmd"), (1, "ClauseArgument"), (2, "Char"))
     sign, three = item(1, (0.14, -0.19, 0.92, 0.81)), item(3, (0.32, 0.40, 0.58, 0.74))
-    assert Structure((sign, three), syntax).order == (1, 0)
+    assert Structure((three, sign), syntax).order == (0, 1)
+    # x \not= y: the slash and the equals sign share a middle, and the = starts further
+    # left; TeX sets the slash first, and so does the typesetter. x and y are neighbours.
+    syntax = tree((None, "ScopeRoot"), (0, "Char"), (0, "ItemCmd"), (0, "Char"), (0, "Char"))
+    x, slash, eq, y = (item(1, (0.03, -0.01, 0.6, 0.43)), item(2, (0.99, -0.22, 1.49, 0.72)),
+                       item(3, (0.91, 0.13, 1.57, 0.37)), item(4, (1.93, -0.19, 2.4, 0.43)))
+    assert Structure((x, slash, eq, y), syntax).order == (0, 1, 2, 3)
+    assert Structure((x, eq, slash, y), syntax).order == (0, 1, 2, 3)
+    # pieces drawn over one another go by their joint ink among the column's other pieces:
+    # a bar above them comes first
+    syntax = tree((None, "ScopeRoot"), (0, "Char"), (0, "Char"), (0, "Char"))
+    bar, low, high = (item(1, (0.0, 1.2, 1.0, 1.3), rule=True), item(2, (0.1, -0.2, 0.9, 0.8)),
+                      item(3, (0.2, 0.1, 0.8, 0.5)))
+    assert Structure((low, high, bar), syntax).order == (2, 0, 1)
 
 
 def matrix(order: list[int]) -> Structure:
@@ -101,7 +122,7 @@ def test_every_item_has_a_place() -> None:
     stray = item(99, (2.0, 0.0, 2.5, 0.5))
     blank = Item(source=None, node=1, ink=None, origin=(0.75, 0.0))
     st = Structure((stray, slash, blank, y, x), syntax)
-    assert st.order == (4, 2, 3, 1, 0)  # y and its slash tie in the middle: the left edge first
+    assert st.order == (4, 2, 1, 3, 0)  # the slash is drawn over y: the typesetter's order
     assert Structure((stray, slash, blank, y, x), syntax).order == st.order
     assert Structure((x,), ()).order == (0,) and Structure((), ()).order == ()
 

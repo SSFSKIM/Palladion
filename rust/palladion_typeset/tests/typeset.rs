@@ -61,15 +61,19 @@ fn provenance_is_complete_on_the_amsmath_equations() {
 #[test]
 fn output_is_byte_identical_across_processes() {
     let exe = corpus_tool();
-    let file = format!("{}/corpus/amsmath-20.txt", crate_dir());
-    let run = || {
-        let out = Command::new(&exe).args(["canon", file.as_str()]).output().expect("runs");
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        out.stdout
-    };
-    let (a, b) = (run(), run());
-    assert!(a.len() > 10_000);
-    assert!(a == b, "two processes produced different bytes");
+    // math lines, and requests as JSON lines (Tex paragraphs among them)
+    for name in ["amsmath-20.txt", "tex-paragraphs.jsonl"] {
+        let file = format!("{}/corpus/{name}", crate_dir());
+        let run = || {
+            let out = Command::new(&exe).args(["canon", file.as_str()]).output().expect("runs");
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            out.stdout
+        };
+        let (a, b) = (run(), run());
+        assert!(a.len() > 10_000, "{name}");
+        assert!(!String::from_utf8_lossy(&a).contains("\"Err\""), "{name}: a request failed");
+        assert!(a == b, "{name}: two processes produced different bytes");
+    }
 }
 
 #[test]
@@ -258,14 +262,14 @@ fn script_parameters_come_from_each_styles_symbol_font() {
     let low = |tex: &str, src: &str, n: usize| ink_of(&inks(tex), src)[n][1];
     // a subscript beside a superscript in script style drops to cmsy7's sub2 (0.285714 at
     // 7 pt), not cmsy10's: the inner y at 0.1104
-    assert!(near(low("Q+x^{x^2_y}", "y", 0), 0.1104, 0.003), "{}", low("Q+x^{x^2_y}", "y", 0));
+    assert!(near(low("Q+x^{x^2_y}", "y", 0), 0.1104, 0.001), "{}", low("Q+x^{x^2_y}", "y", 0));
     // a superscript of a script-style nucleus rises by cmsy7's sup2 (0.431115): y at 0.6122
-    assert!(near(low("Q+x^{x^y}", "y", 0), 0.6122, 0.003), "{}", low("Q+x^{x^y}", "y", 0));
+    assert!(near(low("Q+x^{x^y}", "y", 0), 0.6122, 0.001), "{}", low("Q+x^{x^y}", "y", 0));
     // a text-style superscript (a display fraction's numerator) rises by sup2, not sup1:
     // latex puts the 2 0.3739 above the x's bottom
     let v = inks(r"\frac{x^2}{y}");
     let d = ink_of(&v, "2")[0][1] - ink_of(&v, "x")[0][1];
-    assert!(near(d, 0.3739, 0.003), "{d}");
+    assert!(near(d, 0.3739, 0.001), "{d}");
     // a superscript on a tall nucleus sits sup_drop below its top, sup_drop being cmsy7's
     // (0.353171 at 7 pt = 0.2472 em): latex puts the 2's bottom 0.2472 under the
     // delimiter's top
@@ -273,9 +277,172 @@ fn script_parameters_come_from_each_styles_symbol_font() {
     let top = v.iter().filter(|(s, _)| s.ends_with(')')).map(|(_, i)| i[3]).fold(f64::MIN, f64::max);
     let sup = ink_of(&v, "2").iter().map(|i| i[1]).fold(f64::MIN, f64::max);
     let d = top - sup;
-    // 0.004 em over: the delimiter is drawn where TeX draws cmex10's (crate::cm), but the
-    // layout reads the face's ink top as the nucleus's height where TeX reads the TFM box
-    assert!(near(d, 0.2472, 0.005), "{d}");
+    // the nucleus's height is the delimiter's TFM box, as TeX's (rule 18a reads boxes)
+    assert!(near(d, 0.2472, 0.0005), "{d}");
+}
+
+/// Each drawn item: its source text and its origin's y (its baseline), in em, y up.
+fn baselines(tex: &str) -> Vec<(String, f64)> {
+    let b = typeset_batch(&[Request::Math(tex)]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}: {:?}", b.results[0]) };
+    c.items
+        .iter()
+        .map(|it| {
+            let (s, e) = it.source;
+            (tex.get(s as usize..e as usize).unwrap_or("").to_string(), f64::from(it.transform[5]))
+        })
+        .collect()
+}
+
+#[test]
+fn scripts_are_placed_by_their_tex_boxes() {
+    // Rule 18 reads boxes: the nucleus's height and depth (18a), the superscript's depth
+    // (18c, 18e) and the subscript's height (18b, 18e), which TeX takes from each
+    // character's TFM box, not its ink. cmsy7's minus is 0.8333 pt deep though its ink
+    // sits on the axis, so in E_{21}^{-1} the scripts are closer than 4θ and rule 18e
+    // fires: the subscript drops to close the gap, then both rise by ψ. Read from the
+    // ink, the superscript stood 0.0149 em low and the subscript 0.0194 em high (C3 V12:
+    // 1.25 px at font size 52, 1080p). Baselines from LaTeX's \showbox (Manim's preamble,
+    // TeX Live 2026), in em from the nucleus's baseline, y up; each source text's
+    // baselines compared in sorted order.
+    let cases: &[(&str, &[(&str, f64)])] = &[
+        ("E_{21}^{-1}", &[("E", 0.0), ("-", 0.427776), ("1", 0.427776), ("2", -0.26666), ("1", -0.26666)]),
+        ("E_{32}^{-1}", &[("-", 0.427776), ("3", -0.26666), ("2", -0.26666)]),
+        ("x_1^{-1}", &[("-", 0.427776), ("1", 0.427776), ("1", -0.26666)]),
+        // a superscript alone (18c), a minus in it included
+        ("E^{-1}", &[("-", 0.412892), ("1", 0.412892)]),
+        ("x^2", &[("2", 0.412892)]),
+        ("e^{-x}", &[("-", 0.412892), ("x", 0.412892)]),
+        ("x^{n+1}", &[("n", 0.412892), ("+", 0.412892), ("1", 0.412892)]),
+        // a subscript alone (18b)
+        ("x_1", &[("1", -0.149998)]),
+        ("E_{21}", &[("2", -0.149998), ("1", -0.149998)]),
+        ("a_{n+1}", &[("n", -0.149998), ("+", -0.149998), ("1", -0.149998)]),
+        // both, the gap wide enough (18d) or not (18e)
+        ("x_1^2", &[("2", 0.412892), ("1", -0.247217)]),
+        ("x_{ij}^{2}", &[("2", 0.412892), ("i", -0.247217), ("j", -0.247217)]),
+        ("P^{(k)}_{(j)}", &[("k", 0.519442), ("j", -0.340549)]),
+        ("a_1^{(H)}", &[("H", 0.519442), ("1", -0.26666)]),
+        ("z_{1}^{-}", &[("-", 0.427777), ("1", -0.266659)]),
+        // a tall nucleus (18a): its box's height less sup_drop, its depth plus sub_drop.
+        // The fraction's numerator is read relative to: rule 15 shifts it by the MATH
+        // table's 0.677 where TeX's num1 is 0.676508.
+        (r"{\frac{a}{b}}^2", &[("a", 0.676508), ("2", 0.859842)]),
+        (r"\left(\frac{1}{2}\right)_1^2", &[("2", 1.202791), ("1", -1.00001)]),
+        // a nucleus that is not one character is a box (18a): an operator name, a text
+        (r"\log_2 x", &[("2", -0.244443)]),
+        (r"\log_{10} x", &[("1", -0.244443), ("0", -0.244443)]),
+        (r"\sin^2 x", &[("2", 0.420639)]),
+        (r"\cosh^2 x", &[("2", 0.447224)]),
+        (r"\mathrm{m/s}^2", &[("2", 0.50278)]),
+        (r"\mathrm{min}^{-1}", &[("-", 0.420639)]),
+        // a text's box is its characters', not its line's
+        (r"\text{ m}^2", &[("2", 0.412892)]),
+        // ... but a braced group of one ordinary atom is that atom (TeX §1186), a number's
+        // scripts go on its last digit, and TeX makes one character of a styled letter and
+        // of an accented letter with scripts
+        ("{a}^2", &[("2", 0.412892)]),
+        (r"\textstyle 10^2", &[("2", 0.362892)]),
+        (r"\mathbf{A}^2", &[("2", 0.412892)]),
+        (r"\mathrm{d}^2", &[("2", 0.412892)]),
+        (r"\hat{x}^2", &[("2", 0.412892)]),
+        (r"\hat{A}^2", &[("2", 0.412892)]),
+        (r"\operatorname{sgn}_1", &[("1", -0.244443)]),
+        // a delimiter TeX assembles from pieces: its box spans them all
+        (r"\left(\begin{matrix}a\\b\\c\\d\end{matrix}\right)^2", &[("2", 2.402803)]),
+        // a large operator's scripts in text style, and an integral's, from its TFM box
+        (r"\textstyle\sum_{n=1}^\infty a", &[("\\infty", 0.502786), ("n", -0.300005)]),
+        (r"\oint_C f", &[("C", -0.911122)]),
+        // ... and in script style (cmex7's proportions)
+        (r"x^{\sum_{i=1}^n a}", &[("n", 0.714671), ("i", 0.187887), ("a", 0.412892)]),
+        // each style: the nucleus's style picks the symbol font
+        (r"\textstyle x^2", &[("2", 0.362892)]),
+        (r"\textstyle E_{21}^{-1}", &[("-", 0.427776), ("2", -0.26666)]),
+        (r"\scriptstyle E_{21}^{-1}", &[("-", 0.324446), ("2", -0.217103)]),
+        (r"\scriptscriptstyle E_{21}^{-1}", &[("-", 0.255557), ("2", -0.247137)]),
+        ("x^{E_{21}^{-1}}", &[("E", 0.412892), ("-", 0.737338), ("2", 0.195789)]),
+    ];
+    let mut bad = Vec::new();
+    for (tex, want) in cases {
+        let mut got = baselines(tex);
+        if tex.contains(r"\frac{a}") {
+            // baselines from the numerator's, on both sides
+            let a = got.iter().find(|(s, _)| s == "a").map(|(_, y)| *y).unwrap() - 0.676508;
+            got.iter_mut().for_each(|(_, y)| *y -= a);
+        }
+        let mut texts: Vec<&str> = want.iter().map(|(s, _)| *s).collect();
+        texts.dedup();
+        for text in texts {
+            let mut w: Vec<f64> = want.iter().filter(|(s, _)| *s == text).map(|(_, y)| *y).collect();
+            let mut g: Vec<f64> = got.iter().filter(|(s, _)| s == text).map(|(_, y)| *y).collect();
+            // a text set more often than the case lists (a fraction's digits) is matched by
+            // the listed baselines nearest
+            if g.len() != w.len() {
+                g.retain(|y| w.iter().any(|x| near(*x, *y, 0.01)));
+            }
+            w.sort_by(f64::total_cmp);
+            g.sort_by(f64::total_cmp);
+            let ok = g.len() == w.len() && g.iter().zip(&w).all(|(a, b)| near(*a, *b, 5e-5));
+            if !ok {
+                bad.push(format!("{tex} {text}: latex {w:?}, here {g:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn a_decorated_nucleus_is_a_box() {
+    // TeX's overline and underline are boxes (rules 9 and 10) with θ of clearance beyond the
+    // rule, so a superscript sits sup_drop (cmsy7's, 0.247220 em) below the rule's top plus
+    // θ, a subscript sub_drop (0.05 em) below its bottom less θ. latex: \overline{A}^2
+    // puts the 2 at 0.636101, \underline{y}_1 the 1 at -0.444432. Read from the rules this
+    // layout draws, which rules 9, 10 and 11 place apart from TeX's (the placement census).
+    let rule = |tex: &str| {
+        let b = typeset_batch(&[Request::Math(tex)]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}") };
+        let it = c.items.iter().find(|it| it.rule).expect("a rule");
+        b.outlines[it.outline as usize].path.bounds_through(it.transform.map(f64::from)).unwrap()
+    };
+    let y = |tex: &str, src: &str| baselines(tex).into_iter().find(|(s, _)| s == src).unwrap().1;
+    let u = y(r"\overline{A}^2", "2");
+    let top = rule(r"\overline{A}^2")[3];
+    assert!(near(u, top + 0.04 - 0.247220, 5e-5), "{u} {top}");
+    let v = y(r"\underline{y}_1", "1");
+    let bottom = rule(r"\underline{y}_1")[1];
+    assert!(near(v, bottom - 0.04 - 0.05, 5e-5), "{v} {bottom}");
+    // a radical's box holds θ of clearance over its rule too (rule 11): latex puts the 2
+    // of \sqrt{2}^2 at 0.708817
+    let u = baselines(r"\sqrt{2}^2").into_iter().filter(|(s, _)| s == "2").map(|(_, y)| y).fold(f64::MIN, f64::max);
+    let top = rule(r"\sqrt{2}^2")[3];
+    assert!(near(u, top + 0.04 - 0.247220, 5e-5), "{u} {top}");
+}
+
+#[test]
+fn limits_are_placed_by_their_tex_boxes() {
+    // Rule 13a on TeX's boxes: an upper limit max(ξ1 + d, ξ3) above the operator's box, a
+    // lower limit max(ξ2 + h, ξ4) below it (big_op_spacing1..4). Baselines from LaTeX's
+    // \showbox, in em, y up.
+    let cases: &[(&str, &[(&str, f64)])] = &[
+        (r"\sum_{n=1}^\infty a", &[("\\infty", 1.250004), ("n", -1.167783), ("=", -1.167783)]),
+        (r"\sum\limits_{i=1}^{n} p", &[("n", 1.250004), ("i", -1.179865)]),
+        (r"\prod_i x", &[("i", -1.179865)]),
+        (r"\bigcup_{i} A", &[("i", -1.179865)]),
+        (r"\lim_{x\to 2} g", &[("x", -0.617777), ("2", -0.617777)]),
+        (r"\max_{x} f", &[("x", -0.6)]),
+    ];
+    let mut bad = Vec::new();
+    for (tex, want) in cases {
+        let got = baselines(tex);
+        for (text, y) in *want {
+            // the limit's glyph of that text (the base's own letters sit at 0)
+            let g: Vec<f64> = got.iter().filter(|(s, gy)| s == text && gy.abs() > 0.1).map(|(_, y)| *y).collect();
+            if !(g.len() == 1 && near(g[0], *y, 2e-5)) {
+                bad.push(format!("{tex} {text}: latex {y}, here {g:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// Each drawn item: its source text and its origin's x, in em.
@@ -626,6 +793,72 @@ fn every_symbol_takes_its_tfm_width_at_each_size() {
         }
     }
     assert!(bad.is_empty(), "{} of {}:\n{}", bad.len(), cases.len(), bad.join("\n"));
+}
+
+#[test]
+fn commands_with_characters_of_their_own_take_their_width_and_class() {
+    // #467: LaTeX sets these as msam10's and msbm10's own characters (CHARWD from tftopl),
+    // where the library drew another command's glyph; each is one item of that width, and
+    // attributed to the command; a relation is spaced as one (a\cmd b is a thick space, 5/18 em, wider on each side
+    // than a\mathord{\cmd}b) as the ordinary \varnothing and \hslash are not.
+    let cases = [
+        (r"\nleqq", 0.777781, true),
+        (r"\ngeqq", 0.777781, true),
+        (r"\nleqslant", 0.777781, true),
+        (r"\ngeqslant", 0.777781, true),
+        (r"\nsubseteqq", 0.777781, true),
+        (r"\nsupseteqq", 0.777781, true),
+        (r"\varsubsetneq", 0.777781, true),
+        (r"\varsupsetneq", 0.777781, true),
+        (r"\varsubsetneqq", 0.777781, true),
+        (r"\varsupsetneqq", 0.777781, true),
+        (r"\preccurlyeq", 0.777781, true),
+        (r"\succcurlyeq", 0.777781, true),
+        (r"\smallsmile", 0.777781, true),
+        (r"\varpropto", 0.777781, true),
+        (r"\thicksim", 0.777781, true),
+        (r"\thickapprox", 0.777781, true),
+        (r"\varnothing", 0.777781, false),
+        (r"\hslash", 0.54028, false),
+    ];
+    let mut bad = Vec::new();
+    for (cmd, wd, rel) in cases {
+        let c = math(cmd);
+        let advances: Vec<f32> = c.items.iter().map(|i| i.advance).collect();
+        if advances.len() != 1 || !close(advances[0], wd, 1e-3) {
+            bad.push(format!("{cmd}: advances {advances:?}, CHARWD {wd}"));
+        }
+        if c.items.iter().any(|i| i.source != (0, cmd.len() as u32)) {
+            bad.push(format!("{cmd}: not attributed to the command"));
+        }
+        let spaced = width(&format!("a{cmd} b")) - width(&format!("a\\mathord{{{cmd}}} b"));
+        let want = if rel { 2.0 * 5.0 / 18.0 } else { 0.0 };
+        if !close(spaced, want, 0.01) {
+            bad.push(format!("{cmd}: spaced {spaced}, TeX {want}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn math_accents_keep_texs_size_and_their_provenance() {
+    // LaTeX's \hat, \vec, ... are cmr's and cmmi's characters, which no larger size follows:
+    // over a wide base the accent is the one over a letter. Every glyph is attributed.
+    for (accent, wide) in [(r"\hat{x}", r"\hat{xyz}"), (r"\tilde{x}", r"\tilde{xyz}"), (r"\vec{x}", r"\vec{AB}"),
+                           (r"\check{x}", r"\check{xyz}"), (r"\breve{x}", r"\breve{xyz}")] {
+        let mark = |tex: &str| {
+            let b = typeset_batch(&[Request::Math(tex)]);
+            let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}") };
+            assert!(c.items.iter().all(|i| i.node != NONE), "{tex}: an item is unattributed");
+            let i = c.items.iter().find(|i| i.source.0 == 0).unwrap_or_else(|| panic!("{tex}: no accent"));
+            b.outlines[i.outline as usize].clone()
+        };
+        let (narrow, broad) = (mark(accent), mark(wide));
+        assert_eq!((narrow.font, narrow.glyph), (broad.font, broad.glyph), "{wide}");
+    }
+    for tex in [r"\widehat{ab}", r"\widetilde{abcde}", r"\biggl/ x", r"\Diamond", r"\varnothing"] {
+        assert!(math(tex).items.iter().all(|i| i.node != NONE), "{tex}: an item is unattributed");
+    }
 }
 
 #[test]
@@ -1120,6 +1353,124 @@ fn text_is_set_in_palladion_text() {
     // the renamed face does not answer to Latin Modern's name (GUST's renaming request)
     let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Latin Modern Roman"), ..text_req("x") })]);
     assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Invalid), "{:?}", b.results[0]);
+}
+
+#[test]
+fn noto_serif_is_a_family_of_its_own_four_faces() {
+    // Noto Serif, the face Manim's Text draws in the owner's render image: Debian's four
+    // faces, chosen by weight and slant as fontconfig chooses among them there (the
+    // nearest weight: 500 is the regular, 600 the bold)
+    let noto = |weight: u16, italic: bool, t: &'static str| {
+        fonts_of(Request::Text(TextRequest { family: Some("Noto Serif"), weight, italic, ..text_req(t) }))
+    };
+    for (weight, italic, face) in [
+        (0, false, "NotoSerif-Regular"),
+        (100, false, "NotoSerif-Regular"),
+        (500, false, "NotoSerif-Regular"),
+        (600, false, "NotoSerif-Bold"),
+        (700, false, "NotoSerif-Bold"),
+        (900, false, "NotoSerif-Bold"),
+        (400, true, "NotoSerif-Italic"),
+        (700, true, "NotoSerif-BoldItalic"),
+    ] {
+        let got = noto(weight, italic, "Area = 1/2, \u{0436}");
+        assert!(got.iter().all(|f| f == face), "{weight} {italic}: {got:?}");
+    }
+    // a character it lacks is borrowed from a LaTeX face (the minus sign)
+    let minus = noto(400, false, "a\u{2212}b");
+    assert_eq!((minus[0].as_str(), minus[2].as_str()), ("NotoSerif-Regular", "NotoSerif-Regular"), "{minus:?}");
+    assert!(minus[1].starts_with("Palladion"), "{minus:?}");
+    // ... and one no linked face has is still an error
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req("a \u{4e2d}") })]);
+    assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Glyph), "{:?}", b.results[0]);
+    // the family answers to its name in any case, as Typst matches families
+    assert!(fonts_of(Request::Text(TextRequest { family: Some("noto serif"), ..text_req("x") })).iter().all(|f| f == "NotoSerif-Regular"));
+    // its word space is the face's own (260 thousandths of an em; Palladion Text's is 333)
+    let width = |family: &'static str, t: &'static str| {
+        let b = typeset_batch(&[Request::Text(TextRequest { family: Some(family), ..text_req(t) })]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+        c.width
+    };
+    assert!((width("Noto Serif", "a a") - width("Noto Serif", "aa") - 0.260).abs() < 1e-4);
+    assert!((width("Palladion Text", "a a") - width("Palladion Text", "aa") - 0.333).abs() < 1e-3);
+}
+
+/// Noto Serif text sets its glyphs where Manim CE 0.20.1 does with ManimPango 0.7.0 (what
+/// the owner's production has rendered with since 2026-10-01; 0.6.1 rounded every advance to a
+/// whole pixel of Pango's raster): each glyph's origin, in em from the first glyph's, read from
+/// the owner's renders' `media/texts` SVGs at Pango's size for the text's font size (font_size
+/// / 4.8 pt, rounded to Pango units, at 96 dpi).
+#[test]
+fn noto_serif_sets_glyphs_where_manim_with_manimpango_0_7_does() {
+    let cases: &[(&str, bool, &[f32])] = &[
+        ("discount at real rate 2.08%", false, &[0.00000, 0.61398, 0.93402, 1.38507, 1.87710, 2.45403, 3.08897, 3.73391, 4.34586, 4.90887, 5.52082, 5.99189, 6.52691, 7.08991, 7.65995, 8.11101, 8.67401, 9.02596, 9.82098, 10.37994, 10.62994, 11.18889, 11.74784]),  // font_size 26
+        ("× 697,917 trades a day", false, &[0.00000, 0.81906, 1.37808, 1.93709, 2.49611, 2.74611, 3.30512, 3.86414, 4.68320, 5.03516, 5.48619, 6.04922, 6.66323, 7.19827, 7.90934, 8.73242, 9.34643, 9.88950]),  // font_size 28
+        ("the central limit theorem", true, &[0.00000, 0.40500, 1.07203, 1.90301, 2.43000, 3.00094, 3.66797, 4.07297, 4.57594, 5.17488, 5.78695, 6.13898, 6.49102, 7.47703, 7.82906, 8.49410, 8.89910, 9.56613, 10.13707, 10.75008, 11.27309, 11.84402]),  // font_size 30
+        ("What tells them apart?", false, &[0.00000, 1.04708, 1.68210, 2.24514, 2.85709, 3.20909, 3.74411, 4.05412, 4.36413, 5.07514, 5.42713, 6.06215, 6.59717, 7.80215, 8.36519, 8.97922, 9.54226, 10.01327, 10.36526]),  // font_size 34
+        ("ETF leg:      +$1.10", false, &[0.00000, 0.62304, 1.23607, 2.08613, 2.39616, 2.93118, 3.46917, 5.31517, 5.87412, 6.43307, 6.99202, 7.24202, 7.80097]),  // font_size 26
+        ("escape speed: 99,304 km/s", false, &[0.00000, 0.53503, 0.98606, 1.47803, 2.04106, 2.65507, 3.45015, 3.90118, 4.51519, 5.05023, 5.58526, 6.19927, 6.74535, 7.30437, 7.86339, 8.11339, 8.67240, 9.23142, 10.05048, 10.63548, 11.58049, 11.86853]),  // font_size 28
+    ];
+    for (text, bold, want) in cases {
+        let req = TextRequest { family: Some("Noto Serif"), weight: if *bold { 700 } else { 400 }, ..text_req(text) };
+        let b = typeset_batch(&[Request::Text(req)]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{text}: {:?}", b.results[0]) };
+        let got: Vec<f32> = c.items.iter().map(|it| it.transform[4] - c.items[0].transform[4]).collect();
+        assert_eq!(got.len(), want.len(), "{text}: {got:?}");
+        let worst = got.iter().zip(want.iter()).map(|(g, w)| (g - w).abs()).fold(0.0f32, f32::max);
+        assert!(worst < 1.5e-3, "{text}: worst {worst} em\n got {got:?}\nwant {want:?}");
+        assert!(c.items.iter().all(|it| it.transform[5] == c.items[0].transform[5]), "{text}: one baseline");
+    }
+}
+
+/// The lines of a text in Noto Serif are as far apart as Manim's `Text` puts them at its
+/// default line spacing, (1 + 0.3) * 3.6 / 4.8 = 0.975 em baseline to baseline, in every
+/// weight; Palladion Text keeps its own (its cap height and the document's 0.3 em leading).
+#[test]
+fn noto_serif_lines_are_manims_distance_apart() {
+    let baselines = |family: &'static str, weight: u16| {
+        let b = typeset_batch(&[Request::Text(TextRequest { family: Some(family), weight, ..text_req("first\nsecond\nthird") })]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+        let mut ys: Vec<f32> = c.items.iter().map(|it| it.transform[5]).collect();
+        ys.dedup();
+        ys
+    };
+    for weight in [400, 700] {
+        let ys = baselines("Noto Serif", weight);
+        assert_eq!(ys.len(), 3, "{ys:?}");
+        assert!(ys.windows(2).all(|w| (w[0] - w[1] - 0.975).abs() < 1e-4), "{weight}: {ys:?}");
+    }
+    let ys = baselines("Palladion Text", 400);
+    assert!(ys.windows(2).all(|w| (w[0] - w[1] - 0.983).abs() < 1e-4), "{ys:?}");
+    // a line drawn wholly from a face Noto Serif borrows from (a minus sign) is as far below
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req("A\n\u{2212}") })]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+    assert_eq!(c.items.len(), 2);
+    assert!((c.items[0].transform[5] - c.items[1].transform[5] - 0.975).abs() < 1e-4, "{:?}", c.items);
+}
+
+#[test]
+fn the_latex_faces_never_draw_from_noto_serif() {
+    // Palladion Text, \text{} and equations are set against a book of the two LaTeX faces
+    // alone, as before Noto Serif was linked: an error stays an error, for a character
+    // only Noto Serif has (Cyrillic), and a cluster whose base the text face has and whose
+    // mark only the math face has (x with a combining overline: Typst's fallback takes a
+    // cluster from one face, picked by its first character)
+    for req in [
+        Request::Text(text_req("\u{0436}")),
+        Request::Math("\\text{\u{0436}}"),
+        Request::Math("\u{0436}"),
+        Request::Text(text_req("x\u{0305}")),
+        Request::Math("\\text{x\u{0305}}"),
+    ] {
+        let b = typeset_batch(&[req.clone()]);
+        assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Glyph), "{req:?}: {:?}", b.results[0]);
+    }
+    // a superscript digit is decomposed in the text face (its base raised), as before;
+    // Noto Serif draws its own glyph, as Pango does
+    assert_eq!(glyph_ids(Request::Text(text_req("x\u{00b2}"))), glyph_ids(Request::Text(text_req("x2"))));
+    let noto = |t: &'static str| Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req(t) });
+    assert_ne!(glyph_ids(noto("x\u{00b2}")), glyph_ids(noto("x2")));
+    assert_eq!(glyph_ids(noto("H\u{2082}O")).len(), 3);
 }
 
 /// Computer Modern's text kerns, as fonts/make_palladion_text.py wrote them into the four

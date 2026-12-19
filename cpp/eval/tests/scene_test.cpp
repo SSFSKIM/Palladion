@@ -25,6 +25,7 @@
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
+#include "palladion/eval/range.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -2784,6 +2785,96 @@ TEST(BuildStages, AnExpressionPathWhoseVerbsAndPointsDisagreeIsRefusedByTheBuild
   EXPECT_NE(messages(d).find("PACKAGE_INVALID: ExprPath (node 1): its ExprPath has verbs that consume 2 points"),
             std::string::npos)
       << messages(d);
+}
+
+TEST(SceneEvaluation, TheRedrawFloorsMembersAreRefusedByNameAtEveryBoundary) {
+  // C3's redraw floor (package.fbs PathChoice, SampleMode) until its evaluation lands: a redraw slot
+  // and a held StepClip are refused by name by the build's validation; written by a stage after it,
+  // by the build's publication (finish); and in a package closed without that check (closed_so_far),
+  // by the range evaluator's creation and the scene evaluator's alike (validate.h
+  // refuse_redraw_members). With neither (the StepClip mixing, the default) the package builds and
+  // evaluates as before.
+  enum class Member { None, Slot, Hold };
+  auto scene = [](Package& s) {  // a square whose x steps on by the frame period each frame
+    const auto a = s.path(0, unit_square());
+    const auto iv = s.frames(6);
+    s.t().root = iv;
+    s.step(a, P::Translation, iv, {(s.b.param(1) + s.b.param(5)).id, s.b.param(2).id, s.b.param(3).id});
+    return a;
+  };
+  auto use = [](S::ScenePackageT& pkg, std::uint32_t a, Member m) {
+    if (m == Member::Slot) {  // the square as a slot's one alternate, placed by the identity
+      S::Path2DT& path = *pkg.composition->nodes[a]->kind.AsPath2D();
+      const S::ResourceRef data = *path.source.AsPathResource()->data;
+      const double identity[6] = {1, 0, 0, 1, 0, 0};
+      S::PathChoiceT choice;
+      choice.alternates.emplace_back(data, S::Affine2d(flatbuffers::span<const double, 6>(identity)));
+      path.source.Set(std::move(choice));
+    } else if (m == Member::Hold) {
+      pkg.composition->tracks[0]->clips[0]->content.AsStepClip()->sample_mode = S::SampleMode::Hold;
+    }
+  };
+  for (const Member m : {Member::Slot, Member::Hold}) {
+    SCOPED_TRACE(int(m));
+    const std::string named =
+        m == Member::Slot
+            ? "SCHEMA_MEMBER_UNIMPLEMENTED: Path (node 1): a redraw slot (PathChoice) is not evaluated yet"
+            : "SCHEMA_MEMBER_UNIMPLEMENTED: Composition.tracks[0].clips[0]: a held StepClip (sample_mode Hold) is "
+              "not evaluated yet";
+    {  // by the build's validation
+      Package s;
+      use(*s.pkg, scene(s), m);
+      ir::Diagnostics d;
+      EXPECT_FALSE(ir::build_package(s.wire(), d));
+      EXPECT_NE(messages(d).find(named), std::string::npos) << messages(d);
+    }
+    // Written after validation, as a later stage would.
+    Package s;
+    const auto a = scene(s);
+    const std::vector<std::uint8_t> wire = s.wire();
+    ir::Diagnostics d;
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+                ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d))
+        << messages(d);
+    use(pb->object(), a, m);
+    {  // by the build's publication
+      ir::Diagnostics f;
+      EXPECT_FALSE(pb->finish(f));
+      EXPECT_NE(messages(f).find(named), std::string::npos) << messages(f);
+    }
+    auto so_far = pb->closed_so_far(d);  // closed without finish's checks
+    ASSERT_TRUE(so_far) << messages(d);
+    Built b;
+    b.file = std::move(so_far->file);
+    b.container = ir::parse_container(b.file, ir::Verify::Full, d);
+    ASSERT_TRUE(b.container) << messages(d);
+    {  // by the range evaluator's creation
+      ir::Diagnostics r;
+      EXPECT_FALSE(RangeEvaluator::create(*b.container, r));
+      EXPECT_NE(messages(r).find(named), std::string::npos) << messages(r);
+    }
+    {  // by the scene evaluator's creation
+      ir::Diagnostics e;
+      EXPECT_FALSE(SceneEvaluator::create(*b.container, e));
+      EXPECT_NE(messages(e).find(named), std::string::npos) << messages(e);
+    }
+  }
+  // Neither: sample i at frame i's start, and inside a frame sample i mixed with sample i + 1.
+  Package s;
+  const auto a = scene(s);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics r;
+  EXPECT_TRUE(RangeEvaluator::create(*b->container, r)) << messages(r);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const double period = double(s.frame) / 705'600'000.0;
+  const double v3 = ((0 + period) + period) + period, v4 = v3 + period;
+  EXPECT_EQ(e->evaluate(e->grid().frame_start(3)).nodes[a][P::Translation][0], v3);
+  const double mid = e->evaluate(e->grid().frame_start(3) + s.frame / 2).nodes[a][P::Translation][0];
+  EXPECT_GT(mid, v3);
+  EXPECT_LT(mid, v4);
 }
 
 TEST(SceneEvaluation, UnsupportedContentIsNamed) {

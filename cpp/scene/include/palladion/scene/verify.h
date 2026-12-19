@@ -97,6 +97,9 @@ struct SheetResult {
   std::uint64_t opened_again = 0, realized_again = 0;
   OpenStages stages;          // the first open's
   double second_verify_ms = 0;  // the full verification the second open still pays
+  /// The sheet itself, untimed figure from a steady clock: the first open and the first worker's
+  /// descriptions of the frames, nothing of the two counts' audit or the second open.
+  double sheet_ms = 0;
   /// Every frame described, and both counts as D8 states them.
   bool ok() const {
     return !frames.empty() && described == frames.size() && realized_draws == referenced_draws &&

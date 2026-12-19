@@ -39,11 +39,18 @@ rule and two exceptions:
   neighbour) is not stacked, and a piece overlapping two columns joins them. A piece's
   ink is its items' ink box; an item with no ink stands at its origin, and a piece of
   such items only is a point, which joins the column it lies in.
-- *Top to bottom* is by the middle of a piece's ink, highest first (`\\sqrt[3]{x}`'s
-  index before the sign that reaches above it); pieces whose middles agree to 1e-4 em
+- *Top to bottom* is by the middle of a piece's ink, highest first (a fraction's
+  numerator, then its bar, then its denominator); pieces whose middles agree to 1e-4 em
   go by left edge, then children before the node's own items, in tree order, then the
   typesetter's order. That order is part of the structure's identity (the keys count
   in it), so the tie-break is deterministic for a given structure.
+- Pieces of a column *drawn over one another* (stacked, and their ink overlapping
+  vertically too, by more than half the shorter one's height, `_OVER`) go as one, placed
+  by their joint ink, in the typesetter's order: geometry cannot tell which TeX output
+  first, and the typesetter emits them as TeX does (`\\sqrt[3]{x}`'s index before the
+  sign it sits on, a `\\not` slash before the relation it crosses, `\\neq`'s slash before
+  its `=`, `\\notin`'s slash before its `\\in`, a cancel's strokes before what they cross,
+  a run pulled over itself by negative space as written).
 - **The first exception**: a node with a cell separator among its children (`&`,
   `\\\\`: the `matrix` family, `array`, `cases`, `aligned` and their kin, and the
   equation's own rows, as Manim sets a `MathTex` in `align*`) keeps source order, row
@@ -66,6 +73,11 @@ rule and two exceptions:
 - The rule is total: an item with no node, or a node the tree does not have, is a
   piece of the tree's root (of the top level when the tree has no single root). The
   rule never reads source ranges, so a node with an unknown range orders as any.
+- **A paragraph** (a `Tex` set by `PLD_TS_TEX`, its root a `TexParagraph` node) is read
+  in the library's display order, line by line and each line left to right, across
+  automatic and forced breaks alike (a soft wrap has no newline in the source, so the
+  rule's columns would interleave two lines); each formula's items stay together, in the
+  rule's order read from its `Formula` node, where its first item stands.
 - Tree order is the syntax table's: a provider gives the table with each node's
   children in written order (the library lists nodes parents first, siblings as
   written). It is not recovered from source ranges, which the children of a macro's
@@ -74,15 +86,12 @@ rule and two exceptions:
 **Named differences from Manim's order** (`test_glyph_order_parity.py` measures them
 against the golden `tests/parity/goldens/tex_glyph_order.json`):
 
-- Neighbours in a run that overlap horizontally by more than the threshold are
-  ordered as a column, top to bottom, where TeX outputs them as written: a `\\not`
-  slash and its relation (`x \\not= y`, `x \\not\\in A`: their middles tie, so the
-  left edge decides and the slash, starting inside the relation, comes after it), and
-  letters pulled over each other by negative space (`a\\hspace{-.18em}B\\hspace{-.76em}i`
-  reads B, i, a). `\\cancel{x}` falls in the class and agrees by its left edge.
 - Constructs whose glyph counts differ from Manim's can agree only up to their pieces:
   brace and arrow assemblies (`\\underbrace`, `\\overbrace`, `\\xrightarrow`,
-  `\\overrightarrow`), `\\boxed`, `\\neq`, `\\iint`, `\\vdots`, `vmatrix`'s bars.
+  `\\overrightarrow`), `\\boxed`, `\\iint`, `\\vdots`, `vmatrix`'s bars.
+- Manim's own defects, where it draws fewer glyphs than LaTeX sets and we draw LaTeX's:
+  `n \\choose k` at the top of an equation loses its parentheses in Manim's `align*`,
+  and Manim's template drops a degree sign typed as its character (`90°`).
 """
 
 from __future__ import annotations
@@ -104,7 +113,8 @@ class Item:
     origin is placed; `shape` its shape signature (AD8: BLAKE3-256 of its outline as the
     build writes it; an equality key), None from a provider that has none; `rectangle`
     whether that outline is one closed contour of four horizontal and vertical sides
-    (`MeasuredItem.rectangle` in cpp/daemon/ipc/schema/measure.fbs)."""
+    (`MeasuredItem.rectangle` in cpp/daemon/ipc/schema/measure.fbs); `line` a paragraph's
+    line it is set on, from 0 at the top (None for an equation or a text)."""
 
     source: tuple[int, int] | None
     node: int | None
@@ -115,6 +125,7 @@ class Item:
     font: str | None = None
     shape: bytes | None = None
     rectangle: bool = False
+    line: int | None = None
 
 
 @dataclass(frozen=True)
@@ -128,10 +139,16 @@ class SyntaxNode:
 # Two pieces stack in a column when their ink overlaps horizontally by more than this
 # share of the narrower one's width.
 _OVERLAP = 0.25
+# Two stacked pieces are drawn over one another when their ink overlaps vertically by more
+# than this share of the shorter one's height.
+_OVER = 0.5
 # Children of a node that make it an environment of cells, ordered row by row.
 CELL_SEPARATORS = frozenset({"TokenAmpersand", "ItemNewLine"})
 # A node attaching scripts to a nucleus (the scripts exception).
 _ATTACH = "ItemAttachComponent"
+# A Tex paragraph's root, and the node of each of its formulas (`PLD_TS_TEX`).
+PARAGRAPH = "TexParagraph"
+FORMULA = "Formula"
 
 
 @dataclass(frozen=True)
@@ -207,6 +224,13 @@ def _stacked(a, b) -> bool:
     return overlap > _OVERLAP * narrower if narrower > 0 else overlap >= 0
 
 
+def _drawn_over(a, b) -> bool:
+    """Whether two pieces' ink boxes overlap vertically as well, by more than half the
+    shorter one's height (`_OVER`): one is drawn over the other, not above or beside it."""
+    overlap, shorter = min(a[3], b[3]) - max(a[1], b[1]), min(a[3] - a[1], b[3] - b[1])
+    return shorter > 0 and overlap > _OVER * shorter
+
+
 def _tex_order(st: Structure) -> list[int]:
     n = len(st.syntax)
     kids: dict[int | None, list[int]] = {}
@@ -227,7 +251,8 @@ def _tex_order(st: Structure) -> list[int]:
     def arrange(seqs: list[list[int]]) -> list[int]:
         """Pieces in columns left to right, top to bottom inside one. A column is a
         connected component of the pieces that stack pairwise, placed by its leftmost
-        ink; inside it, by the middle of the ink, then the left edge, then piece order."""
+        ink; inside it, by the middle of the ink, then the left edge, then piece order,
+        pieces drawn over one another going as one, in the typesetter's order."""
         boxes = [box(s) for s in seqs]
         group = list(range(len(seqs)))
 
@@ -236,6 +261,32 @@ def _tex_order(st: Structure) -> list[int]:
                 group[k] = group[group[k]]
                 k = group[k]
             return k
+
+        def layers(ks: list[int]) -> list[list[int]]:
+            """A column's pieces as layers, top to bottom: a connected component of the
+            pieces drawn over one another pairwise (`_drawn_over`) is one, its pieces in
+            the typesetter's order, by their first item."""
+            over = {k: k for k in ks}
+
+            def top(k: int) -> int:
+                while over[k] != k:
+                    over[k] = over[over[k]]
+                    k = over[k]
+                return k
+
+            for x, j in enumerate(ks):
+                for k in ks[x + 1:]:
+                    if _stacked(boxes[j], boxes[k]) and _drawn_over(boxes[j], boxes[k]):
+                        over[top(j)] = top(k)
+            got: dict[int, list[int]] = {}
+            for k in ks:
+                got.setdefault(top(k), []).append(k)
+
+            def key(ls: list[int]) -> tuple:
+                y0, y1 = min(boxes[k][1] for k in ls), max(boxes[k][3] for k in ls)
+                return (-round((y0 + y1) / 2, 4), min(boxes[k][0] for k in ls), min(ls))
+
+            return [sorted(ls, key=lambda k: min(seqs[k])) for ls in sorted(got.values(), key=key)]
 
         # Sweep by left edge: a piece can stack only with one whose right edge still
         # reaches its left edge, so a flat run compares each piece with few others.
@@ -251,8 +302,9 @@ def _tex_order(st: Structure) -> list[int]:
             columns.setdefault(find(k), []).append(k)
         out: list[int] = []
         for ks in sorted(columns.values(), key=lambda ks: (min(boxes[k][0] for k in ks), ks[0])):
-            for k in sorted(ks, key=lambda k: (-round((boxes[k][1] + boxes[k][3]) / 2, 4), boxes[k][0], k)):
-                out.extend(seqs[k])
+            for layer in layers(ks):
+                for k in layer:
+                    out.extend(seqs[k])
         return out
 
     def scripts_of(node: int):
@@ -302,6 +354,8 @@ def _tex_order(st: Structure) -> list[int]:
         return memo[node]
 
     def read(node: int | None) -> list[int]:
+        if node is not None and st.syntax[node].kind == PARAGRAPH:
+            return paragraph(node)
         if node is not None and st.syntax[node].kind == _ATTACH and (got := scripts_of(node)) is not None:
             clause, sups, subs = got
             nucleus, scripts = walk(clause), [sc for sc in (walk(c) for c in sups + subs) if sc]
@@ -312,6 +366,29 @@ def _tex_order(st: Structure) -> list[int]:
         if node is not None and any(st.syntax[c].kind in CELL_SEPARATORS for c in kids.get(node, ())):
             subs = [[i for s in subs for i in s]] if subs else []
         return arrange(subs + [[i] for i in own.get(node, ())])
+
+    def paragraph(root: int) -> list[int]:
+        """A paragraph's display order: its items as the library emits them, line by line
+        and each line left to right, each formula's items together in TeX's order (the
+        rule, read from the formula's node), where its first item stands."""
+        formula_of: dict[int, int] = {}
+        for f in range(n):
+            if st.syntax[f].kind == FORMULA:
+                stack = [f]
+                while stack:
+                    k = stack.pop()
+                    formula_of.setdefault(k, f)
+                    stack.extend(kids.get(k, ()))
+        out: list[int] = []
+        done: set[int] = set()
+        for i, it in enumerate(st.items):
+            f = formula_of.get(it.node) if it.node is not None else None
+            if f is None:
+                out.append(i)
+            elif f not in done:
+                done.add(f)
+                out.extend(walk(f))
+        return out
 
     return walk(top)
 
@@ -328,7 +405,7 @@ def from_measure(measured) -> Structure:
     syntax = tuple(SyntaxNode(n.parent, *(n.source if n.source is not None else (UNKNOWN, UNKNOWN)), n.kind)
                    for n in measured.nodes)
     items = tuple(Item(source=it.source, node=it.node, ink=it.ink, origin=it.origin, rule=it.rule, shape=it.signature,
-                       rectangle=it.rectangle)
+                       rectangle=it.rectangle, line=it.line)
                   for it in measured.items)
     return Structure(items, syntax)
 
@@ -340,22 +417,34 @@ def ask_structure(request: TypesetRequest) -> Structure:
     ask = getattr(p, "structure", None)
     if not callable(ask):
         what = "none is set" if p is None else f"{type(p).__name__} answers only ink_box"
-        whose = "parts" if request.kind == "math" else "letters"
+        whose = "letters" if request.kind == "text" else "parts"
         raise RuntimeError(f"the {whose} of {request.source!r} need its structure from a provider, and {what}: set "
                            "palladion.tex.TypesetToolProvider() with palladion.mobject.set_measure_provider (the "
                            "daemon's measure, palladion.runner.measure.DaemonMeasure; RecordedStructure in tests)")
     return ask(request)
 
 
+def request_key(request: TypesetRequest):
+    """What a structure answers to: an equation's source; a Tex paragraph's whole semantic
+    request (`("tex", source, environment, markers)`: `Tex("fi")` and `Tex("f", "i")` share a
+    source and set different glyphs); a text's `("text", source)`."""
+    if request.kind == "math":
+        return request.source
+    if request.kind == "tex":
+        return ("tex", request.source, request.environment, tuple(request.markers))
+    return (request.kind, request.source)
+
+
 class RecordedStructure(MeasureProvider):
-    """Structures recorded beforehand (tests): an equation's by its source, a text's by
-    `("text", source)`. The ink box is their items'."""
+    """Structures recorded beforehand (tests): an equation's by its source, a Tex
+    paragraph's by `("tex", source, environment, markers)`, a text's by `("text", source)`
+    (`request_key`). The ink box is their items'."""
 
     def __init__(self, structures: dict):
         self.structures = dict(structures)
 
     def structure(self, request: TypesetRequest) -> Structure:
-        key = request.source if request.kind == "math" else (request.kind, request.source)
+        key = request_key(request)
         try:
             return self.structures[key]
         except KeyError:
@@ -377,8 +466,9 @@ def typeset_tool() -> str | None:
 
 class TypesetToolProvider(MeasureProvider):
     """Ink boxes and structure from `pld-measure`, the daemon's `measure` without the daemon,
-    for equations the in-process engine typesets and for texts (set on one line, as the
-    daemon's provider sets them); cached by request."""
+    for equations and Tex paragraphs the in-process engine typesets and for texts (set on
+    one line, as the daemon's provider sets them); cached by the whole semantic request
+    (kind, source, and a paragraph's environment and markers; a text's face)."""
 
     def __init__(self, exe: str | None = None):
         exe = exe or typeset_tool()
@@ -393,11 +483,11 @@ class TypesetToolProvider(MeasureProvider):
     def structure(self, request: TypesetRequest) -> Structure:
         from palladion.client import measure_item
 
-        if request.kind == "math":
+        if request.kind in ("math", "tex"):
             if request.engine != "typst":
                 raise NotImplementedError("the structure of an engine='tex' equation comes from the builder's own "
                                           "TeX run (V6's M5)")
-            key = request.source
+            key = request_key(request)
         elif request.kind == "text":
             key = ("text", request.source, request.font_family, request.weight, request.italic)
         else:
@@ -408,11 +498,13 @@ class TypesetToolProvider(MeasureProvider):
         return got
 
     def _ask(self, item) -> Structure:
-        from palladion.client import MeasureStatus, Math, tool
+        from palladion.client import MeasureStatus, Math, TexParagraph, tool
 
         [(m, faces, _)] = tool.measure([item], self.exe)
         if not m.ok:
-            what = repr(item.source) if isinstance(item, Math) else f"the text {item.source!r}"
+            what = (repr(item.source) if isinstance(item, Math) else
+                    f"the Tex {item.source!r} in {item.environment!r}" if isinstance(item, TexParagraph) else
+                    f"the text {item.source!r}")
             message = f" ({m.message})" if not isinstance(item, Math) and m.message else ""
             try:
                 status = MeasureStatus(m.status).name.title()
@@ -425,4 +517,5 @@ class TypesetToolProvider(MeasureProvider):
 
 
 __all__ = ["Item", "SyntaxNode", "Structure", "RecordedStructure", "TypesetToolProvider", "ask_structure",
-           "from_measure", "typeset_tool", "UNKNOWN", "TOOL_ENV", "CELL_SEPARATORS"]
+           "from_measure", "request_key", "typeset_tool", "UNKNOWN", "TOOL_ENV", "CELL_SEPARATORS", "PARAGRAPH",
+           "FORMULA"]

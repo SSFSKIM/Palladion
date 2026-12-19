@@ -233,10 +233,11 @@ struct Worker::State {
   detail::Memos memos;
   Leaf4Hasher leaves;  // the Draw2 lists' leaves of four (D18), its accumulators kept across frames
   detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
-  // The generation of the resident slots this worker last read: weak between frames, so emptied
-  // slots are freed once no frame or description pins them (FrameContext and the description hold
-  // the strong pin).
-  std::weak_ptr<detail::Resident> resident;
+  // This worker's hold on the generation of the resident slots it last read (detail::ResidentHold),
+  // and that generation's epoch: weak, so emptied slots are freed once no frame or description pins
+  // them (the opened scene keeps the hold while its generation is current). A frame takes one
+  // reference, on this hold's own lines, and its description keeps it.
+  std::weak_ptr<const detail::ResidentHold> hold;
   std::uint64_t epoch = ~std::uint64_t(0);
   std::int64_t frame = 0;  // the frame being described, for a defect's message
   std::uint32_t steps = 0;
@@ -252,6 +253,9 @@ struct Worker::State {
     memos.cut.bound(options.memo_entries, options.memo_bytes);
     memos.lattice.bound(options.memo_entries, options.memo_bytes);
   }
+  ~State() { o.release(hold); }
+  State(const State&) = delete;
+  State& operator=(const State&) = delete;
 
   /// Runs step s of Impl::order at t in scene ss: a geometry step N1 has the input list of
   /// through the memo, any other as it is; and marks what the step makes the kept records read.
@@ -570,13 +574,14 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     ++s.counts.frames;
     s.frame = frame;
     s.steps = shutter_steps;
-    // The resident slots' generation: loaded again when the control has emptied them (D7); the
-    // description holds the one it was made from.
-    std::shared_ptr<detail::Resident> generation;
-    if (o.resident_epoch.load(std::memory_order_acquire) == s.epoch) generation = s.resident.lock();
-    if (!generation) {
-      generation = o.generation(s.epoch);
-      s.resident = generation;
+    // The resident slots' generation, through this worker's hold on it: a new hold when the control
+    // has emptied them (D7). The hold is the description's one pin (of the generation it was made
+    // from, and of the opened scene).
+    std::shared_ptr<const detail::ResidentHold> hold;
+    if (o.resident_epoch.load(std::memory_order_acquire) == s.epoch) hold = s.hold.lock();
+    if (!hold) {
+      hold = o.hold(s.scene, s.epoch);
+      s.hold = hold;
     }
     times = ev.step_times(frame, shutter_steps);
     const bool held = times.size() == 1 || !o.varies->any(detail::Span{times.front(), times.back()}, s.scratch);
@@ -605,8 +610,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     detail::FrameContext ctx;
     ctx.frame = frame;
     ctx.steps = shutter_steps;
-    ctx.resident = generation.get();
-    ctx.resident_pin = generation;
+    ctx.resident = hold->generation.get();
     ctx.resident_view = &resident;
     ctx.kept = kept;
     ctx.memos = &s.memos;
@@ -619,7 +623,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     ctx.clock = &s.clock;
     ctx.inline_guess = &s.inline_guess;
     detail::Writer w(o, m, step, times, ctx);
-    auto d = w.run(s.scene);
+    auto d = w.run(std::move(hold));
     for (std::size_t u = 0; u < w.unresolved().size(); ++u) {
       const auto& [node, time] = w.unresolved()[u];
       const eval::PathRefusal why = eval::path_refusal(w.refusals()[u], time);
