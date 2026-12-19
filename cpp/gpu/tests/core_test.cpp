@@ -7630,6 +7630,163 @@ TEST(Room, P1TheSameRequestAfterAPublishedGatedEntryEntersAgainAndIsServed) {
     F->release();
 }
 
+namespace {
+// Until the reclaim thread is quiet: at least `atLeast` steps run, then none for 100 ms (a press it had is spent).
+void settleReclaim(Device& d, uint64_t atLeast = 0) {
+    auto& core = detail::coreOf(d);
+    for (int i = 0; i < 500 && core.reclaimStats().runs < atLeast; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    uint64_t runs = core.reclaimStats().runs;
+    for (int i = 0; i < 50; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const uint64_t now = core.reclaimStats().runs;
+        if (now == runs) return;
+        runs = now;
+    }
+}
+// A Device waiter: `r` admitted on `b` until its refusal's ticket stays registered (a ticket called at registration,
+// such as a refusal's recovery's, is answered by the retry it calls for, presenting the lineage). `calls` counts the
+// kept ticket's calls; null when the admission did not come to wait.
+struct DeviceWaiter {
+    Admission a;
+    Reservation r;
+    std::shared_ptr<std::atomic<int>> calls;
+};
+DeviceWaiter waitOnDevice(Device& d, Budget& b, Reservation r) {
+    DeviceWaiter w;
+    w.r = r;
+    for (int i = 0; i < 4; ++i) {
+        const uint64_t before = detail::coreOf(d).reclaimStats().runs;
+        w.a = d.admit(b, w.r);
+        if (!w.a.refused.waits()) return w;
+        settleReclaim(d, before + 1);  // the refusal's own press, spent on nothing idle
+        auto c = std::make_shared<std::atomic<int>>(0);
+        b.whenRoom(w.a.refused.ticket(), [c] { ++*c; });
+        if (c->load() == 0) {
+            w.calls = c;
+            return w;
+        }
+        w.r.retryOf = w.a.refused.lineage();
+    }
+    return w;
+}
+bool within(const std::function<bool()>& ok, int ms = 5000) {
+    for (int i = 0; i < ms / 10 && !ok(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return ok();
+}
+}  // namespace
+
+// The pressure step's due wake (the model's completeness check counts it as a due wake for a Device waiter beside an
+// idle chunk): production wakes the reclaim then. A Device waiter C is registered first, with nothing idle, so its
+// registration's press is spent; a frame stays in flight, so there is no idle point and the idle trim frees nothing.
+// Then a chunk goes idle with no E2 and no E3: (a) another frame's loan, with no block in it, given back by the loan
+// rule at its credit; (b) an admission undone by a limit lowered before its second make, its rollback returning the
+// chunk its commit took. The decision's press (decide(): a Device ticket that stays, beside an idle chunk) wakes the
+// reclaim thread, whose pressure step retires the chunk; its free's acknowledgement (E2) calls C, and C's retry is
+// served. No call of the test's runs the reclaim step.
+TEST(Room, AChunkGoingIdleBesideADeviceWaiterWakesTheReclaim) {
+    {  // (a) a loan given back at the credit
+        DeviceOptions o;
+        o.budgets.frame = 2 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+        Budget& fb = f.d().frameBudget();
+        auto& core = detail::coreOf(f.d());
+        {
+            auto x = f.admit(2 * MiB);
+            ASSERT_TRUE(x);
+            x->release();  // an idle 2 MiB scratch chunk: the pool at its bound
+        }
+        Budget* c2 = fb.child("c2", 4 * MiB);
+        Reservation rl;
+        rl.scratch = 1 * MiB;
+        Admission al = f.d().admit(*c2, rl);  // lent the 2 MiB chunk at the bound, charged 1 MiB: in flight
+        ASSERT_TRUE(al.frame) << al.what;
+        ASSERT_TRUE(detail::poolView(f.d(), fb).idle.empty());
+        fb.setLimit(8 * MiB);
+        Reservation rh;
+        rh.scratch = 3 * MiB;
+        Admission ah = f.d().admit(*c2, rh);  // another holder under c2: no credit left there
+        ASSERT_TRUE(ah.frame) << ah.what;
+        f.t->capMemory(f.t->liveBytes() + 512 * KiB);  // room for the loan holder's new region, not for C
+        Reservation rc;
+        rc.scratch = 1 * MiB;
+        DeviceWaiter c = waitOnDevice(f.d(), fb, rc);
+        ASSERT_TRUE(c.calls) << "C did not come to wait on the device: " << c.a.what;
+        ASSERT_TRUE(detail::poolView(f.d(), fb).idle.empty()) << "a chunk was idle at C's registration";
+        settleReclaim(f.d());
+        const detail::ReclaimStats before = core.reclaimStats();
+        // The loan rule at the credit: with the loan its own, the region's arena needs 1.5 MiB of credit c2 has not
+        // got (though c2 could hold it), so the loan, with no block in it, is given back and the region placed anew (a
+        // chunk the device has room for).
+        const Frame::StreamAnswer s = al.frame->stream(1, 512 * KiB);
+        EXPECT_FALSE(s.bytes.empty()) << "the region was not placed anew without the loan (state "
+                                      << int(s.refused.state()) << ")";
+        EXPECT_TRUE(within([&] { return c.calls->load() > 0; }))
+            << "C was not called: the reclaim was not woken for the given-back loan (idle chunks "
+            << detail::poolView(f.d(), fb).idle.size() << ", reclaim runs " << core.reclaimStats().runs - before.runs
+            << ")";
+        EXPECT_TRUE(detail::poolView(f.d(), fb).idle.empty()) << "the given-back loan is still idle";
+        EXPECT_GT(core.reclaimStats().pressureFrees, before.pressureFrees) << "no pressure step freed it";
+        if (c.calls->load() > 0) {
+            Reservation retry = c.r;
+            retry.retryOf = c.a.refused.lineage();
+            Admission again = f.d().admit(fb, retry);
+            EXPECT_TRUE(again.frame) << "C's retry was not served: " << again.what;
+            if (again.frame) again.frame->release();
+        }
+        ah.frame->release();
+        al.frame->release();
+    }
+    {  // (b) a rollback returning the chunk its commit took
+        DeviceOptions o;
+        o.budgets.frame = 8 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+        Budget& fb = f.d().frameBudget();
+        auto& core = detail::coreOf(f.d());
+        auto K = f.admit(64 * KiB);  // in flight throughout: no idle point
+        ASSERT_TRUE(K);
+        {
+            auto x = f.admit(1 * MiB);
+            ASSERT_TRUE(x);
+            x->release();  // an idle 1 MiB scratch chunk: D's commit takes it
+        }
+        settleReclaim(f.d());
+        f.t->capMemory(f.t->liveBytes() + 512 * KiB);  // room for D's first make, and no more
+        Reservation rd;
+        rd.scratch = 1 * MiB, rd.stream = 512 * KiB, rd.readback = 512 * KiB;
+        core.armPark(detail::Core::ParkPoint::Claimed);
+        Admission ad;
+        std::thread td([&] { ad = f.d().admit(fb, rd); });
+        const bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
+        DeviceWaiter c;
+        Reservation rc;
+        rc.stream = 1 * MiB;  // no match for the returned scratch chunk: its retry needs the room the free gives back
+        uint64_t held = 0;
+        if (parked) {
+            c = waitOnDevice(f.d(), fb, rc);  // refused by the device while D makes: its recovery waits for D
+            held = detail::poolView(f.d(), fb).held;
+            fb.setLimit(held - 512 * KiB);  // below the pool before D's second make; the pool within it once undone
+        }
+        core.releasePark(detail::Core::ParkPoint::Claimed);
+        td.join();
+        ASSERT_TRUE(parked) << "D made no first chunk";
+        ASSERT_TRUE(c.calls) << "C did not come to wait on the device: " << c.a.what;
+        ASSERT_FALSE(ad.frame) << "D was not undone by the lowered limit";
+        EXPECT_TRUE(within([&] { return c.calls->load() > 0; }))
+            << "C was not called (idle chunks " << detail::poolView(f.d(), fb).idle.size() << ")";
+        EXPECT_TRUE(detail::poolView(f.d(), fb).idle.empty())
+            << "the chunk D's rollback returned is still idle: the reclaim was not woken for it";
+        if (c.calls->load() > 0) {
+            Reservation retry = c.r;
+            retry.retryOf = c.a.refused.lineage();
+            Admission again = f.d().admit(fb, retry);
+            EXPECT_TRUE(again.frame) << "C's retry was not served: " << again.what;
+            if (again.frame) again.frame->release();
+        }
+        K->release();
+    }
+}
+
 // R2: a device waiter whose wait becomes a pool refusal is called, so its retry batches. A 2 MiB root, a resident
 // allocation live, the device capped at its live bytes: a 2 MiB readback request is refused by the device. The mark is
 // spent by a reclaim, the cap lifted, and a 2 MiB scratch frame admitted and released before the ticket registers (its
