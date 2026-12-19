@@ -3779,16 +3779,20 @@ TEST(LateJudge, TheCutoffWriterSeesThePrefixWritersUpdate) {
   EXPECT_EQ(all_completed(done), "");
 }
 
-// A resolver hit leaves a private shadow for the ids root. Its fill is
-// modified in place, but the accepted ids need neither shadow on retry.
-TEST(LateJudge, AnAcceptedShadowIdsRootSurvivesAnUnrelatedOverflow) {
+// A resolver hit leaves a shadow for the ids root. Its in-place update
+// may run again as a shadow below a carried offset, or as a main work when
+// the resolver changes its answer. The mix must see exactly one update.
+enum class ShadowRetry { PrivateFill, BehindOffset, ReadToKeep };
+
+void check_shadow_retry(ShadowRetry shape) {
   ExecOptions o;
   o.fusions = false;
-  o.wrap = [](const std::string& id, Executable& x) {
+  o.wrap = [shape](const std::string& id, Executable& x) {
     if (id != "t.ids_shared") return;
-    x.plan = [](std::span<const NodeShape> s, const PlanContext& c) {
+    x.plan = [shape](std::span<const NodeShape> s, const PlanContext& c) {
       auto f = generic(s, c);
-      if (s.front().ids) f.passes.front().uses.front().access = gpu::Access::ReadWrite;
+      if (s.front().ids || shape == ShadowRetry::ReadToKeep)
+        f.passes.front().uses.front().access = gpu::Access::ReadWrite;
       return f;
     };
   };
@@ -3797,8 +3801,11 @@ TEST(LateJudge, AnAcceptedShadowIdsRootSurvivesAnUnrelatedOverflow) {
   GraphBuilder b(*w.snapshot());
   const auto fill = b.add("t.fill", den1());
   const auto ids = b.add("t.ids_shared", tint(0.3f), {{Input::of(fill)}});
-  const auto a = b.add("t.pool", seed(1), {{Input::of(ids)}});
-  const auto last = b.add("t.pool", seed(2), {{Input::of(a)}});
+  auto input = ids;
+  if (shape == ShadowRetry::BehindOffset) input = b.add("t.offset", amount(1), {{Input::of(ids)}});
+  const auto a = b.add("t.pool", seed(1), {{Input::of(input)}});
+  auto last = b.add("t.pool", seed(2), {{Input::of(a)}});
+  if (shape != ShadowRetry::PrivateFill) last = b.add("t.mix", {}, {{Input::of(last)}, {Input::of(fill)}});
   b.picture(last);
   b.root(RootKind::Ids, ids);
   b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(last)}}));
@@ -3843,17 +3850,65 @@ TEST(LateJudge, AnAcceptedShadowIdsRootSurvivesAnUnrelatedOverflow) {
   const auto out = run.run(*first.instance, ctx, &error);
   ASSERT_EQ(out.size(), 1u) << error;
   ASSERT_EQ(cutoff(out.front()), cut.segment);
+  if (shape == ShadowRetry::ReadToKeep) res.by = [](const ProductRequest&) { return Answer::Keep; };
   const auto next = retry(*first.instance, out, ctx);
   ASSERT_TRUE(next.instance) << next.error;
   const auto& r = next.instance->units.back();
   ASSERT_LT(root(r), r.slots.size());
-  EXPECT_TRUE(r.graph.slots[root(r)].carried);
-  EXPECT_TRUE(std::ranges::none_of(r.works, [&](auto i) { return next.instance->works[i].shadow; }));
+  EXPECT_FALSE(r.graph.slots[root(r)].carried);
+  EXPECT_EQ(std::ranges::any_of(r.works, [&](auto i) { return next.instance->works[i].shadow; }),
+            shape != ShadowRetry::ReadToKeep);
+  if (shape == ShadowRetry::BehindOffset) {
+    const auto offset = slot_of(r, "t.offset#");
+    ASSERT_GE(offset, 0);
+    EXPECT_TRUE(r.graph.slots[offset].carried);
+  }
+  if (shape == ShadowRetry::ReadToKeep) {
+    ASSERT_TRUE(next.instance->answers[*n.main].asked);
+    EXPECT_EQ(next.instance->answers[*n.main].answer, Answer::Keep);
+  }
+  if (shape != ShadowRetry::PrivateFill) {
+    // Trace has no shaders. Model the fill as a counter: a whole write
+    // initializes it, the in-place use increments it, the mix observes it.
+    const auto before = slot_of(u, "t.fill#");
+    ASSERT_GE(before, 0);
+    ASSERT_FALSE(u.slots[before].shadow);
+    ASSERT_TRUE(u.graph.slots[before].kept);
+    ASSERT_LT(u.slots[before].last_segment, std::int32_t(cut.segment));
+    const auto after = slot_of(r, "t.fill#");
+    ASSERT_GE(after, 0);
+    unsigned updates = 0;
+    for (const auto& use : u.graph.uses)
+      if (use.slot == std::uint32_t(before) && use.access == gpu::Access::ReadWrite) ++updates;
+    ASSERT_EQ(updates, 1u);
+    if (!r.graph.slots[after].carried) updates = 0;
+    bool observed = false;
+    for (std::size_t i = 0; i < r.passes.size(); ++i) {
+      const auto& pass = r.graph.passes[i];
+      for (std::uint32_t k = 0; k < pass.useCount; ++k) {
+        const auto& use = r.graph.uses[pass.firstUse + k];
+        if (use.slot != std::uint32_t(after)) continue;
+        if (use.access == gpu::Access::Write) updates = 0;
+        if (use.access == gpu::Access::ReadWrite) ++updates;
+        if (next.instance->works[r.passes[i].work].implementation == "t.mix") {
+          EXPECT_EQ(updates, 1u);
+          observed = true;
+        }
+      }
+    }
+    EXPECT_TRUE(observed);
+  }
   run.before = nullptr;
   const auto done = run.run(*next.instance, ctx, &error);
   ASSERT_EQ(done.size(), 1u) << error;
   EXPECT_EQ(all_completed(done), "");
 }
+
+TEST(LateJudge, AShadowWritingItsPrivateFillReplaysOnAnUnrelatedOverflow) {
+  check_shadow_retry(ShadowRetry::PrivateFill);
+}
+TEST(LateJudge, AShadowBelowACarriedOffsetUpdatesTheFillOnce) { check_shadow_retry(ShadowRetry::BehindOffset); }
+TEST(LateJudge, AShadowBecomingAMainWorkUpdatesTheFillOnce) { check_shadow_retry(ShadowRetry::ReadToKeep); }
 
 TEST(Judge, TimedReportCopyKeepsTheClosingStampButNeverTheNextOpeningStamp) {
   ExecOptions o;

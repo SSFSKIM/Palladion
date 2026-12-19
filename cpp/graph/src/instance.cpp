@@ -137,11 +137,6 @@ gpu::Access merge(gpu::Access a, gpu::Access b) {
 
 bool writes(gpu::Access a) { return a != gpu::Access::Read; }
 
-std::optional<std::uint32_t> producer(const ShapeInput& in) {
-  if (in.from == InputShape::From::Node || (in.from == InputShape::From::OtherFrame && in.present)) return in.node;
-  return std::nullopt;
-}
-
 /// Coalesces a pass's use of a part (or of the whole) into its earlier use of the same slot: one whole use makes it
 /// whole, and parts are recorded until they cover the slot, every part of one count (UsePart::more).
 void coalesce(UsePart& had, const UsePart& use) {
@@ -556,6 +551,11 @@ class Build {
     const std::uint64_t num = g.num ? g.num : 1, den = g.den ? g.den : 1;
     return {std::uint32_t((std::uint64_t(width_) * num + den - 1) / den),
             std::uint32_t((std::uint64_t(height_) * num + den - 1) / den)};
+  }
+
+  std::optional<std::uint32_t> producer(const ShapeInput& in) const {
+    if (in.from == InputShape::From::Node || (in.from == InputShape::From::OtherFrame && in.present)) return in.node;
+    return std::nullopt;
   }
 
   /// Completes a draft whose fragment, executable, links and implementation are set: its nodes, frame, raster and
@@ -3948,16 +3948,8 @@ Kept retry_prefix(const Instance& prev, const Unit& u, std::uint32_t cut, const 
   std::vector<std::uint32_t> replay;
   for (const auto& j : u.judged)
     if (j.segment >= cut) replay.push_back(j.work);
-  std::map<std::uint32_t, std::uint32_t> shadows;
-  for (auto index : u.works) {
-    const auto& w = prev.works[index];
-    if (!w.shadow) {
-      main_here.insert(w.node);
-      continue;
-    }
-    shadows.emplace(w.node, index);
-    if (w.ids && !kept.contains(*plan.nodes[w.node].ids)) replay.push_back(index);
-  }
+  for (auto w : u.works)
+    if (!prev.works[w].shadow) main_here.insert(prev.works[w].node);
   const auto& g = u.graph;
   const auto end = cut < g.segments.size() ? g.lists[g.segments[cut].firstList].firstPass : g.passes.size();
   for (std::size_t p = 0; p < end; ++p) {
@@ -3985,14 +3977,13 @@ Kept retry_prefix(const Instance& prev, const Unit& u, std::uint32_t cut, const 
       // A later write at the cutoff can disqualify an entire in-place input.
       // Its prefix writer must then replay even if its own output survived.
       if (!product.second) restore.insert(product.first);
-      // A shadow's private main is never kept. Only demand for its ids or
-      // another replaying shadow needs it, not the absence of that main.
-      if (w.shadow) continue;
+      // A shadow can run again behind a carried input or become a main
+      // producer on a new resolver answer. Never apply its update twice.
       const bool missing_ids = w.ids && std::ranges::any_of(w.links, [&](auto v) {
         const auto q = plan.nodes[v].ids;
         return q && !kept.contains(*q);
       });
-      if (!kept.contains(*plan.nodes[w.node].main) || missing_ids) replay.push_back(site.work);
+      if (w.shadow || !kept.contains(*plan.nodes[w.node].main) || missing_ids) replay.push_back(site.work);
     }
   }
   const auto invalidate = [&](Product product) {
@@ -4017,14 +4008,6 @@ Kept retry_prefix(const Instance& prev, const Unit& u, std::uint32_t cut, const 
   while (!replay.empty()) {
     const auto w = replay.back();
     replay.pop_back();
-    // As in ids_side, a needed shadow also needs its private input chain,
-    // including inputs it first reads in the suffix rather than the prefix.
-    const auto& work = prev.works[w];
-    if (work.shadow && shadows.erase(work.node))
-      for (const auto& port : plan.nodes[work.node].wiring)
-        for (const auto& in : port)
-          if (const auto node = producer(in); node && !main_here.contains(*node))
-            if (auto i = shadows.find(*node); i != shadows.end()) replay.push_back(i->second);
     if (auto batch = written.extract(w); !batch.empty())
       for (const auto& product : batch.mapped()) invalidate(product);
   }
