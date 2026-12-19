@@ -481,7 +481,7 @@ class Placement:
         A = scene_linear(self)
         return v if A is None else point(affine_vector(np.linalg.inv(A), v, np.zeros(3)))
 
-    def _affine_in(self, func, L, about):
+    def _affine_in(self, func, L, about, *, local_pivot=False):
         """An edit about a point, in scene coordinates, as the edit of this handle's own
         points: `L` conjugated by the chain's linear part `A`, `about` through its inverse
         affine map, and `func` applied where the points are drawn."""
@@ -500,7 +500,8 @@ class Placement:
         call = CALL.get() if _IN_CALL else None
         if call is None:
             _guard_family(self)
-        if about_point is None:
+        local_pivot = about_point is None  # a recording view needs the intent before we resolve the pivot
+        if local_pivot:
             if about_edge is None:
                 about_edge = C.ORIGIN
             about_point = self.get_critical_point(about_edge)
@@ -518,7 +519,7 @@ class Placement:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.affine(m, func, L, about)
             else:
-                m._affine_own(*m._affine_in(func, L, about))
+                m._affine_own(*m._affine_in(func, L, about, local_pivot=local_pivot))
         return self
 
     @plain_scale

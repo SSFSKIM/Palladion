@@ -398,11 +398,9 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     manim = compiler.frame_clock == "manim"
     if manim and dos:  # its place among the frame's calls is not read under that clock yet
         d = dos[0]
-        from palladion.timeline.clock_fallback import clock_only
-
-        raise clock_only(UpdaterRefused(f"{d._text()} at {_where(d.site)} runs in a scene on Manim's frame clock "
-                                        "(Scene(frame_clock=\"manim\")), where this build does not yet place a Do "
-                                        "among a frame's updater calls. Build the scene on the default clock."))
+        raise UpdaterRefused(f"{d._text()} at {_where(d.site)} runs in a scene on Manim's frame clock "
+                             "(Scene(frame_clock=\"manim\")), where this build does not yet place a Do "
+                             "among a frame's updater calls. Build the scene on the default clock.")
     sched = Schedule(compiler, items, handles)
     for d in dos:
         _placed(sched.clock, d)
@@ -1528,16 +1526,15 @@ def _node_text(node) -> str:
 def _guards(who):
     """What a baked call may not do, each refused at the author's line: make or remove a
     mobject (`BAKE_MAKES_MOBJECT`), edit the updaters' schedule (`BAKE_EDITS_UPDATERS`, raised
-    by `updaters._refuse_in_step`, which reads `_STEP`); and the latch (`_latching`)."""
+    by `updaters._refuse_in_step`, which reads `_STEP`); and the latch (`_latching`). Scene
+    and timeline edits check the active call directly, including previously bound methods."""
     from palladion.mobject.handle import Mobject
-    from palladion.timeline.animation import Item
-    from palladion.timeline.scene import Scene
 
     from .updaters import _internal
 
     saved = [(Mobject, "__init__"), (Mobject, "copy"), (Mobject, "deepcopy"), (Mobject, "__deepcopy__"),
              (Mobject, "__copy__"), (Mobject, "__reduce_ex__"), (Mobject, "__reduce__"), (Mobject, "add"),
-             (Mobject, "add_to_back"), (Mobject, "remove"), (Scene, "add"), (Scene, "remove"), (Item, "__init__")]
+             (Mobject, "add_to_back"), (Mobject, "remove")]
     real = {(c, n): c.__dict__.get(n, _MISSING) for c, n in saved}
 
     def refuse(what):
@@ -1565,19 +1562,6 @@ def _guards(who):
 
         return call
 
-    def listed(name, verb):
-        def call(self, *mobjects, **kwargs):
-            refuse(f"{verb} {', '.join(repr(m) for m in mobjects)} {'to' if verb == 'adds' else 'from'} the scene")
-
-        return call
-
-    def item(self, *args, **kwargs):  # reached through the class's own constructors, whoever calls them
-        site = _author_site()
-        raise UpdaterRefused(f"{_who_at(who, site)} makes a {type(self).__name__} "
-                             "while it runs; the timeline is fixed when the scene is built, and a bake's call or a "
-                             f"Do changes only Python state. Put the {type(self).__name__} on the timeline, between "
-                             "two children of the scene's root Sequential.")
-
     from palladion.mobject import animate as A
 
     membership_error = A._membership
@@ -1602,8 +1586,6 @@ def _guards(who):
     Mobject.__copy__, Mobject.__reduce_ex__, Mobject.__reduce__ = copied, reduced, reduced
     Mobject.add, Mobject.add_to_back, Mobject.remove = (membership("add", "adds"), membership("add_to_back", "adds"),
                                                         membership("remove", "removes"))
-    Scene.add, Scene.remove = listed("add", "adds"), listed("remove", "removes")
-    Item.__init__ = item
     _STEP.who = who
     try:
         with _latching(who):

@@ -674,7 +674,8 @@ def _suspension_example():
     a, b = _two_followed()
     s = TL.Scene(fps=30)
     s.add(a, b)
-    long, short = AnimationGroup(TL.Wait(2), group=a), AnimationGroup(TL.Wait(1), group=a)
+    long = AnimationGroup(TL.Wait(2), group=a, suspend_mobject_updating=True)
+    short = AnimationGroup(TL.Wait(1), group=a, suspend_mobject_updating=True)
     par = TL.Parallel(long, TL.Sequential(TL.Wait(0.5), short))
     return s, a, b, par, long, short
 
