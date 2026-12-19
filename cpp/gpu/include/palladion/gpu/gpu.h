@@ -855,14 +855,21 @@ struct SurfaceAnswer {
 //  - where every waiting frame waits to grow, the youngest registered growth is refused (Frame::grow's done(false),
 //    "end this frame"); otherwise each waiting placement's ticket is called once and its next call answers
 //    OwnEvent(AHolderEnds), its growths staying registered.
-// The events that can form a stall no refusal's own answer reports, so that a pass must: a maker's exit, a holder's
-// drop (a frame's end, a readback hold's drop), and a growth's registration (a grow that registers behind an older
-// growth, or a deficit's grow that no longer fits, forms it at its registration). The events that cannot (each stall
-// they could form is reported by a refusal's own answer or a later pass):
+// The events that can form a stall no refusal's own answer reports, so that a pass must:
+//  - a maker's exit;
+//  - a holder's drop (a frame's end, a readback hold's drop);
+//  - a growth's registration (a grow that registers behind an older growth, or a deficit's grow that no longer fits,
+//    forms it at its registration);
+//  - a pending free's completion: a speculative one is no E2 and wakes no device waiter, so where it was the last
+//    thing keeping a scope open (a readback hold dropped, or a frame holding only credit ended, while it was pending)
+//    its completion closes the scope; the reclaim step's second hold is that pass;
+//  - a limit cut, for a growth registered by a direct grow (no refusal before it, so no ticket the cut wakes): a cut
+//    that refuses such growths under a node only they hold closes a circle at the cut, and the cut's pass judges it.
+// The events that cannot (each stall they could form is reported by a refusal's own answer or a later pass):
 //  - a ticket's registration: waiting starts at the refusal;
-//  - a pending free's completion: it marks every root and wakes device and gate waiters;
-//  - a limit change: a cut moves the room of every frame under the cut budget, whose tickets sample it (their
-//    retries' own answers judge), and a raise is a credit under its root, which only removes obstacles.
+//  - a limit cut for every other waiter: it moves the room of every frame under the cut budget, which their tickets
+//    sample, so their retries' own answers judge;
+//  - a limit raise: a credit under its root, which only removes obstacles.
 // The caller's contract for AHolderEnds is the action's (Refusal::Action::AHolderEnds), and it rests on fairness: a
 // frame or a readback hold that holds memory and is not waiting is eventually ended or dropped by its holder without
 // needing a waiting frame to progress.
@@ -884,8 +891,11 @@ struct SurfaceAnswer {
 // place, is a growth (Frame::grow(graph)).
 //
 // Growths cannot wait on each other for ever. A growth larger than its budget could ever hold fails by name at once. A
-// growth that waits is served before any new admission on its budget, the oldest frame's first: a younger growth that
-// would fit registers and waits behind an older one on a chain they share. When every frame that
+// growth that waits is served before any new admission, placement credit or readback's rest on a chain it shares
+// (Growth), the oldest frame's first: a younger growth that would fit registers and waits behind an older one on a
+// chain they share. A request held behind growths is stuck while any growth it waits behind is, directly or through
+// older ones: their refusing nodes are its stall obstacles beside its own (one rule, needplan::behindGrowths, which
+// the layer and its model both run). When every frame that
 // holds memory in a stalled scope waits to grow (Stalls, above), none can release, so the youngest registered growth is
 // refused: done(false) here means "end this frame", the caller's obligation (end it or otherwise release it; a caller
 // that calls again instead waits on its deficit and meets the rule again), unlike a refusal for size (a lowered limit,
