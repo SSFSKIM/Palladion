@@ -2022,9 +2022,12 @@ public:
         BudgetImpl* budget = nullptr;
         uint64_t bytes = 0;
         FrameImpl* frame = nullptr;
-        // The frame whose lineage this call's gated entry recorded (takeChunk, frameEntered): the record holds only
-        // once the device has refused the entry, so the exit ends it unless the device refused this call's make.
+        // The frame whose lineage this call's attempt ends unless the device refuses it (takeChunk): the one its gated
+        // entry recorded (frameEntered: it holds only once the device has refused the entry), or the earlier one of the
+        // same request its Normal attempt meets (the model's). `lin*`: that record as the attempt found it; a newer one
+        // (another refusal since) is not this call's to end.
         FrameImpl* lineageFrame = nullptr;
+        uint64_t linKey = 0, linE2 = 0, linE3 = 0;
     };
     static inline thread_local Call* tlCall = nullptr;
     // The exit hold of a placement call: an untaken reservation given back, its unused claims retired as speculative
@@ -2074,7 +2077,9 @@ public:
             // makes the device served (published, left unclaimed, or undone by a cut or an exception) records nothing,
             // so the frame's next request is an arrival, as an admission or a creation gets a Lineage only from a
             // device refusal after its gated entry.
-            if (lineageFrame && c.met != Call::Met::Device) lineageFrame->linEntered_ = false;
+            if (lineageFrame && c.met != Call::Met::Device && lineageFrame->linKey_ == c.linKey &&
+                lineageFrame->linE2_ == c.linE2 && lineageFrame->linE3_ == c.linE3)
+                lineageFrame->linEntered_ = false;
         } else if (spec) {
             needplan::retiredSpeculative(pressureState_, spec);  // a claim outside a maker's span (none is expected)
         }
@@ -4919,11 +4924,16 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
             // fallback below), so a served one leaves the frame's next request an arrival.
             const bool enters = !inSpan && took.frame && pressureState_.gated;
             if (enters) frameEntered(*took.frame, key);
+            // The attempt ends the request's lineage unless the device refuses it: a gated entry's own, or an earlier
+            // gated entry's that a Normal attempt of the same request meets (a served, unclaimed or undone make ends it).
+            const bool ends = enters || (!inSpan && took.frame && took.frame->linEntered_ && took.frame->linKey_ == key);
             if (need && call) {
                 if (!inSpan)
                     call->entered = true, call->entry = enterMaker(took.frame ? took.frame->budget_ : root, true),
                     call->at = atCommit(root);
-                if (enters) call->lineageFrame = took.frame;
+                if (ends)
+                    call->lineageFrame = took.frame, call->linKey = key, call->linE2 = took.frame->linE2_,
+                    call->linE3 = took.frame->linE3_;
                 p.held += size;  // counted from now: no other call takes the room while this one is made
                 ++p.growing;
                 *need = {root, kind, size, root->marksLocked()};
@@ -4939,7 +4949,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
             const bool ok = alloc(kind, size, out);  // refused: pressure is marked
             if (ok) p.held += size, ++p.chunks, ++p.made, p.textureMade += kind == MemKind::Textures;
             if (took.ownMaker) leaveMaker(took.entry, ok ? needplan::Exit::Published : needplan::Exit::Refused, 0);
-            if (ok && enters) took.frame->linEntered_ = false;  // served: its entry records nothing
+            if (ok && ends) took.frame->linEntered_ = false;  // served: the request's lineage ends
             if (ok) return true;
             if (!took.ownMaker && call) call->met = Call::Met::Device;
             took.fail = AllocFail::Physical;

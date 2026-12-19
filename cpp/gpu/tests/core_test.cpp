@@ -8440,6 +8440,57 @@ TEST(Room, P1TheSameRequestAfterAPublishedGatedEntryEntersAgainAndIsServed) {
     F->release();
 }
 
+// A served Normal make ends the request's earlier lineage (the medium read of ae72c4742, finding 3). F's recording of a
+// graph is refused at a gated entry: its lineage holds. The resident root's limit is raised (a credit there: the device
+// is Normal; no E2, no E3 under F's root), and with driver room for two chunks the same graph records in Normal, served.
+// While that recording holds its chunk, an oversized resident range is refused by the device, which gates it again. A
+// second recording of the graph needs the same fresh part: served, since the Normal make ended the old lineage. Held
+// by it, the second would be the standing refusal, and with only its own frame holding memory, Never, though the
+// device has the room. A Normal attempt the device refuses keeps the lineage (the case of a stall closed only by a
+// speculative free walks that), and so does the newer refusal a gated entry records: the third recording, refused at
+// its gated entry with no room, holds its lineage, and its retry is held back (nothing made).
+TEST(Room, AServedNormalMakeEndsTheRequestsEarlierLineage) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB, o.budgets.resident = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto F = f.admit(0, 1 * MiB);
+    ASSERT_TRUE(F);
+    ASSERT_EQ(F->grow(kWholeFrame, 4 * MiB, nullptr), Grow::Granted);  // reserved 5 MiB, 1 MiB in arenas
+    f.t->capMemory(f.t->liveBytes());
+    auto gate = f.d().allocate(f.d().residentBudget(), 64 * KiB, "gate");
+    ASSERT_EQ(gate->state(), RangeState::Refused) << gate->refusal();
+    ASSERT_TRUE(detail::pressureView(f.d()).gated);
+    Builder b;
+    b.compute({{b.scratch(1 * MiB), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto refused = f.d().record(F, g);  // a gated entry the device refuses: the lineage holds
+    ASSERT_EQ(refused->state(), RecordingState::Refused) << refused->refusal();
+    refused.reset();
+    f.d().residentBudget().setLimit(16 * MiB);  // a credit on the resident root: Normal
+    ASSERT_FALSE(detail::pressureView(f.d()).gated) << "the raised limit did not take the device out of pressure";
+    f.t->capMemory(f.t->liveBytes() + 2 * MiB);  // room for two chunks
+    auto r1 = f.d().record(F, g);
+    ASSERT_EQ(r1->state(), RecordingState::Recording) << "the Normal make was not served: " << r1->refusal();
+    auto big = f.d().allocate(f.d().residentBudget(), 4 * MiB, "big");  // the device refuses it: Gated again
+    ASSERT_EQ(big->state(), RangeState::Refused) << big->refusal();
+    ASSERT_TRUE(detail::pressureView(f.d()).gated);
+    const uint64_t made = f.t->allocationsMade();
+    auto r2 = f.d().record(F, g);
+    EXPECT_EQ(r2->state(), RecordingState::Recording)
+        << "the request a Normal make served was held by its earlier lineage: " << r2->refusal();
+    EXPECT_FALSE(r2->refused().never()) << "Never with the device's room for the chunk";
+    EXPECT_EQ(f.t->allocationsMade(), made + 1) << "the second recording's chunk was not made";
+    // The newer refusal holds: no room left, the third recording's gated entry is refused, and its retry is held back.
+    auto r3 = f.d().record(F, g);
+    ASSERT_EQ(r3->state(), RecordingState::Refused) << r3->refusal();
+    const uint64_t made3 = f.t->allocationsMade();
+    auto r3b = f.d().record(F, g);
+    EXPECT_EQ(r3b->state(), RecordingState::Refused) << r3b->refusal();
+    EXPECT_EQ(f.t->allocationsMade(), made3) << "the retry of a refused gated entry was not held back";
+    r3b.reset(), r3.reset(), r2.reset(), r1.reset();
+    F->release();
+}
+
 namespace {
 // Until the reclaim thread is quiet: at least `atLeast` steps run, then none for 100 ms (a press it had is spent).
 void settleReclaim(Device& d, uint64_t atLeast = 0) {
