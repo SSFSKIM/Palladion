@@ -85,11 +85,24 @@ void differential(bool threads) {
                         testkit::executor().c_str(), w.front(), w.back(), threads ? "many threads" : "one thread");
     }
     Dropped dropped;
+    // PALLADION_DIFFERENTIAL_SEED_LINES=1: a flushed line for each seed and each of its two devices before it runs, so a
+    // process that dies with no text (a trap; PALLADION_GPU_TRAP_REPORT) names the seed it died in.
+    const bool seedLines = std::getenv("PALLADION_DIFFERENTIAL_SEED_LINES") &&
+                           std::string(std::getenv("PALLADION_DIFFERENTIAL_SEED_LINES")) == "1";
     for (uint32_t seed : seeds()) {
         const std::vector<GenGraph> graphs = dropped.of(seed, go);
         PackOptions po;
         po.threads = threads, po.packSeed = seed;
+        uint32_t indexedDraws = 0;
+        for (const GenGraph& G : graphs)
+            indexedDraws += uint32_t(std::count_if(G.ops.begin(), G.ops.end(), [](const Op& op) { return op.indexed; }));
         const testkit::Case c = [&](Device& d) {
+            if (seedLines) {
+                std::printf("[seed] %s seed %u, %s device, %zu graphs, %u indexed draws\n", testkit::executor().c_str(),
+                            seed, d.options().sync == SyncMode::Oracle ? "Oracle" : "Derived", graphs.size(),
+                            indexedDraws);
+                std::fflush(stdout);
+            }
             const auto all = runPacks(d, graphs, po);
             Captures flat;
             for (const auto& g : all) flat.insert(flat.end(), g.begin(), g.end());

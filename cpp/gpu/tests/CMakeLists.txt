@@ -102,6 +102,13 @@ endif()
 # run_battery.sh's executor selection, with a stand-in binary (no GPU).
 add_test(NAME pld_gpu_run_battery_test COMMAND bash "${_t}/../testkit/run_battery_test.sh")
 
+# The testkit's trap reporter (PALLADION_GPU_TRAP_REPORT), on a probe that dies by a trap instruction (no GPU). Its
+# symbols exported, so the reporter names the probe's function on Linux too.
+add_executable(pld-gpu-trap-probe ../testkit/trap_probe.cpp)
+target_link_libraries(pld-gpu-trap-probe PRIVATE pld_gpu_testkit)
+set_target_properties(pld-gpu-trap-probe PROPERTIES ENABLE_EXPORTS ON)
+add_test(NAME pld_gpu_trap_report_test COMMAND bash "${_t}/../testkit/trap_report_test.sh" $<TARGET_FILE:pld-gpu-trap-probe>)
+
 # The battery's graphs on the CPU: every graph the differential generator makes is valid and records whole on the
 # trace device of each class (no GPU; a ctest in unit and unit-sanitize).
 pld_test(pld_gpu_battery_graphs_test SOURCES battery/graphs_test.cpp battery/differential.cpp
