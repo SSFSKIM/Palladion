@@ -556,6 +556,75 @@ def test_a_number_following_a_still_value_under_its_own_fade_builds_as_the_relea
             assert fill == pytest.approx(rec[1][3], abs=1e-4), k
 
 
+# A whole Variable (`Variable(1, "x")`, its number following its still tracker) under each play the `n_var_*` rows
+# made of it, as this build writes it (the rows' `shift` is `_MethodAnimation`; FadeIn and Write over it unshown)
+VARIABLE_PLAYS = {"FadeIn": lambda v: FadeIn(v, run_time=1), "FadeOut": lambda v: FadeOut(v, run_time=1),
+                  "Write": lambda v: Write(v, run_time=1), "Unwrite": lambda v: P.Unwrite(v, run_time=1),
+                  "Indicate": lambda v: WHOLE_CHANGES["indicate"](v),
+                  "_MethodAnimation": lambda v: WHOLE_CHANGES["shift"](v),
+                  **{k: (lambda k: lambda v: WHOLE_CHANGES[k](v))(k) for k in (  # `WHOLE_CHANGES`' other plays
+                      "move_to", "next_to", "align_to", "to_edge", "to_corner", "set_x", "set_y", "set_z", "scale",
+                      "FadeToColor", "set_color", "set_fill", "set_stroke", "set_opacity", "fade")}}
+
+
+def _variable_scene(name, tool, act):
+    """`act` of the scene of a whole Variable under `VARIABLE_PLAYS[name]`, the number keyed "d", typeset by `tool`."""
+    from palladion.glyphs.structure import TypesetToolProvider
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex import Variable
+
+    with using_measure_provider(TypesetToolProvider(tool)):
+        v = Variable(1, "x")
+        v.value.node.key = "d"
+        shown = (v.tracker,) if name in ("Write", "FadeIn") else (v, v.tracker)
+        return act(scene(*shown, timeline=Sequential(VARIABLE_PLAYS[name](v), Wait(1 / FPS))))
+
+
+def test_the_variable_rows_are_the_plays_admitted_over_a_variable():
+    """Each `n_var_*` row is one play of `VARIABLE_PLAYS`, and the admission's Variable subject is the rows'."""
+    rows = sorted(r for r in release() if r.startswith("n_var_"))
+    assert rows == sorted(f"n_var_{k}" for k in VARIABLE_PLAYS)
+    admitted = sorted(r for subjects in copies.SUBJECTS.values() for r in subjects.get((copies._VARIABLE, None), ()))
+    assert admitted == sorted(set(rows) - {"n_var_Unwrite"})
+
+
+@pytest.mark.parametrize("name", sorted(set(VARIABLE_PLAYS) - {"Write", "Unwrite"}))
+def test_a_variable_played_whole_builds_where_the_release_draws_it_as_the_freeze(built, name):
+    """The release's live and held frames agree for every watched object (`n_var_<play>`): the copies' `set_value`
+    restates the number's own place, size and style, so the freeze draws the play as Manim does, and this build
+    admits it over the Variable as a whole (main builds it too)."""
+    assert apart(release()[f"n_var_{name}"]) <= 1e-9
+    _variable_scene(name, built[1], lambda s: s.to_wire())
+
+
+@pytest.mark.parametrize("play", ["FadeIn", "FadeOut"])
+def test_a_variable_faded_whole_draws_the_numbers_fill_and_presence_as_the_release(built, tmp_path, play):
+    from palladion import runner
+
+    pld_ir, tool = built
+    want = release()[f"n_var_{play}"]
+    out = tmp_path / "out"
+    ran = _variable_scene(play, tool, lambda s: runner.run(s, ["--build", "--out", str(out)],
+                                                         script=tmp_path / "variable.py"))
+    assert ran == runner.EXIT_OK
+    ev = golden.Evaluated(pld_ir, None, tmp_path, package=out / "variable.pldn")
+    for k, (_, rec) in enumerate(want["frames"]):  # the watched Variable, then its number
+        fill, present = _number_drawn(ev, "d", k)
+        assert present == rec[2], k
+        if present:
+            assert fill == pytest.approx(rec[1][3], abs=1e-4), k
+
+
+def test_a_variable_written_or_unwritten_whole_is_refused(built):
+    """The release's Write and Unwrite of a Variable draw from an outline whose copied number Manim restyles
+    (`n_var_Write`, `n_var_Unwrite`: live and held apart), where the freeze draws it: the Write is the copies' own
+    refusal, with its remedy, and the Unwrite, which no row admits, is refused by name."""
+    assert apart(release()["n_var_Write"]) >= 1.0 and apart(release()["n_var_Unwrite"]) >= 1.0
+    text = _variable_scene("Write", built[1], refused)
+    assert "Write at" in text and "outline" in text, text
+    assert "Unwrite at" in _variable_scene("Unwrite", built[1], unmodelled)
+
+
 @pytest.mark.parametrize("how", ["Variable"])  # a DecimalNumber's own per-glyph reveal is refused before
 def test_a_number_following_a_still_value_under_its_own_write_is_refused(how):
     """The release's Write of such a number draws no outline (`n_num_write`: its copies'
@@ -1939,7 +2008,8 @@ def test_a_cleared_follow_whose_outputs_a_later_one_writes_is_stopped():
 # -- subjects, and the kinds of updater --------------------------------------------------------
 
 # the number's rows (`copies._NUMBER`) are drawn by the number tests above, each against its row
-NUMBER_ROWS = sorted(r for subjects in copies.SUBJECTS.values() for r in subjects.get((copies._NUMBER, None), ()))
+NUMBER_ROWS = sorted(r for subjects in copies.SUBJECTS.values() for shape in (copies._NUMBER, copies._VARIABLE)
+                     for r in subjects.get((shape, None), ()))  # the numbers' and Variables' own tests
 SUBJECT_ROWS = sorted(r for subjects in copies.SUBJECTS.values() for rows in subjects.values() for r in rows
                       if r not in copies.CE_ROWS and r not in NUMBER_ROWS)
 
@@ -2297,7 +2367,7 @@ def test_a_subject_no_row_played_is_refused_by_name(subject):
         text = unmodelled(scene(dot, timeline=Sequential(FadeIn(m), Wait(1 / FPS))))
     assert "this build has compared FadeIn's copies with Manim CE only over a leaf of one path with no members" \
         in text
-    drew = {"Arrow": "a Arrow of ArrowTriangleFilledTip", "MathTex": "a MathTex",
+    drew = {"Arrow": "a Arrow of ArrowTriangleFilledTip", "MathTex": "a MathTex of TexSelection of TexGlyph",
             "an author's Dot": "a Dotted (an author's class)", "VGroup of Dots": "a VGroup of Dot"}[subject]
     assert f"and this play draws {drew}" in text
 

@@ -413,7 +413,7 @@ def _next_to(scene):
 def _number(scene, shown: bool):
     """A number that follows a still tracker (the SDK's `DecimalNumber(t.live.get_value())`)."""
     t = manim.ValueTracker(2.5)
-    d = manim.DecimalNumber(2.5, num_decimal_places=1, mob_class=manim.Text)  # no TeX on the host: Pango's glyphs
+    d = manim.DecimalNumber(2.5, num_decimal_places=1)  # MathTex digits, as the SDK's (it sets no others)
     d.add_updater(lambda m: m.set_value(t.get_value()), call_updater=True)
     scene.add(t)
     if shown:
@@ -534,6 +534,26 @@ def _frames_or_raised(*args) -> dict:
         return {"raises": f"{type(e).__name__}: {e}", "played": played}
 
 
+# each family of change made to a following number (or a Variable) as a whole, by name
+WHOLE_CHANGES = {
+    "move_to": lambda d: d.animate.move_to(RIGHT * 2),
+    "next_to": lambda d: d.animate.next_to(ORIGIN + RIGHT * 2, UP),
+    "align_to": lambda d: d.animate.align_to(RIGHT * 2, LEFT),
+    "to_edge": lambda d: d.animate.to_edge(LEFT),
+    "to_corner": lambda d: d.animate.to_corner(UP + LEFT),
+    "set_x": lambda d: d.animate.set_x(2.0),
+    "set_y": lambda d: d.animate.set_y(1.0),
+    "set_z": lambda d: d.animate.set_z(0.5),
+    "scale": lambda d: d.animate.scale(2.0),
+    "FadeToColor": lambda d: manim.FadeToColor(d, RED),
+    "set_color": lambda d: d.animate.set_color(RED),
+    "set_fill": lambda d: d.animate.set_fill(RED, opacity=0.5),
+    "set_stroke": lambda d: d.animate.set_stroke(RED, width=2),
+    "set_opacity": lambda d: d.animate.set_opacity(0.5),
+    "fade": lambda d: d.animate.fade(0.5),
+}
+
+
 CENSUS = {
     # test_suspension: a's fill beside b's move, in a Parallel (a's own 0.5 s) and in an AnimationGroup
     "c_parallel_fill_beside_lead": (_pair, lambda o: [(None, lambda: [
@@ -573,23 +593,7 @@ CENSUS = {
     # a still following number under each family of changes made to it as a whole
     **{f"c_number_{name}": (lambda s: _number(s, True), (lambda make: lambda o: [(None, lambda: [make(o["d"])],
                                                                                  None)])(make), ["d"], "d")
-       for name, make in {
-           "move_to": lambda d: d.animate.move_to(RIGHT * 2),
-           "next_to": lambda d: d.animate.next_to(ORIGIN + RIGHT * 2, UP),
-           "align_to": lambda d: d.animate.align_to(RIGHT * 2, LEFT),
-           "to_edge": lambda d: d.animate.to_edge(LEFT),
-           "to_corner": lambda d: d.animate.to_corner(UP + LEFT),
-           "set_x": lambda d: d.animate.set_x(2.0),
-           "set_y": lambda d: d.animate.set_y(1.0),
-           "set_z": lambda d: d.animate.set_z(0.5),
-           "scale": lambda d: d.animate.scale(2.0),
-           "FadeToColor": lambda d: manim.FadeToColor(d, RED),
-           "set_color": lambda d: d.animate.set_color(RED),
-           "set_fill": lambda d: d.animate.set_fill(RED, opacity=0.5),
-           "set_stroke": lambda d: d.animate.set_stroke(RED, width=2),
-           "set_opacity": lambda d: d.animate.set_opacity(0.5),
-           "fade": lambda d: d.animate.fade(0.5),
-       }.items()},
+       for name, make in WHOLE_CHANGES.items()},
 }
 
 
@@ -1166,6 +1170,27 @@ OWNER_SUBJECTS["os_FadeIn_text"] = (_setup, _plays, ["sq", "dot"], "sq")
 OWNER_SUBJECTS["o_FadeOut_tracker"] = (_tracker_alone, lambda o: [(None, lambda: [manim.FadeOut(o["s"])], None)],
                                        ["t"], "t")
 SUBJECTS.update(OWNER_SUBJECTS)
+
+
+# A Variable (`Variable(1, "x")`): its number follows its still tracker, under a play of the whole Variable
+# (the SDK's tex/tests/test_changing.py forms: its reveals, its fades, Indicate, `.animate.shift`, and each other
+# change made to it as a whole, as `c_number_*` makes them to a number), the Variable and its number watched
+def _variable(shown):
+    def setup(scene):
+        v = manim.Variable(1, "x")
+        if shown:
+            scene.add(v)
+        return {"v": v, "n": v.value, "s": v.value}
+    return setup
+
+
+SUBJECTS.update({f"n_var_{name}": (_variable(name not in ("Write", "FadeIn")),
+                                   (lambda make: lambda o: [(None, lambda: [make(o["v"])], None)])(make),
+                                   ["v", "n"], "s")
+                 for name, make in (("Write", manim.Write), ("FadeIn", manim.FadeIn), ("FadeOut", manim.FadeOut),
+                                    ("Unwrite", manim.Unwrite), ("Indicate", manim.Indicate),
+                                    ("_MethodAnimation", lambda m: m.animate.shift(UP)),
+                                    *WHOLE_CHANGES.items())})
 
 
 # Three kinds of updater whose calls differ under copies, each a square's own, under FadeIn, FadeOut and

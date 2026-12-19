@@ -441,23 +441,31 @@ SUBJECTS["FadeIn"][(_TEXT, None)] += ("o_FadeIn_text",)
 SUBJECTS["FadeOut"][(("ValueTracker", ()), None)] = ("o_FadeOut_tracker",)
 # a ValueTracker under `.animate`, following a constant or a still dot (`vt_`, `vt2_`)
 SUBJECTS["_MethodAnimation"][(("ValueTracker", ()), None)] = ("vt__MethodAnimation", "vt2__MethodAnimation")
-# a number following a still value (its digits Text members in the rows, which `_SlotGlyph` stands for) under its
-# own fades and reveal (`n_num_*`; the reveal refused on its outline) and the changes made to it as a whole
-# (`c_number_*`; a change off that list refused on the method)
-_NUMBER = ("DecimalNumber", (("Text", (("VMobjectFromSVGPath", ()),)),))
-SUBJECTS["FadeIn"][(_NUMBER, None)] = ("n_num_fadein",)
-SUBJECTS["FadeOut"][(_NUMBER, None)] = ("n_num_fadeout",)
-SUBJECTS["Write"][(_NUMBER, None)] = ("n_num_write",)
-SUBJECTS["Indicate"][(_NUMBER, None)] = ("c_number_indicate",)
-SUBJECTS["FadeToColor"][(_NUMBER, None)] = ("c_number_FadeToColor",)
-SUBJECTS["_MethodAnimation"][(_NUMBER, None)] = (
-    "c_number_shift", *(f"c_number_{c}" for c in (
-        "move_to", "next_to", "align_to", "to_edge", "to_corner", "set_x", "set_y", "set_z", "scale", "set_color",
-        "set_fill", "set_stroke", "set_opacity", "fade")))
-# the SDK's classes Manim names otherwise: a Text's glyph; and those Manim makes of more parts: a number's digit,
-# a Text of one path in Manim (the rows' numbers, `mob_class=Text`)
-_MANIM_NAMES = {"TextGlyph": "VMobjectFromSVGPath"}
-_MANIM_TREES = {"_SlotGlyph": ("Text", (("VMobjectFromSVGPath", ()),))}
+# a number following a still value (its digits MathTex members, each a part of one path, which `_SlotGlyph`
+# stands for) under its own fades and reveal (`n_num_*`; the reveal refused on its outline) and the changes made
+# to it as a whole (`c_number_*`; a change off that list refused on the method); and a Variable (`Variable(1,
+# "x")`, its label a MathTex of a part and of the "=" MathTex, its number following its still tracker) under the
+# same plays, played whole (`n_var_*`; its Unwrite, which Manim draws from an outline whose copied number is
+# restyled and re-laid, matches no row and is refused by name)
+_PART = ("MathTexPart", (("VMobjectFromSVGPath", ()),))
+_DIGIT = ("MathTex", (_PART,))
+_NUMBER = ("DecimalNumber", (_DIGIT,))
+_VARIABLE = ("Variable", tuple(sorted({("MathTex", tuple(sorted({_PART, _DIGIT}))), _NUMBER})))
+_WHOLE_METHODS = ("move_to", "next_to", "align_to", "to_edge", "to_corner", "set_x", "set_y", "set_z", "scale",
+                  "set_color", "set_fill", "set_stroke", "set_opacity", "fade")
+for _shape, _rows in ((_NUMBER, {"FadeIn": "n_num_fadein", "FadeOut": "n_num_fadeout", "Write": "n_num_write",
+                                 "Indicate": "c_number_indicate", "FadeToColor": "c_number_FadeToColor",
+                                 "shift": "c_number_shift", **{c: f"c_number_{c}" for c in _WHOLE_METHODS}}),
+                      (_VARIABLE, {"FadeIn": "n_var_FadeIn", "FadeOut": "n_var_FadeOut", "Write": "n_var_Write",
+                                   "Indicate": "n_var_Indicate", "FadeToColor": "n_var_FadeToColor",
+                                   "shift": "n_var__MethodAnimation", **{c: f"n_var_{c}" for c in _WHOLE_METHODS}})):
+    for _name, _row in _rows.items():
+        _key = _name if _name in SUBJECTS else "_MethodAnimation"
+        SUBJECTS[_key][(_shape, None)] = (*SUBJECTS[_key].get((_shape, None), ()), _row)
+# the SDK's classes Manim names otherwise: a Text's glyph, an equation's glyph and its part; and those Manim
+# makes of more parts: a number's digit, a MathTex of one part in Manim
+_MANIM_NAMES = {"TextGlyph": "VMobjectFromSVGPath", "TexGlyph": "VMobjectFromSVGPath", "TexSelection": "MathTexPart"}
+_MANIM_TREES = {"_SlotGlyph": _DIGIT}
 
 # The leaves: this build's own classes, by identity, of one path with no members, whose copies and their
 # updates are class-generic (`GENERALISATIONS`' "leaves"): none defines VMobject's copy, interpolation, become or
@@ -521,7 +529,20 @@ def shape(x) -> tuple:
         return _TEXT  # its letters not declared yet: in Manim, its members, one path each
     if own and not members and cls.__name__ in _MANIM_TREES:
         return _MANIM_TREES[cls.__name__]
-    return (name, tuple(sorted({shape(m) for m in members})))
+    kinds = {shape(m) for m in members}
+    if own and _parts_undeclared(x, members):  # in Manim, its parts are its members, one kind: a part of paths
+        kinds.add(_PART)
+    return (name, tuple(sorted(kinds)))
+
+
+def _parts_undeclared(x, members) -> bool:
+    """Whether `x` is an equation of parts (the SDK's MathTex, Manim's MathTex of MathTexParts) whose parts it
+    does not hold yet: it declares them on demand, and what it holds now is only what was added to it (a
+    Variable's "=" on its label)."""
+    from palladion.tex.mathtex import MathTex
+    from palladion.tex.parts import TexSelection
+
+    return isinstance(x, MathTex) and type(x)._PARTS and not any(isinstance(m, TexSelection) for m in members)
 
 
 def _subject(name, x):
@@ -1660,13 +1681,14 @@ def _unmodelled_text(w: Unmodelled) -> str:
 
 
 def _shown(obj, target=None) -> str:
-    """A `(subject, target)` shape in this build's names."""
-    sdk = {v: k for k, v in _MANIM_NAMES.items()}
+    """A `(subject, target)` shape in this build's names (a glyph path an equation's glyph inside
+    an equation's part, else a Text's)."""
+    sdk = {v: k for k, v in _MANIM_NAMES.items() if k != "TexGlyph"}
 
-    def one(s) -> str:
+    def one(s, parent=None) -> str:
         name, members = s
-        name = sdk.get(name, name)
-        return name + (f" of {' and '.join(one(m) for m in members)}" if members else "")
+        name = "TexGlyph" if (name, parent) == ("VMobjectFromSVGPath", "MathTexPart") else sdk.get(name, name)
+        return name + (f" of {' and '.join(one(m, s[0]) for m in members)}" if members else "")
     return ("nothing" if obj is None else f"a {one(obj)}") + (f" into a {one(target)}" if target else "")
 
 
