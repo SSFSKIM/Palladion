@@ -21,6 +21,12 @@
 #include "support.h"
 
 namespace palladion::render::loop {
+
+// The engine's test seam (Engine's friend): the staged copy's last refusal text and a spurious call of its waiter.
+struct EngineTestPeer {
+  static std::string lastStageRefusal(const Engine& e) { return e.lastStageRefusal(); }
+  static void callLastStageWaiter(Engine& e) { e.callLastStageWaiter(); }
+};
 namespace {
 
 using namespace std::chrono_literals;
@@ -700,9 +706,9 @@ TEST(TraceLoop, StageRetryPresentsItsLineage) {
   std::string text;
   const auto deadline = std::chrono::steady_clock::now() + 20s;
   while (std::chrono::steady_clock::now() < deadline) {
-    text = r.engine->lastStageRefusal();
+    text = EngineTestPeer::lastStageRefusal(*r.engine);
     if (text.find(standing) != std::string::npos) break;
-    r.engine->callLastStageWaiter();
+    EngineTestPeer::callLastStageWaiter(*r.engine);
     std::this_thread::sleep_for(10ms);
   }
   r.engine->cancel(kJob);

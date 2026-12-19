@@ -172,16 +172,17 @@ class Engine {
     std::uint64_t units = 0, placeNs = 0, encodeNs = 0, contended = 0;
   };
   RecordTimes recordTimes() const;
+  // How many unit shapes S6's estimates have learned from completions.
+  std::size_t learnedShapes();
+
+ private:
+  friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
   // The refusal text of the last staged copy the layer answered Wait (a test's check of what a retry presented: a
   // stage's standing Wait names its last attempt only when the retry carries its lineage).
   std::string lastStageRefusal() const;
   // Calls that staged copy's room waiter as the layer may spuriously (a test's way to make a retry while no mark the
   // layer reads has moved: the one retry whose answer the lineage changes).
   void callLastStageWaiter();
-  // How many unit shapes S6's estimates have learned from completions.
-  std::size_t learnedShapes();
-
- private:
   class Resolver;
   class Capacities;
   struct UnitTrack;
