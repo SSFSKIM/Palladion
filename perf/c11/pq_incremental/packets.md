@@ -5,8 +5,61 @@ the [same captured math groups](cubic.md) a fixed part of the
 ordered prefix never even shares a Tier0 bucket with another draw.
 Reuse can start before path conversion and preserve the ordinary
 strip layout, current picks and complete dense writes. A proof of
-unchanged Y5 alone would not justify this. These are archive counts
-and a source argument; the splice has not been executed.
+unchanged Y5 alone would not justify this. The private
+[producer](packets.h) and [fresh comparison](packets.cpp) now
+implement this case. **Source only, not built or run.** The numbers
+below are still archive-derived expectations, not test results.
+
+## What actually skips work in the prototype
+
+A serial Replay owns the builder's row scratch for one group. It
+discovers the bottom contiguous run of nonempty row buckets after
+a successful cold preparation, **not** by knowing which archive,
+position or rows to expect. The buckets are populated for every
+row between a draw's first and last, so no participating draw can
+straddle the empty row immediately above this run. Retain every
+participant, its paint and rank, the total segment count and the
+exact non-ID scene encoding through the last participant. In this
+fixture that is 32 × 81 = 2,592 encoded bytes and 23 × 48 = 1,104
+paint bytes, plus ranks, containers and existing builder scratch.
+
+Only live Direct generated fills in the fixed lift are eligible.
+On an exact prefix match omit those participants **before** the
+snapshot bridge. Prepare and flatten the remaining list only.
+Restore the full current palette by reverse scatter, rebind the
+saved paints' current entity values, and restore the command ranks
+of the other items. Check their actual row buckets before consuming
+anything from the donor. Even a non-emitting contact forces a full
+stock rebuild and cache reset. A key miss makes a new cold seed;
+unsupported inputs go to stock without populating a seed. Errors
+propagate. Calls must be serial; reset between jobs.
+
+Unlike the slice alternative below, the implementation leaves the
+reused RowOut objects in place and calls process_row only outside
+the band. The SHA-pinned **stock assembly** runs on all rows and
+recomputes every absolute offset and list. Saved segments count
+towards output stats, not actual new flatten work. The private row
+scratch is not the production shared pool. No graph, output form,
+shader or external picking change.
+
+The comparison uses a separate full description bridge and linked
+stock builder on every position, checking same_content, paint bytes
+and all non-time stats. It includes forward and reverse relocation,
+zero-ID overwrite, an empty remainder, collision, eviction, changed
+prefix, inactive paint and empty-list controls. Only the label
+control also resolves pixels. The archive-derived workload counts
+are assertions, not a substitute for the full strip comparison.
+
+When CPU execution is available, use the [private CMake include](README.md#replay),
+build target `pq-packets` serially and run
+`build/release/bin/pq-packets "$capture"` with the pinned
+[W-math input](cubic.md#replay-all-15-groups). Require exit zero
+before interpreting any rows. Columns: position, hit, skipped draws,
+converted draws, converted points, newly flattened segments, executed
+draw-row visits, reused rows, reused logical row bytes (entries,
+command and coverage arrays; not capacity). The full-capture driver
+rejects any stock fallback. Its private sweep counter does not see
+inside the stock fallback used by the separate negative controls.
 
 ## A boundary already present in the capture
 

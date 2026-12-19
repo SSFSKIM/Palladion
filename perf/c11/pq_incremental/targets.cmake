@@ -113,6 +113,15 @@ target_link_libraries(pq-drain PRIVATE pq-worker)
 set_target_properties(pq-drain PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 include("${CMAKE_CURRENT_LIST_DIR}/address.cmake")
 
+# Same row engine as pq-local-rows, but preserve stock whole-buffer assembly.
+part(packet_assembly src "    // assemble" "    double t3 = now_ms();")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/pq-packet-assembly.inc" CONTENT "@packet_assembly@" @ONLY)
+add_executable(pq-packets EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/packets.cpp")
+target_include_directories(pq-packets PRIVATE "${CMAKE_BINARY_DIR}" "${t0}")
+target_compile_options(pq-packets PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+target_link_libraries(pq-packets PRIVATE pld_render_tier0_overlay pld_scene pld_perf_pdl)
+set_target_properties(pq-packets PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
 # Private stock pass-one control and injected complexity field.
 part(hidden src "namespace {" "StripBuilder::StripBuilder(")
 string(REPLACE "struct StripBuilder::Impl {" "struct Shadow {
