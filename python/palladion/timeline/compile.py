@@ -2822,9 +2822,10 @@ class Compiler(PresenceMixin):
         root child `Parallel` whose members all have fixed lengths, its run time at least
         each of theirs as the release computes them in float64 (`_manim_run_time`; Manim's
         play runs `max(run_time)`, `Scene.get_run_time`, and cleans up at its end). A length
-        the solve sets (elastic, `.until`) or a placement (`.at`) on any container of the path,
-        on the Parallel or on its members refuses: the solve could give the group slack past
-        the remover's end. On Manim's frame clock every group of the path, one-member groups
+        the solve sets (elastic, `.until`) or a placement (`.at`) anywhere in the timeline
+        refuses (`_slack`; the low read: a pin on a `Sequential` the root's children flatten
+        hides from the path, and the solve could still give the group slack past the
+        remover's end). On Manim's frame clock every group of the path, one-member groups
         included, is under `linear` or `smooth` itself as well: there a rate that reaches 1
         early, even on a one-member group, hands the remover off before the play's end (a
         squished Circumscribe draws its frame restored from half-way, where the release draws
@@ -2835,6 +2836,8 @@ class Compiler(PresenceMixin):
         `_path_holds`'s."""
         if self._path_holds(path) is not None:
             return False
+        if self._slack() is not None:
+            return False  # a pin or an elastic length anywhere: the solve may give a group slack
         top = path[-1][0]
         kids = self._root_children()[0]
         if any(c is top for c in kids):
@@ -2848,6 +2851,13 @@ class Compiler(PresenceMixin):
             return False
         R = _manim_run_time(top)
         return all(R >= _manim_run_time(m) for m in members)
+
+    def _slack(self):
+        """The first item of the timeline the solve may give or take time from (a placement,
+        `.at`; an end the solve meets, `.until`; an elastic length), else None. Read on the
+        items as written, every one of them, so no flattening hides one."""
+        return next((x for x in self.items if not _pinless(x)
+                     or isinstance(x, Animation) and x.length[0] == "elastic"), None)
 
     def _path_holds(self, path) -> str | None:
         """Why the structure of `path` (innermost first) does not end the remover with its
@@ -2984,12 +2994,62 @@ class Compiler(PresenceMixin):
                 if why is not None:
                     return (f"moved out as a play of its own, the {type(unit).__name__} at {_line(unit)} would be "
                             f"refused again: {why}")
+        why = self._remainder_holds(top, movers)
+        if why is not None:
+            return why
         pins = [x for x in self.items if not _pinless(x)]
         if pins:
             p = pins[0]
             return (f"the {type(p).__name__} at {_line(p)} is placed ({'.at' if p._at is not None else '.until'}), "
                     f"and the plays the move adds after the {G} would shift what it is placed against")
         return None
+
+    def _remainder_holds(self, top, movers) -> str | None:
+        """Why what the move leaves is not known to build, else None (the low read: a kept
+        member's window moved off the frame grid). The compile refuses a group with intervals
+        of its own inside a `Succession` whose window there is not whole frames
+        (`_sampled_group`); so in every `Succession` the move takes a member from (or
+        shortens one of), each kept member that is a group, where the move changes its start
+        or its length, still has a window of whole frames in the Succession's own time. The groups' own timings, exactly as Manim
+        builds them (`_build_timings`); nothing is solved or evaluated. A kept leaf, and the
+        lengths the root's plays take, are as any play's (the compile places them)."""
+        from .composition import _exact
+
+        f = self.core.frame
+        units: dict = {}
+        on_path: set = set()
+        for leaf, path in movers:
+            unit, at = self._moved_unit_at(leaf, path)
+            units[id(unit)] = unit
+            on_path |= {id(g) for g, _ in path[at:]}
+
+        def whole(t) -> bool:
+            return T.to_flicks(t) % f == 0
+
+        def left(g) -> tuple:
+            """(the length `g` is left, why not known to build)."""
+            lag, t, ends = _exact(g.lag_ratio), 0, []
+            for m, (s, e) in zip(g.animations, g.timings, strict=True):
+                if id(m) in units:
+                    continue
+                length = _exact(m.run_time)
+                if id(m) in on_path:
+                    length, why = left(m)
+                    if why is not None:
+                        return None, why
+                    if length is None:
+                        continue  # left empty: dropped
+                if isinstance(g, Succession) and isinstance(m, AnimationGroup) and (t, t + length) != (s, e) \
+                        and not (whole(t) and whole(length)):
+                    return None, (f"the {type(m).__name__} at {_line(m)} would run {_seconds(t)} s to "
+                                  f"{_seconds(t + length)} s into the {type(g).__name__} at {_line(g)}, not whole "
+                                  f"frames (written: {_seconds(s)} s to {_seconds(e)} s)")
+                ends.append(t + length)
+                t = t + length * lag
+            return (max(ends) if ends else None), None
+
+        _, why = left(top)
+        return None if why is None else f"what the move leaves would not build as written: {why}"
 
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line.

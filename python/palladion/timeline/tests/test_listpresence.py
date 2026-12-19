@@ -719,6 +719,29 @@ def test_no_move_is_offered_where_the_timeline_holds_a_pin(pld_ir) -> None:
     assert pld_ir.build(s).returncode == 0
 
 
+def test_a_pin_on_a_sequential_the_root_flattens_is_refused() -> None:
+    """The low read's first finding: I2's shape with its `.until(0.4)` on the enclosing
+    Sequential instead of the Parallel. The root's children flatten that Sequential, so no
+    container of the path holds the pin; the solve can still stretch the outer group to frame
+    4 while the Succession restores at frame 3. A pin anywhere in the timeline refuses."""
+    s, a, b, c = _three(fps=10)
+    s.timeline = TL.Sequential(TL.Sequential(TL.Parallel(P.AnimationGroup(P.Succession(P.FadeOut(b, run_time=0.34))),
+                                                         TL.Wait(0.2))).until(0.4))
+    _refused_at_clean_up(s, "Circle", "AnimationGroup")
+
+
+def test_no_move_is_offered_whose_remainder_moves_off_the_frame_grid() -> None:
+    """The low read's second finding, at 10 fps: `Succession(FadeOut(b, run_time=0.125),
+    Wait(0.375), Succession(Indicate(a)))`. Moving the fade out would start the nested
+    Succession 0.375 s into the group, not 0.5 s, off the frame grid, which the compile
+    refuses: no form is offered. (A move that leaves nothing behind, or nothing whose start
+    changes, is still offered and builds: the I4 test's LaggedStart and S08b's shape.)"""
+    s, a, b, c = _three(fps=10)
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=0.125), P.Wait(0.375), P.Succession(P.Indicate(a))))
+    msg = _refused_at_clean_up(s, "Circle")
+    assert _NO_FORM in msg and "would run 0.375 s to" in msg and "not whole frames (written: 0.5 s to" in msg, msg
+
+
 def test_a_group_members_remover_is_judged_by_its_class() -> None:
     """The high read's C1: Manim's Succession finishes the group, which finishes the FadeOut
     at its own progress 1, faded out, until the clean-up, whatever the group's rate: a
