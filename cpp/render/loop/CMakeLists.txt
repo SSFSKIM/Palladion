@@ -85,6 +85,29 @@ foreach(t IN LISTS _pld_loop_own_tests)
     ENVIRONMENT_MODIFICATION "GTEST_TOTAL_SHARDS=unset:;GTEST_SHARD_INDEX=unset:;${_pld_loop_unset}"
     TIMEOUT ${_pld_loop_shard_timeout})
 endforeach()
+# The coverage run in release too (the coordinator's mechanical check of the kinds manifest): the same shards and own
+# tests with PLD_LOOP_MODEL_COVERAGE=1, so a regenerated manifest that some world's coverage budget cannot reach fails
+# in the release unit job of the head that regenerates it, not first under the sanitizers. Its cost, measured on
+# palladion-eng3 at 786b545e8 (8 at a time, unloaded): 43 s wall, 128 core-seconds summed over its tests, the largest
+# cover-same-stream at 38 s. The sanitize build's own shards are this run already.
+if(NOT PALLADION_SANITIZE)
+  string(REPLACE ";PLD_LOOP_MODEL_COVERAGE=unset:" "" _pld_loop_cov_unset "${_pld_loop_unset}")
+  foreach(i RANGE ${_pld_loop_last_shard})
+    add_test(NAME pld_loop_model_coverage_shard_${i} COMMAND pld_loop_model_test)
+    set_tests_properties(pld_loop_model_coverage_shard_${i} PROPERTIES
+      ENVIRONMENT "GTEST_TOTAL_SHARDS=${_pld_loop_model_shards};GTEST_SHARD_INDEX=${i};GTEST_FILTER=-${_pld_loop_own_filter};PLD_LOOP_MODEL_COVERAGE=1"
+      ENVIRONMENT_MODIFICATION "${_pld_loop_cov_unset}"
+      TIMEOUT 600)
+  endforeach()
+  foreach(t IN LISTS _pld_loop_own_tests)
+    string(REPLACE "." "_" _pld_loop_own_name "${t}")
+    add_test(NAME pld_loop_model_coverage_own_${_pld_loop_own_name} COMMAND pld_loop_model_test)
+    set_tests_properties(pld_loop_model_coverage_own_${_pld_loop_own_name} PROPERTIES
+      ENVIRONMENT "GTEST_FILTER=${t};PLD_LOOP_MODEL_COVERAGE=1"
+      ENVIRONMENT_MODIFICATION "GTEST_TOTAL_SHARDS=unset:;GTEST_SHARD_INDEX=unset:;${_pld_loop_cov_unset}"
+      TIMEOUT 600)
+  endforeach()
+endif()
 add_test(NAME pld_loop_model_shards_cover
   COMMAND ${CMAKE_COMMAND} -DBIN=$<TARGET_FILE:pld_loop_model_test> -DSHARDS=${_pld_loop_model_shards}
           "-DOWN=${_pld_loop_own_filter}" -DDIR=${CMAKE_CURRENT_BINARY_DIR}/model_shards
