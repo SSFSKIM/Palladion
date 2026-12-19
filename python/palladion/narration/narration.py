@@ -25,7 +25,7 @@ from palladion.generation.lock import read_lock_entry
 from palladion.generation.lock import relpath as _relpath
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import guards
-from palladion.timeline.animation import Item
+from palladion.timeline.animation import Item, _Anchor
 
 FLICKS_PER_SECOND = 705_600_000
 
@@ -77,7 +77,7 @@ class MalformedLockEntry(DiagnosticError, ValueError):
                          "; ".join(f"{n.asset_id} ({n.malformed})" for n in narrations) + ".", file, line)
 
 
-class NarrationCue:
+class NarrationCue(_Anchor):
     """The time of a word of a narration: its first letter's, from the asset's timestamps."""
 
     def __init__(self, narration, phrase: str, occurrence: int, offset: int):

@@ -516,3 +516,70 @@ def test_resuming_a_dropped_score_does_not_take_the_other_scripts_reads():
     second.wait()
     second.to_wire()
     first.to_wire()
+
+
+@pytest.mark.parametrize("end", ["handed-over", "dropped"])
+@pytest.mark.parametrize("target", ["add", "alias", "root", "rebind", "animation-group"])
+def test_a_played_tree_cannot_be_extended_or_replaced_behind_the_scripts_back(pld_ir, end, target):
+    s, a = Scene(fps=10), Square()
+    inner = AnimationGroup(a.animate.shift(RIGHT))
+    g = Sequential(inner)
+    alias = g.items
+    s.play(g)
+    root = s.timeline
+    if end == "handed-over":
+        wire = s.to_wire()
+    else:
+        with pytest.warns(ScriptDroppedWarning):
+            Scene()
+    stale = FadeIn(a.copy())
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT"):
+        if target == "add":
+            g.add(stale)
+        elif target == "alias":
+            alias[:] = [stale]
+        elif target == "root":
+            root.items[0] = stale
+        elif target == "rebind":
+            g.items = [stale]
+        else:
+            inner.animations[0] = stale
+    _built(pld_ir, s)
+    if end == "handed-over":
+        assert s.to_wire() == wire
+
+    # The same syntax is an editable value in an explicit tree, including a
+    # copy of a group already played in another scene.
+    other = Scene(fps=10)
+    other.timeline = g.copy()
+    other.timeline.add(Wait(.2))
+    _built(pld_ir, other)
+
+
+def test_a_played_chain_cannot_record_a_new_operand_after_hand_over():
+    s, a = Scene(), Square()
+    anim = a.animate.shift(RIGHT)
+    record = anim.move_to
+    s.play(anim)
+    wire = s.to_wire()
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT"):
+        record(a.copy())
+    assert s.to_wire() == wire
+
+
+@pytest.mark.parametrize("edit", ["held", "rate", "anchor"])
+def test_played_wrapper_cannot_replace_or_retime_the_recorded_cut(edit):
+    from palladion import ChangeSpeed
+
+    s, a = Scene(), Square()
+    wrapped = ChangeSpeed(a.animate.shift(RIGHT), {0: 1})
+    s.play(wrapped)
+    wire = s.to_wire()
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
+        if edit == "held":
+            wrapped.anim = FadeIn(a.copy())
+        elif edit == "rate":
+            wrapped.set_rate_func(lambda p: 0)
+        else:
+            wrapped.at(1)
+    assert s.to_wire() == wire

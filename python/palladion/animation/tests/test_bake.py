@@ -1235,3 +1235,83 @@ def test_a_bake_scene_builds_to_the_same_bytes_in_two_fresh_processes(pld_ir, tm
         y += own.random() * (0.0 if k == 0 else DT)
         ys.append(y)
     assert any([v[1] for v in t] == ys for t in tracks)
+
+
+@pytest.mark.parametrize("target", ["scene", "children", "clock", "camera"])
+def test_admission_cannot_edit_the_score_even_if_caught(pld_ir, tmp_path, target):
+    # No Do to bypass admission. A trace must not edit the script even once, and
+    # a caught edit is fatal, not a reason to try the callback again in a bake.
+    d = dot("d")
+    before, delayed = Wait(.3), Wait(.1)
+    root = Sequential(before)
+    s = Scene(fps=FPS)
+    frame = s.camera.frame
+    height = frame.height
+    fn, args = {"scene": (s.clear, ()), "children": (root.add, (delayed,)),
+                "clock": (setattr, (s, "frame_clock", "manim")), "camera": (frame.scale, (2,))}[target]
+
+    def step(m, dt):
+        try:
+            fn(*args)
+        except DiagnosticError:
+            pass
+        m.shift(C.RIGHT * dt)
+
+    d.add_updater(step)
+    s.add(d)
+    s.timeline = root
+    with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE"):
+        s.to_wire()
+    assert root.items == [before] and s.frame_clock == "exact" and frame.height == height
+    # Admission reads every attachment (even a later-removed one). Take the
+    # offending operation out of this callback, then build the very same scene.
+    fn, args = abs, (1,)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert x(ev, "d", 3) == pytest.approx(.3)
+
+
+@pytest.mark.parametrize("target", ["anchor", "timings", "clock", "animate", "layout"])
+def test_a_saved_method_or_alias_cannot_edit_retained_score_values(pld_ir, tmp_path, target):
+    from palladion import Flex
+
+    d, a = dot("d"), dot("a")
+    d.add_updater(_runner(SimpleNamespace(v=1.0)))
+    s = Scene(fps=FPS)
+    s.add(d, a)
+    first = Wait(.2)
+    cut = first.end
+    anim = a.animate.set_opacity(.75)
+    group = AnimationGroup(anim).at(cut)
+    timings = list(group.timings)
+    extra = Flex(dot("b")).animate
+    action = {"anchor": Do(setattr, cut, "which", "start"), "timings": Do(group.timings.clear),
+              "clock": Do(setattr, s, "frame_clock", "manim"), "animate": Do(anim.set_opacity, .25, family=False),
+              "layout": Do(extra.add, dot("c"))}[target]
+    s.timeline = Sequential(first, action, group)
+    with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE"):
+        bake.record(s)
+    assert cut.which == "end" and group.timings == timings and s.frame_clock == "exact"
+    s.timeline = Sequential(first, group)
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert ev.prop("a", "fill_opacity", 12)[0] == pytest.approx(.75)
+
+
+@pytest.mark.parametrize("target", ["shape", "theme", "measure"])
+def test_a_do_cannot_change_authoring_defaults_for_later_scenes(pld_ir, target):
+    from palladion import Theme, current_theme, set_theme
+    from palladion.mobject import RecordedBoxes, current_measure_provider, set_measure_provider
+
+    d = dot("d")
+    d.add_updater(_runner(SimpleNamespace(v=1.0)))
+    theme, provider, width = current_theme(), current_measure_provider(), Dot().width
+    action = {"shape": Do(Dot.set_default, radius=2), "theme": Do(set_theme, Theme(frame_height=42)),
+              "measure": Do(set_measure_provider, RecordedBoxes({}))}[target]
+    try:
+        with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE"):
+            bake.record(scene(d, timeline=Sequential(Wait(.2), action, Wait(.2))))
+        assert current_theme() is theme and current_measure_provider() is provider and Dot().width == width
+    finally:
+        Dot.set_default()
+        set_theme(theme)
+        set_measure_provider(provider)

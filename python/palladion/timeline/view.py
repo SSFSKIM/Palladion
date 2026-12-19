@@ -373,6 +373,7 @@ def set_frame(scene, center=None, height: float | None = None) -> None:
 
     if _IN_CALL and (call := _stepping.CALL.get()) is not None:  # a baked call or a Do: refused before the frame changes
         call.refuse_camera()
+    _stepping.guard_score("the camera frame")
     g = view_group(scene)
     c, h = frame_of(scene)  # refuses a group something else wrote
     k = frame_height(scene) / h if height is None else _magnification(scene, float(height))

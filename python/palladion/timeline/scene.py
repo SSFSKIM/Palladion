@@ -35,7 +35,7 @@ from palladion.mobject import stepping as _stepping
 from palladion.theme.colors import color
 from palladion.theme.default import current_theme
 
-from .animation import Item, _guard_score
+from .animation import Item, _ScoreList, _guard_score
 
 _IN_CALL = False
 _stepping.register(globals())
@@ -57,6 +57,20 @@ def scenes() -> list:
 
 
 class Scene:
+    # The SDK's declarations and settings are part of the score. A scene subclass
+    # can still carry its author's own Python state between callbacks.
+    _SETTINGS = ("plane_lines", "frame_clock", "core", "lock_dir", "blob_store", "narrations", "generated")
+
+    def __setattr__(self, name, value):
+        if name in self._SETTINGS:
+            _guard_score(f"Scene.{name}")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        if name in self._SETTINGS:
+            _guard_score(f"Scene.{name}")
+        super().__delattr__(name)
+
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None):
         """`background`, `frame_height` and `aspect` not given are the current theme's
@@ -103,8 +117,8 @@ class Scene:
                               key=key)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
-        self.narrations: list = []
-        self.generated: list = []  # images and videos (`image`, `video`), in declaration order
+        self.narrations: list = _ScoreList()
+        self.generated: list = _ScoreList()  # images and videos (`image`, `video`), in declaration order
         self._declared: list = []  # narrations and generated assets, in declaration order
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
         # Manim's own lists and the members its replace edits (`_ManimLists`), kept apart from
@@ -209,6 +223,7 @@ class Scene:
 
                 self._play_root = Sequential(*self._plays)
                 self._play_root.site = self._plays[0]._play_site
+                self._play_root._mark_played(self._play_root.site)
             return self._play_root
         return self._timeline
 
@@ -320,7 +335,7 @@ class Scene:
         stack = [item]
         while stack:  # each item of the play names it: an edit of what it took says so
             it = stack.pop()
-            it._play_site = site
+            it._mark_played(site)
             stack.extend(getattr(it, "items", ()))
             stack.extend(getattr(it, "animations", ()))
         _take_tree(item)
@@ -532,6 +547,7 @@ class Scene:
 
         if _IN_CALL and (call := _stepping.CALL.get()) is not None:
             call.refuse_scene_edit(method, mobjects)
+        _guard_score(f"Scene.{method}")
         if not self._plays or plain_reads._OFF:
             return
         first = self._plays[0]._play_site

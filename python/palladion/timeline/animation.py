@@ -53,45 +53,60 @@ from palladion.compat import idioms
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
+from palladion.mobject.stepping import guard_score as _guard_score
 from palladion.rate import linear, smooth
 
 _IN_CALL = False
 _stepping.register(globals())
 
 
-def _guard_score(what: str) -> None:
-    """The bake runs after indexing. Check at the write, not at method lookup: a
-    callback can hold both a prebuilt item and a previously bound method."""
-    if _IN_CALL and (call := _stepping.CALL.get()) is not None:
-        call.refuse_timeline_edit(what)
+def _refuse_played_edit() -> None:
+    raise DiagnosticError("PLAY_SCRIPT_EDIT",
+                          "Scene.play has already used this item to answer pose reads.", *call_site())
 
 
-def _child_edit(method):
+def _list_edit(method):
     def guarded(self, *args, **kwargs):
-        _guard_score(f"timeline children ({method.__name__})")
+        _guard_score(f"timeline list ({method.__name__})")
+        if self._played:
+            _refuse_played_edit()
         return method(self, *args, **kwargs)
 
     return guarded
 
 
-class _Children(list):
-    """The public items and animations lists, including aliases saved before a bake."""
+class _ScoreList(list):
+    """Public score lists, including aliases saved before play or before a bake."""
 
-    __setitem__ = _child_edit(list.__setitem__)
-    __delitem__ = _child_edit(list.__delitem__)
-    __iadd__ = _child_edit(list.__iadd__)
-    __imul__ = _child_edit(list.__imul__)
-    append = _child_edit(list.append)
-    extend = _child_edit(list.extend)
-    insert = _child_edit(list.insert)
-    remove = _child_edit(list.remove)
-    pop = _child_edit(list.pop)
-    clear = _child_edit(list.clear)
-    reverse = _child_edit(list.reverse)
-    sort = _child_edit(list.sort)
+    _played = False
+    __setitem__ = _list_edit(list.__setitem__)
+    __delitem__ = _list_edit(list.__delitem__)
+    __iadd__ = _list_edit(list.__iadd__)
+    __imul__ = _list_edit(list.__imul__)
+    append = _list_edit(list.append)
+    extend = _list_edit(list.extend)
+    insert = _list_edit(list.insert)
+    remove = _list_edit(list.remove)
+    pop = _list_edit(list.pop)
+    clear = _list_edit(list.clear)
+    reverse = _list_edit(list.reverse)
+    sort = _list_edit(list.sort)
 
 
-class TimePoint:
+class _Anchor:
+    """Reading a new anchor is harmless; editing one retained by .at/.until is not."""
+
+    def __setattr__(self, name, value):
+        if name in self.__dict__:
+            _guard_score(f"{type(self).__name__}.{name}")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        _guard_score(f"{type(self).__name__}.{name}")
+        super().__delattr__(name)
+
+
+class TimePoint(_Anchor):
     """The start or end of a timeline item, to anchor another item to."""
 
     def __init__(self, item, which: str):
@@ -142,6 +157,8 @@ def _stamping(init):
     def __init__(self, /, *args, **kwargs):  # `self` positional-only: a keyword may be named "self" (`**extra`)
         if _IN_CALL and (call := _stepping.CALL.get()) is not None:
             call.refuse_item(self)  # before even the subclass's own constructor runs
+        if _stepping.TRACING.traces:
+            _guard_score(f"the timeline by making a {type(self).__name__}")
         d = self.__dict__
         outer = not d.get("_making")
         if outer:
@@ -162,20 +179,43 @@ def _stamping(init):
     return __init__
 
 
+_SCORE_LISTS = ("items", "animations", "timings")
+# A wrapper records the held animation as `anim`. Its rate and placement also
+# matter: a later read can already have used the item's original end pose.
+_PLAY_FIELDS = (*_SCORE_LISTS, "anim", "length", "rate_func", "lag_ratio", "_at", "_until")
+
+
 class Item:
     """A node of the timeline tree: an animation, a narration, or a group. Each takes its
     place in the making order the script's base edits share (`_made_seq`, `mobject.edits`) when
     its construction ends, so an edit its own constructor makes is before it."""
 
+    def _guard_recording(self, name: str) -> None:
+        _guard_score(f"{type(self).__name__}.{name}")
+        if "_play_site" in self.__dict__:
+            _refuse_played_edit()
+
+    def _mark_played(self, site) -> None:
+        # Freeze in place: a saved list or bound list method is still this score's.
+        self._play_site = site
+        for name in _SCORE_LISTS:
+            values = self.__dict__.get(name)
+            if isinstance(values, _ScoreList):
+                values._played = True
+
     def __setattr__(self, name, value):
-        if _IN_CALL:
+        if _IN_CALL or _stepping.TRACING.traces:
             _guard_score(f"{type(self).__name__}.{name.lstrip('_')}")
-        if name in ("items", "animations") and type(value) is list:
-            value = _Children(value)
+        if name in _PLAY_FIELDS and "_play_site" in self.__dict__:
+            _refuse_played_edit()
+        if name in _SCORE_LISTS and isinstance(value, list) and not isinstance(value, _ScoreList):
+            value = _ScoreList(value)
         super().__setattr__(name, value)
 
     def __delattr__(self, name):
         _guard_score(f"{type(self).__name__}.{name.lstrip('_')}")
+        if name in _PLAY_FIELDS and "_play_site" in self.__dict__:
+            _refuse_played_edit()
         super().__delattr__(name)
 
     def __init__(self):
@@ -251,6 +291,7 @@ class Item:
         if id(self) in made:  # reached twice (a wrapper's own copy of what it holds): one copy
             return made[id(self)]
         new = _copy.copy(self)
+        new.__dict__.pop("_play_site", None)  # the copy has not played
         new._copy_of = self  # its provenance: an owner's copy writes what the owner may (`read_only`)
         made[id(self)] = new
         held = self._stands_for()
@@ -638,6 +679,7 @@ def _stand_in(item, held):
     """A copy of `held` in `item`'s place: its length, anchors, key and line, and the rate
     function it gives (`Item._stand_in_rate`)."""
     stand = _copy.copy(held)
+    stand.__dict__.pop("_play_site", None)  # a compile-local copy receives the wrapper's timing
     stand._copy_of = held  # its provenance (`Compiler._owned_by`)
     if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
         stand.length = item.length

@@ -539,6 +539,7 @@ class Mobject(Placement, StyleMixin):
     def set_default(cls, **kwargs) -> None:
         import functools
 
+        _stepping.guard_score(f"{cls.__name__}.set_default")
         if kwargs:
             cls.__init__ = functools.partialmethod(cls.__init__, **kwargs)
         else:

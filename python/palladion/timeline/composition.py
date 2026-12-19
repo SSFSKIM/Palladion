@@ -89,6 +89,7 @@ class AnimationGroup(Animation):
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
         new.animations = [a._copy_tree(made) for a in self.animations]
+        new.timings = list(self.timings)
         return new
 
     def _mobjects(self) -> list:

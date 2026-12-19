@@ -205,9 +205,9 @@ class CameraFrame:
 
     # -- stated values --------------------------------------------------------------------
     def _place(self, center=None, height=None) -> CameraFrame:
+        V.set_frame(self._scene, center=center, height=height)
         if center is not None and not (_is_expr(center[0]) or _is_expr(center[1])):
             self._updater_follows = False  # a centre of numbers ends what an updater followed
-        V.set_frame(self._scene, center=center, height=height)
         return self
 
     def move_to(self, point_or_mobject, aligned_edge=None, coor_mask=None) -> CameraFrame:
