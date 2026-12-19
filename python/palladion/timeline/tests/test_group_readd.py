@@ -574,6 +574,63 @@ def test_a_scene_warns_once_and_names_at_most_eight_handles(pld_ir) -> None:
     assert f"keeps {shown}, and 2 more at their place" in str(w.message), str(w.message)
 
 
+def test_handles_that_share_a_label_are_named_apart_and_counted(pld_ir) -> None:
+    """The low read's second finding: ten distinct unkeyed squares, each in its own
+    `AnimationGroup(Indicate(sq))`, are ten handles, not one `Square`: named apart (by the
+    line that first names each, then by count), eight shown and two more, in the plural."""
+    squares = [P.Square().shift(P.RIGHT * 0.25 * i) for i in range(10)]
+    plays = [P.AnimationGroup(P.Indicate(q)) for q in squares]
+    (w,), _ = _painted(plays, tuple(squares), ())
+    _warns(w, ("members",), plays[0], later=9)
+    text = str(w.message)
+    line = plays[0].site[1]
+    shown = ", ".join(f"Square at line {line} (#{i + 1})" for i in range(8))
+    assert f"keeps {shown}, and 2 more at their place" in text and "may move them" in text, text
+
+
+def test_a_second_export_of_the_scene_warns_no_more(pld_ir) -> None:
+    """The low read's third finding: the warning is once per scene, not once per export. A
+    second `to_wire()` of the same scene gives none; a scene whose plays changed since says
+    it again (its text differs)."""
+    import warnings
+
+    from palladion.timeline.presence import PaintOrderWarning
+
+    a, c = _squares("a", "c")
+    s = TL.Scene(fps=30)
+    z = P.Dot(key="Z").set_opacity(0)
+    s.add(a, c, z)
+    s.timeline = TL.Sequential(P.AnimationGroup(P.Indicate(a)), P.Indicate(z, run_time=0.01))
+
+    def export() -> list:
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            s.to_wire()
+        return [w for w in seen if issubclass(w.category, PaintOrderWarning)]
+
+    assert len(export()) == 1
+    assert export() == []
+    s.timeline = TL.Sequential(P.AnimationGroup(P.Indicate(a)), P.AnimationGroup(P.Indicate(c)),
+                               P.Indicate(z, run_time=0.01))
+    (w,) = export()
+    assert "and 1 later play" in str(w.message), str(w.message)
+
+
+def test_a_lazy_equation_given_as_a_group_is_refused_not_left_off() -> None:
+    """The low read's first finding: an equation whose glyphs are not declared yet holds
+    members it cannot show without declaring them. Faded out, then the `group=` of an
+    animation group (Manim's subject, which its play adds back): taken as holding members,
+    so the play is refused by name, not left off screen with nothing said."""
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex import SingleStringMathTex
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        eq = SingleStringMathTex("x")
+        _readd_refused([P.FadeOut(eq), P.AnimationGroup(P.Wait(1), group=eq)], add=(eq,),
+                       why="an animation group's members")
+
+
 def test_the_closed_shape_paints_the_object_back_on_top(pld_ir) -> None:
     """The closed shape over an overlapping shape: Manim's add puts the object at the end of
     its list, so it paints above what stayed on screen, as the release does."""

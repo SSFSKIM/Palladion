@@ -79,6 +79,20 @@ def _name(n: Node) -> str:
     return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
 
 
+def _may_hold_members(h) -> bool:
+    """Whether `h` holds members or may, read without declaring any (asking a lazy typeset
+    for its members would declare its glyphs late, during emission): its members as they
+    stand (`membership.members_now`), else a lazy selection or a typeset whose glyphs are
+    not declared yet, which this cannot tell apart from one with none, so it is taken as
+    holding them: a subject that may hold members warns or refuses, never goes silent."""
+    from palladion.mobject.membership import members_now
+
+    if members_now(h) or h.__dict__.get("_lazy"):
+        return True
+    return getattr(h, "glyphs_declared", True) is False or (
+        hasattr(h, "_typeset_source") and h.__dict__.get("_glyphs") is None)
+
+
 class PaintOrderWarning(UserWarning):
     """PLAY_PAINT_ORDER (a registered warning code, cpp/ir/diagnostics/), at the play's line: a
     named difference in the drawing order where the model stops (`_readds`)."""
@@ -612,7 +626,6 @@ class PresenceMixin:
         from palladion.ir.diagnostics import DiagnosticError
         from palladion.mobject.animate import AnimationBuilder
         from palladion.mobject.handle import Mobject
-        from palladion.mobject.membership import members_now
         from palladion.morph.fade import FadeTransform
         from palladion.narration.narration import Narration
 
@@ -679,7 +692,7 @@ class PresenceMixin:
             `group`, else its members' (introducers' left out, nested groups' read alike)."""
             if isinstance(a, AnimationGroup):
                 if a.group is not None:  # Manim's subject is the group given: nothing where it holds nothing
-                    return [a.group] if list(members_now(a.group)) else []
+                    return [a.group] if _may_hold_members(a.group) else []
                 out = []
                 for m in a._played():
                     if isinstance(m, AnimationGroup):
@@ -720,11 +733,6 @@ class PresenceMixin:
                     out.append(x)
                 return out
 
-            # members read as they are, never declared (`members_now`): a lazy equation's glyphs are
-            # declared before emission starts, and asking for them now would declare them late
-            def held(h) -> bool:
-                return bool(h.__dict__.get("_lazy")) or bool(members_now(h))
-
             def grouped(h) -> bool:
                 return any(ref() is not None for ref in getattr(h, "_parents", {}).values())
 
@@ -736,13 +744,13 @@ class PresenceMixin:
 
             fired: list = []  # per play that qualifies: its first such animation
             cases: set = set()
-            handles: dict[str, None] = {}  # their names, in first-firing order
+            handles: dict[int, tuple] = {}  # id(handle) -> (handle, the animation that first names it), in order
             for play in plays:
                 if isinstance(play, Narration) or play is None:
                     continue
                 found: dict[str, object] = {}
                 subjects: dict[int, object] = {}
-                order: dict[int, object] = {}  # the play's qualifying handles, in the order its walk meets them
+                order: dict[int, tuple] = {}  # the play's qualifying handles, in the order its walk meets them
                 for a in walk(play, []):
                     if isinstance(a, AnimationGroup):
                         if a.group is not None:
@@ -757,7 +765,7 @@ class PresenceMixin:
                         adds = flags(a)[0] or bool(of(a, "introduces")) or bool(of(a, "introduces_at_end")) or \
                             id(a) in readds
                     subjects.update((id(h), h) for h in hs)
-                    members = hs if made else [h for h in hs if held(h)]
+                    members = hs if made else [h for h in hs if _may_hold_members(h)]
                     qualifying = [*members, *(hs if adds else ())]
                     if members:
                         found.setdefault("members", a)
@@ -765,33 +773,47 @@ class PresenceMixin:
                         found.setdefault("adds", a)
                     if qualifying:
                         found.setdefault("first", a)
-                        order.update((id(h), h) for h in qualifying)
+                        for h in qualifying:
+                            order.setdefault(id(h), (h, a))
                 if "members" not in found and len(subjects) == 1:
                     (h,) = subjects.values()
                     node = getattr(h, "node", None)
-                    if not held(h) and not grouped(h) and node is not None and \
+                    if not _may_hold_members(h) and not grouped(h) and node is not None and \
                             (node.parent is None or node.parent is self.core.root):
                         continue  # one handle the tree places on top where it comes on, as Manim's add does
                 if "first" not in found:
                     continue
                 fired.append(found["first"])
                 cases.update(c for c in ("members", "adds") if c in found)
-                handles.update((name(h), None) for h in order.values())
+                for k, v in order.items():
+                    handles.setdefault(k, v)
             if not fired:
                 return
-            # once per scene (C3's ruling), at the first play that qualifies
+            # once per scene (C3's ruling), at the first play that qualifies; handles by identity, a label
+            # two of them share made distinct by the line of the animation that first names each, then by count
             first, later = fired[0], len(fired) - 1
-            names = list(handles)
-            one = len(names) == 1
-            shown = ", ".join(names[:8]) + (f", and {len(names) - 8} more" if len(names) > 8 else "")
+            labels = [name(h) for h, _ in handles.values()]
+            dup = {x for x in labels if labels.count(x) > 1}
+            labels = [f"{x} at line {a.site[1]}" if x in dup else x for x, (_, a) in zip(labels, handles.values())]
+            seen: dict[str, int] = {}
+            for i, x in enumerate(labels):
+                if labels.count(x) > 1:
+                    seen[x] = seen.get(x, 0) + 1
+                    labels[i] = f"{x} (#{seen[x]})"
+            one = len(labels) == 1
+            shown = ", ".join(labels[:8]) + (f", and {len(labels) - 8} more" if len(labels) > 8 else "")
             plays_said = f" and {later} later play{'' if later == 1 else 's'}" if later else ""
             file, line = first.site
-            warnings.warn_explicit(PaintOrderWarning(
-                f"{file}:{line}: PLAY_PAINT_ORDER: {type(first).__name__}{plays_said}: this build keeps {shown} at "
-                f"{'its' if one else 'their'} place in the drawing order; Manim CE may move {'it' if one else 'them'} "
-                f"to the top ({'; '.join(PAINT_ORDER_CASES[c] for c in ('members', 'adds') if c in cases)}). Where "
-                f"{'it overlaps' if one else 'they overlap'} others at the same z_index, set z_index to fix the "
-                "order."), PaintOrderWarning, file, line)
+            text = (f"{file}:{line}: PLAY_PAINT_ORDER: {type(first).__name__}{plays_said}: this build keeps {shown} at "
+                    f"{'its' if one else 'their'} place in the drawing order; Manim CE may move {'it' if one else 'them'} "
+                    f"to the top ({'; '.join(PAINT_ORDER_CASES[c] for c in ('members', 'adds') if c in cases)}). Where "
+                    f"{'it overlaps' if one else 'they overlap'} others at the same z_index, set z_index to fix the "
+                    "order.")
+            # once per scene across exports: a second export of the same scene says nothing new
+            if self.s.__dict__.get("_paint_order_warned") == text:
+                return
+            self.s.__dict__["_paint_order_warned"] = text
+            warnings.warn_explicit(PaintOrderWarning(text), PaintOrderWarning, file, line)
 
         # (animation, its play, probe at its own start, plain, the handles its Manim subject holds, whether it
         # begins with its play)
