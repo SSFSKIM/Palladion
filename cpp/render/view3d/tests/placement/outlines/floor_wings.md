@@ -139,3 +139,62 @@ requiring only a **single quad** would fail. Conversely identical
 draw and normal do not say that the BRDF is constant: the view
 direction changes. Keep the film and lighting error test separate.
 These are admitted pixel areas, not actual eliminated GPU work.
+
+## Where a producer could use this, and where it is too late
+
+At source pin 60a36a37b, `shaders/view3d/shallow.slang:35–72` uses
+**8×1 pixels**, not 8×8, per 32-thread resolve group. Use the logical
+group including firstRow and the limited dispatch loops. Round **each**
+CSV width down to a multiple of eight, never up. Both image widths
+are divisible by eight. Summing these two rounded widths over rows:
+
+| Frame | 320 whole-group pixels per pose | 1920 whole-group pixels per pose |
+|---|---:|---:|
+| 17 | 7,392 | 282,416 |
+| 31 | 5,184 | 202,640 |
+| 51 | 6,808 | 263,064 |
+| 83 | 6,624 | 254,384 |
+
+Take f17 at 1920 and eight poses: 35,302 groups per pose,
+2,259,328 pixel-steps. A row guard after the build, **if additionally
+certified for native raster and all contributors**, could bypass
+list classification and readout in those groups. The distinct head
+and count words total 8 bytes/pixel-step = 18,074,624 logical bytes.
+A stronger cheap comparison checks just count first and loads a head
+only when needed (save at most another 4 bytes/pixel-step against
+that on these groups). One four-byte row lookup per group for the
+whole bottom 396 rows would itself be 3,041,280 logical bytes over
+eight poses, before any sharing or hoisting. This is a comparison
+of data items, not load instructions, memory transactions or time.
+
+- The opaque and list-building draws have **already happened**.
+  There were no translucent list nodes to remove on those floor-only
+  rays. Do not claim savings in their allocation or the full-plane
+  head clear. Count is different from a null head in a failed attempt:
+  requested links can count even when no node was granted. Preserve
+  the refusal reports, workgroup barriers and original output
+  ownership. See `shaders/view3d/bind.py:84–94`,
+  `shaders/view3d/request_count.slang` and
+  `shaders/tier1/tier1_build.slang:9–11` and
+  `cpp/render/view3d/src/view.cpp:123–146,390–453,468–475`.
+- A list-only shortcut still needs the opaque end at all four
+  samples, including opaque colour and draw, and emits OW, S, edge
+  and sample-zero depth (8+8+4+4 bytes, **54,223,872 bytes** here)
+  before IDs and possible spill. Same plane does not certify equal
+  rounded colours, identical interpolants or byte-identical depth.
+  See `shaders/view3d/resolve_store.slang:4–41`.
+- To avoid original lighting, select the cheaper evaluation before
+  `sceneRadiance` in the opaque producer, not by overwriting the
+  resolved result. The comparison must still charge the mask,
+  interpolation, actual depth/ID writes, raster and any anchor
+  evaluations; a pixel-step is not a count of shading invocations.
+  Evaluate virtual floor anchors on the plane, not from a pixel
+  buffer which can show another surface at an anchor outside the
+  guard. All admitted lengths are ≤110k pixels and the row interval
+  has height 66k, so a 22k-pitch grid fits in 6×4 knots per side.
+  That is only a geometric fit. A film error or terminal-byte
+  certificate must come from the lighting comparison separately.
+
+Prefer using a known floor region upstream over building a dedicated
+post-shading path for it. No such shortcut is established for a full
+scene containing the label cards, and none was applied.
