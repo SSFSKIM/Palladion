@@ -66,6 +66,9 @@ for the same reuse:
   [Implicit exposure gaps](gaps.md) use the archived layer-count
   census to price deferred accumulation under camera motion without
   assuming a held view, matching fingerprints or zero background.
+  [Pre-round view means](moment.md) preserve all four ordered sample
+  contributions for uniform point weights without a four-sample store.
+  An arbitrary future overlay still requires the raw samples.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
