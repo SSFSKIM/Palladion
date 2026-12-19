@@ -281,6 +281,18 @@ std::vector<size_t> victims(const Plan& p, const std::vector<Idle>& idle) {
 }
 }  // namespace needplan
 
+// A ticket stores its obstacle as needplan's value and RoomTicket::obstacle reads it as gpu.h's: the two enums map one
+// to one, by value.
+static_assert(uint8_t(needplan::Obstacle::None) == uint8_t(RoomObstacle::None) &&
+                  uint8_t(needplan::Obstacle::Bound) == uint8_t(RoomObstacle::Bound) &&
+                  uint8_t(needplan::Obstacle::Budget) == uint8_t(RoomObstacle::Budget) &&
+                  uint8_t(needplan::Obstacle::Device) == uint8_t(RoomObstacle::Device) &&
+                  uint8_t(needplan::Obstacle::Gate) == uint8_t(RoomObstacle::Gate) &&
+                  uint8_t(needplan::Obstacle::Surface) == uint8_t(RoomObstacle::Surface) &&
+                  uint8_t(needplan::Obstacle::Growth) == uint8_t(RoomObstacle::Growth) &&
+                  uint8_t(needplan::Obstacle::Frame) == uint8_t(RoomObstacle::Frame),
+              "needplan::Obstacle and gpu::RoomObstacle map one to one");
+
 // The one place a ticket and a refusal are built and read (gpu.h, RoomTicket, Refusal): callers only pass them back.
 struct TicketAccess {
     // A ticket of `token` (needplan::Token), refused under `scope` on device `device`; `frame`: a frame's admission
@@ -2262,6 +2274,7 @@ public:
     CompletionStats completions() const override;
     ReclaimStats reclaimStats() const override;
     Reclaimed reclaim() override;
+    Outstanding outstanding() const override;
     void armPark(ParkPoint p) override {
         Park& k = parks_[size_t(p)];
         std::lock_guard<std::mutex> l(k.m);
@@ -5328,6 +5341,19 @@ void DeviceImpl::reclaimLoop() {
         }
         l.waitOn(reclaimCv_);
     }
+}
+
+Outstanding DeviceImpl::outstanding() const {
+    DeviceLock l(m_);
+    Outstanding o;
+    o.pendingFrees = retired_.size() + freesInProgress_;  // as nothingBack counts them
+    o.makersInFlight = pressureState_.makers;
+    for (const BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
+        o.idleBytes += b->pool.idle.bytes();
+    o.stagingBytes = stagingHeld_;
+    o.spareRanges = spare_.size();
+    for (const auto& [k, a] : spare_) o.spareBytes += a.bytes;
+    return o;
 }
 
 ReclaimStats DeviceImpl::reclaimStats() const {

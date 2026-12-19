@@ -380,6 +380,19 @@ namespace detail {
 struct TicketAccess;  // the core builds and judges tickets and refusals; callers only pass them back
 }
 
+// The obstacle a waiting refusal met (RoomTicket::obstacle, Refusal::obstacle): what kind of room its ticket waits for.
+enum class RoomObstacle : uint8_t {
+    None,     // no ticket: the refusal does not wait (None, OwnEvent or Never)
+    Bound,    // a root's frame pool at its bound: a batch of its idle chunks to their free, or a holder's return
+    Budget,   // a budget on its chain: a credit (a return, a raised limit) or a lowered limit that makes it impossible
+    Device,   // the device: a non-speculative return, a credit, the cohort's recovery, or nothing able to come back;
+              // the gate form's standing refusal (a retry held back at the gate, gpu.h "Room") carries it too
+    Gate,     // the gate: a maker in flight or a speculative free pending under pressure
+    Surface,  // a surface the reservation names is not free
+    Growth,   // a growth waits on its chain, and growths go first
+    Frame,    // the frame's own room (a frame-local shortage): its caller grows the frame, or a slot comes back
+};
+
 // A refusal's ticket: what a Refusal that waits carries, and the only thing Budget::whenRoom waits on (Release,
 // "Room"). It names the obstacle the attempt actually met, the budget it was refused under (or, for a frame-local
 // shortage, the frame) and what it sampled there. It may be kept and registered later: a registration judges it
@@ -401,6 +414,17 @@ class RoomTicket {
 public:
     RoomTicket() = default;
     explicit operator bool() const { return obstacle_ != 0; }  // a wait (non-empty)
+    // The obstacle the attempt met first, in its entry's order of checks (None for an empty ticket).
+    RoomObstacle obstacle() const { return RoomObstacle(obstacle_); }
+    // The request's bytes, as the budget it was refused under charges them (0 for an empty ticket):
+    //  - an admission: its frame charge (Device::frameCharge, each part at its chunk size);
+    //  - a creation: a range's or a texture's aligned bytes, a product's components' total, a surface's planes' total;
+    //    Product::resize, the component's new aligned size; a staged copy, its staging charge;
+    //  - a placement (record, Frame::stream, a readback hold): the reservation its frame needs with the placement made
+    //    (the frame's reservation, plus what the new chunk, or the readback chunk's rest, adds beyond it); a device
+    //    refusal at record time no fresh make caused (a placed texture, a pass's memory), the frame's reservation;
+    //  - a Frame ticket: 0 (the frame's own room, which its caller grows).
+    uint64_t bytes() const { return bytes_; }
 
 private:
     friend struct detail::TicketAccess;
@@ -491,6 +515,10 @@ public:
     bool waits() const { return state_ == State::Wait; }
     bool never() const { return state_ == State::Never; }
     const RoomTicket& ticket() const { return ticket_; }  // Wait: the token; empty otherwise
+    // Its ticket's (RoomTicket::obstacle, bytes): only a Wait carries a ticket, so None, OwnEvent and Never read None
+    // and 0.
+    RoomObstacle obstacle() const { return ticket_.obstacle(); }
+    uint64_t bytes() const { return ticket_.bytes(); }
     Action action() const { return action_; }             // OwnEvent: the event; None otherwise
     // An admission's or a creation's: what its retry presents (Lineage). Empty when no gated entry was made.
     const Lineage& lineage() const { return lineage_; }
@@ -1553,6 +1581,18 @@ struct Reclaimed {
     explicit operator bool() const { return allowed; }  // whether the call was allowed, not whether it freed anything
 };
 
+// What the device holds that may still come back, or is still being made (Device::outstanding), read under one hold of
+// its lock. A snapshot, not a promise: a free can start, and a make begin, the moment the call returns, so a zero is a
+// reading at that moment, and a later reading may differ either way.
+struct Outstanding {
+    uint64_t pendingFrees = 0;    // retire-list entries and frees in progress (what nothing-can-come-back counts)
+    uint64_t makersInFlight = 0;  // fresh-making calls between their reservation and their exit
+    uint64_t idleBytes = 0;       // every root's frame-pool chunks held by no frame
+    uint64_t stagingBytes = 0;    // staging memory held, by copies in flight and idle
+    uint64_t spareRanges = 0;     // kept resident ranges and idle staging buffers, which a pressure step frees
+    uint64_t spareBytes = 0;      // their bytes
+};
+
 class Device {
 public:
     // Closing. The owner closes a device after wait(mark()) has returned, with no call into it in flight on any thread
@@ -1700,6 +1740,9 @@ public:
     // flight. Called on a thread that is recording, committing, submitting or delivering (inside a hook), it is
     // refused: not allowed, nothing done, and an error counted. What it answers is Reclaimed.
     virtual Reclaimed reclaim() = 0;
+    // What may still come back, or is still being made (Outstanding), from any thread: a snapshot under one hold of the
+    // device's lock, which changes nothing.
+    virtual Outstanding outstanding() const = 0;
 
     // Every error counted against any submission or recording since the device opened: the number of incidents, and
     // the id of the last (Incident).

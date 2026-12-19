@@ -2076,31 +2076,36 @@ TEST(Budget, ADeviceRefusalDoesNotCallItsOwnCallerAtOnce) {
     f.t->capMemory(f.t->liveBytes());
     auto first = f.d().allocate(f.d().residentBudget(), 4 * KiB, "first");
     ASSERT_EQ(first->state(), RangeState::Refused);
+    EXPECT_EQ(first->refused().obstacle(), RoomObstacle::Device);
+    EXPECT_EQ(first->refused().bytes(), 4 * KiB) << "a range's ticket carries its aligned bytes";
     int recovery = 0;
     ASSERT_TRUE(f.d().residentBudget().whenRoom(first->refused().ticket(), [&] { ++recovery; }));
     EXPECT_EQ(recovery, 1) << "the first refusal's recovery did not call it once";
     const PlaneDesc y{SlotKind::Texture, 0, {Format::R8Unorm, 16, 16, 1, 1, 1, kTexStorage | kTexColorTarget}};
+    const TextureDesc td{Format::RGBA8Unorm, 16, 16, 1, 1, 1, kTexSampled};
     struct Try {
         const char* what;
         Budget& budget;
         std::function<Refusal()> attempt;  // its refusal
+        uint64_t bytes;                    // what its ticket carries: the request's charge on its budget
     };
     std::vector<Try> tries = {
-        {"range", f.d().residentBudget(), [&] { return f.d().allocate(f.d().residentBudget(), 4 * KiB, "r")->refused(); }},
+        {"range", f.d().residentBudget(),
+         [&] { return f.d().allocate(f.d().residentBudget(), 4 * KiB, "r")->refused(); }, 4 * KiB},
         {"texture", f.d().residentBudget(),
-         [&] {
-             return f.d().allocateTexture(f.d().residentBudget(), {Format::RGBA8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "t")
-                 ->refused();
-         }},
+         [&] { return f.d().allocateTexture(f.d().residentBudget(), td, "t")->refused(); }, textureBytes(td)},
         {"product", f.d().derivedBudget(),
-         [&] { return f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "c"}}, "p")->refused(); }},
-        {"staging", f.d().residentBudget(), [&] { return f.d().stage(range)->refused(); }},
-        {"surface", f.d().surfaceBudget(), [&] { return f.t->surface({y}, "s").refused; }},
+         [&] { return f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "c"}}, "p")->refused(); },
+         4 * KiB},
+        {"staging", f.d().residentBudget(), [&] { return f.d().stage(range)->refused(); }, 4 * KiB},
+        {"surface", f.d().surfaceBudget(), [&] { return f.t->surface({y}, "s").refused; }, textureBytes(y.texture)},
     };
     std::vector<int> calls(tries.size(), 0);
     for (size_t i = 0; i < tries.size(); ++i) {
         const Refusal r = tries[i].attempt();
         ASSERT_TRUE(r.waits()) << tries[i].what << " was not refused by the device with a wait";
+        EXPECT_EQ(r.obstacle(), RoomObstacle::Device) << tries[i].what;
+        EXPECT_EQ(r.bytes(), tries[i].bytes) << tries[i].what << "'s ticket does not carry its charge";
         tries[i].budget.whenRoom(r.ticket(), [&calls, i] { ++calls[i]; });
         EXPECT_EQ(calls[i], 0) << "the " << tries[i].what << "'s own refusal called its waiter";
     }
@@ -6798,6 +6803,8 @@ TEST(Room, AFramesOwnLoanWithABlockInItAnswersLoansEndAndARedoWithoutLoansIsServ
     Frame::StreamAnswer a = F->stream(1, 512 * KiB);
     ASSERT_TRUE(a.bytes.empty());
     EXPECT_EQ(a.refused.state(), Refusal::State::OwnEvent);
+    EXPECT_EQ(a.refused.obstacle(), RoomObstacle::None) << "an OwnEvent carries no ticket";
+    EXPECT_EQ(a.refused.bytes(), 0u);
     EXPECT_EQ(a.refused.action(), Refusal::Action::LoansEnd);
     EXPECT_FALSE(a.refused.ticket()) << "LoansEnd carried a ticket";
     r.reset();
@@ -7784,6 +7791,194 @@ TEST(Room, AChunkGoingIdleBesideADeviceWaiterWakesTheReclaim) {
             if (again.frame) again.frame->release();
         }
         K->release();
+    }
+}
+
+// Device::outstanding: what may still come back, or is still being made, read under one hold. With a frame in flight
+// (so a dropped object goes to the reclaim step, not to its free at once): a dropped plain range is kept (spare), a
+// dropped texture is retired (a pending free), a released frame's chunk is idle, and a staged copy holds staging
+// memory. A free parked at ParkPoint::Freed is still pending (in progress); once its step completes it is not.
+TEST(Room, OutstandingReadsWhatMayComeBackAndAFreeInProgress) {
+    DeviceOptions o;
+    o.budgets.frame = 1 * MiB, o.budgets.resident = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    Outstanding n = f.d().outstanding();
+    EXPECT_EQ(n.pendingFrees + n.makersInFlight + n.idleBytes + n.stagingBytes + n.spareRanges + n.spareBytes, 0u);
+    auto K = f.admit(64 * KiB);  // in flight throughout
+    ASSERT_TRUE(K);
+    {
+        auto x = f.admit(128 * KiB);
+        ASSERT_TRUE(x);
+        x->release();  // its 128 KiB scratch chunk idle
+    }
+    f.d().allocate(f.d().residentBudget(), 16 * KiB, "kept").reset();  // a plain range dropped: kept for reuse
+    const TextureDesc td{Format::RGBA8Unorm, 16, 16, 1, 1, 1, kTexSampled};
+    f.d().allocateTexture(f.d().residentBudget(), td, "retired").reset();  // a texture dropped: retired
+    n = f.d().outstanding();
+    EXPECT_EQ(n.idleBytes, 128 * KiB);
+    EXPECT_EQ(n.spareRanges, 1u);
+    EXPECT_EQ(n.spareBytes, 16 * KiB);
+    EXPECT_EQ(n.pendingFrees, 1u) << "the dropped texture is not a pending free";
+    EXPECT_EQ(n.makersInFlight, 0u);
+    auto range = f.d().allocate(f.d().residentBudget(), 8 * KiB, "staged");
+    ASSERT_EQ(range->state(), RangeState::Allocated);
+    auto st = f.d().stage(range);
+    ASSERT_TRUE(st && !st->bytes().empty());
+    EXPECT_GE(f.d().outstanding().stagingBytes, 8 * KiB) << "a staged copy's staging memory is not counted";
+    core.armPark(detail::Core::ParkPoint::Freed);
+    std::thread t([&] { f.d().reclaim(); });  // frees the retired texture (no pressure, no idle point)
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Freed, 5000);
+    const Outstanding during = f.d().outstanding();
+    core.releasePark(detail::Core::ParkPoint::Freed);
+    t.join();
+    ASSERT_TRUE(parked) << "the reclaim step started no free";
+    EXPECT_EQ(during.pendingFrees, 1u) << "a free in progress is not pending";
+    EXPECT_EQ(f.d().outstanding().pendingFrees, 0u) << "a completed free is still pending";
+    st.reset();
+    K->release();
+}
+
+// Device::outstanding counts a make in flight: a range's memory parked at ParkPoint::Made, between its reservation and
+// its exit, is one maker; once it publishes, none.
+TEST(Room, OutstandingCountsAMakeInFlight) {
+    DeviceOptions o;
+    o.budgets.resident = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    std::shared_ptr<ResidentRange> r;
+    std::thread t([&] { r = f.d().allocate(f.d().residentBudget(), 24 * KiB, "made"); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);
+    const Outstanding during = f.d().outstanding();
+    core.releasePark(detail::Core::ParkPoint::Made);
+    t.join();
+    ASSERT_TRUE(parked) << "the range was not made";
+    EXPECT_EQ(during.makersInFlight, 1u);
+    ASSERT_EQ(r->state(), RangeState::Allocated);
+    EXPECT_EQ(f.d().outstanding().makersInFlight, 0u);
+}
+
+// A refusal's obstacle and bytes (RoomTicket::obstacle, bytes; Refusal's reads): one refusal per obstacle a call can
+// meet, each with the request's charge on its budget, and none on a refusal that does not wait. The device's, for each
+// creation, is Budget.ADeviceRefusalDoesNotCallItsOwnCallerAtOnce; an OwnEvent's (LoansEnd),
+// Room.AFramesOwnLoanWithABlockInItAnswersLoansEndAndARedoWithoutLoansIsServed.
+TEST(Room, ARefusalReadsTheObstacleItMetAndTheRequestsBytes) {
+    EXPECT_EQ(Refusal{}.obstacle(), RoomObstacle::None);
+    EXPECT_EQ(Refusal{}.bytes(), 0u);
+    {  // Budget (a range, a staged copy), Never (larger than the budget can ever hold)
+        DeviceOptions o;
+        o.budgets.resident = 1 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        auto keep = f.d().allocate(f.d().residentBudget(), 768 * KiB, "keep");
+        ASSERT_EQ(keep->state(), RangeState::Allocated);
+        auto r = f.d().allocate(f.d().residentBudget(), 300 * KiB, "r");
+        ASSERT_TRUE(r->refused().waits()) << r->refusal();
+        EXPECT_EQ(r->refused().obstacle(), RoomObstacle::Budget);
+        EXPECT_EQ(r->refused().bytes(), 300 * KiB);
+        auto st = f.d().stage(keep);
+        ASSERT_TRUE(st && st->refused().waits());
+        EXPECT_EQ(st->refused().obstacle(), RoomObstacle::Budget);
+        EXPECT_EQ(st->refused().bytes(), 768 * KiB) << "a staged copy's ticket carries its staging charge";
+        auto big = f.d().allocate(f.d().residentBudget(), 2 * MiB, "big");
+        ASSERT_TRUE(big->refused().never());
+        EXPECT_EQ(big->refused().obstacle(), RoomObstacle::None) << "a Never carries no ticket";
+        EXPECT_EQ(big->refused().bytes(), 0u);
+    }
+    {  // Bound (an admission at its pool's bound, the idle chunk no match): its frame charge
+        DeviceOptions o;
+        o.budgets.frame = 2 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        {
+            auto x = f.admit(2 * MiB);
+            ASSERT_TRUE(x);
+            x->release();
+        }
+        const Reservation rb = parts(0, 0, 1 * MiB);
+        Admission a = f.d().admit(f.d().frameBudget(), rb);
+        ASSERT_TRUE(a.refused.waits()) << a.what;
+        EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Bound);
+        EXPECT_EQ(a.refused.bytes(), f.d().frameCharge(rb));
+    }
+    {  // Device, the standing refusal's Device, then Gate (a maker in flight while Gated)
+        DeviceOptions o;
+        o.budgets.resident = 1 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        auto& core = detail::coreOf(f.d());
+        auto keep = f.d().allocate(f.d().residentBudget(), 16 * KiB, "keep");  // something that can come back
+        f.t->capMemory(f.t->liveBytes());
+        auto r = f.d().allocate(f.d().residentBudget(), 64 * KiB, "r");  // gates the device
+        ASSERT_TRUE(r->refused().waits());
+        EXPECT_EQ(r->refused().obstacle(), RoomObstacle::Device);
+        EXPECT_EQ(r->refused().bytes(), 64 * KiB);
+        r = f.d().allocate(f.d().residentBudget(), 64 * KiB, "r", r->refused().lineage());  // a gated entry, refused
+        ASSERT_TRUE(r->refused().waits());
+        ASSERT_TRUE(r->refused().lineage());
+        r = f.d().allocate(f.d().residentBudget(), 64 * KiB, "r", r->refused().lineage());  // held at the gate
+        ASSERT_TRUE(r->refused().waits()) << r->refusal();
+        EXPECT_EQ(r->refused().obstacle(), RoomObstacle::Device) << "the standing refusal's Wait is not a Device one";
+        EXPECT_EQ(r->refused().bytes(), 64 * KiB);
+        f.t->capMemory(f.t->liveBytes() + 32 * KiB);
+        core.armPark(detail::Core::ParkPoint::Create);
+        std::shared_ptr<ResidentRange> maker;
+        std::thread t([&] { maker = f.d().allocate(f.d().residentBudget(), 32 * KiB, "maker"); });
+        const bool parked = core.waitParked(detail::Core::ParkPoint::Create, 5000);
+        std::shared_ptr<ResidentRange> g;
+        if (parked) g = f.d().allocate(f.d().residentBudget(), 8 * KiB, "gated");
+        core.releasePark(detail::Core::ParkPoint::Create);
+        t.join();
+        ASSERT_TRUE(parked) << "the maker made no memory";
+        ASSERT_TRUE(g && g->refused().waits());
+        EXPECT_EQ(g->refused().obstacle(), RoomObstacle::Gate);
+        EXPECT_EQ(g->refused().bytes(), 8 * KiB);
+    }
+    {  // Surface (a surface the reservation names is another frame's), Growth (a growth waits on the chain)
+        DeviceOptions o;
+        o.budgets.frame = 1 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1);
+        ASSERT_TRUE(s[0]);
+        Reservation rs;
+        rs.scratch = 64 * KiB, rs.surfaces = {s[0]};
+        Admission holder = f.d().admit(f.d().frameBudget(), rs);
+        ASSERT_TRUE(holder.frame) << holder.what;
+        Admission busy = f.d().admit(f.d().frameBudget(), rs);
+        ASSERT_TRUE(busy.refused.waits()) << busy.what;
+        EXPECT_EQ(busy.refused.obstacle(), RoomObstacle::Surface);
+        EXPECT_EQ(busy.refused.bytes(), f.d().frameCharge(rs));
+        auto h = f.admit(1 * MiB - 64 * KiB);  // the budget whole
+        ASSERT_TRUE(h);
+        ASSERT_EQ(holder.frame->grow(1, 64 * KiB, [](bool, const std::string&) {}), Grow::Waiting);
+        const Reservation rx = parts(32 * KiB, 0, 0);
+        Admission x = f.d().admit(f.d().frameBudget(), rx);
+        ASSERT_TRUE(x.refused.waits()) << x.what;
+        EXPECT_EQ(x.refused.obstacle(), RoomObstacle::Growth);
+        EXPECT_EQ(x.refused.bytes(), f.d().frameCharge(rx));
+        h->release();  // the growth served
+        holder.frame->release();
+    }
+    {  // Frame (a frame-local shortage: no bytes), and a placement's Budget: its reservation with the new chunk
+        DeviceOptions o;
+        o.budgets.frame = 4 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        Budget* c = f.d().frameBudget().child("c", 2 * MiB);
+        Reservation r1;
+        r1.scratch = 1 * MiB;
+        Admission F = f.d().admit(*c, r1);
+        ASSERT_TRUE(F.frame) << F.what;
+        Frame::StreamAnswer a = F.frame->stream(1, 2 * MiB);
+        ASSERT_TRUE(a.refused.waits());
+        EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Frame);
+        EXPECT_EQ(a.refused.bytes(), 0u) << "a Frame ticket carries bytes";
+        Admission H = f.d().admit(*c, r1);  // c's credit whole
+        ASSERT_TRUE(H.frame) << H.what;
+        a = F.frame->stream(1, 512 * KiB);  // a new stream arena: 512 KiB beyond F's reservation, which c lacks
+        ASSERT_TRUE(a.refused.waits());
+        EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Budget);
+        EXPECT_EQ(a.refused.bytes(), 1 * MiB + 512 * KiB) << "a placement's ticket carries its frame's reservation "
+                                                              "with the new chunk placed";
+        H.frame->release();
+        F.frame->release();
     }
 }
 
