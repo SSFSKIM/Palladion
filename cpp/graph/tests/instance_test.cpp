@@ -1789,6 +1789,101 @@ TEST(Demands, AFreshInstanceIsSizedByTheDemandsItIsGivenWithCapacitiesOff) {
   EXPECT_EQ(table.get(id), std::optional<std::uint64_t>(300));
 }
 
+// SizeContext::demanded and demand tell this frame's demands from history, indexed as `learned`: history alone reads
+// false (and no demand), whatever its value; a demand given fresh, carried by a retry, or reseeded from one reads true,
+// and `learned` and demand() are that demand, history unread, whether it is larger or smaller than the demand. An
+// index outside the fragment's capacities reads false and no demand.
+TEST(Demands, DemandedTellsThisFramesDemandFromHistory) {
+  struct Seen {
+    std::optional<std::uint64_t> learned, demand, outside_demand;
+    bool demanded = false, outside = true;
+    bool operator==(const Seen&) const = default;
+  };
+  auto seen = std::make_shared<std::vector<Seen>>();
+  ExecOptions o;
+  o.wrap = [seen](const std::string& id, Executable& x) {
+    if (id != "t.pool") return;
+    x.sizes = [seen, inner = x.sizes](const SizeContext& c) {
+      seen->push_back({c.learned.empty() ? std::nullopt : c.learned[0], c.demand(0), c.demand(1), c.demanded(0),
+                       c.demanded(1)});
+      return inner(c);
+    };
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const CapacityId id{"t.pool", "t.pool", "pool", pr.key};
+  // What every t.pool sizing of an instance saw (they share one capacity), after `make` instantiates.
+  const auto one = [&](const std::string& where, const auto& make, Instantiated* keep = nullptr) -> std::optional<Seen> {
+    seen->clear();
+    Instantiated in = make();
+    EXPECT_TRUE(in.instance) << where << ": " << in.error;
+    if (keep) *keep = std::move(in);
+    EXPECT_FALSE(seen->empty()) << where;
+    if (seen->empty()) return std::nullopt;
+    for (const Seen& s : *seen) EXPECT_EQ(s, seen->front()) << where;
+    return seen->front();
+  };
+  const auto fresh = [&](std::optional<std::uint64_t> history, std::optional<std::uint64_t> demand) {
+    return [&, history, demand] {
+      LocalCapacityTable table;
+      if (history) table.learn(id, *history);
+      InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      ctx.capacities = &table;
+      if (demand) ctx.demands[id] = *demand;
+      return instantiate(ctx);
+    };
+  };
+  const auto expect = [](const std::optional<Seen>& s, const std::string& where, std::optional<std::uint64_t> learned,
+                         bool demanded) {
+    ASSERT_TRUE(s) << where;
+    EXPECT_EQ(s->learned, learned) << where;
+    EXPECT_EQ(s->demanded, demanded) << where;
+    EXPECT_EQ(s->demand, demanded ? learned : std::nullopt) << where;
+    EXPECT_FALSE(s->outside) << where << ": an index outside the capacities";
+    EXPECT_EQ(s->outside_demand, std::nullopt) << where;
+  };
+  expect(one("no value", fresh(std::nullopt, std::nullopt)), "no value", std::nullopt, false);
+  expect(one("history only", fresh(10, std::nullopt)), "history only", 10, false);
+  expect(one("demand this frame", fresh(std::nullopt, 4)), "demand this frame", 4, true);
+  expect(one("history 4 + demand 10", fresh(4, 10)), "history 4 + demand 10", 10, true);
+  expect(one("history 10 + demand 4", fresh(10, 4)), "history 10 + demand 4", 4, true);
+
+  // Carried: pool B's judged segment overflows (over(1024, 500): 1,524), and the retry is sized from its carried demand.
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated first = instantiate(ctx);
+  ASSERT_TRUE(first.instance) << first.error;
+  const Unit& u = first.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*first.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  Instantiated retried;
+  expect(one("carried", [&] { return retry(*first.instance, out, ctx); }, &retried), "carried", 1524, true);
+  run.release();
+  ASSERT_TRUE(retried.instance);
+  ASSERT_EQ(retried.instance->demands.size(), 1u);
+  EXPECT_EQ(retried.instance->demands.begin()->first, id);
+  // Reseeded: a fresh instance given the retry's demands, over a history that learned less.
+  expect(one("reseeded",
+             [&] {
+               LocalCapacityTable table;
+               table.learn(id, 300);
+               InstanceContext again = w.context(g, p.canonical, *p.plan, pr, res);
+               again.capacities = &table;
+               again.demands = retried.instance->demands;
+               return instantiate(again);
+             }),
+         "reseeded", 1524, true);
+}
+
 TEST(Demands, AGivenDemandIsUsedBeforeTheLearnedTable) {
   Grown f({});
   ASSERT_TRUE(f.retried.instance) << f.retried.error;

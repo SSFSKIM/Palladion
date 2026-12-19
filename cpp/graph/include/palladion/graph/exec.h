@@ -439,6 +439,18 @@ struct SizeContext {
   /// groups of an indirect dispatch's argument writer) sizes them from this, never from a tuning value of its own. It
   /// enters no key or plan by itself: it follows from the tuning the plan already holds. dispatch_limit counts groups.
   std::uint64_t dispatch_bound_ps = 0;
+  /// Per capacity, indexed as `learned`: nonzero where this frame's demands (a retry's carried demands, or those a fresh
+  /// instance was given, reseeded ones included) hold a value for it. Read through demanded().
+  std::span<const std::uint8_t> demands;
+  /// Whether capacity `capacity` has a demand this frame (fresh, carried or reseeded): true iff one exists; when it is
+  /// true, `learned` is this frame's demand; history is not consulted. False for history alone, for no value, and for an
+  /// index outside the fragment's capacities: a history value never reads true.
+  bool demanded(std::size_t capacity) const { return capacity < demands.size() && demands[capacity] != 0; }
+  /// This frame's demand for capacity `capacity` (fresh, carried or reseeded) itself; none where it has none (demanded()
+  /// false) or the index is outside the fragment's capacities.
+  std::optional<std::uint64_t> demand(std::size_t capacity) const {
+    return demanded(capacity) && capacity < learned.size() ? learned[capacity] : std::nullopt;
+  }
 };
 
 /// A work count (Sizes::counts): its total, and where the work per unit of the axis its passes are cut on is countable,

@@ -580,10 +580,19 @@ class Build {
     return it->second;
   }
 
-  SizeContext size_context(const Work& w, std::vector<std::optional<std::uint64_t>>& l, std::span<const CapacityId> caps) {
+  /// `l` and `dm` back SizeContext::learned and its provenance (SizeContext::demanded): per capacity, whether this
+  /// frame's demands (fresh, carried or reseeded: I_.demands) hold a value for it, which is then what `learned` gives.
+  SizeContext size_context(const Work& w, std::vector<std::optional<std::uint64_t>>& l, std::vector<std::uint8_t>& dm,
+                           std::span<const CapacityId> caps) {
     l.clear();
-    for (const CapacityId& id : caps) l.push_back(learned(id));
-    return SizeContext{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame, bound_ps_};
+    dm.clear();
+    for (const CapacityId& id : caps) {
+      l.push_back(learned(id));
+      dm.push_back(I_.demands.count(id) != 0);
+    }
+    SizeContext c{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame, bound_ps_};
+    c.demands = dm;
+    return c;
   }
 
   /// Sizes a recorded work, once: called for each work a unit holds, after every answer, so a node under a hit is never
@@ -596,8 +605,9 @@ class Build {
     std::vector<CapacityId> caps;
     for (std::uint32_t c : w.capacities) caps.push_back(I_.capacities[c]);
     std::vector<std::optional<std::uint64_t>> l;
+    std::vector<std::uint8_t> dm;
     // The learned values are read whether or not the work has a `sizes` callback: the terminal check below needs them.
-    const SizeContext sc = size_context(w, l, caps);
+    const SizeContext sc = size_context(w, l, dm, caps);
     w.sizes = w.exec->sizes ? w.exec->sizes(sc) : Sizes{};
     if (!w.sizes.error.empty())
       return refuse(Refusal::Kind::Unsizable, w.node,
@@ -971,7 +981,8 @@ class Build {
     d.outputs.clear();
     if (d.w.exec->outputs) {
       std::vector<std::optional<std::uint64_t>> l;
-      d.outputs = d.w.exec->outputs(size_context(d.w, l, d.caps));
+      std::vector<std::uint8_t> dm;
+      d.outputs = d.w.exec->outputs(size_context(d.w, l, dm, d.caps));
     }
     for (const std::optional<std::uint32_t>& q : {pn.main, pn.ids})
       if (q)
