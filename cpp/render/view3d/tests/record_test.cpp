@@ -514,8 +514,10 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
     ASSERT_TRUE(cold.instance) << cold.error;
     check(*cold.instance, 0);  // even one speculative ticket would raise every page's estimate
 
-    // The same number as a current overflow must make progress, both
-    // in-place and if the loop has to start over without any carry.
+    // A different frame raises the high water before our retry.
+    // The current 97, not that larger hint, must size both routes.
+    ctx.capacities->learn(id, 109);
+    ASSERT_EQ(ctx.capacities->get(id), 109u);
     const auto& old = cold.instance->units.at(0);
     const auto& point = old.judged.at(0);
     const auto& work = cold.instance->works.at(point.work);
