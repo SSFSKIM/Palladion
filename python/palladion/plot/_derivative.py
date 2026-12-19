@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import NoReturn
 
 from palladion import expr as X
@@ -46,13 +47,21 @@ def _unsupported(e: Expr) -> NoReturn:
                               "rewrite it with arithmetic, elementary functions or where()")
 
 
+def _guard(tangent: Expr, result: Expr) -> Expr:
+    # Match tmul and division at singularities, but keep the arithmetic
+    # branch at ordinary zeros: its derivative need not be zero there.
+    # 0 * result is zero for every finite result, NaN otherwise.
+    return X.where((tangent == 0) & (0 * result != 0), 0, result)
+
+
 def _scale(tangent: Expr, factor: Expr) -> Expr:
-    # The evaluator's tmul: a zero tangent stays zero even at a singular factor.
     if tangent.op == Op.Const:
         if tangent.value == 0:
             return _ZERO
         return factor if tangent.value == 1 else factor * tangent
-    return X.where(tangent == 0, 0, factor * tangent)
+    if factor.op == Op.Const and math.isfinite(factor.value):
+        return factor * tangent
+    return _guard(tangent, factor * tangent)
 
 
 def _sum(a: Expr, b: Expr) -> Expr:
@@ -118,10 +127,10 @@ def _slope(e: Expr, d: dict[Expr, Expr]) -> Expr:
         return _sum(_scale(da, b), _scale(db, a))
     if op == Op.Div:
         num = da - _scale(db, e)
-        return X.where(num == 0, 0, num / b)
+        return _guard(num, num / b)
     if op == Op.Atan2:
         num = _scale(da, b) - _scale(db, a)
-        return X.where(num == 0, 0, num / (b * b + a * a))
+        return _guard(num, num / (b * b + a * a))
     if op == Op.Pow:
         if b is X.const(2):
             return _scale(da, 2 * a)
