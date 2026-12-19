@@ -224,7 +224,8 @@ def _check_clock(scene):
     else:
         with pytest.warns(UserWarning, match="PLAY_COWRITE_COMPOSED") as caught:
             scene.to_wire()
-        assert [w.message.code for w in caught] == ["PLAY_COWRITE_COMPOSED"]
+        # the receiver's members make its play's subject one that holds members: PLAY_PAINT_ORDER is its own test's
+        assert [w.message.code for w in caught if w.message.code != "PLAY_PAINT_ORDER"] == ["PLAY_COWRITE_COMPOSED"]
 
 
 @pytest.mark.parametrize("wrap", ["Parallel", "AnimationGroup", "LaggedStart", "ChangeSpeed"])

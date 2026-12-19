@@ -855,7 +855,7 @@ def test_a_path_whose_frame_may_not_invert_as_the_play_starts_follows_and_is_nam
                           beside=lambda a, g: _scale_to(a, (-1.0, -1.0, 1.0), suspends=False, run_time=1.0))
     with pytest.warns(PointsNotHeldWarning, match=r"Indicate|FadeIn") as got:
         assert not _held(s, None)
-    text = str(got[0].message)
+    text = str(next(w.message for w in got if isinstance(w.message, PointsNotHeldWarning)))
     assert "'held'" in text and "follows what it reads while" in text, text
 
 

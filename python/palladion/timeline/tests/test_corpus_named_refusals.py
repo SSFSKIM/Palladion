@@ -50,18 +50,25 @@ def test_a_replacement_a_group_cleans_up_names_the_sequential_which_builds() -> 
 def test_an_animation_of_an_object_never_on_screen_names_add_which_builds() -> None:
     from palladion.timeline.presence import NeverOnScreen
 
-    def case(remedy: bool):
+    def case(remedy: bool, regroup: bool = False):
         s = Scene(fps=30)
         x1, x2, x3, t1, t2 = Triangle(), Square(), Square(), Dot(), Triangle()
         g0 = VGroup(x2)
         s.add(g0)
         i_a2 = Indicate(x3)
         played = Sequential(Add(x3), i_a2) if remedy else i_a2  # the remedy as worded
+        regrouped = AnimationGroup(FadeOut(x2, g0))
         s.timeline = Sequential(TransformMatchingShapes(x1, t1), played, FadeOut(x2),
-                                AnimationGroup(FadeOut(x2, g0)), TransformMatchingShapes(x1, t2))
-        return s, i_a2
+                                *((regrouped,) if regroup else ()), TransformMatchingShapes(x1, t2))
+        return s, i_a2, regrouped
 
-    s, item = case(False)
+    # gen0484 as the corpus has it: its AnimationGroup plays x2, which the FadeOut before it took off, so
+    # Manim's play brings back what the build cannot tell, and the group re-add's cut refuses it first
+    # (PLAY_READD_UNKNOWN), remedy or not; the never-on-screen naming is read without that play
+    for remedy in (False, True):
+        s, _item, regrouped = case(remedy, regroup=True)
+        _refused(s.to_wire, DiagnosticError, "PLAY_READD_UNKNOWN", r"AnimationGroup .* plays Square", regrouped)
+    s, item, _ = case(False)
     _refused(s.to_wire, NeverOnScreen, "MANIM_FORM_UNSUPPORTED",
              r"Indicate acts on Square, which is never on screen.*`Sequential\(Add\(mob\), Indicate\(mob, \.\.\.\)\)` "
              r"in place of `Indicate\(mob, \.\.\.\)` \(mob being Square\)", item)

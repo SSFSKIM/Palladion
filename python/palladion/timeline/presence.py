@@ -122,6 +122,13 @@ class PaintOrderWarning(UserWarning):
 
     code = "PLAY_PAINT_ORDER"
 
+    def __init__(self, where: str, message: str):
+        self.where, self.text = where, message
+        super().__init__(where, message)  # the args rebuild it (`type(w)(*w.args)`, as pytest-xdist does)
+
+    def __str__(self) -> str:
+        return f"{self.where}: {self.code}: {self.text}"
+
 
 PAINT_ORDER_CASES = {
     "members": "case members: a subject holds members",
@@ -894,16 +901,17 @@ class PresenceMixin:
             shown = ", ".join(labels[:8]) + (f", and {len(labels) - 8} more" if len(labels) > 8 else "")
             plays_said = f" and {later} later play{'' if later == 1 else 's'}" if later else ""
             file, line = first.site
-            text = (f"{file}:{line}: PLAY_PAINT_ORDER: {type(first).__name__}{plays_said}: this build keeps {shown} at "
+            text = (f"{type(first).__name__}{plays_said}: this build keeps {shown} at "
                     f"{'its' if one else 'their'} place in the drawing order; Manim CE may move {'it' if one else 'them'} "
                     f"to the top ({'; '.join(PAINT_ORDER_CASES[c] for c in ('members', 'adds') if c in cases)}). Where "
                     f"{'it overlaps' if one else 'they overlap'} others at the same z_index, set z_index to fix the "
                     "order.")
             # once per scene across exports: a second export of the same scene says nothing new
-            if self.s.__dict__.get("_paint_order_warned") == text:
+            warning = PaintOrderWarning(f"{file}:{line}", text)
+            if self.s.__dict__.get("_paint_order_warned") == str(warning):
                 return
-            self.s.__dict__["_paint_order_warned"] = text
-            warnings.warn_explicit(PaintOrderWarning(text), PaintOrderWarning, file, line)
+            self.s.__dict__["_paint_order_warned"] = str(warning)
+            warnings.warn_explicit(warning, PaintOrderWarning, file, line)
 
         # (animation, its play, probe at its own start, plain, the handles its Manim subject holds, whether it
         # begins with its play)
