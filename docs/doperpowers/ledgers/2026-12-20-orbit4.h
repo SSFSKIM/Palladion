@@ -173,9 +173,17 @@ inline std::string id(gpu::DeviceClass cls, CountLinks counts, Arm arm) {
   throw std::logic_error("orbit arm");
 }
 
-// Only these two render callbacks differ from the control. The ordinary
-// plan, prices, guarded allocation, resolver, judge and shaders stay put.
-inline void raster(graph::RecordContext& c, const FrameData& f, Arm arm, bool build) {
+struct Singles {
+  template<class Emit>
+  constexpr void operator()(Arm arm, U draw, Emit emit) const {
+    ranges(arm, draw, [&](U first, U count) { emit(first, count, 1u); });
+  }
+};
+
+// The ordinary arms always use Singles. A separate fixture can supply
+// a multi-instance batch only together with its own vertex entry.
+template<class Batch = Singles>
+inline void raster(graph::RecordContext& c, const FrameData& f, Arm arm, bool build, Batch batch = {}) {
   require(c.width == 3840 && c.height == 2160 && c.pipelines.size() >= 2 &&
           c.uses.size() == (build ? 11u : 5u));
   for (U i = 0; i < c.uses.size(); ++i) {
@@ -207,7 +215,7 @@ inline void raster(graph::RecordContext& c, const FrameData& f, Arm arm, bool bu
     // Pin on first emitted range only. Never persist addresses across recordings.
     bool pinned = false, failed = false;
     std::uint64_t index_base = 0;
-    ranges(arm, draw, [&](U first, U count) {
+    batch(arm, draw, [&](U first, U count, U instances) {
       if (failed) return;
       if (!pinned) {
         const auto pin = mesh.entry->pin(c);
@@ -219,10 +227,10 @@ inline void raster(graph::RecordContext& c, const FrameData& f, Arm arm, bool bu
         pinned = true;
       }
       p.indices = index_base + std::uint64_t(first) * 4;
-      e->draw(c.pipelines[build ? 1 : 0], &p, sizeof p, count);
+      e->draw(c.pipelines[build ? 1 : 0], &p, sizeof p, count, instances);
       if (counters) {
         ++counters->view_draws;
-        counters->view_triangles += count / 3;
+        counters->view_triangles += (count / 3) * instances;
       }
     });
     if (failed) return;
