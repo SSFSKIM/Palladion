@@ -154,6 +154,10 @@ std::string faces_line(const std::vector<std::optional<std::vector<ItemFace>>>& 
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (const std::string why = palladion::daemon::typeset_abi_mismatch(); !why.empty()) {
+    std::fprintf(stderr, "pld-measure: %s\n", why.c_str());
+    return 1;
+  }
   const bool outlines = argc == 2 && std::strcmp(argv[1], "--outlines") == 0;
   if (argc > 2 || (argc == 2 && !outlines)) {
     std::fprintf(stderr, "usage: pld-measure [--outlines] < MeasureRequest\n");

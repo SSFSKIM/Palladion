@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <mutex>
 #include <set>
@@ -315,6 +316,7 @@ std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, 
                                                       "; a sheet has at least one frame and one shutter step");
     return std::nullopt;
   }
+  const auto t0 = std::chrono::steady_clock::now();
   SceneCache cache;
   const auto opened = cache.open(package, diagnostics);
   if (!opened) return std::nullopt;
@@ -338,6 +340,7 @@ std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, 
         r.refused.emplace_back(f, messages(x));
     }
   }
+  r.sheet_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   r.described = held.size();
   std::set<const Draw2*> drawn;
   std::set<const Path32*> named;

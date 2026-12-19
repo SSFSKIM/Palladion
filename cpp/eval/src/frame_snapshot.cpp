@@ -317,9 +317,12 @@ class FrameObjects {
 
 class Realizer {
  public:
-  /// `reference`: the overlay's steps compared by canonical encoding (set_static_path).
-  Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference)
-      : e_(e), reference_(reference), times_(times) {
+  /// `reference`: the overlay's steps compared by canonical encoding (set_static_path), each
+  /// step's scene evaluated whole into a FrameSteps of the Realizer's own. Otherwise the steps
+  /// are evaluated into `steps`, a FrameSteps no other caller holds (Impl::take_steps), which
+  /// outlives the Realizer.
+  Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference, FrameSteps& steps)
+      : e_(e), reference_(reference), times_(times), steps_(reference ? own_ : steps) {
     if (reference)
       for (std::int64_t t : times) steps_.scenes.push_back(e.evaluate(t));
     else
@@ -937,10 +940,12 @@ class Realizer {
   const SceneEvaluator::Impl& e_;
   const bool reference_;
   const std::span<const std::int64_t> times_;
-  // The frame's steps (FrameSteps: a later step owns only the nodes it ran again). Mutable for
-  // relative()'s products (EvaluatedScene::in_frame), which draws() keeps in the step's own
-  // scene: one Realizer per realize() call, on one thread, as cuts_.
-  mutable FrameSteps steps_;
+  FrameSteps own_;  // the reference path's steps
+  // The frame's steps (FrameSteps: a later step owns only the nodes it ran again): own_, or
+  // the caller's. Written through in const members for relative()'s products
+  // (EvaluatedScene::in_frame), which draws() keeps in the step's own scene: one Realizer per
+  // realize() call, on one thread, as cuts_.
+  FrameSteps& steps_;
   mutable std::vector<Refused> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
@@ -984,8 +989,27 @@ struct Realized {
   std::uint64_t switched = 0;                       // Realizer::switched_count
 };
 
+/// Impl::take_steps' FrameSteps, given back (Impl::give_steps) on any path out.
+class StepsLease {
+ public:
+  explicit StepsLease(const SceneEvaluator::Impl& e) : e_(e), steps_(e.take_steps()) {}
+  StepsLease(const StepsLease&) = delete;
+  StepsLease& operator=(const StepsLease&) = delete;
+  ~StepsLease() { e_.give_steps(std::move(steps_)); }
+  FrameSteps& operator*() const { return *steps_; }
+
+ private:
+  const SceneEvaluator::Impl& e_;
+  std::unique_ptr<FrameSteps> steps_;
+};
+
 Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
-  const Realizer realizer(e, times, reference);
+  // Declared before the Realizer, which reads it, so that it outlives it. The reference path
+  // takes none: its steps are evaluated whole, as they always were, into the Realizer's own.
+  std::optional<StepsLease> lease;
+  FrameSteps none;
+  if (!reference) lease.emplace(e);
+  const Realizer realizer(e, times, reference, lease ? **lease : none);
   FrameObjects frame;  // its borrowed slots are null once it goes: only the packed bytes leave
   realizer.run(frame);
   const S::FrameSnapshotT* const snapshot = &frame.tree();

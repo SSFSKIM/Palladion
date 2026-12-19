@@ -230,7 +230,7 @@ cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost
 
 # 1. N3's jobs are graph-check and graph-cost, and linux is a host of neither (graph-check's until the lock defines
 #    the extra; graph-cost's never, a CPU driver's cost being no GPU's).
-[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-stamp-gaps" name = "graph-cost-calibrate-filter" ' ] || fail "n3.toml's jobs"
+[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-stamp-gaps" name = "graph-cost-calibrate-filter" name = "graph-cost-preflight" ' ] || fail "n3.toml's jobs"
 for j in graph-check graph-cost; do
   hosts="$(awk -v j="name = \"$j\"" '$0==j{f=1} f&&/^hosts/{print; exit}' "$jobs")"
   [ "$hosts" = 'hosts = ["mac", "l4"]' ] || fail "$j's hosts: $hosts"
@@ -979,8 +979,10 @@ $self 800001 bash /bin/bash
       900011) printf '%s\n' "$TMPDIR/ck/build/release/bin/palladiond" --socket=/tmp/palladion-0/palladiond-ab.sock ;;
       *) echo palladiond ;;
     esac ;;
+  media-cpu) if [ "$after" = 1 ]; then echo 187.3; else echo 205.0; fi ;;
   ioreg-util)
-    if [ "$after" = 1 ]; then u="${STUB_GQ_UTIL_AFTER:-0}"; else
+    if [ "$after" = 1 ]; then u="${STUB_GQ_UTIL_AFTER:-0}";
+    elif [ -e "$TMPDIR/gq-validated" ]; then u="${STUB_GQ_UTIL_LAUNCH:-0}"; else
       i=$(($(cat "$TMPDIR/gq-util" 2>/dev/null || echo 0) + 1)); echo "$i" > "$TMPDIR/gq-util"
       set -- ${STUB_GQ_UTIL:-0 0 0 0 0}; u="${!i}"; fi
     if [ "$u" = - ]; then echo '  | "PerformanceStatistics" = {"Tiler Utilization %"=2,"Alloc system memory"=9}'; exit 0; fi
@@ -997,7 +999,7 @@ esac
 R
 chmod +x "$sgd/path/sysctl" "$sgd/path/pgrep" "$tmp/measure" "$sgd/bin" "$tmp/gq-host"
 gq=(PLD_GPU_QUIET_HOST="$tmp/gq-host" PLD_GPU_QUIET_SAMPLE_GAP=0)
-sg() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
+sg() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util "$tmp"/gq-validated; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
        MTL_DEBUG_LAYER=1 GTEST_FILTER='*' "${gq[@]}" "$@" bash "$here/run_stamp_gaps.sh" "$sgd/bin" "$sgd/out" 2>&1; }
 o="$(sg)" || fail "a quiet stamp-gaps run: $o"
 [[ "$o" == *"measure: locked"*"quiet: one-minute load 1.50"*"ran --gtest_filter=GraphCost.StampGaps novalidation=1 cost=1 require=1 mtl=unset gtest=unset"*"1 stampgaps lines"* ]] \
@@ -1021,7 +1023,19 @@ if o="$(sg STUB_SG=notmeasured)"; then fail "a validated StampGaps passed: $o"; 
 cat > "$sgd/cbin" <<'R'
 #!/usr/bin/env bash
 echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_GRAPH_COST-unset} require=${PALLADION_REQUIRE_GPU-unset} mtl=${MTL_DEBUG_LAYER-unset} gtest=${GTEST_FILTER-unset}"
+if [ -z "${PALLADION_GPU_NO_VALIDATION-}" ]; then
+  : > "$TMPDIR/gq-validated"
+  echo "calibrate-filter device class=apple_tile validation=on timestamps=yes run=test"
+  if [ "${STUB_CF-}" = badvalidation ]; then exit 1; fi
+  echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"
+  exit 0
+fi
 : > "$TMPDIR/gq-ran"
+if [ "${PLD_CALIBRATE_PREFLIGHT-}" = 1 ]; then
+  echo "calibrate-filter preflight verdict=work-spread"
+  echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"
+  exit 0
+fi
 [ "${STUB_CF-}" = notmeasured ] && echo "calibrate-filter: not a measurement (the device validates)"
 echo "calibrate-filter point shape=grow.1920x16.r1 growing=1 radius=1 width=1920 rows=16 chunks=4 pass=0 median_ps=9000"
 [ "${STUB_CF-}" = noartifact ] || printf 'palladion-calibration-artifact 2\npoint index=0\n%s\n' \
@@ -1033,13 +1047,50 @@ if [ "${STUB_CF-}" = readonly ]; then  # a complete artifact that reads (its one
 fi
 [ "${STUB_CF-}" = note ] && printf '# note a short write' >> "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
 if [ "${STUB_CF-}" = skip ]; then echo "[  SKIPPED ] GraphCost.CalibrateFilter (0 ms)"; else echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"; fi
+case "$STUB_CF" in negative|passedfail) exit 1 ;; esac
 R
-chmod +x "$sgd/cbin"
-cfr() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
+cat > "$sgd/graph-calibrate-refit" <<'R'
+#!/usr/bin/env bash
+[ "$1" = --guard-clear ] || exit 2
+if [ "$2" = --refusal-only ]; then
+  echo "stub refusal-only"
+  [ "$STUB_CF" = negative ] || exit 2
+  shift
+fi
+[ "$2" = "$(dirname "$0")/out/calibrate-filter-points.txt" ] || exit 2
+echo "stub guard-clear"
+[ "$STUB_CF" != clearfail ]
+R
+chmod +x "$sgd/cbin" "$sgd/graph-calibrate-refit"
+cfr() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util "$tmp"/gq-validated; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
         MTL_DEBUG_LAYER=1 GTEST_FILTER='*' "${gq[@]}" "$@" bash "$here/run_calibrate_filter.sh" "$sgd/cbin" "$sgd/out" 2>&1; }
 o="$(cfr)" || fail "a quiet calibrate-filter run: $o"
+[[ "$o" == *"gpu-quiet after: quiet"*"stub guard-clear"* ]] || fail "clear only after the after-read: $o"; pass
+if cfr STUB_CF=clearfail > /dev/null; then fail "failed guard-clear passed"; fi
 [[ "$o" == *"measure: locked"*"quiet: one-minute load 1.50"*"ran --gtest_filter=GraphCost.CalibrateFilter novalidation=1 cost=1 require=1 mtl=unset gtest=unset"*"artifact calibrate-filter-points.txt, 1 points, complete"*"1 calibrate-filter points"* ]] \
   || fail "a quiet calibrate-filter run: $o"; pass
+[[ "$o" == *"mediaanalysisd cpu 205.0 %"*"novalidation=unset"*"novalidation=1"*"mediaanalysisd cpu 187.3 %"* ]] ||
+  fail "high mediaanalysisd CPU is logged, validation precedes measurement: $o"; pass
+if o="$(cfr STUB_CF=badvalidation)"; then fail "failed validation passed: $o"; fi
+[[ "$o" == *"novalidation=unset"* && "$o" != *"novalidation=1"* ]] || fail "timed despite validation failure: $o"; pass
+for kind in negative passedfail; do
+  if o="$(cfr STUB_CF="$kind")"; then fail "failed job passed: $kind $o"; fi
+  [[ "$o" == *"gpu-quiet after: quiet"*"stub refusal-only"*"binary exited 1"* ]] || fail "no refusal-only: $o"
+  if [ "$kind" = negative ]; then
+    [[ "$o" == *"stub guard-clear"* ]] || fail "refusal not cleared: $o"
+  else
+    [[ "$o" != *"stub guard-clear"* ]] || fail "passing verdict on failed job cleared: $o"
+  fi
+  pass
+done
+for probe in 0 1; do
+  rc=0; o="$(cfr PLD_CALIBRATE_PREFLIGHT=$probe STUB_GQ_UTIL_LAUNCH=92)" || rc=$?
+  [[ "$rc" = 75 && "$o" == *"novalidation=unset"*"gpu-quiet before: device utilization sample 5: 92"* &&
+     "$o" != *"novalidation=1"* ]] || fail "GPU became busy during validation, probe=$probe: $rc $o"; pass
+done
+o="$(cfr PLD_CALIBRATE_PREFLIGHT=1)" || fail "preflight-only failure on verdict: $o"
+[[ "$o" == *"novalidation=unset"*"novalidation=1"*"verdict=work-spread"* && "$o" != *"calibrate-filter point "* &&
+   ! -e "$sgd/out/calibrate-filter-points.txt" ]] || fail "preflight-only: $o"; pass
 for a in noartifact incomplete; do
   if o="$(cfr STUB_CF=$a)"; then fail "a CalibrateFilter run with an artifact $a passed: $o"; fi
   [[ "$o" == *"the artifact calibrate-filter-points.txt is "*"no complete artifact"* ]] || fail "an artifact $a: $o"; pass
@@ -1103,7 +1154,7 @@ rc=0; o="$(cfr STUB_GQ_LSOF_AFTER=fail)" || rc=$?
 
 # R1 after: the measurement is void (1, never 75) and the artifact is marked refused (calibrate_io.h's version 2).
 rc=0; o="$(cfr STUB_GQ_AFTER=900011)" || rc=$?
-[[ "$rc" = 1 && "$o" == *"ran --gtest_filter"*"refused: gpu-quiet after: R1: palladiond pid 900011"* &&
+[[ "$rc" = 1 && "$o" != *"stub guard-clear"* && "$o" == *"ran --gtest_filter"*"refused: gpu-quiet after: R1: palladiond pid 900011"* &&
    "$(tail -1 "$sgd/out/calibrate-filter-points.txt")" == "refused when=after rule=R1 found=palladiond%20pid%20900011%20($(gpu_quiet_pct "$ttmp")/ck/build/release/bin/palladiond%2C%20runtime%20directory%20/tmp/palladion-0)" ]] \
   || fail "R1 after: $rc $o $(tail -1 "$sgd/out/calibrate-filter-points.txt")"; pass
 
