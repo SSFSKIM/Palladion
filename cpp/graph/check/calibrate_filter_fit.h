@@ -1,6 +1,6 @@
 // The test filter's fits (calibrate_filter.h's sweep), apart from its kernels: the sitting on the GPU and the CPU refit
 // from its artifact (calibrate_io.h; graph-calibrate-refit) both build their specs through calibrate_filter_specs, so
-// they cannot drift, and print the same lines.
+// they cannot drift. A CPU refit lacks the live preflight spread and applies the relative threshold alone.
 #pragma once
 #include <map>
 #include <optional>
@@ -50,7 +50,8 @@ void print_filter_fit(const std::string& name, const CostCalibration& c);
 std::vector<std::pair<std::string, CostCalibration>> fit_filter_points(std::span<const SweepPoint> points,
                                                                        const std::string& run_id,
                                                                        std::optional<gpu::DeviceClass> device_class,
-                                                                       bool defer_checks = false);
+                                                                       bool defer_checks = false,
+                                                                       std::uint64_t preflight_spread_ns = 0);
 
 /// The refit: every calibrate_filter_specs spec for the artifact's run and class, through refit_calibration (refused by
 /// name where it is not the recorded one, or is recorded twice), each printed as the sitting prints it; then each

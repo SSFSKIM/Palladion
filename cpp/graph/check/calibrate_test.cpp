@@ -18,6 +18,7 @@
 
 #include "../tests/support.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/graph/check/keep_awake.h"
 
 namespace palladion::graph::check {
 namespace {
@@ -882,6 +883,37 @@ std::vector<PassPoint> pass_points(const std::string& prefix, std::size_t n, std
   }
   return out;
 }
+
+// Two recorded filter pairs. Both differ by >10%; only the 2667 ns gap clears a
+// 2375 ns preflight spread. The 2374 ns gap counts only below its strict boundary.
+TEST(Calibrate, DisagreementMustAlsoExceedTheSittingsWorkSpread) {
+  const std::vector<PassPoint> points{
+      {"grow.80x2.r1", 2, RunGranularity::Node, {{0, 14'791'000}, {1, 12'417'000}}},
+      {"grow.2560x8.r1", 1, RunGranularity::Node, {{0, 15'333'000}, {1, 12'666'000}}}};
+  std::vector<AwakeSample> samples(kPreflightExecutions, {12'000, 5'000, 11'000});
+  samples.front() = {50'000, 9'000, 13'375};  // neither the hand-over nor the empty pair sets the spread
+  const auto preflight = judge_preflight(samples);
+  ASSERT_EQ(preflight.verdict, "pass");
+  ASSERT_EQ(preflight.work_spread_ns, 2'375u);
+  const auto sitting = judge_sitting(points, preflight.work_spread_ns);
+  ASSERT_EQ(sitting.disagreeing.size(), 1u);
+  EXPECT_EQ(sitting.disagreeing.front().shape, "grow.2560x8.r1");
+  EXPECT_EQ(judge_sitting(points, 2'374).disagreeing.size(), 1u);
+  EXPECT_EQ(judge_sitting(points, 2'373).disagreeing.size(), 2u);
+  EXPECT_EQ(judge_sitting(points).disagreeing.size(), 2u);  // no live preflight
+
+  // One outlier can clear the 95% awake gate, but cannot excuse a gap over 20 us.
+  samples.front().work_ns = 100'000;
+  const auto wide = judge_preflight(samples);
+  ASSERT_EQ(wide.verdict, "pass");
+  auto boundary = pass_points("cap.", 2, 2);
+  ++boundary[1].readings[0].median_ps;  // 20 us + 1 ps
+  const auto capped = judge_sitting(boundary, wide.work_spread_ns);
+  EXPECT_EQ(capped.preflight_spread_ns, 20'000u);
+  ASSERT_EQ(capped.disagreeing.size(), 1u);
+  EXPECT_EQ(capped.disagreeing.front().shape, "cap.1");
+}
+
 std::vector<PassPoint> pooled(std::vector<PassPoint> a, const std::vector<PassPoint>& b) {
   a.insert(a.end(), b.begin(), b.end());
   return a;
