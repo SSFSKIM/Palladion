@@ -1262,7 +1262,9 @@ def _refuse_two(p: _Piece, q: _Piece) -> None:
 # -- a run's interval on the core --------------------------------------------------------------
 
 def _span(compiler, clock: _Clock, a: _Pt, b: _Pt, fn):
-    """A run's interval on the core: a beat of free length anchored at `a` and `b`."""
+    """A run's interval on the core: a beat of free length anchored at `a` and `b`. Where
+    the compile has read its solve already (step 3's, before the updaters are written), its
+    solved frames are the anchors', kept as `Compiler._span` keeps a span's (`solved_frame`)."""
     from palladion.core import timing as T
 
     from .updaters import _site_of
@@ -1272,4 +1274,22 @@ def _span(compiler, clock: _Clock, a: _Pt, b: _Pt, fn):
     iv = core.beat(0, min=0, max=T.Flicks(T.INT64_MAX), weight=0, label="updater", site=site)
     core.constrain(clock.anchor(a), iv.start, lo=0, hi=0, label="updater", site=site)
     core.constrain(clock.anchor(b), iv.end, lo=0, hi=0, label="updater", site=site)
+    got = compiler.__dict__.get("_solved")
+    if got is not None:
+        frames = [_anchor_frame(compiler, clock, pt, got) for pt in (a, b)]
+        if None not in frames:
+            compiler.__dict__.setdefault("_span_frames", {})[id(iv)] = tuple(frames)
     return iv
+
+
+def _anchor_frame(compiler, clock: _Clock, pt: _Pt, got):
+    """The solved frame of `pt` in the solve `got`, None where it holds none: the edge of
+    the interval whose start or end `clock.anchor` constrains to."""
+    if pt.iv is not None:
+        iv = pt.iv
+    elif pt.item is None:
+        iv = compiler.core.timeline
+    else:
+        iv = compiler.intervals.get(id(pt.item))
+    span = None if iv is None else compiler._interval_frames(iv, got)
+    return None if span is None else span[0 if pt.which == "start" else 1]

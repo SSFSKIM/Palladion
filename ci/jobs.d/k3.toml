@@ -12,12 +12,37 @@
 # Then (K3.i) the typesetting tool's provider against the daemon's `measure` over the same
 # corpus: every answer equal, every rectangle flag the outline's region, every flagged
 # item's ink its rectangle (cpp/daemon/core/tests/py/test_tool_provider.py; about 30 s).
-# The artifacts hold counts and statuses only, never corpus text. Not on `linux`: a job
+# Then K3 2b's frozen Tex cases (rust/palladion_typeset/corpus/tex-frozen.jsonl), each as its
+# kind-4 request: one hash of its items per case in tex-frozen.tsv, which
+# `typeset-corpus-tex-identity` compares across the two hosts.
+# The artifacts hold counts, statuses and hashes only, never corpus text. Not on `linux`: a job
 # that reads a blob runs on the owner's hosts only.
 name = "typeset-corpus"
 hosts = ["mac", "l4"]
 needs = ["build"]
 blobs = "ci/blobs/k3.json"
-run = 'build/release/cargo/release/pld-typeset-corpus run "$PALLADION_GATE_BLOBS/public.jsonl" rust/palladion_typeset/corpus/malformed.jsonl "$PALLADION_ARTIFACTS" && PALLADION_TYPESET_CORPUS="$PALLADION_GATE_BLOBS/public.jsonl" PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q -p no:cacheprovider cpp/daemon/core/tests/py/test_tool_provider.py -k corpus'
+run = 'build/release/cargo/release/pld-typeset-corpus run "$PALLADION_GATE_BLOBS/public.jsonl" rust/palladion_typeset/corpus/malformed.jsonl "$PALLADION_ARTIFACTS" && PALLADION_TYPESET_CORPUS="$PALLADION_GATE_BLOBS/public.jsonl" PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q -p no:cacheprovider cpp/daemon/core/tests/py/test_tool_provider.py -k corpus && python3 rust/palladion_typeset/corpus/tex_frozen_items.py hash build/release/cargo/release/pld-typeset-corpus rust/palladion_typeset/corpus/tex-frozen.jsonl "$PALLADION_ARTIFACTS/tex-frozen.tsv"'
 groups = ["premerge"]
 timeout = 20
+
+[[job]]
+# K3 2b, "Proving the gap closes" step 3: both hosts give identical items for every frozen
+# Tex case (`typeset-corpus`'s tex-frozen.tsv, one hash a case); a case that differs is named.
+name = "typeset-corpus-tex-identity"
+hosts = ["cross"]
+consumes = [{ job = "typeset-corpus", hosts = ["mac", "l4"] }]
+run = 'python3 rust/palladion_typeset/corpus/tex_frozen_items.py compare "$PALLADION_GATE_INPUTS/typeset-corpus/mac/tex-frozen.tsv" "$PALLADION_GATE_INPUTS/typeset-corpus/l4/tex-frozen.tsv"'
+groups = ["premerge"]
+timeout = 5
+
+[[job]]
+# K3 2b, "Proving the gap closes" step 5: S14's whole translation (`scene.py --full`, its problem
+# statement a Tex paragraph) drawn at 1920 x 1080 by this host's daemon, frame 0 and the first
+# frames of call 0's fade, against the pinned Manim's PNGs of the same frames (a blob, checked by
+# hash: tests/parity/camera/s14/statement.py). The artifacts are the frames, Manim's, their
+# differences and statement.json's numbers; nothing is judged. In no group.
+name = "k3-s14-statement"
+hosts = ["mac", "l4"]
+blobs = "ci/blobs/k3-s14.json"
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target palladion palladiond > /dev/null && python3 tests/parity/camera/s14/statement.py --manim "$PALLADION_GATE_BLOBS/s14-manim-call0.tar" --out "$PALLADION_ARTIFACTS/s14-statement"'
+timeout = 30

@@ -46,14 +46,31 @@ from .vector import VectorFamily
 
 @dataclass(frozen=True)
 class TypesetRequest:
-    """What a provider measures: the node's kind, source and face."""
+    """What a provider measures: the node's kind, source and face; for a Tex paragraph
+    (kind "tex", an Equation in paragraph mode) also its environment and markers, which
+    are as much its input as its source."""
 
-    kind: str  # "math" or "text"
+    kind: str  # "math", "text" or "tex"
     source: str
     engine: str = "typst"
     font_family: str = ""
     weight: int = 400
     italic: bool = False
+    environment: str = ""          # "tex": the environment as Manim writes it
+    markers: tuple[int, ...] = ()  # "tex": sorted byte offsets of Manim's group markers
+
+
+def node_request(node, kind: str) -> TypesetRequest:
+    """The request a typeset node is measured by: `kind` ("math" for an Equation, "text" for a
+    Text) and the node's source, engine and face, and an Equation in paragraph mode as a "tex"
+    request with its environment and markers. The one reading of a node every measure makes,
+    so that the build (which reads the same fields from the package) sets what was measured."""
+    engine = "tex" if getattr(node, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
+    st = node.style
+    if kind == "math" and getattr(node, "mode", fb.EquationMode.Math) == fb.EquationMode.TexParagraph:
+        return TypesetRequest("tex", node.source, engine, st.font_family, st.weight, st.italic, node.environment,
+                              tuple(node.markers))
+    return TypesetRequest(kind, node.source, engine, st.font_family, st.weight, st.italic)
 
 
 class MeasureProvider:
@@ -244,10 +261,7 @@ class Typeset(VectorFamily, Mobject):
     _READ_SETTLED = ("_correction", "_ink")  # a read centres it at first need, and keeps its ink box
 
     def _request(self) -> TypesetRequest:
-        node = self.node
-        engine = "tex" if getattr(node, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
-        st = node.style
-        return TypesetRequest(self._KIND, node.source, engine, st.font_family, st.weight, st.italic)
+        return node_request(self.node, self._KIND)
 
     def ink_box(self) -> tuple[float, float, float, float]:
         """The ink box in the node's own coordinates, in units (the provider's em box times the em);

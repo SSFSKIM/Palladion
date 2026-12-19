@@ -16,6 +16,12 @@ build into a core `SampledCurve` of points (root I2's closure), its pieces split
 declared discontinuities. A function that reads a tracker is re-realized per frame; one
 of constants once.
 
+**Under its own play it is refused where what it reads changes.** Manim's redrawn plot
+(`always_redraw`) stands still while an animation of it plays and follows again from the
+play's end. Here a traced plot follows what it reads in every frame, so a `Create`, `FadeIn`
+or `Indicate` of it while its tracker moves is refused at build, naming the plot of numbers
+to play instead (`Compiler._refuse_following_functions`).
+
 **Near a pole the drawn path is clipped:** the engine cuts a plot's polyline to a box
 2^8 frames wide and high about the frame's centre, through the plot's world transform,
 so the box follows the camera and no pan or pull-back can show the cut. A plot whose

@@ -12,7 +12,11 @@ tools/env python3 -B -m perf.c11.parts --cut 6 --height 1080 --mib 256
 tools/env python3 -B -m perf.c11.parts --build "$NEW_GZIP_PATH"
 ```
 
-[Archive](part-keys.json.gz) from Linux x86-64 at `ff98fed29`. Each
+The default replay uses the [Noto Serif archive](part-keys.json.gz).
+The [new input record](screen30/noto/README.md) distinguishes changes
+to keys from changes to the work counts. The figures below and all
+producer-conditioned runs use the [original archive](part-keys-ff98fed29.json.gz)
+from Linux x86-64 at `ff98fed29`. Each
 label identifies one key within that shot, shared across the original
 and revision. The archive also keeps SHA-256s of the two ordered key
 streams and the edit input. Compare decompressed JSON, not gzip headers.

@@ -1299,8 +1299,10 @@ def test_a_succession_two_levels_into_a_lagged_group_names_the_clock() -> None:
 # Runs in docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/: gap_edges.out, writers_partition.out
 # ("wp"), builders_order.out, changespeed_short.out, f1_items_path.out.
 
-_COWRITE = re.escape(f": under {CLOCK} this build does not draw an object two animations of one play write on "
-                     "one frame.")
+_COWRITE = (re.escape(f": under {CLOCK} this build does not draw an object two animations of one play write on "
+                      "one frame.") + r"(?: (?:Manim shows|FadeIn copies).*?)?" +
+            re.escape(" To show both animations, put them in separate plays, one after the other in a root "
+                      "Sequential. This changes the frames."))
 
 
 def _cowrite(a: str, b: str, node: str, why: str = "", rel: str = "", other: str = "") -> str:

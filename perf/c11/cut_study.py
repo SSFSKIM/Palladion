@@ -36,10 +36,9 @@ def account(before, after, admissions, *, cut, layout, price, startup, reset):
 
 
 def panel(cut, layout, price, startup, reset):
-    routes = parts._decisions(PRODUCER)
-    shots = {name: account(a, b, admissions=routes[name], cut=cut, layout=layout,
+    shots = {name: account(a, b, admissions=routes, cut=cut, layout=layout,
                            price=price, startup=startup, reset=reset)
-             for name, (a, b) in parts.inputs().items()}
+             for name, (a, b, routes) in parts.producer_inputs(PRODUCER).items()}
     totals = {}
     for field in next(iter(shots.values())):
         combine = max if field.endswith("_buffer") else sum

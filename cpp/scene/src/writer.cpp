@@ -236,7 +236,6 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   for (const auto& s : d->overlay) steps.push_back(s->hash);
   d->digest = sections_digest(d->view->hash, d->scene3->hash, steps);
   if (pin) d->pins.push_back(std::move(pin));
-  if (ctx_.resident_pin) d->pins.push_back(ctx_.resident_pin);
   return d;
 }
 
@@ -1332,7 +1331,6 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   }
   std::vector<const Draw2*> list;
   std::vector<std::shared_ptr<const void>> blocks;
-  bool resident = false;
   bool in_view = false;  // a draw of the list is in view: the step carries a header (header_of)
   // The list's pieces in order (Kept::pieces), and where records were written again.
   std::vector<Piece> pieces;
@@ -1522,7 +1520,6 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     finite_ = finite_ && r.finite;
     piece(Kept::kRunPiece | run, d0, d1 - d0);
     list.insert(list.end(), r.draws.begin() + d0, r.draws.begin() + d1);
-    resident = true;
     ++counts.presence_reads;
     in_view = in_view || r.view_ends[to - 1] > (from ? r.view_ends[from - 1] : 0);
     if (ctx_.check)
@@ -1551,7 +1548,6 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       if (ctx_.check) walked.push_back(i);
       ++counts.run_nodes_appended;
     }
-    resident = true;
     ++counts.presence_reads;
   };
   // Nodes [from, to) of run `run`, each place this step does not draw as its plain form says drawn
@@ -1730,7 +1726,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       std::abort();
     }
   }
-  if (resident) blocks.insert(blocks.begin(), ctx_.resident_pin);
+  // A resident record the list points into lives in the frame's generation, which the description's
+  // one pin holds (detail::ResidentHold): the step takes no reference of its own to it.
   const auto t1 = std::chrono::steady_clock::now();
   // L2 over the list's leaves of four (form A, D18). Hashed again: the groups over the stretch
   // between the common prefix and suffix of this list's pieces and the previous instant's (or from
@@ -1852,7 +1849,6 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
   }
   std::vector<const Draw2*> list;
   std::vector<std::shared_ptr<const void>> blocks;
-  bool resident = false;
   bool in_view = false;  // a draw of the list is in view: the step carries a header (header_of)
   // The list's pieces in order (Kept::pieces), and where records were written again.
   std::vector<Piece> pieces;
@@ -1932,7 +1928,6 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
     finite_ = finite_ && r.finite;
     piece(Kept::kRunPiece | run, d0, d1 - d0);
     list.insert(list.end(), r.draws.begin() + d0, r.draws.begin() + d1);
-    resident = true;
     ++counts.presence_reads;
     in_view = in_view || r.view_ends[to - 1] > (from ? r.view_ends[from - 1] : 0);
     if (ctx_.check)
@@ -2057,7 +2052,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
       std::abort();
     }
   }
-  if (resident) blocks.insert(blocks.begin(), ctx_.resident_pin);
+  // A resident record the list points into lives in the frame's generation, which the description's
+  // one pin holds (detail::ResidentHold): the step takes no reference of its own to it.
   const auto t1 = std::chrono::steady_clock::now();
   // L2 over the list's leaves of four (form A, D18). Hashed again: the groups over the stretch
   // between the common prefix and suffix of this list's pieces and the previous instant's (or from
@@ -2199,7 +2195,9 @@ void Writer::overlay_at(std::size_t k) {
     const ResidentOverlay& r = resident_overlay();
     for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);
     finite_ = finite_ && r.finite;
-    std::shared_ptr<const OverlayStep> list(ctx_.resident_pin, &r.step);
+    // A view of the generation's step, owning nothing (no count to write): the description's pin
+    // holds the generation.
+    std::shared_ptr<const OverlayStep> list(std::shared_ptr<const OverlayStep>(), &r.step);
     if (k == 0) {
       ++ctx_.counts->presence_reads;
       overlay_held_ = !header_of(0, r.in_view);

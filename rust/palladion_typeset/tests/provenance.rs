@@ -238,8 +238,17 @@ fn a_selection_by_range_finds_the_words_and_characters_of_a_run() {
 
 #[test]
 fn the_pieces_a_command_adds_carry_the_commands_range() {
-    // \pmod{n} adds a quad, parentheses and `mod`; \not= adds a stroke; \boxed a frame
-    for (tex, cmd, extra) in [(r"a \pmod{n}", r"\pmod{n}", 5), (r"a \not= b", r"\not=", 1), (r"\boxed{x} + \boxed{y}", r"\boxed{x}", 1)] {
+    // \pmod{n} adds a quad, parentheses and `mod`; \neq the slash and the equals sign it
+    // is made of, \notin its slash and \in; \not is its slash; \boxed adds a frame;
+    // \xcancel its two strokes
+    for (tex, cmd, extra) in [
+        (r"a \pmod{n}", r"\pmod{n}", 5),
+        (r"a \neq b", r"\neq", 2),
+        (r"a \notin b", r"\notin", 2),
+        (r"a \not= b", r"\not", 1),
+        (r"\boxed{x} + \boxed{y}", r"\boxed{x}", 1),
+        (r"\xcancel{x}", r"\xcancel{x}", 2),
+    ] {
         let c = math(tex);
         let range = nth(tex, cmd, 0);
         let pieces: Vec<_> = c.items.iter().filter(|i| i.source == range).collect();
