@@ -416,33 +416,126 @@ fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "panic".to_string())
 }
 
-/// Typeset a batch. Requests run in parallel; the results, and the outline table they
-/// share, depend only on the requests (not on scheduling).
-pub fn typeset_batch(requests: &[Request]) -> Batch {
-    phases::timed(phases::Phase::Batch, || batch(requests))
+/// How a batch's requests are mapped. The results depend only on the requests, so the two
+/// differ in speed alone (`tests/schedule.rs` compares them over the corpora).
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Schedule {
+    /// In parallel on the typesetting pool (`pld-typeset-*` threads, `STACK_BYTES` each).
+    Pooled,
+    /// One after another on one thread made for the batch and joined before the call
+    /// returns (`sequential`), one batch at a time in the process (`Serial`); no thread is
+    /// shared with another batch.
+    Sequential,
 }
 
-fn batch(requests: &[Request]) -> Batch {
+/// The schedule `typeset_batch` uses: the pool, except in a build with the `sequential`
+/// feature, which only the thread-sanitize preset turns on. The crate is not built with
+/// ThreadSanitizer, so it cannot see the pool hand a request's memory back to the caller
+/// (rayon's latches are atomics and futexes in code it does not instrument). Every
+/// allocation a pool thread made and the caller later touched or freed would read as a
+/// race. It does see a thread's start and join (pthread_create and pthread_join), the only
+/// hand-offs the sequential schedule makes.
+pub const SCHEDULE: Schedule = if cfg!(feature = "sequential") { Schedule::Sequential } else { Schedule::Pooled };
+
+/// Typeset a batch. Requests run in parallel (`SCHEDULE`); the results, and the outline
+/// table they share, depend only on the requests (not on scheduling).
+pub fn typeset_batch(requests: &[Request]) -> Batch {
+    typeset_batch_on(requests, SCHEDULE)
+}
+
+/// `typeset_batch` with the schedule named, for the test that compares the two.
+#[doc(hidden)]
+pub fn typeset_batch_on(requests: &[Request], schedule: Schedule) -> Batch {
+    let _one_at_a_time = Serial::lock_for(schedule);
+    typeset_unserialized(requests, schedule)
+}
+
+/// `typeset_batch_on` for a caller that holds `Serial` itself (`ffi`).
+pub(crate) fn typeset_unserialized(requests: &[Request], schedule: Schedule) -> Batch {
+    phases::timed(phases::Phase::Batch, || batch(requests, schedule))
+}
+
+/// The sequential schedule's process-wide lock: a batch, and its caller's use of the results
+/// it shares with the caches (`ffi` holds it until the batch is dropped), runs while no other
+/// does. Two batches at once share the glyph cache (`outline::glyph`) and comemo's memo, so
+/// one batch's thread grows or frees what another's made; the crate's own locks are futexes
+/// ThreadSanitizer does not see, and that would read as a race. A pthread mutex it does see.
+pub(crate) struct Serial(());
+
+struct SerialMutex(std::cell::UnsafeCell<libc::pthread_mutex_t>);
+// SAFETY: the mutex is only ever used through pthread_mutex_lock and pthread_mutex_unlock.
+unsafe impl Sync for SerialMutex {}
+static SERIAL: SerialMutex = SerialMutex(std::cell::UnsafeCell::new(libc::PTHREAD_MUTEX_INITIALIZER));
+
+impl Serial {
+    /// The lock under the sequential schedule; nothing under the pooled one.
+    pub(crate) fn lock_for(schedule: Schedule) -> Option<Serial> {
+        (schedule == Schedule::Sequential).then(|| {
+            // SAFETY: a statically initialized mutex, unlocked by this guard's drop on this thread.
+            let r = unsafe { libc::pthread_mutex_lock(SERIAL.0.get()) };
+            assert_eq!(r, 0, "pthread_mutex_lock");
+            Serial(())
+        })
+    }
+}
+
+impl Drop for Serial {
+    fn drop(&mut self) {
+        // SAFETY: this thread holds the mutex (lock_for).
+        unsafe { libc::pthread_mutex_unlock(SERIAL.0.get()) };
+    }
+}
+
+fn batch(requests: &[Request], schedule: Schedule) -> Batch {
     // rule 18 places scripts by TeX's boxes of the Computer Modern characters drawn, and
     // rule 14 kerns adjacent characters of one font
     typst_layout::TEX_GLYPH_BOX.get_or_init(|| cm::tex_box);
     typst_layout::TEX_LIG_KERN.get_or_init(|| cm::tex_pair);
     // rules 9 to 12 place overlines, underlines, radicals and accents by TeX's characters
     typst_layout::TEX_GLYPH_CHAR.get_or_init(|| cm::tex_char);
-    let partials: Vec<Result<Partial, TsError>> = pool().install(|| {
-        requests
-            .par_iter()
-            .map(|r| {
-                catch_unwind(AssertUnwindSafe(|| run_one(r))).unwrap_or_else(|p| {
-                    Err(TsError::new(ErrorKind::Internal, format!("panic: {}", panic_message(p))))
-                })
-            })
-            .collect()
-    });
+    let one = |r: &Request| {
+        catch_unwind(AssertUnwindSafe(|| run_one(r)))
+            .unwrap_or_else(|p| Err(TsError::new(ErrorKind::Internal, format!("panic: {}", panic_message(p)))))
+    };
+    let partials: Vec<Result<Partial, TsError>> = match schedule {
+        Schedule::Pooled => pool().install(|| requests.par_iter().map(one).collect()),
+        Schedule::Sequential => sequential(requests, one),
+    };
     // Keep memoized layout from recent batches only, so a long-lived daemon's memory
     // stays bounded.
     phases::timed(phases::Phase::Evict, || comemo::evict(10));
     assemble(partials)
+}
+
+/// The sequential schedule. The batch runs on a thread of its own, which has the pool's
+/// stack (a caller's thread may have far less, and the recursion is deep) and is joined
+/// before this returns. Typst lays out a document's pages with rayon (`Engine::parallelize`),
+/// which outside a pool would start rayon's global pool and could hand it work; so the
+/// thread first makes itself the only worker of a pool of one, which spawns nothing and
+/// runs that nested work in place. Rayon never releases a thread it takes over, so each
+/// batch leaks that worker's record (a few kilobytes): acceptable in the one build that
+/// uses this schedule.
+fn sequential<F>(requests: &[Request], one: F) -> Vec<Result<Partial, TsError>>
+where
+    F: Fn(&Request) -> Result<Partial, TsError> + Sync,
+{
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .name("pld-typeset-sequential".into())
+            .stack_size(STACK_BYTES)
+            .spawn_scoped(s, || {
+                let here = rayon::ThreadPoolBuilder::new()
+                    .num_threads(1)
+                    .use_current_thread()
+                    .build()
+                    .expect("a pool of the current thread");
+                here.install(|| requests.iter().map(&one).collect())
+            })
+            .expect("typesetting thread")
+            .join()
+            .unwrap_or_else(|p| std::panic::resume_unwind(p))
+    })
 }
 
 /// Build the batch's outline table in request order and remap item indices into it.
