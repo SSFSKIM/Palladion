@@ -1,6 +1,7 @@
 // The complex row's fragment bounds (cost.h: kComplexBoundBlends, kComplexBoundCuts and kComplexDepthThreadBoundCuts),
 // exact on the sweep's patterns: on the trace device, the node's own sizes for crossing_full and stripes, translucent
-// and opaque, at n 4, 16 and 48 (the sweep's one-chunk depth frames, 512 x 32, every tile complex) against an
+// and opaque, and crossing_sparse (one complex 4x4 sub-tile a wide tile), at n 4, 16 and 48 (512 x 32, every wide
+// tile complex) against an
 // independent per-pixel model of the kernel's fragments (tier0_resolve_common.slang's Fragments, as tier0's resolve.cpp
 // mirrors it), which also gives the exact blends and merges; against the CPU mirror's overflow count; and against each
 // pattern's closed form. Then each rule of the bound on a hand-built tile.
@@ -170,7 +171,7 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
   const auto depth_only_reg = registry(depth_only);
   PlanContext apple;
   apple.device_class = gpu::DeviceClass::AppleTile;
-  for (const char* kind : {"crossing_full", "stripes", "crossing_full_opaque", "stripes_opaque"})
+  for (const char* kind : {"crossing_full", "stripes", "crossing_full_opaque", "stripes_opaque", "crossing_sparse"})
     for (const std::uint32_t n : {4u, 16u, 48u}) {
       SCOPED_TRACE(std::string(kind) + " n" + std::to_string(n));
       const auto d = pattern(kind, n, 512, 32);
@@ -219,7 +220,9 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
       ASSERT_TRUE(strips.simple.empty()) << "every tile of the pattern is complex";
       ASSERT_EQ(strips.complex.size(), groups);
       const Model m = model(strips);
-      EXPECT_EQ(m.frag_px, px) << "every pixel is in a 4x4-complex sub-tile";
+      const std::string k = kind;
+      const bool sparse = k == "crossing_sparse";  // one complex 4 x 4 sub-tile a wide tile
+      EXPECT_EQ(m.frag_px, sparse ? 16 * groups : px) << "the pixels of the 4x4-complex sub-tiles";
       // The node's counts are the model's, and a uniform frame's heaviest group is its 64th.
       EXPECT_EQ(blends->total, m.bound_blends);
       EXPECT_EQ(cuts->total, m.bound_cuts);
@@ -239,8 +242,13 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
       EXPECT_GE(m.bound_cuts * tier0::kFragments, m.merges);
       EXPECT_GE(m.bound_cuts, m.cuts) << "every application that splits or merges is a bound cut";
       EXPECT_GE(m.thread_bound_cuts, m.thread_cuts) << "and at the deepest pixel";
-      const std::string k = kind;
-      if (k.ends_with("_opaque")) {
+      if (sparse) {
+        // Two squares half a pixel apart, alternating: where one square's edge halves a pixel the other covers it whole
+        // or not at all, so a pixel sees one partial mask, cut once and then seen; nothing merges.
+        EXPECT_EQ(m.thread_bound_cuts, 1u);
+        EXPECT_LE(m.bound_cuts, 2 * m.frag_px);
+        EXPECT_EQ(m.merges, 0u);
+      } else if (k.ends_with("_opaque")) {
         // Every application is an opaque partial mask: KF blends and a cut each. Stripes' one colour reuses its
         // fragment (no merge); crossing's merges are the mirror's, whatever their count.
         EXPECT_EQ(m.bound_blends, tier0::kFragments * n * px);

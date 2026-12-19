@@ -244,6 +244,12 @@ inline std::vector<CalPoint> calibration_plan() {
       // reuse, a free one or a merge): KF blends and a cut every application, one colour reused or sixteen merging.
       {"crossing_full_opaque", 8, 64, 64, 8, k3},
       {"stripes_opaque", 8, 64, 256, 16, k3},
+      // The complex group term apart from the bound's cuts (every full-tile pattern grows its cuts with its groups, so
+      // the group term read collinear with them, uncentred VIF 13.5): one complex 4 x 4 sub-tile a wide tile, a
+      // sixteenth of crossing_full's complex pixels, at three group counts and two depths (VIF 2.6 with them).
+      {"crossing_sparse", 2, 64, 256, 16, k3},
+      {"crossing_sparse", 2, 64, 4096, 64, big},
+      {"crossing_sparse", 8, 64, 1024, 32, k3},
       // The complex list's groups against its words: shallow complex groups (crossing at n 2, few words a group), at
       // both widths; and its depth commands against its depth words (stripes under translucent fills).
       {"crossing_full", 2, 64, 1024, 32, k3},
