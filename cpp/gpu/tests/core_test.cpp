@@ -7000,6 +7000,25 @@ TEST(Room, ASingleWaitingFrameIsNeverAStall) {
     B.frame->release();
 }
 
+// A lineage's shape is the request's exact bytes (the medium read of c33a3227d, finding 3): 256 and 255 bytes are one
+// charge (both align to 256) but two requests. A 256-byte range refused by a gated entry hands back its lineage; the
+// same request presenting it, with nothing moved and nothing else able to come back, gets its standing refusal (Never),
+// while a 255-byte request presenting it is an arrival: a gated entry, which the device refuses with a wait.
+TEST(Room, ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives) {
+    Fixture f;
+    f.t->capMemory(f.t->liveBytes());
+    auto r = f.d().allocate(f.d().residentBudget(), 256, "r");  // gates the device (entered in Normal: no lineage)
+    ASSERT_TRUE(r->refused().waits()) << r->refusal();
+    r = f.d().allocate(f.d().residentBudget(), 256, "r");  // a gated entry, refused: its lineage
+    ASSERT_TRUE(r->refused().waits() && r->refused().lineage()) << r->refusal();
+    const Lineage l = r->refused().lineage();
+    auto same = f.d().allocate(f.d().residentBudget(), 256, "same", l);
+    EXPECT_TRUE(same->refused().never()) << "the same request presenting its lineage was not held back: " << same->refusal();
+    auto other = f.d().allocate(f.d().residentBudget(), 255, "other", l);
+    EXPECT_TRUE(other->refused().waits())
+        << "255 bytes presenting 256 bytes' lineage got that lineage's standing refusal: " << other->refusal();
+}
+
 // The lineage value (gpu.h, Lineage): under pressure, a retry presenting its refusal's value with nothing the gate
 // reads moved makes no entry (the standing refusal: no make, though the device would now take it: an external lift is
 // no event); the same call without it, or with another shape's or root's value, is an arrival and makes.

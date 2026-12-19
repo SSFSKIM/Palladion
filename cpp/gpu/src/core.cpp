@@ -3709,7 +3709,7 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
     MakerEntry entry;
     DeviceImpl::AtCommit at;
     DeviceImpl::LineageScope lineage(retryOf, DeviceImpl::shapeMix(DeviceImpl::shapeMix(
-                                                  DeviceImpl::shapeMix(9, reinterpret_cast<uintptr_t>(this)), i), alignUp(bytes)));
+                                                  DeviceImpl::shapeMix(9, reinterpret_cast<uintptr_t>(this)), i), bytes));
     lineage.at(budget_);
     {
         DeviceLock l(dev_->m_);
@@ -6965,7 +6965,7 @@ struct DeviceImpl::CreationGuard {
 std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label,
                                                     Lineage retryOf) {
     const uint64_t size = alignUp(bytes);
-    LineageScope lineage(retryOf, shapeMix(4, size));
+    LineageScope lineage(retryOf, shapeMix(4, bytes));  // the request's exact bytes (gpu.h, Lineage), not its charge
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     CreationGuard guard{this, nullptr, size, {}};
@@ -7109,7 +7109,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
 std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& range, Lineage retryOf) {
     RoleScope role_(Role::Committing);
     auto r = std::static_pointer_cast<RangeImpl>(range);
-    LineageScope lineage(retryOf, shapeMix(6, r ? charges::staging(r->bytes_) : 0));
+    LineageScope lineage(retryOf, shapeMix(6, r ? r->bytes_ : 0));  // the range's exact bytes, not the staging charge
     lineage.at(resident_.get());
     auto s = std::make_unique<StagedImpl>(this, r);
     uint64_t size = 0, charge = 0;

@@ -443,9 +443,11 @@ private:
 // independent equal one, and keeps no record of either. It carries the marks the gate's decision read at the request's
 // last gated entry (the device's non-speculative return generation, and its root's credits: a credit anywhere on the
 // chain it is charged along), the device and the root, and a digest of the request's shape (the operation, its parts'
-// kinds and exact bytes or descriptions, the loan policy). Empty unless a gated entry was made. A call presenting none,
-// or one whose device, root or shape does not match the call, is an arrival, not an error. A frame keeps its own lineage
-// (its placements: record, Frame::stream) in the layer, with no argument.
+// kinds and exact requested bytes or descriptions, the loan policy). The bytes are as asked, not as charged: two
+// requests whose aligned charges are equal are different shapes, and a staged copy's are its range's. Empty unless a
+// gated entry was made. A call presenting none, or one whose device, root or shape does not match the call, is an
+// arrival, not an error. A frame keeps its own lineage (its placements: record, Frame::stream) in the layer, with no
+// argument.
 class Lineage {
 public:
     Lineage() = default;
