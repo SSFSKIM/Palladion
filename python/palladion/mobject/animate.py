@@ -48,12 +48,15 @@ from __future__ import annotations
 import copy
 import itertools
 import numbers
+from dataclasses import dataclass
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
+from palladion.core.nodes import ReadTarget
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.ir.schema_fb import PropertyId
 from palladion.theme import constants as C
 from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
@@ -749,6 +752,20 @@ def _membership(real, name: str, via: str = ".animate") -> Exception:
 
 
 # -- views --------------------------------------------------------------------------------------
+@dataclass(frozen=True, eq=False)
+class RoleBox(ReadTarget):
+    """A handle's live box, distinct from a raw read of its authored node.
+
+    Until Transform publishes a result this reads as an ordinary box.
+    The role participates in expression interning, never in the package.
+    """
+
+    role: object = None
+
+    def _key(self):
+        return (*super()._key(), id(self.role))
+
+
 class _Views:
     """The views of one `.animate` chain (reads captured when it starts, edits recorded)
     or of `mob.live` (reads of the engine's state at each instant, no edits): one view
@@ -1061,10 +1078,14 @@ class _View:
         if self._turned:
             return self._turned_box(which, ops)
         c = self._vs.captured
-        # Read the actual result. An endpoint can move independently
-        # after the morph, and a later item may have moved the result.
-        lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
-        hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
+
+        def edge(d):
+            if c:
+                return Lin.of(node.read_box(which, d, captured=True))
+            return Lin.of(X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False, role=self._real)))
+
+        lo = [edge(d) for d in range(3)]
+        hi = [edge(d + 3) for d in range(3)]
         for op in ops:
             if op[0] == "ends":
                 raise _after_ends(self._real)

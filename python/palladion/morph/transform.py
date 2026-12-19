@@ -27,6 +27,7 @@ of `morphing.py`, one per pair of Manim's family alignment (`family.py`):
 
 from __future__ import annotations
 
+from palladion.core import Glyph
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
 
@@ -113,9 +114,19 @@ class Transform(Morphing):
         self._target = compiler.lens.at(self, self.target_mobject)
         super()._prepare()
         compiler.core.enroll(self._stand().node)
+        if self._group is not None:
+            # Result members move through this shell's placement, not
+            # through the original owner (which now draws nothing).
+            from palladion.mobject.membership import register_owner
+            register_owner(self._group)
         super()._plan(compiler)
-        records = [ResultRecord(self, i, node, Result(self, i, node))
-                   for i, node in enumerate(self._nodes)]
+        # A glyph outline is defined only by its typeset owner. The morph
+        # reads it there and fades the extra pair via node opacity. When
+        # the target is reached, the alignment copy is no longer a member.
+        records = []
+        for i, pair in enumerate(self._ready()):
+            retire = pair.target.faded and self._progress(1., i, len(self._nodes)) == 1.
+            records.append(ResultRecord(self, i, pair.node, Result(self, i, pair.node), retire))
         compiler.lens.give(self, self._aligned, records)
 
     def _families(self):
@@ -125,7 +136,7 @@ class Transform(Morphing):
         self._refuse_inner(source)
         self._refuse_followers(source)
         self._aligned = source
-        return [(s, End(_FadedCopy(t.handle, self)) if t.faded else t)
+        return [(s, End(_FadedCopy(t.handle, self)) if t.faded and not isinstance(t.handle.node, Glyph) else t)
                 for s, t in align(source, target, what)]
 
     def _end_node(self, end: End):

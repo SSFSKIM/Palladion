@@ -170,6 +170,8 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
             from .view import emit
 
             emit(scene, compiler)
+            if "lens" in compiler.__dict__ and not compiler._manim_clock():
+                compiler.lens.bind_live_boxes()
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read

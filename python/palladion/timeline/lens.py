@@ -1,8 +1,9 @@
 """What an authored handle stands for when a timeline item begins (AD15).
 
-There are two independent clocks. An owner's member list changes at play
-clean-up (Owners); a Transform changes the meaning of its members at finish
-(Compiler.before). Keep both keyed by identity, not by drawable node: an
+A replacement edits an owner's list; a persistent transform publishes
+a drawing for an existing role. Later actions take the held result;
+a live box follows the active drawing from the start of the transform.
+Keep both keyed by identity, not by drawable node: an
 empty collection can acquire drawables, and an object can be in two lists
 when only one list is edited. Nothing here changes an authored handle.
 """
@@ -22,6 +23,7 @@ class ResultRecord:
     index: int
     node: object
     handle: Mobject | None = None
+    retire: bool = False
 
 
 @dataclass(frozen=True, eq=False)
@@ -46,6 +48,7 @@ class _Version:
     children: tuple
     edits: int
     result: ResultRecord | None
+    transient: tuple = ()
 
 
 class _Drawable(Mobject):
@@ -152,7 +155,13 @@ class Lens:
                 count += 1
             if not copied:
                 versions[id(original)] = None  # reserve before visiting a pushed child
-            children = tuple(build(k, copied) for k in branch.kids)
+            # Keep retiring alignment pairs for live reads during the
+            # transition, not for the next action on the held family.
+            parts = [build(k, copied) for k in branch.kids]
+            children = tuple(child for child, _ in parts if child is not None)
+            transient = tuple(node for _, extra in parts for node in extra)
+            if record is not None and record.retire:
+                transient += (record.node,)
             if record is None:
                 view = _group(old, children)
             else:
@@ -162,12 +171,13 @@ class Lens:
             origins[id(view)] = (view, origin)
             held = self.compiler.owners.held(transform, origin)
             edits = len(held.edges) if held is not None else 0
-            versions[id(origin)] = _Version(transform, view, children, edits, record)
+            versions[id(origin)] = _Version(transform, view, children, edits, record, transient)
             if not copied:
                 before = members_now(old)
                 if len(children) != len(before):
                     strict.extend(self._origin(k) for k in before)
-            return view
+            gone = transient and not children and (record is None or record.retire)
+            return (None if gone else view), transient
 
         build(tree)
         if count != len(records):
@@ -295,9 +305,69 @@ class Lens:
                     setattr(item, k, views[id(v)])
             item._prepare()
 
+    def bind_live_boxes(self):
+        """Lower live roles after camera framing, inside the compile transaction.
+
+        One selector per referenced transform chooses its results from the
+        start of the morph onwards. Progress can run backwards or return to
+        zero, and visibility can change independently; neither identifies
+        which version the handle addresses. The selection uses the morph's
+        own interval, so there is no second schedule or per-frame recording.
+        """
+        if not self._versions:
+            return
+        from functools import reduce
+
+        from palladion import expr as X
+        from palladion.core import Tracker
+        from palladion.mobject.animate import RoleBox
+
+        from .view import _replace_reads
+
+        core = self.compiler.core
+        starts = {}
+
+        def leaf(e):
+            if e.op != X.Op.Read or not isinstance(e.owner, RoleBox):
+                return None
+            r = e.owner
+            versions = self._versions.get(id(r.role))
+            if not versions:
+                return None
+            which = r.channel.removesuffix("_box")
+
+            def edge(node):
+                return node.read_box(which, r.component, frame=r.frame)
+
+            result = edge(r.node)
+            for version in versions:
+                nodes = version.view.family_nodes()
+                if not nodes:
+                    raise NotImplementedError(f"TRANSFORM_LIVE: {_site(version.play)} has no displayed box")
+                play = version.play
+                if id(play) not in starts:
+                    flag = Tracker(type_name="TransformStart")
+                    flag.site = play.site
+                    flag.value = (0., 0.)
+                    flag.tween("value", start=(1., 0.), to=(1., 1.), during=nodes[0].during, site=play.site)
+                    starts[id(play)] = flag
+                combine = X.minimum if r.component < 3 else X.maximum
+                current = reduce(combine, map(edge, nodes))
+                flag = starts[id(play)]
+                if version.transient:
+                    moving = reduce(combine, map(edge, version.transient), current)
+                    current = X.where(flag.read("value", 1) < 1., moving, current)
+                result = X.where(flag.read("value") > 0, current, result)
+            return result
+
+        _replace_reads(core.root, leaf)
+        if starts:
+            parent = core.view_group if core.view_group is not None else core.root
+            parent.add(*starts.values())
+
     def check_live(self):
-        """An uncaptured reference to an original node has no item-time
-        operand to rebind. Do not let it silently read the hidden source."""
+        """Do not silently use the hidden source for channels that have no
+        live role projection. Native box reads are resolved after framing."""
         from palladion.ir.schema_fb import PropertyId
 
         from .owners import _desc
@@ -344,6 +414,8 @@ class Lens:
                                 continue  # list edits do not change the owner's own paint
                             if not before(item, edge.item):
                                 candidates[id(node), id(edge)] = (node, edge, paint)
+                if not compiler._manim_clock() and not read.captured and read.channel in ("anchor_box", "points_box"):
+                    continue  # role boxes are rebound after framing; raw boxes keep their authored node
                 for play in self._live_sources.get(id(read.node), ()):
                     if item is not None and (item is play or compiler.before(item, play)):
                         continue
