@@ -127,9 +127,7 @@ def capture(folder, rows, out):
                                       env=private, capture_output=True, text=True)
             finally:
                 try:
-                    if any(rt.glob("palladiond-*.sock")):
-                        subprocess.run([cli, "daemon", "stop", "--wait", "30"], env=private,
-                                       capture_output=True, check=True, timeout=60)
+                    executor.stop_private(cli, private)
                 finally:
                     logs = [p.read_text(errors="replace") for p in rt.glob("palladiond-*.sock.log")]
                     text = "\n".join(logs + ([proc.stderr] if proc else []))

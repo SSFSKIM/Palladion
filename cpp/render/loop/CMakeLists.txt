@@ -37,28 +37,38 @@ set(_pld_loop_model_shards 17)
 # Mutant.WinnerWaitsOnParked (67 s) and, with the sanitize build skipping mutants, NamedCase.RingCancelRevokeBounded
 # (399 s under ASan; the next are NamedCase.CrossInstanceReader 257 s and NamedCase.CancelThenStale 199 s). 17 shards
 # reach both floors. Measured at that count (cc0fa5a50): release 364 s over the shards, the slowest 78 s; ASan 2671 s,
-# the slowest 412 s (shard 8: RingCancelRevokeBounded and its deal). Each shard's COST is its measured seconds, so ctest
-# starts the long ones first (a fresh build has no cost data, and by test number the longest started last: 552 s of
-# ASan wall). A test added ahead of these deals them again: remeasure when the slowest shard moves off its floor (the
-# cover check holds whatever the deal; a stale COST costs only order). The caps leave about ten times the slowest
-# release shard and three times the slowest ASan one for gate load.
+# the slowest 412 s (shard 8: RingCancelRevokeBounded and its deal). Each shard's COST is its weight in ci/shards.toml
+# for this build's preset, so ctest starts the long ones first even with no cost data (on a fresh build, by test
+# number, the longest started last: 552 s of ASan wall), in the order a hosted slice's seeded cost data gives every
+# other test (tools/lib/shard.py): ctest prefers a COST property to that file, so the two must agree. A test added
+# ahead of these deals them again: remeasure when the slowest shard moves off its floor (the cover check holds
+# whatever the deal; a stale COST costs only order). The caps leave about ten times the slowest release shard and three
+# times the slowest ASan one for gate load.
 if(PALLADION_SANITIZE)
   set(_pld_loop_shard_timeout 1200)
-  set(_pld_loop_shard_costs 131 5 5 207 120 217 156 9 412 11 89 328 173 312 111 14 380)
+  set(_pld_loop_weights "ctest.sanitize")
 else()
   set(_pld_loop_shard_timeout 800)
-  set(_pld_loop_shard_costs 15 1 1 22 14 23 17 1 44 78 8 37 19 36 12 2 41)
+  set(_pld_loop_weights "ctest.release")
 endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/ci/shards.toml")
+file(STRINGS "${CMAKE_SOURCE_DIR}/ci/shards.toml" _pld_loop_weight_lines)
+set(_pld_loop_in_weights FALSE)
+foreach(_pld_loop_line IN LISTS _pld_loop_weight_lines)
+  if(_pld_loop_line MATCHES "^\\[(.*)\\]")
+    string(COMPARE EQUAL "${CMAKE_MATCH_1}" "${_pld_loop_weights}" _pld_loop_in_weights)
+  elseif(_pld_loop_in_weights AND _pld_loop_line MATCHES "^pld_loop_model_test_shard_([0-9]+) = ([0-9.]+)$")
+    set(_pld_loop_cost_${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
+  endif()
+endforeach()
 math(EXPR _pld_loop_last_shard "${_pld_loop_model_shards} - 1")
 foreach(i RANGE ${_pld_loop_last_shard})
   add_test(NAME pld_loop_model_test_shard_${i} COMMAND pld_loop_model_test --gtest_filter=*)
   set_tests_properties(pld_loop_model_test_shard_${i} PROPERTIES
     ENVIRONMENT "GTEST_TOTAL_SHARDS=${_pld_loop_model_shards};GTEST_SHARD_INDEX=${i}"
     TIMEOUT ${_pld_loop_shard_timeout})
-  list(LENGTH _pld_loop_shard_costs _pld_loop_costs)
-  if(i LESS _pld_loop_costs)
-    list(GET _pld_loop_shard_costs ${i} _pld_loop_cost)
-    set_tests_properties(pld_loop_model_test_shard_${i} PROPERTIES COST ${_pld_loop_cost})
+  if(DEFINED _pld_loop_cost_${i})
+    set_tests_properties(pld_loop_model_test_shard_${i} PROPERTIES COST ${_pld_loop_cost_${i}})
   endif()
 endforeach()
 add_test(NAME pld_loop_model_shards_cover

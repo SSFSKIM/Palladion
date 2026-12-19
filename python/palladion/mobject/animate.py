@@ -432,6 +432,7 @@ class AnimationBuilder(Animation):
             return self
 
         self._sealed = True
+        update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
         return update
 
     def _refuse_pointwise(self, name: str, args) -> None:
@@ -1337,9 +1338,14 @@ class _View:
 
         a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
         if abs(axis_[0]) > _TOL or abs(axis_[1]) > _TOL or axis_[2] == 0:
-            raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} about an axis other than OUT turns "
-                                      "it out of the plane, which Manim interpolates along chords: write Rotate "
-                                      "(V5's vocabulary)")
+            h = self._real
+            raise NotImplementedError(f"`.animate.{_caller_name()}` of {h!r} about an axis other than OUT turns "
+                                      "it out of the plane, which Manim interpolates along chords: write "
+                                      f"ReplacementTransform({h!r}, {h!r}.copy().{_caller_name()}(angle, axis)) "
+                                      "instead, "
+                                      "the chain's other methods on the copy in the order written, which moves each "
+                                      "point along its chord as Manim's `.animate` does; the copy is what is on screen "
+                                      "after it")
         self._vs.turning.append(a if axis_[2] > 0 else -a)
         try:
             return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
@@ -2059,6 +2065,7 @@ class Always:
                 OWN_READS_LIVE.reset(token)
             return self
 
+        update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
         return update
 
 
