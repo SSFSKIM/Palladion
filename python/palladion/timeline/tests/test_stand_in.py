@@ -108,6 +108,9 @@ class Delegate(Animation):
     def changes(self):
         return self.anim.changes()
 
+    def _expression_hold_roots(self) -> list:
+        return self.anim._expression_hold_roots()
+
     def _suspends_nodes(self) -> list:
         return self.anim._suspends_nodes()
 
@@ -119,7 +122,8 @@ def test_a_wrapper_suspends_what_it_holds_suspends() -> None:
     s.add(a, b)
     from palladion.mobject import VGroup
 
-    held = TL.AnimationGroup(b.animate(rate_func=linear).shift(C.RIGHT), group=VGroup(a, b))
+    held = TL.AnimationGroup(b.animate(rate_func=linear).shift(C.RIGHT), group=VGroup(a, b),
+                             suspend_mobject_updating=True)
     s.timeline = TL.Sequential(keyed(Delegate(held), "d"))
     assert releases(s, a, P.Translation) == [True]  # `a` held over the play: its follow is suspended
 
@@ -201,6 +205,7 @@ def test_a_group_of_a_wrapper_suspends_what_the_wrapper_holds_suspends() -> None
     s.add(a, b)
     from palladion.mobject import VGroup
 
-    held = TL.AnimationGroup(b.animate(rate_func=linear).shift(C.RIGHT), group=VGroup(a, b))
+    held = TL.AnimationGroup(b.animate(rate_func=linear).shift(C.RIGHT), group=VGroup(a, b),
+                             suspend_mobject_updating=True)
     s.timeline = TL.Sequential(keyed(TL.AnimationGroup(Delegate(held)), "g"))
     assert releases(s, a, P.Translation) == [True]

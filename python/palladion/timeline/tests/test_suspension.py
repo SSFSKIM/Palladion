@@ -1,4 +1,5 @@
-"""Manim's updater suspension (C3 AD7): while an animation plays, the properties of its
+"""Explicit holds on the native timeline, and the historical clock's implicit
+updater suspension: while a holding animation plays, the properties of its
 subjects' families that follow an expression (`always`, a `live` read) stop following
 it, and follow it again from the animation's end. The lowering is V1's `Clip.release`:
 the animation's clip of such a property is released (it holds nothing from its end), and
@@ -117,11 +118,11 @@ def test_a_chain_releases_only_the_property_that_follows_an_expression() -> None
 
 @pytest.mark.parametrize("group", [TL.Parallel, TL.AnimationGroup])
 def test_a_property_the_animation_does_not_write_is_held_over_the_play(pld_ir, group) -> None:
-    # Manim suspends the subject's updaters for the play (an AnimationGroup: for the group's)
+    # Explicit hold over the play (an AnimationGroup: over the group's clip).
     a, b = pair()
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = group(keyed(a.animate(run_time=0.5).set_fill(opacity=0.5), "a0"),
+    s.timeline = group(keyed(a.animate(run_time=0.5, suspend_mobject_updating=True).set_fill(opacity=0.5), "a0"),
                        keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b0"))
     assert releases(s, a, P.Translation) == [True]
     got = centres(pld_ir, s, a, b, (10, 20, 30), spans={group.__name__: (0, 30)} if group is TL.AnimationGroup
@@ -149,7 +150,7 @@ def test_animate_takes_the_release_s_suspend_mobject_updating() -> None:
     """Manim's `_AnimationBuilder.build` sets each `.animate(...)` argument on the animation
     it builds (mobject.py:3373), so `.animate(suspend_mobject_updating=False)` suspends
     nothing, as an animation whose class does not suspend: the followed translation keeps
-    following (no clip), where the default holds it over the play and releases it; the
+    following (no clip), where explicit True holds it over the play and releases it; the
     property the chain writes takes its ordinary clip either way."""
     def built(anim_of):
         a, b = pair()
@@ -160,7 +161,7 @@ def test_animate_takes_the_release_s_suspend_mobject_updating() -> None:
         return anim, releases(s, a, P.Translation), releases(s, a, P.FillOpacity)
 
     off, off_t, off_f = built(lambda a: a.animate(suspend_mobject_updating=False).set_fill(opacity=0.5))
-    on, on_t, on_f = built(lambda a: a.animate.set_fill(opacity=0.5))
+    on, on_t, on_f = built(lambda a: a.animate(suspend_mobject_updating=True).set_fill(opacity=0.5))
     assert off.suspend_mobject_updating is False and off._suspends_nodes() == []
     assert on.suspend_mobject_updating is True
     assert (off_t, off_f) == ([], [False]) and (on_t, on_f) == ([True], [False])
@@ -228,8 +229,9 @@ def test_two_animations_of_a_followed_object_in_a_parallel_hold_it_once(pld_ir) 
     a, b = pair()
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = TL.Sequential(TL.Parallel(keyed(a.animate(run_time=0.5).set_fill(opacity=0.5), "f"),
-                                           keyed(a.animate.set_stroke(opacity=0.5), "w")),
+    fade = a.animate(run_time=0.5, suspend_mobject_updating=True).set_fill(opacity=0.5)
+    stroke = a.animate(suspend_mobject_updating=True).set_stroke(opacity=0.5)
+    s.timeline = TL.Sequential(TL.Parallel(keyed(fade, "f"), keyed(stroke, "w")),
                                keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b1"))
     assert releases(s, a, P.Translation) == [True]
     got = centres(pld_ir, s, a, b, (10, 20, 29, 45), "w", "b1", spans={"suspension": (0, 30)})
@@ -260,7 +262,8 @@ def test_a_frozen_visibility_predicate_leaves_presence_live(pld_ir) -> None:
 
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = TL.Parallel(a.animate(run_time=2).set_fill(opacity=0.5), Hide(b, a, run_time=1))
+    s.timeline = TL.Parallel(a.animate(run_time=2, suspend_mobject_updating=True).set_fill(opacity=0.5),
+                             Hide(b, a, run_time=1))
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
     assert [len(pld_ir.entities(f)) for f in (15, 29, 30, 45)] == [2, 2, 0, 0]
@@ -288,6 +291,12 @@ class SteadyTrim(Animation):
 
 
 class Fade(Animation):
+    """The holding fade used by the suspension, solve and stepped-emitter probes."""
+
+    def __init__(self, *mobjects, **kwargs):
+        super().__init__(*mobjects, **kwargs)
+        self.suspend_mobject_updating = True
+
     def changes(self):
         return [Change(n, "opacity", lambda p, cur: (p,)) for n in self.subjects()]
 
@@ -320,6 +329,7 @@ def test_a_runtime_input_is_an_expression_a_property_follows() -> None:
     a.node.translation = (x, 0.0, 0.0)
     s.add(a)
     probe = Probe(a)
+    probe.suspend_mobject_updating = True
     s.timeline = TL.Sequential(probe, a.animate.shift(C.UP))
     assert releases(s, a, P.Translation) == [True, True]  # the probe's hold, the shift: then the input again
     assert probe.answer is True
@@ -718,13 +728,13 @@ def _scale_to(mobject, to, *, rate=None, suspends: bool = True, run_time: float 
     written without reading the points; with `suspends` False it does not suspend updating."""
 
     class ScaleTo(Animation):
-        suspend_mobject_updating = suspends
-
         def _write_clips(self, compiler, interval) -> None:
             compiler.tween(self.mobject.node, "scale", to=to, during=interval,
                            **({} if rate is None else {"rate": rate}))
 
-    return ScaleTo(mobject, run_time=run_time)
+    play = ScaleTo(mobject, run_time=run_time)
+    play.suspend_mobject_updating = suspends
+    return play
 
 
 class ShiftWarp(Animation):
@@ -770,7 +780,7 @@ def _scaled_arrow(scale, play: str = "fade", *, rotation=None, then=None, before
         it = ShiftWarp(arrow, run_time=0.8)
     else:  # Indicate of a group holding it (of the Arrow itself it is refused: the tip follows an expression)
         s.add(g)
-        it = PL.Indicate(g, run_time=0.8)
+        it = PL.Indicate(g, run_time=0.8, suspend_mobject_updating=True)
     plays = TL.Sequential(*before(arrow, g), TL.Parallel(it, *with_it(arrow, g), move), *after(arrow, g), TL.Wait(0.2))
     s.timeline = plays if beside is None else TL.Parallel(beside(arrow, g), plays)
     return s
