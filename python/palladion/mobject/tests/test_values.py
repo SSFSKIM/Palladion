@@ -230,3 +230,28 @@ def test_the_boundary_point_of_nothing_is_refused_as_in_manim() -> None:
     with pytest.raises(ValueError, match="argmax of an empty sequence"):
         VMobject().get_boundary_point(RIGHT)
     assert np.array_equal(VMobject().get_critical_point(RIGHT), ORIGIN)  # Manim's origin, legitimately
+
+
+def test_matmul_with_a_point_of_expressions_is_sums_of_products() -> None:
+    """`M @ v` and `v @ M` on the SDK's `Vector` (what `normalize` of an expression gives)
+    compute as numpy's matmul does on a plain object array, a product by 0 or 1 adding no
+    node; with numbers alone the result is a float array."""
+    from palladion.mobject.helpers import normalize
+
+    M = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    unit = M @ normalize(Vector([R, 1.0, 0.0]))  # the owner's form: a direction from normalize, turned
+    assert isinstance(unit, Vector) and unit.shape == (3,)
+    v = Vector([R, 1.0, 0.0])
+    turned = M @ v
+    assert isinstance(turned, Vector) and turned.shape == (3,)
+    plain = M @ np.array(list(v), dtype=object)
+    for r in (-2.0, 0.5, 3.0):
+        np.testing.assert_allclose(at(turned, r), [ev(c, r) for c in plain], rtol=0, atol=0)
+    assert turned[1] is R and turned[2] == 0.0  # 1 * x adds no node; the z row is 0
+    left = Vector([R, 2.0, 0.0]) @ M  # a row on the left
+    np.testing.assert_allclose(at(left, 1.5), np.array([1.5, 2.0, 0.0]) @ M, rtol=0, atol=0)
+    dot = Vector([R, 2.0, 0.0]) @ Vector([1.0, R, 0.0])  # two vectors: their dot product, a scalar
+    assert ev(dot, 0.25) == 0.25 + 2.0 * 0.25
+    ref = M @ np.array([1.0, 2.0, 3.0])
+    out = np.asarray(M) @ point([1.0, 2.0, 3.0])
+    assert out.dtype == float and np.array_equal(out, ref)

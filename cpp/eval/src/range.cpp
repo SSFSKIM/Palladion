@@ -98,6 +98,7 @@
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
+#include "palladion/eval/validate.h"
 // The evaluator's own equal-step classification, a private header of this library (one
 // definition with tracks.cpp, captures.cpp, scene.cpp). Asked of V1: a public accessor;
 // the include stays until then.
@@ -929,10 +930,14 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
         case S::PathSource::StepTrail:  // C3 V7: its polyline is Baked.trails', written by a bake
           return refused(ir::code("BAKE_INPUT_UNAVAILABLE"),
                          "a StepTrail's polyline is the trail stage's output, which runs after layout");
+        case S::PathSource::PathChoice:  // C3's redraw floor (package.fbs PathChoice)
+          return refused(ir::code("LAYOUT_UNSUPPORTED"),
+                         "a redraw slot (PathChoice) draws the alternate its Choice selects at each instant, "
+                         "which layout does not enclose yet");
         case S::PathSource::NONE:
           return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
       }
-      static_assert(S::PathSource::MAX == S::PathSource::StepTrail, "Impl::geometry: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
     }
     case S::NodeKind::Text:
@@ -970,6 +975,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   pkg = container->package();
   comp = pkg ? pkg->composition() : nullptr;
   if (comp == nullptr) return invalid(d, -1, "the package has no composition");
+  if (!refuse_redraw_members(*pkg, d)) return false;  // C3's redraw floor, until it is evaluated (validate.h)
   const S::Rational* fps = pkg->frame_rate();
   if (fps == nullptr || fps->num() <= 0 || fps->den() <= 0 || fps->num() > (std::int64_t(1) << 20) ||
       fps->den() > (std::int64_t(1) << 20))

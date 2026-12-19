@@ -327,6 +327,15 @@ class Preparer {
     return true;
   }
 
+  /// Whether a warp's map is the identity as written: its outputs are the point's x and y
+  /// parameters themselves (Params 1 and 2).
+  bool identity_map(std::span<const std::uint32_t> outputs) const {
+    auto param = [&](std::uint32_t o, std::uint32_t index) {
+      return o < e_.graph.nodes.size() && e_.graph.nodes[o].op == ExprOp::Param && e_.graph.nodes[o].index == index;
+    };
+    return outputs.size() == 2 && param(outputs[0], 1) && param(outputs[1], 2);
+  }
+
   /// A Value of `components`: a constant, or an expression evaluated once when it
   /// does not depend on time.
   bool value(S::Value type, const void* v, std::uint32_t components, ValueSource& out, const std::string& what,
@@ -996,8 +1005,10 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.trail = std::make_shared<const TrailPrep>(std::move(*trail));
       return true;
     }
+    case S::PathSource::PathChoice:  // C3's redraw floor (package.fbs PathChoice); validation refuses it first
+      return unsupported(name + ": a redraw slot (PathChoice) is not evaluated yet", std::int32_t(i));
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::StepTrail, "Preparer::source: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "Preparer::source: a new PathSource member");
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
 }
@@ -1139,6 +1150,7 @@ bool Preparer::tracks() {
           if (warp) {
             ce.smooth_handles = clip.content_as_WarpClip()->smooth_handles();
             ce.warp_fixed = fixed_map(outputs);
+            ce.warp_identity = !ce.smooth_handles && identity_map(outputs);
           } else {
             auto it = resolved_.find({t, c});
             if (it == resolved_.end())

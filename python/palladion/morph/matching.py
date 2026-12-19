@@ -578,6 +578,11 @@ class TransformMatchingShapes(ManimAnimation):
             elif getattr(a, "_target_copy", False):  # so is the copy of what is left of the target
                 check_copied(compiler, self, a._originals)
 
+    def _check_placed(self, compiler) -> None:
+        morphed, _ = self._ready()
+        if morphed:
+            self._morph._placed_as(compiler, self)
+
 
 def _unread(h) -> str:
     """Why Python does not hold `h`'s points: the read's own refusal, else an expression

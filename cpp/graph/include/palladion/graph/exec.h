@@ -229,12 +229,14 @@ struct UseTemplate {
   bool operator==(const UseTemplate&) const = default;
 };
 
-/// A pass's estimate of one dispatch's GPU time (the plan's Cost row), in picoseconds: a fixed term, a term per unit of
+/// A pass's estimate of one dispatch's GPU time (the plan's Cost row), in femtoseconds: a fixed term, a term per unit of
 /// the dispatch's extent along the axis it is cut on (a row for a regional pass, a unit of its CutAxis otherwise; unused
 /// on a pass with no axis), and a term per unit of each work count it names. The counts are Sizes::counts, read when the
 /// work is sized, and the lowering's own `texels` (the work's raster, worst row its width). The coefficients are per
 /// device class (the fragment is handed its class) and are filled from a sweep of the implementation over extents and
 /// counts; like `dispatch_ns` they change the plan and no byte, and reach no product or frame key (D1).
+/// A price is femtoseconds per counted unit. The author specifies the unit, including for a pre-weighted count:
+/// e.g. a count already in picoseconds costs 1000 fs per ps; its Sizes must still return picoseconds.
 ///
 /// A chunk of e units of an axis of extent E is estimated in total at dispatches * fixed + unit * e + sum over counts of
 /// coefficient * min(total, e * per unit), times dispatches for a Count::per_dispatch count, the per-unit figure being
@@ -248,27 +250,86 @@ struct UseTemplate {
 /// rectangles across a boundary), at least 1. The cut holds the worst single one within dispatch_ns: one fixed term with
 /// the chunk's unit and count terms (a Count::per_dispatch count once), the time a GPU that preempts between dispatches
 /// runs without a break, and a DispatchBound refusal names that figure. Totals charge the fixed term and each
-/// per-dispatch count once a dispatch: the site's estimate (PassSite::estimate_ps), and every rule that sums it (a
+/// per-dispatch count once a dispatch. Round up once per estimate, after the sum, to whole picoseconds for the
+/// dispatch bound, the site's estimate (PassSite::estimate_ps), and every rule that sums it (a
 /// list's boundaries, a submission's size). The layer puts no barrier between them; that their writes are disjoint (or ordered by the
 /// kernels themselves) is the implementation's claim. A timestamp pair (InstanceContext::time_each_dispatch, case f)
 /// brackets the graph pass, which is the chunk, so what it measures is compared with its total. The plan's print
 /// shows the declaration only where it is not 1; InstanceContext::count_dispatches checks it when testing.
 struct Cost {
-  std::uint64_t fixed_ps = 0;
-  std::uint64_t unit_ps = 0;
-  std::vector<std::pair<std::string, std::uint64_t>> counts;  // (work count, picoseconds per unit of it)
+  /// An explicit price on every term: a bare integer from a picosecond row must not silently become 1000x cheaper.
+  struct Fs {
+    constexpr Fs() = default;
+    static constexpr Fs fs(std::uint64_t v) { return Fs(v); }
+    constexpr std::uint64_t value() const { return value_; }
+    bool operator==(const Fs&) const = default;
+
+   private:
+    // Even .fixed{5} calls an explicit constructor; only the named factory may use it.
+    constexpr explicit Fs(std::uint64_t v) : value_(v) {}
+    std::uint64_t value_ = 0;
+  };
+  /// A named count and its price per counted unit, including in the provisional figure.
+  struct CountPrice {
+    std::string name;
+    Fs price;
+    bool operator==(const CountPrice&) const = default;
+  };
+  Fs fixed, unit;
+  std::vector<CountPrice> counts;
   /// The most dispatches one chunk's record call makes (the over-count check holds a recording to it). dispatch_ns
   /// holds the worst single one (the fixed term once, with the chunk's unit and count terms); totals, the site's
   /// estimate and every rule built on it, charge the fixed term, and each Count::per_dispatch count, this many times.
+  /// A Calibrated Cost's every chunk records exactly this many (the over-count check refuses another count by name); a
+  /// pass whose count varies by chunk is Provisional, or its node changes so the count is fixed.
   std::uint32_t dispatches = 1;
-  /// Where the figures come from: a claim of the declaration, which the lowering never reads (it cuts and refuses by
-  /// the figures alone; provenance is in no print, hash or key). Provisional (the default): a conservative figure,
+  /// Where the figures come from: a claim of the declaration (provenance alone is in no print, hash or key; the swept
+  /// ranges and the provisional terms that come with Calibrated are). Provisional (the default): a conservative figure,
   /// whose comment says what it was scaled from. A zero coefficient standing for "not measured" is not one: no
-  /// production table may hold it. Calibrated: fitted as an upper envelope from a named timed row on that class, and
-  /// judged with no underestimate by case (f)'s unvalidated form or by a lane's sweep job using the same timing.
-  /// Plan::provisional_costs lists the provisional ones a plan holds.
+  /// production table may hold it. Calibrated: only once fitted on the stamp-free form, as a per-term upper envelope
+  /// over at least two passes of a named sweep run on that class (graph/check/calibrate.h), and only inside the ranges
+  /// that sweep varied (`swept`, `swept_run`); judged with no underestimate by case (f)'s stamp-free envelope
+  /// (judge_runs, unvalidated). Plan::provisional_costs lists the provisional ones a plan holds, and with an instance
+  /// the chunks it priced outside the swept ranges.
   enum class Provenance : std::uint8_t { Provisional, Calibrated };
   Provenance provenance = Provenance::Provisional;
+
+  /// A term's swept range: "fixed" in dispatches a chunk, "unit" in axis units a chunk, a count's name in that count a
+  /// chunk (a Count::per_dispatch count: a dispatch). Bounds inclusive. "fixed" counts the Cost's declared dispatches
+  /// a chunk (`dispatches`, the most one record call makes), not the dispatches a sweep recorded: a row fills it with
+  /// its own declaration, so a Cost declaring 6 a chunk writes 6-6 even where the sitting recorded 2 (the filter's 1-1
+  /// is its declaration of 1, not a general value).
+  struct Range {
+    std::string term;
+    std::uint64_t min = 0, max = 0;
+    bool operator==(const Range&) const = default;
+  };
+  /// The ranges the calibration swept, one per term the Cost charges (fixed always; unit and each count where its
+  /// coefficient is not 0). A Calibrated Cost carries them and a Provisional one none (the lowering refuses either
+  /// otherwise, by name, as a Defect). A chunk is priced by its own charged columns (PassCut): below a term's minimum
+  /// the term is taken at the minimum and the row stays Calibrated; above a term's maximum the chunk is priced at the
+  /// larger of the row and `provisional`, Provisional, with the reason named (PassSite::cost_note). So the estimate
+  /// never decreases as any counted term grows.
+  std::vector<Range> swept;
+  /// The dispatches a run of this pass the calibration swept (its chunks' dispatches summed in one bracket), Calibrated
+  /// only; it moves no pricing: judge_runs gives a run above it no (a) verdict, by name. The calibration fills it from
+  /// recorded dispatches a run (what the run's chunks actually recorded, summed in one bracket), a different unit from
+  /// the fixed range's declared dispatches a chunk; judge_runs compares it with the run's recorded dispatches where the
+  /// run counted them, else with its chunks' declared dispatches summed (run_times).
+  struct RunRange {
+    std::uint64_t min = 0, max = 0;
+    bool operator==(const RunRange&) const = default;
+  };
+  std::optional<RunRange> swept_run;
+  /// The pass's provisional figure where the row is outside its swept ranges: Calibrated only, and required there, with
+  /// the Cost's counts, each once. A bound the row states for its own class: plain data, tied to no other form's
+  /// figures (another class's Provisional form may differ).
+  struct Terms {
+    Fs fixed, unit;
+    std::vector<CountPrice> counts;
+    bool operator==(const Terms&) const = default;
+  };
+  std::optional<Terms> provisional;
   bool operator==(const Cost&) const = default;
 };
 
@@ -285,7 +346,11 @@ inline constexpr std::string_view kTexels = "texels";
 /// estimates each stay within `dispatch_ns`, every chunk but the last a multiple of `finest` units, and each chunk is
 /// one record call of at most Cost::dispatches dispatches, the worst of them held to the bound, handed its range (RecordContext::chunk). A later chunk's Write of a slot is recorded as a ReadWrite, so
 /// what an earlier chunk wrote is kept. Chunks never change a byte: a pass that writes partials per chunk declares its
-/// combine, a later template of the fragment that reads them (handed the chunk count). An axis whose combine would
+/// combine, a later template of the fragment that reads them (handed the chunk count). An extent of 0 is no chunk: the
+/// pass is not emitted and charged nothing. It may have none only where every slot it writes is covered by a
+/// complementary set (Fragment::complements) with a member emitted this frame (it has chunks and its repeat axis at
+/// least one repetition); any other pass at an extent of 0, one with a combine included, is refused by name when
+/// lowered (L5.chunks). An axis whose combine would
 /// depend on the number of chunks (a tree of floating-point partials) writes its partials per `finest` units, taking
 /// `finest` from a shape parameter so it is in the node's key, and then no cut changes a byte. Phase 2's cut by sample
 /// count is this declaration with samples as the axis.
@@ -319,10 +384,26 @@ struct JudgedPoint {
   bool operator==(const JudgedPoint&) const = default;
 };
 
+/// Templates cut on axes of their own that together write each of `slots` whole: each member declares a Write of each
+/// slot, and the lowering takes the set as one writer. The first chunk it emits of any member is the slot's Write, and
+/// every later chunk of the set keeps what the earlier ones wrote (a ReadWrite), so whichever members have no chunks on
+/// a frame, the first that has one writes the slot, and a member may have no chunks only while another has some. That
+/// they write it whole is the implementation's claim: the graph does not verify it; the node's sizes asserts it per
+/// frame (a partition of the slot's units among the members' extents). `disjoint`: the members write
+/// disjoint units of the slots; recorded, and used by nothing yet. Two or more members, distinct, each cut on an axis of
+/// its own on one repetition axis, none a combine, and a template in one set at most (check_cost). In the plan's print.
+struct Complement {
+  std::vector<std::uint32_t> members;
+  std::vector<SlotRef> slots;
+  bool disjoint = false;
+  bool operator==(const Complement&) const = default;
+};
+
 struct Fragment {
   std::vector<SlotTemplate> slots;
   std::vector<PassTemplate> passes;
   std::vector<JudgedPoint> judged;
+  std::vector<Complement> complements;  // sets of cut templates that write slots whole together
   /// The capacities its sizes read and its judge reports, by role. A capacity is learned per (kind, implementation,
   /// role, preset key), so what one frame needed serves the next, whose node has another hash.
   std::vector<std::string> capacities;
