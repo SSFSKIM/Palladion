@@ -62,6 +62,7 @@ from palladion.theme.colors import PURE_YELLOW
 from palladion.theme.default import current_theme
 
 from ._values import constant, contains_expr, varies
+from .anchor import CurveAnchor
 from .scale import LinearBase
 
 DEFAULT_SAMPLES = 1024
@@ -390,6 +391,33 @@ class ParametricFunction(Mobject):
         ends = (("trim_start", start), ("trim_end", end))
         return [Change(node, prop, lambda p, cur, f=f: (_piecewise(shares, _clamped(f(p))),))
                 for prop, f in ends if f is not None]
+
+    def at_fraction(self, fraction) -> CurveAnchor:
+        """Live scene-space point and tangent at a fraction of the parameter range.
+
+        Fractions clamp to [0, 1] and follow the range if its ends move. This
+        is not arc length. The curve must be traced and on the scene; the
+        function must be defined at the queried parameter.
+        """
+        if not isinstance(self.node, CoreCurve):
+            raise NotImplementedError("at_fraction requires a traced curve: use expression arithmetic "
+                                      "in the function and omit samples=")
+        return CurveAnchor(self.node, X.lift(fraction))
+
+    @property
+    def reveal_tip(self) -> CurveAnchor:
+        """The analytic endpoint at the live end trim, e.g. during Create.
+
+        For a continuous traced curve with parameter trim. Does not seek the
+        last visible pixel across a pole, dash, clip, warp or occlusion.
+        """
+        from palladion.ir import schema_fb as fb
+
+        if self.node.trim_mode != fb.TrimMode.Proportion:
+            raise NotImplementedError("reveal_tip needs parameter trim, not arc length; "
+                                      "use at_fraction for an explicit parameter position")
+        # A reversed trim collapses onto its start (package.fbs TrimMode).
+        return self.at_fraction(X.maximum(self.node.read("trim_start"), self.node.read("trim_end")))
 
     # -- Manim's names ---------------------------------------------------------------------
     def get_function(self):
