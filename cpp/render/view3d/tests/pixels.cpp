@@ -17,6 +17,7 @@
 #include "closedform_render.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "orbit4.h"
 #include "pressure_graph.h"
 #include "forecast.h"
 #include "cold.h"
@@ -390,6 +391,7 @@ struct Cycle {
   bool early_test = false, requested = false;
   bool capture_large = false;
   U group_limit = 0;
+  std::optional<orbit::Arm> revision;
 };
 
 A node_capacity(const Work& w) {
@@ -740,6 +742,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
+  } else if (cycle.revision) {
+    orbit::install(r, storage, counts, *cycle.revision, source);
   } else {
     register_view3d(r, storage, counts);
   }
@@ -793,7 +797,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
-  const auto impl = view_implementation(d.deviceClass(), counts);
+  const auto impl = orbit::id(d.deviceClass(), counts, cycle.revision.value_or(orbit::Arm::Full));
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
@@ -808,6 +812,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     regions::WorkerScope scope(nullptr, &shapes);
     data.view = std::make_shared<const FrameData>(source, s, resources, meshes);
   }
+  if (cycle.revision) orbit::certify(*data.view, orbit::Arm::Strips);
   const regions::FrameContext view(source, s, resources, data, footprint(data.view), fold == Fold::Swept);
   InstanceContext ctx;
   ctx.graph = &*built.graph;
@@ -1434,6 +1439,131 @@ void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   }
 }
 
+// A patch result is never consumable on its own. Bring back the verified
+// seed exterior, including opening IDs. No whole-view product is published.
+void splice(const Result& seed, Result& patch, gpu::RenderArea r) {
+  const U w = seed.width, h = seed.height;
+  ASSERT_TRUE(r.width && r.height && A(r.x) + r.width <= w && A(r.y) + r.height <= h);
+  for (const Result* f : {&seed, static_cast<const Result*>(&patch)}) {
+    ASSERT_EQ(f->width, w);
+    ASSERT_EQ(f->height, h);
+    ASSERT_EQ(f->entity.size(), A(w) * h);
+    ASSERT_EQ(f->linear.size(), 4ull * w * h);
+    ASSERT_EQ(f->rgba8.size(), 4ull * w * h);
+  }
+  auto copy = [&](A start, A end) {
+    const auto pixels = end - start;
+    std::copy_n(seed.linear.data() + 4*start, 4*pixels, patch.linear.data() + 4*start);
+    std::copy_n(seed.rgba8.data() + 4*start, 4*pixels, patch.rgba8.data() + 4*start);
+    std::copy_n(seed.entity.data() + start, pixels, patch.entity.data() + start);
+  };
+  copy(0, A(w) * r.y);
+  for (U y = r.y; y < r.y + r.height; ++y) {
+    const A row = A(w) * y;
+    copy(row, row + r.x);
+    copy(row + r.x + r.width, row + w);
+  }
+  copy(A(w) * (r.y + r.height), A(w) * h);
+}
+
+TEST(ViewOrbitCpu, InteriorAndExteriorHaveDifferentOwners) {
+  Result old, patch;
+  for (auto* f : {&old, &patch}) {
+    f->width = 5;
+    f->height = 4;
+    for (U k = 0; k < 20; ++k) {
+      const U n = k + (f == &old ? 0u : 50u);
+      f->entity.push_back(n);
+      for (U c = 0; c < 4; ++c) {
+        f->linear.push_back(4*n+c);
+        f->rgba8.push_back(std::uint8_t(n+c));
+      }
+    }
+  }
+  ASSERT_NO_FATAL_FAILURE(splice(old, patch, {2,1,2,2}));
+  for (U k = 0; k < 20; ++k) {
+    const U n = k + ((k == 7 || k == 8 || k == 12 || k == 13) ? 50u : 0u);
+    ASSERT_EQ(patch.entity[k], n);
+    for (U c = 0; c < 4; ++c) {
+      ASSERT_EQ(patch.linear[4*k+c], 4*n+c);
+      ASSERT_EQ(patch.rgba8[4*k+c], n+c);
+    }
+  }
+  ASSERT_NO_FATAL_FAILURE(splice(old, patch, {3,1,1,2}));
+  EXPECT_NE(patch.entity[7], 57u);
+  EXPECT_NE(patch.rgba8[48], 62u);
+  EXPECT_NE(patch.linear[48], 248u);
+}
+
+TEST(ViewOrbitCpu, PreparedDrawsCertifyBothSidesBeforeAnyRaster) {
+  const orbit::Fixture f;
+  const ResourceFn read = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return f.workload.resources().at(h); };
+  schema::PresetSettingsT settings;
+  settings.output_width = 3840;
+  settings.output_height = 2160;
+  settings.samples_3d = 4;
+  settings.shutter_steps = steps;
+  auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  {
+    // Only the existing mesh library is resident. No 4K attachments,
+    // view graph, readback or scratch are allocated for this check.
+    TestStore cache(trace->device());
+    for (const auto& desc : {f.seed, f.edit}) {
+      const FrameData prepared(desc, settings, read, cache);
+      orbit::certify(prepared, orbit::Arm::Strips);
+    }
+    scene::DescriptionBuilder b;
+    b.view(*f.edit->view);
+    auto sphere = f.edit->scene3->draws.at(4);
+    for (auto& model : sphere.model) model[14] += 2;
+    for (U i = 0; i < 13; ++i) b.draw3(i == 4 ? sphere : f.edit->scene3->draws.at(i));
+    b.overlay_step({});
+    const FrameData unsafe(b.finish(), settings, read, cache);
+    EXPECT_THROW(orbit::certify(unsafe, orbit::Arm::Strips), std::logic_error);
+  }
+  EXPECT_EQ(trace->lifetimeViolations(), 0u);
+}
+
+void check_orbit(gpu::Device& d, gpu::trace::TraceDevice*) {
+  const orbit::Fixture f;
+  const ResourceFn read = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return f.workload.resources().at(h); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  auto run = [&](const orbit::Description& desc, orbit::Arm arm, Result& out) {
+    LocalCapacityTable table;
+    Cycle c{.enabled = true, .history = &table, .position = 0, .compare_policy = true,
+            .candidate = true, .requested = true, .capture_large = true, .revision = arm};
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, nullptr, desc, read, cache, shapes, {}, out,
+                                      Fold::Whole, Arithmetic::Pinned, false, false, c));
+    ASSERT_EQ(out.fitted, 255u);
+    ASSERT_EQ(out.width, 3840u);
+    ASSERT_EQ(out.height, 2160u);
+    ASSERT_EQ(out.views, steps * out.attempts);
+    const auto bill = orbit::bill(arm);
+    ASSERT_EQ(out.work.view_triangles, A(out.views) * bill.faces);
+    ASSERT_EQ(out.work.view_draws, A(out.views) * bill.draws);
+    std::cout << "orbit arm=" << U(arm) << " attempts=" << out.attempts
+              << " total triangles=" << out.work.view_triangles << " peak reservation=" << out.charge << "\n";
+  };
+  Result seed, cold;
+  ASSERT_NO_FATAL_FAILURE(run(f.seed, orbit::Arm::Full, seed));
+  ASSERT_NO_FATAL_FAILURE(run(f.edit, orbit::Arm::Full, cold));
+  for (auto arm : {orbit::Arm::Scissor, orbit::Arm::Rows, orbit::Arm::Strips}) {
+    SCOPED_TRACE(U(arm));
+    Result patch;
+    ASSERT_NO_FATAL_FAILURE(run(f.edit, arm, patch));
+    ASSERT_NO_FATAL_FAILURE(splice(seed, patch, orbit::area));
+    ASSERT_NO_FATAL_FAILURE(exact(cold, patch));
+    auto wrong = orbit::area;
+    wrong.width /= 2;
+    wrong.x += wrong.width;
+    ASSERT_NO_FATAL_FAILURE(splice(seed, patch, wrong));
+    EXPECT_NE(cold.linear, patch.linear);
+    EXPECT_NE(cold.rgba8, patch.rgba8);
+    EXPECT_NE(cold.entity, patch.entity);
+  }
+}
+
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
 void traced(Control check) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
@@ -1452,7 +1582,7 @@ void validated(Control check, bool intervals = false) {
 #endif
   auto options = tk::options();
   options.submissionTiming = intervals;
-  if (check == check_capacity || check == check_policy || check == check_requests || check == check_large_colour)
+  if (check == check_orbit || check == check_capacity || check == check_policy || check == check_requests || check == check_large_colour)
     options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
@@ -1461,6 +1591,8 @@ void validated(Control check, bool intervals = false) {
   ASSERT_NO_FATAL_FAILURE(check(*d, nullptr));
   EXPECT_TRUE(tk::noErrors(*d));
 }
+
+TEST(ViewControl, OrbitEdit) { validated(check_orbit); }
 
 TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
 TEST(ViewControl, RecycledViews) { validated(check_cycles, true); }
