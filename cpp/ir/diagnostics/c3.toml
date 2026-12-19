@@ -247,6 +247,11 @@ severity = "error"
 summary = "A Manim form, or a value of one, was written that the SDK does not draw as the pinned Manim draws it, so building it would give a different frame. The message names the form and why."
 fix = "Write the form the message names instead, which builds today."
 
+[MORPH_OWNED_SOURCE]
+severity = "error"
+summary = "A persistent transform cannot leave its drawing inside the node that owns the selected member."
+fix = "Transform the whole text or equation, or use ReplacementTransform for a part and address the new target afterwards."
+
 [MORPH_DUPLICATE_MEMBER]
 severity = "error"
 summary = "A morph's subject or target holds one drawable twice in its family (a group that holds it and holds a group that holds it too). Manim's family counts it once, so the two aligned families do not pair, and the pinned release's zip of them raises; drawn here it would morph twice. The message names the drawable and the two places it is held."

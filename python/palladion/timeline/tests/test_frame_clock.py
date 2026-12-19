@@ -2455,7 +2455,7 @@ _RECEIVERS = {
     "Add": ("a", "b"),  # puts both on
     "GrowArrow": ("arrow",),
     "TransformFromCopy": ("a", "own"),  # made as (b, a): the release's Transform(a, b.copy()) backwards
-    "Transform": ("a", "own"),  # a stands for the morph nodes it makes; b is read and never shown
+    "Transform": ("a",),  # reads b; its private result paths do not exist at the footprint pass
     "ReplacementTransform": ("a", "b", "own"),  # writes a, then puts b on in its place
     "ClockwiseTransform": ("a", "b", "own"),  # the release's Transform(a, b) copies b; this build puts b on
     "CounterclockwiseTransform": ("a", "b", "own"),

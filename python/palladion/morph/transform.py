@@ -27,6 +27,7 @@ of `morphing.py`, one per pair of Manim's family alignment (`family.py`):
 
 from __future__ import annotations
 
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
 
@@ -129,11 +130,19 @@ class Transform(Morphing):
                 for s, t in align(source, target, what)]
 
     def _end_node(self, end: End):
+        from palladion.core import Group as CoreGroup
+
         if isinstance(end.handle, _FadedCopy):
             node = end.handle.node
             if node.parent is None:
                 self._hidden().node.add(node)
             return node
+        node = None if end.point or end.handle is None else end.handle.node
+        if isinstance(node, CoreGroup) and node.type_name != "Morphs":
+            raise DiagnosticError(
+                "SUBJECT_GEOMETRY_UNAVAILABLE",
+                f"Transform: {end.handle!r} places its members but has no outline of its own. "
+                "Use FadeTransform(source, target) to crossfade the two groups instead.", *self.site)
         return super()._end_node(end)
 
     def _replaced(self):
@@ -154,11 +163,10 @@ class Transform(Morphing):
         for n in nodes:
             p = n.parent
             if p is not None and not _is_root(p) and id(p) not in ids and p.type_name != "Morphs":
-                raise NotImplementedError(
-                    f"{type(self).__name__}{at(self)}: {_name(n)}, of its source {self.mobject!r}, is drawn inside "
-                    f"{_name(p)}, an owner with a node of its own (a part or letter of an equation or text, a member "
-                    "of a card, a layout container or axes), which would not parent the results. Write "
-                    "ReplacementTransform(a, b).")
+                raise DiagnosticError(
+                    "MORPH_OWNED_SOURCE",
+                    f"Transform: {_name(n)}, part of {self.mobject!r}, is drawn inside {_name(p)}. "
+                    "The new drawing would lose that placement.", *self.site)
 
     def _refuse_followers(self, source) -> None:
         """A drawable of the source, or a group of it with a node, that follows something

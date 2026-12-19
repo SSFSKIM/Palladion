@@ -2107,11 +2107,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = {gap = "V5", why = "a persistent morph of a letter drawn inside its text, an owner with a node of its own", saw = "NotImplementedError"}
+letter = {refused = "MORPH_OWNED_SOURCE"}
 
 number = "builds"
 
-part = {gap = "V5", why = "a persistent morph of a part drawn inside its equation, an owner with a node of its own", saw = "NotImplementedError"}
+part = {refused = "MORPH_OWNED_SOURCE"}
 
 shape = "builds"
 
@@ -2121,7 +2121,7 @@ table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "NotImplementedError"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [TransformFromCopy]
