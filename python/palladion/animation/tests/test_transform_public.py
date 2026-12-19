@@ -275,8 +275,9 @@ def test_post_play_copies_do_not_claim_inherited_pose_slots(case):
         b = a.copy()
     elif case == "separate_plays":
         s.add(a, t)
-        s.play(a.animate.shift(P.RIGHT))
+        s.play(P.Rotate(a, angle=P.PI / 2))
         s.play(t.animate.shift(P.UP))
+        assert a.target is t
         b = P.VGroup(a, t).copy()[0]
     elif case == "after_save":
         s.add(a)
@@ -300,6 +301,35 @@ def test_post_play_copies_do_not_claim_inherited_pose_slots(case):
     assert P.Restore(b).target_mobject is b.saved_state
     assert P.MoveToTarget(b).target_mobject is target
     assert s.to_wire()
+
+
+def test_playing_the_original_does_not_freeze_its_offscreen_saved_pose():
+    s = P.Scene(fps=10)
+    a = P.Square().save_state()
+    s.add(a)
+    s.play(a.animate.shift(P.RIGHT))
+    a.saved_state.shift(P.UP)
+    dot = P.Dot(a.saved_state.get_center())
+    s.play(P.FadeIn(dot))
+    np.testing.assert_allclose(dot.get_center(), P.UP)
+    assert s.to_wire()
+
+
+@pytest.mark.parametrize("kind", ["FadeToColor", "FadeTransform", "FadeTransformPieces"])
+def test_internal_recording_keeps_the_explicit_target_through_export(kind):
+    s = P.Scene(fps=10)
+    a = P.Square()
+    target = a.generate_target().shift(P.UP)
+    if kind == "FadeTransformPieces":
+        group = P.VGroup(a)
+        s.add(group)
+        s.play(P.FadeTransformPieces(group, P.VGroup(P.Circle())))
+    else:
+        s.add(a)
+        s.play(P.FadeToColor(a, P.RED) if kind == "FadeToColor" else P.FadeTransform(a, P.Circle()))
+    assert s.to_wire()
+    assert a.target is target
+    assert P.MoveToTarget(a).target_mobject is target
 
 
 def test_animate_supersedes_the_target_until_generate_target(pld_ir, tmp_path):

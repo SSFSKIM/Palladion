@@ -48,7 +48,10 @@ class Recorded(ManimAnimation):
         # the timeline. Its lag is given before its first method, where the chain orders
         # the drawn members; its rate function is this animation's, set when the changes
         # are asked (`changes`).
-        self.target = self.mobjects[0].animate(lag_ratio=self._chain_lag())
+        from palladion.mobject.animate import AnimationBuilder
+
+        # Only the author's .animate supersedes an explicit target.
+        self.target = AnimationBuilder(self.mobjects[0])(lag_ratio=self._chain_lag())
         self.target.site = self.site
         self._record(self.target)
         return None

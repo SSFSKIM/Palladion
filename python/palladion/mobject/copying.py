@@ -68,6 +68,11 @@ _NODES_FIRST = "palladion: nodes copied"  # a memo key no id can equal
 _POSES = "palladion: unknown copy slots"
 
 
+class ShadowMemo(dict):
+    """A play's persistent shadows. A pose enters only when reached in its own right,
+    never via its owner's slot: the author can still edit an off-screen pose."""
+
+
 def snapshot(handle, memo=None):
     """An author's copy. A play shadow proves the shape, not any nested poses."""
     from .plain_reads import HOOK
@@ -99,9 +104,10 @@ def copy_handle(handle, memo: dict):
     unknown = memo.get(_POSES)
     if unknown is not None:
         new.__dict__.update(_unknown_target=unknown, _unknown_saved_state=unknown)
+    skip_poses = unknown is not None or isinstance(memo, ShadowMemo)
     for name, v in list(vars(handle).items()):
-        if unknown is not None and name in ("target", "saved_state", "_unknown_target", "_unknown_saved_state"):
-            continue  # don't traverse slots whose state this copy cannot promise
+        if skip_poses and name in ("target", "saved_state", "_unknown_target", "_unknown_saved_state"):
+            continue
         if name == "_members_view":  # the copy makes its own when read
             continue
         if name in ("_taken_by", "_read_only", "_named", "_edits"):  # a copy is a new handle: not taken, named
