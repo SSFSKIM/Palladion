@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Pre-strip shutter proof](projection.md): bound changing rows under
+  reorders, duplicates, changing camera headers and ID-only edits.
 - [When a colour hit still rebuilds strips](shadow.md): opening IDs,
   graph shadow production, [CPU relabel check](ordinal.cpp) and the
   limit of looking past camera-header changes.
