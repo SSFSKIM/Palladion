@@ -139,7 +139,16 @@ fn a_group_is_a_box_whatever_it_holds() {
     assert!((x(r"a{\overset{A}{=}}b", "b") - 1.3064).abs() <= TOL);
     // (not yet a lone large operator: Typst's class would cost its display size, so it
     // stays an operator, spaced as one; latex puts b at 1.973 in `a{\sum\limits}b`)
-    for tex in [r"a{\sum}b", r"a{\sum\limits}b", r"a{{\int}}b"] {
+    for tex in [r"a{\sum}b", r"a{\sum\limits}b", r"a{{\int}}b", r"a{\relax\sum}b", r"a{\displaystyle\sum}b"] {
         assert!(!debug_typst(tex).unwrap().contains("class("), "{tex}");
     }
+    // a declaration and the list it holds are the group's list, not a lone atom
+    assert_at(
+        &[
+            (r"a{\displaystyle =b}c", &[("a", 0.0, 0.0), ("=", 0.5286, 0.0), ("b", 1.5841, 0.0), ("c", 2.0133, 0.0)]),
+        ],
+        TOL,
+    );
+    // a postfix command keeps the class of the operator before it: no thin spaces
+    assert!((x(r"a{\lim\limits}b", "b") - 1.9175).abs() <= TOL);
 }

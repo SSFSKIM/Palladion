@@ -227,6 +227,24 @@ fn solid(n: &SyntaxNode) -> Vec<El> {
         .collect()
 }
 
+/// A node's children that emit something: [`solid`] without the argumentless commands
+/// the specification writes as nothing (`\relax`, `\mathstrut`).
+fn atoms_of(n: &SyntaxNode) -> Vec<El> {
+    solid(n).into_iter().filter(|c| !silent(c)).collect()
+}
+
+/// Whether an item is an argumentless command the specification writes as nothing.
+fn silent(el: &El) -> bool {
+    let name = match el {
+        El::Token(t) if t.kind() == K::TokenCommandSym => t.text().trim_start_matches('\\').to_string(),
+        El::Node(n) if n.kind() == K::ItemCmd && !n.children().any(|x| x.kind() == K::ClauseArgument) => cmd_name(n).unwrap_or_default(),
+        _ => return false,
+    };
+    crate::spec::spec().get_cmd(&name).is_some_and(|c| {
+        c.alias.as_deref() == Some("") && matches!(c.args, ArgShape::Right { pattern: ArgPattern::None })
+    })
+}
+
 /// Whether a script's base argument is a braced group that TeX sets as one box
 /// ([`boxed_group`]).
 fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
@@ -239,12 +257,23 @@ fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> 
 /// is a lone ordinary atom without scripts, which TeX unpacks (§1186). So a group that is
 /// not empty and not that (through groups that hold only a group) is one box.
 fn boxed_group(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
-    let mut inner = solid(g);
+    let mut inner = atoms_of(g);
     while let [El::Node(n)] = &inner[..] {
-        if n.kind() != K::ItemCurly {
-            break;
+        match n.kind() {
+            K::ItemCurly => inner = atoms_of(&n.clone()),
+            K::ItemCmd => match arg_shape(&cmd_name(n).unwrap_or_default()) {
+                // a style or colour declaration and the list it holds (`{\displaystyle =b}`):
+                // a list that is not a lone atom
+                Some(ArgShape::Right { pattern: ArgPattern::Greedy } | ArgShape::InfixGreedy) => return true,
+                // a postfix command (`\limits`) keeps the class of the atom before it
+                Some(ArgShape::Left1) => {
+                    let Some(a) = n.children().find(|x| x.kind() == K::ClauseArgument) else { break };
+                    inner = atoms_of(&a);
+                }
+                _ => break,
+            },
+            _ => break,
         }
-        inner = solid(&n.clone());
     }
     match &inner[..] {
         [] => false,
@@ -316,14 +345,20 @@ fn bare_group(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
 /// symbol that is no longer a large operator is not set at its display size; left in the
 /// list, it keeps that size and is spaced as an operator (TeX: an ordinary box).
 fn lone_large_operator(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
-    let mut inner = solid(g);
+    let mut inner = atoms_of(g);
     while let [El::Node(n)] = &inner[..] {
         match n.kind() {
-            K::ItemCurly => inner = solid(&n.clone()),
-            // a postfix command (`\limits`) holds the atom before it
-            K::ItemCmd if matches!(arg_shape(&cmd_name(n).unwrap_or_default()), Some(ArgShape::Left1)) => {
+            K::ItemCurly => inner = atoms_of(&n.clone()),
+            // a postfix command (`\limits`) holds the atom before it, a declaration
+            // (`\displaystyle`) the list after it
+            K::ItemCmd
+                if matches!(
+                    arg_shape(&cmd_name(n).unwrap_or_default()),
+                    Some(ArgShape::Left1 | ArgShape::Right { pattern: ArgPattern::Greedy })
+                ) =>
+            {
                 let Some(a) = n.children().find(|x| x.kind() == K::ClauseArgument) else { break };
-                inner = solid(&a);
+                inner = atoms_of(&a);
             }
             _ => break,
         }
