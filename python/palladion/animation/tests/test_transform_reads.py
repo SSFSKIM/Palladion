@@ -153,3 +153,20 @@ def test_a_prepared_replacement_can_be_reused_after_a_persistent_transform():
         assert shell.children == [prior] and prior.parent is shell
     s.timeline = ordinary
     assert export() == original
+
+
+def test_a_deliberate_hold_of_a_line_uses_the_role_at_the_cut(pld_ir, tmp_path):
+    from palladion.rate import linear
+
+    a, b = P.Square().shift(2 * P.LEFT), P.Square().shift(2 * P.RIGHT)
+    start = a.live.get_center()
+    line = P.Line(start, start + P.UP, key="line")
+    marker = P.Dot(key="marker").move_to(start)
+    s = scene(a, line, marker, timeline=P.Sequential(
+        P.Parallel(Transform(a, b, rate_func=linear),
+                   P.FadeIn(line, suspend_mobject_updating=True, rate_func=linear)),
+        P.Wait(.2)))
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for f in (1, 5, 9, 10, 11):
+        assert ev.points("line", f)[0, 0] == pytest.approx(-2 if f < 10 else 2)
+        assert ev.points("marker", f)[:, 0].max() == pytest.approx(min(2., .4*f - 2) + .08)

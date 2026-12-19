@@ -305,6 +305,16 @@ class Lens:
                     setattr(item, k, views[id(v)])
             item._prepare()
 
+    def box_drawings(self, read):
+        """Potential sources for a live box before the framed reads are lowered."""
+        from palladion.mobject.animate import RoleBox
+
+        yield read.node
+        if isinstance(read, RoleBox):
+            for version in self._versions.get(id(read.role), ()):
+                yield from version.view.family_nodes()
+                yield from version.transient
+
     def bind_live_boxes(self):
         """Lower live roles after camera framing, inside the compile transaction.
 
