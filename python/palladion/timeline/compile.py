@@ -3722,7 +3722,13 @@ class Compiler(PresenceMixin):
         """Who writes a node's property, who turns a node and who stretches it: a stretch
         along the scene's axes of a node another animation turns is a shear, which its
         transform cannot hold. A clip on a read-only handle's node by any item but its
-        owner is refused here (`handle.read_only`)."""
+        owner is refused here (`handle.read_only`). The writers a change names (`by`) are
+        taken only where every one is an item of this timeline: a member whose `changes()`
+        returns those of a group it does not play names that group's members, which have no
+        place, so no order is proved for them (`before`); the clip's own item is the writer
+        then, the group's whole, as the play form's footprint takes it."""
+        if not all(id(a) in self.places for a in by):
+            by = ()
         self._refuse_read_only(node, prop, by or (self.current,))
         self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
         if not additive:
