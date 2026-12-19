@@ -193,7 +193,7 @@ void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc
   EXPECT_EQ(pieces, 5u);
 }
 
-enum class Fault { NodeAndEdge, Edge, Queue };
+enum class Fault { NodeAndEdge, Edge, Queue, Deferred };
 struct Pools {
   Fault fault;
   U fail_step = 3;
@@ -246,6 +246,13 @@ struct Pools {
         tickets = report[11] + report[12];
       }
       if (fault == Fault::Queue && replay) EXPECT_EQ(report[11], tickets);
+      if (fault == Fault::Deferred) {
+        // Both large queues start at zero under 50 us. Only tail4096
+        // gets a request. Read the headers uploaded for every reissued view.
+        EXPECT_EQ(report[19], 0u);
+        EXPECT_EQ(report[23], replay ? 6u : 0u);
+        if (!replay && k == fail_step) report[24] = 6;  // three refused tickets
+      }
       ASSERT_GT(report[1], 0u);
       ASSERT_GT(report[5], 0u);
       // The initial counter consumed by the GPU must describe the actual
@@ -271,7 +278,7 @@ struct Pools {
         nodes = report[1] + report[2];
       }
       if (!replay && k == (fault == Fault::NodeAndEdge ? 6u : fail_step)) {
-        if (fault != Fault::Queue) {
+        if (fault == Fault::NodeAndEdge || fault == Fault::Edge) {
           report[4] = report[5];
           report[6] = 32;  // two more unresolved pixels
         }
@@ -473,17 +480,83 @@ void check_pressure(U draws, U sheets, bool learned, bool sparse = false) {
   }, sparse);
 }
 
-TEST(View3dRecord, OnlyRealDemandForAnUnaffordableGroupRefusesTheStep) {
+TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
+  auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile);
+  testing::with_pressure(trace->device(), 320, 180, 1, 1, false, 100'000, [&](InstanceContext& ctx) {
+    ctx.time_each_dispatch = false;
+    const CapacityId id{"engine.view3d", "abuf_px_cs.metal", "tail4096", ctx.preset->key};
+    ctx.capacities->learn(id, 97);
+    const auto check = [](const Instance& instance, U tickets) {
+      const auto& unit = instance.units.at(0);
+      const auto target = unit.judged.at(0).work;
+      const auto& work = instance.works.at(target);
+      ASSERT_EQ(work.sizes.counts.at(3).total, tickets);
+      EXPECT_EQ(work.sizes.counts.at(3).worst, tickets ? 1u : 0u);
+      U pages = 0;
+      for (const auto& site : unit.passes) {
+        if (site.kind != PassSite::Kind::Work || site.work != target ||
+            work.fragment->passes.at(site.tmpl).name != "tail") continue;
+        // The current pass charges its peak page to every repetition.
+        EXPECT_EQ(work.cuts.at(site.tmpl).over, tickets != 0);
+        if (tickets) {
+          ASSERT_EQ(site.estimate_ps, 989'540'000u);
+        } else {
+          EXPECT_LE(site.estimate_ps, 100'000'000u);
+        }
+        ++pages;
+      }
+      EXPECT_EQ(pages, 3 + tickets);  // one page for each smaller class
+      if (tickets) {
+        EXPECT_GE(instance.over_bound_chunks, pages);
+      }
+    };
+    const auto cold = instantiate(ctx);
+    ASSERT_TRUE(cold.instance) << cold.error;
+    check(*cold.instance, 0);  // even one speculative ticket would raise every page's estimate
+
+    // A different frame raises the high water before our retry.
+    // The current 97, not that larger hint, must size both routes.
+    ctx.capacities->learn(id, 109);
+    ASSERT_EQ(ctx.capacities->get(id), 109u);
+    const auto& old = cold.instance->units.at(0);
+    const auto& point = old.judged.at(0);
+    const auto& work = cold.instance->works.at(point.work);
+    // Synthetic guarded report for 97 stacks of 513 links; no shader
+    // ran. Feed the actual ticket grant to the production judge.
+    std::array<U, 26> data{97 * 513 * 8, 320 * 180 * 8, 0, 0, 0, 3600 * 16};
+    for (U i = 0; i < 4; ++i) data[11 + i * 4] = 2 * U(work.sizes.counts.at(i).total);
+    ASSERT_LT(data[23], 2 * 97u);
+    data[22] = data[23];
+    data[24] = 2 * 97u - data[23];
+    const std::span<const std::byte> words[]{std::as_bytes(std::span(data))};
+    const auto demand = work.exec->judge(0, words);
+    ASSERT_EQ(demand.count, 1u);
+    const auto overflow = demand.overflows[0];
+    ASSERT_EQ(overflow.capacity, 5u);
+    EXPECT_EQ(overflow.demand, 97u);
+    UnitOutcome outcomes(old.graph.segments.size());
+    auto& v = outcomes.at(point.segment).verdict;
+    v.retry = true;
+    v.demands[v.count++] = {work.capacities.at(overflow.capacity), overflow.demand};
+    const auto grown = retry(*cold.instance, std::span(&outcomes, 1), ctx);
+    ASSERT_TRUE(grown.instance) << grown.error;
+    check(*grown.instance, 97);
+    ctx.demands = grown.instance->demands;
+    ASSERT_EQ(ctx.demands.at(id), 97u);
+    const auto fresh = instantiate(ctx);
+    ASSERT_TRUE(fresh.instance) << fresh.error;
+    check(*fresh.instance, 97);
+    EXPECT_TRUE(trace->submitted().empty());
+  });
+}
+
+TEST(View3dRecord, AnInjectedUnmeetableTailDemandIsATerminalMarkerOnApple) {
   auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile);
   testing::with_pressure(trace->device(), 320, 180, 1, 1, false, 100'000, [&](InstanceContext& ctx) {
     const CapacityId id{"engine.view3d", "abuf_px_cs.metal", "tail4096", ctx.preset->key};
-    ctx.capacities->learn(id, 97);  // an unrelated high-water mark
     auto cold = instantiate(ctx);
     ASSERT_TRUE(cold.instance) << cold.error;
     const auto& work = cold.instance->works.at(cold.instance->units.at(0).judged.at(0).work);
-    EXPECT_EQ(work.sizes.counts.at(3).total, 0u);
-    // The zero-capacity queue actually overflowed: no size can meet that demand, so the retry is a terminal sizing
-    // refusal (graph::kUnmeetableDemand), never another replay of identical work.
     ctx.demands[id] = graph::kUnmeetableDemand;
     const auto again = instantiate(ctx);
     ASSERT_FALSE(again.instance);
@@ -608,6 +681,19 @@ TEST(CapacityForecast, ColdEdgesDoNotPayTwiceForTheSameDeepStack) {
   EXPECT_GE(testing::cold_edges(57600, 57601, 0), 3600u);
   EXPECT_LE(testing::cold_edges(57600, 576000, 1), 38252u);
   EXPECT_EQ(testing::cold_edges(57600, 576000, 57600), 57600u);
+}
+
+TEST(CapacityForecast, OnlyCurrentOverTargetTicketsConsumeSlotBudget) {
+  // At 100 us the smaller queues get 57, 8 and 1 cold tickets. There
+  // is room for those after the two pixel planes but no large ticket.
+  PoolLimits limits{57600, (57600 + 66) * 8, 100'000'000, 65535, true};
+  const PoolLimits::Records counts{100, 3600, 0, 0, 0, 97};
+  EXPECT_EQ(limits.active_pages()[3], 0u);
+  EXPECT_TRUE(limits.fit(counts));  // the old 97 is ignored
+  limits.demanded[3] = true;
+  EXPECT_FALSE(limits.fit(counts));
+  limits.slot_bytes += 97 * 8;
+  EXPECT_TRUE(limits.fit(counts));
 }
 
 TEST(CapacityForecast, OnePageComesFromTheActualDispatchAndTheSlotsAreJointlyBounded) {
@@ -825,7 +911,12 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
       } else if (pass.kind == gpu::PassKind::Compute) {
         ASSERT_TRUE(site.estimated);
         if (bound_ps && site.estimate_ps > bound_ps) {
-          EXPECT_EQ(work.implementation, "abuf_px_cs");  // Vulkan only
+          if (!vulkan) {
+            EXPECT_GT(work.sizes.counts.at(3).total, 0u);
+            EXPECT_EQ(work.sizes.counts.at(3).worst, 1u);
+            EXPECT_LE(site.estimate_ps, 1000 * hard_dispatch_ns(gpu::DeviceClass::AppleTile));
+          }
+          EXPECT_TRUE(work.cuts.at(site.tmpl).over);
           EXPECT_EQ(pass.name, "tail");
           EXPECT_FALSE(instance.reports.empty());
         }
@@ -945,6 +1036,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   ASSERT_TRUE(built.graph) << built.errors.front().to_string();
   const auto canon = canonical(*built.graph);
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    if (fault == Fault::Deferred && cls != gpu::DeviceClass::AppleTile) continue;
     auto trace = gpu::trace::TraceDevice::create(cls);
     auto& d = trace->device();
     TestStore cache(d);
@@ -1216,6 +1308,11 @@ TEST(View3dRecord, EdgeOnlyGrowthRewritesTheGuardWithoutResizingPrivateSlots) {
   check_replay(Fault::Edge);
 }
 
+TEST(View3dRecord, DeferredAppleQueueRewritesOnlyTheRequestedGrantOnReplay) {
+  for (bool recycle : {false, true})
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Deferred, Schedule::Tight, false, {recycle, 3}));
+}
+
 TEST(View3dRecord, QueueOverflowAloneRegrowsTheTicketStoreAndKeepsThreeViews) {
   check_replay(Fault::Queue);
   check_replay(Fault::Queue, Schedule::Tight);
@@ -1261,8 +1358,8 @@ TEST(View3dRecord, RefusedLinksStillClassifyTheRequestedStack) {
   register_view3d(r, ViewStorage::Stored, CountLinks::Requested);
   const auto* impl = r.implementation("engine.view3d", "abuf_requested.metal");
   ASSERT_TRUE(impl && impl->exec.judge);
-  // Only 8 links fit. A 513-link stack needs a tail4096 ticket,
-  // unavailable on an Apple preset tighter than one group's cost.
+  // Only 8 links fit. Request-counting still knows a 513-link stack
+  // needs a tail4096 ticket, even if the cold target reserved none.
   std::array<U, 26> data{64,64,(513 - 8) * 8,0, 0,16,0,0, 0,0};
   // Edges from partial shallow lists are not a proven lower bound.
   // Even an overflow there must not poison the next fit.
@@ -1274,7 +1371,7 @@ TEST(View3dRecord, RefusedLinksStillClassifyTheRequestedStack) {
   ASSERT_EQ(failed.count, 2u);
   EXPECT_EQ(failed.overflows[0].demand, 513u);
   EXPECT_EQ(failed.overflows[1].capacity, 5u);
-  EXPECT_EQ(failed.overflows[1].demand, UINT64_MAX);
+  EXPECT_EQ(failed.overflows[1].demand, 1u);
   // Two 33-link stacks and one ticket of room.
   data[24] = 0;
   data[14] = data[15] = data[16] = 2;
@@ -1319,7 +1416,7 @@ TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
   EXPECT_EQ(q.overflows[0].capacity, 2u);
   EXPECT_EQ(q.overflows[0].demand, 14u);
   data[12] = 0;
-  data[24] = 2;  // a real ticket in a class too costly for even one group
+  data[24] = 2;  // injected zero grant on Vulkan: not an Apple deferral
   q = impl->exec.judge(0, words);
   ASSERT_EQ(q.count, 1u);
   EXPECT_EQ(q.overflows[0].capacity, 5u);
