@@ -3268,6 +3268,11 @@ class Compiler(PresenceMixin):
     def _pivot_mode(self, c: Change, interval, mode: _Write) -> _Write:
         """A pivot correction is part of the scale or turn, not a move in its own
         right. A composed translation cannot be split if only some edits run."""
+        # A stepped updater can own the final position outright (e.g. it
+        # pins a spinning shape to a point). That is a declared replacement
+        # of the whole translation, not a partly suppressed affine change.
+        if mode is _Write.SKIP and self._is_live(c.node, c.prop, self.current):
+            return mode
         writers = c.by or (self.current,)
         runs = {self._write_mode(c.node, p, interval, by=(w,), absolute=False) is not _Write.SKIP
                 for w in writers for p in self._linear_changes.get((id(w), id(c.node)), ())}
