@@ -6675,6 +6675,52 @@ TEST(Room, EachNeverTextSaysWhyTheAnswerIsFinal) {
         << last->refusal();
 }
 
+// A readback hold's top-up in a stalled scope answers AHolderEnds, not ReadsInHook (pin 8; the model's D4): F holds a
+// 16 KiB readback chunk lent for its 8 KiB part, B holds 16 KiB of scratch, and the frame root's limit is cut to what
+// they are charged. In F's hook, B's stream region is refused for the root's credit (it waits), then F's hold asks the
+// chunk's other 8 KiB of it: F and B both wait on credit only they hold, nothing else able to give it: a holder must
+// end.
+TEST(Delivery, AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds) {
+    DeviceOptions o;
+    o.budgets.frame = 128 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& budget = f.d().frameBudget();
+    auto B = f.admit(16 * KiB);
+    ASSERT_TRUE(B);
+    {  // the pool at its bound with two idle readback chunks, 96 and 16 KiB
+        auto big = f.admit(0, 0, 96 * KiB), small = f.admit(0, 0, 16 * KiB);
+        ASSERT_TRUE(big && small);
+        big->release(), small->release();
+    }
+    auto F = f.admit(0, 0, 8 * KiB);  // lent the 16 KiB chunk at the bound, charged 8 KiB
+    ASSERT_TRUE(F);
+    budget.setLimit(24 * KiB);  // the root's credit: what B and F are charged, no more
+    Builder b;
+    const uint32_t rb = b.readback(8 * KiB);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto r = f.record(F, g);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    Refusal bAnswer, answer;
+    bool hookRan = false, held = false;
+    r->onSegment([&](SegmentEvent&) {
+        hookRan = true;
+        bAnswer = B->stream(1, 8 * KiB).refused;  // a new chunk's credit the root cannot give: B waits
+        Recording::ReadbackAnswer a = r->holdReadback(rb);
+        held = a.hold != nullptr, answer = a.refused;
+    });
+    f.submitAll(r);
+    f.t->completeAll();
+    ASSERT_TRUE(hookRan);
+    ASSERT_TRUE(bAnswer.waits()) << "B's region was not refused for the root's credit";
+    EXPECT_FALSE(held);
+    EXPECT_EQ(answer.action(), Refusal::Action::AHolderEnds)
+        << "a readback top-up in a stalled scope was answered " << int(answer.action()) << ", not AHolderEnds";
+    r.reset();
+    F->release();
+    B->release();
+}
+
 // A readback hold whose chunk's charge does not fit its frame's budget answers the caller's own remedy, never a wait
 // (gpu.h, Refusal::Action::ReadsInHook): the bytes are readable only inside the hook, so the caller copies or consumes
 // them there. Outside the hook, a hold is refused for good.
