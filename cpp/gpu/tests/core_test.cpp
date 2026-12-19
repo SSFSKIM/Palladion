@@ -8852,8 +8852,15 @@ TEST(FramePool, TheReclaimThreadFreesWhatAnAdmissionUndoneBetweenItsMakesLeaves)
     ASSERT_TRUE(parked) << "the admission made no chunk outside the lock";
     ASSERT_FALSE(got.frame) << "the lowered limit was to undo the admission before its second make";
     ASSERT_EQ(f.t->framePool().made, 1u) << "the textures chunk was made after the cut";
+    // Both counts are waited for, bounded generously (no idle delay): a reclaim step takes a chunk off idle under its
+    // first lock and counts it freed only under its second (DeviceImpl::reclaimStep), so neither count alone says the
+    // step is done.
+    const auto freedAndNoneIdle = [&] {
+        const auto p = f.t->framePool();
+        return p.freed >= 1 && p.idleChunks == 0;
+    };
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (f.t->framePool().freed < 1 && std::chrono::steady_clock::now() < until)
+    while (!freedAndNoneIdle() && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     EXPECT_EQ(f.t->framePool().freed, 1u) << "the reclaim thread did not free what the undone admission made";
     EXPECT_EQ(f.t->framePool().idleChunks, 0u);
