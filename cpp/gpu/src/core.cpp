@@ -1806,7 +1806,8 @@ public:
         // A retry with nothing the gate reads moved since its lineage's refusal: the standing refusal's finality.
         const uint64_t key = f ? lineageKey(request, ~uint64_t(0), 0) : 0;
         if (f) f->waitChunk_ = {MemKind::Textures, 0, key};  // record-time memory: no fresh chunk, the device's lineage
-        if (f && frameHeld(*f, key) && nothingBack(0, f)) {
+        if (f && frameHeld(*f, key) &&
+            needplan::deviceNever(needplan::Entry{true, needplan::kNoCohort}, false, !nothingBack(0, f))) {
             const int l = loanBeforeNever(f);  // a frame that still holds a loan never gets Never (as standingRefusal)
             if (l == 2) return TA::ownEvent(Refusal::Action::LoansEnd);
             if (l == 0) return TA::never();
@@ -2210,7 +2211,8 @@ public:
     // one answers LoansEnd. A caller with a frame passes `redecide`.
     Refusal standingRefusal(BudgetImpl* b, uint64_t bytes, FrameImpl* f, bool* redecide = nullptr) {
         m_.changed();  // a suppressed retry is a pass: its hold's end judges the stall
-        if (nothingBack(0, f)) {
+        // Its lineage held: no E2 or E3 since its refused gated entry; final when nothing else can come back (E6).
+        if (needplan::deviceNever(needplan::Entry{true, needplan::kNoCohort}, false, !nothingBack(0, f))) {
             switch (loanBeforeNever(f)) {
                 case 1:
                     assert(redecide && "an unblocked loan given back with no caller to decide the request again");
