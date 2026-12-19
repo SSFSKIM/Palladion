@@ -724,10 +724,13 @@ void Core::stopJob(Job& j, Failure f, const std::string& text) {
   outsideLock_ = false;
 }
 
-// How a stop ends an attempt of its job (its cause and death by the job's failure), and a position not committed.
+// How a stop ends an attempt of its job (its cause and death by the job's failure), and a position not committed. An
+// attempt whose cancel is pending ends Cancelled: the cancel came first (the first cause), whatever then stops its job
+// (a Gate answer's own count read failing it closed included: onCommitted has cleared its commit by then).
 void Core::stopEnds(const Job& j, Attempt& a) {
-  cause(a, j.failure == Failure::Cancelled ? Cause::Cancelled : Cause::Stopped);
-  kill(a, j.failure == Failure::Cancelled ? Death::Cancelled : Death::Stopped);
+  const bool cancelled = a.cancelAsked || j.failure == Failure::Cancelled;
+  cause(a, cancelled ? Cause::Cancelled : Cause::Stopped);
+  kill(a, cancelled ? Death::Cancelled : Death::Stopped);
 }
 void Core::stopEnds(const Job& j, std::uint32_t stream, std::uint32_t p) {
   Position& pos = streams_[stream].positions[p];
