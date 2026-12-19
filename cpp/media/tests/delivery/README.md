@@ -17,6 +17,10 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
+* **Stock HEVC revisions.** [File-close bounds](../../../../docs/doperpowers/ledgers/2026-12-20-revision-close.md)
+  separate omitted conversions from omitted encoder inputs. The
+  [recap splice fixture](../../../../docs/doperpowers/ledgers/2026-12-20-recap-template.md)
+  needs actual MP4s; archived quality summaries can't establish exact reuse.
 * **Terminal graph.** [Regional output vs shutter recycling](../../../../docs/doperpowers/ledgers/2026-12-17-terminal-runs.md)
   distinguishes the planned byte sinks from actual capture fixtures
   and hardware surfaces. This is graph source analysis only.
