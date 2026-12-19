@@ -13,7 +13,7 @@ from palladion import ValueTracker
 from palladion import expr as X
 from palladion import rate as R
 from palladion.animation import ApplyMatrix, Create, FadeIn, Indicate, Uncreate
-from palladion.mobject import RecordedBoxes, using_measure_provider
+from palladion.mobject import RecordedBoxes, VMobject, using_measure_provider
 from palladion.plot import Axes
 from palladion.timeline import Parallel, Scene, Sequential, Wait
 from palladion.timeline.animation import Animation
@@ -348,6 +348,19 @@ def test_a_settled_capture_breaks_the_plots_dependency_on_the_old_driver(pld_ir_
     actual = _draw_points(pld_ir_build, _scene(make, axes=False), midpoint)
     assert len(expected)
     np.testing.assert_allclose(actual, expected, atol=1e-6)
+
+
+def test_a_held_path_still_sees_a_direct_tween_after_a_tracker_assignment(pld_ir_build):
+    saved = ValueTracker(X.time())
+    line = VMobject(expression_points=True).set_points_as_corners([[0, 0, 0], [saved.value, 0, 0]])
+    s = Scene(fps=30, frame_clock="exact")
+    s.add(saved, line)
+    s.timeline = Sequential(saved.animate(run_time=1.).set_value(1.),
+                            Parallel(Create(line, rate_func=R.linear, suspend_mobject_updating=True),
+                                     _Direct(saved, run_time=1.)), Wait(0.1))
+    # Half of the captured unit line, not half of the line now 1.5 units long.
+    assert _draw_points(pld_ir_build, s, 45)[-1, 0] == pytest.approx(0.5)
+    assert _draw_points(pld_ir_build, s, 60)[-1, 0] == pytest.approx(2.)
 
 
 @pytest.mark.parametrize("when", ["during", "later"])
