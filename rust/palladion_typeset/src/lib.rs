@@ -421,7 +421,8 @@ pub enum Schedule {
     /// In parallel on the typesetting pool (`pld-typeset-*` threads, `STACK_BYTES` each).
     Pooled,
     /// One after another on one thread made for the batch and joined before the call
-    /// returns (`sequential`); no thread is shared with another batch.
+    /// returns (`sequential`), one batch at a time in the process (`Serial`); no thread is
+    /// shared with another batch.
     Sequential,
 }
 
@@ -443,7 +444,44 @@ pub fn typeset_batch(requests: &[Request]) -> Batch {
 /// `typeset_batch` with the schedule named, for the test that compares the two.
 #[doc(hidden)]
 pub fn typeset_batch_on(requests: &[Request], schedule: Schedule) -> Batch {
+    let _one_at_a_time = Serial::lock_for(schedule);
+    typeset_unserialized(requests, schedule)
+}
+
+/// `typeset_batch_on` for a caller that holds `Serial` itself (`ffi`).
+pub(crate) fn typeset_unserialized(requests: &[Request], schedule: Schedule) -> Batch {
     phases::timed(phases::Phase::Batch, || batch(requests, schedule))
+}
+
+/// The sequential schedule's process-wide lock: a batch, and its caller's use of the results
+/// it shares with the caches (`ffi` holds it until the batch is dropped), runs while no other
+/// does. Two batches at once share the glyph cache (`outline::glyph`) and comemo's memo, so
+/// one batch's thread grows or frees what another's made; the crate's own locks are futexes
+/// ThreadSanitizer does not see, and that would read as a race. A pthread mutex it does see.
+pub(crate) struct Serial(());
+
+struct SerialMutex(std::cell::UnsafeCell<libc::pthread_mutex_t>);
+// SAFETY: the mutex is only ever used through pthread_mutex_lock and pthread_mutex_unlock.
+unsafe impl Sync for SerialMutex {}
+static SERIAL: SerialMutex = SerialMutex(std::cell::UnsafeCell::new(libc::PTHREAD_MUTEX_INITIALIZER));
+
+impl Serial {
+    /// The lock under the sequential schedule; nothing under the pooled one.
+    pub(crate) fn lock_for(schedule: Schedule) -> Option<Serial> {
+        (schedule == Schedule::Sequential).then(|| {
+            // SAFETY: a statically initialized mutex, unlocked by this guard's drop on this thread.
+            let r = unsafe { libc::pthread_mutex_lock(SERIAL.0.get()) };
+            assert_eq!(r, 0, "pthread_mutex_lock");
+            Serial(())
+        })
+    }
+}
+
+impl Drop for Serial {
+    fn drop(&mut self) {
+        // SAFETY: this thread holds the mutex (lock_for).
+        unsafe { libc::pthread_mutex_unlock(SERIAL.0.get()) };
+    }
 }
 
 fn batch(requests: &[Request], schedule: Schedule) -> Batch {

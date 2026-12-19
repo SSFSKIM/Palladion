@@ -7,9 +7,9 @@ if(APPLE)
 else()
   set(_native pthread dl m)
 endif()
-# Under the thread-sanitize preset, typeset_batch maps a batch on the calling thread and
-# builds no pool (Cargo.toml's `sequential`): this crate is not built with ThreadSanitizer,
-# which cannot see the pool hand results back and reports them as races.
+# Under the thread-sanitize preset, typeset_batch runs one batch at a time, on a joined thread
+# of its own, with no shared pool (Cargo.toml's `sequential`): this crate is not built with
+# ThreadSanitizer, which cannot see the pool hand results back and reports them as races.
 set(_features "")
 if(PALLADION_THREAD_SANITIZE)
   set(_features sequential)

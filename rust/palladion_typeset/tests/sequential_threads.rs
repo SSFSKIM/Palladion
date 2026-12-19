@@ -24,6 +24,11 @@ fn the_sequential_schedule_starts_no_pool_and_the_pooled_one_does() {
         let b = typeset_batch_on(&requests, Schedule::Sequential);
         assert!(b.results.iter().all(|r| r.is_ok()), "{:?}", b.results);
     }
+    // a joined thread can still be counted for a moment while the kernel tears it down
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while threads() != before && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert_eq!(threads(), before, "the sequential schedule left threads behind");
     // and the count sees a pool when there is one
     typeset_batch_on(&requests, Schedule::Pooled);
