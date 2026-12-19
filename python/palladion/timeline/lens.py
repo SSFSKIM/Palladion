@@ -298,15 +298,52 @@ class Lens:
     def check_live(self):
         """An uncaptured reference to an original node has no item-time
         operand to rebind. Do not let it silently read the hidden source."""
+        from palladion.ir.schema_fb import PropertyId
+
+        from .owners import _desc
         from .presence import _read_targets, _stated_exprs, _subtree
         from .view import _exprs
 
-        if not self._live_sources:
-            return
         compiler = self.compiler
+        affected = {}
+        for edge in compiler.owners.edges:
+            # A plain group's live box has already reduced to reads of its
+            # members. Manim morphs the source itself, so another group
+            # reading that same member would see it move too.
+            if edge.index is not None:
+                for h in _family(edge.source):
+                    if h.node is not None:
+                        affected.setdefault(id(h.node), []).append(edge)
+            if edge.owner.node is not None:  # e.g. the equation draws its parts
+                affected.setdefault(id(edge.owner.node), []).append(edge)
+        if not self._live_sources and not affected:
+            return
 
-        def check(exprs, item=None):
+        candidates, consumers = {}, {}
+        frames = compiler.model_frames() or {}
+        paints = (PropertyId.FillOpacity, PropertyId.StrokeOpacity, PropertyId.StrokeWidth,
+                  PropertyId.FillColor, PropertyId.StrokeColor)
+
+        def before(item, play):
+            if item is None:
+                return False
+            if compiler.before(item, play):
+                return True
+            # The tree alone cannot order siblings under Parallel.
+            a, b = frames.get(id(item)), frames.get(id(play))
+            return a is not None and b is not None and a[1] <= b[0]
+
+        def check(node, exprs, item=None):
             for read in _read_targets(exprs):
+                if affected:
+                    consumers.setdefault(id(read.node), []).append((node, item))
+                    paint = read.channel == "property" and read.property in paints
+                    if not read.captured and (paint or read.channel in ("anchor_box", "points_box")):
+                        for edge in affected.get(id(read.node), ()):
+                            if paint and read.node is edge.owner.node:
+                                continue  # list edits do not change the owner's own paint
+                            if not before(item, edge.item):
+                                candidates[id(node), id(edge)] = (node, edge, paint)
                 for play in self._live_sources.get(id(read.node), ()):
                     if item is not None and (item is play or compiler.before(item, play)):
                         continue
@@ -320,10 +357,48 @@ class Lens:
         for node in nodes:
             if node.parent is not None and node.parent.type_name == "MorphPoints":
                 continue  # an invisible point or a copy the bake samples
-            check(_stated_exprs(node))
+            check(node, _stated_exprs(node))
             for clip in node.clips():
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
-                check(_exprs(fields, []), compiler.item_of.get(id(clip.interval)))
+                check(node, _exprs(fields, []), compiler.item_of.get(id(clip.interval)))
+
+        def gone(follower, play):
+            # Presence retains removed nodes. A leaf may go before the
+            # replacement yet still feed another, visible follower.
+            stack, seen = [follower], set()
+            while stack:
+                node = stack.pop()
+                if id(node) in seen:
+                    continue
+                seen.add(id(node))
+                if node.parent is not compiler.core.root or node.children:
+                    return False
+                departure = compiler.__dict__.get("_tree_departures", {}).get(id(node))
+                if not before(departure, play):
+                    handle = next((h for h in compiler._reached if h.node is node), None)
+                    if handle is None:
+                        return False
+                    listed = compiler.on_lists(handle)
+                    if listed.stop is not None or not listed.spans or any(
+                            span.off is None or not before(span.off.item, play) for span in listed.spans):
+                        return False
+                stack.extend(n for n, item in consumers.get(id(node), ()) if not before(item, play))
+            return True
+
+        for node, edge, paint in candidates.values():
+            if gone(node, edge.item):
+                continue
+            if paint:
+                raise NotImplementedError(
+                    f"LIVE_OWNER: {_site(edge.item)} changes a member of {_desc(edge.owner)}. "
+                    "Manim morphs the member's paint during the play. This live read keeps the original paint. "
+                    "To use the final paint from the start, read the replacement target directly, "
+                    "giving up the in-flight colour change.")
+            raise NotImplementedError(
+                f"LIVE_OWNER: {_site(edge.item)} changes the members of {_desc(edge.owner)}. "
+                "In Manim a live follower tracks the moving member through the hand-over, "
+                "then the changed list. This build keeps reading the original list. "
+                "To follow the final members from the start instead, read a fresh Group of those members.")
 
     def restore_operands(self):
         for item, operands, subjects in reversed(self._bound):

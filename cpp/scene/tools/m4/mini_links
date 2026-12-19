@@ -1,0 +1,4 @@
+# The links per head the mini's timed batch (scene-values-timed) takes: `release` (build/release/bin/pld-scene, one
+# link, the seeds then rounds of it), or `orderfile <seed>...` (orderfile.sh's seeded order-file links), set once
+# orderfile.sh check has shown on the mini that the hot functions move between seeds and every link runs alike.
+release

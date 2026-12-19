@@ -7,7 +7,7 @@ use typst_utils::OptionExt;
 
 use typst_library::diag::SourceResult;
 use typst_library::foundations::StyleChain;
-use typst_library::layout::{Abs, Axis, Corner, Em, Frame, Point, Size};
+use typst_library::layout::{Abs, Axis, Corner, Em, Frame, FrameItem, Point, Size};
 use typst_library::math::{EquationElem, MathSize};
 use typst_library::math::ir::{MathProperties, PRIME_CHAR, PrimesItem, ScriptsItem};
 use typst_library::text::FontInstance;
@@ -111,7 +111,7 @@ fn layout_attachments(
     // Calculate the distance from the base's baseline to the top attachment's
     // and bottom attachment's baseline.
     let (t_shift, b_shift) =
-        compute_limit_shifts(&font, size, &base, [t.as_ref(), b.as_ref()]);
+        compute_limit_shifts(&font, size, math_size, &base, [t.as_ref(), b.as_ref()]);
 
     // Calculate the final frame height.
     let ascent = base
@@ -303,32 +303,42 @@ fn compute_limit_widths(
 /// Returns two lengths, the first being the distance to the upper-limit's
 /// baseline and the second being the distance to the lower-limit's baseline.
 fn compute_limit_shifts(
-    font: &FontInstance,
+    _font: &FontInstance,
     font_size: Abs,
+    math_size: MathSize,
     base: &MathFragment,
     [t, b]: [Option<&MathFragment>; 2],
 ) -> (Abs, Abs) {
-    // `upper_gap_min` and `lower_gap_min` give gaps to the descender and
-    // ascender of the limits respectively, whereas `upper_rise_min` and
-    // `lower_drop_min` give gaps to each limit's baseline (see the
-    // MathConstants table in the OpenType MATH spec).
+    // Palladion: TeX's rule 13a (tex.web §750) on TeX's boxes (`tex_box`): an upper limit
+    // rises to max(ξ1 + d(limit), ξ3) above the operator's height, a lower limit drops to
+    // max(ξ2 + h(limit), ξ4) below its depth, ξ1..ξ4 being big_op_spacing1..4 of the
+    // style's extension font. The MATH table's UpperLimitGapMin and LowerLimitGapMin are
+    // cmex10's ξ1 and ξ2 rounded to its units, and the boxes were the ink: \sum_{n=1}
+    // set its lower limit 0.086 em above LaTeX's.
+    if t.is_none() && b.is_none() {
+        return (Abs::zero(), Abs::zero());
+    }
+    let tex = &CMSY[cmsy_level(math_size)];
+    let (base_height, base_depth) = tex_box(base);
     let t_shift = t.map_or_default(|t| {
-        let upper_gap_min = font.math().upper_limit_gap_min.at(font_size);
-        let upper_rise_min = font.math().upper_limit_baseline_rise_min.at(font_size);
-        base.ascent() + upper_rise_min.max(upper_gap_min + t.descent())
+        let upper_gap_min = Em::new(tex.big_op_spacing[0]).at(font_size);
+        let upper_rise_min = Em::new(tex.big_op_spacing[2]).at(font_size);
+        base_height + upper_rise_min.max(upper_gap_min + tex_box(t).1)
     });
 
     let b_shift = b.map_or_default(|b| {
-        let lower_gap_min = font.math().lower_limit_gap_min.at(font_size);
-        let lower_drop_min = font.math().lower_limit_baseline_drop_min.at(font_size);
-        base.descent() + lower_drop_min.max(lower_gap_min + b.ascent())
+        let lower_gap_min = Em::new(tex.big_op_spacing[1]).at(font_size);
+        let lower_drop_min = Em::new(tex.big_op_spacing[3]).at(font_size);
+        base_depth + lower_drop_min.max(lower_gap_min + tex_box(b).0)
     });
 
     (t_shift, b_shift)
 }
 
 /// Palladion: the font dimensions TeX's rule 18 reads from a symbol font, in that
-/// font's em (`tftopl`: SUP1 SUP2 SUP3 SUB1 SUB2 SUPDROP SUBDROP).
+/// font's em (`tftopl`: SUP1 SUP2 SUP3 SUB1 SUB2 SUPDROP SUBDROP XHEIGHT), and the
+/// default rule thickness θ and big_op_spacing1..4 (ξ9..ξ12) of the extension font of
+/// the same size (DEFAULTRULETHICKNESS, BIGOPSPACING1..4).
 struct TexScriptParams {
     sup1: f64,
     sup2: f64,
@@ -337,11 +347,17 @@ struct TexScriptParams {
     sub2: f64,
     sup_drop: f64,
     sub_drop: f64,
+    x_height: f64,
+    theta: f64,
+    big_op_spacing: [f64; 4],
 }
 
 /// Palladion: classic LaTeX's symbol fonts at 10 pt, by style: cmsy10 (display and
 /// text), cmsy7 (script), cmsy5 (scriptscript). OpenType's MATH table has one value per
 /// constant, scaled with the font; TeX's differ per size, and sub2 has no slot at all.
+/// θ is cmex10's in display and text and cmex7's in both script styles: amsmath sets
+/// cmex7 at every size under 8 pt (cmex7 at 5 pt in scriptscript), so 4θ is 0.136 em of
+/// a script's 7 pt where the MATH table's SubSuperscriptGapMin scaled to 0.112.
 const CMSY: [TexScriptParams; 3] = [
     TexScriptParams {
         sup1: 0.412892,
@@ -351,6 +367,9 @@ const CMSY: [TexScriptParams; 3] = [
         sub2: 0.247217,
         sup_drop: 0.386108,
         sub_drop: 0.05,
+        x_height: 0.430555,
+        theta: 0.039999,
+        big_op_spacing: [0.111112, 0.166667, 0.2, 0.6],
     },
     TexScriptParams {
         sup1: 0.502543,
@@ -360,6 +379,9 @@ const CMSY: [TexScriptParams; 3] = [
         sub2: 0.285714,
         sup_drop: 0.353171,
         sub_drop: 0.071428,
+        x_height: 0.430555,
+        theta: 0.048571,
+        big_op_spacing: [0.11111, 0.166667, 0.199999, 0.61111],
     },
     TexScriptParams {
         sup1: 0.503555,
@@ -369,6 +391,9 @@ const CMSY: [TexScriptParams; 3] = [
         sub2: 0.4,
         sup_drop: 0.494446,
         sub_drop: 0.1,
+        x_height: 0.430554,
+        theta: 0.048571,
+        big_op_spacing: [0.11111, 0.166667, 0.199999, 0.61111],
     },
 ];
 
@@ -415,28 +440,48 @@ fn compute_script_shifts(
     })
     .at(font_size);
 
-    let sup_bottom_min = font.math().superscript_bottom_min.at(font_size);
-    let sup_bottom_max_with_sub =
-        font.math().superscript_bottom_max_with_subscript.at(font_size);
+    // Palladion: the bounds of rules 18b, 18c and 18e are TeX's, from the style's fonts
+    // (σ5 its symbol font's x-height, θ its extension font's rule thickness), where the
+    // MATH table holds cmsy10's rounded to its units and scaled with the style.
+    let sup_bottom_min = Em::new(tex.x_height / 4.0).at(font_size);
+    let sup_bottom_max_with_sub = Em::new(tex.x_height * 4.0 / 5.0).at(font_size);
     let sup_drop_max = Em::new(script.sup_drop * to_script).at(font_size);
-    let gap_min = font.math().sub_superscript_gap_min.at(font_size);
+    let gap_min = Em::new(4.0 * tex.theta).at(font_size);
     let sub_shift_down = Em::new(tex.sub1).at(font_size);
-    let sub_top_max = font.math().subscript_top_max.at(font_size);
+    let sub_top_max = Em::new(tex.x_height * 4.0 / 5.0).at(font_size);
     let sub_drop_min = Em::new(script.sub_drop * to_script).at(font_size);
 
     let mut shift_up = Abs::zero();
     let mut shift_down = Abs::zero();
-    let is_text_like = base.is_text_like();
+    // Palladion: rule 18a's test is TeX's: whether the nucleus is one character. An
+    // operator name or a text is a box in TeX, so its scripts sit by its height less
+    // sup_drop and its depth plus sub_drop (\log_2 drops its 2 below the g), where Typst
+    // counted every text-like frame as a character.
+    let is_text_like = match base {
+        MathFragment::Frame(frame) => frame.is_tex_char(),
+        _ => base.is_text_like(),
+    };
+    // a character nucleus's box is not read (18a sets u = v = 0); an accented character
+    // is one, its scripts going to the character as TeX's do (tex.web §738)
+    let (base_height, base_depth) =
+        if is_text_like { (Abs::zero(), Abs::zero()) } else { tex_box(base) };
     // Palladion: TeX's rule for a subscript beside a superscript (below).
     let with_sup = (tl.is_some() && bl.is_some()) || (tr.is_some() && br.is_some());
 
+    // Palladion: rule 18 reads the boxes of the nucleus and the scripts, which TeX sizes by
+    // their characters' TFM heights and depths, not by their ink (`tex_box`).
+    // Each script is measured once: (height, depth), None when absent.
+    let [tl, tr, bl, br] = [tl, tr, bl, br].map(|f| f.as_ref().map(tex_box));
+    let depth = |f: Option<(Abs, Abs)>| f.map_or(Abs::zero(), |b| b.1);
+    let height = |f: Option<(Abs, Abs)>| f.map_or(Abs::zero(), |b| b.0);
+
     if tl.is_some() || tr.is_some() {
-        let ascent = base.base_ascent();
+        let ascent = base_height;
         shift_up = shift_up
             .max(sup_shift_up)
             .max(if is_text_like { Abs::zero() } else { ascent - sup_drop_max })
-            .max(sup_bottom_min + measure!(tl, descent))
-            .max(sup_bottom_min + measure!(tr, descent));
+            .max(sup_bottom_min + depth(tl))
+            .max(sup_bottom_min + depth(tr));
     }
 
     if with_sup {
@@ -444,27 +489,27 @@ fn compute_script_shifts(
         // subscript sits at max(v, sub2), where v is the drop below a non-character
         // nucleus (rule 18a); the bounds sub1 and h(subscript) - 4/5 x-height are rule
         // 18b's, for a subscript alone. sub2 is \fontdimen17 of the style's symbol font.
-        let descent = base.base_descent();
+        let descent = base_depth;
         shift_down = (if is_text_like { Abs::zero() } else { descent + sub_drop_min })
             .max(Em::new(tex.sub2).at(font_size));
     } else if bl.is_some() || br.is_some() {
-        let descent = base.base_descent();
+        let descent = base_depth;
         shift_down = shift_down
             .max(sub_shift_down)
             .max(if is_text_like { Abs::zero() } else { descent + sub_drop_min })
-            .max(measure!(bl, ascent) - sub_top_max)
-            .max(measure!(br, ascent) - sub_top_max);
+            .max(height(bl) - sub_top_max)
+            .max(height(br) - sub_top_max);
     }
 
     for (sup, sub) in [(tl, bl), (tr, br)] {
-        if let (Some(sup), Some(sub)) = (&sup, &sub) {
-            // Palladion: TeX's rule 18e. If the gap (u - d(sup)) - (h(sub) - v) is under
-            // 4 rule thicknesses (SubSuperscriptGapMin), the subscript alone moves down
-            // to close it; then, if the superscript's bottom is below 4/5 of the x-height
-            // (SuperscriptBottomMaxWithSubscript), both move up by the difference.
-            let sup_bottom = shift_up - sup.descent();
-            if sup_bottom - (sub.ascent() - shift_down) < gap_min {
-                shift_down = gap_min - sup_bottom + sub.ascent();
+        if let (Some(_), Some(_)) = (sup, sub) {
+            // Palladion: TeX's rule 18e, on the scripts' TeX boxes. If the gap
+            // (u - d(sup)) - (h(sub) - v) is under 4θ, the subscript alone moves down to
+            // close it; then, if the superscript's bottom is below 4/5 of the style's
+            // x-height, both move up by the difference.
+            let sup_bottom = shift_up - depth(sup);
+            if sup_bottom - (height(sub) - shift_down) < gap_min {
+                shift_down = gap_min - sup_bottom + height(sub);
                 let psi = sup_bottom_max_with_sub - sup_bottom;
                 if psi > Abs::zero() {
                     shift_up += psi;
@@ -475,6 +520,84 @@ fn compute_script_shifts(
     }
 
     (shift_up, shift_down)
+}
+
+/// Palladion: a fragment's box as TeX sizes it, (height, depth): each glyph drawn as a
+/// Computer Modern character counts its TFM height and depth (`crate::TEX_GLYPH_BOX`),
+/// where Typst sizes a fragment by its glyphs' ink, and rules and other shapes count
+/// their extent, as TeX's rules do. A frame that draws nothing (a strut, a phantom's
+/// hidden content) counts its own size, as TeX's empty boxes do; the line metrics of a
+/// text run do not, TeX's box of a text being its characters'. Without TeX's boxes, or
+/// for a fragment that draws nothing, its own size.
+fn tex_box(frag: &MathFragment) -> (Abs, Abs) {
+    let (ascent, descent) = (frag.ascent(), frag.descent());
+    let Some(glyph_box) = crate::TEX_GLYPH_BOX.get() else { return (ascent, descent) };
+    let frame = frag.clone().into_frame();
+    let mut ext = Extents::default();
+    extents(&frame, Abs::zero(), 1.0, *glyph_box, &mut ext);
+    let Some(tex) = ext.tex else { return (ascent, descent) };
+    let baseline = frame.baseline();
+    (baseline - tex.0, tex.1 - baseline)
+}
+
+/// Palladion: the vertical extent of TeX's boxes in a frame's coordinates (y down), as
+/// (top, bottom), None while nothing counts.
+#[derive(Default)]
+struct Extents {
+    tex: Option<(Abs, Abs)>,
+}
+
+impl Extents {
+    fn add(&mut self, (t, b): (Abs, Abs)) {
+        let (t, b) = (t.min(b), t.max(b));
+        self.tex = Some(self.tex.map_or((t, b), |(t0, b0)| (t0.min(t), b0.max(b))));
+    }
+}
+
+/// Palladion: the extents of `frame`'s content, its y mapped to `dy + sy * y`.
+fn extents(frame: &Frame, dy: Abs, sy: f64, glyph_box: crate::TexGlyphBox, out: &mut Extents) {
+    for (pos, item) in frame.items() {
+        match item {
+            FrameItem::Group(group) => {
+                let t = group.transform;
+                let (gy, gs) = (dy + (pos.y + t.ty) * sy, sy * t.sy.get());
+                let draws = group.frame.items().any(|(_, i)| {
+                    matches!(i, FrameItem::Group(_) | FrameItem::Text(_) | FrameItem::Shape(..) | FrameItem::Image(..))
+                });
+                if draws {
+                    extents(&group.frame, gy, gs, glyph_box, out);
+                } else if group.frame.height() > Abs::zero() {
+                    // an empty box: TeX's box of a strut or a phantom
+                    out.add((gy, gy + group.frame.height() * gs));
+                }
+            }
+            FrameItem::Text(text) => {
+                let ttf = text.font.ttf();
+                // the pen rises by each glyph's vertical advance (an assembly's stacked parts)
+                let mut pen = Abs::zero();
+                for g in &text.glyphs {
+                    let base = pos.y - g.y_offset.at(text.size) - pen;
+                    pen += g.y_advance.at(text.size);
+                    let at = |up: Abs| dy + (base - up) * sy;
+                    // TeX's box where the glyph is a Computer Modern character, else its ink
+                    let span = match glyph_box(&text.font, g.id) {
+                        Some((h, d)) => (at(Em::new(h).at(text.size)), at(-Em::new(d).at(text.size))),
+                        None => {
+                            let Some(bbox) = ttf.glyph_bounding_box(ttf_parser::GlyphId(g.id)) else { continue };
+                            (at(text.font.to_em(bbox.y_max).at(text.size)), at(text.font.to_em(bbox.y_min).at(text.size)))
+                        }
+                    };
+                    out.add(span);
+                }
+            }
+            FrameItem::Shape(shape, _) => {
+                let r = shape.bbox(true);
+                let span = (dy + (pos.y + r.min.y) * sy, dy + (pos.y + r.max.y) * sy);
+                out.add(span);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Calculate the kerning value for a script with respect to the base. A

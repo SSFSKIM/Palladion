@@ -1,7 +1,7 @@
 /* C interface of rust/palladion_typeset (owner K3; contract Y6 of the C1 composite).
  *
- * One call typesets a batch: LaTeX equations, text, and layout trees whose leaves are
- * equations or text. It returns one result arena that owns every byte it points to;
+ * One call typesets a batch: LaTeX equations, text, `Tex` paragraphs, and layout trees
+ * whose leaves are equations or text. It returns one result arena that owns every byte it points to;
  * pld_typeset_free releases all of it. The library reads no file and no network (its
  * fonts are built in), runs the batch's requests in parallel, and never unwinds into C:
  * a failure it detects (bad input, a limit, a caught panic) is a per-request status with a
@@ -42,15 +42,21 @@
  * outline has no glyph id, and its PLD_TS_ITEM_RULE flag is clear, which tells it apart
  * from a rule.
  *
- * Fonts. Two families are linked: "Palladion Math" (equations) and "Palladion Text"
+ * Fonts. Three families are linked: "Palladion Math" (equations), "Palladion Text"
  * (Latin Modern Roman 10 with the kerns of Computer Modern's cmr10, cmbx10, cmti10 and
  * cmbxti10, renamed: regular, bold, italic, bold italic), which is the default text
  * family and the face of text inside equations (\text, \textrm, \textbf, \textit and
- * kin). A character the chosen face lacks is taken from the other family when that has
- * it (Greek small letters in \text{} come from Palladion Math); a character neither has
- * fails the request with PLD_TS_ERR_GLYPH instead of drawing an empty box. The text face
- * covers Latin scripts and the Greek capitals; no linked face covers Cyrillic or CJK.
- * In text (a PLD_TS_TEXT request, and \text{} and its kin), a character Unicode
+ * kin), and "Noto Serif" (Noto Serif 2.004, unmodified: regular, bold, italic, bold
+ * italic), the face of Manim's Pango text, which a text request names. Equations,
+ * \text{} and text in a LaTeX family are set against the two LaTeX faces alone, so they
+ * never draw from Noto Serif: a character the chosen face lacks is taken from the other
+ * when that has it (Greek small letters in \text{} come from Palladion Math). Noto Serif
+ * text takes a character it lacks from a LaTeX face (a minus sign). A character no face
+ * the request can draw from has fails the request with PLD_TS_ERR_GLYPH instead of
+ * drawing an empty box. The LaTeX faces cover Latin scripts and Greek; Noto Serif covers
+ * Latin, Greek and Cyrillic; no linked face covers CJK.
+ * In text in a LaTeX face (a PLD_TS_TEXT request in Palladion Text or Palladion Math,
+ * and \text{} and its kin), a character Unicode
  * decomposes as <super> or <sub> (the digits of x², H₂O) is set as its base raised or
  * lowered, at the math face's script size and shifts (0.7 of the text, 0.413 em up,
  * 0.150 em down, read from Palladion Math's MATH table); a <fraction> character other
@@ -131,7 +137,18 @@
 extern "C" {
 #endif
 
-/* Bumped on any change to this file's types or semantics.
+/* Bumped on any change to this file's types or semantics. The value is taken at landing:
+ * whichever branch lands second re-takes the next unused number here and in ffi.rs's
+ * ABI_VERSION (a test holds them equal); nothing else names it.
+ *   The version after 6, since K3 2b: the entry point is pld_typeset_checked, which is
+ *      given the caller's PLD_TS_ABI_VERSION and sizeof(PldTsRequest) and returns
+ *      PLD_TS_ERR_VERSION before reading any request when either differs from the
+ *      library's (pld_typeset is removed, so a stale caller fails to link);
+ *      PldTsRequest gained environment, markers and marker_count, read only for the new
+ *      kind PLD_TS_TEX; PldTsItem gained line (PLD_TS_NONE outside a PLD_TS_TEX
+ *      request); text glyphs of a PLD_TS_TEX request are Computer Modern's own characters
+ *      (an outline's font is the TFM font's PostScript name, its glyph the character
+ *      code). Requests of kinds 1-3 give the same results as before.
  *   6, since K3.h: PldTsItem gained ink, the item's exact ink box (PldTsContent.ink is
  *      the union of the items' boxes). A shape's outline is in its own frame with its
  *      position in the item's transform (version 5 drew it in the content's frame with
@@ -180,7 +197,7 @@ extern "C" {
  *      design, with its bold and italic) and text inside equations (\text and its kin)
  *      is set in it; PldTsContent.ink is exact (version 2 bounded control points, so its
  *      box could be larger than the ink). Every version-2 type is unchanged. */
-#define PLD_TS_ABI_VERSION 6u
+#define PLD_TS_ABI_VERSION 7u
 
 /* "No index": a root's parent, an unattributed item's node and source range. */
 #define PLD_TS_NONE 0xFFFFFFFFu
@@ -189,6 +206,8 @@ extern "C" {
 #define PLD_TS_MATH 1u   /* source: a LaTeX math body, set in display style as Manim's MathTex */
 #define PLD_TS_TEXT 2u   /* source: UTF-8 text */
 #define PLD_TS_LAYOUT 3u /* nodes: a layout tree */
+#define PLD_TS_TEX 4u    /* source, environment, markers: a Tex, set as a LaTeX paragraph
+                            (below, PLD_TS_TEX) */
 
 /* PldTsRequest.flags for PLD_TS_TEXT. */
 #define PLD_TS_TEXT_ITALIC 1u
@@ -219,6 +238,10 @@ extern "C" {
 #define PLD_TS_ERR_INTERNAL 5 /* a bug in the library, caught; the library stays usable */
 #define PLD_TS_ERR_GLYPH 6    /* a character no linked font has a glyph for (the text face
                                  covers Latin scripts only); the message names each one */
+#define PLD_TS_ERR_VERSION 7  /* pld_typeset_checked only: the caller's ABI version or
+                                 sizeof(PldTsRequest) is not the library's; nothing was read.
+                                 The caller names both versions: its PLD_TS_ABI_VERSION and
+                                 pld_typeset_abi_version() */
 
 /* A UTF-8 string, not NUL-terminated. {NULL, 0} is the empty string. */
 typedef struct PldTsStr {
@@ -229,9 +252,9 @@ typedef struct PldTsStr {
 typedef struct PldTsLayoutNode PldTsLayoutNode;
 
 typedef struct PldTsRequest {
-  uint32_t kind;       /* PLD_TS_MATH, PLD_TS_TEXT or PLD_TS_LAYOUT */
+  uint32_t kind;       /* PLD_TS_MATH, PLD_TS_TEXT, PLD_TS_LAYOUT or PLD_TS_TEX */
   uint32_t flags;      /* PLD_TS_TEXT_ITALIC (text) */
-  PldTsStr source;     /* math or text */
+  PldTsStr source;     /* math, text, or a Tex's string */
   PldTsStr font;       /* text: a bundled family; empty is the library's default text family */
   uint32_t weight;     /* text: CSS weight 100-900; 0 is 400 */
   float wrap_width;    /* text: wrap width in em; 0 sets the text on one line; negative or
@@ -241,7 +264,70 @@ typedef struct PldTsRequest {
                           keeps its lines. */
   const PldTsLayoutNode* nodes; /* layout: the tree, node 0 first */
   size_t node_count;
+  PldTsStr environment;    /* tex: the environment as Manim writes it (PLD_TS_TEX) */
+  const uint32_t* markers; /* tex: sorted byte offsets in source of Manim's group markers */
+  size_t marker_count;     /* NULL markers with a zero count is no marker */
 } PldTsRequest;
+
+/* PLD_TS_TEX: a Tex (Manim's Tex, Title, BulletedList), set as LaTeX sets the file Manim
+ * writes: the source a paragraph of TeX's text mode in its environment, under the pinned
+ * template (standalone's preview, article at 10pt).
+ *
+ * environment, and how the paragraph is set (parameters measured against LaTeX: \hsize
+ * 345pt; \tolerance 9999, \pretolerance 100, \emergencystretch 30pt, \baselineskip 12pt,
+ * \lineskip 1pt, \parindent 0pt, as in standalone's preview box):
+ *   "center"          \leftskip and \rightskip 0pt plus 1fil, \parfillskip 0pt
+ *   ""                Manim's tex_environment=None: justified, \parfillskip 0pt plus 1fil,
+ *                     and the last line set again at its natural width (standalone's
+ *                     preview takes it back out of the paragraph the document ends in)
+ *   "flushleft"       \rightskip and \parfillskip 0pt plus 1fil
+ *   "flushright"      \leftskip 0pt plus 1fil, \parfillskip 0pt
+ *   "minipage}{w"     a minipage w wide ("minipage}[t]{w", [c], [b] for its position)
+ * Any other environment is PLD_TS_ERR_INVALID, naming it.
+ *
+ * Inside the paragraph: each $...$ is its own math list in text style (a lone relation
+ * takes no space); \\ breaks as the environment makes it (a new paragraph in center,
+ * flushleft and flushright, a line break otherwise), and so does a blank line (\par).
+ * Lines break by TeX's algorithm; hyphenation is not done.
+ *
+ * Text is set from the TFM files of the Computer Modern fonts LaTeX's OT1 encoding loads
+ * (cmr, cmbx, cmti, cmbxti, cmsl, cmbxsl, cmcsc, cmtt at the class's sizes): each
+ * character where the DVI places it, ligatures and kerns from the font's program, spaces
+ * from the font's parameters and TeX's space factor. Each such glyph is drawn with its
+ * character's own Type 1 outline, the path dvisvgm writes: its outline's font is the
+ * font's PostScript name ("CMR10", "CMBX12"), its glyph the character's code, and its
+ * transform scales the outline (in the font's design size) to the size the font is set
+ * at. Mathematics keeps the math layout of PLD_TS_MATH in text style.
+ *
+ * markers: Manim's group markers (a \special at each part's and each isolated
+ * substring's boundary). A marker ends a control word (`\quad` then a marker then
+ * `cofactors` is \quad and the word), and no ligature or kern crosses one (`fi` set as
+ * f, marker, i is two glyphs). A marker that is not a character boundary of source, or
+ * markers out of order, is PLD_TS_ERR_INVALID.
+ *
+ * The result's content:
+ *   - items in display order: line by line from the top, each line left to right, a
+ *     formula's items in the math layout's order; each item's line is its line's index;
+ *   - the syntax tree: node 0 is the paragraph ("TexParagraph", the whole source); below
+ *     it each run of text between formulas ("TextRun") and each formula ("Formula", its
+ *     $...$), whose one child is the root of the math tree PLD_TS_MATH reports for its
+ *     body, with its nodes' ranges in this source; below a run, its words ("Word", the
+ *     glyphs between two spaces, glue or breaks) and the text commands and environments
+ *     ("ItemCmd", "ItemEnv") that nest among them (one that would cross a run or a word
+ *     is left out of the tree). A text glyph's node is the innermost node holding its
+ *     source range: one character, the characters a ligature covers, or the command that
+ *     set it (\%, an accent's mark);
+ *   - the box. A natural paragraph (every environment but minipage) is the union of its
+ *     lines' material, set where the lines' glue puts it: each line from its first box or
+ *     kern to its last (TFM boxes; an italic correction at a line's end is in, an accent
+ *     over the next letter adds nothing), the union from the leftmost line's start to the
+ *     rightmost line's end, the first line's height above the first
+ *     baseline and the depth down to the last line's depth (the environment's \leftskip,
+ *     \rightskip and \parfillskip and the shortfall they take are outside it, glue between
+ *     boxes inside it). Its origin is the union's left end on the first baseline: every
+ *     item and ink box is moved by the same amount. A minipage is TeX's box: w wide, its
+ *     origin its left end on its reference line (a [c] box is centred on the math axis).
+ */
 
 /* A layout node. Node 0 is the root (parent PLD_TS_NONE); every other node names an
  * earlier node as its parent; siblings are ordered as they appear. A leaf has no
@@ -331,6 +417,8 @@ typedef struct PldTsItem {
                              in a leaf set with PLD_TS_NODE_SCALE, the leaf's box times
                              the scale, in float; NaN, all four, for an item that draws
                              nothing */
+  uint32_t line;          /* PLD_TS_TEX: the item's line, from 0 at the top; PLD_TS_NONE in
+                             every other request */
 } PldTsItem;
 
 /* A node of a math request's LaTeX syntax tree, in pre-order (parents first). kind is
@@ -427,24 +515,33 @@ typedef struct PldTsResults {
   size_t point_count;  /* in pairs */
 } PldTsResults;
 
-/* Typesets `count` requests. On PLD_TS_OK, *out holds the arena (free it with
- * pld_typeset_free); each request's own status is in its result. Returns
- * PLD_TS_ERR_INVALID when out is NULL or requests is NULL with a non-zero count, and
- * PLD_TS_ERR_INTERNAL if the batch itself failed; whenever out is non-NULL and the call
- * fails, *out is set to NULL. Thread-safe.
+/* Typesets `count` requests. `abi` and `request_size` are the caller's PLD_TS_ABI_VERSION
+ * and sizeof(PldTsRequest) (pld_typeset_batch below passes them): when either is not the
+ * library's, the call returns PLD_TS_ERR_VERSION before it reads any request. On
+ * PLD_TS_OK, *out holds the arena (free it with pld_typeset_free); each request's own
+ * status is in its result. Returns PLD_TS_ERR_INVALID when out is NULL or requests is NULL
+ * with a non-zero count, and PLD_TS_ERR_INTERNAL if the batch itself failed; whenever out
+ * is non-NULL and the call fails, *out is set to NULL. Thread-safe.
  *
  * The caller's obligations: every pointer is properly aligned for its type; the
  * requests, the strings and node arrays they point to are readable and unchanged for the
  * whole call (another thread must not write them); none of that memory overlaps `out`;
  * and the arena is freed exactly once, after every reader of it has finished. The arena
  * is read-only: writing through its pointers is undefined. */
-int32_t pld_typeset(const PldTsRequest* requests, size_t count, PldTsResults** out);
+int32_t pld_typeset_checked(uint32_t abi, size_t request_size, const PldTsRequest* requests, size_t count,
+                            PldTsResults** out);
 
-/* Releases an arena from pld_typeset. NULL is allowed. */
+/* Releases an arena from pld_typeset_checked. NULL is allowed. */
 void pld_typeset_free(PldTsResults* results);
 
-/* PLD_TS_ABI_VERSION of the linked library. */
+/* PLD_TS_ABI_VERSION of the linked library. A program that links the library checks it
+ * against its header's at start, and refuses to run on a mismatch. */
 uint32_t pld_typeset_abi_version(void);
+
+/* pld_typeset_checked with this header's ABI version and request size. */
+static inline int32_t pld_typeset_batch(const PldTsRequest* requests, size_t count, PldTsResults** out) {
+  return pld_typeset_checked(PLD_TS_ABI_VERSION, sizeof(PldTsRequest), requests, count, out);
+}
 
 #ifdef __cplusplus
 }

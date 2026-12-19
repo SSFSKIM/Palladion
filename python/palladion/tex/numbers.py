@@ -95,6 +95,7 @@ from .digits import (EXPRESSIONS, MAX_DIGITS, NUMBERS, NumberFormat, check_range
 from .following import CHOICE, TEXT, TrackerRegisters, compose, group
 from .mathtex import MathTex, SingleStringMathTex, _part_finder
 from .parts import TexGlyph, TexSelection
+from .resolution import resolve
 from .source import Source
 
 _NAN_BOX = (math.nan, math.nan)
@@ -699,6 +700,7 @@ class DecimalNumber(SingleStringMathTex):
                 self._revision = old + 1
                 self.number = number
                 self._source = Source(parts, "")
+                self._resolution = resolve(self._source, ())
                 self.node.source = self._source.source
                 self.__dict__.pop("_ink", None)
                 self._structure, self._glyphs = None, None
@@ -778,6 +780,7 @@ class DecimalNumber(SingleStringMathTex):
                 self._follow = _Follow(fmt, tracker, anchor, edge)
                 self._PARTS = False
                 self._source = Source([self._follow.composition.source], "")
+                self._resolution = resolve(self._source, ())
                 self.node.source = self._source.source
                 self.__dict__.pop("_ink", None)
                 self._structure, self._glyphs = None, None
