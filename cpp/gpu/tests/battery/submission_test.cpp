@@ -469,6 +469,44 @@ TEST(Timestamps, ACommandBufferNeverCommittedIsNotReused) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// The allocator's rule (device_mtl.mm, poolAllocator): a command allocator goes back for reuse, which resets it, only
+// once no command buffer begun from it lives (Metal asks each to be complete before the reset; the validation layer
+// keeps state on one until it goes). Under validation the device records each allocator's command buffers and counts an
+// allocator pooled while one still lived. Submitted lists of three command buffers each (two timestamps split them)
+// and a dropped list's give theirs back with none counted; the red arm (Hook::PoolAllocatorBeforeItsCommandBuffers)
+// gives one submission's allocators back before their command buffers, the order before the rule, and the count sees
+// it. Metal under validation only: without it a command buffer goes back to its own pool (nothing is recorded), and the
+// other backends have no command allocator.
+TEST(Timestamps, AnAllocatorGoesBackOnlyOnceItsCommandBuffersAreGone) {
+    if (testkit::executor() != "metal") GTEST_SKIP() << testkit::executor() << ": no command allocators (Metal's rule)";
+    PLD_GPU_OPEN(d, testkit::options());
+    if (!d->validationState().on()) GTEST_SKIP() << "metal without validation: command buffers are pooled, none recorded";
+    if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
+    Builder b;
+    b.timestamp();
+    b.timestamp();
+    const PassGraph g = b.build();
+    for (int i = 0; i < 4; ++i) EXPECT_TRUE(submittedPair(*d, g, "under the allocator's rule").second);
+    {
+        auto f = testkit::admit(*d, g);
+        ASSERT_TRUE(f);
+        auto r = d->record(f, g);
+        ASSERT_TRUE(r->list(0)->timestamp(0) && r->list(0)->timestamp(1) && r->list(0)->end()) << r->refusal();
+        r->drop();
+        f->release();
+    }
+    EXPECT_TRUE(submittedPair(*d, g, "after a dropped list").second);
+    EXPECT_EQ(testkit::allocatorsPooledWithLiveCommandBuffers(*d), 0u)
+        << "an allocator went back for reuse while a command buffer begun from it lived";
+    std::printf("[gpu-battery] %s: allocators that waited for their command buffers to go: %llu\n",
+                testkit::executor().c_str(), (unsigned long long)testkit::allocatorsWaitedForCommandBuffers(*d));
+    ASSERT_TRUE(testkit::armNext(*d, testkit::Hook::PoolAllocatorBeforeItsCommandBuffers));
+    EXPECT_TRUE(submittedPair(*d, g, "its allocator given back first (the red arm)").second);
+    EXPECT_GE(testkit::allocatorsPooledWithLiveCommandBuffers(*d), 1u)
+        << "the red arm gave an allocator back before its command buffers, and the check did not see it";
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 // The pipeline cache across processes: a child makes the battery's pipelines with a cache directory and reports its
 // hits and misses, what making them cost and the cache it opened with (testkit::CacheStats); the second child finds
 // them all, and the third as many as the second (a hit survives the second's rewrite of the cache). Where the backend

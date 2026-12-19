@@ -311,6 +311,7 @@ bool armNext(Device& d, Hook h) {
         case Hook::RefuseSubmission: to = H::RefuseSubmission; break;
         case Hook::LoseObservedEnd: to = H::LoseObservedEnd; break;
         case Hook::LoseCounterRead: to = H::LoseCounterRead; break;
+        case Hook::PoolAllocatorBeforeItsCommandBuffers: to = H::PoolAllocatorBeforeItsCommandBuffers; break;
     }
     return detail::backendOf(d).armNext(to);
 }
@@ -484,6 +485,10 @@ uint64_t removalsHeld(Device& d) { return detail::backendOf(d).removalsHeld(); }
 uint64_t commandBuffersRecycledUncommitted(Device& d) {
     return detail::backendOf(d).commandBuffersRecycledUncommitted();
 }
+uint64_t allocatorsPooledWithLiveCommandBuffers(Device& d) {
+    return detail::backendOf(d).allocatorsPooledWithLiveCommandBuffers();
+}
+uint64_t allocatorsWaitedForCommandBuffers(Device& d) { return detail::backendOf(d).allocatorsWaitedForCommandBuffers(); }
 
 const VulkanObjects* vulkanObjects(Device& d) {
     static thread_local VulkanObjects v;
