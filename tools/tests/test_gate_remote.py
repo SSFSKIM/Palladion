@@ -88,19 +88,36 @@ def test_a_passed_job_whose_artifacts_do_not_come_back_is_unfetched(remote, tmp_
     assert r.returncode == 1 and "[UNFETCHED] x@r" in r.stdout and ", 2 unfetched;" in r.stdout, r.stdout
 
 
-def test_artifacts_over_the_cap_fail_the_node_before_any_copy(remote, tmp_path):
+BIG = """
+[[job]]
+name = "big"
+hosts = ["r", "c"]
+run = 'truncate -s 65M "$PALLADION_ARTIFACTS/frames.raw"; printf "a last line without its newline"'
+"""
+OVER = "its artifacts are 65.0 MiB, over the cap of 64 MiB, so none are copied"
+
+
+def test_artifacts_over_the_cap_fail_the_node_before_any_copy_and_stay_on_the_machine(remote, tmp_path):
     checkout, home, env, _ = remote
-    write(checkout, "ci/jobs.d/k0.toml", """
-        [[job]]
-        name = "big"
-        hosts = ["r", "c"]
-        run = 'truncate -s 65M "$PALLADION_ARTIFACTS/frames.raw"; printf "a last line without its newline"'
-    """)
-    r, status, rd = run(checkout, tmp_path, env, "big")
-    why = "its artifacts are 65.0 MiB, over the cap of 64 MiB, so none are copied"
-    assert status == {("big", "r"): ("fail", why), ("big", "c"): ("fail", why)}, r.stdout + r.stderr
+    write(checkout, "ci/jobs.d/k0.toml", BIG)
+    r, status, rd = run(checkout, tmp_path, env, "big", GITHUB_ACTIONS="false")
+    [there] = (home / ".local/share/palladion-gate/runs").glob("*/r/big/artifacts.over-cap")
+    assert status == {
+        ("big", "r"): ("fail", f"{OVER}; fakehost keeps them in ~/{there.relative_to(home)} for 14 days"),
+        ("big", "c"): ("fail", f"{OVER}; this machine keeps them in {rd}/c/big/artifacts.over-cap for 14 days"),
+    }, r.stdout + r.stderr
     assert "/artifacts/" not in (home / "rsync.log").read_text()
     assert list((rd / "c/big/artifacts").iterdir()) == []  # nothing left for CI to upload
+    for kept in (there, rd / "c/big/artifacts.over-cap"):  # a measurement a named fetch can still read
+        assert (kept / "frames.raw").stat().st_size == 65 * 2**20
+
+
+def test_the_hosted_runner_keeps_no_over_cap_artifacts(remote, tmp_path):
+    checkout, home, env, _ = remote
+    write(checkout, "ci/jobs.d/k0.toml", BIG.replace('hosts = ["r", "c"]', 'hosts = ["c"]'))
+    r, status, rd = run(checkout, tmp_path, env, "big", GITHUB_ACTIONS="true")
+    assert status == {("big", "c"): ("fail", OVER)}, r.stdout + r.stderr
+    assert sorted(x.name for x in (rd / "c/big").iterdir() if x.name.startswith("artifacts")) == ["artifacts"]
 
 
 def test_a_machine_without_the_install_for_the_lock_runs_nothing(remote, tmp_path):
