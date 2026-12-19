@@ -2,7 +2,7 @@
 
 import pytest
 
-from palladion import (UP, Create, Dot, FadeIn, FadeOut, GrowFromCenter, Indicate, Rotate, ScaleInPlace, VGroup,
+from palladion import (RIGHT, UP, Create, Dot, FadeIn, FadeOut, GrowFromCenter, Indicate, Rotate, ScaleInPlace, VGroup,
                        ValueTracker, Wiggle)
 from palladion.rate import linear
 from palladion.timeline import AnimationGroup, LaggedStart, Parallel, Scene, Sequential, Succession, Wait
@@ -129,6 +129,35 @@ def test_a_default_fade_cannot_activate_an_unsuspended_position_writer(combine, 
     ev = Evaluated(pld_ir, moving_dot(effect), tmp_path)
     for k in (1, 15, 29, 30):
         assert ev.prop("dot", "translation", k)[0] == pytest.approx(k / 15)
+
+
+@pytest.mark.parametrize("moving, grouped", [(False, False), (True, False), (True, True)])
+def test_a_suppressed_scale_cannot_move_the_dot_about_its_edge(moving, grouped, pld_ir, tmp_path):
+    x, size = ValueTracker(0), ValueTracker(1)
+    dot = Dot(key="dot", radius=1)
+    if moving:
+        dot.node.translation = (x.value, 0., 0.)
+    dot.node.scale = (size.value, size.value, 1.)
+    s = Scene(fps=30, frame_clock="exact")
+    s.add(dot)
+    scale = dot.animate(suspend_mobject_updating=False).scale(2, about_edge=RIGHT)
+    s.timeline = Sequential(Parallel(AnimationGroup(scale) if grouped else scale,
+                                     x.animate(rate_func=linear).set_value(2),
+                                     size.animate(rate_func=linear).set_value(3)), Wait(0.1))
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for k in (15, 29, 30):
+        assert ev.prop("dot", "scale", k)[0] == pytest.approx(1 + k / 15)
+        assert ev.prop("dot", "translation", k)[0] == pytest.approx(k / 15 if moving else 0)
+
+
+def test_a_partial_affine_cannot_keep_a_pivot_computed_for_both_operations():
+    dot = Dot(radius=1)
+    dot.node.scale = (ValueTracker(1).value, 1., 1.)
+    s = Scene(fps=30, frame_clock="exact")
+    s.add(dot)
+    s.timeline = dot.animate(suspend_mobject_updating=False).scale(2, about_edge=RIGHT).rotate(1)
+    with pytest.raises(NotImplementedError, match="pivot.*suspend_mobject_updating"):
+        s.to_wire()
 
 
 def test_a_group_hold_crossing_succession_requires_the_member_windows():

@@ -241,6 +241,7 @@ class Compiler(PresenceMixin):
         self.absolute_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves of its absolute clips
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
         self.written_by: dict[int, dict] = {}  # animation id -> {node id: node} its clips write
+        self._linear_changes: dict[tuple, set] = {}  # (writer id, node id) -> channels sharing a pivot
         self.changes_of: dict[int, dict] = {}  # animation id -> {node id: node} its changes() named when emitted
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
@@ -1189,6 +1190,12 @@ class Compiler(PresenceMixin):
         (a member's change borrowed from a helper group)."""
         if self.frame_clock == "manim":
             return
+        # Only the same writer's scale or turn can own a pivot translation.
+        # A sibling's independent offset (e.g. a shifted fade) has no such dependency.
+        for c in changes:
+            if c.prop in _LINEAR_PROPS:
+                for writer in c.by or (x,):
+                    self._linear_changes.setdefault((id(writer), id(c.node)), set()).add(c.prop)
         whole = {id(c.node): c.node for c in changes}
         self.changes_of[id(x)] = whole
         if not isinstance(x, AnimationGroup):
@@ -2476,7 +2483,7 @@ class Compiler(PresenceMixin):
                     holds.setdefault((id(self.root_child(item)), nid), []).append((item, iv))
         return holds
 
-    def _held_for_write(self, node: Node, prop: str, interval) -> bool:
+    def _held_for_write(self, node: Node, prop: str, interval, *, absolute: bool) -> bool:
         """A matching hold supplies the captured base, including across Parallel.
         A disjoint hold still needs its own freeze; a partial overlap would need
         a split clip with two different captures. Never silently drop that hold."""
@@ -2494,14 +2501,16 @@ class Compiler(PresenceMixin):
                         f"{type(item).__name__} writes {_name(node)}'s {prop} while {type(other).__name__} "
                         "suspends its updating over a different or unproved window. Give them the same window or play "
                         "them in a Sequential")
-            self._covered_holds.add((id(node), prop, id(other)))
+            if absolute:  # an additive clip needs the freeze beneath it, as does a hold with no writer
+                self._covered_holds.add((id(node), prop, id(other)))
             held = True
         return held
 
-    def _write_mode(self, node: Node, prop: str, interval, *, by: tuple | None = None) -> _Write:
+    def _write_mode(self, node: Node, prop: str, interval, *, by: tuple | None = None,
+                    absolute: bool = True) -> _Write:
         """Resolve the binding at the writer, not its enclosing group's updater
-        default. `by` names the contributors of a Change; a direct clip (None)
-        is an absolute write by the current item."""
+        default. `by` names the contributors of a Change, None for a direct
+        clip. Only an actual absolute write discharges a matching hold."""
         item = self.current
         if item is not None and self._is_live(node, prop, item):
             return _Write.SKIP
@@ -2516,7 +2525,7 @@ class Compiler(PresenceMixin):
             return self._historical_write(node, prop, interval)
         if id(interval) in self.brief:
             return _Write.SKIP
-        if self._held_for_write(node, prop, interval):
+        if self._held_for_write(node, prop, interval, absolute=absolute):
             return _Write.OVERRIDE
 
         def intent(writer):
@@ -2532,9 +2541,9 @@ class Compiler(PresenceMixin):
                 "Play the writers in a Sequential")
         return modes.pop()
 
-    def released(self, node: Node, prop: str, interval) -> bool | None:
+    def released(self, node: Node, prop: str, interval, *, additive: bool = False) -> bool | None:
         """A direct clip may be skipped, released or persistent, never an offset."""
-        mode = self._write_mode(node, prop, interval)
+        mode = self._write_mode(node, prop, interval, absolute=not additive)
         return None if mode is _Write.SKIP else mode is _Write.OVERRIDE
 
     def _historical_write(self, node: Node, prop: str, interval) -> _Write:
@@ -3258,6 +3267,21 @@ class Compiler(PresenceMixin):
                     (frames[0][0], max(f[1] for f in frames))
         return during
 
+    def _pivot_mode(self, c: Change, interval, mode: _Write) -> _Write:
+        """A pivot correction is part of the scale or turn, not a move in its own
+        right. A composed translation cannot be split if only some edits run."""
+        writers = c.by or (self.current,)
+        runs = {self._write_mode(c.node, p, interval, by=(w,), absolute=False) is not _Write.SKIP
+                for w in writers for p in self._linear_changes.get((id(w), id(c.node)), ())}
+        if not runs or runs == {mode is not _Write.SKIP}:
+            return mode
+        if runs == {False} and len(writers) == 1 and c.chain is not None and c.chain._local_translation(c.node) \
+                and mode in (_Write.PERSIST, _Write.OFFSET):
+            return _Write.SKIP
+        raise NotImplementedError(
+            f"{type(self.current).__name__} cannot apply only part of {_name(c.node)}'s transform about a pivot. "
+            "Use suspend_mobject_updating=True or separate the edits in a Sequential")
+
     def change(self, c: Change, interval) -> None:
         """Writes `c` over `interval`: a tween where it is one, else a clip of progress and
         of the value at the start (AD7), at the author's line of the animation; released
@@ -3271,6 +3295,8 @@ class Compiler(PresenceMixin):
         # from the captured pose to the live binding. Do this after group
         # composition so a lagged member's offset, not its position, is clamped.
         mode = self._write_mode(node, c.prop, interval, by=c.by)
+        if c.prop == "translation" and not self._manim_clock():
+            mode = self._pivot_mode(c, interval, mode)
         if mode is _Write.SKIP:
             return
         relative = mode is _Write.OFFSET
@@ -3355,7 +3381,7 @@ class Compiler(PresenceMixin):
             writer = self.item_of.get(id(clip.interval))
             if writer is not None and id(writer) in self.places and self._before(writer, item):
                 return True
-            frames = self._solved_pair(clip.interval, span) if span is not None else None
+            frames = self._solved_pair(clip.interval, span)
             return frames is not None and frames[0][1] <= frames[1][0]
 
         def value(n, prop) -> bool:
@@ -3368,12 +3394,13 @@ class Compiler(PresenceMixin):
             if span is not None:  # a refusal's: each clip of the property, by its own interval
                 if any(self._clip_meets(c, item, span) for c in n.clips(prop)):
                     return True
+                # Only this check accounted for raw node clips as well as registered writers.
+                if prop == "value" and not self._manim_clock() and any(settled(c) for c in n.clips(prop)):
+                    return False  # no writer overlaps, and the base no longer contributes
             elif any(w is item or id(w) not in self.places or not self._ordered(w, item) for w in (*leaves, *steps)):
                 return True
             elif prop == "visible" and not leaves and len(n.clips(prop)) > len(steps):
                 return True  # a visibility clip neither an animation nor presence wrote (a core tween)
-            if prop == "value" and not self._manim_clock() and any(settled(c) for c in n.clips(prop)):
-                return False  # no writer overlaps, and the base no longer contributes
             if prop != "geometry":
                 push(n.base(prop))
                 return isinstance(n, N.Morph) and prop in _MORPH_STYLE_PROPS and value(n, "morph_progress")
@@ -3448,18 +3475,19 @@ class Compiler(PresenceMixin):
         if _draws_nothing(node):
             return None
         self._touch(node)
-        release = self.released(node, prop, clock.own if clock is not None and clock.own is not None else kw["during"])
+        additive = bool(kw.get("additive"))
+        during = clock.own if clock is not None and clock.own is not None else kw["during"]
+        release = self.released(node, prop, during, additive=additive)
         if release is None:
             return None
         self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")),
-                    additive=bool(kw.get("additive")))
+                    additive=additive)
         clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
         if clock is not None:
-            self._on_clock(clock, node, prop, clip, additive=bool(kw.get("additive")))
-        self._clip_written(node, prop, (), None if release or kw.get("additive")
+            self._on_clock(clock, node, prop, clip, additive=additive)
+        self._clip_written(node, prop, (), None if release or additive
                            else _tween_end(clip.start, clip.end, kw.get("rate"), prop),
-                           begin=None if kw.get("additive") else _tween_at(clip.start, clip.end, kw.get("rate"), prop,
-                                                                           0.0))
+                           begin=None if additive else _tween_at(clip.start, clip.end, kw.get("rate"), prop, 0.0))
         return clip
 
     def spring(self, node: Node, prop: str, **kw):
