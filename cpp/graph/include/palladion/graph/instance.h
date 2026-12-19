@@ -337,7 +337,10 @@ struct PassCut {
   std::uint64_t extent = 1;
   std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
   bool estimated = false;   // the template declares a Cost
-  bool over = false;        // above the bound at its finest chunk: each chunk an over-bound chunk (hard_dispatch_ns)
+  /// The template-level flag: its finest chunk is above the bound, so it is cut at that chunk. Whether an emitted chunk
+  /// is itself over the bound (a remainder chunk may be within it) is the per-site check: Instance::over_bound_chunks
+  /// and the print's "chunk over" or "chunk within". Above its class's hard ceiling it is refused (hard_dispatch_ns).
+  bool over = false;
   /// Its coefficients, in femtoseconds (Cost): fixed, unit, and per count its coefficient, total and per unit, and whether
   /// each dispatch does it again (Count::per_dispatch). `dispatches`: the most a chunk's record call makes.
   Cost::Fs fixed, unit;

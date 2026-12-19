@@ -3317,6 +3317,41 @@ TEST(Judge, TimedReportCopyKeepsTheClosingStampButNeverTheNextOpeningStamp) {
   }
 }
 
+// A judged capacity of a work with no `sizes` callback is held to the same stop: learned at kUnmeetableDemand (a demand
+// no size can meet), the work is refused at sizing, Unsizable, naming the capacity, never admitted again; a finite
+// demand instantiates.
+TEST(Judge, AnUnmeetableDemandStopsAWorkWithNoSizesCallback) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    return many_capacities(1, 1);
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const CapacityId id{"t.tint", "t.tint", "c0", pr.key};
+  for (const std::uint64_t demand : {std::uint64_t(100), kUnmeetableDemand}) {
+    auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.demands[id] = demand;
+    const Instantiated in = instantiate(ctx);
+    if (demand != kUnmeetableDemand) {
+      ASSERT_TRUE(in.instance) << in.error;
+      EXPECT_FALSE(in.instance->works.at(in.instance->units.back().judged.at(0).work).exec->sizes)
+          << "the case is a work with no sizes callback";
+      continue;
+    }
+    ASSERT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal) << in.error;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::Unsizable);
+    EXPECT_EQ(in.refusal->node, node_of(p, "t.tint"));
+    EXPECT_NE(in.error.find("capacity 'c0'"), std::string::npos) << in.error;
+    EXPECT_NE(in.error.find("repeat identical work"), std::string::npos) << in.error;
+  }
+}
+
 TEST(Judge, EveryCapacityAJudgeReportsReachesTheVerdict) {
   // Five capacities overflow at one point: M2's Judgement held four and dropped the fifth, whose retry would then be
   // sized at the capacity that overflowed, and overflow again.

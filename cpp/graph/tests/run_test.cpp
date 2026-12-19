@@ -2229,9 +2229,10 @@ TEST(DispatchBound, APassDeclaringSeveralDispatchesIsCutAgainstOneOfThem) {
   EXPECT_EQ(chunks[12]->chunk, (Chunk{96, 100, 12, 13}));
   EXPECT_EQ(over.instance->over_bound_chunks, 12u);
   const std::string print = over.instance->print();
-  EXPECT_NE(print.find(" over-bound pass{8 units, one dispatch 81000 ns > 80000 ns: chunk over}"), std::string::npos)
+  EXPECT_NE(print.find(" over-bound pass{8 units, one dispatch 81000000 ps > 80000000 ps: chunk over}"), std::string::npos)
       << print;
-  EXPECT_NE(print.find(" over-bound pass{4 units, one dispatch 41000 ns <= 80000 ns: chunk within}"), std::string::npos)
+  EXPECT_NE(print.find(" over-bound pass{4 units, one dispatch 41000000 ps <= 80000000 ps: chunk within}"),
+            std::string::npos)
       << print;
   ASSERT_EQ(over.instance->reports.size(), 1u);
   EXPECT_NE(over.instance->reports[0].find("estimated at 81000 ns, above dispatch_ns 80000"), std::string::npos)
@@ -2275,7 +2276,8 @@ TEST(DispatchBound, ASingleDispatchOverTheBoundIsOneOverBoundChunkAndAboveTheHar
   ASSERT_EQ(sites_of(over.instance->units.back(), "t.depth", 0).size(), 1u);
   EXPECT_EQ(over.instance->over_bound_chunks, 1u);
   const std::string print = over.instance->print();
-  EXPECT_NE(print.find(" over-bound pass{1 units, one dispatch 9000000 ns > 8000000 ns: chunk over}"), std::string::npos)
+  EXPECT_NE(print.find(" over-bound pass{1 units, one dispatch 9000000000 ps > 8000000000 ps: chunk over}"),
+            std::string::npos)
       << print;
   EXPECT_NE(print.find("over-bound chunks 1\n"), std::string::npos) << print;
   ASSERT_EQ(over.instance->reports.size(), 1u);

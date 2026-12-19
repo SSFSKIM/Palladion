@@ -596,12 +596,14 @@ class Build {
     std::vector<CapacityId> caps;
     for (std::uint32_t c : w.capacities) caps.push_back(I_.capacities[c]);
     std::vector<std::optional<std::uint64_t>> l;
-    w.sizes = w.exec->sizes ? w.exec->sizes(size_context(w, l, caps)) : Sizes{};
+    // The learned values are read whether or not the work has a `sizes` callback: the terminal check below needs them.
+    const SizeContext sc = size_context(w, l, caps);
+    w.sizes = w.exec->sizes ? w.exec->sizes(sc) : Sizes{};
     if (!w.sizes.error.empty())
       return refuse(Refusal::Kind::Unsizable, w.node,
                     who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: " + w.sizes.error);
     // No progress is possible: a capacity demanded beyond any size (kUnmeetableDemand) is sized as before, so a retry
-    // would repeat identical work. Terminal, whatever the class or the bound.
+    // would repeat identical work. Terminal, whatever the class or the bound, and with or without a `sizes` callback.
     for (std::size_t k = 0; k < l.size() && k < caps.size(); ++k)
       if (l[k] == kUnmeetableDemand)
         return refuse(Refusal::Kind::Unsizable, w.node,
@@ -638,7 +640,8 @@ class Build {
 
   /// How each pass template of a sized work is cut: its axis and extent, its estimate's terms from the work's counts,
   /// and the most units one chunk may hold within the bound. A pass above the bound at its finest chunk is cut at that
-  /// chunk, each one an over-bound chunk (PassCut::over), on every class, and reported by name (Instance::reports); a
+  /// chunk on every class, flagged at template level (PassCut::over; whether each emitted chunk is itself over the bound
+  /// is the site's own check, Instance::over_bound_chunks), and reported by name (Instance::reports); a
   /// compute pass above its class's hard ceiling (hard_dispatch_ns) is refused, by name. A pass with no estimate is
   /// reported.
   std::string cut(Work& w) {
@@ -3971,10 +3974,11 @@ std::string Instance::print() const {
             // and whether this chunk itself is over it (a remainder chunk may be within it).
             if (s.kind == PassSite::Kind::Work && s.work < works.size() && s.tmpl < works[s.work].cuts.size() &&
                 works[s.work].cuts[s.tmpl].over) {
+              // In picoseconds, the figures the classification compares, so the shown comparison is the one made.
               const std::uint64_t one = works[s.work].cuts[s.tmpl].single(s.units);
-              o += " over-bound pass{" + std::to_string(s.units) + " units, one dispatch " + std::to_string(one / 1000) +
-                   " ns " + (one > dispatch_bound_ps ? "> " : "<= ") + std::to_string(dispatch_bound_ps / 1000) +
-                   " ns: chunk " + (one > dispatch_bound_ps ? "over" : "within") + "}";
+              o += " over-bound pass{" + std::to_string(s.units) + " units, one dispatch " + std::to_string(one) +
+                   " ps " + (one > dispatch_bound_ps ? "> " : "<= ") + std::to_string(dispatch_bound_ps) +
+                   " ps: chunk " + (one > dispatch_bound_ps ? "over" : "within") + "}";
             }
           }
           o += "\n";
