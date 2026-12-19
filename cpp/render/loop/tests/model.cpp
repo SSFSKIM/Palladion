@@ -1976,6 +1976,9 @@ void World::apply(Core& core, const Action& a) {
       Event e = events.front();
       events.pop_front();
       const bool deadBefore = core.attemptDead(e.att);
+      const bool committedBefore = core.phase(e.att) == Phase::Committed;
+      const JobId jobBefore = e.att ? core.jobOf(e.att) : 0;
+      const bool stoppedBefore = jobBefore && core.failure(jobBefore) != Failure::None;
       // The engine reads Frame::reserved() when the scheduler takes the event (readCharge), not when it was posted: a
       // growth granted in between is in the read.
       if (e.frame && (e.reserved || e.kind == Event::Kind::GrowAnswer || e.kind == Event::Kind::GrowDone)) {
@@ -1984,6 +1987,10 @@ void World::apply(Core& core, const Action& a) {
       }
       core.step(e, out);
       absorb(out);
+      if (e.kind == Event::Kind::CancelAttempt && !deadBefore && !committedBefore) cancelTaken.insert(e.att);
+      if (e.kind == Event::Kind::Committed && e.commit == CommitResult::Gate && cancelTaken.count(e.att) && !deadBefore &&
+          !stoppedBefore && jobBefore && core.failure(jobBefore) != Failure::None)
+        ++witness_.cancelGateStops;
       // N2's named exception: a budget-kind refusal after a grant is grown again at its shortfall (at most 3 times a
       // unit) before the attempt goes cold.
       if (e.kind == Event::Kind::Recorded && e.refusal == Refusal::BindBudget && !deadBefore &&
@@ -2374,6 +2381,19 @@ std::string World::check(const Core& core) const {
       return which + ", whose record names the cause " + name(ar->second.cause);
     if (core.phase(pr.by) != Phase::Gone && core.attemptDead(pr.by)) return which + ", which the core holds dead";
   }
+  // A cancel the core took while its attempt lived ends it Cancelled, unless its commit won (a pending cancel's answer
+  // decides): whatever else ends it after the cancel, its job's stop included, the cancel is the first cause.
+  for (AttemptId att : cancelTaken) {
+    bool won = false;
+    for (const Commit& c : commits) won |= c.att == att;
+    if (won) continue;
+    const auto ar = core.attemptRecords().find(att);
+    const Cause c = ar == core.attemptRecords().end() ? Cause::None : ar->second.cause;
+    if (c != Cause::None && c != Cause::Cancelled)
+      return "cancel: attempt " + std::to_string(att) + ", cancelled while it lived, is recorded " + name(c);
+    if (c == Cause::None && core.attemptDead(att))
+      return "cancel: attempt " + std::to_string(att) + ", cancelled while it lived, ended with no cause";
+  }
   // The third form: the pool never holds more than its root's limit, idle and freeing chunks counted.
   if (third() && held3() > cfg.core.frameLimit)
     return "pool-bound: the frame pool holds " + std::to_string(held3()) + " bytes, above its limit of " +
@@ -2474,6 +2494,27 @@ std::string World::checkFinal(const Core& core) const {
       case Failure::Cancelled: break;
       default: return std::string("progress: a job failed by ") + name(f) + ": " + core.failureText(j);
     }
+    // A stopped job's positions end as the stop and the commits decided: each whose commit won is delivered by the
+    // attempt that won it, with no cause; every other is abandoned (a refused commit in flight at the stop included).
+    if (f != Failure::None)
+      for (std::uint32_t s = 0; s < jp.spec.streams.size(); ++s)
+        for (std::uint32_t p = 0; p < jp.spec.streams[s].positions; ++p) {
+          const Commit* won = nullptr;
+          for (const Commit& c : commits)
+            if (c.job == j && c.stream == streamOfJob(j) + s && c.pos == p) won = &c;
+          const auto it = core.positionRecords().find(Core::positionKey(j, s, p));
+          const std::string which = "stopped: position " + std::to_string(p) + " of job " + std::to_string(j);
+          if (won) {
+            if (it == core.positionRecords().end() || (it->second.end != End::Delivered && it->second.end != End::Committed) ||
+                it->second.by != won->att)
+              return which + ", committed by attempt " + std::to_string(won->att) + ", does not end delivered by it";
+            const auto ar = core.attemptRecords().find(won->att);
+            if (ar != core.attemptRecords().end() && ar->second.cause != Cause::None)
+              return which + ", committed by attempt " + std::to_string(won->att) + ", names the cause " + name(ar->second.cause);
+          } else if (it == core.positionRecords().end() || it->second.end != End::Abandoned) {
+            return which + " was never committed and does not end abandoned";
+          }
+        }
   }
   if (!frames.empty()) return "no leak: a frame was never released";
   for (const auto& ss : surfaces)

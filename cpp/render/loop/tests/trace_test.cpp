@@ -21,6 +21,13 @@
 #include "support.h"
 
 namespace palladion::render::loop {
+
+// The engine's test seam (Engine's friend): a hook between a commit's check and the posting of its answer.
+struct EngineTestPeer {
+  static void onCommitChecked(Engine& e, std::function<void(std::uint32_t, AttemptId, CommitResult)> f) {
+    e.onCommitChecked_ = std::move(f);
+  }
+};
 namespace {
 
 using namespace std::chrono_literals;
@@ -534,9 +541,10 @@ TEST(TraceLoop, TimeoutAtKAndAgain) {
   });
 }
 
-// A stop that lands while a commit is in flight: position 0's check passes and its answer is held (between the check
-// and the answer, where no sink I/O hold reaches: the answer is posted before the sink's I/O) while position 1, described
-// only once that check has run, times out and stops the job. The core takes the stop before the answer. The commit
+// A stop that lands while a commit is in flight: position 0's check passes and its answer is held while position 1,
+// described only once that check has run, times out and stops the job. The hold is between the check and the answer,
+// not on the sink's I/O as TwoHoldsControl holds it: doCommit posts the Done answer before the sink's I/O runs, so a
+// held I/O finds position 0 already committed in the core. The core takes the stop before the answer. The commit
 // cannot be recalled, so the stop leaves its attempt alone: position 0 is delivered by an attempt with no cause, and the
 // job ends by the incident.
 TEST(TraceLoop, TimeoutWhileCommitInFlight) {
@@ -578,20 +586,19 @@ TEST(TraceLoop, TimeoutWhileCommitInFlight) {
     std::shared_ptr<Hold> h;
     ~Opener() { h->release(); }
   } opener{h};
-  r.reopen([&](EngineOptions& o) {
-    o.onCommitChecked = [&r, h, &stopSeen, &held](std::uint32_t pos, AttemptId, CommitResult res) {
-      if (pos != 0 || res != CommitResult::Done || held.exchange(true)) return;
-      {
-        std::lock_guard l(h->m);
-        h->checked = true;
-      }
-      h->cv.notify_all();
-      // The answer waits until the core has taken position k's timeout and stopped the job.
-      for (int i = 0; i < 4000 && !stopSeen; ++i) {
-        r.engine->read([&](const Core& c) { stopSeen = c.failure(kJob) != Failure::None; });
-        if (!stopSeen) std::this_thread::sleep_for(5ms);
-      }
-    };
+  // Set before the job is added (no commit runs before it).
+  EngineTestPeer::onCommitChecked(*r.engine, [&r, h, &stopSeen, &held](std::uint32_t pos, AttemptId, CommitResult res) {
+    if (pos != 0 || res != CommitResult::Done || held.exchange(true)) return;
+    {
+      std::lock_guard l(h->m);
+      h->checked = true;
+    }
+    h->cv.notify_all();
+    // The answer waits until the core has taken position k's timeout and stopped the job.
+    for (int i = 0; i < 4000 && !stopSeen; ++i) {
+      r.engine->read([&](const Core& c) { stopSeen = c.failure(kJob) != Failure::None; });
+      if (!stopSeen) std::this_thread::sleep_for(5ms);
+    }
   });
   r.source = std::make_shared<Gated>(std::make_shared<TodaySource>(r.g, r.canonical, r.plan), h);
   r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {

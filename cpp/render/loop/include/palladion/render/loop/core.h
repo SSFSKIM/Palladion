@@ -154,6 +154,7 @@ enum class Mutation : std::uint8_t {
   // wins delivers its position by an attempt recorded dead.
   StopKillsCommitting,       // a job's stop stamps and kills an attempt whose commit is in flight     -> delivered
   CancelKillsCommitting,     // an attempt's cancel stamps and kills it while its commit is in flight  -> delivered
+  StopLeavesRefusedOpen,     // a stopped job's commit refused after the stop leaves its position unended -> stopped
 };
 const char* name(Mutation);
 

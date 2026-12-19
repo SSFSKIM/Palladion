@@ -207,6 +207,8 @@ struct Witness {
                 // A commit's check that ran while the core's stop of its job was queued (the stop came too late).
                 stoppedButCommitted = 0,
                 cancelsLostToCommit = 0,  // the core's count of cancels that lost to their attempt's commit
+                // A Gate answer to an attempt whose cancel is pending, whose count read then stopped its job.
+                cancelGateStops = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -426,6 +428,9 @@ class World {
   std::set<AttemptId> refusedOnce;  // positions whose first prepare was refused (by position key)
   std::set<Core::PositionKey> refusedPositions;
   std::set<AttemptId> holdsDiscarded;
+  // Cancels the core took while their attempt lived and had not committed. Not digested: while such an attempt lives
+  // the core's state shows the cancel (its death, or its pending cancel), and once its cause is stamped it never changes.
+  std::set<AttemptId> cancelTaken;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
                 usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLoadSpikes = 0, usedSyncGrow = 0;

@@ -65,6 +65,7 @@ const char* name(Mutation m) {
     case Mutation::ResidentWaitStrandsDebt: return "resident-wait-strands-debt";
     case Mutation::StopKillsCommitting: return "stop-kills-committing";
     case Mutation::CancelKillsCommitting: return "cancel-kills-committing";
+    case Mutation::StopLeavesRefusedOpen: return "stop-leaves-refused-open";
   }
   return "?";
 }
@@ -2697,7 +2698,8 @@ void Core::onCommitted(const Event& e) {
   // It lost. A stop or a cancel that left it to this answer ends it now (no re-arm: commitHeads serves no stopped job,
   // and a cancelled attempt does not commit), and a stopped job's position as the stop ends it.
   auto jit = jobs_.find(st.job);
-  if (jit != jobs_.end() && jit->second.stopped) stopEnds(jit->second, pd.stream, pos);
+  if (jit != jobs_.end() && jit->second.stopped && config_.mutation != Mutation::StopLeavesRefusedOpen)
+    stopEnds(jit->second, pd.stream, pos);
   if (!a) return;
   if (a->death == Death::None && a->cancelAsked) {
     cause(*a, Cause::Cancelled);

@@ -477,6 +477,27 @@ TEST(NamedCase, StopLandsOnCommit) {
 TEST(Mutant, StopKillsCommitting) {
   expectRed(stopLandsOnCommit(), Mutation::StopKillsCommitting, "delivered");
 }
+TEST(Mutant, StopLeavesRefusedOpen) {
+  expectRed(stopLandsOnCommit(), Mutation::StopLeavesRefusedOpen, "stopped");
+}
+
+// cancel-then-gate: an attempt's cancel pending while its commit is in flight, a later submission's error counted
+// before the check: the check answers Gate, and that answer's count read fails the job closed. The cancel came first, so
+// the attempt is recorded Cancelled, not Stopped (the cancel check).
+WorldConfig cancelThenGate() {
+  WorldConfig w = world("cancel-then-gate", 2);
+  w.jobs.push_back(job(1, 2));
+  w.cancels = 1;
+  w.submissionFaults = 1;
+  return w;
+}
+TEST(NamedCase, CancelThenGate) {
+  const Result r = run(cancelThenGate());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.cancelGateStops, 0u);  // a pending cancel met a Gate answer whose read stopped its job
+  EXPECT_GT(r.witness.failClosed, 0u);
+}
 
 // park-in-prepare and park-after-grant (core read, 2): A revoked while parked in each; B never gets what A can touch;
 // no record() on a released frame.

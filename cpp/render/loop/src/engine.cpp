@@ -1628,7 +1628,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       }
     }
   }
-  if (options_.onCommitChecked) options_.onCommitChecked(e.pos, e.att, c.commit);
+  if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
   post(c);
   if (c.commit != CommitResult::Done) return;
