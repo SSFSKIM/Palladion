@@ -43,10 +43,21 @@ end including 1517 they differ. No extra interior clean group hidden
 in either. The table sums to 403. In particular **none** of those
 seven is the first dirty group of its file.
 
-Counterexample outside that historical panel: change just position
-30 in [0,60), keeping 0 and 59. Both probes match. Approving on them
-alone publishes stale video. Probing is a scheduling choice, not an
-alternate cache identity.
+**A real crop breaks endpoint-only reuse.** Shift the group grid by
+cropping both versions at the same offset (benchmark-audit, channel
+c9038ca5:45). For a contiguous edit [u,v) shorter than G, a group
+[s,s+G) encloses that edit with both endpoints clean iff
+v−G < s < u. In these shots the full groups fit, giving G−(v−u)−1
+such phases. Source coordinates:
+
+| Shot | Example group | Changed | Bad phases | Fused replay below |
+|---|---|---|---:|---:|
+| tangent | [1866,1926) | [1878,1925) | 12/60 | 13 |
+| linearity | [2309,2369) | [2311,2368) | 2/60 | 3 |
+| illustration | [151,271) | [181,270) | 30/120 | 31 |
+
+All six endpoint comparisons pass. Copying those units publishes
+stale video. This is a property of the cuts, not a scene frequency.
 
 ## What can run through current jobs?
 
