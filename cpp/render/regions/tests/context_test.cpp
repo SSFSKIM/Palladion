@@ -154,6 +154,17 @@ TEST(FrameContext, ChangingInkIncludesOldAndTransientRowsButNeverAssumesUnknownS
   EXPECT_FALSE(plan({top}, {unknown}, {top}).local());
   bottom.stroke.emplace().width = 2;
   EXPECT_FALSE(plan({top}, {bottom}, {top}).local());
+
+  s.output_height = 61;
+  // Endpoints at 62 and 63 are outside the picture but inside the
+  // strip that also contains row 60. They can change edge classification.
+  const auto tail = plan({}, {bar(-31.5f, -32.5f)}, {});
+  EXPECT_EQ(tail.active(), 8u);
+  ASSERT_TRUE(tail.local());
+  EXPECT_NE(tail.tiles()[63], 0u);
+  s.output_width = s.output_height = 9;
+  // Two active groups on the last row would pad 81 pixels to 128.
+  EXPECT_FALSE(plan({}, {bar(-26, -30)}, {}).local());
 }
 
 TEST(FrameContext, RejectsMissingDescriptionOrCompositeOnlyFixture) {
