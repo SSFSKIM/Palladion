@@ -853,8 +853,12 @@ struct SurfaceAnswer {
 // waiting where only it holds are no stall), and nothing else there can give room: no maker in flight, no pending
 // free, no idle memory the pool or the pressure step would use, no readback hold. An obstacle is the device, a budget
 // node whose limit refuses the request (each node has its own), or a root's pool at its bound; its scope is what is
-// charged through it. After any pass of the layer's decision (the end of every hold that changed what a waiter could
-// wait on), a stalled scope is reported:
+// charged through it. A waiting frame's obstacles are the ones its request meets now, as the layer knows them: the
+// device refuses it while its refusal's ticket is unwoken, or while the device's refusal of its fresh chunk at a gated
+// entry stands (nothing the gate reads has moved since); a refusal owed its cohort's recovery wake is no device
+// obstacle until that wake has come, and the recovery's own pass judges what remains. A frame stays in a stall while
+// one of its obstacles is closed with a partner holding there. After any pass of the layer's decision (the end of
+// every hold that changed what a waiter could wait on), a stalled scope is reported:
 //  - where every waiting frame waits to grow, the youngest registered growth is refused (Frame::grow's done(false),
 //    "end this frame"); otherwise each waiting placement's ticket is called once and its next call answers
 //    OwnEvent(AHolderEnds), its growths staying registered.
