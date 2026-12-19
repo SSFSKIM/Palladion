@@ -1180,6 +1180,14 @@ struct PressureView {
     uint64_t cohort = 0, returnGen = 0;
 };
 PressureView pressureView(Device&);
+// Testing: a frame's waiting as the stall reads it: whether it waits on a refusal of its own, whether it was told (a
+// stall's AHolderEnds, or called at its edge), whether the lineage of its recorded chunk is held (the gate form), and
+// the recovery cohort its Device record carries (needplan::kNoCohort: none, or no Device record).
+struct FrameWaitView {
+    bool waiting = false, told = false, lineageHeld = false;
+    uint64_t cohort = ~uint64_t(0);
+};
+FrameWaitView frameWaitView(Frame&);
 // Testing: a Budget ticket on `b`'s root as its marks stand now, as a refusal under `b` would give one: what a harness
 // that only watches room come back waits on (Budget::whenRoom).
 RoomTicket rootTicket(Device&, Budget& b);

@@ -7349,8 +7349,14 @@ TEST(Room, ACreditCircleBesideAnotherRootsMakerAndFreeInProgressIsReported) {
 // streams are gated device refusals (Device tickets of no cohort), and C keeps the device's scope open. M, a gated
 // admission, makes 512 KiB, is refused its second part and rolls back: its chunk, speculative, pending its free (M's
 // ticket is not registered). C ends: a credit under the resident root alone, no chunk, and the pending free keeps the
-// scope open. The reclaim step frees the chunk, speculative (no E2) and no recovery's (no cohort): only that hold's
-// stall judgement calls A and B, whose retries answer AHolderEnds.
+// scope open; its credit, under another root with no gated call holding the gate, takes the device out of pressure. The
+// reclaim step frees the chunk, speculative (no E2) and no recovery's (no cohort): only that hold's stall judgement
+// calls A and B. It also pins a Normal refusal and the same-key lineage kept after another root's credit: A's first
+// retry attempts (Normal) and the device refuses it under no pressure, a plain Wait on a Device ticket of the recovery
+// that refusal begins (owed its cleanup opportunity: no stall obstacle), which has completed when A registers. A's
+// next call is no fresh entry: its lineage, entered before C ended, is still held (no E2, no E3 under its own root, and
+// the refused attempt keeps it), so the standing refusal answers it, a Device record of no cohort, and A is told the
+// stall (AHolderEnds) with nothing made.
 TEST(Room, AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes) {
     DeviceOptions o;
     o.budgets.frame = 16 * MiB, o.budgets.resident = 16 * MiB;
@@ -7391,6 +7397,7 @@ TEST(Room, AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes) {
     ASSERT_FALSE(detail::pressureView(f.d()).available) << "no speculative free pending";
     C.frame->release();  // a credit under the resident root alone
     EXPECT_EQ(aCalls.load() + bCalls.load(), 0) << "judged stalled while the speculative free was pending";
+    EXPECT_FALSE(detail::pressureView(f.d()).gated) << "C's credit did not take the device out of pressure";
     const detail::PressureView before = detail::pressureView(f.d());
     const Reclaimed freed = f.d().reclaim();
     ASSERT_EQ(freed.speculativeBytes, 512 * KiB) << "the reclaim step did not free the speculative chunk";
@@ -7398,8 +7405,32 @@ TEST(Room, AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes) {
     EXPECT_EQ(detail::pressureView(f.d()).cohort, before.cohort) << "the free completed a recovery";
     EXPECT_EQ(aCalls.load(), 1) << "the free's completion closed the stall and did not call A's waiter once";
     EXPECT_EQ(bCalls.load(), 1) << "the free's completion closed the stall and did not call B's waiter once";
+    // A's first retry: an attempt the device refuses under no pressure, in the recovery that refusal begins.
+    const uint64_t cohortBefore = detail::pressureView(f.d()).cohort;
+    const Frame::StreamAnswer first = A.frame->stream(1, 1 * MiB);
+    ASSERT_TRUE(first.bytes.empty());
+    ASSERT_TRUE(first.refused.waits());
+    EXPECT_EQ(first.refused.action(), Refusal::Action::None) << "A's Normal refusal was told a stall";
+    ASSERT_EQ(first.refused.obstacle(), RoomObstacle::Device);
+    EXPECT_EQ(detail::frameWaitView(*A.frame).cohort, cohortBefore) << "A's Normal refusal is in no recovery";
+    EXPECT_TRUE(detail::pressureView(f.d()).gated) << "the device's refusal did not gate it";
+    EXPECT_EQ(detail::pressureView(f.d()).cohort, cohortBefore + 1) << "the refusal's recovery did not complete";
+    std::atomic<int> firstCalls{0};
+    ASSERT_TRUE(fb.whenRoom(first.refused.ticket(), [&] { ++firstCalls; }));
+    EXPECT_EQ(firstCalls.load(), 1) << "the recovery, completed, did not call A's late registration once";
+    // A's next call: its lineage still held, the standing refusal, told the stall; no fresh entry, nothing made.
+    const uint64_t made = f.t->allocationsMade();
     const Frame::StreamAnswer retry = A.frame->stream(1, 1 * MiB);
+    EXPECT_TRUE(retry.bytes.empty());
     EXPECT_EQ(retry.refused.action(), Refusal::Action::AHolderEnds) << "A's retry was not told its stall";
+    EXPECT_EQ(f.t->allocationsMade(), made) << "A's retry made memory";
+    EXPECT_TRUE(detail::frameWaitView(*A.frame).lineageHeld) << "A's lineage was not held: a fresh entry";
+    EXPECT_EQ(detail::frameWaitView(*A.frame).cohort, detail::needplan::kNoCohort)
+        << "the standing refusal's record has a cohort";
+    EXPECT_TRUE(detail::frameWaitView(*B.frame).told) << "B is no longer told";
+    EXPECT_EQ(detail::pressureView(f.d()).cohort, cohortBefore + 1) << "A's retry began a recovery: a fresh entry";
+    EXPECT_EQ(aCalls.load(), 1);
+    EXPECT_EQ(bCalls.load(), 1) << "the stall's report at A's retry called B's waiter, which was called already";
     A.frame->release();
     B.frame->release();
 }
@@ -7452,6 +7483,120 @@ TEST(Room, APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesSta
     EXPECT_EQ(bCalls.load(), 1) << "the stall's pass did not call B's waiter once";
     f.t->capMemory(~uint64_t(0));
     F.frame->release();
+    B.frame->release();
+}
+
+// The closure's partner rule over inherited nodes (needplan::stallGroups; gpu.h, "Stalls": a partner holding there):
+// an obstacle holds a frame in the closure when another member holds in its scope, not when two members do. Under the
+// frame root, c1 has 2 MiB, 512 KiB of it a range's (held by no frame), and c2 has 1.5 MiB. G, admitted empty under
+// c2, registers a 1 MiB growth there (it holds nothing). X holds 1 MiB under c2; H holds 1 MiB under c1 and registers a
+// 1 MiB growth, refused by c1 (it could fit there, past the range) and held behind G's (growths first): H takes c2,
+// where X holds, from G. X's 512 KiB stream region needs 512 KiB of c2's credit, which fits but waits behind both
+// growths (Growth): X takes c1, where H holds, from H. Each frame's closed obstacle is a node only the other holds in,
+// linked through the middle growth: the stall is reported (mixed: AHolderEnds to X). Under the rule of two members in
+// each closed scope neither node counts, and both frames would be dropped: no stall.
+TEST(Room, AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    Budget* c1 = fb.child("c1", 2 * MiB);
+    Budget* c2 = fb.child("c2", 1 * MiB + 512 * KiB);
+    ASSERT_TRUE(c1 && c2);
+    auto range = f.d().allocate(*c1, 512 * KiB, "c1's range");  // c1's credit, held by no frame
+    ASSERT_EQ(range->state(), RangeState::Allocated) << range->refusal();
+    Reservation one;
+    one.scratch = 1 * MiB;
+    Admission G = f.d().admit(*c2, Reservation{});
+    Admission X = f.d().admit(*c2, one);
+    Admission H = f.d().admit(*c1, one);
+    ASSERT_TRUE(G.frame && X.frame && H.frame) << G.what << " / " << X.what << " / " << H.what;
+    std::atomic<int> gDone{0}, hDone{0};
+    ASSERT_EQ(G.frame->grow(kWholeFrame, 1 * MiB, [&](bool, const std::string&) { ++gDone; }), Grow::Waiting);
+    ASSERT_EQ(H.frame->grow(kWholeFrame, 1 * MiB, [&](bool, const std::string&) { ++hDone; }), Grow::Waiting);
+    const Frame::StreamAnswer x = X.frame->stream(1, 512 * KiB);
+    ASSERT_TRUE(x.bytes.empty());
+    EXPECT_EQ(x.refused.action(), Refusal::Action::AHolderEnds)
+        << "a stall linked through nodes each held by the other alone was not reported (obstacle "
+        << int(x.refused.waits() ? x.refused.obstacle() : RoomObstacle::None) << ")";
+    EXPECT_EQ(gDone.load() + hDone.load(), 0) << "a growth was answered in a stall not all on growths";
+    X.frame->release();  // c2's credit back: G's growth is served (H's still waits on c1)
+    EXPECT_EQ(gDone.load(), 1);
+    H.frame->release();
+    G.frame->release();
+}
+
+// A Device refusal carrying a recovery cohort is owed its cleanup opportunity, so it is no stall obstacle
+// (needplan::deviceObstacle). A and B each hold 1 MiB under the frame root and ask 1 MiB stream regions the device
+// cannot hold, under no pressure: both are makers of one cohort. B's make is refused first (the device gates, its
+// recovery starts, A still in flight); then A's: A's exit is the cohort's last, and the recovery completes in that very
+// hold, after A's answer is judged. Read from their tickets alone, A and B would both wait on the device where only they
+// hold, nothing else outside: AHolderEnds to A before the recovery its cohort is owed. A waits instead, and the
+// recovery calls both.
+TEST(Room, ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    auto& core = detail::coreOf(f.d());
+    Reservation one;
+    one.scratch = 1 * MiB;
+    Admission A = f.d().admit(fb, one), B = f.d().admit(fb, one);
+    ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+    f.t->capMemory(f.t->liveBytes() + 512 * KiB);
+    core.armPark(detail::Core::ParkPoint::Growth);  // A, held before its make
+    Frame::StreamAnswer a;
+    std::thread t([&] { a = A.frame->stream(1, 1 * MiB); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+    Frame::StreamAnswer b;
+    std::atomic<int> bCalls{0};
+    if (parked) {
+        b = B.frame->stream(1, 1 * MiB);  // refused, A still in flight: the device gates, its recovery starts
+        if (b.refused.waits()) fb.whenRoom(b.refused.ticket(), [&] { ++bCalls; });
+    }
+    const int bBefore = bCalls.load();
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    t.join();
+    f.t->capMemory(~uint64_t(0));
+    ASSERT_TRUE(parked) << "A made nothing outside the lock";
+    ASSERT_TRUE(b.refused.waits()) << "B's refusal, with A in flight, did not wait";
+    EXPECT_EQ(bBefore, 0);
+    EXPECT_NE(a.refused.action(), Refusal::Action::AHolderEnds)
+        << "the cohort's last exit was told a holder must end before its recovery completed";
+    EXPECT_TRUE(a.refused.waits());
+    EXPECT_EQ(bCalls.load(), 1) << "the recovery did not call B's waiter";
+    A.frame->release();
+    B.frame->release();
+}
+
+// The pressure step is due for a told Device record whose ticket woke (D1; decide presses for every record the stall
+// counts waiting on the device): A and B stall on gated device refusals (both told); A ends, its chunk idle and its
+// credit back (E3: B's ticket woke). B, told, still counts as waiting, and the idle chunk is outside the device's scope
+// only because the pressure step would retire it: the press is scheduled, and the reclaim step retires and frees the
+// chunk. Without it the step runs as an idle point, which keeps the chunk (under the pool's floor).
+TEST(Room, AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB, o.budgets.resident = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    Reservation one;
+    one.scratch = 1 * MiB;
+    Admission A = f.d().admit(fb, one), B = f.d().admit(fb, one);
+    ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+    f.t->capMemory(f.t->liveBytes() + 512 * KiB);
+    auto pressure = f.d().allocate(f.d().residentBudget(), 1 * MiB, "pressure");  // gates; its recovery completes
+    ASSERT_EQ(pressure->state(), RangeState::Refused);
+    const Frame::StreamAnswer a = A.frame->stream(1, 1 * MiB);  // gated entries the device refuses: no cohort
+    ASSERT_TRUE(a.refused.waits());
+    const Frame::StreamAnswer b = B.frame->stream(1, 1 * MiB);
+    ASSERT_EQ(b.refused.action(), Refusal::Action::AHolderEnds) << "A and B did not stall on the device";
+    f.t->capMemory(~uint64_t(0));
+    f.d().reclaim();  // the pressure so far, spent: nothing idle
+    A.frame->release();  // its chunk idle, its credit back: B's ticket woke, B told and waiting
+    const Reclaimed r = f.d().reclaim();
+    EXPECT_TRUE(r.pressure) << "no pressure step was due for B's told record";
+    EXPECT_EQ(r.frameChunks, 1u) << "the idle chunk was not retired and freed";
+    EXPECT_EQ(detail::poolView(f.d(), fb).idle.size(), 0u);
     B.frame->release();
 }
 
