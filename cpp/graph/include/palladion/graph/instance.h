@@ -687,6 +687,11 @@ struct Verdict {
   bool reject = false;  // retry, and the recording publishes a product whose last write lies in this segment or later
   std::uint8_t count = 0;
   std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> demands{};  // Instance::capacities index, demand
+  /// A judge reported a demand at an index outside its fragment's capacities (Fragment::capacities): the first such
+  /// report, by its work (Instance::works) and the index it gave. No retry can size it, so `retry` is set (the frame's
+  /// surface is not given) and retry() refuses the frame by name, typed Defect, rather than repeat identical work.
+  bool stray = false;
+  std::uint32_t stray_work = 0, stray_capacity = 0;
 };
 
 /// The verdict on a judged segment, composed from the implementations' judges over the segment's readback words

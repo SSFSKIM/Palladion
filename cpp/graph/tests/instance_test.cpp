@@ -3479,6 +3479,117 @@ TEST(Judge, EveryCapacityAJudgeReportsReachesTheVerdict) {
   run.release();
 }
 
+// A judge that reports a demand at an index outside its fragment's capacities: the verdict still withholds the frame
+// (retry), records the work and the index (Verdict::stray), and the retry refuses the frame by name, typed Defect,
+// rather than drop the demand and repeat identical work. An in-range report retries as usual.
+TEST(Judge, ADemandOutsideTheFragmentsCapacitiesIsTerminalNotARetry) {
+  for (const std::uint32_t index : {0u, 5u}) {
+    const std::string where = "capacity index " + std::to_string(index);
+    ExecOptions o;
+    o.replace = [index](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.tint") return std::nullopt;
+      Implementation i = many_capacities(1, 1);
+      i.exec.judge = [index](std::uint32_t, std::span<const std::span<const std::byte>>) {
+        Judgement j;
+        j.overflowed(index, 300);
+        return j;
+      };
+      return i;
+    };
+    World w(false, DeviceClass::VulkanCore, o);
+    const ResolvedPreset pr = w.preset();
+    const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+    ASSERT_EQ(out.size(), 1u) << e;
+    const Unit& u = in.instance->units[0];
+    ASSERT_EQ(u.judged.size(), 1u);
+    const Verdict& v = out[0][u.judged[0].segment].verdict;
+    EXPECT_TRUE(v.retry) << where << ": the frame is withheld either way";
+    const Instantiated rt = retry(*in.instance, out, ctx);
+    run.release();
+    if (index == 0) {
+      EXPECT_FALSE(v.stray) << where;
+      ASSERT_EQ(v.count, 1u) << where;
+      EXPECT_EQ(v.demands[0].second, 300u) << where;
+      EXPECT_TRUE(rt.instance) << where << ": " << rt.error;
+      continue;
+    }
+    EXPECT_TRUE(v.stray) << where;
+    EXPECT_EQ(v.stray_work, u.judged[0].work) << where;
+    EXPECT_EQ(v.stray_capacity, 5u) << where;
+    EXPECT_EQ(v.count, 0u) << where << ": no demand is recorded for it";
+    ASSERT_FALSE(rt.instance) << where;
+    ASSERT_TRUE(rt.refusal) << where << ": " << rt.error;
+    EXPECT_EQ(rt.refusal->kind, Refusal::Kind::Defect) << where;
+    EXPECT_EQ(rt.refusal->node, node_of(p, "t.tint")) << where;
+    for (const std::string want : {"node " + std::to_string(node_of(p, "t.tint")), std::string("capacity index 5"),
+                                   std::string("declares 1"), std::string("repeat identical work")})
+      EXPECT_NE(rt.error.find(want), std::string::npos) << where << ": " << want << ": " << rt.error;
+  }
+}
+
+// A judge's fixed storage holds kMax distinct capacities. On a fragment of eight, a judge reporting indices 0 to 7 and
+// then 8 fills it before 8 arrives: 8 is kept as dropped, never lost, and the verdict treats it as outside the
+// capacities: the frame is withheld and the retry refuses it by name, typed Defect, with the eight demands recorded.
+TEST(Judge, AnIndexPastTheJudgesStorageIsKeptAndIsTerminal) {
+  {
+    Judgement j;
+    for (std::uint32_t c = 0; c < 8; ++c) j.overflowed(c, 100 + c);
+    j.overflowed(8, 999);
+    j.overflowed(9, 999);
+    EXPECT_EQ(j.count, 8u);
+    EXPECT_EQ(j.dropped, std::optional<std::uint32_t>(8)) << "the first dropped index";
+    EXPECT_FALSE(j.fits());
+  }
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    Implementation i = many_capacities(8, 1);
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) {
+      Judgement j;
+      for (std::uint32_t c = 0; c < 8; ++c) j.overflowed(c, 100 + c);
+      j.overflowed(8, 999);
+      return j;
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  Runner run(*w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  const Unit& u = in.instance->units[0];
+  ASSERT_EQ(u.judged.size(), 1u);
+  const Verdict& v = out[0][u.judged[0].segment].verdict;
+  EXPECT_TRUE(v.retry);
+  EXPECT_EQ(v.count, 8u);
+  EXPECT_TRUE(v.stray);
+  EXPECT_EQ(v.stray_capacity, 8u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  run.release();
+  ASSERT_FALSE(rt.instance);
+  ASSERT_TRUE(rt.refusal) << rt.error;
+  EXPECT_EQ(rt.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_EQ(rt.refusal->node, node_of(p, "t.tint"));
+  EXPECT_NE(rt.error.find("capacity index 8, and its fragment declares 8"), std::string::npos) << rt.error;
+}
+
 TEST(Judge, AJudgedReadbackNoPassWritesIsRefusedNamingThePointAndTheSlot) {
   // The fragment lowers (its readbacks are Readback slots), and the instance refuses it: with the slot dropped the judge
   // would be handed fewer words than it declared, and with its only readback dropped the point would never be judged.

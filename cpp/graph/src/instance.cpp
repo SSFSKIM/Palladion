@@ -590,9 +590,7 @@ class Build {
       l.push_back(learned(id));
       dm.push_back(I_.demands.count(id) != 0);
     }
-    SizeContext c{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame, bound_ps_};
-    c.demands = dm;
-    return c;
+    return SizeContext{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame, bound_ps_, dm};
   }
 
   /// Sizes a recorded work, once: called for each work a unit holds, after every answer, so a node under a hit is never
@@ -619,7 +617,8 @@ class Build {
         return refuse(Refusal::Kind::Unsizable, w.node,
                       who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: its capacity '" +
                           caps[k].role + "' was demanded beyond any size it may take (a request its judge saw at a "
-                          "capacity held to zero, or one no capacity holds), so a retry would repeat identical work");
+                          "capacity held permanently at zero, or one no capacity holds), so a retry would repeat "
+                          "identical work");
     w.sizes.slots.resize(w.fragment->slots.size(), 256);
     w.sizes.reserve.resize(w.fragment->slots.size(), 0);
     w.sizes.extents.resize(w.fragment->slots.size(), {0, 0});
@@ -3838,12 +3837,29 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
     const Judgement r = w.exec->judge(j.point, std::span<const std::span<const std::byte>>(words.data(), n));
     for (std::size_t k = 0; k < r.count; ++k) {
       v.retry = true;
-      if (r.overflows[k].capacity >= w.capacities.size()) continue;
+      if (r.overflows[k].capacity >= w.capacities.size()) {
+        // Outside its capacities: no retry can size it (retry() refuses the frame by name), never a dropped demand.
+        if (!v.stray) {
+          v.stray = true;
+          v.stray_work = j.work;
+          v.stray_capacity = r.overflows[k].capacity;
+        }
+        continue;
+      }
       const std::uint32_t cap = w.capacities[r.overflows[k].capacity];
       std::size_t at = 0;
       while (at < v.count && v.demands[at].first != cap) ++at;
       if (at < v.count) v.demands[at].second = std::max(v.demands[at].second, r.overflows[k].demand);
       else if (v.count < Verdict::kMax) v.demands[v.count++] = {cap, r.overflows[k].demand};  // room: checked at lowering
+    }
+    // An index the judge's fixed storage could not hold (Judgement::dropped): outside the capacities too, terminal.
+    if (r.dropped) {
+      v.retry = true;
+      if (!v.stray) {
+        v.stray = true;
+        v.stray_work = j.work;
+        v.stray_capacity = *r.dropped;
+      }
     }
   }
   if (v.retry)
@@ -3876,6 +3892,21 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
     return {std::nullopt, "the retry is given " + std::to_string(outcomes.size()) + " units' outcomes for " +
                               std::to_string(prev.units.size()) + " units",
             std::nullopt};  // the caller's own wiring: untyped
+  // A judge's report outside its capacities is terminal: no retry can size it, so none is made.
+  for (const UnitOutcome& uo : outcomes)
+    for (const SegmentOutcome& o : uo)
+      if (o.verdict.stray) {
+        const Work* w = o.verdict.stray_work < prev.works.size() ? &prev.works[o.verdict.stray_work] : nullptr;
+        const std::uint32_t node = w ? w->node : Refusal::kUnknown;
+        return {std::nullopt,
+                "the verdict: node " + (w ? std::to_string(node) : std::string("?")) + ", implementation '" +
+                    (w ? w->implementation : std::string("?")) + "': its judge reported a demand at capacity index " +
+                    std::to_string(o.verdict.stray_capacity) + ", and its fragment declares " +
+                    std::to_string(w && w->fragment ? w->fragment->capacities.size() : 0) +
+                    " (Fragment::capacities): a demand no retry can size, so the frame fails here rather than repeat "
+                    "identical work",
+                Refusal{Refusal::Kind::Defect, node}};
+      }
   Carry carry;
   carry.demands = prev.demands;
   for (std::uint32_t ui = 0; ui < prev.units.size(); ++ui) {
