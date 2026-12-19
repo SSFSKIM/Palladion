@@ -47,6 +47,13 @@ DeviceFacts factsFor(DeviceClass c) {
     f.timestamps = true;
     f.subgroupSize = 32;
     f.sampleCounts = 0b111;
+    // Every MsaaFacts fact at 1, 2 and 4 samples, at standard locations; a test clears one in a copy of these and makes
+    // its device with create(cls, facts, options).
+    f.msaa = {.targetDepth32Float = 0b111,
+              .sampledTargetRGBA16Float = 0b111,
+              .sampledTargetR32Uint = 0b111,
+              .sampledTargetDepth32Float = 0b111,
+              .standardSampleLocations = true};
     if (c == DeviceClass::AppleTile) {
         f.backend = Backend::Metal;
         f.adapter = "trace apple8";

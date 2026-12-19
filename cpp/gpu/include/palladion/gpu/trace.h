@@ -95,7 +95,7 @@ public:
     // Test surfaces: `count` surfaces of one plane each, of `format` and extent, with the test as their consumer.
     std::vector<std::shared_ptr<Surface>> surfaces(Format format, uint32_t width, uint32_t height, uint32_t count);
     // A surface of these planes, or why it was refused (a Wait's ticket is what to pass to the surface budget's
-    // whenRoom).
+    // whenRoom; a plane DeviceFacts::msaa does not state is a Never, named in `what`).
     detail::SurfaceAnswer surface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf = {});
 
     // Every submission made, in the order made (marks are none: they reach no backend).

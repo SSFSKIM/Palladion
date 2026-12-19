@@ -5997,6 +5997,13 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     why = "slot " + r->slotName(s) + " has the key kWholeFrame, reserved for a growth of the whole frame";
                 else if (g.slots[s].own == Ownership::FrameLocal && !keys.insert(g.slots[s].key).second)
                     why = "slot " + r->slotName(s) + " has a key another frame-local slot of the graph has";
+            // Multisampled textures this recording makes (its frame-local ones): each format, use and count one
+            // DeviceFacts::msaa states, before any is made. A product's component or a surface's plane was checked
+            // where it was made, as it is (a slot may bind a plane for part of its usage).
+            for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s)
+                if (g.slots[s].own == Ownership::FrameLocal && g.slots[s].kind == SlotKind::Texture)
+                    if (std::string m = msaaRefusal(facts_, g.slots[s].texture); !m.empty())
+                        why = "slot " + r->slotName(s) + ": " + m;
             // Carried slots: kept by the frame's previous recording, at the same size, from a writer not gone bad.
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotDecl& sd = g.slots[s];
@@ -7031,6 +7038,8 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         if (!b) return refuse(foreign(budget), TA::never());
         // A texture of no texels: the budget would charge nothing for what the device allocates.
         if (bytes == 0) return refuse("texture '" + r->label_ + "' has no bytes", TA::never());
+        if (std::string m = msaaRefusal(facts_, t); !m.empty())  // a multisampled texture no fact states
+            return refuse("texture '" + r->label_ + "': " + m, TA::never());
         if (!b->everFits(size))
             return refuse(tooLarge("texture '" + r->label_ + "' of " + std::to_string(size) + " bytes", b, size),
                           TA::never());
@@ -7280,6 +7289,9 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     for (const ComponentDesc& c : p->comps_)
         if ((c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture)) == 0)
             return refuse("component '" + c.label + "' has no bytes", TA::never());
+    for (const ComponentDesc& c : p->comps_)  // a multisampled texture no fact states
+        if (std::string m = c.kind == SlotKind::Texture ? msaaRefusal(facts_, c.texture) : std::string(); !m.empty())
+            return refuse("component '" + c.label + "': " + m, TA::never());
     if (!b->everFits(total))
         return refuse(tooLarge("product '" + p->label_ + "' of " + std::to_string(total) + " bytes", b, total),
                       TA::never());
@@ -7301,6 +7313,15 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
 // Reserved under the lock, made with no lock held, published under it (the threading model).
 detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf) {
     detail::SurfaceAnswer out;
+    // A multisampled plane no fact states: refused by name to the caller, for good (nothing to wait for). Nothing is
+    // raised: with no recording in scope an error would reach submissions that have nothing to do with it.
+    for (size_t i = 0; i < planes.size(); ++i)
+        if (std::string m = planes[i].kind == SlotKind::Texture ? msaaRefusal(facts_, planes[i].texture) : std::string();
+            !m.empty()) {
+            out.refused = TA::never();
+            out.what = "surface '" + label + "' plane " + std::to_string(i) + ": " + m;
+            return out;
+        }
     uint64_t shape = 8;
     for (const PlaneDesc& p : planes)
         shape = p.kind == SlotKind::Bytes ? shapeMix(shapeMix(shape, 1), p.bytes) : textureShape(shapeMix(shape, 2), p.texture);

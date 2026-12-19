@@ -951,6 +951,25 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.sampleCounts = 0;
     for (uint32_t b = 0; b < 7; ++b)
         if (props.limits.framebufferColorSampleCounts & (1u << b)) F.sampleCounts |= 1u << b;
+    {
+        // MsaaFacts: one query each, of exactly the image imageInfo makes for that use (VkSampleCountFlagBits are the
+        // masks' bits). A query the driver refuses states nothing.
+        const auto counts = [&](Format f, uint32_t usage) -> uint32_t {
+            TextureDesc d;
+            d.format = f, d.width = d.height = 1, d.usage = usage;
+            const VkImageCreateInfo ci = imageInfo(d);
+            VkImageFormatProperties ip{};
+            if (vkGetPhysicalDeviceImageFormatProperties(phys, ci.format, ci.imageType, ci.tiling, ci.usage, ci.flags,
+                                                         &ip) != VK_SUCCESS)
+                return 0;
+            return uint32_t(ip.sampleCounts) & 0x7Fu;
+        };
+        F.msaa.targetDepth32Float = counts(Format::Depth32Float, kTexDepthTarget);
+        F.msaa.sampledTargetRGBA16Float = counts(Format::RGBA16Float, kTexColorTarget | kTexSampled);
+        F.msaa.sampledTargetR32Uint = counts(Format::R32Uint, kTexColorTarget | kTexSampled);
+        F.msaa.sampledTargetDepth32Float = counts(Format::Depth32Float, kTexDepthTarget | kTexSampled);
+        F.msaa.standardSampleLocations = props.limits.standardSampleLocations == VK_TRUE;
+    }
     F.encoderInterop = props.vendorID == 0x10DE && hasExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) ? kInteropNvenc : 0;
     // KosmicKrisp's timestamps do not bracket the work (cpp/rhi measured it): a device of an Apple GPU reports none.
     F.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 && !F.appleGpu;
@@ -1007,6 +1026,11 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budget\":" << F.limits.memoryBudget << "}"
           << ",\"floatControls\":{\"shaderRoundingModeRTEFloat16\":" << (F.roundingModeRTEFloat16 ? "true" : "false")
           << ",\"shaderDenormPreserveFloat16\":" << (F.denormPreserveFloat16 ? "true" : "false") << "}"
+          << ",\"sampleCounts\":" << F.sampleCounts << ",\"msaa\":{\"targetDepth32Float\":" << F.msaa.targetDepth32Float
+          << ",\"sampledTargetRGBA16Float\":" << F.msaa.sampledTargetRGBA16Float
+          << ",\"sampledTargetR32Uint\":" << F.msaa.sampledTargetR32Uint
+          << ",\"sampledTargetDepth32Float\":" << F.msaa.sampledTargetDepth32Float
+          << ",\"standardSampleLocations\":" << (F.msaa.standardSampleLocations ? "true" : "false") << "}"
           << ",\"class\":\"" << (F.requiredFeatures && props.apiVersion >= VK_API_VERSION_1_3 ? "vulkan_core" : "none")
           << "\",\"missing\":\"" << missing << "\",\"exclusions\":{";
         // What this executor cannot do that the battery would otherwise test, each with its reason: the cases that
@@ -1582,6 +1606,9 @@ void VkBackend::destroyTexture(VkTex& t) {
 }
 
 TextureFootprint VkBackend::footprint(const TextureDesc& d) {
+    // A multisampled description the facts deny never reaches the driver (it is invalid usage there): its plain bytes,
+    // and the recording that binds it is refused by name (msaaRefusal).
+    if (!msaaRefusal(facts_, d).empty()) return {textureBytes(d), 1};
     const VkImageCreateInfo ci = imageInfo(d);
     VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
     q.pCreateInfo = &ci;

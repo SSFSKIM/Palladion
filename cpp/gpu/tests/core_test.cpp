@@ -8824,6 +8824,41 @@ TEST(FramePool, AnArenaOfAnotherKindIsChargedToTheBudget) {
     EXPECT_EQ(f.t->framePool().bytes, 10 * KiB + 54 * KiB);
 }
 
+// #504's held-chunk cases (FramePool.AnAdmissionsHeldChunksAreTrimmedOnceItEnds and
+// FramePool.TheReclaimThreadTrimsAnEndedAdmissionsHeldChunks at main) in the whole-request commit, where an admission
+// holds no idle chunk for a retry (its first case is FramePool.TheIdleTrimTakesNothingOfAnAdmissionBetweenItsMakes,
+// above): what an admission undone between its makes leaves is freed without being asked. A 96 MiB frame root, the
+// reclaim thread on, no idle delay and no reclaim called; a frame asks 32 MiB scratch and 64 MiB textures, and the
+// root's limit is lowered to 32 MiB while its scratch chunk is made, so its textures make never starts and the call is
+// undone. Its made chunk goes to its free (speculative, a rollback's), and the reclaim thread, woken by the retire,
+// frees it: nothing is left idle or held.
+TEST(FramePool, TheReclaimThreadFreesWhatAnAdmissionUndoneBetweenItsMakesLeaves) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 32 * MiB, r.textures = 64 * MiB;
+        got = f.d().admit(f.d().frameBudget(), r);
+    });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
+    if (parked) f.d().frameBudget().setLimit(32 * MiB);  // below the pool before the textures make starts
+    core.releasePark(detail::Core::ParkPoint::Made);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission made no chunk outside the lock";
+    ASSERT_FALSE(got.frame) << "the lowered limit was to undo the admission before its second make";
+    ASSERT_EQ(f.t->framePool().made, 1u) << "the textures chunk was made after the cut";
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (f.t->framePool().freed < 1 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_EQ(f.t->framePool().freed, 1u) << "the reclaim thread did not free what the undone admission made";
+    EXPECT_EQ(f.t->framePool().idleChunks, 0u);
+}
+
 // ---- Refusal of memory: the dependent pass cannot be opened ---------------------------------------------------------
 
 TEST(Refusal, ARefusedGrowthMakesTheDependentPassUnopenableAndTheRecordingRefusedAtOnce) {

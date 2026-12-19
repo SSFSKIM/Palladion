@@ -690,7 +690,9 @@ public:
     virtual void reclaim() {}
     virtual ResidencyStats residencyStats() const { return {}; }
     virtual FeedbackHold feedbackHold() const { return {}; }
-    // A texture placed in an arena of MemKind::Textures: its size and alignment there.
+    // A texture placed in an arena of MemKind::Textures: its size and alignment there. A multisampled description the
+    // facts deny (msaaRefusal) is answered with its plain bytes without asking the driver: no promise it can be made
+    // (Device::need).
     virtual TextureFootprint footprint(const TextureDesc& d) { return {textureBytes(d), 1}; }
     // Makes the texture object of a texture slot placed at `offset` of `arena` (arena.id 0: a transient texture with no
     // memory, on apple_tile). 0 when the device refuses it. Released by unplaceTexture once no recording binds it.
@@ -848,7 +850,8 @@ public:
     virtual void raiseUnscoped(Incident error) = 0;
     // An encoder surface of these planes in memory the backend allocates (the trace device's; M5's testing::surfaces).
     // Refused (null): Wait (the surface budget or the device refused it: the ticket its caller passes to whenRoom) or
-    // Never (more than the surface budget can ever hold, or the device's final refusal).
+    // Never (more than the surface budget can ever hold, the device's final refusal, or a plane DeviceFacts::msaa does
+    // not state: msaaRefusal, named in SurfaceAnswer::what, which raises no error).
     virtual SurfaceAnswer makeSurface(std::vector<PlaneDesc>, std::string label, Lineage retryOf = {}) = 0;
     // The CPU's view of a frame-local, product or surface slot of a recording (mapped memory; the trace device's
     // memory is all mapped): where a test writes what the GPU would have.

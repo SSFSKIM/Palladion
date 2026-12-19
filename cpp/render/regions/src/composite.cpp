@@ -9,6 +9,7 @@
 #include "ocio_views.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_motion_shaders.h"
 
 namespace palladion::render::regions {
@@ -68,10 +69,10 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     // sparse area: the dispatch bound needs a dense worst row. Fixed
     // terms are the high end of N3 L8 added dispatch costs, 6.5/8 us.
     const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
-    const U step_ps = apple ? 900 : 700;
+    const U step_fs = apple ? 900'000 : 700'000;
     const U closes = U(last) + U(k != 0 && node.inputs[1].size() > 1);
-    pass.cost = Cost{apple ? 6'500'000u : 8'000'000u, 0,
-                     {{std::string(kTexels), step_ps * (3 + 2 * closes) / 2}}};
+    pass.cost = Cost{Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull), {},
+                     {{std::string(kTexels), Cost::Fs::fs(step_fs * (3 + 2 * closes) / 2)}}};
     if (!k && node.ids) {
       add(SlotRef::input(0, 0, 0, Port::Ids));
       add(SlotRef::input(1, 0, 0, Port::Ids));
@@ -121,9 +122,13 @@ void upload(const CpuContext& c) {
   }
   auto* stream = c.stream[0].data();
   std::memcpy(stream, background, sizeof background);
-  if (f.view() >= 2) std::memcpy(stream + sizeof background, kOcio.table, kOcio.table_floats * sizeof(float));
-  if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), f.tiles().size_bytes());
-  else std::memset(c.stream[1].data(), 0, sizeof(U));
+  const auto lut_bytes = f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0;
+  if (lut_bytes) std::memcpy(stream + sizeof background, kOcio.table, lut_bytes);
+  const auto tile_bytes = f.local() ? f.tiles().size_bytes() : sizeof(U);
+  if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), tile_bytes);
+  else std::memset(c.stream[1].data(), 0, tile_bytes);
+  if (auto* counts = CounterScope::current())
+    counts->composite_stream_bytes += sizeof background + lut_bytes + tile_bytes;
 }
 
 void record(RecordContext& c) {

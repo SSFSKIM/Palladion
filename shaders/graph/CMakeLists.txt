@@ -62,3 +62,6 @@ list(TRANSFORM _pld_graph_salted PREPEND "${_pld_graph_salt_dir}/" OUTPUT_VARIAB
 list(TRANSFORM _pld_graph_salted_sources APPEND ".slang")
 pld_gpu_shader_library(pld_graph_cost_salt_shaders NAMESPACE palladion::graph::cost_salt NO_CONTRACT
   SOURCES ${_pld_graph_salted_sources})
+
+# Shared calibration support; no dependency on graph-check's registry or a particular lane's shaders.
+pld_gpu_shader_library(pld_graph_awake_shaders NAMESPACE palladion::graph::awake_shaders SOURCES keep_awake.slang)

@@ -1,0 +1,6 @@
+{"kind": "tex", "source": "A\\hfil B", "environment": "center", "markers": []}
+{"kind": "tex", "source": "office", "environment": "center", "markers": [1, 3]}
+{"kind": "tex", "source": "2. exchange rows $\\Rightarrow$ sign flips", "environment": "center", "markers": [0, 41]}
+{"kind": "tex", "source": "\\textbf{(D)} $\\frac{1}{2}$ and \\emph{caf\\'e} \\quad 50\\% -- done", "environment": "", "markers": []}
+{"kind": "tex", "source": "Each of the hikers walks at a steady pace along the trail, and the faster one reaches the tower first; how long does the slower one wait at the bottom before the other comes back down to meet her again?", "environment": "minipage}{14.5cm", "markers": []}
+{"kind": "math", "source": "x^2 + y^2 = z^2"}

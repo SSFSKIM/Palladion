@@ -13,81 +13,105 @@ add_library(pld_loop_model OBJECT tests/model.cpp)
 target_link_libraries(pld_loop_model PUBLIC pld_loop)
 target_compile_options(pld_loop_model PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
 
-# The model's worlds, its named cases and its mutants (M1). One binary (the long job and hand runs run it whole), run
-# by ctest as shards: gtest's own sharding (GTEST_TOTAL_SHARDS, GTEST_SHARD_INDEX) gives each test, a world with its
-# mutants and named cases, to exactly one shard, so the preset's ctest jobs run them across cores. Whole on one core
-# the model outgrew ctest's caps under gate load (release past 600 s at 4ef00e33d on palladion-cpu, ASan past 3600 s
-# at 487666d5a). pld_loop_model_shards_cover fails if a test is in no shard or in two.
+# The model's worlds, its named cases and its mutants (M1). One binary (hand runs and the long job run it whole), run by
+# ctest as shards: gtest's own sharding (GTEST_TOTAL_SHARDS, GTEST_SHARD_INDEX) gives each test, a world with its
+# mutants and named cases, to exactly one shard, so the preset's ctest jobs run them across cores. Whole on one core the
+# ASan model took 3383 s on palladion-eng3 at de0135ebf and 1871 s of the hosted gate's unit-sanitize. Each shard names
+# its filter (`*`), so a GTEST_FILTER left in the environment cannot drop tests from it. pld_loop_model_shards_cover
+# reads the shards as ctest registered them and fails unless they are indices 0 to N-1 of N, each once, each running
+# this binary over every test: under gtest's sharding every test then runs in exactly one. It runs no shard and reads
+# no shard's output, so it holds on a runner that runs only some of them (the hosted lanes split ctest's entries).
 add_executable(pld_loop_model_test tests/model_test.cpp)
 target_compile_options(pld_loop_model_test PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
 target_link_libraries(pld_loop_model_test PRIVATE pld_loop_model GTest::gtest_main)
 target_compile_definitions(pld_loop_model_test PRIVATE
   PLD_LOOP_MODEL_KINDS="${CMAKE_CURRENT_SOURCE_DIR}/tests/model_kinds.txt")
-set(_pld_loop_model_shards 16)
-# Release explores every world exhaustively to its bound: it checks every world's logic. Under the sanitizers the gate
-# runs the coverage run (PLD_LOOP_MODEL_COVERAGE=1, tests/model.h): each world to a budget (depth first to its state
-# budget, then seeded walks to the end, the seeds printed), reported bounded, asserting coverage in place of closure:
-# every transition kind its release run takes (tests/model_kinds.txt), every named witness, every class of end. ASan is
-# there for memory errors in the code a world executes, not for depth. The exhaustive ASan run stays a hand run on
-# palladion-eng3 (the binary per shard without PLD_LOOP_MODEL_COVERAGE), required at a head offered for landing that
-# changes the core or the model. Each shard's cap, from times measured on palladion-eng1 (16 vCPUs, unloaded, the
-# preset's 8 ctest jobs) at 3c547b5a6 with 12 shards: release 84 s whole, the slowest shard 58 s; exhaustive ASan 872 s
-# whole, the slowest shard 595 s.
-# The coverage run's budget (the coordinator's bar, as ruled at 15:55Z on 2026-12-16): the whole model under ASan at or
-# below 850 core-seconds, raised from about 450-600 so per-world budgets could meet the coverage assertion; no single
-# world past 200 core-seconds, both judged on palladion-eng1 (AMD EPYC 9B45, Zen 5), where the bar was set. Measured at
-# f4ef1e9c6 on palladion-eng1 (16 vCPUs, the preset's 8 ctest jobs, nothing else of this lane running there; other
-# users' load not controlled): 149 s whole, 728 core-seconds summed over the tests. Per world (core-seconds): edit-parks-behind-master 149 (its whole space), edit-reserve-forms 78 (none/2 at a
-# million), cross-instance-reader 70, queued-x-stage-y/early-room-retired 64, empty-after-refusal 32 (its whole space),
-# pack-quarantine-retry 30, lent-master-over-backlog 27, producer-parks-under-waiting-winner 24, pool-lends-larger-chunk
-# 22, winner-on-producer-waiting-on-claim 20, winner-on-two-neighbours 20, winner-reads-submitted-sibling keep-clean 15;
-# the other 95 tests 177 together. The two costliest run as tests of their own (below); the slowest test is
-# edit-parks-behind-master's own at 149 s. Release at the same head: 111 s whole. At 783239ea2 (the third form's worlds
-# added, about 10 core-seconds together): 729 core-seconds on palladion-eng1, the largest world edit-parks-behind-master
-# at 158; the same tree on palladion-eng3 (AMD EPYC 7B13, Zen 3) 1,024 and 216, a ratio of 1.40: a figure measured on
-# palladion-eng3 is divided by 1.40 before it is judged against the bar.
+# Under ASan the mutants are skipped (each still runs in its shard, as skipped): a mutant shows that a check catches a
+# planted fault, a property of the checker that the release run shows, and ASan is here for memory errors on the
+# worlds' own paths. Release runs every mutant.
 if(PALLADION_SANITIZE)
-  set(_pld_loop_shard_timeout 1800)
+  target_compile_definitions(pld_loop_model_test PRIVATE PLD_LOOP_MODEL_SKIP_MUTANTS=1)
+endif()
+set(_pld_loop_model_shards 17)
+# The count and each shard's cap, from the times measured on palladion-eng3 (16 vCPUs, alone, the preset's 8 ctest
+# jobs) at 6303975cc. gtest deals the tests to shards in their order, round robin, so the count is the one whose
+# slowest shard is the slowest test, simulated from every test's measured time: the floor is release's
+# Mutant.WinnerWaitsOnParked (67 s) and, with the sanitize build skipping mutants, NamedCase.RingCancelRevokeBounded
+# (399 s under ASan; the next are NamedCase.CrossInstanceReader 257 s and NamedCase.CancelThenStale 199 s). 17 shards
+# reach both floors. Measured at that count (cc0fa5a50): release 364 s over the shards, the slowest 78 s; ASan 2671 s,
+# the slowest 412 s (shard 8: RingCancelRevokeBounded and its deal). Each shard's COST is its weight in ci/shards.toml
+# for this build's preset, so ctest starts the long ones first even with no cost data (on a fresh build, by test
+# number, the longest started last: 552 s of ASan wall), in the order a hosted slice's seeded cost data gives every
+# other test (tools/lib/shard.py): ctest prefers a COST property to that file, so the two must agree. A test added
+# ahead of these deals them again: remeasure when the slowest shard moves off its floor (the cover check holds
+# whatever the deal; a stale COST costs only order). The caps leave about ten times the slowest release shard and three
+# times the slowest ASan one for gate load.
+# Under the sanitizers the shards are the coverage run (PLD_LOOP_MODEL_COVERAGE=1, tests/model.h): each world to a
+# budget (depth first to its state budget, then seeded walks to the end, the seeds printed), reported bounded, asserting
+# coverage in place of closure: every transition kind its release run takes (tests/model_kinds.txt), every named
+# witness, every class of end. ASan is there for memory errors in the code a world executes, not for depth; the
+# exhaustive ASan run stays a hand run (the binary without PLD_LOOP_MODEL_COVERAGE). The coverage run's bar (the
+# coordinator's, 2026-12-16): the whole model under ASan at or below 850 core-seconds and no world past 200, judged on
+# palladion-eng1 (AMD EPYC 9B45, Zen 5); a figure from palladion-eng3 (Zen 3) is divided by 1.40 first. The costs below
+# weights are the exhaustive run's until ci/shards.toml takes the coverage run's: a stale COST costs only order.
+# Every model test runs the model itself: no leftover bound or manifest write from a hand run, and in release no
+# coverage switch that would turn the exhaustive run into a budget.
+set(_pld_loop_unset "PLD_LOOP_MODEL_STATES=unset:;PLD_LOOP_MODEL_LONG=unset:;PLD_LOOP_MODEL_KINDS_WRITE=unset:;PLD_LOOP_MODEL_COVERAGE_STATES=unset:;PLD_LOOP_MODEL_COVERAGE_WALKS=unset:")
+if(PALLADION_SANITIZE)
   set(_pld_loop_shard_env PLD_LOOP_MODEL_COVERAGE=1)
+  set(_pld_loop_shard_timeout 1200)
+  set(_pld_loop_weights "ctest.sanitize")
 else()
-  set(_pld_loop_shard_timeout 600)
   set(_pld_loop_shard_env)
-endif()
-# The model's two costliest worlds under ASan run as tests of their own, so no shard's wall time is the sum of both, and
-# so does cover-same-stream, the costliest in release (four million transitions, then as many under its revert: 91 s
-# on palladion-eng1 at 892042cbb under other users' load); the shards run every other test (GTEST_FILTER's negative
-# pattern), and the cover check proves each test runs once.
-set(_pld_loop_own_tests NamedCase.QueuedXStageYEarlyRoomRetired Classes.EditParksBehindMaster Review4.CoverSameStream)
-list(JOIN _pld_loop_own_tests ":" _pld_loop_own_filter)
-# Every model test runs the selection the cover check proves, and the model itself (no manifest-only run, no leftover
-# bound or manifest write from a hand run).
-set(_pld_loop_unset "PLD_LOOP_SHARD_MANIFEST=unset:;PLD_LOOP_MODEL_STATES=unset:;PLD_LOOP_MODEL_LONG=unset:;PLD_LOOP_MODEL_KINDS_WRITE=unset:;PLD_LOOP_MODEL_COVERAGE_STATES=unset:;PLD_LOOP_MODEL_COVERAGE_WALKS=unset:")
-if(NOT PALLADION_SANITIZE)
-  # Release explores exhaustively: a coverage switch left from a hand run must not turn it into a budget.
   string(APPEND _pld_loop_unset ";PLD_LOOP_MODEL_COVERAGE=unset:")
+  set(_pld_loop_shard_timeout 800)
+  set(_pld_loop_weights "ctest.release")
 endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/ci/shards.toml")
+file(STRINGS "${CMAKE_SOURCE_DIR}/ci/shards.toml" _pld_loop_weight_lines)
+set(_pld_loop_in_weights FALSE)
+foreach(_pld_loop_line IN LISTS _pld_loop_weight_lines)
+  if(_pld_loop_line MATCHES "^\\[(.*)\\]")
+    string(COMPARE EQUAL "${CMAKE_MATCH_1}" "${_pld_loop_weights}" _pld_loop_in_weights)
+  elseif(_pld_loop_in_weights AND _pld_loop_line MATCHES "^pld_loop_model_test_shard_([0-9]+) = ([0-9.]+)$")
+    set(_pld_loop_cost_${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
+  endif()
+endforeach()
 math(EXPR _pld_loop_last_shard "${_pld_loop_model_shards} - 1")
 foreach(i RANGE ${_pld_loop_last_shard})
-  add_test(NAME pld_loop_model_test_shard_${i} COMMAND pld_loop_model_test)
-  set(_pld_loop_env GTEST_TOTAL_SHARDS=${_pld_loop_model_shards} GTEST_SHARD_INDEX=${i} GTEST_FILTER=-${_pld_loop_own_filter}
-      ${_pld_loop_shard_env})
+  add_test(NAME pld_loop_model_test_shard_${i} COMMAND pld_loop_model_test --gtest_filter=*)
+  set(_pld_loop_env GTEST_TOTAL_SHARDS=${_pld_loop_model_shards} GTEST_SHARD_INDEX=${i} ${_pld_loop_shard_env})
   set_tests_properties(pld_loop_model_test_shard_${i} PROPERTIES
     ENVIRONMENT "${_pld_loop_env}"
     ENVIRONMENT_MODIFICATION "${_pld_loop_unset}"
     TIMEOUT ${_pld_loop_shard_timeout})
+  if(DEFINED _pld_loop_cost_${i})
+    set_tests_properties(pld_loop_model_test_shard_${i} PROPERTIES COST ${_pld_loop_cost_${i}})
+  endif()
 endforeach()
-foreach(t IN LISTS _pld_loop_own_tests)
-  string(REPLACE "." "_" _pld_loop_own_name "${t}")
-  add_test(NAME pld_loop_model_test_own_${_pld_loop_own_name} COMMAND pld_loop_model_test)
-  set(_pld_loop_env GTEST_FILTER=${t} ${_pld_loop_shard_env})
-  set_tests_properties(pld_loop_model_test_own_${_pld_loop_own_name} PROPERTIES
-    ENVIRONMENT "${_pld_loop_env}"
-    ENVIRONMENT_MODIFICATION "GTEST_TOTAL_SHARDS=unset:;GTEST_SHARD_INDEX=unset:;${_pld_loop_unset}"
-    TIMEOUT ${_pld_loop_shard_timeout})
-endforeach()
+# The coverage run in release too (the coordinator's mechanical check of the kinds manifest): a second family of the
+# same shards with PLD_LOOP_MODEL_COVERAGE=1, so a regenerated manifest that some world's coverage budget cannot reach
+# fails in the release unit job of the head that regenerates it, not first under the sanitizers. Its cost, measured on
+# palladion-eng3 at 786b545e8 (8 at a time, unloaded): 43 s wall, 128 core-seconds summed, the largest world
+# cover-same-stream at 38 s. The sanitize build's own shards are this run already. The cover check proves this family
+# as it proves the first (COVERAGE).
+if(NOT PALLADION_SANITIZE)
+  string(REPLACE ";PLD_LOOP_MODEL_COVERAGE=unset:" "" _pld_loop_cov_unset "${_pld_loop_unset}")
+  foreach(i RANGE ${_pld_loop_last_shard})
+    add_test(NAME pld_loop_model_coverage_shard_${i} COMMAND pld_loop_model_test --gtest_filter=*)
+    set_tests_properties(pld_loop_model_coverage_shard_${i} PROPERTIES
+      ENVIRONMENT "GTEST_TOTAL_SHARDS=${_pld_loop_model_shards};GTEST_SHARD_INDEX=${i};PLD_LOOP_MODEL_COVERAGE=1"
+      ENVIRONMENT_MODIFICATION "${_pld_loop_cov_unset}"
+      TIMEOUT 600)
+  endforeach()
+  set(_pld_loop_cover_coverage ON)
+else()
+  set(_pld_loop_cover_coverage OFF)
+endif()
 add_test(NAME pld_loop_model_shards_cover
-  COMMAND ${CMAKE_COMMAND} -DBIN=$<TARGET_FILE:pld_loop_model_test> -DSHARDS=${_pld_loop_model_shards}
-          "-DOWN=${_pld_loop_own_filter}" -DDIR=${CMAKE_CURRENT_BINARY_DIR}/model_shards
+  COMMAND ${CMAKE_COMMAND} -DCTEST=${CMAKE_CTEST_COMMAND} -DBUILD=${CMAKE_BINARY_DIR}
+          -DBIN=$<TARGET_FILE:pld_loop_model_test> -DDIR=${CMAKE_CURRENT_BINARY_DIR}
+          -DCOVERAGE=${_pld_loop_cover_coverage}
           -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/shards_cover.cmake)
 set_tests_properties(pld_loop_model_shards_cover PROPERTIES TIMEOUT 120)
 
