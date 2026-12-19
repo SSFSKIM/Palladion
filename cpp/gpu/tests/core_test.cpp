@@ -7410,6 +7410,48 @@ TEST(FramePool, ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain) {
     }
 }
 
+// An unclaimed placement's ticket is sampled before its chunk's retire (the model's fifth finding of the medium read
+// of ae72c4742): G and F each hold 1 MiB of scratch under a 3 MiB frame root. F's 512 KiB stream region's chunk is
+// made, and held before F's retry takes it (ParkPoint::Claimed); the root is cut to 2 MiB, below F's credit. F's
+// retry is refused for credit, and the call's exit retires the chunk it made and did not take (a marked change): the
+// refusal's ticket, on the marks before that, is called as it registers. F's immediate retry is refused for credit
+// again before it makes anything, with a fresh wait.
+TEST(FramePool, AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh) {
+    DeviceOptions o;
+    o.budgets.frame = 3 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    auto& core = detail::coreOf(f.d());
+    auto G = f.admit(1 * MiB), F = f.admit(1 * MiB);
+    ASSERT_TRUE(G && F);
+    core.armPark(detail::Core::ParkPoint::Claimed);
+    Frame::StreamAnswer a;
+    std::thread t([&] { a = F->stream(1, 512 * KiB); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
+    if (parked) fb.setLimit(2 * MiB);
+    core.releasePark(detail::Core::ParkPoint::Claimed);
+    t.join();
+    ASSERT_TRUE(parked) << "the region's chunk was not made";
+    ASSERT_TRUE(a.bytes.empty()) << "the region was placed past the lowered limit";
+    ASSERT_TRUE(a.refused.waits()) << "refused for good though the request fits the root's limit";
+    EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Budget);
+    int calls = 0;
+    ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
+    EXPECT_EQ(calls, 1) << "the ticket, on the marks before the unclaimed chunk's retire, was not called as it registered";
+    const uint64_t made = f.t->framePool().made;
+    const Frame::StreamAnswer again = F->stream(1, 512 * KiB);
+    EXPECT_TRUE(again.bytes.empty());
+    ASSERT_TRUE(again.refused.waits());
+    EXPECT_EQ(again.refused.obstacle(), RoomObstacle::Budget);
+    EXPECT_EQ(f.t->framePool().made, made) << "the retry made a chunk";
+    int fresh = 0;
+    ASSERT_TRUE(fb.whenRoom(again.refused.ticket(), [&] { ++fresh; }));
+    EXPECT_EQ(fresh, 0) << "the retry's fresh wait was called at registration with nothing moved";
+    G->release();  // credit back under the root: the waiter is called
+    EXPECT_EQ(fresh, 1);
+    F->release();
+}
+
 // An attempt a lowered limit undid hands back no lineage (D11, P1's text: the entry is cleared as it leaves), so the
 // retry that presents what it was handed is an arrival. H holds 1 MiB of the 4 MiB frame root. The device refuses R
 // (1 MiB scratch + 1 MiB stream) under no pressure, then at a gated entry: lineage L. With the device's memory back
