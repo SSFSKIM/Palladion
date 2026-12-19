@@ -121,12 +121,14 @@ class Transform(Morphing):
             register_owner(self._group)
         super()._plan(compiler)
         # A glyph outline is defined only by its typeset owner. The morph
-        # reads it there and fades the extra pair via node opacity. When
-        # the target is reached, the alignment copy is no longer a member.
+        # reads it there and fades the extra pair via node opacity. Either
+        # end may be padding, and the rate may return to the source.
         records = []
         for i, pair in enumerate(self._ready()):
-            retire = pair.target.faded and self._progress(1., i, len(self._nodes)) == 1.
-            records.append(ResultRecord(self, i, pair.node, Result(self, i, pair.node), retire))
+            source, target = pair.source.faded, pair.target.faded
+            final = self._progress(1., i, len(self._nodes)) if source or target else 1.
+            records.append(ResultRecord(self, i, pair.node, Result(self, i, pair.node),
+                                        faded_source=source, faded_target=target, final_progress=final))
         compiler.lens.give(self, self._aligned, records)
 
     def _families(self):

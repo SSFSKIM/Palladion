@@ -5,14 +5,54 @@ import pytest
 
 import palladion as P
 from palladion.morph import Transform
-from palladion.rate import linear
+from palladion.rate import linear, there_and_back
 
 from .test_transform_owned_build import _run
 from .test_transform_typeset_build import daemon, release  # noqa: F401 (fixtures)
 
 
+def test_collection_tracks_new_members_but_another_list_keeps_its_own(release, pld_ir, tmp_path):
+    member = P.Square()
+    group = P.VGroup(member)
+    other = P.VGroup(member, P.Square().shift(6 * P.RIGHT))
+    marker = P.Dot(key="marker").move_to(group.live.get_center())
+    separate = P.Dot(key="other").move_to(other.live.get_center())
+    s = P.Scene(fps=10)
+    s.add(group, other[1], marker, separate)
+    target = P.VGroup(P.Square().shift(2 * P.LEFT), P.Square().shift(4 * P.RIGHT))
+    s.timeline = P.Sequential(
+        Transform(group, target, rate_func=linear),
+        group.animate(rate_func=linear).shift(P.UP),
+        P.Wait(.1))
+    ev = _run(s, tmp_path, pld_ir)
+    for f in range(21):
+        t, y = min(f / 10, 1.), max(0., f / 10 - 1.)
+        for key, expected in (("marker", [t, y, 0.]), ("other", [3 - t, y / 2, 0.])):
+            pts = ev.points(key, f)
+            np.testing.assert_allclose((pts.min(0) + pts.max(0)) / 2, expected, atol=1e-6,
+                                       err_msg=f"{key} frame {f}")
+
+
+def test_collection_still_tracks_a_member_transformed_on_its_own(release, pld_ir, tmp_path):
+    member = P.Square()
+    group = P.VGroup(member, P.Square().shift(4 * P.RIGHT))
+    marker = P.Dot(key="marker").move_to(group.live.get_center())
+    s = P.Scene(fps=10)
+    s.add(group, marker)
+    s.timeline = P.Sequential(
+        Transform(group, group.copy().shift(P.UP), rate_func=linear),
+        Transform(member, P.Square().shift(P.UP + 2 * P.RIGHT), rate_func=linear),
+        P.Wait(.1))
+    ev = _run(s, tmp_path, pld_ir)
+    for f in range(21):
+        pts = ev.points("marker", f)
+        expected = [2 + max(0., f / 10 - 1.), min(f / 10, 1.), 0.]
+        np.testing.assert_allclose((pts.min(0) + pts.max(0)) / 2, expected, atol=1e-6, err_msg=f"frame {f}")
+
+
+@pytest.mark.parametrize("lag", [0., .5, 1.])
 @pytest.mark.parametrize("second", [False, True])
-def test_live_cell_tracks_each_glyph_through_a_row_move(second, release, pld_ir, tmp_path):
+def test_live_cell_tracks_each_glyph_through_a_row_move(second, lag, release, pld_ir, tmp_path):
     matrix = P.Matrix([[1, 4], [2, 5]], key="grid")
     cell = matrix.get_entries()[0]
     marker = P.Dot(key="marker").move_to(cell.live.get_center())
@@ -20,10 +60,11 @@ def test_live_cell_tracks_each_glyph_through_a_row_move(second, release, pld_ir,
     row = matrix.get_rows()[0]
     s = P.Scene(fps=10)
     s.add(matrix, marker)
-    steps = [Transform(cell, target, rate_func=linear, key="expand"),
+    steps = [Transform(cell, target, rate_func=linear, lag_ratio=lag, key="expand"),
              row.animate(rate_func=linear).shift(P.UP)]
     if second:
-        steps += [Transform(cell, P.MathTex("3").move_to(2 * P.LEFT), rate_func=linear, key="shrink"),
+        steps += [Transform(cell, P.MathTex("3").move_to(2 * P.LEFT), rate_func=linear,
+                            lag_ratio=lag, key="shrink"),
                   row.animate(rate_func=linear).shift(P.DOWN)]
     s.timeline = P.Sequential(*steps, P.Wait(.2))
     ev = _run(s, tmp_path, pld_ir)
@@ -46,14 +87,15 @@ def test_live_cell_tracks_each_glyph_through_a_row_move(second, release, pld_ir,
         np.testing.assert_allclose(dot(40) - dot(30), P.DOWN, atol=1e-6)
 
 
-def test_alignment_glyphs_do_not_become_permanent_members(release, pld_ir, tmp_path):
-    cell = P.MathTex("12")
+@pytest.mark.parametrize("start, target, rate", [("12", "3", linear), ("1", "12", there_and_back)])
+def test_alignment_glyphs_do_not_become_permanent_members(start, target, rate, release, pld_ir, tmp_path):
+    cell = P.MathTex(start)
     follower = P.Dot(key="marker").move_to(cell.live.get_center())
     s = P.Scene(fps=10)
     s.add(cell, follower)
     s.timeline = P.Sequential(
-        Transform(cell, P.MathTex("3").shift(P.UP), key="shrink"),
-        Transform(cell, P.MathTex("4").shift(P.DOWN), key="next"),
+        Transform(cell, P.MathTex(target).shift(P.UP), rate_func=rate, key="first"),
+        Transform(cell, P.MathTex("3").shift(P.DOWN), lag_ratio=1., key="next"),
         P.Wait(.1))
     ev = _run(s, tmp_path, pld_ir)
     # At the next cut one glyph should morph to one. Retaining the

@@ -761,9 +761,10 @@ class RoleBox(ReadTarget):
     """
 
     role: object = None
+    carrier: object = None
 
     def _key(self):
-        return (*super()._key(), id(self.role))
+        return (*super()._key(), id(self.role), id(self.carrier))
 
 
 class _Views:
@@ -1046,7 +1047,7 @@ class _View:
             return CP.mapped_rows(CP.world(self), [p])[0]
         return super()._world_point(p)
 
-    def _box(self, which: str) -> tuple[list, list]:
+    def _box(self, which: str, *, role=None) -> tuple[list, list]:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits, its own and the
         moves of the owners it is drawn inside, in the order written."""
@@ -1082,7 +1083,8 @@ class _View:
         def edge(d):
             if c:
                 return Lin.of(node.read_box(which, d, captured=True))
-            return Lin.of(X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False, role=self._real)))
+            return Lin.of(X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False,
+                                         role=self._real if role is None else role, carrier=self._real)))
 
         lo = [edge(d) for d in range(3)]
         hi = [edge(d + 3) for d in range(3)]
@@ -1154,7 +1156,7 @@ class _View:
         return lo, hi
 
     def _boxes(self, which: str) -> list:
-        return [c._box(which) for c in self._carriers()]
+        return [c._box(which, role=self._real) for c in self._carriers()]
 
     def _scene_groups(self, anchors: bool) -> list:
         """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's
