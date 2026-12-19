@@ -2,8 +2,10 @@
 
 ## Start here
 
-- [Cubic capture support](cubic.md): how much the current line-only
-  proof misses, with [two extracted blinks](cubic_blink.tsv) for comparison.
+- [Cubic capture support](cubic.md): the line-only proof's limit,
+  [two extracted blinks](cubic_blink.tsv) and [15-group fixture](cubic_lift.h).
+- [Reuse prepared rows](packets.md): isolated bands that can skip CPU
+  geometry work without changing the dense product or reusing old IDs.
 - [Pre-strip shutter proof](projection.md): bound changing rows under
   reorders, duplicates, changing camera headers and ID-only edits.
 - [When a colour hit still rebuilds strips](shadow.md): opening IDs,
