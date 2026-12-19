@@ -7404,6 +7404,57 @@ TEST(Room, AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes) {
     B.frame->release();
 }
 
+// A waiting placement's device obstacle is judged from what its request meets now, not from its refusal's ticket
+// alone (D8). F, under a child budget c, and B, under the frame root, each hold 1 MiB; a 256 KiB range is also charged
+// to c. The device refuses F's 512 KiB stream region under no pressure, then at a gated entry: its lineage for that
+// chunk is held. c's limit is lowered (no credit): F's retry is refused for credit (a Budget ticket), and its chunk
+// would still meet the device (the lineage held, nothing the gate reads moved). B's region is then refused by the
+// device (its rollback, a marked change, calls F's credit ticket). F's retry closes the stall: F and B both wait on the
+// device, where only they hold, with nothing else able to give room: AHolderEnds to F, B's waiter called. Judged by
+// the tickets alone F would wait on c's credit only, which no partner holds, and B would be left alone in the
+// device's scope: no stall, F told to wait.
+TEST(Room, APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    Budget* c = fb.child("c", 2 * MiB);
+    ASSERT_TRUE(c);
+    Reservation one;
+    one.scratch = 1 * MiB;
+    Admission F = f.d().admit(*c, one), B = f.d().admit(fb, one);
+    ASSERT_TRUE(F.frame && B.frame) << F.what << " / " << B.what;
+    auto range = f.d().allocate(*c, 256 * KiB, "c's range");  // c's credit, held by no frame
+    ASSERT_EQ(range->state(), RangeState::Allocated) << range->refusal();
+    f.t->capMemory(f.t->liveBytes());
+    Frame::StreamAnswer a = F.frame->stream(1, 512 * KiB);  // under no pressure: it gates the device
+    ASSERT_TRUE(a.refused.waits());
+    a = F.frame->stream(1, 512 * KiB);  // gated: a gated entry the device refuses (F's lineage for the chunk)
+    ASSERT_TRUE(a.refused.waits());
+    ASSERT_EQ(a.refused.obstacle(), RoomObstacle::Device);
+    c->setLimit(1 * MiB + 512 * KiB);  // F's request still fits c, its extra credit no longer does (no credit)
+    a = F.frame->stream(1, 512 * KiB);
+    ASSERT_TRUE(a.refused.waits()) << "F's retry was not refused for credit";
+    ASSERT_EQ(a.refused.obstacle(), RoomObstacle::Budget);
+    std::atomic<int> fCalls{0};
+    ASSERT_TRUE(c->whenRoom(a.refused.ticket(), [&] { ++fCalls; }));
+    ASSERT_EQ(fCalls.load(), 0);
+    const Frame::StreamAnswer b = B.frame->stream(1, 512 * KiB);  // a gated entry the device refuses
+    ASSERT_TRUE(b.bytes.empty());
+    ASSERT_TRUE(b.refused.waits()) << "B's refusal: F's credit ticket was not woken by B's rollback first";
+    ASSERT_EQ(b.refused.obstacle(), RoomObstacle::Device);
+    std::atomic<int> bCalls{0};
+    ASSERT_TRUE(fb.whenRoom(b.refused.ticket(), [&] { ++bCalls; }));
+    ASSERT_EQ(bCalls.load(), 0);
+    a = F.frame->stream(1, 512 * KiB);  // F's retry: refused for credit again, its chunk still the device's
+    EXPECT_EQ(a.refused.action(), Refusal::Action::AHolderEnds)
+        << "the device's stall was not reported: F's chunk the device refused was not its obstacle";
+    EXPECT_EQ(bCalls.load(), 1) << "the stall's pass did not call B's waiter once";
+    f.t->capMemory(~uint64_t(0));
+    F.frame->release();
+    B.frame->release();
+}
+
 // A frame whose grow would fit now is not stuck: A answered a frame-local deficit whose growth its child budget can
 // still give; B waits on the child's credit. A has no obstacle, so B is told to wait, not AHolderEnds; A's grow is
 // granted.

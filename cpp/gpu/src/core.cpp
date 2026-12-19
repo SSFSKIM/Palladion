@@ -1207,6 +1207,14 @@ public:
     bool told_ = false;
     RoomSample waitRec_;
     uint64_t waitNeed_ = 0;
+    // What its last placement request needs of the device (D8: the stall's Device and Pool obstacles are judged from
+    // it, not from the refusal's ticket alone): the fresh chunk it would make (`bytes`, 0 for none: a frame-local
+    // deficit, a readback's top-up, record-time memory) of `kind`, and the lineage key a device refusal of it records
+    // (`key`, 0 for none). Set by every placement refusal path before its answer.
+    struct WaitChunk {
+        MemKind kind = MemKind::Scratch;
+        uint64_t bytes = 0, key = 0;
+    } waitChunk_;
     // Its lineage at the gate (gpu.h, "Room"; the model's kGateReads): `reqKey_`, this call's request (record: its
     // graph's placements; stream: key and bytes); for the lineage `linKey_` (that request and the fresh part it was
     // making), whether it made a gated entry the device refused (or met a record-time device refusal), and the marks
@@ -1797,6 +1805,7 @@ public:
     Refusal deviceRefusalWithoutMaker(BudgetImpl* b, uint64_t bytes, FrameImpl* f, uint64_t request) {
         // A retry with nothing the gate reads moved since its lineage's refusal: the standing refusal's finality.
         const uint64_t key = f ? lineageKey(request, ~uint64_t(0), 0) : 0;
+        if (f) f->waitChunk_ = {MemKind::Textures, 0, key};  // record-time memory: no fresh chunk, the device's lineage
         if (f && frameHeld(*f, key) && nothingBack(0, f)) {
             const int l = loanBeforeNever(f);  // a frame that still holds a loan never gets Never (as standingRefusal)
             if (l == 2) return TA::ownEvent(Refusal::Action::LoansEnd);
@@ -2692,11 +2701,19 @@ std::vector<DeviceImpl::WaitingFrame> DeviceImpl::waitingFrames() const {
             // Its credit is re-judged now, growth order included: a registered growth on a chain meeting its own holds
             // it back (Growth), and it is stuck while any growth it is held behind is.
             if (f->waitNeed_ && !woken) heldBehindGrowths(f->budget_, nullptr, &w.obstacles, false);
-            // The pool's bound and the device are judged by the refusal's own ticket (their decision is not re-run
-            // here): an obstacle while it does not wake.
-            if (!woken && r.token.obstacle == needplan::Obstacle::Device) w.obstacles.push_back({K::Device, nullptr});
-            if (!woken && r.token.obstacle == needplan::Obstacle::Bound)
-                w.obstacles.push_back({K::Pool, f->budget_->root()});
+            // The device and the pool's bound, as its request meets them now (D8), not only through the refusal's own
+            // ticket. The device: that ticket while it does not wake, or the device refused this very chunk (or this
+            // record-time memory) at a gated entry with nothing the gate reads moved since (the lineage held: what a
+            // retry would meet now; the layer has no figure of the device's room). The pool: a fresh chunk no exact
+            // idle chunk serves, past its root's bound.
+            const FrameImpl::WaitChunk& c = f->waitChunk_;
+            if ((!woken && r.token.obstacle == needplan::Obstacle::Device) || (c.key && frameHeld(*f, c.key)))
+                w.obstacles.push_back({K::Device, nullptr});
+            if (c.bytes) {
+                const BudgetImpl* root = f->budget_->root();
+                if (!root->pool.idle.hasExact(c.kind, c.bytes) && root->pool.held + c.bytes > root->limit())
+                    w.obstacles.push_back({K::Pool, root});
+            }
         }
         out.push_back(std::move(w));
     }
@@ -3059,6 +3076,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
         if (answer) *answer = dev_->placementAnswer(a, *this);
         return nullptr;
     };
+    waitChunk_ = {};  // none, until the request reaches a new chunk
     if (used_ + size > reserved_) {
         // A real local deficit: a grow answers it (a Frame ticket on the frame's room), unless the frame could never
         // hold it (its grow is refused as larger than the budget could ever hold).
@@ -3089,6 +3107,8 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             // marks: a sibling's reservation blocks it, not the frame) and its owner grows the frame.
             const uint64_t chunk = newChunk(size, physical_, reserved_);
             const uint64_t extra = physical_ + chunk > reserved_ ? physical_ + chunk - reserved_ : 0;
+            // The chunk this request makes, and the key takeChunk's gated entry records for it (DeviceImpl::frameHeld).
+            waitChunk_ = {kind, chunk, DeviceImpl::lineageKey(reqKey_, uint64_t(kind), chunk)};
             // The frame's reservation once the chunk is placed: what its request needs its chain to hold.
             const uint64_t needs = satAdd(reserved_, extra);
             if (!budget_->everFits(needs)) {
@@ -4175,6 +4195,7 @@ Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
         // consumes them there, or ends the frame (gpu.h, Refusal::Action::ReadsInHook). No ticket.
         if (waits || !frame->budget_->fits(rest)) {
             dev->setRoomWaiting(*frame, false);  // its call ends its waiting
+            frame->waitChunk_ = {};             // its credit alone: no fresh chunk
             // In a scope stalled with the frame counted: a holder must end (AHolderEnds); else not waitable.
             const Refusal r = dev->placementAnswer(
                 dev->roomWait(waits ? needplan::Obstacle::Growth : needplan::Obstacle::Budget, frame->budget_,
