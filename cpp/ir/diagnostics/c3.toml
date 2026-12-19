@@ -126,6 +126,11 @@ severity = "error"
 summary = "A scene with Python stepped bakes was compiled to a package in one process. A bake runs the author's step functions on the author's own objects, so the package is built by a second, fresh run of the script that reads no Python state the bake touched, and one process cannot do both."
 fix = "No form builds in one process: a scene with a Python stepped bake builds only from two runs of the script, the first recording the bake's samples and the second reading them."
 
+[BAKE_EDITS_TIMELINE]
+severity = "error"
+summary = "An updater trace, Python bake step or Do tried to edit the scheduled scene or its authoring settings."
+fix = "Author the change on the timeline before the bake runs. In the callback, change only the bake's state or outputs."
+
 [BAKE_EDITS_UPDATERS]
 severity = "error"
 summary = "A Python stepped bake's step called add_updater, remove_updater, clear_updaters, suspend_updating or resume_updating while it stepped. The message names the updater, its line, the method and the object."
@@ -223,6 +228,16 @@ fix = "Write the zero-length play that does it at that line (s.play(Add(x)) for 
 severity = "warning"
 summary = "A base edit (a value, a style, a place, members, or a write on the node) of an object was made after an animation of it, and the timeline plays that animation: every animation plays from the base, so the edit shows from the first frame, before that animation. Where it was meant at that point of the timeline, as an edit between two of Manim's plays is, the frame is not the one meant. The scene builds; the warning names the edit."
 fix = "To hold from the scene's start, make the edit before the first animation of the object is made; to start at a point of the timeline, put a zero-length animation of the same change there (mob.animate(run_time=0).<method>(...)). The message names the edit's line and the animation's."
+
+[PLAY_SCRIPT_EDIT]
+severity = "error"
+summary = "A played item was changed after its end pose was recorded."
+fix = "Finish each group or animation before playing it. To revise it, edit a copy and build a fresh scene, or use an explicit scene.timeline tree."
+
+[PLAY_SCRIPT_ENDED]
+severity = "error"
+summary = "A play or wait tried to resume a script after its pose reads ended."
+fix = "Finish the plays and waits of one scene before handing it over or starting another. For a revised score, build a fresh scene from the revised inputs."
 
 [SCENE_SCRIPT_DROPPED]
 severity = "warning"

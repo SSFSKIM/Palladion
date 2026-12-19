@@ -401,6 +401,7 @@ class AnimationBuilder(Animation):
         layout = getattr(real, "_layout_method", None)
         if layout is not None and layout(name):
             def pose(*args, **kwargs):
+                self._guard_recording(name)
                 self._pose_members(name, args, kwargs)  # asks presence first: a refusal records nothing
                 args, kwargs = _recorded(args), _recorded(kwargs)  # the values of this call, not the author's objects
                 self._layout_calls.append((name, args, kwargs))
@@ -423,6 +424,7 @@ class AnimationBuilder(Animation):
                             "methods")
 
         def update(*args, **kwargs):
+            self._guard_recording(name)
             # The call's intent, before the method enumerates the members it has now: an edit
             # of the family unless it is known to act on the handle's own node.
             strokes = name == "scale" and (kwargs.get("scale_stroke") or (len(args) > 1 and args[1]))

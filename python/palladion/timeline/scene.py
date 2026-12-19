@@ -31,10 +31,14 @@ from palladion.core import Scene as CoreScene
 from palladion.core.invocation import scene_script
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import stepping as _stepping
 from palladion.theme.colors import color
 from palladion.theme.default import current_theme
 
-from .animation import Item
+from .animation import Item, _ScoreList, _guard_score
+
+_IN_CALL = False
+_stepping.register(globals())
 
 
 # The scenes this process made, for the exit hook `import palladion` installs: weak references,
@@ -53,6 +57,20 @@ def scenes() -> list:
 
 
 class Scene:
+    # The SDK's declarations and settings are part of the score. A scene subclass
+    # can still carry its author's own Python state between callbacks.
+    _SETTINGS = ("plane_lines", "frame_clock", "core", "lock_dir", "blob_store", "narrations", "generated")
+
+    def __setattr__(self, name, value):
+        if name in self._SETTINGS:
+            _guard_score(f"Scene.{name}")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        if name in self._SETTINGS:
+            _guard_score(f"Scene.{name}")
+        super().__delattr__(name)
+
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None):
         """`background`, `frame_height` and `aspect` not given are the current theme's
@@ -99,8 +117,8 @@ class Scene:
                               key=key)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
-        self.narrations: list = []
-        self.generated: list = []  # images and videos (`image`, `video`), in declaration order
+        self.narrations: list = _ScoreList()
+        self.generated: list = _ScoreList()  # images and videos (`image`, `video`), in declaration order
         self._declared: list = []  # narrations and generated assets, in declaration order
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
         # Manim's own lists and the members its replace edits (`_ManimLists`), kept apart from
@@ -205,11 +223,13 @@ class Scene:
 
                 self._play_root = Sequential(*self._plays)
                 self._play_root.site = self._plays[0]._play_site
+                self._play_root._mark_played(self._play_root.site)
             return self._play_root
         return self._timeline
 
     @timeline.setter
     def timeline(self, item) -> None:
+        _guard_score("Scene.timeline")
         if item is not None and not isinstance(item, Item):
             raise TypeError(f"scene.timeline is a Sequential, Parallel or animation, not {type(item).__name__}")
         if self._plays:
@@ -235,11 +255,13 @@ class Scene:
         A scene plays or sets `timeline`, never both (PLAY_AND_TIMELINE). An edit to
         an object already in the timeline is refused (BASE_EDIT_AFTER_TIMELINE),
         naming the zero-length play of the same edit."""
+        _guard_score("Scene.play")  # before overriding even the first argument's length or rate
         from palladion.mobject.handle import Mobject
 
         from .animation import Animation, Parallel, Sequential, _length
         from .composition import AnimationGroup
 
+        self._require_active_script("play")  # before applying overrides to the arguments
         site = call_site()
         if self._timeline is not None:
             _refuse_both(site, None, played_first=False)
@@ -262,6 +284,8 @@ class Scene:
                 raise TypeError(f"s.play({type(a).__name__}(...), {given}...): a {type(a).__name__} is a group of the "
                                 f"timeline and takes no {given}; to scale it as one animation, write "
                                 f"`s.play({form}({inner}), {given}...)`")
+            if run_time is not None or rate_func is not None:
+                a._guard_recording("play overrides")
         for a in animations:
             if run_time is not None:
                 a.length = _length(run_time, "s.play(run_time=)")
@@ -276,10 +300,12 @@ class Scene:
         """Append a `Wait` to the same timeline as `play`.
         A `stop_condition` is Python asked each frame, which a package does not run: refused,
         naming its form."""
+        _guard_score("Scene.wait")
         from palladion.compat import idioms as _idioms
 
         from .animation import Wait
 
+        self._require_active_script("wait")
         if stop_condition is not None:
             r = _idioms.row("Scene", "wait_until")
             file, line = call_site()
@@ -288,6 +314,18 @@ class Scene:
         if self._timeline is not None:
             _refuse_both(call_site(), None, played_first=False)
         self._append(Wait(duration, frozen_frame=frozen_frame), call_site())
+
+    def _require_active_script(self, method: str) -> None:
+        # Reinstalling a dropped hook here is too late: the arguments may
+        # already contain a pose taken from the base rather than the last cut.
+        from palladion.mobject import plain_reads
+
+        if self._script is not None and plain_reads.HOOK[0] is not self._script:
+            raise DiagnosticError(
+                "PLAY_SCRIPT_ENDED",
+                f"Scene.{method} cannot extend this script after hand-over (to_wire or run) "
+                "or after another scene took over its reads. Its played poses are no longer available.",
+                *call_site())
 
     def _append(self, item, site) -> None:
         from palladion.mobject.handle import take
@@ -299,7 +337,7 @@ class Scene:
         stack = [item]
         while stack:  # each item of the play names it: an edit of what it took says so
             it = stack.pop()
-            it._play_site = site
+            it._mark_played(site)
             stack.extend(getattr(it, "items", ()))
             stack.extend(getattr(it, "animations", ()))
         _take_tree(item)
@@ -509,6 +547,9 @@ class Scene:
         frame, where Manim's takes effect at the line. Not the SDK's own (`plain_reads.Off`)."""
         from palladion.mobject import plain_reads
 
+        if _IN_CALL and (call := _stepping.CALL.get()) is not None:
+            call.refuse_scene_edit(method, mobjects)
+        _guard_score(f"Scene.{method}")
         if not self._plays or plain_reads._OFF:
             return
         first = self._plays[0]._play_site
@@ -673,6 +714,7 @@ class Scene:
     def _unique(self, asset_id: str) -> None:
         """Asset ids are unique across every kind of request in a scene: a second one is C6's
         MANIFEST_INVALID, raised at the author's line (the runner's diagnostic exit)."""
+        _guard_score("the scene's asset declarations")
         if any(d.asset_id == asset_id for d in self._declared):
             from palladion.generation.generation import RequestRefused
 
@@ -709,7 +751,9 @@ class Scene:
     def to_wire(self, *, for_build: bool = False) -> bytes:
         """The scene's wire. `for_build=True` (the runner's build): a compile whose order the
         build's solve must give and that finds no solver to answer is refused
-        (`solve.NoSolverAnswered`), where a compile for a test answers from the tree."""
+        (`solve.NoSolverAnswered`), where a compile for a test answers from the tree.
+        This ends the active play script. Serializing again is fine; append
+        all plays and waits before the first hand-over."""
         return self._to_wire(for_build=for_build)
 
     def _to_wire(self, arm=None, *, for_build: bool = False) -> bytes:
@@ -722,7 +766,7 @@ class Scene:
         try:
             with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
                 return self._handed_over(arm, for_build=for_build)
-        finally:  # the script is over: another scene's reads are its own (a play hooks this one again)
+        finally:  # the script is over: another scene's reads are its own
             self._let_script_go()
 
     def _handed_over(self, arm, *, for_build: bool) -> bytes:

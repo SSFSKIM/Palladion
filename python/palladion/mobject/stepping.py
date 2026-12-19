@@ -2,8 +2,10 @@
 updater on the author's object, or of an admitted `Do`, from entry to return, refusal or
 exception. Its value is the call's context; None outside one.
 
-Its readers are the SDK's state primitives, and only they consult it (section 4.1's field
-contract): `handle.py` (`Mobject._frame_edit`, `_shift_own`, `_affine_own`, `visible`,
+Its readers are the SDK's state primitives and score guards. The latter refuse writes
+of authored state during admission (`TRACING`) as well as during a step or Do (`CALL`).
+The state primitives (section 4.1's field contract):
+`handle.py` (`Mobject._frame_edit`, `_shift_own`, `_affine_own`, `visible`,
 `_guard_edit`, `_set_members`, `live`), `animate.py` (`_LiveView._in_call`: a `.live` read run in a
 call, a saved method's included), `placement.py` (`_view_boxes`, `_reduced`, `shift`,
 `rotate`, `apply_points_function_about_point`), `vmobject.py` (`_view`, `_point_groups`,
@@ -24,6 +26,25 @@ import threading
 from contextvars import ContextVar
 
 CALL: ContextVar = ContextVar("palladion_handle_call", default=None)
+
+
+class _Tracing(threading.local):
+    # All traces on the current call stack, even in a fresh context (updaters._run).
+    traces = ()
+
+
+TRACING = _Tracing()
+
+
+def guard_score(what: str) -> None:
+    """Check where an SDK operation writes the score, not where it was bound.
+    A trace runs on views, not the frame's journal, but the score is equally fixed."""
+    if (call := CALL.get()) is not None:
+        call.refuse_timeline_edit(what)
+    if traces := TRACING.traces:
+        traces[-1].refuse_timeline_edit(what)
+
+
 # How many stepped bake calls are active in any thread (kept by `animation.bake._active`, with
 # `core.nodes._ANY`, under `LOCK`). A context that holds a call (a thread made in one) is only
 # reached while the count is up.
