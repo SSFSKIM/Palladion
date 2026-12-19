@@ -485,10 +485,11 @@ uint64_t removalsHeld(Device& d) { return detail::backendOf(d).removalsHeld(); }
 uint64_t commandBuffersRecycledUncommitted(Device& d) {
     return detail::backendOf(d).commandBuffersRecycledUncommitted();
 }
-uint64_t allocatorsPooledWithLiveCommandBuffers(Device& d) {
-    return detail::backendOf(d).allocatorsPooledWithLiveCommandBuffers();
+AllocatorRule allocatorRule(Device& d) {
+    const auto c = detail::backendOf(d).allocatorRule();
+    return {c.pooledWithLive, c.takenWithLive, c.waited, c.waiting};
 }
-uint64_t allocatorsWaitedForCommandBuffers(Device& d) { return detail::backendOf(d).allocatorsWaitedForCommandBuffers(); }
+bool holdCommandBuffers(Device& d, bool on) { return detail::backendOf(d).holdCommandBuffers(on); }
 
 const VulkanObjects* vulkanObjects(Device& d) {
     static thread_local VulkanObjects v;

@@ -471,16 +471,17 @@ TEST(Timestamps, ACommandBufferNeverCommittedIsNotReused) {
 
 // The allocator's rule (device_mtl.mm, poolAllocator): a command allocator goes back for reuse, which resets it, only
 // once no command buffer begun from it lives (Metal asks each to be complete before the reset; the validation layer
-// keeps state on one until it goes). Under validation the device records each allocator's command buffers and counts an
-// allocator pooled while one still lived. Submitted lists of three command buffers each (two timestamps split them)
-// and a dropped list's give theirs back with none counted; the red arm (Hook::PoolAllocatorBeforeItsCommandBuffers)
-// gives one submission's allocators back before their command buffers, the order before the rule, and the count sees
-// it. Metal under validation only: without it a command buffer goes back to its own pool (nothing is recorded), and the
-// other backends have no command allocator.
+// keeps state on one until it goes). Under validation the device records each allocator's command buffers and checks
+// both doors, an allocator put back for reuse and one taken for it (testkit::allocatorRule). Submitted lists of three
+// command buffers each (two timestamps split them) and a dropped list's give theirs back with neither door counted; the
+// red arm (Hook::PoolAllocatorBeforeItsCommandBuffers) gives one submission's allocators back before their command
+// buffers, the order before the rule, and the check sees it. Metal under validation only: without it a command buffer
+// goes back to its own pool (nothing is recorded), and the other backends have no command allocator.
 TEST(Timestamps, AnAllocatorGoesBackOnlyOnceItsCommandBuffersAreGone) {
     if (testkit::executor() != "metal") GTEST_SKIP() << testkit::executor() << ": no command allocators (Metal's rule)";
     PLD_GPU_OPEN(d, testkit::options());
-    if (!d->validationState().on()) GTEST_SKIP() << "metal without validation: command buffers are pooled, none recorded";
+    if (!d->validationState().on())
+        GTEST_SKIP() << "metal without validation: command buffers are pooled, none recorded";
     if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
     Builder b;
     b.timestamp();
@@ -496,14 +497,51 @@ TEST(Timestamps, AnAllocatorGoesBackOnlyOnceItsCommandBuffersAreGone) {
         f->release();
     }
     EXPECT_TRUE(submittedPair(*d, g, "after a dropped list").second);
-    EXPECT_EQ(testkit::allocatorsPooledWithLiveCommandBuffers(*d), 0u)
-        << "an allocator went back for reuse while a command buffer begun from it lived";
-    std::printf("[gpu-battery] %s: allocators that waited for their command buffers to go: %llu\n",
-                testkit::executor().c_str(), (unsigned long long)testkit::allocatorsWaitedForCommandBuffers(*d));
+    const testkit::AllocatorRule ruled = testkit::allocatorRule(*d);
+    EXPECT_EQ(ruled.pooledWithLive, 0u) << "an allocator went back for reuse while a command buffer from it lived";
+    EXPECT_EQ(ruled.takenWithLive, 0u) << "an allocator was taken for reuse while a command buffer begun from it lived";
+    std::printf("[gpu-battery] %s: allocators that waited for their command buffers to go: %llu (%llu waiting)\n",
+                testkit::executor().c_str(), (unsigned long long)ruled.waited, (unsigned long long)ruled.waiting);
     ASSERT_TRUE(testkit::armNext(*d, testkit::Hook::PoolAllocatorBeforeItsCommandBuffers));
     EXPECT_TRUE(submittedPair(*d, g, "its allocator given back first (the red arm)").second);
-    EXPECT_GE(testkit::allocatorsPooledWithLiveCommandBuffers(*d), 1u)
+    EXPECT_GE(testkit::allocatorRule(*d).pooledWithLive, 1u)
         << "the red arm gave an allocator back before its command buffers, and the check did not see it";
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The rule when Metal keeps a command buffer past the completion (as it may): with the device holding a reference to
+// each command buffer it gives back (testkit::holdCommandBuffers), every submission's allocator waits, and the lists
+// after it take fresh ones, more of them waiting than any bound would keep (80); none is put back or taken while a
+// command buffer begun from it lives. Let go, they go back at the next take. Metal under validation.
+TEST(Timestamps, AnAllocatorWaitsWhileACommandBufferBegunFromItLives) {
+    if (testkit::executor() != "metal") GTEST_SKIP() << testkit::executor() << ": no command allocators (Metal's rule)";
+    PLD_GPU_OPEN(d, testkit::options());
+    if (!d->validationState().on())
+        GTEST_SKIP() << "metal without validation: command buffers are pooled, none recorded";
+    if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
+    Builder b;
+    b.timestamp();
+    b.timestamp();
+    const PassGraph g = b.build();
+    EXPECT_TRUE(submittedPair(*d, g, "before the hold").second);
+    const testkit::AllocatorRule before = testkit::allocatorRule(*d);
+    ASSERT_TRUE(testkit::holdCommandBuffers(*d, true));
+    constexpr uint64_t kHeld = 80;
+    for (uint64_t i = 0; i < kHeld; ++i) ASSERT_TRUE(submittedPair(*d, g, "their command buffers held").second) << i;
+    const testkit::AllocatorRule holding = testkit::allocatorRule(*d);
+    EXPECT_GE(holding.waiting, kHeld) << "allocators whose command buffers live did not wait";
+    EXPECT_GE(holding.waited - before.waited, kHeld);
+    EXPECT_EQ(holding.pooledWithLive, before.pooledWithLive) << "an allocator went back for reuse while one lived";
+    EXPECT_EQ(holding.takenWithLive, before.takenWithLive) << "an allocator was taken for reuse while one lived";
+    ASSERT_TRUE(testkit::holdCommandBuffers(*d, false));
+    EXPECT_TRUE(submittedPair(*d, g, "after the hold").second);
+    const testkit::AllocatorRule after = testkit::allocatorRule(*d);
+    // Only an allocator that began to wait after the hold may wait now (one whose command buffer Metal still keeps).
+    EXPECT_LE(after.waiting, after.waited - holding.waited) << "allocators held under the hold still wait after it";
+    EXPECT_EQ(after.pooledWithLive, before.pooledWithLive);
+    EXPECT_EQ(after.takenWithLive, before.takenWithLive);
+    std::printf("[gpu-battery] %s: %llu allocators waited under the hold, %llu after it\n", testkit::executor().c_str(),
+                (unsigned long long)holding.waiting, (unsigned long long)after.waiting);
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

@@ -469,13 +469,21 @@ public:
         std::lock_guard<std::mutex> l(m);
         return recycledUncommitted;
     }
-    uint64_t allocatorsPooledWithLiveCommandBuffers() const override {
+    AllocatorRuleCounts allocatorRule() const override {
         std::lock_guard<std::mutex> l(m);
-        return pooledWithLive;
+        return {pooledWithLive, takenWithLive, allocatorWaits, settling.size()};
     }
-    uint64_t allocatorsWaitedForCommandBuffers() const override {
-        std::lock_guard<std::mutex> l(m);
-        return allocatorWaits;
+    bool holdCommandBuffers(bool on) override {
+        std::vector<id<MTL4CommandBuffer>> go;
+        {
+            std::lock_guard<std::mutex> l(m);
+            if (!freeCommandBuffers.keepsNothing()) return false;  // nothing recorded without validation
+            holding = on;
+            if (!on) go.swap(held);
+        }
+        Pool pool;
+        go.clear();  // released outside the lock; the allocators that waited for them go back at the next take
+        return true;
     }
     ValidationState validationRead;
     double nsPerTick = 1.0;
@@ -688,12 +696,14 @@ private:
     Objects<id<MTL4CommandBuffer>> freeCommandBuffers{"metal command buffers"};
     uint64_t recycledUncommitted = 0;  // under m
     // The allocator's rule (poolAllocator), under m: under validation, each allocator's command buffers begun since it
-    // was taken, weakly (so whether one still lives, whoever holds it); the allocators given back while one did, which
-    // wait to be pooled; and its counts (testkit::allocatorsPooledWithLiveCommandBuffers, ...WaitedForCommandBuffers).
+    // was last taken, weakly (so whether one still lives, whoever holds it); the allocators given back while one did,
+    // which wait to be pooled; its counts (testkit::allocatorRule); and the testing hold (testkit::holdCommandBuffers):
+    // while `holding`, each command buffer given back is kept in `held` too, as Metal may keep one.
     std::unordered_map<uint64_t, std::vector<__weak id<MTL4CommandBuffer>>> begunFrom;
     std::vector<id<MTL4CommandAllocator>> settling;
-    static constexpr size_t kSettling = 64;  // the most that wait: past it the oldest is pooled as it is, and counted
-    uint64_t pooledWithLive = 0, allocatorWaits = 0;
+    uint64_t pooledWithLive = 0, takenWithLive = 0, allocatorWaits = 0;
+    bool holding = false;
+    std::vector<id<MTL4CommandBuffer>> held;
     bool armAllocatorFirst = false;  // testing (Hook::PoolAllocatorBeforeItsCommandBuffers): the next submission's
     uint32_t liveFrom(id<MTL4CommandAllocator> a);
     void poolAllocator(id<MTL4CommandAllocator> a, bool now);
@@ -967,7 +977,7 @@ MtlBackend::~MtlBackend() {
         mems.clear();
         textures.clear();
         libraries.clear();
-        settling.clear(), begunFrom.clear();
+        held.clear(), settling.clear(), begunFrom.clear();
         freeAllocators.clear();
         freeCommandBuffers.clear();
         freeTables[0].clear();
@@ -1427,6 +1437,11 @@ id<MTL4CommandAllocator> MtlBackend::takeAllocator() {
     if (!settling.empty()) settleAllocators();
     id<MTL4CommandAllocator> a = freeAllocators.take();
     if (!a) return countDriver(DriverOp::Made, DriverClass::CommandPool), [device newCommandAllocator];
+    // The rule's check at the other door, before the reset: none begun from it lives (testkit::allocatorRule).
+    if (auto it = begunFrom.find(ObjKey{}(a)); it != begunFrom.end()) {
+        takenWithLive += liveFrom(a) != 0;
+        it->second.clear();
+    }
     [a reset];
     return a;
 }
@@ -1451,7 +1466,8 @@ id<MTL4CommandBuffer> MtlBackend::beginCommandBuffer(id<MTL4CommandAllocator> a)
 // (MTL4CommandAllocator reset), and the validation layer keeps state on a command buffer until it goes (as on a reused
 // one, the note at keepNothing above), so here each is gone first. The giver releases its own references before it
 // gives (giveBack); one held past that (Metal's own, or a submit still returning) makes the allocator wait in
-// `settling`, looked at again at each take, kSettling at most. Without validation nothing is recorded: a command
+// `settling`, held and looked at again at each take, for as long as it takes: never pooled, nor released, while one
+// lives (testkit::allocatorRule counts the waits). Without validation nothing is recorded: a command
 // buffer goes back to its own pool, complete, and is begun again only from an allocator taken later, as Metal
 // documents. `now`: testing (Hook::PoolAllocatorBeforeItsCommandBuffers), the order before this rule, pooled at once.
 uint32_t MtlBackend::liveFrom(id<MTL4CommandAllocator> a) {
@@ -1465,13 +1481,10 @@ void MtlBackend::poolAllocator(id<MTL4CommandAllocator> a, bool now) {
     if (!now && liveFrom(a)) {
         ++allocatorWaits;
         settling.push_back(a);
-        if (settling.size() <= kSettling) return;
-        a = settling.front();
-        settling.erase(settling.begin());
+        return;
     }
-    pooledWithLive += liveFrom(a) != 0;  // testing (testkit::allocatorsPooledWithLiveCommandBuffers): stays 0
-    if (auto it = begunFrom.find(ObjKey{}(a)); it != begunFrom.end()) it->second.clear();
-    freeAllocators.give(a);
+    pooledWithLive += liveFrom(a) != 0;  // testing (testkit::allocatorRule): only the hook
+    freeAllocators.give(a);  // its record stays until its next take, which checks it again
 }
 void MtlBackend::settleAllocators() {
     for (size_t i = 0; i < settling.size();) {
@@ -1479,7 +1492,6 @@ void MtlBackend::settleAllocators() {
             ++i;
             continue;
         }
-        if (auto it = begunFrom.find(ObjKey{}(settling[i])); it != begunFrom.end()) it->second.clear();
         freeAllocators.give(settling[i]);
         settling.erase(settling.begin() + ptrdiff_t(i));
     }
@@ -1521,6 +1533,7 @@ void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces
         for (Piece& p : pieces) {
             recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
             if (!freeCommandBuffers.give(p.cmd)) countDriver(DriverOp::Released, DriverClass::ValidationCommandBuffer);
+            if (holding) held.push_back(p.cmd);  // testing (testkit::holdCommandBuffers): as Metal may keep one
         }
         if (t && !apiValidation) freeTables[0].give(t);  // a list's table serves either kind of encoder
         for (id<MTLBuffer> c : chunks) freeChunks.give(c);

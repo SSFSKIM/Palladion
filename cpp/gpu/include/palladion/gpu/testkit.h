@@ -136,9 +136,9 @@ const char* hazardProofStateName(HazardProof::State);
 // as a driver out of memory would. LoseObservedEnd: the end-time observer's next wait fails (Vulkan, with the
 // observer on; the trace device: at once, on a thread of its own). LoseCounterRead: the next read of the device's
 // completion counter outside any wait fails, with nothing outstanding (Vulkan: the stall watchdog's read; the trace
-// device: at once, on a thread of its own), a fault outside a wait or a submission. PoolAllocatorBeforeItsCommandBuffers
-// (Metal): the next submission's completion gives each command allocator back before its command buffers, the order
-// before the allocator's rule, for that rule's check (allocatorsPooledWithLiveCommandBuffers) to see.
+// device: at once, on a thread of its own), a fault outside a wait or a submission.
+// PoolAllocatorBeforeItsCommandBuffers (Metal): the next submission's completion gives each command allocator back
+// before its command buffers, the order before the allocator's rule, for that rule's check (allocatorRule) to see.
 enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback, LoseDevice, LoseDeviceUnknownResult,
                             RefuseSubmission, LoseObservedEnd, LoseCounterRead, PoolAllocatorBeforeItsCommandBuffers };
 bool armNext(Device&, Hook);                   // the next submission; false where the backend has no such hook
@@ -299,11 +299,18 @@ uint64_t submissionTimingWork(Device&);
 // The command buffers the device put back for reuse that were never committed (Metal; 0 elsewhere): a reused one that
 // was never committed runs its next commit zero-length.
 uint64_t commandBuffersRecycledUncommitted(Device&);
-// Metal under validation (0 elsewhere): the command allocators the device put back for reuse, which resets them, while
-// a command buffer begun from one still lived (0 unless a defect: Metal asks each to be complete before the reset, and
-// the device waits for each to go), and the allocators that waited for theirs to go after the device let them go.
-uint64_t allocatorsPooledWithLiveCommandBuffers(Device&);
-uint64_t allocatorsWaitedForCommandBuffers(Device&);
+// The command allocator's rule (Metal under validation; zeros elsewhere): an allocator goes back for reuse, which
+// resets it, only once no command buffer begun from it lives (Metal asks each to be complete before the reset; the
+// device waits for each to go). pooledWithLive: allocators put back for reuse while one lived; takenWithLive:
+// allocators taken for reuse while one lived (both 0 but for Hook::PoolAllocatorBeforeItsCommandBuffers); waited:
+// allocators that waited after the device let their command buffers go; waiting: those waiting now.
+struct AllocatorRule {
+    uint64_t pooledWithLive = 0, takenWithLive = 0, waited = 0, waiting = 0;
+};
+AllocatorRule allocatorRule(Device&);
+// Metal under validation: while on, the device keeps a reference of its own to each command buffer it gives back, as
+// Metal may hold one past the completion, so their allocators wait; off lets them go. False elsewhere.
+bool holdCommandBuffers(Device&, bool on);
 // Objects removed from the residency set that the device still holds (Metal, item G; 0 elsewhere): released once the
 // work submitted before their removal's commit has completed, at once when none was in flight.
 uint64_t removalsHeld(Device&);

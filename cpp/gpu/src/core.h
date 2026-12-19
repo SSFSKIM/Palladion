@@ -502,10 +502,13 @@ public:
     virtual uint64_t removalsHeld() const { return 0; }
     // Command buffers it put back for reuse that were never committed (Metal; testkit.h): 0 unless a defect.
     virtual uint64_t commandBuffersRecycledUncommitted() const { return 0; }
-    // Allocators it pooled while a command buffer begun from one still lived, and allocators that waited for theirs to
-    // go (Metal under validation; testkit.h): the first 0 unless a defect.
-    virtual uint64_t allocatorsPooledWithLiveCommandBuffers() const { return 0; }
-    virtual uint64_t allocatorsWaitedForCommandBuffers() const { return 0; }
+    // The command allocator's rule (Metal under validation; testkit.h, AllocatorRule): its counts, and the testing hold
+    // of the command buffers it gives back (false where there is none).
+    struct AllocatorRuleCounts {
+        uint64_t pooledWithLive = 0, takenWithLive = 0, waited = 0, waiting = 0;
+    };
+    virtual AllocatorRuleCounts allocatorRule() const { return {}; }
+    virtual bool holdCommandBuffers(bool) { return false; }
     // The message id of each validation error the backend raised, in the order raised, the first 16 kept (Vulkan's
     // pMessageIdName; empty elsewhere): the error's text stays as the driver gave it, its id a field beside it.
     virtual std::vector<std::string> validationErrorIds() const { return {}; }
