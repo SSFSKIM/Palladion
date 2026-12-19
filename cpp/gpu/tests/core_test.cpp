@@ -7485,6 +7485,38 @@ TEST(Room, ANoMakerDeviceRefusalWithNothingElseOnTheDeviceEndsInNever) {
     EXPECT_LE(calledAtOnce, 1) << "a no-maker Device ticket called at once at each registration";
 }
 
+// A pass-open device refusal records the lineage of the recording whose pass was refused, not of what its frame recorded
+// since (the medium read of c33a3227d, finding 4): F records G1 and then G2, with nothing else on the device; G1's pass
+// is refused for memory, then G2's. G2's refusal is its own lineage's first, so it waits. Had G1's refusal recorded the
+// frame's latest request (G2's), G2's first refusal would meet that lineage held with nothing able to come back: Never,
+// for a request the device had never refused.
+TEST(Room, APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits) {
+    Fixture f;
+    auto frame = f.admit(0, 0, 0, 64 * KiB);  // the frame and its texture chunk: the only memory
+    ASSERT_TRUE(frame);
+    auto graph = [](uint32_t side) {
+        Builder b;
+        const uint32_t t = b.texture(kTexStorage, Format::RGBA8Unorm, side, side);
+        b.compute({{t, W, kStageCompute}});
+        return b.build();
+    };
+    const PassGraph g1 = graph(16), g2 = graph(32);  // two requests: their placed textures differ
+    auto r1 = f.d().record(frame, g1);
+    ASSERT_EQ(r1->state(), RecordingState::Recording) << r1->refusal();
+    auto r2 = f.d().record(frame, g2);
+    ASSERT_EQ(r2->state(), RecordingState::Recording) << r2->refusal();
+    f.t->refusePassOpensAfter(0);
+    EXPECT_FALSE(r1->list(0)->compute(0));
+    ASSERT_EQ(r1->state(), RecordingState::Refused);
+    ASSERT_EQ(r1->refusalKind(), RefusalKind::Physical) << r1->refusal();
+    ASSERT_TRUE(r1->refused().waits()) << r1->refusal();
+    EXPECT_FALSE(r2->list(0)->compute(0));
+    f.t->refusePassOpensAfter(~uint64_t(0));
+    ASSERT_EQ(r2->state(), RecordingState::Refused);
+    ASSERT_EQ(r2->refusalKind(), RefusalKind::Physical) << r2->refusal();
+    EXPECT_TRUE(r2->refused().waits()) << "G2's first refusal met G1's refusal as its own lineage: " << r2->refusal();
+}
+
 // (b), a persistent holder: a texture the device refuses to place (no fresh make) while another maker's speculative
 // prefix is pending its free. The prefix drains (its free is acknowledged): the refusal gets that one cleanup
 // opportunity, a call, though no non-speculative memory returned and something (the holder) can still come back.

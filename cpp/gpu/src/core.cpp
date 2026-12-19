@@ -1415,6 +1415,9 @@ public:
     std::atomic<RecordingState> state_{RecordingState::Recording};
     std::string refusal_;
     RefusalKind refusalKind_ = RefusalKind::None;  // set where record refuses for memory: Placement or Physical
+    // Its placements' request (DeviceImpl::requestKey, set where record sets its frame's): the lineage a device refusal
+    // of this recording's memory records, at record time or at a pass's open, whatever its frame recorded since.
+    uint64_t reqKey_ = 0;
     // A memory refusal's answer (Wait with the obstacle the placement met, or Never), under the lock; a refused
     // recording with none answers Never (refused()).
     Refusal refused_;
@@ -1782,9 +1785,10 @@ public:
     }
     // A device refusal no fresh make caused (record's placed texture, a pass's attachment view): every device refusal
     // in Normal gates the device, here with a recovery of no maker of its own; its Device ticket has no cohort.
-    Refusal deviceRefusalWithoutMaker(BudgetImpl* b, uint64_t bytes, FrameImpl* f) {
+    // `request`: the refused recording's own placement key (RecordingImpl::reqKey_), not its frame's latest.
+    Refusal deviceRefusalWithoutMaker(BudgetImpl* b, uint64_t bytes, FrameImpl* f, uint64_t request) {
         // A retry with nothing the gate reads moved since its lineage's refusal: the standing refusal's finality.
-        const uint64_t key = f ? lineageKey(f->reqKey_, ~uint64_t(0), 0) : 0;
+        const uint64_t key = f ? lineageKey(request, ~uint64_t(0), 0) : 0;
         if (f && frameHeld(*f, key) && nothingBack(0, f)) {
             const int l = loanBeforeNever(f);  // a frame that still holds a loan never gets Never (as standingRefusal)
             if (l == 2) return TA::ownEvent(Refusal::Action::LoansEnd);
@@ -3872,7 +3876,7 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
             // The device refused memory no fresh make asked for (a pass's attachment view): a Device ticket.
             if (kind == RefusalKind::Physical && frame && live()) {
                 refused_ = dev->placementAnswer(
-                    dev->deviceRefusalWithoutMaker(frame->budget_, frame->reserved_, frame.get()), *frame);
+                    dev->deviceRefusalWithoutMaker(frame->budget_, frame->reserved_, frame.get(), reqKey_), *frame);
                 if (refused_.never()) why += "; " + DeviceImpl::deviceFinal("the pass's memory was");
                 if (refused_.action() == Refusal::Action::LoansEnd) why += "; " + FrameImpl::loansEndText();
             }
@@ -5878,7 +5882,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             refuse("the frame is released");
         } else {
             setRoomWaiting(*r->frame, false);  // its next call ends its waiting; a refusal in this hold restarts it
-            r->frame->reqKey_ = requestKey(g);   // its lineage's request: a different one replaces the lineage
+            r->frame->reqKey_ = r->reqKey_ = requestKey(g);  // its lineage's request: a different one replaces it
             r->frame->recs_[r->id_] = r;
             r->segs.resize(g.segments.size());
             r->ledger->recording = r->id_;
@@ -6079,7 +6083,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                                 why = "slot " + r->slotName(s) + ": the device refused its texture (budget '" +
                                       fr.budget_->name() + "'): physical memory, which no growth answers";
                                 memoryRefused = RefusalKind::Physical;
-                                answer = placementAnswer(deviceRefusalWithoutMaker(fr.budget_, fr.reserved_, &fr), fr);
+                                answer = placementAnswer(
+                                    deviceRefusalWithoutMaker(fr.budget_, fr.reserved_, &fr, r->reqKey_), fr);
                                 if (answer.never()) why += "; " + deviceFinal("its texture was");
                                 if (answer.action() == Refusal::Action::LoansEnd) why += "; " + FrameImpl::loansEndText();
                                 break;

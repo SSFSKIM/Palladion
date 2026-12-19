@@ -109,6 +109,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::set<uint64_t> placed;             // textures placed and not unplaced
     uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
     uint64_t placementsAllowed = ~uint64_t(0);  // textures still placed in arenas before the device refuses one
+    uint64_t opensAllowed = ~uint64_t(0);  // passes still opened before the device refuses one's memory
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
     uint64_t throwAfter = ~uint64_t(0);    // allocations still answered before one throws (throwOnAllocate)
     uint64_t liveBytes = 0;
@@ -469,6 +470,11 @@ struct TraceList final : detail::NativeList {
     }
     void open(const detail::PassOpen& po) override {
         std::lock_guard<std::mutex> l(b_->m);
+        if (b_->opensAllowed == 0) {  // refused, as a driver out of memory refuses an attachment's view
+            detail::noteRefusal("out of memory for the pass's attachment views", true);
+            return;
+        }
+        if (b_->opensAllowed != ~uint64_t(0)) --b_->opensAllowed;
         for (const detail::AttachmentView& a : po.attachments) note(a.slot);
         note(po.src), note(po.dst);
     }
@@ -774,6 +780,11 @@ void TraceDevice::refuseAllocationsAfter(uint64_t count) {
 void TraceDevice::refuseTexturePlacementsAfter(uint64_t count) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->placementsAllowed = count;
+}
+
+void TraceDevice::refusePassOpensAfter(uint64_t count) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->opensAllowed = count;
 }
 
 void TraceDevice::holdFrees(Serial until) {
