@@ -6,7 +6,7 @@
 // disagreements with production (and pins 5-8) and the shared closure turned red, each asserting only what a caller
 // observes (what is reported or answered, who is called and how often, what is made). Any restructure of how waiting,
 // deficit wakes, lineage or a met cut are recorded keeps them green. One filter runs them all:
-//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh
+//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
@@ -8577,6 +8577,64 @@ TEST(Room, AServedNormalMakeEndsTheRequestsEarlierLineage) {
     EXPECT_EQ(r3b->state(), RecordingState::Refused) << r3b->refusal();
     EXPECT_EQ(f.t->allocationsMade(), made3) << "the retry of a refused gated entry was not held back";
     r3b.reset(), r3.reset(), r2.reset(), r1.reset();
+    F->release();
+}
+
+// An older call's exit ends only the lineage its attempt saw, not a newer refusal another thread's call recorded on the
+// frame meanwhile (finding 3's fix, the concurrent arm). F's scratch recording is refused at a gated entry (its lineage
+// holds); a credit on the resident root makes the device Normal, and the same recording on another thread attempts in
+// Normal (its exit would end that lineage), is made and held before it takes its chunk (ParkPoint::Claimed). F then
+// records a texture the device refuses to place in F's texture chunk: a record-time refusal, the frame's newer
+// lineage. The older call exits served. The texture recording's retry, the device still refusing, finds that newer
+// lineage held and nothing but F's own memory able to come back: Never, nothing made. Ended by the older call's exit,
+// the retry would be an arrival, a fresh Wait.
+TEST(Room, AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB, o.budgets.resident = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    auto F = f.admit(0, 1 * MiB, 0, 8 * KiB);
+    ASSERT_TRUE(F);
+    ASSERT_EQ(F->grow(kWholeFrame, 4 * MiB, nullptr), Grow::Granted);
+    f.t->capMemory(f.t->liveBytes());
+    auto gate = f.d().allocate(f.d().residentBudget(), 64 * KiB, "gate");
+    ASSERT_EQ(gate->state(), RangeState::Refused) << gate->refusal();
+    Builder bs;
+    bs.compute({{bs.scratch(1 * MiB), W, kStageCompute}});
+    const PassGraph gs = bs.build();
+    Builder bt;
+    const uint32_t tex = bt.texture(kTexStorage, Format::RGBA8Unorm, 16, 16);
+    bt.compute({{tex, W, kStageCompute}});
+    const PassGraph gt = bt.build();
+    auto refused = f.d().record(F, gs);  // a gated entry the device refuses: the scratch request's lineage holds
+    ASSERT_EQ(refused->state(), RecordingState::Refused) << refused->refusal();
+    refused.reset();
+    f.d().residentBudget().setLimit(16 * MiB);  // a credit on the resident root: Normal
+    ASSERT_FALSE(detail::pressureView(f.d()).gated);
+    f.t->capMemory(f.t->liveBytes() + 1 * MiB);
+    std::shared_ptr<Recording> older, newer;
+    core.armPark(detail::Core::ParkPoint::Claimed);
+    std::thread t([&] { older = f.d().record(F, gs); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
+    if (parked) {
+        f.t->refuseTexturePlacementsAfter(0);
+        newer = f.d().record(F, gt);  // a record-time refusal: the frame's newer lineage
+    }
+    core.releasePark(detail::Core::ParkPoint::Claimed);
+    t.join();
+    ASSERT_TRUE(parked) << "the older call made no chunk";
+    ASSERT_EQ(older->state(), RecordingState::Recording) << older->refusal();
+    ASSERT_EQ(newer->state(), RecordingState::Refused) << newer->refusal();
+    ASSERT_TRUE(newer->refused().waits()) << newer->refusal();
+    newer.reset();
+    const uint64_t made = f.t->allocationsMade();
+    auto retry = f.d().record(F, gt);
+    f.t->refuseTexturePlacementsAfter(~uint64_t(0));
+    ASSERT_EQ(retry->state(), RecordingState::Refused) << retry->refusal();
+    EXPECT_TRUE(retry->refused().never())
+        << "the newer refusal's lineage was ended by the older call's exit: " << retry->refusal();
+    EXPECT_EQ(f.t->allocationsMade(), made);
+    retry.reset(), older.reset();
     F->release();
 }
 
