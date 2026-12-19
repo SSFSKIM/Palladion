@@ -3,7 +3,8 @@
 # test not listed weighs `default`. A stale figure costs balance, never coverage: every test lands in
 # exactly one slice whatever it weighs. Release: means of the hosted runs 49468995259, 49528496288 and 49530342964 (unit's
 # ctest.log), the loop model's shards from 49865097229. Sanitize: the unit-sanitize logs
-# of 49888833652, where a hosted slice runs one test per CPU (ci/jobs.d/k0.toml), rounded up,
+# of 49888833652 (the loop model's shards from 50515074417, with #463's cases), where a hosted
+# slice runs one test per CPU (ci/jobs.d/k0.toml), rounded up,
 # tests at or under `default` left out; at the preset's 8 jobs on 4 vCPU a test's time moved with
 # its slice's neighbours (one took 675 s in one run and 1,283 s in the next). A lane's ctest log
 # prints each shard's slice.
@@ -65,64 +66,64 @@ pld_loop_model_test_shard_15 = 5
 pld_loop_model_test_shard_16 = 104
 
 [ctest.sanitize]
+pld_eval_scene_test = 741
 pld_scene_sparse_test_shard_0 = 589
 pld_scene_sparse_test_shard_3 = 538
-pld_scene_sparse_test_shard_1 = 105
-pld_scene_sparse_test_shard_2 = 7
-pld_eval_scene_test = 741
-pld_loop_model_test_shard_8 = 578
-pld_loop_model_test_shard_16 = 531
 pld_gpu_lifecycle_test = 441
-pld_loop_model_test_shard_11 = 417
-pld_loop_model_test_shard_13 = 391
 pld_gpu_symcheck_test = 372
 pld_scene_corpus_test = 350
 pld_eval_lattice_lines_test = 345
-pld_loop_model_test_shard_5 = 285
+pld_loop_model_test_shard_9 = 318
 pld_daemon_python = 246
-pld_loop_model_test_shard_3 = 220
-pld_loop_model_test_shard_6 = 215
-pld_loop_model_test_shard_12 = 180
-pld_loop_model_test_shard_4 = 164
-pld_loop_model_test_shard_0 = 132
-pld_loop_model_test_shard_14 = 124
+pld_loop_model_test_shard_11 = 191
+pld_loop_model_test_shard_7 = 113
+pld_scene_sparse_test_shard_1 = 105
 pld_shader_toolchain_test = 105
+pld_loop_model_test_shard_2 = 105
 pld_graph_check_test = 100
-pld_loop_model_test_shard_10 = 95
 pld_eval_test = 94
 pld_eval_trail_test = 89
+pld_loop_model_test_shard_15 = 88
+pld_loop_model_test_shard_4 = 88
+pld_loop_model_test_shard_3 = 76
 pld_daemon_session_python = 65
+pld_loop_model_test_shard_16 = 63
 pld_daemon_cli_python = 61
+pld_loop_model_test_shard_8 = 58
 pld_closedform_test = 52
 pld_gpu_battery_graphs_test = 51
+pld_loop_model_test_shard_0 = 45
+pld_loop_model_test_shard_5 = 45
+pld_loop_model_test_shard_6 = 42
 pld_graph_recycle_test = 38
 pld_ir_python = 38
 pld_eval_range_test = 36
+pld_loop_model_test_shard_13 = 36
 pld_curve_test = 33
 pld_graph_check_script_test = 33
 pld_eval_paths_test = 31
 pld_gpu_core_test = 31
 pld_graph_key_test = 24
+pld_loop_model_test_shard_10 = 23
+pld_loop_model_test_shard_12 = 21
 pld_tier0_fixtures = 19
 pld_gpu_battery_flow_apple = 18
 pld_gpu_battery_flow_vulkan = 17
-pld_loop_model_test_shard_15 = 15
+pld_loop_model_test_shard_1 = 16
 pld_reference_test = 14
 pld_eval_python = 13
 pld_rhi_sync_test = 13
-pld_loop_model_test_shard_9 = 12
 pld_scene_test = 11
-pld_loop_model_test_shard_7 = 10
 pld_render_expr_test = 10
 pld_render_tier1_test = 10
+pld_loop_model_test_shard_14 = 10
 pld_daemon_core_test = 9
 pld_reference_fixtures = 9
 pld_render_tier0_test = 9
 pld_graph_instance_test = 8
+pld_scene_sparse_test_shard_2 = 7
 pld_daemon_build_test = 6
 pld_ir_test = 6
-pld_loop_model_test_shard_2 = 6
-pld_loop_model_test_shard_1 = 5
 pld_scene_key_contract_test = 5
 pld_graph_run_test = 4
 pld_gpu_run_battery_test = 3
