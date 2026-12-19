@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-from .client import REPO, Math, Measurement, Text, decode_measure, encode_measure
+from .client import REPO, Math, Measurement, TexParagraph, Text, decode_measure, encode_measure
 from .protocol import ProtocolError
 
 TOOL_ENV = "PALLADION_TYPESET_TOOL"
@@ -48,7 +48,7 @@ def default_tool() -> Path:
     return Path(env) if env else REPO / "build" / "release" / "bin" / "pld-measure"
 
 
-def measure(items: Sequence[Math | Text], exe: str | os.PathLike | None = None, *,
+def measure(items: Sequence[Math | Text | TexParagraph], exe: str | os.PathLike | None = None, *,
             outlines: bool = False) -> list[Measured]:
     """Each item's answer (`Measured`). Raises ToolError when the tool fails (the job's own
     refusals: the library refusing the batch, a structure it refuses, a structured reply past

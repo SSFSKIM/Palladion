@@ -6,7 +6,7 @@ frame existed (`registration.json`; the ledger's section "The camera on an owner
 
 What it builds is the registered fallback, the comparison cut to the stretch (`scene.py`'s
 docstring says why): calls 18 to 22, from the state at call 18's end authored directly. `--full`
-builds the whole translation instead, which today does not build. It builds the package through a daemon that this script starts in a private
+builds the whole translation instead (it builds since K3 2b set a `Tex` as a paragraph). It builds the package through a daemon that this script starts in a private
 runtime directory and stops at the end, renders each of the 94 registered frames at 1920 x 1080
 (a registered (call, offset) is the solved start of that call plus the offset, and `scene.py`
 checks before it builds that every call it makes takes the frames the release's own clock gives
@@ -97,7 +97,7 @@ def main() -> int:
     ap.add_argument("--renderer", choices=("gpu", "cpu"), default="gpu")
     ap.add_argument("--keep")
     ap.add_argument("--full", action="store_true",
-                    help="the whole translation (today it does not build: style.py's problem_tex sets \\parbox), "
+                    help="the whole translation (its problem statement a Tex paragraph since K3 2b), "
                          "in place of the registered fallback cut to the stretch")
     a = ap.parse_args()
     out = Path(a.out).resolve()

@@ -1,8 +1,8 @@
 # The model shards' cover check (CMakeLists.txt), run by `cmake -P`: reads the shards as ctest registered them
 # (`ctest -N --show-only=json-v1` in BUILD) and fails unless they are pld_loop_model_test_shard_0 to _N-1, each running
-# BIN with --gtest_filter=* and GTEST_TOTAL_SHARDS=N, GTEST_SHARD_INDEX=its index, and N is no more than the binary's
-# tests (its list, written as JSON into DIR). gtest's sharding then runs every test in exactly one shard. Arguments:
-# CTEST, BUILD, BIN, DIR.
+# BIN with --gtest_filter=* and GTEST_TOTAL_SHARDS=N, GTEST_SHARD_INDEX=its index, none of them disabled, and N
+# is no more than the binary's tests (its list, written as JSON into DIR). gtest's sharding then runs every test in
+# exactly one shard. Arguments: CTEST, BUILD, BIN, DIR.
 cmake_minimum_required(VERSION 3.28)
 
 execute_process(COMMAND "${CTEST}" --test-dir "${BUILD}" -N --show-only=json-v1 -R "^pld_loop_model_test_shard_"
@@ -37,6 +37,12 @@ foreach(k RANGE ${last})
   math(EXPR plast "${np} - 1")
   foreach(p RANGE ${plast})
     string(JSON pname GET "${reg}" tests ${k} properties ${p} name)
+    if(pname STREQUAL "DISABLED")  # a disabled shard's tests would never run
+      string(JSON disabled GET "${reg}" tests ${k} properties ${p} value)
+      if(disabled)
+        message(FATAL_ERROR "${name} is disabled: its tests would never run")
+      endif()
+    endif()
     if(NOT pname STREQUAL "ENVIRONMENT")
       continue()
     endif()

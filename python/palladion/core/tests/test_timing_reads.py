@@ -77,7 +77,7 @@ def test_the_timing_wire_is_readable_where_the_whole_wire_is_not() -> None:
     s.root.children[0].opacity = later.read("opacity")
     done.root.children[0].opacity = later.read("opacity")
     done.add(later)
-    with pytest.raises(ValueError, match="not in this scene"):
+    with pytest.raises(ValueError, match="which is on another scene"):
         s.to_wire()
     assert timing_record(s.timing_wire()) == timing_record(done.to_wire())
 

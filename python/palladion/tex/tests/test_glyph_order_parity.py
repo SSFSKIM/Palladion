@@ -28,14 +28,14 @@ COUNT_DIFFERS = {
     r"a \xleftarrow{g} b": "an arrow assembly", r"\overrightarrow{AB}": "an arrow assembly",
     r"\iint_D f \, dA": "one glyph for Manim's two integral signs",
     r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}": "bars assembled from pieces in Manim",
-    r"a \neq b": "one glyph for Manim's relation and slash", r"\boxed{x}": "one rule for Manim's four",
+    r"\boxed{x}": "one rule for Manim's four",
     r"\vdots": "one glyph for Manim's three dots",
+    # Manim's defects, not ours: Manim draws fewer glyphs than LaTeX sets.
+    r"n \choose k": "Manim's defect: at the top of its align* the parentheses are lost (ours 4, as LaTeX)",
+    "90°": "Manim's defect: its template drops a degree sign typed as its character (ours 3)",
 }
 # Cases whose counts agree and whose order differs (the docstring's named differences).
-ORDER_DIFFERS = {  # Manim's glyphs as indices into ours, in Manim's order
-    r"x \not\in A": [0, 2, 1, 3], r"x \not= y": [0, 2, 1, 3],  # the overlaid slash and its relation exchanged
-    r"a\hspace{-.18em}B\hspace{-.76em}i": [2, 0, 1],  # ours B, i, a: the run pulled together read as a column
-}
+ORDER_DIFFERS: dict[str, list[int]] = {}  # Manim's glyphs as indices into ours, in Manim's order
 # Matching by position is refused where two of our glyphs lie within this distance (in
 # normalised box coordinates) of being equally near one of Manim's: the assignment could
 # then certify an order it cannot see. The golden's closest call is 0.078.

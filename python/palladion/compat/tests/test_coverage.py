@@ -204,6 +204,7 @@ CALLS = {
     "Mobject.set_submobject_colors_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.proportion_from_point": lambda m: m(np.array((1.0, 0.5, 0.0))),
     "Scene.replace": _scene_replace,
+    "Scene.play": lambda m: m(palladion.Wait(1)),  # Manim's play of no animations raises, as here
     "class:MathTex.index_of_part": lambda m: m(m.__self__[0]),
     "class:Line.position_tip": lambda m: m(palladion.ArrowTriangleTip()),
     "class:Brace.get_tex": _measured(lambda m: m("x")),

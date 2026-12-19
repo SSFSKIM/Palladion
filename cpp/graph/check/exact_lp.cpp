@@ -2,6 +2,7 @@
 #include "palladion/graph/check/exact_lp.h"
 
 #include <algorithm>
+#include <bit>
 
 namespace palladion::graph::check {
 
@@ -43,10 +44,24 @@ std::string exact_lp_admits(const Matrix& X, const std::vector<std::int64_t>& t)
 }
 
 std::string exact_envelope(const Matrix& X, const std::vector<std::int64_t>& t, std::size_t objective_rows, ExactRow& out,
-                           std::size_t pivot_budget) {
+                           std::size_t pivot_budget, std::uint64_t bracket_ns) {
   if (std::string why = exact_lp_admits(X, t); !why.empty()) return why;
   const std::size_t m = X.size(), n = m ? X[0].size() : 0;
   objective_rows = std::min(objective_rows, m);
+  // Above the largest admissible target every weight is one. Cap B before converting ns to ps.
+  const std::uint64_t floor_ps = std::clamp<std::uint64_t>(bracket_ns, 1000, kLpMaxValue / 1000 + 1) * 1000;
+  const auto bits = [&](std::size_t j) { return std::bit_width(std::max(floor_ps, std::uint64_t(t[j]))); };
+  int widest = 0;
+  for (std::size_t j = 0; j < objective_rows; ++j) widest = std::max(widest, bits(j));
+  std::vector<unsigned __int128> sums(n);
+  for (std::size_t j = 0; j < objective_rows; ++j) {
+    const int shift = widest - bits(j);
+    if (shift >= 32) return row_name(j) + ": weight 2^" + std::to_string(shift) + " exceeds 32 bits";
+    for (std::size_t i = 0; i < n; ++i) {
+      sums[i] += static_cast<unsigned __int128>(X[j][i]) << shift;
+      if (sums[i] >> 96) return "weighted objective coefficient " + std::to_string(i) + " exceeds 96 bits";
+    }
+  }
   out = ExactRow{};
   out.num.assign(n, LpInt(0));
   // Only a positive target constrains; such a row with no positive entry has no row c >= 0 covering it.
@@ -63,8 +78,7 @@ std::string exact_envelope(const Matrix& X, const std::vector<std::int64_t>& t, 
     // at the origin); columns 0..r-1 the dual's y (one per constraining row), r..r+n-1 the slacks, w the right-hand side.
     const std::size_t r = rows.size(), w = r + n;
     std::vector<LpInt> g(n, LpInt(0));
-    for (std::size_t j = 0; j < objective_rows; ++j)
-      for (std::size_t i = 0; i < n; ++i) g[i] += LpInt(X[j][i]);
+    for (std::size_t i = 0; i < n; ++i) g[i] = LpInt::from_u128(sums[i]);
     std::vector<std::vector<LpInt>> T(n + 1, std::vector<LpInt>(w + 1, LpInt(0)));
     for (std::size_t i = 0; i < n; ++i) {
       for (std::size_t k = 0; k < r; ++k) T[i][k] = LpInt(X[rows[k]][i]);
