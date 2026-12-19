@@ -52,7 +52,43 @@ from fractions import Fraction
 from palladion.compat import idioms
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import stepping as _stepping
 from palladion.rate import linear, smooth
+
+_IN_CALL = False
+_stepping.register(globals())
+
+
+def _guard_score(what: str) -> None:
+    """The bake runs after indexing. Check at the write, not at method lookup: a
+    callback can hold both a prebuilt item and a previously bound method."""
+    if _IN_CALL and (call := _stepping.CALL.get()) is not None:
+        call.refuse_timeline_edit(what)
+
+
+def _child_edit(method):
+    def guarded(self, *args, **kwargs):
+        _guard_score(f"timeline children ({method.__name__})")
+        return method(self, *args, **kwargs)
+
+    return guarded
+
+
+class _Children(list):
+    """The public items and animations lists, including aliases saved before a bake."""
+
+    __setitem__ = _child_edit(list.__setitem__)
+    __delitem__ = _child_edit(list.__delitem__)
+    __iadd__ = _child_edit(list.__iadd__)
+    __imul__ = _child_edit(list.__imul__)
+    append = _child_edit(list.append)
+    extend = _child_edit(list.extend)
+    insert = _child_edit(list.insert)
+    remove = _child_edit(list.remove)
+    pop = _child_edit(list.pop)
+    clear = _child_edit(list.clear)
+    reverse = _child_edit(list.reverse)
+    sort = _child_edit(list.sort)
 
 
 class TimePoint:
@@ -104,6 +140,8 @@ def _stamping(init):
 
     @functools.wraps(init)
     def __init__(self, /, *args, **kwargs):  # `self` positional-only: a keyword may be named "self" (`**extra`)
+        if _IN_CALL and (call := _stepping.CALL.get()) is not None:
+            call.refuse_item(self)  # before even the subclass's own constructor runs
         d = self.__dict__
         outer = not d.get("_making")
         if outer:
@@ -128,6 +166,17 @@ class Item:
     """A node of the timeline tree: an animation, a narration, or a group. Each takes its
     place in the making order the script's base edits share (`_made_seq`, `mobject.edits`) when
     its construction ends, so an edit its own constructor makes is before it."""
+
+    def __setattr__(self, name, value):
+        if _IN_CALL:
+            _guard_score(f"{type(self).__name__}.{name.lstrip('_')}")
+        if name in ("items", "animations") and type(value) is list:
+            value = _Children(value)
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        _guard_score(f"{type(self).__name__}.{name.lstrip('_')}")
+        super().__delattr__(name)
 
     def __init__(self):
         self._at = None
@@ -361,6 +410,7 @@ class Animation(Item):
 
     @classmethod
     def set_default(cls, **kwargs) -> None:
+        _guard_score(f"{cls.__name__}.set_default")
         if kwargs:
             cls.__init__ = functools.partialmethod(cls.__init__, **kwargs)
         else:
@@ -669,6 +719,7 @@ class _Group(Item):
 
     def add(self, *items):
         """Appends `items`; returns the group."""
+        _guard_score(f"{type(self).__name__}.add")
         for it in items:
             if not isinstance(it, Item):
                 raise TypeError(f"{type(self).__name__} holds animations, Sequential and Parallel, "

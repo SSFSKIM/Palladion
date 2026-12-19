@@ -2,8 +2,10 @@
 updater on the author's object, or of an admitted `Do`, from entry to return, refusal or
 exception. Its value is the call's context; None outside one.
 
-Its readers are the SDK's state primitives, and only they consult it (section 4.1's field
-contract): `handle.py` (`Mobject._frame_edit`, `_shift_own`, `_affine_own`, `visible`,
+Its readers are the SDK's state primitives and score guards. The latter
+(`timeline/animation.py` and `timeline/scene.py`) refuse edits of the already scheduled
+timeline in a step or Do. The state primitives (section 4.1's field contract):
+`handle.py` (`Mobject._frame_edit`, `_shift_own`, `_affine_own`, `visible`,
 `_guard_edit`, `_set_members`, `live`), `animate.py` (`_LiveView._in_call`: a `.live` read run in a
 call, a saved method's included), `placement.py` (`_view_boxes`, `_reduced`, `shift`,
 `rotate`, `apply_points_function_about_point`), `vmobject.py` (`_view`, `_point_groups`,
