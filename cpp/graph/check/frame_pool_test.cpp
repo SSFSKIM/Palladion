@@ -28,12 +28,11 @@ std::string lineOf(gpu::Device& d) {
 
 TEST(FramePool, TheOverrideReadsBytesOrNothing) {
   EXPECT_EQ(framePoolFrom(nullptr), kGraphCheckFramePool);
-  EXPECT_EQ(framePoolFrom(""), kGraphCheckFramePool);
   EXPECT_EQ(kGraphCheckFramePool, 3221225472u);
   EXPECT_EQ(framePoolFrom("0"), 0u);
   EXPECT_EQ(framePoolFrom("1073741824"), GiB);
   EXPECT_EQ(framePoolFrom("18446744073709551615"), UINT64_MAX);
-  for (const char* bad : {"3G", "-1", " 1", "1 ", "0x10", "18446744073709551616"})
+  for (const char* bad : {"", "3G", "-1", " 1", "1 ", "0x10", "18446744073709551616"})
     EXPECT_EQ(framePoolFrom(bad), std::nullopt) << bad;
 }
 

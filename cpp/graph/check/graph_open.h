@@ -1,5 +1,6 @@
 // How graph-check and graph-cost open a device (frame_pool.h): testkit's options with the frame pool pinned, and one
-// line at open naming the pool. Only in the binaries that link pld_gpu_testkit.
+// line at open naming the pool. Only in the binaries that link pld_gpu_testkit. check_opens.sh (a ctest) refuses a
+// device open under cpp/graph/check that does not come through here.
 #pragma once
 #include <cstdio>
 #include <cstdlib>
@@ -24,10 +25,10 @@ inline std::uint64_t graphCheckFramePool() {
   return pool;
 }
 
-inline bool framePoolOverridden() {
-  const char* text = std::getenv(kFramePoolEnv);
-  return text && *text;
-}
+inline bool framePoolOverridden() { return std::getenv(kFramePoolEnv) != nullptr; }
+
+// For an arm that opens no Palladion device (the raw Metal arms): a malformed override stops it all the same.
+inline void validateFramePoolOverride() { (void)graphCheckFramePool(); }
 
 // Every device graph-check and graph-cost open starts from these: testkit::options() with the frame pool pinned. An
 // arm sets what else it needs on the copy, and a budget it sets is its own.
@@ -36,6 +37,15 @@ inline gpu::DeviceOptions graphCheckOptions() { return pinFramePool(gpu::testkit
 inline void printFramePool(gpu::Device& d) {
   std::printf("%s\n", framePoolLine(d, graphCheckFramePool(), framePoolOverridden()).c_str());
   std::fflush(stdout);
+}
+
+// A testkit comparison's case (derivedEqualsOracle, poisonRuns: each opens its devices itself, from the options it is
+// given, which are graphCheckOptions()) printing each device's line as the case starts on it.
+inline gpu::testkit::Case framePoolCase(gpu::testkit::Case c) {
+  return [c = std::move(c)](gpu::Device& d) {
+    printFramePool(d);
+    return c(d);
+  };
 }
 
 }  // namespace palladion::graph::check

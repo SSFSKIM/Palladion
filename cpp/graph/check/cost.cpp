@@ -815,6 +815,7 @@ TEST(GraphCostColdCache, AppleCacheEmpty) {
 // so the front end's module is built there and the figure against the shared folder's bounds what that build costs.
 TEST(GraphCostText, MetalTextToLibraryAlone) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  validateFramePoolOverride();  // its device is Metal's own (text_to_library.h), with no frame pool to pin
   ASSERT_EQ(testkit::executor(), "metal") << "the text-to-library step alone is Metal's (the script launches it there)";
   const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
   ASSERT_TRUE(v && *v) << "the text-to-library step alone runs on a salt the script draws for it";
@@ -877,6 +878,7 @@ TEST(GraphCostMsl, WriteSaltedModules) {
 // line (paid at build).
 TEST(GraphCostOffline, MetalLibraryFromData) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  validateFramePoolOverride();  // its device is Metal's own (library_from_data.h), with no frame pool to pin
   ASSERT_EQ(testkit::executor(), "metal") << "the load from data is Metal's (the script launches it there)";
   const char* dir = std::getenv("PALLADION_GRAPH_COST_METALLIB_DIR");
   const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
