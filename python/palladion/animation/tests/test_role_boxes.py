@@ -50,6 +50,63 @@ def test_collection_still_tracks_a_member_transformed_on_its_own(release, pld_ir
         np.testing.assert_allclose((pts.min(0) + pts.max(0)) / 2, expected, atol=1e-6, err_msg=f"frame {f}")
 
 
+def test_outer_collection_tracks_expansion_only_through_the_list_it_holds(release, pld_ir, tmp_path):
+    member = P.Square()
+    inner = P.VGroup(member)
+    right = P.Square().shift(6 * P.RIGHT)
+    outer, separate = P.VGroup(inner, right), P.VGroup(member, right)
+    s = P.Scene(fps=10)
+    s.add(outer, P.Dot(key="outer").move_to(outer.live.get_center()),
+          P.Dot(key="separate").move_to(separate.live.get_center()))
+    target = P.VGroup(P.Square().shift(2 * P.RIGHT), P.Square().shift(4 * P.LEFT))
+    s.timeline = P.Sequential(Transform(inner, target, rate_func=linear), P.Wait(.1))
+    ev = _run(s, tmp_path, pld_ir)
+    for f in range(11):
+        for key, x in (("outer", 3 - 2 * f / 10), ("separate", 3 + f / 10)):
+            pts = ev.points(key, f)
+            assert (pts[:, 0].min() + pts[:, 0].max()) / 2 == pytest.approx(x, abs=1e-6), (key, f)
+
+
+def test_expanded_collection_tracks_a_later_transform_of_a_sibling(release, pld_ir, tmp_path):
+    left = P.Square()
+    group = P.VGroup(left, P.VGroup(P.Square().shift(10 * P.RIGHT)))
+    s = P.Scene(fps=10)
+    s.add(group, P.Dot(key="marker").move_to(group.live.get_center()))
+    target = P.VGroup(P.Square(), P.VGroup(P.Square().shift(10 * P.RIGHT), P.Square().shift(20 * P.RIGHT)))
+    s.timeline = P.Sequential(
+        Transform(group, target, rate_func=linear),
+        Transform(left, P.Square().shift(4 * P.RIGHT), rate_func=linear),
+        P.Wait(.1))
+    ev = _run(s, tmp_path, pld_ir)
+    for f in range(21):
+        pts = ev.points("marker", f)
+        x = 5 + 5 * min(f / 10, 1.) + 2 * max(0., f / 10 - 1.)
+        assert (pts[:, 0].min() + pts[:, 0].max()) / 2 == pytest.approx(x, abs=1e-6), f
+
+
+def test_an_empty_branch_contributes_only_from_its_own_first_drawing(release, pld_ir, tmp_path):
+    empty = P.VGroup()
+    group = P.VGroup(empty, P.Square().shift(6 * P.RIGHT))
+    s = P.Scene(fps=10)
+    s.add(group, P.Dot(key="marker").move_to(group.live.get_center()))
+    s.timeline = P.Sequential(
+        Transform(group, group.copy(), rate_func=linear),
+        Transform(empty, P.VGroup(P.Square().shift(2 * P.RIGHT)), rate_func=linear),
+        P.Wait(.1))
+    ev = _run(s, tmp_path, pld_ir)
+    # The new square grows from a point at the origin; before its cut
+    # there is no point there to bring into the collection's bounds.
+    for f in range(21):
+        pts = ev.points("marker", f)
+        expected = 6 if f < 10 else (7 + (f - 10) / 10) / 2
+        assert (pts[:, 0].min() + pts[:, 0].max()) / 2 == pytest.approx(expected, abs=1e-6), f
+
+
+def test_empty_collection_cannot_silently_freeze_a_live_attachment():
+    with pytest.raises(NotImplementedError, match="TRANSFORM_LIVE.*empty"):
+        P.Dot().move_to(P.VGroup().live.get_center())
+
+
 @pytest.mark.parametrize("lag", [0., .5, 1.])
 @pytest.mark.parametrize("second", [False, True])
 def test_live_cell_tracks_each_glyph_through_a_row_move(second, lag, release, pld_ir, tmp_path):
