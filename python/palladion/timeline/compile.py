@@ -2485,6 +2485,11 @@ class Compiler(PresenceMixin):
         rewrite (`_refuse_uncovered`)."""
         if self.current is not None and self._is_live(node, prop, self.current):
             return None  # the updater's value shows, not the animation's (`live`)
+        # A native tracker assignment takes over from its base driver. Releasing
+        # would restore the driver at the end (and erase an instant entirely),
+        # so a captured comparison would keep moving with its source.
+        if prop == "value" and not self._manim_clock():
+            return False
         if self.current is None or prop == "z_index" or not (
                 _follows(node, prop) or (prop == "geometry" and _function_follows(node))):
             return False  # a function's warp is released: Manim redraws it from its function at the play's end
