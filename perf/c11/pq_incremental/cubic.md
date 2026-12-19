@@ -44,6 +44,23 @@ entire picture and not authored shutter timing.
   was made here. Preserve the existing ragged-height and unknown
   source controls in `cpp/render/regions/tests/context_test.cpp`.
 
+## Replay all 15 groups
+
+[Private test adapter](cubic_lift.h) for the above lift; source-only,
+not compiled here. Read `5197ba019:spikes/s1/data/W-math.pdl` once
+with `palladion::perf::pdl::read` (link `pld_perf_pdl` and `pld_scene`).
+SHA256 c6bedefdd8654f3697d0107c9461a20a6fdc47306cd764f98747ad28cb61bbc7.
+Call `palladion::pq::math_group(file, first)` at each first column
+in [cubic.tsv](cubic.tsv); use `scene::validate_description(*d, 8)`
+before comparison. Read `active8` only as the **XY candidate** target,
+not an expectation on the locked baseline. For an independent fresh
+control, `pdl::frame(file, first+k, 1.f)` sends all slots to Tier0;
+its zero paints disappear at prepare. Compare the corresponding raw
+opening IDs too. The older `c16551c37:cpp/render/overlay2d/tests/wmath.h`
+uses one description per position and retains inactive slots; direct
+grouping of those steps compares to `all_slot_ends8`, not `active8`.
+The fixture constructs descriptions before any proof or raster count.
+
 ## What was counted
 
 Read the PDL metadata and path arrays from Git, with the layout in
