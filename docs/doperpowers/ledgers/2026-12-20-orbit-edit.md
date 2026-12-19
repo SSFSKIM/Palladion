@@ -160,3 +160,35 @@ bound, admit and judge the new pools, tails and retries. No inferred
 slot reduction or change to a public product. Test this cut first for
 a colour-only local revision with a validated exterior, not for a new
 frame at another time or a relight.
+
+## Archived-model falsifier (source only, not run)
+
+[orbit-edit.cpp](2026-12-20-orbit-edit.cpp) consumes the archived
+two-sided, snapped rasterizer **before** opaque clipping. On both
+versions it rejects any sphere sample outside the edit rectangle or
+any omitted face sample inside its 4 px guard. Inside the rectangle
+it pairs raw transparent hits by original face and four-bit coverage,
+rechecks admission against each opaque end, and counts reopened
+lanes, wholly new records, and sample-zero opening draw changes.
+Exterior equality follows from no raw sphere sample there and the
+same remaining inputs. It doesn't evaluate the lighting or video.
+The unedited count must reproduce bc28d3a60. Zero reopened lanes
+would mean this edit is not a good disocclusion stress; the
+geometry bound would still stand.
+
+One C++20 TU, serial, assertions on, 1 GiB limit. In an assigned CPU
+checkout use the [pick probe's](2026-12-17-pick-front/run.sh) guarded
+environment and include generation through the shallow source check.
+For this TU change only the sphere translation in the extracted
+motion lambda. Equivalent preparation with `w=perf/tools/w3d/src/w3d.cpp`
+(blob 55da1ea0c) and `r` the probe's private temporary directory:
+
+```sh
+sed -n '22,76p;92,180p;374s/\[&\]/[]/;378s/sphere_centre(tk)/sphere_centre(tk) + V3{0,0,editZ}/;374,386p' "$w" > "$r/geometry.inc"
+sed -n '239,294p' "$w" > "$r/draws.inc"
+d=docs/doperpowers/ledgers
+sed 's/Scene(int w,int frame/Scene(int w,double frame/' "$d/2026-12-17-moving-frontier/projection.h" > "$r/orbit.h"
+```
+
+Use `-I"$r" -O2 -std=c++20 -ffp-contract=off -fno-fast-math`
+on `$d/2026-12-20-orbit-edit.cpp`. No half helper or renderer build.
