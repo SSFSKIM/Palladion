@@ -1116,19 +1116,23 @@ if o="$(cfr STUB_CF=notmeasured)"; then fail "a validated CalibrateFilter passed
 # logged), every item a line; the job's own processes (its ancestor, child and grandchild, Palladion binaries all) and a
 # non-Palladion build tree's binary are not refused.
 ttmp="$(gpu_quiet_path <<< "$tmp")"  # the test's directory as the guard prints it (a home directory as ~)
-o="$(cfr)" || fail "a quiet guarded run: $o"
+rc=0; o="$(cfr)" || rc=$?
+# AFTER's scan comes first: both its process reads (the table, then the executables) are timestamped before its first
+# utilization sample, and five samples follow. Checked before the run's result, so a scan that refuses still reports.
+clock="$(tr '\n' ' ' < "$tmp/gq-clock" 2>/dev/null || true)"
+clock_at() { { grep -n "^$1\$" "$tmp/gq-clock" 2>/dev/null || true; } | head -1 | cut -d: -f1; }
+procs="$(clock_at procs)" exes="$(clock_at exes)" sample="$(clock_at ioreg-util)"
+[[ -n "$procs" && -n "$exes" && -n "$sample" && "$procs" -lt "$sample" && "$exes" -lt "$sample" &&
+   "$(grep -c '^ioreg-util$' "$tmp/gq-clock")" = 5 ]] \
+  || fail "AFTER's scan precedes its first sample (procs at ${procs:-none}, exes at ${exes:-none}, sample at ${sample:-none}): $clock"; pass
+[ "$rc" = 0 ] || fail "a quiet guarded run: $o"
 [[ "$o" == *"gpu-quiet before: device utilization sample 1: 1"*"sample 5: 1"*"gpu-quiet before: processes 6, the job's own 5"* &&
    "$o" == *"gpu-quiet before: palladion binary pid 800001 the job's own: $ttmp/ck/build/release/bin/palladion"* &&
    "$o" == *"gpu-quiet before: palladion binary pid 800002 the job's own"* && "$o" == *"pid 800003 the job's own: /opt/x/pld_child"* &&
    "$o" == *"gpu-quiet before: device utilization 1 % (the median of 1 1 1 1 1)"* && "$o" == *"gpu-quiet before: gpu client pid 4100, Finder"* &&
-   "$o" == *"gpu-quiet before: quiet"*"ran --gtest_filter"*"gpu-quiet after: device utilization 1 % (the median of 1 1 1 1 1)"*"gpu-quiet after: quiet"* &&
-   "$o" != *"after: device utilization sample"* && "$o" != *unrelated* ]] || fail "a quiet guarded run: $o"; pass
-# AFTER's scan comes first: its last process read is timestamped before its first utilization sample, and five follow.
-clock="$(tr '\n' ' ' < "$tmp/gq-clock" 2>/dev/null || true)"
-scan="$({ grep -nE '^(procs|exes)$' "$tmp/gq-clock" 2>/dev/null || true; } | tail -1 | cut -d: -f1)"
-sample="$({ grep -n '^ioreg-util$' "$tmp/gq-clock" 2>/dev/null || true; } | head -1 | cut -d: -f1)"
-[[ -n "$scan" && -n "$sample" && "$scan" -lt "$sample" && "$(grep -c '^ioreg-util$' "$tmp/gq-clock")" = 5 ]] \
-  || fail "AFTER's scan precedes its first sample (scan at ${scan:-none}, sample at ${sample:-none}): $clock"; pass
+   "$o" == *"gpu-quiet before: quiet"*"ran --gtest_filter"*"gpu-quiet after: device utilization 1 % (median of five)"*"gpu-quiet after: quiet"* &&
+   "$(grep -c 'gpu-quiet after: device utilization' <<< "$o")" = 1 && "$o" != *"gpu-quiet after: device utilization"*"the median of"* &&
+   "$o" != *unrelated* ]] || fail "a quiet guarded run: $o"; pass
 o="$(cfr STUB_GQ_BEFORE=900022 STUB_GQ_AFTER=900022)" || fail "another project's build tree: $o"; pass
 
 # R1 before: a foreign palladiond refuses (75, nothing measured), reported as R1 though a foreign binary (R2) runs too.

@@ -114,7 +114,7 @@ gpu_quiet_util_sample() {
 }
 
 # Five utilization samples, $PLD_GPU_QUIET_SAMPLE_GAP (0.5 s) apart, and mediaanalysisd's CPU, into gpu_quiet_read's
-# `samples` and `util` (their median, only where all five read). BEFORE logs each sample; AFTER only the median.
+# `samples` and `util` (their median, only where all five read). BEFORE logs each sample; AFTER logs no reading.
 gpu_quiet_util_read() {
   local i v
   for i in 1 2 3 4 5; do
@@ -221,7 +221,9 @@ gpu_quiet_read() {
       gpu_quiet_say "device utilization: none reported"
       busy="the GPU's utilization did not read"
     else
-      gpu_quiet_say "device utilization $util % (the median of$samples)"
+      # BEFORE shows the readings its median is over; AFTER logs the median alone.
+      if [ "$when" = before ]; then gpu_quiet_say "device utilization $util % (the median of$samples)"
+      else gpu_quiet_say "device utilization $util % (median of five)"; fi
       [ "$util" -gt 5 ] && busy="Device Utilization % $util, above 5"
     fi
     local clients
