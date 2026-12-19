@@ -191,31 +191,37 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // closure (ruled): 49 one scope, the device's (Y2); 50 a frame's scope its root's, whatever it waits on (Y3); 51 a
 // node's scope taken at its root (Y4); 52 the remainder counted as one group, no partner needed (Y5); 53 the fast path
 // counts waiters per obstacle (Y1). 54 the idle chunks never returned while the closure counts them outside (I1); 55
-// the pool's idle chunks counted outside its scope, though nothing returns them (I2). Growth order (production's): 56
-// a younger growth served out of order, at its grow and in the pass, while an older one on a chain meeting its own
-// waits; 57 a growth held behind an older one takes no obstacle (O1). 56 is green by construction: the order guards
-// starvation under unbounded arrival, which no finite world shows; held by
-// Budget.AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit (core_test.cpp). 58 a frame's gated entry
-// kept after a make the device served (its chunk unclaimed): its retry held back while the room is there (P1, which the
-// probe found). Against the single scope the closure replaces, all 101 named entries at 49816c87e (57 one-root worlds
-// and their red arms) keep their verdicts; 12 of the 57 change state counts, S8 by -3.0% and the others by at most 0.7%
-// either way, from (i) a frame whose grow would fit is not stuck and (iii) a told frame's obstacles are re-evaluated
-// (the two together, not apportioned per world), none from the encoding; S12, S13 and S13' change too, by the device
-// loan rule's move to the standing refusal and by the admission order. 2 is redundant since its cohort's recovery left
-// the lineage value: the drain end's extra call meets a held-back retry. 8 and 10 are retired by ruling: the
-// own-rollback exclusion is gone and never has one judgement, the standing refusal's; 10 restores the old judgement at
-// the refusal, which was sound until the device loan rule moved to the standing refusal: it answers never to a frame
-// still holding its loan (S12); 8 alters only that judgement (a Normal-cohort loser's retry enters the gate, so the
-// standing refusal never meets one). 17 and 19 are redundant by argument (no world can turn them red: the stall they
-// would leave unjudged is reached by a refusal's own answer, a wake or a later hold; the section gives each). 15 was
-// too, until the closure: a stall can now form at a registration itself (Y6: a grow that would fit registers behind an
-// older growth, and takes its obstacles). 17 and 19 stay green under the probe as well (c65: about 4,400 unskipped
-// random three-owner worlds under each, P1's fix on), the check for the multi-owner interleavings the hand-built worlds
-// do not enumerate. 47 has been redundant by argument since the pressure step became a due wake (ruled (A)): a credit
+// the pool's idle chunks counted outside its scope, though nothing returns them (I2). Growth order (production's): 56 a
+// younger growth served out of order, at its grow and in the pass, while an older one on a chain meeting its own waits;
+// 57 a growth held behind an older one takes no obstacle (O1); 59 a placement's credit held behind a growth takes no
+// obstacle (O2). Both decisions are production's own function (np::behindGrowths), so the order cannot drift between
+// the two. 56 is green by construction: the order guards starvation under unbounded arrival, which no finite world
+// shows; held by Budget.AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit (core_test.cpp). 58 a
+// frame's gated entry kept after a make the device served (its chunk unclaimed): its retry held back while the room is
+// there (P1, which the probe found). Against the single scope the closure replaces, all 101 named entries at 49816c87e
+// (57 one-root worlds and their red arms) keep their verdicts; 12 of the 57 change state counts, S8 by -3.0% and the
+// others by at most 0.7% either way, from (i) a frame whose grow would fit is not stuck and (iii) a told frame's
+// obstacles are re-evaluated (the two together, not apportioned per world), none from the encoding; S12, S13 and S13'
+// change too, by the device loan rule's move to the standing refusal and by the admission order. 2 is redundant since
+// its cohort's recovery left the lineage value: the drain end's extra call meets a held-back retry. 8 and 10 are
+// retired by ruling: the own-rollback exclusion is gone and never has one judgement, the standing refusal's; 10
+// restores the old judgement at the refusal, which was sound until the device loan rule moved to the standing refusal:
+// it answers never to a frame still holding its loan (S12); 8 alters only that judgement (a Normal-cohort loser's retry
+// enters the gate, so the standing refusal never meets one). 19 is redundant by argument (no world can turn it red): a
+// stall a cut forms is reached by the cut's wake of its waiters' tickets, which sample their frames' room (every growth
+// here comes from its deficit's ticket: Y8), or by a later hold; a growth registered by a direct grow has no ticket,
+// and production's cut judges it at once (the model has none). 17 was held redundant too until the medium read: a
+// speculative free's completion closes a scope when the last other thing keeping it open left while the free was
+// pending, and its acknowledgement wakes no device waiter (E17s, a readback hold's drop; its four-owner form, a frame
+// holding only credit under another root, is held by
+// Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes). 15 was redundant too, until the closure: a
+// stall can now form at a registration itself (Y6: a grow that would fit registers behind an older growth, and takes
+// its obstacles). 47 has been redundant by argument since the pressure step became a due wake (ruled (A)): a credit
 // (E3) that gives a request the device refused its room comes with memory that went idle, which the pool serves or the
 // pressure step retires (its acknowledgement is E2), or with memory gone to its free (E2 at its acknowledgement); a
 // credit with no memory behind it gives the device no room. E3 in the value buys promptness, not liveness or soundness,
-// and stays (ruled). 17, 19 and 47 are green in the permanent probe's window too (c70, c72).
+// and stays (ruled). 19 and 47 stayed green under the probe (c65, c70, c72), the check for the multi-owner
+// interleavings the hand-built worlds do not enumerate.
 int gMutBase = 0;              // the mutation asked for (PALLADION_ROOM_MODEL_MUT)
 thread_local int gMut = 0;     // the one this thread runs under
 
@@ -419,11 +425,6 @@ bool available(const State& s) {
     if (gMut == 3) p.pendingSpec = 0;
     return np::gateAvailable(p);
 }
-bool growthWaits(const State& s) {
-    for (const Own& o : s.o)
-        if (o.growth) return true;
-    return false;
-}
 // The frames' admission order (production's list of waiting growths is in it: serveGrowths serves them oldest first,
 // and the circle rule refuses the youngest registered growth). At the start the owners' order; a readmission makes its
 // frame the youngest. Kept only between frames that can grow (a local deficit): no other decision reads it. Bit p of
@@ -441,13 +442,33 @@ void readmitted(State& s, const World& w, int i) {
         else s.ord = uint8_t(s.ord & ~(1u << pairBit(j, i)));
     }
 }
+// Growth order: production's rule itself (np::behindGrowths, core.h), over the model's registered growths. The
+// request is owner `self`'s registered growth, or (self < 0, or an owner with no growth registered) any other request
+// on node `node`: an admission, a placement's credit, a new grow. Whether a registered growth holds it back; with
+// `inherit`, called with the owner of every growth it is held behind (their refusing nodes are its stall obstacles).
+template <class Inherit = np::NoInherit>
+bool heldBehindGrowth(const State& s, const World& w, int self, int node, Inherit&& inherit = {}) {
+    int g[kN];
+    size_t n = 0, me = np::kNotAGrowth;
+    for (int i = 0; i < kN; ++i)
+        if (s.o[i].growth) {
+            if (i == self) me = n;
+            g[n++] = i;
+        }
+    const auto older = [&](size_t a, size_t b) { return olderThan(s, g[a], g[b]); };
+    const auto meets = [&](size_t a, size_t b) {
+        return sharesChain(w.o[g[a]].root, b == np::kNotAGrowth ? node : w.o[g[b]].root);
+    };
+    if constexpr (std::is_same_v<std::decay_t<Inherit>, np::NoInherit>)
+        return np::behindGrowths(n, me, older, meets, np::NoInherit{});
+    else
+        return np::behindGrowths(n, me, older, meets, [&](size_t a) { inherit(g[a]); });
+}
 // Whether a registered growth waits on a chain meeting frame i's (production's grow: a new growth does not overtake
 // it, and registers; 56: it overtakes).
 bool growthOnChain(const State& s, const World& w, int i) {
     if (gMut == 56) return false;
-    for (int j = 0; j < kN; ++j)
-        if (j != i && s.o[j].growth && sharesChain(w.o[j].root, w.o[i].root)) return true;
-    return false;
+    return heldBehindGrowth(s, w, -1, w.o[i].root);
 }
 // Whether the owner's request could ever be held by its chain (the limits now).
 bool everFits(const State& s, const World& w, int i) {
@@ -792,21 +813,24 @@ uint16_t obstaclesOf(const State& s, const World& w, int j, bool exact) {
         for (int n = sp.root; n >= 0; n = parentOf(n))
             if (s.used[n] + b > s.L[n]) x |= obNode(n);
     };
+    // The nodes refusing growth g now: the obstacles of a request held behind it (np::behindGrowths).
+    auto refusingOf = [&](int g) {
+        for (int n = w.o[g].root; n >= 0; n = parentOf(n))
+            if (s.used[n] + w.o[g].sz[0] > s.L[n]) x |= obNode(n);
+    };
     if (o.ph == Unwinds || o.growth || (o.ph == Waiting && o.t.ob == ob(np::Obstacle::Frame))) {
         nodes(sp.sz[0]);  // a grow
-        // A registered growth refused nowhere now, and not served by the pass: held behind an older growth on a chain
-        // meeting its own (none overtakes it), whose refusing nodes are its obstacles (57: none, so it is not stuck).
-        if (!x && o.growth && (exact || gMut != 57))
-            for (int g = 0; g < kN; ++g) {
-                if (g == j || !s.o[g].growth || !olderThan(s, g, j) || !sharesChain(w.o[g].root, sp.root)) continue;
-                for (int n = w.o[g].root; n >= 0; n = parentOf(n))
-                    if (s.used[n] + w.o[g].sz[0] > s.L[n]) x |= obNode(n);
-            }
+        // A registered growth is served only after every older growth on a chain meeting its own (none overtakes it):
+        // their refusing nodes are its obstacles beside its own (57: none, so held behind them alone it is not stuck).
+        if (o.growth && (exact || gMut != 57)) heldBehindGrowth(s, w, j, sp.root, refusingOf);
     } else if (sp.rec) {
         if (s.phys + sp.rec > w.cap) x |= kObDevice;
     } else {
         const int extra = extraOf(sp, o);
         if (extra) nodes(extra);
+        // Its credit held behind a registered growth on its chain (growths first): that growth's refusing nodes, and
+        // those of every growth it waits behind (59: none, so a placement held behind a growth alone is not stuck).
+        if (extra && (exact || gMut != 59)) heldBehindGrowth(s, w, -1, sp.root, refusingOf);
         if (sp.sz[0] && findExact(s, sp.pk, sp.sz[0]) < 0) {
             if (s.held + sp.sz[0] > s.L[kF]) x |= kObPool;
             if (s.phys + sp.sz[0] > w.cap) x |= kObDevice;
@@ -1014,7 +1038,6 @@ void decidePass(State& s, const World& w, bool judge = true) {
     // its owner told (Frame::grow's done(false)): it retries, and is answered never. One that does not fit holds back
     // every younger one on a chain meeting its own, which may not overtake it (56: it may).
     bool visited[kN] = {};
-    int blocked[kN], nb = 0;
     for (int step = 0; step < kN; ++step) {
         int i = -1;
         for (int j = 0; j < kN; ++j)
@@ -1028,12 +1051,9 @@ void decidePass(State& s, const World& w, bool judge = true) {
             mark(s, w, kF);  // a growth that stops waiting
             continue;
         }
-        bool behind = false;
-        for (int b = 0; b < nb; ++b) behind |= gMut != 56 && sharesChain(blocked[b], w.o[i].root);
-        if (behind || !chainFits(s, w.o[i].root, w.o[i].sz[0])) {
-            blocked[nb++] = w.o[i].root;
-            continue;
-        }
+        // The older growths still registered are the ones that did not fit (served and refused ones have left).
+        const bool behind = gMut != 56 && heldBehindGrowth(s, w, i, w.o[i].root);
+        if (behind || !chainFits(s, w.o[i].root, w.o[i].sz[0])) continue;
         chainCharge(s, w.o[i].root, w.o[i].sz[0]);
         o.charged = uint8_t(o.charged + w.o[i].sz[0]), o.grown = 1, o.growth = 0;
         if (hasTok(o) && o.t.ob == ob(np::Obstacle::Frame)) o.t.frame = 1;
@@ -1197,7 +1217,7 @@ Asked ask(State& s, const World& w, int i) {
     }
     if (sp.kind == KAdm) {
         if (sp.total() > s.L[kF]) return never();
-        if (growthWaits(s)) return wait(np::Obstacle::Growth);
+        if (heldBehindGrowth(s, w, -1, sp.root)) return wait(np::Obstacle::Growth);
         if (s.used[kF] + sp.total() > s.L[kF]) return wait(np::Obstacle::Budget);
         uint64_t parts[4] = {sp.sz[0], sp.sz[1], 0, 0};
         const std::vector<np::Idle> il = idleList(s);
@@ -1327,7 +1347,10 @@ Asked ask(State& s, const World& w, int i) {
         return stallOr(np::Obstacle::Device);
     }
     const int extra = extraOf(sp, o);
-    if (extra && !chainFits(s, sp.root, extra)) {
+    // Growths first (production's allocBlock and readback): a growth registered on its chain holds its credit back,
+    // whether or not the credit fits, and no loan is given back for it.
+    const bool behindGrowth = extra && heldBehindGrowth(s, w, -1, sp.root);
+    if (extra && (behindGrowth || !chainFits(s, sp.root, extra))) {
         // A readback top-up is not waitable (its bytes are readable only inside the hook): ReadsInHook, served there
         // without the hold.
         if (!sp.sz[0] && gForm == Form::Fourth && gMut != 27) {
@@ -1337,6 +1360,7 @@ Asked ask(State& s, const World& w, int i) {
         }
         if (gMut == 6) return wait(np::Obstacle::Frame);
         if (gForm != Form::Fourth) return wait(frameOr);
+        if (behindGrowth) return stallOr(np::Obstacle::Growth);
         return loans(np::Obstacle::Budget);
     }
     if (!sp.sz[0]) {  // a top-up: its credit alone
@@ -1649,7 +1673,9 @@ std::vector<Next> successors(const State& s0, const World& w) {
                     State s = s0;
                     Own& x = s.o[i];
                     const int extra = extraOf(sp, x);
-                    if (extra && !chainFits(s, sp.root, extra)) {
+                    // The same decision as the call's first (growths first: a growth registered meanwhile holds it).
+                    const bool behindGrowth = extra && heldBehindGrowth(s, w, -1, sp.root);
+                    if (extra && (behindGrowth || !chainFits(s, sp.root, extra))) {
                         // Unclaimed: made by a call that did not use it, the chunk is retired as speculative in the exit,
                         // so the gate stays shut until its free is acknowledged and no isolated gated attempt meets it
                         // (40: it goes idle still carrying the bit, and the exit counts nothing speculative).
@@ -1664,9 +1690,10 @@ std::vector<Next> successors(const State& s0, const World& w) {
                         // The device served this call's make: its gated entry holds no lineage (ruled; a publication's
                         // reset clears it too). 58: kept.
                         if (gMut != 58) x.gl = 0;
-                        answerWait(x, gMut == 6 || gForm == Form::First ? np::Obstacle::Frame : np::Obstacle::Budget);
+                        const np::Obstacle why = behindGrowth ? np::Obstacle::Growth : np::Obstacle::Budget;
+                        answerWait(x, gMut == 6 || gForm == Form::First ? np::Obstacle::Frame : why);
                         std::string bad;
-                        if (formS() && stalledWith(s, w, i, np::Obstacle::Budget, false))
+                        if (formS() && stalledWith(s, w, i, why, false))
                             bad = checkStallAnswer(s, w, i), x.ph = Told, x.t = Tok{};
                         emit(s, T::Recheck, i, false, bad);
                     } else {
@@ -2225,12 +2252,12 @@ Counts explore(const World& w) {
         for (const Next& n : next) onlyMayNever &= n.t == T::HolderRelease || n.t == T::Restore;
         if (onlyMayNever) {
             ++c.sleepers;
-            // Form S: a stalled scope whose waiters are still registered, with only events that may never come left,
-            // is a stall the layer did not report.
-            // Judged by the ruled closure, apart from the scope mutations.
+            // Form S: a stalled scope whose waiters are still registered (a growth's included: it waits on its grow's
+            // callback, which the circle rule answers), with only events that may never come left, is a stall the
+            // layer did not report. Judged by the ruled closure, apart from the scope mutations.
             if (formS())
                 for (int i = 0; i < kN; ++i)
-                    if (s.o[i].ph == Waiting && s.o[i].t.st == Registered && !s.o[i].growth && inStall(s, w, i, -1, true))
+                    if (((s.o[i].ph == Waiting && s.o[i].t.st == Registered) || s.o[i].growth) && inStall(s, w, i, -1, true))
                         fail(KTerminal, who(i) + " registered in a stall not reported (with only events that may never come left)", at);
             for (int i = 0; i < kN; ++i) {
                 if (w.o[i].kind == KNone || s.o[i].ph != Waiting || s.o[i].t.st != Registered) continue;
@@ -2594,6 +2621,18 @@ std::vector<Named> namedWorlds() {
         w.L[kC1] = 3, w.fh = 1, w.fhNode = kD, w.cut = 1, w.cutRoot = kC1;
         v.push_back({w, Form::Fourth, KTerminal, -1});
     }
+    // Y8 (after the medium read's): A's and B's growths of 1 under their child (limit 3) wait on the frame root (3),
+    // which another loop's frame under the sibling fills and keeps open. The child's cut to 2 refuses both there too, a
+    // scope only they hold: a circle the cut closes. Each growth here came from its deficit's Frame ticket, which the
+    // cut wakes (its frame's room changed), so its retry's own answer reaches it even with the cut unjudged (19: green).
+    // A growth registered by a direct grow holds no ticket: production's cut judges that one at once.
+    {
+        Spec a = plc(1, 1, 0, 1), b = plc(1, 1, 0, 1);
+        a.root = b.root = kC1;
+        World w = world("Y8 a cut on a child's limit closes a growth circle", a, b, 8, 3);
+        w.L[kC1] = 3, w.L[kC2] = 2, w.fh = 1, w.fhNode = kC2, w.cut = 1, w.cutRoot = kC1, w.endOwn = 0;
+        v.push_back({w, Form::Fourth, KTerminal, -1});
+    }
     // P1 (found by the probe): A's gated make is served, but B's grow takes the credit A's chunk needs (under their
     // child) before A's recheck, so A's chunk goes unclaimed (retired as speculative); after its acknowledgement A's
     // retry gives its loan back and its credit fits, and the device has the room (A's own free returned it). The device
@@ -2647,6 +2686,17 @@ std::vector<Named> namedWorlds() {
     v.push_back({world("O1 a younger growth that fits held behind an older one that does not", plc(1, 2, 0, 1),
                        plc(1, 1, 0, 1), 8, 3, 2, 2),
                  Form::Fourth, KTerminal, 57});
+    // O2 (the medium read's): A and B each hold 2 under a child of 5. A's grow of 2 does not fit the child and
+    // registers; B's placement asks a credit of 1, which fits, but growths first holds it back (Growth). B is served
+    // only after A's growth, so A's refusing node (the child) is B's obstacle too: both stay in the closure, the stall
+    // is reported, B is told AHolderEnds, and its end serves A's growth (59: B's credit has no obstacle, so no stall).
+    {
+        Spec a = plc(2, 2, 0, 1), b = plc(2, 1, 1);
+        a.root = b.root = kC1;
+        World w = world("O2 a placement whose credit fits held behind a growth under their child", a, b, 8, 8);
+        w.L[kC1] = 5, w.endOwn = 0;
+        v.push_back({w, Form::Fourth, KTerminal, 59});
+    }
     // S13': the caller of the refused frame calls again instead of ending it. The others see the rule's next report,
     // not silence: its retry waits on its deficit again, it grows, and the circle rule refuses again (14: no stall
     // detection, and nothing reports the circle).
@@ -2734,6 +2784,18 @@ std::vector<Named> namedWorlds() {
         World w = world("E17'' a speculative free's completion, a frame on credit", plc(1, 1, 1), plc(1, 2), 4, 4, 8, 8);
         w.o[2] = cre(kR, 1, 1), w.endOwn = 0, w.holder = 1, w.holderRoot = kD;
         v.push_back({w, Form::Fourth, KTerminal, -1});  // 17 tried: green (the acknowledgement marks every root)
+    }
+    // E17s: A and B each hold 1 and wait on the device for 2 more (cap 3), and the readback hold keeps every scope
+    // open. C's admission is a gated maker: it makes its first part into the headroom, is refused its second and rolls
+    // back, so the part's free is speculative and pending. The hold drops (a judged hold; the pending free keeps the
+    // scope open), and the free's acknowledgement then closes it: it is no E2 and no cohort wake, so only the
+    // judgement at that completion reaches A and B (17: none). The readback hold plays the medium read's frame on
+    // credit under another root, which a three-owner world has no owner left for.
+    {
+        World w = world("E17s a speculative free's completion closes a stall after a hold's drop", plc(1, 2), plc(1, 2),
+                        3, 8, 8, 8);
+        w.o[2] = adm(1, 1), w.endOwn = 0, w.rbHold = 1;
+        v.push_back({w, Form::Fourth, KTerminal, 17});
     }
     // E18': a readback hold (memory in the scope that is no frame's and does not wait) beside A on credit and B on
     // the device: its drop frees nothing they sample, so only the judgement at the drop reaches them (18: none).
@@ -2932,9 +2994,18 @@ std::vector<World> probeWorlds(uint64_t seed, size_t count) {
         w.fh = uint8_t(pick(2)), w.fhNode = uint8_t(roots == 2 && pick(2) ? kC2 : kD);
         w.holder = uint8_t(pick(3) == 0), w.holderRoot = kD;
         w.rbHold = uint8_t(pick(4) == 0);
-        w.idle0 = pick(3) == 0 ? uint8_t((pick(2)) << 4 | (1 + pick(2))) : 0;
+        // One draw per statement, or comma-sequenced: an operator's operands are unsequenced, so two draws in one
+        // expression could take the engine's outputs in either order on another compiler.
+        w.idle0 = 0;
+        if (pick(3) == 0) {
+            const int kind = pick(2);
+            const int size = 1 + pick(2);
+            w.idle0 = uint8_t(kind << 4 | size);
+        }
         w.cap = uint8_t(std::max(1, dev - 2 + pick(4) + w.fh + w.holder));
-        w.L[kF] = uint8_t(std::max(2, cred - 1 + pick(3) + (pick(4) == 0 ? 4 : 0)));
+        const int lf = pick(3);
+        const int roomy = pick(4) == 0 ? 4 : 0;
+        w.L[kF] = uint8_t(std::max(2, cred - 1 + lf + roomy));
         w.L[kR] = uint8_t(2 + pick(3)), w.L[kD] = uint8_t(2 + pick(3) + w.holder + (w.fhNode == kD ? w.fh : 0));
         if (roots) w.L[kC1] = uint8_t(1 + pick(4)), w.L[kC2] = uint8_t(1 + pick(4));
         const int c = pick(5);
@@ -2999,9 +3070,11 @@ ClassResult runProbe(uint64_t seed, size_t count) {
     for (const World& w : probeWorlds(seed, count)) {
         gOverflow = false;
         const Counts c = explore(w);
-        bool other = false;
-        for (int k = 0; k < KKinds; ++k) other |= k != KCycle && !c.failure[k].empty();
+        // Skipped only when nothing but a stop failed: the bound's (reported as a cycle failure) or none, past the
+        // slots. Any other failure, a genuine cycle included, counts red even in a world that overflowed its slots.
         const bool bound = c.failure[KCycle].find("the model's bound on states") != std::string::npos;
+        bool other = false;
+        for (int k = 0; k < KKinds; ++k) other |= !c.failure[k].empty() && !(k == KCycle && bound);
         if (!other && (gOverflow || bound)) {
             ++(gOverflow ? r.skipSlots : r.skipBound);
             continue;
