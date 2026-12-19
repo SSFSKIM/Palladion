@@ -21,7 +21,8 @@ class CompositeFrame {
   // overlays even if the view changes everywhere. Bounds are optional and
   // only valid for local primary visibility.
   CompositeFrame(const scene::FrameDescription&, const schema::PresetSettingsT&,
-                 const Footprint& bounds = {}, bool restrict = false);
+                 const Footprint& bounds = {}, bool restrict = false,
+                 std::optional<std::span<const Rect>> overlay_changes = std::nullopt);
   U width() const { return width_; }
   U height() const { return height_; }
   U steps() const { return steps_; }
