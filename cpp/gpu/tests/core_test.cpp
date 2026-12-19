@@ -7350,7 +7350,9 @@ TEST(Room, AFrameWhoseGrowWouldFitIsNotStuckAndNoOtherIsToldAHolderEnds) {
 // lent at the pool's bound for its 512 KiB part, with no block in it, and asks a 1.5 MiB stream region; the device has
 // 768 KiB free, so the loan's chunk and the free room together would hold it. The refusal waits; the retry it is called
 // for, with nothing moved and nothing but F's own chunks on the device (E6), would be Never: instead the loan is given
-// back and the request decided again (a Wait). Once the pressure step frees the loan, the redo without it fits.
+// back and the whole request decided again (D7): the same chunk, its lineage still held, meets the standing refusal,
+// now a Wait (the loan's chunk, idle on the device, can come back). Once the pressure step frees the loan, the redo
+// without it fits.
 TEST(Room, S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever) {
     DeviceOptions o;
     o.budgets.frame = 4 * MiB;
@@ -7392,6 +7394,50 @@ TEST(Room, S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever) 
     EXPECT_EQ(after.load(), 1) << "the waiter was not called when the loan's memory came back";
     a = F->stream(1, 1536 * KiB);
     EXPECT_FALSE(a.bytes.empty()) << "the redo without the loan did not fit: " << int(a.refused.state());
+    F->release();
+}
+
+// The standing refusal's give-back decides the whole request again (D7, gpu.h "Room": "an unblocked loan is given back
+// and the request decided again"), not the standing refusal alone. F holds a 1 MiB scratch chunk lent for its 512 KiB
+// part, with no block in it, and has grown to 1600 KiB; its 1088 KiB stream region takes a chunk of its own bytes
+// (the 1152 KiB size class would pass the reservation beside the loan). The device refuses it under no pressure, then
+// at a gated entry, and then takes memory again (an external lift: no event). The retry, nothing moved, meets the
+// standing refusal with nothing but F's own memory on the device: the loan is given back, and the request decided
+// again takes the size class, a request whose lineage the device never refused: an arrival, made and served now. A
+// re-run of the standing refusal alone would answer Wait for room the device would give.
+TEST(Room, TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    auto z = f.admit(2 * MiB + 768 * KiB);  // holds the pool near its bound while F is admitted
+    ASSERT_TRUE(z);
+    {
+        auto x = f.admit(1 * MiB);
+        ASSERT_TRUE(x);
+        x->release();  // an idle 1 MiB scratch chunk
+    }
+    auto F = f.admit(512 * KiB);  // at the bound: lent the idle 1 MiB chunk, charged 512 KiB
+    ASSERT_TRUE(F);
+    z->release();
+    z.reset();
+    ASSERT_EQ(F->grow(kWholeFrame, 1088 * KiB, nullptr), Grow::Granted);  // reserved 1600 KiB
+    constexpr uint64_t kRegion = 1088 * KiB;
+    Frame::StreamAnswer a = F->stream(1, kRegion);  // at the bound: Z's idle chunk to its free (a batch)
+    ASSERT_TRUE(a.bytes.empty());
+    f.d().reclaim();
+    ASSERT_EQ(detail::poolView(f.d(), fb).held, 1 * MiB) << "only F's loan in the pool";
+    f.t->refuseAllocationsAfter(0);
+    a = F->stream(1, kRegion);  // the device refuses it (under no pressure: it gates the device)
+    ASSERT_TRUE(a.refused.waits()) << int(a.refused.state());
+    a = F->stream(1, kRegion);  // gated: a gated entry the device refuses
+    ASSERT_TRUE(a.refused.waits()) << int(a.refused.state());
+    f.t->refuseAllocationsAfter(~uint64_t(0));  // the device would take it now: no event the gate reads
+    a = F->stream(1, kRegion);  // the standing refusal: the loan given back, the request decided again
+    EXPECT_FALSE(a.bytes.empty()) << "the give-back re-ran the standing refusal alone (state "
+                                  << int(a.refused.state()) << "), not the whole request's decision";
+    const detail::PoolView v = detail::poolView(f.d(), fb);
+    EXPECT_EQ(v.idle.size() + v.retiringChunks.size(), 1u) << "F's loan was not given back";
     F->release();
 }
 

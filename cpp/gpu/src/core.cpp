@@ -2193,14 +2193,17 @@ public:
     void frameEntered(FrameImpl& f, uint64_t key);
     // The standing refusal (no entry): Never when nothing but what the frame holds for itself can come back (E6, every
     // pending free counted as able to), else Wait on a fresh Device ticket. Never's one judgement (gpu.h, "Room").
-    Refusal standingRefusal(BudgetImpl* b, uint64_t bytes, FrameImpl* f) {
+    // A frame that still holds a loan never gets Never (Never is judged only over a redo without loans): an unblocked
+    // loan is given back and `redecide` set, the caller deciding the whole request again (no answer here); a blocked
+    // one answers LoansEnd. A caller with a frame passes `redecide`.
+    Refusal standingRefusal(BudgetImpl* b, uint64_t bytes, FrameImpl* f, bool* redecide = nullptr) {
         m_.changed();  // a suppressed retry is a pass: its hold's end judges the stall
         if (nothingBack(0, f)) {
-            // A frame that still holds a loan never gets Never (Never is judged only over a redo without loans): an
-            // unblocked loan is given back and the decision made again (a Wait: its chunk, idle on the device now, is
-            // something that can come back, which the pressure step retires); a blocked one answers LoansEnd.
             switch (loanBeforeNever(f)) {
-                case 1: return standingRefusal(b, bytes, f);
+                case 1:
+                    assert(redecide && "an unblocked loan given back with no caller to decide the request again");
+                    if (redecide) *redecide = true;
+                    return {};
                 case 2: return TA::ownEvent(Refusal::Action::LoansEnd);
                 default: return TA::never();
             }
@@ -3152,8 +3155,12 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                               " wait for the gate (physical memory, which no growth answers)";
                         a = dev_->gateWait(budget_, needs);
                         break;
-                    case AllocFail::Standing:  // a retry with nothing the gate reads moved since its refusal
-                        a = dev_->standingRefusal(budget_, needs, this);
+                    case AllocFail::Standing: {  // a retry with nothing the gate reads moved since its refusal
+                        bool redecide = false;
+                        a = dev_->standingRefusal(budget_, needs, this, &redecide);
+                        // Its own unblocked loan given back: the whole request decided again, from its arenas on (the
+                        // model's), so a request the room given back serves is served now.
+                        if (redecide) return allocBlock(kind, bytes, why, align, need, fail, answer);
                         if (a.action() == Refusal::Action::LoansEnd) {
                             took.fail = AllocFail::Loans;
                             why = loansEndText();
@@ -3166,6 +3173,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                                               std::to_string(chunk) + " bytes of " + memKindName(kind) +
                                               " (physical memory, which no growth answers)";
                         break;
+                    }
                     default: {  // the device, here or at this call's makeChunk; or a lowered limit there
                         DeviceImpl::Call* call = DeviceImpl::tlCall;
                         const bool cut = call && call->met == DeviceImpl::Call::Met::Cut;
