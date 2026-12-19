@@ -1663,12 +1663,22 @@ public:
     // A frame's Device record the pressure step is due for (decide presses for it; the stall counts the idle memory it
     // would retire as outside the device's scope): not woken, or told (the stall counts a told frame waiting whether or
     // not its ticket woke: D1). Not a growth's or a frame-local deficit's.
+    // What the stall reads of a frame (gpu.h, "Stalls"), derived from its wait record alone: whether it waits, and on
+    // what (a registered growth, a frame-local deficit, a placement's refusal), whether it holds memory, whether it was
+    // told, its refusal's ticket (obstacle, cohort) and whether that ticket's wake has come, the credit or growth it
+    // needs, its request's chunk and whether that chunk's lineage is held at the gate. Every stall decision
+    // (stalledGroups, judgeStall's report, pressDue, detail::frameWaitView) reads a frame only through it.
+    struct StallFact {
+        enum class Kind : uint8_t { None, Growth, Deficit, Placement } kind = Kind::None;
+        bool waits = false, holds = false, told = false, woken = false, lineageHeld = false;
+        needplan::Obstacle obstacle = needplan::Obstacle::None;
+        uint64_t cohort = needplan::kNoCohort, need = 0;
+        FrameImpl::WaitChunk chunk;
+    };
+    StallFact stallFact(const FrameImpl& f) const;
     bool pressDue(const FrameImpl& f) const {
-        const FrameImpl::Wait& w = f.wait_;
-        if (!w.waits() || w.growthRegistered || w.kind != FrameImpl::Wait::Kind::Placement) return false;
-        const RoomSample& r = w.rec;
-        return r.token.obstacle == needplan::Obstacle::Device &&
-               (w.told || !wakesOf(r.token, r.budget, r.bytes, f.seq_, r.frameGen));
+        const StallFact s = stallFact(f);
+        return s.kind == StallFact::Kind::Placement && s.obstacle == needplan::Obstacle::Device && (s.told || !s.woken);
     }
     // A linked group of stalled frames, and its needplan::Scope (needplan::stalled, needplan::growthCircle read it).
     struct StallGroup {
@@ -2682,6 +2692,24 @@ void DeviceImpl::ended(FrameImpl& f) {
 
 // ---- End of the frame wait transitions ----------------------------------------------------------------------------
 
+DeviceImpl::StallFact DeviceImpl::stallFact(const FrameImpl& f) const {
+    const FrameImpl::Wait& w = f.wait_;
+    StallFact s;
+    s.waits = w.waits(), s.holds = f.reserved_ && !f.finished_ && !f.released_;
+    if (!s.waits) return s;
+    s.told = w.told;
+    if (w.growthRegistered) {  // its growth's facts are the growth's (waiting_): it waits until served or refused
+        s.kind = StallFact::Kind::Growth, s.need = f.waitBytes;
+        return s;
+    }
+    s.kind = w.kind == FrameImpl::Wait::Kind::Deficit ? StallFact::Kind::Deficit : StallFact::Kind::Placement;
+    const RoomSample& r = w.rec;
+    s.woken = wakesOf(r.token, r.budget, r.bytes, f.seq_, r.frameGen);
+    s.obstacle = r.token.obstacle, s.cohort = r.token.cohort, s.need = w.need, s.chunk = w.chunk;
+    s.lineageHeld = w.chunk.key && frameHeld(f, w.chunk.key);
+    return s;
+}
+
 bool DeviceImpl::heldBehindGrowths(const BudgetImpl* on, const FrameImpl* self, bool counted) const {
     if (waiting_.empty()) return false;  // the frame's path with no growth registered: no walk, no counter touched
     if (counted) inst.walkVisits.fetch_add(waiting_.size(), std::memory_order_relaxed);
@@ -2707,29 +2735,28 @@ std::vector<DeviceImpl::StallGroup> DeviceImpl::stalledGroups() const {
     std::vector<needplan::StallWait<Node>> waits;
     std::vector<FrameImpl*> frames;  // parallel to `waits`: the template's groups index into it
     for (const auto& [seq, f] : frames_) {
-        if (!f->wait_.waits() || f->finished_ || f->released_ || !f->reserved_) continue;
+        const StallFact s = stallFact(*f);
+        if (!s.waits || !s.holds) continue;
         needplan::StallWait<Node> w{seq, f->budget_, 0, false, 0, false, false};
-        if (f->wait_.growthRegistered) {
-            w.need = f->waitBytes;
-        } else if (f->wait_.kind == FrameImpl::Wait::Kind::Deficit) {
+        if (s.kind == StallFact::Kind::Growth) {
+            w.need = s.need;
+        } else if (s.kind == StallFact::Kind::Deficit) {
             // An answered local deficit waits while its Frame ticket does not wake (the model's stallWaiter): its
             // frame's room come back (a slot returned) answers it, whether or not a callback is registered.
-            const RoomSample& r = f->wait_.rec;
-            if (wakesOf(r.token, r.budget, r.bytes, seq, r.frameGen)) continue;
-            w.need = f->wait_.need, w.deficit = true;
+            if (s.woken) continue;
+            w.need = s.need, w.deficit = true;
         } else {
-            const RoomSample& r = f->wait_.rec;
-            const bool woken = wakesOf(r.token, r.budget, r.bytes, seq, r.frameGen);
-            if (!f->wait_.told && woken) continue;
+            const bool woken = s.woken;
+            if (!s.told && woken) continue;
             // Its request's chunk (D8): the pool's bound judged against it now; the device by the evidence the layer
             // has (needplan::deviceObstacle): its refusal's ticket while it does not wake and carries no recovery
             // cohort, or the lineage for this very chunk held (the device refused it at a gated entry, nothing the gate
             // reads moved since).
-            const FrameImpl::WaitChunk& c = f->wait_.chunk;
-            w.need = f->wait_.need, w.chunk = c.bytes;
+            const FrameImpl::WaitChunk& c = s.chunk;
+            w.need = s.need, w.chunk = c.bytes;
             w.exact = c.bytes && f->budget_->root()->pool.idle.hasExact(c.kind, c.bytes);
-            w.deviceRefused = needplan::deviceObstacle(r.token.obstacle, r.token.cohort != needplan::kNoCohort, woken,
-                                                       c.bytes && frameHeld(*f, c.key));
+            w.deviceRefused = needplan::deviceObstacle(s.obstacle, s.cohort != needplan::kNoCohort, woken,
+                                                       c.bytes && s.lineageHeld);
         }
         waits.push_back(w), frames.push_back(f);
     }
@@ -2788,7 +2815,7 @@ void DeviceImpl::judgeStall(Deferred& d) {
             // memory and owes its end, its caller's own step. With none registered yet, the deficits' grows are their
             // answer.
             const size_t y = needplan::youngestGrowth(
-                g.frames.size(), [&](size_t i) { return g.frames[i]->wait_.growthRegistered; },
+                g.frames.size(), [&](size_t i) { return stallFact(*g.frames[i]).kind == StallFact::Kind::Growth; },
                 [&](size_t i, size_t j) { return g.frames[i]->seq_ < g.frames[j]->seq_; });
             if (y == needplan::kNotAGrowth) continue;
             FrameImpl* const youngest = g.frames[y];
@@ -2803,7 +2830,7 @@ void DeviceImpl::judgeStall(Deferred& d) {
         }
         // Every waiter there not on a growth or a frame-local deficit is called once; their frames stay waiting, told.
         for (FrameImpl* f : g.frames) {
-            if (f->wait_.growthRegistered || f->wait_.kind == FrameImpl::Wait::Kind::Deficit) continue;
+            if (stallFact(*f).kind != StallFact::Kind::Placement) continue;
             told(*f);
             for (size_t i = 0; i < waiters_.size();) {
                 if (waiters_[i].frame != f->seq_) {
@@ -7679,11 +7706,10 @@ FrameWaitView frameWaitView(Frame& f) {
     auto& fi = static_cast<FrameImpl&>(f);
     DeviceLock l(fi.dev_->m_);
     FrameWaitView v;
-    const FrameImpl::Wait& w = fi.wait_;
-    v.waiting = w.waits(), v.told = w.told;
-    v.lineageHeld = w.chunk.key && fi.dev_->frameHeld(fi, w.chunk.key);
-    if (w.waits() && w.kind != FrameImpl::Wait::Kind::None && w.rec.token.obstacle == needplan::Obstacle::Device)
-        v.cohort = w.rec.token.cohort;
+    const DeviceImpl::StallFact s = fi.dev_->stallFact(fi);
+    v.waiting = s.waits, v.told = s.told, v.lineageHeld = s.lineageHeld;
+    using K = DeviceImpl::StallFact::Kind;
+    if ((s.kind == K::Placement || s.kind == K::Deficit) && s.obstacle == needplan::Obstacle::Device) v.cohort = s.cohort;
     return v;
 }
 
