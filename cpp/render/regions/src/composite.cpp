@@ -211,7 +211,7 @@ void record(RecordContext& c) {
 
 CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s,
                                const Footprint& bounds, bool restrict,
-                               std::optional<std::span<const Rect>>)
+                               std::optional<std::span<const Rect>> overlay_changes)
     : width_(s.output_width), height_(s.output_height), steps_(s.shutter_steps), view_(0) {
   if (!width_ || !height_ || !steps_ || s.samples_3d != 4 || Address(width_) * height_ > UINT32_MAX)
     throw std::invalid_argument("motion composite requires a nonempty 4x raster and exposure");
@@ -232,11 +232,14 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   // With a held screen overlay every pixel has exactly one run, even with
   // camera motion. This changes storage, not the number or order of adds.
   single_run_ = restrict && steps_ > 1 && d.overlay.size() <= 1;
-  if (!single_run_ || steps_ < 3) return;
+  if (!restrict || steps_ < 3 || (!single_run_ && !overlay_changes)) return;
 
+  // Outside the union both inputs hold, so the last pass can reproduce
+  // all contributions locally. Inside, a varying overlay still needs the
+  // general accumulator even where the view alone is stationary.
   // A compact list drives the middle passes. Its inverse maps first/last passes to run slots,
   // so even a wide gap between moving objects costs no intermediate traffic.
-  const auto regions = changes(d, s, bounds);
+  const auto regions = changes(d, s, bounds, overlay_changes);
   const U cols = groups(width_), count = cols * groups(height_);
   if (count > UINT32_MAX / (kGroup * kGroup)) return;
   tiles_.resize(count);
@@ -252,7 +255,12 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
     tiles_.push_back(i);
   }
   active_ = U(tiles_.size()) - count;
-  if (active_ == count) tiles_.clear();
+  // On a ragged grid even a strict subset can cost more than dense.
+  // Decline the varying-overlay specialization when padding and its two
+  // tile maps would consume the entire saving.
+  if (active_ == count || (!single_run_ && run_bytes() + tiles().size_bytes() >=
+                          Address(width_) * height_ * run_stride(false) + sizeof(U)))
+    tiles_.clear();
 }
 
 std::uint64_t CompositeFrame::run_bytes() const {

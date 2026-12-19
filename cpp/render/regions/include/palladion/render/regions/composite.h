@@ -19,7 +19,11 @@ class CompositeFrame {
   // The same validated description and settings as build_today and the resolved preset.
   // Default: the general full-extent oracle. With restrict, specialize held
   // overlays even if the view changes everywhere. Bounds are optional and
-  // only valid for local primary visibility.
+  // only valid for local primary visibility. For a varying overlay, pass
+  // changes() evidence only when its producer guarantees identical packed
+  // colour AND point alphas outside those rectangles across all poses.
+  // Missing evidence means unknown; an empty span certifies a complete hold.
+  // Opening IDs are always resolved in full. No span is retained.
   CompositeFrame(const scene::FrameDescription&, const schema::PresetSettingsT&,
                  const Footprint& bounds = {}, bool restrict = false,
                  std::optional<std::span<const Rect>> overlay_changes = std::nullopt);
