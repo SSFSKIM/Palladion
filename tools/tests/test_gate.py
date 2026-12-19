@@ -481,6 +481,13 @@ def test_the_preflight_finds_the_install_for_the_runs_lock(tmp_path, monkeypatch
     (home / ".local/share/palladion-deps/linux-x86_64/abc123/env.sh").write_text("")
     assert probe()[1:] == ["install-ok", "boot b-1"]
     assert probe(PALLADION_DEPS=str(tmp_path / "elsewhere"))[1:] == ["boot b-1"]
+    runs = home / ".local/share/palladion-gate/runs"  # a run past KEEP_RUNS_DAYS goes before the disk is read
+    for name, age_days in (("old", gate_mod.KEEP_RUNS_DAYS + 1), ("new", gate_mod.KEEP_RUNS_DAYS - 1)):
+        (runs / name / "h/j/artifacts.over-cap").mkdir(parents=True)
+        t = time.time() - age_days * 86400
+        os.utime(runs / name, (t, t))
+    probe()
+    assert sorted(x.name for x in runs.iterdir()) == ["new"]
     with pytest.raises(SystemExit):
         gate_mod.preflight_command("abc; rm -rf ~")
 

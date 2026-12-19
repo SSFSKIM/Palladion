@@ -197,7 +197,7 @@ class _PointwiseWarp(ManimAnimation):
     def __init__(self, mobject, *, run_time, path_func=None, path_arc=0, path_arc_axis=(0.0, 0.0, 1.0),
                  path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, rate_func=smooth,
                  lag_ratio: float = 0.0, reverse_rate_function: bool = False, name: str | None = None,
-                 remover: bool = False, suspend_mobject_updating: bool = True, introducer: bool = False,
+                 remover: bool = False, suspend_mobject_updating: bool | None = None, introducer: bool = False,
                  key: str | None = None):
         what = type(self).__name__
         if path_func is not None:

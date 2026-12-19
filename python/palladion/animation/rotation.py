@@ -35,6 +35,7 @@ class _Turn(Recorded):
     def __init__(self, mobject, angle, axis, about_point, edge, *, staggered: bool, **kwargs):
         super().__init__(mobject, **kwargs)
         self.staggered = staggered
+        self._translation_offset = about_point is None
         self.angle, self.axis, self.about_point = angle, axis, about_point
         self._edge = edge
         from palladion.mobject.placement import _direction

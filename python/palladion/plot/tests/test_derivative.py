@@ -102,3 +102,11 @@ def test_deep_diamond_shared_across_components_stays_linear():
     graph.index(b)
     assert any(leaf is x for leaf in X.leaves(a))
     assert len(graph.nodes) < 20 * 2000
+
+
+def test_ordinary_zero_slopes_keep_their_derivatives_but_zero_over_zero_is_guarded():
+    x = X.param()
+    slopes = derivative((2 * X.cos(x), X.exp(x*x), x*x / (1 + x), X.arctan2(x*x, 1)))
+    assert at(slopes, 0) == (0, 0, 0, 0)
+    assert at(derivative(slopes), 0) == pytest.approx((-2, 2, 2, 2))
+    assert at(derivative((x*x / X.floor(x), X.arctan2(x, x))), 0) == (0, 0)

@@ -38,6 +38,8 @@ class _Fade(Recorded):
     or a mobject (its centre), where no shift is given: the place it fades in from or out
     to; `scale`: the factor of the faded end, about the subject's centre there."""
 
+    _translation_offset = True
+
     def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, fade_in: bool, **kwargs):
         name = type(self).__name__
         if not mobjects:

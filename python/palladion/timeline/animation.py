@@ -406,11 +406,14 @@ class Animation(Item):
     # changes are composed into its group's one clip (its progress is the group's, mapped).
     during = None
 
-    # Manim's: while it plays, the properties of its subjects' families that follow an
-    # expression stop following it (an AnimationGroup: for the whole group). False where
-    # Manim's class sets it so (UpdateFromFunc, ChangingDecimal, MoveAlongPath, ...): such
-    # an animation releases nothing (AD7; the lowering is V1's `Clip.release`).
+    # The class default is for stepped updaters, the historical clock and whether a
+    # writer may temporarily override a binding. Holding *other* bindings requires
+    # an explicit request on the instance (see _expression_hold_roots).
     suspend_mobject_updating = True
+
+    # A placement effect (e.g. the compensating translation of a scale about the
+    # centre) can travel with a follower instead of replacing its trajectory.
+    _translation_offset = False
 
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  key: str | None = None):
@@ -600,6 +603,10 @@ class Animation(Item):
 
     def _handles(self) -> list:
         return list(self.mobjects)
+
+    def _expression_hold_roots(self) -> list:
+        """Subjects whose otherwise unwritten expressions are explicitly held."""
+        return self._suspends_nodes() if self.__dict__.get("suspend_mobject_updating") else []
 
     def _suspends_nodes(self) -> list:
         """The nodes whose followed properties this animation suspends while it plays

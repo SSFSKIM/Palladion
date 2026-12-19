@@ -142,6 +142,8 @@ class Indicate(Recorded):
     `scale` keeps its tips at their size: each part goes by its own map to the copy that
     `scale` makes (`_arrow.py`)."""
 
+    _translation_offset = True
+
     def __init__(self, mobject, scale_factor: float = 1.2, color=PURE_YELLOW, rate_func=there_and_back, **kwargs):
         super().__init__(mobject, rate_func=rate_func, **kwargs)
         self.scale_factor, self.color = scale_factor, color
@@ -313,6 +315,8 @@ class Wiggle(ManimAnimation):
     start, scaled with the rest. The gap is about 0.012 units at the peak, about 1.6 px at
     1080p (`read-census/toys4/toys4.jsonl`, the Wiggle runs). A single shape, and points
     given, are Manim's exactly."""
+
+    _translation_offset = True
 
     def __init__(self, mobject, scale_value: float = 1.1, rotation_angle: float = 0.01 * C.TAU, n_wiggles: int = 6,
                  scale_about_point=None, rotate_about_point=None, run_time=2, **kwargs):

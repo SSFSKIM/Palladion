@@ -160,7 +160,7 @@ def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
     objs = PROGRAMS.run(case["steps"], namespace(), Color, lambda step, v: None)
     group = objs[case["play"]]
     f, lead = objs["f"], objs["lead"]
-    s = TL.Scene(fps=case["fps"])
+    s = TL.Scene(fps=case["fps"], frame_clock="manim")
     s.add(f, lead)
     s.timeline = group
     n = case["frames"]

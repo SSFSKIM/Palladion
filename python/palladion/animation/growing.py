@@ -38,6 +38,7 @@ class GrowFromPoint(Recorded):
     def __init__(self, mobject, point, point_color=None, **kwargs):
         super().__init__(mobject, introducer=True, backwards=True, **kwargs)
         self.point, self.point_color = point, point_color
+        self._translation_offset = point is None  # grow from the subject itself, not a fixed point
 
     def _read_handles(self) -> list:
         from palladion.mobject.handle import Mobject
