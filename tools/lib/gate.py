@@ -1196,7 +1196,7 @@ class BuildTrees:
         for m in tree.glob(f"{TREE_MARK}*"):
             try:
                 f = m.read_text().split()
-            except OSError:
+            except (OSError, UnicodeError):
                 f = []
             out.append((m, f[0] if len(f) == 1 and re.fullmatch(r"[A-Za-z0-9-]+", f[0]) else ""))
         return out
@@ -1248,12 +1248,13 @@ class BuildTrees:
                 fsync_path(self.build)  # a new tree's own name
         return said
 
-    def leave(self, log) -> None:
+    def leave(self, log) -> str:
         """Flush the filesystem, then take away this node's markers and those of this boot that no
-        process holds (found before the flush, and held from then on). One that cannot be is left:
-        after a new boot its tree is built again, which costs time and never trusts a file."""
+        process holds (found before the flush, and held from then on); why it could not, else "".
+        A node that could not fails: its files may not be on the disk, and its pass would be credited
+        to a resume whose next node, after a new boot, removes the tree it built."""
         if not self.marks:
-            return
+            return ""
         t0 = time.monotonic()
         ended: list[tuple[Path, int]] = []
         try:
@@ -1275,14 +1276,16 @@ class BuildTrees:
                 flush_filesystem(self.build)
                 for m, _ in self.marks + ended:
                     m.unlink(missing_ok=True)
+                for tree in {m.parent for m, _ in self.marks + ended}:  # unmarked on the disk too, before a pass
+                    fsync_path(tree)
         except OSError as err:
-            log(f"=== could not flush and unmark {self.names()}: {err}; after a new boot they are built again\n")
-            return
+            return f"could not flush and unmark {self.names()}: {err}"
         finally:
             for _, fd in self.marks + ended:
                 os.close(fd)
             self.marks = []
         log(f"=== flushed {self.names()} to disk and unmarked in {time.monotonic() - t0:.1f} s\n")
+        return ""
 
 
 def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
@@ -1363,9 +1366,13 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
         trees.leave(log)
         return "fail", f"could not clear or mark its build trees: {err}"
     try:
-        return run_each(root, job, host, entries, log, env, blob_dirs, job_record, trees.fds())
+        status, reason = run_each(root, job, host, entries, log, env, blob_dirs, job_record, trees.fds())
     finally:
-        trees.leave(log)
+        why = trees.leave(log)
+    if why:
+        log(f"=== {why}\n")
+        status, reason = "fail", f"{reason}; {why}" if reason else why
+    return status, reason
 
 
 def run_each(root: Path, job: str, host: str, entries: list[Entry], log, env: dict, blob_dirs: dict[int, Path],
@@ -3469,14 +3476,14 @@ def cmd_run(a) -> int:
         tree is removed before any node's jobs start (BuildTrees), so no pass that built it stands."""
         if machine not in cut_seen:
             cut_seen[machine] = set()
-            for x in nodes.values():
-                d = node_dir(run_dir, x.host, x.job)
+            for d in {x.parent for x in run_dir.glob("*/*/log.txt")}:  # every node it started, selected now or not
+                host, job = d.parent.name, d.name
                 try:
                     rec = json.loads((d / "status.json").read_text())
                 except (OSError, ValueError):
-                    rec = {"status": "", "machine": machine} if (d / "log.txt").exists() else {"status": "pass"}
+                    rec = {"status": "", "machine": machine}
                 if rec.get("status") != "pass" and rec.get("machine") in (machine, None, ""):
-                    cut_seen[machine] |= set(presets_built([e.run for e in x.entries]))
+                    cut_seen[machine] |= set(presets_built([e.run for e in cfg.jobs.get(job, []) if host in e.hosts]))
         return cut_seen[machine]
 
     lock_hash = subprocess.run([str(ROOT / "tools/env"), "--lock-hash"], capture_output=True, text=True,

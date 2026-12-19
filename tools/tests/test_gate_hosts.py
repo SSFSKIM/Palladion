@@ -468,10 +468,18 @@ CUT_SECOND = """
     hosts = ["g"]
     needs = ["build"]
     run = 'cmake() {{ :; }}; cmake --build --preset rel --target x; test -e build/rel/CMakeCache.txt; if [ ! -e "$HOME/once" ]; then touch "$HOME/once"; echo second > "$HOME/boot_id"; kill -9 $PPID; exit 0; fi; ls -a build/rel > "$PALLADION_ARTIFACTS/seen.txt"'
+
+    [[job]]
+    name = "read"
+    hosts = ["g"]
+    needs = ["build"]
+    run = 'test -e build/rel/CMakeCache.txt'
 """
 
 
-def test_a_resume_does_not_credit_a_build_whose_tree_a_later_node_was_cut_off_in(world, tmp_path):
+@pytest.mark.parametrize("then", ["more", "read"])
+def test_a_resume_does_not_credit_a_build_whose_tree_a_later_node_was_cut_off_in(world, tmp_path, then):
+    """Whether the resume selects the node that was cut off (more) or not (read, which only reads)."""
     checkout, machines, _ = world
     write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
     write(checkout, "ci/jobs.d/k0.toml", CUT_SECOND.format())
@@ -481,9 +489,9 @@ def test_a_resume_does_not_credit_a_build_whose_tree_a_later_node_was_cut_off_in
     ns = nodes(s)
     assert (ns[("build", "g")]["status"], ns[("more", "g")]["status"]) == ("pass", "lost"), r.stdout + r.stderr
     shutil.copytree(rd, tmp_path / "resumed")
-    r, s, rd = run(world, tmp_path, "more", "--host", "g", extra=boot, run_dir="resumed")
+    r, s, rd = run(world, tmp_path, then, "--host", "g", extra=boot, run_dir="resumed")
     ns = nodes(s)
-    assert ns[("build", "g")]["reason"] != "resumed" and ns[("more", "g")]["status"] == "pass", r.stdout + r.stderr
+    assert ns[("build", "g")]["reason"] != "resumed" and ns[(then, "g")]["status"] == "pass", r.stdout + r.stderr
     assert "gate: build@g runs again: a node of the earlier attempt that builds into build/rel did not pass" in r.stdout
     assert "removed build/rel" in r.stdout and (machines / "main/builds").read_text() == "2\n"
     assert tree_marks(machines) == []
@@ -508,6 +516,7 @@ def test_build_trees_marks_only_what_a_node_builds_and_clears_any_tree_of_anothe
         (b / t / "obj").write_text("x")
     (b / "other/.gate-building.1.a").write_text("old\n")
     (b / "garbled/.gate-building.2.a").write_bytes(b"\0" * 9)  # a marker the power loss zeroed
+    (b / "garbled/.gate-building.2.b").write_bytes(b"\xff\xfe")  # and one that is not even text
     (b / "rel/.gate-marking.3.a").write_text("")  # a marker cut off before it was renamed into place
     (b / ".gate-dropping.gone.4").mkdir()  # a removal cut off
     (b / "ended/.gate-building.5.a").write_text("new\n")  # this boot's, its node killed
@@ -533,11 +542,15 @@ def test_build_trees_marks_only_what_a_node_builds_and_clears_any_tree_of_anothe
     assert not (b / "ended/.gate-building.5.a").exists()  # unheld: its writer ended before the flush
     assert (b / "held/.gate-building.6.a").exists()
     os.close(held)
+    failing = g.BuildTrees(root, ["cmake --build --preset rel"])
+    assert failing.enter() == []
+    monkeypatch.setattr(g, "flush_filesystem", lambda _: (_ for _ in ()).throw(OSError(5, "syncfs: I/O error")))
+    assert "could not flush and unmark build/rel" in failing.leave(logged.append)  # its node fails
+    assert len(list((b / "rel").glob(".gate-building.*"))) == 1 and len(logged) == 1  # kept: a new boot rebuilds
     monkeypatch.setenv("GITHUB_ACTIONS", "true")  # the hosted runner: nothing written, nothing flushed
     hosted = g.BuildTrees(root, ["cmake --build --preset rel"])
-    assert hosted.enter() == [] and not list((b / "rel").glob(".gate-building.*"))
-    hosted.leave(logged.append)
-    assert len(logged) == 1
+    assert hosted.enter() == [] and len(list((b / "rel").glob(".gate-building.*"))) == 1
+    assert hosted.leave(logged.append) == "" and len(logged) == 1
 
 
 def test_a_standby_may_be_named_and_its_runs_post_the_roles_status(world, monkeypatch, capsys):
