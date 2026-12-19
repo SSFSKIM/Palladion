@@ -609,6 +609,11 @@ The rulings are in `~/.local/share/palladion-archrev/tmp/crosslane-rulings-1217.
   - **The trade.** Recycling costs re-emitted overlay writes on a late retry (about +1.06 GB) against about 0.93 GB less scratch and 2.4× less frame charge. Neither default is locked in, and both are revisited once retries are counted.
   - **The test** uses a regional sizing writer as in `dca079bf6`, with nonzero `band_bytes`. An own-axis writer like the loop's S16 terminals never joins a run, so it would pass vacuously. Both classes, with frameCharge as the check: about 1.95 GB on Vulkan and 1.82 GB on Apple by default, and the joint figure with the tuning on.
   - The loop's S16 terminals declare their own cut axes, so they never join an L8 run.
+- **`graph::prepare` carries the waiting choice to its own stream calls (for the thirty-sixth, behind `N2`'s form 2; ruled by `C12`'s writer, 2026-12-19).** Form 2 gives `Device::record` and `Frame::stream` a per-call `OnRefusal { Wait, Yield }`, but `graph::prepare` calls `Frame::stream` itself (`instance.cpp`, the stream-region write), so the loop's choice never reaches that call.
+  - `graph::prepare` takes an `OnRefusal`, as an argument or an options field, defaulting to `Wait`, and passes it to every `Frame::stream` call it makes. Every other caller keeps the default.
+  - The test uses a trace-device refusal: under `Yield` the call answers without starting the frame's wait, and under `Wait` it waits as today.
+  - Only the graph side is `N3`'s. The loop's call sites are the loop author's (`cpp/render/loop`, routed there as R19): `Yield` everywhere, and `Wait` on the winner's kept-frame retry.
+  - It is built once form 2's API names are fixed on a branch. It is independent of the held `#455` companion edit (`20d439776`), which changes only that stream call's result (`.bytes`) and not `prepare`'s signature. The two touch the same line, so whichever lands second takes the other's form of it.
 
 ## Acceptance & Verification
 
