@@ -419,16 +419,16 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         out.reached |= _reached(ev, compiler)
         if ev.kind == "begin" and ev.play is plays:
             out.reached.add((id(played(root)), "begin"))
+        if watch is not None:  # the event is applied, and reached: its lists are known, a stop on them or not
+            edge = _edge(ev, compiler)
+            if edge is not None:
+                watch(edge, sl)
         if (alone := _part_alone(sl, root_node)) is not None:
             _stop_part_alone(out, alone, f"after the {ev.kind} of {_play_name(ev)}")
             return out
         step = _step(ev, sl, root_node, compiler, arm)
         if step is not None:
             out.steps.append(step)
-        if watch is not None:
-            edge = _edge(ev, compiler)
-            if edge is not None:
-                watch(edge, sl)
     for p in looped:  # the members Manim's loop never sets up: the Succession's finish does
         done = p._framed(fps)[1]
         for a in SL._all_animations(p.animations):
