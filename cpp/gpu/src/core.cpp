@@ -1658,6 +1658,12 @@ public:
         std::vector<StallObstacle> obstacles;
     };
     std::vector<WaitingFrame> waitingFrames() const;
+    // Growth order (needplan::behindGrowths) over the growths registered now (waiting_, by admission order): whether a
+    // request is held behind one, `self` the registered growth it is (null: any other request, on budget `on`). With
+    // `inherited`, the nodes refusing each growth it is held behind, directly or through older ones, are added to it as
+    // obstacles (the stall's). `counted`: a walk of the frame's path (Instruments::walkVisits, as forWaiting).
+    bool heldBehindGrowths(const BudgetImpl* on, const FrameImpl* self, std::vector<StallObstacle>* inherited,
+                           bool counted) const;
     bool inScope(const FrameImpl& f, const StallObstacle& o) const;
     uint64_t holdingIn(const StallObstacle& o) const;   // frames holding memory charged through it
     bool outsideThing(const StallObstacle& o) const;    // a maker, a pending free, idle memory or a readback hold there
@@ -2622,6 +2628,30 @@ void DeviceImpl::startWaiting(FrameImpl& f, const Refusal& r, bool deficit) {
     f.deficitWaiting_ = deficit;
 }
 
+bool DeviceImpl::heldBehindGrowths(const BudgetImpl* on, const FrameImpl* self,
+                                   std::vector<StallObstacle>* inherited, bool counted) const {
+    if (waiting_.empty()) return false;  // the frame's path with no growth registered: no walk, no counter touched
+    if (counted) inst.walkVisits.fetch_add(waiting_.size(), std::memory_order_relaxed);
+    std::vector<const FrameImpl*> gs;
+    gs.reserve(waiting_.size());
+    size_t me = needplan::kNotAGrowth;
+    for (const auto& [seq, g] : waiting_) {
+        if (g == self) me = gs.size();
+        gs.push_back(g);
+    }
+    const BudgetImpl* const req = self ? self->budget_ : on;
+    auto older = [&](size_t i, size_t j) { return gs[i]->seq_ < gs[j]->seq_; };
+    auto meets = [&](size_t i, size_t j) {
+        return gs[i]->budget_->sharesChain(j == needplan::kNotAGrowth ? req : gs[j]->budget_);
+    };
+    if (!inherited) return needplan::behindGrowths(gs.size(), me, older, meets, needplan::NoInherit{});
+    return needplan::behindGrowths(gs.size(), me, older, meets, [&](size_t i) {
+        for (const BudgetImpl* b = gs[i]->budget_; b; b = b->parent())
+            if (b->usedLocked() + gs[i]->waitBytes > b->limit())
+                inherited->push_back({StallObstacle::Kind::Node, b});
+    });
+}
+
 std::vector<DeviceImpl::WaitingFrame> DeviceImpl::waitingFrames() const {
     using K = StallObstacle::Kind;
     std::vector<WaitingFrame> out;
@@ -2637,14 +2667,9 @@ std::vector<DeviceImpl::WaitingFrame> DeviceImpl::waitingFrames() const {
         if (f->waiting) {  // a registered growth
             w.growth = true;
             nodes(f->waitBytes);
-            // Refused nowhere now and not served by this pass's serveGrowths: behind an older growth on its chain
-            // (growths first, none overtakes an older one it shares a chain with), whose obstacles are its own.
-            if (w.obstacles.empty())
-                for (const auto& [gs, g] : waiting_) {
-                    if (g->seq_ >= f->seq_ || !g->budget_->sharesChain(f->budget_)) continue;
-                    for (const BudgetImpl* b = g->budget_; b; b = b->parent())
-                        if (b->usedLocked() + g->waitBytes > b->limit()) w.obstacles.push_back({K::Node, b});
-                }
+            // Served only after the older growths on chains meeting its own (growths first), whether or not its own
+            // nodes refuse it: stuck while any of them is, so their refusing nodes are its obstacles too.
+            heldBehindGrowths(nullptr, f, &w.obstacles, false);
         } else if (f->deficitWaiting_) {  // its caller's grow answers it: stuck only where that grow would not fit now
             w.growth = true;
             nodes(f->waitNeed_);
@@ -2655,6 +2680,9 @@ std::vector<DeviceImpl::WaitingFrame> DeviceImpl::waitingFrames() const {
             const bool woken = wakesOf(r.token, r.budget, r.bytes, seq, r.frameGen);
             if (!f->told_ && woken) continue;
             nodes(f->waitNeed_);
+            // Its credit is re-judged now, growth order included: a registered growth on a chain meeting its own holds
+            // it back (Growth), and it is stuck while any growth it is held behind is.
+            if (f->waitNeed_ && !woken) heldBehindGrowths(f->budget_, nullptr, &w.obstacles, false);
             // The pool's bound and the device are judged by the refusal's own ticket (their decision is not re-run
             // here): an obstacle while it does not wake.
             if (!woken && r.token.obstacle == needplan::Obstacle::Device) w.obstacles.push_back({K::Device, nullptr});
@@ -3083,8 +3111,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                 return true;
             };
             if (extra) {
-                bool waits = false;
-                dev_->forWaiting([&](FrameImpl* w) { waits |= w->budget_->sharesChain(budget_); });
+                const bool waits = dev_->heldBehindGrowths(budget_, nullptr, nullptr, true);
                 Block* anew = nullptr;
                 if (!waits && !budget_->fits(extra) && loanRule(anew)) return anew;
                 if (waits || !budget_->fits(extra)) {
@@ -3364,8 +3391,8 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
         roomChanged();  // refused: its Frame ticket's retry answers
         return Grow::Refused;
     }
-    bool olderWaits = false;
-    dev_->forWaiting([&](FrameImpl* w) { olderWaits |= w->budget_->sharesChain(budget_); });
+    // A new grow registers behind any registered growth on a chain meeting its own (growths first).
+    const bool olderWaits = dev_->heldBehindGrowths(budget_, nullptr, nullptr, true);
     if (!olderWaits && budget_->fits(size)) {
         budget_->charge(size);
         reserve(size);
@@ -3488,12 +3515,12 @@ void FrameImpl::release() {
 }
 
 void DeviceImpl::serveGrowths(Deferred& d) {
-    // Oldest frame first: a waiting growth that fits is granted; one that does not blocks the younger ones on its
-    // chain, which may not overtake it.
+    // Oldest frame first: a waiting growth that fits is granted; one that does not blocks the younger ones on a chain
+    // meeting its own, which may not overtake it (growth order: served and refused growths have left waiting_, so an
+    // older growth still registered there is one this pass did not serve).
     if (waiting_.empty()) return;
     std::vector<FrameImpl*> waiters;  // in admission order; a grant takes one off the list below
     forWaiting([&](FrameImpl* w) { waiters.push_back(w); });
-    std::vector<BudgetImpl*> blocked;
     for (FrameImpl* f : waiters) {
         // A growth for a graph is served at the figure its dry run gives under this hold: the frame's own placements
         // may have moved since it began to wait (a recording done returns its slots). None short: granted, nothing
@@ -3517,12 +3544,7 @@ void DeviceImpl::serveGrowths(Deferred& d) {
             f->waitDone = nullptr;
             continue;
         }
-        bool behind = false;
-        for (BudgetImpl* b : blocked) behind |= b->sharesChain(f->budget_);
-        if (behind || !f->budget_->fits(f->waitBytes)) {
-            blocked.push_back(f->budget_);
-            continue;
-        }
+        if (heldBehindGrowths(nullptr, f, nullptr, false) || !f->budget_->fits(f->waitBytes)) continue;
         f->budget_->charge(f->waitBytes);
         f->reserve(f->waitBytes);
         f->setWaiting(false);
@@ -4130,8 +4152,7 @@ Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
     // bound) is charged the rest now, or not held when the budget has no room for it, or a growth waits on its chain.
     if (a.charge < a.alloc.bytes) {
         const uint64_t rest = a.alloc.bytes - a.charge;
-        bool waits = false;
-        dev->forWaiting([&](FrameImpl* w) { waits |= w->budget_->sharesChain(frame->budget_); });
+        const bool waits = dev->heldBehindGrowths(frame->budget_, nullptr, nullptr, true);
         // Not waited for: the bytes are readable only inside this hook (readbackLocked), so the caller copies or
         // consumes them there, or ends the frame (gpu.h, Refusal::Action::ReadsInHook). No ticket.
         if (waits || !frame->budget_->fits(rest)) {
@@ -5685,8 +5706,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     for (const auto& sf : r.surfaces)
         if (std::static_pointer_cast<SurfaceImpl>(sf)->state_ != SurfaceState::Free)
             return wait(needplan::Obstacle::Surface, false);
-    bool growthWaits = false;
-    forWaiting([&](FrameImpl* w) { growthWaits |= w->budget_->sharesChain(b); });
+    const bool growthWaits = heldBehindGrowths(b, nullptr, nullptr, true);
     if (growthWaits) return wait(needplan::Obstacle::Growth, false);
     if (!b->fits(total)) return wait(needplan::Obstacle::Budget, false);
     const needplan::Plan pl = decideRoom(root, c.parts, !r.noLoan);

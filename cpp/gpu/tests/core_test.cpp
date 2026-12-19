@@ -6898,6 +6898,41 @@ TEST(Room, AMixedStallAnswersAHolderEndsAndKeepsTheGrowthRegistered) {
     A.frame->release();
 }
 
+// A placement held back by growth order inherits the obstacles of the growth it waits behind (the medium read of
+// c33a3227d, finding 1; needplan::behindGrowths). A and B each hold 1 MiB of a 2.5 MiB child, the root with room to
+// spare. A's 1 MiB grow waits (the child refuses it). B's 512 KiB stream region needs 512 KiB of extra credit, which
+// the child could give, but A's growth is registered on its chain: refused with Growth. B is stuck while A is, so the
+// stall is reported, mixed (A on a growth, B on a placement): AHolderEnds to B, and B's end serves A's growth. Had B
+// taken no obstacle of A's, the closure would drop it, and A with it: neither told, both waiting for ever.
+TEST(Room, APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget* c = f.d().frameBudget().child("c", 2 * MiB + 512 * KiB);
+    ASSERT_TRUE(c);
+    Reservation one;
+    one.scratch = 1 * MiB;
+    Admission A = f.d().admit(*c, one), B = f.d().admit(*c, one);
+    ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+    std::atomic<int> done{0}, granted{0};
+    ASSERT_EQ(A.frame->grow(kWholeFrame, 1 * MiB,
+                            [&](bool g, const std::string&) {
+                                ++done;
+                                granted += g;
+                            }),
+              Grow::Waiting);
+    const Frame::StreamAnswer b = B.frame->stream(1, 512 * KiB);
+    ASSERT_TRUE(b.bytes.empty());
+    EXPECT_EQ(b.refused.action(), Refusal::Action::AHolderEnds)
+        << "the stall of a placement held behind a growth was not reported (obstacle "
+        << int(b.refused.waits() ? b.refused.obstacle() : RoomObstacle::None) << ")";
+    EXPECT_EQ(done.load(), 0) << "the growth was refused (or granted) in a stall not all on growths";
+    B.frame->release();
+    EXPECT_EQ(done.load(), 1);
+    EXPECT_EQ(granted.load(), 1) << "B's end did not serve A's growth";
+    A.frame->release();
+}
+
 // The growth circle: A and B each hold 1 MiB of a 2 MiB child budget and each answered a frame-local deficit (a stream
 // region larger than its reservation). Nothing is refused while only deficits wait. B's grow registers and closes the
 // circle: the youngest registered growth (B's) is refused (done(false): end this frame), and B stops waiting. A's grow
