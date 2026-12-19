@@ -17,6 +17,7 @@
 #include "closedform_render.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "plane_proxy.h"
 #include "pressure_graph.h"
 #include "forecast.h"
 #include "cold.h"
@@ -292,6 +293,34 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
   }
 }
 
+// A private implementation identity: never publish a changed picture
+// under the ordinary view key. Only replace the quad in the CPU upload.
+void register_plane_trial(Registry& r) {
+  Registry base = r;
+  register_view3d(base);
+  for (const auto& item : base.implementations()) {
+    if (item->kind != "engine.view3d") continue;
+    auto copy = *item;
+    copy.id += ".plane";
+    copy.exec.cpu = [prepare = item->exec.cpu](const CpuContext& c) {
+      prepare(c);
+      const auto& frame = regions::FrameContext::from(c.frame);
+      const auto& p = frame.producers.view->view3d;
+      auto glyphs = plane_trial::plane_boxes(p, frame.width(), frame.height());
+      // Slot 2 is the stock glyph stream; check the whole source before
+      // replacing it so a layout change cannot corrupt a different slot.
+      const auto bytes = p.glyphs.size() * sizeof(CardGlyph);
+      if (!glyphs || c.stream.size() <= 2 || c.stream[2].size() != bytes ||
+          std::memcmp(c.stream[2].data(), p.glyphs.data(), bytes) != 0)
+        throw std::logic_error("unexpected affine card trial input");
+      std::memcpy(c.stream[2].data(), glyphs->data(), bytes);
+    };
+    std::string error;
+    ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
+    for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
+  }
+}
+
 enum class Fold { Whole, Swept };
 enum class Arithmetic { Pinned, Default };
 
@@ -390,6 +419,7 @@ struct Cycle {
   bool early_test = false, requested = false;
   bool capture_large = false;
   U group_limit = 0;
+  bool plane_proxy = false;
 };
 
 A node_capacity(const Work& w) {
@@ -740,6 +770,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
+  } else if (cycle.plane_proxy) {
+    ASSERT_NO_FATAL_FAILURE(register_plane_trial(r));
   } else {
     register_view3d(r, storage, counts);
   }
@@ -793,7 +825,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
-  const auto impl = view_implementation(d.deviceClass(), counts);
+  std::string impl = view_implementation(d.deviceClass(), counts);
+  if (cycle.plane_proxy) impl += ".plane";
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
@@ -940,9 +973,38 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   }
 }
 
+void check_card_support(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  TestStore cache(d);
+  ShapeCache shapes;
+  const auto desc = plane_trial::squares(width, height);
+  ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+  for (bool proxy : {false, true}) {
+    Result result;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, {}, cache, shapes, {}, result, Fold::Whole,
+                                      Arithmetic::Pinned, false, false, {.plane_proxy = proxy}));
+    if (trace) continue;
+    constexpr U codes[] = {0, 69, 69, 96, 69};
+    constexpr bool picked[] = {false, true, false, true, false};
+    for (U i = 0; i < count; ++i) {
+      int k = -1;
+      if (i / width == height / 2) {
+        const int x = int(i % width) - int(width / 2) + 8;
+        if (x >= 0 && x <= 16 && x % 4 == 0) k = x / 4;
+      }
+      const U code = k < 0 ? 0 : proxy ? 96 : codes[k];
+      const U id = k >= 0 && (proxy || picked[k]) ? 42u + U(k) : 0u;
+      if (result.entity[i] != id || result.rgba8[4*i] != code || result.rgba8[4*i+1] != code ||
+          result.rgba8[4*i+2] != code || result.rgba8[4*i+3] != 255)
+        FAIL() << "plane=" << proxy << " pixel=" << i << " code=" << U(result.rgba8[4*i])
+               << " expected=" << code << " ID=" << result.entity[i] << " expected=" << id;
+    }
+  }
+}
+
 // The producer still renders all eight 3D views. Change only how their
 // pixels are combined, and compare before the output transform as well.
 void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  ASSERT_NO_FATAL_FAILURE(check_card_support(d, trace));
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   const auto bytes = snapshot(workload, Shot::Movers);
