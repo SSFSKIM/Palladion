@@ -624,7 +624,14 @@ class AnimationBuilder(Animation):
         super().emit(compiler, interval)
 
     # -- the changes (AD7) -------------------------------------------------------------------
+    def _local_translation(self, node) -> bool:
+        return id(node) in self._local_placements
+
     def changes(self) -> list[Change]:
+        # Intent survives lowering: a scale or turn about the subject's own
+        # box is local. A shift, endpoint edit or fixed pivot in the same
+        # chain makes the resulting translation a position in its own right.
+        self._local_placements = set()
         ordered = self.__dict__.get("_order", [])
         count = len(ordered)
         out: list[Change] = []
@@ -638,6 +645,8 @@ class AnimationBuilder(Animation):
                                           "without a lag_ratio, or stagger animations of its own members")
             index = next((i for i, m in enumerate(ordered) if m is h), 0)
             out.extend(v._changes(self, index, count))
+            if v._ops and not v.__dict__.get("_fixed_pivot") and all(op[0] == "affine" for op in v._ops):
+                self._local_placements.add(id(h.node))
             if v._paint:
                 painted.append((v, index))
         # A handle's paint drawn by other nodes (an equation declared at the hand-over draws
@@ -1289,10 +1298,12 @@ class _View:
         they stand at the move's start (`lowering._item_move`)."""
         return v
 
-    def _affine_in(self, func, L, about):
+    def _affine_in(self, func, L, about, *, local_pivot=False):
         """An edit about a point stays in the scene's coordinates, as a move does: the
         chain's box reads are the scene's, and the lowering takes the composed map into a
         member's own frame as it stands at the start (`lowering._member_changes`)."""
+        if not local_pivot:
+            self._fixed_pivot = True
         return func, L, about
 
     def _shift_own(self, v) -> None:
@@ -1382,11 +1393,12 @@ class _View:
             raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} sizes it by a length read at "
                                       "the start after a turn in the same chain: write the turn as an animation of "
                                       "its own after this one")
-        if about_point is None:
+        local_pivot = about_point is None
+        if local_pivot:
             about_point = self.get_critical_point(C.ORIGIN if about_edge is None else about_edge)
         about = as_point(about_point, "about_point")
         for m in self._carriers():
-            m._affine_own(*m._affine_in(lambda points: points, L, about))
+            m._affine_own(*m._affine_in(lambda points: points, L, about, local_pivot=local_pivot))
         return self
 
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None):

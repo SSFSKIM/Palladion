@@ -2,10 +2,10 @@
 
 import pytest
 
-from palladion import (UP, Create, Dot, FadeIn, GrowFromCenter, Indicate, Rotate, ScaleInPlace, VGroup,
+from palladion import (UP, Create, Dot, FadeIn, FadeOut, GrowFromCenter, Indicate, Rotate, ScaleInPlace, VGroup,
                        ValueTracker, Wiggle)
 from palladion.rate import linear
-from palladion.timeline import AnimationGroup, LaggedStart, Parallel, Scene, Sequential, Wait
+from palladion.timeline import AnimationGroup, LaggedStart, Parallel, Scene, Sequential, Succession, Wait
 
 from .golden import Evaluated
 
@@ -16,6 +16,10 @@ EFFECTS = {
     "grow": GrowFromCenter,
     "scale": lambda dot: ScaleInPlace(dot, 2),
     "rotate": Rotate,
+    "identity": lambda d: d.animate.scale(1),
+    "builder scale": lambda d: d.animate.scale(2),
+    "builder turn": lambda d: d.animate.rotate(1),
+    "builder chain": lambda d: AnimationGroup(d.animate.scale(2).rotate(1).set_fill(opacity=0.4)),
     "wiggle": lambda dot: Wiggle(dot, run_time=1),
     "shifted fade": lambda dot: FadeIn(dot, shift=(0, 1, 0), rate_func=linear),
     "unsuspended shifted fade": lambda dot: FadeIn(dot, shift=(0, 1, 0), rate_func=linear,
@@ -25,16 +29,19 @@ EFFECTS = {
 }
 
 
-@pytest.mark.parametrize("effect", EFFECTS)
-def test_an_entrance_or_accent_follows_through_the_whole_play(effect, pld_ir, tmp_path):
+def moving_dot(effect):
     t = ValueTracker(0)
     dot = Dot(key="dot")
     dot.node.translation = (t.value, 0.0, 0.0)
     s = Scene(fps=30, frame_clock="exact")
     s.add(dot)
-    anim = EFFECTS[effect](dot)
-    s.timeline = Sequential(Parallel(anim, t.animate(rate_func=linear).set_value(2)), Wait(0.1))
-    ev = Evaluated(pld_ir, s, tmp_path)
+    s.timeline = Sequential(Parallel(effect(dot), t.animate(rate_func=linear).set_value(2)), Wait(0.1))
+    return s
+
+
+@pytest.mark.parametrize("effect", EFFECTS)
+def test_an_entrance_or_accent_follows_through_the_whole_play(effect, pld_ir, tmp_path):
+    ev = Evaluated(pld_ir, moving_dot(EFFECTS[effect]), tmp_path)
     for k in range(31):
         y = k / 30 - 1 if effect.endswith("shifted fade") else 0
         assert ev.prop("dot", "translation", k) == pytest.approx([2 * k / 30, y, 0]), k
@@ -72,3 +79,86 @@ def test_an_accent_travels_with_a_live_anchor_after_an_earlier_move(pld_ir, tmp_
     ev = Evaluated(pld_ir, s, tmp_path)
     for k in (30, 31, 45, 59, 60):
         assert ev.prop("follower", "translation", k)[0] == pytest.approx(1 + (k - 30) / 15)
+
+
+@pytest.mark.parametrize("effect", [
+    lambda d: Parallel(FadeIn(d, suspend_mobject_updating=True), Indicate(d)),
+    lambda d: Parallel(ScaleInPlace(d, 1), AnimationGroup(Wait(1), group=d, suspend_mobject_updating=True)),
+    lambda d: AnimationGroup(FadeIn(d, suspend_mobject_updating=True), d.animate.scale(2)),
+], ids=["held sibling", "held group beside writer", "held member beside builder"])
+def test_an_explicit_hold_supplies_the_base_for_a_local_effect(effect, pld_ir, tmp_path):
+    ev = Evaluated(pld_ir, moving_dot(effect), tmp_path)
+    for k in (1, 15, 29, 30):
+        assert ev.prop("dot", "translation", k)[0] == (0 if k < 30 else 2)
+
+
+def test_a_hold_and_an_offset_with_partly_overlapping_windows_are_named():
+    s = moving_dot(lambda d: Parallel(FadeIn(d, run_time=0.5, suspend_mobject_updating=True), Indicate(d)))
+    with pytest.raises(NotImplementedError, match="translation.*FadeIn.*Sequential"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("effect, start, end", [
+    (lambda d: FadeOut(d, target_position=(4, 0, 0), rate_func=linear), 0, 4),
+    (lambda d: FadeIn(d, target_position=(4, 0, 0), rate_func=linear), 4, 0),
+    (lambda d: d.animate(rate_func=linear).scale(2).shift((5, 0, 0)), 0, 5),
+    (lambda d: d.animate(rate_func=linear).scale(2, about_point=(3, 0, 0)), 0, -3),
+], ids=["fade to", "fade from", "chain with shift", "fixed pivot"])
+def test_a_fixed_target_or_move_overrides_rather_than_adding_to_the_follower(effect, start, end, pld_ir, tmp_path):
+    ev = Evaluated(pld_ir, moving_dot(effect), tmp_path)
+    for k in (0, 15, 29):
+        assert ev.prop("dot", "translation", k)[0] == pytest.approx(start + (end - start) * k / 30)
+    assert ev.prop("dot", "translation", 30)[0] == 2
+
+
+@pytest.mark.parametrize("pivot", ["scale_about_point", "rotate_about_point"])
+def test_an_explicit_wiggle_pivot_does_not_travel(pivot, pld_ir, tmp_path):
+    ev = Evaluated(pld_ir, moving_dot(lambda d: Wiggle(d, run_time=1, **{pivot: (0, 0, 0)})), tmp_path)
+    for k in (1, 14, 29):
+        assert ev.prop("dot", "translation", k) == pytest.approx([0, 0, 0])
+
+
+@pytest.mark.parametrize("combine", [
+    Parallel, AnimationGroup, lambda *a: AnimationGroup(*a, suspend_mobject_updating=False),
+    lambda *a: AnimationGroup(AnimationGroup(a[0]), a[1]),
+], ids=["parallel", "group", "unsuspended group", "nested"])
+def test_a_default_fade_cannot_activate_an_unsuspended_position_writer(combine, pld_ir, tmp_path):
+    def effect(d):
+        return combine(d.animate(suspend_mobject_updating=False, rate_func=linear).shift((5, 0, 0)), FadeIn(d))
+
+    ev = Evaluated(pld_ir, moving_dot(effect), tmp_path)
+    for k in (1, 15, 29, 30):
+        assert ev.prop("dot", "translation", k)[0] == pytest.approx(k / 15)
+
+
+def test_a_group_hold_crossing_succession_requires_the_member_windows():
+    with pytest.raises(NotImplementedError, match="Succession.*suspend_mobject_updating.*member"):
+        moving_dot(lambda d: AnimationGroup(AnimationGroup(Succession(Wait(0.5), FadeIn(d, run_time=0.5))),
+                                            suspend_mobject_updating=True)).to_wire()
+
+
+@pytest.mark.parametrize("combine", [Parallel, AnimationGroup])
+def test_only_a_real_hold_activates_the_unsuspended_writer(combine, pld_ir, tmp_path):
+    def effect(d):
+        return combine(d.animate(suspend_mobject_updating=False, rate_func=linear).shift((5, 0, 0)),
+                       FadeIn(d, suspend_mobject_updating=True))
+
+    ev = Evaluated(pld_ir, moving_dot(effect), tmp_path)
+    assert ev.prop("dot", "translation", 15)[0] == pytest.approx(2.5)
+    assert ev.prop("dot", "translation", 30)[0] == 2
+
+
+def test_a_disjoint_sibling_hold_still_freezes_after_the_local_effect(pld_ir, tmp_path):
+    def effect(d):
+        return Parallel(Indicate(d, run_time=0.5),
+                        Sequential(Wait(0.5), FadeIn(d, run_time=0.5, suspend_mobject_updating=True)))
+
+    ev = Evaluated(pld_ir, moving_dot(effect), tmp_path)
+    assert ev.prop("dot", "translation", 9)[0] == pytest.approx(0.6)
+    assert ev.prop("dot", "translation", 24)[0] == 1
+    assert ev.prop("dot", "translation", 30)[0] == 2
+
+
+def test_a_group_cannot_choose_one_base_for_local_and_absolute_writers():
+    with pytest.raises(NotImplementedError, match="translation.*Sequential"):
+        moving_dot(lambda d: AnimationGroup(Indicate(d), d.animate.shift((5, 0, 0)))).to_wire()

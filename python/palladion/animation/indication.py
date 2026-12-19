@@ -316,12 +316,11 @@ class Wiggle(ManimAnimation):
     1080p (`read-census/toys4/toys4.jsonl`, the Wiggle runs). A single shape, and points
     given, are Manim's exactly."""
 
-    _translation_offset = True
-
     def __init__(self, mobject, scale_value: float = 1.1, rotation_angle: float = 0.01 * C.TAU, n_wiggles: int = 6,
                  scale_about_point=None, rotate_about_point=None, run_time=2, **kwargs):
         super().__init__(mobject, run_time=run_time, **kwargs)
         self.scale_value, self.rotation_angle, self.n_wiggles = scale_value, rotation_angle, n_wiggles
+        self._translation_offset = scale_about_point is None and rotate_about_point is None
         self.scale_about_point = None if scale_about_point is None else as_point(scale_about_point, "scale_about_point")
         self.rotate_about_point = None if rotate_about_point is None else as_point(rotate_about_point,
                                                                                    "rotate_about_point")

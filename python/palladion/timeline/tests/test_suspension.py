@@ -314,7 +314,7 @@ def test_a_member_that_does_not_suspend_writes_where_its_group_suspends_its_node
     a, b = _followed_trim()
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = TL.AnimationGroup(SteadyTrim(a), Fade(b))  # the group suspends a over the member's window
+    s.timeline = TL.AnimationGroup(SteadyTrim(a), Fade(b), suspend_mobject_updating=True)
     model = Model(s.to_wire())
     clips = model.clips(Played(s).order.index(a.node), P.TrimEnd)
     assert [(c.kind, c.release) for c in clips if c.kind == "tween"] == [("tween", True)]  # its clip, released
@@ -367,7 +367,7 @@ def test_the_effective_suspension_is_asked_once_per_write_and_twice_is_fine() ->
     assert _tween_releases(s, a, P.TrimEnd) == [True] and _tween_releases(s, a, P.TrimStart) == [True]
 
 
-def test_a_suspender_pinned_elsewhere_may_still_overlap_and_is_refused() -> None:
+def test_a_suspender_pinned_elsewhere_may_still_overlap_without_a_solve(windows_route) -> None:
     """A pin need not keep the two apart (the solve places it): only the tree's order proves
     them disjoint, and the clip is refused rather than guessed."""
     a, b = _followed_trim()
@@ -379,7 +379,7 @@ def test_a_suspender_pinned_elsewhere_may_still_overlap_and_is_refused() -> None
 
 
 @pytest.mark.parametrize("timeline", [
-    lambda a, b: TL.LaggedStart(SteadyTrim(a), Fade(b)),  # the group suspends a after the member's clip
+    lambda a, b: TL.LaggedStart(SteadyTrim(a), Fade(b), suspend_mobject_updating=True),
     lambda a, b: TL.Parallel(SteadyTrim(a), Fade(a, run_time=2))],  # the sibling outlasts it
     ids=["lagged member", "longer sibling"])
 def test_a_clip_on_a_followed_property_inside_a_longer_suspension_is_refused(timeline) -> None:
@@ -391,13 +391,20 @@ def test_a_clip_on_a_followed_property_inside_a_longer_suspension_is_refused(tim
         s.to_wire()
 
 
+@pytest.mark.parametrize("pinned", [False, True])
+def test_a_sibling_hold_covers_a_writer_over_the_same_solved_frames(needs_solver, pinned) -> None:
+    a, b = _followed_trim()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Parallel(SteadyTrim(a), Fade(a).at(0) if pinned else Fade(a))
+    assert _tween_releases(s, a, P.TrimEnd) == [True]
+
+
 @pytest.mark.parametrize("timeline", [
-    lambda a, b: TL.Parallel(SteadyTrim(a), Fade(a)),  # a sibling: not a suspension proved to span it
-    lambda a, b: TL.Parallel(SteadyTrim(a, run_time=2), Fade(a)),  # the writer outlasts the suspender
-    lambda a, b: TL.Parallel(SteadyTrim(a), Fade(a).at(0)),  # one instant, named two ways
+    lambda a, b: TL.Parallel(SteadyTrim(a, run_time=2), Fade(a)),
     lambda a, b: TL.Parallel(SteadyTrim(a), TL.Succession(Fade(a, run_time=2), run_time=0.5))],
-    ids=["sibling", "writer outlasts", "pinned at its start", "retimed succession"])
-def test_a_non_suspending_writer_beside_a_suspender_it_may_overlap_is_refused(timeline) -> None:
+    ids=["writer outlasts", "retimed succession"])
+def test_a_non_suspending_writer_beside_a_shorter_suspension_is_refused(timeline) -> None:
     a, b = _followed_trim()
     s = TL.Scene(fps=30)
     s.add(a, b)
