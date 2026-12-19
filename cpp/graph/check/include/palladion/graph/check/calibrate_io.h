@@ -188,7 +188,8 @@ CostCalibration as_comparison(CostCalibration c);
 /// artifact's run id and class. Refused by name (CostCalibration::refused, Provisional, its refusal and lines saying
 /// so) where the artifact is refused (its rule and what was found), where no spec is recorded under `name`, where it is recorded more than once, where the recorded one differs from
 /// `rebuilt`, or where a point marked eligible contradicts its facts (as the reader refuses it: the artifact may have
-/// been changed after it was read). The unnamed form takes the verdict's selection, or, without a verdict, the only spec.
+/// been changed after it was read). The unnamed form takes the verdict's selection for an explicit candidate list;
+/// otherwise the artifact must name just one spec.
 CostCalibration refit_calibration(const CalibrationArtifact& a, const std::string& name, const CalibrationSpec& rebuilt);
 CostCalibration refit_calibration(const CalibrationArtifact& a, const CalibrationSpec& rebuilt);
 

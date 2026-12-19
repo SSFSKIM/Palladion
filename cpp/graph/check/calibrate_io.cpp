@@ -275,15 +275,19 @@ CostCalibration refused_refit(const std::string& run_id, std::size_t points, con
 // A singleton has no candidates field on the wire: omitting it must preserve the selection.
 std::string candidate_error(std::span<const NamedSpec> specs, const std::vector<std::string>& candidates) {
   if (candidates.empty()) return "no candidate fit";
+  if (candidates.size() == 1) {
+    // Legacy publish= may be empty. Only the new list field requires nonempty names.
+    if (candidates.front() != specs.front().name)
+      return "single candidate fit " + candidates.front() + " must be the first spec";
+    return "";
+  }
   for (auto it = candidates.begin(); it != candidates.end(); ++it) {
     if (it->empty()) return "empty candidate fit name";
     if (std::find(candidates.begin(), it, *it) != it) return "duplicate candidate fit " + *it;
     const auto count = std::ranges::count(specs, *it, &NamedSpec::name);
     if (!count) return "no recorded spec for candidate fit " + *it;
-    if (count > 1 && candidates.size() > 1) return "ambiguous candidate fit " + *it;
+    if (count > 1) return "ambiguous candidate fit " + *it;
   }
-  if (candidates.size() == 1 && candidates.front() != specs.front().name)
-    return "single candidate fit " + candidates.front() + " must be the first spec";
   return "";
 }
 
@@ -1012,7 +1016,7 @@ CostCalibration refit_calibration(const CalibrationArtifact& a, const std::strin
   else if (a.refused)
     why = "the run was refused by the GPU-quiet guard " + a.refused->when + " it measured: " + a.refused->rule + ": " +
           a.refused->found;
-  else if (a.version == 3 && !a.sweep_verdict_digest.empty() &&
+  else if (a.version == 3 && a.candidates.size() > 1 && !a.sweep_verdict_digest.empty() &&
            std::ranges::find(a.candidates, a.row_name) == a.candidates.end())
     why = "the verdict names a fit outside the candidate set: " + a.row_name;
   else if (!recorded) why = "no spec named " + name + " is recorded";
@@ -1034,7 +1038,8 @@ CostCalibration refit_calibration(const CalibrationArtifact& a, const std::strin
 }
 
 CostCalibration refit_calibration(const CalibrationArtifact& a, const CalibrationSpec& rebuilt) {
-  if (a.version == 3 && !a.sweep_verdict_digest.empty()) return refit_calibration(a, a.row_name, rebuilt);
+  if (a.version == 3 && a.candidates.size() > 1 && !a.sweep_verdict_digest.empty())
+    return refit_calibration(a, a.row_name, rebuilt);
   if (a.specs.size() != 1)
     return refused_refit(rebuilt.run_id, a.points.size(),
                          "the artifact records " + std::to_string(a.specs.size()) + " specs; name the one to refit");

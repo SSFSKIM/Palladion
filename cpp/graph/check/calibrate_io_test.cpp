@@ -287,6 +287,33 @@ TEST(CalibrateIo, SingleCandidateKeepsTheRecordedV3Seal) {
   }
 }
 
+// In v3 an empty name is still a name: publish=, name= and fit= all have the same empty value.
+TEST(CalibrateIo, EmptySingletonNameStillRoundTripsInV3) {
+  const std::vector<NamedSpec> specs{{"", calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile).front().spec}};
+  const auto points = filter_sweep();
+  const auto seal = format_calibration_artifact(specs, points);
+  ASSERT_NE(seal.find(" publish=\nspec name= hash="), std::string::npos);
+  std::string error;
+  EXPECT_TRUE(parse_calibration_artifact(seal, &error)) << error;
+  const auto fit = calibrate_cost(points, specs.front().spec);
+  ASSERT_EQ(fit.provenance, Cost::Provenance::Calibrated);
+  const TempFile file;
+  CalibrationArtifactWriter w;
+  ASSERT_TRUE(w.open(file.path, specs, &error)) << error;
+  for (const auto& p : points) ASSERT_TRUE(w.add(p));
+  ASSERT_TRUE(w.close());
+  EXPECT_EQ(contents(file), seal);
+  ASSERT_TRUE(w.verdict("", fit.envelope, "", "", &error)) << error;
+  EXPECT_NE(contents(file).find(" fit= row="), std::string::npos);
+  ASSERT_TRUE(clear_calibration_guard(file.path, false, &error)) << error;
+  const auto a = read_calibration_artifact(file.path, &error);
+  ASSERT_TRUE(a) << error;
+  EXPECT_EQ(a->candidates, (std::vector<std::string>{""}));
+  EXPECT_EQ(a->row_name, "");
+  EXPECT_EQ(a->status.state, CalibrationState::Calibrated);
+  EXPECT_EQ(refit_calibration(*a, specs.front().spec).provenance, Cost::Provenance::Calibrated);
+}
+
 TEST(CalibrateIo, NonFrontCandidateOwnsTheVerdictDigestAndBothClearances) {
   const TempFile file;
   auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
@@ -340,7 +367,11 @@ TEST(CalibrateIo, NonFrontCandidateOwnsTheVerdictDigestAndBothClearances) {
   };
   const std::string field = "fit=second%2C%20fit";
   auto forged = verdicts;
-  reject(forged.replace(forged.find(field), field.size(), "fit=other"), "other");
+  // Keep the verdicts in agreement: only membership in the sealed list rules this spec out.
+  ASSERT_NE(forged.find(field), forged.rfind(field));
+  forged.replace(forged.rfind(field), field.size(), "fit=other");
+  forged.replace(forged.find(field), field.size(), "fit=other");
+  reject(forged, "verdict does not name a unique publishable fit: other");
   forged = verdicts;
   reject(forged.replace(forged.rfind(field), field.size(), "fit=first"), "another fit");
   reject(verdicts + verdicts.substr(seal.size()), "second verdict");
@@ -381,7 +412,12 @@ TEST(CalibrateIo, InvalidCandidateSetsDoNotTruncateTheArtifact) {
   EXPECT_NE(error.find("absent"), std::string::npos) << error;
   EXPECT_FALSE(w.open(file.path, specs, {specs.front().name, specs.front().name}, &error));
   EXPECT_FALSE(w.open(file.path, specs, {}, &error));
+  EXPECT_NE(error.find("no candidate fit"), std::string::npos) << error;
   EXPECT_FALSE(w.open(file.path, specs, {specs.back().name}, &error));
+  auto unnamed = specs;
+  unnamed.front().name.clear();
+  EXPECT_FALSE(w.open(file.path, unnamed, {"", specs.back().name}, &error));
+  EXPECT_NE(error.find("empty candidate fit name"), std::string::npos) << error;
   EXPECT_EQ(contents(file), "existing");
 }
 
@@ -843,7 +879,8 @@ TEST(CalibrateIo, ASpecThatIsNotTheRecordedOneIsRefusedByName) {
       << c.refusal;
   EXPECT_NE(refit_calibration(a, "fixed+taps+texels+bands", rebuilt).refusal.find("no spec named fixed+taps+texels+bands"),
             std::string::npos);
-  EXPECT_EQ(refit_calibration(a, rebuilt).refusal, c.refusal);
+  // Without an explicit candidate list the old unnamed overload still rejects a multi-spec sweep.
+  EXPECT_NE(refit_calibration(a, rebuilt).refusal.find("records 2 specs"), std::string::npos);
   const auto pending = parse_calibration_artifact(format_calibration_artifact(a.specs, a.points));
   ASSERT_TRUE(pending);
   EXPECT_NE(refit_calibration(*pending, rebuilt).refusal.find("records 2 specs"), std::string::npos);
