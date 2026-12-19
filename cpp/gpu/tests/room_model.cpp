@@ -79,9 +79,9 @@ std::string digest(std::string* err) {
 // ---- need-model sources: begin
 // The exhaustive model of the device's room and pressure (gpu.h, "Room"; the fourth form, binding as ruled). It runs
 // production's pure functions: needplan::decide decides a pool request whole (commit, batch or wait) and
-// needplan::victims a batch's chunks; needplan's Pressure functions (gateAvailable, enter, leave, acknowledged,
-// credited, recover, deviceNever) decide who may make and what the device's state becomes, and its token constructors
-// and `wakes` decide what a refusal's token samples and when it is called. Around them it states the protocol the device
+// needplan::victims a batch's chunks; the Pressure functions, lineageHeld and deviceNever decide who may make
+// and how pressure changes. needplan::wakes judges the model's sampled flags; behindGrowths, stallGroups and
+// youngestGrowth decide the growth order, closure and circle rule. Around them it states the protocol the device
 // keeps: a call's ask under the lock (its obstacles in order, the first met wins), its reservation, its makes one at a
 // time outside the lock (each split into the driver's answer, the count and the sample, then the hold that publishes or
 // rolls back), a limit cut honoured before an unstarted make, the rollback that retires what a refused call made as
@@ -100,7 +100,7 @@ std::string digest(std::string* err) {
 // Checks, every world:
 //  - never is sound: an owner answered never could not be served even with everything but the persistent holder gone;
 //  - the gate form's per-entry invariant: every gated entry is its retry lineage's first (an arrival, a readmission or
-//    a new request starts a lineage) or follows a moved mark the gate's decision reads (E2, E3, its cohort's recovery)
+//    a new request starts a lineage) or follows a moved mark the gate's decision reads (E2, E3)
 //    since the lineage's last gated entry; an entry nothing accounts for is named. The derived count: fresh gate
 //    entries within one stable Gated interval (no arrival, owner release, publication, limit change, grow,
 //    non-speculative return or credit) are at most k, the number of contenders;
@@ -110,15 +110,15 @@ std::string digest(std::string* err) {
 //    from the excused state the due events' owners alone, the driver's reclaim, acknowledgement and pressure steps and
 //    the makers in flight, call the waiter or re-judge its request on every path, no caller's act between): a pending
 //    non-speculative free (its acknowledgement is E2); a pending recovery of the waiter's own cohort (it completes when
-//    the makers and speculative bytes drain). A stall edge's call is already made when due (the token is Called, not
-//    parked);
+//    the makers and speculative bytes drain); or idle chunks beside a Device waiter (the pressure step retires them).
+//    A stall edge's call is already made when due (the token is Called, not parked);
 //  - quiescent feasibility and terminality: where only events that may never come are left (the persistent holder's
 //    release, a cut's restoration), no registered token sleeps whose retry alone would now be served (feasibility) or
 //    answered never (terminality); at quiescence every owner is served and released, or answered never;
 //  - the cycle check: with only arrivals, owner releases (the holder's included), successful publications, grows and
 //    limit changes frozen, the rest of the state graph (failed makes and their frees inside it) has no cycle.
-// Form S (ruled): a scope where at least two frames hold memory and every one is registered on a room obstacle, with
-// no maker in flight and no free pending (np::stalled), answers its placements AHolderEnds; the caller ends a frame
+// Form S (ruled): a linked group of at least two holders, all waiting (even before registration), with no
+// outside source of room in their closed scopes, answers its placements AHolderEnds; the caller ends a frame
 // holding memory there, its own or another's (Told: ends-self, ends-other). Where every waiting frame waits on a
 // growth, the circle rule refuses the youngest registered growth instead (done(false)); that frame stops waiting and
 // its caller ends it as a step of its own (unwinds). The caller may also end its frame at any Wait instead of waiting
@@ -142,8 +142,8 @@ std::string digest(std::string* err) {
 // retries like any other.
 // PALLADION_ROOM_MODEL_TRAILX=1 annotates a failure's trail with each state's gate entries, phase, owners (phase,
 // token obstacle and state, s stall-called, g gated) and the frame root's charge and the pool's bytes.
-// The named worlds (namedWorlds) are each red under today's protocol (6e3ba93f5) or the fourth form's first wording
-// (Form), with the kind of failure named; every world is green under the fourth form.
+// Each named world must be green under the fourth form; its red arm, if any, must fail as named under
+// an earlier protocol or a mutation.
 namespace {
 namespace roommodel {
 namespace np = detail::needplan;
@@ -158,9 +158,9 @@ enum class Form : uint8_t { Fourth, Today, First };
 thread_local Form gForm = Form::Fourth;
 const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::Today ? "today" : "first"; }
 
-// The fourth form's mutations (PALLADION_ROOM_MODEL_MUT), each red: 1 a speculative acknowledgement moves the return
-// generation; 2 a gated call's device refusal starts a recovery too (the drain end calls it again); 3 the gate opens
-// with speculative frees pending; 4 a speculative acknowledgement marks no root; 5 a limit cut's undo waits on the
+// The fourth form's mutations (PALLADION_ROOM_MODEL_MUT), red except as noted below:
+// 1 a speculative acknowledgement moves the return generation; 2 a gated refusal starts a recovery too;
+// 3 the gate opens with speculative frees pending; 4 a speculative ack marks no root; 5 a cut's undo waits on the
 // marks after the cut, and a root token is not called when a cut makes its request impossible; 6 a placement's extra
 // credit or top-up refused with a frame token; 7 a frame token called on the recording's own unwind; 8 a Normal-cohort
 // loser judged never as a gated one is; 9 a Device token samples at its refusal, not at its commit; 10 the never-
@@ -195,34 +195,28 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // younger growth served out of order, at its grow and in the pass, while an older one on a chain meeting its own waits;
 // 57 a growth held behind an older one takes no obstacle (O1); 59 a placement's credit held behind a growth takes no
 // obstacle (O2); 60 the circle rule refuses the youngest of any two registered growths, stalled or not (O3: the
-// inheritance closes nothing that is open, and a spurious refusal fails as a missed one does). Both decisions are
-// production's own function (np::behindGrowths), so the order cannot drift between the two. 56 is green by
-// construction: the order guards starvation under unbounded arrival, which no finite world shows; held by
-// Budget.AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit (core_test.cpp). 58 a frame's gated entry
-// kept after a make the device served (its chunk unclaimed): its retry held back while the room is there (P1, which the
-// probe found). Against the single scope the closure replaces, all 101 named entries at 49816c87e (57 one-root worlds
-// and their red arms) keep their verdicts; 12 of the 57 change state counts, S8 by -3.0% and the others by at most 0.7%
-// either way, from (i) a frame whose grow would fit is not stuck and (iii) a told frame's obstacles are re-evaluated
-// (the two together, not apportioned per world), none from the encoding; S12, S13 and S13' change too, by the device
-// loan rule's move to the standing refusal and by the admission order. 2 is redundant since its cohort's recovery left
+// inheritance closes nothing that is open, and a spurious refusal fails as a missed one does). 56 guards against
+// starvation under unbounded arrival, which no finite world shows; held by
+// Budget.AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit (core_test.cpp). 58 a frame's gated
+// entry kept after a make the device served (its chunk unclaimed): its retry held back while the room is there
+// (P1). 61 a Device refusal counted against a stall before its recovery runs (E17).
+// Redundancies and retired arms. 2 is redundant since its cohort's recovery left
 // the lineage value: the drain end's extra call meets a held-back retry. 8 and 10 are retired by ruling: the
 // own-rollback exclusion is gone and never has one judgement, the standing refusal's; 10 restores the old judgement at
 // the refusal, which was sound until the device loan rule moved to the standing refusal: it answers never to a frame
 // still holding its loan (S12); 8 alters only that judgement (a Normal-cohort loser's retry enters the gate, so the
-// standing refusal never meets one). 19 is redundant by argument (no world can turn it red): a stall a cut forms is
-// reached by the cut's wake of its waiters' tickets, which sample their frames' room (every growth here comes from its
-// deficit's ticket: Y8), or by a later hold; a growth registered by a direct grow has no ticket, and production's cut
-// judges it at once (the model has none). 17 was held redundant too until the medium read: a speculative free's
-// completion closes a scope when the last other thing keeping it open left while the free was pending, and its
-// acknowledgement wakes no device waiter (E17s, a readback hold's drop; its four-owner form, a frame holding only
-// credit under another root, is held by Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes). 15 was
-// redundant too, until the closure: a stall can now form at a registration itself (Y6: a grow that would fit registers
-// behind an older growth, and takes its obstacles). 47 has been redundant by argument since the pressure step became a
-// due wake (ruled (A)): a credit (E3) that gives a request the device refused its room comes with memory that went
-// idle, which the pool serves or the pressure step retires (its acknowledgement is E2), or with memory gone to its free
-// (E2 at its acknowledgement); a credit with no memory behind it gives the device no room. E3 in the value buys
-// promptness, not liveness or soundness, and stays (ruled). 19 and 47 stayed green under the probe (c65, c70, c72), the
-// check for the multi-owner interleavings the hand-built worlds do not enumerate.
+// standing refusal never meets one).
+// 17 is necessary: a hold can drop while a speculative free is pending, leaving only its acknowledgement
+// to close the stall (E17s). That acknowledgement marks every root but is no E2, hence no Device wake.
+// 19 is redundant in these worlds. A raise removes obstacles. A cut moves the frame generation of every
+// affected waiter, including the Frame ticket behind every registered growth here (Y8). The growth still
+// counts as waiting, but that ticket enables a retry, whose hold judges again. A direct grow need not have a
+// ticket: production must judge the cut itself. 15 is necessary: registering behind an older growth can
+// itself close a circle by inheritance.
+// 47 removes E3 from the lineage, not the ticket. A credit alone returns no physical memory. Any bytes it
+// returns either go to their free (E2 on acknowledgement), or go idle and are reused or retired by the due
+// pressure step (E2). This includes a loan's whole chunk; a frame ending after giving it back can return
+// credit without returning any more bytes. E3 buys promptness and stays in the gate's decision.
 int gMutBase = 0;              // the mutation asked for (PALLADION_ROOM_MODEL_MUT)
 thread_local int gMut = 0;     // the one this thread runs under
 
@@ -326,7 +320,7 @@ struct Own {
     uint8_t mayRedo = 0;                            // Ended: a surviving waiter has been served (or none is left)
     uint8_t re = 0;     // Fresh: readmitted after a stall's end (its arrival is in the cycle check); Ended: by a stall
     // The gate form: its request's retry lineage (a new request, readmission or arrival starts one) has made a gated
-    // entry (gl); a mark the gate's decision reads (E2, E3, its cohort's recovery) has moved since that entry (gm).
+    // entry (gl); a mark the gate's decision reads (E2, E3) has moved since that entry (gm).
     uint8_t gl = 0, gm = 0;
     Tok t;
 };
@@ -492,7 +486,7 @@ bool idealFits(const State& s, const World& w, int i) {
     const Spec& sp = w.o[i];
     const int room = int(w.cap) - (s.holder == 1 ? int(w.holder) : 0) - (s.holder2 == 1 ? int(w.holder2) : 0) -
                      (s.fh == 1 ? int(w.fh) : 0);
-    const int dev = sp.kind == KPlc ? sp.frame + sp.sz[0] + sp.rec : sp.total();
+    const int dev = sp.kind == KPlc ? (s.o[i].gaveBack ? 0 : sp.frame) + sp.sz[0] + sp.rec : sp.total();
     return dev <= room && everFits(s, w, i);
 }
 // E6: a placement excludes its own reservation and its own whole chunk, never idle memory (including a
@@ -586,7 +580,11 @@ bool sampleMarks(uint8_t o) {
     return o == ob(np::Obstacle::Bound) || o == ob(np::Obstacle::Budget) || o == ob(np::Obstacle::Surface) ||
            o == ob(np::Obstacle::Growth);
 }
-bool hasTok(const Own& o) { return o.ph == Waiting && o.t.st != SNone && o.t.st != Called; }
+// A stall call (or AHolderEnds) keeps the frame's wait record live until its next call, even without a
+// registered callback. Its samples still move: room returning can wake that record and allow the re-call.
+bool hasTok(const Own& o) {
+    return o.ph == Told || (o.ph == Waiting && o.t.st != SNone && (o.t.st != Called || o.t.stall));
+}
 // A marked change under root r: every token there that samples the root's marks.
 void mark(State& s, const World& w, int r) {
     for (int i = 0; i < kN; ++i)
@@ -607,12 +605,11 @@ void markAll(State& s, const World& w) {
 // A return acknowledged; a credit under its root; its cohort's recovery.
 enum class GateMark : uint8_t { E2, E3, Cohort };
 constexpr GateMark kGateReads[] = {GateMark::E2, GateMark::E3};
-// The stall's obstacle table (the closure, obstaclesOf and outsideBesidesFrames below), by the answer that left the
-// frame waiting:
-// The obstacles its request meets now, re-evaluated at the judgement (as bits), and each one's scope:
-//   Device  a fresh chunk or record-time memory the device refuses. Scope: every frame holding memory on the device;
-//           outside it besides those, any maker or pending free, and idle chunks while a frame waits on a Device
-//           ticket (the pressure step retires them then, and only then).
+// The stall's obstacle table (needplan::stallGroups; oracleObstacles and oracleOutside check it). Requests
+// are judged now, including those whose frame was told AHolderEnds and has not re-called:
+//   Device  a Device refusal with no wake or recovery owed, or the fresh chunk's held lineage. The oracle
+//           instead asks whether the driver could serve it now. Scope: every holder on the device; outside
+//           besides those, any maker or pending free, and idle chunks while a Device record presses for them.
 //   Node n  a placement's extra credit, or a grow (a registered growth, an answered local deficit), refused by node n
 //           of its chain (every node has its own limit); a registered growth refused nowhere, held behind an older one
 //           on a chain meeting its own, takes that one's refusing nodes. Scope: what is charged through n, its
@@ -770,8 +767,7 @@ bool wakesNow(const State& s, const World& w, int i) {
     return np::wakes(k, n);
 }
 
-// ---- Form S: the stall, as the device's lock sees it (np::stalled decides). In the model every frame is under the
-// frame root, so its credit, its pool and the device are one contended scope for the frames.
+// ---- Form S: waiting and the stall, under the device's lock. Credit, pool and device scopes can differ.
 bool holdsFrame(const State& s, const World& w, int j) {
     const uint8_t ph = s.o[j].ph;
     return w.o[j].kind == KPlc && ph != Done && ph != Never && ph != Ended;
@@ -812,9 +808,8 @@ bool onChain(int of, int n) {
         if (of == n) return true;
     return false;
 }
-// The obstacles frame j's request meets now; `exact`: the ruled form, apart from the scope mutations (49: one scope,
-// the device's; 50: the frame's root, whatever it waits on; 51: a node's scope taken at its root).
-uint16_t obstaclesOf(const State& s, const World& w, int j, bool exact) {
+// Only the oracle sees the driver's capacity. Neither this table nor the subset search uses stallGroups.
+uint16_t oracleObstacles(const State& s, const World& w, int j) {
     const Spec& sp = w.o[j];
     const Own& o = s.o[j];
     uint16_t x = 0;
@@ -831,7 +826,7 @@ uint16_t obstaclesOf(const State& s, const World& w, int j, bool exact) {
         nodes(sp.sz[0]);  // a grow
         // A registered growth is served only after every older growth on a chain meeting its own (none overtakes it):
         // their refusing nodes are its obstacles beside its own (57: none, so held behind them alone it is not stuck).
-        if (o.growth && (exact || gMut != 57)) heldBehindGrowth(s, w, j, sp.root, refusingOf);
+        if (o.growth) heldBehindGrowth(s, w, j, sp.root, refusingOf);
     } else if (sp.rec) {
         if (s.phys + sp.rec > w.cap) x |= kObDevice;
     } else {
@@ -839,18 +834,12 @@ uint16_t obstaclesOf(const State& s, const World& w, int j, bool exact) {
         if (extra) nodes(extra);
         // Its credit held behind a registered growth on its chain (growths first): that growth's refusing nodes, and
         // those of every growth it waits behind (59: none, so a placement held behind a growth alone is not stuck).
-        if (extra && (exact || gMut != 59)) heldBehindGrowth(s, w, -1, sp.root, refusingOf);
+        if (extra) heldBehindGrowth(s, w, -1, sp.root, refusingOf);
         if (sp.sz[0] && findExact(s, sp.pk, sp.sz[0]) < 0) {
             if (s.held + sp.sz[0] > s.L[kF]) x |= kObPool;
             if (s.phys + sp.sz[0] > w.cap) x |= kObDevice;
         }
     }
-    if (exact) return x;
-    if (gMut == 49 && x) return kObDevice;
-    if (gMut == 50) return obNode(rootOfNode(sp.root));
-    if (gMut == 51)
-        for (int n = 0; n < kNodes; ++n)
-            if ((x & obNode(n)) && parentOf(n) >= 0) x = uint16_t((x & ~obNode(n)) | obNode(parentOf(n)));
     return x;
 }
 // The obstacles in whose scope frame k holds memory (a frame holds on the device, on its chain, in its root's pool).
@@ -861,19 +850,19 @@ uint16_t holdsIn(int node) {
     return x;
 }
 int ownerNode(const World& w, int i) { return w.o[i].kind == KCre ? w.o[i].root : nodeOf(w, i); }
-// Something in obstacle x's scope besides the frames: a maker, a pending free or idle chunk, the readback hold, the
-// frame holder (a frame that holds and never waits). `exact`: apart from 24 (makers left out) and 25 (frees left out).
 // Whether the pressure step runs: a frame or call waits on a Device ticket (it retires every idle chunk then).
-bool pressed(const State& s) {
-    for (const Own& o : s.o)
-        if (o.ph == Waiting && o.t.ob == ob(np::Obstacle::Device)) return true;
+bool pressed(const State& s, const World& w) {
+    for (int i = 0; i < kN; ++i) {
+        const Own& o = s.o[i];
+        if (o.t.ob != ob(np::Obstacle::Device)) continue;
+        if (o.ph == Told || (o.ph == Waiting && (o.t.stall || !wakesNow(s, w, i)))) return true;
+    }
     return false;
 }
-bool outsideBesidesFrames(const State& s, const World& w, uint16_t x, bool exact) {
+bool oracleOutside(const State& s, const World& w, uint16_t x) {
     if (s.rb) return true;
     if (s.fh == 1 && (holdsIn(w.fhNode) & x)) return true;
-    const bool mk = exact || gMut != 24, fr = exact || gMut != 25;
-    if (x == kObDevice) return (mk && makers(s)) || (fr && (s.nFree || (s.nIdle && pressed(s))));
+    if (x == kObDevice) return makers(s) || s.nFree || (s.nIdle && pressed(s, w));
     bool maker = false;
     for (int i = 0; i < kN; ++i) {
         if (s.o[i].ph != InCall) continue;
@@ -881,83 +870,95 @@ bool outsideBesidesFrames(const State& s, const World& w, uint16_t x, bool exact
         else
             for (int n = 0; n < kNodes; ++n) maker |= (x & obNode(n)) && onChain(ownerNode(w, i), n);
     }
-    if (x == kObPool) return (mk && maker) || (fr && (s.retiring || (gMut == 55 && s.nIdle)));
-    return mk && maker;
+    return maker || (x == kObPool && s.retiring);
 }
-// The waiting frames now (`self`, asking, counted as waiting on its request), each with its obstacles.
-unsigned waitingSet(const State& s, const World& w, int self, bool exact, uint16_t* obs) {
-    unsigned set = 0;
-    for (int j = 0; j < kN; ++j) {
-        obs[j] = 0;
-        if (!holdsFrame(s, w, j) || !(j == self || stallWaiter(s, w, j))) continue;
-        obs[j] = obstaclesOf(s, w, j, exact);
-        if (obs[j]) set |= 1u << j;
-    }
-    return set;
-}
-// Obstacle x of frame j is closed within `in`: every frame holding in its scope is in the set, nothing else is
-// outside it, and another member holds there (52: no partner needed; 26: a lone frame is a stall).
-bool closedFor(const State& s, const World& w, int j, uint16_t x, unsigned in, bool exact) {
-    if (outsideBesidesFrames(s, w, x, exact)) return false;
-    bool partner = false;
-    for (int k = 0; k < kN; ++k) {
-        if (!holdsFrame(s, w, k) || !(holdsIn(nodeOf(w, k)) & x)) continue;
-        if (!(in >> k & 1)) return false;
-        partner |= k != j;
-    }
-    return partner || (!exact && (gMut == 52 || gMut == 26));
-}
-// The stalled frames, as linked groups (bit sets): the fixed point drops a frame while none of its obstacles is
-// closed; a remaining frame is linked to every member holding in one of its closed obstacles' scopes. 52: the whole
-// remainder one group.
-std::vector<unsigned> stallGroups(const State& s, const World& w, int self, bool exact = false) {
-    uint16_t obs[kN];
-    unsigned set = waitingSet(s, w, self, exact, obs);
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (int j = 0; j < kN; ++j) {
-            if (!(set >> j & 1)) continue;
-            bool stays = false;
-            for (uint16_t x = 1; x && !stays; x = uint16_t(x << 1)) stays = (obs[j] & x) && closedFor(s, w, j, x, set, exact);
-            if (!stays) set &= ~(1u << j), changed = true;
+// The model supplies facts to the same obstacle table, closure and grouping as the device. Perturbations
+// affect only the decision, never the independently enumerated subsets in checkStallAnswer.
+struct ModelRules : np::StallRules {
+    uint16_t seen = 0;
+    bool* pair = nullptr;  // 53: the fast path insists on two waiters on the very same obstacle
+    void adjust(int root, std::vector<np::StallObstacle<int>>& obs) {
+        using K = np::StallKind;
+        if (gMut == 49 && !obs.empty()) obs = {{K::Device}};
+        if (gMut == 50) obs = {{K::Node, root}};
+        if (gMut == 51)
+            for (auto& o : obs)
+                if (o.kind == K::Node) o.node = rootOfNode(o.node);
+        if (pair) {
+            uint16_t mask = 0;
+            for (const auto& o : obs)
+                mask |= o.kind == K::Device ? kObDevice : o.kind == K::Pool ? kObPool : obNode(o.node);
+            *pair |= (seen & mask) != 0;
+            seen |= mask;
         }
     }
-    std::vector<unsigned> groups;
-    if (!set) return groups;
-    if (!exact && gMut == 52) return {set};
-    unsigned link[kN] = {};
-    for (int j = 0; j < kN; ++j) {
-        if (!(set >> j & 1)) continue;
-        link[j] |= 1u << j;
-        for (uint16_t x = 1; x; x = uint16_t(x << 1)) {
-            if (!(obs[j] & x) || !closedFor(s, w, j, x, set, exact)) continue;
-            for (int k = 0; k < kN; ++k)
-                if ((set >> k & 1) && (holdsIn(nodeOf(w, k)) & x)) link[j] |= 1u << k, link[k] |= 1u << j;
+};
+struct ModelGroup {
+    unsigned frames = 0;
+    np::Scope scope;
+};
+std::vector<ModelGroup> stallGroups(const State& s, const World& w, bool* pair = nullptr) {
+    np::StallWait<int> waits[kN];
+    np::StallGrowth<int> growths[kN];
+    size_t n = 0, ng = 0;
+    np::StallBudget<int> budgets[kNodes] = {};
+    for (int j = 0; j < kNodes; ++j) {
+        auto& b = budgets[j];
+        b.parent = parentOf(j) < 0 ? j : parentOf(j);
+        b.used = s.used[j], b.limit = s.L[j], b.readback = s.rb;
+    }
+    budgets[kF].held = s.held;
+    budgets[kF].retiring = (gMut != 25 && s.retiring) || (gMut == 55 && s.nIdle);
+    np::StallDevice device{0, gMut != 24 && makers(s), gMut != 25 && s.nFree, bool(s.rb),
+                           gMut != 25 && s.nIdle, pressed(s, w)};
+    auto holder = [&](int node) {
+        ++device.frames;
+        for (int j = node; j >= 0; j = parentOf(j)) ++budgets[j].frames;
+    };
+    if (s.fh == 1) holder(w.fhNode);
+    for (int i = 0; i < kN; ++i) {
+        const Spec& sp = w.o[i];
+        const Own& o = s.o[i];
+        const int node = nodeOf(w, i);
+        if (gMut != 24 && o.ph == InCall) {
+            for (int j = node; j >= 0; j = parentOf(j)) budgets[j].makers = true;
+            if (sp.kind != KCre) budgets[rootOfNode(node)].poolMakers = true;
         }
+        if (o.growth) growths[ng++] = {uint64_t(i), node, sp.sz[0]};
+        if (!holdsFrame(s, w, i)) continue;
+        holder(node);
+        if (!stallWaiter(s, w, i)) continue;
+        const bool deficit = o.ph == Unwinds || o.t.ob == ob(np::Obstacle::Frame);
+        const bool exact = sp.sz[0] && findExact(s, sp.pk, sp.sz[0]) >= 0;
+        // Like the layer, no access to the driver's capacity: an unwoken Device record, or a gated
+        // refusal of this very request since which neither E2 nor E3 has moved.
+        const bool held = sp.sz[0] && np::lineageHeld(s.phase == 1, o.gl, o.gm);
+        const bool refused = np::deviceObstacle(np::Obstacle(o.t.ob), o.t.cohort && gMut != 61,
+                                                wakesNow(s, w, i), held);
+        waits[n++] = {uint64_t(i), node, uint64_t(deficit ? sp.sz[0] : extraOf(sp, o)), deficit,
+                      sp.sz[0], exact, refused};
     }
-    for (bool grew = true; grew;) {  // the links' transitive closure
-        grew = false;
-        for (int j = 0; j < kN; ++j)
-            for (int k = 0; k < kN; ++k)
-                if ((link[j] >> k & 1) && (link[j] | link[k]) != link[j]) link[j] |= link[k], grew = true;
+    ModelRules rules;
+    rules.inheritGrowth = gMut != 57, rules.inheritCredit = gMut != 59;
+    rules.requirePartner = gMut != 26 && gMut != 52;
+    rules.pair = pair;
+    auto closed = np::stallGroups<int>(
+        {waits, n}, {growths, ng}, [&](int j) { return budgets[j]; }, device,
+        [&](uint64_t a, uint64_t b) { return olderThan(s, int(a), int(b)); }, rules);
+    std::vector<ModelGroup> out;
+    for (const auto& group : closed) {
+        if (gMut != 52 || out.empty()) out.emplace_back();  // 52: the whole remainder one group
+        ModelGroup& g = out.back();
+        for (size_t j : group.frames) g.frames |= 1u << waits[j].id;
+        g.scope.frames += group.scope.frames, g.scope.waiting += group.scope.waiting;
+        g.scope.growths += group.scope.growths;
+        if (gMut == 26 && g.scope.frames == 1) g.scope.frames = g.scope.waiting = 2, g.scope.growths *= 2;
     }
-    unsigned seen = 0;
-    for (int j = 0; j < kN; ++j)
-        if ((set >> j & 1) && !(seen >> j & 1)) groups.push_back(link[j] & set), seen |= link[j];
-    return groups;
+    return out;
 }
-// A group's counts for np::stalled and np::growthCircle (26: a lone frame counted as two).
-np::Scope groupScope(const State& s, unsigned g) {
-    np::Scope c;
-    for (int j = 0; j < kN; ++j)
-        if (g >> j & 1) ++c.frames, ++c.waiting, c.growths += (s.o[j].ph == Waiting || s.o[j].ph == Unwinds) && growthWaiter(s.o[j]);
-    if (gMut == 26 && c.frames == 1) c.frames = c.waiting = 2, c.growths *= 2;
-    return c;
-}
-// Whether frame j is in a stalled group (`self` counted as waiting).
-bool inStall(const State& s, const World& w, int j, int self, bool exact = false) {
-    for (unsigned g : stallGroups(s, w, self, exact))
-        if ((g >> j & 1) && np::stalled(groupScope(s, g))) return true;
+bool inStall(const State& s, const World& w, int j) {
+    for (const auto& g : stallGroups(s, w))
+        if ((g.frames >> j & 1) && np::stalled(g.scope)) return true;
     return false;
 }
 // The stall answer's own check, written apart from the fixed point: AHolderEnds to `self` stands only if some set of
@@ -986,10 +987,10 @@ std::string checkStallAnswer(const State& s, const World& w, int self, const cha
                 ok = false;
                 break;
             }
-            const uint16_t obs = obstaclesOf(s, w, j, true);
+            const uint16_t obs = oracleObstacles(s, w, j);
             bool closed = false;
             for (uint16_t x = 1; x && !closed; x = uint16_t(x << 1)) {
-                if (!(obs & x) || outsideBesidesFrames(s, w, x, true)) continue;
+                if (!(obs & x) || oracleOutside(s, w, x)) continue;
                 bool inside = true, other = false;
                 for (int k = 0; k < kN; ++k)
                     if ((frames >> k & 1) && (holdsIn(nodeOf(w, k)) & x)) inside &= (g >> k & 1) != 0, other |= k != j;
@@ -1023,23 +1024,16 @@ int fastPathBelow() { return gMut == 41 ? 3 : gMut == 26 ? 1 : 2; }
 // by the counter the waiting definition keeps (`plus`: frames about to wait, not yet in it). A closure's group holds
 // at least two waiting frames, but they may wait on different obstacles, so the count is of holders waiting on
 // anything, not of the waiters on one obstacle (53: per obstacle, which misses the crossing circle).
-bool fastPath(const State& s, const World& w, int self, int plus) {
+bool fastPath(const State& s, const World& w, int plus) {
     if (gMut != 53) return int(s.nw) + plus >= fastPathBelow();
-    uint16_t obs[kN];
-    waitingSet(s, w, self, false, obs);
-    for (uint16_t x = 1; x; x = uint16_t(x << 1)) {
-        int n = 0;
-        for (int j = 0; j < kN; ++j) n += (obs[j] & x) != 0;
-        if (n >= 2) return true;
-    }
-    return false;
+    bool pair = false;
+    stallGroups(s, w, &pair);
+    return pair;
 }
-// Whether `self`, about to wait on `x`, is in a stalled group, behind the fast path (`counted`: self is in the counter
-// already) (41: fewer than three).
-bool stalledWith(const State& s, const World& w, int self, np::Obstacle x, bool counted) {
-    (void)x;  // its obstacles are re-evaluated from its request
-    if (!fastPath(s, w, self, counted ? 0 : 1)) return false;
-    return inStall(s, w, self, self);
+// As in placementAnswer, startWaiting has already installed the new refusal's wait record.
+// Count that frame once on the fast path; the closure still settles any wake due on its new record.
+bool stalledWith(const State& s, const World& w, int self, bool counted) {
+    return fastPath(s, w, counted ? 0 : 1) && inStall(s, w, self);
 }
 void judgeStall(State& s, const World& w);
 void decidePass(State& s, const World& w, bool judge = true) {
@@ -1080,7 +1074,7 @@ void decidePass(State& s, const World& w, bool judge = true) {
         if (np::recover(p)) {
             setPressure(s, p);
             for (Own& o : s.o)
-                if (o.ph == Waiting && o.t.cohort == 1) o.t.cohort = 2, gateMarkMoved(o, GateMark::Cohort);
+                if (hasTok(o) && o.t.cohort == 1) o.t.cohort = 2, gateMarkMoved(o, GateMark::Cohort);
         }
     }
     if (gForm == Form::First && s.phase == 2 && !makers(s) && !pendSpec(s)) {
@@ -1095,7 +1089,7 @@ void decidePass(State& s, const World& w, bool judge = true) {
     // from the counter the waiting definition keeps.
     const int w1 = waitingNow(s, w);
     settleCount(s, w0, w1);
-    if (judge && formS() && fastPath(s, w, -1, 0)) judgeStall(s, w);
+    if (judge && formS() && fastPath(s, w, 0)) judgeStall(s, w);
     settleCount(s, w1, waitingNow(s, w));
 }
 // Every waiting holder in a stalled scope on something other than a growth is called once (its retry is answered
@@ -1123,8 +1117,7 @@ void judgeStall(State& s, const World& w) {
         if (n >= 2) refuseGrowth(s, w, y);
         return;
     }
-    for (unsigned g : stallGroups(s, w, -1)) {
-        const np::Scope c = groupScope(s, g);
+    for (const auto& [g, c] : stallGroups(s, w)) {
         if (!np::stalled(c)) continue;
         auto youngestGrowth = [&] {  // registered growths only, by admission as production walks them, in the group
             const size_t y = np::youngestGrowth(
@@ -1297,11 +1290,12 @@ Asked ask(State& s, const World& w, int i) {
         return a;
     }
     // A wait, or the stall's answer (form S): AHolderEnds while the scope is stalled, with this frame counted waiting.
-    auto stallOr = [&](np::Obstacle x) {
+    auto stallOr = [&](np::Obstacle x, bool cohort = false) {
         wait(x);
-        if (formS() && stalledWith(s, w, i, x, counted)) {
+        if (cohort) o.t.cohort = 1;
+        if (formS() && stalledWith(s, w, i, counted)) {
             a.bad = checkStallAnswer(s, w, i);
-            o.ph = Told, o.t = Tok{};
+            o.ph = Told;
             a.r = RTold;
         }
         return a;
@@ -1351,7 +1345,7 @@ Asked ask(State& s, const World& w, int i) {
         return a;
     };
     // Record-time device memory, no fresh make: a refusal with no maker exits gates the device all the same (31: it
-    // does not); a Device token with no cohort, its E6 leaving out what the frame holds for itself.
+    // does not); a Device token with a cohort only when exposed, E6 excluding what the frame holds for itself.
     if (sp.rec) {
         if (s.phys + sp.rec <= w.cap) {
             s.phys = uint8_t(s.phys + sp.rec);
@@ -1374,9 +1368,7 @@ Asked ask(State& s, const World& w, int i) {
             // first refusal.
             if (np::lineageHeld(wasGated, o.gl, o.gm) && standingNever(s, w, i)) return standingNeverAnswer();
             o.gl = 1, o.gm = 0;
-            stallOr(np::Obstacle::Device);
-            if (exposed && o.ph == Waiting) o.t.cohort = 1;
-            return a;
+            return stallOr(np::Obstacle::Device, exposed);
         }
         return stallOr(np::Obstacle::Device);
     }
@@ -1390,12 +1382,8 @@ Asked ask(State& s, const World& w, int i) {
         if (!sp.sz[0] && gForm == Form::Fourth && gMut != 27) {
             // In a scope stalled with its frame counted waiting, AHolderEnds (production's holdReadback answers
             // through placementAnswer); else ReadsInHook.
-            if (formS() && stalledWith(s, w, i, behindGrowth ? np::Obstacle::Growth : np::Obstacle::Budget, counted)) {
-                a.bad = checkStallAnswer(s, w, i);
-                o.ph = Told, o.t = Tok{};
-                a.r = RTold;
-                return a;
-            }
+            if (stallOr(behindGrowth ? np::Obstacle::Growth : np::Obstacle::Budget).r == RTold) return a;
+            o.t = Tok{};  // ReadsInHook: nothing waits
             o.ph = Holding;
             a.r = RPub;
             return a;
@@ -1538,9 +1526,9 @@ std::string deviceAnswer(State& s, const World& w, int i, int own, int ownFrees)
     // The refusal answers a wait whatever loan the frame holds: the loan rule is the standing refusal's (ask).
     answerWait(o, np::Obstacle::Device);
     o.t.ret = gMut == 9 ? 0 : was.e2, o.t.cred = gMut == 9 ? 0 : was.e3, o.t.cohort = was.cohort ? 1 : 0;
-    if (sp.kind == KPlc && formS() && stalledWith(s, w, i, np::Obstacle::Device, false)) {
+    if (sp.kind == KPlc && formS() && stalledWith(s, w, i, false)) {
         const std::string bad = checkStallAnswer(s, w, i);
-        o.ph = Told, o.t = Tok{};
+        o.ph = Told;
         return bad;
     }
     return {};
@@ -1608,7 +1596,7 @@ std::vector<Next> successors(const State& s0, const World& w) {
             bad = "the model's waiting counter drifted from the definition";
         // PALLADION_ROOM_MODEL_PROBE=1: under an edge's mutation, the first stalls its edge leaves unjudged, and what
         // follows each (a diagnostic for building an edge's world).
-        if (!judged(t) && formS() && std::getenv("PALLADION_ROOM_MODEL_PROBE") && !stallGroups(s, w, -1).empty()) {
+        if (!judged(t) && formS() && std::getenv("PALLADION_ROOM_MODEL_PROBE") && !stallGroups(s, w).empty()) {
             static std::atomic<int> shown{0};
             if (shown.fetch_add(1) < 4) {
                 std::string nx;
@@ -1815,20 +1803,18 @@ std::vector<Next> successors(const State& s0, const World& w) {
                 break;
             }
             case Told: {  // AHolderEnds: its caller ends a frame holding memory in the scope, its own or another's
-                if (gMut != 33 && !inStall(s0, w, i, -1)) {
-                    // The stall it answered is gone (a frame ended for it): its caller retries this one instead.
-                    State s = s0;
-                    Own& y = s.o[i];
-                    y.ph = Waiting, y.t = Tok{}, y.t.ob = ob(np::Obstacle::Device), y.t.st = Called;
-                    doAsk(s, T::Retry);
+                if (gMut != 33 && (wakesNow(s0, w, i) || !inStall(s0, w, i))) {
+                    // Re-call when its record wakes, even if the survivors still cannot fit (S11); the refusal
+                    // decides again. It also re-calls if another frame's end removed the stall.
+                    doAsk(s0, T::Retry);
                     break;
                 }
                 // The caller's contract (i): it ends one or several frames holding memory in the scope, never all of
                 // them (33: it may end all). The frames it ends together, in one step; this one retries if it survives.
                 // The scope is its stalled group (33, its stall gone: any frame holding memory).
                 unsigned holders = 0, endable = 0;
-                for (unsigned g : stallGroups(s0, w, -1))
-                    if ((g >> i & 1) && np::stalled(groupScope(s0, g))) holders = g;
+                for (const auto& [g, scope] : stallGroups(s0, w))
+                    if ((g >> i & 1) && np::stalled(scope)) holders = g;
                 for (int j = 0; j < kN; ++j)
                     if (!holders && holdsFrame(s0, w, j)) holders |= 1u << j;
                 for (int j = 0; j < kN; ++j)
@@ -1969,7 +1955,7 @@ std::vector<Next> successors(const State& s0, const World& w) {
         emit(s, T::Ack, -1, false);
     }
     // The pressure step: while a device wait stays, every idle chunk to its free.
-    if (pressed(s0) && s0.nIdle && gMut != 54) {  // 54: the idle chunks never returned
+    if (pressed(s0, w) && s0.nIdle && gMut != 54) {  // 54: the idle chunks never returned
         State s = s0;
         while (s.nIdle) retire(s, sizeOf(s.idle[0]), specOf(s.idle[0]), true), removeIdle(s, 0);
         emit(s, T::Pressure, -1, false);
@@ -2084,9 +2070,9 @@ bool feasibleNow(const State& s, const World& w, int i) {
 // ticket (ruled (A)): the pressure step retires them, and their acknowledgement is E2. Production presses the device
 // in every pass that leaves a Device ticket standing while a pool holds an idle chunk (decide(), pressDevice), so the
 // step is due the moment a chunk goes idle; the delivery check below follows it to the waiter.
-bool wakeDue(const State& s, const Own& o) {
+bool wakeDue(const State& s, const World& w, const Own& o) {
     if (o.t.cohort == 1 && s.recovering) return true;
-    if (s.nIdle && pressed(s) && gMut != 54) return true;
+    if (s.nIdle && pressed(s, w) && gMut != 54) return true;
     for (int j = 0; j < s.nFree; ++j)
         if (!frSpec(s.fr[j])) return true;
     return false;
@@ -2253,7 +2239,7 @@ Counts explore(const World& w) {
                 const Own& o = s.o[i];
                 if (w.o[i].kind == KNone || o.ph != Waiting || o.t.st != Registered) continue;
                 if (o.t.ob != ob(np::Obstacle::Device) || wakesNow(s, w, i) || !feasibleNow(s, w, i)) continue;
-                if (!wakeDue(s, o)) {
+                if (!wakeDue(s, w, o)) {
                     fail(KStrand, who(i) + " parked on a Device token that does not wake while its request would be served now", at);
                     continue;
                 }
@@ -2268,10 +2254,12 @@ Counts explore(const World& w) {
             ++c.sleepers;
             // Form S: a stalled scope whose waiters are still registered (a growth's included: it waits on its grow's
             // callback, which the circle rule answers), with only events that may never come left, is a stall the
-            // layer did not report. Judged by the ruled closure, apart from the scope mutations.
+            // layer did not report. Use the independent subset check here too: a missing obstacle must not
+            // make both the decision and the check blind to the same stall.
             if (formS())
                 for (int i = 0; i < kN; ++i)
-                    if (((s.o[i].ph == Waiting && s.o[i].t.st == Registered) || s.o[i].growth) && inStall(s, w, i, -1, true))
+                    if (((s.o[i].ph == Waiting && s.o[i].t.st == Registered) || s.o[i].growth) &&
+                        checkStallAnswer(s, w, i).empty())
                         fail(KTerminal, who(i) + " registered in a stall not reported (with only events that may never come left)", at);
             for (int i = 0; i < kN; ++i) {
                 if (w.o[i].kind == KNone || s.o[i].ph != Waiting || s.o[i].t.st != Registered) continue;
@@ -2386,6 +2374,48 @@ TEST(FramePool, TheRoomModelReturnsALoanWhole) {
     EXPECT_EQ(frameChunk(a, s.o[0]), 0);
     EXPECT_EQ(extraOf(a, s.o[0]), 0);
 }
+// Walk one schedule in a named world when liveness alone would not tell us which action served the caller.
+bool takeStep(State& s, const World& w, T t, int i = -1, unsigned ends = 0) {
+    for (const Next& n : successors(s, w)) {
+        if (n.t != t || n.who != i) continue;
+        if (ends) {
+            unsigned ended = 0;
+            for (int j = 0; j < kN; ++j)
+                if (n.s.o[j].ph == Ended) ended |= 1u << j;
+            if (ended != ends) continue;
+        }
+        s = n.s;
+        return true;
+    }
+    return false;
+}
+World s11() {
+    World w = world("S11 three frames, one end leaves the rest stalled", plc(1, 2), plc(1, 2), 3, 9);
+    w.o[2] = plc(1, 2), w.endOwn = 0;
+    return w;
+}
+TEST(FramePool, TheRoomModelReportsTheStallAgainAfterTheSurvivorsRecall) {
+    const World w = s11();
+    State s = initial(w);
+    auto step = [&](T t, int i = -1) { return takeStep(s, w, t, i); };
+    auto refuse = [&](T t, int i) { return step(t, i) && step(T::Drive, i) && step(T::Lock, i); };
+    ASSERT_TRUE(refuse(T::Arrive, 0) && step(T::Register, 0) && refuse(T::Retry, 0) && step(T::Register, 0));
+    ASSERT_TRUE(refuse(T::Arrive, 1) && step(T::Register, 1) && refuse(T::Arrive, 2));
+    ASSERT_EQ(s.o[2].ph, Told);
+    ASSERT_TRUE(takeStep(s, w, T::EndOther, 2, 1u << 0));
+    // B has re-called. C's told record alone now presses for A's idle chunk. Even once the step finishes,
+    // two holders on a device of three still cannot place two more: both re-call, and the second stall is reported.
+    ASSERT_TRUE(step(T::Retry, 1));
+    ASSERT_TRUE(step(T::Pressure) && step(T::Reclaim) && step(T::Ack));
+    ASSERT_TRUE(step(T::Retry, 2));
+    ASSERT_TRUE(step(T::Drive, 1) && step(T::Lock, 1) && step(T::Drive, 2) && step(T::Lock, 2));
+    // B sampled before the acknowledgement; both Normal calls get their cohort wake. No outside lift:
+    // the two gated refusals must report the surviving circle, by the answer and by the other frame's call.
+    ASSERT_TRUE(step(T::Register, 1) && step(T::Register, 2));
+    ASSERT_TRUE(refuse(T::Retry, 1) && step(T::Register, 1) && refuse(T::Retry, 2));
+    EXPECT_EQ(s.o[2].ph, Told);
+    EXPECT_TRUE(s.o[1].t.stall);
+}
 TEST(FramePool, TheRoomModelRechecksCreditBeforeClaimingAMadeChunk) {
     for (int blocked : {0, 1}) {
         Spec a = plcL(1, 1, 1, blocked), b = plc(1, 1, 0, 1);
@@ -2393,14 +2423,7 @@ TEST(FramePool, TheRoomModelRechecksCreditBeforeClaimingAMadeChunk) {
         World w = world("P1a", a, b, 4, 4);
         w.L[kC1] = 3;
         State s = initial(w);
-        auto step = [&](T t, int i) {
-            for (const Next& n : successors(s, w))
-                if (n.t == t && n.who == i) {
-                    s = n.s;
-                    return true;
-                }
-            return false;
-        };
+        auto step = [&](T t, int i) { return takeStep(s, w, t, i); };
         ASSERT_TRUE(step(T::Arrive, 0) && step(T::Drive, 0) && step(T::Lock, 0));
         ASSERT_TRUE(step(T::Arrive, 1) && step(T::Grow, 1) && step(T::Recheck, 0));
         EXPECT_EQ(s.o[0].ph, blocked ? Ended : Holding);
@@ -2497,11 +2520,17 @@ std::vector<Named> namedWorlds() {
     // S1: two frames, each holding 1 of a device of 2, each placing 1 more: both wait on the device the other holds.
     v.push_back({world("S1 two frames wait on the device each other holds", plc(1, 1), plc(1, 1), 2, 4), Form::Fourth,
                  KTerminal, 14});
+    // S1 after two early ends and a readmission: a free is still pending on the device (25: ignored).
+    v.push_back({world("S1f device wait with a free pending", plc(1, 1), plc(1, 1), 2, 4), Form::Fourth, KNever, 25});
     // S1 again, readmitting an ended frame at once (the contract dropped): the reader's livelock.
     v.push_back({world("S1' readmitted at once", plc(1, 1), plc(1, 1), 2, 4), Form::Fourth, KCycle, 20});
     // S2: two frames, each placing a chunk that needs extra credit the other frame's reservation holds.
     v.push_back({world("S2 two frames wait on credit each other holds", plc(1, 1, 1), plc(1, 1, 1), 4, 2),
                  Form::Fourth, KTerminal, 14});
+    // S2 after two early ends. A's batch completes before B is readmitted. B meets A's credit, but A
+    // already has its call for room, not a stall call (36: counting A as waiting gives a spurious AHolderEnds).
+    v.push_back({world("S2w a frame woken at the bound before a credit refusal", plc(1, 1, 1), plc(1, 1, 1), 4, 2),
+                 Form::Fourth, KNever, 36});
     // S3: the reader's loan circle: the pool's limit 4; each frame borrowed an idle 2 for its 1, then streams 1 (extra
     // 1: credit passes, the pool is at its bound with nothing idle). Without the stall and the loan rules it hangs.
     v.push_back({world("S3 the loan circle, loans unused", plcL(1, 1, 1, 0), plcL(1, 1, 1, 0), 6, 4),
@@ -2547,11 +2576,7 @@ std::vector<Named> namedWorlds() {
     // S11: three frames in a device circle (each holds 1 of a device of 3, each places 2 more): one end leaves the other
     // two stalled, so a second stall follows the first; a counter left stale by the first episode's retries hides the
     // second (42).
-    {
-        World w = world("S11 three frames, one end leaves the rest stalled", plc(1, 2), plc(1, 2), 3, 9);
-        w.o[2] = plc(1, 2), w.endOwn = 0;
-        v.push_back({w, Form::Fourth, KTerminal, 42});
-    }
+    v.push_back({s11(), Form::Fourth, KTerminal, 42});
     // N: Never is reachable without the own-rollback exclusion, for each kind of isolated loser: Wait at the refusal,
     // its token called once its own rollback is acknowledged (E6), and the standing refusal's finality on the retry
     // answers never (an admission: "cap-1 speculative never").
@@ -2758,7 +2783,7 @@ std::vector<Named> namedWorlds() {
     }
     // O3: the inherited obstacles lifted from outside the scope, and no growth refused. A's growth under C2 (the oldest)
     // waits on C2, which another loop's frame there keeps open; M's under the root waits behind it (their chains meet
-    // at the root), and B's under C1 behind M's (C1's chain does not meet C2's: B is behind A only through M). B and M
+    // at the root), and B's under C1 behind both (it too shares the root). B and M
     // inherit C2, which is not closed, so there is no stall and none is refused; when the other frame ends, A's growth
     // is served, then M's, then B's. 60 (the circle rule without the closure) refuses one: the check of a spurious
     // refusal, which fails as a missed one does.
@@ -2785,37 +2810,42 @@ std::vector<Named> namedWorlds() {
     v.push_back({world("S12 a blocked loan holds the device", plcL(1, 1, 1, 1), Spec{}, 2, 3, 2, 2), Form::Fourth,
                  KNever, 28});
     // S10: two frames waiting on the device beside a resident range that is released: its return wakes them for real
-    // room. A woken frame that has not retried yet is not waiting, so no stall is reported while the room it was given
-    // sits unused (36: it counts as waiting); what bounds it is the caller's contract that a woken frame retries or
-    // ends (the model's retry is always enabled).
+    // room. No Device evidence survives that wake; even counting a woken frame as waiting (36) no longer
+    // invents an obstacle. S2w tests the waiting rule where the credit obstacle remains.
     {
         World w = world("S10 a frame woken for room has not retried yet", plc(1, 1), plc(1, 1), 3, 4, 4, 4);
         w.o[2] = cre(kR, 1), w.endOwn = 0;
-        v.push_back({w, Form::Fourth, KNever, 36});
+        v.push_back({w, Form::Fourth, KNever, -1});
     }
     // The trigger edges, each a world where the stall's only judgement is on that edge (every waiter on a Device
     // ticket, which no root mark wakes).
     // E16: a persistent derived range leaves 1 of the device's 4 free, which neither frame's chunk of 2 fits: both are
     // refused, the first in Normal (its recovery completes at once and calls it), then gated without a cohort. The last
     // maker in flight, a resize that creates the product (1, nothing freed), enters the gate between a refusal and its
-    // late registration and publishes: its exit serves nobody, calls no cohort, and no refusal follows. 24 (makers
-    // ignored) answers AHolderEnds while it is in flight.
+    // late registration and publishes. A Normal cohort owes its recovery, so its Device tickets no longer
+    // supply the obstacles that exposed 24 here. E16c isolates a maker's credit instead.
     {
         Spec c = cre(kR, 1);
         c.rsz = 1;
         World w = world("E16 the last maker's exit closes the stall", plc(1, 2), plc(1, 2), 4, 6, 4, 4);
         w.o[2] = c, w.endOwn = 0, w.holder = 1, w.holderRoot = kD;
         v.push_back({w, Form::Fourth, KTerminal, -1});  // 16 tried: green (the frames' own refusals judge it)
+    }
+    // E16c: C takes the last credit in its admission's commit. While its make is out, A and B both need
+    // that credit. The maker can still release it; 24 ignores that and tells a frame to end.
+    {
+        World w = world("E16c two credit refusals beside a maker", plc(1, 1, 1), plc(1, 1, 1), 5, 3);
+        w.o[2] = adm(1, 0), w.endOwn = 0;
         v.push_back({w, Form::Fourth, KNever, 24});
     }
-    // E17: as E16's device (1 free, chunks of 2), an admission of two parts enters the gate between the frames'
-    // refusals and their late registrations, makes its first part and is refused its second, then leaves its refusal
-    // unregistered (no cohort retry follows): its rollback's speculative free is the stall's last pending free, and its
-    // acknowledgement moves no return generation (both frames on Device tickets, which no root mark calls).
+    // E17: C makes one of two parts; its rollback leaves that speculative free pending. The holder
+    // releases and its acknowledgement brings the device back to Normal. A and B both meet C's prefix;
+    // it is freed before the last exit. They now fit one at a time. That exit owes both their recovery
+    // wake (61: premature AHolderEnds, before the very pass that would deliver it).
     {
         World w = world("E17 a speculative free's completion closes the stall", plc(1, 2), plc(1, 2), 4, 8, 4, 4);
         w.o[2] = adm(1, 1), w.endOwn = 0, w.abandon = 1, w.holder = 1, w.holderRoot = kD;
-        v.push_back({w, Form::Fourth, KTerminal, -1});  // 17 tried: green
+        v.push_back({w, Form::Fourth, KNever, 61});  // 17 tried: green; 61: a pending recovery ignored
     }
     // E17': as E17's device, an admission of one part that the device refuses outright enters the gate between the
     // frames' refusals and their late registrations: its exit frees nothing and moves nothing they sampled, so only
@@ -2851,7 +2881,7 @@ std::vector<Named> namedWorlds() {
         v.push_back({w, Form::Fourth, KTerminal, -1});  // 16 tried: green (C's late registration judges it)
     }
     // E17'': as E16'', C makes a first part and is refused its second: its prefix's free is speculative and pending
-    // when A is refused, and its acknowledgement moves nothing A or B sampled (17: no judgement there).
+    // when A is refused. Its acknowledgement marks A's root but is no E2 for B.
     {
         World w = world("E17'' a speculative free's completion, a frame on credit", plc(1, 1, 1), plc(1, 2), 4, 4, 8, 8);
         w.o[2] = cre(kR, 1, 1), w.endOwn = 0, w.holder = 1, w.holderRoot = kD;
@@ -3441,7 +3471,7 @@ std::string stampFamily(const std::string& dir, const std::string& digest, std::
 // marked in PALLADION_ROOM_MODEL_DIR at these sources' digest), "stamp" (the stamp from that directory's markers),
 // "sample:<n>" (every n-th class, with its time and size: the family's cost), "probe" (the probe's seed window) or
 // "probe:<seed>:<count>"; PALLADION_ROOM_MODEL_MUT: a mutation
-// (1-13) of the fourth form, which must be red on the gate's set; PALLADION_ROOM_MODEL_THREADS: the threads (8).
+// of the fourth form, expected red on the chosen worlds; PALLADION_ROOM_MODEL_THREADS: the threads (8).
 TEST(FramePool, TheRoomModelHoldsLivenessOverItsWorlds) {
     using namespace roommodel;
     const char* modeEnv = std::getenv("PALLADION_ROOM_MODEL");
