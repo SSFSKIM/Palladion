@@ -1074,7 +1074,8 @@ struct HeldFreeRun {
   std::uint64_t bindRefusals = 0;
 };
 
-HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chrono::milliseconds bound = 20s) {
+HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chrono::milliseconds bound = 20s,
+                                 Mutation mutation = Mutation::None) {
   HeldFreeRun out;
   constexpr std::uint32_t kSide = 64, kWarm = 128;
   constexpr std::uint64_t kGrowth = 4096;  // the lone frame's learned delta after one overflow (measured)
@@ -1084,6 +1085,7 @@ HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chro
   o.reclaimThread = false;
   o.budgets.frame = warmBytes + loneBytes + kGrowth;
   Rig r(0, 0, 3, 0, {}, false, o);
+  if (mutation != Mutation::None) r.reopen([&](EngineOptions& eo) { eo.core.mutation = mutation; });
   gpu::trace::TraceDevice& td = *r.w.td;
   gpu::Device& dev = td.device();
   r.gpu->start();
@@ -1183,6 +1185,14 @@ TEST(TraceLoop, LoneBindWithHeldFreeCompletes) {
   EXPECT_TRUE(run.ended);
   EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
   EXPECT_EQ(run.failure, Failure::None) << run.text;
+}
+
+// Its red arm: the lone refusal readmitted without the reclaim step first (Mutation::BindAloneNoReclaim). With no
+// reclaim thread nothing else frees the held chunks, so the job must not complete within the bound.
+TEST(TraceLoop, LoneBindWithHeldFreeNeedsTheReclaim) {
+  const HeldFreeRun run = loneBindWithHeldFree(8, "LoneBindHeldFree/no-reclaim", 3s, Mutation::BindAloneNoReclaim);
+  EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
+  EXPECT_FALSE(run.ended && run.failure == Failure::None) << "completed without the reclaim: the test shows nothing";
 }
 
 // A holder the loop does not see (a serial no submission reaches): the free stays held through every refusal. The room
