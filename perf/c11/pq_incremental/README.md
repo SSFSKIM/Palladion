@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Control bounds at 8×8](bands.md): identify the large expanded outlines
+  and compare per-band intervals with exact winding across the gaps.
 - [Cubic capture support](cubic.md): the line-only proof's limit,
   [two extracted blinks](cubic_blink.tsv) and [15-group fixture](cubic_lift.h).
 - [Reuse prepared rows](packets.md): isolated bands that can skip CPU
