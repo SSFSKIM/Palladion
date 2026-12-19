@@ -378,7 +378,7 @@ class Lens:
         starts = {}
 
         @cache
-        def projection(version, which, component, frame):
+        def projection(version, which, component, frame, attachment):
             # All carrier reads of one collection share this reduction.
             play = version.play
             if not version.drawings:
@@ -397,7 +397,13 @@ class Lens:
             for pair in version.drawings[1:]:
                 edge = pair.node.read_box(which, component, frame=frame)
                 if pair.faded_source or pair.faded_target:
-                    edge = X.where(pair.contributes(pair.node.read("morph_progress")), edge, anchor)
+                    progress = pair.node.read("morph_progress")
+                    if attachment and pair.faded_source != pair.faded_target:
+                        weight = progress if pair.faded_source else 1. - progress
+                        weight = X.maximum(0., X.minimum(1., weight))
+                        edge = anchor * (1. - weight) + edge * weight
+                    else:
+                        edge = X.where(pair.contributes(progress), edge, anchor)
                 current = combine(current, edge)
             return starts[id(play)].read("value") > 0, current
 
@@ -408,7 +414,7 @@ class Lens:
             which = r.channel.removesuffix("_box")
             result = e
             for version in self._box_versions(r):
-                started, current = projection(version, which, r.component, r.frame)
+                started, current = projection(version, which, r.component, r.frame, r.attachment)
                 result = X.where(started, current, result)
             return result
 

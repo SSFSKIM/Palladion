@@ -764,9 +764,10 @@ class RoleBox(ReadTarget):
 
     role: object = None
     carrier: object = None
+    attachment: bool = False
 
     def _key(self):
-        return (*super()._key(), id(self.role), id(self.carrier))
+        return (*super()._key(), id(self.role), id(self.carrier), self.attachment)
 
 
 class _Views:
@@ -778,6 +779,7 @@ class _Views:
 
     def __init__(self, *, captured: bool, builder: AnimationBuilder | None = None):
         self.captured, self.builder = captured, builder
+        self.attachment = False
         self.views: dict[int, object] = {}
         self.turning: list = []  # the signed angle of a rotate being recorded
         self.reading_ends = False  # a line's ends being read for `put_start_and_end_on` (`_View._captured_ends`)
@@ -1088,7 +1090,8 @@ class _View:
             value = node.read_box(which, d, captured=c)
             if not c and is_expr(value) and value.op == X.Op.Read:
                 value = X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False,
-                                       role=self._real if role is None else role, carrier=self._real))
+                                       role=self._real if role is None else role, carrier=self._real,
+                                       attachment=getattr(self._vs, 'attachment', False)))
             return Lin.of(value)
 
         lo = [edge(d) for d in range(3)]
