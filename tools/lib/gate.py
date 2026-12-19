@@ -2320,6 +2320,7 @@ class Machine:
         if why:
             return "fail", why
         remote = f".local/share/palladion-gate/runs/{run_id}/{node.host}/{node.job}"
+        shutil.rmtree(d / OVER_CAP, ignore_errors=True)  # an earlier execution's here (one run where it is now)
         for (j, h) in node.inputs:  # into this attempt's own inputs there: an earlier one's late copy lands apart
             src = node_dir(run_dir, h, j) / "artifacts"
             what = f"sending {j}@{h}'s artifacts to {self.name}"
@@ -2756,7 +2757,11 @@ def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, b
     process's token."""
     if not re.fullmatch(r"[0-9a-f]+", lock_hash):
         raise GateError(f"bad lock hash {lock_hash!r}")
-    cmd = ('mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1 && '
+    # Runs past KEEP_RUNS_DAYS go before the disk is measured: a node prunes them only once it
+    # ends (prune_runs), and a disk below its floor starts none.
+    cmd = (f'find "$HOME/.local/share/palladion-gate/runs" -mindepth 1 -maxdepth 1 -type d '
+           f'-mmin +{KEEP_RUNS_DAYS * 1440} -exec rm -rf -- {{}} + 2>/dev/null; '
+           'mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1 && '
            f'for d in "${{PALLADION_DEPS:-$HOME/.local/share/palladion-deps}}"/*/{lock_hash}; do '
            '[ -f "$d/env.sh" ] && echo install-ok; done; '
            f'[ -r {BOOT_ID} ] && echo "boot $(cat {BOOT_ID})"; true')
