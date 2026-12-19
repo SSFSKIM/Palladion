@@ -1,13 +1,13 @@
 # Can the compressed seed supply just the missing exterior?
 
-**One unresolved codec question is worth a CPU trial:** invert the
+**The [synthetic BGRA trial](#closed-file-result) passed:** invert the
 private FFV1 relocation into a small *old* decoder, before patching.
 This could keep the narrow renderer bound **and** avoid reconstructing
 49,766,400 old RGBA-equivalent bytes to supply 1,769,472. It cannot
-avoid the final full decodes. This is a deduction and discriminator,
-not a working decoder, a measured gain or support for default MKVs.
+avoid the final full decodes. The following deduction motivated the
+trial; there is no measured speed gain or support for default MKVs.
 
-## Why the inverse is plausible but not established
+## Why the forward result alone doesn't prove the inverse
 
 In `82240d093:cpp/media/tests/delivery/groups.py`, `calibrate`
 derives actual local prefixes per square shape, position within that
@@ -73,9 +73,9 @@ A validation control swaps 290 and 291 for all six phases and rebuilds
 valid local CRCs. It must fail the spatial comparison even if the
 decoder reports success. Reject phase-3 restart, incorrect global
 header and wrong-version source independently. No original assets or
-device needed. One serial FFmpeg-library TU, one small decoder and
-encoder; stage full truth and closed checks separately. No booked host
-or tested memory ceiling.
+device needed. One serial FFmpeg-library TU; stage full truth and
+closed checks separately. The trial below kept two small decoders,
+one for the correct history and one for the swapped control.
 
 ## Exactness and cost boundary
 
@@ -127,3 +127,71 @@ of building and verifying small packets. The CPU mesh evidence in
 16,216,064 exterior pixel-steps for #51, not RGBA or temporal identity;
 leaving x<1400 stale missed 391 of 394 opening draw changes. Preserve
 that negative control even if only colour is being delivered.
+
+## Closed-file result
+
+**Promote this specific inverse as a comparison against full old
+decode.** At `20f2577e7:cpp/media/tests/delivery/orbit_inverse.c`
+the reconstructed packets were byte-identical to **all six** packets
+from an independent direct 256×288 encode. A new FFV1 decoder decoded
+the reconstructed packets, not their oracle, into exactly the generated
+crop including variable alpha. Replacing just the phase-3 rectangle
+then running the existing forward bank produced the same ordered
+packet SHA-256 commitment and all six tight RGBA picture hashes as
+a fresh 1920×1080 edit. The prior compressed packet **changed at
+phases 4 and 5** too, even though their raw images didn't change.
+Copying those old packets is not equivalent to fresh encoding.
+
+One serial untimed Linux CPU run, pinned FFmpeg libraries, one
+translation unit and one process sequentially at nice 18, 1 GiB
+address-space cap. For reproduction on an assigned lane, compile
+the pin with `cc -std=c11 -O1 -Wall -Wextra`, include and lib/rpath
+from the resolved pinned FFmpeg prefix, link `-lavformat -lavcodec
+-lavutil`, execute without arguments in a new empty scratch directory.
+The driver creates four files and refuses existing names. No engine,
+GPU, native W-3d colour, audio, seeking, scheduling or throughput test.
+Only BGRA, 8-bit, 60 Hz, v3 Rice, CRC, 30×15 slices and a single
+six-frame reset interval. The 16-slice local configuration came from
+the independently closed small control, **not** from the large track.
+The inverse used only old full packet bytes for the relocated slices,
+including each local header from the corresponding top-left 4×4
+coordinates on that same phase. The small file supplied parameters
+and comparison bytes; it is not a decoded source for the edit.
+
+| Phase | PTS (ms) | Inverse packet B | Wrong bytes with swapped slots | Joined packet identical to old |
+|---:|---:|---:|---:|---|
+| 0 | 0 | 149,234 | 36,864 | yes |
+| 1 | 17 | 160,429 | 36,864 | yes |
+| 2 | 33 | 163,594 | 36,864 | yes |
+| 3 | 50 | 169,655 | 36,864 | no |
+| 4 | 67 | 173,600 | 36,864 | no |
+| 5 | 83 | 172,302 | 36,864 | no |
+
+Negative: swap 290↔291 consistently through all six, keeping valid
+lengths, status, CRC and phase history. The isolated decoder reported
+no errors yet every byte of both 64×72 BGRA slices was wrong on
+every phase. The pixel comparison caught it. Integrity of the packet
+is not a spatial certificate. No wrong-configuration or arbitrary
+phase restart tests ran in this trial.
+
+Seed 28,151,402 B; direct small file 989,473 B (988,814 payload);
+fresh and candidate each 28,153,475 B. The candidate copied 27,161,779
+payload bytes and supplied 990,995 in the selected ordinals, including
+re-encoded equal prefixes. These sum to 28,152,774 B plus 701 container
+bytes. Same size does **not** mean identical container bytes. The
+edit rechecked the complete old file against its verified digest.
+Each full-sized closed file passed the existing rate checker (track
+description, 16,666,666 ns DefaultDuration, PTS/DTS, flags, 100 ms end,
+two fresh decode contexts). With one interval the two decoder paths
+have the same reset; no cross-cut robustness follows. Peak RSS 311,820
+KiB across the whole process including oracles, not an incremental
+budget. No measurement of an old full decode vs inverse speed.
+
+Compiler diagnostic on the tested pin: GCC `-Wstringop-overread` at
+the three `verify` calls attributed 9/10/9-byte regions to a 192-byte
+read. Those sizes match the **first** argument's file-name literals
+including NUL. Source audit: argument two is always `original` or
+`revised`, each a 6×32-byte `Truth` filled by six `input_sha` calls;
+only that pointer is used for the six 32-byte comparisons. The name
+passes separately to the file opener. No short truth input identified.
+No change to the tested TU or post-handoff rerun.
