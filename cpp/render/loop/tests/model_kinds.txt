@@ -128,3 +128,6 @@ winner-reads-submitted-sibling/4 (bounded by design)	1,3,4,5,6,7,9,10,11,12,13,1
 winner-reads-submitted-sibling/three-jobs/keep-clean/from-window (bounded by design)	1,3,4,5,7,9,10,11,12,13,14,16,17,18,21,22,257,260,261,262,263,265,788,789,790,791,792,1024,1305,1308,1536,	none;none;none;
 winner-reads-submitted-sibling/two-jobs/5 (bounded by design)	1,3,4,5,6,7,9,10,11,12,13,14,16,17,18,21,22,29,257,260,261,262,263,265,273,788,789,790,791,792,1024,1305,1308,1536,	none;none;
 winner-self-wait	1,3,4,5,7,8,9,10,11,12,13,14,16,17,18,21,22,257,260,261,262,265,788,789,790,791,792,1024,1305,1308,1536,	none;
+bind-refused-alone/impossible/counted	1,3,4,5,9,10,13,21,22,29,257,260,262,273,788,790,791,1024,1308,	impossible;
+bind-refused-alone/impossible/reclaim-thread/counted	1,3,4,5,9,10,13,21,22,29,257,260,262,273,788,790,791,1024,1308,	impossible;
+hung-gpu/watchdog	1,3,4,5,9,10,11,12,13,14,15,21,22,260,262,264,788,790,791,792,1024,1308,1536,6144,	incident;
