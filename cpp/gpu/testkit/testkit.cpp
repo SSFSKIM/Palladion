@@ -494,3 +494,97 @@ const VulkanObjects* vulkanObjects(Device& d) {
 }
 
 }  // namespace palladion::gpu::testkit
+
+// Diagnostic, scratch only (PALLADION_GPU_TRAP_REPORT=1, macOS): a process that dies by SIGTRAP, SIGILL, SIGBUS or
+// SIGSEGV prints, before it dies, the faulting PC and its image and symbol, the instruction there (a brk's immediate
+// tells a pointer-authentication failure, 0xc470..0xc473, from a __builtin_trap or a libdispatch or libplatform
+// client-bug trap, 1), every loaded image's crash-annotation message (the text such a trap leaves only in the crash
+// report), and the faulting thread's backtrace. Then the default action runs as before.
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/ucontext.h>
+#include <unistd.h>
+
+namespace {
+
+void trapReport(int sig, siginfo_t* info, void* context) {
+    char line[512];
+    auto say = [&](const char* s) { (void)!write(2, s, std::strlen(s)); };
+    uint64_t pc = 0;
+#if defined(__aarch64__)
+    if (context) pc = static_cast<ucontext_t*>(context)->uc_mcontext->__ss.__pc;
+#endif
+    // si_code: TRAP_BRKPT (2) or TRAP_TRACE (1) for an exception; SI_USER (0x10001) for a signal another process or
+    // raise() sent, si_pid naming the sender.
+    std::snprintf(line, sizeof line, "\n[trap-report] signal %d (%s), code 0x%x, sender pid %d (this %d), address %p, "
+                  "pc 0x%llx\n", sig, strsignal(sig), info ? unsigned(info->si_code) : 0u, info ? int(info->si_pid) : -1,
+                  int(getpid()), info ? info->si_addr : nullptr, (unsigned long long)pc);
+    say(line);
+    Dl_info di{};
+    if (pc && dladdr(reinterpret_cast<void*>(pc), &di)) {
+        std::snprintf(line, sizeof line, "[trap-report] pc in %s (%s+0x%llx)\n", di.dli_fname ? di.dli_fname : "?",
+                      di.dli_sname ? di.dli_sname : "?",
+                      (unsigned long long)(pc - reinterpret_cast<uint64_t>(di.dli_saddr ? di.dli_saddr : di.dli_fbase)));
+        say(line);
+#if defined(__aarch64__)
+        const uint32_t word = *reinterpret_cast<const uint32_t*>(pc);
+        if ((word & 0xFFE0001Fu) == 0xD4200000u)
+            std::snprintf(line, sizeof line, "[trap-report] instruction 0x%08x: brk #0x%x\n", word, (word >> 5) & 0xFFFFu);
+        else
+            std::snprintf(line, sizeof line, "[trap-report] instruction 0x%08x\n", word);
+        say(line);
+#endif
+    }
+    // Crash annotations (crashreporter_annotations_t in __DATA,__crash_info: version, then message, signature,
+    // backtrace, message2 as pointers).
+    for (uint32_t i = 0, n = _dyld_image_count(); i < n; ++i) {
+        unsigned long size = 0;
+        const auto* h = reinterpret_cast<const struct mach_header_64*>(_dyld_get_image_header(i));
+        const uint8_t* p = h ? getsectiondata(h, "__DATA", "__crash_info", &size) : nullptr;
+        if (!p || size < 5 * sizeof(uint64_t)) continue;
+        const uint64_t* a = reinterpret_cast<const uint64_t*>(p);
+        for (int k : {1, 4}) {
+            const char* m = reinterpret_cast<const char*>(a[k]);
+            if (!m || !*m) continue;
+            std::snprintf(line, sizeof line, "[trap-report] annotation of %s: %.400s\n", _dyld_get_image_name(i), m);
+            say(line);
+        }
+    }
+    void* frames[128];
+    const int depth = backtrace(frames, 128);
+    say("[trap-report] the faulting thread's backtrace:\n");
+    backtrace_symbols_fd(frames, depth, 2);
+    say("[trap-report] end\n");
+    // The default action back, the signal unblocked and raised: the process ends by it here, with its status.
+    signal(sig, SIG_DFL);
+    sigset_t only;
+    sigemptyset(&only);
+    sigaddset(&only, sig);
+    pthread_sigmask(SIG_UNBLOCK, &only, nullptr);
+    raise(sig);
+}
+
+struct TrapReport {
+    TrapReport() {
+        const char* v = std::getenv("PALLADION_GPU_TRAP_REPORT");
+        if (!v || std::strcmp(v, "1") != 0) return;
+        static char stack[1 << 16];
+        stack_t ss{};
+        ss.ss_sp = stack, ss.ss_size = sizeof stack;
+        sigaltstack(&ss, nullptr);
+        struct sigaction sa{};
+        sa.sa_sigaction = trapReport;
+        sa.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_ONSTACK;
+        sigemptyset(&sa.sa_mask);
+        for (int s : {SIGTRAP, SIGILL, SIGBUS, SIGSEGV}) sigaction(s, &sa, nullptr);
+        std::fprintf(stderr, "[trap-report] armed for SIGTRAP, SIGILL, SIGBUS, SIGSEGV\n");
+    }
+} trapReportArmed;
+
+}  // namespace
+#endif
