@@ -307,10 +307,8 @@ class ScriptState:
     """One play-form scene's shadows (the module's docstring)."""
 
     def __init__(self, scene):
-        from palladion.mobject.copying import ShadowMemo
-
         self._scene = weakref.ref(scene)
-        self.memo = ShadowMemo()  # copy_placed's memo: id(real handle or node) -> its shadow
+        self.memo: dict = {}  # copy_placed's memo: id(real handle or node) -> its shadow
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
         self.unknown: dict[int, _Unknown] = {}  # id(real) -> why its state is not known
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at

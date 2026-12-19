@@ -65,10 +65,23 @@ def _copy_value(v, memo: dict):
 
 
 _NODES_FIRST = "palladion: nodes copied"  # a memo key no id can equal
+_POSES = "palladion: unknown copy slots"
 
 
-class ShadowMemo(dict):
-    """A play-form scene's persistent copies, not an author's independent snapshot."""
+def snapshot(handle, memo=None):
+    """An author's copy. A play shadow proves the shape, not any nested poses."""
+    from .plain_reads import HOOK
+
+    state = HOOK[0]
+    scene = state._scene() if state is not None else None
+    if scene is not None and scene._plays:
+        from palladion.expr import call_site
+        from .handle import _UnknownPose
+
+        if memo is None:
+            memo = {}
+        memo[_POSES] = _UnknownPose(call_site(), scene._plays[-1]._play_site)
+    return copy_placed(handle, memo)
 
 
 def copy_handle(handle, memo: dict):
@@ -83,26 +96,12 @@ def copy_handle(handle, memo: dict):
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
-    fields = vars(handle)
-    if isinstance(memo, ShadowMemo):
-        # A play updates geometry on the shadow. Saves and target edits happen
-        # on the original, even after first touch. Don't freeze those slots or
-        # enrol their off-screen objects in the scene's shadow memo.
-        new.__dict__["_pose_source"] = (weakref.ref(handle), weakref.ref(memo))
-        fields = {k: v for k, v in fields.items() if k not in ("target", "saved_state")}
-    elif "_pose_source" in fields:
-        # Copy out each member's current pose slots with the same deep-copy
-        # memo as the geometry, preserving sharing within the new family.
-        fields = fields.copy()
-        real, shadows = fields.pop("_pose_source")
-        source, played = real(), shadows()
-        if source is not None and played is not None:
-            for slot in ("target", "saved_state"):
-                pose = getattr(source, slot)
-                # The pose itself may have played, even as a sibling of the
-                # copied member. Use its shadow as the shared copy's key too.
-                fields[slot] = played.get(id(pose), pose)
-    for name, v in list(fields.items()):
+    unknown = memo.get(_POSES)
+    if unknown is not None:
+        new.__dict__.update(_unknown_target=unknown, _unknown_saved_state=unknown)
+    for name, v in list(vars(handle).items()):
+        if unknown is not None and name in ("target", "saved_state", "_unknown_target", "_unknown_saved_state"):
+            continue  # don't traverse slots whose state this copy cannot promise
         if name == "_members_view":  # the copy makes its own when read
             continue
         if name in ("_taken_by", "_read_only", "_named", "_edits"):  # a copy is a new handle: not taken, named

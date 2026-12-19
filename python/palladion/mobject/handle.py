@@ -59,6 +59,27 @@ _IN_CALL = False  # this module's hint that a stepped bake's call is active (`st
 _stepping.register(globals())
 
 
+class _UnknownPose:
+    """Only locations, never a reference to the play or its handles."""
+
+    def __init__(self, site, play=None):
+        self.site, self.play = site, play
+
+    def refuse(self, name):
+        from palladion.expr import call_site
+        from palladion.ir.diagnostics import DiagnosticError
+
+        where = f"{self.site[0]}:{self.site[1]}"
+        if self.play is None:
+            why = f".animate at {where} superseded the target; the builder's private target isn't available"
+        else:
+            why = (f"the copy at {where} follows a play at {self.play[0]}:{self.play[1]}; "
+                   f"this build cannot read the {name} inherited by that copy")
+        action = ("generate_target() and edit the new target" if name == "target" else
+                  "save_state() to save the current pose, not the inherited one")
+        raise DiagnosticError("PLAY_READ_UNKNOWN", f"{name}: {why}. Call {action} before using it.", *call_site())
+
+
 class Mobject(Placement, StyleMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
@@ -66,14 +87,24 @@ class Mobject(Placement, StyleMixin):
     moves its translation) and cannot read its extent.
     """
 
-    target: Mobject | None = None
-    saved_state: Mobject | None = None
+    target: Mobject | None
+    saved_state: Mobject | None
     _BOUNDARY_ANCHORS = False  # Manim's Mobject: get_points_defining_boundary is every point
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
     # The attributes a read of its place may settle on it (a typeset's centring and ink),
     # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
     _READ_SETTLED: tuple[str, ...] = ()
+
+    def __getattr__(self, name):
+        # A pose is a real attribute only once explicitly captured. In particular
+        # inspecting a fresh object must not read an unmaterialized target.
+        if name in ("target", "saved_state"):
+            reason = vars(self).get("_unknown_" + name)
+            if reason is not None:
+                reason.refuse(name)
+            return None
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
         """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
@@ -462,7 +493,11 @@ class Mobject(Placement, StyleMixin):
         `mob.animate(run_time=2, rate_func=linear)` gives its arguments first."""
         from .animate import AnimationBuilder
 
-        return AnimationBuilder(self)
+        builder = AnimationBuilder(self)
+        # CE 0.20.1 _AnimationBuilder.__init__ calls generate_target immediately.
+        vars(self).pop("target", None)
+        self._unknown_target = _UnknownPose(builder.site)
+        return builder
 
     @property
     def live(self):
@@ -581,9 +616,9 @@ class Mobject(Placement, StyleMixin):
         family; identities are new (a copy is unkeyed) and the family's sharing is kept.
         It sits where the original is drawn: a copy that leaves an owner carries the
         owners' mapping in its own state."""
-        from .copying import copy_placed
+        from .copying import snapshot
 
-        return copy_placed(self)
+        return snapshot(self)
 
     def generate_target(self, use_deepcopy=False) -> Mobject:
         """Create and return the independent pose that MoveToTarget will use.
@@ -602,21 +637,26 @@ class Mobject(Placement, StyleMixin):
     def _save_pose(self, slot: str) -> None:
         # Keep the old pose out of the new copy, but don't lose it if the
         # play form refuses the read (PLAY_READ_UNKNOWN).
-        previous = getattr(self, slot)
-        setattr(self, slot, None)
+        fields = vars(self)
+        present = slot in fields
+        previous = fields.pop(slot, None)
+        unknown = fields.pop("_unknown_" + slot, None)
         try:
-            setattr(self, slot, self.copy())
+            fields[slot] = self.copy()
         except BaseException:
-            setattr(self, slot, previous)
+            if present:
+                fields[slot] = previous
+            if unknown is not None:
+                fields["_unknown_" + slot] = unknown
             raise
 
     def deepcopy(self) -> Mobject:
         return self.copy()
 
     def __deepcopy__(self, memo):
-        from .copying import copy_placed
+        from .copying import snapshot
 
-        return copy_placed(self, memo)
+        return snapshot(self, memo)
 
 
 def _refuse_updater_after_play(handle, method: str, item: str) -> None:

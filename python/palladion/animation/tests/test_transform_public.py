@@ -229,71 +229,113 @@ def test_play_form_snapshot_uses_the_played_pose_on_the_original_handle(kind, pl
 
 
 @pytest.mark.parametrize("method", ["copy", "generate_target", "save_state"])
-def test_play_form_does_not_snapshot_the_base_when_the_played_pose_is_unknown(method):
+@pytest.mark.parametrize("prior", [False, True])
+def test_play_form_does_not_snapshot_the_base_when_the_played_pose_is_unknown(method, prior):
     from palladion.ir.diagnostics import DiagnosticError
 
     s = P.Scene(fps=10)
     a, b = P.Square(), P.Circle()
-    a.save_state()
-    saved, target = a.saved_state, a.generate_target()
+    if prior:
+        a.save_state()
+        a.generate_target()
+    saved, target = a.saved_state, a.target
     s.add(a, b)
     s.play(P.TransformFromCopy(b, a))  # the target's aligned points are not known
     with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
         getattr(a, method)()
     assert a.saved_state is saved and a.target is target
-    assert P.Restore(a).target_mobject is saved
+    if prior:
+        assert P.Restore(a).target_mobject is saved
     np.testing.assert_allclose(a.base.copy().get_center(), P.ORIGIN)
     assert s.to_wire()
 
 
-@pytest.mark.parametrize("before", [False, True])
-def test_played_copy_preserves_current_independent_snapshots(before, pld_ir, tmp_path):
-    s = P.Scene(fps=10)
-    a = P.Square()
-    if before:
-        a.save_state()
-        a.generate_target().shift(P.UP)
-    s.add(a)
-    s.play(a.animate.shift(P.RIGHT))
-    a.save_state()
-    target = a.generate_target().shift(P.UP)
-    assert target.target is None and a.saved_state.saved_state is None
+def test_before_play_the_copy_keeps_its_own_poses():
+    a = P.Square().save_state()
+    a.animate.shift(P.LEFT)  # superseded, but no play has been run
+    a.generate_target().shift(P.UP)
+    assert a.target.target is None
     b = a.copy()
-    assert b.saved_state is not a.saved_state and b.target is not target
-    np.testing.assert_allclose(b.saved_state.get_center(), P.RIGHT)
-    np.testing.assert_allclose(b.target.get_center(), P.RIGHT + P.UP)
-    b.target.shift(P.UP)
-    np.testing.assert_allclose(target.get_center(), P.RIGHT + P.UP)
-    b.shift(P.RIGHT)
-    s.play(P.Restore(b, key="restore"))
+    assert b.saved_state is not a.saved_state and b.target is not a.target
+    np.testing.assert_allclose(b.target.get_center(), P.UP)
+    assert P.Restore(b).target_mobject is b.saved_state
+    assert P.MoveToTarget(b).target_mobject is b.target
+
+
+@pytest.mark.parametrize("case", ["slot_only", "separate_plays", "shared_member", "saved_member", "after_save"])
+def test_post_play_copies_do_not_claim_inherited_pose_slots(case):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    s = P.Scene(fps=10)
+    a = P.Square().save_state()
+    t = a.generate_target()
+    if case == "slot_only":
+        s.add(a.saved_state)
+        s.play(a.saved_state.animate.shift(P.RIGHT))
+        b = a.copy()
+    elif case == "separate_plays":
+        s.add(a, t)
+        s.play(a.animate.shift(P.RIGHT))
+        s.play(t.animate.shift(P.UP))
+        b = P.VGroup(a, t).copy()[0]
+    elif case == "after_save":
+        s.add(a)
+        s.play(a.animate.shift(P.RIGHT))
+        a.save_state()
+        b = a.copy()
+    else:
+        g = P.VGroup(a, t)
+        s.add(g)
+        s.play(g.animate.shift(P.RIGHT))
+        if case == "saved_member":
+            a.save_state()
+        b = g.copy()[0]
+    for read in (lambda: b.target, lambda: b.saved_state, lambda: P.MoveToTarget(b), lambda: P.Restore(b)):
+        with pytest.raises(DiagnosticError, match=r"PLAY_READ_UNKNOWN.*copy.*play") as err:
+            read()
+        assert err.value.file == __file__
+    # A new explicit snapshot uses the copy's own pose, not a slot it inherited.
+    b.save_state()
+    target = b.generate_target()
+    assert P.Restore(b).target_mobject is b.saved_state
+    assert P.MoveToTarget(b).target_mobject is target
+    assert s.to_wire()
+
+
+def test_animate_supersedes_the_target_until_generate_target(pld_ir, tmp_path):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    a = P.Square()
+    a.generate_target().shift(P.UP)
+    s = P.Scene(fps=10)
+    s.add(a)
+    move = a.animate.shift(P.RIGHT)
+    with pytest.raises(DiagnosticError, match=r"PLAY_READ_UNKNOWN.*animate.*generate_target"):
+        _ = a.target
+    s.play(move)
+    with pytest.raises(DiagnosticError, match=r"PLAY_READ_UNKNOWN.*animate.*generate_target"):
+        P.MoveToTarget(a)
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        P.MoveToTarget(a.copy())
+    a.generate_target().shift(P.RIGHT)
+    s.play(P.MoveToTarget(a, key="move"))
     s.wait(0.1)
     ev = golden.Evaluated(pld_ir, s, tmp_path)
-    np.testing.assert_allclose(ev.points("restore.morph", 20)[:, 0].mean(), 1, atol=golden.TOL)
+    np.testing.assert_allclose(ev.points("move.morph", 20)[:, :2].mean(axis=0), [2, 0], atol=golden.TOL)
 
 
-def test_a_played_target_in_the_same_family_is_copied_once_in_its_played_position():
-    s = P.Scene(fps=10)
+@pytest.mark.parametrize("kind", ["MoveToTarget", "Restore"])
+def test_a_played_pose_is_read_at_its_new_place_by_the_original(kind, pld_ir, tmp_path):
     a = P.Square()
-    g = P.VGroup(a, a.generate_target().shift(P.UP))
-    s.add(g)
-    s.play(g.animate.shift(P.RIGHT))
-    b = g.copy()
-    assert b[0].target is b[1] and b[1] is not a.target
-    np.testing.assert_allclose(b[0].target.get_center(), P.UP + P.RIGHT)
-    assert s.to_wire()
-
-
-def test_a_played_member_keeps_its_new_saved_pose_in_a_group_copy():
+    pose = a.generate_target() if kind == "MoveToTarget" else a.save_state().saved_state
     s = P.Scene(fps=10)
-    a = P.Square()
-    g = P.VGroup(a, P.Circle())
-    s.add(g)
-    s.play(g.animate.shift(P.RIGHT))
-    a.save_state()
-    saved = g.copy()[0].saved_state
-    assert saved is not a.saved_state
-    np.testing.assert_allclose(saved.get_center(), P.RIGHT)
-    assert s.to_wire()
+    s.add(a, pose)
+    s.play(pose.animate.shift(P.RIGHT))
+    s.play(getattr(P, kind)(a, key="move", rate_func=P.linear))
+    s.wait(0.1)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    for frame, x in ((10, 0), (15, 0.5), (20, 1)):
+        np.testing.assert_allclose(ev.points("move.morph", frame)[:, 0].mean(), x, atol=golden.TOL)
 
 
 def test_the_public_transform_holds_the_result_for_a_later_fade():
