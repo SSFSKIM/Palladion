@@ -60,6 +60,9 @@ for the same reuse:
   sample state at the parent. Capacity and traffic can diverge.
   [Filtered blanks](blank.md) bound every contribution before
   certifying a zero RGBA8 output, not individual kernel terms.
+  [Reverse demand](demand.md) can kill whole draws and live Gaussian
+  taps behind an opaque globe. The W-3d overlay offers a small
+  exclusion ceiling; picks, classifier input and faults survive.
 
 * [Tile phase](phase.md) — G2 spike semantics can change the classifier
   after an integer translation. Straight and eight-edge witnesses;
