@@ -894,6 +894,24 @@ def test_an_additive_clocked_tween_beside_another_clip_of_the_property_is_writte
     assert p.returncode == 0, p.stderr
 
 
+def test_an_additive_tween_does_not_supply_the_base_of_an_explicit_hold(pld_ir) -> None:
+    from palladion import Dot
+    from palladion.animation.tests.golden import Evaluated
+
+    t = M.ValueTracker(1.)
+    dot = Dot(key="dot")
+    dot.node.opacity = t.value
+    lighten = Lighten(dot)
+    lighten.suspend_mobject_updating = False
+    hold = TL.AnimationGroup(TL.Wait(1), group=dot, suspend_mobject_updating=True)
+    s = TL.Scene(fps=30, frame_clock="exact")
+    s.add(dot)
+    s.timeline = TL.Sequential(TL.Parallel(lighten, hold, t.animate(rate_func=linear).set_value(0.4)), TL.Wait(0.1))
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert ev.prop("dot", "opacity", 15) == pytest.approx([0.9])  # held 1.0 plus half of -0.2
+    assert ev.prop("dot", "opacity", 30) == pytest.approx([0.4])
+
+
 def test_a_clock_counts_its_whole_frames() -> None:
     """`Clock.frames`: the whole frames its interval spans at the scene's rate, or None
     where the span is not whole frames, a lagged group's clock included (its beat is the
