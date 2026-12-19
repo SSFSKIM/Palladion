@@ -211,7 +211,11 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // too, until the closure: a stall can now form at a registration itself (Y6: a grow that would fit registers behind an
 // older growth, and takes its obstacles). 17 and 19 stay green under the probe as well (c65: about 4,400 unskipped
 // random three-owner worlds under each, P1's fix on), the check for the multi-owner interleavings the hand-built worlds
-// do not enumerate.
+// do not enumerate. 47 has been redundant by argument since the pressure step became a due wake (ruled (A)): a credit
+// (E3) that gives a request the device refused its room comes with memory that went idle, which the pool serves or the
+// pressure step retires (its acknowledgement is E2), or with memory gone to its free (E2 at its acknowledgement); a
+// credit with no memory behind it gives the device no room. E3 in the value buys promptness, not liveness or soundness,
+// and stays (ruled). 17, 19 and 47 are green in the permanent probe's window too (c70, c72).
 int gMutBase = 0;              // the mutation asked for (PALLADION_ROOM_MODEL_MUT)
 thread_local int gMut = 0;     // the one this thread runs under
 
