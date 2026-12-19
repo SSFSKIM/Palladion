@@ -39,7 +39,8 @@ struct Bill {
 };
 enum Arm {Fresh,Reverse,Wrong};
 using Result=pair<Image,Bill>;
-Result atmosphere(Execute&,Arm);
+struct Band;
+Result atmosphere(Execute&,Arm,int target=air,const vector<Band>* terminal=nullptr);
 pdl::DisplayList prune(const pdl::DisplayList&);
 
 Dense root(Execute& e) {
@@ -134,9 +135,9 @@ pdl::DisplayList prune(const pdl::DisplayList& d) {
   return out;
 }
 
-Result atmosphere(Execute& e,Arm arm) {
+Result atmosphere(Execute& e,Arm arm,int target,const vector<Band>* terminal) {
   Bill bill;
-  auto& list=e.scene.layers[air].items;
+  auto& list=e.scene.layers[target].items;
   assert(list.size()==1);
   const int i=list[0].draw,w=e.w,h=e.h;
   auto& paint=e.data.at(i).paint;
@@ -156,9 +157,10 @@ Result atmosphere(Execute& e,Arm arm) {
   auto flatH=uniform(ink),flatV=uniform(flatH);
   bill.tH=bill.tV=kernel.size();
   array<int16_t,2*rad+1> halfWidth{};
-  for(int y=-rad;y<=rad;++y) halfWidth[y+rad]=int(sqrt(rad*rad-y*y));
+  if(arm!=Fresh)
+    for(int y=-rad;y<=rad;++y) halfWidth[y+rad]=int(sqrt(rad*rad-y*y));
   auto hole=[&](int y,int stage)->Band {
-    if(arm==Fresh) return {};
+    if(arm==Fresh) return terminal && stage==2?terminal->at(y):Band{};
     int v=abs(y-cy)+(stage==2 || (stage==0 && arm==Wrong)?0:R);
     if(v>rad) return {};
     int u=halfWidth[v+rad]-(stage==0 && arm==Reverse?R:0);
@@ -255,9 +257,11 @@ Result atmosphere(Execute& e,Arm arm) {
   return {move(image),bill};
 }
 }
+#ifndef TERMINAL_STUDY
 int main(int argc,char** argv) {
   using namespace experiment;
   assert(argc==2 && nthreads()==1);
   cout<<unitbuf;
   compareStudy(pdl::load(argv[1]));
 }
+#endif

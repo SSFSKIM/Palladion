@@ -89,6 +89,10 @@ struct Execute {
   vector<PathData> data;
   vector<Image> outputs;
   function<void(int,int,Pixel)> emit;
+#ifdef TERMINAL_STUDY
+  int watchFill=-1,watchClip=-1;
+  function<void(int,int,int,int,const Mask&)> watch;
+#endif
   vector<Pixel> content,hor,vert,lanes,row;
   vector<unsigned char> many;
   vector<Mask> flips;
@@ -123,6 +127,9 @@ struct Execute {
     auto& d=data[i].path;
     if(y<d.row0 || y>=d.row1 || d.empty) return;
     touched.clear(); s.rays+=NS;
+#ifdef TERMINAL_STUDY
+    const bool observe=i==watchFill || i==watchClip;
+#endif
     for(int k=0;k<NS;++k) sample_runs(d,rule,y,k,xs,[&](int a,int b) {
       a=max(a,lo); b=min(b,hi);
       if(a>=b) return;
@@ -135,7 +142,12 @@ struct Execute {
     sort(touched.begin(),touched.end(),[&](int a,int b){++s.sorted;return a<b;});
     Mask mask{}; int last=0;
     for(int x:touched) {
-      if(last<x && mask!=Mask{}) emit(last,x,mask);
+      if(last<x && mask!=Mask{}) {
+#ifdef TERMINAL_STUDY
+        if(observe) watch(i,y,last,x,mask);
+#endif
+        emit(last,x,mask);
+      }
       for(int k=0;k<4;++k) mask[k]^=flips[x][k];
       flips[x]={}; last=x;
     }

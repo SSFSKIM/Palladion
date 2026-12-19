@@ -63,6 +63,9 @@ for the same reuse:
   [Reverse demand](demand.md) can kill whole draws and live Gaussian
   taps behind an opaque globe. The W-3d overlay offers a small
   exclusion ceiling; picks, classifier input and faults survive.
+  [Terminal selection](terminal.md) isolates 93% of the measured
+  filter-work saving in one V-only cut using existing mask runs;
+  the new wiring is source-only, not a second measured result.
   [Implicit exposure gaps](gaps.md) use the archived layer-count
   census to price deferred accumulation under camera motion without
   assuming a held view, matching fingerprints or zero background.
