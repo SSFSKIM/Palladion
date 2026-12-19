@@ -782,14 +782,14 @@ struct SurfaceAnswer {
 // recovery). Uncontended makes stay concurrent: the gate costs parallelism under pressure only.
 // The gate form. A retry revalidates and runs its ungated parts first (bindings, first fit, reuse, a frame-local
 // return, an exact idle match). Under pressure a request makes a fresh gated entry only as its lineage's first, or once
-// a mark the gate's decision reads has moved since its lineage's last gated entry: a non-speculative return (E2, the
-// device's) or a credit under its root (E3, anywhere on the chain it is charged along). Those two are the marks a
-// Device ticket samples, and the gate's decision is a function of them alone: memory that came back is either a
-// non-speculative return or a credit, a speculative one returns nothing a refused call could not have had, and gate
-// availability and a frame-local wake give no device memory. Otherwise the request makes no entry and gets the
-// standing refusal: OwnEvent(AHolderEnds) while its scope is stalled with it counted (placements); Never when nothing
-// but what it holds for itself can come back (every pending free, speculative or not, counted as able to; a
-// placement's own frame, its chunks and a loan it still holds, counted out); else Wait on a fresh Device ticket. A
+// a mark the gate's decision reads has moved since the gated entry of its lineage the device last refused: a
+// non-speculative return (E2, the device's) or a credit under its root (E3, anywhere on the chain it is charged along).
+// Those two are the marks a Device ticket samples, and the gate's decision is a function of them alone: memory that
+// came back is either a non-speculative return or a credit, a speculative one returns nothing a refused call could not
+// have had, and gate availability and a frame-local wake give no device memory. Otherwise the request makes no entry
+// and gets the standing refusal: OwnEvent(AHolderEnds) while its scope is stalled with it counted (placements); Never
+// when nothing but what it holds for itself can come back (every pending free, speculative or not, counted as able to;
+// a placement's own frame, its chunks and a loan it still holds, counted out); else Wait on a fresh Device ticket. A
 // frame that still holds a loan never gets Never: where the answer would be Never, an unblocked loan is given back and
 // the request decided again (a Wait: the loan's chunk, idle on the device, can come back), and a blocked one answers
 // OwnEvent(LoansEnd); Never is judged only over a redo without loans.
@@ -798,13 +798,15 @@ struct SurfaceAnswer {
 // arrives fresh (presents no lineage) gets Wait by its own acts; a Wait is not a promise of room. A retry carrying its
 // lineage gets the same answers whether it registered its ticket or not (a retry before its ticket is called, while a
 // release it needs is pending, answers Wait, not Never).
-// The lineage. A frame keeps its own in the layer: its waiting record, keyed by the request (operation, stream key and
-// exact bytes or the placements' descriptors, the fresh part's kind and size); a different request is an arrival. An
-// admission or a creation has no object until it succeeds, so its caller carries it: a refusal after a gated entry
-// hands back a Lineage (Refusal::lineage), and the retry presents it (Reservation::retryOf; the trailing `retryOf` of
-// Device::allocate, allocateTexture, stage, product and Product::resize). One whose device, root or shape does not
-// match the call, or none, is an arrival; the layer keeps no record of either, so independent equal requests stay
-// independent.
+// The lineage. A gated entry is its lineage's only once the device has refused it. A frame keeps its own in the layer:
+// its waiting record, keyed by the request (operation, stream key and exact bytes or the placements' descriptors, the
+// fresh part's kind and size); a different request is an arrival, and a call whose makes the device served (published,
+// or made for a retry that left them unclaimed) ends the record as it leaves, so the frame's next request is one too.
+// An admission or a creation has no object until it succeeds, so its caller carries it: a device refusal after a gated
+// entry hands back a Lineage (Refusal::lineage), and the retry presents it (Reservation::retryOf; the trailing
+// `retryOf` of Device::allocate, allocateTexture, stage, product and Product::resize). One whose device, root or shape
+// does not match the call, or none, is an arrival; the layer keeps no record of either, so independent equal requests
+// stay independent.
 // Memory the device gets back from outside the layer (another process's, the driver's own) is none of these: such a
 // wait retries on them or at its owner's pace, never on that lift alone (a signal for it is L2's follow-up). This
 // owner-paced external recovery is kept as it was: a retry held back at the gate is answered by its last entry's

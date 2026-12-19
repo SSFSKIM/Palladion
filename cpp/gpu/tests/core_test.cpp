@@ -7528,6 +7528,108 @@ TEST(Room, B3AnUnclaimedChunkKeepsTheGateShutUntilItsFreeIsAcknowledged) {
     F->release();
 }
 
+// P1 (the model's world P1, mutation 58 beside it: "the entry kept after a served make"): a frame's gated entry holds
+// its lineage only once the device has refused it. F's stream region k1 enters the gate under pressure and the device
+// makes its chunk; held at ParkPoint::Claimed, a recording on F takes F's reservation whole (its scratch slot in an idle
+// chunk of its size: an exact match, no gate), so k1's retry meets a frame-local deficit and leaves the chunk
+// unclaimed, retired as speculative. Its free acknowledged (speculative: no E2) and F grown (a charge, no credit: no
+// E3), k1 asked again is an arrival: it enters and is served, the device having the room. Held as a retry of a refused
+// lineage, it got the standing refusal: Never here, nothing but F's own memory being able to come back.
+TEST(Room, P1AGatedEntryTheDeviceServedHoldsNoLineageAndTheRequestAskedAgainIsServed) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB, o.budgets.resident = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    Budget& fb = f.d().frameBudget();
+    {
+        auto g = f.admit(2 * MiB);
+        ASSERT_TRUE(g);
+        g->release();  // an idle 2 MiB scratch chunk: the recording's exact match
+    }
+    auto F = f.admit(0, 1 * MiB);
+    ASSERT_TRUE(F);
+    ASSERT_FALSE(F->stream(1, 1 * MiB).bytes.empty());  // k0 fills F's stream arena
+    ASSERT_EQ(F->grow(kWholeFrame, 2 * MiB, nullptr), Grow::Granted);  // reserved 3 MiB, 1 MiB in arenas
+    // The device gated: a range refused with nothing to spare.
+    f.t->capMemory(f.t->liveBytes());
+    auto gate = f.d().allocate(f.d().residentBudget(), 64 * KiB, "gate");
+    ASSERT_EQ(gate->state(), RangeState::Refused) << gate->refusal();
+    ASSERT_TRUE(detail::pressureView(f.d()).gated);
+    f.t->capMemory(f.t->liveBytes() + 1 * MiB);  // room for k1's chunk, and no more
+    Builder b;
+    b.compute({{b.scratch(2 * MiB), W, kStageCompute}});
+    const PassGraph g = b.build();
+    std::shared_ptr<Recording> r;
+    core.armPark(detail::Core::ParkPoint::Claimed);
+    Frame::StreamAnswer a1;
+    std::thread t1([&] { a1 = F->stream(2, 1 * MiB); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
+    if (parked) r = f.record(F, g);  // F's reservation used whole: 1 MiB of k0, 2 MiB of the slot
+    core.releasePark(detail::Core::ParkPoint::Claimed);
+    t1.join();
+    ASSERT_TRUE(parked) << "k1's call made no chunk for its retry";
+    ASSERT_TRUE(r && r->state() == RecordingState::Recording) << (r ? r->refusal() : std::string("no recording"));
+    ASSERT_TRUE(a1.bytes.empty()) << "k1's retry took its chunk";
+    ASSERT_TRUE(a1.refused.waits());
+    ASSERT_EQ(detail::poolView(f.d(), fb).retiringChunks.size(), 1u) << "k1's unclaimed chunk was not retired";
+    const uint64_t e2 = detail::pressureView(f.d()).returnGen;
+    f.d().reclaim();  // the unclaimed chunk's free, acknowledged
+    ASSERT_EQ(F->grow(kWholeFrame, 1 * MiB, nullptr), Grow::Granted);  // reserved 4 MiB: k1 fits it again
+    ASSERT_TRUE(detail::pressureView(f.d()).gated);
+    ASSERT_EQ(detail::pressureView(f.d()).returnGen, e2) << "a speculative free moved E2";
+    const Frame::StreamAnswer a2 = F->stream(2, 1 * MiB);
+    EXPECT_FALSE(a2.bytes.empty()) << "k1 asked again after its served entry was held back as a refused lineage's retry"
+                                   << " (state " << int(a2.refused.state()) << ")";
+    r.reset();
+    F->release();
+}
+
+// P1's production-only case (the same fix): a call that published ended no lineage, so the same request made again by
+// the same frame while the device stays Gated (the same graph recorded again: a scratch chunk of the same kind and
+// size) was held as a retry of a refused lineage, and answered Never with the device having room. F's first recording
+// enters the gate under pressure and the device makes its chunk; held at ParkPoint::Claimed, a range is refused at the
+// gate and registers, so F's publication leaves the device Gated. F's second recording of the graph enters and is
+// served.
+TEST(Room, P1TheSameRequestAfterAPublishedGatedEntryEntersAgainAndIsServed) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB, o.budgets.resident = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    auto F = f.admit(0, 1 * MiB);
+    ASSERT_TRUE(F);
+    ASSERT_EQ(F->grow(kWholeFrame, 2 * MiB, nullptr), Grow::Granted);  // reserved 3 MiB, 1 MiB in arenas
+    f.t->capMemory(f.t->liveBytes());
+    auto gate = f.d().allocate(f.d().residentBudget(), 64 * KiB, "gate");
+    ASSERT_EQ(gate->state(), RangeState::Refused) << gate->refusal();
+    ASSERT_TRUE(detail::pressureView(f.d()).gated);
+    f.t->capMemory(f.t->liveBytes() + 2 * MiB);  // room for both recordings' chunks
+    Builder b;
+    b.compute({{b.scratch(1 * MiB), W, kStageCompute}});
+    const PassGraph g = b.build();
+    std::shared_ptr<Recording> r1;
+    std::shared_ptr<ResidentRange> waiter;
+    std::atomic<int> gateCalls{0};
+    core.armPark(detail::Core::ParkPoint::Claimed);
+    std::thread t1([&] { r1 = f.record(F, g); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
+    if (parked) {
+        waiter = f.d().allocate(f.d().residentBudget(), 64 * KiB, "waiter");  // the gate is the recording's
+        if (waiter->state() == RangeState::Refused && waiter->refused().waits())
+            f.d().residentBudget().whenRoom(waiter->refused().ticket(), [&] { ++gateCalls; });
+    }
+    core.releasePark(detail::Core::ParkPoint::Claimed);
+    t1.join();
+    ASSERT_TRUE(parked) << "the first recording made no chunk";
+    ASSERT_TRUE(r1 && r1->state() == RecordingState::Recording) << (r1 ? r1->refusal() : std::string("none"));
+    ASSERT_EQ(waiter->state(), RangeState::Refused) << "the range was made beside the recording's maker";
+    ASSERT_TRUE(detail::pressureView(f.d()).gated) << "the publication left Gated with a call waiting on the gate";
+    auto r2 = f.record(F, g);
+    EXPECT_EQ(r2->state(), RecordingState::Recording)
+        << "the same request after a published gated entry was held as a refused lineage's retry: " << r2->refusal();
+    r2.reset(), r1.reset();
+    F->release();
+}
+
 // R2: a device waiter whose wait becomes a pool refusal is called, so its retry batches. A 2 MiB root, a resident
 // allocation live, the device capped at its live bytes: a 2 MiB readback request is refused by the device. The mark is
 // spent by a reclaim, the cap lifted, and a 2 MiB scratch frame admitted and released before the ticket registers (its
