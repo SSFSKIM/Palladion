@@ -413,25 +413,47 @@ fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "panic".to_string())
 }
 
-/// Typeset a batch. Requests run in parallel; the results, and the outline table they
-/// share, depend only on the requests (not on scheduling).
-pub fn typeset_batch(requests: &[Request]) -> Batch {
-    phases::timed(phases::Phase::Batch, || batch(requests))
+/// How a batch's requests are mapped. The results depend only on the requests, so the two
+/// differ in speed alone (`tests/schedule.rs` compares them over the corpora).
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Schedule {
+    /// In parallel on the typesetting pool (`pld-typeset-*` threads, `STACK_BYTES` each).
+    Pooled,
+    /// One after another on the calling thread, on its stack; no pool is built.
+    Sequential,
 }
 
-fn batch(requests: &[Request]) -> Batch {
+/// The schedule `typeset_batch` uses: the pool, except in a build with the `sequential`
+/// feature, which only the thread-sanitize preset turns on. The crate is not built with
+/// ThreadSanitizer, so it cannot see the pool hand a request's memory back to the caller
+/// (rayon's latches are atomics in code it does not instrument). Every allocation a pool
+/// thread made and the caller later touched or freed would read as a race.
+pub const SCHEDULE: Schedule = if cfg!(feature = "sequential") { Schedule::Sequential } else { Schedule::Pooled };
+
+/// Typeset a batch. Requests run in parallel (`SCHEDULE`); the results, and the outline
+/// table they share, depend only on the requests (not on scheduling).
+pub fn typeset_batch(requests: &[Request]) -> Batch {
+    typeset_batch_on(requests, SCHEDULE)
+}
+
+/// `typeset_batch` with the schedule named, for the test that compares the two.
+#[doc(hidden)]
+pub fn typeset_batch_on(requests: &[Request], schedule: Schedule) -> Batch {
+    phases::timed(phases::Phase::Batch, || batch(requests, schedule))
+}
+
+fn batch(requests: &[Request], schedule: Schedule) -> Batch {
     // rule 18 places scripts by TeX's boxes of the Computer Modern characters drawn
     typst_layout::TEX_GLYPH_BOX.get_or_init(|| cm::tex_box);
-    let partials: Vec<Result<Partial, TsError>> = pool().install(|| {
-        requests
-            .par_iter()
-            .map(|r| {
-                catch_unwind(AssertUnwindSafe(|| run_one(r))).unwrap_or_else(|p| {
-                    Err(TsError::new(ErrorKind::Internal, format!("panic: {}", panic_message(p))))
-                })
-            })
-            .collect()
-    });
+    let one = |r: &Request| {
+        catch_unwind(AssertUnwindSafe(|| run_one(r)))
+            .unwrap_or_else(|p| Err(TsError::new(ErrorKind::Internal, format!("panic: {}", panic_message(p)))))
+    };
+    let partials: Vec<Result<Partial, TsError>> = match schedule {
+        Schedule::Pooled => pool().install(|| requests.par_iter().map(one).collect()),
+        Schedule::Sequential => requests.iter().map(one).collect(),
+    };
     // Keep memoized layout from recent batches only, so a long-lived daemon's memory
     // stays bounded.
     phases::timed(phases::Phase::Evict, || comemo::evict(10));
