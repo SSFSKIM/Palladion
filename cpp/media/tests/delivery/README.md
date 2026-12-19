@@ -17,6 +17,10 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
+* **W-3d local revision.** [Complete-file comparison](../../../../docs/doperpowers/ledgers/2026-12-20-orbit-comparison.md)
+  selects full old cut decode over the [tested synthetic inverse](../../../../docs/doperpowers/ledgers/2026-12-20-orbit-exterior.md)
+  for a single correction. The shared undo check is source only;
+  neither a native scene pair nor a speedup was measured.
 * **Stock HEVC revisions.** [File-close bounds](../../../../docs/doperpowers/ledgers/2026-12-20-revision-close.md)
   separate omitted conversions from omitted encoder inputs. The
   [recap splice fixture](../../../../docs/doperpowers/ledgers/2026-12-20-recap-template.md)
