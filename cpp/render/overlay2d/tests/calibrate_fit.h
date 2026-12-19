@@ -46,7 +46,8 @@ inline void hold_to_status(graph::check::CostCalibration& fit, const graph::chec
 /// (c) on its own points. A point not measured (refused, or no medians) enters no pair: its fit refuses on it. Empty,
 /// with `why` set, where a pass of a point is recorded twice with other figures (no one sitting's).
 inline std::optional<graph::check::SittingVerdict> pooled_sitting_verdict(std::span<const graph::check::SweepPoint> points,
-                                                                          std::string* why) {
+                                                                          std::string* why,
+                                                                          std::uint64_t preflight_spread_ns = 0) {
   namespace check = graph::check;
   using Key = std::tuple<std::string, std::uint32_t, check::RunGranularity, std::vector<std::uint32_t>>;
   std::map<Key, std::size_t> index;
@@ -67,7 +68,7 @@ inline std::optional<graph::check::SittingVerdict> pooled_sitting_verdict(std::s
       return std::nullopt;
     }
   }
-  return check::judge_sitting(pairs);
+  return check::judge_sitting(pairs, preflight_spread_ns);
 }
 
 inline std::string verdict_json_or_null(const std::optional<std::string>& s) {

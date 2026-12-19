@@ -47,6 +47,8 @@
 #include "calibrate_fit.h"
 #include "calibrate_plan.h"
 #include "palladion/gpu/device_class.h"
+#include "palladion/graph/check/keep_awake.h"
+#include <cstring>
 
 namespace {
 
@@ -172,7 +174,32 @@ int main(int argc, char** argv) {
   // The sitting's verdict, once over every pair of the run across every artifact: it, not any one fit's points, says
   // whether a row may come of it; each fit takes it.
   std::string why;
-  const std::optional<check::SittingVerdict> pooled = pooled_sitting_verdict(all_points, &why);
+  // SCRATCH (the band re-judge, never pushed): the preflight's work spread from the artifacts' preflight_sample notes
+  // through N3's judge_preflight, handed to the pooled judgment (judge_sitting caps it at the awake band).
+  std::uint64_t spread_ns = 0;
+  {
+    std::vector<check::AwakeSample> samples;
+    const auto field = [](const std::string& n, const char* key) -> std::optional<std::uint64_t> {
+      const std::size_t at = n.find(key);
+      if (at == std::string::npos) return std::nullopt;
+      const char* v = n.c_str() + at + std::strlen(key);
+      if (*v < '0' || *v > '9') return std::nullopt;
+      return std::strtoull(v, nullptr, 10);
+    };
+    for (const std::string& n : rows.begin()->second.notes) {
+      if (n.find("\"calibrate\": \"preflight_sample\"") == std::string::npos) continue;
+      const auto h = field(n, "\"handover_ns\": "), e = field(n, "\"empty_ns\": "), w = field(n, "\"work_ns\": ");
+      if (h && e && w) samples.push_back({*h, *e, *w});
+    }
+    const check::Preflight pf = check::judge_preflight(samples);
+    spread_ns = pf.work_spread_ns;
+    std::printf("{\"refit\": \"band\", \"source\": \"derived from the gate log, not a sealed artifact\", "
+                "\"preflight_samples\": %zu, \"verdict\": \"%s\", \"floor_ns\": %llu, \"within\": %zu, "
+                "\"work_spread_ns\": %llu, \"capped_at_ns\": %llu}\n",
+                samples.size(), pf.verdict.c_str(), (unsigned long long)pf.floor_ns, pf.within,
+                (unsigned long long)pf.work_spread_ns, (unsigned long long)std::min(pf.work_spread_ns, check::kAwakeBandNs));
+  }
+  const std::optional<check::SittingVerdict> pooled = pooled_sitting_verdict(all_points, &why, spread_ns);
   if (!pooled) {
     std::printf("refit refused: the artifacts are not one sitting's: %s\n", why.c_str());
     return 2;
