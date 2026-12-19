@@ -303,7 +303,7 @@ Workload::Workload(Options o) : opt_(o), scene_(std::make_unique<Scene>()) {
     rq[i].source = {s, std::strlen(s)};
   }
   PldTsResults* res = nullptr;
-  if (pld_typeset(rq.data(), rq.size(), &res) != PLD_TS_OK) throw std::runtime_error("w3d: the typesetting library refused the batch");
+  if (pld_typeset_batch(rq.data(), rq.size(), &res) != PLD_TS_OK) throw std::runtime_error("w3d: the typesetting library refused the batch");
   std::unique_ptr<PldTsResults, void (*)(PldTsResults*)> hold(res, pld_typeset_free);
   std::map<std::uint32_t, ir::Hash> outline_paths;
   auto glyphs_of = [&](size_t r, double scale, double dx, double dy) {

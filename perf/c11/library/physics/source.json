@@ -38,12 +38,12 @@
     "checks": [
       "The port's baked crossing events match all 115 increases. CPU pld-ir snapshots agree with the three row counts both before and on every increase frame. Frames 193, 532 and 1109 show 1/1/0, 21/15/9 and 46/38/31.",
       "At 960x540 the moving head centers in the decoded frame 532 are approximately x=116 and 676. The evaluated Palladion geometry projects to x=114.7 and 675.0 (centers, not color-mask medians).",
-      "In the 1080p last frame, the first row label spans 390 px and first closing rule is 57 px high (green >60). CPU path extents after font compensation: 389.4 and 56.7 px."
+      "In the 1080p last frame, the first row label spans 390 px and first closing rule is 57 px high (green >60). CPU path extents with Noto Serif at the authored sizes: 393.91 and 56.25 px."
     ]
   },
   "limitations": [
     "Silent. Narration drives the source timing, but no audio or external media is required. The port uses the nominal frame grid (37 s), not MP4 mux timestamps.",
-    "Palladion Text replaces the producer's Pango face. Size and aspect compensation approximate its ink; spacing, glyphs, antialiasing and exact fade interpolation may differ.",
+    "Text uses the same Noto Serif family as the movie, with no size or aspect correction. Spacing, rasterization and exact fade interpolation may differ.",
     "Redraw state is baked at frame cadence with interpolation between samples, not a sub-frame reference for motion blur. Validation used CPU evaluation, not rasterization, encoding or pixel parity."
   ]
 }

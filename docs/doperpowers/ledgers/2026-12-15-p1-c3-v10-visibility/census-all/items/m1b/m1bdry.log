@@ -1,0 +1,207 @@
+2026-12-17T03:01:30Z m1b-dry start, load 3.38
+admit-m1b.py 8bbb9004fd772b89c5f0ec6188d3ac1f14f794c76f2ef020efa3dbfec5902bf2
+admit-m1bx.py 5734dab47dae4ef07a0d2c40a5906d34b77dec9c4698488fa9791f4cf6b95967
+2026-12-17T03:01:31Z dry: m1b_dry.py under admit-m1b.py, exit 0
+2026-12-17T03:01:31Z dry: m1b_dry.py under admit-m1bx.py, exit 0
+2026-12-17T03:01:32Z dry: m1b_dry.py under admit-census.py, exit 0
+dry: admit lines, m1b.jsonl against admit-census.py: 23 23 identical (ids normalised): True differing fields: []
+dry: admit lines, m1bx.jsonl against admit-census.py: 23 23 identical (ids normalised): True differing fields: []
+dry: leaf facts identical between the two riders: True
+dry: EServedSubjects errors {} plays 5
+   entry add: play 1 subject Square family {'Square': 1}
+   entry set_value: play 2 subject ValueTracker family {'ValueTracker': 1}
+   entry set_fill: play 3 subject Square family {'Square': 1}
+   entry fade_in: play 4 subject VGroup family {'VGroup': 1, 'Circle': 1, 'Text': 1, 'VMobjectFromSVGPath': 1}
+   entry fade_out: play 5 subject VGroup family {'VGroup': 1, 'Circle': 1, 'Text': 1, 'VMobjectFromSVGPath': 1}
+dry: MPosGroupBesideFadeOut errors {} plays 1
+   hit (M) play 1 path [0, 0] Transform (Transform) at m1b_dry.py:64 on Square
+   §4 CE-term split; main's frames not compared: main right (no read of a hit's subject)
+   entry fade_out: play 1 subject Triangle family {'Triangle': 1}
+   struct play 1 Transform: begin {'structure': True, 'points': True, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 32} end {'structure': True, 'points': True, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 32}
+dry: MPosReplacementOpacity errors {} plays 1
+   hit (M) play 1 path [0] ReplacementTransform (ReplacementTransform) at m1b_dry.py:29 on Square
+   §4 CE-term split; main's frames not compared: not comparable: main refuses the read (paint or a tracker's value of a hit's subject)
+     read get_fill_opacity of Square (M hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read get_family of Square (M hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read submobjects of Square (M hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read get_fill_opacity of Square (M hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read get_family of Square (M hit play 1) play 1 after loop calls 2 differs 0 incidental False
+     read submobjects of Square (M hit play 1) play 1 after loop calls 2 differs 0 incidental False
+   struct play 1 ReplacementTransform: begin {'structure': True, 'points': True, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 32} end {'structure': True, 'points': True, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 32}
+dry: MPosTMSLen errors {} plays 1
+   hit (M) play 1 path [0] TransformMatchingShapes (TransformMatchingShapes) at m1b_dry.py:73 on VGroup
+   §4 CE-term split; main's frames not compared: main right (every read as authored)
+     read __len__ of VGroup (M hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read points of VGroup (M hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read submobjects of VGroup (M hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read __len__ of VGroup (M hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read points of VGroup (M hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read submobjects of VGroup (M hit play 1) play 1 after loop calls 1 differs 0 incidental False
+   struct play 1 TransformMatchingShapes: begin {'structure': False, 'points': False, 'n_before': 3, 'n_after': 3, 'pts_before': 48, 'pts_after': 48} end {'structure': False, 'points': False, 'n_before': 3, 'n_after': 3, 'pts_before': 48, 'pts_after': 48}
+dry: MPosTransformFromCopy errors {} plays 1
+   hit (M) play 1 path [0] TransformFromCopy (TransformFromCopy) at m1b_dry.py:56 on Circle
+   §4 CE-term split; main's frames not compared: main right (no read of a hit's subject)
+   struct play 1 TransformFromCopy: begin {'structure': False, 'points': True, 'n_before': 1, 'n_after': 1, 'pts_before': 32, 'pts_after': 32} end {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 32, 'pts_after': 32}
+dry: MPosTransformIter errors {} plays 1
+   hit (M) play 1 path [0] Transform (Transform) at m1b_dry.py:48 on VGroup
+   §4 CE-term split; main's frames not compared: main wrong
+     read __iter__ of VGroup (M hit play 1) play 1 interpolate calls 30 differs 30 incidental False
+     read points of VGroup (M hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read submobjects of VGroup (M hit play 1) play 1 interpolate calls 30 differs 30 incidental False
+     read __iter__ of VGroup (M hit play 1) play 1 after loop calls 1 differs 1 incidental False
+     read points of VGroup (M hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read submobjects of VGroup (M hit play 1) play 1 after loop calls 1 differs 1 incidental False
+   struct play 1 Transform: begin {'structure': True, 'points': True, 'n_before': 3, 'n_after': 4, 'pts_before': 32, 'pts_after': 96} end {'structure': True, 'points': True, 'n_before': 3, 'n_after': 4, 'pts_before': 32, 'pts_after': 96}
+dry: MPosTransformLen errors {} plays 2
+   hit (M) play 1 path [0] Transform (Transform) at m1b_dry.py:38 on VGroup
+   §4 CE-term split; main's frames not compared: main wrong
+     read __len__ of VGroup (M hit play 1) play 1 interpolate calls 30 differs 30 incidental False
+     read points of VGroup (M hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read submobjects of VGroup (M hit play 1) play 1 interpolate calls 30 differs 30 incidental False
+     read __len__ of VGroup (M hit play 1) play 1 after loop calls 1 differs 1 incidental False
+     read points of VGroup (M hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read submobjects of VGroup (M hit play 1) play 1 after loop calls 1 differs 1 incidental False
+   struct play 1 Transform: begin {'structure': True, 'points': True, 'n_before': 3, 'n_after': 4, 'pts_before': 32, 'pts_after': 96} end {'structure': True, 'points': True, 'n_before': 3, 'n_after': 4, 'pts_before': 32, 'pts_after': 96}
+dry: MPosUnrelatedTracker errors {} plays 1
+   hit (M) play 1 path [0] Transform (Transform) at m1b_dry.py:82 on Square
+   §4 CE-term split; main's frames not compared: main right (no read of a hit's subject)
+   struct play 1 Transform: begin {'structure': True, 'points': True, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 32} end {'structure': True, 'points': True, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 32}
+dry: NegFadeOutDefault errors {} plays 1
+   entry fade_out: play 1 subject Square family {'Square': 1}
+dry: NegFadeOutLinear errors {} plays 1
+   entry fade_out: play 1 subject Square family {'Square': 1}
+dry: NegNoMorph errors {} plays 3
+   shift: play 3 subject Square manim True dot_exact False shift_only True methods ['shift']
+   entry add: play 1 subject Square family {'Square': 1}
+   entry fade_in: play 1 subject Circle family {'Circle': 1}
+   entry shift: play 3 subject Square family {'Square': 1}
+dry: OOtherTransforms errors {} plays 5
+   others: play 1 FadeToColor (FadeToColor)
+   others: play 2 ScaleInPlace (ScaleInPlace)
+   others: play 3 ApplyMethod (ApplyMethod)
+   others: play 4 MoveToTarget (MoveToTarget)
+   others: play 5 ShrinkToCenter (ShrinkToCenter)
+dry: RPosFadeInRemover errors {} plays 1
+   hit (R) play 1 path [0] FadeIn (FadeIn) at m1b_dry.py:107 on Square departures ['class', 'introducer']
+   §4 CE-term split; main's frames not compared: main right (every read as authored)
+     read get_center of Square (R hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read get_center of Square (R hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+   entry fade_in: play 1 subject Square family {'Square': 1}
+   struct play 1 FadeIn: begin {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16} end {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16}
+dry: RPosFadeOutShift errors {} plays 2
+   hit (R) play 1 path [0] FadeOut (FadeOut) at m1b_dry.py:99 on Square departures ['shift']
+   §4 CE-term split; main's frames not compared: main wrong
+     read get_center of Square (R hit play 1) play 1 interpolate calls 30 differs 29 incidental False
+     read get_family of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read get_center of Square (R hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+   entry fade_out: play 1 subject Square family {'Square': 1}
+   struct play 1 FadeOut: begin {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16} end {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16}
+dry: RPosFadeOutSubclass errors {} plays 1
+   hit (R) play 1 path [0] MyFadeOut (FadeOut) at m1b_dry.py:119 on Square departures ['class']
+   §4 CE-term split; main's frames not compared: main right (every read as authored)
+     read get_center of Square (R hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read get_center of Square (R hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+   struct play 1 MyFadeOut: begin {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16} end {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16}
+dry: RPosUncreate errors {} plays 2
+   hit (R) play 1 path [0] Uncreate (Uncreate) at m1b_dry.py:90 on Square departures ['class', 'lag_ratio', 'reverse']
+   §4 CE-term split; main's frames not compared: main wrong
+     read get_center of Square (R hit play 1) play 1 interpolate calls 30 differs 29 incidental False
+     read get_family of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read get_center of Square (R hit play 1) play 1 after loop calls 1 differs 1 incidental False
+     read get_family of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+   struct play 1 Uncreate: begin {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16} end {'structure': True, 'points': True, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 4}
+dry: SFadeOutScale errors {} plays 2
+   hit (R) play 1 path [0] FadeOut (FadeOut) at m1b_dry.py:184 on Square departures ['scale']
+   §4 CE-term split; main's frames not compared: main wrong
+     read get_center of Square (R hit play 1) play 1 interpolate calls 30 differs 29 incidental False
+     read get_family of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read get_center of Square (R hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+   scale_only: play 1 FadeOut (FadeOut) scale 0.5
+   entry fade_out: play 1 subject Square family {'Square': 1}
+   struct play 1 FadeOut: begin {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16} end {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16}
+dry: SFadeOutShiftZero errors {} plays 1
+   hit (R) play 1 path [0] FadeOut (FadeOut) at m1b_dry.py:193 on Square departures ['shift']
+   §4 CE-term split; main's frames not compared: main right (every read as authored)
+     read get_center of Square (R hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read get_center of Square (R hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+   entry fade_out: play 1 subject Square family {'Square': 1}
+   struct play 1 FadeOut: begin {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16} end {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16}
+dry: ShSubjects errors {} plays 5
+   shift: play 1 subject Dot manim True dot_exact True shift_only True methods ['shift']
+   shift: play 2 subject ValueTracker manim True dot_exact False shift_only True methods ['shift']
+   shift: play 3 subject Square manim True dot_exact False shift_only True methods ['shift']
+   shift: play 4 subject MyDot manim False dot_exact False shift_only True methods ['shift']
+   shift: play 5 subject Dot manim True dot_exact True shift_only False methods ['shift', 'set_fill']
+   entry shift: play 1 subject Dot family {'Dot': 1}
+   entry shift: play 2 subject ValueTracker family {'ValueTracker': 1}
+   entry shift: play 3 subject Square family {'Square': 1}
+   entry shift: play 4 subject MyDot family {'MyDot (scene)': 1}
+dry: WNarrowLag errors {} plays 1
+   hit (R) play 1 path [0] FadeOut (FadeOut) at m1b_dry.py:152 on VGroup departures ['lag_ratio']
+   §4 CE-term split; main's frames not compared: main right (every read as authored)
+     read get_center of VGroup (R hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read get_center of Square (R hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read get_center of Circle (R hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read get_family of VGroup (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read submobjects of VGroup (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+   narrow: play 1 FadeOut (FadeOut) departures ['lag_ratio']
+   entry fade_out: play 1 subject VGroup family {'VGroup': 1, 'Square': 1, 'Circle': 1}
+   struct play 1 FadeOut: begin {'structure': False, 'points': False, 'n_before': 3, 'n_after': 3, 'pts_before': 48, 'pts_after': 48} end {'structure': False, 'points': False, 'n_before': 3, 'n_after': 3, 'pts_before': 48, 'pts_after': 48}
+dry: WNarrowNoSuspend errors {} plays 1
+   hit (R) play 1 path [0] FadeOut (FadeOut) at m1b_dry.py:168 on Square departures ['suspend_mobject_updating']
+   §4 CE-term split; main's frames not compared: main right (every read as authored)
+     read get_center of Square (R hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read get_center of Square (R hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+   narrow: play 1 FadeOut (FadeOut) departures ['suspend_mobject_updating']
+   entry fade_out: play 1 subject Square family {'Square': 1}
+   struct play 1 FadeOut: begin {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16} end {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16}
+dry: WNarrowRate errors {} plays 1
+   hit (R) play 1 path [0] FadeOut (FadeOut) at m1b_dry.py:160 on Square departures ['rate']
+   §4 CE-term split; main's frames not compared: main right (every read as authored)
+     read get_center of Square (R hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read get_center of Square (R hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+   narrow: play 1 FadeOut (FadeOut) departures ['rate']
+   entry fade_out: play 1 subject Square family {'Square': 1}
+   struct play 1 FadeOut: begin {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16} end {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16}
+dry: WNarrowReverse errors {} plays 1
+   hit (R) play 1 path [0] FadeOut (FadeOut) at m1b_dry.py:176 on Square departures ['reverse']
+   §4 CE-term split; main's frames not compared: main right (every read as authored)
+     read get_center of Square (R hit play 1) play 1 interpolate calls 30 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 interpolate calls 60 differs 0 incidental False
+     read get_center of Square (R hit play 1) play 1 after loop calls 1 differs 0 incidental False
+     read get_family of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+     read submobjects of Square (R hit play 1) play 1 after loop calls 2 differs 0 incidental False
+   narrow: play 1 FadeOut (FadeOut) departures ['reverse']
+   entry fade_out: play 1 subject Square family {'Square': 1}
+   struct play 1 FadeOut: begin {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16} end {'structure': False, 'points': False, 'n_before': 1, 'n_after': 1, 'pts_before': 16, 'pts_after': 16}
+2026-12-17T03:01:32Z m1b-dry end

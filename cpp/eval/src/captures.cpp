@@ -613,6 +613,9 @@ std::shared_ptr<const EvaluatedPath> warp(const SceneEvaluator::Impl& e, const T
                                           const ClipMemo& memo, double progress, std::int64_t t,
                                           std::span<double> reads) {
   if (!memo.warp_start) return nullptr;
+  // The identity is the start path itself, its own verbs and points: no way into the embedding
+  // and back, so none that a singular transform at the clip's start can close.
+  if (c.warp_identity) return memo.warp_start;
   const CapturesIn in(e, tr, c, reads);
   const double seconds = FrameGrid::seconds(t);
   const WarpMap map = [&](double x, double y) -> std::array<double, 2> {

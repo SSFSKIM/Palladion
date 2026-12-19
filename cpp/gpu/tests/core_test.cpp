@@ -5301,6 +5301,126 @@ TEST(FramePool, AnArenaOfAnotherKindIsChargedToTheBudget) {
     EXPECT_EQ(f.t->framePool().bytes, 10 * KiB + 54 * KiB);
 }
 
+// The idle trim during an admission's makes (a defect at main, found by the hosted fix; forced on trace): a frame
+// budget of 96 MiB, the reclaim thread off and its idle delay zero; a 4K frame asks 32 MiB scratch and 64 MiB textures.
+// Its scratch chunk is made, then its textures chunk is held before its make while a reclaim runs on another thread,
+// held after its frees. At main the made scratch chunk sat idle for the call's retry and the device looked idle (no
+// frame in flight), so the idle step trimmed it beyond the 16 MiB floor; still counted until its free completed, it
+// left the retry at the bound, told to wait: a spurious refusal. Now a chunk an admission in progress holds idle for its
+// retry is held for it until the call ends (FramePool::Chunk::call): the idle trim takes nothing of it and it commits.
+TEST(FramePool, TheIdleTrimTakesNothingOfAnAdmissionBetweenItsMakes) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 32 * MiB, r.textures = 64 * MiB;
+        got = f.d().admit(f.d().frameBudget(), r);
+    });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Growth);
+        core.releasePark(detail::Core::ParkPoint::Made);
+        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
+    }
+    std::thread reclaimer;
+    bool held = false;
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Freed);
+        reclaimer = std::thread([&] { f.d().reclaim(); });
+        held = core.waitParked(detail::Core::ParkPoint::Freed, 5000);  // its frees made, not yet counted
+    }
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    core.releasePark(detail::Core::ParkPoint::Made);
+    admitter.join();
+    core.releasePark(detail::Core::ParkPoint::Freed);
+    if (reclaimer.joinable()) reclaimer.join();
+    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
+    EXPECT_TRUE(held) << "the reclaim did not run during the makes";
+    EXPECT_EQ(f.t->framePool().freed, 0u) << "the idle trim freed a chunk of the admission in progress";
+    ASSERT_TRUE(got.frame) << "a spurious refusal: " << got.what;
+    EXPECT_EQ(got.frame->reserved(), 96 * MiB);
+    EXPECT_EQ(f.t->framePool().made, 2u);
+    got.frame->release();
+}
+
+// What an admission held against the idle trim is no longer held once it ends: the same two makes under a child budget,
+// whose limit is lowered while the textures chunk is made, so the retry ends without a frame and leaves both chunks
+// idle (a child's limit marks no pressure). The idle step after it trims both beyond the floor.
+TEST(FramePool, AnAdmissionsHeldChunksAreTrimmedOnceItEnds) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget* job = f.d().frameBudget().child("job", 96 * MiB);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 32 * MiB, r.textures = 64 * MiB;
+        got = f.d().admit(*job, r);
+    });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Growth);
+        core.releasePark(detail::Core::ParkPoint::Made);
+        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
+    }
+    if (parked) job->setLimit(32 * MiB);
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    core.releasePark(detail::Core::ParkPoint::Made);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
+    ASSERT_FALSE(got.frame) << "the lowered limit was to end the admission without a frame";
+    ASSERT_EQ(f.t->framePool().made, 2u);
+    EXPECT_EQ(f.t->framePool().idleChunks, 2u);
+    f.d().reclaim();
+    EXPECT_EQ(f.t->framePool().freed, 2u) << "an ended admission's chunks stayed held against the idle trim";
+}
+
+// The same with the reclaim thread on and no reclaim called: as the admission ends the device is idle and the thread,
+// which found no work while the chunks were held (they are no idle work), is woken by the call's settling and trims
+// both. Without that wake it sleeps on, and an idle device keeps the chunks until its next activity.
+TEST(FramePool, TheReclaimThreadTrimsAnEndedAdmissionsHeldChunks) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    Budget* job = f.d().frameBudget().child("job", 96 * MiB);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 32 * MiB, r.textures = 64 * MiB;
+        got = f.d().admit(*job, r);
+    });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Growth);
+        core.releasePark(detail::Core::ParkPoint::Made);
+        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
+    }
+    if (parked) job->setLimit(32 * MiB);
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    core.releasePark(detail::Core::ParkPoint::Made);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
+    ASSERT_FALSE(got.frame) << "the lowered limit was to end the admission without a frame";
+    ASSERT_EQ(f.t->framePool().made, 2u);
+    // Bounded, generously: the trim follows the wake at once (no idle delay).
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (f.t->framePool().idleChunks != 0 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_EQ(f.t->framePool().idleChunks, 0u) << "the reclaim thread was not woken when the held chunks were settled";
+    EXPECT_EQ(f.t->framePool().freed, 2u);
+}
+
 // ---- Refusal of memory: the dependent pass cannot be opened ---------------------------------------------------------
 
 TEST(Refusal, ARefusedGrowthMakesTheDependentPassUnopenableAndTheRecordingRefusedAtOnce) {
@@ -7261,6 +7381,136 @@ TEST(Budget, AGrowthForAGraphsLeastFigureIsFoundHoweverManyThresholdsItCrosses) 
     EXPECT_EQ(frame->grow(graph, {}), Grow::Granted) << "a budget with exactly the least figure's room";
     EXPECT_EQ(frame->shortfall(graph), 0u) << "the grant does not place the graph";
     EXPECT_EQ(b.used(), b.limit());
+}
+
+// ---- Speculative releases (Allocation::speculative) ----------------------------------------------------------------
+// The backend's release counts split by the allocation's bit: `released` counts every byte, `releasedSpeculative` the
+// bytes of allocations marked speculative, and this thread's record carries both until taken. The allocations are the
+// case's own, made on the backend (the core's accounting never held them), and the case takes this thread's record
+// itself before the core takes its lock on this thread, so the core publishes none of them.
+struct ReleaseCounts {
+    uint64_t bytes = 0, speculative = 0;
+};
+ReleaseCounts releaseCounts(detail::BackendImpl& b) {
+    ReleaseCounts c;
+    c.speculative = b.releasedSpeculative.load(std::memory_order_acquire);  // first: speculative <= bytes as read
+    c.bytes = b.released.load(std::memory_order_acquire);
+    return c;
+}
+detail::Allocation backendMade(detail::BackendImpl& b, uint64_t bytes, bool speculative) {
+    detail::Allocation a;
+    EXPECT_TRUE(b.allocate(detail::MemKind::Scratch, bytes, a));
+    a.speculative = speculative;
+    return a;
+}
+
+// Freed by the backend, released at once: a speculative allocation's bytes go to both counts and a published one's to
+// `released` alone, in the totals and in this thread's record, which a take zeroes.
+TEST(SpeculativeRelease, AnImmediateReleaseCountsItsBytesInBothCountsOnlyWhenSpeculative) {
+    Fixture f;
+    detail::BackendImpl& b = detail::backendOf(f.d());
+    ASSERT_TRUE(b.countsReleases());
+    (void)b.takeReleasedHere();
+    const ReleaseCounts before = releaseCounts(b);
+    const detail::Allocation spec = backendMade(b, 4 * KiB, true), kept = backendMade(b, 8 * KiB, false);
+    ASSERT_EQ(b.free(spec), 0u);
+    ASSERT_EQ(b.free(kept), 0u);
+    const ReleaseCounts after = releaseCounts(b);
+    EXPECT_EQ(after.bytes - before.bytes, 12 * KiB);
+    EXPECT_EQ(after.speculative - before.speculative, 4 * KiB);
+    EXPECT_LE(after.speculative, after.bytes);
+    const detail::BackendImpl::Released r = b.takeReleasedHere();
+    EXPECT_EQ(r.bytes, 12 * KiB);
+    EXPECT_EQ(r.speculative, 4 * KiB);
+    const detail::BackendImpl::Released again = b.takeReleasedHere();
+    EXPECT_EQ(again.bytes, 0u) << "a take did not zero this thread's record";
+    EXPECT_EQ(again.speculative, 0u);
+}
+
+// A backend that does not count its releases (countsReleases false): the core counts what a reclaim's free released,
+// with the allocation's bit. And a free the backend holds until a serial counts nothing then; asked again after that
+// serial's delivery (a speculative free completing late), it counts, the bit intact. The same on a backend that counts
+// its own releases.
+TEST(SpeculativeRelease, AReleaseCountedByTheCoreCarriesTheBitAndAHeldOneCountsOnlyWhenItGoes) {
+    for (const bool core : {true, false}) {
+        SCOPED_TRACE(core ? "counted by the core" : "counted by the backend");
+        Fixture f;
+        f.t->releasesCountedByCore(core);
+        detail::BackendImpl& b = detail::backendOf(f.d());
+        ASSERT_EQ(b.countsReleases(), !core);
+        (void)b.takeReleasedHere();
+        const ReleaseCounts c0 = releaseCounts(b);
+        detail::Allocation spec = backendMade(b, 4 * KiB, true), kept = backendMade(b, 2 * KiB, false);
+        ASSERT_EQ(detail::freeAsReclaimed(f.d(), kept), 0u);
+        ASSERT_EQ(detail::freeAsReclaimed(f.d(), spec), 0u);
+        const ReleaseCounts c1 = releaseCounts(b);
+        EXPECT_EQ(c1.bytes - c0.bytes, 6 * KiB);
+        EXPECT_EQ(c1.speculative - c0.speculative, 4 * KiB);
+        detail::BackendImpl::Released r = b.takeReleasedHere();
+        EXPECT_EQ(r.bytes, 6 * KiB);
+        EXPECT_EQ(r.speculative, 4 * KiB);
+
+        // Held: a submission in flight names it (holdFrees), so the free answers its serial and releases nothing.
+        detail::Allocation late = backendMade(b, 16 * KiB, true), plain = backendMade(b, 1 * KiB, false);
+        Builder g;
+        g.compute({{g.scratch(), W, kStageCompute}});
+        const PassGraph graph = g.build();
+        auto frame = f.admit();
+        auto rec = f.record(frame, graph);
+        const Serial s = f.submitAll(rec);
+        ASSERT_NE(s, 0u);
+        frame->release();
+        f.t->holdFrees(s);
+        EXPECT_EQ(detail::freeAsReclaimed(f.d(), late), s);
+        EXPECT_EQ(detail::freeAsReclaimed(f.d(), plain), s);
+        // What the core keeps to ask again is what is asked again below: the bit must survive in it.
+        EXPECT_TRUE(late.speculative) << "the core's held record lost the bit";
+        EXPECT_FALSE(plain.speculative);
+        ASSERT_NE(late.id, 0u);
+        const ReleaseCounts c2 = releaseCounts(b);
+        EXPECT_EQ(c2.bytes, c1.bytes) << "a held free counted as released";
+        EXPECT_EQ(c2.speculative, c1.speculative);
+        r = b.takeReleasedHere();
+        EXPECT_EQ(r.bytes, 0u);
+        ASSERT_TRUE(f.t->complete(s));
+        (void)b.takeReleasedHere();  // the delivery's own releases (the frame's chunk on a reclaim), not the case's
+        const ReleaseCounts c3 = releaseCounts(b);
+        EXPECT_EQ(detail::freeAsReclaimed(f.d(), late), 0u);
+        EXPECT_EQ(detail::freeAsReclaimed(f.d(), plain), 0u);
+        EXPECT_EQ(late.id, 0u) << "freed, and still kept to ask again";
+        const ReleaseCounts c4 = releaseCounts(b);
+        EXPECT_EQ(c4.bytes - c3.bytes, 17 * KiB);
+        EXPECT_EQ(c4.speculative - c3.speculative, 16 * KiB) << "the bit did not reach the late release";
+        EXPECT_LE(c4.speculative, c4.bytes);
+        r = b.takeReleasedHere();
+        EXPECT_EQ(r.bytes, 17 * KiB);
+        EXPECT_EQ(r.speculative, 16 * KiB);
+    }
+}
+
+// This thread's record is this thread's and this backend's: another thread's take, or a take on another backend,
+// finds nothing and leaves it; the owner's take returns it whole and zeroes it.
+TEST(SpeculativeRelease, TakeReleasedHereIsThisThreadsAndThisBackends) {
+    Fixture f, other;
+    detail::BackendImpl& b = detail::backendOf(f.d());
+    detail::BackendImpl& o = detail::backendOf(other.d());
+    (void)b.takeReleasedHere();
+    b.releasedHere(3 * KiB, true);
+    b.releasedHere(5 * KiB);
+    detail::BackendImpl::Released elsewhere{1, 1};
+    std::thread([&] { elsewhere = b.takeReleasedHere(); }).join();
+    EXPECT_EQ(elsewhere.bytes, 0u) << "another thread took this thread's releases";
+    EXPECT_EQ(elsewhere.speculative, 0u);
+    const detail::BackendImpl::Released onOther = o.takeReleasedHere();
+    EXPECT_EQ(onOther.bytes, 0u) << "another backend's take returned this backend's releases";
+    EXPECT_EQ(onOther.speculative, 0u);
+    const detail::BackendImpl::Released mine = b.takeReleasedHere();
+    EXPECT_EQ(mine.bytes, 8 * KiB);
+    EXPECT_EQ(mine.speculative, 3 * KiB);
+    EXPECT_LE(mine.speculative, mine.bytes);
+    const detail::BackendImpl::Released again = b.takeReleasedHere();
+    EXPECT_EQ(again.bytes, 0u);
+    EXPECT_EQ(again.speculative, 0u);
 }
 
 }  // namespace

@@ -62,7 +62,7 @@ def dissipation_keep(dissipating_time: float | None, frame_rate: Fraction | floa
             break
     if calls == 1:
         raise ValueError(f"dissipating_time {dissipating_time!r} keeps no segment at {float(frame_rate):g} fps "
-                         "(the release drops each curve as it adds it and draws nothing): make it at least "
+                         "(the release drops each curve as it adds it and draws nothing): make it longer than "
                          "one frame, or drop the trail")
     return calls - 1
 

@@ -1082,6 +1082,42 @@ bool unimplemented(ir::Diagnostics& diagnostics, std::string message) {
   return false;
 }
 
+bool refuse_redraw_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  bool ok = true;
+  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
+    if (p.source_type() != schema::PathSource::PathChoice) return;
+    ir::Diagnostic& x = d.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
+                              node_named(*pkg.composition(), i) + ": a redraw slot (PathChoice) is not evaluated yet");
+    Context ctx;
+    ctx.node = i;
+    locate(x, pkg, ctx);
+    ok = false;
+  });
+  const auto* tracks = pkg.composition() ? pkg.composition()->tracks() : nullptr;
+  for (std::uint32_t t = 0; tracks && t < tracks->size(); ++t) {
+    const schema::Track& tr = *tracks->Get(t);
+    for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
+      const schema::Clip& clip = *tr.clips()->Get(c);
+      const schema::StepClip* step = clip.content_as_StepClip();
+      if (step == nullptr || step->sample_mode() == schema::SampleMode::Mix) continue;
+      const std::string at = "Composition.tracks[" + std::to_string(t) + "].clips[" + std::to_string(c) + "]: ";
+      const bool hold = step->sample_mode() == schema::SampleMode::Hold;
+      ir::Diagnostic& x =
+          hold ? d.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
+                       at + "a held StepClip (sample_mode Hold) is not evaluated yet")
+               : d.add(ir::code("PACKAGE_INVALID"), at + "a StepClip's sample_mode is " +
+                                                        std::to_string(unsigned(step->sample_mode())) +
+                                                        ", not a member of SampleMode");
+      Context ctx;
+      ctx.node = tr.node();
+      ctx.provenance = reinterpret_cast<const flatbuffers::Table*>(clip.provenance());
+      locate(x, pkg, ctx);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 namespace {
 
 /// The value of an expression whose binding time is Constant, at build: its Read leaves taken from
@@ -1661,6 +1697,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
   members = check_glyph_nodes(pkg, diagnostics) && members;
+  members = refuse_redraw_members(pkg, diagnostics) && members;  // C3's redraw floor, until it is evaluated
   if (!members) return false;
   // V8's (C3 Z6). Malformed, the package stops here, so every value the walk below reaches in a pose's set is
   // one the set names, and every obstacle avoidance names exists.

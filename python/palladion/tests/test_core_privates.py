@@ -35,6 +35,10 @@ ALLOWED: dict[tuple[str, str], str] = {
     # #84's `frame.authored`: the object a node stores for a property, whose identity tells a
     # typeset's centring from a later write of equal numbers (`Node.base` builds a new value).
     ("mobject/frame.py", "_props"): "a public read of the object a node stores for a property (C1)",
+    # The freeze's motion check: where a pose of the layout may move a node a path's points read.
+    ("timeline/compile.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
+    # Presence's check of an object kept off: where a pose of the layout may move a node it reads.
+    ("timeline/presence.py", "_layout_poses"): "a public read of the scene's layout poses (C1)",
 }
 
 # Private names of one C3 lane read from another, pinned so that a rename fails here, with

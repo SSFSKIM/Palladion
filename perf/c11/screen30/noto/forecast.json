@@ -1,0 +1,108 @@
+{
+  "alternate": "same family vertex_form for recap and illustration for physics. redraw by runs, cache original by distinct keys, cache edit by fresh/hit prices. No model B outside supported families. No startup term. Not a holdout, no cross-host speed inference.",
+  "baseline": "vertex_form each typical duration scaled by length",
+  "inputs_sha256": "6863d6177bc83c7c45171de2420315e019a6eeb1b6c3c30d9a3660fc48499dcd",
+  "order": [
+    "redraw.original",
+    "redraw.edit",
+    "write-cache.original",
+    "write-cache.edit"
+  ],
+  "previous": "Use prior same-shot original and edit estimates separately per policy; add for the combined forecast. Prior observations were on earlier builds, not a holdout.",
+  "primary": "both files total. Also score original and edit individually. Report signed relative time errors, mean absolute relative error, within-shot regret seconds choosing the lower prediction; unresolved directions when mirrored signs disagree. No aggregate over missing shots.",
+  "screen": "Noto Serif 1080p30, one step HEVC, schema 32, repeat two development shots",
+  "source": {
+    "illustration": {
+      "distinct": 286,
+      "frames": 360,
+      "hits": 197,
+      "new": 89,
+      "ns": [
+        9730735796.0,
+        9292840531.5,
+        11661133652.5,
+        6736221452.25
+      ],
+      "observations_sha256": "0ea9a564dcd422f49c3103d55d18de1cbb52f87024951a00900abf6275c071b7",
+      "run": "20261215-155640-c11-pilot-cd61a15-26109",
+      "runs": 286
+    },
+    "vertex_form": {
+      "distinct": 486,
+      "frames": 522,
+      "hits": 391,
+      "new": 96,
+      "ns": [
+        2208686506.5,
+        1778910288.25,
+        3986456540.0,
+        3378569941.75
+      ],
+      "observations_sha256": "c41a3e69d88c952f90e7cf722cc91e034189f5c090e141669215ebc79d57e555",
+      "run": "20261215-132629-c11-pilot-d427306-45813",
+      "runs": 487
+    }
+  },
+  "target": {
+    "physics": {
+      "alternate_ns": [
+        37527977562.8951,
+        35839171700.155594,
+        42444895567.31643,
+        39544947266.66161
+      ],
+      "baseline_ns": [
+        4696632226.465517,
+        3782740268.117816,
+        8476947814.942529,
+        7184315393.376437
+      ],
+      "frames": 1110,
+      "input_sha256": "f46f69791d91c5e8f7e381d9f232d2fa33be0ec84db873d51014eeff3e64d71f",
+      "previous_ns": [
+        10136688130.25,
+        9552940535.0,
+        14272653527.0,
+        13765870675.0
+      ],
+      "previous_observations_sha256": "50b0636bb6f2d5439335ce8061980bd6c965dca33ce0d091fc94d62f6d022337",
+      "revision": {
+        "changed": 931,
+        "first": 179,
+        "last": 1109,
+        "new_distinct": 925,
+        "shared_distinct": 116
+      }
+    },
+    "recap": {
+      "alternate_ns": [
+        3519385480.5831623,
+        2834567522.9609857,
+        6201154617.777778,
+        5492100570.014446
+      ],
+      "baseline_ns": [
+        6088697093.589081,
+        4903930852.0914755,
+        10989484599.7318,
+        9313720586.548372
+      ],
+      "frames": 1439,
+      "input_sha256": "f98502e94c4041fe2773e501a0e00bab1c36870d163f223a05eee5d3ff419323",
+      "previous_ns": [
+        5746527533.25,
+        5334133019.5,
+        8319545904.75,
+        7695171152.75
+      ],
+      "previous_observations_sha256": "51efc92f8164adfd3447ddc79976b2c591265f090610e1414872858899f969ed",
+      "revision": {
+        "changed": 762,
+        "first": 677,
+        "last": 1438,
+        "new_distinct": 306,
+        "shared_distinct": 450
+      }
+    }
+  }
+}

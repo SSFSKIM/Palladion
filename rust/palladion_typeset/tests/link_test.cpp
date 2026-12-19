@@ -89,7 +89,7 @@ TEST(TypesetC, BatchOfMathTextAndErrors) {
   reqs[3].source = PldTsStr{bad_utf8, sizeof bad_utf8};
 
   PldTsResults* out = nullptr;
-  ASSERT_EQ(pld_typeset(reqs, 4, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(reqs, 4, &out), PLD_TS_OK);
   ASSERT_NE(out, nullptr);
   EXPECT_EQ(out->abi_version, PLD_TS_ABI_VERSION);
   ASSERT_EQ(out->result_count, 4u);
@@ -141,7 +141,7 @@ TEST(TypesetC, BatchOfMathTextAndErrors) {
 TEST(TypesetC, DefaultTextFaceAndMissingGlyphs) {
   PldTsRequest reqs[3] = {text("Area"), text("x \xe4\xb8\xad"), math("\\text{\xd0\xb6}")};
   PldTsResults* out = nullptr;
-  ASSERT_EQ(pld_typeset(reqs, 3, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(reqs, 3, &out), PLD_TS_OK);
   const PldTsResult& t = out->results[0];
   ASSERT_EQ(t.status, PLD_TS_OK) << view(t.message);
   ASSERT_GT(t.content.item_count, 0u);
@@ -169,7 +169,7 @@ TEST(TypesetC, LayoutTreeWithLeaves) {
   req.node_count = 3;
 
   PldTsResults* out = nullptr;
-  ASSERT_EQ(pld_typeset(&req, 1, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(&req, 1, &out), PLD_TS_OK);
   const PldTsResult& r = out->results[0];
   ASSERT_EQ(r.status, PLD_TS_OK) << view(r.message);
   ASSERT_EQ(r.box_count, 3u);
@@ -201,7 +201,7 @@ TEST(TypesetC, PaddedTextLeafBoxHoldsItsContent) {
     req.nodes = nodes;
     req.node_count = 2;
     PldTsResults* out = nullptr;
-    ASSERT_EQ(pld_typeset(&req, 1, &out), PLD_TS_OK);
+    ASSERT_EQ(pld_typeset_batch(&req, 1, &out), PLD_TS_OK);
     const PldTsResult& r = out->results[0];
     ASSERT_EQ(r.status, PLD_TS_OK) << view(r.message);
     const PldTsLayoutBox& b = r.boxes[1];
@@ -226,7 +226,7 @@ TEST(TypesetC, UnitlessZeroIsALength) {
   req.nodes = nodes;
   req.node_count = 2;
   PldTsResults* out = nullptr;
-  ASSERT_EQ(pld_typeset(&req, 1, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(&req, 1, &out), PLD_TS_OK);
   const PldTsResult& r = out->results[0];
   ASSERT_EQ(r.status, PLD_TS_OK) << view(r.message);
   EXPECT_NEAR(r.boxes[1].left, 2.0f, 1e-4);
@@ -261,7 +261,7 @@ TEST(TypesetC, EveryLeafOfEveryLayoutIsReadable) {
   reqs[3] = text("between");
 
   PldTsResults* out = nullptr;
-  ASSERT_EQ(pld_typeset(reqs, 4, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(reqs, 4, &out), PLD_TS_OK);
   ASSERT_EQ(out->result_count, 4u);
   size_t leaves_read = 0;
   for (size_t r = 0; r < out->result_count; ++r) {
@@ -287,20 +287,60 @@ TEST(TypesetC, EveryLeafOfEveryLayoutIsReadable) {
   pld_typeset_free(out);
 }
 
+// A caller built against other types would read the requests with another stride: the
+// library refuses it before reading any.
+TEST(TypesetC, AMismatchedCallerIsRefusedBeforeAnyRequestIsRead) {
+  int sentinel = 0;
+  PldTsResults* out = reinterpret_cast<PldTsResults*>(&sentinel);
+  // NULL requests with a non-zero count: read, they would be invalid, not refused
+  EXPECT_EQ(pld_typeset_checked(PLD_TS_ABI_VERSION + 1, sizeof(PldTsRequest), nullptr, 1, &out), PLD_TS_ERR_VERSION);
+  EXPECT_EQ(out, nullptr);
+  EXPECT_EQ(pld_typeset_checked(PLD_TS_ABI_VERSION, sizeof(PldTsRequest) - 8, nullptr, 1, &out), PLD_TS_ERR_VERSION);
+  EXPECT_EQ(pld_typeset_checked(PLD_TS_ABI_VERSION, sizeof(PldTsRequest), nullptr, 0, &out), PLD_TS_OK);
+  pld_typeset_free(out);
+}
+
+// A Tex paragraph through the C interface: its markers, its lines and its tree.
+TEST(TypesetC, ATexParagraphCarriesItsMarkersLinesAndTree) {
+  const std::string_view src = "fi $x$";
+  const uint32_t markers[] = {1};
+  PldTsRequest r[2] = {};
+  for (auto& q : r) {
+    q.kind = PLD_TS_TEX;
+    q.source = str(src);
+    q.environment = str("center");
+  }
+  r[1].markers = markers;
+  r[1].marker_count = 1;
+  PldTsResults* out = nullptr;
+  ASSERT_EQ(pld_typeset_batch(r, 2, &out), PLD_TS_OK);
+  ASSERT_EQ(out->results[0].status, PLD_TS_OK) << view(out->results[0].message);
+  ASSERT_EQ(out->results[1].status, PLD_TS_OK) << view(out->results[1].message);
+  // the ligature, then x; f and i apart, then x
+  EXPECT_EQ(out->results[0].content.item_count, 2u);
+  EXPECT_EQ(out->results[1].content.item_count, 3u);
+  const PldTsContent& c = out->results[1].content;
+  for (size_t i = 0; i < c.item_count; ++i) EXPECT_EQ(c.items[i].line, 0u);
+  EXPECT_EQ(view(c.syntax[0].kind), "TexParagraph");
+  EXPECT_EQ(view(out->outlines[c.items[0].outline].font), "CMR10");
+  EXPECT_EQ(out->outlines[c.items[0].outline].glyph, uint32_t('f'));
+  pld_typeset_free(out);
+}
+
 TEST(TypesetC, InvalidCalls) {
   // every failure with a writable `out` leaves it NULL, whatever it held before
   int sentinel = 0;
   PldTsResults* out = reinterpret_cast<PldTsResults*>(&sentinel);
-  EXPECT_EQ(pld_typeset(nullptr, 1, &out), PLD_TS_ERR_INVALID);
+  EXPECT_EQ(pld_typeset_batch(nullptr, 1, &out), PLD_TS_ERR_INVALID);
   EXPECT_EQ(out, nullptr);
   PldTsRequest r = math("x");
-  EXPECT_EQ(pld_typeset(&r, 1, nullptr), PLD_TS_ERR_INVALID);
+  EXPECT_EQ(pld_typeset_batch(&r, 1, nullptr), PLD_TS_ERR_INVALID);
   r.kind = 99;
-  ASSERT_EQ(pld_typeset(&r, 1, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(&r, 1, &out), PLD_TS_OK);
   EXPECT_EQ(out->results[0].status, PLD_TS_ERR_INVALID);
   pld_typeset_free(out);
   pld_typeset_free(nullptr);
-  ASSERT_EQ(pld_typeset(nullptr, 0, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(nullptr, 0, &out), PLD_TS_OK);
   EXPECT_EQ(out->result_count, 0u);
   pld_typeset_free(out);
 
@@ -309,7 +349,7 @@ TEST(TypesetC, InvalidCalls) {
   wraps[0].wrap_width = -1.0f;
   wraps[1].wrap_width = INFINITY;
   wraps[2].wrap_width = NAN;
-  ASSERT_EQ(pld_typeset(wraps, 3, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(wraps, 3, &out), PLD_TS_OK);
   for (size_t i = 0; i < 3; ++i) EXPECT_EQ(out->results[i].status, PLD_TS_ERR_INVALID) << i;
   pld_typeset_free(out);
 
@@ -322,7 +362,7 @@ TEST(TypesetC, InvalidCalls) {
   layout.nodes = nodes;
   layout.node_count = 2;
   PldTsRequest both[2] = {leaf, layout};
-  ASSERT_EQ(pld_typeset(both, 2, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(both, 2, &out), PLD_TS_OK);
   EXPECT_EQ(out->results[0].status, PLD_TS_ERR_INVALID);
   EXPECT_EQ(out->results[1].status, PLD_TS_OK) << view(out->results[1].message);
   pld_typeset_free(out);
@@ -344,7 +384,7 @@ TEST(TypesetC, ScaledLeafAndStatedBaseline) {
   PldTsRequest reqs[2] = {layout_of(nodes, 3), leaf};
 
   PldTsResults* out = nullptr;
-  ASSERT_EQ(pld_typeset(reqs, 2, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(reqs, 2, &out), PLD_TS_OK);
   const PldTsResult& r = out->results[0];
   ASSERT_EQ(r.status, PLD_TS_OK) << view(r.message);
   const PldTsContent& alone = out->results[1].content;
@@ -404,7 +444,7 @@ TEST(TypesetC, NodeFlagsAreCheckedAndOnlyTheirValuesRead) {
   PldTsRequest reqs[9] = {layout_of(plain, 2), layout_of(junk, 2)};
   for (size_t i = 0; i < 7; ++i) reqs[2 + i] = layout_of(bad[i], 2);
   PldTsResults* out = nullptr;
-  ASSERT_EQ(pld_typeset(reqs, 9, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(reqs, 9, &out), PLD_TS_OK);
   const PldTsResult& a = out->results[0];
   const PldTsResult& b = out->results[1];
   ASSERT_EQ(a.status, PLD_TS_OK) << view(a.message);
@@ -435,7 +475,7 @@ TEST(TypesetC, OverflowingTextLeafBoxHoldsItsContent) {
   };
   PldTsRequest req = layout_of(nodes, 3);
   PldTsResults* out = nullptr;
-  ASSERT_EQ(pld_typeset(&req, 1, &out), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(&req, 1, &out), PLD_TS_OK);
   const PldTsResult& r = out->results[0];
   ASSERT_EQ(r.status, PLD_TS_OK) << view(r.message);
   const PldTsLayoutBox& t = r.boxes[1];

@@ -9,6 +9,7 @@ np = import_numpy()
 class MeasureKind(object):
     Math = 1
     Text = 2
+    TexParagraph = 3
 
 
 class JobStatus(object):
@@ -107,8 +108,42 @@ class MeasureItem(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # MeasureItem
+    def Environment(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # MeasureItem
+    def Markers(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # MeasureItem
+    def MarkersAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # MeasureItem
+    def MarkersLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MeasureItem
+    def MarkersIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        return o == 0
+
 def MeasureItemStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(9)
 
 def MeasureItemAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 1)
@@ -130,6 +165,15 @@ def MeasureItemAddWrapWidth(builder, wrapWidth):
 
 def MeasureItemAddStructure(builder, structure):
     builder.PrependBoolSlot(6, structure, 0)
+
+def MeasureItemAddEnvironment(builder, environment):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(environment), 0)
+
+def MeasureItemAddMarkers(builder, markers):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(markers), 0)
+
+def MeasureItemStartMarkersVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def MeasureItemEnd(builder):
     return builder.EndObject()
@@ -259,7 +303,7 @@ class MeasuredItem(object):
 
     @classmethod
     def SizeOf(cls):
-        return 72
+        return 76
 
     # MeasuredItem
     def Init(self, buf, pos):
@@ -307,9 +351,12 @@ class MeasuredItem(object):
     def SignatureIsNone(self):
         return False
 
+    # MeasuredItem
+    def Line(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(72))
 
-def CreateMeasuredItem(builder, node, sourceStart, sourceEnd, x, y, rule, rectangle, inked, ink_x0, ink_y0, ink_x1, ink_y1, signature):
-    builder.Prep(4, 72)
+def CreateMeasuredItem(builder, node, sourceStart, sourceEnd, x, y, rule, rectangle, inked, ink_x0, ink_y0, ink_x1, ink_y1, signature, line):
+    builder.Prep(4, 76)
+    builder.PrependUint32(line)
     for _idx0 in range(32 , 0, -1):
         builder.PrependUint8(signature[_idx0-1])
     builder.Prep(4, 16)
@@ -399,7 +446,7 @@ class MeasureStructure(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
         if o != 0:
             x = self._tab.Vector(o)
-            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 72
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 76
             obj = MeasuredItem()
             obj.Init(self._tab.Bytes, x)
             return obj
@@ -436,7 +483,7 @@ def MeasureStructureAddItems(builder, items):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(items), 0)
 
 def MeasureStructureStartItemsVector(builder, numElems):
-    return builder.StartVector(72, numElems, 4)
+    return builder.StartVector(76, numElems, 4)
 
 def MeasureStructureEnd(builder):
     return builder.EndObject()

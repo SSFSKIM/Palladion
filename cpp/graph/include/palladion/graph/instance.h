@@ -41,9 +41,11 @@
 //     the rule never meets the band order; a unit that cannot be ordered so declines the group by name and is ordered
 //     without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
 //     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
-//     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead.
-//     A segment ends after the last write of each judged point's
-//     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
+//     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
+//     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
+//     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
+//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent
+//     (in a Producer unit, no later than its product's last write, so the product's last write lies in its
 //     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
 //     consecutive render passes on the same colour and depth targets: a list start inside one moves to the run's end,
 //     and so does a segment's end (the run's later passes then run before the verdict), refused by name where that
@@ -240,6 +242,8 @@ ir::Hash stored_layout(const std::string& form, std::uint64_t slot_bytes_limit);
 
 // ---- The instance ---------------------------------------------------------------------------------------------
 
+struct Work;
+
 struct InstanceContext {
   const Graph* graph = nullptr;
   const Canonical* canonical = nullptr;
@@ -282,6 +286,23 @@ struct InstanceContext {
   /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no
   /// plan, so no production path pays for it.
   bool time_each_dispatch = false;
+  /// Test-only (the stamp-free calibration, dispatch_timing.h's run_times at RunGranularity::Pass): one Timestamp pair
+  /// around each pass template's dispatches within a node (its chunks, every pass but a Copy or a Fill), nothing
+  /// inside, in place of `timed`'s brackets around a node; `timed` still sets the order, and nothing is reordered. Each
+  /// template's dispatches must be consecutive in that order: where they interleave (a run's stages band by band, a
+  /// template repeated per step, passes alternating chunk by chunk) the instance is refused by name. Superseded by
+  /// time_each_dispatch. Off by default; not tuning, in no key, hash or plan.
+  bool time_each_pass = false;
+  /// Test-only (judge_runs and the calibration's B, dispatch_timing.h): one Timestamp pair with nothing between, at the
+  /// start of each unit (Unit::empty_bracket), so a run's bracket and the bracket constant are read in one execution.
+  /// Its stamps count toward a submission's commits (kCalibrationMaxCommits). Off by default; in no key, hash or plan.
+  bool empty_bracket = false;
+  /// With empty_bracket only: an unpriced hand-over pair before it. Off in production and in no key.
+  bool handover_bracket = false;
+  /// Test-only: which works `timed`, time_each_dispatch and time_each_pass bracket (a run's stages together where its
+  /// first pass's work is accepted); empty: every work. It keeps a calibration's run, and its empty pair, within a
+  /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
+  std::function<bool(const Work&)> bracket_only;
   /// Check-only (graph-check's per-lifetime fill, modelled on time_each_dispatch: off by default, not tuning, in no key,
   /// hash or plan). Nonzero: with reuse_scratch, a Fill pass (PassSite::Kind::LifetimeFill) goes before the first use
   /// of each lifetime of every Scratch byte slot that reuse made hold more than one, filling its words with
@@ -292,10 +313,15 @@ struct InstanceContext {
   /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
   std::uint32_t lifetime_fill = 0;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
-  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches). It covers
+  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
+  /// Calibrated Cost, other than it: a Calibrated row's chunk records exactly its declared count. It covers
   /// direct and indirect gpu::PassEncoder calls, not dispatches issued through the raw native() encoder. Off by
   /// default; it enters no key and no plan, and production counts nothing.
   bool count_dispatches = false;
+  /// Test-only, with count_dispatches: told, for each record call it counts, its unit, its pass and the dispatches the
+  /// call made (the calibration's recorded count, dispatch_timing.h; the n of a whole-call bracket). Called from the
+  /// recording threads, possibly at once for distinct passes. Empty: nothing is told. In no key, hash or plan.
+  std::function<void(std::uint32_t unit, std::uint32_t pass, std::uint64_t dispatches)> recorded_dispatches;
 };
 
 /// The 32-bit word InstanceContext::lifetime_fill fills lifetime `lifetime` of a reused slot with, under fill `fill`:
@@ -311,23 +337,64 @@ struct PassCut {
   std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
   bool estimated = false;   // the template declares a Cost
   bool over = false;        // above the bound at its finest chunk (refused for a compute pass on apple_tile)
-  /// Its estimate, in picoseconds (Cost): fixed, unit, and per count its coefficient, total and per unit, and whether
+  /// Its coefficients, in femtoseconds (Cost): fixed, unit, and per count its coefficient, total and per unit, and whether
   /// each dispatch does it again (Count::per_dispatch). `dispatches`: the most a chunk's record call makes.
-  std::uint64_t fixed_ps = 0, unit_ps = 0;
+  Cost::Fs fixed, unit;
   std::uint32_t dispatches = 1;
   struct Term {
-    std::uint64_t coefficient = 0, total = 0, per_unit = 0;
+    Cost::Fs coefficient;
+    std::uint64_t total = 0, per_unit = 0;
     bool per_dispatch = false;
     bool operator==(const Term&) const = default;
   };
   std::vector<Term> terms;
-  /// A chunk of `units` units of its axis, every dispatch of its record call: the fixed term and each per-dispatch
-  /// count `dispatches` times, the unit and other count terms once (saturating). What the site's estimate, and every
-  /// total built from it, holds.
+  /// A Calibrated Cost's swept ranges (Cost::swept), aligned with the terms by index: 0 the fixed term (dispatches a
+  /// chunk), 1 the unit term (units a chunk), 2 + i `terms[i]` (its count a chunk; a per-dispatch count's, a dispatch).
+  /// Resolved from the names when the work is sized; empty for a Provisional Cost, whose figure is priced as declared.
+  struct Swept {
+    bool ranged = false;  // the Cost has a range for this term
+    std::uint64_t min = 0, max = 0;
+    bool operator==(const Swept&) const = default;
+  };
+  std::vector<Swept> swept;
+  /// The dispatches a run the calibration swept (Cost::swept_run); none for a Provisional Cost. Moves no pricing.
+  std::optional<Cost::RunRange> swept_run;
+  /// The provisional figure a chunk outside the swept ranges is priced with as well (Cost::provisional), its counts
+  /// resolved like `terms`.
+  struct Provisional {
+    Cost::Fs fixed, unit;
+    std::vector<Term> terms;
+    bool operator==(const Provisional&) const = default;
+  };
+  std::optional<Provisional> provisional;
+  /// Where a chunk sits against the swept ranges, from its charged columns at the declared dispatches: inside them
+  /// (each term below its minimum taken at the minimum), or outside, the first term above its maximum named by index
+  /// (as `swept`) with its column. Without ranges every chunk is inside.
+  struct Fit {
+    bool outside = false;
+    std::uint32_t term = 0;   // outside: the term above its maximum
+    std::uint64_t value = 0;  // outside: its column
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> clamped;  // inside: each term below its minimum, its column
+  };
+  Fit fit(std::uint64_t units) const;
+  /// A chunk of `units` units, in picoseconds rounded up once after summation: fixed and per-dispatch counts
+  /// `dispatches` times, unit and other count terms once (saturating), each ranged term at least its minimum;
+  /// outside the ranges (fit) the larger of that and the provisional figure. What the site's estimate and every
+  /// total built from it hold. Never decreasing in `units`.
   std::uint64_t at(std::uint64_t units) const;
-  /// The worst single dispatch of that chunk: the fixed term and each per-dispatch count once, with the unit and other
-  /// count terms (saturating). What dispatch_ns holds, and a DispatchBound refusal names.
+  /// The same charge before the final ps ceiling, for exact comparison with a fitted row. Saturates at
+  /// UINT64_MAX picoseconds expressed in fs.
+  unsigned __int128 at_fs(std::uint64_t units) const;
+  /// The worst single dispatch of that chunk (also rounded up to ps): fixed and per-dispatch counts once, with
+  /// the unit and other count terms (saturating), priced as `at` prices the chunk. What dispatch_ns holds, and
+  /// a DispatchBound refusal names.
   std::uint64_t single(std::uint64_t units) const;
+  /// The charged columns of that chunk over `times` dispatches (none: the declared `dispatches`), which `at` prices at
+  /// the declared count and `single` at 1: the fixed term's multiplier (`times`), the units (0 with no axis, where the
+  /// unit term is not charged), then per term of `terms` its charged count (min(total, per_unit x units), times `times`
+  /// for a per-dispatch count), saturating. Before the site's final fs-to-ps rounding and any range adjustments,
+  /// the calibration prices the same columns at each chunk's recorded count (dispatch_timing.h, RunTime::columns).
+  std::vector<std::uint64_t> charged(std::uint64_t units, std::optional<std::uint32_t> times = std::nullopt) const;
 };
 
 /// A node of the instance's own lowering, or a fused form's chain.
@@ -371,9 +438,16 @@ struct PassSite {
   bool estimated = false;
   /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern).
   std::uint32_t pattern = 0;
-  /// Its Cost's provenance (Cost::Provenance), where `estimated`: what case (f)'s print says of the figure. In no key,
-  /// print or plan.
+  /// The units of its axis its estimate is taken at (PassCut::at): its rectangle's rows, its chunk's extent, or 1 with
+  /// no axis; 0 where not `estimated`. In no key, print or plan.
+  std::uint64_t units = 0;
+  /// Its estimate's status, where `estimated`: its Cost's provenance (Cost::Provenance), except Provisional for a
+  /// chunk of a Calibrated Cost outside its swept ranges (PassCut::fit). What case (f)'s print says of the figure. In no
+  /// key, print or plan.
   Cost::Provenance provenance = Cost::Provenance::Provisional;
+  /// Why: outside the swept ranges, "outside the row's swept range: <term> <value> a chunk (a dispatch), swept <min> to
+  /// <max>"; inside them with a term below its minimum, "clamped: <term> <value> ... up to <min>"; else empty.
+  std::string cost_note;
 };
 
 /// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and
@@ -488,6 +562,9 @@ struct Unit {
   /// apple_tile (L4): the list starts and the judged segment starts this unit moved to the end of a run of render
   /// passes on the same attachments. Counts only: outside every hash and print.
   std::uint32_t moved_lists = 0, moved_judged = 0;
+  /// With InstanceContext::empty_bracket: the opening one of the unit's empty Timestamp pair (the closing one follows
+  /// it): 0, or 2 after the hand-over pair; -1 without. Outside every hash and print.
+  std::int32_t empty_bracket = -1;
   /// Per graph slot, nonzero where the slot holds no bump pool's header, so a record callback's bump naming it is
   /// refused (record_list): 1, an own slot its fragment declares lifetime-local (SlotTemplate::lifetime_local), or one
   /// sharing its storage with such a slot; 2, the slot of a Write the time rule cut into chunks (CutAxis) that reuse
