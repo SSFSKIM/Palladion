@@ -59,6 +59,58 @@ TEST(FrameContext, EachFramePinsItsOwnInputsThroughTheLastReaderWithoutAViewProd
   EXPECT_TRUE(package.expired());
 }
 
+TEST(FrameContext, LocalInkOnlyKeepsGeneralHistoryWhereEitherInputCanChange) {
+  auto s = settings();
+  s.output_width = 3840;
+  s.output_height = 2160;
+  s.shutter_steps = 8;
+  s.view_transform = "AgX";
+  auto shot = [](bool moving, bool orbit) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {3840, 2160};
+    for (U k = 0; k < (orbit ? 8u : 1u); ++k) {
+      scene::Mat4 pose{1,0,0,0, 0,1,0,0, 0,0,1,0, float(k),0,0,1};
+      v.steps.push_back({pose});
+    }
+    b.view(v);
+    scene::Draw3 mesh;
+    for (U k = 0; k < (moving ? 8u : 1u); ++k)
+      mesh.model.push_back({1,0,0,0, 0,1,0,0, 0,0,1,0, float(k),0,0,1});
+    b.draw3(mesh);
+    for (U k = 0; k < 8; ++k) {
+      scene::Draw2 bar;
+      bar.transform = {1, 0, 0, 1, float(k), 0};
+      b.overlay_step({bar});
+    }
+    return b.finish();
+  };
+  const auto d = shot(false, false);
+  // Conservative W-3d progress-bar rows, here over a held backdrop.
+  const Rect ink[] = {{0, 2080, 3840, 2104}};
+  const auto damage = std::span<const Rect>(ink);
+  const auto full = 3840ull * 2160 * 64;
+  EXPECT_EQ(FrameContext(d, s, {}, {}, {}, true).run_bytes(), full);
+  EXPECT_EQ(FrameContext(d, s, {}, {}, {}, false, damage).run_bytes(), full);
+  const FrameContext local(d, s, {}, {}, {}, true, damage);
+  EXPECT_FALSE(local.single_run());
+  EXPECT_EQ(local.run_bytes(), 3840ull * 24 * 64);
+
+  const auto movers = shot(true, false);
+  // Opening and intermediate positions outside the ink, then overlap.
+  const auto bounds = [](size_t, U k) {
+    if (!k) return Rect{0, 0, 1, 1};
+    if (k == 3) return Rect{15, 7, 17, 8};
+    return Rect{0, 2082, 1, 2084};
+  };
+  const FrameContext both(movers, s, {}, {}, bounds, true, damage);
+  ASSERT_TRUE(both.local());
+  EXPECT_EQ(both.active(), 480u * 3 + 3);
+  EXPECT_EQ(both.run_bytes(), local.run_bytes() + 3 * 64 * 64);
+  EXPECT_EQ(FrameContext(movers, s, {}, {}, {}, true, damage).run_bytes(), full);
+  EXPECT_EQ(FrameContext(shot(true, true), s, {}, {}, bounds, true, damage).run_bytes(), full);
+}
+
 TEST(FrameContext, RejectsMissingDescriptionOrCompositeOnlyFixture) {
   EXPECT_THROW(FrameContext(nullptr, settings()), std::invalid_argument);
   EXPECT_THROW(FrameContext::from(nullptr), std::invalid_argument);
