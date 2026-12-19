@@ -325,20 +325,19 @@ class ScriptState:
         got = self.memo.get(id(h))
         if got is not None and _is_handle(got):
             return got
-        from palladion.mobject.copying import _NODES_FIRST, _handles, copy_placed
-
+        from palladion.mobject.copying import _handles, copy_placed
         from palladion.mobject.plain_reads import Off
 
         top = _top(h)
         with Off():  # a copy reads what the objects hold, never the script's state
-            self.memo.pop(_NODES_FIRST, None)  # each new top copies its node subtrees first (`copy_placed`)
-            copy_placed(top, self.memo)
-            self.pinned.extend(_handles(top))
+            family = _handles(top)
+            copy_placed(top, self.memo, family=family)
+            self.pinned.extend(family)
             got = self.memo.get(id(h))
             if got is None:  # not reached from its owner (a part an owner holds beside its members)
-                self.memo.pop(_NODES_FIRST, None)
-                copy_placed(h, self.memo)
-                self.pinned.extend(_handles(h))
+                family = _handles(h)
+                copy_placed(h, self.memo, family=family)
+                self.pinned.extend(family)
                 got = self.memo[id(h)]
         return got
 
@@ -893,7 +892,12 @@ class ScriptState:
         for scope in reversed(self._frozen):  # a port inside a parallel scope: as the scope began
             got = scope.get(id(h))
             if got is not None:
+                if copy_memo is not None:
+                    from palladion.mobject.copying import copy_placed
+
+                    return copy_placed(got, copy_memo)
                 return got
+        from palladion.mobject.copying import _handles
         from palladion.mobject.handle import MEMBERSHIP
         from palladion.mobject.membership import reachable
 
@@ -901,21 +905,24 @@ class ScriptState:
         # change of some family's members: kept per handle until then (a shadow's own reads,
         # inside a replay, are the many).
         version = (self.plays, MEMBERSHIP[0])
-        kept = self._answers.get(id(h))
+        # A whole copy also reads companions and must populate the caller's memo,
+        # even when a preceding geometry read could use the handle as-is.
+        kept = self._answers.get(id(h)) if copy_memo is None else None
         if kept is not None and kept[0]() is h and kept[1] == version:
             if kept[2] == "self":
                 return None
             if kept[2] == "shadow":
                 return self.memo[id(h)]
         try:
-            family = reachable([h])
+            family = reachable([h]) if copy_memo is None else _handles(h)
         except ValueError:
             if inside_edit:
                 return None
             raise
-        above = _owners_above(h)
         partly = False  # a mark that leaves this read answered: the answer is not kept for another read
-        for x in family + above:
+        placed = False
+        for x in _contributors(family):
+            placed = placed or self.shadowed(x)
             mark = self.unknown.get(id(x))
             if mark is not None:
                 if mark.refuses(name):
@@ -927,16 +934,18 @@ class ScriptState:
             event = _carries_updater(x)
             if event is not None:
                 _refuse_updated(h, name, x, event)
+        if copy_memo is not None:
+            return self._made_for_read(h, family, copy_memo)
         got = self.memo.get(id(h))
         if got is not None and _is_handle(got):
             if not partly:
                 self._keep(h, version, "shadow")
             return got
-        if not any(self.shadowed(x) for x in family):
+        if not placed:
             if not partly:
                 self._keep(h, version, "self")
             return None
-        return self._made_for_read(h, family, copy_memo)
+        return self._made_for_read(h, _handles(h), {})
 
     def _keep(self, h, version, decision: str) -> None:
         try:
@@ -944,35 +953,13 @@ class ScriptState:
         except TypeError:  # a handle no weak reference reaches: asked again each read
             pass
 
-    def _made_for_read(self, h, family, copy_memo):
-        """A copy of the untouched `h` whose touched members are fresh copies of their
-        shadows (the shadows themselves stay as they are)."""
-        from palladion.mobject.copying import copy_placed
-        from palladion.mobject.membership import reachable
-
+    def _made_for_read(self, h, family, memo):
+        """A fresh graph for a whole copy or a read spanning several poses."""
+        from palladion.mobject.copying import copy_at_poses
         from palladion.mobject.plain_reads import Off
 
-        # For deepcopy of a new group containing played members, use the
-        # outer memo for both the shadows and the original handles. Either
-        # the group or one of its members may already have been visited.
-        pre = {} if copy_memo is None else copy_memo
-        done: set[int] = set()
-        for x in family:
-            if id(x) in done or not self.shadowed(x):
-                continue
-            fresh = {} if copy_memo is None else copy_memo
-            with Off():
-                copy_placed(self.memo[id(x)], fresh)
-            for real in reachable([x]):
-                done.add(id(real))
-                s = self.memo.get(id(real))
-                if s is not None and id(s) in fresh:
-                    pre[id(real)] = fresh[id(s)]
-                    node, snode = getattr(real, "node", None), getattr(s, "node", None)
-                    if node is not None and snode is not None and id(snode) in fresh:
-                        pre[id(node)] = fresh[id(snode)]
         with Off():
-            return copy_placed(h, pre)
+            return copy_at_poses(h, family, self.memo, memo)
 
 
 class _Arguments:
@@ -1013,6 +1000,18 @@ def _top(h):
         seen.add(id(h))
         h = o
     return h
+
+
+def _contributors(family):
+    """A collection has no owner, but each member's placement can depend on one."""
+    from palladion.mobject.membership import owner_of
+
+    seen = {id(x) for x in family}
+    yield from family
+    for x in family:
+        while (x := owner_of(x)) is not None and id(x) not in seen:
+            seen.add(id(x))
+            yield x
 
 
 def _owners_above(h) -> list:
@@ -1077,12 +1076,25 @@ def _remedy(h, name: str) -> str:
             "a play whose end is not known here need not keep")
 
 
+def _read_site(name: str):
+    if name != "copy":
+        return call_site()
+    import copy
+    import sys
+    from palladion.expr import _internal
+
+    frame = sys._getframe(1)
+    while frame is not None and (_internal(frame.f_code.co_filename) or frame.f_globals is vars(copy)):
+        frame = frame.f_back
+    return (frame.f_code.co_filename, frame.f_lineno) if frame is not None else ("<unknown>", 0)
+
+
 def _refuse_unknown(h, name: str, x, mark: _Unknown) -> None:
     item = mark.item
     what = _written(item)
     site = _where(getattr(item, "site", None))
     whose = "" if x is h else f" ({x!r}, of its family or an owner above it)"
-    file, line = call_site()
+    file, line = _read_site(name)
     raise DiagnosticError(
         CODE, f"{h!r}.{_read(name)} is read after the {what} at {site}{whose}, which {mark.why}, so this line cannot "
               f"read where Manim's script would. {mark.remedy}{_remedy(h, name)}.", file, line)
@@ -1091,7 +1103,7 @@ def _refuse_unknown(h, name: str, x, mark: _Unknown) -> None:
 def _refuse_updated(h, name: str, x, event) -> None:
     whose = "" if x is h else f" ({x!r}, of its family or an owner above it)"
     where = f" at {_where(event.site)}" if event is not None else ""
-    file, line = call_site()
+    file, line = _read_site(name)
     raise DiagnosticError(
         CODE, f"{h!r}.{_read(name)} is read after a play during which an updater{where} moves it{whose}: it moves "
               f"every frame, so this line cannot read where Manim's script would without running it. "
