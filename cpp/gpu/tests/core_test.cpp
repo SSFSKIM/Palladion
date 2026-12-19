@@ -7183,6 +7183,67 @@ TEST(Room, ACreditCircleBesideAnotherRootsMakerAndFreeInProgressIsReported) {
     H.frame->release();
 }
 
+// A stall that only a speculative free's completion closes is judged as that free completes (the medium read of
+// c33a3227d, finding 6). A and B each hold 1 MiB under the frame root; C, under the resident root, holds 1 MiB it grew
+// to with nothing placed. The device is gated, its recovery complete, with 512 KiB of headroom. A's and B's 1 MiB
+// streams are gated device refusals (Device tickets of no cohort), and C keeps the device's scope open. M, a gated
+// admission, makes 512 KiB, is refused its second part and rolls back: its chunk, speculative, pending its free (M's
+// ticket is not registered). C ends: a credit under the resident root alone, no chunk, and the pending free keeps the
+// scope open. The reclaim step frees the chunk, speculative (no E2) and no recovery's (no cohort): only that hold's
+// stall judgement calls A and B, whose retries answer AHolderEnds.
+TEST(Room, AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB, o.budgets.resident = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    Budget& rb = f.d().residentBudget();
+    Reservation one;
+    one.scratch = 1 * MiB;
+    Admission A = f.d().admit(fb, one), B = f.d().admit(fb, one);
+    ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+    Admission C = f.d().admit(rb, Reservation{});
+    ASSERT_TRUE(C.frame) << C.what;
+    ASSERT_EQ(C.frame->grow(kWholeFrame, 1 * MiB, nullptr), Grow::Granted);  // holds 1 MiB of credit, no chunk
+    f.t->capMemory(f.t->liveBytes() + 512 * KiB);
+    // The device gated by a refusal under no pressure, whose recovery (nothing made, nothing pending) completes.
+    const uint64_t cohort0 = detail::pressureView(f.d()).cohort;
+    auto pressure = f.d().allocate(rb, 1 * MiB, "pressure");
+    ASSERT_EQ(pressure->state(), RangeState::Refused);
+    ASSERT_TRUE(detail::pressureView(f.d()).gated);
+    ASSERT_TRUE(detail::pressureView(f.d()).available);
+    ASSERT_EQ(detail::pressureView(f.d()).cohort, cohort0 + 1) << "the recovery did not complete";
+    std::atomic<int> aCalls{0}, bCalls{0};
+    const Frame::StreamAnswer a = A.frame->stream(1, 1 * MiB);  // a gated entry the device refuses
+    ASSERT_TRUE(a.refused.waits());
+    ASSERT_EQ(a.refused.obstacle(), RoomObstacle::Device);
+    ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++aCalls; }));
+    const Frame::StreamAnswer b = B.frame->stream(1, 1 * MiB);
+    ASSERT_TRUE(b.refused.waits());
+    ASSERT_EQ(b.refused.obstacle(), RoomObstacle::Device);
+    ASSERT_TRUE(fb.whenRoom(b.refused.ticket(), [&] { ++bCalls; }));
+    ASSERT_EQ(aCalls.load() + bCalls.load(), 0) << "called while C held memory beside them";
+    // M: gated, its scratch made in the headroom, its stream refused; the made chunk, speculative, to its free.
+    Reservation rm;
+    rm.scratch = 512 * KiB, rm.stream = 512 * KiB;
+    const Admission m = f.d().admit(fb, rm);
+    ASSERT_FALSE(m.frame);
+    ASSERT_TRUE(m.refused.waits()) << m.what;
+    ASSERT_FALSE(detail::pressureView(f.d()).available) << "no speculative free pending";
+    C.frame->release();  // a credit under the resident root alone
+    EXPECT_EQ(aCalls.load() + bCalls.load(), 0) << "judged stalled while the speculative free was pending";
+    const detail::PressureView before = detail::pressureView(f.d());
+    const Reclaimed freed = f.d().reclaim();
+    ASSERT_EQ(freed.speculativeBytes, 512 * KiB) << "the reclaim step did not free the speculative chunk";
+    EXPECT_EQ(detail::pressureView(f.d()).returnGen, before.returnGen) << "the free was a return (E2)";
+    EXPECT_EQ(detail::pressureView(f.d()).cohort, before.cohort) << "the free completed a recovery";
+    EXPECT_EQ(aCalls.load(), 1) << "the free's completion closed the stall and did not call A's waiter once";
+    EXPECT_EQ(bCalls.load(), 1) << "the free's completion closed the stall and did not call B's waiter once";
+    const Frame::StreamAnswer retry = A.frame->stream(1, 1 * MiB);
+    EXPECT_EQ(retry.refused.action(), Refusal::Action::AHolderEnds) << "A's retry was not told its stall";
+    A.frame->release();
+    B.frame->release();
+}
+
 // A frame whose grow would fit now is not stuck: A answered a frame-local deficit whose growth its child budget can
 // still give; B waits on the child's credit. A has no obstacle, so B is told to wait, not AHolderEnds; A's grow is
 // granted.
