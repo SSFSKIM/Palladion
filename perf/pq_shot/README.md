@@ -103,6 +103,9 @@ for the same reuse:
 * [Eight-step exposures](exposure.md) — overlapping span streams rather
   than independent pictures. Reuse colour evaluations locally; building
   a persistent dictionary of joint tuples loses on the dense case.
+  [Overlay-only fold](overlay_fold.md) compares an exact 32 B
+  state with reading already-live records at final consumption;
+  point-alpha splits can change an output byte even without a view.
   A [bounded channel table](channel.md) helps only with opaque states;
   [whole-path streaming](front.md) loses on producer memory. A different
   [source-curve order](cursor.md) recovers much of that cost at 1080p,
