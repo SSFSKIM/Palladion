@@ -4,8 +4,8 @@
 // mini a KosmicKrisp budget fell from 6.57 GB to 3.08 GB mid-run and two frame-pool admissions refused. A pinned pool
 // makes an admission's answer the graph's, not the host's.
 //
-// The pool is kGraphCheckFramePool unless PALLADION_GRAPH_CHECK_FRAME_POOL names another, in bytes (0: the device's
-// default). The override is for a GPU bisection of the figure only: no job sets it, and run_graph_check.sh's clearing
+// The pool is kGraphCheckFramePool unless PALLADION_GRAPH_CHECK_FRAME_POOL is set: then it names the pool in bytes
+// (0: the device's default), and anything else, the empty string included, stops the process. The override is for a GPU bisection of the figure only: no job sets it, and run_graph_check.sh's clearing
 // leaves it (it clears neither a PALLADION_GRAPH_CHECK_* name nor this one), so a bisection can pass it through the
 // script. Every device prints one line at open naming its pool and where the pool came from, so an override, or an
 // inherited one, is never silent.
@@ -23,10 +23,12 @@ namespace palladion::graph::check {
 inline constexpr std::uint64_t kGraphCheckFramePool = std::uint64_t(3) << 30;  // 3 GiB, 3,221,225,472 bytes
 inline constexpr const char* kFramePoolEnv = "PALLADION_GRAPH_CHECK_FRAME_POOL";
 
-// The pool from the override's text: unset or empty, kGraphCheckFramePool; decimal bytes (0: the device's default).
-// Anything else is no pool (nullopt): a bisection's typo fails loudly instead of running at the default.
+// The pool from the override's text: unset (null), kGraphCheckFramePool; decimal bytes (0: the device's default).
+// Anything else is no pool (nullopt), the empty string too: a bisection's typo, or a value its script left empty,
+// fails loudly instead of running at the default.
 inline std::optional<std::uint64_t> framePoolFrom(const char* text) {
-  if (!text || !*text) return kGraphCheckFramePool;
+  if (!text) return kGraphCheckFramePool;
+  if (!*text) return std::nullopt;
   std::uint64_t v = 0;
   for (const char* c = text; *c; ++c) {
     if (*c < '0' || *c > '9') return std::nullopt;

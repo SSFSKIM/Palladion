@@ -47,6 +47,8 @@ pld_graph_test(pld_graph_memory_test SOURCES memory_test.cpp DEPS pld_graph_chec
 # graph-check's frame pool (frame_pool.h): the helper every graph-check and graph-cost device starts from, on the
 # trace device (no GPU).
 pld_graph_test(pld_graph_frame_pool_test SOURCES frame_pool_test.cpp DEPS pld_gpu_testkit)
+# ... and every device open under cpp/graph/check comes through it (a source scan).
+add_test(NAME pld_graph_check_opens_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/check_opens.sh")
 
 # The pin's evidence at build time: the compiled modules read on the CPU (SPIR-V everywhere, Metal's intermediate code
 # where the host has Apple's compiler).

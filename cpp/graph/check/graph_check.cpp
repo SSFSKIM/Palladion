@@ -437,11 +437,8 @@ TEST(GraphCheck, MemoryArmsWriteTheSameBytes) {
 
 // The whole job once under the layer's oracle mode against derived synchronisation: equal bytes.
 TEST(GraphCheck, TheWholeJobUnderTheOracle) {
-  if (!testkit::open()) {
-    if (testkit::required()) FAIL() << "no device";
-    GTEST_SKIP() << "no device";
-  }
-  EXPECT_TRUE(testkit::derivedEqualsOracle(whole_job()));
+  { PLD_GRAPH_OPEN(probe, graphCheckOptions()); }  // a device opens, or the case skips (fails where one is required)
+  EXPECT_TRUE(testkit::derivedEqualsOracle(framePoolCase(whole_job()), graphCheckOptions()));
 }
 
 // Poison at bind reaches only a slot's first lifetime. Compare separate slots across both patterns, and require pooled
@@ -451,10 +448,7 @@ TEST(GraphCheck, TheWholeJobUnderTheOracle) {
 // its own lifetime never wrote (a false lifetime-local declaration, or a Write-first pass that writes fewer words than
 // it declares) shows there, where the bind poison sees only the first lifetime.
 TEST(GraphCheck, TheWholeJobUnderThePoison) {
-  if (!testkit::open()) {
-    if (testkit::required()) FAIL() << "no device";
-    GTEST_SKIP() << "no device";
-  }
+  { PLD_GRAPH_OPEN(probe, graphCheckOptions()); }  // a device opens, or the case skips (fails where one is required)
   bool equal = false;
   const auto compare = [](gpu::Device& d) {
     auto separate = whole_job(false)(d);
@@ -465,7 +459,7 @@ TEST(GraphCheck, TheWholeJobUnderThePoison) {
         << "the job's bytes depend on the per-lifetime fill: a pass read a word its lifetime never wrote";
     return separate;
   };
-  EXPECT_TRUE(testkit::poisonRuns(compare, equal));
+  EXPECT_TRUE(testkit::poisonRuns(framePoolCase(compare), equal, graphCheckOptions()));
   EXPECT_TRUE(equal) << "the job's bytes depend on the poison pattern";
 }
 
