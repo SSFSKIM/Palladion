@@ -236,9 +236,10 @@ PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const Re
 /// in it.
 struct Refusal {
   enum class Kind : std::uint8_t {
-    /// A unit's finest chunk still exceeds dispatch_ns (on apple_tile, a compute dispatch above the bound at the finest
-    /// cut its axis allows, or a regional work in parts the time rule would cut): cured only by a cut axis or another
-    /// preset, never by a retry; the loop fails the position by name and stops the job.
+    /// A unit's finest chunk exceeds what its class may run: a compute dispatch above its class's hard ceiling
+    /// (hard_dispatch_ns) at the finest cut its axis allows, or on apple_tile a regional work in parts the time rule
+    /// would cut: cured only by a cut axis or another preset, never by a retry; the loop fails the position by name and
+    /// stops the job.
     DispatchBound,
     /// An implementation's `sizes` gave an error on a work the instance records: this frame's data cannot be sized.
     Unsizable,
@@ -254,7 +255,7 @@ struct Refusal {
   /// node's work.
   std::uint32_t pass = kUnknown;
   std::uint64_t estimate_ps = 0;  // DispatchBound: the estimate at its finest chunk
-  std::uint64_t bound_ps = 0;     // DispatchBound: dispatch_ns, in picoseconds
+  std::uint64_t bound_ps = 0;     // DispatchBound: the figure it exceeds, in ps (the hard ceiling; in parts, dispatch_ns)
   bool operator==(const Refusal&) const = default;
 };
 
