@@ -7125,6 +7125,42 @@ TEST(Room, ARetryPresentingItsLineageIsHeldBackAndAnArrivalMakes) {
     EXPECT_EQ(arrival->state(), RangeState::Allocated) << "the same call without its value was not an arrival";
 }
 
+// Two concurrent resizes (pin 5, the model's D9: production's order and charge): while R1 is in flight, the product is
+// busy, so a second resize R2 waits on the budget (the root's marks, which R1's exit moves), but one larger than the
+// budget can ever hold is refused for good first, busy or not; and R1 holds its whole new size from its reservation
+// until it publishes, the old generation still charged beside it, which goes as R1 publishes (nothing binds it).
+TEST(Room, ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst) {
+    Fixture f;
+    auto& core = detail::coreOf(f.d());
+    Budget& derived = f.d().derivedBudget();  // 64 KiB
+    auto p = f.d().product(derived, {{SlotKind::Bytes, 4 * KiB, {}, "p"}}, "p");
+    ASSERT_EQ(derived.used(), 4 * KiB);
+    core.armPark(detail::Core::ParkPoint::Create);
+    Refusal first;
+    std::thread t([&] { first = p->resize(0, 16 * KiB); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Create, 5000);
+    uint64_t during = 0;
+    Refusal second, tooLarge;
+    if (parked) {
+        during = derived.used();
+        second = p->resize(0, 8 * KiB);
+        tooLarge = p->resize(0, 128 * KiB);
+    }
+    core.releasePark(detail::Core::ParkPoint::Create);
+    t.join();
+    ASSERT_TRUE(parked) << "R1 made nothing outside the lock";
+    EXPECT_EQ(during, 4 * KiB + 16 * KiB) << "R1's whole new size is not held beside the old generation in flight";
+    EXPECT_TRUE(second.waits()) << "a second resize while one is in flight did not wait";
+    EXPECT_EQ(second.obstacle(), RoomObstacle::Budget);
+    EXPECT_TRUE(tooLarge.never()) << "one larger than the budget can ever hold was judged busy before never";
+    EXPECT_TRUE(resized(first)) << "R1 was not served";
+    EXPECT_EQ(derived.used(), 16 * KiB) << "the old generation's charge did not go as R1 published";
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(derived.whenRoom(second.ticket(), [&] { ++calls; }));
+    EXPECT_EQ(calls.load(), 1) << "R1's exit did not call the second resize's waiter";
+    EXPECT_TRUE(resized(p->resize(0, 8 * KiB)));
+}
+
 // An attempt a lowered limit undid hands back no lineage (D11, P1's text: the entry is cleared as it leaves), so the
 // retry that presents what it was handed is an arrival. H holds 1 MiB of the 4 MiB frame root. The device refuses R
 // (1 MiB scratch + 1 MiB stream) under no pressure, then at a gated entry: lineage L. With the device's memory back
