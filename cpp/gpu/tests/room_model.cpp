@@ -254,7 +254,7 @@ struct Spec {
     uint8_t loan = 0;     // KPlc: its frame's chunk is a loan this many bytes larger than its charge
     uint8_t blocked = 0;  // KPlc: a block sits in the loan (else the layer can give the loan back)
     uint8_t rec = 0;      // KPlc: no chunk; record-time device memory (a texture in an existing arena, a pass's open)
-    uint8_t rsz = 0;      // KCre: a resize of the world's product to sz[0] (it charges only its growth)
+    uint8_t rsz = 0;      // KCre: a resize of the world's product to sz[0] (old generation unbound)
     uint8_t thr = 0;      // KCre resize: its make throws
     uint8_t spin = 0;     // never presents its lineage: its every call an arrival (World::spins more, then it gives up)
     uint8_t borrow = 0;   // presents owner borrow-1's lineage value at its arrival (another request's shape or scope)
@@ -386,8 +386,9 @@ bool chainLimitsHold(const State& s, int n, int b) {  // whether `b` alone fits 
         if (b > s.L[n]) return false;
     return true;
 }
-// A resize charges only its growth over the product's bytes now.
-int resizeCharge(const State& s, const Spec& sp) { return std::max(0, int(sp.sz[0]) - int(s.prod)); }
+// With no recording binding the old generation a resize needs room for the difference, but reserves the
+// entire new generation until publish (the old stays charged beside it).
+int resizeNeed(const State& s, const Spec& sp) { return std::max(0, int(sp.sz[0]) - int(s.prod)); }
 int makers(const State& s) {
     int n = 0;
     for (const Own& o : s.o) n += o.ph == InCall;
@@ -471,14 +472,19 @@ bool growthOnChain(const State& s, const World& w, int i) {
     if (gMut == 56) return false;
     return heldBehindGrowth(s, w, -1, w.o[i].root);
 }
+// The frame holds a lent chunk whole on the device and in the pool. Only its charge counts against the
+// reservation (FrameImpl::physical_). Giving the chunk back releases that much reservation space, not credit.
+int frameChunk(const Spec& sp, const Own& o) { return o.gaveBack ? 0 : sp.frame + (o.noLoan ? 0 : sp.loan); }
+int extraWithoutChunk(const Spec& sp) { return std::max(0, int(sp.extra) - sp.frame); }
+int extraOf(const Spec& sp, const Own& o) { return o.gaveBack ? extraWithoutChunk(sp) : sp.extra; }
 // Whether the owner's request could ever be held by its chain (the limits now).
 bool everFits(const State& s, const World& w, int i) {
     const Spec& sp = w.o[i];
     if (sp.kind == KAdm) return sp.total() <= s.L[kF];
     if (sp.kind == KCre) return sp.total() <= s.L[sp.root];
-    const int extra = std::max(0, int(sp.extra) - sp.loan);  // a redo without loans
+    const int extra = extraOf(sp, s.o[i]);
     return chainLimitsHold(s, sp.root, sp.reservation() + extra + (sp.deficit ? sp.sz[0] : 0)) &&
-           sp.frame + sp.sz[0] <= s.L[rootOfNode(sp.root)];
+           (s.o[i].gaveBack ? 0 : sp.frame) + sp.sz[0] <= s.L[rootOfNode(sp.root)];
 }
 // Whether the owner's request could be served with everything but the persistent holder gone: a never must not be
 // answered to it.
@@ -489,10 +495,14 @@ bool idealFits(const State& s, const World& w, int i) {
     const int dev = sp.kind == KPlc ? sp.frame + sp.sz[0] + sp.rec : sp.total();
     return dev <= room && everFits(s, w, i);
 }
-// E6: nothing held, idle, being made or pending on the device (speculative pending included); `ownBytes` and `ownFrees`
-// of the retired frees counted out (a refused call's own rollback).
-bool nothingBack(const State& s, int ownBytes = 0, int ownFrees = 0) {
-    return int(s.phys) - ownBytes == 0 && int(s.nFree) - ownFrees == 0 && makers(s) == 0;
+// E6: a placement excludes its own reservation and its own whole chunk, never idle memory (including a
+// returned loan) or another frame's credit even when it holds no chunk. 10 also counts out its own rollback.
+bool nothingBack(const State& s, const World& w, int i, int ownFrees = 0, int rollback = 0) {
+    const bool placement = w.o[i].kind == KPlc && gMut != 13;
+    const int bytes = placement ? frameChunk(w.o[i], s.o[i]) : 0;
+    const int credit = placement ? w.o[i].reservation() + s.o[i].charged : 0;
+    return s.phys == bytes + rollback && s.used[kF] + s.used[kR] + s.used[kD] == credit &&
+           s.nFree == ownFrees && !makers(s);
 }
 // The first wording's E6: speculative frees left out.
 bool nothingBackNonSpec(const State& s) {
@@ -691,10 +701,6 @@ void answerWait(Own& o, np::Obstacle x) {
     o.ph = Waiting;
     o.t.ob = ob(x), o.t.st = Answered;
 }
-// The frame's own chunk: its charge, and the loan unless given back or readmitted without loans.
-int frameChunk(const Spec& sp, const Own& o) { return sp.frame + (o.noLoan || o.gaveBack ? 0 : sp.loan); }
-// The credit its new chunk needs beyond the reservation: less by the loan once the loan is not the frame's.
-int extraOf(const Spec& sp, const Own& o) { return std::max(0, int(sp.extra) - (o.noLoan || o.gaveBack ? sp.loan : 0)); }
 // A placement's frame given up (an owner answered never, or leaving its refusal): its chunks go idle, its charge back.
 void dropFrame(State& s, const World& w, int i) {
     const Spec& sp = w.o[i];
@@ -759,7 +765,7 @@ bool wakesNow(const State& s, const World& w, int i) {
     n.marks = t.marks, n.credits = t.cred, n.returnGen = t.ret, n.cohort = t.cohort == 2 ? 1 : 0, n.frameGen = t.frame;
     n.available = available(s);
     if (gMut == 11 && x == np::Obstacle::Gate) n.available = false;
-    n.nothingBack = nothingBack(s, sp.kind == KPlc && gMut != 13 ? frameChunk(sp, o) : 0);
+    n.nothingBack = nothingBack(s, w, i);
     n.fits = everFits(s, w, i) || (gMut == 5 && sampleMarks(t.ob));
     return np::wakes(k, n);
 }
@@ -1121,10 +1127,10 @@ void judgeStall(State& s, const World& w) {
         const np::Scope c = groupScope(s, g);
         if (!np::stalled(c)) continue;
         auto youngestGrowth = [&] {  // registered growths only, by admission as production walks them, in the group
-            int y = -1;
-            for (int j = 0; j < kN; ++j)
-                if ((g >> j & 1) && s.o[j].ph == Waiting && s.o[j].growth && (y < 0 || olderThan(s, y, j))) y = j;
-            return y;
+            const size_t y = np::youngestGrowth(
+                kN, [&](size_t j) { return (g >> j & 1) && s.o[j].ph == Waiting && s.o[j].growth; },
+                [&](size_t a, size_t b) { return olderThan(s, int(a), int(b)); });
+            return y == np::kNotAGrowth ? -1 : int(y);
         };
         if (np::growthCircle(c)) {
             refuseGrowth(s, w, youngestGrowth());
@@ -1180,32 +1186,44 @@ void enterCall(State& s, Own& o, Asked& a) {
 // mark moved).
 bool suppressed(const State& s, const Own& o) {
     if (gForm != Form::Fourth || gMut == 37) return false;
-    np::Pressure p = pressureOf(s);
-    if (!np::enter(p).gated) return false;
-    return o.gl && (!o.gm || gMut == 38);
+    return np::lineageHeld(pressureOf(s).gated, o.gl, o.gm && gMut != 38);
 }
 // The standing refusal's finality: nothing but what it holds for itself can come back (E6), and nothing it waits on
 // moved since its refused gated entry: never.
 bool standingNever(const State& s, const World& w, int i) {
-    const int frame = w.o[i].kind == KPlc && gMut != 13 ? frameChunk(w.o[i], s.o[i]) : 0;
-    return np::deviceNever(np::Entry{true, np::kNoCohort}, false, !nothingBack(s, frame, gMut == 43 ? s.nFree : 0));
+    return np::deviceNever(np::Entry{true, np::kNoCohort}, false, !nothingBack(s, w, i, gMut == 43 ? s.nFree : 0));
 }
+void leaveCall(State& s, const World& w, int i, np::Exit x, int spec);
 Asked ask(State& s, const World& w, int i) {
     const Spec& sp = w.o[i];
     Own& o = s.o[i];
     Asked a;
     const bool counted = holdsFrame(s, w, i) && roomWait(o);  // in the waiting counter already (a waiting frame's retry)
-    {
+    const bool recheck = o.ph == InCall && o.sub == 4;
+    if (!recheck) {
         const uint8_t g = o.grown, c = o.charged, gw = o.growth, nl = o.noLoan, gb = o.gaveBack, gl = o.gl, gm = o.gm;
         o = Own{};
         o.grown = g, o.charged = c, o.growth = gw, o.noLoan = nl, o.gaveBack = gb, o.gl = gl, o.gm = gm;
     }
+    // On the make's retry the credit and loan decisions below run again, before taking the claimed chunk.
+    // If it leaves unclaimed the exit retires it as speculative (40: left idle and the gate opens on it).
+    // The device served that entry: it carries no lineage (58: kept).
+    auto unclaim = [&] {
+        if (!recheck) return;
+        if (gMut == 40) pushIdle(s, chunk(sp.pk, 1, sp.sz[0]));
+        else retire(s, sp.sz[0], true, true);
+        mark(s, w, kF);
+        leaveCall(s, w, i, np::Exit::Undone, gMut == 40 ? 0 : sp.sz[0]);
+        if (gMut != 58) o.gl = 0;
+    };
     auto wait = [&](np::Obstacle x) {
+        unclaim();
         answerWait(o, x);
         a.r = RWait;
         return a;
     };
     auto never = [&] {
+        unclaim();
         a.bad = answerNever(s, w, i);
         a.r = RNever;
         return a;
@@ -1214,16 +1232,16 @@ Asked ask(State& s, const World& w, int i) {
     const np::Obstacle frameOrBound = gForm == Form::First ? np::Obstacle::Frame : np::Obstacle::Bound;
     if (sp.kind == KCre) {
         const int r = sp.root;
+        if (sp.total() > s.L[r] && gForm != Form::Today) return never();  // before even a busy resize
         // A resize while another resize of the product is in flight: Wait on the root's marks, which the in-flight
         // resize's exit moves on every exit.
         if (sp.rsz && s.prodBusy && s.prodBusy != i + 1) return wait(np::Obstacle::Budget);
-        const int charge = sp.rsz ? resizeCharge(s, sp) : sp.total();
-        if (sp.total() > s.L[r] && gForm != Form::Today) return never();  // creations gain never
-        if (s.used[r] + charge > s.L[r]) return wait(np::Obstacle::Budget);
+        const int need = sp.rsz ? resizeNeed(s, sp) : sp.total();
+        if (need && s.used[r] + need > s.L[r]) return wait(np::Obstacle::Budget);
         if (!mayEnter(s)) return wait(np::Obstacle::Gate);
         if (suppressed(s, o)) return standingNever(s, w, i) ? never() : wait(np::Obstacle::Device);
-        s.used[r] = uint8_t(s.used[r] + charge);
-        if (sp.rsz) s.prodBusy = uint8_t(i + 1), o.charged = uint8_t(charge);
+        s.used[r] = uint8_t(s.used[r] + sp.total());
+        if (sp.rsz) s.prodBusy = uint8_t(i + 1);
         o.ph = InCall, o.mk = sp.sz[0] ? 0 : 1;
         enterCall(s, o, a);
         a.r = RCommit;
@@ -1292,20 +1310,21 @@ Asked ask(State& s, const World& w, int i) {
     // while no block sits in it; else LoansEnd (its caller ends the frame and readmits it without loans).
     auto ownLoan = [&]() -> int {
         if (gForm != Form::Fourth || gMut == 28 || gMut == 29 || !sp.loan || o.noLoan || o.gaveBack) return 0;
-        const int ex = std::max(0, int(sp.extra) - sp.loan);
-        if (!chainFits(s, sp.root, ex) || int(s.held) - sp.loan + sp.sz[0] > s.L[kF]) return 0;
+        const int ex = extraWithoutChunk(sp);
+        if ((ex && !chainFits(s, sp.root, ex)) || s.held - frameChunk(sp, o) + sp.sz[0] > s.L[kF]) return 0;
         return sp.blocked ? 2 : 1;
     };
     auto loans = [&](np::Obstacle x) -> Asked {
         const int l = ownLoan();
         if (l == 1) {
+            pushIdle(s, chunk(0, 0, frameChunk(sp, o)));
             o.gaveBack = 1;
-            pushIdle(s, chunk(0, 0, sp.loan));
             mark(s, w, kF);
             return ask(s, w, i);
         }
         if (l == 2 && gMut == 22) return never();
         if (l == 2 && gMut != 21) {
+            unclaim();
             dropFrame(s, w, i);
             o = Own{};
             o.ph = Ended, o.noLoan = 1;
@@ -1320,8 +1339,8 @@ Asked ask(State& s, const World& w, int i) {
     auto standingNeverAnswer = [&]() -> Asked {
         if (gMut == 28 || gMut == 29 || !sp.loan || o.noLoan || o.gaveBack) return never();
         if (!sp.blocked) {
+            pushIdle(s, chunk(0, 0, frameChunk(sp, o)));
             o.gaveBack = 1;
-            pushIdle(s, chunk(0, 0, sp.loan));
             mark(s, w, kF);
             return ask(s, w, i);
         }
@@ -1353,7 +1372,7 @@ Asked ask(State& s, const World& w, int i) {
             s.refused = 1;
             // Finality only on a retry with nothing moved since its refusal (the standing refusal's), never on the
             // first refusal.
-            if (wasGated && o.gl && !o.gm && standingNever(s, w, i)) return standingNeverAnswer();
+            if (np::lineageHeld(wasGated, o.gl, o.gm) && standingNever(s, w, i)) return standingNeverAnswer();
             o.gl = 1, o.gm = 0;
             stallOr(np::Obstacle::Device);
             if (exposed && o.ph == Waiting) o.t.cohort = 1;
@@ -1386,7 +1405,13 @@ Asked ask(State& s, const World& w, int i) {
         if (behindGrowth) return stallOr(np::Obstacle::Growth);
         return loans(np::Obstacle::Budget);
     }
-    if (!sp.sz[0]) {  // a top-up: its credit alone
+    if (recheck || !sp.sz[0]) {  // take our claim (or, for a top-up, the credit alone)
+        if (recheck) {
+            leaveCall(s, w, i, np::Exit::Published, 0);
+            const uint8_t g = o.grown, c = o.charged, nl = o.noLoan, gb = o.gaveBack;
+            o = Own{};
+            o.grown = g, o.charged = c, o.noLoan = nl, o.gaveBack = gb;
+        }
         chainCharge(s, sp.root, extra), o.charged = uint8_t(o.charged + extra);
         o.ph = Holding;
         a.r = RPub;
@@ -1468,12 +1493,9 @@ std::pair<int, int> rollBack(State& s, const World& w, int i) {
     } else if (sp.kind == KCre) {
         for (int k = 0; k < 2; ++k)
             if (o.made & (1 << k)) retire(s, sp.sz[k], true, false), own += sp.sz[k], ++n;
-        if (!sp.rsz) uncharge(s, w, sp.root, sp.total());
-        else if (o.charged) uncharge(s, w, sp.root, o.charged);  // a credit back marks the root by itself
-        if (sp.rsz) {  // its exit, refused or undone: the product free again, and the root marked (32: not marked)
-            s.prodBusy = 0;
-            if (gMut != 32) mark(s, w, sp.root);
-        }
+        if (sp.rsz) s.prodBusy = 0;
+        if (sp.rsz && gMut == 32) s.used[sp.root] = uint8_t(s.used[sp.root] - sp.total());  // mark omitted
+        else uncharge(s, w, sp.root, sp.total());
     } else {
         s.held = uint8_t(s.held - sp.sz[0]);  // its reservation, unmade
         mark(s, w, kF);
@@ -1511,8 +1533,7 @@ std::string deviceAnswer(State& s, const World& w, int i, int own, int ownFrees)
     // a placement's target frame, which holds its own memory for the waiting caller, as G2 has it).
     if (gMut == 10) {
         const np::Entry e{bool(was.gated), was.cohort ? 0 : np::kNoCohort};
-        const int frame = sp.kind == KPlc ? frameChunk(sp, was) : 0;
-        if (np::deviceNever(e, was.e2 || was.e3, !nothingBack(s, own + frame, ownFrees))) return answerNever(s, w, i);
+        if (np::deviceNever(e, was.e2 || was.e3, !nothingBack(s, w, i, ownFrees, own))) return answerNever(s, w, i);
     }
     // The refusal answers a wait whatever loan the frame holds: the loan rule is the standing refusal's (ask).
     answerWait(o, np::Obstacle::Device);
@@ -1693,41 +1714,8 @@ std::vector<Next> successors(const State& s0, const World& w) {
                 }
                 break;
             case InCall: {
-                if (o.sub == 4) {  // a placement's retry: its recheck under the lock
-                    State s = s0;
-                    Own& x = s.o[i];
-                    const int extra = extraOf(sp, x);
-                    // The same decision as the call's first (growths first: a growth registered meanwhile holds it).
-                    const bool behindGrowth = extra && heldBehindGrowth(s, w, -1, sp.root);
-                    if (extra && (behindGrowth || !chainFits(s, sp.root, extra))) {
-                        // Unclaimed: made by a call that did not use it, the chunk is retired as speculative in the exit,
-                        // so the gate stays shut until its free is acknowledged and no isolated gated attempt meets it
-                        // (40: it goes idle still carrying the bit, and the exit counts nothing speculative).
-                        int spec = 0;
-                        if (gMut == 40) {
-                            pushIdle(s, chunk(sp.pk, 1, sp.sz[0]));
-                        } else {
-                            retire(s, sp.sz[0], true, true), spec = sp.sz[0];
-                        }
-                        mark(s, w, kF);
-                        leaveCall(s, w, i, np::Exit::Undone, spec);
-                        // The device served this call's make: its gated entry holds no lineage (ruled; a publication's
-                        // reset clears it too). 58: kept.
-                        if (gMut != 58) x.gl = 0;
-                        const np::Obstacle why = behindGrowth ? np::Obstacle::Growth : np::Obstacle::Budget;
-                        answerWait(x, gMut == 6 || gForm == Form::First ? np::Obstacle::Frame : why);
-                        std::string bad;
-                        if (formS() && stalledWith(s, w, i, why, false))
-                            bad = checkStallAnswer(s, w, i), x.ph = Told, x.t = Tok{};
-                        emit(s, T::Recheck, i, false, bad);
-                    } else {
-                        chainCharge(s, sp.root, extra), x.charged = uint8_t(x.charged + extra);
-                        leaveCall(s, w, i, np::Exit::Published, 0);
-                        const uint8_t g = x.grown, c = x.charged, nl = x.noLoan, gb = x.gaveBack;
-                        x = Own{};
-                        x.ph = Holding, x.grown = g, x.charged = c, x.noLoan = nl, x.gaveBack = gb;
-                        emit(s, T::Recheck, i, true);
-                    }
+                if (o.sub == 4) {
+                    doAsk(s0, T::Recheck);
                     break;
                 }
                 const int size = makeSize(sp, o.mk);
@@ -1805,7 +1793,8 @@ std::vector<Next> successors(const State& s0, const World& w) {
                     leaveCall(s, w, i, np::Exit::Published, 0);
                     if (sp.kind == KCre && sp.rsz) {  // resized: the old bytes to their free, the product its new size
                         retire(s, s.prod, false, false);
-                        if (s.prod > sp.sz[0]) s.used[sp.root] = uint8_t(s.used[sp.root] - (s.prod - sp.sz[0]));
+                        s.used[sp.root] = uint8_t(s.used[sp.root] - s.prod);
+                        if (s.prod) creditRoot(s, w, sp.root);  // the old generation's charge comes back
                         s.prod = sp.sz[0], s.prodBusy = 0;
                         mark(s, w, sp.root);
                         x = Own{};
@@ -2083,8 +2072,9 @@ bool feasibleNow(const State& s, const World& w, int i) {
         return s.held + fresh <= s.L[kF] && device(fresh);
     }
     if (sp.kind == KCre) {  // every make
-        const int charge = sp.rsz ? resizeCharge(s, sp) : sp.total();
-        return s.used[sp.root] + charge <= s.L[sp.root] && device(sp.total());
+        if (sp.rsz && (s.prodBusy || sp.total() > s.L[sp.root])) return false;
+        const int need = sp.rsz ? resizeNeed(s, sp) : sp.total();
+        return (!need || s.used[sp.root] + need <= s.L[sp.root]) && device(sp.total());
     }
     return false;
 }
@@ -2373,8 +2363,8 @@ Spec plc(int frame, int chunk, int extra = 0, int deficit = 0, int unwind = 0, i
     x.deficit = uint8_t(deficit), x.unwind = uint8_t(unwind), x.pk = uint8_t(kind);
     return x;
 }
-Spec plcL(int frame, int chunk, int extra, int loan, int blocked) {
-    Spec x = plc(frame, chunk, extra);
+Spec plcL(int frame, int chunk, int loan, int blocked) {
+    Spec x = plc(frame, chunk, chunk);  // its one arena fills the reservation; a loan costs no extra credit
     x.loan = uint8_t(loan), x.blocked = uint8_t(blocked);
     return x;
 }
@@ -2383,6 +2373,50 @@ World world(std::string name, Spec a, Spec b, int cap, int lf, int lr = 8, int l
     w.name = std::move(name), w.o[0] = a, w.o[1] = b, w.cap = uint8_t(cap);
     w.L[kF] = uint8_t(lf), w.L[kR] = uint8_t(lr), w.L[kD] = uint8_t(ld);
     return w;
+}
+// The whole loan goes idle, but only its charge held reservation space. In S5 the batch must retire all 4,
+// not just the 3 bytes lent over the charge. The credit stays with the frame until it ends.
+TEST(FramePool, TheRoomModelReturnsALoanWhole) {
+    const Spec a = plcL(1, 1, 3, 0);
+    const World w = world("S5", a, Spec{}, 8, 4);
+    State s = initial(w);
+    EXPECT_EQ(ask(s, w, 0).r, RWait);
+    EXPECT_EQ(s.retiring, 4);
+    EXPECT_EQ(s.used[kF], 1);
+    EXPECT_EQ(frameChunk(a, s.o[0]), 0);
+    EXPECT_EQ(extraOf(a, s.o[0]), 0);
+}
+TEST(FramePool, TheRoomModelRechecksCreditBeforeClaimingAMadeChunk) {
+    for (int blocked : {0, 1}) {
+        Spec a = plcL(1, 1, 1, blocked), b = plc(1, 1, 0, 1);
+        a.root = b.root = kC1;
+        World w = world("P1a", a, b, 4, 4);
+        w.L[kC1] = 3;
+        State s = initial(w);
+        auto step = [&](T t, int i) {
+            for (const Next& n : successors(s, w))
+                if (n.t == t && n.who == i) {
+                    s = n.s;
+                    return true;
+                }
+            return false;
+        };
+        ASSERT_TRUE(step(T::Arrive, 0) && step(T::Drive, 0) && step(T::Lock, 0));
+        ASSERT_TRUE(step(T::Arrive, 1) && step(T::Grow, 1) && step(T::Recheck, 0));
+        EXPECT_EQ(s.o[0].ph, blocked ? Ended : Holding);
+        EXPECT_EQ(pendSpec(s), blocked ? 1u : 0u);
+        EXPECT_GE(findExact(s, 0, 2), 0);
+    }
+}
+TEST(FramePool, TheRoomModelReservesBothGenerationsDuringResize) {
+    Spec a = cre(kR, 1), b = cre(kR, 3);
+    a.rsz = b.rsz = 1;
+    World w = world("busy resize", a, b, 4, 4, 2);
+    w.prod = 1, w.o[2] = cre(kR, 1);
+    State s = initial(w);
+    ASSERT_EQ(ask(s, w, 0).r, RCommit);
+    EXPECT_EQ(ask(s, w, 1).r, RNever);  // impossible even when A has finished
+    EXPECT_EQ(ask(s, w, 2).r, RWait);   // possible only once A has finished
 }
 // The named worlds: each red under the form it names, with the kind of failure it names, and green under the fourth.
 struct Named {
@@ -2469,18 +2503,18 @@ std::vector<Named> namedWorlds() {
     v.push_back({world("S2 two frames wait on credit each other holds", plc(1, 1, 1), plc(1, 1, 1), 4, 2),
                  Form::Fourth, KTerminal, 14});
     // S3: the reader's loan circle: the pool's limit 4; each frame borrowed an idle 2 for its 1, then streams 1 (extra
-    // 2: credit passes, the pool is at its bound with nothing idle). Without the stall and the loan rules it hangs.
-    v.push_back({world("S3 the loan circle, loans unused", plcL(1, 1, 2, 1, 0), plcL(1, 1, 2, 1, 0), 6, 4),
+    // 1: credit passes, the pool is at its bound with nothing idle). Without the stall and the loan rules it hangs.
+    v.push_back({world("S3 the loan circle, loans unused", plcL(1, 1, 1, 0), plcL(1, 1, 1, 0), 6, 4),
                  Form::Fourth, KTerminal, 29});
-    v.push_back({world("S3' the loan circle, blocks in the loans", plcL(1, 1, 2, 1, 1), plcL(1, 1, 2, 1, 1), 6, 4),
+    v.push_back({world("S3' the loan circle, blocks in the loans", plcL(1, 1, 1, 1), plcL(1, 1, 1, 1), 6, 4),
                  Form::Fourth, KTerminal, 29});
     // S4: a frame whose loan is the whole pool, a block in it, then a stream: its own loan blocks it. LoansEnd; as Wait
     // it hangs (21), as Never the redo without loans placing shows it wrong (22).
-    v.push_back({world("S4 self-block, a block in the loan", plcL(1, 1, 4, 3, 1), Spec{}, 8, 4), Form::Fourth,
+    v.push_back({world("S4 self-block, a block in the loan", plcL(1, 1, 3, 1), Spec{}, 8, 4), Form::Fourth,
                  KTerminal, 21});
-    v.push_back({world("S4' self-block answered never", plcL(1, 1, 4, 3, 1), Spec{}, 8, 4), Form::Fourth, KNever, 22});
+    v.push_back({world("S4' self-block answered never", plcL(1, 1, 3, 1), Spec{}, 8, 4), Form::Fourth, KNever, 22});
     // S5: the same with nothing in the loan: the layer gives it back under the same lock.
-    v.push_back({world("S5 self-block, the loan unused", plcL(1, 1, 4, 3, 0), Spec{}, 8, 4), Form::Fourth, KTerminal,
+    v.push_back({world("S5 self-block, the loan unused", plcL(1, 1, 3, 0), Spec{}, 8, 4), Form::Fourth, KTerminal,
                  28});
     // S6: one frame blocked by a non-frame holder (the persistent range fills the device): no stall; a stall answer
     // there is a victim without benefit (26: fired with one frame).
@@ -2657,21 +2691,22 @@ std::vector<Named> namedWorlds() {
         w.L[kC1] = 3, w.L[kC2] = 2, w.fh = 1, w.fhNode = kC2, w.cut = 1, w.cutRoot = kC1, w.endOwn = 0;
         v.push_back({w, Form::Fourth, KTerminal, -1});
     }
-    // P1 (found by the probe): A's gated make is served, but B's grow takes the credit A's chunk needs (under their
-    // child) before A's recheck, so A's chunk goes unclaimed (retired as speculative); after its acknowledgement A's
-    // retry gives its loan back and its credit fits, and the device has the room (A's own free returned it). The device
-    // did not refuse A's last attempt, so the entry holds no lineage (ruled): A enters again and is served. 58: the
-    // entry kept, A held back with no mark to move. With the loan's chunk idle the pressure step is due and reaches A
-    // (its free's acknowledgement is E2: P1a, green under 58 too); C, an admission, takes that chunk, and then A is
-    // parked on a Device token while its request would be served (P1, red under 58).
+    // P1: A enters gated (its first driver refusal delivered after a holder's release). Before the claim,
+    // B's growth registers, blocked by a range under its child. A leaves its served make unclaimed on Growth.
+    // A cut of B's child refuses the growth without E2 or E3. Once A's speculative free is acknowledged the
+    // retry has room: 58 keeps its entry as if the device refused it and strands A on a Device ticket.
     {
-        Spec a = plcL(1, 1, 2, 1, 0), b = plc(1, 1, 0, 1);
-        a.root = b.root = kC1;
-        World w = world("P1 an unclaimed gated make, then the loan given back and taken", a, b, 4, 5);
-        w.L[kC1] = 4, w.holder = 1, w.holderRoot = kD, w.o[2] = adm(1, 0), w.endOwn = 0;
+        Spec b = plc(1, 1, 0, 1);
+        b.root = kC1;
+        World w = world("P1 an unclaimed gated make behind a growth refused by a cut", plc(1, 1, 1), b, 4, 4);
+        w.L[kC1] = 2, w.cut = 1, w.cutRoot = kC1, w.endOwn = 0;
+        w.holder = 1, w.holderRoot = kD, w.holder2 = 1, w.holder2Root = kC1;
         v.push_back({w, Form::Fourth, KStrand, 58});
-        World x = world("P1a an unclaimed gated make, then the loan given back", plcL(1, 1, 2, 1, 0), plc(1, 1, 0, 1), 4, 4);
-        x.holder = 1, x.holderRoot = kD;
+        // P1a: B takes A's last credit instead. At the recheck A gives its loan back and claims the chunk.
+        Spec a = plcL(1, 1, 1, 0);
+        a.root = kC1;
+        World x = world("P1a the recheck gives back a loan and claims the chunk", a, b, 4, 4);
+        x.L[kC1] = 3;
         v.push_back({x, Form::Fourth, KStrand, -1});
     }
     // I1: two frames wait on the device beside an idle chunk neither can take: nothing but the idle chunk is outside
@@ -2747,7 +2782,7 @@ std::vector<Named> namedWorlds() {
     // retry meets the standing refusal with nothing outside the frame's own chunk able to come back, and the frame
     // holds its loan: LoansEnd (28: no loan rule; the standing refusal counts the loan as the frame's own and answers
     // never, though a redo without loans fits).
-    v.push_back({world("S12 a blocked loan holds the device", plcL(1, 1, 2, 1, 1), Spec{}, 2, 3, 2, 2), Form::Fourth,
+    v.push_back({world("S12 a blocked loan holds the device", plcL(1, 1, 1, 1), Spec{}, 2, 3, 2, 2), Form::Fourth,
                  KNever, 28});
     // S10: two frames waiting on the device beside a resident range that is released: its return wakes them for real
     // room. A woken frame that has not retried yet is not waiting, so no stall is reported while the room it was given
@@ -2897,7 +2932,7 @@ std::vector<Named> namedWorlds() {
 std::vector<Spec> programs() {
     return {adm(1, 0), adm(2, 0), adm(1, 1), adm(2, 1), adm(1, 2), cre(kR, 1), cre(kD, 1), cre(kR, 1, 1),
             cre(kD, 2), cre(kD, 1, 1), plc(1, 1), plc(1, 1, 1), plc(1, 0, 1), plc(1, 1, 0, 1, 1), plc(2, 1),
-            plcL(1, 1, 2, 1, 1),
+            plcL(1, 1, 1, 1),
             plc(1, 2, 1)};
 }
 std::string specName(const Spec& x) {
@@ -3007,7 +3042,7 @@ std::vector<World> probeWorlds(uint64_t seed, size_t count) {
     std::mt19937_64 rng(seed);
     auto pick = [&](int n) { return int(rng() % uint64_t(n)); };
     const std::vector<Spec> frames = {plc(1, 1), plc(1, 2), plc(1, 1, 1), plc(1, 2, 1), plc(1, 1, 0, 1),
-                                      plcL(1, 1, 2, 1, 0), plcL(1, 1, 2, 1, 1), plc(2, 1)};
+                                      plcL(1, 1, 1, 0), plcL(1, 1, 1, 1), plc(2, 1)};
     std::vector<Spec> thirds = {Spec{}, adm(1, 1), adm(1, 0), adm(2, 0), cre(kR, 1), cre(kD, 1), plc(1, 1), plc(1, 1, 1)};
     {
         Spec r = cre(kR, 1);

@@ -408,8 +408,11 @@ inline bool recover(Pressure& p) {
     ++p.cohort;
     return true;
 }
-// A device refusal's answer for the refused call: never only for a gated call that met no E2 or E3 since its commit,
-// with nothing but its own rollback able to come back (nothing else held, idle, being made or pending in its scope).
+// A matching lineage is held back at the gate until a mark the gate reads (E2, E3 under its root) moves.
+// The layer compares the two generations; the model carries their movement as a bit.
+inline bool lineageHeld(bool gated, bool entered, bool marksMoved) { return gated && entered && !marksMoved; }
+// Finality at the standing refusal (not at a maker's refusal): no E2 or E3 since the refused gated entry,
+// and nothing but what the request holds for itself can come back (E6; pending frees included).
 inline bool deviceNever(const Entry& e, bool returnedSince, bool othersCanComeBack) {
     return e.gated && !returnedSince && !othersCanComeBack;
 }
@@ -499,6 +502,15 @@ inline bool growthCircle(const Scope& c) { return stalled(c) && c.growths == c.w
 // reported once. A request served only after them is stuck while any of them is: their refusing nodes are its stall
 // obstacles beside its own.
 constexpr size_t kNotAGrowth = ~size_t(0);
+// The circle rule picks only among registered growths of this linked group. A local deficit waits to grow,
+// but has no callback to refuse. Admission order, not registration order, determines the youngest.
+template <class Registered, class Older>
+size_t youngestGrowth(size_t n, Registered&& registered, Older&& older) {
+    size_t y = kNotAGrowth;
+    for (size_t i = 0; i < n; ++i)
+        if (registered(i) && (y == kNotAGrowth || older(y, i))) y = i;
+    return y;
+}
 struct NoInherit {
     void operator()(size_t) const {}
 };
