@@ -347,7 +347,7 @@ std::span<const CostRow> cost_rows() {
     graph::Cost c = list_row(kComplexDataWords, kComplexDepthThreadCommands, kComplexDepthThreadDataWords);
     c.counts.insert(c.counts.begin() + 1, {{kComplexBoundBlends, graph::Cost::Fs::fs(1'000'000)},
                                            {kComplexBoundCuts, graph::Cost::Fs::fs(10'000'000)}});
-    c.counts.push_back({kComplexDepthThreadBoundCuts, graph::Cost::Fs::fs(100'000'000'000)});
+    c.counts.push_back({kComplexDepthThreadBoundCuts, graph::Cost::Fs::fs(7'600'000'000)});
     return c;
   }();
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.
