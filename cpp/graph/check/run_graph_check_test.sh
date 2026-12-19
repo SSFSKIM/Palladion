@@ -1110,7 +1110,7 @@ if o="$(cfr STUB_CF=notmeasured)"; then fail "a validated CalibrateFilter passed
 [[ "$o" == *"not a measurement"* ]] || fail "calibrate-filter not a measurement: $o"; pass
 
 # The GPU-quiet guard (gpu_quiet.sh), sourced by both timed scripts. A quiet run reads BEFORE (five utilization samples,
-# then the process table) and AFTER (five samples and their median too), every item a line; the job's own processes (its ancestor, child and grandchild,
+# then the process table) and AFTER, every item a line; the job's own processes (its ancestor, child and grandchild,
 # Palladion binaries all) and a non-Palladion build tree's binary are not refused.
 ttmp="$(gpu_quiet_path <<< "$tmp")"  # the test's directory as the guard prints it (a home directory as ~)
 o="$(cfr)" || fail "a quiet guarded run: $o"
@@ -1119,8 +1119,7 @@ o="$(cfr)" || fail "a quiet guarded run: $o"
    "$o" == *"gpu-quiet before: palladion binary pid 800002 the job's own"* && "$o" == *"pid 800003 the job's own: /opt/x/pld_child"* &&
    "$o" == *"gpu-quiet before: device utilization 1 % (the median of 1 1 1 1 1)"* && "$o" == *"gpu-quiet before: gpu client pid 4100, Finder"* &&
    "$o" == *"gpu-quiet before: quiet"*"ran --gtest_filter"*"gpu-quiet after: device utilization sample 1: 1"*"gpu-quiet after: quiet"* &&
-   "$o" == *"ran --gtest"*"gpu-quiet after: device utilization sample 5: 1"*"gpu-quiet after: device utilization 1 % (the median of 1 1 1 1 1)"* &&
-   "$o" != *unrelated* ]] || fail "a quiet guarded run: $o"; pass
+   "$o" != *"sample 2"*"ran --gtest"*"after: device utilization sample 2"* && "$o" != *unrelated* ]] || fail "a quiet guarded run: $o"; pass
 o="$(cfr STUB_GQ_BEFORE=900022 STUB_GQ_AFTER=900022)" || fail "another project's build tree: $o"; pass
 
 # R1 before: a foreign palladiond refuses (75, nothing measured), reported as R1 though a foreign binary (R2) runs too.
