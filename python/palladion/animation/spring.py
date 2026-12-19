@@ -96,7 +96,9 @@ class SpringTo(HandOver, Animation):
         nodes = D.placed(h, "SpringTo")
         if not nodes:
             raise ValueError(f"SpringTo of {h!r}{where}: it has nothing to move, no member with a node of its own")
-        chain = h.animate
+        from palladion.mobject.animate import AnimationBuilder
+
+        chain = AnimationBuilder(h)
         chain.site = self.site
         return {"centre": D.captured_point(chain, h, C.ORIGIN), "nodes": [(n, f) for n, _, _, f in nodes]}
 

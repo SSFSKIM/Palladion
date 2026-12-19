@@ -315,12 +315,17 @@ def test_playing_the_original_does_not_freeze_its_offscreen_saved_pose():
     assert s.to_wire()
 
 
-@pytest.mark.parametrize("kind", ["FadeToColor", "FadeTransform", "FadeTransformPieces"])
+@pytest.mark.parametrize("kind", ["FadeToColor", "FadeTransform", "FadeTransformPieces", "SpringTo"])
 def test_internal_recording_keeps_the_explicit_target_through_export(kind):
     s = P.Scene(fps=10)
-    a = P.Square()
+    a = P.VGroup(P.Square(), P.Circle()) if kind == "SpringTo" else P.Square()
     target = a.generate_target().shift(P.UP)
-    if kind == "FadeTransformPieces":
+    if kind == "SpringTo":
+        from palladion.animation import SpringTo
+
+        s.add(a)
+        s.timeline = P.Sequential(SpringTo(a, P.RIGHT, stiffness=60, damping=6, run_time=1.5))
+    elif kind == "FadeTransformPieces":
         group = P.VGroup(a)
         s.add(group)
         s.play(P.FadeTransformPieces(group, P.VGroup(P.Circle())))
