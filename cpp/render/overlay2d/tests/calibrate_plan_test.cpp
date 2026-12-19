@@ -379,7 +379,7 @@ TEST(Overlay2dCalibratePlan, PerturbedSyntheticTimesRecoverEveryTermWithinItsFac
 // from the tiny-chunk shapes, not refused. For each row.
 TEST(Overlay2dCalibratePlan, NoisySyntheticTimesRecoverEveryTermWithinItsFactor) {
   for (Row row : kRows)
-    for (std::uint32_t seed : {1u, 2u, 3u}) {
+    for (std::uint32_t seed : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u}) {
       SCOPED_TRACE(row_name(row));
       graph::check::SyntheticSitting s = sitting(row);
       s.pass_scale = {1.0, 1.01};

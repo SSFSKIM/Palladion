@@ -15,6 +15,7 @@
 #include <map>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <optional>
 #include <set>
@@ -282,7 +283,13 @@ inline std::vector<CalPoint> calibration_plan() {
       {"sparse", 1, 8, 1024, 32, k3},
   };
   std::vector<CalPoint> out;
-  for (const Grow& s : grows)
+  std::vector<Grow> grows_x = grows;
+  if (std::getenv("PLD_SCRATCH_SPARSE"))
+    for (const Grow& g : std::vector<Grow>{{"crossing_sparse", 2, 64, 256, 16, k3},
+                                           {"crossing_sparse", 2, 64, 4096, 64, big},
+                                           {"crossing_sparse", 8, 64, 1024, 32, k3}})
+      grows_x.push_back(g);
+  for (const Grow& s : grows_x)
     for (std::uint32_t k : s.ks) {
       CalPoint p;
       p.kind = s.reads_b ? "grow" : "tiled";
