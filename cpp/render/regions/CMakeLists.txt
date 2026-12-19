@@ -8,7 +8,8 @@ pld_library(pld_regions SOURCES src/regions.cpp src/mesh.cpp src/submission.cpp 
 pld_test(pld_regions_test SOURCES tests/regions_test.cpp tests/mesh_test.cpp tests/submission_test.cpp DEPS pld_regions)
 
 pld_library(pld_motion_composite SOURCES src/composite.cpp PUBLIC_DEPS pld_regions pld_graph pld_render_context)
-pld_test(pld_motion_composite_test SOURCES tests/composite_test.cpp tests/context_test.cpp tests/counters_test.cpp DEPS pld_motion_composite)
+pld_test(pld_motion_composite_test SOURCES tests/composite_test.cpp tests/context_test.cpp tests/counters_test.cpp
+  tests/hull_test.cpp DEPS pld_motion_composite pld_render_tier0_overlay pld_perf_pdl)
 target_link_libraries(pld_motion_composite PRIVATE pld_motion_shaders)
 target_include_directories(pld_motion_composite PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/frame/src")
 

@@ -1,0 +1,191 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+
+#include "cubic_lift.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/render/tier0/overlay.h"
+#include "palladion/render/tier0/resolve.h"
+#include "palladion/scene/bridge.h"
+
+namespace palladion::render::regions {
+namespace {
+using Description = std::shared_ptr<const scene::FrameDescription>;
+constexpr auto standard = OverlaySource::Tier0Standard64;
+
+schema::PresetSettingsT preset(U w, U h, U steps) {
+  schema::PresetSettingsT s;
+  s.output_width = w;
+  s.output_height = h;
+  s.shutter_steps = steps;
+  s.samples_3d = 4;
+  s.tier0_mode = schema::Tier0Mode::Hybrid64;
+  return s;
+}
+
+Description blink(const schema::PresetSettingsT& s, scene::Draw2 ink) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {float(s.output_width), float(s.output_height)};
+  v.steps.push_back({{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}});
+  b.view(v);
+  ink.transform = {1, 0, 0, -1, -.5f * s.output_width, .5f * s.output_height};
+  b.overlay_step({});
+  b.overlay_step({ink});
+  b.overlay_step({});
+  return b.finish();
+}
+
+// Replay independently from the serialized description. Compare the eight
+// float channels before half packing. Picks come exclusively from opening.
+void check_exterior(const FrameContext& plan, U& changing, U visible = UINT32_MAX,
+                    const perf::pdl::File* file = nullptr, U first = 0) {
+  const auto& d = *plan.description;
+  const auto diag = scene::validate_description(d, plan.steps());
+  for (const auto& item : diag.items()) ADD_FAILURE() << item.message;
+  ASSERT_FALSE(diag.has_errors());
+  const auto snapshot = scene::to_snapshot(d);
+  tier0::OverlayLists lists;
+  tier0::overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(snapshot.data()), int(plan.width()),
+                       int(plan.height()), {}, tier0::kFlattenTolerance, lists);
+  ASSERT_EQ(lists.steps.size(), plan.steps());
+  tier0::ThreadPool pool(1);
+  tier0::StripBuilder builder(pool);
+  tier0::StripBuffer strips;
+  tier0::Overlay opening, later;
+  const U cols = (plan.width() + 7) / 8;
+  const U count = cols * ((plan.height() + 7) / 8);
+  ASSERT_TRUE(plan.local());
+  ASSERT_EQ(plan.tiles().size(), count + plan.active());
+  U ordinal = 0;
+  for (U i = 0; i < count; ++i) {
+    if (plan.tiles()[i] == 0) continue;
+    ASSERT_LT(ordinal, plan.active());
+    ASSERT_EQ(plan.tiles()[count + ordinal], i);
+    ++ordinal;
+    ASSERT_EQ(plan.tiles()[i], ordinal);
+  }
+  ASSERT_EQ(ordinal, plan.active());
+  std::vector<bool> dirty(count);
+  for (U k = 0; k < plan.steps(); ++k) {
+    builder.build(lists.steps[k], {}, strips);
+    ASSERT_EQ(strips.stats.gap_violations, 0u);
+    if (file) {
+      tier0::StripBuffer replay;
+      builder.build(perf::pdl::frame(*file, first + k, 1.f), {}, replay);
+      ASSERT_TRUE(strips.same_content(replay)) << "PDL replay at " << first + k;
+    }
+    tier0::resolve(strips, pool, k ? later : opening);
+    if (!k) continue;
+    if (visible != UINT32_MAX && k == 1) {
+      ASSERT_EQ(opening.entity.at(visible), 0u);
+      ASSERT_NE(later.entity.at(visible), 0u);
+    }
+    for (U p = 0; p < plan.width() * plan.height(); ++p) {
+      if (!std::memcmp(&opening.rgba[4*p], &later.rgba[4*p], 4*sizeof(float)) &&
+          !std::memcmp(&opening.alpha_at[4*p], &later.alpha_at[4*p], 4*sizeof(float))) continue;
+      const U tile = (p / plan.width() / 8) * cols + p % plan.width() / 8;
+      if (!plan.tiles()[tile]) FAIL() << "outside at pixel " << p << " step " << k;
+      dirty[tile] = true;
+    }
+  }
+  changing = U(std::count(dirty.begin(), dirty.end(), true));
+}
+
+TEST(Hull, CapturedCubicsBlinkAcrossAWideBoundary) {
+  auto s = preset(1920, 1080, 3);
+  // Expanded fills, nodes 2296 and 1090 of 5197ba019 W-math. The
+  // second right edge is within a pixel of a new 64-column band.
+  for (bool cross : {false, true}) {
+    scene::Draw2 d;
+    d.entity = cross ? 1091 : 2297;
+    d.opacity = 1;
+    d.color = {187.f/255, 187.f/255, 187.f/255, 1};
+    const float l = cross ? 1213.0445556640625f : 634.1617431640625f;
+    const float r = cross ? 1215.7445068359375f : 636.8616943359375f;
+    const float a = cross ? 888.8397827148438f : 888.828125f;
+    const float b = cross ? 886.68359375f : 886.6522827148438f;
+    const float c = cross ? 884.5233764648438f : 884.4805297851562f;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32(
+        {0,3,1,3,4}, {{l,891},{l,a},{l,b},{l,c},{r,c},{r,b},{r,a},{r,891}}));
+    const auto desc = blink(s, d);
+    const FrameContext rows(desc, s, {}, {}, {}, true, OverlaySource::Tier0);
+    EXPECT_EQ(rows.active(), 480u);
+    const FrameContext plan(desc, s, {}, {}, {}, true, standard);
+    ASSERT_TRUE(plan.local());
+    EXPECT_EQ(plan.active(), cross ? 32u : 16u);
+    EXPECT_EQ(plan.run_bytes() + plan.tiles().size_bytes(), cross ? 260800u : 195200u);
+    for (U y = 0; y < 135; ++y)
+      for (U x = 0; x < 240; ++x) {
+        const bool inside = (y == 110 || y == 111) && (cross ? x >= 144 && x < 160 : x >= 72 && x < 80);
+        ASSERT_EQ(plan.tiles()[y * 240 + x] != 0, inside);
+      }
+    U changing = 0;
+    ASSERT_NO_FATAL_FAILURE(check_exterior(plan, changing, 886 * 1920 + (cross ? 1214 : 635)));
+    EXPECT_GT(changing, 0u);
+  }
+}
+
+TEST(Hull, AllControlsImplicitCloseOffLeftAndPaddedBottom) {
+  auto s = preset(193, 61, 3);
+  scene::Draw2 d;
+  d.opacity = 1;
+  d.color = {1,1,1,1};
+  d.entity = 1;
+  auto check = [&](std::vector<std::uint8_t> verbs, std::vector<scene::Vec2> points,
+                   U expected, U visible = UINT32_MAX) {
+    d.geometry = scene::GeometryRef::generated(scene::make_path32(std::move(verbs), std::move(points)));
+    const auto desc = blink(s, d);
+    const FrameContext plan(desc, s, {}, {}, {}, true, standard);
+    ASSERT_TRUE(plan.local());
+    EXPECT_EQ(plan.active(), expected);
+    U changing = 0;
+    ASSERT_NO_FATAL_FAILURE(check_exterior(plan, changing, visible));
+    if (!expected) EXPECT_EQ(changing, 0u);
+    s.tier0_mode = schema::Tier0Mode::Analytic;
+    const FrameContext analytic(desc, s, {}, {}, {}, true, standard);
+    EXPECT_EQ(analytic.active(), FrameContext(desc, s, {}, {}, {}, true, OverlaySource::Tier0).active());
+    s.tier0_mode = schema::Tier0Mode::Hybrid64;
+  };
+  // Endpoints alone see a vertical line at 20, but the curve reaches x=95.
+  check({0,2}, {{20,1},{170,9},{20,15}}, 48, 85 + 7*193);
+  d.fill_rule = schema::FillRule::EvenOdd;
+  check({0,1,1,1,4}, {{-40,3},{-3,3},{-3,13},{-40,13}}, 0);
+  check({0,1,1,1}, {{-40,3},{75,3},{75,13},{-40,13}}, 32, 1 + 7*193);
+  check({0,1,1,1}, {{200,62},{202,62},{202,63},{200,63}}, 1);
+  check({0,1,1,1}, {{-3000,3},{75,3},{75,13},{-3000,13}}, 50, 1 + 7*193);
+}
+
+// Supply 5197ba019:spikes/s1/data/W-math.pdl. Consecutive positions,
+// not the shutter of the original movie.
+TEST(Hull, ArchivedMathGroups) {
+  const auto* input = std::getenv("PLD_CUBIC_PDL");
+  if (!input) GTEST_SKIP() << "set PLD_CUBIC_PDL for archived playback";
+  const auto file = perf::pdl::read(input);
+  auto s = preset(1920, 1080, 8);
+  constexpr U active[] = {2984,3240,3232,3368,3856,4048,4664,5280,5280,5704,5760,6088,6504,6552,6880};
+  U total = 0, changed = 0;
+  for (U group = 0; group < std::size(active); ++group) {
+    const auto first = group * 8;
+    SCOPED_TRACE(first);
+    const auto d = pq::math_group(file, first);
+    const FrameContext rows(d, s, {}, {}, {}, true, OverlaySource::Tier0);
+    EXPECT_EQ(rows.active(), 20640u);
+    const FrameContext plan(d, s, {}, {}, {}, true, standard);
+    ASSERT_EQ(plan.active(), active[group]);
+    U changing = 0;
+    ASSERT_NO_FATAL_FAILURE(check_exterior(plan, changing, UINT32_MAX, &file, first));
+    EXPECT_GT(changing, 0u);
+    total += plan.active();
+    changed += changing;
+    std::cout << "first=" << first << " active=" << plan.active() << " changed=" << changing
+              << " bytes=" << plan.run_bytes() + plan.tiles().size_bytes() << '\n';
+  }
+  std::cout << "archive: active=" << total << " changed=" << changed << " of 486000 tiles\n";
+}
+
+}  // namespace
+}  // namespace palladion::render::regions

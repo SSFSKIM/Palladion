@@ -15,7 +15,8 @@ inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readba
 
 // Only a Tier 0 resolve with the same settings across the shutter may
 // derive locality from the description. Other producers use the full fold.
-enum class OverlaySource { Unknown, Tier0 };
+// Standard64 additionally promises the standard pattern, 0.05 px tolerance and 64-wide strips.
+enum class OverlaySource { Unknown, Tier0, Tier0Standard64 };
 
 class CompositeFrame {
  public:
