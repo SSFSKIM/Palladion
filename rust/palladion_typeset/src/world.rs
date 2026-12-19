@@ -17,7 +17,6 @@ pub(crate) enum Licence {
     /// The GUST Font License (LPPL 1.3c with a request to rename modified versions).
     Gust,
     /// The SIL Open Font License 1.1.
-    #[allow(dead_code)] // admitted, no OFL face linked yet
     Ofl,
 }
 
@@ -29,18 +28,30 @@ pub(crate) struct Face {
 }
 
 /// The allowlist: every font the library links and resolves families against, and the
-/// one place a face enters. Both families are GUST-licensed faces patched to Computer
-/// Modern's metrics, renamed and committed: Palladion Math is New Computer Modern Math
-/// (fonts/README-PalladionMath.txt), Palladion Text is Latin Modern Roman 10 with
-/// Computer Modern's kerns, generated from the archive deps.d/k3.lock pins
-/// (fonts/README-PalladionText.txt).
+/// one place a face enters. Palladion Math and Palladion Text are GUST-licensed faces
+/// patched to Computer Modern's metrics, renamed and committed: Palladion Math is New
+/// Computer Modern Math (fonts/README-PalladionMath.txt), Palladion Text is Latin Modern
+/// Roman 10 with Computer Modern's kerns, generated from the archive deps.d/k3.lock pins
+/// (fonts/README-PalladionText.txt). Noto Serif is Debian's, unmodified: the four faces
+/// the image the owner's Manim videos were rendered in resolves Pango's text to
+/// (fonts/README-NotoSerif.txt). The LaTeX faces come first, `LATEX_FACES` of them: they
+/// alone make the book every equation, `\text{}` and Palladion Text request is set
+/// against (`Shared::world`), and Palladion Math is first (`script_shift`).
 pub(crate) const FACES: &[Face] = &[
     Face { bytes: include_bytes!("../fonts/PalladionMath-Regular.otf"), postscript: "PalladionMath-Regular", licence: Licence::Gust },
     Face { bytes: include_bytes!("../fonts/PalladionText-Regular.otf"), postscript: "PalladionText-Regular", licence: Licence::Gust },
     Face { bytes: include_bytes!("../fonts/PalladionText-Bold.otf"), postscript: "PalladionText-Bold", licence: Licence::Gust },
     Face { bytes: include_bytes!("../fonts/PalladionText-Italic.otf"), postscript: "PalladionText-Italic", licence: Licence::Gust },
     Face { bytes: include_bytes!("../fonts/PalladionText-BoldItalic.otf"), postscript: "PalladionText-BoldItalic", licence: Licence::Gust },
+    Face { bytes: include_bytes!("../fonts/NotoSerif-Regular.ttf"), postscript: "NotoSerif-Regular", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSerif-Bold.ttf"), postscript: "NotoSerif-Bold", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSerif-Italic.ttf"), postscript: "NotoSerif-Italic", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSerif-BoldItalic.ttf"), postscript: "NotoSerif-BoldItalic", licence: Licence::Ofl },
 ];
+
+/// How many of `FACES`, from the first, are the LaTeX faces (Palladion Math and Palladion
+/// Text's four).
+pub(crate) const LATEX_FACES: usize = 5;
 
 pub(crate) const MATH_FAMILY: &str = "Palladion Math";
 /// The text family when a request names none, and the face of text inside equations
@@ -77,12 +88,57 @@ pub(crate) fn script_shift() -> &'static ScriptShift {
     })
 }
 
-/// Whether a linked face (the text face, or the math face text falls back to) has a
-/// glyph for `c`; the text face's four styles cover the same characters.
-pub(crate) fn covered(c: char) -> bool {
-    static FACES_PARSED: OnceLock<Vec<ttf_parser::Face<'static>>> = OnceLock::new();
-    let faces = FACES_PARSED.get_or_init(|| FACES[..2].iter().map(|f| ttf_parser::Face::parse(f.bytes, 0).expect("a linked face parses")).collect());
-    faces.iter().any(|f| f.glyph_index(c).is_some())
+/// Whether `family` is one of the two LaTeX faces (Palladion Math, Palladion Text).
+pub(crate) fn is_latex_family(family: &str) -> bool {
+    family.eq_ignore_ascii_case(MATH_FAMILY) || family.eq_ignore_ascii_case(TEXT_FAMILY)
+}
+
+/// Whether a face a request in `family` can draw from has a glyph for `c`: a LaTeX
+/// family's world holds only the two LaTeX faces (`Shared::world`), so equations,
+/// `\text{}` and Palladion Text never reach another face; any other family's world holds
+/// every linked face, so Noto Serif borrows a character it lacks from them, by Typst's
+/// own fallback. A family's four styles cover the same characters, so its regular face
+/// answers.
+pub(crate) fn covered(c: char, family: &str) -> bool {
+    if is_latex_family(family) {
+        own_glyph(c, MATH_FAMILY) || own_glyph(c, TEXT_FAMILY)
+    } else {
+        regular_faces().iter().any(|(_, f)| f.glyph_index(c).is_some())
+    }
+}
+
+/// Whether `family`'s own regular face has a glyph for `c`.
+pub(crate) fn own_glyph(c: char, family: &str) -> bool {
+    regular_face(family).is_some_and(|f| f.glyph_index(c).is_some())
+}
+
+/// `family`'s cap height in em, as its regular face states it (OS/2), which is where Typst
+/// puts the top edge of a line of text (`text.top-edge` is `cap-height`).
+pub(crate) fn cap_height(family: &str) -> Option<f64> {
+    let f = regular_face(family)?;
+    Some(f64::from(f.capital_height()?) / f64::from(f.units_per_em()))
+}
+
+/// The regular face of a linked family (case-insensitive, as Typst matches families).
+fn regular_face(family: &str) -> Option<&'static ttf_parser::Face<'static>> {
+    regular_faces().iter().find(|(name, _)| name.eq_ignore_ascii_case(family)).map(|(_, face)| face)
+}
+
+/// Every linked family's regular face, with the family's name.
+fn regular_faces() -> &'static [(String, ttf_parser::Face<'static>)] {
+    static FACES_PARSED: OnceLock<Vec<(String, ttf_parser::Face<'static>)>> = OnceLock::new();
+    FACES_PARSED.get_or_init(|| {
+        let book = &shared().book;
+        FACES
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| book.info(*i).is_some_and(|f| f.variant == Default::default()))
+            .map(|(i, f)| {
+                let family = book.info(i).expect("a linked face is in the book").family.clone();
+                (family, ttf_parser::Face::parse(f.bytes, 0).expect("a linked face parses"))
+            })
+            .collect()
+    })
 }
 
 macro_rules! spec_file {
@@ -113,7 +169,7 @@ const TEXT_COMMANDS: &[(&str, &str)] = &[
 /// span at the call site (C1 FD13: mark-synthesizing constructs are native calls).
 const NATIVE: &[&str] = &[
     "frac", "sqrt", "root", "display", "inline", "limits", "overbrace", "underbrace",
-    "overbracket", "underbracket", "lr", "class", "stretch",
+    "overbracket", "underbracket", "lr", "class", "stretch", "accent",
 ];
 
 /// The allowlisted faces as Typst fonts. A face whose bytes do not carry the PostScript
@@ -137,6 +193,11 @@ fn font_set() -> Vec<Font> {
 
 pub(crate) struct Shared {
     library: LazyHash<Library>,
+    /// The LaTeX faces alone (`FACES[..LATEX_FACES]`): the book of every equation and of
+    /// text in a LaTeX family, the same book those requests had before another face was
+    /// linked, so their font selection and fallback are unchanged.
+    latex_book: LazyHash<FontBook>,
+    /// Every linked face (a font's index is the same in both books).
     book: LazyHash<FontBook>,
     fonts: Vec<Font>,
     files: HashMap<FileId, Source>,
@@ -160,6 +221,7 @@ pub(crate) fn shared() -> &'static Shared {
 impl Shared {
     fn new() -> Self {
         let fonts = font_set();
+        let latex_book = FontBook::from_fonts(&fonts[..LATEX_FACES]);
         let book = FontBook::from_fonts(&fonts);
         let mut files = HashMap::new();
         for (p, text) in SPEC_FILES {
@@ -168,6 +230,7 @@ impl Shared {
         }
         let mut sh = Shared {
             library: LazyHash::new(Library::default()),
+            latex_book: LazyHash::new(latex_book),
             book: LazyHash::new(book),
             fonts,
             files,
@@ -188,11 +251,15 @@ impl Shared {
         for f in NATIVE {
             prelude.push_str(&format!("#let pldn{f} = math.{f}\n"));
         }
-        // the calls mitex's \not and \boxed make, written by the emitter at the call site
-        prelude.push_str("#let pldncancel = math.cancel\n#let pldnbox = std.box\n");
+        // the call mitex's \boxed makes, written by the emitter at the call site
+        prelude.push_str("#let pldnbox = std.box\n");
         // the row struts of emitter.rs (TeX's \strut, and its \arraystretch-1.2 form)
         prelude.push_str("#let pldnstrut() = std.box(height: 1.2em, baseline: 0.36em)\n");
         prelude.push_str("#let pldnarraystrut() = std.box(height: 1.44em, baseline: 0.432em)\n");
+        // a row's `\\[len]` (emitter.rs): a strut of a depth alone, and the skip below a row
+        // that the vendored layout reads (`math/run.rs`, `row_skip`)
+        prelude.push_str("#let pldndepth(d) = std.box(height: d, baseline: d)\n");
+        prelude.push_str("#let pldnrowskip(s) = metadata((\"pldn-rowskip\", s))\n");
         // a piece of a paragraph box (paragraph.rs): a run of text set as in \text, its
         // box from its glyphs' bounds as TeX's from their heights and depths
         prelude.push_str("#let pldnpiece(it) = std.box(std.text(top-edge: \"bounds\", bottom-edge: \"bounds\", overhang: false, math.equation(block: true, textmath(it))))\n");
@@ -220,8 +287,16 @@ impl Shared {
             .collect()
     }
 
+    /// A world with the LaTeX faces' book: for equations and text in a LaTeX family.
     pub(crate) fn world(&self, main_text: String) -> EqWorld<'_> {
-        EqWorld { sh: self, main: Source::new(main_id(), main_text) }
+        EqWorld { sh: self, book: &self.latex_book, main: Source::new(main_id(), main_text) }
+    }
+
+    /// The world text in `family` is set in: the LaTeX faces' book for a LaTeX family,
+    /// every linked face's for another.
+    pub(crate) fn text_world(&self, family: &str, main_text: String) -> EqWorld<'_> {
+        let book = if is_latex_family(family) { &self.latex_book } else { &self.book };
+        EqWorld { sh: self, book, main: Source::new(main_id(), main_text) }
     }
 
     /// Whether a family is bundled (case-insensitive, as Typst matches families).
@@ -232,6 +307,7 @@ impl Shared {
 
 pub(crate) struct EqWorld<'a> {
     sh: &'a Shared,
+    book: &'a LazyHash<FontBook>,
     main: Source,
 }
 
@@ -246,7 +322,7 @@ impl World for EqWorld<'_> {
         &self.sh.library
     }
     fn book(&self) -> &LazyHash<FontBook> {
-        &self.sh.book
+        self.book
     }
     fn main(&self) -> FileId {
         self.main.id()
@@ -280,11 +356,19 @@ mod tests {
         let want: Vec<(String, Option<String>)> = FACES
             .iter()
             .map(|f| {
-                let family = if f.postscript.starts_with("PalladionMath") { MATH_FAMILY } else { TEXT_FAMILY };
+                let family = if f.postscript.starts_with("PalladionMath") {
+                    MATH_FAMILY
+                } else if f.postscript.starts_with("NotoSerif") {
+                    "Noto Serif"
+                } else {
+                    TEXT_FAMILY
+                };
                 (family.to_string(), Some(f.postscript.to_string()))
             })
             .collect();
         assert_eq!(faces, want);
-        assert!(sh.has_family(TEXT_FAMILY) && sh.has_family(MATH_FAMILY));
+        assert!(sh.has_family(TEXT_FAMILY) && sh.has_family(MATH_FAMILY) && sh.has_family("Noto Serif"));
+        // the LaTeX faces' book holds them alone
+        assert_eq!(sh.latex_book.families().map(|(name, _)| name.to_string()).collect::<Vec<_>>(), ["Palladion Math", "Palladion Text"]);
     }
 }

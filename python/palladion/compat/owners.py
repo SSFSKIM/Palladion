@@ -71,6 +71,7 @@ FAMILY_CHILD = {
     ("cameras", "Camera: background"): "V7",
     ("cameras", "MovingCamera: auto-zoom"): "V7",
     ("scenes", "Scene: tree"): "V3",
+    ("scenes", "Scene: plays"): "V3",
     ("scenes", "Scene: layers"): "V3-M3",
     ("scenes", "Scene: marks"): "V3-marks",  # sections, sounds, subcaptions: marks and assets M3 did not build
     ("scenes", "Scene: sound"): "V3-marks",
@@ -163,7 +164,7 @@ ATTRIBUTE_RECEIVER = {
     "tex_string": "class:SingleStringMathTex", "tex_strings": "class:MathTex",
     "lines": ("class:Angle", "class:Flash"), "brackets": "class:Matrix", "elements": "class:Matrix", "bars": "class:BarChart",
     "vertices": "class:Graph", "edges": "class:Graph", "get_edges": "class:Graph",
-    "foreground_mobjects": "Scene", "sections": "Scene",
+    "foreground_mobjects": "Scene", "sections": "Scene", "renderer": "Scene",
     "run_time": "Animation", "rate_func": "Animation", "lag_ratio": "Animation", "path_arc": "Animation",
     "path_func": "Animation", "mobject": "Animation", "starting_mobject": "Animation",
 }
@@ -203,6 +204,11 @@ KEPT = {
     ("hooks", "mobject-points", None): (
         "V3", "a shape class builds its points in `generate_points` (Z4), as Manim's do, and a class may define "
               "`init_points` and `add_tip` as Manim's Line and TipableVMobject do"),
+    ("hooks", "scene-construct", "scene.construct"): (
+        "V3", "Manim's body of a scene: the hand-over runs it once, where it has not run, with the subclass's "
+              "`setup` before it and `tear_down` after, as Manim's render does; its plays (`self.play`, "
+              "`self.wait`) are the timeline, in script order. Beside an assigned `scene.timeline` it is refused "
+              "(CONSTRUCT_NOT_RUN)"),
     ("hooks", "scene-construct", "scene.setup"): ("V3", "set-up code is ordinary script code"),
     ("hooks", "scene-construct", "scene.tear_down"): ("V3", "ordinary script code"),
     ("hooks", "scene-construct", "scene.begin"): ("V3", "ordinary script code"),
@@ -242,7 +248,7 @@ EXAMPLES = {
     ("scenes", "Scene: body"): "scene = Scene(); scene.add(...); scene.timeline = Sequential(...); run(scene)",
     ("animations", "base and timing", "Animation"): (
         "a change of state is `mob.animate.<method>(...)`; a custom animation as a traced function of "
-        "progress comes with V5's vocabulary"),
+        "progress is not a form here yet"),
     ("config", "tex-key"): (
         "a LaTeX template belongs to one equation here: `MathTex(..., engine=\"tex\")` with its template (V6); "
         "in-process typesetting takes its fonts and macros from the theme"),
@@ -254,6 +260,13 @@ EXAMPLES = {
         "`offset = dot.get_center() - sq.get_center(); dot.always.move_to(sq.live.get_center() + offset)` "
         "keeps `dot` at its offset from `sq` from the line it is written, for the rest of the scene (Manim's "
         "stops with the animation)"),
+    ("methods", "renderer"): (
+        "keep the time in the script, under `Scene(frame_clock=\"manim\")`, each length raised to one frame "
+        "(`1 / fps`) where it is shorter, as Manim's `validate_run_time` raises it: add "
+        "`len(np.arange(0, run_time, 1 / fps)) / fps` for each play, and `int(d / (1 / fps)) / fps` for a static "
+        "`Wait(d)`, which is one with `frozen_frame=True`, or with no `frozen_frame` while no mobject of the scene "
+        "has a time-based updater (one that takes `dt`) and nothing stops it early; any other wait counts as a play "
+        "(`frozen_frame=False` included)"),
     ("methods", "updaters"): (
         "an updater is attached with `mob.add_updater(fn)` (at the scene's start) or `AddUpdater(mob, fn)` (during "
         "the scene); what is attached is not read back or stepped by hand"),
@@ -272,7 +285,7 @@ DECOYS = {"Animation": "palladion.timeline.animation:Animation"}
 
 # Hooks diagnosed where the subclass is used (an animation constructed, a scene handed
 # over), the rest of their family being kept.
-HOOKS_AT_USE = {"scene.construct", "animation.interpolate_mobject", "animation.interpolate_submobject",
+HOOKS_AT_USE = {"animation.interpolate_mobject", "animation.interpolate_submobject",
                 "animation.interpolate", "animation.begin", "animation.finish", "animation.clean_up_from_scene",
                 "animation.create_target", "animation.create_starting_mobject"}
 

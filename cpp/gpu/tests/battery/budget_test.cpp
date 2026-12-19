@@ -6,6 +6,8 @@
 // stagingCharge) equal what admission, growth and staging charge; a growth for a graph exact in its placement.
 #include "flow.h"
 
+#include "../../src/core.h"  // detail::backendOf: the speculative-release cases free memory of their own on the backend
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -84,8 +86,17 @@ DeviceOptions budgetOptions() {
 // still holds many frames in flight; a GPU executor fills the device's default budget, unchanged.
 constexpr uint64_t kCpuFrameBudget = 512ull << 20;
 
+// No reclaim thread: once memory returns, the frames' chunks lie idle near the pool's bound, and an idle step could
+// take them, still counted in the pool until freed, as the late frame asks: that first ask would meet the bound.
 TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsAdmittedWhenMemoryReturns) {
-    PLD_GPU_OPEN(d, budgetOptions());
+    DeviceOptions o = budgetOptions();
+    o.reclaimThread = false;
+    // What the hold's hook and the frames' callbacks reach, declared before the device: a failed assertion returns with
+    // callbacks still registered, and the device's drain guard (declared after) runs them before this goes.
+    std::atomic<bool> filled{false}, holding{false}, room{false};
+    std::vector<Outcome> outcomes;
+    std::mutex m;
+    PLD_GPU_OPEN(d, o);
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
@@ -97,7 +108,6 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     // it is submitted, and a frame's memory returns when its recording is delivered (the L4 admitted 100,000 frames
     // with none waiting). A small submission ahead of every frame holds the delivering thread in its hook until the
     // budget says wait; delivery is in serial order, so every frame after it stays undelivered, its memory held.
-    std::atomic<bool> filled{false}, holding{false};
     struct Let {  // a failed assertion below returns early: the hold goes then too, so the device can drain
         std::atomic<bool>& f;
         ~Let() { f = true; }
@@ -120,8 +130,6 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     while (!holding.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     // Admit and submit until the budget says wait; none is waited for meanwhile.
     std::vector<Submitted> inFlight;
-    std::vector<Outcome> outcomes;
-    std::mutex m;
     uint64_t refusedAt = 0;  // the refusal's epoch, for whenRoom
     for (uint32_t i = 0;; ++i) {
         Admission a = d->admit(budget, need);
@@ -144,7 +152,6 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     const uint64_t used = budget.used(), limit = budget.limit();
     filled = true;  // delivery goes on: the frames' memory returns
     // One more waits, and is admitted when memory returns.
-    std::atomic<bool> room{false};
     budget.whenRoom(refusedAt, [&] { room = true; });
     for (const Submitted& s : inFlight) d->wait(s.serial);  // throws on a frame that failed
     EXPECT_TRUE(room.load());
@@ -181,8 +188,12 @@ TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAtTheIdlePoint) {
     const Reservation need = d->need(F.g);
     // The loop's bound, declared: three frames in flight and a fourth admitted. Held at once before the loop, so the
     // pool holds that many frames' chunks whatever the device's speed (a fast GPU may never have more than three out
-    // by any given frame), and the loop, which never exceeds it, makes none.
+    // by any given frame), and the loop, which never exceeds it, makes none. A frame of no memory is held from before
+    // the warm-up to the loop's end, so no idle point falls between them: a stall longer than reclaimIdleMs there would
+    // let the idle step trim the warm chunks, and the loop would make them again or meet the pool's bound.
     constexpr uint32_t kDepth = 3;
+    std::shared_ptr<Frame> open = holdOpen(*d);
+    ASSERT_TRUE(open);
     {
         std::vector<std::shared_ptr<Frame>> held;
         for (uint32_t i = 0; i <= kDepth; ++i) {
@@ -212,6 +223,8 @@ TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAtTheIdlePoint) {
     const auto after = testkit::framePool(*d);
     EXPECT_EQ(after.made, warm.made) << "the steady loop made frame memory after its warm-up";
     EXPECT_EQ(after.freed, warm.freed) << "the steady loop freed frame memory after its warm-up";
+    open->release();
+    open.reset();
     // After the loop, the idle point: once no frame has been in flight for the device's reclaimIdleMs, the reclaim step
     // trims the pool to its floor (16 MiB of idle chunks); never by a count of submissions. A frame's chunks come back
     // when its recording is delivered, which may trail the waits above (the delivering thread runs its hooks first), so
@@ -507,8 +520,14 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
     return t;
 }
 
+// The reclaim step runs only where the case calls it: between cases, at an idle point. On the device's reclaim thread
+// an idle step may run while an admission makes its chunks outside the lock, take those fresh chunks with the earlier
+// cases' idle ones, and hold them counted in the pool until they are freed; a first ask may then meet the pool's bound
+// and be told to wait, as the contract allows (gpu.h, "Release"), which is not what this case asks.
 TEST(Budget, AnAdmissionChargesTheBudgetAndTheFrameExactlyItsFrameCharge) {
-    PLD_GPU_OPEN(d, budgetOptions());
+    DeviceOptions o = budgetOptions();
+    o.reclaimThread = false;
+    PLD_GPU_OPEN(d, o);
     const auto table = chargeTable();
     for (const auto& [name, r] : table) {
         const uint64_t figure = d->frameCharge(r);
@@ -531,6 +550,7 @@ TEST(Budget, AnAdmissionChargesTheBudgetAndTheFrameExactlyItsFrameCharge) {
             EXPECT_TRUE(n.never) << name;
             EXPECT_EQ(tight.used(), 0u) << name;
         }
+        ASSERT_TRUE(d->reclaim()) << name;  // the next case meets a pool trimmed to its floor
     }
     // Surfaces add nothing to the figure or to the frame budget's charge: they are charged when made.
     Reservation r;
@@ -734,6 +754,205 @@ TEST(Budget, AGrowthForAGraphIsExactInPlacement) {
     EXPECT_EQ(b.used(), 0u);
     std::printf("[gpu-battery] %s: a graph short %llu bytes in two kinds was granted them and placed with no more\n",
                 testkit::executor().c_str(), static_cast<unsigned long long>(sf));
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// ---- Speculative releases (Allocation::speculative) ----------------------------------------------------------------
+// Memory a refused call made goes to its free marked speculative, and the backend carries the bit to the release, so
+// the core can tell it from memory coming back. Nothing in the core sets the bit yet: these cases make memory of their
+// own on the backend, mark it by hand and free it there, through each backend's late path (Metal: a removal parked in
+// the residency set until the work in flight at its commit ends; Vulkan: an image a submission's head initialises,
+// pinned until it ends). The core never counted that memory as made, so what it publishes of these releases only
+// lowers its live figure on the case's own device.
+
+// A submission whose hook holds the delivering thread, so that a submission after it stays unended to the backend.
+struct HeldDelivery {
+    struct Hold {
+        std::mutex m;
+        std::condition_variable cv;
+        bool in = false, let = false;
+        void open() {
+            std::lock_guard<std::mutex> l(m);
+            let = true;
+            cv.notify_all();
+        }
+    };
+    std::shared_ptr<Hold> hold = std::make_shared<Hold>();
+    Busy first;
+    ~HeldDelivery() { hold->open(); }  // a failed assertion returns early: the device can drain
+    // True once the first submission's hook holds its thread.
+    bool start(Device& d, Pipeline& write) {
+        auto h = hold;
+        first = submitBusy(d, write, 1u << 12, 10, [h](SegmentEvent&) {
+            std::unique_lock<std::mutex> l(h->m);
+            h->in = true;
+            h->cv.notify_all();
+            h->cv.wait(l, [&] { return h->let; });
+        });
+        if (!first.serial) return false;
+        std::unique_lock<std::mutex> l(hold->m);
+        return hold->cv.wait_for(l, std::chrono::seconds(10), [&] { return hold->in; });
+    }
+};
+struct ReleaseCounts {
+    uint64_t bytes = 0, speculative = 0;
+};
+ReleaseCounts releaseCounts(detail::BackendImpl& b) {
+    ReleaseCounts c;
+    c.speculative = b.releasedSpeculative.load(std::memory_order_acquire);  // first: speculative <= bytes as read
+    c.bytes = b.released.load(std::memory_order_acquire);
+    return c;
+}
+
+// A refused call's memory freed speculatively while work is in flight, its removal parked by the commit of its maker's
+// retry (which makes memory again), and released only when that work ends: the release, late and on the delivering
+// thread, still counts its bytes as speculative; asked again after it, the free releases nothing more. The retry's
+// own memory, freed later and published, counts in `released` alone, on the thread whose reclaim releases it.
+TEST(Budget, ASpeculativeRemovalReleasedAfterItsMakersRetryStillCountsAsSpeculative) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the case's calls are the only frees and reclaims
+    PLD_GPU_OPEN(d, o);
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d))
+        GTEST_SKIP() << "Metal's residency removals (item G): the Metal backend only, not the trace device of its class";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    testkit::Drained drained(d);  // after `write`: an early return opens the hold, drains, then drops the pipeline
+    detail::BackendImpl& b = detail::backendOf(*d);
+    HeldDelivery held;
+    ASSERT_TRUE(held.start(*d, *write)) << "the hook never ran";
+    const Busy second = submitBusy(*d, *write, 1u << 12, 10);  // unended to the backend while the first is held
+    ASSERT_NE(second.serial, 0u);
+    detail::Allocation made;
+    ASSERT_TRUE(b.allocate(detail::MemKind::Scratch, 1ull << 20, made));
+    made.speculative = true;  // its call was refused: undone, never published
+    const ReleaseCounts c0 = releaseCounts(b);
+    EXPECT_NE(b.free(made), 0u) << "freed under work in flight, and answered released";
+    detail::Allocation retry;  // the retry makes memory again: its residency commit parks the removal
+    ASSERT_TRUE(b.allocate(detail::MemKind::Scratch, 1ull << 20, retry));
+    EXPECT_GT(testkit::removalsHeld(*d), 0u);
+    const ReleaseCounts c1 = releaseCounts(b);
+    EXPECT_EQ(c1.bytes, c0.bytes) << "released while the work in flight at its removal was still running";
+    EXPECT_EQ(c1.speculative, c0.speculative);
+    held.hold->open();
+    d->wait(second.serial);
+    const ReleaseCounts c2 = releaseCounts(b);
+    EXPECT_EQ(c2.bytes - c0.bytes, made.bytes) << "not released once (exactly) the work in flight at its removal ended";
+    EXPECT_EQ(c2.speculative - c0.speculative, made.bytes) << "its late release did not count as speculative";
+    EXPECT_LE(c2.speculative, c2.bytes);
+    EXPECT_EQ(b.free(made), 0u) << "asked again after its serial: answered held";
+    const ReleaseCounts c3 = releaseCounts(b);
+    EXPECT_EQ(c3.bytes, c2.bytes) << "asked again after its release, and counted again";
+    EXPECT_EQ(c3.speculative, c2.speculative);
+    // The retry's memory, published and freed at an idle point: parked under an ended serial, released by this
+    // thread's reclaim, in `released` alone.
+    (void)b.takeReleasedHere();
+    EXPECT_EQ(b.free(retry), 0u) << "freed at an idle point, and answered held";
+    b.reclaim();
+    const detail::BackendImpl::Released here = b.takeReleasedHere();
+    EXPECT_EQ(here.bytes, retry.bytes);
+    EXPECT_EQ(here.speculative, 0u) << "a published allocation's release counted as speculative";
+    const ReleaseCounts c4 = releaseCounts(b);
+    EXPECT_EQ(c4.speculative, c3.speculative);
+    EXPECT_EQ(testkit::removalsHeld(*d), 0u);
+    std::printf("[gpu-battery] %s: a speculative removal released after its maker's retry counted %llu speculative "
+                "bytes\n", testkit::executor().c_str(), static_cast<unsigned long long>(c2.speculative - c0.speculative));
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A speculative free and a published one removed under one commit, parked as one record under the serial in flight:
+// at its release `released` gains both and `releasedSpeculative` the speculative one's bytes alone.
+TEST(Budget, ASpeculativeAndAPublishedRemovalBatchedUnderOneSerialSplitTheirCounts) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;
+    PLD_GPU_OPEN(d, o);
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d))
+        GTEST_SKIP() << "Metal's residency removals (item G): the Metal backend only, not the trace device of its class";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    testkit::Drained drained(d);  // after `write`: an early return opens the hold, drains, then drops the pipeline
+    detail::BackendImpl& b = detail::backendOf(*d);
+    HeldDelivery held;
+    ASSERT_TRUE(held.start(*d, *write)) << "the hook never ran";
+    const Busy second = submitBusy(*d, *write, 1u << 12, 10);
+    ASSERT_NE(second.serial, 0u);
+    detail::Allocation spec, published;
+    ASSERT_TRUE(b.allocate(detail::MemKind::Scratch, 1ull << 20, spec));
+    ASSERT_TRUE(b.allocate(detail::MemKind::Scratch, 3ull << 20, published));
+    spec.speculative = true;
+    const ReleaseCounts c0 = releaseCounts(b);
+    const uint64_t held0 = testkit::removalsHeld(*d);
+    EXPECT_NE(b.free(spec), 0u);
+    EXPECT_NE(b.free(published), 0u);
+    b.reclaim();  // one commit: both removals parked as one record, under the serial in flight
+    EXPECT_GT(testkit::removalsHeld(*d), held0);
+    const ReleaseCounts c1 = releaseCounts(b);
+    EXPECT_EQ(c1.bytes, c0.bytes) << "released while the work in flight at their removal was still running";
+    EXPECT_EQ(c1.speculative, c0.speculative);
+    held.hold->open();
+    d->wait(second.serial);
+    const ReleaseCounts c2 = releaseCounts(b);
+    EXPECT_EQ(c2.bytes - c0.bytes, spec.bytes + published.bytes) << "not both released, once, when their serial ended";
+    EXPECT_EQ(c2.speculative - c0.speculative, spec.bytes) << "the batch's speculative part, counted wrong";
+    EXPECT_LE(c2.speculative, c2.bytes);
+    EXPECT_EQ(b.free(spec), 0u);
+    EXPECT_EQ(b.free(published), 0u);
+    const ReleaseCounts c3 = releaseCounts(b);
+    EXPECT_EQ(c3.bytes, c2.bytes) << "asked again after their release, and counted again";
+    EXPECT_EQ(c3.speculative, c2.speculative);
+    EXPECT_EQ(testkit::removalsHeld(*d), 0u);
+    std::printf("[gpu-battery] %s: a batched removal released %llu bytes, %llu of them speculative\n",
+                testkit::executor().c_str(), static_cast<unsigned long long>(c2.bytes - c0.bytes),
+                static_cast<unsigned long long>(c2.speculative - c0.speculative));
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A texture never published (its call refused), freed speculatively while the head of a submission in flight still
+// initialises it: the free answers that serial and releases nothing; asked again with the same allocation after the
+// serial's delivery, it releases at once, the bit intact, in both counts and in this thread's record.
+TEST(Budget, APinnedSpeculativeTextureReleasedAfterItsSerialCountsAsSpeculative) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;
+    PLD_GPU_OPEN(d, o);
+    if (d->facts().backend != Backend::Vulkan || !testkit::runsKernels(*d))
+        GTEST_SKIP() << "Vulkan's pinned images: the Vulkan backend only, not the trace device of its class";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    testkit::Drained drained(d);  // after `write`: an early return opens the hold, drains, then drops the pipeline
+    detail::BackendImpl& b = detail::backendOf(*d);
+    HeldDelivery held;
+    ASSERT_TRUE(held.start(*d, *write)) << "the hook never ran";
+    TextureDesc td;
+    td.format = Format::RGBA8Unorm, td.usage = kTexSampled, td.width = td.height = 64;
+    detail::Allocation tex;
+    ASSERT_TRUE(b.allocateTexture(detail::MemKind::Resident, td, tex));
+    tex.speculative = true;
+    const Busy second = submitBusy(*d, *write, 1u << 12, 10);  // its head initialises the texture; unended while held
+    ASSERT_NE(second.serial, 0u);
+    (void)b.takeReleasedHere();
+    const ReleaseCounts c0 = releaseCounts(b);
+    EXPECT_EQ(b.free(tex), second.serial) << "a texture the head in flight initialises was not answered pinned";
+    const ReleaseCounts c1 = releaseCounts(b);
+    EXPECT_EQ(c1.bytes, c0.bytes) << "a pinned free released";
+    EXPECT_EQ(c1.speculative, c0.speculative);
+    EXPECT_EQ(b.takeReleasedHere().bytes, 0u);
+    held.hold->open();
+    d->wait(second.serial);
+    (void)b.takeReleasedHere();
+    const ReleaseCounts c2 = releaseCounts(b);
+    ASSERT_TRUE(tex.speculative);
+    EXPECT_EQ(b.free(tex), 0u) << "asked again after its serial's delivery: still pinned";
+    const ReleaseCounts c3 = releaseCounts(b);
+    EXPECT_EQ(c3.bytes - c2.bytes, tex.bytes);
+    EXPECT_EQ(c3.speculative - c2.speculative, tex.bytes) << "its release after delivery did not count as speculative";
+    EXPECT_LE(c3.speculative, c3.bytes);
+    const detail::BackendImpl::Released here = b.takeReleasedHere();
+    EXPECT_EQ(here.bytes, tex.bytes);
+    EXPECT_EQ(here.speculative, tex.bytes);
+    std::printf("[gpu-battery] %s: a pinned speculative texture released after its serial counted %llu speculative "
+                "bytes\n", testkit::executor().c_str(), static_cast<unsigned long long>(here.speculative));
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

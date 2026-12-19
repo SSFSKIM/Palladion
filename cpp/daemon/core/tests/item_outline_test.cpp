@@ -34,7 +34,7 @@ PldTsRequest math(const std::string& source) {
 struct Batch {
   PldTsResults* r = nullptr;
   explicit Batch(const std::vector<PldTsRequest>& requests) {
-    if (pld_typeset(requests.data(), requests.size(), &r) != PLD_TS_OK) throw std::runtime_error("the batch failed");
+    if (pld_typeset_batch(requests.data(), requests.size(), &r) != PLD_TS_OK) throw std::runtime_error("the batch failed");
     for (std::size_t i = 0; i < r->result_count; ++i)
       if (r->results[i].status != PLD_TS_OK) throw std::runtime_error("request " + std::to_string(i) + " failed");
   }
@@ -230,11 +230,12 @@ TEST(OutlineIsRectangle, AnythingElseIsNot) {
 TEST(OutlineIsRectangle, OfTheLibrarysOutlines) {
   // A stroked straight line (a fraction bar, an overline, a radical's bar, an underline)
   // is MOVE, three LINEs and CLOSE: a rectangle. \colorbox's background has
-  // rounded corners (mitex's radius: 2pt); \cancel's and \not's strokes are rotated
-  // quads; \boxed's frame is a ring of two contours; a glyph has curves.
+  // rounded corners (mitex's radius: 2pt); \cancel's and \xcancel's strokes are rotated
+  // quads; \boxed's frame is a ring of two contours; a glyph has curves. (\not is a glyph,
+  // cmsy's negation slash, as in LaTeX.)
   const std::vector<std::string> sources = {"\\frac{a}{b}", "\\overline{x}", "\\sqrt{x}",
                                             "\\underline{x}",
-                                            "\\colorbox{red}{x}", "\\cancel{x}", "x \\not= y", "\\boxed{x}", "x"};
+                                            "\\colorbox{red}{x}", "\\cancel{x}", "\\xcancel{x}", "\\boxed{x}", "x"};
   std::vector<PldTsRequest> requests;
   for (const std::string& s : sources) requests.push_back(math(s));
   const Batch batch(requests);

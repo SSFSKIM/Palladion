@@ -233,6 +233,9 @@ std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics
 }
 
 std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
+  // C3's redraw floor: a redraw slot or a held StepClip that a stage wrote after validation is
+  // refused by name before publication, as validation refuses one (eval::refuse_redraw_members).
+  if (!eval::refuse_redraw_members(view(), diagnostics)) return std::nullopt;
   // A Morph draws its bake and nothing else (C3 AD8), and an evaluator takes one without a
   // bake as not baked yet (the bake stage's own packages hold such), so a package closed
   // without one would draw nothing and say nothing.

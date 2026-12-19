@@ -202,7 +202,7 @@ def test_animation_arguments_come_once_before_the_methods() -> None:
 
 @pytest.mark.parametrize("write, match", [
     (lambda sq: sq.animate.get_start(), "reads the points"),
-    (lambda sq: sq.animate.apply_function(lambda p: p), "warp"),
+    (lambda sq: sq.animate.apply_function(lambda p: p), "a map of the points.*ApplyPointwiseFunction"),
     (lambda sq: sq.animate.rotate(1.0, C.UP), "about an axis other than OUT"),
     (lambda sq: sq.animate.set_z_index(2), "z_index"),
     (lambda sq: sq.animate.rotate(0.5).stretch(2, 0, about_point=C.ORIGIN), "shear"),

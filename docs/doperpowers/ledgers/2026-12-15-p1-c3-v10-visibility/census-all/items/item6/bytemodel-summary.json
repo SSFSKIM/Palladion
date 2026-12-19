@@ -1,0 +1,460 @@
+{
+ "emitter": "python/palladion and cpp/ir archived from origin/main 872d3d50a6e22505c8aa800b9dfabfdac5ef9ea4",
+ "entries": 1205,
+ "empty_scene_wire_bytes": 544,
+ "empty_scene_ir_bytes": 416,
+ "provenance": {
+  "file": "bytemodel.py",
+  "line": 102,
+  "file_utf8_bytes": 12
+ },
+ "pathdata_resource_bytes": {
+  "n": 1205,
+  "median": 304.0,
+  "p10": 104.0,
+  "p90": 1328.0,
+  "max": 4024.0,
+  "min": 104.0
+ },
+ "path_node_marginal_bytes": {
+  "n": 1205,
+  "median": 848.0,
+  "p10": 648.0,
+  "p90": 1872.0,
+  "max": 4568.0,
+  "min": 648.0
+ },
+ "resource_slot_container": {
+  "n": 1205,
+  "median": 448.0,
+  "p10": 256.0,
+  "p90": 1472.0,
+  "max": 4160.0,
+  "min": 256.0
+ },
+ "ir_node_slot": {
+  "n": 1205,
+  "median": 128.0,
+  "p10": 128.0,
+  "p90": 128.0,
+  "max": 128.0,
+  "min": 128.0
+ },
+ "ir_once_per_scene": {
+  "n": 1205,
+  "median": 48.0,
+  "p10": 48.0,
+  "p90": 48.0,
+  "max": 48.0,
+  "min": 48.0
+ },
+ "ir_provenance_new_line": {
+  "n": 1205,
+  "median": -8.0,
+  "p10": -8.0,
+  "p90": -8.0,
+  "max": -8.0,
+  "min": -8.0
+ },
+ "ir_properties_once": {
+  "n": 1205,
+  "median": 256.0,
+  "p10": 256.0,
+  "p90": 256.0,
+  "max": 256.0,
+  "min": 256.0
+ },
+ "ir_properties_slot_shared": {
+  "n": 1205,
+  "median": -48.0,
+  "p10": -48.0,
+  "p90": -48.0,
+  "max": -48.0,
+  "min": -48.0
+ },
+ "reviewer_err_vs_pathdata_resource_bytes": {
+  "n": 1205,
+  "median": 0.6085526315789473,
+  "p10": 0.3854166666666667,
+  "p90": 1.1923076923076923,
+  "max": 1.2019230769230769,
+  "min": 0.3418831168831169
+ },
+ "reviewer_err_vs_path_node_marginal_bytes": {
+  "n": 1205,
+  "median": -0.4233490566037736,
+  "p10": -0.6481481481481481,
+  "p90": -0.009615384615384616,
+  "max": 0.18826619964973731,
+  "min": -0.6481481481481481
+ },
+ "refit_pathdata_resource_bytes": {
+  "fixed": 57.07,
+  "per_ce_point": 12.3127,
+  "median_rel_err": 0.015290078173205046,
+  "p90_rel_err": 0.0222909643081553,
+  "max_rel_err": 0.03791574391035815,
+  "fixed_by_ce_class": {
+   "VMobjectFromSVGPath": {
+    "n": 512,
+    "median": 58.6,
+    "min": 44.0,
+    "max": 91.2
+   },
+   "Line": {
+    "n": 298,
+    "median": 54.7,
+    "min": 54.7,
+    "max": 54.7
+   },
+   "Ellipse": {
+    "n": 166,
+    "median": 54.7,
+    "min": 53.5,
+    "max": 54.7
+   },
+   "Circle": {
+    "n": 97,
+    "median": 54.0,
+    "min": 54.0,
+    "max": 54.0
+   },
+   "ArrowTriangleFilledTip": {
+    "n": 26,
+    "median": 60.2,
+    "min": 54.7,
+    "max": 60.2
+   },
+   "Arrow": {
+    "n": 25,
+    "median": 54.7,
+    "min": 54.7,
+    "max": 54.7
+   },
+   "VMobject": {
+    "n": 16,
+    "median": 53.5,
+    "min": 53.5,
+    "max": 54.7
+   },
+   "VectorizedPoint": {
+    "n": 15,
+    "median": 54.0,
+    "min": 54.0,
+    "max": 60.2
+   },
+   "Polygon": {
+    "n": 12,
+    "median": 57.1,
+    "min": 43.5,
+    "max": 59.0
+   },
+   "Dot": {
+    "n": 10,
+    "median": 54.0,
+    "min": 54.0,
+    "max": 70.5
+   },
+   "Arc": {
+    "n": 8,
+    "median": 54.0,
+    "min": 54.0,
+    "max": 54.0
+   },
+   "Rectangle": {
+    "n": 8,
+    "median": 59.0,
+    "min": 59.0,
+    "max": 59.0
+   },
+   "DashedLine": {
+    "n": 7,
+    "median": 54.7,
+    "min": 54.7,
+    "max": 54.7
+   },
+   "ParametricFunction": {
+    "n": 5,
+    "median": 35.9,
+    "min": 34.7,
+    "max": 35.9
+   }
+  }
+ },
+ "refit_path_node_marginal_bytes": {
+  "fixed": 601.07,
+  "per_ce_point": 12.3127,
+  "median_rel_err": 0.003577562172916226,
+  "p90_rel_err": 0.007800867016078915,
+  "max_rel_err": 0.022289861571542162,
+  "fixed_by_ce_class": {
+   "VMobjectFromSVGPath": {
+    "n": 512,
+    "median": 602.6,
+    "min": 588.0,
+    "max": 635.2
+   },
+   "Line": {
+    "n": 298,
+    "median": 598.7,
+    "min": 598.7,
+    "max": 598.7
+   },
+   "Ellipse": {
+    "n": 166,
+    "median": 598.7,
+    "min": 597.5,
+    "max": 598.7
+   },
+   "Circle": {
+    "n": 97,
+    "median": 598.0,
+    "min": 598.0,
+    "max": 598.0
+   },
+   "ArrowTriangleFilledTip": {
+    "n": 26,
+    "median": 604.2,
+    "min": 598.7,
+    "max": 604.2
+   },
+   "Arrow": {
+    "n": 25,
+    "median": 598.7,
+    "min": 598.7,
+    "max": 598.7
+   },
+   "VMobject": {
+    "n": 16,
+    "median": 597.5,
+    "min": 597.5,
+    "max": 598.7
+   },
+   "VectorizedPoint": {
+    "n": 15,
+    "median": 598.0,
+    "min": 598.0,
+    "max": 604.2
+   },
+   "Polygon": {
+    "n": 12,
+    "median": 601.1,
+    "min": 587.5,
+    "max": 603.0
+   },
+   "Dot": {
+    "n": 10,
+    "median": 598.0,
+    "min": 598.0,
+    "max": 614.5
+   },
+   "Arc": {
+    "n": 8,
+    "median": 598.0,
+    "min": 598.0,
+    "max": 598.0
+   },
+   "Rectangle": {
+    "n": 8,
+    "median": 603.0,
+    "min": 603.0,
+    "max": 603.0
+   },
+   "DashedLine": {
+    "n": 7,
+    "median": 598.7,
+    "min": 598.7,
+    "max": 598.7
+   },
+   "ParametricFunction": {
+    "n": 5,
+    "median": 579.9,
+    "min": 578.7,
+    "max": 579.9
+   }
+  }
+ },
+ "refit_path_node_marginal_bytes_shared": {
+  "fixed": 270.53,
+  "per_ce_point": 12.3585,
+  "median_rel_err": 0.00559549223822828,
+  "p90_rel_err": 0.040634709743656926,
+  "max_rel_err": 0.06509934695082935,
+  "fixed_by_ce_class": {
+   "VMobjectFromSVGPath": {
+    "n": 512,
+    "median": 271.0,
+    "min": 233.5,
+    "max": 335.0
+   },
+   "Line": {
+    "n": 298,
+    "median": 270.6,
+    "min": 270.6,
+    "max": 270.6
+   },
+   "Ellipse": {
+    "n": 166,
+    "median": 270.6,
+    "min": 270.6,
+    "max": 285.1
+   },
+   "Circle": {
+    "n": 97,
+    "median": 244.5,
+    "min": 244.5,
+    "max": 244.5
+   },
+   "ArrowTriangleFilledTip": {
+    "n": 26,
+    "median": 299.7,
+    "min": 270.6,
+    "max": 299.7
+   },
+   "Arrow": {
+    "n": 25,
+    "median": 270.6,
+    "min": 270.6,
+    "max": 270.6
+   },
+   "VMobject": {
+    "n": 16,
+    "median": 285.1,
+    "min": 270.6,
+    "max": 285.1
+   },
+   "VectorizedPoint": {
+    "n": 15,
+    "median": 244.5,
+    "min": 244.5,
+    "max": 299.7
+   },
+   "Polygon": {
+    "n": 12,
+    "median": 257.5,
+    "min": 227.8,
+    "max": 279.4
+   },
+   "Dot": {
+    "n": 10,
+    "median": 244.5,
+    "min": 244.5,
+    "max": 267.9
+   },
+   "Arc": {
+    "n": 8,
+    "median": 244.5,
+    "min": 244.5,
+    "max": 244.5
+   },
+   "Rectangle": {
+    "n": 8,
+    "median": 250.3,
+    "min": 250.3,
+    "max": 250.3
+   },
+   "DashedLine": {
+    "n": 7,
+    "median": 270.6,
+    "min": 270.6,
+    "max": 270.6
+   },
+   "ParametricFunction": {
+    "n": 5,
+    "median": 269.3,
+    "min": 219.8,
+    "max": 269.3
+   }
+  }
+ },
+ "share_first_use": {
+  "first_use": 132,
+  "of": 1205,
+  "share": 0.10954356846473029,
+  "note": "over the distinct sampled entries, a node first-use where its five paint values or its site are new in its scene; (a) is fitted on path_node_marginal_bytes (every part first-use), (b) on path_node_marginal_bytes_shared"
+ },
+ "container_overhead": {
+  "sample": "the distinct sampled entries (top 50 divergent sites by calls), each its own PathData resource",
+  "per_entry_share": {
+   "n": 1205,
+   "median": 0.15789473684210525,
+   "p10": 0.04653357531760437,
+   "p90": 0.4090909090909091,
+   "max": 0.4090909090909091,
+   "min": 0.013725490196078431
+  },
+  "per_site_share": {
+   "n": 52,
+   "median": 0.10838709677419354,
+   "p90": 0.40223037187134336
+  },
+  "anchors_per_entry": {
+   "n": 1205,
+   "median": 5.0,
+   "p10": 1.0,
+   "p90": 26.0,
+   "max": 81.0,
+   "min": 1.0
+  },
+  "packed_counterfactual": {
+   "offset_bytes": 8,
+   "sites": 52,
+   "median_ratio_packed_to_per_entry": 0.9254032258064516,
+   "p90_ratio": 0.9774308755760369,
+   "total_per_entry": 757744,
+   "total_packed": 685376
+  }
+ },
+ "b_alignment_tail": {
+  "cut_rel_err": 0.040634709743656926,
+  "tail_entries": 89,
+  "tail_ce_points": [
+   [
+    12,
+    28
+   ],
+   [
+    16,
+    50
+   ],
+   [
+    32,
+    6
+   ],
+   [
+    56,
+    3
+   ],
+   [
+    92,
+    2
+   ]
+  ],
+  "tail_pathdata_bytes_past_64": {
+   "0": 50,
+   "8": 5,
+   "16": 34
+  },
+  "rest_pathdata_bytes_past_64": {
+   "0": 166,
+   "8": 27,
+   "16": 24,
+   "24": 159,
+   "32": 77,
+   "40": 553,
+   "48": 70,
+   "56": 40
+  },
+  "tail_signed_residual": {
+   "-32": 50,
+   "16": 28,
+   "32": 6,
+   "48": 3,
+   "64": 2
+  }
+ },
+ "first_use_per_scene_term": {
+  "fixed_a_minus_b": 330.5,
+  "note": "paid once per scene for each new paint or provenance line"
+ }
+}

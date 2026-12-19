@@ -28,12 +28,14 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "harness.h"
 #include "recycle_cells.h"
 #include "kinds.h"
+#include "palladion/graph/check/dispatch_timing.h"
 
 namespace palladion::graph::check {
 
@@ -68,8 +70,11 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
            std::vector<std::pair<std::string, std::uint64_t>> tuning);
 /// The world extended by register_runs, its pipelines warmed over `base`'s (null pipelines, with `error`, when they
 /// cannot be made): the runs stay out of the warmed class graph-cost salts and times, like the shutter's extension.
-/// `costs` Reference is the whole-extent oracle's fixture (kinds.h, RunCosts), for reference_run alone.
-Exec runs_exec(const Exec& base, std::string* error, std::uint64_t texel_ps = 500, RunCosts costs = RunCosts::Taps);
+/// `texel_ps` as register_runs takes it: none for the declared table (g.run.filter's Calibrated row on apple_tile), an
+/// explicit figure for the placeholder form on every class. `costs` Reference is the whole-extent oracle's fixture
+/// (kinds.h, RunCosts), for reference_run alone.
+Exec runs_exec(const Exec& base, std::string* error, std::optional<std::uint64_t> texel_ps = std::nullopt,
+               RunCosts costs = RunCosts::Taps, std::optional<Cost> candidate = std::nullopt);
 /// The whole-extent oracle, graph-check's standing oracle: `ch` at `width` x `height` with band_bytes 0 over
 /// `reference` (runs_exec(..., RunCosts::Reference)), each dispatch bracketed on its own. On every class it fails unless
 /// the instance lowered no run and no time cut (no cut arm is compared with a baseline itself cut), and it prints its
@@ -108,14 +113,35 @@ std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig&
 void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
 void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::uint32_t w, std::uint32_t h,
                   const std::vector<std::uint8_t>* oracle, const std::string& oracle_name);
-/// The timestamps against the estimates (the bound's case f): every run chain whole (band_bytes 0) at each size, each
-/// dispatch bracketed on its own (Run::time_each_dispatch), the job executed kTimingWarmups + kTimingRepeats times and
-/// judged by judge_dispatches (dispatch_timing.h), which prints each dispatch's median, min and max beside its estimate,
-/// estimate/median, its provenance and the bound. On a device that validates it records and judges nothing
-/// (graph-check's cases all validate); unvalidated (graph-cost's timed row) it fails on (a) a Calibrated median above
-/// its estimate and (b) any median above the bound in force. It fails on any bracket the device left unanswered, which
-/// would leave later dispatches uncompared. On a device that reports no timestamps it reports a vacuous compare.
-void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
+class KeepAwake;
+/// The calibration job alone brackets just the filter and reports the submission controls separately.
+struct ChainMeasurement {
+  const KeepAwake* awake = nullptr;
+  std::vector<std::uint64_t> handovers_ns;
+  std::uint32_t max_commits = 0;
+};
+std::string chain_handover_line(const std::string& name, const ChainMeasurement& timing);
+
+/// The envelope arm alone: production cuts, each stage bracketed once beside the empty pair. The
+/// calibration job and the ordinary timestamps arm use the same execution and judgement.
+RunJudgement judge_chain(const Exec& ex, const RunChain& ch, std::string name, std::uint32_t width,
+                         std::uint32_t height, const RunJudgeOptions& options, ChainMeasurement* calibration = nullptr);
+/// The timestamps against the estimates (case f, dispatch_timing.h): every run chain whole (band_bytes 0) at each size,
+/// in two sets of executions, each executed kTimingWarmups + kTimingRepeats times and judged on medians. (b) the bound:
+/// each dispatch bracketed on its own (Run::time_each_dispatch, its recorded dispatches counted), judged by
+/// judge_dispatches against the bound in force, whatever its provenance. (a) the envelope: each stage's chunks as
+/// production records them, bracketed once (`timed`, the stages alone through Run::bracket_only) beside the empty pair,
+/// judged by judge_runs against their summed estimates less the bracket constant (the class's filter_bracket_ns where
+/// calibrated), a provisional run above it printed. On a device that validates it records and judges nothing
+/// (graph-check's cases all validate); unvalidated (graph-cost's timed row) it fails on either rule. It fails on any
+/// bracket the device left unanswered, which would leave later dispatches uncompared. On a device that reports no
+/// timestamps it reports a vacuous compare.
+/// Where the timestamps arm runs: graph-check's cases (and the trace tests), where (a) gives a verdict; or graph-cost's
+/// TimestampsAgainstEstimates, an unguarded job, where (a) is print-only by name (RunJudgeOptions::print_only) and (b)
+/// keeps its verdict.
+enum class TimingPlacement : std::uint8_t { GraphCheck, GraphCost };
+void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes,
+                    TimingPlacement placement = TimingPlacement::GraphCheck);
 /// The four-stage chains at the picture's size, whole and in 7 bands, over runs_exec(base): their pictures appended
 /// to `captures` (job_captures, so the oracle and poison passes cover banding too).
 void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures);

@@ -213,15 +213,17 @@ std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, 
 }
 
 void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const {
-  out.scenes.clear();
+  // `out`'s scenes keep their storage from the frame it held before (FrameSteps::resize): each
+  // is overwritten here, so a frame is the same whatever `out` held.
   out.place.clear();
   out.rerun.clear();
-  out.scenes.push_back(evaluate(times[0]));
+  out.resize(1);
+  evaluate_into(times[0], out.scenes[0]);
   if (times.size() == 1) return;
   out.rerun = varying_steps(times.front(), times.back());
   if (out.rerun.empty()) return;  // held: every step's scene is the first's
   // Every later scene points into the first's nodes (place): sized once, before any takes them.
-  out.scenes.resize(times.size());
+  out.resize(times.size());
   // R in a frame is the first step's: no later scene inherits it.
   EvaluatedScene& first = out.scenes[0];
   first.in_frame.clear();
@@ -239,6 +241,8 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, F
     // Each step that runs again takes its reads anew, as at the first step.
     scene.reads = first.reads;
     scene.has_read.assign(first.has_read.size(), 0);
+    scene.in_frame.clear();
+    scene.nodes.clear();
     scene.nodes.reserve(owned.size());
     for (std::uint32_t i : owned) scene.nodes.push_back(first.nodes[i]);
     const StepScene step(scene, first.nodes, out.place);

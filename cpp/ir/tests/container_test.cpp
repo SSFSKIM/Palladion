@@ -319,6 +319,24 @@ TEST(Container, RefusesAnEnumValueNoMemberDeclares) {
               std::string::npos)
         << refusal(test::wire(*pkg, {}));
   }
+  // A field of a union's member: a StepClip's sample_mode past Hold (the redraw floor's SampleMode, whose
+  // values are only appended).
+  {
+    auto pkg = test::minimal_package();
+    pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+    auto track = std::make_unique<S::TrackT>();
+    track->property = S::PropertyId::Opacity;
+    auto clip = std::make_unique<S::ClipT>();
+    S::StepClipT step;
+    step.sample_mode = S::SampleMode(2);
+    clip->content.Set(std::move(step));
+    track->clips.push_back(std::move(clip));
+    pkg->composition->tracks.push_back(std::move(track));
+    const auto w = test::wire(*pkg, {});
+    EXPECT_NE(refusal(w).find("composition.tracks[0].clips[0].content.sample_mode: 2, not a member of SampleMode"),
+              std::string::npos)
+        << refusal(w);
+  }
   // A union's tag naming no member, its value present: a clip tagged 200 in place.
   {
     auto pkg = test::minimal_package();

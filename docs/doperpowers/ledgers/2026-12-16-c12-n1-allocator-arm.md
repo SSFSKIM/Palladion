@@ -142,7 +142,7 @@ Method: `perf record -e page-faults --call-graph dwarf`, production alone (`cost
    - About 35% of the faults are in the copy of the finished snapshot into the returned `std::vector<unsigned char>` (`_M_assign_aux`).
    - About 30% are in the `FlatBufferBuilder` growing its buffer under `FrameSnapshot::Pack`: Draw2D, `AddStruct<Affine2f>`, `EndTable`.
    - Both are fresh allocations of about 1 MB every frame.
-2. **The deep vertical-zoom tiling at 7,143 glyphs, 8 steps.** `evaluate_steps` takes about 38% of all of the process's faults, roughly 23,000 faults (about 90 MB) a frame.
+2. **[Corrected 2026-12-17: not a recurring site.]** The deep vertical-zoom tiling at 7,143 glyphs, 8 steps. `evaluate_steps` takes about 38% of all of the process's faults, roughly 23,000 faults (about 90 MB) a frame.
    - They come from the later steps' node copies (`scene.nodes.clear()`, `reserve`, `push_back(first.nodes[i])`, with `FrameSteps::release()` clearing the nodes).
    - #506 keeps the vectors, but each `EvaluatedNode`'s own heap members are freed and made again.
 3. **Glyph tiling at 7,143 glyphs, 1 step.** Most faults are at creation (`read_graph`, `NodePrep`, `canonical_hash`). The per-frame share (about 13% of the total, under `snapshot`) sits at the first step's node fill and the snapshot output.
@@ -153,3 +153,17 @@ Method: `perf record -e page-faults --call-graph dwarf`, production alone (`cost
 - Proof:
   - byte identity over the package set with the self-check, with the tripwire re-recorded;
   - then a 12-seed pair on palladion-cpu, camera_grid at 8 steps and the deep scene at 8 steps, with peak RSS and RSS after the frames beside the times.
+
+## Correction (2026-12-17, the follow-on row's measurement, palladion-eng1)
+
+Item 2 above was misread, and the row did not change site 2.
+
+At #506's head, production alone faults the same number of times on the deep tiling at 8 steps whatever the number of frames:
+- 1 frame and 24 frames: 856,494 faults each.
+- 240 shuffled frames: 856,579 faults.
+
+So the `evaluate_steps` faults are the first frame's one-time fill of the step scratch, not a recurring cost. The 12-frame perf run above could not tell the two apart. `EvaluatedNode` owns no heap memory (its only pointer is the shared `geometry.path`), so copy-assignment would change nothing.
+
+The residual table's deep-scene fault difference between default and notrim (1.38M against 0.84M) comes from trimming during evaluator creation, not from frames.
+
+Site 1 is real and fixed on `c12/n1-eval-scratch` (`b4a22ed41`): a `FlatBufferBuilder` leased per evaluator. On camera_grid at 8 steps, production alone goes from 233,591 to 4,141 minor faults.

@@ -90,3 +90,24 @@ def test_a_failed_second_alignment_leaves_no_projection_on_the_source():
     wire = export()
     assert export() == wire
     assert not a.submobjects and c.node.parent is None
+
+
+def test_a_plot_that_follows_a_tracker_is_refused_as_a_source_and_the_named_form_builds():
+    """A traced plot whose function reads a tracker follows it as Manim's redrawn plot does:
+    Manim redraws it from its function when the morph ends, where a result keeps the target's
+    shape. The refusal names ReplacementTransform, which builds."""
+    from palladion.mobject import RecordedBoxes
+    from palladion.plot import Axes
+
+    def scene(cls):
+        with using_measure_provider(RecordedBoxes(default=(-0.3, -0.35, 0.3, 0.35))):
+            ax, a = Axes(), P.ValueTracker(1.0)
+            g = ax.plot(lambda x: a.get_value() * x ** 2 / 4, key="g")
+            s = _scene(g, cls(g, P.Square()))
+            s.add(ax, a)
+            return s.to_wire()
+
+    with pytest.raises(NotImplementedError, match=r"Transform at .*: g, of its source <ParametricFunction key='g'>, "
+                                                  r"follows something \(its function: .*Write ReplacementTransform\(a, b\)"):
+        scene(Transform)
+    assert scene(P.ReplacementTransform)

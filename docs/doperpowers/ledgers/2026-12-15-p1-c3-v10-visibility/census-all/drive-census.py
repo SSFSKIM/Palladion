@@ -1,5 +1,5 @@
 """The whole-set census (M1 for V10, 2026-12-16): P1's drive-admit.py with three changes, nothing else changed:
-mode `census` runs admit-census.py (mode `plain`, plain.py: the bare release for the rider's errors; mode `ratio`, admit-ratio.py: the ratio rerun; mode `fp`, admit-fp.py at each scene's own fps from FPS_MAP: the redraw fingerprint run); a PICK entry may name any copy of a file, not only the first file with its bytes
+mode `census` runs admit-census.py (mode `plain`, plain.py: the bare release for the rider's errors; mode `ratio`, admit-ratio.py: the ratio rerun; mode `morph`, admit-morph.py: V5 morph branch mirror; mode `fp`, admit-fp.py at each scene's own fps from FPS_MAP: the redraw fingerprint run); a PICK entry may name any copy of a file, not only the first file with its bytes
 (the census runs each distinct scene's latest copy, and a copy's data files are its own video's); and the record is
 resumable after a preemption (each unit's lines are written in one write and fsynced, and a partial last line is cut
 on restart, so that unit reruns).
@@ -169,11 +169,13 @@ def run(u):
                   else [str(HERE / "admit-ratio.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "ratio"
                   else [str(HERE / "admit-fp.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "fp"
                   else [str(HERE / "admit-unita.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "unita"
+                  else [str(HERE / "admit-morph.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "morph"
+                  else [str(HERE / f"admit-{MODE}.py"), str(work), str(media), rel, str(res), "full", *only] if MODE in ("stale", "stale2", "sa", "a5", "nc", "cp", "m1b", "m1bx", "rfps", "m1bf", "m1bxf", "cpf", "rr")
                   else [str(HERE / "plain.py"), str(work), str(media), rel, str(res), *only] if MODE == "plain"
                   else [str(HERE / "playlist.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "playlist"
                   else [str(HERE / "instrument.py"), str(work), str(media), rel, str(res), MODE, *only])]
         BM = float(os.environ.get("BUDGET_MULT", "1"))  # the reads modes' budget scale (the diagnostic's write log is slower)
-        budget = ({"processor": 5400.0 * BM, "deadline": time.monotonic() + 9000 * BM} if MODE in ("reads", "reads3", "reads4", "reads5", "redraw", "held", "held3", "held4", "admit", "census", "plain", "ratio", "fp", "unita")
+        budget = ({"processor": 5400.0 * BM, "deadline": time.monotonic() + 9000 * BM} if MODE in ("reads", "reads3", "reads4", "reads5", "redraw", "held", "held3", "held4", "admit", "census", "plain", "ratio", "fp", "unita", "morph", "stale", "stale2", "sa", "a5", "nc", "cp", "m1b", "m1bx", "rfps", "m1bf", "m1bxf", "cpf", "rr")
                   else {"processor": 900.0, "deadline": time.monotonic() + 2700} if MODE == "playlist" and os.environ.get("DT0") == "1"
                   else {"processor": 300.0, "deadline": time.monotonic() + 900} if MODE in ("census", "lists", "waits", "leaves", "removes", "playlist")
                   else {"processor": 1800.0, "deadline": time.monotonic() + 3600})
