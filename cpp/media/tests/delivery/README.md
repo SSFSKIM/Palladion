@@ -17,6 +17,9 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
+* **First export of sparse math.** [A constant background without an old movie](../../../../docs/doperpowers/ledgers/2026-12-20-blank-first.md)
+  compares compact input into a reusable BGRA frame with encoding
+  one representative blank history. Neither is a rawvideo pipe flag.
 * **W-3d local revision.** [Complete-file comparison](../../../../docs/doperpowers/ledgers/2026-12-20-orbit-comparison.md)
   selects full old cut decode over the [tested synthetic inverse](../../../../docs/doperpowers/ledgers/2026-12-20-orbit-exterior.md)
   for a single correction. The [120-picture comparison](../../../../docs/doperpowers/ledgers/2026-12-20-orbit-comparison.md#file-only-discriminator)

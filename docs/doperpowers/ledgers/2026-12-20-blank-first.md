@@ -1,0 +1,190 @@
+# Blank at the first export: supply a colour, not an old movie
+
+**First compare a resident BGRA canvas with a sparse encoder fed by
+one background history.** Both can receive the same compact stream.
+The former is a strong control even if no FFV1 relocation works.
+The latter can avoid encoding repeated blank regions, but cannot
+omit slices from the file. Neither optimization is a switch on a
+dense rawvideo pipe. Private source/archived arithmetic, not a run.
+
+## Pin the output, not the word “empty”
+
+`33dec334b:cpp/render/regions/tests/grid_test.cpp:49–88,115–119,149–181`:
+15 outputs, each eight consecutive W-math archive positions from
+`5197ba019:spikes/s1/data/W-math.pdl`, 1920×1080. Use 60/1 for the
+diagnostic file, not as a claim about authored time. No 3D. Constant
+linear background (2⁻¹⁰, 1/8, 1/4). Eight zero records form one run;
+the sums and division by eight are exact here. The sRGB branches
+and nearest-code rule give **RGBA (3,99,137,255)**, so write **BGRA
+(137,99,3,255)** to the codec. Check against `finish({},0,bg)` in
+the actual consumer. The capture's original background, transparent
+black, and the FFV1 calibration's all-zero bytes are all wrong seeds.
+
+Use presence of **any** command across all eight matching prepared
+positions. Include held ink. An absent command under this producer
+proves zero, not vice versa. Do not infer absence from a missing strip
+on a product hit, equality to opening, endpoint agreement, a zero
+alpha test or an unused cache slot. Treat an unknown source as full
+or refuse; keep exact timing, half-word equality, ordered composition
+and opening IDs independent. A varying backdrop, dither, filter or
+other downstream dependence requires proof for the **finished**
+packed bytes, not just a zero overlay. No reuse across changed
+settings, renderer, or an unapproved numerical path.
+
+## Move less, even with a dense encoder
+
+Use 30 × 135 bits for the union of occupied **64×8** pairs, including
+both halves. Send only marked blocks, scan order, 2,048 B each.
+The narrower 8×8 span test sends 256 B per mark. Marked payload
+includes all its pixels, even ones resolving to the background.
+A directory and binding to the ordered source/plan travel separately.
+
+`1e7157b9c:perf/c11/pq_incremental/mixed.{cpp,tsv}`, first 15 rows,
+columns 6/7, backed by the CPU strip archive, **not observed terminal
+transfers**. Wide marks all eight 8×8 blocks per pair. Span uses
+the union of actual command X ranges. For the 450 grid either marks
+exactly the same 64×72 slices: no nonempty header without a span
+and neither block straddles a slice boundary. This does not hold
+for an arbitrary grid.
+
+| Output positions | Wide payload B | Span payload B |
+|---|---:|---:|
+| 0–5 | 4,646,912 | 1,714,688 |
+| 6–11 | 4,651,008 | 1,718,784 |
+| 12–14 | 2,621,440 | 984,064 |
+| All | 11,919,360 | 4,417,536 |
+
+Totals = 46,560 and 17,256 marked 8×8 equivalents × 256 vs
+124,416,000 dense B. Row-aligned wide masks take 135 u32 per output
+(8,100 B total); tight span masks 4,050 B each (60,750 B total).
+Charge building/reading masks, gathering, holds and completion. A
+6-frame sparse buffer for discovering the cut union can use at most
+4,651,008 payload B here under wide, not 49,766,400; don't retain
+the eight dense Y5 planes to do so. If all upstream masks are known
+early, process in order without buffering these six pictures.
+
+Strong non-relocating control: open a full-size libavcodec context.
+Initialize **one writable** BGRA frame once. At t write current
+marked blocks directly in BGRA, and restore background in previous
+support minus current. Nothing else is dirty by induction. Use the
+actual previous contents of **this allocation**, not the last
+submitted frame if the slot rotates. Never write while referenced;
+check writability after draining, charge any copy, new allocation,
+init, alternative slot tracking or stall. With one reusable slot:
+
+    logical writes = 8,294,400 + Σ |S_t| + Σ |S_(t−1) minus S_t|
+
+In bytes. Ignoring overlap gives an upper estimate of **31,223,808**
+wide or **16,792,320** span, including initial fill (last outputs
+909,312 / 337,152 B). Still submit and encode all 124,416,000 active
+bytes. No full RGBA intermediate, full pipe, prior movie or special
+FFV1 profile required. Sending blank rows via scatter/gather to the
+unchanged rawvideo CLI would still send every byte. If the full frame
+already exists, also retain a direct dense handoff without any masks.
+
+## Encode less: a virtual background donor for the first cut
+
+The existing `72145307a:cpp/media/tests/sparse/lag.c:274–307` **requires**
+a dense first cut. Do not lie about a lag or remove its provenance
+check. Instead give `packet_bank.c:272–400` six in-memory template
+packets for a different, explicit profile: 30×15 equal slices, BGRA
+FFV1 v3 Rice, CRC, GOP 6. No prior render, seed file or stored pixel
+cache. Four distinct things have to be supplied:
+
+1. **Full track.** Open the actual full encoder for matching global
+   parameters and fallback (charge open/state). Preserve rate, colour
+   fields, sample aspect and CodecPrivate. Do not mux small-track
+   parameters. Keep the pinned build and thread settings.
+2. **Destination prefixes.** The [profile receipt](2026-12-17-ffv1-profiles.txt)
+   stores lengths and a hash, **not the bytes**. On a genuinely cold
+   process with no profile asset, get a key and non-key full-grid
+   packet from two constant **actual background** frames; split and
+   validate all trailers. Keep them as immediate controls for the
+   first two assembled template packets, with exact byte comparison.
+   Use the BGRA 450 lengths, require SHA-256 of the concatenated
+   ordinal prefixes (all key, then all non-key) to match
+   `6e9b509f79a745fd03ecac0b3c488750ae2594cec73f9cbd00c9fc3fc9cd8f30`.
+   Flush and close this calibration context; don't start a movie at
+   its phase 2. This costs 16,588,800 input B, not six full encodes.
+   A version-bound table generated once could retain ≤3,600 prefix
+   bytes plus lengths, domain and validation, not six background
+   pictures. Charge generation separately; it is not in this checkout.
+3. **Residuals.** Encode one real 64×72 constant tile six times
+   consecutively with the matching one-slice configuration. Pay
+   110,592 input B. Check key bits, two-byte source prefix, length,
+   status and CRC. For each phase and destination replace just the
+   prefix, retain that phase's residual, regenerate 24-bit length,
+   zero status and CRC. Validate all 2,700 fragments. Cache the six
+   complete immutable packets, **not** six copies of the first
+   packet. Use phases 0…5 again only after reset; last cut takes
+   0…2. Even an entirely empty picture needs a valid full packet.
+4. **Live histories.** For each cut OR the 450-bit masks including all
+   exposure inputs. An active ordinal at even one position belongs
+   to the full cut **from its key**. Fill unmarked blocks locally
+   with the exact background, including active ordinals before first
+   ink and after last ink. Do not use the transparent-black padding
+   helper for a real position. Group sorted IDs in 16/4/1 histories,
+   same order through the cut, send 18 complete 64×4 cells per active
+   slice per phase to the bank. Join against the **unchanged** template
+   at that phase, never against the previous joined picture. Finish
+   the short cut without extra frames. Use separate admission and
+   memory budgets: the earlier 79-wide occupancy was a test case;
+   the bounded constructor accepts only 225, not 450.
+
+Keep compact transport outside the bank, not a second full strip
+download. At 450, for unpadded bank widths a,b,c, let
+K = 6a + 6b + 3c and g(x) = floor(x/16) + floor((x mod 16)/4) + x mod 4.
+One pass needs 18,432K input B and 6g(a)+6g(b)+3g(c) group calls,
+plus calibration and representative. With two full calibrations,
+break even on **codec input only** at K = 5,844 of 6,750. With an
+already calibrated table the threshold is 6,744. Both still pay
+for 6,750 published slices, packet copies, CRC work, codec context
+memory, mux and all verification. High occupancy can lose well before
+that break-even. Fall back dense before a cut on profile, capacity
+or proof refusal; discard a failed partially advanced attempt.
+
+Don't infer K from total ink. The widest single exposures in the
+three cuts occupy 398, 400, 444 wide pairs. Each history contains
+nine pairs, so a,b,c ≥ 45,45,50 (K ≥ 690); aggregated counts don't
+supply the union. A 64×4 header at (column x, strip row y) maps to
+`30*(y/18)+x` using integer division. Keep a bit even if the position
+will later use a held lookup. A single missing stroke in phase 5 is
+enough to invalidate the entire clean-history assumption.
+
+## Evidence and rejection
+
+* `031a4e7c0:cpp/media/tests/delivery/profiles.py:112–146` actually
+  relocated one **all-zero** history to all 450 ordinals × six phases
+  against full slices, plus separate moving controls. The zero seed
+  was 149,066 B including container, not a size estimate for this
+  colour. [Grouped controls](2026-12-17-ffv1-grid.md) and the
+  [60 Hz clock](2026-12-17-ffv1-rates.md) are separate evidence.
+  The earlier [dictionary rejection](2026-12-17-ffv1-lag.md) was a
+  moving physics excerpt requiring equality discovery; not this
+  cheap positive blank certificate. None tested a nonblack virtual
+  donor against these packed pictures.
+* Keep the actual pinned CLI `-threads 1 -level 3 -pix_fmt bgra`
+  without silently adding `-g`, `-slices`, `-coder`, or `-slicecrc`.
+  The [1080p default observation](2026-12-17-ffv1-grid.md) of 20
+  slices / GOP 12 came from **libavcodec**, not this CLI. Even if
+  repeated, a ≈12-frame dependency, unknown coordinate boundaries,
+  prefixes, coder and flags do not license the 450/G6 template.
+  Inspect actual packets and CodecPrivate. A successful dense
+  CLI comparison with forced grid/GOP (`8ef988915:cpp/media/tests/sparse/flight.cpp:237–244`)
+  is also not the default. If unchanged stock packet identity is
+  required, reject the proposed sparse profile unless proven identical.
+  If independent lossless delivery is sufficient, compare the same
+  final pixels, duration, tags, access, **file bytes and complete
+  time** across profiles, with no default change.
+* Separately require exact full-sized fresh **same-profile** payloads
+  for the proposed arm, input RGBA including alpha, continuous and
+  independent reset decodes, profile, clock and complete closed read.
+  Absolute 60 Hz keys at 0,100,200 ms, last PTS 233, end 250. Hashing
+  reconstructed row spans and repeated background still hashes
+  124,416,000 B; two full verifications alone decode 248,832,000 B.
+  Do not count the dense fresh oracle as free evidence on the live
+  path or the diagnostic's extra encodes as a measured saving.
+  Challenge the held coloured prefix, late blink, disappearance, blank
+  tail, stale mask, swapped coordinates with valid CRC and changed
+  background. Verify the exact ordered output against the independent
+  full fold; a perfectly checked encoding can preserve a wrong fold.
