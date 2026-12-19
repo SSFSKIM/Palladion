@@ -90,9 +90,12 @@ Choose by which handle should refer to the drawing after the morph.
 - `Transform(a, b)` morphs what `a` shows into `b`'s shape and keeps `a` as its handle: a
   later play of `a` (a move, a fade, an `Indicate`, another `Transform`) acts on that
   drawing. `b` is never shown by it, and stays an object of its own that nothing done to
-  `a` edits. Use it for a display that persists, such as a matrix entry.
-- `ReplacementTransform(a, b)` puts `b` in `a`'s place: later lines name `b`, and a play of
-  `a` after it moves nothing visible.
+  `a` edits. Use it for a display that persists, such as a matrix entry. A box attachment
+  made before the morph (`label.always.next_to(a, UP)` or `a.live.get_center()`) follows
+  the drawing through the morph and afterwards. A raw `a.node.read_box(...)` instead
+  reads the original node.
+- `ReplacementTransform(a, b)` puts `b` in `a`'s place: later lines name `b`. A
+  reference to `a` does not become a reference to `b`.
 
 Keep the target fixed during a persistent transform. For a glyph inside a typeset
 owner, transform the entire equation or use a replacement for the selected part.

@@ -104,3 +104,21 @@ def test_alignment_glyphs_do_not_become_permanent_members(start, target, rate, r
             and n["kind"]["type"] == "Path2D"] == ["next.morph"]
     assert ev.visible("next.morph", 15)
     np.testing.assert_allclose(ev.prop("next.morph", "opacity", 15), [1.], atol=1e-7)
+
+
+def test_path_alignment_is_not_a_permanent_extra_member(release, pld_ir, tmp_path):
+    group = P.VGroup(P.Square().shift(P.LEFT), P.Square().shift(P.RIGHT))
+    marker = P.Dot(key="marker").move_to(group.live.get_center())
+    s = P.Scene(fps=10)
+    s.add(group, marker)
+    s.timeline = P.Sequential(
+        P.Transform(group, P.VGroup(P.Square()), key="first"),
+        P.Transform(group, P.VGroup(P.Square().shift(P.UP)), lag_ratio=1., rate_func=linear, key="next"),
+        P.Wait(.1))
+    ev = _run(s, tmp_path, pld_ir)
+    assert [n["key"] for n in ev.nodes if n.get("key", "").startswith("next.morph")
+            and n["kind"]["type"] == "Path2D"] == ["next.morph"]
+    for f in range(10, 21):
+        pts = ev.points("marker", f)
+        assert (pts[:, 1].min() + pts[:, 1].max()) / 2 == pytest.approx((f - 10) / 10, abs=1e-6)
+    assert ev.visible("next.morph", 15)

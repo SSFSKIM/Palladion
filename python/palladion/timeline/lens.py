@@ -258,6 +258,23 @@ class Lens:
                 self._permits.add((id(item), id(version.result.node)))
         return Stands(tree, tuple(members), tuple(tree.family_nodes()), tuple(via.values()))
 
+    def leaving(self, item, handle):
+        """Remove the whole physical drawing, not just its surviving members.
+
+        A faded alignment path does not participate in later actions, but
+        it was introduced with the morph. It must not be left on stage
+        when the drawing goes away.
+        """
+        stands = self.at(item, handle)
+        nodes = dict.fromkeys(stands.nodes)
+        for member in stands.members:
+            version = self._version(item, self._origin(member.handle))
+            if version is not None and version.realigned:
+                for record in version.drawings:
+                    if not record.contributes(record.final_progress):
+                        nodes[record.node] = None
+        return tuple(nodes)
+
     def view(self, item, handle, *, kind="start"):
         return self.at(item, handle, kind=kind).tree
 

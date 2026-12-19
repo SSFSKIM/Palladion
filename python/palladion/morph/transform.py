@@ -126,7 +126,10 @@ class Transform(Morphing):
         # end may be padding, and the rate may return to the source.
         records = []
         for i, pair in enumerate(self._ready()):
-            source, target = pair.source.faded, pair.target.faded
+            source = pair.source.faded
+            # Path padding fades by paint on an outline copy; glyph padding
+            # fades by opacity on the pair. Both are transient.
+            target = pair.target.faded or isinstance(pair.target.handle, _FadedCopy)
             final = self._progress(1., i, len(self._nodes)) if source or target else 1.
             records.append(ResultRecord(self, i, pair.node, Result(self, i, pair.node),
                                         faded_source=source, faded_target=target, final_progress=final))
