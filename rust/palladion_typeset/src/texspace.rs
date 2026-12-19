@@ -264,8 +264,11 @@ fn boxed_group(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool 
             K::ItemCmd => match arg_shape(&cmd_name(n).unwrap_or_default()) {
                 // a style or colour declaration and the list it holds (`{\displaystyle =b}`):
                 // a list that is not a lone atom
-                Some(ArgShape::Right { pattern: ArgPattern::Greedy } | ArgShape::InfixGreedy) => return true,
+                // (unless what it holds is a lone large operator, which a box would set at
+                // its text size: [`lone_large_operator`])
+                Some(ArgShape::Right { pattern: ArgPattern::Greedy } | ArgShape::InfixGreedy) => return !lone_large_operator(g, sym_char),
                 // a postfix command (`\limits`) keeps the class of the atom before it
+                Some(ArgShape::Left1) if lone_large_operator(g, sym_char) => return false,
                 Some(ArgShape::Left1) => {
                     let Some(a) = n.children().find(|x| x.kind() == K::ClauseArgument) else { break };
                     inner = atoms_of(&a);
