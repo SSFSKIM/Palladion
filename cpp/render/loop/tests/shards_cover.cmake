@@ -1,7 +1,8 @@
 # The model shards' cover check (CMakeLists.txt), run by `cmake -P`: reads the shards as ctest registered them
 # (`ctest -N --show-only=json-v1` in BUILD) and fails unless each family is <prefix>0 to <prefix>N-1, each running BIN
-# with --gtest_filter=* and GTEST_TOTAL_SHARDS=N, GTEST_SHARD_INDEX=its index, and N is no more than the binary's tests
-# (its list, written as JSON into DIR). gtest's sharding then runs every test in exactly one shard of a family. The
+# with --gtest_filter=* and GTEST_TOTAL_SHARDS=N, GTEST_SHARD_INDEX=its index, none of them disabled, and N is no more
+# than the binary's tests (its list, written as JSON into DIR). gtest's sharding then runs every test in exactly one
+# shard of a family. The
 # families: pld_loop_model_test_shard_ (the coverage run under the sanitizers, PLD_LOOP_MODEL_COVERAGE=1 set iff
 # COVERAGE is OFF), and with COVERAGE ON, release's second family pld_loop_model_coverage_shard_ (that switch set on
 # each, as many shards as the first). Before judging the registration it judges two copies of the coverage family
@@ -70,6 +71,13 @@ function(_judge entries prefix cov err count)
     math(EXPR plast "${np} - 1")
     foreach(p RANGE ${plast})
       string(JSON pname GET "${e}" properties ${p} name)
+      if(pname STREQUAL "DISABLED")  # a disabled shard's tests would never run
+        string(JSON disabled GET "${e}" properties ${p} value)
+        if(disabled)
+          set(${err} "${name} is disabled: its tests would never run" PARENT_SCOPE)
+          return()
+        endif()
+      endif()
       if(NOT pname STREQUAL "ENVIRONMENT")
         continue()
       endif()
