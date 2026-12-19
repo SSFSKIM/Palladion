@@ -116,7 +116,7 @@ charge the mask as a declared read. Do not omit absent steps from
 exposure time or deduplicate repeated positions. Opening IDs still
 come from opening, regardless of colour reuse.
 
-At A active pixels among P, each arm reads 16(P+7A) logical overlay
+With only a held/exact-change proof and A active pixels among P, each arm reads 16(P+7A) logical overlay
 bytes. Seven run stores and seven reads add 14 × stride × A. On
 the **archive** A averages 313,344. Per group this gives 349,028,352 B
 at 64 bytes, 208,650,240 B at 32, or **68,272,128 B** with direct
@@ -139,6 +139,70 @@ The 32-byte alternative stores raw, closed RGB and run length; the
 fixed background comes from half precision, so at ≤8 equal additions
 the original sum is representable in float. Preserve the division and
 close order, not just the real-number mean.
+
+## Blank is stronger than held
+
+For the co-resident no-view gather there are **three**, not two,
+useful cases. Per 8×8 tile, let S mean some step may contain ink
+and V mean some step may differ from opening.
+
+| Condition | Overlay colour reads per pixel | What enters the ordered fold |
+|---|---:|---|
+| Outside S | 0 | Eight all-zero records |
+| Inside S, outside V | 1 | The same four words eight times |
+| Inside S and V | ≤8 | Each logical record in order |
+
+In particular, *held does not imply blank*. Before strips, a safe S
+is the union of V and the complete opening footprint: outside V every
+record equals opening. A common stroke with no footprint proof can
+force S full without poisoning V. With only the package envelope
+above, no equality proof and all eight records present, ≤3,648 ×
+8,192 = **29,884,416 B** suffice versus ≤59,326,464 B from using
+that same envelope for V alone. These are upper bounds on logical
+overlay reads, not predictions of a ratio.
+
+After strips, a tile with no command intersecting any of its pixels
+has initial colour zero (also in the fixed fragment path) and all four
+transmittances one. Thus [Tier 0](../../../shaders/tier0/tier0_resolve_common.slang#L227)
+stores four positive-zero words. A nonempty header is sufficient to
+mark its entire 64×4 extent; reading command X spans instead marks
+only the intersected groups. Include both four-row halves. Never
+use an alpha threshold. Zero substitutes for **input**: it is not
+a black output, a missing time interval, or permission to drop picks.
+
+On the 15 archive groups at `1e7157b9c:perf/c11/pq_incremental/mixed.tsv`,
+columns 6 and 7 sum to 46,560 and 17,256. With no V test,
+8,192 × sum(S) / 15 gives **25,427,968 B** mean for header union
+and **9,424,077 B** for span union. Both beat the held-only large
+outline projection in each group. This reprices existing observations;
+it is not a run of a zero-skipping consumer. The counter counts one
+count word per header and one first word per visited command:
+259,200 B and 300,272 B mean respectively, *excluding* locating
+nonempty lists, cache lines, packing, mask upload and device lookups.
+Even granting the CPU ordered test's 6,029 rejections as V, the
+additional payload saving over span union is at most 5.37 MB on
+average, against about 5.05 MB of host word reads for that test
+(column 22). These are different resources; try spans first.
+
+The integration point is a fixed-size, declared Stream mask in the
+[composite upload](../../../cpp/render/regions/src/composite.cpp#L240),
+not sizing after admission. At 1080p two bit planes take 8,100 B
+before alignment. Use only successfully prepared, matching sections
+of the actual producer (`822ddea49:cpp/render/overlay2d/src/frame_data.cpp`,
+`FrameData::find`, not `build`). Missing on a cache hit means unknown;
+assume ink or use the pre-strip proof. A failed production still fails.
+No shared mutable scratch or late rewrite on a continued unit. Even
+if every step is unknown, initialized masks must select safe dense
+reads. A declared absent step always supplies zero. The optional
+per-step mask can substitute zero at individual steps, but the union's
+early-outs in `mixed.cpp` do **not** prove its scan cost.
+
+The present exterior check only tests equality against opening. A
+zero-skip comparison also needs every skipped word compared to zero,
+a held coloured prefix outside V over a nonblack background, a blank
+middle between two equal nonblank steps, and a missing-section hit.
+A deliberately stale empty mask must change the result. Keep a tiny
+positive-alpha opening pick even if all rounded colour words vanish.
 
 ## The archive's remaining gap: where a contour actually fills
 
