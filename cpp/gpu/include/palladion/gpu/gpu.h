@@ -837,9 +837,10 @@ struct SurfaceAnswer {
 // or made for a retry that left them unclaimed) ends the record as it leaves, so the frame's next request is one too.
 // An admission or a creation has no object until it succeeds, so its caller carries it: a device refusal after a gated
 // entry hands back a Lineage (Refusal::lineage), and the retry presents it (Reservation::retryOf; the trailing
-// `retryOf` of Device::allocate, allocateTexture, stage, product and Product::resize). One whose device, root or shape
-// does not match the call, or none, is an arrival; the layer keeps no record of either, so independent equal requests
-// stay independent.
+// `retryOf` of Device::allocate, allocateTexture, stage, product and Product::resize). A refusal before the call
+// attempts anything (held back at the gate, a room wait) hands back the lineage it presented; an attempt a lowered
+// limit undid hands back none, so its retry is an arrival. One whose device, root or shape does not match the call, or
+// none, is an arrival; the layer keeps no record of either, so independent equal requests stay independent.
 // Memory the device gets back from outside the layer (another process's, the driver's own) is none of these: such a
 // wait retries on them or at its owner's pace, never on that lift alone (a signal for it is L2's follow-up). This
 // owner-paced external recovery is kept as it was: a retry held back at the gate is answered by its last entry's

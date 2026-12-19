@@ -7125,6 +7125,89 @@ TEST(Room, ARetryPresentingItsLineageIsHeldBackAndAnArrivalMakes) {
     EXPECT_EQ(arrival->state(), RangeState::Allocated) << "the same call without its value was not an arrival";
 }
 
+// An attempt a lowered limit undid hands back no lineage (D11, P1's text: the entry is cleared as it leaves), so the
+// retry that presents what it was handed is an arrival. H holds 1 MiB of the 4 MiB frame root. The device refuses R
+// (1 MiB scratch + 1 MiB stream) under no pressure, then at a gated entry: lineage L. With the device's memory back
+// (no event), a gated range is served and publishes: the device is Normal, nothing the gate reads moved. M, an
+// admission of 1 MiB, is held before its make; R presenting L attempts (Normal: nothing holds it back) and is held
+// with its scratch chunk made. The limit is cut to 3 MiB, below what the pool holds: R's attempt is undone, a Bound
+// wait that hands back nothing. M's make is then refused by the device (no credit, no return: the device gated
+// again), and the reclaim step frees R's speculative chunk (no return). With the device's memory back again, the
+// retry presenting what the cut handed back is an arrival and is served; had the cut handed back L, L would be held
+// (nothing the gate reads moved since its entry): the standing refusal, for room the device would give.
+TEST(Room, AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB, o.budgets.resident = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    Budget& rb = f.d().residentBudget();
+    auto& core = detail::coreOf(f.d());
+    auto H = f.admit(0, 0, 1 * MiB);  // holds pool room, and keeps E6 false
+    ASSERT_TRUE(H);
+    Reservation r = parts(1 * MiB, 1 * MiB, 0);
+    f.t->capMemory(f.t->liveBytes());
+    Admission a = f.d().admit(fb, r);  // under no pressure: it gates the device
+    ASSERT_TRUE(a.refused.waits()) << a.what;
+    a = f.d().admit(fb, r);  // gated: a gated entry the device refuses
+    ASSERT_TRUE(a.refused.waits()) << a.what;
+    ASSERT_TRUE(a.refused.lineage());
+    r.retryOf = a.refused.lineage();  // L
+    f.t->capMemory(~uint64_t(0));
+    auto served = f.d().allocate(rb, 4 * KiB, "served");  // a gated arrival the device serves: back to Normal
+    ASSERT_EQ(served->state(), RangeState::Allocated) << served->refusal();
+    ASSERT_FALSE(detail::pressureView(f.d()).gated);
+    core.armPark(detail::Core::ParkPoint::Growth);  // M, held before its make
+    Admission m;
+    std::thread tm([&] { m = f.d().admit(fb, parts(1 * MiB, 0, 0)); });
+    const bool mParked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+    core.armPark(detail::Core::ParkPoint::Claimed);  // R, held with its scratch chunk made
+    Admission cut;
+    std::thread tr([&] { cut = f.d().admit(fb, r); });
+    const bool rParked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
+    if (mParked && rParked) fb.setLimit(3 * MiB);  // below what the pool holds (H, M's and R's reservations)
+    core.releasePark(detail::Core::ParkPoint::Claimed);
+    tr.join();
+    f.t->capMemory(f.t->liveBytes());  // M's make refused: the device gated again
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    tm.join();
+    ASSERT_TRUE(mParked && rParked) << "M or R made nothing outside the lock";
+    ASSERT_FALSE(cut.frame);
+    ASSERT_TRUE(cut.refused.waits()) << cut.what;
+    ASSERT_EQ(cut.refused.obstacle(), RoomObstacle::Bound) << cut.what;
+    EXPECT_FALSE(cut.refused.lineage()) << "the attempt the cut undid handed back the lineage it presented";
+    ASSERT_FALSE(m.frame);
+    ASSERT_TRUE(detail::pressureView(f.d()).gated);
+    f.d().reclaim();  // R's made scratch chunk, speculative, freed: no return (E2)
+    f.t->capMemory(~uint64_t(0));  // the device would take R now: no event the gate reads
+    r.retryOf = cut.refused.lineage();
+    a = f.d().admit(fb, r);
+    EXPECT_TRUE(a.frame) << "the retry after the cut was held back as its old lineage's: " << a.what;
+    if (a.frame) a.frame->release();
+    H->release();
+}
+
+// A retry held back at the gate keeps its lineage (D11's other arm): the standing refusal hands back the lineage the
+// retry presented, and presenting what it handed back is held back again, with nothing made.
+TEST(Room, ARetryHeldBackAtTheGateKeepsItsLineage) {
+    Fixture f;
+    Budget& rb = f.d().residentBudget();
+    auto holder = f.d().allocate(rb, 8 * KiB, "holder");  // persistent: E6 stays false
+    ASSERT_EQ(holder->state(), RangeState::Allocated);
+    f.t->capMemory(f.t->liveBytes());
+    auto first = f.d().allocate(rb, 4 * KiB, "r");  // under no pressure: it gates the device
+    ASSERT_TRUE(first->refused().waits());
+    auto gated = f.d().allocate(rb, 4 * KiB, "r");  // a gated entry the device refuses
+    ASSERT_TRUE(gated->refused().lineage()) << gated->refusal();
+    f.t->capMemory(~uint64_t(0));  // memory from outside the layer: no event
+    const uint64_t made = f.t->allocationsMade();
+    auto held = f.d().allocate(rb, 4 * KiB, "r", gated->refused().lineage());
+    ASSERT_EQ(held->state(), RangeState::Refused) << "the retry presenting its lineage was not held back";
+    EXPECT_TRUE(held->refused().lineage()) << "the standing refusal did not hand back the lineage presented";
+    auto again = f.d().allocate(rb, 4 * KiB, "r", held->refused().lineage());
+    EXPECT_EQ(again->state(), RangeState::Refused) << "presenting the handed-back lineage was an arrival";
+    EXPECT_EQ(f.t->allocationsMade(), made) << "a held-back retry made memory";
+}
+
 // A caller that never presents its value beside one that does: X arrives fresh each time (a gated entry, refused, a
 // Wait by its own acts); Y presents its value and is held back. A real return (the holder's release, acknowledged:
 // E2) lets Y enter, and Y is served.

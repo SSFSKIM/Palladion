@@ -1720,9 +1720,11 @@ public:
     // ticket the maker's samples at its commit and its cohort; a Gate ticket the return generation now; a Frame ticket
     // the frame's generation now.
     // An admission's or a creation's call, on its thread (gpu.h, Lineage): the lineage its retry presented, its root and
-    // its shape. A presented value that matches is handed back by a refusal that made no gated entry; a refusal after a
-    // gated entry hands back a new one (deviceWait), carrying the marks the gate's decision read then (kGateReads: E2,
-    // the device's non-speculative return generation; E3, the root's credits).
+    // its shape. A presented value that matches is handed back by a refusal made before the call attempted anything
+    // (held back at the gate: the standing refusal; a room or gate wait); an attempt a lowered limit undid hands back
+    // none (its entry is cleared as it leaves: the retry is an arrival); a refusal after a gated entry hands back a new
+    // one (deviceWait), carrying the marks the gate's decision read then (kGateReads: E2, the device's
+    // non-speculative return generation; E3, the root's credits).
     struct LineageScope {
         LineageCall prev;
         LineageScope(const Lineage& l, uint64_t shape) : prev(tlLineage) { tlLineage = {true, l, nullptr, shape}; }
@@ -5565,7 +5567,9 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
             }
             out.what = "the frame pool's limit (" + std::to_string(root->limit()) +
                        " bytes) was lowered below what it holds before the admission's chunks were made";
-            out.refused = roomWait(needplan::Obstacle::Bound, b, c.total, c.marks);
+            // An attempt the cut undid: its entry is cleared as it leaves, so no lineage is handed back (the presented
+            // one included): the retry is an arrival.
+            out.refused = TA::wait(TA::ticket(needplan::roomToken(needplan::Obstacle::Bound, c.marks), id_, b, 0, c.total));
             return;
         }
         out.refused = deviceAnswer(c.entry, c.at, b, c.total, entries, nullptr);
