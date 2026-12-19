@@ -31,10 +31,15 @@ A same-key pair that renders differently aborts the probe.
 
 ## Full library: where can a changed key hide the same overlay?
 
+The adjacent-picture rows below, the partial arm64 subset and the
+edit footprints all predate the [Noto Serif recording](screen30/noto/README.md).
+The counts and pixel comparisons stay with those builds. In particular
+do not join their producer writes to a new key stream by position.
+
 [Linux x86-64 rows](picture-pairs-linux.jsonl) from `af966fac2`, one
 original timeline per shot. The two narrated examples use the locked
 fixtures from `ci/blobs/k9.json`. All 31,668 positions accounted for;
-3,468 had Tier 1 draws or cards. This is a census of the current
+3,468 had Tier 1 draws or cards. This is a census of that build's
 library, **not** a random sample of productions. An identical overlay
 is a possible opportunity, not a proof of reusable output or saved time.
 

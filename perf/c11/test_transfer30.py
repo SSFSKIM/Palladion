@@ -10,11 +10,13 @@ from perf.c11.test_evidence import sha, trial
 from perf.c11.test_ready import video
 
 
-def observed():
-    plan, rows = trial(**revision.spec("palladion-l4", "recap", "master-1080p", verified=True))
+def observed(*, noto=False):
+    root = Path(study.__file__).with_name("screen30")
+    inputs = json.loads((root/("noto" if noto else ".")/"inputs.json").read_bytes())
+    shot = next(shot for shot in inputs["shots"] if shot["name"] == "recap")
+    plan, rows = trial(**revision._shot_spec("palladion-l4", shot, "master-1080p", verified=True))
     del plan["spec"]["repetitions"]
-    inputs = json.loads(Path(study.__file__).with_name("screen30").joinpath("inputs.json").read_bytes())
-    cpu = next(shot["cpu"] for shot in inputs["shots"] if shot["name"] == "recap")
+    cpu = shot["cpu"]
     packages = [cpu[k]["package_hash"] for k in ("first", "edit")]
     for r in rows:
         cache = r["arm"] == "write-cache"
@@ -73,12 +75,36 @@ def test_consistent_rebuild_is_not_the_forecast_package():
         study.score(plan, rows)
 
 def test_replay_uses_frozen_source_not_the_checkout_but_still_rejects_a_new_plan(monkeypatch):
-    plan, rows = observed()
+    plan, rows = observed(noto=True)
+    revision._check_plan(plan)
     entry = revision.suite.SHOTS["recap"]
     monkeypatch.setitem(revision.suite.SHOTS, "recap", (*entry[:-1], "changed on main"))
     with pytest.raises(ValueError, match="source changed"):
         revision._check_plan(plan)
-    assert study.score(plan, rows)["workload"] == "recap"
-    changed, other = observed()
+    assert study.score(plan, rows, noto=True)["workload"] == "recap"
+    changed, _ = trial(**revision.spec("palladion-l4", "recap", "master-1080p", verified=True))
+    del changed["spec"]["repetitions"]
     with pytest.raises(ValueError, match="forecast"):
-        study.score(changed, other)
+        study.score(changed, rows, noto=True)
+
+
+def test_same_timeline_cannot_cross_font_campaigns():
+    assert set(study.panel(noto=True)) == {"physics", "recap"}
+    old, original = observed()
+    new, current = observed(noto=True)
+    for plan, rows, noto in [(old, original, False), (new, current, True)]:
+        with pytest.raises(ValueError, match="forecast"):
+            study.score(plan, rows, noto=not noto)
+    for row in current:
+        row["files"][1]["package_hash"] = original[0]["files"][1]["package_hash"]
+    with pytest.raises(ValueError, match="package"):
+        study.score(new, current, noto=True)
+
+
+def test_repeat_predictor_carries_both_previous_file_clocks_not_a_ratio():
+    plan, rows = observed(noto=True)
+    result = study.score(plan, rows, noto=True)
+    assert result["original"]["previous"]["predicted_ns"] == pytest.approx([5.74653e9, 8.31955e9], rel=1e-5)
+    assert result["edit"]["previous"]["predicted_ns"] == pytest.approx([5.33413e9, 7.69517e9], rel=1e-5)
+    assert result["both"]["previous"]["regret_ns"] == 2e9
+    assert "previous" not in study.score(*observed())["both"]

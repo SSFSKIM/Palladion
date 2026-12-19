@@ -10,6 +10,7 @@ from . import evidence, suite
 
 require = evidence.require
 ARCHIVE = Path(__file__).with_name("part-keys.json.gz")
+PRODUCER_KEYS = Path(__file__).with_name("part-keys-ff98fed29.json.gz")
 
 
 def replay(before, after, *, cut, slots, admissions=None, savings=None):
@@ -145,25 +146,31 @@ def build(destination):
 PRODUCERS = {"c33f1adb8": "part-routes.json.gz", "f48b0849e": "part-routes-f48b0849e.json.gz"}
 
 
-def _decisions(producer="c33f1adb8"):
-    archive = json.loads(gzip.decompress(ARCHIVE.with_name(PRODUCERS[producer]).read_bytes()))
-    require(archive["key_archive_sha256"] == hashlib.sha256(gzip.decompress(ARCHIVE.read_bytes())).hexdigest()
-            and archive["shots"].keys() == _shots().keys(), "producer used another panel")
+def producer_inputs(producer):
+    """Return each recorded route with the exact key sequences it was measured on."""
+    raw = gzip.decompress(PRODUCER_KEYS.read_bytes())
+    keys = json.loads(raw)
+    path = Path(__file__).with_name(PRODUCERS[producer])
+    archive = json.loads(gzip.decompress(path.read_bytes()))
+    require(archive["key_archive_sha256"] == hashlib.sha256(raw).hexdigest()
+            and archive["shots"].keys() == keys.keys(), "producer used another panel")
     result = {}
     for name, rows in archive["shots"].items():
-        result[name] = {i: (route, cells) for i, route, cells in rows}
-        require(len(result[name]) == len(rows), "duplicate decision")
+        decisions = {i: (route, cells) for i, route, cells in rows}
+        require(len(decisions) == len(rows), "duplicate decision")
+        result[name] = keys[name]["before"], keys[name]["after"], decisions
     return result
 
 
 def study(*, height, cut, budget, conditioned=False):
     require(not conditioned or height == 1080, "producer decisions are 1080p only")
-    decisions = _decisions() if conditioned else {}
+    producer = "c33f1adb8" if conditioned else None
+    panel = producer_inputs(producer) if conditioned else {s: (a, b, None) for s, (a, b) in inputs().items()}
     w = height*16//9
     frame_bytes = w*height*3//2
     slots = budget//frame_bytes
-    shots = {s: replay(a, b, cut=cut, slots=slots, admissions=decisions.get(s))
-             for s, (a, b) in inputs().items()}
+    shots = {s: replay(a, b, cut=cut, slots=slots, admissions=decisions)
+             for s, (a, b, decisions) in panel.items()}
     totals = Counter()
     for row in shots.values():
         for key, value in row.items():
@@ -174,7 +181,7 @@ def study(*, height, cut, budget, conditioned=False):
             else:
                 totals[key] += value
     return dict(height=height, frame_bytes=frame_bytes, cut=cut, budget_per_shot=budget,
-                producer="c33f1adb8" if conditioned else None,
+                producer=producer, key_archive=(PRODUCER_KEYS if conditioned else ARCHIVE).name,
                 slots=slots, shots=shots, totals=totals)
 
 
