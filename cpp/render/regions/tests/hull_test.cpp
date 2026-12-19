@@ -156,7 +156,53 @@ TEST(Hull, AllControlsImplicitCloseOffLeftAndPaddedBottom) {
   check({0,1,1,1,4}, {{-40,3},{-3,3},{-3,13},{-40,13}}, 0);
   check({0,1,1,1}, {{-40,3},{75,3},{75,13},{-40,13}}, 32, 1 + 7*193);
   check({0,1,1,1}, {{200,62},{202,62},{202,63},{200,63}}, 1);
-  check({0,1,1,1}, {{-3000,3},{75,3},{75,13},{-3000,13}}, 50, 1 + 7*193);
+  check({0,1,1,1}, {{-5000,3},{75,3},{75,13},{-5000,13}}, 50, 1 + 7*193);
+}
+
+TEST(Hull, LastColumnOfAFullMaskWord) {
+  const auto s = preset(4096, 16, 3);
+  scene::Draw2 d;
+  d.opacity = 1;
+  d.color = {1,1,1,1};
+  d.entity = 1;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32(
+      {0,3,1,4}, {{4050,1},{4050,6},{4096,6},{4096,1},{4050,1}}));
+  const FrameContext plan(blink(s, d), s, {}, {}, {}, true, standard);
+  ASSERT_TRUE(plan.local());
+  EXPECT_EQ(plan.active(), 8u);
+  EXPECT_NE(plan.tiles()[511], 0u);
+  U changing = 0;
+  ASSERT_NO_FATAL_FAILURE(check_exterior(plan, changing, 4073 + 2 * 4096));
+}
+
+// Two different opening middles split by an unsupported but unchanged
+// stroke. A bounding interval across both would incorrectly go dense.
+TEST(Hull, DisjointOpeningIntervalsRetainTheCommonGap) {
+  auto s = preset(256, 32, 3);
+  scene::Draw2 a;
+  a.transform = {1,0,0,-1,-128,16};
+  a.opacity = 1;
+  a.color = {1,1,1,1};
+  a.geometry = scene::GeometryRef::generated(scene::make_path32({0,1,1,4}, {{2,1},{9,1},{9,6}}));
+  auto b = a;
+  b.transform[4] += 192;
+  auto gap = a;
+  gap.transform[4] += 64;
+  gap.stroke.emplace().width = 1;
+  scene::DescriptionBuilder builder;
+  scene::View v;
+  v.frame_size = {256,32};
+  v.steps.push_back({{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}});
+  builder.view(v);
+  builder.overlay_step({a,gap,b});
+  builder.overlay_step({gap,b});
+  builder.overlay_step({a,gap});
+  const FrameContext plan(builder.finish(), s, {}, {}, {}, true, standard);
+  ASSERT_TRUE(plan.local());
+  EXPECT_EQ(plan.active(), 16u);
+  U changing = 0;
+  ASSERT_NO_FATAL_FAILURE(check_exterior(plan, changing));
+  EXPECT_GT(changing, 0u);
 }
 
 // Supply 5197ba019:spikes/s1/data/W-math.pdl. Consecutive positions,

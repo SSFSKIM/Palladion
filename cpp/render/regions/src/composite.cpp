@@ -7,7 +7,7 @@
 #include <stdexcept>
 
 #include "ocio_views.h"
-#include "palladion/curve/path.h"
+#include "palladion/curve/flatten.h"
 #include "palladion/scene/leaf4.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
@@ -24,40 +24,71 @@ using Address = std::uint64_t;
 constexpr U kGroup = 8;
 constexpr U groups(U pixels) { return 1 + (pixels - 1) / kGroup; }
 
-// Tier 0 buckets by four-row strip, including the strip containing the
-// maximum endpoint. Even a covered edge can affect other draws' arithmetic
-// there. Keep whole tile rows, not just the outline or the visible ink.
-bool tier0_rows(const scene::FrameDescription& d, U width, U height, Region& changed) {
+// A bit reserves the whole 64-wide dispatch tile, including its padded
+// columns. Even a hidden edge can change another draw's arithmetic there.
+// Only Standard64 Hybrid may narrow X. In strips.cpp::sweep, a gap to
+// the right then sees *all* deltas (including off-left, at column zero).
+// At each sample their half-open crossings telescope to zero around each
+// closed contour, including implicit closes. A gap to the left has none.
+// This does not establish anything about floating analytic gap winding.
+using Columns = std::uint64_t;
+constexpr U kWide = 64;
+constexpr Columns kAll = ~Columns{0};
+
+Columns columns(const curve::Bounds& b, U count) {
+  // At |control| <= 4096 the 0.05px subdivision needs <= 590 steps
+  // (second differences <= 16384 per axis). At each rounded t in [0,1],
+  // positive Bernstein weights give <= 4096 * 16u/(1-16u) < .004px
+  // absolute evaluation error, u=2^-24. A pixel also covers the clipped
+  // chord's double interpolation, float narrowing and .01 column guard.
+  static_assert(curve::kMaxCurveSteps >= 590);
+  if (b.x0 < -4096 || b.x1 > 4096 || b.y0 < -4096 || b.y1 > 4096) return kAll;
+  const U padded = count * kWide;
+  const double left = double(b.x0) - 1, right = double(b.x1) + 1;
+  if (right < 0 || left >= padded) return 0;
+  const U first = U(std::max(0., left)) / kWide;
+  const U last = U(std::min(double(padded - 1), right)) / kWide;
+  return (kAll << first) & (kAll >> (63 - last));
+}
+
+bool tier0_support(const scene::FrameDescription& d, const schema::PresetSettingsT& settings,
+                   OverlaySource source, Region& changed) {
   static_assert(kGroup % 4 == 0);
+  const U width = settings.output_width, height = settings.output_height;
+  if (source != OverlaySource::Tier0 && source != OverlaySource::Tier0Standard64) return false;
   if (width > 65536 || height > 65536 || !d.view || d.view->steps.size() != 1) return false;
   const float fw = d.view->frame_size[0];
   if (!(fw > 0) || !std::isfinite(fw)) return false;
   const float scale = float(width) / fw;
   const curve::Affine pixels{scale, 0, 0, -scale, width * .5f, height * .5f};
-  std::vector<bool> rows(groups(height));
+  const U count = (width + kWide - 1) / kWide;
+  const bool narrow = count <= 64 && source == OverlaySource::Tier0Standard64 &&
+                      settings.tier0_mode == schema::Tier0Mode::Hybrid64;
+  std::vector<Columns> rows(groups(height));
   auto mark = [&](const scene::Draw2& draw) {
     const auto& path = draw.geometry.path;
     if (draw.place != scene::Place::Direct || draw.stroke || !path ||
         draw.geometry.kind != scene::GeometryRef::Kind::Generated) return false;
-    for (auto v : path->verbs)
-      if (v != U(curve::Verb::Move) && v != U(curve::Verb::Line) && v != U(curve::Verb::Close)) return false;
-    // Same binary32 composition as overlay_lists / overlay2d::display_list.
+    // Match flatten's transformed input bounds, including every quadratic
+    // and cubic control, not just the curve endpoints. bucket_all clamps
+    // segment membership to these rows, including the maximum and padding.
     const auto& m = draw.transform;
     const auto map = pixels * curve::Affine{m[0], m[1], m[2], m[3], m[4], m[5]};
-    // bucket_all uses the padded height. Even an edge just below the
-    // raster can change classification for real pixels in the last strip.
-    const U padded = (height + 3) / 4 * 4;
-    float lo = float(padded), hi = -1;
+    curve::Bounds box;
     for (auto [x, y] : path->points) {
-      const float py = map.apply({x, y}).y;
-      if (!std::isfinite(py)) return false;
-      lo = std::min(lo, py);
-      hi = std::max(hi, py);
+      const auto q = map.apply({x, y});
+      if (!std::isfinite(q.x) || !std::isfinite(q.y)) return false;
+      box.x0 = std::min(box.x0, q.x);
+      box.x1 = std::max(box.x1, q.x);
+      box.y0 = std::min(box.y0, q.y);
+      box.y1 = std::max(box.y1, q.y);
     }
-    if (hi >= 0 && lo < float(padded)) {
-      const U first = U(std::max(0.f, lo)) / kGroup;
-      const U last = U(std::min(float(padded - 1), hi)) / kGroup;
-      std::fill(rows.begin() + first, rows.begin() + last + 1, true);
+    const U padded = (height + 3) / 4 * 4;
+    if (!box.empty() && box.y1 >= 0 && box.y0 < float(padded)) {
+      const U first = U(std::max(0.f, box.y0)) / kGroup;
+      const U last = U(std::min(float(padded - 1), box.y1)) / kGroup;
+      const Columns mask = narrow ? columns(box, count) : kAll;
+      for (U i = first; i <= last; ++i) rows[i] |= mask;
     }
     return true;
   };
@@ -73,24 +104,45 @@ bool tier0_rows(const scene::FrameDescription& d, U width, U height, Region& cha
   };
   for (const auto& step : d.overlay)
     if (!step || step->header) return false;
+  std::vector<std::pair<size_t, size_t>> opening;
   for (size_t k = 1; k < d.overlay.size(); ++k) {
     auto a = d.overlay.front()->draws, b = d.overlay[k]->draws;
     while (!a.empty() && !b.empty() && same(a.front(), b.front())) {
       a = a.subspan(1);
       b = b.subspan(1);
     }
+    const size_t start = d.overlay.front()->draws.size() - a.size();
     while (!a.empty() && !b.empty() && same(a.back(), b.back())) {
       a = a.first(a.size() - 1);
       b = b.first(b.size() - 1);
     }
-    for (auto draw : a) if (!mark(*draw)) return false;
+    if (!a.empty()) opening.emplace_back(start, start + a.size());
     for (auto draw : b) if (!mark(*draw)) return false;
+  }
+  // Visit each changed opening draw once. Do not bridge disjoint intervals:
+  // an unchanged stroke or resource between them need not force a fallback.
+  std::sort(opening.begin(), opening.end());
+  size_t next = 0;
+  for (auto [start, end] : opening) {
+    next = std::max(next, start);
+    for (; next < end; ++next) if (!mark(*d.overlay.front()->draws[next])) return false;
   }
   for (U i = 0; i < rows.size();) {
     const U first = i++;
-    if (!rows[first]) continue;
-    while (i < rows.size() && rows[i]) ++i;
-    changed.push_back({0, first * kGroup, width, std::min(height, i * kGroup)});
+    const auto bits = rows[first];
+    if (!bits) continue;
+    while (i < rows.size() && rows[i] == bits) ++i;
+    const U y0 = first * kGroup, y1 = std::min(height, i * kGroup);
+    if (bits == kAll) {
+      changed.push_back({0, y0, width, y1});
+      continue;
+    }
+    for (U x = 0; x < count;) {
+      const U begin = x++;
+      if (!(bits & (Columns{1} << begin))) continue;
+      while (x < count && (bits & (Columns{1} << x))) ++x;
+      changed.push_back({begin * kWide, y0, std::min(width, x * kWide), y1});
+    }
   }
   return true;
 }
@@ -306,21 +358,26 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   single_run_ = restrict && steps_ > 1 && d.overlay.size() <= 1;
   if (!restrict || steps_ < 3) return;
   Region ink;
-  if (!single_run_ && (source != OverlaySource::Tier0 || !tier0_rows(d, width_, height_, ink))) return;
+  if (!single_run_ && !tier0_support(d, s, source, ink)) return;
 
   // Outside the union both inputs hold, so the last pass can reproduce
   // all contributions locally. Inside, a varying overlay still needs the
   // general accumulator even where the view alone is stationary.
   // A compact list drives the middle passes. Its inverse maps first/last passes to run slots,
   // so even a wide gap between moving objects costs no intermediate traffic.
-  const auto regions = changes(d, s, bounds, std::span<const Rect>(ink));
+  // Ink runs are already disjoint and clipped. Lower just the overlapping
+  // view bounds; union directly in the map, not via a sweep of every ink
+  // rectangle against every distinct row boundary.
+  const auto regions = changes(d, s, bounds, std::span<const Rect>{});
   const U cols = groups(width_), count = cols * groups(height_);
   if (count > UINT32_MAX / (kGroup * kGroup)) return;
   tiles_.resize(count);
-  for (const Rect r : lower(regions.composite, width_, height_, 0, height_, kGroup, kGroup)) {
+  auto include = [&](Rect r) {
     for (U y = r.y0 / kGroup; y < groups(r.y1); ++y)
-      for (U x = r.x0 / kGroup; x < groups(r.x1); ++x) tiles_[y * cols + x] = 1;
-  }
+      std::fill(tiles_.begin() + y * cols + r.x0 / kGroup, tiles_.begin() + y * cols + groups(r.x1), 1u);
+  };
+  for (const Rect r : lower(regions.composite, width_, height_, 0, height_, kGroup, kGroup)) include(r);
+  for (const Rect r : ink) include(r);
   // Disjoint columns spanning multiple rows need global row order, not
   // rectangle order. The inverse still names exactly one slot per active tile.
   for (U i = 0; i < count; ++i) {
