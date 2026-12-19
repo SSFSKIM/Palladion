@@ -1746,7 +1746,12 @@ void World::execStream(Core& core, const Effect& e) {
             violation = "surface: given before its serial completed clean";
           s.state = Surface::State::Consumer;
         }
-        if (core.attemptDead(e.att)) ++witness_.cancelledButCommitted;  // the core cancelled it; the check came first
+        // The core's step had cancelled it, or stopped its job, and the guard write was still queued: the check came
+        // first, and won.
+        for (const Effect& q : sched) {
+          if (q.kind == Effect::Kind::Guard && q.flag && q.att == e.att) ++witness_.cancelledButCommitted;
+          if (q.kind == Effect::Kind::Stop && q.job == e.job) ++witness_.stoppedButCommitted;
+        }
         commits.push_back(Commit{e.job, e.stream, e.pos, e.att, steps});
         ++witness_.commits;
       }
@@ -1971,6 +1976,9 @@ void World::apply(Core& core, const Action& a) {
       Event e = events.front();
       events.pop_front();
       const bool deadBefore = core.attemptDead(e.att);
+      const bool committedBefore = core.phase(e.att) == Phase::Committed;
+      const JobId jobBefore = e.att ? core.jobOf(e.att) : 0;
+      const bool stoppedBefore = jobBefore && core.failure(jobBefore) != Failure::None;
       // The engine reads Frame::reserved() when the scheduler takes the event (readCharge), not when it was posted: a
       // growth granted in between is in the read.
       if (e.frame && (e.reserved || e.kind == Event::Kind::GrowAnswer || e.kind == Event::Kind::GrowDone)) {
@@ -1979,6 +1987,28 @@ void World::apply(Core& core, const Action& a) {
       }
       core.step(e, out);
       absorb(out);
+      // A cancel counts as first only if it came before its job's stop; after it, the stop decides.
+      if (e.kind == Event::Kind::CancelAttempt && !deadBefore && !committedBefore) {
+        if (!stoppedBefore) cancelTaken.insert(e.att);
+        else ++witness_.stopThenCancel;
+      }
+      // A commit's delivery taken ends its position Delivered. Judged here, not only at quiescence: the records are not
+      // digested, so a final state reached first by a path whose delivery came before its job's stop would hide one
+      // whose delivery came after it.
+      if (e.kind == Event::Kind::Delivered && violation.empty())
+        for (const auto& [k, pr] : core.positionRecords())
+          if (pr.by == e.att && pr.end == End::Committed)
+            violation = "delivered: position " + std::to_string(std::get<2>(k)) + " of job " +
+                        std::to_string(std::get<0>(k)) + ", committed by attempt " + std::to_string(e.att) +
+                        ", does not end Delivered when its delivery is taken";
+      if (e.kind == Event::Kind::Committed && e.commit != CommitResult::Done && !deadBefore && jobBefore &&
+          core.failure(jobBefore) != Failure::None) {
+        refusedAtStop.insert(e.att);
+        if (std::string v = refusedEnd(core, e.att); !v.empty() && violation.empty()) violation = v;
+      }
+      if (e.kind == Event::Kind::Committed && e.commit == CommitResult::Gate && cancelTaken.count(e.att) && !deadBefore &&
+          !stoppedBefore && jobBefore && core.failure(jobBefore) != Failure::None)
+        ++witness_.cancelGateStops;
       // N2's named exception: a budget-kind refusal after a grant is grown again at its shortfall (at most 3 times a
       // unit) before the attempt goes cold.
       if (e.kind == Event::Kind::Recorded && e.refusal == Refusal::BindBudget && !deadBefore &&
@@ -2251,6 +2281,7 @@ void World::apply(Core& core, const Action& a) {
     witness_.revokedForEdit = std::max(witness_.revokedForEdit, c.revokedForEdit);
   }
   witness_.coverDeferrals = std::max(witness_.coverDeferrals, c.coverDeferrals);
+  witness_.cancelsLostToCommit = std::max(witness_.cancelsLostToCommit, c.cancelsLostToCommit);
   witness_.noLoanAdmits = std::max(witness_.noLoanAdmits, c.noLoanAdmits);
   witness_.coverEndsRoom = std::max(witness_.coverEndsRoom, c.coverEndsRoom);
   witness_.coverEndsNeed = std::max(witness_.coverEndsNeed, c.coverEndsNeed);
@@ -2357,6 +2388,30 @@ std::string World::check(const Core& core) const {
   if (!violation.empty()) return violation;
   if (std::string v = core.waitHolds(); !v.empty()) return v;  // S4's waits
   if (errorCount != injected) return "no refusal: the layer counted an error no world injected";
+  // A commit cannot be recalled once its check has run: a position whose commit won is delivered by an attempt that
+  // nothing ended. Its record names no cause, and while the core holds it, it is not dead.
+  for (const auto& [k, pr] : core.positionRecords()) {
+    if ((pr.end != End::Committed && pr.end != End::Delivered) || !pr.by) continue;
+    const auto ar = core.attemptRecords().find(pr.by);
+    const std::string which = "delivered: position " + std::to_string(std::get<2>(k)) + " of job " +
+                              std::to_string(std::get<0>(k)) + " was delivered by attempt " + std::to_string(pr.by);
+    if (ar != core.attemptRecords().end() && ar->second.cause != Cause::None)
+      return which + ", whose record names the cause " + name(ar->second.cause);
+    if (core.phase(pr.by) != Phase::Gone && core.attemptDead(pr.by)) return which + ", which the core holds dead";
+  }
+  // A cancel the core took while its attempt lived ends it Cancelled, unless its commit won (a pending cancel's answer
+  // decides): whatever else ends it after the cancel, its job's stop included, the cancel is the first cause.
+  for (AttemptId att : cancelTaken) {
+    bool won = false;
+    for (const Commit& c : commits) won |= c.att == att;
+    if (won) continue;
+    const auto ar = core.attemptRecords().find(att);
+    const Cause c = ar == core.attemptRecords().end() ? Cause::None : ar->second.cause;
+    if (c != Cause::None && c != Cause::Cancelled)
+      return "cancel: attempt " + std::to_string(att) + ", cancelled while it lived, is recorded " + name(c);
+    if (c == Cause::None && core.attemptDead(att))
+      return "cancel: attempt " + std::to_string(att) + ", cancelled while it lived, ended with no cause";
+  }
   // The third form: the pool never holds more than its root's limit, idle and freeing chunks counted.
   if (third() && held3() > cfg.core.frameLimit)
     return "pool-bound: the frame pool holds " + std::to_string(held3()) + " bytes, above its limit of " +
@@ -2416,6 +2471,21 @@ std::string World::check(const Core& core) const {
   return {};
 }
 
+std::string World::refusedEnd(const Core& core, AttemptId att) const {
+  const auto ar = core.attemptRecords().find(att);
+  if (ar == core.attemptRecords().end()) return "stopped: attempt " + std::to_string(att) + ", refused at its job's stop, has no record";
+  const AttemptRecord& r = ar->second;
+  const Cause want = cancelTaken.count(att) || core.failure(r.job) == Failure::Cancelled ? Cause::Cancelled : Cause::Stopped;
+  const std::string which = "stopped: attempt " + std::to_string(att) + " of job " + std::to_string(r.job) +
+                            ", its commit refused at the job's stop,";
+  if (r.cause != want) return which + " is recorded " + name(r.cause) + ", not " + name(want);
+  if (!core.attemptDead(att)) return which + " still lives";
+  const auto pr = core.positionRecords().find(Core::positionKey(r.job, r.stream, r.pos));
+  if (pr == core.positionRecords().end() || pr->second.end != End::Abandoned)
+    return which + " left position " + std::to_string(r.pos) + " unabandoned";
+  return {};
+}
+
 std::string World::checkFinal(const Core& core) const {
   for (const JobPlan& jp : cfg.jobs) {
     const JobId j = jp.spec.id;
@@ -2456,6 +2526,33 @@ std::string World::checkFinal(const Core& core) const {
         break;
       case Failure::Cancelled: break;
       default: return std::string("progress: a job failed by ") + name(f) + ": " + core.failureText(j);
+    }
+    // A stopped job at quiescence: each attempt that won a commit delivered its position (Delivered: every event has
+    // run), with no cause and no death; each live attempt whose commit was refused at the stop carries its first cause
+    // and abandoned its position (refusedEnd); every position no commit won is abandoned.
+    if (f != Failure::None) {
+      for (std::uint32_t s = 0; s < jp.spec.streams.size(); ++s)
+        for (std::uint32_t p = 0; p < jp.spec.streams[s].positions; ++p) {
+          const Commit* won = nullptr;
+          for (const Commit& c : commits)
+            if (c.job == j && c.stream == streamOfJob(j) + s && c.pos == p) won = &c;
+          const auto it = core.positionRecords().find(Core::positionKey(j, s, p));
+          const std::string which = "stopped: position " + std::to_string(p) + " of job " + std::to_string(j);
+          if (won) {
+            const std::string by = which + ", committed by attempt " + std::to_string(won->att);
+            if (it == core.positionRecords().end() || it->second.end != End::Delivered || it->second.by != won->att)
+              return by + ", does not end delivered by it";
+            const auto ar = core.attemptRecords().find(won->att);
+            if (ar == core.attemptRecords().end()) return by + ", has no record of that attempt";
+            if (ar->second.cause != Cause::None) return by + ", names the cause " + name(ar->second.cause);
+            if (core.phase(won->att) != Phase::Gone && core.attemptDead(won->att)) return by + ", which the core holds dead";
+          } else if (it == core.positionRecords().end() || it->second.end != End::Abandoned) {
+            return which + " was never committed and does not end abandoned";
+          }
+        }
+      for (AttemptId att : refusedAtStop)
+        if (core.attemptRecords().count(att) && core.attemptRecords().at(att).job == j)
+          if (std::string v = refusedEnd(core, att); !v.empty()) return v;
     }
   }
   if (!frames.empty()) return "no leak: a frame was never released";
