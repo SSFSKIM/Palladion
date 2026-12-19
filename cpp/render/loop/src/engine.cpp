@@ -26,6 +26,22 @@ struct PlacementCalls {
   }
 };
 
+// #455: keep layer tickets out of the core. Bound, Budget, Surface and Growth all wait on
+// the root's own Room, not the device-wide finality test or the frame's local grow path.
+Obstacle obstacle(gpu::RoomObstacle kind) {
+  switch (kind) {
+    case gpu::RoomObstacle::None: return Obstacle::None;
+    case gpu::RoomObstacle::Frame: return Obstacle::Frame;
+    case gpu::RoomObstacle::Device: return Obstacle::Device;
+    case gpu::RoomObstacle::Gate: return Obstacle::Gate;
+    case gpu::RoomObstacle::Bound:
+    case gpu::RoomObstacle::Budget:
+    case gpu::RoomObstacle::Surface:
+    case gpu::RoomObstacle::Growth: return Obstacle::Root;
+  }
+  std::abort();
+}
+
 constexpr std::uint64_t kNoSurface = ~std::uint64_t(0);
 Core::PositionKey pk(JobId j, std::uint32_t s, std::uint32_t p) { return Core::positionKey(j, s, p); }
 Outcome outcomeOf(gpu::Outcome o) { return Outcome(std::uint8_t(o)); }  // the same three values, in the same order
@@ -1234,7 +1250,13 @@ void Engine::execSched(const Effect& e) {
       r.req = e.req;
       if (e.flag) evictProducts();
       r.flag = reclaimFreed();
-      // #455: fill r.room from one Device::outstanding() sample here once that read lands.
+      if (e.flag) {
+        // #455: a single post-reclaim snapshot under the device lock. The remaining derived charge
+        // is read after pressure has evicted the store entries no live instance still holds.
+        const auto o = dev_.outstanding();
+        r.room = DeviceRoom{o.pendingFrees, o.makersInFlight, o.idleBytes, o.stagingBytes, o.spareRanges,
+                            dev_.derivedBudget().used()};
+      }
       post(r);
       return;
     }
@@ -1572,6 +1594,8 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
     r.refusal = resolver.waitOn ? Refusal::Bind : Refusal::BindNever;
     r.text = resolver.refused;
     r.flag = bool(resolver.waitOn);
+    r.obstacle = obstacle(resolver.waitOn.obstacle());
+    r.placementBytes = resolver.waitOn.bytes();
     post(r);
     if (resolver.waitOn) registerPlacement(e.req, resolver.waitOn);
     return false;
@@ -1718,11 +1742,13 @@ void Engine::doRecord(const Effect& e) {
     if (dev_.errorCount() != before) {
       r.refusal = Refusal::Counted;
     } else if (why.waits()) {
-      r.refusal = Refusal::Bind;
-      // #455: map obstacle() and bytes() here once exposed. Only a Frame ticket goes to BindBudget
-      // with refusalShortfall(); a standing Device wait goes through the owner's pressure judgement.
-      // Only the kept frame registers: a released placement's ticket is already due, not evidence of room.
-      if (call.policy == PlacementCalls::OnRefusal::Wait) {
+      r.obstacle = obstacle(why.obstacle());
+      r.placementBytes = why.bytes();
+      r.refusal = r.obstacle == Obstacle::Frame ? Refusal::BindBudget : Refusal::Bind;
+      if (r.refusal == Refusal::BindBudget) {
+        r.demand = rec->refusalShortfall();  // grow answers a frame-local shortage, not a Room callback
+      } else if (call.policy == PlacementCalls::OnRefusal::Wait) {
+        // Only the kept frame registers: a released placement's ticket is already due, not evidence of room.
         placementWait = why.ticket();
         r.flag = true;
       }
