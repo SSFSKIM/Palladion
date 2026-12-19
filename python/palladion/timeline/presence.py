@@ -878,13 +878,6 @@ class PresenceMixin:
             there = ins_at.get(id(n), {}).get(self._instant_of(a, "start"), ())
             return any(it is a or self._holds(a, it) for it in there)
 
-        def brought_with(n, play) -> bool:
-            """Whether an item of `play` brings `n` on at the play's begin (an introducer the play
-            holds, beside the animation asked): the tree draws it from there, as Manim's add does
-            (where they paint differs, PLAY_PAINT_ORDER says so)."""
-            there = ins_at.get(id(n), {}).get(self._instant_of(play, "start"), ())
-            return any(it is play or self._holds(play, it) for it in there)
-
         def where(item) -> str:
             return f"{type(item).__name__} at {item.site[0]}:{item.site[1]}"
 
@@ -969,8 +962,7 @@ class PresenceMixin:
                 tops = self._nodes_at(a, h)
                 nodes = [n for top in tops for n in _subtree(top) if not isinstance(n, Tracker)
                          and id(n) not in joins and brings_on(top, n, a, strict=False)]
-                off = [n for n in nodes if not proved_on(n, probe) and not brought(n, a)
-                       and not (at_play and brought_with(n, play))]
+                off = [n for n in nodes if not proved_on(n, probe) and not brought(n, a)]
                 if not off:
                     continue  # on screen (a tracker has no presence)
                 if not any(id(n) in ever_on for n in nodes) and not taken(h) and not removed_before_on(nodes):

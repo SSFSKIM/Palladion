@@ -651,16 +651,18 @@ def test_a_family_only_ever_removed_is_refused() -> None:
 
 
 @pytest.mark.parametrize("beside", ["group", "group and its own group"])
-def test_a_subject_another_animation_of_its_play_brings_on_at_its_begin_builds(beside) -> None:
+def test_a_subject_another_animation_of_its_play_brings_on_at_its_begin_is_refused(beside) -> None:
     """The release grid's `an introducer member with no group=` rows (windows route): x, never
     added, comes on at the play's begin by a FadeIn inside an animation group of the same play,
-    beside a plain Indicate(x). The tree draws x from there, as Manim's add does: not refused
-    (main builds it and its reads match the release)."""
+    beside a plain Indicate(x). Where the model stops, refused by name (C3's fail-closed cut: an
+    accepted cost on these synthetic forms, which main builds and the release grid matches;
+    admitting them would take a rule beyond the rows)."""
     x, y = P.Dot(), P.Dot([-2, -1, 0])
     items = [P.AnimationGroup(P.FadeIn(x), P.Wait(1))]
     if beside == "group and its own group":
         items.append(P.AnimationGroup(P.Wait(1), group=x))
-    _stopped(TL.Parallel(*items, P.Indicate(x, run_time=2)), add=(y,))
+    _readd_refused([TL.Parallel(*items, P.Indicate(x, run_time=2))], add=(y,),
+                   why="is not on screen before the play")
 
 
 def test_the_readd_pass_reads_declarations_through_the_compiles_answers(monkeypatch) -> None:
