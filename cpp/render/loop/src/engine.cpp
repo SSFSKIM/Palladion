@@ -208,6 +208,10 @@ class Engine::Resolver final : public graph::Resolver {
   Resolver(Engine& e, AttemptId att) : e_(e), att_(att) {}
   std::string refused;  // set when a product was refused; the instantiation then fails by it, or waits (below)
   gpu::RoomTicket waitOn;  // a product answered Wait: the ticket the instantiation waits on
+  // A product answered Never: the instantiation fails by its text even when another product waits. A Never comes only
+  // to the retry carrying its lineage, so waiting for the other would make this one an arrival again (Wait), its
+  // sibling the lineage's retry, and the two would trade the Never for ever.
+  bool never = false;
   graph::Resolution resolve(const graph::ProductRequest& r) override {
     if (r.fresh) return {graph::Answer::Keep, nullptr, {}};
     const Key k = e_.keyOf(r.key);
@@ -251,9 +255,10 @@ class Engine::Resolver final : public graph::Resolver {
     if (p->state() == gpu::ProductState::Refused) {
       const gpu::Refusal why = p->refused();
       if (why.waits() && !waitOn) waitOn = why.ticket();
-      if (refused.empty())
+      if (refused.empty() || (!why.waits() && !never))
         refused = why.waits() ? "the derived budget has no room yet for product '" + r.label + "'"
                               : "the derived budget refused product '" + r.label + "': " + p->refusal();
+      never = never || !why.waits();
       return {graph::Answer::Keep, nullptr, {}};
     }
     if (res == Resolved::Publish) return {graph::Answer::Publish, p, {}};
@@ -541,6 +546,19 @@ Engine::RecordTimes Engine::recordTimes() const {
 std::string Engine::lastStageRefusal() const {
   std::lock_guard l(eM_);
   return lastStageRefusal_;
+}
+
+void Engine::callLastStageWaiter() {
+  Req req;
+  {
+    std::lock_guard l(eM_);
+    req = lastStageWait_;
+  }
+  if (!req) return;
+  Event x;  // a spurious call, which a room waiter allows (gpu.h): the core asks again if the staging still waits
+  x.kind = Event::Kind::Room;
+  x.req = req;
+  post(x);
 }
 
 Engine::Holding Engine::holding() {
@@ -1051,6 +1069,7 @@ void Engine::execSched(const Effect& e) {
         if (s && s->bytes().empty() && s->refused().waits()) {
           stageLineage_[e.range] = s->refused().lineage();
           lastStageRefusal_ = s->refusal();
+          lastStageWait_ = e.req;
         } else
           stageLineage_.erase(e.range);
       }
@@ -1350,6 +1369,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   graph::Instantiated made;
   resolver->refused.clear();
   resolver->waitOn = gpu::RoomTicket{};
+  resolver->never = false;
   {
     standin::WorkerScope scope;  // S12: around instantiate and retry, which run sizes
     (void)scope;
@@ -1364,7 +1384,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
       made = graph::instantiate(ctx);
     }
   }
-  if (!resolver->refused.empty() && resolver->waitOn) {
+  if (!resolver->refused.empty() && resolver->waitOn && !resolver->never) {
     // A product answered Wait: the instantiation waits on its ticket (registered after the answer is posted, so the
     // Room, called at once when the ticket is due already, comes after it), then asks again. A product's ticket is
     // root-scoped (its budget lives as long as the device): whenRoom never refuses it freshly given.

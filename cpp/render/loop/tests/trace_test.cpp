@@ -659,7 +659,17 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
   };
   const std::vector<Site> sites = {
       {"product", Failure::Instantiation, {}, {}},
-      {"admission", Failure::Impossible, [](const graph::RegistrySnapshot& s) { return graph::test::test_graph(s, 3); }, {}},
+      {"admission", Failure::Impossible, [](const graph::RegistrySnapshot& s) {
+         // A frame of no products: the composite's background alone.
+         graph::GraphBuilder b(s);
+         const std::array<float, 2> size{64, 64};
+         const graph::NodeRef comp =
+             b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size)},
+                   {{graph::Input::absent()}, {graph::Input::absent()}});
+         b.picture(comp);
+         b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
+         return b.build();
+       }, {}},
       {"allocation", Failure::Impossible, {}, {RangeNeed{1, 1 << 20, false, true, 0}}},
   };
   for (const Site& site : sites) {
@@ -678,7 +688,8 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
 // resident allocation is granted. The range the job holds is memory that can come back, so the standing refusal is a
 // Wait, never a Never (N2), and no end shows the lineage; its text does: a retry carrying the lineage is answered by its
 // last attempt's marks, which name it ("the device refused its last attempt ... nothing it waits on has moved since"),
-// while a retry without it is an arrival, refused afresh by the device. The job is cancelled once the text is read.
+// while a retry without it is an arrival, refused afresh by the device. Nothing the device holds comes back, so its
+// ticket is never called: the test calls the waiter itself, spuriously, as the layer may. Cancelled once the text reads.
 TEST(TraceLoop, StageRetryPresentsItsLineage) {
   Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, /*resident=*/8 << 20));
   r.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan,
@@ -691,6 +702,7 @@ TEST(TraceLoop, StageRetryPresentsItsLineage) {
   while (std::chrono::steady_clock::now() < deadline) {
     text = r.engine->lastStageRefusal();
     if (text.find(standing) != std::string::npos) break;
+    r.engine->callLastStageWaiter();
     std::this_thread::sleep_for(10ms);
   }
   r.engine->cancel(kJob);
