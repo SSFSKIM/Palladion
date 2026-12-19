@@ -49,7 +49,6 @@ from .composition import AnimationGroup, Succession, _finish_of, _written
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import owners
-from .clock_fallback import clock_only
 from . import solve
 from .presence import PresenceMixin, _Event, _name
 from .presence import _site as _item_site
@@ -199,13 +198,7 @@ def _current(cur):
     return cur
 
 
-def default_clock_remedy(scene) -> str:
-    """The remedy of a refusal under Manim's frame clock that the exact clock serves, as the
-    scene's author can apply it: dropping the clock they chose, or choosing the exact one
-    where the play form took Manim's (`clock_fallback` names this where it cannot fall back)."""
-    if getattr(scene, "_clock_given", True):
-        return "Use the default clock: drop frame_clock=\"manim\""
-    return "Use the exact clock: give Scene(frame_clock=\"exact\")"
+_DEFAULT_CLOCK_REMEDY = 'Use the default clock: drop frame_clock="manim"'
 
 
 class Compiler(PresenceMixin):
@@ -715,17 +708,9 @@ class Compiler(PresenceMixin):
         if self.frame_clock != "manim":
             for it in self.items:
                 if isinstance(it, Wait) and it.frozen_frame is not None:
-                    if not getattr(self.s, "_clock_given", True) and getattr(self.s, "_plays", None):
-                        # The play form chose the exact clock for what only it places, which
-                        # Manim's refuses: no clock takes both, so no clock is offered.
-                        raise ValueError(
-                            f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` takes "
-                            "effect only under Manim's frame clock, and this scene plays on the exact clock because "
-                            "it holds what only that clock places (a narration, an elastic run time, .at or .until), "
-                            "which Manim's frame clock refuses. A scene holds a frozen wait or those, not both.")
                     raise ValueError(f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` "
                                      "takes effect only under Manim's frame clock; this scene uses the default clock. "
-                                     "Set `Scene(frame_clock=\"manim\")`.")
+                                     "For a timed wait with updates, drop frozen_frame.")
             return
         clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
         for n in self.s.narrations:
@@ -790,19 +775,19 @@ class Compiler(PresenceMixin):
         today; the next three name the form to write instead; the last names none, since the default clock
         draws a remover restored at a hand-off too (section 10's known differences, issue #2)."""
         clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
-        today = default_clock_remedy(self.s).replace(":", " to build the scene today:", 1) + "."
+        today = _DEFAULT_CLOCK_REMEDY.replace(":", " to build the scene today:", 1) + "."
 
         def refuse(outer, inner):
-            raise clock_only(NotImplementedError(
+            raise NotImplementedError(
                 f"{type(outer).__name__} at {_line(outer)} holds the {type(inner).__name__} at {_line(inner)}: this "
-                f"build does not yet draw this nesting under {clock}. {today}"))
+                f"build does not yet draw this nesting under {clock}. {today}")
 
         def admitted(g) -> None:
             name = type(g).__name__
             if name not in self._ADMITTED_GROUPS or not type(g).__module__.startswith("palladion."):
-                raise clock_only(NotImplementedError(
+                raise NotImplementedError(
                     f"{name} at {_line(g)}: this build does not yet draw a {name} under {clock}; the groups it draws "
-                    f"there are {', '.join(self._ADMITTED_GROUPS)}. {today}"))
+                    f"there are {', '.join(self._ADMITTED_GROUPS)}. {today}")
             if not g.animations:  # before its members are read (the seventh read's finding 3)
                 raise NotImplementedError(
                     f"{name} at {_line(g)} holds no animation: this build does not draw an empty group under "
@@ -849,10 +834,10 @@ class Compiler(PresenceMixin):
                     admitted(t)
             groups = [t for t in tops if isinstance(t, AnimationGroup)]
             if len(groups) > 2:  # every pair of the four kinds is pinned (admitted_shapes.out); three are not
-                raise clock_only(NotImplementedError(
+                raise NotImplementedError(
                     f"Parallel at {_line(x)} holds {len(groups)} animation groups ("
                     + ", ".join(f"the {type(t).__name__} at {_line(t)}" for t in groups)
-                    + f"): this build draws at most two groups in one play under {clock}. {today}"))
+                    + f"): this build draws at most two groups in one play under {clock}. {today}")
 
     # The root's children (B2): the root `Sequential`'s, with every `Sequential` reached only
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
@@ -1691,9 +1676,7 @@ class Compiler(PresenceMixin):
         name, R = type(a).__name__, self._run_time(child)
         facts = (f"{name} at {_line(a)} under Manim's frame clock (Scene(frame_clock=\"manim\")): {differs}. "
                  f"{name} lasts {self._run_time(a)!r} s and its play {R!r} s ({self.frames(child)} frames); {manim}.")
-        e = NotImplementedError(facts + " " + self._short_remedy(a, child, at_end))
-        e.facts = facts  # where its remedy begins: the play form's fallback states the facts alone
-        raise e
+        raise NotImplementedError(facts + " " + self._short_remedy(a, child, at_end))
 
     def _short_remedy(self, a, child, at_end: bool) -> str:
         """The guard's one remedy, its text in this one place. A leaf or a group: the play's
@@ -2074,7 +2057,6 @@ class Compiler(PresenceMixin):
             k = max(j, k + 1)
         folded = {m for r in runs for m in r}
         tokens = [self._new_run() for _ in runs]  # a run's name for the whole compile
-        default_clock = default_clock_remedy(self.s)
 
         def window(k, a) -> str:  # the facts of a member whose window under Manim's clock is not its own
             return (f"under Manim's frame clock (Scene(frame_clock=\"manim\")) its window, frames {bounds[k]} to "
@@ -2110,9 +2092,9 @@ class Compiler(PresenceMixin):
             if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._branches()):
                 if not own:
                     if manim:
-                        raise clock_only(NotImplementedError(
+                        raise NotImplementedError(
                             f"{name}: its member {k + 1} ({type(a).__name__}) is a group with intervals of its own, "
-                            f"and {window(k, a)}, so its intervals cannot be placed there. {default_clock}."))
+                            f"and {window(k, a)}, so its intervals cannot be placed there. {_DEFAULT_CLOCK_REMEDY}.")
                     raise NotImplementedError(_sampled_group(g, k, a, exact, f, bounds[k], bounds[k + 1]))
                 if manim:  # its own clock: the window is its run time, from a frame
                     self.__dict__.setdefault("_succession_ctx", {})[id(a)] = ("own", frames)
@@ -2120,9 +2102,9 @@ class Compiler(PresenceMixin):
                 continue
             if not own and (not a._groupable() or a._writes_own_clips()):
                 if manim:
-                    raise clock_only(TypeError(
+                    raise TypeError(
                         f"{type(a).__name__} in {name}: {window(k, a)}, and its motion is not a value of its "
-                        f"progress, so the group's clock cannot be applied to it. {default_clock}."))
+                        f"progress, so the group's clock cannot be applied to it. {_DEFAULT_CLOCK_REMEDY}.")
                 members_text = ", ".join(_written(m) for m in members)
                 raise SuccessionClockRefused(
                     "MANIM_FORM_UNSUPPORTED",
@@ -2222,12 +2204,12 @@ class Compiler(PresenceMixin):
             for a, _, _ in found:  # one inside a nested group: the release divides twice to reach it
                 if id(played(a)) not in placed:
                     inner = self.places[id(played(a))].parent
-                    raise clock_only(NotImplementedError(
+                    raise NotImplementedError(
                         f"{type(a).__name__} at {_line(a)} is inside the {type(inner).__name__} at {_line(inner)}, a "
                         f"member of the {type(g).__name__} at {_line(g)}: under Manim's frame clock "
                         "(Scene(frame_clock=\"manim\")) the release reaches it through the outer group's time over the "
                         "inner group's window and then the inner group's own time, two divisions this build does not "
-                        f"place. {default_clock_remedy(self.s)}."))
+                        f"place. {_DEFAULT_CLOCK_REMEDY}.")
 
             def frame_at(x) -> int:  # the first frame at which the group's time, k · T / R · total, reaches x
                 if not M or (N * T_) / Rf * Mf < float(x):

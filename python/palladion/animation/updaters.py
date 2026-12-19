@@ -2448,7 +2448,6 @@ def _refuse_frame_clock(compiler, items, handles) -> None:
     calls the updaters over the wait whatever its argument
     (`docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/frozen_in_group.out`)."""
     from palladion.timeline.animation import Wait, played
-    from palladion.timeline.clock_fallback import clock_only
 
     def sites(ws) -> str:
         return _and([_where(w.site) if w.site is not None else 'an unknown line' for w in ws])
@@ -2469,10 +2468,10 @@ def _refuse_frame_clock(compiler, items, handles) -> None:
     for h in handles:
         for e in _events(h):
             if e.kind == "add":
-                raise clock_only(UpdaterRefused(f"{_updater_name(e.fn)} on {h!r} would run under {remedy}"))
+                raise UpdaterRefused(f"{_updater_name(e.fn)} on {h!r} would run under {remedy}")
     for it in items:
-        raise clock_only(UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under "
-                                        f"{remedy}"))
+        raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under "
+                             f"{remedy}")
 
 
 # -- the frame clock's declarations (`Scene(frame_clock="manim")`; the frame-clock plan's B3) --
