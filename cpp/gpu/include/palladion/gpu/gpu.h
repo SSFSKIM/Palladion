@@ -722,6 +722,9 @@ namespace detail {
 struct SurfaceAnswer {
     std::shared_ptr<Surface> surface;  // null exactly when refused
     Refusal refused;                   // Wait or Never when null
+    // Why, for people, on a refusal no budget or device made: a plane DeviceFacts::msaa does not state (msaaRefusal),
+    // Never, which raises no error (nothing a submission did caused it). Empty otherwise.
+    std::string what;
 };
 }  // namespace detail
 
@@ -982,6 +985,19 @@ struct Admission {
 // (transient textures count nothing on apple_tile; carried slots are memory the frame holds already).
 Reservation needOf(const PassGraph&, DeviceClass);
 uint64_t textureBytes(const TextureDesc&);
+
+// Whether a device with these facts makes a texture of `d`: empty when it has one sample (or none given), or when its
+// format and use are one DeviceFacts::msaa states and that fact has its count; else the refusal by name, with the count
+// asked, the format, the use and the fact that denied it. The admitted uses, exactly (no subset of one, no other bit):
+//  - Depth32Float, kTexDepthTarget, with or without kTexTransient: msaa.targetDepth32Float;
+//  - RGBA16Float or R32Uint, kTexColorTarget | kTexSampled: msaa.sampledTargetRGBA16Float, msaa.sampledTargetR32Uint;
+//  - Depth32Float, kTexDepthTarget | kTexSampled: msaa.sampledTargetDepth32Float.
+// Any other multisampled texture reads "no fact states it", and one of a stated use with more than one level or layer
+// names the fact, which states one of each. Standard sample locations are no part of it (MsaaFacts).
+// The device refuses with it wherever a texture is made: a recording's frame-local texture slots, a resident texture, a
+// product's component, a surface's plane (a slot bound to a component or plane is not checked again: a slot may bind a
+// plane for part of its usage). A pass states its need with it, or with the masks, when its preset is resolved.
+std::string msaaRefusal(const DeviceFacts&, const TextureDesc&);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Pipelines
@@ -1658,6 +1674,8 @@ public:
     virtual uint64_t stagingCharge(uint64_t bytes) const = 0;
     // needOf for this device: a texture as the backend places it (its size and alignment there, which needOf, knowing
     // no device, counts as the texture's bytes), never less than its bytes: need(g) >= needOf(g, class) part by part.
+    // A multisampled texture the facts deny (msaaRefusal) is counted at its bytes without asking the driver, and that
+    // figure is no promise it can be made: a recording that binds it is refused by name.
     virtual Reservation need(const PassGraph&) = 0;
 
     // Validates the graph (NX4), checks the bindings, binds its slots in the frame's memory and returns a Recording;

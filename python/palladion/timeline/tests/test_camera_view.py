@@ -16,6 +16,7 @@ import pytest
 
 from palladion import mobject as M
 from palladion import timeline as TL
+from palladion.core.tests.layout_stage import assert_built
 from palladion.rate import linear
 from palladion.theme import constants as C
 from palladion.timeline import view as V
@@ -109,18 +110,20 @@ def test_a_read_of_camera_content_answers_in_the_group(camera) -> None:
     assert got and all(frame == view for _, frame in got), got
 
 
-def test_a_read_given_its_frame_and_a_read_of_a_node_off_the_tree_stay_as_written() -> None:
+def test_a_read_given_its_frame_stays_as_written_and_a_node_off_the_tree_is_kept_as_camera_content(pld_ir) -> None:
     s, h = follower_scene(camera="moved")
-    off = square(key="off")  # in no scene: its world is its own
+    off = square(key="off")  # in no scene: Manim reads it where it stands and never draws it
     h["b"].node.opacity = 0.5 + 0.0 * off.node.read_world(12)  # read, never drawn
     framed = h["a"].node.read_world(13, frame=h["a"].node)
     h["b"].node.z_index = 0.0 * framed
-    with pytest.raises(ValueError, match="not in this scene"):
-        s.to_wire()  # the emitter's own refusal: the read reaches a node outside the scene, as written
-    h["b"].node.opacity = 1.0
+    # kept, hidden, at the top level (presence's `_keep_read_node`), so under the group with the rest: its
+    # read answers in the group, in the scene's coordinates, as Manim's read of it does
     m = Model(s.to_wire())
-    i = m.node("a")
-    assert (i, i) in {(r.Node(), r.Frame()) for r in m.reads}
+    view = m.types.index(V.VIEW_TYPE)
+    i, o = m.node("a"), m.node("off")
+    reads = {(r.Node(), r.Frame()) for r in m.reads}
+    assert (i, i) in reads and (o, view) in reads, reads
+    assert_built(pld_ir.build(s))  # the build takes the group as the kept node's frame: an ancestor of it
 
 
 # -- what the group may hold ---------------------------------------------------------------

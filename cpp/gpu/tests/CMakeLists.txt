@@ -4,6 +4,10 @@ set(_t "${CMAKE_CURRENT_SOURCE_DIR}")
 pld_test(pld_gpu_pass_graph_test SOURCES pass_graph_test.cpp DEPS pld_gpu)
 target_compile_options(pld_gpu_pass_graph_test PRIVATE ${_pld_gpu_prefix_map})
 
+# DeviceFacts::msaa's refusals, on the trace devices (the stated direction is the battery's).
+pld_test(pld_gpu_msaa_test SOURCES msaa_test.cpp DEPS pld_gpu_trace)
+target_compile_options(pld_gpu_msaa_test PRIVATE ${_pld_gpu_prefix_map})
+
 pld_test(pld_gpu_derive_test SOURCES derive_test.cpp DEPS pld_gpu)
 target_compile_options(pld_gpu_derive_test PRIVATE ${_pld_gpu_prefix_map})
 
@@ -50,7 +54,7 @@ add_custom_command(OUTPUT "${_classic_h}"
 # asserted with no device (so the flow ctests check them on the CPU) before their bytes are compared on a GPU.
 set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp battery/steady_test.cpp battery/rate_test.cpp
   battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp
-  battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp)
+  battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp battery/msaa_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
   battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp battery/sched_test.cpp

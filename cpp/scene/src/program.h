@@ -267,6 +267,21 @@ struct Resident {
   std::atomic<std::uint64_t> forms_made{0};  // D19's run forms published (not counted in `made`)
 };
 
+/// A worker's hold on the generation it reads (D7), and on the opened scene: what a description
+/// pins, its one reference (C12's rule: a later frame's describe writes no line another worker
+/// writes). Each worker makes its own when it loads a generation, so the count a description takes
+/// and drops is on a line only that worker and the description's consumer write, and the opened
+/// scene's and the generation's counts are written once per worker and generation, not per frame.
+/// The opened scene keeps it (Impl::resident_holds) while the generation is current and the worker
+/// lives; a worker holds it weakly. Emptying the slots drops the opened scene's, so from then on
+/// only the descriptions made from it (and a frame being described) keep the old generation alive,
+/// whatever the workers do (no worker that never describes again holds one). Its own lines: the
+/// block make_shared makes for it is aligned to them, its counts first.
+struct alignas(128) ResidentHold {
+  std::shared_ptr<const OpenedScene> scene;
+  std::shared_ptr<Resident> generation;
+};
+
 /// The resident scene as a worker and the writer read it (D6): a view that owns no node over the
 /// published resident scene's nodes (every place -1), so a write through it aborts in every build
 /// (entry 15's rule) and the published scene is never passed by non-const reference. Its time and
@@ -427,12 +442,21 @@ struct OpenedScene::Impl {
   mutable std::atomic<std::uint64_t> resident_emptied{0};
   /// SlotCounts over the scene's life (a generation's own counters are what it holds).
   mutable std::atomic<std::uint64_t> slots_made{0}, slots_dropped{0}, slots_draws{0}, slots_paths{0};
+  /// The holds made on the current generation (detail::ResidentHold): one per worker that has read
+  /// it and is alive. Emptied with the slots, and a worker's taken out when it ends.
+  mutable std::vector<std::shared_ptr<const detail::ResidentHold>> resident_holds;
   /// The generation now, and its epoch (a worker loads it again when the epoch moved).
   std::shared_ptr<detail::Resident> generation(std::uint64_t& epoch) const {
     std::lock_guard lock(resident_mutex);
     epoch = resident_epoch.load(std::memory_order_relaxed);
     return resident_set;
   }
+  /// A new hold on the generation now for a worker of `scene` (this one), kept here while the
+  /// generation is current; and its epoch.
+  std::shared_ptr<const detail::ResidentHold> hold(std::shared_ptr<const OpenedScene> scene, std::uint64_t& epoch) const;
+  /// Takes the worker's hold (`held`, the one hold() gave it) out of resident_holds, when the
+  /// worker ends: a description made from it keeps it.
+  void release(const std::weak_ptr<const detail::ResidentHold>& held) const;
 };
 
 }  // namespace palladion::scene

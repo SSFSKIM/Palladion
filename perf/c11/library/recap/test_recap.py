@@ -116,7 +116,7 @@ def test_built_card_matches_the_movies_layout_colours_and_hold():
         x0, _, x1, _ = _box(card[f"mini{i}"])
         assert (x0 + x1) / 2 == pytest.approx(1547, abs=2)
         assert x1 - x0 == pytest.approx(width, rel=0.03)
-    # The substitute face at INK_SCALE: each line's ink within 10%, on average within 3%.
+    # At the authored sizes: each line's ink within 10%, on average within 3%.
     ratios = []
     for key, (width, height) in TEXT.items():
         x0, y0, x1, y1 = _box(card[key])

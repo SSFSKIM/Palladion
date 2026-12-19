@@ -47,6 +47,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -143,18 +144,40 @@ std::uint32_t recycle_view_seed(std::uint32_t step);
 /// L8's regional kinds (g.run.*, above), an extension of the world like the shutter's: outside the warmed class that
 /// graph-cost salts and times (their pipelines repeat module and entry pairs the world already declares). With them a
 /// Records table (g.rec.table) and its regional reader (g.run.rec). Their regional passes declare the placeholder's
-/// form at `texel_ps` a tap (500, the placeholder's, unless a time-cut arm raises it): one tap a pixel, and
-/// filter_taps(radius) for g.run.filter (Provisional).
-/// How register_runs prices g.run.filter (kinds.cpp states both): Taps, its filter_taps(radius) taps a pixel (the Runs
-/// arm's banded and cut lowerings, the timing arm); Reference, the whole-extent oracle's figure, deliberately below the
-/// kernel's time so the oracle is never cut (test-world only; no production implementation may copy it).
-enum class RunCosts : std::uint8_t { Taps, Reference };
-void register_runs(Registry& r, std::uint64_t texel_ps = 500, RunCosts costs = RunCosts::Taps);
+/// form at `texel_ps` a tap: one tap a pixel, and filter_taps(radius) for g.run.filter (Provisional).
+/// `texel_ps` none (the default) is the declared table: the placeholder's 500 ps a tap (kPlaceholderTexelPs), except
+/// g.run.filter on apple_tile, which declares its Calibrated row (kinds.cpp) under RunCosts::Taps. An explicit
+/// `texel_ps`, 500 included, is the placeholder form on every class: the time-cut arms' raised figure and the chunk
+/// runs' (chunk_runs.h), whose cuts are derived from it.
+/// How register_runs prices g.run.filter (kinds.cpp states each): Taps, its filter_taps(radius) taps a pixel (the Runs
+/// arm's banded and cut lowerings, the timing arm), or on apple_tile at the declared table the Calibrated row;
+/// Reference, the whole-extent oracle's figure, deliberately below the kernel's time so the oracle is never cut
+/// (test-world only; no production implementation may copy it). Sweep (the calibration job,
+/// graph-cost-calibrate-filter): the Taps placeholder form with the lowering's texel count beside it at 0 ps, so a
+/// run's columns hold texels too and the fit can price them; the cut is the placeholder's (test-only: no production
+/// table may hold a zero coefficient).
+enum class RunCosts : std::uint8_t { Taps, Reference, Sweep };
+/// The placeholder's per-tap figure for the regional stages (placeholder_cost's 0.5 ns a texel).
+inline constexpr std::uint64_t kPlaceholderTexelPs = 500;
+/// B, the bracket constant recorded by the calibration that made g.run.filter's Cost Calibrated on `c`
+/// (CostCalibration::bracket_ns), which judge_runs caps its subtraction at (RunJudgeOptions::calibrated_bracket_ns); it
+/// names the same run id as the row's comment in kinds.cpp. apple_tile: 3,083 ns, from run
+/// 20261216-124225-c12-n3-gate-cal-2b2cd1a-30891 with that row. None on every other class, where the Cost is
+/// Provisional.
+constexpr std::optional<std::uint64_t> filter_bracket_ns(gpu::DeviceClass c) {
+  if (c == gpu::DeviceClass::AppleTile) return 3'083;
+  return std::nullopt;
+}
+/// Only the calibration job supplies a candidate: its own fitted filter row, in place of the installed one.
+void register_runs(Registry& r, std::optional<std::uint64_t> texel_ps = std::nullopt, RunCosts costs = RunCosts::Taps,
+                   std::optional<Cost> candidate = std::nullopt);
 /// The placeholder estimate every g.* pass that dispatches or draws declares (kinds.cpp): 10 us a dispatch and 0.5 ns a
 /// texel of the work's raster.
 Cost placeholder_cost();
 /// The texels g.run.filter's kernel (pkgtypes.slang's MaxFilter) reads a pixel at `radius`.
 std::uint64_t filter_taps(std::uint32_t radius);
+/// g.run.filter's largest radius: its parameter is an enumeration of 0 to this (T12 refuses any other by name).
+inline constexpr std::uint32_t kFilterMaxRadius = 4;
 
 /// A seeded value for a link's 8 floats, in the ranges that keep each operation's result in [0, 1).
 std::array<float, 8> link_params(const std::string& kind, std::uint32_t seed);

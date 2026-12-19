@@ -28,6 +28,7 @@ from palladion.text import Text
 GOLDEN = Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens" / "v6_text_members.json"
 CASES = json.loads(GOLDEN.read_text())["cases"]
 BOUND = 0.05 / 128  # half of Manim's outline grid (the module docstring); measured worst 2.61e-4
+FAMILY = "Palladion Text"  # the face the golden registered with Pango (not the theme's default)
 
 
 def manim_boxes(case) -> np.ndarray:
@@ -36,7 +37,7 @@ def manim_boxes(case) -> np.ndarray:
 
 
 def our_boxes(case) -> np.ndarray:
-    t = Text(case["text"], font_size=case["font_size"], weight=case["weight"], slant=case["slant"])
+    t = Text(case["text"], font=FAMILY, font_size=case["font_size"], weight=case["weight"], slant=case["slant"])
     return np.array([[g.get_left()[0], g.get_bottom()[1], g.get_right()[0], g.get_top()[1]] for g in t])
 
 

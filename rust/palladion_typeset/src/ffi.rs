@@ -5,13 +5,15 @@ use std::ffi::c_char;
 use std::mem::MaybeUninit;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::{Batch, Content, ErrorKind, LayoutNode, Leaf, Output, Request, TextRequest};
+use crate::{Batch, Content, ErrorKind, LayoutNode, Leaf, Output, Request, TexRequest, TextRequest};
 
-pub const ABI_VERSION: u32 = 6;
+/// `PLD_TS_ABI_VERSION` of the header (a test holds the two equal).
+pub const ABI_VERSION: u32 = 7;
 
 pub const PLD_TS_MATH: u32 = 1;
 pub const PLD_TS_TEXT: u32 = 2;
 pub const PLD_TS_LAYOUT: u32 = 3;
+pub const PLD_TS_TEX: u32 = 4;
 pub const PLD_TS_TEXT_ITALIC: u32 = 1;
 pub const PLD_TS_NODE_SCALE: u32 = 1;
 pub const PLD_TS_NODE_BASELINE: u32 = 2;
@@ -24,6 +26,7 @@ pub const PLD_TS_ERR_COMPILE: i32 = 3;
 pub const PLD_TS_ERR_LIMIT: i32 = 4;
 pub const PLD_TS_ERR_INTERNAL: i32 = 5;
 pub const PLD_TS_ERR_GLYPH: i32 = 6;
+pub const PLD_TS_ERR_VERSION: i32 = 7;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -42,6 +45,9 @@ pub struct PldTsRequest {
     pub wrap_width: f32,
     pub nodes: *const PldTsLayoutNode,
     pub node_count: usize,
+    pub environment: PldTsStr,
+    pub markers: *const u32,
+    pub marker_count: usize,
 }
 
 #[repr(C)]
@@ -66,6 +72,7 @@ pub struct PldTsItem {
     pub source_start: u32,
     pub source_end: u32,
     pub ink: [f32; 4],
+    pub line: u32,
 }
 
 #[repr(C)]
@@ -246,6 +253,7 @@ impl<'a> Plan<'a> {
             source_start: it.source.0,
             source_end: it.source.1,
             ink: it.ink,
+            line: it.line,
         }));
         let syntax = Span { start: self.syntax.len(), len: c.syntax.len() };
         for n in &c.syntax {
@@ -411,6 +419,19 @@ unsafe fn request<'a>(r: &PldTsRequest) -> Result<Request<'a>, String> {
     match r.kind {
         PLD_TS_MATH => Ok(Request::Math(unsafe { borrow(r.source) }.ok_or("source is not UTF-8")?)),
         PLD_TS_TEXT => Ok(Request::Text(unsafe { text_request(r, true) }?)),
+        PLD_TS_TEX => {
+            let source = unsafe { borrow(r.source) }.ok_or("source is not UTF-8")?;
+            let environment = unsafe { borrow(r.environment) }.ok_or("environment is not UTF-8")?;
+            let markers: &[u32] = if r.marker_count == 0 {
+                &[]
+            } else if r.markers.is_null() {
+                return Err("markers is NULL with a non-zero count".into());
+            } else {
+                // SAFETY: the caller promises `markers` points to `marker_count` offsets.
+                unsafe { std::slice::from_raw_parts(r.markers, r.marker_count) }
+            };
+            Ok(Request::Tex(TexRequest { source, environment, markers }))
+        }
         PLD_TS_LAYOUT => {
             if r.nodes.is_null() || r.node_count == 0 {
                 return Err("a layout needs at least its root node".into());
@@ -456,12 +477,25 @@ unsafe fn request<'a>(r: &PldTsRequest) -> Result<Request<'a>, String> {
 /// `requests` points to `count` requests whose strings and node arrays stay valid for
 /// the call; `out` is writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pld_typeset(requests: *const PldTsRequest, count: usize, out: *mut *mut PldTsResults) -> i32 {
+pub unsafe extern "C" fn pld_typeset_checked(
+    abi: u32,
+    request_size: usize,
+    requests: *const PldTsRequest,
+    count: usize,
+    out: *mut *mut PldTsResults,
+) -> i32 {
+    if !out.is_null() {
+        // SAFETY: `out` is non-null and the caller promises it is writable.
+        unsafe { *out = std::ptr::null_mut() };
+    }
+    // before any request is read: a caller built against other types would read them
+    // with another stride
+    if abi != ABI_VERSION || request_size != std::mem::size_of::<PldTsRequest>() {
+        return PLD_TS_ERR_VERSION;
+    }
     if out.is_null() {
         return PLD_TS_ERR_INVALID;
     }
-    // SAFETY: `out` is non-null and the caller promises it is writable.
-    unsafe { *out = std::ptr::null_mut() };
     if requests.is_null() && count != 0 {
         return PLD_TS_ERR_INVALID;
     }
@@ -500,7 +534,7 @@ pub unsafe extern "C" fn pld_typeset(requests: *const PldTsRequest, count: usize
 /// Release a result arena. Null is ignored.
 ///
 /// # Safety
-/// `results` came from `pld_typeset` and is not used afterwards.
+/// `results` came from `pld_typeset_checked` and is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pld_typeset_free(results: *mut PldTsResults) {
     if results.is_null() {
@@ -531,7 +565,7 @@ mod tests {
             depth: 0.5,
             ink: [0.0, 0.0, 1.0, 1.0],
             items: (0..n)
-                .map(|i| Item { outline: i % 2, rule: i % 2 == 1, transform: [1.0, 0.0, 0.0, 1.0, i as f32, 0.0], rgba: 255, node: 0, source: (0, 1), ink: [0.0; 4], advance: 0.0 })
+                .map(|i| Item { outline: i % 2, rule: i % 2 == 1, transform: [1.0, 0.0, 0.0, 1.0, i as f32, 0.0], rgba: 255, node: 0, source: (0, 1), ink: [0.0; 4], advance: 0.0, line: crate::NONE })
                 .collect(),
             syntax: vec![SyntaxNode { parent: crate::NONE, start: 0, end: 1, kind: "ScopeRoot" }],
         }
@@ -607,6 +641,9 @@ mod tests {
             wrap_width: 0.0,
             nodes,
             node_count,
+            environment: EMPTY,
+            markers: std::ptr::null(),
+            marker_count: 0,
         };
         let leaf = req(PLD_TS_TEXT, std::ptr::null(), 0);
         let node = |parent, leaf: *const PldTsRequest| PldTsLayoutNode {

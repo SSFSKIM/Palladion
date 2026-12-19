@@ -86,8 +86,17 @@ DeviceOptions budgetOptions() {
 // still holds many frames in flight; a GPU executor fills the device's default budget, unchanged.
 constexpr uint64_t kCpuFrameBudget = 512ull << 20;
 
+// No reclaim thread: once memory returns, the frames' chunks lie idle near the pool's bound, and an idle step could
+// take them, still counted in the pool until freed, as the late frame asks: that first ask would meet the bound.
 TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsAdmittedWhenMemoryReturns) {
-    PLD_GPU_OPEN(d, budgetOptions());
+    DeviceOptions o = budgetOptions();
+    o.reclaimThread = false;
+    // What the hold's hook and the frames' callbacks reach, declared before the device: a failed assertion returns with
+    // callbacks still registered, and the device's drain guard (declared after) runs them before this goes.
+    std::atomic<bool> filled{false}, holding{false}, room{false};
+    std::vector<Outcome> outcomes;
+    std::mutex m;
+    PLD_GPU_OPEN(d, o);
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
@@ -99,7 +108,6 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     // it is submitted, and a frame's memory returns when its recording is delivered (the L4 admitted 100,000 frames
     // with none waiting). A small submission ahead of every frame holds the delivering thread in its hook until the
     // budget says wait; delivery is in serial order, so every frame after it stays undelivered, its memory held.
-    std::atomic<bool> filled{false}, holding{false};
     struct Let {  // a failed assertion below returns early: the hold goes then too, so the device can drain
         std::atomic<bool>& f;
         ~Let() { f = true; }
@@ -122,8 +130,6 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     while (!holding.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     // Admit and submit until the budget says wait; none is waited for meanwhile.
     std::vector<Submitted> inFlight;
-    std::vector<Outcome> outcomes;
-    std::mutex m;
     RoomTicket refusedAt;  // the refusal's ticket, for whenRoom
     for (uint32_t i = 0;; ++i) {
         Admission a = d->admit(budget, need);
@@ -146,7 +152,6 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     const uint64_t used = budget.used(), limit = budget.limit();
     filled = true;  // delivery goes on: the frames' memory returns
     // One more waits, and is admitted when memory returns.
-    std::atomic<bool> room{false};
     budget.whenRoom(refusedAt, [&] { room = true; });
     for (const Submitted& s : inFlight) d->wait(s.serial);  // throws on a frame that failed
     EXPECT_TRUE(room.load());
@@ -183,8 +188,12 @@ TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAtTheIdlePoint) {
     const Reservation need = d->need(F.g);
     // The loop's bound, declared: three frames in flight and a fourth admitted. Held at once before the loop, so the
     // pool holds that many frames' chunks whatever the device's speed (a fast GPU may never have more than three out
-    // by any given frame), and the loop, which never exceeds it, makes none.
+    // by any given frame), and the loop, which never exceeds it, makes none. A frame of no memory is held from before
+    // the warm-up to the loop's end, so no idle point falls between them: a stall longer than reclaimIdleMs there would
+    // let the idle step trim the warm chunks, and the loop would make them again or meet the pool's bound.
     constexpr uint32_t kDepth = 3;
+    std::shared_ptr<Frame> open = holdOpen(*d);
+    ASSERT_TRUE(open);
     {
         std::vector<std::shared_ptr<Frame>> held;
         for (uint32_t i = 0; i <= kDepth; ++i) {
@@ -214,6 +223,8 @@ TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAtTheIdlePoint) {
     const auto after = testkit::framePool(*d);
     EXPECT_EQ(after.made, warm.made) << "the steady loop made frame memory after its warm-up";
     EXPECT_EQ(after.freed, warm.freed) << "the steady loop freed frame memory after its warm-up";
+    open->release();
+    open.reset();
     // After the loop, the idle point: once no frame has been in flight for the device's reclaimIdleMs, the reclaim step
     // trims the pool to its floor (16 MiB of idle chunks); never by a count of submissions. A frame's chunks come back
     // when its recording is delivered, which may trail the waits above (the delivering thread runs its hooks first), so
@@ -517,8 +528,14 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
     return t;
 }
 
+// The reclaim step runs only where the case calls it: between cases, at an idle point. On the device's reclaim thread
+// an idle step may run while an admission makes its chunks outside the lock, take those fresh chunks with the earlier
+// cases' idle ones, and hold them counted in the pool until they are freed; a first ask may then meet the pool's bound
+// and be told to wait, as the contract allows (gpu.h, "Release"), which is not what this case asks.
 TEST(Budget, AnAdmissionChargesTheBudgetAndTheFrameExactlyItsFrameCharge) {
-    PLD_GPU_OPEN(d, budgetOptions());
+    DeviceOptions o = budgetOptions();
+    o.reclaimThread = false;
+    PLD_GPU_OPEN(d, o);
     const auto table = chargeTable();
     for (const auto& [name, r] : table) {
         const uint64_t figure = d->frameCharge(r);
@@ -541,6 +558,7 @@ TEST(Budget, AnAdmissionChargesTheBudgetAndTheFrameExactlyItsFrameCharge) {
             EXPECT_TRUE(n.refused.never()) << name;
             EXPECT_EQ(tight.used(), 0u) << name;
         }
+        ASSERT_TRUE(d->reclaim()) << name;  // the next case meets a pool trimmed to its floor
     }
     // Surfaces add nothing to the figure or to the frame budget's charge: they are charged when made.
     Reservation r;

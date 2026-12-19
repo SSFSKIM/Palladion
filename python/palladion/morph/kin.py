@@ -36,7 +36,7 @@ class TransformFromCopy(Morphing):
     def _families(self):
         # Manim aligns the target (its subject) with a copy of the source
         what = type(self).__name__
-        pairs = align(tree(self.target_mobject, what), tree(self.mobject, what), what)
+        pairs = align(tree(self.target_mobject, what, self.site), tree(self.mobject, what, self.site), what)
         return [(s, t) for t, s in pairs]
 
     def _replaced(self):
@@ -60,6 +60,10 @@ class TransformFromCopy(Morphing):
         # Manim's interpolate(1 - alpha), from the target back toward the source's copy:
         # read from the source, that is the pair's progress 1 - alpha(1 - p)
         return 1 - self.alpha(1 - p, index, count)
+
+    def _progress_bound(self, lo: float, hi: float) -> tuple[float, float]:
+        # 1 - r for r in [lo, hi], rounded as the renderer rounds it (monotone)
+        return 1.0 - hi, 1.0 - lo
 
     def _path_arc(self) -> float:
         return -self._arc  # the same arc, travelled from the other end

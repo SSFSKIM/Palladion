@@ -159,7 +159,7 @@ UseTemplate use(SlotRef s, Access a, std::uint32_t stages, std::uint16_t parts =
 /// a whole pass is estimated at about 4.2 ms, under apple_tile's default bound of 8 ms, so no existing arm is cut.
 }  // namespace
 
-Cost placeholder_cost() { return Cost{10'000'000, 0, {{std::string(kTexels), 500}}}; }
+Cost placeholder_cost() { return Cost{Cost::Fs::fs(10'000'000'000), {}, {{std::string(kTexels), Cost::Fs::fs(500'000)}}}; }
 
 namespace {
 
@@ -974,13 +974,17 @@ std::uint64_t filter_taps(std::uint32_t radius) {
   return side * side + 1;
 }
 
-void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
+void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, RunCosts costs,
+                   std::optional<Cost> candidate) {
   Reg g{r, {}};
   // Every regional pass registered here carries the placeholder's form with `texel_ps` a texel (PLACEHOLDER, not
-  // measured: graph-check's time-cut arms raise it so that the time rule cuts these stages and nothing else).
-  const auto costed = [texel_ps](Fragment f) {
+  // measured: graph-check's time-cut arms raise it so that the time rule cuts these stages and nothing else). None is
+  // the declared table (kinds.h), where g.run.filter on apple_tile takes its Calibrated row instead.
+  const bool declared = !declared_texel_ps;
+  const auto texel = Cost::Fs::fs(declared_texel_ps.value_or(kPlaceholderTexelPs) * 1000);
+  const auto costed = [texel](Fragment f) {
     for (PassTemplate& p : f.passes)
-      if (p.cost) p.cost->counts = {{std::string(kTexels), texel_ps}};
+      if (p.cost) p.cost->counts = {{std::string(kTexels), texel}};
     return f;
   };
   // The same kernels as regional kinds (Executable::regional), each recording the rectangle it is handed
@@ -1017,7 +1021,13 @@ void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
       }
     }
   {
-    NodeKind k = stage6("g.run.filter", {port("in", display())}, {u32("radius")});
+    // Its radius is an enumeration of 0 to kFilterMaxRadius, refused by name otherwise (T12): its domain, which the
+    // calibration sweeps whole, and at 4K radius 4 already takes 18.6 ms of the 25 ms single-dispatch ceiling.
+    ParamDecl radius;
+    radius.name = "radius";
+    radius.type = ParamType::Enum;
+    for (std::uint32_t r = 0; r <= kFilterMaxRadius; ++r) radius.values.push_back(r);
+    NodeKind k = stage6("g.run.filter", {port("in", display())}, {radius});
     k.reach = [](std::span<const Value> p) { return p[0].u; };
     k.entity = EntityRule::Keep;
     g.kind(std::move(k));
@@ -1025,10 +1035,11 @@ void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
     i.kind = i.id = "g.run.filter";
     i.forms = {"g.f32", "", {}};
     i.exec.regional = true;
-    // Its estimate scales with its reach (PLACEHOLDER, Provisional): the pointwise stages' texel_ps a tap, scaled from
-    // their one tap a pixel to the filter's filter_taps(radius) taps a pixel, over its pixels (the count "taps", worst
-    // row its width's), beside the same fixed term. Fixed from the kernel's loop before any timing; an overestimate
-    // where the texture cache serves the window, which case (f) prints and never fails a Provisional figure on.
+    // Short of the row (below): its estimate scales with its reach (PLACEHOLDER, Provisional): the pointwise stages'
+    // texel_ps a tap, scaled from their one tap a pixel to the filter's filter_taps(radius) taps a pixel, over its
+    // pixels (the count "taps", worst row its width's), beside the same fixed term. Fixed from the kernel's loop before
+    // any timing; an overestimate where the texture cache serves the window, which case (f) prints and never fails a
+    // Provisional figure on.
     //
     // The reference fixture (RunCosts::Reference) declares instead the pointwise stages' one tap a pixel: NOT an
     // estimate. It is deliberately below the kernel's time (the taps figure is the honest one), so that the time rule
@@ -1039,11 +1050,66 @@ void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
     // no time cut, and times each of its dispatches against that ceiling. No production implementation may copy the
     // pattern; the fixture exists only in check's test world, so Plan::provisional_costs never meets it in a production
     // plan. Provisional, the only tag short of Calibrated.
-    i.exec.plan = [texel_ps, costs](std::span<const NodeShape> s, const PlanContext&) {
+    //
+    // CALIBRATION HOOK. graph-cost-calibrate-filter (cost_runs.cpp, GraphCost.CalibrateFilter) fits the row on the
+    // stamp-free form (calibrate.h): fixed+taps+texels+depth (calibrate_filter_fit.h), depth the per-dispatch count of
+    // taps a texel (2, 10, 26, 50 and 82 at radius 0 to 4). RunCosts::Sweep is the sweep's own form: the Taps
+    // placeholder with the texel count at 0 ps beside it, so a run's columns carry texels too. The placeholder forms
+    // carry depth at 0 ps, Provisional. The kind's domain is radius 0 to 4 (kFilterMaxRadius, refused above), and the
+    // sweep takes every radius in it.
+    //
+    // THE ROW (apple_tile only, the declared table under RunCosts::Taps): relative envelope in femtoseconds per
+    // counted unit, preserving the whole-ps fit: 4,489,641,000 fs a dispatch, 21,000 a tap, 166,000 a texel and
+    // 190,508,000 a level of depth per dispatch, Calibrated; B (kinds.h, filter_bracket_ns) 3,083 ns.
+    // Same sitting 20261216-124225-c12-n3-gate-cal-2b2cd1a-30891 on the mini (Apple M2 Pro), slack 1.1769. The
+    // absolute envelope (8,655,797, 22, 129, 107,229 ps; slack 1.1865) let long runs put their noise into fixed.
+    // Weighting by inverse target (calibrate.h) gives the short runs a say without relaxing any constraint.
+    // Swept: taps 320 to 170,035,200 a chunk, texels 160 to 2,073,600 a chunk, depth 2 to 82 a dispatch, 1 to 36
+    // dispatches a run; Calibrated only inside the swept ranges, which the Cost carries (Cost::swept, swept_run): a
+    // chunk past one is priced at the larger of the row and today's Taps placeholder (Cost::provisional), Provisional
+    // and named, and a run past 36 dispatches gets no (a) verdict. Calibrated on the sweep's envelope only; the
+    // production-chain (a) check did not exist at its sitting and is owed at the quiet re-sit. Taken under post-boot
+    // load (mediaanalysisd running, launch load 3.86; the after-read logged 68% device utilization). It prices the
+    // awake device: the cold arm (2.495x after 5 s idle) and any wake cost are reported and never fitted. A quiet
+    // re-sit is owed and replaces this row if it passes. At the six tight points the fit is within 0.49%
+    // of target before headroom; whole-ps rounding adds at most 0.46% to any term after headroom.
+    // At 1440p r1 and r4 and 4K r4, the swept texel cap sets the default chunks, not the calibrated row reaching
+    // the time bound: 810 rows at 2560 wide, 540 at 3840. One more row invokes the costlier placeholder. Before
+    // raising that cap, recheck 1440p r1: the relative fit raised its two estimates about 7%, from 733,414 + 572,595
+    // to 786,068 + 612,808 ns. Every other class (vulkan_core, on hardware or trace) keeps the Taps placeholder,
+    // Provisional, and has no B; on every class the raised arms and chunk runs (an explicit texel_ps), the Sweep
+    // form and the Reference fixture are never the row.
+    const bool row = declared && costs == RunCosts::Taps;
+    i.exec.plan = [texel, costs, row, candidate = std::move(candidate)](std::span<const NodeShape> s, const PlanContext& ctx) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
       for (PassTemplate& p : f.passes)
         if (p.cost) {
-          p.cost->counts = {{costs == RunCosts::Taps ? std::string("taps") : std::string(kTexels), texel_ps}};
+          if (candidate) {
+            p.cost = candidate;
+            continue;
+          }
+          if (row && ctx.device_class == gpu::DeviceClass::AppleTile) {
+            // Outside the swept ranges: this row's own choice, today's Taps placeholder for the same pass (the
+            // texels term, which that form does not price, at 0).
+            p.cost->provisional =
+                Cost::Terms{p.cost->fixed,
+                            p.cost->unit,
+                            {{std::string("taps"), texel}, {std::string(kTexels), {}}, {std::string("depth"), {}}}};
+            p.cost->fixed = Cost::Fs::fs(4'489'641'000);
+            p.cost->unit = {};
+            p.cost->counts = {{"taps", Cost::Fs::fs(21'000)}, {std::string(kTexels), Cost::Fs::fs(166'000)},
+                               {"depth", Cost::Fs::fs(190'508'000)}};
+            p.cost->swept = {{"fixed", 1, 1},
+                             {"taps", 320, 170'035'200},
+                             {std::string(kTexels), 160, 2'073'600},
+                             {"depth", 2, 82}};
+            p.cost->swept_run = Cost::RunRange{1, 36};
+            p.cost->provenance = Cost::Provenance::Calibrated;
+            continue;
+          }
+          p.cost->counts = {{costs == RunCosts::Reference ? std::string(kTexels) : std::string("taps"), texel}};
+          if (costs == RunCosts::Sweep) p.cost->counts.push_back({std::string(kTexels), {}});
+          if (costs != RunCosts::Reference) p.cost->counts.push_back({std::string("depth"), {}});
           p.cost->provenance = Cost::Provenance::Provisional;
         }
       return f;
@@ -1051,7 +1117,9 @@ void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
     i.exec.sizes = [](const SizeContext& c) {
       Sizes z;
       const std::uint64_t taps = filter_taps(c.nodes[0]->params[0].u);
-      z.counts = {{"taps", taps * c.width * c.height, taps * c.width}};
+      // depth: a thread's serial loop, its taps a texel, which each dispatch pays again (a chunk too small to fill the
+      // GPU is timed by it, not by its pixels).
+      z.counts = {{"taps", taps * c.width * c.height, taps * c.width}, {"depth", taps, taps, true}};
       return z;
     };
     i.exec.record = [at_region, t = threads(sh::pkg_filter(), "csFrameFilter")](RecordContext& c) {
@@ -1234,7 +1302,7 @@ void register_lifetime(Registry& r) {
       f.slots = {staging};
       f.passes = {pass("stage", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
                   pass("unstage", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{1'000'000, 10'000, {}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000), {}};
       f.passes[0].cut = CutAxis{"records", 64, std::nullopt};
       return f;
     };
@@ -1329,12 +1397,12 @@ void register_recycle(Registry& r, bool declare) {
       std::vector<UseTemplate> render;
       for (std::uint32_t k = 0; k < 4; ++k) render.push_back(use(SlotRef::output(Port::Main, k), W, kC));
       PassTemplate p0 = pass("render", gpu::PassKind::Compute, std::move(render));
-      const std::uint64_t ps = cut ? 50'000 : 2'000;
-      p0.cost = Cost{1'000'000, cut ? ps : 0, {{"pixels", cut ? 0 : ps}}};
+      const std::uint64_t fs = cut ? 50'000'000 : 2'000'000;
+      p0.cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(cut ? fs : 0), {{"pixels", Cost::Fs::fs(cut ? 0 : fs)}}};
       if (cut) p0.cut = CutAxis{"pixels", 1, std::nullopt};
       PassTemplate p1 = pass("resolve", gpu::PassKind::Compute,
                              {use(SlotRef::output(Port::Main, 4), W, kC), use(SlotRef::own(0), W, kC)});
-      p1.cost = Cost{1'000'000, 0, {}};
+      p1.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       f.passes = {std::move(p0), std::move(p1)};
       f.judged = {{"store", {0}}};
       f.capacities = {"store"};
@@ -1403,7 +1471,7 @@ void register_recycle(Registry& r, bool declare) {
         sum.accumulate = true;
         u.push_back(sum);
         PassTemplate p = pass("fold", gpu::PassKind::Compute, std::move(u), Axis::Step);
-        p.cost = Cost{1'000'000, 0, {}};
+        p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
         f.passes = {std::move(p)};
         return f;
       }
@@ -1415,7 +1483,7 @@ void register_recycle(Registry& r, bool declare) {
         u.push_back(use(SlotRef::own(0), k ? Access::ReadWrite : W, kC));
         if (k + 1 == steps) u.push_back(use(SlotRef::output(), W, kC));
         PassTemplate p = pass("fold." + std::to_string(k), gpu::PassKind::Compute, std::move(u));
-        p.cost = Cost{1'000'000, 0, {{std::string(kTexels), 100'000}}};
+        p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {{std::string(kTexels), Cost::Fs::fs(100'000'000)}}};
         f.passes.push_back(std::move(p));
       }
       return f;
@@ -1447,7 +1515,7 @@ void register_recycle(Registry& r, bool declare) {
     i.exec.regional = regional;
     i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
       PassTemplate p = pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)});
-      p.cost = Cost{1'000'000, 0, {{std::string(kTexels), 1'000}}};
+      p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {{std::string(kTexels), Cost::Fs::fs(1'000'000)}}};
       return one(std::move(p));
     };
     i.exec.record = [t = threads(module, "csPoint")](RecordContext& c) {

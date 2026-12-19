@@ -1,0 +1,3 @@
+Circle KEPT not in __dict__: [] | WRITTEN not in __dict__: [] | in __dict__, in neither: ['_bezier_t_values', '_failed_to_get_center', 'angle', 'arc_center', 'normal_vector', 'num_components', 'point_hash', 'radius', 'start_angle', 'tip_length', 'tip_style']
+VMobjectFromSVGPath KEPT not in __dict__: [] | WRITTEN not in __dict__: [] | in __dict__, in neither: ['_bezier_t_values', 'long_lines', 'path_obj', 'point_hash', 'should_remove_null_curves', 'should_subdivide_sharp_curves']
+VGroup KEPT not in __dict__: [] | WRITTEN not in __dict__: [] | in __dict__, in neither: ['_bezier_t_values', 'point_hash']

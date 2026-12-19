@@ -3,6 +3,13 @@
 [What the delivery benchmark represents](confidence.md): count original
 shots and screen time separately from files, edits and repeated takes.
 
+**Text changed with #444.** The [Noto Serif recording](screen30/noto/README.md)
+separates that build from earlier trials. Identical scene names, durations
+and cache-hit counts do not imply the same pictures. The CPU catalog
+records the schema, package hash and ordered one-step keys for each
+version. It contains no serialized packages. Rebuild from source after
+a schema change; use the original pin to reproduce a historical trial.
+
 Use the terminal event to interpret a row. *Frame replay* is a warm renderer
 completion, *synthetic sink* starts with supplied frames, *file* in the first
 revision experiment starts before Python and ends on successful process exit
@@ -245,6 +252,29 @@ and enters neither the original nor edit rates. The runner's stage
 seconds are nested diagnostics, not additive components. This is local
 verification of a silent clip, not narration mux, upload or user review.
 
+**Where the file time went.** For new paired runs, the offline collector
+retains `file_stages.first` and `file_stages.edit` on each timed take.
+Neither the launch nor the clock boundary changes. The two arms' counters
+sum each phase over **all** takes. Sum `intervals_ns` and the signed
+`rounding_ns` to recover the corresponding delivery-rate denominator,
+not a sum of medians. The runner rounds each client interval to 100 µs;
+an overrun beyond the combined rounding allowance is invalid.
+
+- `wire` is the runner's scene-to-wire interval, not the entire Python
+  invocation. Build, optional lint and encode are disjoint blocking
+  client calls. Encode includes rendering, cache work and drain; it is
+  neither isolated GPU time nor codec-only time. `other` is the residual
+  (imports, scene construction, connection setup, reporting, exit and
+  other unmeasured work), **not** a startup measurement.
+- `nested_ns` keeps daemon job durations inside the corresponding calls
+  and package writing inside build. Per-take build stages are diagnostic.
+  Never add nested durations to client intervals. Separate encoded bytes,
+  host visibility barriers and CPU frame bytes from cache readback bytes
+  in the file receipts. The barrier counter is Vulkan-only: it measures
+  neither CPU waits there nor the absence of visibility work on Metal.
+- The separate verification probe is excluded. Older observations without
+  this breakdown are still reportable; missing stages are not zero cost.
+
 The proposed first per-merge screen uses `control_counters.direct_encode`:
 the four original files from the redraw arm, with no preceding sheet or
 raw render. The row retains elapsed time, rendered and reused counts per
@@ -280,6 +310,62 @@ A single local edit does not estimate warm sheet latency under master load
 or how often actual projects hit this cache. Identical decoded hashes are
 a deliberately strict first control; investigate a nondeterministic codec
 before comparing rates, rather than accepting unequal images on trust.
+
+## Lossless closed-part comparison (offline reader only)
+
+The [FFV1 reader](lossless.py) uses the same fixed-binary plan, mirrored
+original/edit clocks and gate attestation as the hardware experiment.
+It is **not** a timing result or a command to time the software Vulkan
+correctness fixture. The latter shares work or runs extra checks. A
+timing-capable native producer is still required.
+
+- Use a revision file case with `codec: ffv1`, which selects this reader;
+  the plan then requires `cache: cold-then-revise` and `sink: readback`
+  and rejects any other. Give one `layout` per comparison (`rgba8` or `nv12`),
+  `rate: [num, den]`, `source_start` (zero-based package position)
+  and `package_sha256` (original and edited package byte digests in order).
+  Case `frames` counts the delivered clip. Use mode `same-executable`.
+- Control `monolithic` redraws the entire clip. `closed-6` and `closed-12`
+  copy clean parts and redraw dirty ones. `selected-6` and `selected-12`
+  can also recover old pictures to patch. Use `extra_pairs` to compare
+  selected against closed at the same cut. Compare complete output,
+  not time divided by only the pictures sent to the encoder.
+- Give each take a fresh private root and its own original, retaining
+  that daemon for the edit only. `first_ns` and `wall_ns` each start at
+  client launch and end at successful return through publication,
+  including planning, retention, proof, retrieval, fallback, child exit
+  and final remux/close where applicable. No work left to a later phase.
+  Verify all outputs against the independent fresh control **after**
+  all takes. Never put that oracle or daemon teardown on a file clock.
+
+Each observation keeps `files: [first, edit]`. The [example fixture](test_lossless.py)
+shows the fields with invented durations. Each file binds the actual
+package, settings (the `preset` string and positive integer `steps`, both
+equal to the case's, besides `preset_key`), clip and policy (arm without the cut suffix; zero
+part frames and one part for monolithic). Digest conventions are SHA-256
+of the complete output file, the native decoded stream as in
+[delivery](delivery.py), the decoded raw stream explicitly in the staged
+layout including alpha where applicable, the ordered key list by
+`evidence.digest`, and the concatenated lowercase hex description
+digests without separators. Container bytes may differ; the input and
+both decoded hashes must match per version. File `parity` attests the
+external oracle including count, timestamps and tags. The reader checks
+the receipts, not those files or whether the producer actually isolated
+its seed work.
+
+The `lossless` counters total all takes separately for original and
+edit. Count output parts including copies, all encoder input positions
+including holds, and decoder processes, part opens (including reopens)
+and raw output positions separately. Do not count remux copies as
+decoded or encoded pictures. Decoder starts and opens include failed ones during a successful
+fallback, even with no output. Only a selected edit may have any: a start
+may have no open, an open no decoded position, but an open needs a start and
+a decoded position an open. `new_readback_bytes` includes discarded
+attempts; every original and monolithic redraw, and an encoded closed
+redraw, must read back at least one whole tight frame (staged holds
+need none), so the total need not equal the encoded positions. `decoded_source_bytes` is raw decoder output, not disk traffic;
+`pipe_bytes` counts actual tight encoder input. Do not add these byte
+streams as a time estimate.
 
 ## Edits during a master
 

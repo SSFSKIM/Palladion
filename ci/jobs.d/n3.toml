@@ -164,6 +164,9 @@ timeout = 30
 # before writing it. Unvalidated is guaranteed by the script, not by the binary: it clears Vulkan's layer switches
 # (VK_LOADER_LAYERS_ALLOW among them) and sets VK_LOADER_LAYERS_DISABLE=~implicit~ (every implicit layer off), because
 # an implicit layer is one the backend cannot see, so the binary's assertion of an unvalidated device cannot catch it.
+# Case (f) (GraphCost.TimestampsAgainstEstimates, the timestamps arm unvalidated): (b), each dispatch against the bound
+# in force, fails the run; (a), each run against its chunks' summed calibrated estimates, is print-only here and says so
+# by name, since this job is unguarded (graph-check's placement keeps (a)'s verdict and records under validation).
 # Indicative, not a timed row: not under tools/measure, no uptime token, the GPU possibly shared; each line states the
 # validation the device reports.
 name = "graph-cost"
@@ -171,3 +174,43 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'cpp/graph/check/run_graph_check.sh cost build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
 timeout = 30
+
+[[job]]
+# On demand, timed (no group: `tools/gate run graph-cost-stamp-gaps`): GraphCost.StampGaps alone (cpp/graph/check/
+# stamp_gaps.h), where a per-dispatch bracket's time goes on Metal, single samples: three chains of 60 dispatches (58
+# equal chunks of g.run.filter between g.source and g.encode), short and control bracketed per dispatch, the short
+# chain again bracketed once, interleaved, one warm-up and seven repeats each; per dispatch its bracket, the GPU idle
+# before its commit and that commit's own span. Unvalidated, under tools/measure, through run_stamp_gaps.sh, which
+# refuses (75, nothing measured) unless, inside the lock right before the binary starts, the one-minute load is below 4
+# (waited for up to 10 minutes after the build), no Runner.Worker runs and no CI VM (tart run) does. The GPU-quiet guard
+# (gpu_quiet.sh, R1 to R3) also runs under the lock before and after the binary, exiting 75 before and 1 after.
+name = "graph-cost-stamp-gaps"
+hosts = ["mini"]
+timed = true
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target graph-check > /dev/null && cpp/graph/check/run_stamp_gaps.sh build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
+timeout = 30
+
+[[job]]
+# On demand, timed (no group: `tools/gate run graph-cost-calibrate-filter`): GraphCost.CalibrateFilter alone
+# (cpp/graph/check/calibrate_filter.h). Inside tools/measure: validate both submission forms, then warm up,
+# cold arm, keep-awake preflight (50 samples), then two passes of 79 points each, seven judged executions
+# per point after one warm-up. An unbracketed filler precedes each measured submission, whose hand-over,
+# empty and filter pairs plus g.encode take seven commits. The two-segment submission pair is report only.
+# The points and diagnostic notes go to calibrate-filter-points.txt before fitting. Through run_calibrate_filter.sh,
+# which refuses (75, nothing measured) unless, inside the lock right before the binary starts, the one-minute load is
+# below 4 (waited for up to 10 minutes after the build), no Runner.Worker runs and no CI VM (tart run) does. The
+# GPU-quiet guard (gpu_quiet.sh, R1 to R3) also runs under the lock before and after the binary, exiting 75 before and 1
+# after.
+name = "graph-cost-calibrate-filter"
+hosts = ["mini"]
+timed = true
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target graph-check graph-calibrate-refit > /dev/null && PLD_CALIBRATE_PREFLIGHT=0 cpp/graph/check/run_calibrate_filter.sh build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
+timeout = 40
+
+[[job]]
+# Diagnostic only: same lock, launch guard and validated sequencing as the sitting, but no cold arm, sweep or fit.
+# The preflight verdict is a finding, not this job's exit status. Its table and the two arms are in calibrate-filter.log.
+name = "graph-cost-preflight"
+hosts = ["mini"]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target graph-check > /dev/null && PLD_CALIBRATE_PREFLIGHT=1 cpp/graph/check/run_calibrate_filter.sh build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
+timeout = 40

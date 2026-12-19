@@ -37,15 +37,23 @@ written here (upstream's inherit workspace keys). What changed, and why:
   and `a \\ ^2` attached the script to `a` (after a row break, setting it on the previous
   row); TeX gives it an empty base in the new cell. The last item is now forgotten after
   either separator.
+- **mitex-parser: a command in a script keeps its nucleus.** `match_arguments` cleared the
+  list's last item for the command's arguments and then read it to restore it, so it
+  restored nothing: after `D_\mathbf{AB}` the `^{2}` found no nucleus and was set on an
+  empty one after the subscript, where TeX sets both scripts on `D`. The last item is read
+  before it is cleared.
 - **mitex-spec: no rkyv.** The zero-copy archive format (`stream.rs`) is not used here;
   the specification is read from JSON (`../../mitex-specs/default-spec.json`).
 - **mitex-glob:** upstream's reference copy of the glob matcher (`src/origin`) is
   dropped; it is not compiled.
 
 `../../mitex-specs/` is mitex's Typst scope (`packages/mitex/specs`) at the same commit,
-with its licence and one change: `\pmod`'s definition (`latex/standard.typ`) writes its
-`mod` as `op(#[mod])`, the same operator as Typst's predefined `mod` but made from text
-with a position in the file, so that the library can attribute its letters to the
-command (Typst's predefined operators are detached content); `regen_spec.py` there regenerates the JSON the parser
+with its licence and the library's changes to `latex/standard.typ`. `\pmod`'s definition
+writes its `mod` as `op(#[mod])`, the same operator as Typst's predefined `mod` but made
+from text with a position in the file, so that the library can attribute its letters to the
+command (Typst's predefined operators are detached content). The commands LaTeX sets as
+characters Palladion Math draws at private-use code points map to those (its change 9),
+among them `\not`, a symbol as in LaTeX (the negation slash) where mitex's is a command
+that cancels its argument. `regen_spec.py` there regenerates the JSON the parser
 reads. Two command shapes are overridden at load time in `src/spec.rs` (the extensible
 arrows' optional argument), not in these files.

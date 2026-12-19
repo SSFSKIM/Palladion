@@ -61,7 +61,7 @@ inline std::vector<eval::GlyphKey> equation_keys() {
   q.kind = PLD_TS_MATH;
   q.source = {kEquationTex.data(), kEquationTex.size()};
   PldTsResults* r = nullptr;
-  if (pld_typeset(&q, 1, &r) != PLD_TS_OK || r->results[0].status != PLD_TS_OK) {
+  if (pld_typeset_batch(&q, 1, &r) != PLD_TS_OK || r->results[0].status != PLD_TS_OK) {
     pld_typeset_free(r);
     throw std::runtime_error("the library refused the equation");
   }

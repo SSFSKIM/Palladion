@@ -31,10 +31,15 @@ A same-key pair that renders differently aborts the probe.
 
 ## Full library: where can a changed key hide the same overlay?
 
+The adjacent-picture rows below, the partial arm64 subset and the
+edit footprints all predate the [Noto Serif recording](screen30/noto/README.md).
+The counts and pixel comparisons stay with those builds. In particular
+do not join their producer writes to a new key stream by position.
+
 [Linux x86-64 rows](picture-pairs-linux.jsonl) from `af966fac2`, one
 original timeline per shot. The two narrated examples use the locked
 fixtures from `ci/blobs/k9.json`. All 31,668 positions accounted for;
-3,468 had Tier 1 draws or cards. This is a census of the current
+3,468 had Tier 1 draws or cards. This is a census of that build's
 library, **not** a random sample of productions. An identical overlay
 is a possible opportunity, not a proof of reusable output or saved time.
 
@@ -111,3 +116,85 @@ supports investigating the visibility of **parts of paths**, not
 expecting comparable whole-picture reuse on other timelines. A full
 camera move, local change or fade that alters even one float fails
 this equality test, even if most tiles can be reused.
+
+## How local is a revision that changes the key?
+
+At native 1080p, the 16 development edits changed **1.11% of pixels**
+among 8,324 changed nonholds. At least one RGBA float bit differed in
+2.45% of 64×4 cells. The experimental Worker path wrote 7.98% of cells,
+including clears and full fallbacks. These are three different costs:
+actual bit changes, the area touched at this grid size, and the area
+covered by the producer's decisions. None measures elapsed time.
+
+```sh
+# Read the frozen join without building or rendering:
+tools/env python3 -B -m perf.c11.footprint
+# With release tools above: remeasure CPU changes on the current SDK.
+tools/env python3 -B -m perf.c11.footprint camera_pixels linearity zoom
+```
+
+To feed the same verified CPU pairs to a separate consumer without
+rendering overlays, use `tools/env python3 -B -m perf.c11.footprint
+--export "$NEW_DIR" physics linearity zoom`. Omit names for the 16
+base edits. Use a new directory; never join data from a partial export.
+Each shot supplies `input/NAME.pldn`, `edits/NAME-edit.pldn`,
+`edits/NAME-edit.json` and `edits/NAME.keys.gz` (JSON original/edit key
+arrays). The optional zoom variant keeps the label `zoom` in filenames,
+metadata and manifest, distinct from `linearity`. Check the final
+`manifest.json`: a false
+`matches_archive` means these are new inputs, not a reproduction of
+the frozen join. The command needs the CPU package tools, the SDK and
+any locked assets, not a GPU or the picture comparison executable.
+
+Compare original and edit at the **same position**, not neighbors.
+Exclude equal IR keys without rendering them. For every different key,
+render both independent CPU Tier 0 overlays at one step. Of 11,326 such
+positions, 3,002 have the same edit key as the preceding edit position.
+Keep their measurements in the record but omit them from the nonhold
+comparison: a continuously staged edit can repeat that picture.
+A reader skipping whole file parts may lose that predecessor. Only five
+of the 8,324 comparisons were bit-identical. Weight by changed nonhold
+position here, **not** by independent project or production frequency.
+
+| Workload | Nonholds | Changed pixels | Touched cells | Worker writes | Dense cells |
+|---|---:|---:|---:|---:|---:|
+| 16 development shots | 8,324 | 191,026,051 | 1,650,794 | 5,377,891 | 67,424,400 |
+| standing_wave | 1,160 | 10,513,784 | 298,370 | 2,333,766 | 9,396,000 |
+| projectile | 2,104 | 3,091,639 | 56,148 | 492,630 | 17,042,400 |
+| physics, 612–629 only | 18 | 884,742 | 8,415 | 10,016 | 145,800 |
+| camera_pixels | 45 | 2,256,016 | 31,723 | 364,500 | 364,500 |
+| Extra zoom edit, **not** in total | 258 | 1,116,100 | 137,012 | 2,057,456 | 2,089,800 |
+
+**Why keep camera negatives?** The extra linearity edit changes the final
+zoom width from 0.15 to 0.1501 about the same center, moving a point at
+the old horizontal edge by about 0.64 pixels. It changes only 0.209%
+of pixel values on the nonholds but the producer still writes 98.45% of
+cells. Do not extrapolate from the ordinary linearity edit (result highlight padding:
+1,750 touched vs 3,340 written cells). Conversely, standing_wave alone
+accounts for 54.6% of the 16-shot excess of writes over touched cells.
+Test changes to the producer there alongside physics and both camera
+cases. A scalar count cannot prove that the right cells were written.
+
+### Provenance and replay limits
+
+[Compact join](footprints.json.gz), Linux x86-64, SDK and engine at
+`9a3bec1a0` with C11 probes. Original and revision packages were built
+once per input pair. Checked all 23,801 pairs of frame keys and positions
+against both the independent CPU key lists and the Worker projection to
+IR. The consumer study (`14b4f48f0`, identical decompressed routes at
+`6bf4d6202`) used adaptive groups, 4 MiB of metadata per shot and
+full-selection packing. Its decisions use description digests, not
+the projected IR keys. Only the extra zoom has description changes at
+equal IR keys (four, all zero writes). They are listed in `excluded`.
+Each `counts` entry is [zero-based position, pixels, cells, route,
+writes]. A hold's zero writes are **not** a claim that its source
+matches the old version. The archive includes package, key stream,
+probe and consumer CSV digests. Remeasurement rebuilds the CPU side,
+not the experimental Worker or its commands.
+
+Relative to the [earlier key archive](parts.md), refreshed builds retained
+the same within-shot equality patterns for all 16 pairs, but changed
+actual keys in flask, projectile, row_swap and tetrahedron. An unchanged
+script and equal hit counts cannot justify joining another build's
+position-level producer data. Do not equate transparent float changes
+with a change in final 8-bit codes, decoded video, depth or selection IDs.

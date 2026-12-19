@@ -1,0 +1,306 @@
+{
+  "device": "metal Apple M2 Pro",
+  "driver": "macOS Version 27.0 (Build 26A428)",
+  "commit": "bdb3af81f4c07309e2c0a0d718fe985059098e5a",
+  "binary": "d3ae32cb0ada31dff4820dcdb09bc6d8e682a608c091885a73dbf701c0dbe47e",
+  "plan_sha256": "ae97c83a253473f101437481559f35e2f851edb13dbbb246c9ed1238ad2b8285",
+  "parity_ref": "646a93c16182fe5b70d51523e8011f68e4b281ecd33e4b008a8efd87d390d3de",
+  "hold": "20261216-165306-main-c11-mini-bdb3af8-32021",
+  "validation_level": "api+shader",
+  "case": {
+    "name": "camera_pixels-master-1080p-1080h",
+    "workload": "camera_pixels",
+    "project": "examples",
+    "split": "development",
+    "family": "math",
+    "asset_family": "typeset-shapes",
+    "edit": "camera",
+    "suite": "revision",
+    "extent": [
+      1920,
+      1080
+    ],
+    "preset": "master-1080p",
+    "steps": 1,
+    "endpoint": "file",
+    "method": "wall",
+    "sink": "hardware",
+    "cache": "cold-then-revise",
+    "budget": "engine-default",
+    "frames": 180,
+    "rate": [
+      30,
+      1
+    ],
+    "input_sha256": "4acab023c77e5ae87fdd3f3195d8d106dc1551642934b747b88d126f25477a00",
+    "verified_original": true
+  },
+  "first": {
+    "clip": {
+      "device": "metal Apple M2 Pro",
+      "sink": "hardware",
+      "committed": 180,
+      "drained": true,
+      "review_clip_sha256": "9dd41c529bc57749e32606872da26a38f59dd02461c91ad7a149e30b331bb9db",
+      "preset": "master-1080p",
+      "extent": [
+        1920,
+        1080
+      ],
+      "rate": [
+        30,
+        1
+      ],
+      "cache": false,
+      "package_hash": "85a578fb33f27c0a24abd03734aafcaee39c8f32055d2def7553651f36306218",
+      "preset_key": "e5466610fd0bdb806ef70f354751fd44db04577731fe2ca06d39b74e8ac79019",
+      "render_epoch": "bb07a8613d8ecdfcfec9c0c8cfd68c3b8e6cb3f13a3c64d206fa1854043fc675",
+      "codec": "hevc",
+      "decoded_sha256": "ff6cb72991e677bfa0dcbc33f493705203e17e468f454660abb00251d5ed7484",
+      "file_bytes": 1497979,
+      "readbacks": 0,
+      "cache_readback_bytes": 0,
+      "sources": {
+        "rendered": 151,
+        "reused": 29
+      },
+      "distinct_keys": 151,
+      "key_runs": 151,
+      "keys_sha256": "24850f26bce15ad36b494e9a9328c98f7a82a08d2c4a00819ce954319ca39a9d"
+    },
+    "source_sha256": "8e50aa6f83effc04937885ef16be77f085f175be0963b65422404a4e31ef22b5",
+    "decoded_nv12_sha256": "808ba22fbefa2c993e61febc8cb8ee1b2e683baea73c611f5f8ce79e3cd81fea",
+    "all_windows_pass": true,
+    "windows": [
+      {
+        "start": 0,
+        "end": 43,
+        "sha256": "3e54aba8077c7c91156a9a0e2f628fcba25f413bb4005b19132ba886af9b1c6f",
+        "passed": true
+      },
+      {
+        "start": 42,
+        "end": 85,
+        "sha256": "5d0524565b5641470eea13b42726ae39e3d372d8208773b6f0dc36f13f0edb90",
+        "passed": true
+      },
+      {
+        "start": 84,
+        "end": 127,
+        "sha256": "6f25643267ad67a4ebfbbc6ec189503b627f5be20375fe6d3e7b3aea2dc57a38",
+        "passed": true
+      },
+      {
+        "start": 126,
+        "end": 169,
+        "sha256": "c8b348d45749a6da9ac9dbbda24eb502913835faba533d8367c31c675ad3d04e",
+        "passed": true
+      },
+      {
+        "start": 168,
+        "end": 180,
+        "sha256": "84de669a2c6c54a8e70e3e5aa5fe7dafe06a6a72955866ff33d35394d08bd886",
+        "passed": true
+      }
+    ],
+    "planes": {
+      "Y": {
+        "pooled_db": 64.48383440560622,
+        "identical": 0,
+        "worst_db": 61.90575718647193,
+        "worst_position": 60,
+        "peak_code": 11,
+        "peak_position": 51,
+        "peak_sample": 1456336
+      },
+      "U": {
+        "pooled_db": 64.1113023137331,
+        "identical": 0,
+        "worst_db": 59.473906926238556,
+        "worst_position": 94,
+        "peak_code": 14,
+        "peak_position": 75,
+        "peak_sample": 108912
+      },
+      "V": {
+        "pooled_db": 63.64054855673758,
+        "identical": 0,
+        "worst_db": 58.67667629955434,
+        "worst_position": 55,
+        "peak_code": 15,
+        "peak_position": 54,
+        "peak_sample": 230095
+      }
+    },
+    "temporal": {
+      "planes": {
+        "Y": {
+          "rms": 0.1756834034015167,
+          "worst_rms": 0.2817707798486976,
+          "worst_position": 99
+        },
+        "U": {
+          "rms": 0.1948201787860056,
+          "worst_rms": 0.3776654244692068,
+          "worst_position": 95
+        },
+        "V": {
+          "rms": 0.20443444585298565,
+          "worst_rms": 0.41197825215284556,
+          "worst_position": 58
+        }
+      },
+      "source_holds": 29,
+      "held_drift_positions": [
+        1,
+        2,
+        3,
+        4,
+        166,
+        167,
+        168,
+        169,
+        170
+      ]
+    }
+  },
+  "edit": {
+    "clip": {
+      "device": "metal Apple M2 Pro",
+      "sink": "hardware",
+      "committed": 180,
+      "drained": true,
+      "review_clip_sha256": "caaabc9167b617fe29458b29d7b94cf2a120eecaab9d69b7d13a3940f981b8bd",
+      "preset": "master-1080p",
+      "extent": [
+        1920,
+        1080
+      ],
+      "rate": [
+        30,
+        1
+      ],
+      "cache": false,
+      "package_hash": "0709bbf50f6ddc109a4ab0e73b0a6ae5b5b65d403f7af134f8c6cc78a500028f",
+      "preset_key": "e5466610fd0bdb806ef70f354751fd44db04577731fe2ca06d39b74e8ac79019",
+      "render_epoch": "bb07a8613d8ecdfcfec9c0c8cfd68c3b8e6cb3f13a3c64d206fa1854043fc675",
+      "codec": "hevc",
+      "decoded_sha256": "c9c3353d1ec0abf60d7a129c092fb934d1e1e1be110f2176094fa5ad5ddc6991",
+      "file_bytes": 1489440,
+      "readbacks": 0,
+      "cache_readback_bytes": 0,
+      "sources": {
+        "rendered": 151,
+        "reused": 29
+      },
+      "distinct_keys": 151,
+      "key_runs": 151,
+      "keys_sha256": "f54ce3bb6f9730704931280767ff223cf2e52698d032a97f9eb5cf8acfda14fb"
+    },
+    "source_sha256": "8f848ddc358234e092b20726bf3e4b8b7a4f49859660b482e94112d80b61972a",
+    "decoded_nv12_sha256": "605690720d4dc9948c0c6b613cf69289c5f0d64cfcad8d62644f3c2a10566895",
+    "all_windows_pass": true,
+    "windows": [
+      {
+        "start": 0,
+        "end": 43,
+        "sha256": "3e54aba8077c7c91156a9a0e2f628fcba25f413bb4005b19132ba886af9b1c6f",
+        "passed": true
+      },
+      {
+        "start": 42,
+        "end": 85,
+        "sha256": "5d0524565b5641470eea13b42726ae39e3d372d8208773b6f0dc36f13f0edb90",
+        "passed": true
+      },
+      {
+        "start": 84,
+        "end": 127,
+        "sha256": "f638ec72272250ff7bf238b237221701af03b8a21a7ffa7902f0780ef9a1f329",
+        "passed": true
+      },
+      {
+        "start": 126,
+        "end": 169,
+        "sha256": "f6c840e6e01fb365b967d914934c5fdbba36b5c32a261549abc24cb458eca9e0",
+        "passed": true
+      },
+      {
+        "start": 168,
+        "end": 180,
+        "sha256": "e931806c3512bc8b3f7e43e399825150af0bd8492af4d0e8da7a5a7df5951ac5",
+        "passed": true
+      }
+    ],
+    "planes": {
+      "Y": {
+        "pooled_db": 64.49448827651773,
+        "identical": 0,
+        "worst_db": 61.90575718647193,
+        "worst_position": 60,
+        "peak_code": 11,
+        "peak_position": 51,
+        "peak_sample": 1456336
+      },
+      "U": {
+        "pooled_db": 64.07482997983854,
+        "identical": 0,
+        "worst_db": 59.473906926238556,
+        "worst_position": 94,
+        "peak_code": 14,
+        "peak_position": 75,
+        "peak_sample": 108912
+      },
+      "V": {
+        "pooled_db": 63.50747045380366,
+        "identical": 0,
+        "worst_db": 58.67667629955434,
+        "worst_position": 55,
+        "peak_code": 15,
+        "peak_position": 54,
+        "peak_sample": 230095
+      }
+    },
+    "temporal": {
+      "planes": {
+        "Y": {
+          "rms": 0.17528851361211645,
+          "worst_rms": 0.2817707798486976,
+          "worst_position": 99
+        },
+        "U": {
+          "rms": 0.19504742124479305,
+          "worst_rms": 0.3776654244692068,
+          "worst_position": 95
+        },
+        "V": {
+          "rms": 0.2054515932763859,
+          "worst_rms": 0.41197825215284556,
+          "worst_position": 58
+        }
+      },
+      "source_holds": 29,
+      "held_drift_positions": [
+        1,
+        2,
+        3,
+        4,
+        166,
+        167,
+        168,
+        169,
+        170,
+        171,
+        172,
+        173,
+        174,
+        175,
+        176,
+        177,
+        178,
+        179
+      ]
+    }
+  },
+  "frame_metrics_sha256": "9cfc5eed3614a499302f4d3bd1ac3914f2cddaf7bac5f3a817d83b5088a5aff9"
+}
