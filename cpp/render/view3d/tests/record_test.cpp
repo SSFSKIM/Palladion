@@ -499,7 +499,9 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
         ++pages;
       }
       EXPECT_EQ(pages, 3 + tickets);  // one page for each smaller class
-      if (tickets) { EXPECT_GE(instance.over_bound_chunks, pages); }
+      if (tickets) {
+        EXPECT_GE(instance.over_bound_chunks, pages);
+      }
     };
     const auto cold = instantiate(ctx);
     ASSERT_TRUE(cold.instance) << cold.error;
@@ -670,6 +672,19 @@ TEST(CapacityForecast, ColdEdgesDoNotPayTwiceForTheSameDeepStack) {
   EXPECT_GE(testing::cold_edges(57600, 57601, 0), 3600u);
   EXPECT_LE(testing::cold_edges(57600, 576000, 1), 38252u);
   EXPECT_EQ(testing::cold_edges(57600, 576000, 57600), 57600u);
+}
+
+TEST(CapacityForecast, OnlyCurrentOverTargetTicketsConsumeSlotBudget) {
+  // At 100 us the smaller queues get 57, 8 and 1 cold tickets. There
+  // is room for those after the two pixel planes but no large ticket.
+  PoolLimits limits{57600, (57600 + 66) * 8, 100'000'000, 65535, true};
+  const PoolLimits::Records counts{100, 3600, 0, 0, 0, 97};
+  EXPECT_EQ(limits.active_pages()[3], 0u);
+  EXPECT_TRUE(limits.fit(counts));  // the old 97 is ignored
+  limits.demanded[3] = true;
+  EXPECT_FALSE(limits.fit(counts));
+  limits.slot_bytes += 97 * 8;
+  EXPECT_TRUE(limits.fit(counts));
 }
 
 TEST(CapacityForecast, OnePageComesFromTheActualDispatchAndTheSlotsAreJointlyBounded) {
@@ -1381,7 +1396,7 @@ TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
   EXPECT_EQ(q.overflows[0].capacity, 2u);
   EXPECT_EQ(q.overflows[0].demand, 14u);
   data[12] = 0;
-  data[24] = 2;  // a real ticket in a class too costly for even one group
+  data[24] = 2;  // injected zero grant on Vulkan: not an Apple deferral
   q = impl->exec.judge(0, words);
   ASSERT_EQ(q.count, 1u);
   EXPECT_EQ(q.overflows[0].capacity, 5u);

@@ -16,6 +16,12 @@ inline std::uint64_t scratch_words(std::uint64_t pixels) { return std::max(2 * p
 struct Rates {
   Time fixed;
   std::array<Time, 4> group;
+
+  // Both limits are in ps, including one dispatch's fixed cost; zero is unbounded.
+  Time groups_within(Time limit, U k) const {
+    if (!limit) return UINT64_MAX;
+    return limit > fixed ? (limit - fixed) / group[k] : 0;
+  }
 };
 
 // Provisional envelopes: one visit per link for gather and fold, plus
@@ -68,22 +74,16 @@ struct Reservation {
   }
 };
 
-// An earlier frame's allocation cannot force a too-expensive dispatch.
-// A queue whose single group cannot fit gets zero capacity; a real
-// request is then observable at judgement, even when no ticket fit.
-// Only Apple has a hard limit. With an advisory bound, keep at least
-// one group per live class so N3 reports an overage but can still run.
-inline Reservation reserve(const Rates& rates, Time bound, U device_limit, Counts requested,
-                           bool hard = true, U large_limit = UINT32_MAX) {
+// The target sets page length, not whether a requested class may run.
+// A single indivisible group can exceed the target but not the ceiling.
+inline Reservation reserve(const Rates& rates, Time target, U device_limit, Counts requested,
+                           Time ceiling, U large_limit = UINT32_MAX) {
   Reservation r;
   r.max_ps = rates.fixed;
   for (U k = 0; k < requested.size(); ++k) {
     U q = std::min(device_limit, requested[k]);
     if (k == 3) q = std::min(q, large_limit);
-    if (bound) {
-      const Time available = bound > rates.fixed ? bound - rates.fixed : 0;
-      q = U(std::min<Time>(q, std::max<Time>(hard ? 0 : 1, available / rates.group[k])));
-    }
+    q = U(std::min<Time>({q, rates.groups_within(ceiling, k), std::max<Time>(1, rates.groups_within(target, k))}));
     r.quantum[k] = q;
     r.tickets[k] = q ? requested[k] : 0;
     r.max_ps = std::max(r.max_ps, rates.fixed + q * rates.group[k]);
