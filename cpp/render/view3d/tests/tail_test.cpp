@@ -230,6 +230,21 @@ TEST(ViewTail, EmptyAndTooExpensiveClassesNeverGenerateUnboundedPages) {
   EXPECT_EQ(unbounded.max_ps, 6500u);
 }
 
+TEST(ViewTail, ARequestedPageMayExceedTheTargetButNotTheHardCeiling) {
+  namespace tail = palladion::render::view3d::tail;
+  const tail::Rates rate{100, {10, 30, 100, 200}};
+  const tail::Counts demand{0, 0, 0, 3};
+  // Each group requires 300 ps including the dispatch's fixed cost.
+  const auto exact = tail::reserve(rate, 200, 32, demand, 300);
+  EXPECT_EQ(exact.tickets[3], 3u);
+  EXPECT_EQ(exact.quantum[3], 1u);
+  EXPECT_EQ(exact.bands(), 3u);
+  EXPECT_EQ(exact.max_ps, 300u);
+  const auto above = tail::reserve(rate, 200, 32, demand, 299);
+  EXPECT_EQ(above.tickets[3], 0u);
+  EXPECT_EQ(above.quantum[3], 0u);
+}
+
 TEST(ViewTail, LargestGroupsCannotReachTicketsEvenOnATinyRaster) {
   namespace tail = palladion::render::view3d::tail;
   const tail::Rates cost{100, {10, 30, 100, 200}};
