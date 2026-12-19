@@ -199,6 +199,7 @@ void coverageBudget(WorldConfig& w) {
       {"cross-instance-reader/before-bind", {300'000, 0}},
       {"cross-instance-reader/after-bind", {300'000, 0}},
       {"cross-instance-reader/after-submit", {300'000, 0}},
+      {"device/covered-neighbour", {100'000, 0}},  // admission beside the standing Device wait
       {"edit-parks-behind-master", {3'400'000, 0}},
       {"edit-reserve/none/2", {1'000'000, 0}},
       {"edit-reserve/standing/2", {0, 3'000}},
