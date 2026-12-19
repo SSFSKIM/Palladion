@@ -63,11 +63,11 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
 };
 
 // g.run.filter's declared estimate of one whole dispatch of `pixels` at `radius` (kinds.cpp, the row): on apple_tile
-// the Calibrated row, fixed 4,489,641 ps, 21 ps a tap, 166 ps a texel and 190,508 ps a dispatch for each tap of its
-// depth; elsewhere the placeholder's 10 us and 500 ps a tap.
+// the 18245 row rounds once to ps after summing fs; elsewhere the placeholder's 10 us and 500 ps a tap.
 std::uint64_t declared_filter_ps(gpu::DeviceClass c, std::uint32_t radius, std::uint64_t pixels) {
   const std::uint64_t taps = filter_taps(radius);
-  if (c == gpu::DeviceClass::AppleTile) return 4'489'641 + 21 * taps * pixels + 166 * pixels + 190'508 * taps;
+  if (c == gpu::DeviceClass::AppleTile)
+    return (4'972'639'227 + 20'977 * taps * pixels + 161'607 * pixels + 132'995'634 * taps + 999) / 1000;
   return 10'000'000 + 500 * taps * pixels;
 }
 
@@ -274,6 +274,65 @@ TEST_P(Trace, TheFiltersEstimateIsItsClasssRow) {
     EXPECT_EQ(provenance["g.run.mad.h16"], Cost::Provenance::Provisional) << r.name;
   }
 }
+
+// Count emitted chunks once per lowering, not once per timing repeat. The raised and reference arms
+// never use this row. A below-minimum column is clamped by design; an above-maximum one falls back.
+TEST_P(Trace, FilterSweptRangeDiagnostic) {
+  if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP() << "no calibrated filter row on this class";
+  std::string error;
+  const Exec rx = runs_exec(ex_, &error);
+  ASSERT_TRUE(rx.pipelines) << error;
+  struct Totals {
+    std::size_t plans = 0, chunks = 0, outside = 0;
+  } graph, probe;
+  const auto inspect = [&](Totals& totals, check::Run run) {
+    run.inspect_only = [&](const Instance& instance) {
+      ++totals.plans;
+      for (const auto& unit : instance.units)
+        for (const auto& site : unit.passes) {
+          if (site.kind != PassSite::Kind::Work || instance.works[site.work].implementation != "g.run.filter") continue;
+          ASSERT_TRUE(site.estimated);
+          ++totals.chunks;
+          if (site.provenance != Cost::Provenance::Calibrated) {
+            ++totals.outside;
+            if (graph.outside + probe.outside == 1)
+              std::printf("g.run.filter apple_tile first outside: %s %ux%u work=%u band=%u y=%u rows=%u: %s\n",
+                          run.name.c_str(), run.width, run.height, site.work, site.band, site.region.y, site.region.height,
+                          site.cost_note.c_str());
+          }
+        }
+    };
+    const auto outcome = execute(rx, run);
+    EXPECT_EQ(outcome.error, "") << run.name;
+  };
+  for (const auto w : {2560u, 3840u}) {
+    const auto h = w == 2560 ? 1440u : 2160u;
+    for (const auto& ch : run_chains()) {
+      for (const auto& cfg : run_configs(ch, w, h, w == 2560 || &ch == &run_chains().front()))
+        inspect(graph, run_of(ch, ch.name + "." + cfg.name, w, h, cfg.tuning));
+      auto each = run_of(ch, ch.name + ".each", w, h, {{"band_bytes", 0}});
+      each.time_each_dispatch = true;
+      inspect(graph, std::move(each));
+      auto timed = run_of(ch, ch.name + ".timed", w, h, {{"band_bytes", 0}, {"timed", 1}});
+      timed.empty_bracket = true;
+      timed.bracket_only = [](const Work& work) { return work.implementation.starts_with("g.run."); };
+      inspect(graph, std::move(timed));
+      inspect(probe, run_of(ch, ch.name, w, h, {{"band_bytes", 0}}));
+    }
+    for (std::uint32_t r = 0; r <= kFilterMaxRadius; ++r)
+      inspect(probe, run_of({"solo", {{"g.run.filter", r}}}, "solo" + std::to_string(r), w, h, {{"band_bytes", 0}}));
+  }
+  for (const auto& ch : run_chains())
+    if (ch.stages.size() >= 4)
+      for (auto budget : {std::uint64_t{0}, 19 * run_row_bytes(ch, 128)})
+        inspect(graph, run_of(ch, ch.name + ".capture", 128, 128, {{"band_bytes", budget}}));
+  EXPECT_GT(graph.chunks, 0u);
+  EXPECT_GT(probe.chunks, 0u);
+  std::printf("g.run.filter apple_tile swept: graph-check %zu plans %zu/%zu outside; probes %zu plans %zu/%zu outside; "
+              "total %zu/%zu outside\n", graph.plans, graph.outside, graph.chunks, probe.plans, probe.outside,
+              probe.chunks, graph.outside + probe.outside, graph.chunks + probe.chunks);
+}
+
 // The raised arms keep the placeholder form on every class: an explicit texel_ps (the time-cut arms' 20 ns a tap, the
 // chunk runs' derived figure, or 500 itself) prices g.run.filter at that figure a tap and its fixed 10 us, Provisional,
 // on apple_tile as on vulkan_core; only the declared table (no texel_ps) takes the Calibrated row.
@@ -298,12 +357,12 @@ TEST_P(Trace, TheRaisedArmsKeepThePlaceholder) {
         << r.name;
   }
 }
-// The timestamps arm judges with its class's B (kinds.h, filter_bracket_ns): on apple_tile the row's 3,083 ns and its
+// The timestamps arm judges with its class's B (kinds.h, filter_bracket_ns): on apple_tile the row's 2,833 ns and its
 // filter runs calibrated, so judged (the trace device's 2 ns intervals pass); on vulkan_core no B and the filter runs
 // provisional, printed.
 TEST_P(Trace, TheTimestampArmTakesItsClasssBracket) {
   const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
-  EXPECT_EQ(filter_bracket_ns(GetParam()), apple ? std::optional<std::uint64_t>(3'083) : std::nullopt);
+  EXPECT_EQ(filter_bracket_ns(GetParam()), apple ? std::optional<std::uint64_t>(2'833) : std::nullopt);
   ::testing::internal::CaptureStdout();
   timestamps_arm(ex_, {{200, 150}});
   const std::string out = ::testing::internal::GetCapturedStdout();
@@ -314,7 +373,7 @@ TEST_P(Trace, TheTimestampArmTakesItsClasssBracket) {
     const std::string line = out.substr(at, end - at);
     if (line.rfind("runs.", 0) != 0 || line.find(" g.run.filter#") == std::string::npos) continue;
     ++filters;
-    EXPECT_NE(line.find(apple ? "B 3083 ns" : "B none"), std::string::npos) << line;
+    EXPECT_NE(line.find(apple ? "B 2833 ns" : "B none"), std::string::npos) << line;
     EXPECT_NE(line.find(apple ? "(calibrated)" : "(provisional)"), std::string::npos) << line;
     EXPECT_NE(line.find(apple ? ": pass" : ": provisional (printed)"), std::string::npos) << line;
   }
