@@ -548,7 +548,7 @@ SlugCard slug_card(const std::string& text, double px_per_em, double degrees, do
   rq.kind = PLD_TS_TEXT;
   rq.source = {text.data(), text.size()};
   PldTsResults* res = nullptr;
-  if (pld_typeset(&rq, 1, &res) != PLD_TS_OK || res->results[0].status != PLD_TS_OK) {
+  if (pld_typeset_batch(&rq, 1, &res) != PLD_TS_OK || res->results[0].status != PLD_TS_OK) {
     pld_typeset_free(res);
     throw std::runtime_error("typesetting failed");
   }

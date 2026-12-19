@@ -53,6 +53,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme import constants as C
 from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
@@ -61,8 +62,9 @@ from palladion.timeline.animation import Animation, Change, _length
 from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
+from .edits import name as _named
 from . import stepping as _stepping
-from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
+from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
@@ -80,6 +82,8 @@ _SEQ = itertools.count()
 FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects",
                   "add_background_rectangle")
 ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key", "suspend_mobject_updating")
+# `.animate`'s maps of the points, to the animation that is each (Manim's `ApplyMethod` of it).
+POINTWISE_FORMS = {"apply_function": "ApplyPointwiseFunction", "apply_complex_function": "ApplyComplexFunction"}
 # A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
 # has its handles rebound to the chain's views, `_Views._make`). A typeset's own paint (`_own_paint`)
 # is copied once: the chain's own record, whose later edits the real one's does not follow.
@@ -101,8 +105,49 @@ _TOL = 1e-12
 MATERIAL_PAINT = {"fill_color": "base_color", "fill_opacity": "opacity"}
 
 
+class AnimatePointwiseRefused(DiagnosticError, NotImplementedError):
+    """`.animate.apply_function(f)` / `.animate.apply_complex_function(f)` (MANIM_FORM_UNSUPPORTED)."""
+
+
+class AnimateFormRefused(DiagnosticError, NotImplementedError):
+    """A change under `.animate` that no node transform holds, whose animation is named
+    (MANIM_FORM_UNSUPPORTED)."""
+
+
+class AnimateArgumentRefused(DiagnosticError, TypeError):
+    """An argument of Manim's `.animate(...)` whose meaning is Python per frame (MANIM_FORM_UNSUPPORTED)."""
+
+
+def _path_arc(path_arc, axis) -> float | None:
+    """Manim's `.animate(path_arc=a, path_arc_axis=axis)` (the `Transform` its builder makes,
+    `path_along_arc(a, axis)` of utils/paths.py, 0.20.1) as the signed arc about OUT that the
+    lowering draws, or None for Manim's straight path (|a| below 0.01). The arc's angle is a
+    number; its axis is OUT or IN (a turn in the plane of the screen)."""
+    from palladion.expr import call_site
+
+    a = fold(path_arc)
+    if is_expr(a) or not isinstance(a, (int, float)):
+        raise AnimateArgumentRefused("MANIM_FORM_UNSUPPORTED", f".animate(path_arc={path_arc!r}): the arc is a number "
+                                     "of radians here, the same for the whole animation, as Manim reads it once",
+                                     *call_site())
+    a = float(a)
+    if abs(a) < 0.01:  # Manim's STRAIGHT_PATH_THRESHOLD: straight, the axis not read
+        return None
+    ax = np.asarray(axis, dtype=float).reshape(-1)
+    if ax.shape == (3,) and not np.any(ax):  # Manim's `normalize(axis, fall_back=OUT)`
+        ax = np.asarray(C.OUT, dtype=float)
+    if ax.shape != (3,) or abs(ax[0]) > 1e-12 or abs(ax[1]) > 1e-12 or ax[2] == 0:
+        raise AnimateArgumentRefused(
+            "MANIM_FORM_UNSUPPORTED", f".animate(path_arc_axis={tuple(axis)}): an arc about an axis out of the plane of "
+            "the screen moves the points out of it; give path_arc_axis=OUT (or IN, the arc the other way)",
+            *call_site())
+    return a if ax[2] > 0 else -a
+
+
 class AnimationBuilder(Animation):
     """`mob.animate`: records Manim's methods as one change of `mob`'s family."""
+
+    _path_arc = None  # Manim's `path_arc`, signed about OUT; None for the straight path (`_path_arc`)
 
     def __init__(self, mobject):
         super().__init__(mobject)
@@ -113,6 +158,27 @@ class AnimationBuilder(Animation):
         self._adopted: list | None = None  # the handles the container's adoption brought in
         self._edits_family = False  # a call of the chain edits its handle's family (not NODE_ONLY)
         self._ends_nodes: list = []  # the nodes whose own points `put_start_and_end_on` read (`_check`)
+
+    def _replay_views(self, views):
+        """Re-record calls on the operands at this item, not their authored
+        nodes. The original calls and timeline identities remain the model’s."""
+        def operand(arg):
+            if id(arg) in views:
+                return views[id(arg)]
+            if type(arg) in (list, tuple):
+                return type(arg)(operand(x) for x in arg)
+            return arg
+
+        real = operand(self.mobject)
+        replay = AnimationBuilder(real)(lag_ratio=self.lag_ratio)
+        for name, args, kwargs in self._calls:
+            getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
+        self._views = replay._views
+        self._views.builder = self
+        self._ends_nodes = replay._ends_nodes
+        self._replayed = real
+        if "_order" in vars(replay):
+            self._order = replay._order
 
     def _check(self, compiler) -> None:
         """A line's ends (`put_start_and_end_on`, `set_angle`) are read from its own points
@@ -283,9 +349,27 @@ class AnimationBuilder(Animation):
             raise ValueError("Animation arguments must be passed before accessing methods and can only be passed once")
         self._sealed = True
         for k in kwargs:
-            if k not in ANIMATION_ARGS:
-                raise TypeError(f".animate({k}=...): `.animate(...)` takes {', '.join(ANIMATION_ARGS)}; {k} belongs to "
-                                "another animation (V5's vocabulary): write that animation instead")
+            if k in ("path_func", "path_arc_centers"):
+                from palladion.expr import call_site
+
+                raise AnimateArgumentRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f".animate({k}=...): a {k} is Python run per point and frame (Manim's path_along_circles for "
+                    "path_arc_centers); `.animate` moves the points straight or along an arc: give "
+                    "`.animate(path_arc=angle)`", *call_site())
+            if k not in ANIMATION_ARGS and k not in ("path_arc", "path_arc_axis"):
+                raise TypeError(f".animate({k}=...): `.animate(...)` takes {', '.join(ANIMATION_ARGS)}, path_arc and "
+                                f"path_arc_axis; {k} belongs to another animation: write that animation instead")
+        # Manim's builder sets each argument on the built Transform in keyword order, and only
+        # `path_arc`'s setter makes the path, from the axis set by then (`_AnimationBuilder.build`,
+        # mobject.py; `Transform.path_arc`, transform.py, 0.20.1): an axis given after the arc
+        # bends nothing, and one given alone leaves the path straight.
+        axis = C.OUT
+        for k, v in kwargs.items():
+            if k == "path_arc_axis":
+                axis = v
+            elif k == "path_arc":
+                self._path_arc = _path_arc(v, axis)
         if "run_time" in kwargs:
             self.length = _length(kwargs["run_time"], ".animate.run_time")
         if "rate_func" in kwargs:
@@ -306,12 +390,19 @@ class AnimationBuilder(Animation):
             from .handle import refuse_read_only
 
             refuse_read_only(real, f"`.animate.{name}`")
+        if name in POINTWISE_FORMS:  # a map of the points: an animation of its own (`_refuse_pointwise`)
+            def pointwise(*args, **kwargs):
+                self._refuse_pointwise(name, args)
+
+            return pointwise
         layout = getattr(real, "_layout_method", None)
         if layout is not None and layout(name):
             def pose(*args, **kwargs):
                 self._pose_members(name, args, kwargs)  # asks presence first: a refusal records nothing
+                args, kwargs = _recorded(args), _recorded(kwargs)  # the values of this call, not the author's objects
                 self._layout_calls.append((name, args, kwargs))
                 self._calls.append((name, args, kwargs))
+                _named((*args, *kwargs.values()))
                 return self
 
             self._sealed = True
@@ -334,12 +425,37 @@ class AnimationBuilder(Animation):
             strokes = name == "scale" and (kwargs.get("scale_stroke") or (len(args) > 1 and args[1]))
             if (name not in NODE_ONLY or strokes) and kwargs.get("family", True):
                 self._edits_family = True
+            args, kwargs = _recorded(args), _recorded(kwargs)  # the values of this call, for a replay (`_replay_views`)
             method(*[self._views.viewed(a) for a in args], **{k: self._views.viewed(v) for k, v in kwargs.items()})
             self._calls.append((name, args, kwargs))
+            _named((*args, *kwargs.values()))  # what the chain reads is named, as its subject is (`edits`)
             return self
 
         self._sealed = True
+        update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
         return update
+
+    def _refuse_pointwise(self, name: str, args) -> None:
+        """Manim's `.animate.apply_function(f)` (and `apply_complex_function`) moves each point of
+        the target copy's family straight to its image under the subject's own `apply_function`
+        (a `_MethodAnimation`, a `Transform`), which is what `ApplyPointwiseFunction(f, mob)`
+        (`ApplyComplexFunction`) does through `ApplyMethod`: the same animation, with the
+        builder's arguments. Here a map of the points is a warp, that animation's, not a change
+        of a node's transform: refused at the author's line, naming it with these arguments."""
+        from palladion.expr import call_site
+
+        cls = POINTWISE_FORMS[name]
+        given = _builder_args(self)
+        before = [c[0] for c in self._calls]
+        rest = (f"; the chain's calls before it (`{'`, `'.join(before)}`) are an `.animate` of their own before that"
+                if before else "")
+        file, line = call_site()
+        raise AnimatePointwiseRefused(
+            "MANIM_FORM_UNSUPPORTED",
+            f"`.animate.{name}(f)` of {self.mobjects[0]!r}: Manim moves each point straight to its image under `f`, "
+            "which is a map of the points, not a change of a node's transform. Write "
+            f"`{cls}(f, mob, {', '.join(given)})` in its place, which moves them as Manim's `.animate` does (mob being "
+            f"{self.mobjects[0]!r}{_rate_note(given)}){rest}", file, line)
 
     def _pose_members(self, name: str, args, kwargs) -> None:
         """The container's view takes the members a posed call brings in or takes out, so
@@ -537,7 +653,7 @@ class AnimationBuilder(Animation):
 
     def _chain_order(self) -> list:
         """The handles whose views recorded edits, the family's order first."""
-        real = self.mobjects[0]
+        real = self.__dict__.get("_replayed", self.mobjects[0])
         family = real.get_family()
         seen = {id(h) for h in family}
         views = self._views.views
@@ -547,6 +663,26 @@ class AnimationBuilder(Animation):
     def __repr__(self) -> str:
         chain = ".".join(f"{n}(...)" for n, _, _ in self._calls) or "(nothing)"
         return f"<{self.mobjects[0]!r}.animate.{chain}>"
+
+
+def _recorded(x):
+    """A call's argument as it is when the call is made: lists, tuples, dicts, sets and arrays
+    copied (the author may change them later, as Manim's own methods copy what they are
+    given), a handle and an expression kept as themselves (a replay finds a handle by
+    identity, and an expression is the value it traces)."""
+    from .handle import Mobject
+
+    if isinstance(x, (Mobject, X.Expr, Lin)):
+        return x
+    if isinstance(x, np.ndarray):
+        return x.copy()
+    if type(x) in (list, tuple, set, frozenset):
+        return type(x)(_recorded(y) for y in x)
+    if type(x) is dict:
+        return {k: _recorded(y) for k, y in x.items()}
+    if isinstance(x, tuple) and hasattr(x, "_make"):  # a named tuple
+        return type(x)._make(_recorded(y) for y in x)
+    return x
 
 
 def _members_as_they_stand(h) -> list:
@@ -598,7 +734,7 @@ def _membership(real, name: str, via: str = ".animate") -> Exception:
     elif name == "remove":
         how = "take it off screen with `FadeOut(x, run_time=0)` (at once) or `FadeOut(x)`"
     else:
-        how = "set the order before the timeline names the collection"
+        how = "set the order before the first animation of the collection is made"
     return TypeError(f"`{via}.{name}(...)` on {real!r} changes its members, which is not a value that moves: {how}"
                      " (a layout container animates its members' slots; a plain collection has none)")
 
@@ -916,6 +1052,8 @@ class _View:
         if self._turned:
             return self._turned_box(which, ops)
         c = self._vs.captured
+        # Read the actual result. An endpoint can move independently
+        # after the morph, and a later item may have moved the result.
         lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
         hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
         for op in ops:
@@ -1168,8 +1306,8 @@ class _View:
             raise _after_ends(self._real)
         if L is None:
             raise NotImplementedError(f"{_caller_name()} under `.animate` maps the points of {self._real!r} by a "
-                                      "function that is not linear: that is a warp (C3 AD8): write it with V5's "
-                                      "ApplyPointwiseFunction")
+                                      "function that is not linear: that is a map of the points, not a change of a "
+                                      "node's transform: write it as ApplyPointwiseFunction(f, mob, run_time=1)")
         turn = self._vs.turning[-1] if self._vs.turning else None
         L = np.asarray(L)
         if L.dtype == object:  # a size read at the start: along the axes only (`_sized`)
@@ -1183,8 +1321,7 @@ class _View:
             return
         L = L.astype(float)
         if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
-            raise NotImplementedError(f"{_caller_name()} under `.animate` is a linear map that is neither a turn nor "
-                                      "a scale along the axes (a shear): write it as ApplyMatrix (a warp, C3 AD8)")
+            _refuse_linear(self, L, about)
         self._ops.append(("affine", L, about, turn, next(_SEQ)))
         if turn is not None:
             self._turned = True
@@ -1201,9 +1338,14 @@ class _View:
 
         a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
         if abs(axis_[0]) > _TOL or abs(axis_[1]) > _TOL or axis_[2] == 0:
-            raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} about an axis other than OUT turns "
-                                      "it out of the plane, which Manim interpolates along chords: write Rotate "
-                                      "(V5's vocabulary)")
+            h = self._real
+            raise NotImplementedError(f"`.animate.{_caller_name()}` of {h!r} about an axis other than OUT turns "
+                                      "it out of the plane, which Manim interpolates along chords: write "
+                                      f"ReplacementTransform({h!r}, {h!r}.copy().{_caller_name()}(angle, axis)) "
+                                      "instead, "
+                                      "the chain's other methods on the copy in the order written, which moves each "
+                                      "point along its chord as Manim's `.animate` does; the copy is what is on screen "
+                                      "after it")
         self._vs.turning.append(a if axis_[2] > 0 else -a)
         try:
             return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
@@ -1457,7 +1599,7 @@ class _View:
     @z_index.setter
     def z_index(self, value) -> None:
         raise NotImplementedError("`.animate.set_z_index(...)`: z_index is not interpolated (Manim sets it at once); "
-                                  "set it before the timeline names the object")
+                                  "set it before the first animation of the object is made")
 
     @property
     def visible(self):
@@ -1489,7 +1631,8 @@ class _View:
 
         if self._ops:
             out.extend(_placement_changes(self, node, r_of))
-        return out + _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()])
+        return out + _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()],
+                                     points=("value",))
 
     def _paint_targets(self) -> list[tuple]:
         """Each recorded paint as `(node property, target components)`: a surface's fill
@@ -1574,14 +1717,21 @@ def _drop_own(real, name: str) -> bool:
     return False
 
 
-def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, targets) -> list[Change]:
+def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, targets,
+                    points: tuple = ()) -> list[Change]:
     """A change of `node` toward each `(prop, target)`: a tween from the current value
-    where the target is numbers and nothing staggers, else a clip of progress."""
+    where the target is numbers and nothing staggers, else a clip of progress. A prop in
+    `points` is Manim's points (a tracker's value), which an arc (`.animate(path_arc=...)`)
+    carries along it, as the Transform's path does; colours and widths go straight."""
     def r_of(p):
         return builder.alpha(p, index, count)
 
+    arc = getattr(builder, "_path_arc", None)  # an updater's chain has none: straight
     out = []
     for prop, target in targets:
+        if prop in points and arc is not None:
+            out.append(Change(node, prop, _toward_arc(target, r_of, arc)))
+            continue
         numbers = all(isinstance(c, float) for c in target)
         tween = None
         if numbers and (count <= 1 or builder.lag_ratio == 0):
@@ -1816,6 +1966,58 @@ def _after_ends(real) -> Exception:
                                "`set_angle`) in one chain: write that as an animation of its own after this one")
 
 
+def _builder_args(builder) -> list[str]:
+    """The arguments of an `.animate(...)` builder as another animation takes them: its run
+    time, its rate function and lag where they are not the defaults, and its arc (about OUT,
+    the axis already folded into its sign) where it has one."""
+    from palladion.rate import smooth
+
+    from palladion.animation.pointwise import number_text, rate_name
+
+    given = [f"run_time={number_text(builder.run_time)}"]
+    if builder.rate_func is not smooth:  # by its name, else the same function passed again
+        given.append(f"rate_func={rate_name(builder.rate_func) or 'rate_func'}")
+    if builder.lag_ratio:
+        given.append(f"lag_ratio={number_text(builder.lag_ratio)}")
+    if getattr(builder, "_path_arc", None) is not None:  # the arc as Manim's builder resolved it, about OUT
+        given.append(f"path_arc={builder._path_arc!r}")
+    return given
+
+
+def _refuse_linear(view, L, about) -> None:
+    """A linear map under `.animate` that a node's transform cannot hold (a shear, or a turn
+    given as a matrix): Manim's `.animate.apply_matrix(M, about_point=p)` moves each point
+    straight to its image, as `ApplyMatrix(M, mob, about_point=p)` does (`Mobject.apply_matrix`
+    and `ApplyPointwiseFunction` of 0.20.1; ApplyMatrix's own run time is 3 s)."""
+    from palladion.expr import call_site
+
+    def num(x):
+        from palladion.animation.pointwise import number_text
+
+        x = fold(x)
+        return number_text(x) if isinstance(x, float) else repr(x)
+
+    flat = np.allclose(L[2], (0.0, 0.0, 1.0)) and np.allclose(L[:2, 2], 0.0)
+    M = L[:2, :2] if flat else L
+    matrix = "[" + ", ".join("[" + ", ".join(num(x) for x in row) + "]" for row in M) + "]"
+    point = "(" + ", ".join(num(c) for c in (about if about is not None else (0.0, 0.0, 0.0))) + ")"
+    builder = view._vs.builder
+    given = ", ".join(_builder_args(builder)) if builder is not None else "run_time=1"
+    subject = builder.mobjects[0] if builder is not None else view._real  # what `.animate` was called on
+    file, line = call_site()
+    raise AnimateFormRefused(
+        "MANIM_FORM_UNSUPPORTED",
+        f"`.animate.{_caller_name()}` of {subject!r} maps it by {matrix} about {point}, a linear map other than a "
+        "scale along the axes or a `rotate`, which a node's transform cannot hold. Write "
+        f"`ApplyMatrix({matrix}, mob, about_point={point}, {given})` in its place (mob being {subject!r}"
+        f"{_rate_note(given)}), which moves each point straight to its image as Manim's `.animate` does", file, line)
+
+
+def _rate_note(given) -> str:
+    """The note a remedy adds where it passes the rate function it cannot name."""
+    return ", rate_func being the rate function given to `.animate`" if "rate_func=rate_func" in given else ""
+
+
 def _caller_name() -> str:
     """The SDK method the author called on the view."""
     from .handle import _authored_method
@@ -1863,6 +2065,7 @@ class Always:
                 OWN_READS_LIVE.reset(token)
             return self
 
+        update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
         return update
 
 

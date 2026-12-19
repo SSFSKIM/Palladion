@@ -238,6 +238,7 @@ class ShowPassingFlashWithThinningStrokeWidth(AnimationGroup):
     def __init__(self, vmobject, n_segments: int = 10, time_width: float = 0.1, remover: bool = True, *,
                  key: str | None = None, **kwargs):
         _handles_only([vmobject], type(self).__name__)
+        self._copied_source = vmobject
         self.n_segments, self.time_width, self.remover = n_segments, time_width, remover
         max_stroke_width = vmobject.get_stroke_width()
         flashes = []
@@ -287,12 +288,15 @@ class Flash(HandOver, AnimationGroup):
     def _set_up(self):
         return None if self.focus is None else at_start(self.focus).get_center()
 
-    def changes(self) -> list[Change]:
-        out = super().changes()
-        centre = self._ready()
+    def _member_changes(self, k: int, a) -> list[Change]:
+        # Each line's placement about the focus is its own flash's change (k: the line's flash).
+        out = super()._member_changes(k, a)
+        if a.mobjects[0] is not self.lines[k]:  # `_create_line_anims` makes one flash a line, in order
+            raise RuntimeError(f"internal error: Flash's member {k} is not the flash of its line {k}")
         if self.focus is not None:
-            out.extend(Change(line.node, "translation",
-                              lambda p, cur: tuple(cur[i] + centre[i] for i in range(3))) for line in self.lines)
+            centre = self._ready()
+            out.append(Change(self.lines[k].node, "translation",
+                              lambda p, cur: tuple(cur[i] + centre[i] for i in range(3))))
         return out
 
 

@@ -501,6 +501,20 @@ class Text:
 
 
 @dataclass(frozen=True)
+class TexParagraph:
+    """A Manim Tex's string, set as LaTeX sets it: a paragraph of text mode with $...$
+    mathematics in text style, in `environment` as Manim writes it ("center", "" for
+    tex_environment=None, "minipage}{14.5cm", ...), with Manim's group markers at
+    `markers`, sorted byte offsets in the source's UTF-8. `structure` asks for the
+    result's Structure too."""
+
+    source: str
+    environment: str = "center"
+    markers: tuple[int, ...] = ()
+    structure: bool = False
+
+
+@dataclass(frozen=True)
 class SyntaxNode:
     """A node of a math request's syntax tree: its parent's index (None for the root),
     its byte range in the request's source (None when the library reports it unknown)
@@ -516,8 +530,9 @@ class Item:
     """A typeset item, in em with y up from the first baseline (MeasuredItem in
     cpp/daemon/ipc/schema/measure.fbs states each field): its syntax node's index and
     source byte range (None when unknown), its origin, its ink box (None when it draws
-    nothing), whether it is a rule, its shape signature (32 bytes; an equality key), and
-    whether its outline is a plain rectangle."""
+    nothing), whether it is a rule, its shape signature (32 bytes; an equality key),
+    whether its outline is a plain rectangle, and, for a TexParagraph, its line from 0 at
+    the top (None for the other kinds)."""
 
     node: int | None
     source: tuple[int, int] | None
@@ -526,13 +541,15 @@ class Item:
     rule: bool
     signature: bytes
     rectangle: bool
+    line: int | None = None
 
 
 @dataclass(frozen=True)
 class Structure:
     """A result's structure: its syntax nodes (parents first, children in written order;
-    empty for Text) and every item the library emitted, in its emission order (the order
-    the engine's key ordinals count in)."""
+    empty for Text; a TexParagraph's paragraph, runs, words and formulas) and every item the
+    library emitted, in its emission order (the order the engine's key ordinals count in;
+    for a TexParagraph, display order: line by line, each left to right)."""
 
     nodes: tuple[SyntaxNode, ...]
     items: tuple[Item, ...]
@@ -557,33 +574,55 @@ class Measurement:
         return self.status == MeasureStatus.OK
 
 
-def measure_item(request, structure: bool = False) -> Math | Text:
+def measure_item(request, structure: bool = False) -> Math | Text | TexParagraph:
     """The measure item that asks a typeset request's question (a
     `palladion.mobject.typeset.TypesetRequest`, or anything with its `kind`, `source`,
-    `font_family`, `weight` and `italic`): a math request's source as `Math`; a text request's
-    source, family, weight and slant as `Text`, set on one line. Both providers of an author's
-    structure ask with it (`palladion.runner.measure.DaemonMeasure` through the daemon,
+    `font_family`, `weight` and `italic`, and for "tex" its `environment` and `markers`): a
+    math request's source as `Math`; a text request's source, family, weight and slant as
+    `Text`, set on one line; a tex request's source, environment and markers as
+    `TexParagraph`. Both providers of an author's structure ask with it
+    (`palladion.runner.measure.DaemonMeasure` through the daemon,
     `palladion.glyphs.structure.TypesetToolProvider` through `pld-measure`), so they ask one
-    question. A math request's engine is the caller's to check. ValueError for another kind."""
+    question. A math or tex request's engine is the caller's to check. ValueError for
+    another kind."""
     if request.kind == "math":
         return Math(request.source, structure=structure)
     if request.kind == "text":
         return Text(request.source, font=request.font_family, weight=request.weight, italic=request.italic,
                     structure=structure)
-    raise ValueError(f"a measure request is math or text, not {request.kind!r}")
+    if request.kind == "tex":
+        return TexParagraph(request.source, request.environment, tuple(request.markers), structure=structure)
+    raise ValueError(f"a measure request is math, text or tex, not {request.kind!r}")
 
 
-def encode_measure(items: Sequence[Math | Text]) -> bytes:
+def encode_measure(items: Sequence[Math | Text | TexParagraph]) -> bytes:
     b = flatbuffers.Builder(1024)
     offsets = []
     for item in items:
-        if not isinstance(item, (Math, Text)):
-            raise TypeError(f"measure takes Math and Text, not {type(item).__name__}")
+        if not isinstance(item, (Math, Text, TexParagraph)):
+            raise TypeError(f"measure takes Math, Text and TexParagraph, not {type(item).__name__}")
         source = b.CreateString(item.source)
         font = b.CreateString(item.font) if isinstance(item, Text) and item.font else None
+        environment = markers = None
+        if isinstance(item, TexParagraph):
+            if item.environment:
+                environment = b.CreateString(item.environment)
+            if item.markers:
+                if not all(isinstance(m, int) and 0 <= m < 2**32 for m in item.markers):
+                    raise ValueError(f"a TexParagraph's markers are uint32 byte offsets, not {item.markers!r}")
+                w.MeasureItemStartMarkersVector(b, len(item.markers))
+                for m in reversed(item.markers):
+                    b.PrependUint32(m)
+                markers = b.EndVector()
         w.MeasureItemStart(b)
         w.MeasureItemAddSource(b, source)
-        if isinstance(item, Text):
+        if isinstance(item, TexParagraph):
+            w.MeasureItemAddKind(b, w.MeasureKind.TexParagraph)
+            if environment is not None:
+                w.MeasureItemAddEnvironment(b, environment)
+            if markers is not None:
+                w.MeasureItemAddMarkers(b, markers)
+        elif isinstance(item, Text):
             w.MeasureItemAddKind(b, w.MeasureKind.Text)
             if font is not None:
                 w.MeasureItemAddFont(b, font)
@@ -607,7 +646,7 @@ def encode_measure(items: Sequence[Math | Text]) -> bytes:
 
 _NONE = 0xFFFFFFFF  # PLD_TS_NONE: no parent, no node, an unknown range
 _NODE = struct.Struct("<IIII")  # SyntaxNode
-_ITEM = struct.Struct("<IIIff???xffff32s")  # MeasuredItem
+_ITEM = struct.Struct("<IIIff???xffff32sI")  # MeasuredItem
 
 
 def _structs(table, slot: int, layout: struct.Struct) -> list[tuple]:
@@ -653,11 +692,12 @@ def _structure(st) -> Structure:
         nodes.append(SyntaxNode(None if parent == _NONE else parent, _range(start, end, f"syntax node {i}"),
                                 kinds[kind]))
     items = []
-    for i, (node, start, end, x, y, rule, rectangle, inked, x0, y0, x1, y1, sig) in enumerate(_structs(t, 8, _ITEM)):
+    for i, (node, start, end, x, y, rule, rectangle, inked, x0, y0, x1, y1, sig, line) in enumerate(
+            _structs(t, 8, _ITEM)):
         if node != _NONE and node >= len(nodes):
             raise ProtocolError(f"a measure reply whose item {i} names syntax node {node} of {len(nodes)}")
         items.append(Item(None if node == _NONE else node, _range(start, end, f"item {i}"), (x, y),
-                          (x0, y0, x1, y1) if inked else None, rule, sig, rectangle))
+                          (x0, y0, x1, y1) if inked else None, rule, sig, rectangle, None if line == _NONE else line))
     return Structure(tuple(nodes), tuple(items))
 
 
@@ -1577,7 +1617,7 @@ class Client:
         except _Timeout:
             raise DaemonError(f"palladiond pid {pid} still holds the connection 30 s after SIGKILL") from None
 
-    def measure(self, items: Sequence[Math | Text], *, deadline: float | None = 60.0) -> list[Measurement]:
+    def measure(self, items: Sequence[Math | Text | TexParagraph], *, deadline: float | None = 60.0) -> list[Measurement]:
         """Intrinsic sizes through the typesetting library, cached under the cache root."""
         if self.roots.cache is None:
             raise ValueError("measure needs a cache root: Client(roots=Roots.for_project(...))")

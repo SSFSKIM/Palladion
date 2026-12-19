@@ -189,6 +189,29 @@ std::vector<std::array<int, 2>> differing(const Forms& f, render::tier0::Mode mo
 // Tier 0's modes (strips.h). Mask64 is left out: it differs on a few edge pixels (5 here).
 constexpr render::tier0::Mode kModes[] = {render::tier0::Mode::Hybrid64, render::tier0::Mode::Analytic};
 
+// The glyph boxes of the split form's scene `sc` that reach the aligned 4 x 4 tile holding pixel
+// (px, py): hybrid64 resolves a tile from more than one draw's edges only where two or more do.
+std::size_t items_in_tile(const auto& sc, std::uint32_t node, int px, int py) {
+  const int tx = px / 4 * 4, ty = py / 4 * 4;
+  const double x0 = (tx - kW / 2.0) * 8.0 / kH, x1 = (tx + 4 - kW / 2.0) * 8.0 / kH;
+  const double y1 = (kH / 2.0 - ty) * 8.0 / kH, y0 = (kH / 2.0 - ty - 4) * 8.0 / kH;
+  std::size_t boxes = 0;
+  for (std::uint32_t n = node + 1; n < sc.nodes.size(); ++n) {
+    const auto& bb = sc.nodes[n].bounds;
+    boxes += bb.min[0] < x1 && bb.max[0] > x0 && bb.min[1] < y1 && bb.max[1] > y0;
+  }
+  return boxes;
+}
+
+// Of the differing pixels, the fewest glyph boxes any one's tile meets: 2 or more means every
+// difference is in a tile items share.
+std::size_t fewest_items_at_a_difference(const Forms& f, const std::vector<std::array<int, 2>>& diff) {
+  const auto sc = f.es->evaluate(0);
+  std::size_t fewest = 99;
+  for (const auto& p : diff) fewest = std::min(fewest, items_in_tile(sc, f.node, p[0], p[1]));
+  return fewest;
+}
+
 TEST(GlyphNodes, DrawPixelEqualToTheWholeNodeWithSubElementsPerGlyph) {
   Typeset ts(kTex);
   ASSERT_GT(ts.content().item_count, 10u);
@@ -206,12 +229,34 @@ TEST(GlyphNodes, DrawPixelEqualToTheWholeNodeWithSubElementsPerGlyph) {
   // The typeset node draws nothing itself; each glyph is a draw.
   const auto snap = snapshot_of(*f.es, 0);
   EXPECT_EQ(root(snap).overlay()->steps()->Get(0)->draws()->size(), ts.content().item_count);
-  // Pixel-equal through the CPU mirror, in every mode.
+  // Pixel-equal through the CPU mirror: everywhere in analytic mode; in hybrid64, everywhere
+  // but the 4 x 4 tiles where two glyphs' edges meet, which resolve as per-sample masks when
+  // the glyphs are two draws and as one draw's analytic coverage when they are one
+  // (OverlappingItemsDifferOnlyWhereTheyOverlap). LaTeX sets glyphs here closer than a tile
+  // (the lower limit's = and 1 are 0.168 em, 3.8 px, apart), so whether two share a tile
+  // depends on where the equation falls on the pixel grid: with the limits at LaTeX's height
+  // that = and 1 meet in one tile, 4 pixels.
   for (auto mode : kModes) {
     std::size_t inked = 0;
-    EXPECT_EQ(differing(f, mode, &inked).size(), 0u) << render::tier0::mode_name(mode);
+    const auto diff = differing(f, mode, &inked);
+    if (mode == render::tier0::Mode::Analytic)
+      EXPECT_EQ(diff.size(), 0u) << render::tier0::mode_name(mode);
+    else
+      EXPECT_GE(fewest_items_at_a_difference(f, diff), 2u) << render::tier0::mode_name(mode) << ": a pixel inside one item differs";
     EXPECT_GT(inked, 500u);
   }
+  // The count is the tile's: a tile one glyph alone reaches counts 1 (so a difference there
+  // fails), and a tile outside every glyph counts 0.
+  std::size_t lone = 0;
+  const auto sc = f.es->evaluate(0);
+  for (std::uint32_t n = f.node + 1; n < sc.nodes.size(); ++n) {
+    const auto& bb = sc.nodes[n].bounds;
+    const int px = int(std::floor((bb.min[0] + bb.max[0]) / 2 * kH / 8.0 + kW / 2.0));
+    const int py = int(std::floor(kH / 2.0 - (bb.min[1] + bb.max[1]) / 2 * kH / 8.0));
+    lone += items_in_tile(sc, f.node, px, py) == 1;
+  }
+  EXPECT_GT(lone, 0u) << "no glyph has a tile to itself";
+  EXPECT_EQ(items_in_tile(sc, f.node, 0, 0), 0u);
 }
 
 TEST(GlyphNodes, AScenePixelEqualWhenOneEquationSwitchesForm) {
@@ -238,24 +283,6 @@ TEST(GlyphNodes, AScenePixelEqualWhenOneEquationSwitchesForm) {
   }
 }
 
-// Of the pixels that differ between the forms, the fewest glyph boxes (padded by a 4 px tile)
-// any one lies in: 2 or more means every difference is where items overlap.
-std::size_t fewest_items_at_a_difference(const Forms& f, render::tier0::Mode mode) {
-  const auto sc = f.es->evaluate(0);
-  std::size_t fewest = 99;
-  for (const auto& p : differing(f, mode)) {
-    const double fx = (p[0] + 0.5 - kW / 2.0) * 8.0 / kH, fy = (kH / 2.0 - p[1] - 0.5) * 8.0 / kH;
-    const double pad = 4 * 8.0 / kH;
-    std::size_t boxes = 0;
-    for (std::uint32_t n = f.node + 1; n < sc.nodes.size(); ++n) {
-      const auto& bb = sc.nodes[n].bounds;
-      boxes += fx >= bb.min[0] - pad && fx <= bb.max[0] + pad && fy >= bb.min[1] - pad && fy <= bb.max[1] + pad;
-    }
-    fewest = std::min(fewest, boxes);
-  }
-  return fewest;
-}
-
 TEST(GlyphNodes, OverlappingItemsDifferOnlyWhereTheyOverlap) {
   // A radical and its bar overlap where they join: drawn as two nodes they composite as two
   // paints, drawn as one path their union is filled once, and the tiles they share are resolved
@@ -265,7 +292,7 @@ TEST(GlyphNodes, OverlappingItemsDifferOnlyWhereTheyOverlap) {
   const Forms f = forms(tex, ts);
   ASSERT_TRUE(f.ew && f.es);
   for (auto mode : kModes)
-    EXPECT_GE(fewest_items_at_a_difference(f, mode), 2u) << render::tier0::mode_name(mode) << ": a pixel inside one item differs";
+    EXPECT_GE(fewest_items_at_a_difference(f, differing(f, mode)), 2u) << render::tier0::mode_name(mode) << ": a pixel inside one item differs";
 }
 
 TEST(GlyphNodes, AGlyphIsANodeThatMoves) {

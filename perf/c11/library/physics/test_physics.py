@@ -80,8 +80,7 @@ def test_built_shot_keeps_the_pulses_labels_and_last_hold():
         first, moving, last = (drawing(f) for f in (0, 532, 1109))
         assert b"source" not in first and b"source" in moving
         assert b"rule2" not in moving and b"rule2" in last
-        # The reference's 1080p ink extents, not the point size: using that
-        # number alone with the SDK's different font shrinks the listeners' labels.
+        # Compare ink extents to guard both the face and the authored sizes.
         resources = dict(data.resources)
 
         def span(draw, axis):

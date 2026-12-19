@@ -3,7 +3,8 @@
 // never a second sitting. Generic: any lane's CalibrationSpec and SweepPoints. Each lane builds its spec through one
 // function of its own, at the sitting and at the refit (for the artifact's run id and class), and refit_calibration
 // refuses by name where the rebuilt spec is not the recorded one. The artifact reads back to exactly the SweepPoints
-// calibrate_cost received, so the refit of an unchanged solver is the sitting's fit.
+// calibrate_cost received. The live preflight spread is not a typed record: a numerical refit
+// applies the relative threshold alone and may refuse a sweep that passed the live judgment.
 //
 // Format (version 3), one record a line, fields `key=value` between single spaces:
 //   palladion-calibration-artifact 3             first (writers write 3; 1, 2 and 3 read)

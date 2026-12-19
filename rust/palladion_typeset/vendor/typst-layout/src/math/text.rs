@@ -60,7 +60,7 @@ pub fn layout_number(
         }
     }
     let frame = fragments.into_frame();
-    ctx.push(FrameFragment::new(props, styles, frame).with_text_like(true));
+    ctx.push(FrameFragment::new(props, styles, frame).with_text_like(true).with_number(true));
     Ok(())
 }
 

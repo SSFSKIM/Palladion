@@ -14,6 +14,7 @@
 namespace palladion::graph::check {
 
 inline constexpr std::size_t kPreflightExecutions = 50;
+inline constexpr std::uint64_t kAwakeBandNs = 20'000;
 struct AwakeSample {
   std::uint64_t handover_ns = 0, empty_ns = 0, work_ns = 0;
 };
@@ -23,6 +24,7 @@ struct Preflight {
   std::uint64_t floor_ns = 0;
   double empty_median_ns = 0;
   std::size_t within = 0;
+  std::uint64_t work_spread_ns = 0;  // max - min over all work-bearing intervals, before the judge's cap
 };
 
 /// At least 95% within 20 us of this point's own floor; the median of its empty pairs strictly below 10 us.

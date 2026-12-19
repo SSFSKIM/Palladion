@@ -1487,6 +1487,97 @@
    },
    "family": "assembly",
    "tex": "a \\xleftarrow{g} b"
+  },
+  {
+   "boxes": {
+    "f64le": "sxu66ktAwb9d7c0U33XKP4D6r2KnTsE/b+w0LQys2z8Az7lH2x28v3+vfPGgNN6/NAh+Q5emvT/U5knjYeu+vw==",
+    "shape": [
+     2,
+     4
+    ]
+   },
+   "family": "fraction",
+   "tex": "n \\choose k"
+  },
+  {
+   "boxes": {
+    "f64le": "AHvKIC1Ezb9Iu3YOCu/FvzQrPYm+cZa/SLt2DgrvxT80GzfrQmKTP0i7dg4K78W/AHvKIC1EzT9Iu3YOCu/FPw==",
+    "shape": [
+     2,
+     4
+    ]
+   },
+   "family": "symbols",
+   "tex": "90\u00b0"
+  },
+  {
+   "boxes": {
+    "f64le": "Jy9aNinb4r+qUml6P6TAv2ckjLDy1dW/tDFllvN7uD9nmG0CZ4S8vx3qd2Frts2/zVcUwN6OwT8d6ndha7bNP800RBX+jMO/gEpt8xDXrb/NioG/qdnGP41KbfMQ160/TVcLR+sD1z+AgTFs3gLNvycvWjYp2+I/tDFllvN7uD8=",
+    "shape": [
+     4,
+     4
+    ]
+   },
+   "family": "overlay",
+   "tex": "x \\ne y"
+  },
+  {
+   "boxes": {
+    "f64le": "jccMVMbP47+qUml6P6TAvzRV8essv9e/tDFllvN7uD8A1fZlH1rAvyDURQpl4c+/AHIojeLmsD8g1EUKZeHPPzTpW4u7psW/emARDZx9wr8A1tP9UnW0P31gEQ2cfcI/mrk999TA0T8g1EUKZeG/v43HDFTGz+M/Hep3YWu2zT8=",
+    "shape": [
+     4,
+     4
+    ]
+   },
+   "family": "overlay",
+   "tex": "x \\notin A"
+  },
+  {
+   "boxes": {
+    "f64le": "Jy9aNinb4r+qUml6P6TAv2ckjLDy1dW/tDFllvN7uD9nmG0CZ4S8vx3qd2Frts2/zVcUwN6OwT8d6ndha7bNPwDlPt5QncO/GtR+aydKu7+acBwd/OnGPxrUfmsnSrs/TVcLR+sD1z+AgTFs3gLNvycvWjYp2+I/tDFllvN7uD8=",
+    "shape": [
+     4,
+     4
+    ]
+   },
+   "family": "overlay",
+   "tex": "x \\not\\equiv y"
+  },
+  {
+   "boxes": {
+    "f64le": "tIUm5N53078d6ndha7bNv5qdBxyueqy/Hep3YWu2zT/NOWf625TKvyDURQpl4b+/Z/boV4SsjD/qGOt2UU/MP2de8j/5u6w/qlJpej+kwL+0hSbk3nfTP7QxZZbze7g/",
+    "shape": [
+     3,
+     4
+    ]
+   },
+   "family": "overlay",
+   "tex": "\\not\\exists x"
+  },
+  {
+   "boxes": {
+    "f64le": "zQxUxr9P5b/HcqZklMK/v82Mc4pEV2i/V3kCYadY4j8aDUwTW0bkvzSKQFDJFOC/GrZV/9bk4L81bVqEvSTRvxor7R7qyNy/V3kCYadY4r/N0WAJWnfQv1j5r71gAdC/GuAFWzYE37/o6bcKvVndv2eyNRHsLs2/IgL9dPJY17808rgD0APKv5G93v3xPuK/mhHIgEevqb81bVqEvSTRv5pk6gmmdcA/rY89MaE4uD80FtYyvtTWP69ZHe9Ef9Q/Gg2iWuna2D+acMD4s2mWPxq7joLxnd8/O66yW3Br0D9aUXI9wGngP4D9gt2wbae/zQxUxr9P5T87rrJbcGvQPw==",
+    "shape": [
+     8,
+     4
+    ]
+   },
+   "family": "overlay",
+   "tex": "\\sum_{i \\neq j} a_{ij}"
+  },
+  {
+   "boxes": {
+    "f64le": "82iZ+5or4r/9VduoqSDSv5qsGK4OINO/sHLDSmAOzj+A716kBpnhvxpmDYOesse/ANgUI6Z/1L9DtFa0OY7BP83NxkrM88S/h24YYHrWv7/N8f6J23LFPxpuVAK9i8o/mqwYrg4g0z+wcsNKYA7Ov/NomfuaK+I//VXbqKkg0j+AJhdjYP3UP4BuiiL/p7a/s4pIXudA4T9DtFa0OY7BPw==",
+    "shape": [
+     5,
+     4
+    ]
+   },
+   "family": "overlay",
+   "preamble": [
+    "cancel"
+   ],
+   "tex": "\\cancel{y} + \\bcancel{z}"
   }
  ],
  "generator": "tests/parity/generators/tex_glyph_order.py",

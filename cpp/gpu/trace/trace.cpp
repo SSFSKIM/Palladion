@@ -47,6 +47,13 @@ DeviceFacts factsFor(DeviceClass c) {
     f.timestamps = true;
     f.subgroupSize = 32;
     f.sampleCounts = 0b111;
+    // Every MsaaFacts fact at 1, 2 and 4 samples, at standard locations; a test clears one in a copy of these and makes
+    // its device with create(cls, facts, options).
+    f.msaa = {.targetDepth32Float = 0b111,
+              .sampledTargetRGBA16Float = 0b111,
+              .sampledTargetR32Uint = 0b111,
+              .sampledTargetDepth32Float = 0b111,
+              .standardSampleLocations = true};
     if (c == DeviceClass::AppleTile) {
         f.backend = Backend::Metal;
         f.adapter = "trace apple8";
@@ -104,6 +111,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
     uint64_t liveBytes = 0;
     Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
+    std::atomic<bool> coreCounts{false};  // testing (releasesCountedByCore): countsReleases false, free counts nothing
     uint64_t heldFrees = 0;
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
@@ -318,12 +326,12 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             return 0;
         }
         liveBytes -= it->second.size;
-        releasedHere(a.bytes);
+        if (!coreCounts.load()) releasedHere(a.bytes, a.speculative);
         freed.emplace(it->second.size, std::make_pair(a.id, std::move(it->second.bytes)));
         live.erase(it);
         return 0;
     }
-    bool countsReleases() const override { return true; }
+    bool countsReleases() const override { return !coreCounts.load(); }
 
     uint64_t fullBarriers() const override {
         std::lock_guard<std::mutex> l(m);
@@ -646,8 +654,9 @@ std::vector<std::shared_ptr<Surface>> TraceDevice::surfaces(Format format, uint3
     return out;
 }
 
-std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket) {
-    return backend_->core->makeSurface(std::move(planes), std::move(label), ticket);
+std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket,
+                                              std::string* refusal) {
+    return backend_->core->makeSurface(std::move(planes), std::move(label), ticket, refusal);
 }
 
 std::vector<Serial> TraceDevice::submitted() const {
@@ -728,6 +737,8 @@ void TraceDevice::holdFrees(Serial until) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->holdUntil = until;
 }
+
+void TraceDevice::releasesCountedByCore(bool on) { backend_->coreCounts = on; }
 
 uint64_t TraceDevice::heldFrees() const {
     std::lock_guard<std::mutex> l(backend_->m);

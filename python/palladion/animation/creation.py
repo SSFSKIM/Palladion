@@ -24,11 +24,12 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import at_start
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _paint_color
 from palladion.rate import double_smooth, linear, smooth
 from palladion.theme import constants as C
-from palladion.timeline.animation import Change, _handles_only
+from palladion.timeline.animation import _STAND_INS, Change, _handles_only
 
 from . import dashed_reveal
 from ._base import ManimAnimation
@@ -59,7 +60,7 @@ def _member(i: int, n: int):
     return lambda anim, p: anim.alpha(p, i, n)
 
 
-def _revealed(m, start, end, what: str) -> list:
+def _revealed(m, start, end, what: str, site=None) -> list:
     """`m._reveal(start, end)`, refused for a dashed path: Manim reveals a
     `DashedVMobject` dash after dash (its dashes are its members), and here its dashes
     are one path node's pattern laid along the whole path, which the trim cuts, gaps
@@ -67,12 +68,20 @@ def _revealed(m, start, end, what: str) -> list:
     reveals (`DrawBorderThenFill`, `Write`, `ShowPassingFlash`) draw or style several
     dashes at once, each its own way, which one path's trim and paint cannot hold."""
     if dashed_reveal.is_dashed(m):
-        raise NotImplementedError(
-            f"{what} of {m!r}, a dashed path: Manim draws it dash after dash, several at once each its own way, "
-            "and here its dashes are one path's pattern, with one visible range and one paint. Create it (Create "
-            "draws the dashes one after another), reveal a VGroup of the dashes as separate paths (each a path of "
-            "its own), or fade the dashed shape in")
+        from palladion.expr import call_site
+
+        file, line = site if site is not None and site[1] > 0 else call_site()  # the animation's line
+        raise DashedRevealRefused(
+            "MANIM_FORM_UNSUPPORTED",
+            f"{what} of {m!r}, a dashed path: Manim's {what} draws or styles its dashes, its members there, several "
+            "at once each its own way, and here its dashes are one path's pattern, with one visible range and one "
+            f"paint. Write `Create(...)` of the same subject in place of `{what}(...)` (Create draws the dashes one "
+            "after another, as Manim's Create does), or `FadeIn(...)` of it", file, line)
     return m._reveal(start, end)
+
+
+class DashedRevealRefused(DiagnosticError, NotImplementedError):
+    """A reveal of a dashed path other than Create (MANIM_FORM_UNSUPPORTED)."""
 
 
 class ShowPartial(_Prepared):
@@ -109,15 +118,15 @@ class ShowPartial(_Prepared):
         what = type(self).__name__
         if not (self._by_dash and any(dashed_reveal.is_dashed(m) for m in members)):
             n = len(members)
-            return [(_member(i, n), _revealed(m, start, end, what)) for i, m in enumerate(members)]
+            return [(_member(i, n), _revealed(m, start, end, what, self.site)) for i, m in enumerate(members)]
         # Manim's drawn members: a dashed path stands for its dashes (none with no dash),
         # each with its own slot in the lag; the shape itself has no points there.
-        plans = [dashed_reveal.plan(m, what) if dashed_reveal.is_dashed(m) else None for m in members]
+        plans = [dashed_reveal.plan(m, what, self.site) if dashed_reveal.is_dashed(m) else None for m in members]
         total = sum(1 if p is None else len(p[0]) for p in plans)
         out, k = [], 0
         for m, p in zip(members, plans, strict=True):
             if p is None:
-                out.append((_member(k, total), _revealed(m, start, end, what)))
+                out.append((_member(k, total), _revealed(m, start, end, what, self.site)))
                 k += 1
             elif p[0]:
                 spans, offset, equal = p
@@ -394,7 +403,7 @@ class DrawBorderThenFill(_Prepared):
         what = type(self).__name__
         out = []
         for i, m in enumerate(members):
-            made = list(_revealed(m, None, _border_end, what))
+            made = list(_revealed(m, None, _border_end, what, self.site))
             source = holder.get(id(m), m)
             for node in m._paint_nodes():
                 made.extend(self._paint(node, None if source is m else source._paint_nodes()[0]))
@@ -486,13 +495,46 @@ class Write(DrawBorderThenFill):
             if value is None:  # the constructor's stand-in value: the default is counted when first read
                 del self.__dict__[attr]
 
+    @staticmethod
+    def _defaults_for(length):
+        return (1 if length < 15 else 2), min(4.0 / max(1.0, length), 0.2)
+
+    def _held_write(self):
+        """The Write whose settings are the author's: itself, or, where this is the stand-in a
+        wrapper plays (a `ChangeSpeed`'s, which always carries the wrapper's length), the held
+        Write it was copied from, whose run time and lag ratio are not scaled."""
+        for held, stand in (_STAND_INS.get() or {}).values():
+            if stand is self and isinstance(self.__dict__.get("_copy_of"), Write):
+                return self.__dict__["_copy_of"]
+        return self
+
+    def _check_view_defaults(self, view):
+        """Intervals already use the default read on the original family.
+        A change of count alone is harmless if both defaults are unchanged."""
+        held = self._held_write()
+        if view is self.mobject or ("_length" in vars(held) and "_lag_ratio" in vars(held)):
+            return
+        run, lag = self._defaults_for(_drawn_count(view))
+        if "_length" in vars(held):
+            run = held.run_time
+        if "_lag_ratio" in vars(held):
+            lag = held.lag_ratio
+        if (held.run_time, held.lag_ratio) != (run, lag):
+            where = ""
+            if held is not self:  # a ChangeSpeed's stand-in: the wrapper scales the held Write's own run time
+                where = " to the Write the ChangeSpeed holds (the ChangeSpeed scales its run time)"
+            raise NotImplementedError(
+                f"TRANSFORM_DEFAULT: {type(self).__name__} counted the authored family, but its "
+                "aligned members give different defaults. Supply both explicitly"
+                f"{where}: run_time={run}, lag_ratio={lag}.")
+
     def _from_length(self) -> tuple:
         """Manim's `_set_default_config_from_length`, `(run_time, lag_ratio)`: counted at
         the first read and held."""
         held = self.__dict__.get("_defaults")
         if held is None:
             length = _drawn_count(self.mobjects[0])
-            held = self.__dict__["_defaults"] = ((1 if length < 15 else 2), min(4.0 / max(1.0, length), 0.2))
+            held = self.__dict__["_defaults"] = self._defaults_for(length)
         return held
 
     # Each of the two is the value given or assigned since (a wrapper's stand-in takes the

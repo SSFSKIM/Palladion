@@ -1,6 +1,8 @@
 """Gate-owned measurement provenance. A live reservation is not a clean measurement."""
 import hashlib
+import os
 import re
+import select
 import subprocess
 import sys
 import tomllib
@@ -88,6 +90,36 @@ def warm_python(root, env):
     subprocess.run([sys.executable, "-m", "compileall", "-q", str(root / "python/palladion"),
                     str(root / "python/palladion_materializer/src")], env=env, check=True)
     subprocess.run([sys.executable, "-c", "import numpy, palladion, palladion.runner"], env=env, check=True)
+
+
+def stop_private(cli, env):
+    """On Linux, wait for the actual private process before taking the last isolation sample."""
+    rt = Path(env["PALLADION_RUNTIME_DIR"])
+    sockets = list(rt.glob("palladiond-*.sock"))
+    if not sockets:
+        return
+    pidfd = None
+    try:
+        try:
+            if sys.platform == "linux":
+                # Shutdown acknowledges EOF before device destruction. Bind the
+                # handle while our own socket and daemon are still live.
+                sock, = sockets
+                log = Path(str(sock)+".log").read_text(errors="replace")
+                pid, = re.findall(r"palladiond\[(\d+)\]: serving build [0-9a-f]{64} at "
+                                  + re.escape(str(sock)) + r", idle exit ", log)
+                pidfd = os.pidfd_open(int(pid))
+        finally:
+            subprocess.run([cli, "daemon", "stop", "--wait", "30"], env=env,
+                           capture_output=True, check=True, timeout=60)
+        if pidfd is not None:
+            poll = select.poll()
+            poll.register(pidfd, select.POLLIN)
+            require(any(mask & select.POLLIN for _, mask in poll.poll(30_000)),
+                    "private daemon did not exit")
+    finally:
+        if pidfd is not None:
+            os.close(pidfd)
 
 
 def marker(host):
