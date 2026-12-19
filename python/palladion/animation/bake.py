@@ -353,7 +353,7 @@ def _clip_item(compiler, core, c, node=None):
     its root child (`Compiler._f1_resolve`), named by the compile's own record of its writers
     (`_branch_writer`), else None; a presence step pinned to a Parallel's edge (`listpresence.
     _together`) is the Parallel, whose branch the producer's record of the list's edits names
-    (`ledger.Bindings._branch`). A clip over a group's interval, the group's own or a branch's, is
+    (`ledger.Bindings._edit`). A clip over a group's interval, the group's own or a branch's, is
     the writer the compile recorded for it (`_group_writer`)."""
     from palladion.core import timing as T
     from palladion.timeline.animation import Parallel
@@ -488,6 +488,13 @@ class _Merged:
 
     def __getattr__(self, name):
         return getattr(self._clip, name)
+
+
+def _is_presence(clip) -> bool:
+    """Whether `clip` is a presence write: writes the compile merged at one instant (`_Merged`), or
+    a step whose interval is presence's own (`write_presence`'s, labelled "presence"), whichever
+    way its direction was recorded (`_Compiled.puts_on`)."""
+    return isinstance(clip, _Merged) or getattr(getattr(clip, "interval", None), "label", None) == "presence"
 
 
 def _merged(compiler, core, c, node, frames):
@@ -3447,7 +3454,7 @@ class _Loop:
 
             self.receipts = ledger.Receipts(producer._trace(sched))
             self.working.bindings = ledger.Bindings(producer._trace(sched), self.working.item_of,
-                                                    self.working.puts_on)
+                                                    self.working.puts_on, _is_presence)
             for rec in producer._trace(sched).uncovered:  # passed over by `_refuse_unkeyed`: made at the line
                 self.receipts.line_record(rec)
             self.receipts.completed_at_line((n, x, f) for x in fam for n, f in made_at_the_line(x))

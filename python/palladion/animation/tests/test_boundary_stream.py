@@ -1739,8 +1739,9 @@ def test_m3s_gate_a_presence_on_a_generated_tracker_is_recorded_unmapped_and_pub
         return
     unmapped = executed["receipts"].unmapped
     assert unmapped and all(b.prop == "value" and b.node is not dot.node for b, _ in unmapped), unmapped
-    assert {c for _, cs in unmapped for c in cs} == {"no event of the stream executes its write at the begin"}, \
-        [(b.text(), cs) for b, cs in unmapped]
+    assert {c for _, cs in unmapped for c in cs} == {
+        "no event of the stream executes its write at the begin: no edit adding its own object's entry on the scene's "
+        "list is recorded there"}, [(b.text(), cs) for b, cs in unmapped]
 
 
 @pytest.mark.parametrize("on", [False, True], ids=["switch off", "switch on"])
@@ -2119,6 +2120,71 @@ def test_the_first_member_a_succession_activates_is_bound_to_its_own_set_up(pld_
     assert setups[(0,)].serial < setups[(0, 0)].serial
     zero = {b[:3] for b in _bound_to(executed, circ.node) if b[0] == ledger.ZERO}
     assert zero == {(ledger.ZERO, setups[(0, 0)].serial, "setup")}, (zero, setups[(0,)].serial)
+
+
+def _unmapped_reads(executed, node) -> set:
+    """The causes recorded unmapped of the reads of `node`'s `visible`, each read's binding unmapped and none `ZERO`."""
+    bound = [b for r in executed["receipts"].out for b in r.bindings if b.prop == "visible" and b.node is node]
+    assert bound and all(b.unmapped for b in bound), [b.text() for b in bound]
+    assert not any(b.bound.absolute.kind == ledger.ZERO for b in bound), [b.text() for b in bound]
+    return {c for b, causes in executed["receipts"].unmapped if b.node is node and b.prop == "visible" for c in causes}
+
+
+@pytest.mark.parametrize("group", ["AnimationGroup", "LaggedStart"])
+def test_an_object_put_on_through_a_listed_groups_family_is_recorded_unmapped_and_publishes(pld_ir, executed,
+                                                                                            monkeypatch, group):
+    """A circle no one listed, shifted inside an AnimationGroup (a LaggedStart) beside a listed square's shift: the add
+    pass lists the group's own generated group, whose family puts the circle on. The log records that group's entry,
+    never one of the circle's own object, so no recorded edit names the circle's presence write: every read of its
+    `visible` is recorded unmapped with that cause, never bound to the group's `SETUP`, and the build publishes (the
+    delta review's finding 3)."""
+    from palladion.rate import linear
+
+    monkeypatch.setattr(ledger, "_SELF_CHECK", True)
+    sq, circ = P.Square(), P.Circle()
+    sq.node.key, circ.node.key = "sq", "circ"
+    right = np.array([1.0, 0.0, 0.0])
+    body = getattr(P, group)(sq.animate(run_time=1.0, rate_func=linear).shift(right),
+                             circ.animate(run_time=1.0, rate_func=linear).shift(right))
+    s, seen = _reading(circ, body, sq)
+    assert _published(s)
+    assert seen and all(seen), seen
+    assert _unmapped_reads(executed, circ.node) == {
+        "no event of the stream executes its write at the begin: no edit adding its own object's entry on the scene's "
+        "list is recorded there"}
+
+
+@pytest.mark.parametrize("record", ["missing", "several"])
+def test_a_presence_write_whose_edit_is_not_one_recorded_edit_is_recorded_unmapped_and_publishes(pld_ir, executed,
+                                                                                                 monkeypatch, record):
+    """The log's record of a presence write's edit, made to name none (the late member's activation in the
+    Succession's finish taken out of it) or two related edits (the first member's activation recorded also as the
+    Succession's own set-up): the write is recorded unmapped with that cause, never bound to another event of its
+    place (the Succession's clean-up or set-up), and the build publishes (the delta review's finding 3, and its check
+    of the relation `_edit` selects by)."""
+    monkeypatch.setattr(ledger, "_SELF_CHECK", True)
+    circ, other = P.Circle(), P.Square()
+    circ.node.key, other.node.key = "circ", "other"
+    members = (P.FadeIn(other, run_time=1.0), P.FadeIn(circ, run_time=0)) if record == "missing" else \
+        (P.FadeIn(circ, run_time=1.0), P.FadeIn(other, run_time=1.0))
+    real = ledger.Bindings.__init__
+
+    def init(self, trace, *a, **k):
+        real(self, trace, *a, **k)
+        edits = {}
+        for key, log in self.edits.items():
+            ours = [e for e in log if e[1] is circ]
+            edits[key] = [e for e in log if e[1] is not circ] if record == "missing" else \
+                log + [(at[0], m, how, step, None) for _, m, how, step, at in ours if at is not None]
+        self.edits = edits
+
+    monkeypatch.setattr(ledger.Bindings, "__init__", init)
+    s, seen = _reading(circ, P.Succession(*members))
+    assert _published(s)
+    assert seen and seen[-1], seen
+    edge, why = ("cleanup", "no edit adding its own object's entry on the scene's list is recorded there") \
+        if record == "missing" else ("begin", "several recorded edits of its object there (2)")
+    assert _unmapped_reads(executed, circ.node) == {f"no event of the stream executes its write at the {edge}: {why}"}
 
 
 def _presence_written(monkeypatch, scene) -> dict:
