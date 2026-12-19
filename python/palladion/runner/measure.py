@@ -48,7 +48,7 @@ class DaemonMeasure:
         return from_measure(self._measure(request, structure=True).structure)
 
     def _measure(self, request, structure: bool = False):
-        if request.kind == "math" and request.engine != "typst":
+        if request.kind in ("math", "tex") and request.engine != "typst":
             raise DiagnosticError("TYPESET_INVALID", f'engine="{request.engine}" is not built in Phase 1\'s '
                                   "foundation, so the build refuses it; use the default engine", *call_site())
         item = measure_item(request, structure)

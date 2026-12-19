@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <map>
 #include <set>
 #include <tuple>
 
+#include "palladion/graph/instance.h"
 #include "palladion/scene/encoder.h"
 
 namespace palladion::graph {
@@ -151,9 +153,19 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
       if (u.accumulate) o += "/acc";
     }
     if (p.cost) {
-      o += " cost " + std::to_string(p.cost->fixed_ps) + "+" + std::to_string(p.cost->unit_ps) + "/unit";
-      for (const auto& [count, ps] : p.cost->counts) o += "+" + std::to_string(ps) + "/" + count;
+      o += " cost fs " + std::to_string(p.cost->fixed.value()) + "+" + std::to_string(p.cost->unit.value()) + "/unit";
+      for (const auto& [count, price] : p.cost->counts) o += "+" + std::to_string(price.value()) + "/" + count;
       if (p.cost->dispatches != 1) o += " x" + std::to_string(p.cost->dispatches) + " dispatches";  // only where not 1
+      // A Calibrated Cost's swept ranges, its run range and its provisional figure (none on a Provisional one).
+      for (const Cost::Range& r : p.cost->swept)
+        o += " swept " + r.term + "[" + std::to_string(r.min) + "," + std::to_string(r.max) + "]";
+      if (p.cost->swept_run)
+        o += " swept run[" + std::to_string(p.cost->swept_run->min) + "," + std::to_string(p.cost->swept_run->max) + "]";
+      if (p.cost->provisional) {
+        o += " provisional fs " + std::to_string(p.cost->provisional->fixed.value()) + "+" +
+             std::to_string(p.cost->provisional->unit.value()) + "/unit";
+        for (const auto& [count, price] : p.cost->provisional->counts) o += "+" + std::to_string(price.value()) + "/" + count;
+      }
     }
     if (p.cut) {
       o += " cut " + p.cut->extent + "/" + std::to_string(p.cut->finest);
@@ -164,6 +176,14 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
   for (const JudgedPoint& j : f.judged) {
     o += indent + "judged " + j.name + ":";
     for (std::uint32_t r : j.readbacks) o += " own" + std::to_string(r);
+    o += "\n";
+  }
+  for (const Complement& c : f.complements) {
+    o += indent + "complement";
+    for (std::uint32_t m : c.members) o += " " + std::to_string(m);
+    o += " slots";
+    for (const SlotRef& r : c.slots) o += " " + fmt_ref(r);
+    if (c.disjoint) o += " disjoint";
     o += "\n";
   }
   if (!f.capacities.empty()) {
@@ -269,6 +289,50 @@ bool dispatches(const PassTemplate& pt) {
   return true;
 }
 
+/// What a Cost's swept ranges and provisional figure break (exec.h, Cost::swept), or "": a Calibrated Cost carries
+/// ranges, a run range and a provisional figure, each range names a term the Cost has (fixed, unit or one of its
+/// counts) once with min <= max, every term it charges (fixed, and unit and each count whose coefficient is not 0) has
+/// one, and the provisional figure names the Cost's counts, each once, and no other (its figures are the row's own:
+/// nothing ties them to another form's); a Provisional Cost carries none of the three.
+std::string check_swept(const Cost& c) {
+  if (c.provenance == Cost::Provenance::Provisional) {
+    if (!c.swept.empty()) return " is Provisional and carries swept ranges (Cost::swept): only a Calibrated row has them";
+    if (c.swept_run) return " is Provisional and carries a swept run range (Cost::swept_run): only a Calibrated row has it";
+    if (c.provisional)
+      return " is Provisional and carries a provisional figure (Cost::provisional): only a Calibrated row has one";
+    return {};
+  }
+  if (c.swept.empty()) return " is Calibrated with no swept ranges (Cost::swept)";
+  if (!c.swept_run) return " is Calibrated with no swept run range (Cost::swept_run)";
+  if (c.swept_run->min > c.swept_run->max) return " has a swept run range whose minimum is above its maximum";
+  if (!c.provisional) return " is Calibrated with no provisional figure (Cost::provisional)";
+  std::set<std::string> terms{"fixed", "unit"};
+  for (const auto& [count, price] : c.counts) terms.insert(count);
+  std::set<std::string> ranged;
+  for (const Cost::Range& r : c.swept) {
+    if (!terms.count(r.term)) return " has a swept range for term '" + r.term + "', which its Cost does not have";
+    if (!ranged.insert(r.term).second) return " has two swept ranges for term '" + r.term + "'";
+    if (r.min > r.max) return " has a swept range for term '" + r.term + "' whose minimum is above its maximum";
+  }
+  if (!ranged.count("fixed")) return " is Calibrated and charges term 'fixed', which has no swept range";
+  if (c.unit.value() && !ranged.count("unit")) return " is Calibrated and charges term 'unit', which has no swept range";
+  for (const auto& [count, price] : c.counts)
+    if (price.value() && !ranged.count(count))
+      return " is Calibrated and charges term '" + count + "', which has no swept range";
+  // The provisional figure is the row's own bound for its class (plain data: nothing ties it to another form's figures);
+  // only its terms are checked, against the Cost's: the same counts, each once.
+  std::set<std::string> named;
+  for (const auto& [count, price] : c.provisional->counts) {
+    if (count.empty() || !named.insert(count).second)
+      return " names work count '" + count + "' in its provisional figure twice or empty";
+    if (!terms.count(count) || count == "fixed" || count == "unit")
+      return " names work count '" + count + "' in its provisional figure, which its Cost does not count";
+  }
+  for (const auto& [count, price] : c.counts)
+    if (!named.count(count)) return " leaves work count '" + count + "' out of its provisional figure";
+  return {};
+}
+
 /// What a fragment's estimates and cut axes break (exec.h, Cost and CutAxis), or "": an own axis names its count and a
 /// finest chunk of at least 1, is declared by no pass of a regional fragment (whose passes are cut by rows) and by no
 /// Copy or Fill pass, and its combine is a later template with no axis of its own that no other pass names; a cost names
@@ -281,11 +345,12 @@ std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
     const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "'";
     if (pt.cost) {
       std::set<std::string> named;
-      for (const auto& [count, ps] : pt.cost->counts)
+      for (const auto& [count, price] : pt.cost->counts)
         if (count.empty() || !named.insert(count).second)
           return where + " names work count '" + count + "' in its estimate twice or empty";
       if (pt.cost->dispatches == 0)
         return where + " declares 0 dispatches in its estimate (Cost::dispatches): a record call makes at least one";
+      if (std::string e = check_swept(*pt.cost); !e.empty()) return where + e;
     }
     if (cls == gpu::DeviceClass::AppleTile && dispatches(pt) && !pt.cost)
       return where + " is a compute dispatch with no estimate (Cost): apple_tile holds every dispatch to dispatch_ns";
@@ -308,6 +373,42 @@ std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
       if (const auto [it, fresh] = combined_by.emplace(c, p); !fresh)
         return where + "'s combine, template " + std::to_string(c) + " '" + f.passes[c].name + "', is also the combine of " +
                "pass " + std::to_string(it->second) + " '" + f.passes[it->second].name + "': a combine combines one pass";
+    }
+  }
+  // Complementary sets (Fragment::complements): the lowering takes each as one writer of its slots.
+  std::map<std::uint32_t, std::size_t> in_set;  // a member -> its set
+  for (std::size_t k = 0; k < f.complements.size(); ++k) {
+    const Complement& c = f.complements[k];
+    const std::string where = "complementary set " + std::to_string(k);
+    if (c.members.size() < 2) return where + " has " + std::to_string(c.members.size()) + " member(s): a set has two or more";
+    if (c.slots.empty()) return where + " names no slot";
+    for (std::uint32_t m : c.members)
+      if (m >= f.passes.size()) return where + " names member " + std::to_string(m) + ", no template of the fragment";
+    for (std::uint32_t m : c.members) {
+      const PassTemplate& pt = f.passes[m];
+      const std::string who = where + "'s member " + std::to_string(m) + " '" + pt.name + "'";
+      if (std::count(c.members.begin(), c.members.end(), m) > 1) return where + " names member " + std::to_string(m) + " twice";
+      if (const auto [it, fresh] = in_set.emplace(m, k); !fresh)
+        return who + " is also a member of complementary set " + std::to_string(it->second) + ": a template is in two sets";
+      if (combined_by.count(m)) return who + " is a combine, which is handed a count, not cut";
+      if (!pt.cut) return who + " is not cut on an axis of its own";
+      if (pt.repeat != f.passes[c.members.front()].repeat) return who + " repeats on another axis than the set's first";
+      for (const SlotRef& r : c.slots) {
+        const bool writes = std::any_of(pt.uses.begin(), pt.uses.end(), [&](const UseTemplate& u) {
+          return u.slot == r && u.access == gpu::Access::Write && !u.parts && !u.accumulate;
+        });
+        if (!writes) return who + " declares no Write of " + fmt_ref(r) + ", one of the set's slots";
+      }
+      // A member may be the set's first with chunks, its Write the slot's first: it reads no slot of the set (nor any
+      // component of one), which it may have to initialize, or lowering would coalesce the two into a ReadWrite.
+      for (const UseTemplate& u : pt.uses) {
+        if (u.access == gpu::Access::Write) continue;
+        for (const SlotRef& r : c.slots) {
+          const bool same = u.slot.space == r.space && u.slot.index == r.index && u.slot.link == r.link &&
+                            (u.slot.component == SlotRef::kAll || r.component == SlotRef::kAll || u.slot.component == r.component);
+          if (same) return who + " reads " + fmt_ref(u.slot) + ", a slot of the set it may have to initialize";
+        }
+      }
     }
   }
   return {};
@@ -725,6 +826,78 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
 
 }  // namespace
 
+std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, gpu::DeviceClass cls) {
+  std::vector<std::string> out;
+  // A shape of `kind` read by an implementation whose input forms are `forms`: every port present, one element of its
+  // declared type, each parameter at its first value.
+  const auto shape_of = [&](const NodeKind& kind, const std::vector<std::vector<std::string>>& forms) {
+    NodeShape s;
+    s.kind = kind.id;
+    Params params;
+    for (const ParamDecl& d : kind.params) {
+      Value v;
+      v.type = d.type;
+      if (d.type == ParamType::F32) v.count = d.count;
+      if (d.type == ParamType::Enum && !d.values.empty()) v.u = d.values.front();
+      params.push_back(v);
+      if (d.shape) s.shape.push_back({d.name, v});
+    }
+    std::vector<std::vector<std::optional<ProductType>>> types;
+    for (std::size_t p = 0; p < kind.inputs.size(); ++p) {
+      const PortDecl& d = kind.inputs[p];
+      ProductType t;
+      t.domain = d.domain;
+      t.structure = d.structure;
+      t.coverage = d.coverage;
+      if (d.raster) t.raster = *d.raster;
+      InputShape in;
+      in.from = InputShape::From::Node;
+      in.type = t;
+      if (p < forms.size() && !forms[p].empty()) in.form = forms[p].front();
+      s.inputs.push_back({in});
+      types.push_back({t});
+    }
+    if (kind.output) s.type = kind.output(TypeArgs{&kind, types, params});
+    return s;
+  };
+  const PlanContext ctx{cls, 1, 1, {}};
+  const auto check = [&](const std::string& who, const Executable& exec, const std::vector<NodeShape>& shapes) {
+    if (!exec.plan) return;
+    try {
+      const Fragment f = exec.plan(shapes, ctx);
+      if (std::string e = check_cost(f, exec.regional, cls); !e.empty()) out.push_back(who + ": " + e);
+    } catch (const std::exception& x) {
+      out.push_back(who + ": its fragment callback threw on the synthesized shape: " + x.what());
+    } catch (...) {
+      out.push_back(who + ": its fragment callback threw on the synthesized shape");
+    }
+  };
+  for (const auto& impl : registry.implementations()) {
+    if (!impl->runs_on(cls)) continue;
+    const NodeKind* kind = registry.kind(impl->kind);
+    if (!kind) continue;
+    check("implementation '" + impl->id + "' of '" + impl->kind + "'", impl->exec,
+          {shape_of(*kind, impl->forms.inputs)});
+  }
+  for (const FusedForm* f : registry.fused_forms()) {
+    if (!f->runs_on(cls)) continue;
+    std::vector<NodeShape> shapes;
+    bool known = true;
+    for (std::size_t l = 0; l < f->chain.size(); ++l) {
+      const NodeKind* kind = registry.kind(f->chain[l].kind);
+      if (!kind) {
+        known = false;
+        break;
+      }
+      // A reduction's producer link stands for each of its producers.
+      const std::size_t times = f->reduction_steps && l + 1 < f->chain.size() ? f->reduction_steps : 1;
+      for (std::size_t k = 0; k < times; ++k) shapes.push_back(shape_of(*kind, {}));
+    }
+    if (known) check("fused form '" + f->id + "'", f->exec, shapes);
+  }
+  return out;
+}
+
 std::vector<ProvisionalCost> Plan::provisional_costs() const {
   std::vector<ProvisionalCost> out;
   // The classes that hold the bound: apple_tile always (dispatch_ns resolves to its default there), any other where
@@ -748,6 +921,27 @@ std::vector<ProvisionalCost> Plan::provisional_costs() const {
     add(c.nodes.back(), c.id, false, c.fragment);
     if (c.with_ids) add(c.nodes.back(), c.id, true, c.ids_fragment);
   }
+  return out;
+}
+
+std::vector<ProvisionalCost> Plan::provisional_costs(const Instance& instance) const {
+  // The declarations' list keeps its bound gate; a site priced outside its swept ranges is listed on every class, since
+  // its figure is provisional whether or not a bound holds it.
+  std::vector<ProvisionalCost> out = provisional_costs();
+  std::set<std::tuple<std::uint32_t, std::string, bool, std::uint32_t>> seen;
+  for (const Unit& u : instance.units)
+    for (const PassSite& s : u.passes) {
+      if (s.kind != PassSite::Kind::Work || !s.estimated || s.work >= instance.works.size()) continue;
+      const Work& w = instance.works[s.work];
+      if (!w.fragment || s.tmpl >= w.fragment->passes.size()) continue;
+      const PassTemplate& pt = w.fragment->passes[s.tmpl];
+      if (!pt.cost || pt.cost->provenance != Cost::Provenance::Calibrated || s.provenance != Cost::Provenance::Provisional)
+        continue;
+      if (!seen.insert({w.node, w.implementation, w.ids, s.tmpl}).second) continue;
+      ProvisionalCost c{w.node, w.implementation, w.ids, s.tmpl, pt.name};
+      c.outside = s.cost_note;
+      out.push_back(std::move(c));
+    }
   return out;
 }
 

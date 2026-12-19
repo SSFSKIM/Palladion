@@ -95,8 +95,9 @@ public:
     // Test surfaces: `count` surfaces of one plane each, of `format` and extent, with the test as their consumer.
     std::vector<std::shared_ptr<Surface>> surfaces(Format format, uint32_t width, uint32_t height, uint32_t count);
     // A surface of these planes. Null when refused, with `ticket` (when asked) what to pass to the surface budget's
-    // whenRoom.
-    std::shared_ptr<Surface> surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket = nullptr);
+    // whenRoom, 0 when nothing answers; `refusal` (when asked) why, for a plane DeviceFacts::msaa does not state.
+    std::shared_ptr<Surface> surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket = nullptr,
+                                     std::string* refusal = nullptr);
 
     // Every submission made, in the order made (marks are none: they reach no backend).
     std::vector<Serial> submitted() const;
@@ -140,6 +141,10 @@ public:
     // And how many it answered so.
     void holdFrees(Serial until);
     uint64_t heldFrees() const;
+    // Testing: the backend counts none of its releases (BackendImpl::countsReleases false), so the core counts a free
+    // the backend answered 0 as released, as it does for a backend that cannot see its releases; off (the default),
+    // the backend counts each one as its free releases it.
+    void releasesCountedByCore(bool on);
     // The resident textures' table holds at most `count` live entries (~0: no bound; the default): a texture asking for
     // one past them is answered kNoTableIndex, as a full table answers. And the entries live now.
     void capTableEntries(uint64_t count);

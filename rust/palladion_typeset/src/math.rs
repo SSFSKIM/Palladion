@@ -27,9 +27,19 @@ pub(crate) fn page_setup() -> String {
 
 /// The equation document; returns it and the byte offset where the math starts.
 pub(crate) fn equation_doc(typst_math: &str) -> (String, usize) {
-    let head = format!("{}#import \"/prelude.typ\": *\n#box[$ ", page_setup());
+    equation_doc_in(typst_math, false)
+}
+
+/// The equation document in display style, or in text style when `inline` (TeX's `$…$` in
+/// a paragraph): the same block equation with its body in `math.inline`, as `\textstyle`
+/// sets it, so that its box is measured as a display's is (Typst's inline equation would
+/// take the text's edges as its height and depth).
+fn equation_doc_in(typst_math: &str, inline: bool) -> (String, usize) {
+    let open = if inline { "#box[$ #math.inline($ " } else { "#box[$ " };
+    let close = if inline { " $.body) $]" } else { " $]" };
+    let head = format!("{}#import \"/prelude.typ\": *\n{open}", page_setup());
     let off = head.len();
-    (format!("{head}{typst_math} $]\n"), off)
+    (format!("{head}{typst_math}{close}\n"), off)
 }
 
 pub(crate) fn compile(w: &EqWorld) -> Result<PagedDocument, TsError> {
@@ -59,41 +69,27 @@ pub(crate) fn raw_box(typst_math: &str) -> Result<([f32; 3], Vec<(f32, f32)>), T
     let (eq, eq_pos) = find_eq_frame(&doc.pages()[0].frame);
     let origin = Point::new(eq_pos.x, eq_pos.y + eq.baseline());
     let mut raw = Vec::new();
-    frame::collect(&doc.pages()[0].frame, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw)?;
+    frame::collect(&doc.pages()[0].frame, Affine::IDENTITY, &Output { origin, em: EM_PT, tex: true }, &mut raw)?;
     let b = [eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT];
     Ok((b.map(|v| v as f32), raw.iter().map(|r| (r.transform[4] as f32, r.transform[5] as f32)).collect()))
 }
 
 pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
+    typeset_in(tex, false)
+}
+
+/// An equation in display style, as `MathTex` sets one, or in text style when `inline`, as
+/// TeX sets a paragraph's `$…$`.
+pub(crate) fn typeset_in(tex: &str, inline: bool) -> Result<Typeset, TsError> {
     if tex.len() > MAX_SOURCE_BYTES {
         return Err(TsError::new(
             ErrorKind::Limit,
             format!("input is {} bytes; the limit is {MAX_SOURCE_BYTES}", tex.len()),
         ));
     }
-    let conv = timed(Phase::Convert, || emitter::convert(tex)).map_err(|e| match e {
-        ConvertFailure::Limit(mitex_parser::ParseLimit::MacroBudget) => TsError::new(
-            ErrorKind::Limit,
-            format!(
-                "macro expansion exceeded its budget ({} expansions, {} tokens or {} bytes)",
-                mitex_parser::MAX_MACRO_EXPANSIONS,
-                mitex_parser::MAX_EXPANDED_TOKENS,
-                mitex_parser::MAX_EXPANDED_BYTES
-            ),
-        ),
-        ConvertFailure::Limit(mitex_parser::ParseLimit::Depth) => TsError::new(
-            ErrorKind::Limit,
-            format!(
-                "input nests deeper than {} levels, or its syntax tree deeper than {}",
-                mitex_parser::MAX_DEPTH,
-                mitex_parser::MAX_TREE_DEPTH
-            ),
-        ),
-        ConvertFailure::Convert(msg) => TsError::new(ErrorKind::Convert, msg),
-        ConvertFailure::Compile(msg) => TsError::new(ErrorKind::Compile, msg),
-    })?;
+    let conv = timed(Phase::Convert, || emitter::convert(tex)).map_err(convert_error)?;
     let tree = timed(Phase::Convert, || syntax::build(&conv.tree, &conv.offsets, &conv.ligatures, tex.len() as u32));
-    let (doc, off) = equation_doc(&conv.typst);
+    let (doc, off) = equation_doc_in(&conv.typst, inline);
     let sh = world::shared();
     let w = sh.world(doc);
     let doc = timed(Phase::Compile, || compile(&w))?;
@@ -101,7 +97,7 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
     let (eq, eq_pos) = find_eq_frame(page);
     let origin = Point::new(eq_pos.x, eq_pos.y + eq.baseline());
     let mut raw = Vec::new();
-    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw)?;
+    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT, tex: true }, &mut raw)?;
 
     Ok(timed(Phase::Provenance, || {
         let spans = span_table(&w);
@@ -126,6 +122,31 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
         ts.content.syntax = tree.nodes;
         ts
     }))
+}
+
+/// The library's error for a conversion that failed.
+pub(crate) fn convert_error(e: ConvertFailure) -> TsError {
+    match e {
+        ConvertFailure::Limit(mitex_parser::ParseLimit::MacroBudget) => TsError::new(
+            ErrorKind::Limit,
+            format!(
+                "macro expansion exceeded its budget ({} expansions, {} tokens or {} bytes)",
+                mitex_parser::MAX_MACRO_EXPANSIONS,
+                mitex_parser::MAX_EXPANDED_TOKENS,
+                mitex_parser::MAX_EXPANDED_BYTES
+            ),
+        ),
+        ConvertFailure::Limit(mitex_parser::ParseLimit::Depth) => TsError::new(
+            ErrorKind::Limit,
+            format!(
+                "input nests deeper than {} levels, or its syntax tree deeper than {}",
+                mitex_parser::MAX_DEPTH,
+                mitex_parser::MAX_TREE_DEPTH
+            ),
+        ),
+        ConvertFailure::Convert(msg) => TsError::new(ErrorKind::Convert, msg),
+        ConvertFailure::Compile(msg) => TsError::new(ErrorKind::Compile, msg),
+    }
 }
 
 /// The equation's frame: the first group on the page (the box holding the equation).

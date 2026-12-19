@@ -51,7 +51,7 @@ from palladion.core.nodes import ITEM_ALIGN
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
 from palladion.mobject.membership import owner_of, reachable
-from palladion.mobject.typeset import (MeasureProviderUnset, RecordedBoxes, Typeset, TypesetRequest,
+from palladion.mobject.typeset import (MeasureProviderUnset, RecordedBoxes, Typeset, TypesetRequest, node_request,
                                        measure_provider)
 from palladion.mobject.values import fold
 
@@ -431,10 +431,7 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
 def _node_request(n: Node) -> TypesetRequest:
     """A typeset node's request from the node itself, for a node no `Typeset` handle stands
     for (a core node wrapped as a `Mobject`): what `Typeset._request` reads, from the same node."""
-    kind = "math" if isinstance(n, Equation) else "text"
-    engine = "tex" if getattr(n, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
-    st = n.style
-    return TypesetRequest(kind, n.source, engine, st.font_family, st.weight, st.italic)
+    return node_request(n, "math" if isinstance(n, Equation) else "text")
 
 
 def _describe(root) -> tuple[LayoutRequest, list[Node]]:

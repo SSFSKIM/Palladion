@@ -129,7 +129,7 @@ class PhaseFlow(ManimAnimation):
         self._velocity, self._plane_only = _traced_flow(function, what)
 
     def _set_up(self):
-        smooth = receiver_smooths(self.mobject, type(self).__name__)
+        smooth = receiver_smooths(self.mobject, type(self).__name__, site=self.site)
         return [(m, smooth) for m in warped(self, self.mobject.family_members_with_points())]
 
     def _check(self, compiler) -> None:

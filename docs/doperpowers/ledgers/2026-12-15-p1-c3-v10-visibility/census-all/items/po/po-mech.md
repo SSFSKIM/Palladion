@@ -1,0 +1,28 @@
+## What CE does at the plays whose picture may differ (primary model) 
+A play may show several mechanisms; scenes as distinct scenes [files], 589 | 605 less 589 | rest. 
+- a new group animated without introducing it (FadeOut), added by CE: 78 plays; scenes 43 [52] | 1 [2] | 26 [32]
+- a new group animated without introducing it (Indicate), added by CE: 63 plays; scenes 29 [35] | 0 [0] | 19 [23]
+- a composition's own Group, added by CE (add_mobjects_from_animations): 57 plays; scenes 32 [45] | 1 [1] | 11 [17]
+- a new group animated without introducing it (_MethodAnimation), added by CE: 40 plays; scenes 25 [32] | 0 [0] | 13 [17]
+- a new group animated without introducing it (ReplacementTransform), added by CE: 22 plays; scenes 4 [4] | 0 [0] | 16 [21]
+- a new group animated without introducing it (TransformMatchingTex), added by CE: 25 plays; scenes 9 [13] | 0 [0] | 6 [6]
+- other: 39 plays; scenes 10 [29] | 0 [0] | 3 [4]
+- a new group animated without introducing it (TransformMatchingShapes), added by CE: 20 plays; scenes 3 [4] | 0 [0] | 8 [8]
+- a new group animated without introducing it (FadeTransform), added by CE: 10 plays; scenes 2 [2] | 0 [0] | 3 [3]
+- a re-add (old slot kept by the tree): 2 plays; scenes 1 [2] | 0 [0] | 0 [0]
+- a new group animated without introducing it (Swap), added by CE: 1 plays; scenes 0 [0] | 0 [0] | 1 [1]
+- a new group animated without introducing it (Rotate), added by CE: 1 plays; scenes 1 [1] | 0 [0] | 0 [0]
+ ## Plays where warn_order at bbe6d0b67 (re-decided) fires the other way from the run's trigger: 10 
+- `amc10-u6c09-three-dimensions|repair/scenes.py|S01_Hook` (589): play 17 at repair/scenes.py:87; run fires True (members [], adds ['never added'], trim False); bbe6d0b67 fires False; CE moves/re-adds at begin 0/0, at end 0/0; subjects [('_MethodAnimation', 'ValueTracker', 'never added'), ('_MethodAnimation', 'ValueTracker', 'never added')]
+- `amc10-u6c09-three-dimensions|repair/scenes.py|S16_Echo` (589): play 7 at repair/scenes.py:1706; run fires True (members [], adds ['never added'], trim False); bbe6d0b67 fires False; CE moves/re-adds at begin 0/0, at end 0/0; subjects [('_MethodAnimation', 'ValueTracker', 'never added'), ('_MethodAnimation', 'ValueTracker', 'never added'), ('_MethodAnimation', 'ValueTracker', 'never added')]
+- `amc10-u6c09-three-dimensions|repair/scenes.py|S07_TowerSolve` (589): play 10 at repair/scenes.py:704; run fires True (members [], adds ['never added'], trim False); bbe6d0b67 fires False; CE moves/re-adds at begin 0/0, at end 0/0; subjects [('_MethodAnimation', 'ValueTracker', 'never added'), ('_MethodAnimation', 'ValueTracker', 'never added')]
+- `amc10-u6c09-three-dimensions|repair/scenes.py|S07_TowerSolve` (589): play 21 at repair/scenes.py:726; run fires True (members [], adds ['never added'], trim False); bbe6d0b67 fires False; CE moves/re-adds at begin 0/0, at end 0/0; subjects [('_MethodAnimation', 'ValueTracker', 'top level'), ('_MethodAnimation', 'ValueTracker', 'top level'), ('_MethodAnimation', 'ValueTracker', 'never added')]
+- `ap1-u2c05-friction-springs|patch/2026-11-03-t195/scenes.py|S13_TwoKindsOfForce` (589): play 7 at patch/2026-11-03-t195/scenes.py:2836; run fires True (members [], adds ['never added'], trim False); bbe6d0b67 fires False; CE moves/re-adds at begin 0/0, at end 0/0; subjects [('_MethodAnimation', 'ValueTracker', 'never added'), ('_MethodAnimation', 'ValueTracker', 'never added')]
+- `apchem-u6c04-formation-enthalpies-hess|scenes.py|S02_CleanReactions` (589): play 4 at scenes.py:261; run fires True (members [], adds ['never added'], trim False); bbe6d0b67 fires False; CE moves/re-adds at begin 0/0, at end 0/0; subjects [('TransformFromCopy', 'Circle', 'never added'), ('TransformFromCopy', 'Circle', 'never added'), ('TransformFromCopy', 'Circle', 'never added')]
+- `apchem-u6c04-formation-enthalpies-hess|scenes.py|S02_CleanReactions` (589): play 12 at scenes.py:273; run fires True (members [], adds ['never added'], trim False); bbe6d0b67 fires False; CE moves/re-adds at begin 0/0, at end 0/0; subjects [('TransformFromCopy', 'Circle', 'never added'), ('TransformFromCopy', 'Circle', 'never added'), ('TransformFromCopy', 'Circle', 'never added')]
+- `calcab-u8c05-disc-method|scenes.py|S02_SliceIt` (589): play 31 at scenes.py:236; run fires True (members [], adds ['never added'], trim False); bbe6d0b67 fires False; CE moves/re-adds at begin 0/0, at end 0/0; subjects [('_MethodAnimation', 'ValueTracker', 'never added'), ('_MethodAnimation', 'ValueTracker', 'never added')]
+- `calcab-u8c05-disc-method|scenes.py|S03_ItsADisc` (589): play 2 at scenes.py:283; run fires True (members [], adds ['never added'], trim False); bbe6d0b67 fires False; CE moves/re-adds at begin 0/0, at end 0/0; subjects [('_MethodAnimation', 'ValueTracker', 'never added'), ('_MethodAnimation', 'ValueTracker', 'never added'), ('_MethodAnimation', 'ValueTracker', 'never added')]
+- `calcab-u8c05-disc-method|scenes.py|S11_Payoff` (589): play 12 at scenes.py:1207; run fires True (members [], adds ['never added'], trim False); bbe6d0b67 fires False; CE moves/re-adds at begin 0/0, at end 0/0; subjects [('_MethodAnimation', 'ValueTracker', 'never added'), ('_MethodAnimation', 'ValueTracker', 'top level')]
+ ## Trim-exempt plays (bbe6d0b67, re-decided) where CE moved or re-added an element 
+- subject top level at entry: 7 plays; scenes 2 [2] | 0 [0] | 0 [0]
+- subject on the scene before, removed at entry: 1 plays; scenes 0 [0] | 0 [0] | 1 [1]

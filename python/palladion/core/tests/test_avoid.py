@@ -100,7 +100,8 @@ def test_wrong_avoids_and_rechoices_are_refused() -> None:
     with pytest.raises(ValueError, match="the layout pose at author.py:9: Path states no avoid"):
         s.to_wire()
     label.set_avoid([(0, 0)], [Path(*SQUARE)], clearance=0.1)
-    with pytest.raises(ValueError, match="Path's avoid names an obstacle that is not in this scene"):
+    with pytest.raises(ValueError, match=r"an obstacle Path avoids is Path, which is not on this scene: add it, "
+                                         r"`scene\.add\(node\)`"):
         s.to_wire()
 
 

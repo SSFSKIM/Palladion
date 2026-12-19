@@ -452,11 +452,30 @@ table Text {
 
 enum TexEngine : ubyte { Typst = 0, Tex = 1 }
 
+/// How an Equation's source is set (C1 K3 2b).
+///   - Math: a LaTeX math body in display style, as Manim's MathTex (the typesetting
+///     library's PLD_TS_MATH); `environment` and `markers` are empty.
+///   - TexParagraph: a Manim Tex's string set as LaTeX sets it, a paragraph of text mode
+///     with $...$ mathematics in text style, in `environment` (PLD_TS_TEX).
+enum EquationMode : ubyte { Math = 0, TexParagraph = 1 }
+
 /// A LaTeX-syntax equation, typeset at build (`engine` Tex is root I1's opt-in path).
+/// Its request is all of (mode, source, environment, markers): the build and every
+/// measure of it read the same four fields, so it is never measured as one thing and
+/// built as another.
 table Equation {
   source:string (id: 0);
   style:TextStyle (id: 1);
   engine:TexEngine (id: 2);
+  mode:EquationMode (id: 3);
+  /// TexParagraph: the environment as Manim writes it ("center", "" for
+  /// tex_environment=None, "minipage}{14.5cm", "flushleft", "flushright").
+  environment:string (id: 4);
+  /// TexParagraph: the sorted byte offsets in `source` of Manim's group markers (each
+  /// part's and each isolated substring's boundary), as the SDK resolved them once. An
+  /// input of the result: Tex("fi") and Tex("f", "i") share a source and set different
+  /// glyphs.
+  markers:[uint] (id: 5);
 }
 
 enum FlexDirection : ubyte { Row = 0, Column = 1 }

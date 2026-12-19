@@ -58,9 +58,10 @@ from dataclasses import dataclass, field
 
 from palladion.core import Node
 from palladion.core import timing as T
+from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import Item, Parallel, Sequential, played
-from .composition import AnimationGroup, Succession
+from .composition import AnimationGroup, Succession, _written
 
 
 def _anchored(x: Node, src: Node, after: dict) -> bool:
@@ -75,8 +76,90 @@ def _anchored(x: Node, src: Node, after: dict) -> bool:
     return False
 
 
+class PresenceRefused(DiagnosticError, NotImplementedError):
+    """A replacement whose subject a group puts on screen only at its end (MANIM_FORM_UNSUPPORTED)."""
+
+
+class NeverOnScreen(DiagnosticError, ValueError):
+    """An animation of an object no `scene.add` or introduction puts on screen
+    (MANIM_FORM_UNSUPPORTED), at the animation's line."""
+
+
+class ReadRefused(DiagnosticError, ValueError):
+    """A read of a node the scene cannot hold (MANIM_FORM_UNSUPPORTED): another scene's, or
+    one nothing puts on screen whose family follows something, at the node's line."""
+
+
+def _site(item) -> tuple:
+    """The (file, line) a refusal of `item` names: its own line, else the caller's."""
+    from palladion.expr import call_site
+
+    site = getattr(item, "site", None)
+    return tuple(site[:2]) if site is not None and site[1] > 0 else call_site()
+
+
 def _name(n: Node) -> str:
     return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
+
+
+def _on_a_copy(item, node: Node, play) -> str:
+    """NeverOnScreen's remedy for `item` acting on `node`, which another scene added: a copy
+    made before the timeline, put on screen at the start of `play`, the play holding `item`
+    (`_play_holding`). In the author's own call where the line holds it and `node` is of
+    its subject (`authored.call_with`), else with a stand-in."""
+    import ast
+
+    from palladion.mobject.handle import Mobject, family_nodes
+
+    from .authored import call_with, copied_text
+
+    def holds(anim) -> bool:  # `node` is in the family of `anim`'s subject
+        subject = getattr(anim, "mobject", None)
+        if not isinstance(subject, Mobject):
+            return False
+        ours = {id(x) for x in family_nodes([subject], type(anim).__name__)}
+        n = node
+        while n is not None and id(n) not in ours:
+            n = n.parent
+        return n is not None
+
+    actor = item  # the animation whose own subject holds it: a member, where a group is the writer
+    while isinstance(getattr(actor, "animations", None), list):
+        inner = next((a for a in map(played, actor.animations) if holds(a)), None)
+        if inner is None:
+            break
+        actor = inner
+    what = type(actor).__name__
+    if holds(actor) and getattr(actor, "site", None) is not None:
+        def name(arg: str) -> str:  # the copy's name: the author's own with `_copy`, where it is a name
+            return f"{arg}_copy" if arg.isidentifier() else "c"
+
+        written, form, arg = call_with(actor.site, what, 0, "mobject", lambda a: ast.Name(name(ast.unparse(a))))
+        if form is not None:
+            c = name(arg)
+            made = f"make `{c} = {copied_text(arg)}` before the timeline and "
+            return made + _add_before(actor, play, c, form, written)
+    made = "make `c = mob.copy()` before the timeline and "
+    return made + _add_before(actor, play, "c", f"{what}(c, ...)", f"{what}(mob, ...)") + f" (mob being {_name(node)})"
+
+
+def _add_before(item, play, name: str, form: str, written: str) -> str:
+    """The words that put `name` on screen at the start of `play` (the play that holds
+    `item`, Manim's play that adds the subject) and write `form` in place of `written`:
+    `Sequential(Add(name), ...)` in the play's place, the play's own call rewritten where
+    its line holds it."""
+    from .authored import call_text
+
+    if play is None or play is item:
+        return f"write `Sequential(Add({name}), {form})` in place of `{written}`"
+    group = type(play).__name__
+    outer = call_text(play.site, group) if getattr(play, "site", None) is not None else None
+    if outer is not None and written in outer:
+        return (f"write `Sequential(Add({name}), {outer.replace(written, form, 1)})` in place of `{outer}` (Manim's "
+                f"play of the {group} puts it on screen at the {group}'s start)")
+    at = f" at {play.site[0]}:{play.site[1]}" if getattr(play, "site", None) else ""
+    return (f"put `Add({name})` on the timeline just before the {group}{at} that holds it (`Sequential(Add({name}), "
+            f"...)` in that {group}'s place), and write `{form}` in place of `{written}` inside it")
 
 
 @dataclass
@@ -434,13 +517,14 @@ class PresenceMixin:
                                 continue  # a member no longer when the owner comes back: it stays off
                             if inside(item, group):  # it would come back at the group's end, after this took it off
                                 with_owner = "" if x is n else f" with {_name(x)}"
-                                raise NotImplementedError(
-                                    f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(n)}, "
-                                    f"which {type(earlier).__name__} puts on screen{with_owner} only when the "
-                                    f"{type(group).__name__} that holds both ends (Manim cleans a group's members up "
-                                    "at its end): write the two in a Sequential, "
-                                    f"Sequential({type(earlier).__name__}(...), {type(item).__name__}(...)), which "
-                                    "plays as two plays do")
+                                raise PresenceRefused(
+                                    "MANIM_FORM_UNSUPPORTED",
+                                    f"{type(item).__name__} replaces {_name(n)}, which {type(earlier).__name__} puts "
+                                    f"on screen{with_owner} only when the {type(group).__name__} that holds both ends "
+                                    "(Manim cleans a group's members up at its end): write the two in a Sequential, "
+                                    f"`Sequential({_written(earlier)}, {_written(item)})` in "
+                                    f"place of the {type(group).__name__}, which plays as two plays do",
+                                    *_site(item))
                         x = x.parent
                 remove(source, item, start_iv, start_order, "start")
                 introduce(h, item, start_iv, "start", start_order, source)
@@ -500,6 +584,7 @@ class PresenceMixin:
                     self.core.root.add(top)
                     top.visible = 0.0
             targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present)
+        self._keep_copied_sources()
         # Members of a frame-only owner that nothing introduces stay off.
         for oid in frame_only:
             for c in nodes[oid].children:
@@ -510,12 +595,46 @@ class PresenceMixin:
             self.__dict__["_model_drew"] = True
             self._model_presence(model, arm, events, own, targets, removed, after, band_of)
         else:  # the tree's: a scene the model does not decide (a stop) is drawn by it throughout
+            # A stopped list model has no off-times. Keep the tree's
+            # proof of a sole departure for live owner reads (no return).
+            departures = self.__dict__["_tree_departures"] = {}
             for nid in own:
-                self.write_presence(targets[nid], events[nid].events, nid in removed)
+                kept = self.write_presence(targets[nid], events[nid].events, nid in removed)
+                if len(kept) == 1 and not kept[0][0].value:
+                    departures[nid] = self.item_of.get(id(kept[0][0].interval))
             self._band(band_of)
             self.paint_order(slots, after)
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def _keep_copied_sources(self) -> None:
+        """A morph's source that nothing puts on screen (`TransformFromCopy(x, t)` of an `x`
+        never added: Manim's play adds only its subject, the target, and copies `x`, never
+        drawing it) is kept, off, for the bake to read, as a source inside an owner never on
+        screen is: its outermost owner joins the scene with `visible` 0. One that an item
+        acts on is left out, so `never_on_screen` names it (Manim's play of that item puts
+        it on screen, which a kept-off owner would not draw). Whether one follows what changes
+        is asked once every kept tree is on the scene (`_check_following_kept`)."""
+        from palladion.core.nodes import Morph
+
+        def outermost(n):
+            while n.parent is not None and n.parent is not self.core.root:
+                n = n.parent
+            return n
+
+        acted = {id(outermost(n)) for n, _ in self.touched.values()}
+        stack = list(self.core.root.children)
+        while stack:
+            x = stack.pop()
+            stack.extend(x.children)
+            if not isinstance(x, Morph) or not isinstance(x.source, Node):
+                continue
+            top = outermost(x.source)
+            if top.parent is None and top is not self.core.root and top.type_name != "Scene" and id(top) not in acted:
+                self.__dict__.setdefault("_following", []).append((x.source, top, "a morph's source"))
+                self.core.root.add(top)
+                top.visible = 0.0
+                self.__dict__.setdefault("_kept_off", set()).add(id(top))
 
     def classify_sub_frame_plays(self) -> None:
         """Once per compile, before the declaration pass and every `on_lists` answer on either
@@ -1200,6 +1319,8 @@ class PresenceMixin:
             step = self.core.beat(length, label="presence", site=ev.item.site)
             self.core.constrain(point, step.start, lo=0, hi=0, label="presence", site=ev.item.site)
             node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
+            # the item each step is at, which the freeze's motion check orders (`_moves_during`)
+            self.__dict__.setdefault("_presence_writers", {}).setdefault((id(node), prop), []).append(ev.item)
             kept.append((ev, step))
         self.current = None
         return kept
@@ -1346,12 +1467,51 @@ class PresenceMixin:
             while top.parent is not None:
                 top = top.parent
             if top is not self.core.root and top is not self.s.__dict__.get("_view"):  # the camera's (`view.py`)
-                raise ValueError(f"{type(item).__name__} acts on {_name(node)}, which is never on screen: add it with "
-                                 "scene.add, or introduce it first (FadeIn, ...)")
+                what = type(item).__name__
+                if top.parent is None and top.type_name == "Scene":  # another scene's tree, which this one cannot add
+                    raise NeverOnScreen(
+                        "MANIM_FORM_UNSUPPORTED",
+                        f"{what} acts on {_name(node)}, which another scene added: a node is drawn by the one scene "
+                        "whose tree holds it, so this scene cannot put it on screen. Act on a copy made for this "
+                        f"scene: {_on_a_copy(item, node, self._play_holding(item))}", *_site(item))
+                held = "" if top is node else f", held by {_name(top)}, which is what to put on screen"
+                raise NeverOnScreen(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{what} acts on {_name(node)}{held}, which is never on screen; Manim's play puts its subject on "
+                    f"screen at the play's start. Write `Sequential(Add(mob), {what}(mob, ...))` in place of "
+                    f"`{what}(mob, ...)` (mob being {_name(top)}), which puts it on screen there, or add it before the "
+                    "timeline with `scene.add(mob)`", *_site(item))
+
+    def _play_holding(self, item):
+        """The play on the timeline that holds `item`: `item` where it is one, else the
+        outermost Parallel or group holding it below the Sequentials (Manim's one play of
+        them all, whose members start together); None where neither is found."""
+        def members(g) -> list:
+            return list(g.items) if isinstance(g, (Sequential, Parallel)) else list(getattr(g, "animations", ()))
+
+        def holds(g) -> bool:
+            stack = members(g)
+            while stack:
+                a = played(stack.pop())
+                if a is item:
+                    return True
+                stack.extend(members(a))
+            return False
+
+        stack = [] if self.root_item is None else [self.root_item]
+        while stack:
+            x = played(stack.pop())
+            if isinstance(x, Sequential):
+                stack.extend(x.items)
+            elif x is item or holds(x):
+                return x
+        return None
 
     def trackers(self) -> None:
         """Puts on the scene every value tracker the scene reads or animates that is not on
-        it: a tracker has no geometry and no presence, and a read names a node of the scene."""
+        it: a tracker has no geometry and no presence, and a read names a node of the scene.
+        Then keeps every other node the scene reads that nothing puts on it, off
+        (`_keep_read_node`)."""
         from palladion.core import Tracker
 
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
@@ -1359,22 +1519,174 @@ class PresenceMixin:
         mine = [] if view is None else _stated_exprs(view)
         reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
         stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
-        seen = set()
+        seen, others = set(), []
         while stack:
             n = stack.pop()
-            if id(n) in seen or not isinstance(n, Tracker):
+            if id(n) in seen:
                 continue
             seen.add(id(n))
+            if not isinstance(n, Tracker):
+                others.append(n)
+                continue
             top = n
             while top.parent is not None:
                 top = top.parent
             if top is not self.core.root:
                 if top.parent is None and top.type_name == "Scene":
-                    raise ValueError(f"this scene reads tracker {n.key or n.type_name!r}, which is on another scene: "
-                                     "a scene reads only its own trackers; make one for this scene (or set its "
-                                     "value from the other's before the timeline)")
+                    what = n.key or n.type_name
+                    raise ReadRefused(  # a copy keeps the class and the base, and calls no constructor
+                        "MANIM_FORM_UNSUPPORTED",
+                        f"this scene reads tracker {what!r}, which is on another scene: a scene reads only its own "
+                        "trackers. Make one for this scene with its value, `mine = tracker.copy()` before the "
+                        f"timeline, and read `mine` (tracker being {what!r})", *n.site[:2])
                 self.core.root.add(top)
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
+        kept: set[int] = set()
+        for n in others:
+            self._keep_read_node(n, view, kept)
+        self._check_following_kept()
+
+    def _check_following_kept(self) -> None:
+        """Refuses each tree kept off (a morph's source, a read's node: `_following`) whose family
+        follows what changes (`_refuse_following`), or whose own layout varies (`_refuse_laid_out`),
+        asked once every kept tree is attached, so that what the movement model reads of the
+        scene (its poses, avoids and layout lengths) is everything the build lays out, whatever
+        keeps a tree."""
+        pending = self.__dict__.pop("_following", [])
+        if not pending:
+            return
+        attached = _subtree(self.core.root)
+        poses = self.core._layout_poses
+        scene = {"posed": {id(p.container) for p in poses},
+                 "layout": bool(poses) or _layout_lengths_vary(attached),
+                 "avoids": any(x.avoid is not None for x in attached)}
+        for n, top, role in pending:
+            self._refuse_following(n, top, role, scene)
+            self._refuse_laid_out(n, top, role, poses)
+
+    def _refuse_laid_out(self, n: Node, top: Node, role: str, poses) -> None:
+        """Refuses keeping `top` off (for `n`, read or a morph's source) where a layout of its
+        own family varies (`_own_layout`): Manim never lays out again an object it never added,
+        so `n` stands where its layout put it when made, and kept here the build would move it.
+        At the reader's line (`_reader_site`; a morph's source, at its own), naming that layout
+        made fixed where its node is made."""
+        own = _own_layout(top, poses)
+        if own is None:
+            return
+        x, why, fix = own
+        site = n.site if role != "read" else self._reader_site(top, n)
+        verb = "reads" if role == "read" else "morphs from"
+        held = "" if x is n else f", which {_name(x)} lays out"
+        raise ReadRefused(
+            "MANIM_FORM_UNSUPPORTED",
+            f"this scene {verb} {_name(n)}, which nothing puts on screen{held}, and the layout of {_name(x)} varies "
+            f"({why}): Manim never lays out again an object it never added, so {_name(n)} stands where that layout "
+            f"put it when made, and kept off here it would move. Fix that layout where {_name(x)} is made, at "
+            f"{x.site[0]}:{x.site[1]}, which every read of it then takes: {fix}", *site[:2])
+
+    def _reader_site(self, top: Node, n: Node) -> tuple:
+        """The line of what reads into `top`'s family: the first node, in the scene's order, whose
+        values do, else the first clip that does (an updater's); `n`'s own where none is found."""
+        from palladion.expr import Expr
+
+        ours = {id(x) for x in _subtree(top)}
+
+        def reads(exprs) -> bool:
+            return any(id(t.node) in ours for t in _read_targets(exprs))
+
+        others = [x for x in _subtree(self.core.root) if id(x) not in ours]
+        for x in others:
+            if reads(_stated_exprs(x)):
+                return x.site
+        for x in others:
+            for c in x.clips():
+                values = [v for w in (c.start, c.end, c.rate, *c.expr) for v in (w if isinstance(w, tuple) else (w,))]
+                if reads([v for v in values if isinstance(v, Expr)]):
+                    return c.site
+        return n.site
+
+    def _keep_read_node(self, n: Node, view, kept: set) -> None:
+        """A node the scene reads that nothing puts on it (`d2.always.next_to(d1, UP)` of a `d1`
+        never added: Manim's updater reads it where it stands, and never draws it) is kept, off:
+        its outermost owner joins the scene at its top level with `visible` 0, so no group's
+        box that something reads takes it in, and a box read ignores the visibility. Its
+        updaters are not stepped (the scene does not reach it), as Manim's never-added object's
+        do not run. Refused by name, at the node's line: one another scene added (a copy made
+        for this scene reads the same), and one whose owner's family follows something that
+        changes (`_follows`), where Manim's object stands still and the one kept would move."""
+        top, outer = n, n
+        while top.parent is not None:
+            outer, top = top, top.parent
+        if top is self.core.root and id(outer) in self.__dict__.get("_kept_off", ()):
+            # kept for the bake (`_keep_copied_sources`): read too
+            self.__dict__.setdefault("_following", []).append((n, outer, "read"))
+            return
+        if top is self.core.root or top is view or id(top) in kept:
+            return
+        name = _name(n)
+        if top.parent is None and top.type_name == "Scene":
+            raise ReadRefused(
+                "MANIM_FORM_UNSUPPORTED",
+                f"this scene reads {name}, which another scene added: a node is drawn and read by the one scene "
+                "whose tree holds it. Read a copy made for this scene in its place: make `mob_copy = mob.copy()` "
+                f"before the timeline and read `mob_copy` (mob being {name})", *n.site[:2])
+        self.__dict__.setdefault("_following", []).append((n, top, "read"))
+        kept.add(id(top))
+        self.core.root.add(top)
+        top.visible = 0.0
+
+    def _refuse_following(self, n: Node, top: Node, role: str, scene: dict) -> None:
+        """Refuses keeping `top` off (for `n`, read or a morph's source) where a value of its
+        family follows something that changes (`_follows`): Manim never updates an object it
+        never added, so it keeps the values its own lines gave it, and kept here it would move.
+        At `n`'s line, naming those values written as numbers, which every morph from it and
+        read of it then takes: a tracker's base where it is a number, else the number meant;
+        the method without `.always` where what it reads moves by a clip or a value; the point
+        meant where a layout places what it reads (Python reads no layout that varies), or
+        what that reads in turn. `scene`: the facts of the scene with every kept tree attached
+        (`_check_following_kept`)."""
+        from palladion.core import Tracker
+        from palladion.expr import Expr, Op
+
+        follows = _follows(top, scene)
+        if follows is None:
+            return
+        holder, leaf = follows
+        by_layout = leaf.op == Op.Read and _reaches_layout(leaf.owner, scene)
+
+        if leaf.op == Op.Read and isinstance(leaf.owner.node, Tracker):
+            tracker = leaf.owner.node
+            key = tracker.key or tracker.type_name
+            what = f"tracker {key!r}, which changes"
+            base = tracker.base("value")
+            if all(not isinstance(c, Expr) or c.op == Op.Const for c in (base if isinstance(base, tuple) else (base,))):
+                form = f"`tracker.base` in place of `tracker.get_value()` (tracker being {key!r})"
+            else:  # its base follows another value: `.base` would follow it too
+                form = (f"the number it should hold there in place of `tracker.get_value()` (tracker being {key!r}, "
+                        "whose base is itself an expression)")
+        elif leaf.op == Op.Read and by_layout:
+            other = _name(leaf.owner.node)
+            direct = leaf.owner.channel != "property" and any(_laid_out(x, scene) for x in _scope(leaf.owner.node))
+            what = f"{other}, which {'' if direct else 'follows what '}a layout places and may move"
+            form = (f"`mob.move_to((x, y, 0))` in place of the call that places it by other (`mob.always.f(other, "
+                    f"...)`, or one reading `other.live`), x and y the point it should stand at (mob being "
+                    f"{_name(holder)}, other being {other})")
+        elif leaf.op == Op.Read:
+            other = _name(leaf.owner.node)
+            what = f"{other}, which changes"
+            form = (f"`mob.f(...)` in place of `mob.always.f(...)`, and `other` in place of `other.live` (mob being "
+                    f"{_name(holder)}, other being {other})")
+        else:
+            what = "time" if leaf.op == Op.Time else "a runtime input"
+            form = "a number in place of the expression"
+        verb = "reads" if role == "read" else "morphs from"
+        raise ReadRefused(
+            "MANIM_FORM_UNSUPPORTED",
+            f"this scene {verb} {_name(n)}, which nothing puts on screen, and {_name(holder)} holds a value that "
+            f"follows {what}: Manim never updates an object it never added, so it keeps the values its own lines "
+            "gave it, and kept off here it would move. Write those values as numbers where "
+            f"{_name(holder)} is made or placed, which every morph from it and read of it then takes: {form}",
+            *n.site[:2])
 
 
 def _own_presence(g: AnimationGroup, base=AnimationGroup) -> frozenset:
@@ -1403,12 +1715,200 @@ def _subtree(n: Node) -> list[Node]:
     return out
 
 
+# The paint channels a clip of which moves no place and no box. Colour, never: the flow's
+# stage reads a node's Translation, Rotation, Angle and Scale alone (`Items::base`,
+# cpp/daemon/jobs/src/layout_items.cpp), the SDK's layout no property, and the avoid stage
+# no colour. Fill and stroke opacity only where nothing avoids: an obstacle's footprint is
+# what its fill and stroke opacity show (range.cpp `Impl::footprint`), and the avoid stage
+# places by it (layout_avoid.cpp). Visible and Opacity, never: the avoid stage places by
+# presence, which reads Visible (range.cpp `Impl::visible`), and the footprint by Opacity.
+_COLOUR = frozenset({"fill_color", "stroke_color"})
+_PAINT = _COLOUR | {"fill_opacity", "stroke_opacity"}
+
+
+def _follows(top: Node, scene: dict) -> tuple | None:
+    """(the node, the leaf) of a value in `top`'s family that follows something that changes
+    (`_varies`): time, an input, or a read of what changes (a tracker a clip animates; a node a
+    clip other than paint moves, or a layout may: one in a layout container, one that avoids,
+    or one a pose's subtree holds, where the scene's layout may vary); None where nothing does.
+    `scene`: `posed`, the ids of the poses' containers; `layout`, whether the scene has a pose,
+    an avoid or a layout length that is an expression; `avoids`, whether a node avoids. The
+    model fails closed: a layout counts as moving what it places wherever it may vary. A clip
+    of its own is not counted: only an updater of an object the scene adds writes one, and
+    Manim runs that too (manim/scene/scene.py `Scene.update_mobjects`), so the object kept
+    moves as Manim's does."""
+    memo: dict = {"scene": scene}
+    for x in _subtree(top):
+        for e in _stated_exprs(x):
+            leaf = _varies(e, memo)
+            if leaf is not None:
+                return x, leaf
+    return None
+
+
+def _laid_out(x, scene: dict) -> bool:
+    """Whether a layout may move `x`: one in a layout container, one that avoids, or one a
+    pose's subtree holds (`scene["posed"]`), where the scene's layout may vary."""
+    from palladion.core import nodes as N
+
+    return scene["layout"] and (isinstance(x.parent, N._Container) or x.avoid is not None
+                                or id(x) in scene["posed"])
+
+
+def _scope(node) -> list:
+    """What a place or box read of `node` is computed from: its family, and its owners."""
+    scope, a = _subtree(node), node.parent
+    while a is not None:
+        scope.append(a)
+        a = a.parent
+    return scope
+
+
+def _reaches_layout(target, scene: dict) -> bool:
+    """Whether the read `target`, or a read the values it is computed from make in turn (clips'
+    included), lands on a place or a box a layout may move (`_laid_out`): every read walked,
+    whatever else moves it, so that a clip met first hides no layout behind it."""
+    from palladion.core import nodes as N
+    from palladion.expr import Expr
+
+    def flat(v) -> list:
+        return [x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr)]
+
+    stack, seen = [target], set()
+    while stack:
+        t = stack.pop()
+        key = (id(t.node), t.channel, t.property)
+        if key in seen:
+            continue
+        seen.add(key)
+        if t.channel == "property":
+            name = next((k for cls in type(t.node).__mro__ for k, v in vars(cls).items()
+                         if isinstance(v, N.Prop) and v.pid == t.property), None)
+            exprs = flat(t.node.base(name)) if name is not None else []
+            clips = [c for c in t.node.clips() if c.prop.pid == t.property]
+        else:
+            scope = _scope(t.node)
+            if any(_laid_out(x, scene) for x in scope):
+                return True
+            exprs = [e for x in scope for e in _stated_exprs(x)]
+            clips = [c for x in scope for c in x.clips()]
+        for c in clips:
+            for v in (c.start, c.end, c.rate, *c.expr):
+                exprs.extend(flat(v))
+        stack.extend(_read_targets(exprs))
+    return False
+
+
+def _layout_lengths_vary(nodes) -> bool:
+    """Whether a node of `nodes` avoids, or holds a layout length (a container's table, an
+    item's) that is an expression and not a constant."""
+    from palladion.core import nodes as N
+    from palladion.expr import Expr, Op
+
+    def deep(v) -> list:
+        if isinstance(v, (tuple, list)):
+            return [x for y in v for x in deep(y)]
+        if isinstance(v, dict):
+            return [x for y in v.values() for x in deep(y)]
+        return [v]
+
+    for n in nodes:
+        if n.avoid is not None:
+            return True
+        values = deep(n.layout_item or {})
+        if isinstance(n, N._Container):
+            values += deep([getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE]])
+        if any(isinstance(v, Expr) and v.op != Op.Const for v in values):
+            return True
+    return False
+
+
+def _own_layout(top: Node, poses) -> tuple | None:
+    """(the node, why, the form that fixes it) of a layout in `top`'s family that varies: a node
+    that avoids, a container a pose re-arranges (`poses`), or a layout length that is an
+    expression and not a constant (a container's table, an item's); None where none does."""
+    from palladion.core import nodes as N
+    from palladion.expr import Expr, Op
+
+    def varies(v) -> bool:
+        if isinstance(v, (tuple, list)):
+            return any(varies(y) for y in v)
+        if isinstance(v, dict):
+            return any(varies(y) for y in v.values())
+        return isinstance(v, Expr) and v.op != Op.Const
+
+    posed = {id(p.container): p for p in poses}
+    for x in _subtree(top):
+        if x.avoid is not None:
+            return x, "it avoids, and the layout stage places it by its obstacles", \
+                "leave out its avoid (its `set_avoid(...)`)"
+        if id(x) in posed:
+            p = posed[id(x)]
+            return x, f"a layout pose at {p.site[0]}:{p.site[1]} re-arranges it", \
+                f"leave out the layout pose at {p.site[0]}:{p.site[1]}"
+        members = list((x.layout_item or {}).items())
+        if isinstance(x, N._Container):
+            members += [(m, getattr(x, m)) for m in N.LAYOUT_TABLES[x.TABLE]]
+        for member, v in members:
+            if varies(v):
+                return x, f"its {member} is an expression", \
+                    f"`{member}=` the number it holds when it is made, in place of the expression"
+    return None
+
+
+def _varies(e, memo: dict):
+    """The leaf of `e` that changes over the timeline: time, a runtime input, or a read of a
+    node that changes (`_changes`); None where `e` answers one value throughout."""
+    from palladion.expr import Op, leaves
+
+    for x in leaves(e):
+        if x.op in (Op.Time, Op.RuntimeInput) or (x.op == Op.Read and _changes(x.owner, memo)):
+            return x
+    return None
+
+
+def _changes(target, memo: dict) -> bool:
+    """Whether what the read `target` (`ReadTarget`) answers can change: for a property, a
+    clip of it on the node, or its value varying; for a place or a box, on the node, an owner
+    or a member, a place a layout may move (`_laid_out`), a clip of other than paint (`_PAINT`,
+    `_COLOUR` where a node avoids), or a value varying. A read met again while it is being
+    answered (a cycle) adds nothing."""
+    from palladion.core import nodes as N
+
+    key = (id(target.node), target.channel, target.property)
+    if key in memo:
+        return memo[key]
+    memo[key] = False
+    node, scene = target.node, memo["scene"]
+    if target.channel == "property":
+        name = next((k for cls in type(node).__mro__ for k, v in vars(cls).items()
+                     if isinstance(v, N.Prop) and v.pid == target.property), None)
+        v = node.base(name) if name is not None else ()
+        exprs = [x for x in (v if isinstance(v, tuple) else (v,)) if hasattr(x, "op")]
+        answer = any(c.prop.pid == target.property for c in node.clips()) or \
+            any(_varies(x, memo) is not None for x in exprs)
+    else:
+        scope = _scope(node)
+        paint = _COLOUR if scene["avoids"] else _PAINT
+        answer = any(_laid_out(x, scene) for x in scope) or \
+            any(any(c.prop.name not in paint for c in x.clips()) or
+                any(_varies(e, memo) is not None for e in _stated_exprs(x)) for x in scope)
+    memo[key] = answer
+    return answer
+
+
 def _reads_in_scene(root: Node, extra) -> list:
     """The read targets of every expression held by the nodes under `root` (their
-    authored properties and geometry) and of `extra`."""
+    authored properties and geometry, and their clips: an updater's step clips read what
+    its function reads) and of `extra`."""
+    from palladion.expr import Expr
+
     exprs = list(extra)
     for n in _subtree(root):
         exprs.extend(_stated_exprs(n))
+        for c in n.clips():
+            for v in (c.start, c.end, c.rate, *c.expr):
+                exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
     return _read_targets(exprs)
 
 

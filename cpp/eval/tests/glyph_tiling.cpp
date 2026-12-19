@@ -14,7 +14,7 @@ Typeset::Typeset(const std::string& source, std::uint32_t kind, float wrap_width
   r.kind = kind;
   r.source = {source.data(), source.size()};
   r.wrap_width = wrap_width;
-  if (pld_typeset(&r, 1, &out) != PLD_TS_OK || out->results[0].status != PLD_TS_OK)
+  if (pld_typeset_batch(&r, 1, &out) != PLD_TS_OK || out->results[0].status != PLD_TS_OK)
     throw std::runtime_error("the typesetting library refused: " + source);
 }
 Typeset::~Typeset() { pld_typeset_free(out); }
