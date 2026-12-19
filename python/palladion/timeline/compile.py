@@ -2420,21 +2420,22 @@ class Compiler(PresenceMixin):
         return any(self._moved_within(c) for c in getattr(item, "items", ()))
 
     # -- clips ---------------------------------------------------------------------------
-    # -- updater suspension (AD7): Manim's `suspend_mobject_updating` ---------------------
-    # While an animation that suspends updating plays, the properties of its frozen nodes
-    # whose authored value follows an expression stop following it: a clip the animation
-    # writes there is released (V1's `Clip.release`: from its end the expression is back,
-    # as Manim's `finish` resumes updating with `update(0)`), and a followed property it
-    # does not write is held at its start value by a released clip. Under the default
-    # frame clock ("exact") a freeze lasts the animation's own interval. An interval
-    # guaranteed to solve to no frames (a fixed length that rounds to 0) writes nothing on
-    # a followed property: the expression overrides it at once. Not frozen: `z_index`
-    # (paint ranks are written there), and of `visible` only the author's predicate, never
-    # presence. An animation that does not suspend the node's updating (Manim's
-    # `suspend_mobject_updating=False`: `MoveAlongPath`, `UpdateFromFunc`) writes no clip on
-    # a followed property: Manim runs the updater after the animation's frame, so the
-    # expression keeps the property during the play and after it. Whether a property
-    # follows is decided for the whole property (`_follows`: any component).
+    # Expression bindings are live by default. A writer of a bound property
+    # releases it at its end; other channels follow uninterrupted. Keep this
+    # separate from stepped callbacks and the historical clock: their suspension
+    # scope is still the whole subject family (suspended).
+    def _expression_holds(self, item: Item) -> dict[int, Node]:
+        """The subtrees whose unwritten bindings the leaf holds over its clip."""
+        from .presence import _subtree
+
+        cache = self.__dict__.setdefault("_expression_holds_of", {})
+        if id(item) not in cache:
+            if self._manim_clock():
+                cache[id(item)] = {id(n): n for n in self.suspended(item)}
+            else:
+                cache[id(item)] = {id(n): n for root in played(item)._expression_hold_roots() for n in _subtree(root)}
+        return cache[id(item)]
+
     def frozen(self, item: Item) -> list[Node]:
         """The nodes whose followed properties `item` suspends while it plays: the item's
         answer (`Animation._suspends_nodes`; a group's, the whole group's, less every
@@ -2813,7 +2814,7 @@ class Compiler(PresenceMixin):
         stepped = self.__dict__.get("_stepped", set())
         live = self.__dict__.get("_live", set())
         for item, iv in self.suspending:
-            for n in self.suspended(item):
+            for n in self._expression_holds(item).values():
                 if not isinstance(n, (ParametricCurve, Surface)) or getattr(n, "components", None) is None:
                     continue
                 if not self._suspends(item, iv, n):
@@ -2831,12 +2832,16 @@ class Compiler(PresenceMixin):
                            "holds 1.0 then" if kind == "plot" else "")
                 other = ("" if self._reads_time(n) else
                          f"; or change what it reads in a play of its own, before or after {what}, in a Sequential")
+                why = (f"An explicit hold cannot capture a changing {kind} function. Omit "
+                       f"suspend_mobject_updating=True to keep the {kind} live.")
+                if self._manim_clock():
+                    why = ("Manim keeps an object it animates as it stands when the play starts until the play ends "
+                           f"(its redraw is suspended), and here a {kind} follows what it reads in every frame.")
                 raise FollowingFunctionRefused(
                     "MANIM_FORM_UNSUPPORTED",
                     f"{what} at {_line(item)} animates {_name(n)}, a {kind} whose function reads {', '.join(reads)}, "
-                    f"which changes while {what} plays. Manim keeps an object it animates as it stands when the play "
-                    f"starts until the play ends (its redraw is suspended), and here a {kind} follows what it reads in "
-                    f"every frame. Play {what} on a {kind} of numbers in its place: the same {kind} with each value its "
+                    f"which changes while {what} plays. {why} "
+                    f"Play {what} on a {kind} of numbers in its place: the same {kind} with each value its "
                     f"function reads written as the number it holds as the play starts{example}{other}",
                     *_item_site(item))
 
@@ -3053,7 +3058,7 @@ class Compiler(PresenceMixin):
         live = self.__dict__.get("_live", set())
         plan: dict[tuple, tuple] = {}
         for item, iv in self.suspending:
-            for n in self.suspended(item):
+            for n in self._expression_holds(item).values():
                 if not self._suspends(item, iv, n):  # brief, or a read-only node's follow (its owner's)
                     continue
                 for prop in _followed(n):
@@ -3192,18 +3197,31 @@ class Compiler(PresenceMixin):
         node = c.node
         if _draws_nothing(node):
             return
-        key = (id(node), c.prop)
         self._touch(node)
-        release = self.released(node, c.prop, interval)  # the animation's own interval, under either clock
-        if release is None:
-            return
+        # A scale about a captured centre can write translation even for an
+        # accent that never asked to move the object. Apply only the displacement
+        # from the captured pose to the live binding. Do this after group
+        # composition so a lagged member's offset, not its position, is clamped.
+        relative = (c.prop == "translation" and not self._manim_clock() and self.current is not None
+                    and all(a._translation_offset for a in c.by or (self.current,))
+                    and _follows(node, c.prop) and id(node) not in self._expression_holds(self.current))
+        if relative:
+            # A displacement composes even when the writer explicitly leaves
+            # the binding live. Like other overrides it has no zero-frame hold.
+            if id(interval) in self.brief or self._is_live(node, c.prop, self.current):
+                return
+            release = True
+        else:
+            release = self.released(node, c.prop, interval)
+            if release is None:
+                return
         clock = self._f1_of(interval)  # F1: over its root child, on Manim's alpha
         if clock is not None:
             interval = clock.interval
         self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
                     planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
         site = self.current.site if self.current is not None else None
-        if c.tween is not None:
+        if c.tween is not None and not relative:
             start, end, rate = c.tween
             if clock is not None:
                 rate = _rate_on(clock, rate)
@@ -3223,6 +3241,8 @@ class Compiler(PresenceMixin):
             out = tuple(c.value(alpha(p), cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
                 out = tuple(_select_end(p, f, v) for f, v in zip(finish(cur), out, strict=True))
+            if relative:
+                out = tuple(b + (v - start) for b, v, start in zip(node.base(c.prop), out, cur, strict=True))
             if len(out) != n:
                 raise ValueError(f"{type(self.current).__name__}: a change of {c.prop} has {n} component(s), not "
                                  f"{len(out)}")

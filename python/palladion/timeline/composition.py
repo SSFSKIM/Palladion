@@ -65,10 +65,16 @@ def _flatten(animations) -> list:
 class AnimationGroup(Animation):
     """Plays its members as one animation: member k starts at Σ run_time[j] · lag_ratio
     over the members before it, in the group's own time, which the group's rate function
-    maps its progress onto. Its run time is the latest member end unless given."""
+    maps its progress onto. Its run time is the latest member end unless given.
+    Expressions stay live by default. Set suspend_mobject_updating=True to hold
+    the group's subjects, or set it on individual animations to hold just theirs."""
 
     def __init__(self, *animations, group=None, run_time=None, rate_func=linear, lag_ratio: float = 0,
-                 key: str | None = None):
+                 key: str | None = None, suspend_mobject_updating: bool | None = None):
+        if suspend_mobject_updating is not None:
+            if isinstance(self, Succession):
+                raise TypeError("Succession: set suspend_mobject_updating on each member to hold it over its own clip")
+            self.suspend_mobject_updating = suspend_mobject_updating
         anims = _flatten(animations)
         for a in anims:
             if not isinstance(a, Animation):
@@ -136,6 +142,13 @@ class AnimationGroup(Animation):
 
     def _groupable(self) -> bool:
         return all(a._groupable() for a in self._played() if not isinstance(a, Succession))
+
+    def _expression_hold_roots(self) -> list:
+        # No implicit hold from a group. A member's deliberate hold covers the
+        # group's clip, except in Succession, where each member has its own clip.
+        if self.__dict__.get("suspend_mobject_updating"):
+            return self._suspends_nodes()
+        return [n for a in self._played() if not isinstance(a, Succession) for n in a._expression_hold_roots()]
 
     def _suspends_nodes(self) -> list:
         """The whole group's nodes (Manim's `AnimationGroup.begin` suspends its group):

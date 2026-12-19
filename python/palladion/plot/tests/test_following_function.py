@@ -1,9 +1,6 @@
-"""A plot or a surface drawn from a function that reads a value follows it in every frame;
-Manim's redrawn object (`always_redraw`) stands still while an animation of it plays, its
-updater suspended until the play ends (C3 AD7). The freeze holds a path's points but not a
-function, so where what the function reads changes during such a play the build refuses
-it by name (`Compiler._refuse_following_functions`), naming the forms that build; where
-nothing it reads changes, following is holding and the scene builds."""
+"""A plot or surface follows what its function reads during other animations.
+An explicit hold that would require capturing a changing function is refused:
+the freeze can hold path points but not a function."""
 
 from __future__ import annotations
 
@@ -20,13 +17,13 @@ from palladion.mobject import RecordedBoxes, using_measure_provider
 from palladion.plot import Axes
 from palladion.timeline import Parallel, Scene, Sequential, Wait
 from palladion.timeline.animation import Animation
-from palladion.timeline.compile import Compiler, FollowingFunctionRefused
+from palladion.timeline.compile import FollowingFunctionRefused
 
 BOXES = RecordedBoxes(default=(-0.3, -0.35, 0.3, 0.35))
 PLAYS = {"Create": Create, "Uncreate": Uncreate, "FadeIn": FadeIn, "Indicate": Indicate}
 
-FIX = ("Manim keeps an object it animates as it stands when the play starts until the play ends (its redraw is "
-       "suspended), and here a {kind} follows what it reads in every frame. Play {what} on a {kind} of numbers in its "
+FIX = ("An explicit hold cannot capture a changing {kind} function. Omit suspend_mobject_updating=True to keep "
+       "the {kind} live. Play {what} on a {kind} of numbers in its "
        "place: the same {kind} with each value its function reads written as the number it holds as the play "
        "starts{example}{other} Fix: Write the form the message names instead, which builds today.")
 OTHER = "; or change what it reads in a play of its own, before or after {what}, in a Sequential"
@@ -74,11 +71,11 @@ def _worded(what: str, name: str, kind: str, reads: str, example: str, *, movabl
 
 
 @pytest.mark.parametrize("play", sorted(PLAYS))
-def test_a_play_of_a_plot_while_what_it_reads_changes_is_refused_as_worded(play) -> None:
+def test_an_explicit_hold_of_a_plot_while_what_it_reads_changes_is_refused_as_worded(play) -> None:
     def make(s, ax, a):
         g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
         s.add(g)
-        return Sequential(Parallel(PLAYS[play](g, run_time=1.0), a.animate(run_time=1.0).set_value(2.0)))
+        return Sequential(Parallel(PLAYS[play](g, suspend_mobject_updating=True), a.animate(run_time=1.0).set_value(2.0)))
 
     got = _refusal(_scene(make))
     assert re.match(_worded(play, "ParametricFunction 'g'", "plot", "the value of Tracker 'a'", PLOT_EXAMPLE), str(got)), \
@@ -90,7 +87,7 @@ def test_the_scenes_time_is_named_as_what_the_plot_reads() -> None:
     def make(s, ax, a):
         g = ax.plot(lambda x: x ** 2 + X.time(), key="g")
         s.add(g)
-        return Sequential(Create(g, run_time=1.0))
+        return Sequential(Create(g, suspend_mobject_updating=True))
 
     got = _refusal(_scene(make))
     assert re.match(_worded("Create", "ParametricFunction 'g'", "plot", "the scene's time", PLOT_EXAMPLE,
@@ -106,8 +103,8 @@ def test_a_change_the_tree_does_not_order_or_record_is_refused(case) -> None:
         g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
         s.add(g)
         if case == "a raw clip on what it reads":
-            return Sequential(Parallel(Indicate(g, run_time=1.0), _Direct(a, run_time=1.0)))
-        return Sequential(Parallel(Indicate(g, run_time=1.0), a.animate(run_time=1.0).set_value(2.0),
+            return Sequential(Parallel(Indicate(g, suspend_mobject_updating=True), _Direct(a, run_time=1.0)))
+        return Sequential(Parallel(Indicate(g, suspend_mobject_updating=True), a.animate(run_time=1.0).set_value(2.0),
                                    Sequential(Wait(2.0), ApplyMatrix(np.array([[1.0, 0.5], [0.0, 1.0]]), g,
                                                                      run_time=1.0))))
 
@@ -123,7 +120,7 @@ def test_a_plot_driven_by_the_scenes_time_is_told_the_plot_of_numbers_alone() ->
     def make(s, ax, a):
         g = ax.plot(lambda x: a.get_value() * x ** 2 + X.time(), key="g")
         s.add(g)
-        return Sequential(Parallel(Create(g, run_time=1.0), a.animate(run_time=1.0).set_value(2.0)))
+        return Sequential(Parallel(Create(g, suspend_mobject_updating=True), a.animate(run_time=1.0).set_value(2.0)))
 
     got = _refusal(_scene(make))
     assert re.match(_worded("Create", "ParametricFunction 'g'", "plot", "the value of Tracker 'a', the scene's time",
@@ -141,7 +138,7 @@ def test_a_change_placed_apart_from_the_suspension_is_not_refused(case) -> None:
         if case == "a raw clip in a later play":
             g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
             s.add(g)
-            return Sequential(Indicate(g, run_time=1.0), _Direct(a, run_time=1.0))
+            return Sequential(Indicate(g, suspend_mobject_updating=True), _Direct(a, run_time=1.0))
         g = ax.plot(lambda x: x ** 2 + X.time(), key="g")
         s.add(g)
         return Sequential(LaggedStart(Wait(1.0), ApplyMatrix(np.array([[1.0, 0.5], [0.0, 1.0]]), g, run_time=1.0),
@@ -170,7 +167,7 @@ def test_the_logged_false_refusals_name_forms_that_build_as_worded(shape) -> Non
             else:
                 g = ax.plot(lambda x: read() * x ** 2, key="g")
             s.add(g)
-            reveal = Create(g, run_time=1.0)
+            reveal = Create(g, suspend_mobject_updating=True)
             if form == "the change in a play of its own":
                 return Sequential(reveal, change)
             return Sequential(Parallel(reveal, change))
@@ -219,20 +216,20 @@ def test_a_released_warp_that_ends_before_the_play_does_not_hold_it() -> None:
     def make(s, ax, a):
         g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
         s.add(g)
-        return Sequential(_RawHold(g, run_time=0.5), Parallel(Indicate(g, run_time=1.0),
+        return Sequential(_RawHold(g, run_time=0.5), Parallel(Indicate(g, suspend_mobject_updating=True),
                                                               a.animate(run_time=1.0).set_value(2.0)))
 
     _refusal(_scene(make))
 
 
 def test_a_change_the_solve_puts_after_the_play_is_not_refused(pld_ir_build) -> None:
-    """On the default clock a play suspends the plot over its own run: a change of what it
+    """An explicit hold suspends the plot over its own run: a change of what it
     reads on another branch, which the solved frames put after that run, is not refused."""
 
     def make(s, ax, a):
         g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
         s.add(g)
-        return Sequential(Parallel(Create(g, run_time=1.0), Sequential(Wait(2.0),
+        return Sequential(Parallel(Create(g, suspend_mobject_updating=True), Sequential(Wait(2.0),
                                                                         a.animate(run_time=1.0).set_value(2.0))))
 
     with using_measure_provider(BOXES):
@@ -240,7 +237,7 @@ def test_a_change_the_solve_puts_after_the_play_is_not_refused(pld_ir_build) -> 
     assert p.returncode == 0, p.stderr
 
 
-def test_a_surface_moved_while_what_it_reads_changes_is_refused_as_worded() -> None:
+def test_an_explicit_hold_of_a_changing_surface_is_refused_as_worded() -> None:
     from palladion import ParametricSurface
     from palladion.core import Camera
     from palladion.mobject import Mobject
@@ -250,7 +247,7 @@ def test_a_surface_moved_while_what_it_reads_changes_is_refused_as_worded() -> N
         camera = Camera()
         camera.translation = (0.0, 0.0, 5.0)
         s.add(surface, Mobject(camera))
-        return Sequential(Parallel(surface.animate(run_time=1.0).shift((1.0, 0.0, 0.0)),
+        return Sequential(Parallel(surface.animate(suspend_mobject_updating=True).shift((1.0, 0.0, 0.0)),
                                    a.animate(run_time=1.0).set_value(2.0)))
 
     got = _refusal(_scene(make))
@@ -266,11 +263,11 @@ def test_each_form_the_refusal_names_builds(form) -> None:
         if form == "a plot of numbers in its place":
             g = ax.plot(lambda x: 1.0 * x ** 2, key="g")  # the refusal's example, as worded
             s.add(g)
-            return Sequential(Parallel(Create(g, run_time=1.0), a.animate(run_time=1.0).set_value(2.0)))
+            return Sequential(Parallel(Create(g, suspend_mobject_updating=True), a.animate(run_time=1.0).set_value(2.0)))
         g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
         s.add(g)
         change = a.animate(run_time=1.0).set_value(2.0)
-        reveal = Create(g, run_time=1.0)
+        reveal = Create(g, suspend_mobject_updating=True)
         return Sequential(reveal, change) if form.endswith("after") else Sequential(change, reveal)
 
     assert _wire(_scene(make))
@@ -291,7 +288,7 @@ def test_a_plot_whose_reads_stand_still_while_it_plays_is_not_refused(case) -> N
         s.add(g)
         change = a.animate(run_time=1.0).set_value(2.0)
         if case in ("nothing it reads changes", "a runtime input"):
-            return Sequential(Create(g, run_time=1.0))
+            return Sequential(Create(g, suspend_mobject_updating=True))
         if case == "another object is animated":
             return Sequential(Parallel(Indicate(ax, run_time=1.0), change))
         if case == "the play warps it":
@@ -311,13 +308,8 @@ def _draw_points(pld_ir_build, s, frame: int) -> np.ndarray:
     return points(pld_ir_build.snapshot_json(frame))
 
 
-def test_end_to_end_the_refused_form_would_draw_another_frame_and_the_named_one_draws_manims(
-        pld_ir_build, monkeypatch) -> None:
-    """Through the engine, at the middle of a linear Create of the plot beside the tracker's
-    move from 1 to 2: with the refusal switched off, the plot drawn follows the tracker (its
-    end at x = 2 is at 1.5 * 4 = 6 units up the axes, not at 4); the plot of numbers the
-    refusal names draws the part of the plot at 1.0, which is Manim's frame."""
-
+def test_create_draws_the_live_parabola_at_the_current_reveal_endpoint(pld_ir_build) -> None:
+    """Halfway, x = 1 at the reveal tip, and the live coefficient is 1.5, not its initial 1."""
     def scene(fn):
         def make(s, ax, a):
             g = ax.plot(fn(a), x_range=(0, 2), key="g")
@@ -327,11 +319,7 @@ def test_end_to_end_the_refused_form_would_draw_another_frame_and_the_named_one_
 
         return _scene(make, axes=False)  # the plot is the snapshot's one stroked path
 
-    named = _draw_points(pld_ir_build, scene(lambda a: (lambda x: 1.0 * x ** 2)), 15)
-    monkeypatch.setattr(Compiler, "_refuse_following_functions", lambda self: None)
-    refused = _draw_points(pld_ir_build, scene(lambda a: (lambda x: a.get_value() * x ** 2)), 15)
-    assert len(named) and len(refused)
-    # The same half of the range is drawn; at its end (x = 1) the plot of numbers is at y = 1,
-    # the following one at y = 1.5 (the tracker halfway): a third of a unit apart or more on screen.
-    assert abs(named[-1][0] - refused[-1][0]) < 1e-3
-    assert abs(refused[-1][1] - named[-1][1]) > 0.3
+    still = _draw_points(pld_ir_build, scene(lambda a: (lambda x: 1.5 * x ** 2)), 15)
+    live = _draw_points(pld_ir_build, scene(lambda a: (lambda x: a.get_value() * x ** 2)), 15)
+    assert len(still) and len(live)
+    np.testing.assert_allclose(live[-1], still[-1], atol=1e-3)
