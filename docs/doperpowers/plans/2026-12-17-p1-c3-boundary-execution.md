@@ -1,5 +1,7 @@
 # C3: boundary execution — the state a call actually sees
 
+> **Historical plan, superseded 2026-12-20.** Use the [native C3 contract](2026-12-05-p1-c3-authoring-math-charts.md#native-contract) for dispatch and acceptance. Keep measurements and regression fixtures; this plan no longer requires translation or CE execution.
+
 Child of [C3](2026-12-05-p1-c3-authoring-math-charts.md), AD13, AD15 and AD18; [root](../specs/2026-12-05-palladion-design.md) I1–I3, I5. Design, 2026-12-17, against `6badb7d17`. No lift ships on this page alone. CE means Manim Community Edition 0.20.1, Cairo, uncached; bare source citations below are under `manim/`. SDK paths start at `python/palladion/`.
 
 **Why.** In `finish_order` a follower reads 2.7 at resume and then 3 at the *same frame*. Reverse the two animations and it reads 3 twice. At another join a removal and re-add leave no frame showing the object gone, yet a call sees it gone. Neither the frame before, the frame after, nor a proof that they agree gives that call's input. Run the writes and calls in order. Keep what is shown, not a history the player must execute.
