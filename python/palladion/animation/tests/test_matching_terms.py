@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion.rate import linear
+from palladion.rate import ease_in_sine, linear, not_quite_there, there_and_back
 
 from .test_transform_owned_build import _run
 from .test_transform_typeset_build import daemon, release  # noqa: F401
@@ -52,7 +52,7 @@ def test_unisolated_x_split_or_merge_has_two_arms_and_only_one_extra_copy(split,
         np.testing.assert_allclose(opacity, sorted([1., t, t, 1. - t]), atol=1e-6)
 
 
-@pytest.mark.parametrize("pins", [[(-1, 0)], [(0, 1)], [(0, 0), (1, 0)], [(0, 0), (0, 0)], [(False, 0)]])
+@pytest.mark.parametrize("pins", [[(-1, 0)], [(0, -1)], [(0, 0), (1, 0)], [(0, 0), (0, 0)], [(False, 0)]])
 def test_a_pin_must_address_one_unused_part_on_each_side(pins):
     with pytest.raises(ValueError, match="term_pairs"):
         P.TransformMatchingTex(P.MathTex("x", "x"), P.MathTex("x"), term_pairs=pins)
@@ -100,3 +100,102 @@ def test_next_rewrite_uses_the_new_formula_and_keeps_the_surviving_term(release,
         for k in range(11):
             wanted = points[i] * (1. - k / 10) + points[i + 1] * k / 10
             np.testing.assert_allclose(midpoint(ev.points("tag", i * 10 + k)), wanted, atol=2e-5)
+
+
+@pytest.mark.parametrize("effect", [P.Indicate, P.FadeIn])
+def test_selection_uses_only_surviving_ink_after_the_join(effect, release, pld_ir, tmp_path):
+    a = P.MathTex("x+y")
+    sel = a.select_tex("x+y")
+    b = P.MathTex("y").shift(P.RIGHT)
+    tag = P.Dot(key="tag").move_to(sel.live.get_center())
+    s = P.Scene(fps=10)
+    s.add(a, tag)
+    s.timeline = P.Sequential(P.TransformMatchingTex(a, b, key="edit", rate_func=linear),
+                              effect(sel), P.FadeOut(sel), P.Wait(.2))
+    ev = _run(s, tmp_path, pld_ir)
+    paths = [k for k in ev.ids if k.startswith("edit.morph.")]
+    # The disintegrating selection still spans all three paths during the morph.
+    moving = np.concatenate([ev.points(k, 5) for k in paths])
+    np.testing.assert_allclose(midpoint(ev.points("tag", 5)), midpoint(moving), atol=2e-5)
+    survivor, = [k for k in paths if float.fromhex(ev.node(k, 9)["opacity"]) == 1.]
+    np.testing.assert_allclose(midpoint(ev.points(survivor, 15)), b.get_center(), atol=2e-5)
+    for k in paths:
+        assert not ev.visible(k, 30)  # physical removal includes retired arms
+        if k != survivor:
+            assert all(float.fromhex(ev.node(k, f)["opacity"]) == 0. for f in range(10, 21))
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_survivor_is_still_an_action_target_after_an_insertion(pinned, release, pld_ir, tmp_path):
+    a = P.MathTex("x")
+    b = P.MathTex("b", "+", "x").shift(P.RIGHT)
+    edit = P.TransformMatchingTex(a, b, term_pairs=[(0, 0)] if pinned else (), key="edit")
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.timeline = P.Sequential(edit, P.Indicate(a[0]), a[0].animate.shift(P.UP), P.Wait(.2))
+    ev = _run(s, tmp_path, pld_ir)
+    end = b[0 if pinned else 2].get_center()
+    original = ev.points("edit.morph.0", 10)
+    np.testing.assert_allclose(ev.points("edit.morph.0", 15), end + 1.2 * (original - end), atol=2e-5)
+    np.testing.assert_allclose(midpoint(ev.points("edit.morph.0", 30)), end + P.UP, atol=2e-5)
+    for k in ("edit.morph.1", "edit.morph.2"):
+        np.testing.assert_allclose(ev.points(k, 30), ev.points(k, 10), atol=2e-5)
+
+
+@pytest.mark.parametrize("rate,lag", [(linear, .2), (ease_in_sine, 0.)])
+@pytest.mark.parametrize("chain", [False, True])
+def test_roundoff_at_completion_does_not_leave_a_partial_drawing(rate, lag, chain, release, pld_ir, tmp_path):
+    a = P.MathTex("y", "+", "x").shift(P.LEFT)
+    b = P.MathTex("y").shift(P.RIGHT)
+    s = P.Scene(fps=10)
+    s.add(a, P.Dot(key="tag").move_to(a.live.get_center()))
+    s.play(P.TransformMatchingTex(a, b, key="edit", rate_func=rate, lag_ratio=lag))
+    s.wait(.2)
+    if chain:
+        s.play(P.TransformMatchingTex(a, P.MathTex("y").shift(P.UP)))
+        s.wait(.2)
+    ev = _run(s, tmp_path, pld_ir)
+    assert float.fromhex(ev.node("edit.morph.2", 10)["opacity"]) == 0.
+    np.testing.assert_allclose(midpoint(ev.points("tag", 10)), b.get_center(), atol=2e-5)
+    if chain:
+        np.testing.assert_allclose(midpoint(ev.points("tag", 22)), P.UP, atol=2e-5)
+
+
+@pytest.mark.parametrize("rate", [not_quite_there(linear), there_and_back])
+def test_unfinished_formula_is_not_a_matching_template(rate, release):
+    a = P.MathTex("x")
+    s = P.Scene()
+    s.add(a)
+    s.timeline = P.Sequential(P.TransformMatchingTex(a, P.MathTex("y"), term_pairs=[(0, 0)], rate_func=rate),
+                              P.TransformMatchingTex(a, P.MathTex("z")))
+    with pytest.raises(NotImplementedError, match="finished equation"):
+        s.to_wire()
+
+
+def test_rewritten_template_supplies_current_syntax_and_held_paths_for_later_edits(release, pld_ir, tmp_path):
+    a, b = P.MathTex("x", "+", "x"), P.MathTex("y")
+    c = P.MathTex("y", "+", "x", "+", "x").shift(P.RIGHT)
+    d = P.MathTex("x", "+", "x").shift(P.LEFT)
+    s = P.Scene(fps=10)
+    s.add(a, b, P.Dot(key="tag").move_to(a[0].live.get_center()),
+          P.Dot(key="template").move_to(b.live.get_center()))
+    s.timeline = P.Sequential(
+        P.TransformMatchingTex(b, c), b.animate.shift(P.UP),
+        P.TransformMatchingTex(a, b, term_pairs=[(0, 4)]),
+        P.TransformMatchingTex(a, d, term_pairs=[(4, 0)]), P.Wait(.2))
+    ev = _run(s, tmp_path, pld_ir)
+    np.testing.assert_allclose(midpoint(ev.points("tag", 30)), c[4].get_center() + P.UP, atol=2e-5)
+    np.testing.assert_allclose(midpoint(ev.points("tag", 40)), d[0].get_center(), atol=2e-5)
+    np.testing.assert_allclose(midpoint(ev.points("template", 40)), c.get_center() + P.UP, atol=2e-5)
+
+
+@pytest.mark.parametrize("pin", [(1, 0), (0, 1)])
+def test_pin_upper_bounds_checked_against_both_held_formulas(pin, release):
+    a, b = P.MathTex("x", "y"), P.MathTex("x", "y")
+    s = P.Scene()
+    s.add(a, b)
+    s.timeline = P.Sequential(P.TransformMatchingTex(a, P.MathTex("x")),
+                              P.TransformMatchingTex(b, P.MathTex("y")),
+                              P.TransformMatchingTex(a, b, term_pairs=[pin]))
+    with pytest.raises(ValueError, match="term_pairs"):
+        s.to_wire()

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from math import ulp
+
+from palladion import expr as X
 from palladion.compat import idioms
 from palladion.tex.matching import MatchSide, match_tex
 from palladion.tex.mathtex import SingleStringMathTex
@@ -11,32 +14,29 @@ from .results import Result
 from .transform import Transform, _walk
 
 
-def _equation(tree):
-    eq = tree.handle
-    if not isinstance(eq, SingleStringMathTex):
-        raise TypeError("TransformMatchingTex needs two equations")
-    if {id(m.handle) for m in _walk(tree) if m.points} != {id(g) for g in eq._glyphs}:
-        raise ValueError("TransformMatchingTex needs the equation's own glyphs and no extra drawings")
-    return eq
-
-
 def _current(tree):
-    """A second edit reads the last displayed formula. Match using its
-    syntax but move the actual held paths, including intervening motion."""
-    if isinstance(tree.handle, SingleStringMathTex):
-        eq = _equation(tree)
-        return eq, eq._glyphs
+    """Syntax and the actual paths in syntax-item order, on either side.
 
+    A rewrite may have used a rewritten template itself. Its destination
+    records the formula and handles it *read*, not the Python template's
+    original glyphs. Only a complete set of finished paths carries it on.
+    """
     leaves = [m.handle for m in _walk(tree) if m.points]
+    eq = tree.handle
+    if isinstance(eq, SingleStringMathTex):
+        if {id(h) for h in leaves} != {id(g) for g in eq._glyphs}:
+            raise ValueError("TransformMatchingTex needs the equation's own glyphs and no extra drawings")
+        return MatchSide.of(eq), tuple(eq._glyphs)
+
     if leaves and all(isinstance(h, Result) for h in leaves):
         prior = leaves[0].transform
         if isinstance(prior, TransformMatchingTex) and all(h.transform is prior for h in leaves):
             pairs = prior._ready()
-            eq = prior.target_mobject
-            if all(prior._progress(1., h.index, len(pairs)) == 1. for h in leaves):
-                drawn = {id(pairs[h.index].target.handle): h for h in leaves}
-                if len(drawn) == len(leaves) and drawn.keys() == {id(g) for g in eq._glyphs}:
-                    return eq, [drawn[id(g)] for g in eq._glyphs]
+            side, glyphs = prior._destination
+            drawn = {id(pairs[h.index].target.handle): h for h in leaves}
+            if (len(drawn) == len(leaves) and drawn.keys() == {id(g) for g in glyphs}
+                    and all(prior._progress(1., i, len(pairs)) == 1. for i in range(len(pairs)))):
+                return side, tuple(drawn[id(g)] for g in glyphs)
     raise NotImplementedError("TransformMatchingTex needs a complete equation or a finished equation rewrite")
 
 
@@ -46,8 +46,11 @@ class TransformMatchingTex(Transform):
     Equal parts match in reading order, with repeated atoms splitting or
     merging. To disambiguate occurrences, supply pairs of zero-based part
     indices, e.g. term_pairs=[(0, 4)] sends the first part to the fifth.
+    Indices refer to the formulas displayed when this rewrite begins.
     Unmatched glyphs fade in place. The target is a template, as in Transform.
     """
+
+    _positional_alignment = False  # expand preserves roles; new arms never displace them
 
     def __new__(cls, *args, **kwargs):
         if kwargs.get("replace_mobject_with_target_in_scene"):
@@ -60,21 +63,31 @@ class TransformMatchingTex(Transform):
         super().__init__(source, target, **options)
         pins = []
         for i, j in term_pairs:
-            if not (type(i) is int and i >= 0 and type(j) is int and 0 <= j < len(target.tex_strings)):
+            if not (type(i) is int and i >= 0 and type(j) is int and j >= 0):
                 raise ValueError(f"term_pairs: {(i, j)} must index an existing part on each side")
             if any(i == a or j == b for a, b in pins):
                 raise ValueError("term_pairs cannot assign a part twice")
             pins.append((i, j))
         self.term_pairs = tuple(pins)
 
+    def _progress(self, p, index, count):
+        # Lag arithmetic and transcendental rates can miss an endpoint by
+        # a few ulps. Snap at the shared source of membership, held paint,
+        # opacity and the live morph_progress read, not just in _current.
+        value = super()._progress(p, index, count)
+        tol = 4 * ulp(1.)
+        if isinstance(value, X.Expr):
+            return X.where(abs(value - 1.) <= tol, 1., X.where(abs(value) <= tol, 0., value))
+        return 1. if abs(value - 1.) <= tol else 0. if abs(value) <= tol else value
+
     def _pair_ends(self, source, target):
         # Keep source roles in place. Expand split leaves within their
         # source term; unmatched arrivals belong only to the equation.
-        a, glyphs = _current(source)
-        b = _equation(target)
-        if any(i >= len(a.tex_strings) for i, _ in self.term_pairs):
-            raise ValueError("term_pairs: source index outside the currently displayed equation")
-        left, right = MatchSide.of(a), MatchSide.of(b)
+        left, glyphs = _current(source)
+        right, targets = _current(target)
+        self._destination = right, targets
+        if any(i >= len(left.parts) or j >= len(right.parts) for i, j in self.term_pairs):
+            raise ValueError("term_pairs: index outside the currently displayed equations")
         plan = match_tex(left, right, part_pairs=self.term_pairs, many=None,
                          trees=bool(left.structure.syntax and right.structure.syntax))
         outgoing = {id(g): [] for g in glyphs}
@@ -86,7 +99,7 @@ class TransformMatchingTex(Transform):
                     arrivals.append(j)
                 continue
             old = glyphs[i]
-            new = old if j is None else b._glyphs[j]
+            new = old if j is None else targets[j]
             outgoing[id(old)].append((End(old, pair.appears), End(new, pair.vanishes or j is None)))
         for i in plan.fade_out:
             old = glyphs[i]
@@ -108,7 +121,7 @@ class TransformMatchingTex(Transform):
         if outgoing:
             raise ValueError("TransformMatchingTex: the source must still hold every glyph")
         for j in arrivals:
-            new = b._glyphs[j]
+            new = targets[j]
             source.kids.append(_Mob(new, True, faded=True))
             pairs.append((End(new, faded=True), End(new)))
         if not pairs:
