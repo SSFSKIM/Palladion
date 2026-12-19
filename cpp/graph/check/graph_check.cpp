@@ -37,11 +37,11 @@ namespace {
 namespace testkit = palladion::gpu::testkit;
 
 /// The validation every GraphCheck case runs under, read from the device itself (gpu.h's ValidationState) before
-/// anything runs on it: what testkit::options() asks for on every executor in check mode (Vulkan's Khronos layer; on
+/// anything runs on it: what testkit's options ask for on every executor in check mode (Vulkan's Khronos layer; on
 /// Metal its debug layer and shader validation, both, or no device opens), so that a case cannot pass on a device that
 /// validates nothing.
 ::testing::AssertionResult validated(const gpu::Device& d) {
-  if (!testkit::options().validation)
+  if (!graphCheckOptions().validation)
     return ::testing::AssertionFailure() << "graph-check's cases run under validation, and this process asks for none "
                                             "(PALLADION_GPU_NO_VALIDATION or PALLADION_GPU_API_VALIDATION_ONLY is set)";
   const gpu::ValidationState v = d.validationState();
@@ -438,7 +438,7 @@ TEST(GraphCheck, MemoryArmsWriteTheSameBytes) {
 // The whole job once under the layer's oracle mode against derived synchronisation: equal bytes.
 TEST(GraphCheck, TheWholeJobUnderTheOracle) {
   { PLD_GRAPH_OPEN(probe, graphCheckOptions()); }  // a device opens, or the case skips (fails where one is required)
-  EXPECT_TRUE(testkit::derivedEqualsOracle(framePoolCase(whole_job()), graphCheckOptions()));
+  EXPECT_TRUE(pinnedDerivedEqualsOracle(whole_job()));
 }
 
 // Poison at bind reaches only a slot's first lifetime. Compare separate slots across both patterns, and require pooled
@@ -459,7 +459,7 @@ TEST(GraphCheck, TheWholeJobUnderThePoison) {
         << "the job's bytes depend on the per-lifetime fill: a pass read a word its lifetime never wrote";
     return separate;
   };
-  EXPECT_TRUE(testkit::poisonRuns(framePoolCase(compare), equal, graphCheckOptions()));
+  EXPECT_TRUE(pinnedPoisonRuns(compare, equal));
   EXPECT_TRUE(equal) << "the job's bytes depend on the poison pattern";
 }
 
