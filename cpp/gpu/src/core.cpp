@@ -5533,9 +5533,10 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
         out.refused = deviceAnswer(c.entry, c.at, b, c.total, entries, nullptr);
         if (out.refused.never()) out.what = deviceFinal("the admission's memory was") + " (" + out.what + ")";
     };
-    // An exceptional exit (an allocation that throws, a string that cannot be built) undoes the commit as a refusal
-    // would, under the lock, before the exception leaves: nothing taken, reserved or charged stays behind, and the
-    // maker leaves.
+    // An exceptional exit before the frame is published (a backend's allocate that throws, a refusal's text that cannot
+    // be built, the finish's free lists) undoes the commit as a refusal would, under the lock, before the exception
+    // leaves: nothing taken, reserved or charged stays behind, and the maker leaves. Nothing that follows the finish's
+    // move of the frame out of the commit throws; memory a backend made before throwing is the backend's to give back.
     struct Guard {
         DeviceImpl* d;
         BudgetImpl* b;
@@ -5598,17 +5599,20 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
 }
 
 std::shared_ptr<FrameImpl> DeviceImpl::finishCommit(Commit& c) {
-    std::shared_ptr<FrameImpl> f = std::move(c.frame);
+    // What can throw (each arena's free list) is built before anything moves: a throw leaves the commit whole, the
+    // frame still the commit's, for its caller to undo. The moves below cannot throw (the arenas were reserved).
+    std::array<Arena, 4> built;
     for (int k = 0; k < 4; ++k) {
         if (!c.parts[k]) continue;
-        Arena a;
+        Arena& a = built[k];
         a.alloc = c.chunk[k];
         a.alloc.speculative = false;  // taken by a commit: a refused placement's chunk is used now
         a.free[0] = a.alloc.bytes;  // a larger idle chunk lent at the bound: the frame may use all of it
         a.charge = c.parts[k];
-        f->arenas.push_back(std::move(a));
     }
-    return f;
+    for (int k = 0; k < 4; ++k)
+        if (c.parts[k]) c.frame->arenas.push_back(std::move(built[k]));
+    return std::move(c.frame);
 }
 
 void DeviceImpl::rollBackCommit(BudgetImpl* b, Commit& c, uint64_t& spec, size_t& entries) {
@@ -5710,7 +5714,8 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     }
     // The commit, atomic under this hold: exact chunks and loans taken, fresh bytes reserved in the pool's held bytes,
     // the charge on every ancestor, the surfaces held. Only the makes are left. What can throw (the frame and its
-    // vectors) is made first, before anything is taken, so a throw leaves the pool and the budgets as they were.
+    // vectors) is made first, before anything is taken, so a throw leaves the pool and the budgets as they were; a throw
+    // from its finish (the arenas' free lists) is undone as a refusal is.
     auto f = std::make_shared<FrameImpl>(this, b, ++frameSeq_);
     f->surfaces.reserve(r.surfaces.size());
     f->arenas.reserve(4);
@@ -5751,7 +5756,14 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     c.frame = f;
     c.marks = b->marksLocked();
     if (!c.unmade) {
-        out.frame = finishCommit(c);  // nothing to make: served under this hold
+        try {
+            out.frame = finishCommit(c);  // nothing to make: served under this hold
+        } catch (...) {  // undone in this hold, as makeCommitted's guard undoes a commit with makes
+            uint64_t spec = 0;
+            size_t entries = 0;
+            rollBackCommit(b, c, spec, entries);
+            throw;  // the frame, finished, goes with the commit (outside the lock)
+        }
         return out;
     }
     c.maker = true, c.entry = enterMaker(b, true), c.at = atCommit(b);  // a maker from this hold to its exit
@@ -7041,6 +7053,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     std::vector<Allocation> made;
+    made.reserve(1);  // owned from its make on: nothing that can throw comes between the make and `made`
     CreationGuard guard{this, nullptr, size, {}, &made};
     AtCommit at;
     {
@@ -7248,7 +7261,10 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     std::shared_ptr<ProductImpl> p;
     BudgetImpl* b = nullptr;
     uint64_t total = 0;
+    // What it makes is owned from its make on: by `made` (room reserved before the first make), then by its wrappers,
+    // made before the memory, so nothing that can throw comes between a make and its owner (the guard undoes `made`).
     std::vector<Allocation> made;
+    made.reserve(comps.size());
     CreationGuard guard{this, nullptr, 0, {}, &made};
     AtCommit at;
     {
@@ -7260,6 +7276,8 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
         guard.b = b, guard.charge = total, guard.entry = enterMaker(b, false), guard.active = true;
         at = atCommit(b);
     }
+    p->mem.reserve(p->comps_.size());
+    for (size_t i = 0; i < p->comps_.size(); ++i) p->mem.push_back(std::make_shared<OwnedAlloc>(this, Allocation{}));
     for (const ComponentDesc& c : p->comps_) {
         Allocation a;
         if (!create(MemKind::Product, c.kind, c.bytes, c.texture, a)) break;
@@ -7273,6 +7291,7 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
         notePressure();
         b->rollBack(total);  // as allocate
         leaveMaker(guard.entry, needplan::Exit::Refused, spec);
+        p->mem.clear();  // its wrappers, empty: nothing to free
         p->state_ = ProductState::Refused;
         p->refused_ = deviceAnswer(guard.entry, at, b, total, made.size(), nullptr);
         p->refusal_ = p->refused_.never() ? deviceFinal("product '" + p->label_ + "' was") : "refused by the device";
@@ -7280,7 +7299,7 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     }
     for (size_t i = 0; i < made.size(); ++i) {
         const ComponentDesc& c = p->comps_[i];
-        p->mem.push_back(std::make_shared<OwnedAlloc>(this, made[i]));
+        p->mem[i]->a = made[i];
         p->memIds[i] = nextMemId();
         p->mem[i]->budget = b, p->mem[i]->charged = alignUp(c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture));
     }
@@ -7349,7 +7368,9 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
     lineage.at(surface_.get());
     uint64_t total = 0;
     for (const PlaneDesc& p : planes) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
+    // Owned from its make on, as product's: `made` reserved, the surface and its vectors made before the memory.
     std::vector<Allocation> made;
+    made.reserve(planes.size());
     CreationGuard guard{this, surface_.get(), total, {}, &made};
     AtCommit at;
     {
@@ -7376,14 +7397,16 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
         guard.entry = enterMaker(surface_.get(), false), guard.active = true;
         at = atCommit(sb);
     }
-    for (const PlaneDesc& p : planes) {
+    auto sf = std::make_shared<SurfaceImpl>(this, std::move(planes), std::move(label));
+    sf->allocs.reserve(sf->planes_.size()), sf->memIds.reserve(sf->planes_.size());
+    for (const PlaneDesc& p : sf->planes_) {
         Allocation a;
         if (!create(MemKind::Surface, p.kind, p.bytes, p.texture, a)) break;
         made.push_back(a);
     }
     DeviceLock l(m_);
     guard.active = false;
-    if (made.size() != planes.size()) {
+    if (made.size() != sf->planes_.size()) {
         uint64_t spec = 0;
         for (const Allocation& a : made) spec += rollBackMade(a);  // what it made: to its free, speculative
         notePressure();
@@ -7392,7 +7415,6 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
         out.refused = deviceAnswer(guard.entry, at, surface_.get(), total, made.size(), nullptr);
         return out;
     }
-    auto sf = std::make_shared<SurfaceImpl>(this, std::move(planes), std::move(label));
     for (const Allocation& a : made) sf->allocs.push_back(a), sf->memIds.push_back(nextMemId());
     sf->charged = total;
     leaveMaker(guard.entry, needplan::Exit::Published, 0);
