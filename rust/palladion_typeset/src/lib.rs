@@ -287,7 +287,8 @@ impl Typeset {
     }
 
     /// Adds a character of a TeX text font, drawn with its own outline (`tfm::outline`).
-    pub(crate) fn push_text(&mut self, font: &'static str, ps_name: &Arc<str>, code: u8, path: Arc<Path>, transform: [f64; 6], node: u32, source: (u32, u32), advance: f64, line: u32) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_text(&mut self, font: &'static str, ps_name: &Arc<str>, code: u8, path: Arc<Path>, transform: [f64; 6], rgba: u32, node: u32, source: (u32, u32), advance: f64, line: u32) {
         let n = self.refs.len() as u32;
         let key = (ps_name.clone(), code);
         let idx = *self.texts.entry(key).or_insert_with(|| {
@@ -295,7 +296,7 @@ impl Typeset {
             n
         });
         let _ = font;
-        self.push_item(idx, false, transform, 0x000000ff, node, source, advance, line);
+        self.push_item(idx, false, transform, rgba, node, source, advance, line);
     }
 
     /// Adds `other`'s items, each placed by `other`'s transform, magnified by `scale` and
@@ -352,12 +353,14 @@ impl Typeset {
         };
         let bounds = frame::item_bounds(&path, &item.transform).map(|b| b.map(|v| v as f32));
         if let Some(b) = bounds {
+            // (`inked`, not the item count: a text run's glyphs, `push_text`, share the union)
             let ink = &mut self.content.ink;
-            *ink = if self.content.items.is_empty() {
+            *ink = if !self.inked {
                 b
             } else {
                 [ink[0].min(b[0]), ink[1].min(b[1]), ink[2].max(b[2]), ink[3].max(b[3])]
             };
+            self.inked = true;
         }
         self.content.items.push(Item {
             outline,
@@ -420,8 +423,12 @@ pub fn typeset_batch(requests: &[Request]) -> Batch {
 }
 
 fn batch(requests: &[Request]) -> Batch {
-    // rule 18 places scripts by TeX's boxes of the Computer Modern characters drawn
+    // rule 18 places scripts by TeX's boxes of the Computer Modern characters drawn, and
+    // rule 14 kerns adjacent characters of one font
     typst_layout::TEX_GLYPH_BOX.get_or_init(|| cm::tex_box);
+    typst_layout::TEX_LIG_KERN.get_or_init(|| cm::tex_pair);
+    // rules 9 to 12 place overlines, underlines, radicals and accents by TeX's characters
+    typst_layout::TEX_GLYPH_CHAR.get_or_init(|| cm::tex_char);
     let partials: Vec<Result<Partial, TsError>> = pool().install(|| {
         requests
             .par_iter()
