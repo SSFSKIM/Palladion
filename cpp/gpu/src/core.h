@@ -467,13 +467,13 @@ inline void refusedWithoutMaker(Pressure& p, bool exposed) {
 }
 
 // ---- Form S: a stalled scope (gpu.h, "Room"). The layer detects a stall and reports it; the caller chooses which
-// frame ends. A scope is a root's credit and its pool, or the device's physical memory. Its holders, as the device's
+// frame ends. A scope is a node's credit, a root's pool or the device's physical memory. Its holders, as the device's
 // lock sees them: `frames` hold memory there, and `waiting` of them wait by gpu.h's one definition (from a refusal of a
 // request of their own on a room obstacle: Device, Budget, Bound, a pending grow, a frame-local deficit; until a
 // runnable wake for room, their next call or their end; a frame asking now counts as waiting), `growths` of those on
 // a growth or a frame-local deficit (their caller's grow answers them);
 // `makers` are in flight; `pending` frees are not yet acknowledged, speculative ones included (in the device scope,
-// idle chunks the pressure step retires too: the judgement runs after that step); `others` hold memory there without
+// idle chunks the pressure step owes too); `others` hold memory there without
 // waiting and are not frames (a readback hold, on a live frame or outliving its frame). Stalled: at least two frames,
 // every one waiting, nothing in flight, pending or held by another.
 struct Scope {
@@ -490,7 +490,7 @@ inline bool growthCircle(const Scope& c) { return stalled(c) && c.growths == c.w
 // ---- Growth order (gpu.h, "Room": growths first, and none overtakes an older one on a chain meeting its own). The one
 // rule for every request a registered growth can hold back: an admission, a placement's extra credit, a readback's
 // rest, a new grow, and a registered growth itself (served, or judged in the stall's closure). Production (admit,
-// allocBlock, Recording's readback, growLocked, serveGrowths, waitingFrames) and the model (tests/room_model.cpp) call
+// allocBlock, Recording's readback, growLocked, serveGrowths, stallGroups) and the model (tests/room_model.cpp) call
 // it; what they pass are facts, not decisions.
 // `n` registered growths, 0..n-1, and the request: `self`, the growth it is, or kNotAGrowth (any other request, which a
 // growth of any age on a chain meeting its own holds back). older(i, j): growth i's frame was admitted before growth
@@ -498,9 +498,8 @@ inline bool growthCircle(const Scope& c) { return stalled(c) && c.growths == c.w
 // the nodes of growth i's chain whose limit refuses it now as obstacles (NoInherit: not asked).
 // Held: a growth older than the request, on a chain meeting its own, is registered (the request waits on Growth, or
 // registers behind it). Inherited: every growth it is held behind, directly or through growths held behind older ones
-// (sharing a chain is not transitive: a child's growth behind its parent's, which waits behind a sibling's), each
-// reported once. A request served only after them is stuck while any of them is: their refusing nodes are its stall
-// obstacles beside its own.
+// (two chains meet exactly when they have the same root), each reported once. A request served only after them
+// is stuck while any of them is: their refusing nodes are its stall obstacles beside its own.
 constexpr size_t kNotAGrowth = ~size_t(0);
 // The circle rule picks only among registered growths of this linked group. A local deficit waits to grow,
 // but has no callback to refuse. Admission order, not registration order, determines the youngest.
@@ -533,6 +532,213 @@ bool behindGrowths(size_t n, size_t self, Older&& older, Meets&& meets, Inherit&
             if (!seen[i] && i != self && older(i, j) && meets(i, j)) seen[i] = true, todo.push_back(i);
     }
     return held;
+}
+
+// A Device refusal in a recovery cohort is owed its cleanup opportunity. Even when the last maker has
+// left and nothing remains pending, the exit judges its answer before that very hold completes recovery.
+// A refused record-time make can both carry that cohort and have recorded a lineage: neither is evidence yet.
+inline bool deviceObstacle(Obstacle ticketKind, bool hasCohort, bool woken, bool held) {
+    if (ticketKind == Obstacle::Device && hasCohort) return false;
+    return (ticketKind == Obstacle::Device && !woken) || held;
+}
+
+// ---- The stall (gpu.h, "Stalls"). One locked snapshot: frames holding memory that wait (runnable wakes
+// already settled), all registered growths, the counters under each budget and on the device. Frame ids
+// join the two lists; older(a,b) compares ids by admission. An unregistered deficit waits for its caller's grow.
+// A placement needs credit and/or a chunk (zero for a top-up or record-time make); exact means an idle match
+// now. deviceRefused is evidence for this request, not an estimate of the driver's capacity: a live Device
+// refusal or a matching gated refusal whose marks have not moved.
+template <class Node>
+struct StallWait {
+    uint64_t id;
+    Node node;
+    uint64_t need;
+    bool deficit;
+    uint64_t chunk;
+    bool exact, deviceRefused;
+};
+template <class Node>
+struct StallGrowth {
+    uint64_t id;
+    Node node;
+    uint64_t need;
+};
+template <class Node>
+struct StallBudget {
+    Node parent;  // itself for a root
+    uint64_t used, limit, frames;
+    bool makers, readback;
+    uint64_t held;  // the pool (roots only)
+    bool poolMakers, retiring;
+};
+struct StallDevice {
+    uint64_t frames;
+    bool makers, pending, readback, idle, deviceWaits;
+};
+struct StallGroup {
+    std::vector<size_t> frames;  // indices into waits
+    Scope scope;
+};
+
+enum class StallKind : uint8_t { Node, Pool, Device };
+template <class Node>
+struct StallObstacle {
+    StallKind kind;
+    Node node = {};  // ignored for Device
+    bool operator==(const StallObstacle&) const = default;
+};
+// The model can perturb the obstacle table and the partner rule, without a second implementation of either.
+struct StallRules {
+    bool inheritGrowth = true, inheritCredit = true, requirePartner = true;
+    template <class Node>
+    void adjust(Node, std::vector<StallObstacle<Node>>&) const {}
+};
+template <class Node, class Budget, class Older, class Rules = StallRules>
+std::vector<StallGroup> stallGroups(std::span<const StallWait<Node>> waits, std::span<const StallGrowth<Node>> growths,
+                                    Budget&& budget, StallDevice device, Older&& older, Rules rules = {}) {
+    using Ob = StallObstacle<Node>;
+    using K = StallKind;
+    const size_t n = waits.size();
+    if (!n || (n < 2 && rules.requirePartner)) return {};
+    auto root = [&](Node b) {
+        for (;;) {
+            const Node p = budget(b).parent;
+            if (p == b) return b;
+            b = p;
+        }
+    };
+    auto holds = [&](Node b, Ob o) {
+        if (o.kind == K::Device) return true;
+        // A pool's node is the root. A node's scope is exactly its subtree.
+        for (;;) {
+            if (b == o.node) return true;
+            const Node p = budget(b).parent;
+            if (p == b) return false;
+            b = p;
+        }
+    };
+
+    // Build each distinct scope once. A maker or readback hold can give credit through its chain; a free
+    // cannot. Idle chunks never open a pool obstacle (a useful batch would already be retiring). Idle device
+    // memory opens Device only while a Device waiter, including a told frame, makes the pressure step due.
+    struct Members {
+        Ob ob;
+        bool open;
+        std::vector<size_t> holders;
+    };
+    std::vector<Members> scopes;
+    auto scopeOf = [&](Ob o) {
+        for (size_t k = 0; k < scopes.size(); ++k)
+            if (scopes[k].ob == o) return k;
+        Members& m = scopes.emplace_back(Members{o, false, {}});
+        uint64_t total;
+        if (o.kind == K::Device) {
+            total = device.frames;
+            m.open = device.makers || device.pending || device.readback || (device.idle && device.deviceWaits);
+        } else {
+            const auto b = budget(o.node);
+            total = b.frames;
+            m.open = b.readback || (o.kind == K::Pool ? b.poolMakers || b.retiring : b.makers);
+        }
+        if (!m.open) {
+            for (size_t j = 0; j < n; ++j)
+                if (holds(waits[j].node, o)) m.holders.push_back(j);
+            m.open = m.holders.size() != total;  // at least one holder is not waiting
+        }
+        return scopes.size() - 1;
+    };
+
+    std::vector<Node> roots;
+    for (const auto& g : growths) roots.push_back(root(g.node));
+    std::vector<char> growing(n);
+    std::vector<std::vector<size_t>> obstacles(n);
+    std::vector<Ob> obs;
+    for (size_t i = 0; i < n; ++i) {
+        const auto& w = waits[i];
+        size_t me = kNotAGrowth;
+        for (size_t j = 0; j < growths.size(); ++j)
+            if (growths[j].id == w.id) me = j;
+        growing[i] = me != kNotAGrowth || w.deficit;
+        const Node r = root(w.node);
+        obs.clear();
+        auto nodes = [&](Node node, uint64_t need) {
+            if (!need) return;
+            for (;;) {
+                const auto b = budget(node);
+                if (need > b.limit || b.used > b.limit - need) obs.push_back({K::Node, node});
+                if (b.parent == node) break;
+                node = b.parent;
+            }
+        };
+        nodes(w.node, me != kNotAGrowth ? growths[me].need : w.need);
+        // A registered growth waits behind older growths, a placement's credit behind every growth on
+        // a chain meeting its own. An answered local deficit is not a registered growth.
+        if (!growths.empty() && (me != kNotAGrowth ? rules.inheritGrowth : !w.deficit && w.need && rules.inheritCredit))
+            behindGrowths(
+                growths.size(), me,
+                [&](size_t a, size_t b) { return older(growths[a].id, growths[b].id); },
+                [&](size_t a, size_t b) { return roots[a] == (b == kNotAGrowth ? r : roots[b]); },
+                [&](size_t j) { nodes(growths[j].node, growths[j].need); });
+        if (!growing[i] && !w.exact) {
+            const auto b = budget(r);
+            if (w.chunk && (w.chunk > b.limit || b.held > b.limit - w.chunk)) obs.push_back({K::Pool, r});
+            if (w.deviceRefused) obs.push_back({K::Device});
+        }
+        rules.adjust(r, obs);
+        for (Ob o : obs) {
+            const size_t k = scopeOf(o);
+            const Members& m = scopes[k];
+            // A requester can inherit a node off its own chain. It needs another holder there, not two
+            // holders there: the requester and its partner are two frames in the resulting linked group.
+            if (m.open || (rules.requirePartner && (m.holders.empty() || (m.holders.size() == 1 && m.holders[0] == i))))
+                continue;
+            obstacles[i].push_back(k);
+        }
+    }
+
+    // Greatest fixed point: a frame needs every obstacle lifted. Drop it only if none is closed. Each drop
+    // can open other frames' obstacles. Link only through scopes still closed at the fixed point.
+    std::vector<char> in(n, 1);
+    auto closed = [&](size_t k) {
+        for (size_t j : scopes[k].holders)
+            if (!in[j]) return false;
+        return true;
+    };
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (size_t i = 0; i < n; ++i) {
+            if (!in[i]) continue;
+            bool stays = false;
+            for (size_t k : obstacles[i])
+                if (closed(k)) {
+                    stays = true;
+                    break;
+                }
+            if (!stays) in[i] = 0, changed = true;
+        }
+    }
+    std::vector<size_t> up(n);
+    for (size_t i = 0; i < n; ++i) up[i] = i;
+    auto find = [&](size_t i) {
+        while (up[i] != i) i = up[i] = up[up[i]];
+        return i;
+    };
+    for (size_t i = 0; i < n; ++i)
+        if (in[i])
+            for (size_t k : obstacles[i])
+                if (closed(k))
+                    for (size_t j : scopes[k].holders) up[find(j)] = find(i);
+    std::vector<StallGroup> groups;
+    std::vector<size_t> at(n, SIZE_MAX);
+    for (size_t i = 0; i < n; ++i) {
+        if (!in[i]) continue;
+        const size_t r = find(i);
+        if (at[r] == SIZE_MAX) at[r] = groups.size(), groups.emplace_back();
+        StallGroup& g = groups[at[r]];
+        g.frames.push_back(i);
+        ++g.scope.frames, ++g.scope.waiting, g.scope.growths += growing[i];
+    }
+    return groups;
 }
 }  // namespace needplan
 
