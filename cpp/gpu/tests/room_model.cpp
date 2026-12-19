@@ -778,6 +778,7 @@ bool holdsFrame(const State& s, const World& w, int j) {
 bool roomWait(const Own& o) {
     if (o.ph == Told) return gMut != 35;
     if (o.ph == Unwinds) return gMut == 44;  // 44: still waiting on its refused growth until it ends
+    if (o.growth) return true;  // waits on its grow's callback: a wake of its frame's ticket ends nothing (wokeFrame)
     if (o.ph != Waiting || o.t.ob == ob(np::Obstacle::Gate) || o.t.ob == ob(np::Obstacle::None)) return false;
     if (o.t.st == Registered || o.t.st == Answered) return true;  // from the refusal, before its late registration too
     if (o.t.st == Called && o.t.stall) return gMut != 34;
@@ -792,7 +793,8 @@ bool wakesNow(const State& s, const World& w, int i);
 // Waiting in the stall, the runnable wakes settled first: a registered token its hold's changes call is no waiter.
 bool stallWaiter(const State& s, const World& w, int j) {
     const Own& o = s.o[j];
-    return roomWait(o) && !(o.ph == Waiting && (o.t.st == Registered || o.t.st == Answered) && wakesNow(s, w, j));
+    return roomWait(o) &&
+           (o.growth || !(o.ph == Waiting && (o.t.st == Registered || o.t.st == Answered) && wakesNow(s, w, j)));
 }
 // ---- The stall's closure (ruled): a greatest fixed point over the waiting frames, by exact obstacle (the obstacle
 // table is beside kGateReads).
@@ -1342,6 +1344,7 @@ Asked ask(State& s, const World& w, int i) {
             // Exposed (another maker or its speculative prefix holds room): one cleanup opportunity, its token in the
             // recovery that completes when they drain (39: none). Isolated: judged against E6.
             const bool exposed = np::exposedRefusal(pressureOf(s)) && gMut != 39;
+            const bool wasGated = pressureOf(s).gated;  // finality reads the gate as it was before this refusal
             if (gMut != 31) {
                 np::Pressure p = pressureOf(s);
                 np::refusedWithoutMaker(p, exposed);
@@ -1350,7 +1353,7 @@ Asked ask(State& s, const World& w, int i) {
             s.refused = 1;
             // Finality only on a retry with nothing moved since its refusal (the standing refusal's), never on the
             // first refusal.
-            if (o.gl && !o.gm && standingNever(s, w, i)) return standingNeverAnswer();
+            if (wasGated && o.gl && !o.gm && standingNever(s, w, i)) return standingNeverAnswer();
             o.gl = 1, o.gm = 0;
             stallOr(np::Obstacle::Device);
             if (exposed && o.ph == Waiting) o.t.cohort = 1;
@@ -1366,6 +1369,14 @@ Asked ask(State& s, const World& w, int i) {
         // A readback top-up is not waitable (its bytes are readable only inside the hook): ReadsInHook, served there
         // without the hold.
         if (!sp.sz[0] && gForm == Form::Fourth && gMut != 27) {
+            // In a scope stalled with its frame counted waiting, AHolderEnds (production's holdReadback answers
+            // through placementAnswer); else ReadsInHook.
+            if (formS() && stalledWith(s, w, i, behindGrowth ? np::Obstacle::Growth : np::Obstacle::Budget, counted)) {
+                a.bad = checkStallAnswer(s, w, i);
+                o.ph = Told, o.t = Tok{};
+                a.r = RTold;
+                return a;
+            }
             o.ph = Holding;
             a.r = RPub;
             return a;
