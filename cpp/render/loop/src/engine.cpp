@@ -8,6 +8,24 @@
 namespace palladion::render::loop {
 
 namespace {
+// #455 form B compatibility boundary. Replace the two forwarding calls with their OnRefusal overloads
+// when N2 exposes the option on record and N3 forwards it to every Frame::stream in prepare. Until then
+// this layer has no Yield and only the model can exercise the form-B stall guarantee.
+struct PlacementCalls {
+  enum class OnRefusal { Wait, Yield };
+  OnRefusal policy;
+
+  explicit PlacementCalls(const Effect& e) : policy(e.waitOnRefusal ? OnRefusal::Wait : OnRefusal::Yield) {}
+  std::shared_ptr<gpu::Recording> record(gpu::Device& dev, const std::shared_ptr<gpu::Frame>& frame,
+                                         const graph::Unit& u) const {
+    return dev.record(frame, u.graph, u.bindings, u.labels);
+  }
+  bool prepare(const graph::Instance& inst, std::uint32_t unit, gpu::Frame& frame,
+               const graph::InstanceContext& ctx, std::string* err) const {
+    return graph::prepare(inst, unit, frame, ctx, err);
+  }
+};
+
 constexpr std::uint64_t kNoSurface = ~std::uint64_t(0);
 Core::PositionKey pk(JobId j, std::uint32_t s, std::uint32_t p) { return Core::positionKey(j, s, p); }
 Outcome outcomeOf(gpu::Outcome o) { return Outcome(std::uint8_t(o)); }  // the same three values, in the same order
@@ -154,6 +172,15 @@ struct Engine::AttRt {
   std::shared_ptr<const Described> described;  // its frame context, held from the attempt's start (S11)
   graph::InstanceContext ctx;
   std::unique_ptr<Resolver> resolver;
+  // Only while replacing a failed producer after a pass-open refusal. The old handles are dropped before
+  // asking the derived budget again; an allocation Wait keeps the request and the now-empty binding sites.
+  struct Replacement {
+    std::shared_ptr<graph::Instance> instance;
+    graph::ProductRequest request;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> sites;
+    std::uint32_t answer = 0;
+  };
+  std::unique_ptr<Replacement> replacement;
   std::vector<std::shared_ptr<const graph::Instance>> rounds;
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<UnitTrack>> tracks;  // (round, unit)
   std::map<std::pair<std::uint32_t, std::uint32_t>, FrameId> frames;                    // (round, unit)
@@ -212,7 +239,8 @@ class Engine::Resolver final : public graph::Resolver {
   // to the retry carrying its lineage, so waiting for the other would make this one an arrival again (Wait), its
   // sibling the lineage's retry, and the two would trade the Never for ever.
   bool never = false;
-  graph::Resolution resolve(const graph::ProductRequest& r) override {
+  graph::Resolution resolve(const graph::ProductRequest& r) override { return product(r, false); }
+  graph::Resolution product(const graph::ProductRequest& r, bool renewing) {
     if (r.fresh) return {graph::Answer::Keep, nullptr, {}};
     const Key k = e_.keyOf(r.key);
     Resolved res;
@@ -222,7 +250,9 @@ class Engine::Resolver final : public graph::Resolver {
       // The answer and its product in one step under the core's lock: a generation's product is the publisher's, made
       // from its request (its components exactly), before any reader of that generation can ask for it.
       std::lock_guard l(e_.coreM_);
-      res = e_.core_.resolve(att_, k);
+      // A renewal already owns its new generation; resolving it as a reader would return the failed handle.
+      if (renewing && (e_.core_.attemptDead(att_) || e_.core_.claims().at(k).producer != att_)) return {};
+      res = renewing ? Resolved::Publish : e_.core_.resolve(att_, k);
       const std::uint64_t gen = e_.core_.claims().at(k).gen;
       std::lock_guard el(e_.eM_);
       auto& held = e_.products_[{k, gen}];
@@ -295,6 +325,7 @@ Config configFor(gpu::Device& d, Config c) {
   // Never (the range's own allocation is the obstacle, and its owner can retire it), so a configured limit above the
   // device's would turn the guard off and leave the job waiting for ever.
   if (!c.residentLimit || c.residentLimit > d.residentBudget().limit()) c.residentLimit = d.residentBudget().limit();
+  c.reportedBudget = d.facts().limits.memoryBudget;  // diagnostics, never used to decide room
   c.noLoanAdmission = true;  // Reservation::noLoan is honoured by this layer
   c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
   if (!c.loadCeiling)
@@ -818,6 +849,24 @@ void Engine::reclaim() {
   // Destroyed here, outside the engine's lock.
 }
 
+void Engine::evictProducts() {
+  reclaim();  // drop gone instances and passed generations before checking what is still pinned
+  decltype(products_) retired;
+  {
+    // Same critical section and order as Resolver::resolve: no new reader can acquire the generation
+    // between the eviction decision and its removal. Destroy the products outside both locks.
+    std::lock_guard coreLock(coreM_);
+    std::lock_guard storeLock(eM_);
+    for (auto it = products_.begin(); it != products_.end();) {
+      const auto [key, gen] = it->first;
+      if (it->second.first.use_count() == 1 && core_.evictProduct(key, gen))
+        retired.insert(products_.extract(it++));
+      else
+        ++it;
+    }
+  }
+}
+
 // ---- Scheduler-lane effects -----------------------------------------------------------------------------------------
 
 void Engine::execSched(const Effect& e) {
@@ -950,7 +999,7 @@ void Engine::execSched(const Effect& e) {
           frames_.erase(it);
         }
       }
-      if (f) f->release();  // r2 may already have released it on its worker
+      if (f) f->release();
       Event r;
       r.kind = Event::Kind::Released;
       r.frame = e.frame;
@@ -1167,6 +1216,13 @@ void Engine::execSched(const Effect& e) {
         stageLineage_.erase(e.range);
       }
       if (r && r->range) r->range->retire();
+      if (e.att) {
+        r.reset();  // a synchronous free posts Room before the retiring lease returns
+        Event done;
+        done.kind = Event::Kind::RangeRetired;
+        done.att = e.att;
+        post(done);
+      }
       return;
     }
     case Effect::Kind::ReturnSurface: return;  // the ring's state is the core's; nothing was given
@@ -1176,7 +1232,9 @@ void Engine::execSched(const Effect& e) {
       Event r;
       r.kind = Event::Kind::Reclaimed;
       r.req = e.req;
+      if (e.flag) evictProducts();
       r.flag = reclaimFreed();
+      // #455: fill r.room from one Device::outstanding() sample here once that read lands.
       post(r);
       return;
     }
@@ -1241,7 +1299,7 @@ void Engine::execPool(const Effect& e) {
       if (ok) {
         standin::WorkerScope scope;  // S12: around prepare, which runs the unit's sizes and CPU work
         (void)scope;
-        ok = graph::prepare(*inst, e.unit, *frame, ctx, &err);
+        ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
       } else {
         err = "no instance or frame";
       }
@@ -1447,6 +1505,87 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   post(d);
 }
 
+// Pass-open refusal comes after binding: settleBad failed the producer's outputs, not its inputs. Rebuild
+// from the same lowered instance, not a new lowering (choices, capacities and the frame's lineage key must
+// not move). The instance's graph and prepared streams therefore stay identical. Only bindings change:
+// all readers of the old generation in this round must point to the replacement, not the failed product.
+bool Engine::remakeForRecord(const Effect& e, Event& r) {
+  AttRt::Replacement* replacement = nullptr;
+  std::shared_ptr<const graph::Instance> old;
+  {
+    std::lock_guard coreLock(coreM_);
+    std::lock_guard storeLock(eM_);
+    if (core_.attemptDead(e.att)) return false;
+    AttRt& a = *atts_.at(e.att);
+    if (!a.replacement) {
+      old = a.rounds.at(e.round);
+      auto fresh = std::make_shared<graph::Instance>(*old);
+      // N3 has one publishing unit per product, and a slot is produced only in its own unit
+      // (instance.cpp, units and slot_product). settleBad fails this recording's product as a whole,
+      // including every component whose last write was in a later segment, never a sibling's product.
+      const auto q = fresh->units.at(e.unit).product;
+      if (q && fresh->answers.at(*q).product->state() == gpu::ProductState::Failed) {
+        auto& answer = fresh->answers.at(*q);
+        const Key key = keys_.at(answer.key);
+        const auto gen = core_.claims().at(key).gen;
+        const auto it = products_.find({key, gen});
+        if (it == products_.end() || it->second.first != answer.product ||
+            !core_.renewFailedProducer(e.att, key)) return false;
+        auto x = std::make_unique<AttRt::Replacement>();
+        x->answer = *q;
+        x->request.key = answer.key;
+        x->request.label = answer.product->label();
+        x->request.split = it->second.second;
+        for (std::size_t i = 0; i < answer.product->components(); ++i)
+          x->request.components.push_back(answer.product->component(i));
+        for (std::uint32_t u = 0; u < fresh->units.size(); ++u) {
+          auto& slots = fresh->units[u].bindings.slots;
+          for (std::uint32_t s = 0; s < slots.size(); ++s)
+            if (slots[s].product == answer.product) {
+              slots[s].product.reset();
+              x->sites.emplace_back(u, s);
+            }
+        }
+        answer.product.reset();
+        products_.erase(it);
+        x->instance = fresh;
+        a.replacement = std::move(x);
+      }
+      // Nothing of this round has submitted. Previous units cannot yet run their segment hooks and the
+      // refused unit's onDone returned its lease before this effect. No earlier round is rewritten.
+      for (auto& [at, track] : a.tracks)
+        if (at.first == e.round) track->inst = fresh;
+      a.rounds[e.round] = std::move(fresh);
+    }
+    replacement = a.replacement.get();
+  }
+  old.reset();  // outside both locks, before any allocation
+  if (!replacement) return true;
+
+  // This Record effect's lease keeps its runtime alive. A step which kills it can only mark it until we return.
+  Resolver resolver(*this, e.att);
+  auto renewed = resolver.product(replacement->request, true);
+  if (!renewed.product) {
+    if (resolver.refused.empty()) return false;
+    r.passOpen = true;
+    r.answer = resolver.waitOn ? Answer::Wait : Answer::Never;
+    r.refusal = resolver.waitOn ? Refusal::Bind : Refusal::BindNever;
+    r.text = resolver.refused;
+    r.flag = bool(resolver.waitOn);
+    post(r);
+    if (resolver.waitOn) registerPlacement(e.req, resolver.waitOn);
+    return false;
+  }
+  {
+    std::lock_guard l(eM_);
+    auto& instance = *replacement->instance;
+    instance.answers[replacement->answer].product = renewed.product;
+    for (const auto& [u, s] : replacement->sites) instance.units[u].bindings.slots[s].product = renewed.product;
+    atts_.at(e.att)->replacement.reset();
+  }
+  return true;
+}
+
 void Engine::doRecord(const Effect& e) {
   Event r;
   r.kind = Event::Kind::Recorded;
@@ -1454,7 +1593,8 @@ void Engine::doRecord(const Effect& e) {
   r.att = e.att;
   r.unit = e.unit;
   r.round = e.round;
-  if (dead(e.att)) {
+  if (dead(e.att) || (e.remake && !remakeForRecord(e, r))) {
+    if (r.answer != Answer::Granted) return;  // the replacement's own refusal was already posted
     r.refusal = Refusal::Skipped;
     post(r);
     return;
@@ -1499,28 +1639,8 @@ void Engine::doRecord(const Effect& e) {
     std::lock_guard pl(placeM_);
     if (!placing_.insert(frame.get()).second) ++placeContended_;
   }
-  // r2 serialises only the placement and an immediate refusal-release, never the encoding. No other
-  // placement can meet this non-winner as a waiting holder between the two calls.
-  std::unique_lock placement(placementM_);
-  std::shared_ptr<gpu::Recording> rec = dev_.record(frame, u.graph, u.bindings, u.labels);
-  bool kept = false;
-  if (rec->state() == gpu::RecordingState::Refused) {
-    const gpu::Refusal why = rec->refused();
-    {
-      std::lock_guard l(coreM_);
-      const AttemptId winner = core_.winnerAttempt();
-      kept = why.waits() && winner == e.att;
-      if (why.action() == gpu::Refusal::Action::AHolderEnds) r.survivor = winner;
-    }
-    if (!kept) {
-      {
-        std::lock_guard l(eM_);
-        frames_.erase(e.frame);
-      }
-      frame->release();
-    }
-  }
-  placement.unlock();
+  const PlacementCalls call(e);
+  std::shared_ptr<gpu::Recording> rec = call.record(dev_, frame, u);
   {
     std::lock_guard pl(placeM_);
     placing_.erase(frame.get());
@@ -1573,7 +1693,8 @@ void Engine::doRecord(const Effect& e) {
     postAfterRecorded(*tr, *in, c.serial, d);
   });
   std::string err;
-  bool ok = rec->state() != gpu::RecordingState::Refused;
+  const bool bound = rec->state() != gpu::RecordingState::Refused;
+  bool ok = bound;
   if (ok) {
     ok = graph::record(*inst, e.unit, *rec, dev_, ctx, &err);
   } else {
@@ -1593,12 +1714,15 @@ void Engine::doRecord(const Effect& e) {
     // Refusal: Wait, OwnEvent(AHolderEnds), OwnEvent(LoansEnd) or Never).
     const gpu::Refusal why = rec->refused();
     r.text = err.empty() ? rec->refusal() : err;
+    r.passOpen = bound && rec->refusalKind() == gpu::RefusalKind::Physical;
     if (dev_.errorCount() != before) {
       r.refusal = Refusal::Counted;
     } else if (why.waits()) {
       r.refusal = Refusal::Bind;
+      // #455: map obstacle() and bytes() here once exposed. Only a Frame ticket goes to BindBudget
+      // with refusalShortfall(); a standing Device wait goes through the owner's pressure judgement.
       // Only the kept frame registers: a released placement's ticket is already due, not evidence of room.
-      if (kept) {
+      if (call.policy == PlacementCalls::OnRefusal::Wait) {
         placementWait = why.ticket();
         r.flag = true;
       }

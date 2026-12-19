@@ -213,9 +213,11 @@ class Engine {
 
   void doInstantiate(const Effect& e, bool retry);
   void doRecord(const Effect& e);
+  bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
   void registerPlacement(Req req, const gpu::RoomTicket& ticket);  // a kept placement's ticket, after Recorded
-  bool reclaimFreed();  // the reclaim step; whether it freed anything (the seam N2's reporting reclaim replaces)
+  bool reclaimFreed();  // whether this step returned non-speculative memory
+  void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
   bool dead(AttemptId att) const;
@@ -260,9 +262,6 @@ class Engine {
   std::map<std::tuple<AttemptId, std::uint32_t, std::uint32_t>, gpu::Lineage> admitLineage_;
   std::map<RangeId, gpu::Lineage> allocLineage_, stageLineage_;
   std::map<Key, gpu::Lineage> productLineage_;
-  // r2: one frame root today, and the refusing scope is not known until record decides the obstacle. A per-scope
-  // lock needs the layer to expose that root before the call. N2 form 2 (yields on refusal) replaces this mutex.
-  std::mutex placementM_;
   std::vector<JobId> accepted_;  // every job add() took
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 

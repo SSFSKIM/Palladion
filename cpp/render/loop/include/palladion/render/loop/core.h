@@ -118,11 +118,28 @@ enum class Mutation : std::uint8_t {
   LoadGuardIgnored,          // master work admitted and submitted while the load guard pauses it  -> load
   NoPoolFallback,            // a winner's pool wait no return can end is left waiting               -> progress
   ForecastCharges,           // a frame is accounted at its forecast, its re-read charge ignored   -> charge
-  LateRelease,               // refused holders overlap inside the layer                          -> holder-ends (i)
-  EarlyReadmit,              // readmit before a surviving holder was served                      -> holder-ends (ii)
-  NonWinnerKept,             // leave a refused non-winner in the layer                           -> winner closes stall
+  NonWinnerWait,             // a non-winner asks the layer to wait instead of yielding            -> non-yielding
+  TwoWaiting,                // another placement waits beside the winner's retry                  -> winner closes stall
+  WaitOnYield,               // the first Yield parks on its ticket instead of retrying            -> progress
+  ReaderKeepsFailedBinding,  // a rebuilt producer's reader keeps its rejected instance            -> product
+  ColdOnPassOpen,            // trade away the pass-open refusal's lineage                         -> progress
   BothWait,                  // overlap the winner's growth and placement                        -> two waits
   DisplacedPlacementWaits,   // a kept placement outlives its winner                             -> wait-hold (i)
+  ReAgeReplays,              // every unsuccessful replay goes to the back of the queue           -> progress
+  BareDeviceWait,            // wait on the ticket with no owner-side judgement                    -> progress
+  ResidentsCanReturn,        // use E6 even for the owner's permanent ranges                      -> progress
+  PendingIsPermanent,        // ignore a device free which has not yet returned                   -> progress
+  CountFinal,                // the old lone-bind rule, regardless of an outstanding free         -> progress
+  NonWinnerFinal,            // judge while a different position can still return room            -> progress
+  EvictPinned,               // pressure forgets that a reader holds the current generation       -> product
+  KeepProducts,              // do not evict unpinned generations before judging                   -> progress
+  ReturnOnEmission,          // a replacement takes its own victim's room before release reports -> progress
+  PostponeOnMaker,           // let a stream of fresh makers keep the winner from revoking        -> progress
+  PostponeEveryFree,         // wait on every pending free instead of giving one retry            -> progress
+  RevokeDespiteFree,         // re-take a maker before an independent free returns                -> progress
+  DeviceTurnEndsAtRoom,      // a revoked maker takes the winner's room before its retry answers -> progress
+  DeviceTurnUntilService,    // a standing Wait continues to gate other candidates                -> device turn
+  ImmediateReplay,           // retry a non-winner without a room event                            -> progress
   ReadmitTogether,           // release every refused position's readmission at once              -> progress
   ReleasedTicket,            // retry on the released frame's ticket                             -> progress
   BindAloneLoops,            // unwind the winner instead of keeping its lineage                   -> progress
@@ -327,8 +344,8 @@ const char* name(Failure);
 enum class Answer : std::uint8_t { Granted, Wait, Never };
 // A record-time placement refusal, by the layer's answer (gpu.h, Refusal; #455's fourth form):
 //  - Bind: Wait, a room condition; Event::flag: its ticket is registered, and its Room names the record's request;
-//  - HolderEnds: OwnEvent(AHolderEnds), its scope stalled (the refusal closed it, or a pass reported it): this frame
-//    ends (cold); the action's two conditions hold only while some holder of the scope survives (core.cpp, Bind);
+//  - HolderEnds: OwnEvent(AHolderEnds). Cannot arise with form B: entrants yield and only the winner retries
+//    with Wait. Retained for the pre-form-B layer.
 //  - LoansEnd: OwnEvent(LoansEnd): its own loans are the obstacle: redone at once without loans;
 //  - BindNever: Never, refused for good on this frame: go cold once, then end by name.
 // BindBudget: of the reservation or budget kind, carrying the graph's shortfall (Event::demand): N2's typed refusal
@@ -344,6 +361,15 @@ struct IncidentNote {
   AttemptId recording = 0;
   std::vector<Serial> serials;
   bool pendingNext = false;
+};
+
+// What the owner needs from a refused placement and from its own subsequent reclaim. Only a Device
+// wait needs caller-side finality: the layer cannot distinguish permanent residents from a possible return.
+enum class Obstacle : std::uint8_t { None, Root, Frame, Device, Gate };
+struct DeviceRoom {
+  std::uint64_t pendingFrees = 0, makersInFlight = 0, idleBytes = 0, stagingBytes = 0, spareRanges = 0;
+  std::uint64_t pinnedProducts = 0;
+  bool outstanding() const { return pendingFrees || makersInFlight || idleBytes || stagingBytes || spareRanges; }
 };
 
 struct Event {
@@ -381,6 +407,7 @@ struct Event {
     Reclaimed,       // req; flag = the reclaim step freed something
     LoadSampled,     // value = the one-minute load average, in hundredths (S5's load guard)
     Tick,            // the clock moved (ns): what waits on time alone, the edit reserve's linger, is judged again
+    RangeRetired,    // att: a Device-pressure victim's retirement effect has run
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -393,7 +420,10 @@ struct Event {
   Outcome outcome = Outcome::Completed;
   CommitResult commit = CommitResult::Done;
   bool flag = false;
-  AttemptId survivor = 0;  // HolderEnds: winner whose service this position owes before readmission
+  Obstacle obstacle = Obstacle::None;
+  std::uint64_t placementBytes = 0;
+  std::optional<DeviceRoom> room;  // Reclaimed: one post-reclaim sample, never cached between judgements
+  bool passOpen = false;  // a physical refusal after bind: the recording failed its own outputs
   bool retry = false, reject = false;
   std::uint64_t value = 0, tag = 0, demand = 0, errors = 0;
   FrameId frame = 0;
@@ -438,7 +468,7 @@ struct Effect {
     Flush,        // req (flushUploads; answered by Flushed)
     RetireRange,  // range
     ReturnSurface,// stream, value = surface: back to the ring unused
-    Reclaim,      // req: Device::reclaim() on a device with no reclaim thread (answered by Reclaimed)
+    Reclaim,      // req: Device::reclaim(); flag: winner's Device pressure (evict first, then take one snapshot)
     SetLimit,     // value: the master class's frame budget limit (S5's edit reserve: Budget::setLimit on its child)
     // Pool (each holds its attempt's effect lease until answered)
     Describe,     // job, stream, pos
@@ -468,6 +498,9 @@ struct Effect {
   // Reservation::noLoan, #455). Set for a unit unwound because a sibling was refused, until its position records a
   // round: replayed first, a unit that borrowed the chunk its sibling's room needs would borrow it again.
   bool noLoan = false;
+  // Prepare and Record: Yield on first entry, Wait only on the winner's same-frame placement retry.
+  bool waitOnRefusal = false;
+  bool remake = false;  // Record: a pass-open failure invalidated this recording's produced bindings
   std::uint64_t value = 0;
   struct Entry {
     AttemptId att = 0;
@@ -593,6 +626,7 @@ const char* name(EditDependency);
 struct Config {
   std::uint64_t frameLimit = 0;     // the frame budget's limit (S4's view of it)
   std::uint64_t residentLimit = 0;  // the resident budget's
+  std::uint64_t reportedBudget = 0;  // device's report at open: diagnostic only, not a hard limit
   std::uint64_t tq = 4'000'000;
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
   std::uint32_t retryLimit = 4;     // retries of one frame (the admission policy)
@@ -658,6 +692,11 @@ class Core {
   // Publish (`att` claims the key at a new generation) or Read (an existing generation; `att` waits for its trust unless
   // `att` produced it). The progress winner takes over a claim not yet admitted (S3).
   Resolved resolve(AttemptId att, Key key);
+  // A pass stopped after binding an output. Its instance gets a fresh generation of that exact layout;
+  // other readers re-resolve. As for resolve, called by the worker under the store lock.
+  std::uint64_t renewFailedProducer(AttemptId att, Key key);
+  // Called under the same store lock as resolve. A trusted generation is evictable only after its last instance.
+  bool evictProduct(Key key, std::uint64_t generation);
 
   // ---- Reads (the model's invariants and the engine) ----
   std::uint64_t processed() const { return processed_; }
@@ -738,7 +777,12 @@ class Core {
     UnitSpec spec;
     FrameId frame = 0;
     bool admitted = false, grownOk = false;  // grownOk: a continuing unit's growth is granted (or none was needed)
-    Req req;                               // the admission or growth request outstanding
+    Req req;                               // admission, growth or kept placement request outstanding
+    bool kept = false;  // keep this frame and retry with Wait until the placement succeeds or the attempt ends
+    Obstacle obstacle = Obstacle::None;  // only a registered Wait retry can give caller-side evidence
+    std::uint64_t placementBytes = 0;
+    bool remake = false;
+    Req postponed;  // first Device ticket on which a pending free was given one more retry
     enum class Wait : std::uint8_t { None, Admit, Room, Grow, GrowDone, Placement } wait = Wait::None;
     bool roomSeen = false;                     // its room waiter ran before the admission's answer
     bool onChild = false;                      // asked for on the master class's child budget (the edit reserve)
@@ -805,7 +849,7 @@ class Core {
     // A refused bind's room condition: the refused attempt, while its cold successor's admission waits for memory
     // another attempt may return (0: none).
     AttemptId bindWait = 0;
-    AttemptId survivor = 0;  // AHolderEnds: another holder must be served before this position can return
+    AttemptId returning = 0;  // a Device victim until its last effect lease and frame have returned
     AttemptId refused = 0;   // original order until the replay is served or independently ended
     bool unwindWait = false;      // the wait is the pool fallback's self-unwind's (its reclaim), not a refused bind's
     std::uint8_t selfUnwinds = 0;  // self-unwinds since it last recorded a round (bounded: the layer's loan cycle)
@@ -887,7 +931,8 @@ class Core {
     std::vector<Effect::Entry> entries;
     RangeId range = 0;
     std::uint32_t stream = 0;
-    std::uint32_t pos = 0;  // a refused record's position (its placement's room waiter)
+    std::uint32_t pos = 0;
+    Req probe;  // Reclaim: only this placement's refusal can be judged from its answer
     bool roomWait = false;  // an admission answered "wait": the layer keeps its room waiter until it runs
   };
 
@@ -975,6 +1020,10 @@ class Core {
   static std::uint64_t unitRole(const Unit& u);  // the product a unit publishes, or ~0 for the frame's own unit
   void selfUnwind(Attempt& w);
   void placementFinal(Attempt& a, const std::string& text);
+  const Unit* deviceWait() const;
+  AttemptId deviceTurn_ = 0;  // from the Device wake until the answer to that retry, not until success
+  void judgeDevice(Req probe, const DeviceRoom& room);
+  bool revokeDeviceHolders(Attempt& winner);
   void served(AttemptId id);
   AttemptId readmitting_ = 0;  // one replay between its first ask and service or end
   std::set<std::pair<std::uint32_t, std::uint32_t>> bindWaiting_;  // (stream, pos) of positions with a bind wait
