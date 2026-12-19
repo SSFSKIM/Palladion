@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "memory_arms.h"
+#include "graph_open.h"
 #include "palladion/gpu/testkit.h"
 
 namespace palladion::graph::check {
@@ -24,7 +25,7 @@ namespace testkit = palladion::gpu::testkit;
 // returned, so no line's figures depend on the lines before it.
 void time_lines(const std::string& arm) {
   for (const memory::Line& l : memory::lines_of(arm)) {
-    PLD_GPU_OPEN(d, testkit::options());
+    PLD_GRAPH_OPEN(d, graphCheckOptions());
     ASSERT_TRUE(testkit::unvalidated(*d));
     if (!d->facts().timestamps) GTEST_SKIP() << "the device reports no timestamps";
     {

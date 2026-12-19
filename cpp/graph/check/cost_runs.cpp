@@ -28,6 +28,7 @@
 #include "arms.h"
 #include "calibrate_filter.h"
 #include "stamp_gaps.h"
+#include "graph_open.h"
 #include "palladion/gpu/testkit.h"
 
 namespace palladion::graph::check {
@@ -65,9 +66,9 @@ class GraphCostRuns : public ::testing::TestWithParam<std::pair<std::uint32_t, s
 };
 
 TEST_P(GraphCostRuns, BandedAgainstWhole) {
-  gpu::DeviceOptions o = testkit::options();
+  gpu::DeviceOptions o = graphCheckOptions();
   o.submissionTiming = true;
-  PLD_GPU_OPEN(d, o);
+  PLD_GRAPH_OPEN(d, o);
   ASSERT_TRUE(testkit::unvalidated(*d));
   if (!d->facts().timestamps) GTEST_SKIP() << "the device reports no timestamps";
   const std::uint32_t w = GetParam().first, h = GetParam().second;
@@ -154,7 +155,7 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
 // TimestampsAgainstEstimates runs the same arm under validation, where it only records.
 TEST(GraphCost, TimestampsAgainstEstimates) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     std::string e;
@@ -171,7 +172,7 @@ TEST(GraphCost, TimestampsAgainstEstimates) {
 // (time_each_dispatch, `timed`), dispatch_times, and Metal's per-commit feedback times through testkit::commitTimes.
 TEST(GraphCost, StampGaps) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   {
     std::string e;
     const std::optional<Exec> base = make_exec(*d, true, {}, &e);
@@ -191,7 +192,7 @@ TEST(GraphCost, StampGaps) {
 // the two submission forms. The diagnostic job runs no sweep or fit. It writes no Cost: the coordinator names the run kinds.cpp takes.
 TEST(GraphCost, CalibrateFilter) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   {
     std::string e;
     const std::optional<Exec> base = make_exec(*d, true, {}, &e);
