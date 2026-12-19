@@ -13,20 +13,20 @@ inline constexpr char kOverlay[] = "motion.overlay.v1";
 inline constexpr char kPicture[] = "motion.display-linear.v1";  // RGBA32Float
 inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readback
 
+// Only a Tier 0 resolve with the same settings across the shutter may
+// derive locality from the description. Other producers use the full fold.
+enum class OverlaySource { Unknown, Tier0 };
+
 class CompositeFrame {
  public:
   virtual ~CompositeFrame() = default;
   // The same validated description and settings as build_today and the resolved preset.
   // Default: the general full-extent oracle. With restrict, specialize held
   // overlays even if the view changes everywhere. Bounds are optional and
-  // only valid for local primary visibility. For a varying overlay, pass
-  // changes() evidence only when its producer guarantees identical packed
-  // colour AND point alphas outside those rectangles across all poses.
-  // Missing evidence means unknown; an empty span certifies a complete hold.
-  // Opening IDs are always resolved in full. No span is retained.
+  // only valid for local primary visibility. Opening IDs remain full.
   CompositeFrame(const scene::FrameDescription&, const schema::PresetSettingsT&,
                  const Footprint& bounds = {}, bool restrict = false,
-                 std::optional<std::span<const Rect>> overlay_changes = std::nullopt);
+                 OverlaySource source = OverlaySource::Unknown);
   U width() const { return width_; }
   U height() const { return height_; }
   U steps() const { return steps_; }
