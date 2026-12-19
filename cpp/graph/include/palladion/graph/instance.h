@@ -93,12 +93,13 @@
 // The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
 //     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose worst single
 //     dispatch stays within the bound (PassCut::single), at multiples of its finest chunk, each one record call of at
-//     most Cost::dispatches dispatches handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. On apple_tile
-//     a compute dispatch above the bound at its finest cut is refused
-//     by name (Refusal::Kind::DispatchBound: cured only by a cut axis or another preset, never by a retry; the loop
-//     fails the position by name and stops the job); a render pass, or anything on another class, is reported
-//     (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps), which graph-check compares with its
-//     timestamps.
+//     most Cost::dispatches dispatches handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. A
+//     pass above the bound at its finest cut lowers one over-bound chunk per finest unit, on every class, recorded
+//     (PassCut::over, Instance::over_bound_chunks, the print and a named report); a compute dispatch above its class's
+//     hard ceiling (hard_dispatch_ns, registry.h) is refused by name (Refusal::Kind::DispatchBound: cured only by a
+//     finer cut axis or another preset, never by a retry; the loop fails the position by name and stops the job). A
+//     pass with no estimate is reported (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps),
+//     which graph-check compares with its timestamps.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -336,7 +337,10 @@ struct PassCut {
   std::uint64_t extent = 1;
   std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
   bool estimated = false;   // the template declares a Cost
-  bool over = false;        // above the bound at its finest chunk (refused for a compute pass on apple_tile)
+  /// The template-level flag: its finest chunk is above the bound, so it is cut at that chunk. Whether an emitted chunk
+  /// is itself over the bound (a remainder chunk may be within it) is the per-site check: Instance::over_bound_chunks
+  /// and the print's "chunk over" or "chunk within". Above its class's hard ceiling it is refused (hard_dispatch_ns).
+  bool over = false;
   /// Its coefficients, in femtoseconds (Cost): fixed, unit, and per count its coefficient, total and per unit, and whether
   /// each dispatch does it again (Count::per_dispatch). `dispatches`: the most a chunk's record call makes.
   Cost::Fs fixed, unit;
@@ -600,9 +604,15 @@ struct Instance {
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
   std::vector<CapacityId> capacities;
-  /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or anything on a class
-  /// other than apple_tile, with no estimate or above dispatch_ns at the finest cut its axis allows.
+  /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or a pass on a class other
+  /// than apple_tile, with no estimate; and each pass over dispatch_ns at the finest cut its axis allows, below its
+  /// class's hard ceiling (hard_dispatch_ns), named "over-bound chunk: kind, node, implementation, pass: units a chunk,
+  /// estimate, dispatch_ns".
   std::vector<std::string> reports;
+  /// The over-bound chunks its units emit: each chunk (each record call of a pass site), per repetition, of a pass over
+  /// dispatch_ns at its finest chunk (PassCut::over) whose own single dispatch is over dispatch_ns; set at lowering.
+  /// Printed where nonzero.
+  std::uint32_t over_bound_chunks = 0;
   /// The bound on one dispatch its cut held it to, in picoseconds: dispatch_ns as the preset resolved it (on apple_tile
   /// the class default where the tuning is absent); 0 where none is held. Not printed.
   std::uint64_t dispatch_bound_ps = 0;
