@@ -206,8 +206,11 @@ int main(int argc, char** argv) {
       if (n.name == "row" || n.name == kFallbackFit) outcomes[n.name] = row_fit_outcome(c, check::calibrate_cost(art.points, spec));
       refits[n.name] = std::move(c);
     }
-    const std::string chosen =
-        publishable_fit(specs, [&](const std::string& n) { return outcomes.at(n) == RowFitOutcome::Fitted; });
+    // A candidate passes where it is fitted and is the artifact's checked fit (its verdict names it, art.row_name): a
+    // fit the sitting did not check never stands in for one it did (a "row" whose digest differs rejects the pair).
+    const std::string chosen = publishable_fit(specs, [&](const std::string& n) {
+      return outcomes.at(n) == RowFitOutcome::Fitted && (art.row_name.empty() || art.row_name == n);
+    });
     const RowFitOutcome o = outcomes.at(chosen);
     const check::CostCalibration& pc = refits.at(chosen);
     row_fits[row] = pc;
