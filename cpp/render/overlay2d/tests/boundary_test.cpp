@@ -167,7 +167,8 @@ TEST(Overlay2dBoundary, TwoPassesAListEachSimpleFirstWithItsOwnAxisUsesAndRow) {
         EXPECT_EQ(names, t == 0 ? (std::set<std::string>{kSimpleDataWords, kSimpleDepthThreadCommands,
                                                          kSimpleDepthThreadDataWords})
                                 : (std::set<std::string>{kComplexDataWords, kComplexBoundBlends, kComplexBoundCuts,
-                                                         kComplexDepthThreadCommands, kComplexDepthThreadDataWords}));
+                                                         kComplexDepthThreadCommands, kComplexDepthThreadDataWords,
+                                                         kComplexDepthThreadBoundCuts}));
       }
     }
 }

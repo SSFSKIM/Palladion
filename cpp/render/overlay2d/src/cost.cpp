@@ -19,6 +19,7 @@ struct TileWork {
   std::uint64_t commands = 0, data_words = 0;
   std::uint64_t thread_words = 0;  // the most words one of its threads reads (its busiest column's)
   std::uint64_t bound_blends = 0, bound_cuts = 0;  // its 4x4-complex sub-tiles' (kComplexBoundBlends, kComplexBoundCuts)
+  std::uint64_t thread_bound_cuts = 0;             // the most at one of their pixels (kComplexDepthThreadBoundCuts)
 };
 
 constexpr std::uint64_t kFragments = 6;  // KF, tier0_resolve_common.slang (tier0::kFragments, resolve.h)
@@ -40,11 +41,12 @@ void fragment_bounds(const tier0::StripBuffer& s, std::uint32_t tile, TileWork& 
     if ((complex4 >> (c / 4)) & 1u) frag |= columns(std::uint32_t(c), std::uint32_t(std::min(c + 3, ww - 1)));
   struct Seen {
     std::uint64_t d[2];
+    std::uint32_t cuts;
     std::uint8_t n;
     bool many;  // a third distinct partial mask, or an opaque partial one: any application may cut, KF may blend
   };
   Seen seen[64 * tier0::kTileRows];
-  for (Seen& p : seen) p.n = 0, p.many = false;
+  for (Seen& p : seen) p.cuts = 0, p.n = 0, p.many = false;
   for (std::uint32_t k = 0; k < count; ++k) {
     const std::uint32_t w0 = s.commands[2 * (std::size_t(start) + k)], off = s.commands[2 * (std::size_t(start) + k) + 1];
     const std::uint32_t op = w0 & 15u, x0 = (w0 >> 4) & 63u, x1 = std::min((w0 >> 10) & 63u, std::uint32_t(ww - 1));
@@ -85,7 +87,10 @@ void fragment_bounds(const tier0::StripBuffer& s, std::uint32_t tile, TileWork& 
           if (opaque) p.n = 0, p.many = false;
           continue;
         }
-        if (opaque || p.many || !known) w.bound_cuts = sat_add(w.bound_cuts, 1);
+        if (opaque || p.many || !known) {
+          w.bound_cuts = sat_add(w.bound_cuts, 1);
+          w.thread_bound_cuts = std::max<std::uint64_t>(w.thread_bound_cuts, ++p.cuts);
+        }
         if (opaque) p.many = true;
         else if (!known) {
           if (p.n < 2) p.d[p.n++] = M;
@@ -143,6 +148,7 @@ ListWork list_work(const tier0::StripBuffer& s, std::span<const std::uint32_t> l
       l.worst_tile_commands = std::max(l.worst_tile_commands, w.commands);
       l.worst_tile_data_words = std::max(l.worst_tile_data_words, w.data_words);
       l.worst_thread_data_words = std::max(l.worst_thread_data_words, w.thread_words);
+      l.worst_thread_bound_cuts = std::max(l.worst_thread_bound_cuts, w.thread_bound_cuts);
     }
     l.commands = sat_add(l.commands, group.commands);
     l.data_words = sat_add(l.data_words, group.data_words);
@@ -175,7 +181,7 @@ void add_fragment_bounds(const tier0::StripBuffer& s, Work& w) {
 bool prices_fragment_bounds(const graph::Cost& cost) {
   const auto prices = [](const std::vector<graph::Cost::CountPrice>& counts) {
     return std::any_of(counts.begin(), counts.end(), [](const graph::Cost::CountPrice& c) {
-      return c.name == kComplexBoundBlends || c.name == kComplexBoundCuts;
+      return c.name == kComplexBoundBlends || c.name == kComplexBoundCuts || c.name == kComplexDepthThreadBoundCuts;
     });
   };
   return prices(cost.counts) || (cost.provisional && prices(cost.provisional->counts));
@@ -227,6 +233,7 @@ std::vector<graph::Count> counts(const Work& w) {
       {kComplexDepthThreadDataWords, w.complex.worst_thread_data_words, w.complex.worst_thread_data_words, true},
       {kComplexBoundBlends, w.complex.bound_blends, w.complex.worst_bound_blends},
       {kComplexBoundCuts, w.complex.bound_cuts, w.complex.worst_bound_cuts},
+      {kComplexDepthThreadBoundCuts, w.complex.worst_thread_bound_cuts, w.complex.worst_thread_bound_cuts, true},
   };
 }
 
@@ -333,11 +340,14 @@ std::span<const CostRow> cost_rows() {
   // larger). PROVISIONAL: 1 ns a bound blend and 10 ns a bound cut, about 14 and 16 times what the offline refit of
   // sitting 151105's complex points, rebuilt from its gate log (not a sealed artifact), fitted with its headroom
   // (69.6 ps, 618 ps). Beside the data-word term they move a frame's charge little: a 4K W-math frame bounds about
-  // 81,000 blends and 6,300 cuts, 0.15 ms here, against its data words' 150 ms.
+  // 81,000 blends and 6,300 cuts, 0.15 ms here, against its data words' 150 ms. And its deepest thread's bound cuts
+  // (kComplexDepthThreadBoundCuts), per dispatch: PROVISIONAL at 100 us a cut, about 14.5 times the same refit's
+  // 6.89 us, as the two above.
   static const graph::Cost apple_complex = [&] {
     graph::Cost c = list_row(kComplexDataWords, kComplexDepthThreadCommands, kComplexDepthThreadDataWords);
     c.counts.insert(c.counts.begin() + 1, {{kComplexBoundBlends, graph::Cost::Fs::fs(1'000'000)},
                                            {kComplexBoundCuts, graph::Cost::Fs::fs(10'000'000)}});
+    c.counts.push_back({kComplexDepthThreadBoundCuts, graph::Cost::Fs::fs(100'000'000'000)});
     return c;
   }();
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.

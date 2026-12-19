@@ -53,8 +53,14 @@ inline std::vector<std::string> calibration_terms(Row r = Row::Fused) {
     case Row::Fused: return {"fixed", "unit", kCommands, kDataWords, kDepthThreadCommands, kDepthThreadDataWords};
     case Row::Simple: return {"fixed", "unit", kSimpleDataWords, kSimpleDepthThreadCommands, kSimpleDepthThreadDataWords};
     case Row::Complex:
-      return {"fixed",           "unit", kComplexDataWords, kComplexBoundBlends, kComplexBoundCuts, kComplexDepthThreadCommands,
-              kComplexDepthThreadDataWords};
+      return {"fixed",
+              "unit",
+              kComplexDataWords,
+              kComplexBoundBlends,
+              kComplexBoundCuts,
+              kComplexDepthThreadCommands,
+              kComplexDepthThreadDataWords,
+              kComplexDepthThreadBoundCuts};
   }
   return {};
 }
@@ -71,10 +77,14 @@ inline std::vector<std::string> no_depth_terms(Row r = Row::Fused) {
 /// The row's terms with the commands term beside them: the with-commands fit the ruling asks for whenever a row is
 /// first fitted on another device class (a non-zero commands price there with the depth terms present goes to the
 /// coordinator before that class's row is offered). Fitted on request (pld-overlay2d-refit --with-commands) and printed
-/// at the sitting; in no artifact's specs.
+/// at the sitting; in no artifact's specs. The complex row's eight terms and the commands term would be nine, past the
+/// eight the exact program admits: its comparison leaves out the deepest thread's bound cuts, so the commands term is
+/// read beside the commands and data-word depths, as the ruling read it.
 inline std::vector<std::string> with_commands_terms(Row r) {
   std::vector<std::string> t = calibration_terms(r);
-  if (r != Row::Fused) t.insert(t.begin() + 2, commands_count(r));
+  if (r == Row::Fused) return t;
+  std::erase(t, std::string(kComplexDepthThreadBoundCuts));
+  t.insert(t.begin() + 2, commands_count(r));
   return t;
 }
 /// One calibration spec, shared by the sitting (pld-overlay2d-sweep), the plan's synthetic recovery and any refit of a
@@ -118,8 +128,10 @@ inline std::vector<std::string> calibration_counts(Row r = Row::Fused) {
     const auto t = calibration_terms(r);
     return {t.begin() + 2, t.end()};
   }
-  const auto t = with_commands_terms(r);
-  return {t.begin() + 2, t.end()};
+  const auto t = calibration_terms(r);  // and the commands count, which the with-commands comparison reads
+  std::vector<std::string> out{commands_count(r)};
+  out.insert(out.end(), t.begin() + 2, t.end());
+  return out;
 }
 /// The columns a row's CPU point sums, in order: "fixed", "unit", then calibration_counts.
 inline std::vector<std::string> column_names(Row r = Row::Fused) {
@@ -127,10 +139,12 @@ inline std::vector<std::string> column_names(Row r = Row::Fused) {
   for (const std::string& n : calibration_counts(r)) c.push_back(n);
   return c;
 }
-/// The per-dispatch columns of a row's points: the fixed term and its depths.
+/// The per-dispatch columns of a row's points: the fixed term and its depths (cost.h's *depth_thread* counts).
 inline std::vector<std::string> per_dispatch_columns(Row r = Row::Fused) {
-  const auto t = calibration_terms(r);
-  return {"fixed", t[t.size() - 2], t[t.size() - 1]};
+  std::vector<std::string> out{"fixed"};
+  for (const std::string& t : calibration_terms(r))
+    if (t.find("depth_thread") != std::string::npos) out.push_back(t);
+  return out;
 }
 
 /// A row's sweep fixture Cost (a STAND-IN never taken by production): 1 ns a group, so dispatch_ns = g cuts chunks of g

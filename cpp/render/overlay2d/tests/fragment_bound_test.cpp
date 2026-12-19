@@ -1,9 +1,9 @@
-// The complex row's fragment bounds (cost.h: kComplexBoundBlends, kComplexBoundCuts), exact on the sweep's patterns: on
-// the trace device, the node's own sizes for crossing_full and stripes, translucent and opaque, at n 4, 16 and 48 (the sweep's one-chunk depth
-// frames, 512 x 32, every tile complex) against an independent per-pixel model of the kernel's fragments
-// (tier0_resolve_common.slang's Fragments, as tier0's resolve.cpp mirrors it), which also gives the exact blends and
-// merges; against the CPU mirror's overflow count; and against each pattern's closed form. Then each rule of the bound
-// on a hand-built tile.
+// The complex row's fragment bounds (cost.h: kComplexBoundBlends, kComplexBoundCuts and kComplexDepthThreadBoundCuts),
+// exact on the sweep's patterns: on the trace device, the node's own sizes for crossing_full and stripes, translucent
+// and opaque, at n 4, 16 and 48 (the sweep's one-chunk depth frames, 512 x 32, every tile complex) against an
+// independent per-pixel model of the kernel's fragments (tier0_resolve_common.slang's Fragments, as tier0's resolve.cpp
+// mirrors it), which also gives the exact blends and merges; against the CPU mirror's overflow count; and against each
+// pattern's closed form. Then each rule of the bound on a hand-built tile.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -32,6 +32,7 @@ using namespace graph;
 /// cuts must reach.
 struct Model {
   std::uint64_t frag_px = 0, bound_blends = 0, bound_cuts = 0, blends = 0, merges = 0, cuts = 0;
+  std::uint64_t thread_bound_cuts = 0, thread_cuts = 0;  // the most bound cuts, and cuts, at one pixel
 };
 Model model(const tier0::StripBuffer& fb) {
   constexpr int kf = tier0::kFragments;
@@ -47,6 +48,7 @@ Model model(const tier0::StripBuffer& fb) {
         std::uint32_t fc[kf][4] = {};
         int distinct = 0;
         bool any = false;
+        std::uint64_t cuts = 0, real_cuts = 0;
         for (std::uint32_t ci = first; ci < first + count; ++ci) {
           const std::uint32_t w0 = fb.commands[2 * ci], off = fb.commands[2 * ci + 1];
           const std::uint32_t op = w0 & 15, x0 = (w0 >> 4) & 63, x1 = (w0 >> 10) & 63, col = std::uint32_t(lx) - x0;
@@ -81,12 +83,13 @@ Model model(const tier0::StripBuffer& fb) {
           const bool partial = M != ~0ull;
           const bool known = std::find(seen, seen + distinct, M) != seen + distinct;
           out.bound_blends += opaque || any ? kf : partial && known ? 1u << (distinct - 1) : 1u << distinct;
-          if (partial && (opaque || any || !known)) ++out.bound_cuts;
+          if (partial && (opaque || any || !known)) ++out.bound_cuts, ++cuts;
           if (partial && opaque) any = true;
           if (!partial && opaque) distinct = 0, any = false;  // the bound: one fragment again
           bool cut = false;
           for (int f = 0; f < kf; ++f) cut |= (fm[f] & M) && (fm[f] & ~M);
           out.cuts += cut ? 1 : 0;
+          real_cuts += cut ? 1 : 0;
           if (partial && !opaque && !known) {
             if (distinct < 2) seen[distinct++] = M;
             else any = true;
@@ -138,6 +141,8 @@ Model model(const tier0::StripBuffer& fb) {
             }
           }
         }
+        out.thread_bound_cuts = std::max(out.thread_bound_cuts, cuts);
+        out.thread_cuts = std::max(out.thread_cuts, real_cuts);
       }
   }
   return out;
@@ -155,6 +160,14 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
   Options boundary;
   boundary.form = ResolveForm::Boundary;
   const auto boundary_reg = registry(boundary);
+  // A boundary row pricing the deepest thread's bound cuts alone (beside its data words): the node still walks.
+  Options depth_only = boundary;
+  depth_only.costs.assign(cost_rows().begin(), cost_rows().end());
+  for (CostRow& r : depth_only.costs)
+    if (r.complex)
+      r.complex->counts = {{kComplexDataWords, Cost::Fs::fs(1'700'000'000)},
+                           {kComplexDepthThreadBoundCuts, Cost::Fs::fs(1'000'000)}};
+  const auto depth_only_reg = registry(depth_only);
   PlanContext apple;
   apple.device_class = gpu::DeviceClass::AppleTile;
   for (const char* kind : {"crossing_full", "stripes", "crossing_full_opaque", "stripes_opaque"})
@@ -187,13 +200,18 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
         ASSERT_TRUE(fused.error.empty()) << fused.error;
         const Count* b = count_named(fused, kComplexBoundBlends);
         const Count* k = count_named(fused, kComplexBoundCuts);
-        ASSERT_TRUE(b && k);
-        EXPECT_EQ(b->total + k->total, 0u) << "the fused form's row prices no bound: the node counts none";
+        const Count* t = count_named(fused, kComplexDepthThreadBoundCuts);
+        ASSERT_TRUE(b && k && t);
+        EXPECT_EQ(b->total + k->total + t->total, 0u) << "the fused form's row prices no bound: the node counts none";
       }
+      const Sizes depth_sized = sized(*depth_only_reg);
+      ASSERT_TRUE(depth_sized.error.empty()) << depth_sized.error;
       const Count* blends = count_named(s, kComplexBoundBlends);
       const Count* cuts = count_named(s, kComplexBoundCuts);
-      ASSERT_TRUE(blends && cuts && blends->worst && cuts->worst);
+      const Count* depth = count_named(s, kComplexDepthThreadBoundCuts);
+      ASSERT_TRUE(blends && cuts && depth && blends->worst && cuts->worst && depth->worst);
       EXPECT_FALSE(blends->per_dispatch || cuts->per_dispatch) << "volume counts, a chunk's groups";
+      EXPECT_TRUE(depth->per_dispatch) << "a depth, once a dispatch";
       const Section* sec = f.data->find(d->overlay[0]->hash);
       ASSERT_NE(sec, nullptr);
       const tier0::StripBuffer& strips = sec->strips;
@@ -207,6 +225,11 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
       EXPECT_EQ(cuts->total, m.bound_cuts);
       EXPECT_EQ(*blends->worst * groups, blends->total);
       EXPECT_EQ(*cuts->worst * groups, cuts->total);
+      // The deepest thread's cuts are the model's deepest pixel's, total and worst alike, under a row pricing them alone
+      // too.
+      EXPECT_EQ(depth->total, m.thread_bound_cuts);
+      EXPECT_EQ(*depth->worst, m.thread_bound_cuts);
+      EXPECT_EQ(count_named(depth_sized, kComplexDepthThreadBoundCuts)->total, m.thread_bound_cuts);
       // The model's merges are the mirror's.
       tier0::Overlay ov;
       tier0::resolve(strips, pool, ov);
@@ -215,12 +238,14 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
       EXPECT_GE(m.bound_blends, m.blends);
       EXPECT_GE(m.bound_cuts * tier0::kFragments, m.merges);
       EXPECT_GE(m.bound_cuts, m.cuts) << "every application that splits or merges is a bound cut";
+      EXPECT_GE(m.thread_bound_cuts, m.thread_cuts) << "and at the deepest pixel";
       const std::string k = kind;
       if (k.ends_with("_opaque")) {
         // Every application is an opaque partial mask: KF blends and a cut each. Stripes' one colour reuses its
         // fragment (no merge); crossing's merges are the mirror's, whatever their count.
         EXPECT_EQ(m.bound_blends, tier0::kFragments * n * px);
         EXPECT_EQ(m.bound_cuts, n * px);
+        EXPECT_EQ(m.thread_bound_cuts, n);
         EXPECT_EQ(m.blends, m.bound_blends) << "the bound is exact on opaque masks";
         if (k == "stripes_opaque") EXPECT_EQ(m.merges, 0u);
         std::cout << "[ info     ] " << k << " n" << n << ": merges " << m.merges << " over " << px << " px\n";
@@ -229,6 +254,7 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
         // into two at the first layer and covering one of them whole after (one blend an application, no merge).
         EXPECT_EQ(m.bound_blends, n * px);
         EXPECT_EQ(m.bound_cuts, px);
+        EXPECT_EQ(m.thread_bound_cuts, 1u);
         EXPECT_EQ(m.blends, n * px) << "the bound is exact on stripes";
         EXPECT_EQ(m.merges, 0u);
       } else {
@@ -236,6 +262,7 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
         // first three, KF from the third distinct mask on; every application can cut.
         EXPECT_EQ(m.bound_blends, (6 * std::uint64_t(n) - 11) * px);
         EXPECT_EQ(m.bound_cuts, n * px);
+        EXPECT_EQ(m.thread_bound_cuts, n);
         EXPECT_GT(m.merges, 0u);
       }
       // Every wide-tile width counts the same pixels: the bound is per pixel.
@@ -253,6 +280,7 @@ TEST(Overlay2dFragmentBounds, TheNodesBoundsAreExactOnTheSweepsCrossingAndStripe
       const Work w8 = work_of(narrow);
       EXPECT_EQ(w8.complex.bound_blends, blends->total);
       EXPECT_EQ(w8.complex.bound_cuts, cuts->total);
+      EXPECT_EQ(w8.complex.worst_thread_bound_cuts, depth->total);
     }
 }
 
@@ -297,11 +325,13 @@ TEST(Overlay2dFragmentBounds, EachRuleOfTheBoundOnAHandBuiltTile) {
   const std::uint64_t kf = tier0::kFragments;
   EXPECT_EQ(w.complex.bound_blends, 4 * (1 + 1 + 2 + 2 + 2 + kf + kf) + 4 * 4 * kf);
   EXPECT_EQ(w.complex.bound_cuts, 4u * 4u);
+  EXPECT_EQ(w.complex.worst_thread_bound_cuts, 4u) << "each of column 0's pixels: A, B, the opaque A and the A after";
   EXPECT_EQ(w.complex.worst_bound_blends, w.complex.bound_blends) << "one group";
   // The model agrees on the bound, and its merges are the mirror's.
   const Model m = model(s);
   EXPECT_EQ(w.complex.bound_blends, m.bound_blends);
   EXPECT_EQ(w.complex.bound_cuts, m.bound_cuts);
+  EXPECT_EQ(w.complex.worst_thread_bound_cuts, m.thread_bound_cuts);
   {
     tier0::ThreadPool pool(1);
     tier0::Overlay ov;
@@ -370,6 +400,8 @@ TEST(Overlay2dFragmentBounds, AnOpaqueFullPaintForgetsTheMasksBeforeIt) {
     EXPECT_EQ(m.frag_px, px);
     EXPECT_EQ(m.cuts, k.cuts_a_pixel * px);
     EXPECT_GE(w.complex.bound_cuts, m.cuts) << "the bound's cuts miss a split or merge";
+    EXPECT_GE(w.complex.worst_thread_bound_cuts, m.thread_cuts);
+    EXPECT_EQ(w.complex.worst_thread_bound_cuts, m.thread_bound_cuts);
     EXPECT_EQ(w.complex.bound_cuts, m.bound_cuts);
     EXPECT_EQ(w.complex.bound_blends, m.bound_blends);
     EXPECT_GE(w.complex.bound_blends, m.blends);

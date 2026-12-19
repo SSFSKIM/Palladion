@@ -74,6 +74,11 @@ inline constexpr char kComplexDepthThreadDataWords[] = "overlay2d.complex_depth_
 /// Every thread of a complex wide tile runs its commands, the frame's edge included, so the edge's pixels count.
 inline constexpr char kComplexBoundBlends[] = "overlay2d.complex_bound_blends";
 inline constexpr char kComplexBoundCuts[] = "overlay2d.complex_bound_cuts";
+/// The deepest thread's bound cuts (kComplexBoundCuts at one pixel, the most of any pixel of the chunk's complex
+/// sub-tiles), per dispatch as the other depths: a thread walks its pixel's commands in order, each cut a split or merge
+/// over its fragments, so a dispatch costs at least its deepest pixel's fragment work whatever its group count. Its
+/// commands depth alone prices a command of stripes' (one cut a pixel) and crossing's (a cut every command) alike.
+inline constexpr char kComplexDepthThreadBoundCuts[] = "overlay2d.complex_depth_thread_bound_cuts";
 
 /// One list's work, in the strip buffer's own counts: its tiles and groups, and its commands and data words in all and
 /// in its heaviest group; and its deepest thread's (kDepthThread*), with its heaviest tile's words.
@@ -86,6 +91,7 @@ struct ListWork {
   std::uint64_t worst_thread_data_words = 0;               // the most words one thread reads
   std::uint64_t bound_blends = 0, bound_cuts = 0;          // over the list (kComplexBoundBlends, kComplexBoundCuts)
   std::uint64_t worst_bound_blends = 0, worst_bound_cuts = 0;  // in its heaviest group of each
+  std::uint64_t worst_thread_bound_cuts = 0;                   // the most bound cuts at one pixel
   bool operator==(const ListWork&) const = default;
 };
 

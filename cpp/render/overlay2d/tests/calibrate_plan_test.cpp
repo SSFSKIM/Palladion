@@ -188,7 +188,7 @@ TEST(Overlay2dCalibratePlan, SmallChunksIdentifyTheFixedTerm) {
       pd.push_back(x);
     }
     EXPECT_GE(shapes.size(), 2u);
-    EXPECT_EQ(column_rank(pd), 3u);
+    EXPECT_EQ(column_rank(pd), cols.size());
   }
 }
 
@@ -237,12 +237,13 @@ std::vector<graph::check::SweepPoint> plan_points(const std::string& run_id = "s
 // commands column is carried (the with-commands comparison reads it) and priced nothing. The complex row's fragment
 // bounds (cost.h) at 125 ps a bound blend and 250 ps a bound cut, and its group at 250 ns (the order of the offline
 // refit of sitting 151105's points, rebuilt from its log: 70 ps, 618 ps and 260 ns), so its group term, beside the
-// fragment work a complex group carries, stays determined under the perturbations below.
+// fragment work a complex group carries, stays determined under the perturbations below; its deepest thread's bound
+// cuts at 6 us a cut (the same refit's 6.9 us).
 std::vector<double> truth(Row row = Row::Fused) {
   switch (row) {
     case Row::Fused: return {5e6, 3e4, 5e3, 250, 6e5, 4e6};
     case Row::Simple: return {5e6, 3e4, 250, 6e5, 4e6};
-    case Row::Complex: return {5e6, 2.5e5, 250, 125, 250, 6e5, 4e6};
+    case Row::Complex: return {5e6, 2.5e5, 250, 125, 250, 6e5, 4e6, 6e6};
   }
   return {};
 }
@@ -269,7 +270,8 @@ const std::map<std::string, double> kRecoveryFactor{{"fixed", 1.6},
                                                     {kComplexDepthThreadCommands, 1.25},
                                                     {kComplexDepthThreadDataWords, 1.25},
                                                     {kComplexBoundBlends, 1.25},
-                                                    {kComplexBoundCuts, 1.25}};
+                                                    {kComplexBoundCuts, 1.25},
+                                                    {kComplexDepthThreadBoundCuts, 1.25}};
 
 graph::check::SyntheticSitting sitting(Row row = Row::Fused) {
   graph::check::SyntheticSitting s;
