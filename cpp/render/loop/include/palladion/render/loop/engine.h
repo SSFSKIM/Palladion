@@ -135,6 +135,9 @@ struct EngineOptions {
   std::uint32_t loadSampleMs = 1000;
   // Called on the submitting thread after each submission is made (tests only).
   std::function<void(gpu::Serial, const std::vector<SubmittedSegment>&)> onSubmitted;
+  // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
+  // and the check's result (tests only: a schedule that puts a core event between the check and the answer).
+  std::function<void(std::uint32_t, AttemptId, CommitResult)> onCommitChecked;
 };
 
 class Engine {

@@ -1746,7 +1746,12 @@ void World::execStream(Core& core, const Effect& e) {
             violation = "surface: given before its serial completed clean";
           s.state = Surface::State::Consumer;
         }
-        if (core.attemptDead(e.att)) ++witness_.cancelledButCommitted;  // the core cancelled it; the check came first
+        // The core's step had cancelled it, or stopped its job, and the guard write was still queued: the check came
+        // first, and won.
+        for (const Effect& q : sched) {
+          if (q.kind == Effect::Kind::Guard && q.flag && q.att == e.att) ++witness_.cancelledButCommitted;
+          if (q.kind == Effect::Kind::Stop && q.job == e.job) ++witness_.stoppedButCommitted;
+        }
         commits.push_back(Commit{e.job, e.stream, e.pos, e.att, steps});
         ++witness_.commits;
       }
@@ -2251,6 +2256,7 @@ void World::apply(Core& core, const Action& a) {
     witness_.revokedForEdit = std::max(witness_.revokedForEdit, c.revokedForEdit);
   }
   witness_.coverDeferrals = std::max(witness_.coverDeferrals, c.coverDeferrals);
+  witness_.cancelsLostToCommit = std::max(witness_.cancelsLostToCommit, c.cancelsLostToCommit);
   witness_.noLoanAdmits = std::max(witness_.noLoanAdmits, c.noLoanAdmits);
   witness_.coverEndsRoom = std::max(witness_.coverEndsRoom, c.coverEndsRoom);
   witness_.coverEndsNeed = std::max(witness_.coverEndsNeed, c.coverEndsNeed);
@@ -2357,6 +2363,17 @@ std::string World::check(const Core& core) const {
   if (!violation.empty()) return violation;
   if (std::string v = core.waitHolds(); !v.empty()) return v;  // S4's waits
   if (errorCount != injected) return "no refusal: the layer counted an error no world injected";
+  // A commit cannot be recalled once its check has run: a position whose commit won is delivered by an attempt that
+  // nothing ended. Its record names no cause, and while the core holds it, it is not dead.
+  for (const auto& [k, pr] : core.positionRecords()) {
+    if ((pr.end != End::Committed && pr.end != End::Delivered) || !pr.by) continue;
+    const auto ar = core.attemptRecords().find(pr.by);
+    const std::string which = "delivered: position " + std::to_string(std::get<2>(k)) + " of job " +
+                              std::to_string(std::get<0>(k)) + " was delivered by attempt " + std::to_string(pr.by);
+    if (ar != core.attemptRecords().end() && ar->second.cause != Cause::None)
+      return which + ", whose record names the cause " + name(ar->second.cause);
+    if (core.phase(pr.by) != Phase::Gone && core.attemptDead(pr.by)) return which + ", which the core holds dead";
+  }
   // The third form: the pool never holds more than its root's limit, idle and freeing chunks counted.
   if (third() && held3() > cfg.core.frameLimit)
     return "pool-bound: the frame pool holds " + std::to_string(held3()) + " bytes, above its limit of " +

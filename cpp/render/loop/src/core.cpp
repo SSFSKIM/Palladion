@@ -63,6 +63,8 @@ const char* name(Mutation m) {
     case Mutation::CoverAsksCountedTwice: return "cover-asks-counted-twice";
     case Mutation::DisplacedGrowerWaits: return "displaced-grower-waits";
     case Mutation::ResidentWaitStrandsDebt: return "resident-wait-strands-debt";
+    case Mutation::StopKillsCommitting: return "stop-kills-committing";
+    case Mutation::CancelKillsCommitting: return "cancel-kills-committing";
   }
   return "?";
 }

@@ -204,6 +204,9 @@ struct Witness {
                 loans = 0, noLoanAdmits = 0, retirements = 0, needsOpened = 0, overtakes = 0, wakes = 0,
                 noLoanRefusals = 0, overtakenServed = 0,
                 bindWakes = 0, deviceLosts = 0,
+                // A commit's check that ran while the core's stop of its job was queued (the stop came too late).
+                stoppedButCommitted = 0,
+                cancelsLostToCommit = 0,  // the core's count of cancels that lost to their attempt's commit
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);

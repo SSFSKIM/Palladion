@@ -447,8 +447,35 @@ TEST(NamedCase, CancelThenStale) {
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
   EXPECT_GT(r.witness.staleRefusals, 0u);         // A's queued commit refused at the check
-  EXPECT_GT(r.witness.cancelledButCommitted, 0u);  // or A's check came first, and won
+  EXPECT_GT(r.witness.cancelledButCommitted, 0u);  // or A's check ran while the cancel's guard write was queued, and won
+  EXPECT_GT(r.witness.cancelsLostToCommit, 0u);    // ... and the record counts the cancel that lost (A keeps no cause)
   EXPECT_GT(r.witness.lateVerdicts, 0u);           // A's verdicts after B began, for accounting only
+}
+// A cancel that comes while its attempt's commit is in flight leaves the attempt to its commit's answer.
+TEST(Mutant, CancelKillsCommitting) {
+  expectRed(cancelThenStale(), Mutation::CancelKillsCommitting, "delivered");
+}
+
+// stop-lands-on-commit: the job is cancelled at any point, a commit in flight included: its check may run before the
+// stop's guard write reaches it (and win: the stop leaves that attempt and its position to the commit's answer), or
+// after (refused as stopped: the attempt and its position then end as the stop ends them).
+WorldConfig stopLandsOnCommit() {
+  WorldConfig w = world("stop-lands-on-commit", 2);
+  w.jobs.push_back(job(1, 2));
+  w.jobCancels = 1;
+  return w;
+}
+TEST(NamedCase, StopLandsOnCommit) {
+  const Result r = run(stopLandsOnCommit());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.stoppedButCommitted, 0u);  // a check ran while the stop's write was queued, and won
+  EXPECT_GT(r.witness.stopRefusals, 0u);         // a check ran after it, and was refused
+  EXPECT_TRUE(r.witness.ends.count("cancelled;"));
+  EXPECT_TRUE(r.witness.ends.count("none;"));
+}
+TEST(Mutant, StopKillsCommitting) {
+  expectRed(stopLandsOnCommit(), Mutation::StopKillsCommitting, "delivered");
 }
 
 // park-in-prepare and park-after-grant (core read, 2): A revoked while parked in each; B never gets what A can touch;
