@@ -192,6 +192,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     o += "\n";
   }
   if (f.cpu) o += indent + "cpu\n";
+  if (f.row_quantum != 1) o += indent + "row-quantum " + std::to_string(f.row_quantum) + "\n";  // only where not 1
 }
 
 // ---- Lowering helpers -----------------------------------------------------------------------------------------
@@ -336,9 +337,15 @@ std::string check_swept(const Cost& c) {
 /// What a fragment's estimates and cut axes break (exec.h, Cost and CutAxis), or "": an own axis names its count and a
 /// finest chunk of at least 1, is declared by no pass of a regional fragment (whose passes are cut by rows) and by no
 /// Copy or Fill pass, and its combine is a later template with no axis of its own that no other pass names; a cost names
-/// no count twice. On
+/// no count twice; its row quantum is at least 1, and other than 1 only where it is regional. On
 /// apple_tile, where a bound is always held, a compute pass with no estimate is refused (design 4.6).
 std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
+  // A row quantum (Fragment::row_quantum) divides the rows the time rule and a run cut, so it is a regional one's.
+  if (f.row_quantum == 0) return "it declares a row quantum of 0 (Fragment::row_quantum): a rectangle holds at least one row";
+  if (f.row_quantum != 1 && !regional)
+    return "it declares a row quantum of " + std::to_string(f.row_quantum) +
+           " (Fragment::row_quantum), and its implementation is not regional: only rows a run or the time rule cuts "
+           "take one";
   std::map<std::uint32_t, std::size_t> combined_by;  // a combine template -> the one pass whose partials it combines
   for (std::size_t p = 0; p < f.passes.size(); ++p) {
     const PassTemplate& pt = f.passes[p];

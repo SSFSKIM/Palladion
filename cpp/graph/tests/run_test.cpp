@@ -12,6 +12,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "neutral.h"
@@ -3119,6 +3120,240 @@ TEST(DispatchBound, TodaysGraphsOnAppleTileAtTheDefaultBoundAreNeverRefusedAndEv
             if (s.kind == PassSite::Kind::Work && s.estimated) EXPECT_LE(s.estimate_ps, 8'000'000'000u) << where;
         }
       }
+}
+
+// ---- The row quantum (Fragment::row_quantum; M6 item 4) -----------------------------------------------------------
+
+/// Beside the run kinds: the forms t.rgba32 (RGBA32Float, 16 bytes a texel) and t.nv12 (one byte component of 1.5 bytes a
+/// texel, a 4:2:0 frame's luma and chroma together); t.rpic (`in`, `reach`, regional, writing t.rgba32: a 16-byte
+/// picture) and t.nv12 (`in`, `reach`, regional, writing t.nv12 at a row quantum of 2; one pass at 1 us and 1 us a row).
+/// t.nv12 is a fixture of the quantum alone: the loop's NV12 kinds (S16) are not it.
+void register_quantum_kinds(Registry& r) {
+  Component rgba32;
+  rgba32.name = "rgba";
+  rgba32.format = gpu::Format::RGBA32Float;
+  rgba32.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexColorTarget | gpu::kTexCopySrc;
+  r.add_form({"t.rgba32", {rgba32}, "", false});
+  Component yuv;
+  yuv.name = "yuv";
+  yuv.kind = gpu::SlotKind::Bytes;
+  yuv.record_bytes = 1;
+  r.add_form({"t.nv12", {yuv}, "", false});
+  r.add_kind(reaching("t.rpic"));
+  Implementation pic = impl("t.rpic", "t.rpic", "", {"t.rgba32", "", {}}, generic);
+  pic.exec.regional = true;
+  pic.exec.record = capture();
+  add(r, std::move(pic));
+  line(r, "t.rpic", {"t.rpic"});
+  r.add_kind(reaching("t.nv12"));
+  Implementation nv = impl("t.nv12", "t.nv12", "", {"t.nv12", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+    f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(1'000'000'000), {}};
+    f.row_quantum = 2;
+    return f;
+  });
+  nv.exec.regional = true;
+  nv.exec.record = capture();
+  nv.exec.outputs = [](const SizeContext& c) {
+    return std::vector<std::vector<std::uint64_t>>{{std::uint64_t(c.width) * c.height * 3 / 2}};
+  };
+  add(r, std::move(nv));
+  line(r, "t.nv12", {"t.nv12"});
+}
+
+struct QuantumRuns : Runs {
+  explicit QuantumRuns(DeviceClass c = DeviceClass::VulkanCore) : Runs(c) { register_quantum_kinds(r); }
+};
+
+/// Where a pass of `kind` inside a run computes a rectangle that does not start and end on multiples of `q` rows: its
+/// label and rows, or "".
+std::string off_quantum(const Unit& u, const std::string& kind, std::uint32_t q) {
+  for (std::size_t p = 0; p < u.passes.size(); ++p) {
+    const PassSite& s = u.passes[p];
+    if (s.kind != PassSite::Kind::Work || s.run < 0 || u.labels.passes[p].rfind(kind + "#", 0) != 0) continue;
+    if (s.region.y % q || s.region.height % q)
+      return u.labels.passes[p] + ": rows [" + std::to_string(s.region.y) + ", " +
+             std::to_string(s.region.y + s.region.height) + ")";
+  }
+  return {};
+}
+
+std::size_t passes_of(const Unit& u, const std::string& kind) {
+  std::size_t n = 0;
+  for (std::size_t p = 0; p < u.passes.size(); ++p)
+    n += u.passes[p].kind == PassSite::Kind::Work && u.passes[p].run >= 0 && u.labels.passes[p].rfind(kind + "#", 0) == 0;
+  return n;
+}
+
+// Odd band rows are refused. A node whose height is not a multiple of its quantum is refused at sizing, by name, on
+// every class; a band the bytes rule would make odd (5 rows) is rounded down to the quantum (4), so no rectangle of the
+// NV12 stage starts or ends on an odd row.
+TEST(RowQuantum, OddBandRowsAreRefused) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    QuantumRuns w(cls);
+    w.height = 63;
+    const Graph g = chain(*w.snapshot(), {{"t.rpic", reach(0)}, {"t.nv12", reach(0)}});
+    const ResolvedPreset pr = w.preset({{"dispatch_ns", 25'000'000}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_FALSE(in.instance) << gpu::className(cls) << "\n" << in.instance->print();
+    ASSERT_TRUE(in.refusal) << in.error;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::Unsizable) << in.error;
+    EXPECT_EQ(in.refusal->node, node_of(p, "t.nv12")) << in.error;
+    EXPECT_NE(in.error.find("(t.nv12), implementation 't.nv12' cannot be sized: its height of 63 rows is not a multiple "
+                            "of its row quantum of 2 (Fragment::row_quantum)"),
+              std::string::npos)
+        << in.error;
+  }
+  // At 64 wide: 1,024 bytes a row of t.rgba32 and 96 of t.nv12, so 5,600 bytes make 5 rows by bytes, and the band is 4.
+  QuantumRuns w;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rpic", reach(0)}, {"t.nv12", reach(0)}}), {{"band_bytes", 5600}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+  EXPECT_EQ(u.runs[0].band_rows, 4u) << m->instance().print();
+  EXPECT_EQ(u.runs[0].bands, 16u);
+  EXPECT_EQ(u.runs[0].quanta, (std::vector<std::uint32_t>{1, 2}));
+  EXPECT_EQ(off_quantum(u, "t.nv12", 2), "") << m->instance().print();
+  EXPECT_EQ(passes_of(u, "t.nv12"), 16u);
+  EXPECT_EQ(rows_hold(u), "");
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
+// A reach-1 blur ahead of an NV12 stage: the blur lags 1 row, so the NV12 stage's lag, 1 + its reach of 0, rounds up
+// to 2, and every rectangle of it starts and ends on an even row; every row is still written once and read after it is.
+TEST(RowQuantum, AReachOneBlurAheadOfAnNv12StageStaysAligned) {
+  QuantumRuns w;
+  // 64 wide: t.rgba32 1,024, t.rgba16 512 and t.nv12 96 bytes a row: 1,632 a row, so 13,056 bytes make bands of 8.
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rpic", reach(0)}, {"t.blur", radius(0.3f)}, {"t.nv12", reach(0)}}),
+                      {{"band_bytes", 13056}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+  const RunSite& x = u.runs[0];
+  EXPECT_EQ(x.reaches, (std::vector<std::uint32_t>{0, 1, 0}));
+  EXPECT_EQ(x.lags, (std::vector<std::uint32_t>{0, 1, 2})) << "without the quantum the NV12 stage lags 1, on odd rows";
+  EXPECT_EQ(x.quanta, (std::vector<std::uint32_t>{1, 1, 2}));
+  EXPECT_EQ(x.band_rows, 8u);
+  EXPECT_EQ(off_quantum(u, "t.nv12", 2), "") << m->instance().print();
+  // The first band: the NV12 stage on [0, 6); the last carries it from 54 to the raster's end.
+  const std::vector<std::array<std::uint32_t, 3>> nv = bands_of(u, "t.nv12");
+  ASSERT_FALSE(nv.empty());
+  EXPECT_EQ(nv.front(), (std::array<std::uint32_t, 3>{0, 0, 6}));
+  EXPECT_EQ(nv.back(), (std::array<std::uint32_t, 3>{7, 54, 10}));
+  EXPECT_EQ(rows_hold(u), "");
+  EXPECT_EQ(check_unit(u, w.cls), "");
+  EXPECT_NE(m->instance().print().find(" lag 2 quantum 2)"), std::string::npos) << m->instance().print();
+  Runner run(*w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+  ASSERT_FALSE(out.empty()) << e;
+  EXPECT_EQ(all_completed(out), "");
+  run.release();
+}
+
+// 4K NV12 on vulkan_core at the class's band_bytes (16 MiB): a 16-byte picture and its NV12 frame hold 3,840 x 17.5 =
+// 67,200 bytes a row, so the bytes rule gives 249 rows, odd, and the quantum makes the band 248: 9 bands, the last 176.
+TEST(RowQuantum, FourKNv12OnVulkanGets248Rows) {
+  QuantumRuns w;
+  w.width = 3840, w.height = 2160;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rpic", reach(0)}, {"t.nv12", reach(0)}}));
+  ASSERT_TRUE(m->in.instance);
+  ASSERT_EQ(m->pr.tuning("band_bytes"), std::uint64_t(16) << 20);
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+  EXPECT_EQ(u.runs[0].band_rows, 248u);
+  EXPECT_EQ(u.runs[0].bands, 9u);
+  EXPECT_EQ(off_quantum(u, "t.nv12", 2), "");
+  EXPECT_EQ(rows_hold(u), "");
+}
+
+// The time rule's rows per dispatch are whole quanta, at least one: 1 us + 1 us a row within 6 us is 5 rows, so 4; and
+// a quantum above the bound (3 us against 2.5) is one over-bound chunk of 2 rows, counted per chunk emitted. (t.fill's
+// and t.encode's whole passes, 12 us at their placeholder, are over both bounds: one over-bound chunk each, in both.)
+TEST(RowQuantum, TheTimeRulesRowsPerDispatchAreWholeQuantaAndAQuantumAboveTheBoundIsOverBound) {
+  QuantumRuns w;
+  const auto within = make(w, chain(*w.snapshot(), {{"t.nv12", reach(0)}}), {{"band_bytes", 0}, {"dispatch_ns", 6'000}});
+  ASSERT_TRUE(within->in.instance);
+  const Unit& u = frame_unit(*within);
+  ASSERT_EQ(u.runs.size(), 1u) << within->instance().print();
+  EXPECT_EQ(u.runs[0].run, RunSite::kAlone);
+  EXPECT_EQ(u.runs[0].band_rows, 4u);
+  EXPECT_EQ(u.runs[0].bands, 16u);
+  EXPECT_EQ(off_quantum(u, "t.nv12", 2), "");
+  // A Work pass of t.nv12 over the bound at its finest chunk (PassCut::over), in the unit of `m`.
+  const auto nv12_over = [](const Made& m) {
+    std::size_t n = 0;
+    const Unit& x = frame_unit(m);
+    for (std::size_t p = 0; p < x.passes.size(); ++p)
+      if (x.passes[p].kind == PassSite::Kind::Work && x.labels.passes[p].rfind("t.nv12#", 0) == 0)
+        n += m.instance().works[x.passes[p].work].cuts[x.passes[p].tmpl].over;
+    return n;
+  };
+  EXPECT_EQ(nv12_over(*within), 0u);
+  const auto over = make(w, chain(*w.snapshot(), {{"t.nv12", reach(0)}}), {{"band_bytes", 0}, {"dispatch_ns", 2'500}});
+  ASSERT_TRUE(over->in.instance);
+  const Unit& v = frame_unit(*over);
+  ASSERT_EQ(v.runs.size(), 1u) << over->instance().print();
+  EXPECT_EQ(v.runs[0].band_rows, 2u);
+  EXPECT_EQ(v.runs[0].bands, 32u);
+  EXPECT_EQ(off_quantum(v, "t.nv12", 2), "");
+  EXPECT_EQ(nv12_over(*over), 32u) << over->instance().print();
+  EXPECT_EQ(over->instance().over_bound_chunks, within->instance().over_bound_chunks + 32) << over->instance().print();
+  bool named = false;
+  for (const std::string& r : over->instance().reports)
+    named |= r.find("over-bound chunk: kind 't.nv12'") != std::string::npos && r.find(": 2 rows a chunk") != std::string::npos;
+  EXPECT_TRUE(named) << over->instance().print();
+  EXPECT_EQ(rows_hold(v), "");
+}
+
+// Quantum-free plans keep their hashes: a quantum of 1 is printed nowhere, so a plan with none prints and hashes as it
+// did before the field (the plan probe checks that against the base's own outputs); one other than 1 is printed once
+// per fragment declaring it, and only there. A quantum of 0, or one other than 1 on an implementation that is not
+// regional, is refused when lowered, by name.
+TEST(RowQuantum, QuantumFreePlansKeepTheirHashes) {
+  QuantumRuns w;
+  const Graph plain = chain(*w.snapshot(), {{"t.rpic", reach(0)}, {"t.blur", radius(1)}, {"t.tint", tint(0.3f)}});
+  const Planned a = plan_of(plain, w.preset(), w.r);
+  ASSERT_TRUE(a.plan) << a.error;
+  EXPECT_EQ(a.plan->print().find("quantum"), std::string::npos) << a.plan->print();
+  const auto inst = make(w, chain(*w.snapshot(), {{"t.rpic", reach(0)}, {"t.blur", radius(1)}, {"t.tint", tint(0.3f)}}),
+                         {{"band_bytes", 4096}});
+  ASSERT_TRUE(inst->in.instance);
+  ASSERT_FALSE(frame_unit(*inst).runs.empty());
+  EXPECT_EQ(inst->instance().print().find("quantum"), std::string::npos) << inst->instance().print();
+  const Graph with = chain(*w.snapshot(), {{"t.rpic", reach(0)}, {"t.nv12", reach(0)}});
+  const Planned b = plan_of(with, w.preset(), w.r);
+  ASSERT_TRUE(b.plan) << b.error;
+  const std::string printed = b.plan->print();
+  std::size_t lines = 0;
+  for (std::size_t at = printed.find("row-quantum"); at != std::string::npos; at = printed.find("row-quantum", at + 1))
+    ++lines;
+  EXPECT_EQ(lines, 1u) << printed;
+  EXPECT_NE(printed.find("    row-quantum 2\n"), std::string::npos) << printed;
+  // Refused when lowered: a quantum of 0, and one of 2 on an implementation that is not regional.
+  for (const auto& [id, regional, q, what] :
+       {std::tuple{"t.q0", true, 0u, "declares a row quantum of 0 (Fragment::row_quantum)"},
+        std::tuple{"t.q2.whole", false, 2u, "declares a row quantum of 2 (Fragment::row_quantum), and its implementation is not regional"}}) {
+    QuantumRuns z;
+    z.r.add_kind(reaching(id));
+    Implementation i = impl(id, id, "", {"t.rgba16", "", {}}, [q](std::span<const NodeShape> s, const PlanContext& c) {
+      Fragment f = generic(s, c);
+      f.row_quantum = q;
+      return f;
+    });
+    i.exec.regional = regional;
+    add(z.r, std::move(i));
+    line(z.r, id, {id});
+    const Graph g = chain(*z.snapshot(), {{id, reach(0)}});
+    const Planned p = plan_of(g, z.preset(), z.r);
+    EXPECT_FALSE(p.plan) << id;
+    EXPECT_NE(p.error.find(what), std::string::npos) << p.error;
+    EXPECT_NE(p.error.find(id), std::string::npos) << p.error;
+  }
 }
 
 // ---- The memo and the keys ---------------------------------------------------------------------------------------

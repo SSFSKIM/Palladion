@@ -420,6 +420,14 @@ struct Fragment {
   /// product is private with one reader, neither it nor its reader is fused or a stage of a run of several, and its
   /// reader is not judged; one that is not is printed in the instance as declined, by name, never dropped silently.
   bool recyclable = false;
+  /// A regional fragment's row granularity (Executable::regional, L8): every rectangle its passes compute starts and ends
+  /// on a multiple of this many rows, as a 4:2:0 output's chroma rows pair its luma rows. The lowering honours it at the
+  /// band height (a multiple of the run's least common multiple of its stages' quanta), at the time rule's rows per
+  /// dispatch (a multiple of it, at least one; a quantum above dispatch_ns is one over-bound chunk), and at a lagged
+  /// stage's band start (its lag rounded up to it). A node whose height is not a multiple of it is refused at sizing,
+  /// by name. Printed in the plan only where it is not 1, so a plan without one keeps its hash; at least 1, and other
+  /// than 1 only where the implementation is regional (refused by name when lowered otherwise).
+  std::uint32_t row_quantum = 1;
   bool operator==(const Fragment&) const = default;
 };
 
