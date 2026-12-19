@@ -439,6 +439,18 @@ struct SizeContext {
   /// groups of an indirect dispatch's argument writer) sizes them from this, never from a tuning value of its own. It
   /// enters no key or plan by itself: it follows from the tuning the plan already holds. dispatch_limit counts groups.
   std::uint64_t dispatch_bound_ps = 0;
+  /// Per capacity, indexed as `learned`: nonzero where this frame's demands (a retry's carried demands, or those a fresh
+  /// instance was given, reseeded ones included) hold a value for it. Read through demanded().
+  std::span<const std::uint8_t> demands;
+  /// Whether capacity `capacity` has a demand this frame (fresh, carried or reseeded): true iff one exists; when it is
+  /// true, `learned` is this frame's demand; history is not consulted. False for history alone, for no value, and for an
+  /// index outside the fragment's capacities: a history value never reads true.
+  bool demanded(std::size_t capacity) const { return capacity < demands.size() && demands[capacity] != 0; }
+  /// This frame's demand for capacity `capacity` (fresh, carried or reseeded) itself; none where it has none (demanded()
+  /// false) or the index is outside the fragment's capacities.
+  std::optional<std::uint64_t> demand(std::size_t capacity) const {
+    return demanded(capacity) && capacity < learned.size() ? learned[capacity] : std::nullopt;
+  }
 };
 
 /// A work count (Sizes::counts): its total, and where the work per unit of the axis its passes are cut on is countable,
@@ -494,19 +506,25 @@ struct Overflow {
   std::uint32_t capacity = 0;  // the fragment's capacity
   std::uint64_t demand = 0;
 };
-/// A demand no size can meet (Overflow::demand): a judge reports it for a request it saw at a capacity its node held to
-/// zero, or one no capacity can hold. Growing cannot help, so a retry would repeat identical work: a work sized with it
-/// as a capacity's learned value is refused, by name (Refusal::Kind::Unsizable), after its own `sizes` (whose own error
-/// stands first), on every class and whatever its estimates.
+/// A demand no size can meet (Overflow::demand): a judge reports it for a request it saw at a capacity its node holds
+/// PERMANENTLY at zero (one no size can raise at this preset), or one no capacity can hold. A capacity at zero only for
+/// now (a deferred zero: a cold start, or history on a class over its target, which a real request raises on the
+/// retry) is not one: there the judge reports the request's actual demand, never this. Growing cannot help, so a retry
+/// would repeat identical work: a work sized with it as a capacity's learned value is refused, by name
+/// (Refusal::Kind::Unsizable), after its own `sizes` (whose own error stands first), on every class and whatever its
+/// estimates.
 inline constexpr std::uint64_t kUnmeetableDemand = ~std::uint64_t(0);
 /// A judge's answer, in fixed storage (a judge allocates nothing). Each capacity is reported once, at its largest
-/// demand; a fragment declares at most kMaxCapacitiesPerFragment (refused when it is lowered otherwise), so none is
-/// ever dropped.
+/// demand; a fragment declares at most kMaxCapacitiesPerFragment (refused when it is lowered otherwise), so a judge
+/// within its capacities never fills it. A distinct index past kMax distinct ones (only a judge reporting outside its
+/// capacities reaches that) is not dropped silently: the first is kept in `dropped`, and the verdict treats it as an
+/// index outside the fragment's capacities (Verdict::stray), terminal.
 struct Judgement {
   static constexpr std::size_t kMax = kMaxCapacitiesPerFragment;
   std::uint8_t count = 0;
   std::array<Overflow, kMax> overflows{};
-  bool fits() const { return count == 0; }
+  std::optional<std::uint32_t> dropped;  // the first capacity index past kMax distinct ones
+  bool fits() const { return count == 0 && !dropped; }
   void overflowed(std::uint32_t capacity, std::uint64_t demand) {
     for (std::uint8_t k = 0; k < count; ++k)
       if (overflows[k].capacity == capacity) {
@@ -514,6 +532,7 @@ struct Judgement {
         return;
       }
     if (count < kMax) overflows[count++] = {capacity, demand};
+    else if (!dropped) dropped = capacity;
   }
 };
 
