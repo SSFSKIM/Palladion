@@ -66,6 +66,8 @@ const char* name(Mutation m) {
     case Mutation::StopKillsCommitting: return "stop-kills-committing";
     case Mutation::CancelKillsCommitting: return "cancel-kills-committing";
     case Mutation::StopLeavesRefusedOpen: return "stop-leaves-refused-open";
+    case Mutation::StopRefusalUnstamped: return "stop-refusal-unstamped";
+    case Mutation::LostDeliveredOnStop: return "lost-delivered-on-stop";
   }
   return "?";
 }
@@ -2707,7 +2709,8 @@ void Core::onCommitted(const Event& e) {
   if (a->death == Death::None && a->cancelAsked) {
     cause(*a, Cause::Cancelled);
     kill(*a, Death::Cancelled);
-  } else if (a->death == Death::None && jit != jobs_.end() && jit->second.stopped) {
+  } else if (a->death == Death::None && jit != jobs_.end() && jit->second.stopped &&
+             config_.mutation != Mutation::StopRefusalUnstamped) {
     stopEnds(jit->second, *a);
   }
   if (a->death != Death::None || e.commit != CommitResult::Gate) {
@@ -2740,6 +2743,8 @@ void Core::onCommitted(const Event& e) {
 void Core::onDelivered(const Event& e) {
   for (auto& [k, pr] : posRecords_)
     if (pr.by == e.att && pr.end == End::Committed) {
+      if (config_.mutation == Mutation::LostDeliveredOnStop)
+        if (auto jit = jobs_.find(std::get<0>(k)); jit != jobs_.end() && jit->second.stopped) continue;
       pr.end = End::Delivered;
       pr.sinkDoneNs = e.ns;
     }

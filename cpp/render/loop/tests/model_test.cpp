@@ -480,10 +480,18 @@ TEST(Mutant, StopKillsCommitting) {
 TEST(Mutant, StopLeavesRefusedOpen) {
   expectRed(stopLandsOnCommit(), Mutation::StopLeavesRefusedOpen, "stopped");
 }
+TEST(Mutant, StopRefusalUnstamped) {
+  expectRed(stopLandsOnCommit(), Mutation::StopRefusalUnstamped, "stopped");
+}
+TEST(Mutant, LostDeliveredOnStop) {
+  expectRed(stopLandsOnCommit(), Mutation::LostDeliveredOnStop, "delivered");
+}
 
 // cancel-then-gate: an attempt's cancel pending while its commit is in flight, a later submission's error counted
 // before the check: the check answers Gate, and that answer's count read fails the job closed. The cancel came first, so
-// the attempt is recorded Cancelled, not Stopped (the cancel check).
+// the attempt is recorded Cancelled, not Stopped (the cancel check). And the other order: the incident stops the job
+// while the commit is in flight, then the cancel comes; the stop came first, so the attempt is recorded Stopped (the
+// stopped check, in the step that takes its refusal).
 WorldConfig cancelThenGate() {
   WorldConfig w = world("cancel-then-gate", 2);
   w.jobs.push_back(job(1, 2));
@@ -496,6 +504,7 @@ TEST(NamedCase, CancelThenGate) {
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
   EXPECT_GT(r.witness.cancelGateStops, 0u);  // a pending cancel met a Gate answer whose read stopped its job
+  EXPECT_GT(r.witness.stopThenCancel, 0u);   // a cancel came after its job's stop, its commit in flight
   EXPECT_GT(r.witness.failClosed, 0u);
 }
 
