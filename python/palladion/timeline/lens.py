@@ -433,17 +433,32 @@ def _can_prepare(item):
         item, "_requires_authored_family", False)
 
 
+def can_project_slots(item):
+    # A morph's drawing shell is already a presence operand. Do not
+    # exchange it for new pairs after presence is indexed.
+    from palladion.morph.morphing import Morphing
+
+    return _can_prepare(item) and not isinstance(item, Morphing)
+
+
 def prepare_items(items):
     """A group still prepares its introducers at hand-over. It must not
     silently use a prebuilt shape after its input is transformed."""
+    from palladion.morph.transform import ReplacementTransform
+
     from .animation import Animation
 
+    # A named member stays itself. Only an enclosing collection may
+    # instead address a slot changed by a replacement.
+    replaced = {id(it.mobject) for it in items if isinstance(it, ReplacementTransform)}
     sources = [h for it in items if (h := getattr(it, "_result_source", None)) is not None]
     touched = {id(m) for h in sources for m in _family(h)}
     for item in items:
         item.__dict__.pop("_deferred", None)
-        if touched and isinstance(item, Animation) and getattr(item, "_result_source", None) is None:
-            if any(id(m) in touched for h in _operands(item) for m in _family(h)):
+        if (touched or replaced) and isinstance(item, Animation) and getattr(item, "_result_source", None) is None:
+            slots = replaced and can_project_slots(item)
+            if any(id(m) in touched or (slots and h is not m and id(m) in replaced)
+                   for h in _operands(item) for m in _family(h)):
                 item._deferred = True
                 if _can_prepare(item):
                     item.__dict__.pop("_prepared", None)

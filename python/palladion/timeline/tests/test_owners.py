@@ -85,9 +85,25 @@ def _ev(text: str):
     return eval(compile(text, name, "eval"), frame.f_globals, frame.f_locals)  # noqa: S307
 
 
+def _fixed_family_wire(scene):
+    """Exercise the guard for a consumer with precomputed family data.
+
+    These historical cases check the owner table and its diagnostics, not
+    whether today's FadeOut can rebind. Use the same capability as a
+    prebuilt matching animation. Native replay against the actual occupants
+    is checked frame by frame in test_slot_actions.
+    """
+    from pytest import MonkeyPatch
+
+    with MonkeyPatch.context() as patch:
+        for item in scene._timeline_items():
+            patch.setitem(vars(item), "_requires_authored_family", True)
+        return scene.to_wire()
+
+
 def refused(s) -> O.OwnerRefused:
     with pytest.raises(O.OwnerRefused) as e:
-        s.to_wire()
+        _fixed_family_wire(s)
     return e.value
 
 
@@ -518,7 +534,7 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
             call = _by_hand(call, met[-1], handles)
             s, handles, _ = MAKERS[name](call)
             try:
-                s.to_wire()
+                _fixed_family_wire(s)
                 break
             except O.OwnerRefused as again:  # an owner the first did not name (`both`'s second)
                 assert again.kind == "ordered", str(again)
@@ -2686,7 +2702,7 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
         linecache.clearcache()  # the path is rewritten in turn: its lines as now written, not as first read
         ns = runpy.run_path(str(path))
         try:
-            ns["s"].to_wire()
+            _fixed_family_wire(ns["s"])
             return ns, met, None
         except O.OwnerRefused as e:
             err = e
@@ -3569,7 +3585,7 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
             try:
                 if Compiler(ns["s"]).owners.stopped is not None:
                     continue  # the model stops before the end (Manim raises, or what it does not port)
-                ns["s"].to_wire()
+                _fixed_family_wire(ns["s"])
                 met, other = [], None
             except O.OwnerRefused:
                 ns, met, other = _remedied(variant, vpath, f"{name}+FadeOut({group})")

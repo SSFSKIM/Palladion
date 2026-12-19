@@ -1,15 +1,10 @@
-"""What Manim's owners hold over the timeline, and the refusal of a later use of one that
-Manim's clean-up wrote into (C3 V3; owner V3).
+"""Which slots an action consumes and when the operands cannot be projected.
 
-After `ReplacementTransform(p, t)` Manim's clean-up (`Scene.replace`) writes `t` into the
-first slot where the scene's search finds `p`, so a group `g = VGroup(p, r)` on the scene
-holds `t` from then on: a later `FadeOut(g)` takes `t` off. Here a Python handle's
-members are what was authored, always: `g` still holds `p`. A scene that names such an
-owner after the replacement would draw a picture other than Manim's, so it is refused,
-with the facts (the owner, Manim's members of it at the item's start and the replacement
-that wrote each, and each node on the way or in that structure that has a drawing of
-its own). A refusal states facts alone: no condition, no rewrite, no promise of what
-builds or of what a later refusal says. The author writes the code.
+After ReplacementTransform(p, t), a listed VGroup(p, r) can be faded or
+moved as (t, r). The group authored in Python still holds p. Replayable
+actions use the occupants at their own start via the compile-local Lens.
+Ambiguous order, precomputed families, a change during removal and changes
+requiring a new physical hierarchy still need explicit operands.
 
 **The table** (`table`, once per compile, and only where an item can write into a list,
 `scenelist.may_replace`). The timeline as authored is played through the port of Manim's
@@ -33,10 +28,9 @@ of a `Parallel` that the tree does not order against an item is kept too
 **The refusal** (`refuse`) is asked once, at the start of the
 compile: an item whose subject, an argument or any handle it names (`Item._handles`, and
 what an animation group's own constructor names, `_operands`) reaches, through its
-authored family at any depth, an owner whose members Manim had changed by its start is
+authored family at any depth, an owner whose membership changed by its start without a valid projection is
 refused, and so is one whose clean-up takes off such an owner (its subjects, not what it
-only reads); a fade that also names the targets beside the owner (`FadeOut(g, t)`) is
-refused as any other use. An owner Manim did not write into is never refused, nor one
+only reads). An owner Manim did not write into is never refused, nor one
 whose members a later replacement put back as authored. Where Manim raises, the items the tree proves after
 the raise are not judged (no picture of Manim's exists past it); every other item is. A
 scene the model stops in, or may stop in (a play takes TransformMatchingShapes' internal
@@ -359,7 +353,7 @@ def table(compiler) -> Owners:
 # -- the refusal ---------------------------------------------------------------------------
 def refuse(compiler) -> None:
     """The refusal (the module's docstring), raising `OwnerRefused` at the first item, in
-    authored order, that uses an owner Manim wrote into."""
+    authored order, that cannot consume a changed owner."""
     owners: Owners = compiler.owners
     if owners.unfollowed:
         raise _unfollowed(owners.unfollowed[0])
@@ -383,13 +377,15 @@ def refuse(compiler) -> None:
             if not operands:
                 continue
 
-            def hits(h, kind=kind):
+            def hits(h, root, path, kind=kind):
                 if id(h) not in edited:
                     return False
                 if owners.unordered(item, h, kind) is not None:
                     return True
                 held = owners.held(item, h, kind)
-                return held is not None and held.changed
+                if held is None or not held.changed:
+                    return False
+                return not _projects(owners, item, root, path, held)
 
             hit = _reach(operands, hits)
             if hit is None:
@@ -402,6 +398,24 @@ def refuse(compiler) -> None:
             if kind == "cleanup" and not (before is not None and before.changed):
                 raise _in_play(item, root, role, path, held, before, owners.play_item)
             raise _later(item, root, role, path, held, held_of)
+
+
+def _projects(owners, item, root, path, held):
+    """Can this action consume the changed list through the planning lens?
+
+    Substitution in a collection changes neither the authored members nor
+    their placement. A drawn ancestor would need a new physical hierarchy.
+    A removal must see the same occupants throughout the action.
+    """
+    from .lens import can_project_slots
+
+    if not item.__dict__.get("_deferred") or not can_project_slots(item):
+        return False
+    if owners.held(item, held.owner) is not held or not held.edges:
+        return False
+    if any(e.index is None for e in held.edges):
+        return False
+    return all(h.node is None for h in _path(root, path))
 
 
 def _unfollowed(owner) -> OwnerRefused:
@@ -582,7 +596,7 @@ def _reach(named, hits):
         stack, seen = [(root, ())], set()
         while stack:
             h, path = stack.pop()
-            if hits(h):
+            if hits(h, root, path):
                 return root, role, path, h
             if id(h) in seen:
                 continue

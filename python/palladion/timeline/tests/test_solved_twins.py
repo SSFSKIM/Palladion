@@ -127,21 +127,24 @@ def test_the_solve_puts_the_anchored_use_at_the_replacements_start_and_the_scene
 @pytest.mark.parametrize("name, kind, starts", [
     ("a2_pair_the_replay_raises_in", "in_play", "The Indicate at {ind} names, as its subject, the VGroup made at "),
     ("use_pinned_to_the_replacements_start", "in_play", "The FadeOut at {out} names, as its subject, the VGroup made "),
-    ("unordered_after_a_write", "ordered", "The .animate at {use} names, as its argument, the VGroup made at "),
-    ("p1_1_replay_that_stops", "ordered", "The FadeOut at {E_fade} names, as its subject, the VGroup made at "),
 ])
 def test_the_solve_orders_the_use_and_the_owners_refusal_follows(needs_solver, name, kind, starts) -> None:
-    """The twins of test_a2_…, test_an_order_refusal_of_a_use_pinned_…, test_every_refusal_…
-    [unordered] and test_p1_1_a_replay_that_stops_…: the solve orders the pair, and the use
-    meets the owners' refusal that order gives (its next refusal). test_p1_1's matches the
-    pinned Manim (`p1_1_yx`: the fade in of `m` first, `E` is `[t, v]`, written into)."""
+    """The solve finds the occupants change during removal, not before it."""
     e, h = _refusal(name, O.OwnerRefused)
     assert e.kind == kind
     fill = {k: _at(v) for k, v in h.items() if hasattr(v, "site") and hasattr(v, "length")}
-    if name == "p1_1_replay_that_stops":
-        fill["E_fade"] = str(e).split("The FadeOut at ", 1)[1].split(" ", 1)[0]
-        assert TO.R3["p1_1_yx"] == ["t", "v"] and e.owner is h["E"]
     assert str(e).startswith(starts.format(**fill))
+
+
+def test_solved_argument_reads_the_first_replacement(monkeypatch, needs_solver):
+    comp, h = _solved(monkeypatch, "unordered_after_a_write")
+    held = comp.owners.held(h["use"], h["g"])
+    assert held.members == (h["t"], h["b"])
+
+
+def test_replayed_fade_no_longer_masks_an_overlapping_morph(needs_solver):
+    error, _ = _refusal("p1_1_replay_that_stops", NotImplementedError)
+    assert "TransformMatchingShapes" in str(error) and "FadeIn changes its source's opacity" in str(error)
 
 
 def test_the_solve_orders_the_raise_pair_and_the_morphs_opacity_refusal_follows(needs_solver) -> None:
