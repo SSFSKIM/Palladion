@@ -54,6 +54,11 @@ between approximations and creates temporal noise.
   W-3d's wave. Clip incident edges in homogeneous coordinates to
   handle casters crossing the receiver's height, and scatter signed
   updates into a temporary array instead of retaining profiles.
+- [Moving lamp on a line](PATH.md). A separate single-TU invocation,
+  not a run.sh job. Compiling the count changes once preserved all
+  393,216 tested seeks. Compare an unsorted scatter for known batches.
+  The [2D window](WINDOW.md), [parallel panel](PARALLAX.md) and
+  [pixel support](POSTINGS.md) alternatives are analytical only.
 
 **Transfer limits.** All tracks are prescribed primary samples. These
 tests do not solve camera coverage, shutter integration,

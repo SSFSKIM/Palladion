@@ -1,0 +1,15 @@
+# 3cf7f6000 path.cpp serial CPU, exit 0. Untimed; no timing or RSS claims.
+cold faces groups ambiguous clipped polygonVertices candidates projected segments bottom range samples tests inside sorted topologyB profileB nonempty peak anchorBox anchorTri pointBox pointTri
+discovery 1965376 2953328 98638 98430 1492436 171041 55773 55692 0 0 0 0 0 95951 11788032 654432 3816 38 0 0 55089770 6705470
+mateProbes 3041511 anchor signs/edges/visits/updates 197068 14778 1127 838
+inPath rays/multi 1671168 226708 miss rays/boxes/tris 78336 2561064 308739
+signed single/batch/start: samples bottom range tests inside
+1671168 138624 3564288 3564288 112929
+1671168 2166 55692 166824 112929
+26112 2166 55692 55692 1759
+path probes 55692 eventCopies 2543 events 2543 groups 2543 maxFan 3 sortCmp 829 constant 4179 records 8687 captureMult 34167
+layout flatB 163572 vectorB 292784 jointCountAuditB 277984 rankComparisons 151546 stratChecks 2543 deltaAdds 2507
+negative rootCountWrong 67005 rootRGBWrong 67005 staleMissCountWrong 2951 staleMissRGBWrong 2951
+missRGB left/right/off 1125 1194 632 stableCountsChangedRGB 20349
+inSupport 393216 live 393216 nonblack 393216 adjacentCountChanges 2461 shuffledRGBChanges 316991 packedChannels 1179648 missQueries 18432
+PASS all-hit counts, signed counts, joint path, weights, linear words, packed RGB and declines
