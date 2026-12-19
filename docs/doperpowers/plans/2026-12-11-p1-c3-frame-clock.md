@@ -1,5 +1,7 @@
 # C3 — `Scene(frame_clock="manim")`: Manim's frame clock for translations (AD5, AD13)
 
+> **Historical plan, superseded 2026-12-20.** Use the [native C3 contract](2026-12-05-p1-c3-authoring-math-charts.md#native-contract) for dispatch and acceptance. Keep measurements and regression fixtures; this plan no longer requires translation or CE execution.
+
 Execution plan for two heads of `V3` (the timeline half). Part 1's head also carries `V1`'s engine fixture and the contract `V5`'s emitter builds on.
 
 **How to read the citations.**

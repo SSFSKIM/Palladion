@@ -1,5 +1,7 @@
 # The play's lifecycle as one model
 
+> **Historical plan, superseded 2026-12-20.** Use the [native C3 contract](2026-12-05-p1-c3-authoring-math-charts.md#native-contract) for dispatch and acceptance. Keep measurements and regression fixtures; this plan no longer requires translation or CE execution.
+
 Design page for `AD18` of `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md`. Written by C3. Lanes: `V3` (the run and the lowering, `python/palladion/timeline/`), `V5` (what each class declares, and the schedule, `python/palladion/animation/`, `morph/`), `V1` (engine questions; the frame clock's part 1, whose refusals this page retires), `V10` (records and goldens). The Phase 1 coordinator opened it on 2026-12-12 with seven points this page answers by number (section 7).
 
 **Status.** Design, 2026-12-12, revised the same day after its one architectural read (verdict: needs attention, nine findings; section 12 says where each is answered). Nothing is built. **Taken in design by the Phase 1 coordinator on 2026-12-12, as the page stood at 79c1a2793, with two conditions on measurement (section 9).** Section 10 was ruled by the owner on 2026-12-12: choice A. No build starts before the solve route is on trunk. No build starts before `V3`'s solve head is on trunk (`docs/doperpowers/plans/2026-12-12-p1-c3-v3-solve-orders.md`), because the model takes every time from it.
