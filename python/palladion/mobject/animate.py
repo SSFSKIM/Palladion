@@ -1161,7 +1161,9 @@ class _View:
 
     def _boxes(self, which: str) -> list:
         carriers = self._carriers()
-        if not carriers and not self._vs.captured and self._real.node is None:
+        # Updater traces have their own reached-handle check, even for
+        # empty members. Only a direct live view lacks that provenance.
+        if not carriers and isinstance(self, _LiveView) and not self._vs.captured and self._real.node is None:
             # Without even one node there is no read for the timeline to
             # bind when a later Transform gives this collection geometry.
             raise NotImplementedError(
