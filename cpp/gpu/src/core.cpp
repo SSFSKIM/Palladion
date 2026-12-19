@@ -1620,6 +1620,11 @@ public:
     uint64_t roomWaitingCount_ = 0;
     uint64_t readbackHolds_ = 0;
     void setRoomWaiting(FrameImpl& f, bool on);
+    // A runnable wake of waiter `w`'s ticket ends its frame's waiting only when it is the wait the frame is in: its
+    // token and frame generation are the frame's wait record's (waitRec_), and no growth of the frame is registered
+    // (`waiting`, whose grant or refusal ends it). A stale ticket's wake (a refusal the frame has moved past, kept and
+    // registered late) says nothing about the wait it is in now.
+    void wokeFrame(const Waiter& w);
     // A placement's refusal `r` (a Wait) leaves its frame waiting; `deficit`: a frame-local one.
     void startWaiting(FrameImpl& f, const Refusal& r, bool deficit);
     // The stall's obstacle table (gpu.h, "Stalls"; the model's, beside kGateReads in tests/room_model.cpp): the
@@ -2593,6 +2598,16 @@ void DeviceImpl::setRoomWaiting(FrameImpl& f, bool on) {
     m_.changed();  // a pass judges the stall: a frame's waiting is what it reads
 }
 
+void DeviceImpl::wokeFrame(const Waiter& w) {
+    FrameImpl* f = w.frame ? ticketedFrame(w.frame) : nullptr;
+    if (!f || !f->roomWaiting_ || f->waiting) return;
+    const needplan::Token& a = w.token;
+    const needplan::Token& b = f->waitRec_.token;
+    const bool same = a.obstacle == b.obstacle && a.marks == b.marks && a.returnGen == b.returnGen &&
+                      a.credits == b.credits && a.cohort == b.cohort && a.frameGen == b.frameGen;
+    if (same && w.frameGen == f->waitRec_.frameGen) setRoomWaiting(*f, false);
+}
+
 void DeviceImpl::startWaiting(FrameImpl& f, const Refusal& r, bool deficit) {
     const RoomTicket& t = r.ticket();
     f.waitRec_ = {TA::token(t), static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t))), TA::bytes(t),
@@ -2869,7 +2884,7 @@ bool DeviceImpl::registerTicket(const RoomTicket& t, std::function<void()> fn) {
     // Judged now, against the state now: an event between the refusal and this call is not missed (late registration).
     if (wakes(w)) {
         if (w.budget->root() == frame_.get()) noteCall(frame_.get());
-        if (FrameImpl* f = w.frame ? ticketedFrame(w.frame) : nullptr) setRoomWaiting(*f, false);  // a runnable wake
+        wokeFrame(w);  // a runnable wake
         m_.defer(std::move(w.fn));
         return true;
     }
@@ -2900,7 +2915,7 @@ void DeviceImpl::decide() {
         }
         if (w.token.obstacle == needplan::Obstacle::Gate) --gateWaiters_;
         if (w.budget->root() == frame_.get()) noteCall(frame_.get());
-        if (FrameImpl* f = w.frame ? ticketedFrame(w.frame) : nullptr) setRoomWaiting(*f, false);  // a runnable wake
+        wokeFrame(w);  // a runnable wake
         d.push_back(std::move(w.fn));
         waiters_[i] = std::move(waiters_.back());
         waiters_.pop_back();

@@ -6935,6 +6935,51 @@ TEST(Room, TheGrowthCircleRefusesTheYoungestRegisteredGrowthOnceAndItsEndServesT
     A.frame->release();
 }
 
+// A stale ticket's wake ends no waiting (the medium read of c33a3227d, finding 2): under a 2 MiB child A holds 1 MiB and
+// B starts empty. B's 1 MiB stream region answers a frame-local deficit (a Frame ticket, kept); B grows 1 MiB, granted
+// (its generation moves), then registers a further 512 KiB grow, which waits. B's old Frame ticket, registered now,
+// wakes at once (its generation moved), but B waits on its growth, not on that refusal: it stays waiting. A's 512 KiB
+// grow then closes the circle, and exactly one of the two growths is refused. Had the stale wake cleared B's waiting,
+// the judgement's fast path would see one waiting frame and refuse neither: both growths waiting for ever.
+TEST(Room, AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget* c = f.d().frameBudget().child("c", 2 * MiB);
+    ASSERT_TRUE(c);
+    Reservation one;
+    one.scratch = 1 * MiB;
+    Admission A = f.d().admit(*c, one), B = f.d().admit(*c, Reservation{});
+    ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+    const Frame::StreamAnswer b = B.frame->stream(1, 1 * MiB);  // more than B's reservation: a frame-local deficit
+    ASSERT_TRUE(b.refused.waits());
+    ASSERT_EQ(b.refused.obstacle(), RoomObstacle::Frame);
+    ASSERT_EQ(B.frame->grow(1, 1 * MiB, nullptr), Grow::Granted);
+    std::atomic<int> aDone{0}, aGranted{0}, bDone{0}, bGranted{0};
+    ASSERT_EQ(B.frame->grow(2, 512 * KiB,
+                            [&](bool g, const std::string&) {
+                                ++bDone;
+                                bGranted += g;
+                            }),
+              Grow::Waiting);
+    int stale = 0;
+    ASSERT_TRUE(c->whenRoom(b.refused.ticket(), [&] { ++stale; }));
+    EXPECT_EQ(stale, 1) << "the stale Frame ticket was not called at once (its frame's generation moved)";
+    ASSERT_EQ(A.frame->grow(1, 512 * KiB,
+                            [&](bool g, const std::string&) {
+                                ++aDone;
+                                aGranted += g;
+                            }),
+              Grow::Waiting);
+    EXPECT_EQ(aDone.load() + bDone.load(), 1)
+        << "the growth circle was not refused: the stale wake cleared B's waiting while its growth waited";
+    EXPECT_EQ(aGranted.load() + bGranted.load(), 0);
+    if (aDone.load()) A.frame->release();
+    if (bDone.load()) B.frame->release();
+    if (!aDone.load()) A.frame->release();
+    if (!bDone.load()) B.frame->release();
+}
+
 // The fast path: a single waiting frame is never reported, however often it retries (a Wait each time), beside a
 // frame that holds the rest of the child's credit and does not wait.
 TEST(Room, ASingleWaitingFrameIsNeverAStall) {
