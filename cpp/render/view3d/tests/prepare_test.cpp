@@ -207,6 +207,68 @@ TEST(View3dPrepare, EmptyOutlinesKeepTheirSlotsAndMapsRetainSubpixelPrecision) {
   }
 }
 
+// The analytic filter sees the whole pixel, not four point samples of the
+// outline. The proxy must launch it at every lane of this positive pixel.
+// Check the prepared vertex inputs, not a second implementation of padding.
+TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
+  auto s = preset();
+  s.output_width = s.output_height = 64;
+  auto v = ortho();
+  v.frame_size = {64, 64};
+  v.steps[0].ortho_height = 64;
+  v.background = {};
+  // World (1/2,-1/2) is pixel (32,32)'s centre. Five encodings of
+  // the same 11/32 pixel white square. All vertices are dyadic.
+  constexpr float r = 11.f / 64;
+  constexpr scene::Vec2 corners[] = {{-1,-1}, {1,-1}, {1,1}, {-1,1}};
+  constexpr scene::Vec2 samples[] = {{.375f,.125f}, {.875f,.375f}, {.125f,.625f}, {.625f,.875f}};
+  struct Basis { float a, b, c, d; };
+  for (Basis m : {Basis{1,0,0,1}, {2,0,0,1}, {1,0,0,2}, {1,1,-1,1}, {1,0,32,1}}) {
+    SCOPED_TRACE(::testing::Message() << "basis " << m.a << " " << m.b << " " << m.c << " " << m.d);
+    const float k = r / (m.a * m.d - m.b * m.c);
+    scene::Draw2 ink;
+    ink.transform = {m.d * k, -m.b * k, -m.c * k, m.a * k, .5f, -.5f};
+    ink.color = {1, 1, 1, 1};
+    ink.opacity = 1;
+    std::vector<scene::Vec2> path;
+    for (auto [x, y] : corners)
+      path.push_back({m.a * x + m.c * y, m.b * x + m.d * y});
+    ink.geometry = scene::GeometryRef::generated(scene::make_path32({0,1,1,1,4}, path));
+    scene::DescriptionBuilder builder;
+    builder.view(v);
+    builder.card({identity}, RadiometricDomain::DisplayReferred, {ink}, 42);
+    builder.overlay_step({});
+    const auto desc = builder.finish();
+    ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
+    const auto p = prepare_view(*desc, s, {});
+    ASSERT_EQ(p.glyphs.size(), 1u);
+    ASSERT_EQ(p.entities, std::vector<uint32_t>{42});
+    const auto& g = p.glyphs.front();
+    const auto& clip = p.records.at(g.meta[0]).mvp;
+    ASSERT_EQ(clip[0], 1.f/32);
+    ASSERT_EQ(clip[5], 1.f/32);
+    ASSERT_EQ(clip[15], 1.f);
+    ASSERT_GT(clip[14], 0.f);
+    ASSERT_LT(clip[14], 1.f);
+    const auto& [a, b, c, d] = g.xf;
+    for (size_t i = 0; i < path.size(); ++i) {
+      const auto [x, y] = path[i];
+      ASSERT_EQ(a*x + c*y + g.xfe[0], .5f + r * corners[i][0]);
+      ASSERT_EQ(b*x + d*y + g.xfe[1], -.5f + r * corners[i][1]);
+    }
+    // Invert the prepared plane transform at each raster sample. Y is up
+    // in world space. No sample lies on the proxy's outer boundary here.
+    uint32_t mask = 0;
+    for (uint32_t j = 0; j < 4; ++j) {
+      const double x = samples[j][0] - g.xfe[0], y = -samples[j][1] - g.xfe[1];
+      const double u = (d*x - c*y) / (a*d - b*c);
+      const double w = (a*y - b*x) / (a*d - b*c);
+      if (g.box[0] < u && u < g.box[2] && g.box[1] < w && w < g.box[3]) mask |= 1u << j;
+    }
+    EXPECT_EQ(mask, 15u) << "positive area 121/1024, opening lane " << (mask & 1u);
+  }
+}
+
 TEST(View3dPrepare, RefusesUnsupportedGeometryAndMissingCardResources) {
   scene::DescriptionBuilder b;
   b.view(ortho());
