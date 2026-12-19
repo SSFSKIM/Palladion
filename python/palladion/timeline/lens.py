@@ -53,7 +53,7 @@ class Stands:
 class _Version:
     play: object
     view: Mobject
-    children: tuple
+    displayed: tuple[Mobject, ...]
     edits: int
     result: ResultRecord | None
     drawings: tuple[ResultRecord, ...]
@@ -168,9 +168,10 @@ class Lens:
             # Live boxes see every aligned pair of this branch. Later
             # actions see only the family left at the final progress.
             parts = [build(k, copied) for k in branch.kids]
-            children = tuple(child for child, _ in parts if child is not None)
+            displayed = tuple(role for role, _, _ in parts)
+            children = tuple(child for _, child, _ in parts if child is not None)
             drawings = records[first:count]
-            realigned = copied or any(changed for _, changed in parts) or (
+            realigned = copied or any(changed for _, _, changed in parts) or (
                 record is not None and record.faded_target)
             if record is None:
                 view = _group(old, children)
@@ -181,14 +182,14 @@ class Lens:
             origins[id(view)] = (view, origin)
             held = self.compiler.owners.held(transform, origin)
             edits = len(held.edges) if held is not None else 0
-            versions[id(origin)] = _Version(transform, view, children, edits, record, drawings, realigned)
+            versions[id(origin)] = _Version(transform, view, displayed, edits, record, drawings, realigned)
             if not copied:
                 before = members_now(old)
                 if len(children) != len(before):
                     strict.extend(self._origin(k) for k in before)
             if drawings and not children and (record is None or not record.contributes(record.final_progress)):
-                return None, realigned
-            return view, realigned
+                return origin, None, realigned
+            return origin, view, realigned
 
         build(tree)
         if count != len(records):
@@ -333,27 +334,29 @@ class Lens:
                 vars(item).update((k, views[id(v)]) for k, v in operands.items())
             item._prepare()
 
-    def _box_versions(self, read):
-        # While the collection's original carriers still cover it, keep
-        # following them independently (one may transform again alone).
-        # From the first alignment copy onward the whole projection owns
-        # the membership, including in later one-to-one transforms.
-        yield from self._versions.get(id(read.carrier), ())
-        if read.carrier is not read.role:
-            whole = False
-            for version in self._versions.get(id(read.role), ()):
-                whole = whole or version.realigned
-                if whole:
-                    yield version
+    def _box_versions(self, role):
+        """Every drawing reachable through this list, never through a
+        different parent of a shared member. Include copies and later
+        versions of members introduced by an earlier alignment."""
+        stack, seen = list(_family(role)), set()
+        while stack:
+            h = stack.pop()
+            if id(h) in seen:
+                continue
+            seen.add(id(h))
+            for version in self._versions.get(id(h), ()):
+                yield version
+                stack.extend(version.displayed)
 
     def box_drawings(self, read):
         """Potential sources for a live box before the framed reads are lowered."""
         from palladion.mobject.animate import RoleBox
 
         yield read.node
-        if isinstance(read, RoleBox):
-            for version in self._box_versions(read):
-                yield from (r.node for r in version.drawings)
+        if self._versions and isinstance(read, RoleBox):
+            for version in self._box_versions(read.role):
+                if version.result is not None:
+                    yield version.result.node
 
     def bind_live_boxes(self):
         """Lower live roles after camera framing, inside the compile transaction.
@@ -377,40 +380,88 @@ class Lens:
         core = self.compiler.core
         starts = {}
 
-        @cache
-        def projection(version, which, component, frame):
-            # All carrier reads of one collection share this reduction.
+        def started(version):
             play = version.play
-            if not version.drawings:
-                raise NotImplementedError(f"TRANSFORM_LIVE: {_site(play)} has no displayed box")
-            first = version.drawings[0].node
             if id(play) not in starts:
                 flag = Tracker(type_name="TransformStart")
                 flag.site = play.site
                 flag.value = (0., 0.)
-                flag.tween("value", start=(1., 0.), to=(1., 0.), during=first.during, site=play.site)
+                flag.tween("value", start=(1., 0.), to=(1., 0.), during=version.drawings[0].node.during,
+                           site=play.site)
                 starts[id(play)] = flag
+            return starts[id(play)].read("value") > 0
+
+        @cache
+        def authored_carriers(role):
+            if not any(self._box_versions(role)):
+                return None  # no substitutions: keep the original reads
+            return {id(h) for h in role._carriers()}
+
+        @cache
+        def projection(role, which, component, frame):
+            # All carrier reads in this reduction share one projection.
+            # A role chooses its membership at its own cuts. Each member
+            # independently chooses its drawing, including after a cut
+            # that introduced alignment copies in a different branch.
+            carriers = authored_carriers(role)
+            if carriers is None:
+                return None
             combine = X.minimum if component < 3 else X.maximum
-            # Alignment always keeps the first member. A padded pair
-            # contributes nothing at its faded end, even under lag.
-            anchor = current = first.read_box(which, component, frame=frame)
-            for pair in version.drawings[1:]:
-                edge = pair.node.read_box(which, component, frame=frame)
-                if pair.faded_source or pair.faded_target:
-                    edge = X.where(pair.contributes(pair.node.read("morph_progress")), edge, anchor)
-                current = combine(current, edge)
-            return starts[id(play)].read("value") > 0, current
+
+            def edge(node):
+                return node.read_box(which, component, frame=frame)
+
+            def union(a, b):
+                # A complete branch can be padding. Carry its presence to
+                # the parent rather than substituting an arbitrary point.
+                x, present = a
+                y, other = b
+                if present is False:
+                    return b
+                if other is False:
+                    return a
+                value = combine(x, y)
+                if present is not True:
+                    value = X.where(present, value, y)
+                if other is not True:
+                    value = X.where(other, value, x)
+                return value, True if present is True or other is True else X.logical_or(present, other)
+
+            @cache
+            def branch(h, authored):
+                current = (0., False)
+                if authored:
+                    if id(h) in carriers:
+                        current = edge(h.node), True
+                    for child in h._geometry_children():
+                        current = union(current, branch(child, True))
+                for index, version in enumerate(self._versions.get(id(h), ())):
+                    if not version.drawings:
+                        continue
+                    drawn = (0., False)
+                    pair = version.result
+                    if pair is not None:
+                        drawn = edge(pair.node), pair.contributes(pair.node.read("morph_progress"))
+                    for child in version.displayed:
+                        drawn = union(drawn, branch(child, False))
+                    if not authored and index == 0:
+                        # The parent gates its child's first version, but
+                        # not later ones (even if the first was empty).
+                        current = drawn
+                    else:
+                        start = started(version)
+                        active = current[1] if current[1] is drawn[1] else X.where(start, drawn[1], current[1])
+                        current = X.where(start, drawn[0], current[0]), active
+                return current
+
+            value, present = branch(role, True)
+            return value if present is True else X.where(present, value, 0.)
 
         def leaf(e):
             if e.op != X.Op.Read or not isinstance(e.owner, RoleBox):
                 return None
             r = e.owner
-            which = r.channel.removesuffix("_box")
-            result = e
-            for version in self._box_versions(r):
-                started, current = projection(version, which, r.component, r.frame)
-                result = X.where(started, current, result)
-            return result
+            return projection(r.role, r.channel.removesuffix("_box"), r.component, r.frame)
 
         _replace_reads(core.root, leaf)
         if starts:

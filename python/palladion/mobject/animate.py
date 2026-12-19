@@ -763,10 +763,9 @@ class RoleBox(ReadTarget):
     """
 
     role: object = None
-    carrier: object = None
 
     def _key(self):
-        return (*super()._key(), id(self.role), id(self.carrier))
+        return (*super()._key(), id(self.role))
 
 
 class _Views:
@@ -1088,7 +1087,7 @@ class _View:
             value = node.read_box(which, d, captured=c)
             if not c and is_expr(value) and value.op == X.Op.Read:
                 value = X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False,
-                                       role=self._real if role is None else role, carrier=self._real))
+                                       role=self._real if role is None else role))
             return Lin.of(value)
 
         lo = [edge(d) for d in range(3)]
@@ -1161,7 +1160,14 @@ class _View:
         return lo, hi
 
     def _boxes(self, which: str) -> list:
-        return [c._box(which, role=self._real) for c in self._carriers()]
+        carriers = self._carriers()
+        if not carriers and not self._vs.captured and self._real.node is None:
+            # Without even one node there is no read for the timeline to
+            # bind when a later Transform gives this collection geometry.
+            raise NotImplementedError(
+                "TRANSFORM_LIVE: an empty collection has no live box to follow. "
+                "Start it with a VectorizedPoint, or use get_center() without .live for the origin.")
+        return [c._box(which, role=self._real) for c in carriers]
 
     def _scene_groups(self, anchors: bool) -> list:
         """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's
