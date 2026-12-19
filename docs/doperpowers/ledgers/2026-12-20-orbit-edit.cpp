@@ -16,6 +16,8 @@ U firstGrid;
 bool opening;
 I cursor, baseLinks, revisedLinks, rawPatch, reopened, lost, late, changedEnds, changedPicks;
 I worstPatch = 0, byPose = 0;
+I outside = 0, badEnds = 0, badPicks = 0, badMasks = 0;
+I localCandidates = 0, candidateLanes = 0, acceptedLanes = 0;
 bool inside(int x, int y, int pad) {
     return x >= X0-pad && x < X1+pad && y >= Y0-pad && y < Y1+pad;
 }
@@ -42,16 +44,52 @@ struct Seed {
     array<End,4> end;
     U pick;
 };
-vector<Seed> old(A);
+// The full seed is an exterior oracle, not storage proposed for delivery.
+vector<Seed> old(W*H);
+
+// Independent lane-first reference on the original ranges surviving
+// the query. Compare before sorting: an omitted same-key loser counts.
+void comparePatch(const Pixel& p, const array<End,4>& end, U pick, const vector<U>& masks) {
+    for (int s=0; s<4; ++s) {
+        End o{};
+        for (const auto& n:p.list) if (retained(n) && n.id<=5 && (n.mask>>s & 1u)) {
+            float z=n.at(s);
+            if (z>=o.z) o={z,n.id,face(n)};
+        }
+        assert(o==end[s]);
+        U front=o.draw;
+        float depth=o.z;
+        auto next=p.list.begin();
+        for (const auto& n:p.list) if (retained(n) && n.id>5 && (n.mask>>s & 1u)) {
+            while (next!=p.list.end() && (next->id<=5 || !(next->mask>>s & 1u))) ++next;
+            assert(next!=p.list.end() && face(*next)==face(n));
+            bool admitted=(masks[next-p.list.begin()]>>s & 1u)!=0;
+            ++next;
+            ++candidateLanes;
+            float z=n.at(s);
+            bool live=!o.draw || z>o.z || (z==o.z && n.id>o.draw);
+            assert(live==admitted);
+            if (!live) continue;
+            ++acceptedLanes;
+            if (z>depth || (z==depth && n.id>front)) { depth=z; front=n.id; }
+        }
+        while (next!=p.list.end() && (next->id<=5 || !(next->mask>>s & 1u))) ++next;
+        assert(next==p.list.end());
+        if (!s) assert(front==pick);
+    }
+}
 
 void consume(const vector<Pixel>& stripe) {
     const bool edit = editZ != 0;
+    vector<U> masks;
     for (const auto& p : stripe) {
         const int x = cursor % W, y = cursor / W;
         ++cursor;
         const bool local = inside(x,y,0), guard = inside(x,y,4);
-        Seed* seed = local ? &old[(y-Y0)*(X1-X0)+x-X0] : nullptr;
-        if (seed && !edit) seed->raw.clear();
+        Seed* seed = &old[cursor-1];
+        if (!edit) seed->raw.clear();
+        // Negative control: leave the left half of the true patch stale.
+        const bool wrong = local && x < (X0+X1)/2;
         array<End,4> back{};
         for (const auto& n : p.list) {
             // Check raw candidates, not merely winners, in BOTH versions.
@@ -69,6 +107,7 @@ void consume(const vector<Pixel>& stripe) {
         U pick = back[0].draw;
         size_t i = 0;
         unsigned admitted = 0;
+        if (edit && local) masks.resize(p.list.size());
         for (const auto& n : p.list) {
             if (n.id <= 5) continue;
             U mask = n.mask;
@@ -82,16 +121,17 @@ void consume(const vector<Pixel>& stripe) {
                 }
             }
             admitted += mask != 0;
-            if (!seed) continue;
+            if (edit && local) masks[&n-p.list.data()]=mask;
             // Compare the four admission bits of this unchanged raw hit.
             U which = (face(n)<<4) | n.mask;
             if (!edit) {
                 seed->raw.push_back({which,mask});
-                ++rawPatch;
-                ++byPose;
+                if (local) { ++rawPatch; ++byPose; }
             } else {
                 assert(i < seed->raw.size() && seed->raw[i].which == which);
                 U was = seed->raw[i++].accepted;
+                if (!local) assert(was==mask);
+                if (wrong) badMasks += was!=mask;
                 reopened += popcount(mask & ~was);
                 lost += popcount(was & ~mask);
                 late += !was && mask;
@@ -99,14 +139,26 @@ void consume(const vector<Pixel>& stripe) {
         }
         assert(admitted <= 4096);
         (edit ? revisedLinks : baseLinks) += admitted;
-        if (!seed) continue;
         if (!edit) {
             seed->end = back;
             seed->pick = pick;
         } else {
             assert(i == seed->raw.size());
-            for (int s = 0; s < 4; ++s) changedEnds += seed->end[s] != back[s];
-            if (opening) changedPicks += seed->pick != pick;
+            if (!local) {
+                assert(seed->end==back && seed->pick==pick);
+                ++outside;
+            } else {
+                comparePatch(p,back,pick,masks);
+                localCandidates += admitted;
+            }
+            for (int s = 0; s < 4; ++s) {
+                changedEnds += seed->end[s] != back[s];
+                badEnds += wrong && seed->end[s] != back[s];
+            }
+            if (opening) {
+                changedPicks += seed->pick != pick;
+                badPicks += wrong && seed->pick != pick;
+            }
         }
     }
 }
@@ -143,6 +195,11 @@ int main() {
          << " reopenedLanes " << reopened << " lostLanes " << lost
          << " newLinks " << late << " changedEnds " << changedEnds
          << " openingDrawChanges " << changedPicks << endl;
+    cout << "outsideChecked " << outside << " patchCandidates " << candidateLanes
+         << " patchAccepted " << acceptedLanes << " patchLinks " << localCandidates
+         << " wrongExteriorEnds " << badEnds << " wrongMasks " << badMasks
+         << " wrongOpening " << badPicks << endl;
     assert(baseLinks == 30022994 && changedEnds > 0 && rawPatch > 0);
+    assert(outside==8*(W*H-A) && badEnds>0);
     cout << "OK" << endl;
 }
