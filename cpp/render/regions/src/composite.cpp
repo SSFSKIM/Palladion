@@ -211,7 +211,7 @@ void record(RecordContext& c) {
 
 CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s,
                                const Footprint& bounds, bool restrict,
-                               std::optional<std::span<const Rect>> overlay_changes)
+                               OverlaySource)
     : width_(s.output_width), height_(s.output_height), steps_(s.shutter_steps), view_(0) {
   if (!width_ || !height_ || !steps_ || s.samples_3d != 4 || Address(width_) * height_ > UINT32_MAX)
     throw std::invalid_argument("motion composite requires a nonempty 4x raster and exposure");
@@ -232,6 +232,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   // With a held screen overlay every pixel has exactly one run, even with
   // camera motion. This changes storage, not the number or order of adds.
   single_run_ = restrict && steps_ > 1 && d.overlay.size() <= 1;
+  const std::optional<std::span<const Rect>> overlay_changes;
   if (!restrict || steps_ < 3 || (!single_run_ && !overlay_changes)) return;
 
   // Outside the union both inputs hold, so the last pass can reproduce

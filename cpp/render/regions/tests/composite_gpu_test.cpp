@@ -39,11 +39,11 @@ static_assert(sizeof(ViewPush) == 64 && sizeof(OverlayPush) == 32 && sizeof(Capt
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink,
-         std::optional<std::span<const Rect>> ink)
+         OverlaySource source)
       : CompositeFrame(d, s, [&](size_t i, U k) {
           const U x = U(d.scene3->draws[i].model[k][12]);
           return shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19};
-        }, local, ink), desc(d) {}
+        }, local, source), desc(d) {}
 };
 
 enum Producer { View, Overlay, Capture };
@@ -119,7 +119,7 @@ struct Runner {
   std::shared_ptr<const Pipelines> pipelines;
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
-           U rows = 0, std::optional<std::span<const Rect>> ink = std::nullopt) {
+           U rows = 0, OverlaySource source = OverlaySource::Unknown, bool expect_sparse_ink = false) {
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
     auto band = std::make_unique<schema::TuningEntryT>();
@@ -131,8 +131,8 @@ struct Runner {
     s.output_width = width;
     s.output_height = height;
     s.view_transform = std::move(view);
-    Inputs data(d, s, local, shrink, ink);
-    EXPECT_EQ(data.local(), local && steps >= 3 && (d.overlay.size() <= 1 || ink.has_value()));
+    Inputs data(d, s, local, shrink, source);
+    EXPECT_EQ(data.local(), local && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
     ASSERT_TRUE(preset) << why;
@@ -198,7 +198,7 @@ struct Runner {
   }
 };
 
-std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id, bool flash = false) {
+std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id, bool flash = false, bool omit_corner = false) {
   scene::DescriptionBuilder builder;
   scene::View v;
   v.frame_size = {width, height};
@@ -222,7 +222,21 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
     if (flash) draw.opacity = k == 3 ? .5f : .25f;
     draw.color = {0, 0, 1, 1};
     draw.transform = {1, 0, 0, 1, 0, 0};
-    builder.overlay_step({draw});
+    if (!flash) {
+      builder.overlay_step({draw});
+      continue;
+    }
+    // The fixture shader uses opacity as its switch. These two screen
+    // footprints bound the resulting changes, not the constant blue column.
+    draw.geometry = scene::GeometryRef::generated(scene::make_path32(
+        {0,1,1,1,4}, {{0,0}, {1,0}, {1,-1}, {0,-1}}));
+    draw.transform[4] = 3 - width * .5f;
+    draw.transform[5] = height * .5f - 9;
+    auto corner = draw;
+    corner.transform[4] += 61;
+    corner.transform[5] -= 23;
+    if (omit_corner) builder.overlay_step({draw});
+    else builder.overlay_step({draw, corner});
   }
   return builder.finish();
 }
@@ -256,7 +270,6 @@ TEST(RegionsGpu, LocalInkOverStaticAndMovingViews) {
   ASSERT_NO_FATAL_FAILURE(setup(runner));
   // Only step 3 changes: an edge inside the moving region and a disjoint,
   // doubly ragged corner. Opening and closing records are identical.
-  const Rect ink[] = {{3, 9, 4, 10}, {64, 32, 65, 33}};
   for (bool moving : {false, true}) {
     const auto scene = scene_for(8, moving, true, 42, true);
     Output oracle;
@@ -269,13 +282,15 @@ TEST(RegionsGpu, LocalInkOverStaticAndMovingViews) {
       SCOPED_TRACE(::testing::Message() << "moving=" << moving << " rows=" << rows);
       Output result;
       ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", true, false, true, result, rows,
-                                         std::span<const Rect>(ink)));
+                                         OverlaySource::Tier0, true));
       EXPECT_EQ(oracle.ids, result.ids);
       EXPECT_EQ(std::memcmp(oracle.picture.data(), result.picture.data(), width * height * 16), 0);
     }
     Output wrong;
-    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", true, false, true, wrong, 0,
-                                       std::span<const Rect>(ink, 1)));
+    // Deliberately lie about the shader's support: a flash at just the edge.
+    const auto incomplete = scene_for(8, moving, true, 42, true, true);
+    ASSERT_NO_FATAL_FAILURE(runner.run(*incomplete, 8, "AgX", true, false, true, wrong, 0,
+                                       OverlaySource::Tier0, true));
     EXPECT_NE(oracle.picture.back(), wrong.picture.back());
   }
   EXPECT_TRUE(tk::noErrors(*d));

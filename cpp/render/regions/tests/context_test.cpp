@@ -59,6 +59,16 @@ TEST(FrameContext, EachFramePinsItsOwnInputsThroughTheLastReaderWithoutAViewProd
   EXPECT_TRUE(package.expired());
 }
 
+scene::Draw2 bar(float top, float bottom) {
+  scene::Draw2 draw;
+  draw.transform = {1, 0, 0, 1, 0, 0};
+  draw.color = {1, 1, 1, 1};
+  draw.opacity = 1;
+  draw.geometry = scene::GeometryRef::generated(scene::make_path32(
+      {0, 1, 1, 1, 4}, {{0, top}, {1, top}, {1, bottom}, {0, bottom}}));
+  return draw;
+}
+
 TEST(FrameContext, LocalInkOnlyKeepsGeneralHistoryWhereEitherInputCanChange) {
   auto s = settings();
   s.output_width = 3840;
@@ -68,38 +78,34 @@ TEST(FrameContext, LocalInkOnlyKeepsGeneralHistoryWhereEitherInputCanChange) {
   auto shot = [](bool moving, bool orbit) {
     scene::DescriptionBuilder b;
     scene::View v;
-    v.frame_size = {3840, 2160};
+    v.frame_size = {1920, 1080};
     for (U k = 0; k < (orbit ? 8u : 1u); ++k) {
       scene::Mat4 pose{1,0,0,0, 0,1,0,0, 0,0,1,0, float(k),0,0,1};
-      v.steps.push_back({pose});
+      v.steps.push_back({pose, schema::Projection::Perspective, 1, 0, .1f, 100.f});
     }
     b.view(v);
     scene::Draw3 mesh;
     for (U k = 0; k < (moving ? 8u : 1u); ++k)
       mesh.model.push_back({1,0,0,0, 0,1,0,0, 0,0,1,0, float(k),0,0,1});
     b.draw3(mesh);
+    auto unchanged = bar(0, -30);
+    unchanged.stroke.emplace().width = 1;
     for (U k = 0; k < 8; ++k) {
-      scene::Draw2 bar;
-      bar.transform = {1, 0, 0, 1, float(k), 0};
-      b.overlay_step({bar});
+      auto ink = bar(-500, -508);
+      ink.transform[4] = float(k);
+      b.overlay_step({unchanged, ink, unchanged});
     }
     return b.finish();
   };
   const auto d = shot(false, false);
-  // Conservative W-3d progress-bar rows, here over a held backdrop.
-  const Rect ink[] = {{0, 2080, 3840, 2104}};
-  const auto damage = std::span<const Rect>(ink);
+  // The final horizontal edge at y=2096 can change the next strip's classification.
+  constexpr auto src = OverlaySource::Tier0;
   const auto full = 3840ull * 2160 * 64;
   EXPECT_EQ(FrameContext(d, s, {}, {}, {}, true).run_bytes(), full);
-  EXPECT_EQ(FrameContext(d, s, {}, {}, {}, false, damage).run_bytes(), full);
-  const FrameContext local(d, s, {}, {}, {}, true, damage);
+  EXPECT_EQ(FrameContext(d, s, {}, {}, {}, false, src).run_bytes(), full);
+  const FrameContext local(d, s, {}, {}, {}, true, src);
   EXPECT_FALSE(local.single_run());
   EXPECT_EQ(local.run_bytes(), 3840ull * 24 * 64);
-  const FrameContext empty(d, s, {}, {}, {}, true, std::span<const Rect>{});
-  EXPECT_TRUE(empty.local());
-  EXPECT_EQ(empty.active(), 0u);
-  EXPECT_EQ(empty.run_bytes(), 64u);  // initialized sentinel, no active tiles
-
   const auto movers = shot(true, false);
   // Opening and intermediate positions outside the ink, then overlap.
   const auto bounds = [](size_t, U k) {
@@ -107,19 +113,47 @@ TEST(FrameContext, LocalInkOnlyKeepsGeneralHistoryWhereEitherInputCanChange) {
     if (k == 3) return Rect{15, 7, 17, 8};
     return Rect{0, 2082, 1, 2084};
   };
-  const FrameContext both(movers, s, {}, {}, bounds, true, damage);
+  const FrameContext both(movers, s, {}, {}, bounds, true, src);
   ASSERT_TRUE(both.local());
   EXPECT_EQ(both.active(), 480u * 3 + 3);
   EXPECT_EQ(both.run_bytes(), local.run_bytes() + 3 * 64 * 64);
-  EXPECT_EQ(FrameContext(movers, s, {}, {}, {}, true, damage).run_bytes(), full);
-  EXPECT_EQ(FrameContext(shot(true, true), s, {}, {}, bounds, true, damage).run_bytes(), full);
+  EXPECT_EQ(FrameContext(movers, s, {}, {}, {}, true, src).run_bytes(), full);
+  EXPECT_EQ(FrameContext(shot(true, true), s, {}, {}, bounds, true, src).run_bytes(), full);
+}
 
-  // Two active groups on the ragged bottom row would pad 81 pixels to 128.
-  s.output_width = s.output_height = 9;
-  const Rect bottom[] = {{0, 8, 9, 9}};
-  const FrameContext ragged(d, s, {}, {}, {}, true, std::span<const Rect>(bottom));
-  EXPECT_FALSE(ragged.local());
-  EXPECT_EQ(ragged.run_bytes(), 9u * 9 * 64);
+TEST(FrameContext, ChangingInkIncludesOldAndTransientRowsButNeverAssumesUnknownSupportIsBlank) {
+  auto s = settings();
+  s.output_width = s.output_height = 64;
+  s.shutter_steps = 3;
+  auto plan = [&](std::vector<scene::Draw2> a, std::vector<scene::Draw2> b, std::vector<scene::Draw2> c) {
+    scene::DescriptionBuilder builder;
+    scene::View v;
+    v.frame_size = {64, 64};
+    v.steps.push_back({{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}});
+    builder.view(v);
+    builder.overlay_step(std::move(a));
+    builder.overlay_step(std::move(b));
+    builder.overlay_step(std::move(c));
+    return FrameContext(builder.finish(), s, {}, {}, {}, true, OverlaySource::Tier0);
+  };
+  auto top = bar(31, 30);
+  auto bottom = bar(-27, -28);
+  const auto crossed = plan({top}, {bottom}, {});
+  ASSERT_TRUE(crossed.local());
+  EXPECT_EQ(crossed.active(), 16u);
+  EXPECT_NE(crossed.tiles().front(), 0u);
+  EXPECT_NE(crossed.tiles()[63], 0u);
+  const auto blink = plan({}, {bottom}, {});
+  EXPECT_EQ(blink.active(), 8u);
+  auto off = bar(100, 99);
+  const auto empty = plan({}, {off}, {});
+  EXPECT_TRUE(empty.local());
+  EXPECT_EQ(empty.run_bytes(), 64u);
+  auto unknown = top;
+  unknown.geometry = scene::GeometryRef::resource({});
+  EXPECT_FALSE(plan({top}, {unknown}, {top}).local());
+  bottom.stroke.emplace().width = 2;
+  EXPECT_FALSE(plan({top}, {bottom}, {top}).local());
 }
 
 TEST(FrameContext, RejectsMissingDescriptionOrCompositeOnlyFixture) {
