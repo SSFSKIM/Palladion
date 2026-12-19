@@ -67,7 +67,8 @@ class Call:
     """The context of one handle call or admitted `Do` (`mobject.stepping.CALL`), from entry to
     return, refusal or exception. `who()` names the updater (or the `Do`) for refusals."""
 
-    def __init__(self, source: running.Source, who, chain):
+    def __init__(self, source: running.Source, who, chain, *, role_change=None):
+        self.role_change = role_change
         self.reads = running.ConcreteReads(source)
         self.who = who
         self.builder = chain  # the lowering's `Change.chain` (an updater's edit, taken whole)
@@ -312,6 +313,10 @@ class Call:
     def boxes(self, h, which: str) -> list:
         """The box (`"anchor"` or `"points"`) of each carrier of `h` as the call has it: read
         through the source, then the call's journalled edits (`_View._box`)."""
+        if self.role_change is not None and (start := self.role_change(h)) is not None:
+            self.refuse(UpdaterRefused(
+                f"{self.who()} reads the box of {h!r}, whose drawing changed in a Transform at frame {start}. "
+                "Python cannot sample the displayed morph. Use a live attachment outside the step instead."))
         out = []
         for m in h._carriers():
             self._refuse_laid_out(m)

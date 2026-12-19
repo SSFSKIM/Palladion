@@ -442,7 +442,8 @@ class PresenceMixin:
             return True
 
         def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
-            for top in self._nodes_at(item, h):
+            lens = self.__dict__.get("lens")
+            for top in lens.leaving(item, h) if lens is not None else self._nodes_at(item, h):
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
                     add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
