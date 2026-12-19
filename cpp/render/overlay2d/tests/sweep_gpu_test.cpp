@@ -876,31 +876,49 @@ void sweep(bool timed) {
     for (Row row : kListRows) {
       const std::size_t ri = row_index(row);
       const std::string rn = row_name(row);
+      // Every spec's fit, then the publishable one by the ruling's preference (publishable_fit: "row" where its sweep
+      // verdict passes, else the complex row's "fallback" where its passes); the others are printed as comparisons.
+      std::map<std::string, check::CostCalibration> fits;
       for (const check::NamedSpec& n : specs[ri]) {
         check::CalibrationSpec spec = n.spec;
         spec.sitting = pooled;
-        const check::CostCalibration c = check::calibrate_cost(points[ri], spec);
-        if (n.name == "row") row_fit[ri] = c;
+        fits[n.name] = check::calibrate_cost(points[ri], spec);
+      }
+      std::map<std::string, std::string> failures;  // each candidate's sweep verdict, judged once
+      const auto failure_of = [&](const std::string& name) -> const std::string& {
+        const auto [it, fresh] = failures.try_emplace(name);
+        if (!fresh) return it->second;
+        const check::CostCalibration& c = fits.at(name);
+        std::string& f = it->second;
+        if (!measured) f = "not measured";
+        else if (!pooled) f = "the rows' points are not one sitting's: " + not_one_sitting;
+        else if (::testing::Test::HasFailure()) f = "a test failure was recorded before the verdict";
+        else if (c.provenance != graph::Cost::Provenance::Calibrated) f = c.refusal.empty() ? "no calibrated fit" : c.refusal;
+        else
+          f = plan_charge_failure(print_plan_charges("calibrate", rn + "." + name, *d, c, points[ri], plan, sits, row),
+                                  c.charges.size());
+        return f;
+      };
+      const std::string chosen = publishable_fit(specs[ri], [&](const std::string& n) { return failure_of(n).empty(); });
+      row_fit[ri] = fits.at(chosen);
+      for (const check::NamedSpec& n : specs[ri]) {
+        const check::CostCalibration& c = fits.at(n.name);
         check::CostCalibration shown = c;
-        if (n.name != "row") {
-          hold_to_status(shown, {check::CalibrationState::Refused, "a comparison fit, not the artifact's publishable fit"});
+        if (n.name != chosen) {
+          hold_to_status(shown, {check::CalibrationState::Refused,
+                                 n.name == "row" || n.name == kFallbackFit
+                                     ? "not the publishable fit (" + chosen + " is, by the ruling's preference)"
+                                     : "a comparison fit, not the artifact's publishable fit"});
           print_overlay_fit("calibrate", rn + "." + n.name, shown);
           continue;
         }
-        std::string sweep_failure;
-        if (!measured) sweep_failure = "not measured";
-        else if (!pooled) sweep_failure = "the rows' points are not one sitting's: " + not_one_sitting;
-        else if (::testing::Test::HasFailure()) sweep_failure = "a test failure was recorded before the verdict";
-        else if (c.provenance != graph::Cost::Provenance::Calibrated) sweep_failure = c.refusal.empty() ? "no calibrated fit" : c.refusal;
-        else
-          sweep_failure = plan_charge_failure(
-              print_plan_charges("calibrate", rn + ".row", *d, c, points[ri], plan, sits, row), c.charges.size());
+        const std::string sweep_failure = failure_of(chosen);
         if (sweep_failure.empty()) hold_to_status(shown, {check::CalibrationState::ChainOwed, ""});
         else hold_to_status(shown, {check::CalibrationState::Refused, "sweep: " + sweep_failure});
-        print_overlay_fit("calibrate", rn + ".row", shown);
-        std::printf("{\"calibrate\": \"sweep_verdict\", \"row\": \"%s\", \"fit\": \"row\", \"status\": \"%s\", "
+        print_overlay_fit("calibrate", rn + "." + chosen, shown);
+        std::printf("{\"calibrate\": \"sweep_verdict\", \"row\": \"%s\", \"fit\": \"%s\", \"status\": \"%s\", "
                     "\"reason\": \"%s\", \"chain\": \"owed\"}\n",
-                    rn.c_str(), sweep_failure.empty() ? "passed" : "refused", sweep_failure.c_str());
+                    rn.c_str(), chosen.c_str(), sweep_failure.empty() ? "passed" : "refused", sweep_failure.c_str());
         if (ended) {
           std::string e;
           EXPECT_TRUE(artifact[ri].verdict(n.name, c.envelope, sweep_failure, std::nullopt, &e))
