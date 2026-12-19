@@ -8,12 +8,14 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <random>
 #include <set>
 #include <string>
 #include <thread>
@@ -193,19 +195,23 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // a younger growth served out of order, at its grow and in the pass, while an older one on a chain meeting its own
 // waits; 57 a growth held behind an older one takes no obstacle (O1). 56 is green by construction: the order guards
 // starvation under unbounded arrival, which no finite world shows; held by
-// Budget.AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit (core_test.cpp). Against the single scope
-// the closure replaces, all 101 named entries at 49816c87e (57 one-root worlds and their red arms) keep their verdicts;
-// 12 of the 57 change state counts, S8 by -3.0% and the others by at most 0.7% either way, from (i) a frame whose grow
-// would fit is not stuck and (iii) a told frame's obstacles are re-evaluated (the two together, not apportioned per
-// world), none from the encoding; S12, S13 and S13' change too, by the device loan rule's move to the standing refusal
-// and by the admission order. 2 is redundant since its cohort's recovery left the lineage value: the drain end's extra
-// call meets a held-back retry. 8 and 10 are retired by ruling: the own-rollback exclusion is gone and never has one
-// judgement, the standing refusal's; 10 restores the old judgement at the refusal, which was sound until the device
-// loan rule moved to the standing refusal: it answers never to a frame still holding its loan (S12); 8 alters only that
-// judgement (a Normal-cohort loser's retry enters the gate, so the standing refusal never meets one). 17 and 19 are
-// redundant by argument (no world can turn them red: the stall they would leave unjudged is reached by a refusal's own
-// answer, a wake or a later hold; the section gives each). 15 was too, until the closure: a stall can now form at a
-// registration itself (Y6: a grow that would fit registers behind an older growth, and takes its obstacles).
+// Budget.AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit (core_test.cpp). 58 a frame's gated entry
+// kept after a make the device served (its chunk unclaimed): its retry held back while the room is there (P1, which the
+// probe found). Against the single scope the closure replaces, all 101 named entries at 49816c87e (57 one-root worlds
+// and their red arms) keep their verdicts; 12 of the 57 change state counts, S8 by -3.0% and the others by at most 0.7%
+// either way, from (i) a frame whose grow would fit is not stuck and (iii) a told frame's obstacles are re-evaluated
+// (the two together, not apportioned per world), none from the encoding; S12, S13 and S13' change too, by the device
+// loan rule's move to the standing refusal and by the admission order. 2 is redundant since its cohort's recovery left
+// the lineage value: the drain end's extra call meets a held-back retry. 8 and 10 are retired by ruling: the
+// own-rollback exclusion is gone and never has one judgement, the standing refusal's; 10 restores the old judgement at
+// the refusal, which was sound until the device loan rule moved to the standing refusal: it answers never to a frame
+// still holding its loan (S12); 8 alters only that judgement (a Normal-cohort loser's retry enters the gate, so the
+// standing refusal never meets one). 17 and 19 are redundant by argument (no world can turn them red: the stall they
+// would leave unjudged is reached by a refusal's own answer, a wake or a later hold; the section gives each). 15 was
+// too, until the closure: a stall can now form at a registration itself (Y6: a grow that would fit registers behind an
+// older growth, and takes its obstacles). 17 and 19 stay green under the probe as well (c65: about 4,400 unskipped
+// random three-owner worlds under each, P1's fix on), the check for the multi-owner interleavings the hand-built worlds
+// do not enumerate.
 int gMutBase = 0;              // the mutation asked for (PALLADION_ROOM_MODEL_MUT)
 thread_local int gMut = 0;     // the one this thread runs under
 
@@ -261,7 +267,7 @@ struct World {
                                            // frees nothing a root or the device samples
     uint8_t L[kNodes] = {};                // the nodes' limits (the frame root's is its pool's bound too)
     uint8_t cut = 0;                       // 0 none; 1 a root's limit cut by one for good; 2 cut and restorable
-    uint8_t cutRoot = kF;                  // the root whose limit is cut
+    uint8_t cutRoot = kF;                  // the node whose limit is cut (a root or a child)
     uint8_t idle0 = 0;                     // an idle chunk in the pool at the start: kind << 4 | size (0: none)
     uint8_t abandon = 0;                   // an owner may leave a refusal unregistered
     uint8_t prod = 0, prodRoot = kR;       // a product's bytes (held from the start), which resizes resize
@@ -476,8 +482,12 @@ bool canComeBackToday(const State& s, int ownFrees) {
     return s.used[0] || s.used[1] || s.used[2] || makers(s) || int(s.nFree) > ownFrees || s.nIdle;
 }
 
+// The probe's worlds (below) may hold more chunks than the state keeps: past the idle slots it skips the world, counted
+// (gOverflow), where a hand-built world fails by name.
+thread_local bool gProbe = false, gOverflow = false;
 void pushIdle(State& s, uint8_t c) {
-    EXPECT_LT(s.nIdle, kMaxIdle);
+    if (gProbe && s.nIdle >= kMaxIdle) gOverflow = true;
+    if (!gProbe) EXPECT_LT(s.nIdle, kMaxIdle);
     if (s.nIdle < kMaxIdle) s.idle[s.nIdle++] = c;
 }
 void removeIdle(State& s, int i) {
@@ -485,7 +495,8 @@ void removeIdle(State& s, int i) {
     s.idle[--s.nIdle] = 0;
 }
 void pushFree(State& s, uint8_t f) {
-    EXPECT_LT(s.nFree, kMaxFree);
+    if (gProbe && s.nFree >= kMaxFree) gOverflow = true;
+    if (!gProbe) EXPECT_LT(s.nFree, kMaxFree);
     if (s.nFree >= kMaxFree) return;
     int i = s.nFree++;
     for (; i > 0 && s.fr[i - 1] > f; --i) s.fr[i] = s.fr[i - 1];
@@ -713,6 +724,9 @@ bool wakesNow(const State& s, const World& w, int i) {
             default: return t.marks || !everFits(s, w, i);
         }
     }
+    // A placement's ticket also samples its frame's usable-local-change generation, whatever its obstacle (production's
+    // wakesOf); a Frame ticket's is its obstacle's own.
+    if (sp.kind == KPlc && t.frame && x != np::Obstacle::Frame) return true;
     np::Token k;
     k.obstacle = x, k.cohort = t.cohort ? 0 : np::kNoCohort;
     np::Now n;
@@ -1643,6 +1657,9 @@ std::vector<Next> successors(const State& s0, const World& w) {
                         }
                         mark(s, w, kF);
                         leaveCall(s, w, i, np::Exit::Undone, spec);
+                        // The device served this call's make: its gated entry holds no lineage (ruled; a publication's
+                        // reset clears it too). 58: kept.
+                        if (gMut != 58) x.gl = 0;
                         answerWait(x, gMut == 6 || gForm == Form::First ? np::Obstacle::Frame : np::Obstacle::Budget);
                         std::string bad;
                         if (formS() && stalledWith(s, w, i, np::Obstacle::Budget, false))
@@ -1667,6 +1684,7 @@ std::vector<Next> successors(const State& s0, const World& w) {
                         const auto [own, n] = rollBack(s, w, i);
                         (void)n;
                         leaveCall(s, w, i, np::Exit::Undone, own);
+                        if (gMut != 58) s.o[i].gl = 0;  // undone, not refused by the device: no lineage (ruled)
                         std::string bad;
                         if (!everFits(s, w, i) && gForm != Form::Today && gMut != 5) {
                             bad = answerNever(s, w, i);
@@ -1913,16 +1931,21 @@ std::vector<Next> successors(const State& s0, const World& w) {
         emit(s, T::Pressure, -1, false);
     }
     // The limit.
+    // The limit (of a root or a child; Budget::setLimit). Lowered: a marked change under its root, and every frame
+    // under the node has its room changed (limitLowered: its local generation moves, which its placements' tickets
+    // sample). Raised: a credit under its root.
     if (w.cut && s0.cut == 0) {
         State s = s0;
         s.L[w.cutRoot] = uint8_t(s.L[w.cutRoot] - 1), s.cut = 1;
-        mark(s, w, w.cutRoot);
+        mark(s, w, rootOfNode(w.cutRoot));
+        for (int i = 0; i < kN; ++i)
+            if (w.o[i].kind == KPlc && onChain(nodeOf(w, i), w.cutRoot) && hasTok(s.o[i])) s.o[i].t.frame = 1;
         emit(s, T::Cut, -1, false);
     }
     if (w.cut == 2 && s0.cut == 1) {
         State s = s0;
         s.L[w.cutRoot] = uint8_t(s.L[w.cutRoot] + 1), s.cut = 2;
-        creditRoot(s, w, w.cutRoot);  // raised: a real return
+        creditRoot(s, w, rootOfNode(w.cutRoot));  // raised: a real return
         emit(s, T::Restore, -1, false);
     }
     return out;
@@ -2012,9 +2035,13 @@ bool feasibleNow(const State& s, const World& w, int i) {
 }
 
 // A wake already on its way to a parked token: its cohort's recovery pending (it completes when the makers and the
-// speculative bytes drain), or a non-speculative free pending (its acknowledgement is E2).
+// speculative bytes drain), a non-speculative free pending (its acknowledgement is E2), or idle chunks beside a Device
+// ticket (ruled (A)): the pressure step retires them, and their acknowledgement is E2. Production presses the device
+// in every pass that leaves a Device ticket standing while a pool holds an idle chunk (decide(), pressDevice), so the
+// step is due the moment a chunk goes idle; the delivery check below follows it to the waiter.
 bool wakeDue(const State& s, const Own& o) {
     if (o.t.cohort == 1 && s.recovering) return true;
+    if (s.nIdle && pressed(s) && gMut != 54) return true;
     for (int j = 0; j < s.nFree; ++j)
         if (!frSpec(s.fr[j])) return true;
     return false;
@@ -2089,7 +2116,7 @@ std::string describe(const World& w) {
     if (w.rbHold) third += "; a readback hold";
     std::snprintf(b, sizeof b, "%s%sA %s; B %s%s; cap %d holder %d%c L %d/%d/%d cut %d%c idle %d abandon %d",
                   w.name.c_str(), w.name.empty() ? "" : ": ", sp(w.o[0]).c_str(), sp(w.o[1]).c_str(), third.c_str(),
-                  w.cap, w.holder, "FRD12"[w.holderRoot], w.L[0], w.L[1], w.L[2], w.cut, "FRD"[w.cutRoot], w.idle0,
+                  w.cap, w.holder, "FRD12"[w.holderRoot], w.L[0], w.L[1], w.L[2], w.cut, "FRD12"[w.cutRoot], w.idle0,
                   w.abandon);
     std::string out = b;
     if (w.L[kC1] || w.L[kC2]) out += "; children of F: L " + std::to_string(w.L[kC1]) + "/" + std::to_string(w.L[kC2]);
@@ -2116,6 +2143,7 @@ std::string dump(const State& s) {
                   s.used[1], s.used[2]);
     return out + b;
 }
+thread_local size_t gBound = 30000000;  // states per world (the probe's own, smaller: kProbeBound)
 Counts explore(const World& w) {
     Counts c;
     std::unordered_map<std::string, uint32_t> seen;
@@ -2151,7 +2179,7 @@ Counts explore(const World& w) {
     states.push_back(s0);
     parent.push_back({0, 0});
     for (uint32_t at = 0; at < states.size(); ++at) {
-        if (states.size() > 30000000u) {  // a modelling fault: stop it, named
+        if (states.size() > gBound) {  // a modelling fault: stop it, named (a probe's world: skipped, counted)
             fail(KCycle, "the world passed the model's bound on states", at);
             c.states = states.size();
             return c;  // no cycle check over a graph not built whole
@@ -2550,6 +2578,35 @@ std::vector<Named> namedWorlds() {
         w.L[kC1] = 3, w.holder = 1, w.holderRoot = kF;
         v.push_back({w, Form::Fourth, KNever, 44});
     }
+    // Y7: two frames under a child wait on the device beside another loop's frame (outside the device's scope, not the
+    // child's); a cut of the child's limit leaves neither's extra credit room there, closing a stall at the cut. The
+    // cut moves the local generation of every frame under the child (limitLowered), which their tickets sample: both
+    // are woken, and their retries' own answers report the stall (19 tried: green; without the generation's move,
+    // only the cut's own judgement would reach them).
+    {
+        Spec a = plc(1, 1, 1), b = plc(1, 1, 1);
+        a.root = b.root = kC1;
+        World w = world("Y7 a cut on a child's limit closes a stall among device waiters", a, b, 3, 8);
+        w.L[kC1] = 3, w.fh = 1, w.fhNode = kD, w.cut = 1, w.cutRoot = kC1;
+        v.push_back({w, Form::Fourth, KTerminal, -1});
+    }
+    // P1 (found by the probe): A's gated make is served, but B's grow takes the credit A's chunk needs (under their
+    // child) before A's recheck, so A's chunk goes unclaimed (retired as speculative); after its acknowledgement A's
+    // retry gives its loan back and its credit fits, and the device has the room (A's own free returned it). The device
+    // did not refuse A's last attempt, so the entry holds no lineage (ruled): A enters again and is served. 58: the
+    // entry kept, A held back with no mark to move. With the loan's chunk idle the pressure step is due and reaches A
+    // (its free's acknowledgement is E2: P1a, green under 58 too); C, an admission, takes that chunk, and then A is
+    // parked on a Device token while its request would be served (P1, red under 58).
+    {
+        Spec a = plcL(1, 1, 2, 1, 0), b = plc(1, 1, 0, 1);
+        a.root = b.root = kC1;
+        World w = world("P1 an unclaimed gated make, then the loan given back and taken", a, b, 4, 5);
+        w.L[kC1] = 4, w.holder = 1, w.holderRoot = kD, w.o[2] = adm(1, 0), w.endOwn = 0;
+        v.push_back({w, Form::Fourth, KStrand, 58});
+        World x = world("P1a an unclaimed gated make, then the loan given back", plcL(1, 1, 2, 1, 0), plc(1, 1, 0, 1), 4, 4);
+        x.holder = 1, x.holderRoot = kD;
+        v.push_back({x, Form::Fourth, KStrand, -1});
+    }
     // I1: two frames wait on the device beside an idle chunk neither can take: nothing but the idle chunk is outside
     // their set, so no stall; the pressure step returns it, and both are served (54: the idle chunks never returned,
     // the closure still counting them outside: unserved at quiescence).
@@ -2829,11 +2886,73 @@ std::vector<World> worlds(const Class& c) {
     return out;
 }
 
+
+// ---- The probe (ruled permanent): seeded random worlds of three owners, the check for the multi-owner interleavings
+// the hand-built worlds and the pair family do not enumerate (P1 was found this way). Two frames of eight programs,
+// under the frame root or one or two of its children; a third owner of ten (none, admissions, creations, a resize, a
+// third frame, a record-time placement); the device, the limits, another loop's frame, a persistent holder, a readback
+// hold, an idle chunk and a cut (of a root or a child) drawn at random. A seed gives the same worlds on every host
+// (std::mt19937_64 is specified). A world past the idle or free slots the state keeps, or past kProbeBound states, is
+// skipped, counted and printed by reason; a unit with more than a third skipped is a smaller probe, and the stamp says
+// so. It runs with the family (its units, kProbeUnits seeds from kProbeSeed0, kProbeWorlds worlds each, at most
+// kProbeSlots at once: sized for an engineering host's memory) and alone (PALLADION_ROOM_MODEL=probe, or
+// probe:<seed>:<count>), under a mutation too.
+constexpr uint64_t kProbeSeed0 = 1;
+constexpr int kProbeUnits = 12, kProbeWorlds = 250, kProbeSlots = 6;
+constexpr size_t kProbeBound = 3000000;
+std::vector<World> probeWorlds(uint64_t seed, size_t count) {
+    std::mt19937_64 rng(seed);
+    auto pick = [&](int n) { return int(rng() % uint64_t(n)); };
+    const std::vector<Spec> frames = {plc(1, 1), plc(1, 2), plc(1, 1, 1), plc(1, 2, 1), plc(1, 1, 0, 1),
+                                      plcL(1, 1, 2, 1, 0), plcL(1, 1, 2, 1, 1), plc(2, 1)};
+    std::vector<Spec> thirds = {Spec{}, adm(1, 1), adm(1, 0), adm(2, 0), cre(kR, 1), cre(kD, 1), plc(1, 1), plc(1, 1, 1)};
+    {
+        Spec r = cre(kR, 1);
+        r.rsz = 1;
+        thirds.push_back(r);
+        Spec t = plc(1, 0);
+        t.rec = 1;
+        thirds.push_back(t);
+    }
+    std::vector<World> out;
+    for (size_t tries = 0; out.size() < count && tries < count * 50; ++tries) {
+        World w;
+        w.name = "probe seed " + std::to_string(seed) + " #" + std::to_string(out.size());
+        w.o[0] = frames[pick(int(frames.size()))], w.o[1] = frames[pick(int(frames.size()))];
+        w.o[2] = thirds[pick(int(thirds.size()))];
+        const int roots = pick(3);  // 0 both under F, 1 both under C1, 2 C1 and C2
+        if (roots) w.o[0].root = kC1, w.o[1].root = roots == 1 ? kC1 : kC2;
+        if (w.o[2].kind == KPlc && roots && pick(2)) w.o[2].root = kC1;
+        int dev = 0, cred = 0;
+        for (const Spec& x : w.o) dev += devNeed(x), cred += creditOn(x, kF);
+        w.fh = uint8_t(pick(2)), w.fhNode = uint8_t(roots == 2 && pick(2) ? kC2 : kD);
+        w.holder = uint8_t(pick(3) == 0), w.holderRoot = kD;
+        w.rbHold = uint8_t(pick(4) == 0);
+        w.idle0 = pick(3) == 0 ? uint8_t((pick(2)) << 4 | (1 + pick(2))) : 0;
+        w.cap = uint8_t(std::max(1, dev - 2 + pick(4) + w.fh + w.holder));
+        w.L[kF] = uint8_t(std::max(2, cred - 1 + pick(3) + (pick(4) == 0 ? 4 : 0)));
+        w.L[kR] = uint8_t(2 + pick(3)), w.L[kD] = uint8_t(2 + pick(3) + w.holder + (w.fhNode == kD ? w.fh : 0));
+        if (roots) w.L[kC1] = uint8_t(1 + pick(4)), w.L[kC2] = uint8_t(1 + pick(4));
+        const int c = pick(5);
+        if (c) {
+            w.cut = uint8_t(1 + (c % 2));
+            const int r = pick(3);
+            w.cutRoot = uint8_t(r == 0 ? kF : r == 1 && roots ? kC1 : w.o[2].kind == KCre ? w.o[2].root : kF);
+            if (w.L[w.cutRoot] < 2) continue;
+        }
+        w.endOwn = uint8_t(pick(4) != 0);
+        w.abandon = uint8_t((w.o[2].kind == KAdm || w.o[2].kind == KCre) && pick(2));
+        if (!admissible(w)) continue;
+        out.push_back(w);
+    }
+    return out;
+}
 // ---- Running it.
 struct ClassResult {
     std::string name;
     uint64_t worlds = 0, states = 0, transitions = 0, quiescent = 0, sleepers = 0, publications = 0, maxStates = 0;
     uint64_t maxEntries = 0;
+    uint64_t skipBound = 0, skipSlots = 0;  // the probe's skipped worlds: past kProbeBound states, past the slots
     double seconds = 0;
     std::string failure;
 };
@@ -2857,6 +2976,45 @@ ClassResult runClass(const Class& cl) {
         }
     }
     r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    return r;
+}
+// A probe unit: its seed's worlds in turn, at most kProbeSlots units at once (each world's graph is held whole).
+ClassResult runProbe(uint64_t seed, size_t count) {
+    static std::mutex m;
+    static std::condition_variable cv;
+    static int running = 0;
+    {
+        std::unique_lock<std::mutex> l(m);
+        cv.wait(l, [] { return running < kProbeSlots; });
+        ++running;
+    }
+    gForm = Form::Fourth, gMut = gMutBase, gProbe = true, gBound = kProbeBound;
+    ClassResult r;
+    r.name = "probe seed " + std::to_string(seed);
+    const auto t0 = std::chrono::steady_clock::now();
+    for (const World& w : probeWorlds(seed, count)) {
+        gOverflow = false;
+        const Counts c = explore(w);
+        bool other = false;
+        for (int k = 0; k < KKinds; ++k) other |= k != KCycle && !c.failure[k].empty();
+        const bool bound = c.failure[KCycle].find("the model's bound on states") != std::string::npos;
+        if (!other && (gOverflow || bound)) {
+            ++(gOverflow ? r.skipSlots : r.skipBound);
+            continue;
+        }
+        add(r, c);
+        if (c.red()) {
+            r.failure = c.first();
+            break;
+        }
+    }
+    r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    gProbe = false, gBound = 30000000;
+    {
+        std::lock_guard<std::mutex> l(m);
+        --running;
+    }
+    cv.notify_one();
     return r;
 }
 // The named worlds: each green under the fourth form, and red under its named form with its named kind.
@@ -2943,6 +3101,11 @@ std::vector<Unit> familyUnits() {
         us.push_back({"class-" + c.name() + ".done", "class " + c.name(), weight, [c] { return runClass(c); }});
     }
     us.push_back({"named.done", "named", 0, [] { return runNamed(); }});
+    for (int k = 0; k < kProbeUnits; ++k) {
+        const uint64_t seed = kProbeSeed0 + uint64_t(k);
+        us.push_back({"probe-" + std::to_string(seed) + ".done", "probe seed " + std::to_string(seed), 1000,
+                      [seed] { return runProbe(seed, kProbeWorlds); }});
+    }
     return us;
 }
 std::string readWhole(const std::string& path, bool* ok) {
@@ -2984,11 +3147,12 @@ bool writeMarker(const std::string& path, const std::string& digest, const std::
     char b[512];
     std::snprintf(b, sizeof b,
                   "digest %s\nunit %s\nverdict %s\nworlds %llu\nstates %llu\ntransitions %llu\nquiescent %llu\n"
-                  "sleepers %llu\npublications %llu\nlargest %llu\nentries %llu\ncpu %.1f\n",
+                  "sleepers %llu\npublications %llu\nlargest %llu\nentries %llu\ncpu %.1f\nskipbound %llu\nskipslots %llu\n",
                   digest.c_str(), unit.c_str(), r.failure.empty() ? "green" : "red", (unsigned long long)r.worlds,
                   (unsigned long long)r.states, (unsigned long long)r.transitions, (unsigned long long)r.quiescent,
                   (unsigned long long)r.sleepers, (unsigned long long)r.publications, (unsigned long long)r.maxStates,
-                  (unsigned long long)r.maxEntries, r.seconds);
+                  (unsigned long long)r.maxEntries, r.seconds, (unsigned long long)r.skipBound,
+                  (unsigned long long)r.skipSlots);
     return writeWhole(path, std::string(b) + "failure " + failure + "\n");
 }
 // The threads the family may use now: the count in <dir>/threads, re-read before each unit, else the default.
@@ -3061,9 +3225,30 @@ std::string stampFamily(const std::string& dir, const std::string& digest, std::
         r.name = u.name, r.worlds = n("worlds"), r.states = n("states"), r.transitions = n("transitions");
         r.quiescent = n("quiescent"), r.sleepers = n("sleepers"), r.publications = n("publications");
         r.maxStates = n("largest"), r.maxEntries = n("entries"), r.seconds = std::strtod(mk["cpu"].c_str(), nullptr);
+        r.skipBound = n("skipbound"), r.skipSlots = n("skipslots");
         if (u.name == "named") named = r;
         else cls.push_back({u.name, r});
     }
+    // The probe's record: its seed window, the worlds run and skipped by reason, and its smaller units.
+    uint64_t pWorlds = 0, pBound = 0, pSlots = 0;
+    std::string smaller;
+    for (const auto& [name, r] : cls) {
+        if (name.rfind("probe seed ", 0) != 0) continue;
+        pWorlds += r.worlds, pBound += r.skipBound, pSlots += r.skipSlots;
+        if (3 * (r.skipBound + r.skipSlots) > r.worlds + r.skipBound + r.skipSlots)
+            smaller += (smaller.empty() ? "" : ", ") + name.substr(11);
+    }
+    const uint64_t pAll = pWorlds + pBound + pSlots;
+    size_t nClasses = 0;
+    for (const auto& c : cls) nClasses += c.first.rfind("probe seed ", 0) != 0;
+    char probe[512];
+    std::snprintf(probe, sizeof probe,
+                  "probe: seeds %llu-%llu, %d worlds each: %llu run, %llu skipped (%llu past %zu states, %llu past the "
+                  "slots), %.1f%% skipped; smaller probes (over a third skipped): %s\n",
+                  (unsigned long long)kProbeSeed0, (unsigned long long)(kProbeSeed0 + kProbeUnits - 1), kProbeWorlds,
+                  (unsigned long long)pWorlds, (unsigned long long)(pBound + pSlots), (unsigned long long)pBound,
+                  kProbeBound, (unsigned long long)pSlots, pAll ? 100.0 * double(pBound + pSlots) / double(pAll) : 0.0,
+                  smaller.empty() ? "none" : smaller.c_str());
     std::sort(cls.begin(), cls.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
     uint64_t worlds = 0, states = 0, transitions = 0, maxStates = 0, maxEntries = 0, perClass = 1469598103934665603ull;
     double cpu = 0;
@@ -3074,11 +3259,14 @@ std::string stampFamily(const std::string& dir, const std::string& digest, std::
         const std::string line = name + " worlds " + std::to_string(r.worlds) + " states " + std::to_string(r.states) +
                                  " transitions " + std::to_string(r.transitions);
         for (unsigned char ch : line) perClass = (perClass ^ ch) * 1099511628211ull;
-        char tail[160];
-        std::snprintf(tail, sizeof tail, " quiescent %llu sleepers %llu publications %llu largest %llu entries %llu cpu %.1f\n",
+        char tail[200];
+        std::snprintf(tail, sizeof tail, " quiescent %llu sleepers %llu publications %llu largest %llu entries %llu cpu %.1f%s\n",
                       (unsigned long long)r.quiescent, (unsigned long long)r.sleepers,
                       (unsigned long long)r.publications, (unsigned long long)r.maxStates,
-                      (unsigned long long)r.maxEntries, r.seconds);
+                      (unsigned long long)r.maxEntries, r.seconds,
+                      r.skipBound + r.skipSlots
+                          ? (" skipped " + std::to_string(r.skipBound) + " bound " + std::to_string(r.skipSlots) + " slots").c_str()
+                          : "");
         lines += line + tail;
     }
     char head[1024];
@@ -3088,11 +3276,11 @@ std::string stampFamily(const std::string& dir, const std::string& digest, std::
                   "checks: sound never, gate entries at most k (most seen %llu), quiescent feasibility and terminality, "
                   "acyclic with arrivals, releases, publications, grows and limit changes frozen\n"
                   "cpu-s: classes %.0f, named %.0f; largest world %llu states\n",
-                  digest.c_str(), cls.size(), (unsigned long long)worlds, (unsigned long long)states,
+                  digest.c_str(), nClasses, (unsigned long long)worlds, (unsigned long long)states,
                   (unsigned long long)transitions, (unsigned long long)perClass, (unsigned long long)named.worlds,
                   (unsigned long long)named.states, (unsigned long long)maxEntries, cpu, named.seconds,
                   (unsigned long long)maxStates);
-    const std::string text = head + lines;
+    const std::string text = head + std::string(probe) + lines;
     if (!writeWhole(dir + "/need_model.stamp", text))
         return *refused = "cannot write " + dir + "/need_model.stamp", std::string();
     return text;
@@ -3102,7 +3290,8 @@ std::string stampFamily(const std::string& dir, const std::string& digest, std::
 // PALLADION_ROOM_MODEL: "gate" (the default: the named worlds, green under the fourth form and red under their named
 // forms, and the gate's classes), "smoke" (B1 alone), "named" (the named worlds alone), "family" (every unit not yet
 // marked in PALLADION_ROOM_MODEL_DIR at these sources' digest), "stamp" (the stamp from that directory's markers),
-// "sample:<n>" (every n-th class, with its time and size: the family's cost); PALLADION_ROOM_MODEL_MUT: a mutation
+// "sample:<n>" (every n-th class, with its time and size: the family's cost), "probe" (the probe's seed window) or
+// "probe:<seed>:<count>"; PALLADION_ROOM_MODEL_MUT: a mutation
 // (1-13) of the fourth form, which must be red on the gate's set; PALLADION_ROOM_MODEL_THREADS: the threads (8).
 TEST(FramePool, TheRoomModelHoldsLivenessOverItsWorlds) {
     using namespace roommodel;
@@ -3180,6 +3369,21 @@ TEST(FramePool, TheRoomModelHoldsLivenessOverItsWorlds) {
                 r.failure = c.first();
                 results.push_back(r);
             }
+    } else if (mode == "probe" || mode.rfind("probe:", 0) == 0) {  // the window, or probe:<seed>:<count>
+        std::vector<std::pair<uint64_t, size_t>> seeds;
+        if (mode == "probe") {
+            for (int k = 0; k < kProbeUnits; ++k) seeds.push_back({kProbeSeed0 + uint64_t(k), size_t(kProbeWorlds)});
+        } else {
+            const char* at = mode.c_str() + 6;
+            const char* colon = std::strchr(at, ':');
+            seeds.push_back({std::strtoull(at, nullptr, 10), colon ? std::strtoul(colon + 1, nullptr, 10) : size_t(kProbeWorlds)});
+        }
+        parallel(seeds.size(), [&](size_t j) {
+            ClassResult r = runProbe(seeds[j].first, seeds[j].second);
+            r.name += " (skipped " + std::to_string(r.skipBound) + " past the bound, " + std::to_string(r.skipSlots) +
+                      " past the slots)";
+            return r;
+        });
     } else if (mode == "gate") {
         results.push_back(runNamed());
         const auto gc = gateClasses();
