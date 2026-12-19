@@ -107,7 +107,7 @@ struct Capture {
   }
 };
 
-enum class Shot { Workload, NoOverlay, Movers, Frozen };
+enum class Shot { Workload, NoOverlay, Movers, Frozen, InkMovers, InkStatic };
 
 std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, Shot shot, U frame = 17) {
   auto bytes = scene.snapshot(frame);
@@ -116,10 +116,10 @@ std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, Shot shot, 
   if (shot != Shot::NoOverlay) {
     snap->view->steps.resize(1);
     for (auto& card : snap->tier1->cards) card->plane.resize(1);
-    if (shot == Shot::Frozen)
+    if (shot == Shot::Frozen || shot == Shot::InkStatic)
       for (auto& draw : snap->tier1->draws) draw->model.resize(1);
   }
-  {
+  if (shot != Shot::InkMovers && shot != Shot::InkStatic) {
     snap->overlay->steps.resize(1);
     snap->overlay->steps.front()->draws.clear();
   }
@@ -267,6 +267,9 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
+// Keep the synthetic step marker in the real progress-bar strip so the
+// recording-only input also respects the locality proof.
+constexpr U marker_word = (173 * width + 50) * 4;
 void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance, const Plan& plan, bool overlay) {
   const auto& u = instance.units.front();
   const auto& wiring = plan.nodes[plan.picture].wiring[1];
@@ -279,7 +282,7 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
       auto b = trace.bytes(rec, i);
       ASSERT_EQ(b.size(), count * 16);
       U mark;
-      std::memcpy(&mark, b.data(), sizeof mark);
+      std::memcpy(&mark, b.data() + marker_word * sizeof(U), sizeof mark);
       EXPECT_EQ(mark, k + 1);
       ++checked;
     }
@@ -321,7 +324,7 @@ void register_plane_trial(Registry& r) {
   }
 }
 
-enum class Fold { Whole, Swept };
+enum class Fold { Whole, Swept, Tier0 };
 enum class Arithmetic { Pinned, Default };
 
 // Under-size one real node pool for one view, not its output or its
@@ -841,7 +844,25 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     regions::WorkerScope scope(nullptr, &shapes);
     data.view = std::make_shared<const FrameData>(source, s, resources, meshes);
   }
-  const regions::FrameContext view(source, s, resources, data, footprint(data.view), fold == Fold::Swept);
+  const bool ink = fold == Fold::Tier0;
+  const regions::FrameContext view(source, s, resources, data, footprint(data.view), fold != Fold::Whole,
+                                   ink ? regions::OverlaySource::Tier0 : regions::OverlaySource::Unknown);
+  if (ink) {
+    ASSERT_EQ(desc.overlay.size(), steps);
+    ASSERT_EQ(view.local(), desc.view->steps.size() == 1);
+    if (view.local()) {
+      if (scene::scene3_steps(desc) == 1) EXPECT_EQ(view.active(), width / 8);
+      // Every packed word must actually hold on the tiles the fold skips.
+      ASSERT_EQ(y.records.size(), count * 4 * steps);
+      for (U pixel = 0; pixel < count; ++pixel) {
+        const U tile = (pixel / width / 8) * (width / 8) + pixel % width / 8;
+        if (view.tiles()[tile]) continue;
+        for (U k = 1; k < steps; ++k)
+          if (std::memcmp(y.records.data() + pixel * 4, y.records.data() + (k * count + pixel) * 4, 16))
+            FAIL() << "overlay changed outside the union at pixel " << pixel << " step " << k;
+      }
+    }
+  }
   InstanceContext ctx;
   ctx.graph = &*built.graph;
   ctx.canonical = &canon;
@@ -890,7 +911,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     const bool expect_split = cut || (large && d.deviceClass() == gpu::DeviceClass::AppleTile);
     ASSERT_EQ(split, expect_split ? u.judged.size() : 0u);
   }
-  if (fold == Fold::Swept) {
+  if (fold == Fold::Swept || (ink && view.local())) {
     ASSERT_TRUE(view.local());
     ASSERT_GT(view.active(), 0u);
     // Only recorded work has sizes. An earlier colour-only draft for
@@ -905,7 +926,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NE(slot, slots.end());
     const auto runs = work.sizes.slots.at(slot - slots.begin());
     EXPECT_EQ(runs, view.run_bytes());
-    EXPECT_LT(runs, pixels * 32);
+    EXPECT_LT(runs, pixels * (ink ? 64u : 32u));
   }
   std::cout << "composite: " << view.active() << " active tiles, " << view.run_bytes()
             << " run bytes, unit reservation " << u.reservation.total() << "\n";
@@ -1548,6 +1569,30 @@ TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// The camera and card variants change only the backdrop. Verify the
+// captured Tier 0 sections still correspond to every replayed step.
+void check_ink(gpu::Device& d, gpu::trace::TraceDevice* trace, const perf::w3d::Workload& workload,
+               const scene::FrameDescription& original, const ResourceFn& resources,
+               TestStore& cache, ShapeCache& shapes, const Overlay& y) {
+  for (const auto shot : {Shot::InkStatic, Shot::InkMovers}) {
+    SCOPED_TRACE(U(shot));
+    ir::Diagnostics diagnostics;
+    const auto bytes = snapshot(workload, shot);
+    const auto desc = scene::describe_snapshot(bytes, diagnostics);
+    ASSERT_TRUE(desc);
+    ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+    ASSERT_EQ(scene::scene3_steps(*desc), shot == Shot::InkStatic ? 1u : steps);
+    ASSERT_EQ(desc->view->frame_size, original.view->frame_size);
+    ASSERT_EQ(desc->overlay.size(), steps);
+    ASSERT_EQ(original.overlay.size(), steps);
+    for (U k = 0; k < steps; ++k) ASSERT_EQ(desc->overlay[k]->hash, original.overlay[k]->hash);
+    Result whole, local;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, whole));
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, y, local, Fold::Tier0));
+    if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, local));
+  }
+}
+
 void check_legacy() {
   // Never compare a trace or a software executor with a native reference.
 #ifdef __APPLE__
@@ -1602,6 +1647,12 @@ void check_legacy() {
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, actual));
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, repeat));
     compare_pixels(actual, repeat);
+    if (with_overlay) {
+      Result orbit;
+      ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, orbit, Fold::Tier0));
+      ASSERT_NO_FATAL_FAILURE(exact(actual, orbit));
+      ASSERT_NO_FATAL_FAILURE(check_ink(*d, nullptr, workload, *desc, resources, cache, shapes, y));
+    }
     Result sliced;
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, sliced,
                                       Fold::Whole, Arithmetic::Pinned, true));
@@ -1643,7 +1694,8 @@ TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
   ASSERT_EQ(desc->overlay.size(), steps);
   Overlay y;
   y.ids.assign(count, 42);
-  for (U i = 0; i < steps; ++i) y.records.insert(y.records.end(), count * 4, i + 1);
+  y.records.resize(steps * count * 4);
+  for (U i = 0; i < steps; ++i) y.records[i * count * 4 + marker_word] = i + 1;
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);
     auto& d = trace->device();
@@ -1653,6 +1705,7 @@ TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result));
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result,
                                       Fold::Whole, Arithmetic::Pinned, true));
+    ASSERT_NO_FATAL_FAILURE(check_ink(d, trace.get(), workload, *desc, resources, cache, shapes, y));
     EXPECT_EQ(d.errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);
   }
