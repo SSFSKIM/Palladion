@@ -6975,6 +6975,39 @@ TEST(Room, APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported)
     A.frame->release();
 }
 
+// Growth order beside the frame root's own credit (pin 7, the model's O1): A's 3 MiB growth passes the root's credit
+// left (2 MiB); B's younger 1 MiB growth fits it but waits behind A's (growths first, none overtakes an older one). B's
+// registration closes a growth circle on the root's credit, where only A and B hold: the youngest registered growth,
+// B's, is refused, and B's end serves A's.
+TEST(Room, AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Reservation one;
+    one.scratch = 1 * MiB;
+    Admission A = f.d().admit(f.d().frameBudget(), one), B = f.d().admit(f.d().frameBudget(), one);
+    ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+    std::atomic<int> aDone{0}, aGranted{0}, bDone{0}, bGranted{0};
+    ASSERT_EQ(A.frame->grow(kWholeFrame, 3 * MiB,
+                            [&](bool g, const std::string&) {
+                                ++aDone;
+                                aGranted += g;
+                            }),
+              Grow::Waiting);
+    const Grow b = B.frame->grow(kWholeFrame, 1 * MiB, [&](bool g, const std::string&) {
+        ++bDone;
+        bGranted += g;
+    });
+    EXPECT_NE(b, Grow::Granted) << "the younger growth overtook the older one on its chain";
+    EXPECT_EQ(bDone.load(), 1) << "the growth circle did not refuse the youngest growth";
+    EXPECT_EQ(bGranted.load(), 0);
+    EXPECT_EQ(aDone.load(), 0) << "the older growth was answered";
+    B.frame->release();
+    EXPECT_EQ(aDone.load(), 1);
+    EXPECT_EQ(aGranted.load(), 1) << "B's end did not serve A's growth";
+    A.frame->release();
+}
+
 // The growth circle: A and B each hold 1 MiB of a 2 MiB child budget and each answered a frame-local deficit (a stream
 // region larger than its reservation). Nothing is refused while only deficits wait. B's grow registers and closes the
 // circle: the youngest registered growth (B's) is refused (done(false): end this frame), and B stops waiting. A's grow
