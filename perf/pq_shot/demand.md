@@ -7,7 +7,8 @@ draws, even before a filter, without ever computing the filter or any alpha
 image. But colour visibility is not the graph of computations observable by
 the caller. Two source-derived examples put very different ceilings on this.
 
-Source and archived counts only. No new rendering or timing. Main source
+The original source calculation is followed by a [CPU check](#cpu-check)
+on the layered shot. W-3d remains archival. No timing. Main source
 references below are at `60a36a37b`; spike references name their own pins.
 
 ## The proposed alternative and its failure gate
@@ -227,9 +228,71 @@ no temporal dependency or history.
 
 **Decision.** Keep a backward interval cut at a certified private
 overwrite, especially before a large filter. No generic pre-raster
-minimum, no visibility pass just for the W-3d overlay. The decisive
-physical comparison for the filtered result, if needed, is one serial
-CPU R256 f51 run against Span plus constant skipping (one translation
-unit, 1 GiB as in the previous probe), comparing **root** float words
-and adversarial reveal/halo changes; no current host request. This is
-not a product filter proposal.
+minimum, no visibility pass just for the W-3d overlay.
+
+## CPU check
+
+**All 2,073,600 root float4 pixels identical.** The benefit is concentrated:
+33.0% fewer atmosphere tap-channel terms than the strong fresh control,
+but **6.0% fewer across all filters** under the combined accounting
+below. No elapsed time or GPU claim. [Probe](reverse.cpp) at
+`461ac4a6f`, [stdout](reverse.txt), one serial untimed CPU run.
+
+* Rebuild the original f51 with the archived Span algorithm and require
+  the prior root digest 5693529382174023232. Separately inspect 254
+  transformed star boxes (3,302 control points) before building paths.
+  Exactly the 29 predicted draws were removed, saving 377 input
+  points and 3,005 flattened segments. Rebuild all surviving siblings.
+  Audit every predicted reset against actual post-shadow globe alpha:
+  212,357 exact ones. This audit is **not** the source of the mask.
+* Specialize both fresh and cut atmosphere to the actual single solid
+  circle. Use the same R256 crossings and source colour, one exact
+  double count × ink / 256 per mask run (256 binary32 copies also
+  sum exactly in double), nonzero support, precomputed ordered dots
+  on fully constant windows, blue = alpha, double sums and float
+  intermediate stores. Verify the *whole* fresh specialized layer
+  against the ordinary four-lane control. Use the disk cut only
+  in the reverse arm; poison omitted inputs and H results. Resolve
+  the entire root in the normal order and compare words directly,
+  not by digest.
+* Source/H/V sites: 261,492 / 351,348 / 457,721 → 184,535 / 218,859 /
+  245,364. H channel terms 42,720,171 → 39,187,188; V 115,004,619 →
+  66,517,173. Total 157,724,790 → 105,704,361, saving **52,020,429**,
+  above the conservative 48,236,364. Both still inspect 2,738 mask
+  runs and perform 809,069 transposition visits and 79,279 counted
+  range checks: this trial removes dot work, not support discovery.
+  It clips destination intervals before iterating their taps rather
+  than cutting each tap row separately. Common dense scratch remains.
+* Whole-filter accounting, derived from the counters, not another run:
+  restore the two sets of full 157-tap plateau windows to fresh,
+  remove the two precomputed dots, and restore the fourth channel:
+  4 × (157,724,790 / 3 + 157 × (170,792 + 106,577 − 2)) =
+  384,486,196 ordinary atmosphere terms. This also matches the
+  independent [full-grid reach counts](blank.txt) 164,216,976 +
+  220,269,220. Thus fresh with the specialized atmosphere costs
+  1,094,794,832 − 384,486,196 + 157,724,790 = **868,033,426**;
+  after pruning, **815,944,559** = 710,240,198 other + 105,704,361.
+  Just 68,438 terms of the difference are from stars. The other
+  49 filters use ordinary Span in both; do not extrapolate to an
+  all-specialized implementation or adaptive kernels.
+* Dropping atmosphere inputs in the whole hidden disk instead of
+  pulling through the halo changes **153,228** root float pixels,
+  109,767 after diagnostic RGBA8 rounding, peak error 0.23856.
+  Halving the finished globe's opacity while reusing the invalid
+  pruning proof vs restoring the two original layers changes
+  **199,684** float pixels, 199,659 rounded, peak 0.385448.
+  Diagnostic bytes here use lround(255 × clamp(channel,0,1))
+  on the opaque root, not an engine encode.
+
+Reproduction inputs: `5197ba019:spikes/s1/data/W-illus.pdl`
+(SHA256 e08f08051f30209be7bedce2ab30d30f245d84eb816590252695fe739b0606c5),
+common/{pdl.h,samples.h} and the same reference/engine.hpp line
+extraction as the support arm of [probe.sh](probe.sh), in a separate
+temporary include tree. Compile reverse.cpp alone, C++20 -O2
+-ffp-contract=off -Wall -Wextra with that reference directory as
+-iquote; assertions enabled, REF_THREADS=1, W-illus path as the
+only argument. The compiler warned that Q in the pinned add_curve
+may be uninitialized; the helper fills 0 through degree inclusive
+before using them for degree 2 or 3. No helper was changed.
+This exact fixture relies on the pinned shape, group, opacity,
+clip, filter and ordering proof above; it is not a general recognizer.
