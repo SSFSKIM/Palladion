@@ -524,6 +524,26 @@ class ParametricFunction(Mobject):
 ParametricCurve = ParametricFunction
 
 
+class _GraphFormula:
+    """Save the source expression during the curve's single parameter trace.
+
+    A derivative graph needs dy/dx before axis scaling and range mapping.
+    Reinvoking the Python closure later could give a different function.
+    """
+
+    def __init__(self, function):
+        self.function = function
+        self.expression = None
+
+    def __call__(self, x):
+        if not isinstance(x, Expr) or not x.has_param:
+            return self.function(x)
+        if self.expression is None:
+            self.expression = X.lift(self.function(X.param()))
+        y, = X.substitute((self.expression,), {0: x})
+        return y
+
+
 class FunctionGraph(ParametricFunction):
     """The graph y = function(x) across the frame by default (Manim's)."""
 
@@ -532,9 +552,10 @@ class FunctionGraph(ParametricFunction):
             r = current_theme().frame_x_radius
             x_range = (-r, r)
         self.x_range = x_range
+        formula = _GraphFormula(function)
 
         def parametric_function(t):
-            y = function(t)
+            y = formula(t)
             if contains_expr((t, y)):
                 return _point(t, y)
             if np.ndim(t) > 0:  # vectorized: the parameters at once
@@ -544,6 +565,7 @@ class FunctionGraph(ParametricFunction):
         self.parametric_function = parametric_function
         self.underlying_function = function
         super().__init__(parametric_function, self.x_range, color=color, **kwargs)
+        self._formula = formula.expression if isinstance(self.node, CoreCurve) else None
 
     def get_function(self):
         return self.function

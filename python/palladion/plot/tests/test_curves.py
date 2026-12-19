@@ -374,9 +374,9 @@ def test_derived_graphs_of_a_tracker_follow_it() -> None:
     s = ax.plot_derivative_graph(ax.plot(lambda x: k * np.sin(x)))
     for v in (0.5, 2.0):
         for x in (-1.0, 2.0):
-            # A central difference: exact on a quadratic but for rounding; within h^2/6 on sin.
+            # The derivative is a trace, not a fixed-width secant.
             np.testing.assert_allclose(_traced(d, x, v), ax.c2p(x, 2 * v * x)[:2], atol=1e-9)
-            np.testing.assert_allclose(_traced(s, x, v), ax.c2p(x, v * math.cos(x))[:2], atol=v * 1e-4 / 6)
+            np.testing.assert_allclose(_traced(s, x, v), ax.c2p(x, v * math.cos(x))[:2], atol=1e-11, rtol=0)
             np.testing.assert_allclose(_traced(a, x, v), ax.c2p(x, v * x**3 / 3 + 1.0)[:2], rtol=1e-3)
 
 
@@ -495,7 +495,7 @@ def test_constant_is_decided_by_binding_time_not_by_shape() -> None:
     np.testing.assert_allclose(f.get_end(), (1.0, 1.0, 0.0))
     ax = Axes()
     g = ax.plot(lambda x: np.sin(20 * x))
-    # A constant end keeps Manim's 1e-8 quotient: 20 at 0, not the traced difference's 19.87.
+    # A constant end gives the same analytic slope as a moving one.
     d = ax.plot_derivative_graph(g, x_range=(0, one))
     assert ax.p2c(d.get_start())[1] == pytest.approx(20.0, rel=1e-6)
     a = ax.plot_antiderivative_graph(ax.plot(lambda x: x), y_intercept=zero + 2.0, x_range=(0, 1))
@@ -553,3 +553,29 @@ def test_a_placement_failure_is_raised_afresh_at_each_read() -> None:
         raised.append(e.value)
     assert raised[0] is not raised[1]
     assert any("at construction" in n and "_generate_points" in n for n in raised[1].__notes__)
+
+
+def test_a_fast_derivative_plot_agrees_with_its_math_even_when_the_coefficient_moves():
+    # The old 0.01 central difference drew 19.867 instead of 20 at zero;
+    # the discrepancy grows rapidly with the frequency.
+    ax = Axes(x_range=(-1, 1), y_range=(-30, 30))
+    k = Tracker().read("value")
+    freq = 20.
+    original = ax.plot(lambda x: k * np.sin(freq * x))
+    freq = 5.  # the plotted function was defined before this change
+    graph = ax.plot_derivative_graph(original)
+    for x in (0., .125, -.25):
+        for a in (.5, 1.):
+            expected = ax.c2p(x, a * 20 * math.cos(20 * x))[:2]
+            np.testing.assert_allclose(_traced(graph, x, a), expected, atol=1e-11, rtol=0)
+
+
+def test_derivative_of_a_function_graph_with_a_live_coefficient():
+    # The derivative graph lives on its own axes, not necessarily the ones
+    # that drew the original. Its slope is measured in data coordinates.
+    ax = Axes(x_range=(-1, 1), y_range=(-5, 5), x_length=4., y_length=2.)
+    gain = Tracker().read("value")
+    g = FunctionGraph(lambda t: gain * np.cos(3*t), x_range=(-1, 1))
+    d = ax.plot_derivative_graph(g)
+    for k in (1., .125):
+        np.testing.assert_allclose(_traced(d, .25, k), ax.c2p(.25, -3 * k * math.sin(.75))[:2], atol=1e-11)

@@ -76,12 +76,11 @@ from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
 from palladion.theme.default import current_theme
 
 from ._values import constant, contains_expr, varies
-from .functions import ImplicitFunction, ParametricFunction
+from .functions import ImplicitFunction, ParametricFunction, _GraphFormula
 from .regions import MovingRegion, at_base
 from .scale import LinearBase
 
 _BOX_FRAMES = 2 ** 7  # half the clip box, in frames: the engine's curve clip (cpp/eval curve_clip.h)
-_TRACED_DIFFERENCE = 1e-2  # half the width of a traced derivative's central difference
 
 
 def binary_search(function, target: float, lower_bound: float, upper_bound: float, tolerance: float = 1e-4):
@@ -277,10 +276,12 @@ class GraphMethods:
         if colorscale:
             raise NotImplementedError("a colorscale strokes one curve with a gradient, which the package does not "
                                       "draw yet: plot the pieces in their colours")
-        graph = ParametricFunction(lambda t: self.coords_to_point(t, function(t)), t_range=t_range,
+        formula = _GraphFormula(function)
+        graph = ParametricFunction(lambda t: self.coords_to_point(t, formula(t)), t_range=t_range,
                                    scaling=self.x_axis.scaling, use_vectorized=use_vectorized, samples=samples,
                                    key=key, _held=self._held_samples(function), **kwargs)
         graph.underlying_function = function
+        graph._formula = formula.expression if hasattr(graph.node, "components") else None
         graph._plotted_on = (self, self._probe())  # where the axes were (a moving area's edge, `_drawn_map`)
         return graph
 
@@ -691,24 +692,25 @@ class GraphMethods:
         return np.tan(self.angle_of_tangent(x, graph, **kwargs))
 
     def plot_derivative_graph(self, graph, color=GREEN, **kwargs) -> ParametricFunction:
-        """Manim's: the slope of the secant 1e-8 wide at each x, Manim's numbers sampled at
-        build. Where anything it reads varies (the graph, or the range's end), which Manim
-        cannot animate, a traced central difference of half-width h = 1e-2: the engine
-        cannot certify a quotient over 1e-8 (its interval of the difference is far wider
-        than the difference, so the sampling runs out of budget, PLOT_UNRESOLVED), and it
-        certifies this one in about 10 to 20 ms a sampling. Its error against the
-        derivative is h^2/6 times the third derivative: none on a quadratic, under a pixel
-        on default axes while the third derivative is below about 600, and visibly off on
-        a fast oscillation (about 0.13 graph units on sin 20x)."""
-        traced = (isinstance(graph, ParametricFunction) and graph._varies()) or varies(kwargs.get("x_range"))
+        """Plot dy/dx from the original graph's trace, independently of the axes.
 
-        def deriv(x):
-            if traced:
-                f, h = graph.underlying_function, _TRACED_DIFFERENCE
-                return (f(x + h) - f(x - h)) / (2 * h)
-            if contains_expr(x):
-                raise TypeError("a constant graph's derivative is sampled at build")
-            return self.slope_of_tangent(x, graph)
+        A numbers-only function has no trace. Its derivative remains a sampled
+        secant; it cannot supply a live graph without an explicit formula.
+        """
+        from ._derivative import derivative
+
+        formula = getattr(graph, "_formula", None)
+        if formula is not None:
+            slope, = derivative((formula,))
+
+            def deriv(x):
+                value, = X.substitute((slope,), {0: x})
+                return fold(value)
+        else:
+            def deriv(x):
+                if contains_expr(x):
+                    raise TypeError("a sampled graph needs a numeric domain; plot its derivative explicitly")
+                return self.slope_of_tangent(x, graph)
 
         return self.plot(deriv, color=color, **kwargs)
 
