@@ -261,6 +261,11 @@ inline std::vector<CalPoint> calibration_plan() {
       // Groups nearly alone with a command in every tile: few words a group (a covered column's 2 a tile).
       {"sparse", 1, 64, 1024, 32, k3},
       {"sparse", 1, 8, 1024, 32, k3},
+      // Tiny chunks of crossing_sparse that read B, as the shapes at the top: its large chunks alone spread the fixed
+      // term across noisy synthetic seeds (sd 0.186; 0.087 with these). Last, so the noise the earlier points draw is
+      // unchanged.
+      {"crossing_sparse", 2, 64, 1, 1, k3, true},
+      {"crossing_sparse", 2, 64, 4, 4, k3, true},
   };
   std::vector<CalPoint> out;
   for (const Grow& s : grows)
