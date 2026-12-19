@@ -615,6 +615,39 @@ The rulings are in `~/.local/share/palladion-archrev/tmp/crosslane-rulings-1217.
   - Only the graph side is `N3`'s. The loop's call sites are the loop author's (`cpp/render/loop`, routed there as R19): `Yield` everywhere, and `Wait` on the winner's kept-frame retry.
   - It is built once form 2's API names are fixed on a branch. It is independent of the held `#455` companion edit (`20d439776`), which changes only that stream call's result (`.bytes`) and not `prepare`'s signature. The two touch the same line, so whichever lands second takes the other's form of it.
 
+### Design note: declared carry identity (for the cut after the thirty-sixth; not ruled, no code; asked for by `C12`'s writer, 2026-12-19)
+
+**The problem.** A retry decides what to carry in `retry_prefix` (instance.cpp, on `c12/n3-carry-judged`), and it has no declared record to read. It rebuilds each product's logical identity, its writers and its readers from emitted template uses, fused links, port wiring, repetitions and the shadow flag, because compaction can put unrelated lifetimes in one physical slot. It infers which judgment governs what from segments and the cutoff. Every carry fix wave so far has been a missed case in that reconstruction:
+- four routes through cross-work and in-place writes;
+- a subset of a shrunken layout;
+- a zero-piece in-place input;
+- two double-applied shadow updates.
+
+Each was a new path the inference had not walked. This is also why "replay a shadow only on need" could not be stated safely, and why shadow reuse ships lost (#2, comment 7874494841).
+
+**What each work would declare.** Lowering emits it once per plan, memoised with the plan:
+- **Its write set**, as logical products `(plan product, component, part, shadow)`. Each entry carries its access (Write, ReadWrite or in-place accumulate) and the segment it lands in. Physical slots never appear.
+- **Its governing judgments.** Each `JudgedPoint` declares the output ports, or capacity roles, whose contents its verdict vouches for. The governance becomes a declared relation rather than "everything in the segments after the cutoff". This is the point→capacity→product metadata the narrowed carry trigger lacked.
+- **Idempotence of each in-place write.** `overwrite` means re-running it from its declared inputs gives the same bytes. `update` means it is non-idempotent and may run at most once per frame. Fragments already declare `Access`, so this is one flag per ReadWrite use, defaulting to `update` (the safe reading).
+- **Its layout per product**: the piece set at the size it was written. Carry then compares a declared set instead of re-deriving `complete_layout` from the registry form.
+
+**What it would make provable.** Carry becomes one rule over declared data. A product is carried iff:
+- every judgment that governs it passed;
+- every writer in its declared write chain lies in the carried prefix;
+- its declared layout is complete.
+
+Everything that reads a dropped product is re-planned. Under that rule:
+- **Shadow reuse comes back.** A passed shadow whose `update` writes are already applied, and whose ids are retained, is carried, never re-run. This is the case the e3d5ef9b7 narrowing got wrong.
+- **The fail-open class closes by construction.** A product written before its governing judgment, carried past that judgment's failure, cannot be carried under the rule, whichever work, link or shadow wrote it.
+- **Per-step scope needs no interned-id reasoning.** The judged step's own governance is declared.
+
+**Cost.**
+- **Lowering:** one pass over the uses lowering already walks, O(uses) per plan, held in the memo. Retry selection gets cheaper, since it reads a table instead of walking template uses.
+- **Fragment authors:** one `governs` field per `JudgedPoint` and an idempotence flag on each ReadWrite use. Both are printed only where they are not the default, so no plan hash moves for fragments that leave them unset.
+- **The one real cost is a wrong declaration.** A judged point that under-declares what it governs would carry a stale product. That is the drift class graph-check exists for. The verification below catches it on every shape graph-check and view3d run. There is no runtime check beyond it.
+
+**Verification before it replaces anything.** The declared carry runs beside today's reconstruction as its oracle, in the CPU tests, graph-check and the view3d record and trace suites. The carried sets must be equal everywhere except shadow reuse, which the declared rule recovers. Every shape where the two differ is listed and judged. Only then is the reconstruction removed.
+
 ## Acceptance & Verification
 
 | `N3`'s acceptance item | Proved in | By |

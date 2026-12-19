@@ -5383,6 +5383,46 @@ TEST(FramePool, AnAdmissionsHeldChunksAreTrimmedOnceItEnds) {
     EXPECT_EQ(f.t->framePool().freed, 2u) << "an ended admission's chunks stayed held against the idle trim";
 }
 
+// The two cases below with the reclaim thread on: a frame budget of 96 MiB, no idle delay, a child budget whose limit
+// is lowered while the admission's textures chunk is made, so its retry ends without a frame and leaves its scratch and
+// textures chunks idle, held for it until the call ends. Whether the admission made its two chunks outside the lock.
+bool endAnAdmissionHoldingTwoChunks(Fixture& f, Budget& job) {
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 32 * MiB, r.textures = 64 * MiB;
+        got = f.d().admit(job, r);
+    });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Growth);
+        core.releasePark(detail::Core::ParkPoint::Made);
+        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
+    }
+    if (parked) job.setLimit(32 * MiB);
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    core.releasePark(detail::Core::ParkPoint::Made);
+    admitter.join();
+    EXPECT_FALSE(got.frame) << "the lowered limit was to end the admission without a frame";
+    return parked;
+}
+
+// The reclaim thread's trim of the two chunks, seen whole. Its first lock takes them off idle, its frees run outside
+// the lock, and only its second lock counts them freed (DeviceImpl::reclaimStep), so the idle count alone can read 0
+// while `freed` still reads 0: both counts are waited for.
+bool trimmedBoth(const TraceDevice::FramePool& p) { return p.idleChunks == 0 && p.freed == 2; }
+
+// `pred` polled until it holds, bounded generously (the trim follows the wake at once: no idle delay); whether it held.
+template <class Pred>
+bool pollFor(Pred pred) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!pred() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return pred();
+}
+
 // The same with the reclaim thread on and no reclaim called: as the admission ends the device is idle and the thread,
 // which found no work while the chunks were held (they are no idle work), is woken by the call's settling and trims
 // both. Without that wake it sleeps on, and an idle device keeps the chunks until its next activity.
@@ -5392,32 +5432,40 @@ TEST(FramePool, TheReclaimThreadTrimsAnEndedAdmissionsHeldChunks) {
     o.reclaimIdleMs = 0;
     Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
     Budget* job = f.d().frameBudget().child("job", 96 * MiB);
-    auto& core = detail::coreOf(f.d());
-    core.armPark(detail::Core::ParkPoint::Made);
-    Admission got;
-    std::thread admitter([&] {
-        Reservation r;
-        r.scratch = 32 * MiB, r.textures = 64 * MiB;
-        got = f.d().admit(*job, r);
-    });
-    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
-    if (parked) {
-        core.armPark(detail::Core::ParkPoint::Growth);
-        core.releasePark(detail::Core::ParkPoint::Made);
-        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
-    }
-    if (parked) job->setLimit(32 * MiB);
-    core.releasePark(detail::Core::ParkPoint::Growth);
-    core.releasePark(detail::Core::ParkPoint::Made);
-    admitter.join();
-    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
-    ASSERT_FALSE(got.frame) << "the lowered limit was to end the admission without a frame";
+    ASSERT_TRUE(endAnAdmissionHoldingTwoChunks(f, *job)) << "the admission did not make its two chunks outside the lock";
     ASSERT_EQ(f.t->framePool().made, 2u);
-    // Bounded, generously: the trim follows the wake at once (no idle delay).
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (f.t->framePool().idleChunks != 0 && std::chrono::steady_clock::now() < until)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    EXPECT_EQ(f.t->framePool().idleChunks, 0u) << "the reclaim thread was not woken when the held chunks were settled";
+    EXPECT_TRUE(pollFor([&] { return trimmedBoth(f.t->framePool()); }))
+        << "the reclaim thread was not woken when the held chunks were settled";
+    EXPECT_EQ(f.t->framePool().idleChunks, 0u);
+    EXPECT_EQ(f.t->framePool().freed, 2u);
+}
+
+// The gap the wait above covers, held open: the thread's trim parked after its frees (ParkPoint::Freed), before its
+// second lock. The idle count already reads 0 there and `freed` still 0, so a wait on the idle count alone would read
+// freed 0 (the case once failed so on a loaded host); the wait on both is still waiting, and holds once the park ends.
+// The fixture's first idle step is let finish before the park is armed, so the one step that parks is the trim.
+TEST(FramePool, TheReclaimThreadsTrimShowsNoIdleChunkBeforeItCountsItsFrees) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    auto& core = detail::coreOf(f.d());
+    // The step at the device's first idle point, which finds nothing: after it the thread sleeps until there is work.
+    ASSERT_TRUE(pollFor([&] { return core.reclaimStats().runs >= 1; })) << "the reclaim thread ran no first idle step";
+    Budget* job = f.d().frameBudget().child("job", 96 * MiB);
+    core.armPark(detail::Core::ParkPoint::Freed);
+    const bool parked = endAnAdmissionHoldingTwoChunks(f, *job);
+    const bool held = parked && core.waitParked(detail::Core::ParkPoint::Freed, 5000);
+    TraceDevice::FramePool inGap{};
+    if (held) inGap = f.t->framePool();
+    core.releasePark(detail::Core::ParkPoint::Freed);
+    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
+    ASSERT_TRUE(held) << "the reclaim thread's trim did not reach its frees";
+    EXPECT_EQ(inGap.made, 2u);
+    EXPECT_EQ(inGap.idleChunks, 0u) << "the step held is not the trim: the chunks are still idle";
+    EXPECT_EQ(inGap.freed, 0u) << "the trim counted its frees before its second lock";
+    EXPECT_FALSE(trimmedBoth(inGap)) << "the wait on both counts was done in the gap";
+    EXPECT_TRUE(pollFor([&] { return trimmedBoth(f.t->framePool()); })) << "the trim did not count its frees";
     EXPECT_EQ(f.t->framePool().freed, 2u);
 }
 

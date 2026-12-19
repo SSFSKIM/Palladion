@@ -482,16 +482,37 @@ TEST(View3dRecord, OnlyRealDemandForAnUnaffordableGroupRefusesTheStep) {
     ASSERT_TRUE(cold.instance) << cold.error;
     const auto& work = cold.instance->works.at(cold.instance->units.at(0).judged.at(0).work);
     EXPECT_EQ(work.sizes.counts.at(3).total, 0u);
-    ctx.demands[id] = UINT64_MAX;  // the zero-capacity queue actually overflowed
+    // The zero-capacity queue actually overflowed: no size can meet that demand, so the retry is a terminal sizing
+    // refusal (graph::kUnmeetableDemand), never another replay of identical work.
+    ctx.demands[id] = graph::kUnmeetableDemand;
     const auto again = instantiate(ctx);
     ASSERT_FALSE(again.instance);
     ASSERT_TRUE(again.refusal);
-    const auto& why = *again.refusal;
-    EXPECT_EQ(why.kind, Refusal::Kind::DispatchBound);
-    EXPECT_EQ(why.node, work.node);
-    EXPECT_EQ(work.fragment->passes.at(why.pass).name, "tail");
-    EXPECT_GT(why.estimate_ps, why.bound_ps);
-    EXPECT_EQ(why.bound_ps, 100'000'000ull);
+    EXPECT_EQ(again.refusal->kind, Refusal::Kind::Unsizable);
+    EXPECT_EQ(again.refusal->node, work.node);
+    EXPECT_NE(again.error.find("capacity 'tail4096'"), std::string::npos) << again.error;
+    EXPECT_NE(again.error.find("repeat identical work"), std::string::npos) << again.error;
+    EXPECT_TRUE(trace->submitted().empty());
+  });
+}
+
+// An INJECTED terminal marker on vulkan_core, which holds no hard ceiling: the demand of ~0 is set by the test, not
+// observed. The 100 us bound does not give a vulkan_core queue zero capacity (reserve keeps one group there), so this
+// shows only that the graph's stop is independent of class and bound: refused at sizing by name, never a replay.
+TEST(View3dRecord, AnInjectedUnmeetableTailDemandIsATerminalMarkerOnVulkan) {
+  auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  testing::with_pressure(trace->device(), 320, 180, 1, 1, false, 100'000, [&](InstanceContext& ctx) {
+    const CapacityId id{"engine.view3d", "abuf_px_cs", "tail4096", ctx.preset->key};
+    auto cold = instantiate(ctx);
+    ASSERT_TRUE(cold.instance) << cold.error;
+    const auto& work = cold.instance->works.at(cold.instance->units.at(0).judged.at(0).work);
+    ctx.demands[id] = graph::kUnmeetableDemand;
+    const auto again = instantiate(ctx);
+    ASSERT_FALSE(again.instance);
+    ASSERT_TRUE(again.refusal);
+    EXPECT_EQ(again.refusal->kind, Refusal::Kind::Unsizable);
+    EXPECT_EQ(again.refusal->node, work.node);
+    EXPECT_NE(again.error.find("capacity 'tail4096'"), std::string::npos) << again.error;
     EXPECT_TRUE(trace->submitted().empty());
   });
 }
