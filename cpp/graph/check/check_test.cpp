@@ -8,8 +8,12 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <map>
+#include <random>
+#include <tuple>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <set>
 #include <map>
 #include <string>
@@ -22,6 +26,10 @@
 #include "palladion/graph/check/dispatch_timing.h"
 #include "exact.h"
 #include "salt.h"
+#include "calibrate_filter.h"
+#include "calibrate_filter_fit.h"
+#include "palladion/graph/check/calibrate_io.h"
+#include "stamp_gaps.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/shaders/pld_graph_cost_salt_shaders.h"
 #include "palladion/shaders/pld_graph_hw_shaders.h"
@@ -50,6 +58,15 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
   std::unique_ptr<gpu::trace::TraceDevice> td_;
   Exec ex_;
 };
+
+// g.run.filter's declared estimate of one whole dispatch of `pixels` at `radius` (kinds.cpp, the row): on apple_tile
+// the Calibrated row, fixed 8,655,797 ps, 22 ps a tap, 129 ps a texel and 107,229 ps a dispatch for each tap of its
+// depth; elsewhere the placeholder's 10 us and 500 ps a tap.
+std::uint64_t declared_filter_ps(gpu::DeviceClass c, std::uint32_t radius, std::uint64_t pixels) {
+  const std::uint64_t taps = filter_taps(radius);
+  if (c == gpu::DeviceClass::AppleTile) return 8'655'797 + 22 * taps * pixels + 129 * pixels + 107'229 * taps;
+  return 10'000'000 + 500 * taps * pixels;
+}
 
 // graph-cost's threaded warming creates the set from declarations of its own: they are exactly what Pipelines::warm
 // makes (count, and the same modules and entries in the same order as the warmed set holds them), on each class.
@@ -130,7 +147,7 @@ TEST_P(Trace, Tuning) { tuning_arm(ex_); }
 TEST_P(Trace, Runs) { runs_arm(ex_, {{200, 150}, {96, 64}}); }
 // The timestamp case's plumbing on the trace device (which times nothing): under `timed` every node's passes are
 // bracketed, and each single-pass node's bracket carries its pass's estimate: the placeholder's, and the records chain's
-// two filters (radius 1, then 2) the placeholder's scaled by their taps.
+// two filters (radius 1, then 2) their class's declared figure (declared_filter_ps).
 TEST_P(Trace, TimedBracketsCarryTheEstimates) {
   std::string e;
   const Exec rx = runs_exec(ex_, &e);
@@ -151,15 +168,16 @@ TEST_P(Trace, TimedBracketsCarryTheEstimates) {
   }
   EXPECT_GE(single, 4u) << "g.source and the chain's three stages";
   std::sort(filters.begin(), filters.end());
-  EXPECT_EQ(filters, (std::vector<std::uint64_t>{10'000'000u + 200u * 150u * 500u * filter_taps(1),
-                                                 10'000'000u + 200u * 150u * 500u * filter_taps(2)}));
+  EXPECT_EQ(filters, (std::vector<std::uint64_t>{declared_filter_ps(GetParam(), 1, 200 * 150),
+                                                 declared_filter_ps(GetParam(), 2, 200 * 150)}));
 }
 // run_structure checks a run's bands as production makes them: the bytes rule (band_bytes over the run's row bytes)
 // clamped by the time rule (each stage's most rows within dispatch_ns). filter2.mad16 at 200 by 150 under band_bytes for
-// one band of 150 rows, and dispatch_ns 120 us, where the filter (26 taps a pixel, 2.6 us a row) is held to 42 rows.
+// one band of 150 rows, and dispatch_ns 120 us, where the filter (26 taps a pixel, 2.6 us a row) is held to 42 rows:
+// the placeholder form (an explicit 500 ps a tap) on every class, whose figures these are.
 TEST_P(Trace, RunStructureChecksTheBandRuleClampedByTheTimeRule) {
   std::string e;
-  const Exec rx = runs_exec(ex_, &e);
+  const Exec rx = runs_exec(ex_, &e, kPlaceholderTexelPs);
   ASSERT_TRUE(rx.pipelines) << e;
   const RunChain& ch = run_chains()[0];
   ASSERT_EQ(ch.name, "filter2.mad16");
@@ -177,10 +195,11 @@ TEST_P(Trace, RunStructureChecksTheBandRuleClampedByTheTimeRule) {
 // The last band carries each stage's lag, so it can be taller than a stage's time rule, which cuts it again: at 1440p
 // under band_bytes for one band and dispatch_ns 8 ms (apple_tile's default, given on both classes), filter1.lerp16.
 // filter2.mad16's bands are clamped to filter2's 240 rows, and filter2's last band (240 rows and its 2-row lag) is two
-// rectangles, of 240 and 2 rows. run_structure takes them as contiguous full-width slices within the time rule.
+// rectangles, of 240 and 2 rows. run_structure takes them as contiguous full-width slices within the time rule. The
+// placeholder form (an explicit 500 ps a tap) on every class, whose figures these are.
 TEST_P(Trace, RunStructureTakesALastBandCutAgainByTheTimeRule) {
   std::string e;
-  const Exec rx = runs_exec(ex_, &e);
+  const Exec rx = runs_exec(ex_, &e, kPlaceholderTexelPs);
   ASSERT_TRUE(rx.pipelines) << e;
   const RunChain& ch = run_chains()[2];
   ASSERT_EQ(ch.name, "filter1.lerp16.filter2.mad16");
@@ -199,12 +218,12 @@ TEST_P(Trace, RunStructureTakesALastBandCutAgainByTheTimeRule) {
 }
 // The whole-extent oracle stays whole at graph-check's sizes on both classes (apple_tile under its default 8 ms
 // bound): every chain at 1440p with band_bytes 0 over the reference fixture lowers no run and no time cut, where the
-// tap-priced fixture cuts the filters on apple_tile. Structure only.
+// tap-priced placeholder (an explicit 500 ps a tap) cuts the filters on apple_tile. Structure only.
 TEST_P(Trace, TheWholeExtentOracleIsWholeAt1440p) {
   std::string e;
   const Exec reference = runs_exec(ex_, &e, 500, RunCosts::Reference);
   ASSERT_TRUE(reference.pipelines) << e;
-  const Exec taps = runs_exec(ex_, &e);
+  const Exec taps = runs_exec(ex_, &e, kPlaceholderTexelPs);
   ASSERT_TRUE(taps.pipelines) << e;
   for (const RunChain& ch : run_chains()) {
     const std::string name = "oracle." + ch.name + ".2560x1440";
@@ -217,11 +236,12 @@ TEST_P(Trace, TheWholeExtentOracleIsWholeAt1440p) {
     if (GetParam() == gpu::DeviceClass::AppleTile) EXPECT_GT(priced.time_cuts, 0u) << ch.name << ": the taps fixture";
   }
 }
-// g.run.filter's estimate scales with its taps (kinds.h, filter_taps): MaxFilter reads its centre and a (2r + 1)^2
-// window, so (2r + 1)^2 + 1 taps a pixel, at the pointwise stages' 500 ps a tap, beside their fixed 10 us. Whole (no
-// bound on vulkan_core; under apple_tile's 8 ms at 200 by 150), each radius against the formula, and a pointwise
-// stage's estimate unchanged.
-TEST_P(Trace, TheFiltersEstimateGrowsWithItsReach) {
+// g.run.filter's declared estimate scales with its taps (kinds.h, filter_taps): MaxFilter reads its centre and a
+// (2r + 1)^2 window, so (2r + 1)^2 + 1 taps a pixel. On apple_tile it is the Calibrated row (fixed, taps, texels, and
+// depth, taps a texel, once a dispatch); on every other class the pointwise stages' 500 ps a tap beside their fixed
+// 10 us, Provisional. Whole (no bound on vulkan_core; under apple_tile's 8 ms at 200 by 150), each radius against its
+// class's formula, and a pointwise stage's placeholder unchanged on both.
+TEST_P(Trace, TheFiltersEstimateIsItsClasssRow) {
   std::string e;
   const Exec rx = runs_exec(ex_, &e);
   ASSERT_TRUE(rx.pipelines) << e;
@@ -242,10 +262,61 @@ TEST_P(Trace, TheFiltersEstimateGrowsWithItsReach) {
     ASSERT_EQ(o.error, "") << r.name;
     const std::uint64_t taps = (2 * radius + 1) * (2 * radius + 1) + 1;
     EXPECT_EQ(filter_taps(radius), taps);
-    EXPECT_EQ(estimates["g.run.filter"], std::vector<std::uint64_t>{10'000'000 + 500 * taps * 200 * 150}) << r.name;
+    const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
+    const std::uint64_t row = 8'655'797 + 22 * taps * 200 * 150 + 129 * 200 * 150 + 107'229 * taps;
+    EXPECT_EQ(estimates["g.run.filter"], std::vector<std::uint64_t>{apple ? row : 10'000'000 + 500 * taps * 200 * 150})
+        << r.name;
     EXPECT_EQ(estimates["g.run.mad.h16"], std::vector<std::uint64_t>{10'000'000 + 500 * 200 * 150}) << r.name;
-    EXPECT_EQ(provenance["g.run.filter"], Cost::Provenance::Provisional) << r.name;
+    EXPECT_EQ(provenance["g.run.filter"], apple ? Cost::Provenance::Calibrated : Cost::Provenance::Provisional)
+        << r.name;
+    EXPECT_EQ(provenance["g.run.mad.h16"], Cost::Provenance::Provisional) << r.name;
   }
+}
+// The raised arms keep the placeholder form on every class: an explicit texel_ps (the time-cut arms' 20 ns a tap, the
+// chunk runs' derived figure, or 500 itself) prices g.run.filter at that figure a tap and its fixed 10 us, Provisional,
+// on apple_tile as on vulkan_core; only the declared table (no texel_ps) takes the Calibrated row.
+TEST_P(Trace, TheRaisedArmsKeepThePlaceholder) {
+  for (const std::uint64_t texel_ps : {std::uint64_t(500), std::uint64_t(20'000)}) {
+    std::string e;
+    const Exec rx = runs_exec(ex_, &e, texel_ps);
+    ASSERT_TRUE(rx.pipelines) << e;
+    const RunChain ch{"filter2", {{"g.run.filter", 2}, {"g.run.mad.h16"}}};
+    check::Run r =
+        run_of(ch, "raised." + std::to_string(texel_ps), 200, 150, {{"band_bytes", 0}, {"dispatch_ns", 25'000'000}});
+    std::vector<std::pair<std::uint64_t, Cost::Provenance>> filters;
+    r.waited = [&](const gpu::Device&, const Instance& I, std::uint32_t ui, const gpu::Recording&) {
+      for (const PassSite& ps : I.units[ui].passes)
+        if (ps.kind == PassSite::Kind::Work && ps.estimated && I.works[ps.work].implementation == "g.run.filter")
+          filters.push_back({ps.estimate_ps, ps.provenance});
+    };
+    const Outcome o = execute(rx, r);
+    ASSERT_EQ(o.error, "") << r.name;
+    EXPECT_EQ(filters, (std::vector<std::pair<std::uint64_t, Cost::Provenance>>{
+                           {10'000'000 + texel_ps * filter_taps(2) * 200 * 150, Cost::Provenance::Provisional}}))
+        << r.name;
+  }
+}
+// The timestamps arm judges with its class's B (kinds.h, filter_bracket_ns): on apple_tile the row's 3,083 ns and its
+// filter runs calibrated, so judged (the trace device's 2 ns intervals pass); on vulkan_core no B and the filter runs
+// provisional, printed.
+TEST_P(Trace, TheTimestampArmTakesItsClasssBracket) {
+  const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
+  EXPECT_EQ(filter_bracket_ns(GetParam()), apple ? std::optional<std::uint64_t>(3'083) : std::nullopt);
+  ::testing::internal::CaptureStdout();
+  timestamps_arm(ex_, {{200, 150}});
+  const std::string out = ::testing::internal::GetCapturedStdout();
+  std::size_t filters = 0;
+  for (std::size_t at = 0, end; at < out.size(); at = end + 1) {
+    end = out.find('\n', at);
+    if (end == std::string::npos) end = out.size();
+    const std::string line = out.substr(at, end - at);
+    if (line.rfind("runs.", 0) != 0 || line.find(" g.run.filter#") == std::string::npos) continue;
+    ++filters;
+    EXPECT_NE(line.find(apple ? "B 3083 ns" : "B none"), std::string::npos) << line;
+    EXPECT_NE(line.find(apple ? "(calibrated)" : "(provisional)"), std::string::npos) << line;
+    EXPECT_NE(line.find(apple ? ": pass" : ": provisional (printed)"), std::string::npos) << line;
+  }
+  EXPECT_GT(filters, 0u) << out.substr(0, 400);
 }
 // Case (f) per dispatch, on the trace device's timestamps (a dispatch bracketed on its own measures 2 ns there): with
 // Run::time_each_dispatch every dispatch of every unit is compared against its own estimate after the unit's wait, each
@@ -311,6 +382,305 @@ TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
   td_->timestampChecks(false, true);
   EXPECT_NONFATAL_FAILURE(timestamps_arm(ex_, {{200, 150}}), "brackets; lower the dispatch count");
   td_->timestampChecks(false, false);
+}
+// GraphCost.CalibrateFilter's arm on the trace device, a small sweep: every point measured (none refused), 1 + 7
+// executions each with its empty bracket, its run of K chunks of one recorded dispatch each; both fits refuse the
+// trace device's timings as ineligible, and the arm says it is not a measurement.
+// Every declaration graph-check lowers (register_check's world, with register_runs' declared table and
+// register_shutter) lowers on both trace classes, checked as lowering checks a fragment (check_declared_costs):
+// g.run.filter's Calibrated row on apple_tile carries its swept ranges and provisional figure.
+TEST(GraphCheck, EveryDeclarationLowersOnEveryTraceClass) {
+  Registry reg(*world());
+  register_runs(reg);
+  register_shutter(reg);
+  const std::shared_ptr<const RegistrySnapshot> all = reg.freeze();
+  for (const gpu::DeviceClass cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    EXPECT_EQ(check_declared_costs(*all, cls), std::vector<std::string>{}) << gpu::className(cls);
+}
+
+// g.run.filter's domain is radius 0 to kFilterMaxRadius (4): radius 4 builds, radius 5 is refused by name (T12).
+TEST(GraphCheck, TheFilterRefusesARadiusAbove4) {
+  Registry reg(*world());
+  register_runs(reg);
+  const std::shared_ptr<const RegistrySnapshot> runs = reg.freeze();
+  const auto built = [&](std::uint32_t radius) {
+    GraphBuilder b(*runs);
+    const NodeRef f = b.add("g.run.filter", {Value::enumeration(radius)}, {{Input::of(b.add("g.source", {Value::u32(7)}))}});
+    b.picture(f);
+    b.root(RootKind::Output, b.add("g.encode", {}, {{Input::of(f)}}));
+    return b.build();
+  };
+  for (std::uint32_t r = 0; r <= kFilterMaxRadius; ++r) {
+    const BuildResult ok = built(r);
+    std::string why;
+    for (const GraphError& e : ok.errors) why += e.to_string() + "\n";
+    EXPECT_TRUE(ok.graph.has_value()) << "radius " << r << ": " << why;
+  }
+  const BuildResult five = built(kFilterMaxRadius + 1);
+  EXPECT_FALSE(five.graph.has_value());
+  std::string said;
+  for (const GraphError& e : five.errors) said += e.to_string() + "\n";
+  EXPECT_NE(said.find("T12"), std::string::npos) << said;
+  EXPECT_NE(said.find("parameter 'radius' holds 5, which is not a listed value"), std::string::npos) << said;
+}
+TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
+  CalibrateFilterConfig cfg;
+  cfg.radii = {1, 2};
+  cfg.tiny = {{64, 2}};
+  cfg.tiny_k = {1, 3};
+  cfg.tiny_radii = {1, 2};
+  cfg.growing = {};
+  cfg.split = {{96, 12}};
+  cfg.split_k = {2, 4};
+  ::testing::internal::CaptureStdout();
+  const CalibrateFilterResult r = calibrate_filter_arm(ex_, cfg);
+  const std::string out = ::testing::internal::GetCapturedStdout();
+  EXPECT_FALSE(r.measured);
+  EXPECT_NE(out.find("calibrate-filter: not a measurement (the trace device)"), std::string::npos) << out.substr(0, 400);
+  // The warm-up repeats the heaviest run (radius 2, 96 x 12 split 2 ways) until two medians agree; the cold arm times
+  // the mid-size run (radius 2, split 4 ways) once, with no idle off a measuring device, and is no point.
+  EXPECT_NE(out.find("calibrate-filter warmup shape=split.96x12.r2 K=2 round=2 "), std::string::npos) << out.substr(0, 2000);
+  EXPECT_NE(out.find("calibrate-filter warmup settled after 2 rounds"), std::string::npos) << out.substr(0, 2000);
+  EXPECT_NE(out.find("calibrate-filter cold shape=split.96x12.r2 K=4 idle_ms=0 first_ns=5 warm_median_ns=5 ratio=1.000 "
+                     "(reported, never fitted)"),
+            std::string::npos)
+      << out;
+  // A warm-up whose round ends past its bound cannot settle, and says so.
+  cfg.warmup_ms = 0;
+  ::testing::internal::CaptureStdout();
+  calibrate_filter_arm(ex_, cfg);
+  const std::string bounded = ::testing::internal::GetCapturedStdout();
+  EXPECT_NE(bounded.find("calibrate-filter warmup not settled (the round ended at "), std::string::npos) << bounded.substr(0, 2000);
+  EXPECT_NE(bounded.find(" ms, past the 0 ms bound) after 1 rounds"), std::string::npos) << bounded.substr(0, 2000);
+  ASSERT_EQ(r.points.size(), 2u * 2u * (2u + 2u));
+  for (const SweepPoint& p : r.points) {
+    EXPECT_EQ(p.refusal, "") << p.shape;
+    EXPECT_EQ(p.samples_ns.size(), kTimingRepeats) << p.shape;
+    EXPECT_EQ(p.chunk_dispatches, std::vector<std::uint32_t>(p.chunks, 1)) << p.shape;
+    EXPECT_EQ(p.median_ps, std::optional<std::uint64_t>(std::uint64_t(p.chunks + 1) * 1000)) << p.shape << ": K chunks in one bracket";
+    EXPECT_EQ(p.empty_median_ps, std::optional<std::uint64_t>(1000)) << p.shape;
+    ASSERT_EQ(p.columns.size(), 5u) << "fixed, unit, taps and the sweep form's texels and depth";
+    EXPECT_EQ(p.columns[0].second, p.chunks);
+    EXPECT_EQ(p.columns[3].first, "texels");
+    EXPECT_EQ(p.columns[4].first, "depth");
+    EXPECT_EQ(p.per_dispatch_columns, (std::vector<std::string>{"fixed", "depth"})) << "depth is paid again by each dispatch";
+  }
+  ASSERT_EQ(r.fits.size(), 2u);
+  for (const auto& [name, c] : r.fits) {
+    EXPECT_TRUE(c.refused) << name;
+    EXPECT_NE(c.refusal.find("ineligible timings"), std::string::npos) << c.refusal;
+  }
+}
+// The arm's artifact (calibrate_io.h). A head that cannot be written stops the arm before its first measurement. A
+// complete sweep ends the artifact, which reads back to the arm's points; a sweep that skips a point (here a split
+// that does not divide) leaves it without its end line, so it never reaches a refit as complete.
+TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
+  CalibrateFilterConfig cfg;
+  cfg.radii = {1};
+  cfg.tiny.reset();
+  cfg.growing = {{64, 2}};
+  cfg.growing_k = {1, 3};
+  cfg.split = {{96, 12}};
+  cfg.split_k = {2};
+  const std::string path = (std::filesystem::temp_directory_path() /
+                            ("pld-calibrate-filter-artifact-" + std::to_string(::getpid()) + "-" +
+                             gpu::className(GetParam()) + ".txt"))
+                               .string();
+  const auto failures = [&](const CalibrateFilterConfig& c, CalibrateFilterResult* r) {
+    ::testing::TestPartResultArray results;
+    {
+      ::testing::ScopedFakeTestPartResultReporter reporter(
+          ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &results);
+      ::testing::internal::CaptureStdout();
+      *r = calibrate_filter_arm(ex_, c);
+      ::testing::internal::GetCapturedStdout();
+    }
+    std::string all;
+    for (int i = 0; i < results.size(); ++i) all += std::string(results.GetTestPartResult(i).message()) + "\n";
+    return all;
+  };
+  CalibrateFilterResult r;
+  cfg.points_file = path;
+  EXPECT_EQ(failures(cfg, &r), "");
+  std::string e;
+  const std::optional<CalibrationArtifact> a = read_calibration_artifact(path, &e);
+  ASSERT_TRUE(a) << e;
+  ASSERT_EQ(a->points.size(), r.points.size());
+  for (std::size_t i = 0; i < r.points.size(); ++i) {
+    EXPECT_EQ(a->points[i].samples_ns, r.points[i].samples_ns);
+    EXPECT_EQ(a->points[i].executor, "trace");
+    EXPECT_FALSE(a->points[i].eligible);
+  }
+  // The sitting's notes: the warm-up's rounds before the points, the cold arm's line after the end.
+  ASSERT_GE(a->notes.size(), 2u);
+  EXPECT_EQ(a->notes.front().rfind("calibrate-filter warmup shape=", 0), 0u) << a->notes.front();
+  EXPECT_EQ(a->notes.back().rfind("calibrate-filter cold shape=", 0), 0u) << a->notes.back();
+  // A split that does not divide skips its point: the artifact is left incomplete, by name.
+  cfg.split_k = {2, 5};
+  std::string said = failures(cfg, &r);
+  EXPECT_NE(said.find("12 rows do not split into 5 equal chunks"), std::string::npos) << said;
+  EXPECT_NE(said.find("left incomplete: 6 of the 8 planned points attempted"), std::string::npos) << said;
+  EXPECT_FALSE(read_calibration_artifact(path, &e));
+  EXPECT_NE(e.find("no end line"), std::string::npos) << e;
+  std::remove(path.c_str());
+  // A head that does not write: nothing is measured.
+  cfg.split_k = {2};
+  cfg.points_file = path + ".no-such-directory/artifact.txt";
+  said = failures(cfg, &r);
+  EXPECT_NE(said.find("does not open for writing"), std::string::npos) << said;
+  EXPECT_TRUE(r.points.empty()) << r.points.size() << " points measured with no artifact to hold them";
+  EXPECT_TRUE(r.fits.empty());
+}
+
+// The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 134 points
+// built by the arm itself (shapes, K, radii, declared D, recorded counts, brackets), given times from a known row
+// (fixed 8 us, taps 0.05 ns, texels 0.2 ns, depth 0.14 us; B 6 us). Noise-free, the final row is exactly the truth x 1.10, rounded
+// up. Perturbed as a sitting is (each pass's work within +-2%, the empty bracket 1 ns off B, whole-ns medians, fixed
+// seeds), and scattered within each pass as well, every term's final figure stays at or above its truth and within 1.5
+// times it, the Cost Calibrated. (vulkan_core is not the sitting's class.)
+TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
+  if (GetParam() != gpu::DeviceClass::AppleTile)
+    GTEST_SKIP() << "the sitting's plan is the mini's (apple_tile); vulkan_core's 65535-group dispatch limit refuses "
+                    "graph-cost's g.encode at 3840 x 2160";
+  ::testing::internal::CaptureStdout();
+  const CalibrateFilterResult r = calibrate_filter_arm(ex_, CalibrateFilterConfig{});
+  ::testing::internal::GetCapturedStdout();
+  ASSERT_EQ(r.points.size(), 134u);
+  std::vector<SweepPoint> plan = r.points;
+  for (SweepPoint& p : plan) {
+    ASSERT_EQ(p.refusal, "") << p.shape;
+    p.eligible = true;  // the trace device's timings are replaced by the synthetic sitting's
+    p.device_class = GetParam();
+  }
+  for (const auto& [name, terms, truth] :
+       {std::tuple<std::string, std::vector<std::string>, std::map<std::string, double>>{
+            std::string(kFilterRowFit), {"fixed", "taps", "texels", "depth"},
+            {{"fixed", 8e6}, {"taps", 50}, {"texels", 200}, {"depth", 140e3}}}}) {
+    CalibrationSpec spec;
+    spec.terms = terms;
+    spec.run_id = "plan";
+    spec.device_class = GetParam();
+    SyntheticSitting exact;
+    exact.truth_ps = truth;
+    const PlanRecovery e = plan_recovery(plan, spec, exact, 1.10 + 1e-9);
+    ASSERT_TRUE(e.ok) << name << ": " << (e.lines.empty() ? "" : e.lines[0]);
+    EXPECT_EQ(e.fit.provenance, Cost::Provenance::Calibrated) << name << ": " << e.fit.refusal;
+    for (const TermRecovery& t : e.terms) {
+      EXPECT_EQ(t.final_ps, std::uint64_t(std::ceil(t.truth_ps * 1.10 - 1e-9))) << name << " " << t.name;
+      std::printf("calibrate-filter plan %s noise-free %s: ratio %.6f (asserted: exactly ceil(truth x 1.10))\n", name.c_str(),
+                  t.name.c_str(), t.ratio);
+    }
+    std::printf("calibrate-filter plan %s noise-free slack %.4f\n", name.c_str(), e.fit.slack);
+    // The swept depth is the kind's whole domain, radius 0 to 4: 2 to 82 taps a texel, a dispatch.
+    for (const SweptRange& r : e.fit.swept)
+      if (r.name == "depth") EXPECT_TRUE(r.per_dispatch && r.min == filter_taps(0) && r.max == filter_taps(kFilterMaxRadius)) << r.min << " to " << r.max;
+    EXPECT_LE(e.fit.slack, 1.5) << name;
+    std::map<std::string, std::pair<double, double>> worst;  // per term, the least and the largest final ratio
+    std::map<std::string, double> amplification;             // per term, the worst |fitted/truth - 1| / the spread
+    std::size_t provisional = 0;
+    std::mt19937 rng(20261215);
+    std::uniform_real_distribution<double> spread(0.98, 1.02);
+    for (int seed = 0; seed < 16; ++seed) {
+      SyntheticSitting s = exact;
+      s.pass_scale = {spread(rng), spread(rng)};
+      s.empty_offset_ns = seed % 2 ? 1 : -1;
+      const PlanRecovery p = plan_recovery(plan, spec, s, 1.5);
+      std::string lines;
+      for (const std::string& l : p.lines) lines += l + "\n";
+      EXPECT_TRUE(p.ok) << name << " draw " << seed << " (pass scales " << s.pass_scale[0] << ", " << s.pass_scale[1]
+                        << ", empty off " << s.empty_offset_ns << " ns):\n" << lines << p.fit.refusal;
+      for (const TermRecovery& t : p.terms) {
+        auto& [lo, hi] = worst.try_emplace(t.name, t.ratio, t.ratio).first->second;
+        lo = std::min(lo, t.ratio), hi = std::max(hi, t.ratio);
+      }
+      // The targets' relative error: the passes' work off 1, or the bracket's 1 ns against the smallest run.
+      const double spread = std::max({std::fabs(s.pass_scale[0] - 1), std::fabs(s.pass_scale[1] - 1), 1e-6});
+      for (const TermFit& f : p.fit.fit) {
+        const double a = std::fabs(f.fitted_ps / truth.at(f.name) - 1) / spread;
+        amplification[f.name] = std::max(amplification[f.name], a);
+      }
+      if (p.fit.provenance != Cost::Provenance::Calibrated) {
+        ++provisional;
+        std::printf("calibrate-filter plan %s perturbed draw %d provisional: %s\n", name.c_str(), seed, p.fit.refusal.c_str());
+      }
+    }
+    for (const auto& [term, range] : worst)
+      std::printf("calibrate-filter plan %s perturbed %s: final ratio %.6f to %.6f (asserted: 1 to 1.5), amplification %.3f\n",
+                  name.c_str(), term.c_str(), range.first, range.second, amplification[term]);
+    EXPECT_EQ(provisional, 0u) << name;
+    // Scattered within each pass too (each point's work within +-1%): long shapes' intercepts spread past B and do
+    // not qualify; the 80 x 2 shape's carry B, and the plan still passes.
+    std::map<std::string, std::pair<double, double>> scattered;
+    std::set<std::string> qualifying;
+    double slack = 0;
+    for (int seed = 0; seed < 8; ++seed) {
+      SyntheticSitting s = exact;
+      s.pass_scale = {spread(rng), spread(rng)};
+      s.empty_offset_ns = seed % 2 ? 1 : -1;
+      s.point_noise = 0.01;
+      s.seed = std::uint32_t(seed + 1);
+      const PlanRecovery p = plan_recovery(plan, spec, s, 1.5);
+      std::string lines;
+      for (const std::string& l : p.lines) lines += l + "\n";
+      EXPECT_TRUE(p.ok) << name << " scattered draw " << seed << ":\n" << lines << p.fit.refusal;
+      EXPECT_EQ(p.fit.provenance, Cost::Provenance::Calibrated) << name << " scattered draw " << seed << ": " << p.fit.refusal;
+      slack = std::max(slack, p.fit.slack);
+      for (const BracketReading& b : p.fit.intercepts)
+        if (b.qualified) qualifying.insert(b.shape.substr(0, b.shape.rfind('.')));
+      for (const TermRecovery& t : p.terms) {
+        auto& [lo, hi] = scattered.try_emplace(t.name, t.ratio, t.ratio).first->second;
+        lo = std::min(lo, t.ratio), hi = std::max(hi, t.ratio);
+      }
+    }
+    std::string shapes;
+    for (const std::string& q : qualifying) shapes += " " + q;
+    for (const auto& [term, range] : scattered)
+      std::printf("calibrate-filter plan %s scattered %s: final ratio %.6f to %.6f (asserted: 1 to 1.5; qualifying shapes:%s)\n",
+                  name.c_str(), term.c_str(), range.first, range.second, shapes.c_str());
+    EXPECT_TRUE(qualifying.count("grow.80x2")) << shapes;
+    std::printf("calibrate-filter plan %s scattered slack at most %.4f\n", name.c_str(), slack);
+  }
+}
+
+// GraphCost.StampGaps's arm on the trace device (no commit times there): every chain cut into K chunks of one recording,
+// every bracket answered, the stamp-free chain's K chunks inside one bracket; and its lines' fixed form.
+TEST_P(Trace, StampGapsChainsHoldTheirShape) {
+  StampGapsConfig cfg;
+  cfg.short_width = 64, cfg.control_width = 96, cfg.control_rows = 3;
+  ::testing::internal::CaptureStdout();
+  stamp_gaps_arm(ex_, cfg, {});
+  const std::string out = ::testing::internal::GetCapturedStdout();
+  const auto count = [&](const std::string& part) {
+    std::size_t n = 0;
+    for (std::size_t at = out.find(part); at != std::string::npos; at = out.find(part, at + 1)) ++n;
+    return n;
+  };
+  const std::size_t executions = kTimingWarmups + kTimingRepeats;
+  EXPECT_EQ(count("stampgaps chain=short repeat="), executions * (60 + 1)) << out.substr(0, 2000);
+  EXPECT_EQ(count("stampgaps chain=control repeat="), executions * (60 + 1));
+  EXPECT_EQ(count("stampgaps chain=stampfree repeat="), executions * 2);
+  EXPECT_EQ(count(" kind=chunk chunk=57 "), executions * 2);
+  EXPECT_EQ(count(" stamps=120 commits=na "), executions * 2) << "60 dispatches bracketed: 120 stamps, one submission";
+  EXPECT_NE(out.find("stampgaps chain=short repeat=3 warmup=0 index=13 serial="), std::string::npos);
+  EXPECT_NE(out.find(" chunks=58 "), std::string::npos);
+  EXPECT_NE(out.find("not a measurement (the device runs no kernels)"), std::string::npos);
+  std::printf("%s", out.substr(0, out.find('\n', out.find("index=2 ")) + 1).c_str());
+}
+TEST(StampGaps, CommitMappingAndGaps) {
+  EXPECT_EQ(commit_mapping_error(120, 120), "");
+  EXPECT_EQ(commit_mapping_error(120, 121), "");
+  EXPECT_NE(commit_mapping_error(120, 119), "");
+  EXPECT_NE(commit_mapping_error(120, 122), "");
+  // Commit 0 ends with stamp 0; the dispatch opened by stamp 0 is commit 1: idle 2 us after commit 0, span 5 us.
+  const std::vector<std::pair<double, double>> t{{1.0, 1.000010}, {1.000012, 1.000017}, {1.000017, 1.0000171}};
+  CommitGap g = commit_gap(t, 0);
+  EXPECT_EQ(g.idle_ns, std::optional<std::int64_t>(2000));
+  EXPECT_EQ(g.commit_ns, std::optional<std::int64_t>(5000));
+  EXPECT_FALSE(commit_gap(t, 2).idle_ns.has_value()) << "past the submission's commits";
+  const std::vector<std::pair<double, double>> unreported{{1.0, 0.0}, {1.000012, 1.000017}};
+  g = commit_gap(unreported, 0);
+  EXPECT_FALSE(g.idle_ns.has_value()) << "Metal reported no end for the commit before";
+  EXPECT_EQ(g.commit_ns, std::optional<std::int64_t>(5000));
 }
 // What graph-cost's runs arm prints, on the trace device: the elided products against their rings, and a dependency
 // per band where the whole lowering has one per stage.

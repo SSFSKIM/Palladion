@@ -199,10 +199,16 @@ struct WorkerOptions {
 /// What a worker did, counted since it was made.
 struct WorkerCounts {
   std::uint64_t frames = 0;
-  std::uint64_t scene_copies = 0;  // copies of the resident scene (one per shutter-step scene first needed)
+  std::uint64_t scene_copies = 0;  // copies of the resident scene's owned nodes (one per worker, whatever the steps: M3d)
   std::uint64_t steps_run = 0;     // evaluation steps run (a geometry step taken from the memo included)
   std::uint64_t records_made = 0;  // Draw2 records written for nodes that can vary
   std::uint64_t records_kept = 0;  // Draw2 records of nodes that can vary taken from the worker's previous instant (D17)
+  /// Draw2 records a shutter step took from the step before it, where its own kept ones did not hold
+  /// (M3d: one scene across the frame's steps, so a step writes only what moved since the one before).
+  std::uint64_t records_adopted = 0;
+  /// Frames written again from their first step: a resource under path operations drawn inline at a
+  /// later shutter step only, which the first writing did not know (Writer::run).
+  std::uint64_t frames_written_again = 0;
   std::uint64_t scene_maps_kept = 0;  // scene maps taken from the previous instant, not made again
   std::uint64_t resident_reads = 0;  // resident realizations read from their slots
   /// D19: plain forms made without their records (a resident node's whose world is not exact), and
@@ -296,20 +302,21 @@ class Worker {
   std::size_t state_bytes() const;
 
   /// state_bytes() by what holds it (their sum is state_bytes()), for the bound on a worker's
-  /// state: the state's fixed part, and per shutter-step scene its evaluated nodes, their paths,
-  /// the kept records' slots, the records themselves and their narrowed paths, and the list's
-  /// leaves, groups and pieces.
+  /// state: the state's fixed part, its one scene's evaluated nodes and their paths, and per kept
+  /// shutter step the kept records' slots, the records themselves and their narrowed paths, and the
+  /// list's leaves, groups and pieces.
   struct StateParts {
     std::size_t fixed = 0;           // the state, its scenes' slots, the resident view's tables, scratch
-    std::size_t step_scenes = 0;     // shutter-step scenes made
-    std::size_t nodes = 0;           // every step scene's evaluated nodes (own nodes only), reads, framed products
+    std::size_t step_scenes = 0;     // scenes made: one at most, whatever the shutter steps (M3d)
+    std::size_t kept_steps = 0;      // shutter steps whose records the worker keeps
+    std::size_t nodes = 0;           // the scene's evaluated nodes (own nodes only), reads, framed products
     std::size_t node_paths = 0;      // the paths those nodes hold that the resident scene does not
-    std::size_t slots = 0;           // per draw slot: Kept::Node, dirty, moved; identities, local_at, movers
+    std::size_t slots = 0;           // per draw slot and kept step: Kept::Node, seen_at; the scene's clock
     std::size_t records = 0;         // the kept records' blocks (Draw2)
     std::size_t record_paths = 0;    // the narrowed paths those records hold
     std::size_t lists = 0;           // the list's leaves, groups and pieces
-    std::size_t owned_nodes = 0, draw_slots = 0;  // per step scene
-    std::size_t kept_records = 0;  // over every step scene
+    std::size_t owned_nodes = 0, draw_slots = 0;  // of the scene
+    std::size_t kept_records = 0;  // over every kept step
   };
   StateParts state_parts() const;
 
