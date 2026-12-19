@@ -57,28 +57,6 @@ inline constexpr char kSimpleDepthThreadCommands[] = "overlay2d.simple_depth_thr
 inline constexpr char kSimpleDepthThreadDataWords[] = "overlay2d.simple_depth_thread_data_words";
 inline constexpr char kComplexDepthThreadCommands[] = "overlay2d.complex_depth_thread_commands";
 inline constexpr char kComplexDepthThreadDataWords[] = "overlay2d.complex_depth_thread_data_words";
-/// The fragment work of the complex list's 4x4-complex sub-tiles (each pixel keeps up to KF = 6 fragments,
-/// tier0_resolve_common.slang's Fragments), bounded from the strips alone: a fragment's state exists only as the kernel
-/// runs, but its masks are in the strips. Per pixel of a complex sub-tile (tiles[3]'s bit), over its commands in order:
-/// - kComplexBoundBlends bounds the fragments blended (overFixed). A FILL or ALPHA command blends all KF (applyAll). A
-///   MASK command with a non-empty mask blends at most the fragments the masks so far cut the samples into: while the
-///   pixel has seen at most two distinct partial masks, all translucent, no fragment can overflow (at most 4 cells) and
-///   the fragments are the cells, so a mask already seen covers at most 2^(distinct - 1) of them and any other mask
-///   meets at most 2^distinct; after a third distinct partial mask, or an opaque partial one (which may merge into a
-///   fragment of its colour), at most KF.
-/// - kComplexBoundCuts counts the applications that can cut a fragment (split or overflow merge): every partial MASK
-///   application but a translucent one whose mask the pixel has already seen while it has seen at most two (a mask
-///   that is a union of the fragments cuts none).
-/// An opaque full paint (a FILL, an ALPHA at coverage 255, a MASK of every sample) leaves the pixel one fragment again,
-/// as at its start (applyAll's and applyMask's opaque paths), so the masks seen before it are forgotten.
-/// Every thread of a complex wide tile runs its commands, the frame's edge included, so the edge's pixels count.
-inline constexpr char kComplexBoundBlends[] = "overlay2d.complex_bound_blends";
-inline constexpr char kComplexBoundCuts[] = "overlay2d.complex_bound_cuts";
-/// The deepest thread's bound cuts (kComplexBoundCuts at one pixel, the most of any pixel of the chunk's complex
-/// sub-tiles), per dispatch as the other depths: a thread walks its pixel's commands in order, each cut a split or merge
-/// over its fragments, so a dispatch costs at least its deepest pixel's fragment work whatever its group count. Its
-/// commands depth alone prices a command of stripes' (one cut a pixel) and crossing's (a cut every command) alike.
-inline constexpr char kComplexDepthThreadBoundCuts[] = "overlay2d.complex_depth_thread_bound_cuts";
 
 /// One list's work, in the strip buffer's own counts: its tiles and groups, and its commands and data words in all and
 /// in its heaviest group; and its deepest thread's (kDepthThread*), with its heaviest tile's words.
@@ -89,9 +67,6 @@ struct ListWork {
   std::uint64_t worst_tile_commands = 0;                   // its heaviest tile's commands (a thread's loop)
   std::uint64_t worst_tile_data_words = 0;                 // its heaviest tile's data words
   std::uint64_t worst_thread_data_words = 0;               // the most words one thread reads
-  std::uint64_t bound_blends = 0, bound_cuts = 0;          // over the list (kComplexBoundBlends, kComplexBoundCuts)
-  std::uint64_t worst_bound_blends = 0, worst_bound_cuts = 0;  // in its heaviest group of each
-  std::uint64_t worst_thread_bound_cuts = 0;                   // the most bound cuts at one pixel
   bool operator==(const ListWork&) const = default;
 };
 
@@ -101,14 +76,7 @@ struct Work {
   std::uint64_t thread_commands = 0, thread_data_words = 0;  // the deepest thread's over both lists (kDepthThread*)
   bool operator==(const Work&) const = default;
 };
-/// `fragment_bounds`: whether the complex list's fragment bounds (kComplexBound*: a walk over every complex pixel's
-/// masks) are counted; without them they read 0. Only a row that prices them needs them (prices_fragment_bounds), so
-/// a section's work leaves them out and the node's sizes counts them where its plan's rows price them.
-Work work_of(const tier0::StripBuffer& strips, bool fragment_bounds = true);
-/// The complex list's fragment bounds added to `w` (work_of(strips, false)'s), as work_of(strips, true) counts them.
-void add_fragment_bounds(const tier0::StripBuffer& strips, Work& w);
-/// Whether `cost` prices a fragment-bound count (its counts or its provisional figure's).
-bool prices_fragment_bounds(const graph::Cost& cost);
+Work work_of(const tier0::StripBuffer& strips);
 
 /// Why `strips`' two lists do not partition its raster's wide tiles ("" where they do): each of the tiles_x x tiles_y
 /// tiles in exactly one of `simple` and `complex`, each index in range and listed once. The node refuses a section
@@ -133,8 +101,7 @@ std::optional<ListRange> list_chunk(const Work& w, bool complex, std::uint64_t b
 
 /// The work of one list range (a chunk's dispatch on that list), counted as work_of counts a list: the timed sweep's
 /// per-chunk counts (tests/sweep_gpu_test.cpp). Nothing where the range is outside the list.
-ListWork range_work(const tier0::StripBuffer& strips, const ListRange& r, std::uint32_t tiles_per_group,
-                    bool fragment_bounds = true);
+ListWork range_work(const tier0::StripBuffer& strips, const ListRange& r, std::uint32_t tiles_per_group);
 
 /// Today's grid for a dispatch over `tiles` tiles: (min(groups, 65535), ceil(groups / 65535)).
 struct Grid {

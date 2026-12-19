@@ -166,9 +166,8 @@ TEST(Overlay2dBoundary, TwoPassesAListEachSimpleFirstWithItsOwnAxisUsesAndRow) {
         for (const Cost::CountPrice& c : ps[t].cost->counts) names.insert(c.name);
         EXPECT_EQ(names, t == 0 ? (std::set<std::string>{kSimpleDataWords, kSimpleDepthThreadCommands,
                                                          kSimpleDepthThreadDataWords})
-                                : (std::set<std::string>{kComplexDataWords, kComplexBoundBlends, kComplexBoundCuts,
-                                                         kComplexDepthThreadCommands, kComplexDepthThreadDataWords,
-                                                         kComplexDepthThreadBoundCuts}));
+                                : (std::set<std::string>{kComplexDataWords, kComplexDepthThreadCommands,
+                                                         kComplexDepthThreadDataWords}));
       }
     }
 }

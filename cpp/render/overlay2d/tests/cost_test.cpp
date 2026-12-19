@@ -61,7 +61,7 @@ TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestG
   w.thread_commands = 12;
   w.thread_data_words = 600;
   const std::vector<graph::Count> c = counts(w);
-  ASSERT_EQ(c.size(), 18u);
+  ASSERT_EQ(c.size(), 15u);
   EXPECT_EQ(c[0], (graph::Count{kGroups, 3, std::nullopt}));
   EXPECT_EQ(c[1], (graph::Count{kSimpleGroups, 3, 1}));
   EXPECT_EQ(c[2], (graph::Count{kComplexGroups, 0, 0}));
@@ -79,29 +79,10 @@ TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestG
   EXPECT_EQ(c[12], (graph::Count{kSimpleDepthThreadDataWords, 300, 300, true}));
   EXPECT_EQ(c[13], (graph::Count{kComplexDepthThreadCommands, 12, 12, true}));
   EXPECT_EQ(c[14], (graph::Count{kComplexDepthThreadDataWords, 600, 600, true}));
-  // The complex list's fragment bounds (fragment_bound_test.cpp holds them to the kernel's fragments), a volume count each.
-  EXPECT_EQ(c[15], (graph::Count{kComplexBoundBlends, 0, 0}));
-  EXPECT_EQ(c[16], (graph::Count{kComplexBoundCuts, 0, 0}));
-  EXPECT_EQ(c[17], (graph::Count{kComplexDepthThreadBoundCuts, 0, 0, true})) << "a depth, once a dispatch";
 }
 
 // The boundary cut's chunk (node.h's ResolveForm::Boundary): groups of one list's own axis as that list's tiles, the
 // last group partial, and nothing for a range past the list or an empty list.
-// A row prices the fragment bounds where its counts or its provisional figure's name any of the three.
-TEST(Overlay2dCost, ARowPricesTheFragmentBoundsByAnyOfTheirNames) {
-  for (const char* name : {kComplexBoundBlends, kComplexBoundCuts, kComplexDepthThreadBoundCuts}) {
-    graph::Cost row;
-    row.counts = {{kComplexDataWords, graph::Cost::Fs::fs(1)}, {name, graph::Cost::Fs::fs(1)}};
-    EXPECT_TRUE(prices_fragment_bounds(row)) << name;
-    graph::Cost calibrated;
-    calibrated.provisional = graph::Cost::Terms{graph::Cost::Fs::fs(1), graph::Cost::Fs::fs(1), row.counts};
-    EXPECT_TRUE(prices_fragment_bounds(calibrated)) << name << " in the provisional figure";
-  }
-  graph::Cost none;
-  none.counts = {{kComplexDataWords, graph::Cost::Fs::fs(1)}, {kComplexDepthThreadCommands, graph::Cost::Fs::fs(1)}};
-  EXPECT_FALSE(prices_fragment_bounds(none));
-}
-
 TEST(Overlay2dCost, AListChunkIsItsListsTilesAlone) {
   Work w;
   w.tiles_per_group = 4;
@@ -196,9 +177,8 @@ TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsThe
     EXPECT_EQ(row->unit, apple->unit);
     std::vector<std::string> list_named;
     for (const auto& [name, price] : row->counts) list_named.push_back(name);
-    EXPECT_EQ(list_named, complex ? (std::vector<std::string>{kComplexDataWords, kComplexBoundBlends, kComplexBoundCuts,
-                                                              kComplexDepthThreadCommands, kComplexDepthThreadDataWords,
-                                                              kComplexDepthThreadBoundCuts})
+    EXPECT_EQ(list_named, complex ? (std::vector<std::string>{kComplexDataWords, kComplexDepthThreadCommands,
+                                                              kComplexDepthThreadDataWords})
                                   : (std::vector<std::string>{kSimpleDataWords, kSimpleDepthThreadCommands,
                                                               kSimpleDepthThreadDataWords}));
     EXPECT_FALSE(declared_list_cost(cost_rows(), gpu::DeviceClass::VulkanCore, complex));

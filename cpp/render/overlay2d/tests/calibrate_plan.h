@@ -53,14 +53,7 @@ inline std::vector<std::string> calibration_terms(Row r = Row::Fused) {
     case Row::Fused: return {"fixed", "unit", kCommands, kDataWords, kDepthThreadCommands, kDepthThreadDataWords};
     case Row::Simple: return {"fixed", "unit", kSimpleDataWords, kSimpleDepthThreadCommands, kSimpleDepthThreadDataWords};
     case Row::Complex:
-      return {"fixed",
-              "unit",
-              kComplexDataWords,
-              kComplexBoundBlends,
-              kComplexBoundCuts,
-              kComplexDepthThreadCommands,
-              kComplexDepthThreadDataWords,
-              kComplexDepthThreadBoundCuts};
+      return {"fixed", "unit", kComplexDataWords, kComplexDepthThreadCommands, kComplexDepthThreadDataWords};
   }
   return {};
 }
@@ -77,14 +70,10 @@ inline std::vector<std::string> no_depth_terms(Row r = Row::Fused) {
 /// The row's terms with the commands term beside them: the with-commands fit the ruling asks for whenever a row is
 /// first fitted on another device class (a non-zero commands price there with the depth terms present goes to the
 /// coordinator before that class's row is offered). Fitted on request (pld-overlay2d-refit --with-commands) and printed
-/// at the sitting; in no artifact's specs. The complex row's eight terms and the commands term would be nine, past the
-/// eight the exact program admits: its comparison leaves out the deepest thread's bound cuts, so the commands term is
-/// read beside the commands and data-word depths, as the ruling read it.
+/// at the sitting; in no artifact's specs.
 inline std::vector<std::string> with_commands_terms(Row r) {
   std::vector<std::string> t = calibration_terms(r);
-  if (r == Row::Fused) return t;
-  std::erase(t, std::string(kComplexDepthThreadBoundCuts));
-  t.insert(t.begin() + 2, commands_count(r));
+  if (r != Row::Fused) t.insert(t.begin() + 2, commands_count(r));
   return t;
 }
 /// One calibration spec, shared by the sitting (pld-overlay2d-sweep), the plan's synthetic recovery and any refit of a
@@ -128,10 +117,8 @@ inline std::vector<std::string> calibration_counts(Row r = Row::Fused) {
     const auto t = calibration_terms(r);
     return {t.begin() + 2, t.end()};
   }
-  const auto t = calibration_terms(r);  // and the commands count, which the with-commands comparison reads
-  std::vector<std::string> out{commands_count(r)};
-  out.insert(out.end(), t.begin() + 2, t.end());
-  return out;
+  const auto t = with_commands_terms(r);
+  return {t.begin() + 2, t.end()};
 }
 /// The columns a row's CPU point sums, in order: "fixed", "unit", then calibration_counts.
 inline std::vector<std::string> column_names(Row r = Row::Fused) {
@@ -139,12 +126,10 @@ inline std::vector<std::string> column_names(Row r = Row::Fused) {
   for (const std::string& n : calibration_counts(r)) c.push_back(n);
   return c;
 }
-/// The per-dispatch columns of a row's points: the fixed term and its depths (cost.h's *depth_thread* counts).
+/// The per-dispatch columns of a row's points: the fixed term and its depths.
 inline std::vector<std::string> per_dispatch_columns(Row r = Row::Fused) {
-  std::vector<std::string> out{"fixed"};
-  for (const std::string& t : calibration_terms(r))
-    if (t.find("depth_thread") != std::string::npos) out.push_back(t);
-  return out;
+  const auto t = calibration_terms(r);
+  return {"fixed", t[t.size() - 2], t[t.size() - 1]};
 }
 
 /// A row's sweep fixture Cost (a STAND-IN never taken by production): 1 ns a group, so dispatch_ns = g cuts chunks of g
@@ -215,10 +200,6 @@ inline std::vector<CalPoint> calibration_plan() {
       {"stripes", 1, 64, 4, 4, k3, true},
       {"crossing_full", 2, 64, 1, 1, k3, true},
       {"crossing_full", 2, 64, 4, 4, k3, true},
-      // And of the sparse complex pattern (one 4 x 4 sub-tile a wide tile, below), whose large chunks alone spread the
-      // fixed term across seeds (sd 0.087 with these, 0.186 without).
-      {"crossing_sparse", 2, 64, 1, 1, k3, true},
-      {"crossing_sparse", 2, 64, 4, 4, k3, true},
       {"stripes", 32, 64, 2, 2, k3},
       {"stripes", 8, 64, 2, 2, k3, false, 24},
       // Groups alone, and the fixed term against them (g up to 32,768).
@@ -244,16 +225,6 @@ inline std::vector<CalPoint> calibration_plan() {
       {"crossing_full", 8, 8, 64, 8, k3},
       {"crossing_full", 32, 64, 32, 8, k3},
       {"crossing_full", 32, 8, 32, 8, k3},
-      // Opaque stripe layers (Fragments::applyMask's opaque path, production's commonest: every fragment a mask, then
-      // reuse, a free one or a merge): KF blends and a cut every application, one colour reused or sixteen merging.
-      {"crossing_full_opaque", 8, 64, 64, 8, k3},
-      {"stripes_opaque", 8, 64, 256, 16, k3},
-      // The complex group term apart from the bound's cuts (every full-tile pattern grows its cuts with its groups, so
-      // the group term read collinear with them, uncentred VIF 13.5): one complex 4 x 4 sub-tile a wide tile, a
-      // sixteenth of crossing_full's complex pixels, at three group counts and two depths (VIF 2.6 with them).
-      {"crossing_sparse", 2, 64, 256, 16, k3},
-      {"crossing_sparse", 2, 64, 4096, 64, big},
-      {"crossing_sparse", 8, 64, 1024, 32, k3},
       // The complex list's groups against its words: shallow complex groups (crossing at n 2, few words a group), at
       // both widths; and its depth commands against its depth words (stripes under translucent fills).
       {"crossing_full", 2, 64, 1024, 32, k3},
@@ -316,8 +287,6 @@ inline std::vector<CalPoint> calibration_plan() {
   for (std::uint32_t n : {1u, 2u, 4u, 16u, 48u}) one_chunk("depth", "solid", n, 64, 8);
   for (std::uint32_t n : {2u, 16u, 48u}) one_chunk("depth", "crossing_full", n, 64, 8);
   for (std::uint32_t n : {4u, 16u, 48u}) one_chunk("depth", "stripes", n, 64, 8);
-  for (std::uint32_t n : {2u, 16u, 48u}) one_chunk("depth", "crossing_full_opaque", n, 64, 8);
-  for (std::uint32_t n : {4u, 16u, 48u}) one_chunk("depth", "stripes_opaque", n, 64, 8);
   for (std::uint32_t g : {4u, 16u, 256u, 4096u}) one_chunk("shallow", "solid", 1, g, std::min(g, 64u));
   // A fixed total split K ways: only the fixed and per-dispatch terms grow with K.
   for (std::uint32_t k : {4u, 16u, 64u}) {
