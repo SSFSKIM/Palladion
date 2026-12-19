@@ -194,34 +194,35 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // the pool's idle chunks counted outside its scope, though nothing returns them (I2). Growth order (production's): 56 a
 // younger growth served out of order, at its grow and in the pass, while an older one on a chain meeting its own waits;
 // 57 a growth held behind an older one takes no obstacle (O1); 59 a placement's credit held behind a growth takes no
-// obstacle (O2). Both decisions are production's own function (np::behindGrowths), so the order cannot drift between
-// the two. 56 is green by construction: the order guards starvation under unbounded arrival, which no finite world
-// shows; held by Budget.AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit (core_test.cpp). 58 a
-// frame's gated entry kept after a make the device served (its chunk unclaimed): its retry held back while the room is
-// there (P1, which the probe found). Against the single scope the closure replaces, all 101 named entries at 49816c87e
-// (57 one-root worlds and their red arms) keep their verdicts; 12 of the 57 change state counts, S8 by -3.0% and the
-// others by at most 0.7% either way, from (i) a frame whose grow would fit is not stuck and (iii) a told frame's
-// obstacles are re-evaluated (the two together, not apportioned per world), none from the encoding; S12, S13 and S13'
-// change too, by the device loan rule's move to the standing refusal and by the admission order. 2 is redundant since
-// its cohort's recovery left the lineage value: the drain end's extra call meets a held-back retry. 8 and 10 are
-// retired by ruling: the own-rollback exclusion is gone and never has one judgement, the standing refusal's; 10
-// restores the old judgement at the refusal, which was sound until the device loan rule moved to the standing refusal:
-// it answers never to a frame still holding its loan (S12); 8 alters only that judgement (a Normal-cohort loser's retry
-// enters the gate, so the standing refusal never meets one). 19 is redundant by argument (no world can turn it red): a
-// stall a cut forms is reached by the cut's wake of its waiters' tickets, which sample their frames' room (every growth
-// here comes from its deficit's ticket: Y8), or by a later hold; a growth registered by a direct grow has no ticket,
-// and production's cut judges it at once (the model has none). 17 was held redundant too until the medium read: a
-// speculative free's completion closes a scope when the last other thing keeping it open left while the free was
-// pending, and its acknowledgement wakes no device waiter (E17s, a readback hold's drop; its four-owner form, a frame
-// holding only credit under another root, is held by
-// Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes). 15 was redundant too, until the closure: a
-// stall can now form at a registration itself (Y6: a grow that would fit registers behind an older growth, and takes
-// its obstacles). 47 has been redundant by argument since the pressure step became a due wake (ruled (A)): a credit
-// (E3) that gives a request the device refused its room comes with memory that went idle, which the pool serves or the
-// pressure step retires (its acknowledgement is E2), or with memory gone to its free (E2 at its acknowledgement); a
-// credit with no memory behind it gives the device no room. E3 in the value buys promptness, not liveness or soundness,
-// and stays (ruled). 19 and 47 stayed green under the probe (c65, c70, c72), the check for the multi-owner
-// interleavings the hand-built worlds do not enumerate.
+// obstacle (O2); 60 the circle rule refuses the youngest of any two registered growths, stalled or not (O3: the
+// inheritance closes nothing that is open, and a spurious refusal fails as a missed one does). Both decisions are
+// production's own function (np::behindGrowths), so the order cannot drift between the two. 56 is green by
+// construction: the order guards starvation under unbounded arrival, which no finite world shows; held by
+// Budget.AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit (core_test.cpp). 58 a frame's gated entry
+// kept after a make the device served (its chunk unclaimed): its retry held back while the room is there (P1, which the
+// probe found). Against the single scope the closure replaces, all 101 named entries at 49816c87e (57 one-root worlds
+// and their red arms) keep their verdicts; 12 of the 57 change state counts, S8 by -3.0% and the others by at most 0.7%
+// either way, from (i) a frame whose grow would fit is not stuck and (iii) a told frame's obstacles are re-evaluated
+// (the two together, not apportioned per world), none from the encoding; S12, S13 and S13' change too, by the device
+// loan rule's move to the standing refusal and by the admission order. 2 is redundant since its cohort's recovery left
+// the lineage value: the drain end's extra call meets a held-back retry. 8 and 10 are retired by ruling: the
+// own-rollback exclusion is gone and never has one judgement, the standing refusal's; 10 restores the old judgement at
+// the refusal, which was sound until the device loan rule moved to the standing refusal: it answers never to a frame
+// still holding its loan (S12); 8 alters only that judgement (a Normal-cohort loser's retry enters the gate, so the
+// standing refusal never meets one). 19 is redundant by argument (no world can turn it red): a stall a cut forms is
+// reached by the cut's wake of its waiters' tickets, which sample their frames' room (every growth here comes from its
+// deficit's ticket: Y8), or by a later hold; a growth registered by a direct grow has no ticket, and production's cut
+// judges it at once (the model has none). 17 was held redundant too until the medium read: a speculative free's
+// completion closes a scope when the last other thing keeping it open left while the free was pending, and its
+// acknowledgement wakes no device waiter (E17s, a readback hold's drop; its four-owner form, a frame holding only
+// credit under another root, is held by Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes). 15 was
+// redundant too, until the closure: a stall can now form at a registration itself (Y6: a grow that would fit registers
+// behind an older growth, and takes its obstacles). 47 has been redundant by argument since the pressure step became a
+// due wake (ruled (A)): a credit (E3) that gives a request the device refused its room comes with memory that went
+// idle, which the pool serves or the pressure step retires (its acknowledgement is E2), or with memory gone to its free
+// (E2 at its acknowledgement); a credit with no memory behind it gives the device no room. E3 in the value buys
+// promptness, not liveness or soundness, and stays (ruled). 19 and 47 stayed green under the probe (c65, c70, c72), the
+// check for the multi-owner interleavings the hand-built worlds do not enumerate.
 int gMutBase = 0;              // the mutation asked for (PALLADION_ROOM_MODEL_MUT)
 thread_local int gMut = 0;     // the one this thread runs under
 
@@ -954,15 +955,17 @@ bool inStall(const State& s, const World& w, int j, int self, bool exact = false
 // The stall answer's own check, written apart from the fixed point: AHolderEnds to `self` stands only if some set of
 // at least two frames holding memory, self among them, every one waiting, is closed: each member has an obstacle whose
 // scope holds no frame outside the set, nothing else outside, and another member (the subsets enumerated).
-std::string checkStallAnswer(const State& s, const World& w, int self) {
+// `what`: the answer judged (AHolderEnds to a placement, or the circle rule's refusal of a registered growth): either is
+// sound only inside a closed set of waiting frames, and a spurious one fails as a missed one does.
+std::string checkStallAnswer(const State& s, const World& w, int self, const char* what = "answered AHolderEnds") {
     auto waiting = [&](int j) {  // the definition, written apart from roomWait and its mutations
         const Own& o = s.o[j];
-        if (j == self || o.ph == Told) return true;
+        if (j == self || o.ph == Told || o.growth) return true;  // a registered growth waits on its grow's callback
         if (o.ph != Waiting || o.t.ob == ob(np::Obstacle::Gate) || o.t.ob == ob(np::Obstacle::None)) return false;
         if (o.t.st == Called) return o.t.stall != 0;
         return (o.t.st == Registered || o.t.st == Answered) && !wakesNow(s, w, j);
     };
-    const std::string me = who(self) + " answered AHolderEnds";
+    const std::string me = who(self) + " " + what;
     unsigned frames = 0;
     for (int j = 0; j < kN; ++j) frames |= holdsFrame(s, w, j) ? 1u << j : 0u;
     if (__builtin_popcount(frames) < 2) return me + " with one frame holding memory";
@@ -1097,12 +1100,21 @@ void refuseGrowth(State& s, const World& w, int j) {
     if (j < 0) return;
     for (int k = 0; k < kN; ++k)
         if (s.o[k].ph == Unwinds && holdsFrame(s, w, k)) s.viol = 2;  // a second refusal while the first holds memory
+    // A refusal outside any closed set of waiting frames is spurious: "end this frame" where room could still come.
+    if (!s.viol && !checkStallAnswer(s, w, j, "refused by the circle rule").empty()) s.viol = 3;
     Own& o = s.o[j];
     o.growth = 0, o.ph = Unwinds, o.t = Tok{};
     mark(s, w, kF);  // a growth that stops waiting
 }
 // Each stalled linked group is judged on its own: the circle rule inside the group, or its non-growth waiters called.
 void judgeStall(State& s, const World& w) {
+    if (gMut == 60) {  // the circle rule without the closure: the youngest of any two registered growths, stalled or not
+        int y = -1, n = 0;
+        for (int j = 0; j < kN; ++j)
+            if (s.o[j].ph == Waiting && s.o[j].growth) ++n, y = y < 0 || olderThan(s, y, j) ? j : y;
+        if (n >= 2) refuseGrowth(s, w, y);
+        return;
+    }
     for (unsigned g : stallGroups(s, w, -1)) {
         const np::Scope c = groupScope(s, g);
         if (!np::stalled(c)) continue;
@@ -1575,7 +1587,8 @@ std::vector<Next> successors(const State& s0, const World& w) {
             }
         }
         if (s.viol && bad.empty())
-            bad = s.viol == 2 ? "a second growth refused by the circle rule while a frame it refused still holds memory"
+            bad = s.viol == 3 ? "a growth refused by the circle rule outside any closed set of waiting frames"
+                  : s.viol == 2 ? "a second growth refused by the circle rule while a frame it refused still holds memory"
                               : "a growth refused by the circle rule while a holder in its stalled scope waits on other "
                                 "than a growth";
         s.viol = 0;
@@ -2696,6 +2709,19 @@ std::vector<Named> namedWorlds() {
         World w = world("O2 a placement whose credit fits held behind a growth under their child", a, b, 8, 8);
         w.L[kC1] = 5, w.endOwn = 0;
         v.push_back({w, Form::Fourth, KTerminal, 59});
+    }
+    // O3: the inherited obstacles lifted from outside the scope, and no growth refused. A's growth under C2 (the oldest)
+    // waits on C2, which another loop's frame there keeps open; M's under the root waits behind it (their chains meet
+    // at the root), and B's under C1 behind M's (C1's chain does not meet C2's: B is behind A only through M). B and M
+    // inherit C2, which is not closed, so there is no stall and none is refused; when the other frame ends, A's growth
+    // is served, then M's, then B's. 60 (the circle rule without the closure) refuses one: the check of a spurious
+    // refusal, which fails as a missed one does.
+    {
+        Spec a = plc(1, 1, 0, 1), m = plc(1, 1, 0, 1), b = plc(1, 1, 0, 1);
+        a.root = kC2, b.root = kC1;
+        World w = world("O3 inherited obstacles lifted from outside the scope, none refused", a, m, 8, 8);
+        w.o[2] = b, w.L[kC1] = 3, w.L[kC2] = 2, w.fh = 1, w.fhNode = kC2, w.endOwn = 0;
+        v.push_back({w, Form::Fourth, KNever, 60});
     }
     // S13': the caller of the refused frame calls again instead of ending it. The others see the rule's next report,
     // not silence: its retry waits on its deficit again, it grows, and the circle rule refuses again (14: no stall
