@@ -454,13 +454,18 @@ def _squares(*keys):
     return [P.Square(key=k).shift(P.RIGHT * 0.25 * i) for i, k in enumerate(keys)]
 
 
-def _warns(w, case: str, at) -> None:
-    """One PLAY_PAINT_ORDER warning of `case` at the animation `at`'s line."""
+def _warns(w, cases: tuple, at, later: int = 0) -> None:
+    """The scene's one PLAY_PAINT_ORDER warning: at the animation `at`'s line (the first play
+    that qualifies), naming `later` later plays and exactly the cases `cases`."""
     from palladion.timeline.presence import PAINT_ORDER_CASES
 
     text = str(w.message)
-    assert "PLAY_PAINT_ORDER" in text and f"({PAINT_ORDER_CASES[case]})" in text, text
+    named = "; ".join(PAINT_ORDER_CASES[c] for c in ("members", "adds") if c in cases)
+    assert "PLAY_PAINT_ORDER" in text and f"to the top ({named})." in text, text
     assert (w.filename, w.lineno) == tuple(at.site) and text.startswith(f"{at.site[0]}:{at.site[1]}: "), text
+    head = f"PLAY_PAINT_ORDER: {type(at).__name__}"
+    said = f"{head} and {later} later play{'' if later == 1 else 's'}: " if later else f"{head}: "
+    assert said in text, text
 
 
 def test_an_animation_groups_subject_warns_and_keeps_the_trees_order(pld_ir) -> None:
@@ -469,21 +474,20 @@ def test_an_animation_groups_subject_warns_and_keeps_the_trees_order(pld_ir) -> 
     a, c = _squares("a", "c")
     play = P.AnimationGroup(P.Indicate(a))
     (w,), got = _painted([play], (a, c), ("a", "c"))
-    _warns(w, "members", play)
+    _warns(w, ("members",), play)
     assert "keeps Square 'a' at its place" in str(w.message) and "may move it to the top" in str(w.message)
     assert got == ["a", "c"] != ORDER["group_reslot"]
 
 
 def test_each_play_of_a_group_not_added_as_itself_warns(pld_ir) -> None:
     """C2's shape: `Indicate(VGroup(a))`, then `Indicate(g)` of a group whose members were added
-    one by one (Manim: `group_named`); a warning at each play, the tree's order kept."""
+    one by one (Manim: `group_named`); one warning for the scene, at the first play and naming
+    the second, the tree's order kept."""
     a, b, c = _squares("a", "b", "c")
     g = P.VGroup(a, b)
     first, second = P.Indicate(P.VGroup(a)), P.Indicate(g)
-    seen, got = _painted([first, second], (a, b, c), ("a", "b", "c"))
-    assert len(seen) == 2
-    _warns(seen[0], "members", first)
-    _warns(seen[1], "members", second)
+    (w,), got = _painted([first, second], (a, b, c), ("a", "b", "c"))
+    _warns(w, ("members",), first, later=1)
     assert got == ["a", "b", "c"] != ORDER["group_named"]
 
 
@@ -493,19 +497,18 @@ def test_two_group_subjects_in_one_play_warn_once(pld_ir) -> None:
     a, b, c = _squares("a", "b", "c")
     first = P.Indicate(P.VGroup(a, b))
     (w,), got = _painted([TL.Parallel(first, P.FadeOut(P.VGroup(b, a)))], (a, b, c), ("a", "b", "c"), mid=True)
-    _warns(w, "members", first)
+    _warns(w, ("members",), first)
     assert "at their place" in str(w.message) and "may move them to the top" in str(w.message)
     assert got == ["a", "b", "c"]
 
 
 def test_an_introducer_of_a_new_group_warns(pld_ir) -> None:
     """I4's shape: `FadeIn(VGroup(a))` with a on: Manim's set-up adds the group, a to the top;
-    the tree keeps a where it is: both cases at the FadeIn."""
+    the tree keeps a where it is: both cases, in one warning at the FadeIn."""
     a, c = _squares("a", "c")
     play = P.FadeIn(P.VGroup(a))
-    (held, adds), got = _painted([play], (a, c), ("a", "c"))
-    _warns(held, "members", play)
-    _warns(adds, "adds", play)
+    (w,), got = _painted([play], (a, c), ("a", "c"))
+    _warns(w, ("members", "adds"), play)
     assert got == ["a", "c"]
 
 
@@ -515,7 +518,7 @@ def test_a_readd_beside_an_introducer_warns(pld_ir) -> None:
     x, y = _squares("x", "y")
     fade = P.FadeIn(y)
     (w,), got = _painted([P.FadeOut(x), TL.Parallel(fade, P.Indicate(x))], (x,), ("x", "y"))
-    _warns(w, "adds", fade)
+    _warns(w, ("adds",), fade)
     assert got == ["y", "x"] != ORDER["phase_order"]
 
 
@@ -523,21 +526,21 @@ def test_a_nested_composition_warns(pld_ir) -> None:
     """The low read's first finding: a play's composition at any depth is read."""
     a, c = _squares("a", "c")
     fade = P.FadeIn(P.VGroup(a))
-    seen, _ = _painted([TL.Parallel(TL.Parallel(fade, TL.Wait(1)), TL.Wait(1))], (a, c), ("a", "c"))
-    assert [w.lineno for w in seen] == [fade.site[1]] * 2
-    _warns(seen[0], "members", fade)
-    _warns(seen[1], "adds", fade)
+    (w,), _ = _painted([TL.Parallel(TL.Parallel(fade, TL.Wait(1)), TL.Wait(1))], (a, c), ("a", "c"))
+    _warns(w, ("members", "adds"), fade)
 
 
 def test_an_owners_members_and_subjects_warn(pld_ir) -> None:
     """The low read's second finding: an owner with members (Axes, its axis) is a subject that
-    holds members; the axis's FadeIn adds a subject."""
+    holds members; the axis's FadeIn adds a subject. One warning for the scene, at the first
+    play that qualifies (the axis's own FadeOut where the axis holds members), with both cases;
+    the Indicate of the Axes is among the later plays."""
     ax = P.Axes(x_range=(-1, 5, 1), y_range=(-2, 3, 1), x_length=6, y_length=4)
-    fade_in, ind = P.FadeIn(ax.x_axis), P.Indicate(ax)
-    seen, _ = _painted([P.FadeOut(ax.x_axis), fade_in, ind], (ax,), ())
-    lines = {w.lineno for w in seen}
-    assert fade_in.site[1] in lines and ind.site[1] in lines, [str(w.message) for w in seen]
-    _warns(next(w for w in seen if w.lineno == ind.site[1]), "members", ind)
+    fade_out, fade_in, ind = P.FadeOut(ax.x_axis), P.FadeIn(ax.x_axis), P.Indicate(ax)
+    (w,), _ = _painted([fade_out, fade_in, ind], (ax,), ())
+    first = next((p for p in (fade_out, fade_in) if p.site[1] == w.lineno), None)
+    assert first is not None, str(w.message)
+    _warns(w, ("members", "adds"), first, later=2 if first is fade_out else 1)
 
 
 def test_a_lone_introduction_of_a_handle_with_no_members_does_not_warn(pld_ir) -> None:
@@ -550,13 +553,25 @@ def test_a_lone_introduction_of_a_handle_with_no_members_does_not_warn(pld_ir) -
     a, c = _squares("a", "c")
     fade = P.FadeIn(a)
     (w,), _ = _painted([TL.Parallel(fade, P.Indicate(c))], (c,), ("a", "c"))
-    _warns(w, "adds", fade)
+    _warns(w, ("adds",), fade)
     a, b, c = _squares("a", "b", "c")
     g = P.VGroup(a, b)  # held: a's group lives on
     fade = P.FadeIn(a)
     (w,), _ = _painted([fade], (b, c), ("a", "b", "c"))
-    _warns(w, "adds", fade)
+    _warns(w, ("adds",), fade)
     assert a in g.submobjects
+
+
+def test_a_scene_warns_once_and_names_at_most_eight_handles(pld_ir) -> None:
+    """C3's once-per-scene form: ten plays that qualify give one warning, at the first, naming
+    the nine later plays and the handles across them in first-firing order, at most eight and
+    then how many more."""
+    squares = _squares(*(f"k{i}" for i in range(10)))
+    plays = [P.AnimationGroup(P.Indicate(q)) for q in squares]
+    (w,), _ = _painted(plays, tuple(squares), ())
+    _warns(w, ("members",), plays[0], later=9)
+    shown = ", ".join(f"Square 'k{i}'" for i in range(8))
+    assert f"keeps {shown}, and 2 more at their place" in str(w.message), str(w.message)
 
 
 def test_the_closed_shape_paints_the_object_back_on_top(pld_ir) -> None:
@@ -633,6 +648,19 @@ def test_a_family_only_ever_removed_is_refused() -> None:
     s.remove(x)
     s.timeline = TL.Sequential(P.FadeOut(P.VGroup(x)), P.Indicate(z, run_time=0.01))
     _readd_refused(s, why="is not on screen before the play")
+
+
+@pytest.mark.parametrize("beside", ["group", "group and its own group"])
+def test_a_subject_another_animation_of_its_play_brings_on_at_its_begin_builds(beside) -> None:
+    """The release grid's `an introducer member with no group=` rows (windows route): x, never
+    added, comes on at the play's begin by a FadeIn inside an animation group of the same play,
+    beside a plain Indicate(x). The tree draws x from there, as Manim's add does: not refused
+    (main builds it and its reads match the release)."""
+    x, y = P.Dot(), P.Dot([-2, -1, 0])
+    items = [P.AnimationGroup(P.FadeIn(x), P.Wait(1))]
+    if beside == "group and its own group":
+        items.append(P.AnimationGroup(P.Wait(1), group=x))
+    _stopped(TL.Parallel(*items, P.Indicate(x, run_time=2)), add=(y,))
 
 
 def test_the_readd_pass_reads_declarations_through_the_compiles_answers(monkeypatch) -> None:

@@ -691,7 +691,8 @@ class PresenceMixin:
             return [h for h in a.mobjects if isinstance(h, Mobject)]
 
         def warn_order() -> None:
-            """PLAY_PAINT_ORDER, once per play and case, where Manim's play may move subjects to the
+            """PLAY_PAINT_ORDER, once per scene at the first play that qualifies (naming how many
+            later plays do, the handles involved and the cases), where Manim's play may move subjects to the
             top of its lists and the tree keeps them in place: structurally, a superset of Manim's
             moves (C3's ruling). A play warns where, at any depth of its composition, a subject
             holds members (`members`: a group, an owner with members, the Group Manim makes for an
@@ -702,7 +703,7 @@ class PresenceMixin:
             import warnings
 
             from palladion.ir.diagnostics import registry
-            from palladion.mobject.handle import family_nodes
+            from palladion.mobject.membership import members_now
 
             registry()[PaintOrderWarning.code]  # a registered code
 
@@ -719,8 +720,10 @@ class PresenceMixin:
                     out.append(x)
                 return out
 
+            # members read as they are, never declared (`members_now`): a lazy equation's glyphs are
+            # declared before emission starts, and asking for them now would declare them late
             def held(h) -> bool:
-                return bool(list(h.submobjects))
+                return bool(h.__dict__.get("_lazy")) or bool(members_now(h))
 
             def grouped(h) -> bool:
                 return any(ref() is not None for ref in getattr(h, "_parents", {}).values())
@@ -729,13 +732,17 @@ class PresenceMixin:
                 node = getattr(h, "node", None)
                 if node is not None:
                     return _name(node)
-                return f"{type(h).__name__}({', '.join(_name(n) for n in family_nodes([h], 'PLAY_PAINT_ORDER'))})"
+                return f"{type(h).__name__}({', '.join(name(m) for m in members_now(h))})"
 
+            fired: list = []  # per play that qualifies: its first such animation
+            cases: set = set()
+            handles: dict[str, None] = {}  # their names, in first-firing order
             for play in plays:
                 if isinstance(play, Narration) or play is None:
                     continue
-                found: dict[str, tuple] = {}
+                found: dict[str, object] = {}
                 subjects: dict[int, object] = {}
+                order: dict[int, object] = {}  # the play's qualifying handles, in the order its walk meets them
                 for a in walk(play, []):
                     if isinstance(a, AnimationGroup):
                         if a.group is not None:
@@ -751,29 +758,40 @@ class PresenceMixin:
                             id(a) in readds
                     subjects.update((id(h), h) for h in hs)
                     members = hs if made else [h for h in hs if held(h)]
+                    qualifying = [*members, *(hs if adds else ())]
                     if members:
-                        found.setdefault("members", (a, {}))[1].update((id(h), h) for h in members)
+                        found.setdefault("members", a)
                     if adds and hs:
-                        found.setdefault("adds", (a, {}))[1].update((id(h), h) for h in hs)
+                        found.setdefault("adds", a)
+                    if qualifying:
+                        found.setdefault("first", a)
+                        order.update((id(h), h) for h in qualifying)
                 if "members" not in found and len(subjects) == 1:
                     (h,) = subjects.values()
                     node = getattr(h, "node", None)
                     if not held(h) and not grouped(h) and node is not None and \
                             (node.parent is None or node.parent is self.core.root):
                         continue  # one handle the tree places on top where it comes on, as Manim's add does
-                for case in ("members", "adds"):
-                    if case not in found:
-                        continue
-                    first, named = found[case]
-                    names = list(dict.fromkeys(name(h) for h in named.values()))
-                    one = len(names) == 1
-                    file, line = first.site
-                    warnings.warn_explicit(PaintOrderWarning(
-                        f"{file}:{line}: PLAY_PAINT_ORDER: {type(first).__name__}: this build keeps "
-                        f"{', '.join(names)} at {'its' if one else 'their'} place in the drawing order; Manim CE may "
-                        f"move {'it' if one else 'them'} to the top here ({PAINT_ORDER_CASES[case]}). Where "
-                        f"{'it overlaps' if one else 'they overlap'} others at the same z_index, set z_index to fix "
-                        "the order."), PaintOrderWarning, file, line)
+                if "first" not in found:
+                    continue
+                fired.append(found["first"])
+                cases.update(c for c in ("members", "adds") if c in found)
+                handles.update((name(h), None) for h in order.values())
+            if not fired:
+                return
+            # once per scene (C3's ruling), at the first play that qualifies
+            first, later = fired[0], len(fired) - 1
+            names = list(handles)
+            one = len(names) == 1
+            shown = ", ".join(names[:8]) + (f", and {len(names) - 8} more" if len(names) > 8 else "")
+            plays_said = f" and {later} later play{'' if later == 1 else 's'}" if later else ""
+            file, line = first.site
+            warnings.warn_explicit(PaintOrderWarning(
+                f"{file}:{line}: PLAY_PAINT_ORDER: {type(first).__name__}{plays_said}: this build keeps {shown} at "
+                f"{'its' if one else 'their'} place in the drawing order; Manim CE may move {'it' if one else 'them'} "
+                f"to the top ({'; '.join(PAINT_ORDER_CASES[c] for c in ('members', 'adds') if c in cases)}). Where "
+                f"{'it overlaps' if one else 'they overlap'} others at the same z_index, set z_index to fix the "
+                "order."), PaintOrderWarning, file, line)
 
         # (animation, its play, probe at its own start, plain, the handles its Manim subject holds, whether it
         # begins with its play)
@@ -860,6 +878,13 @@ class PresenceMixin:
             there = ins_at.get(id(n), {}).get(self._instant_of(a, "start"), ())
             return any(it is a or self._holds(a, it) for it in there)
 
+        def brought_with(n, play) -> bool:
+            """Whether an item of `play` brings `n` on at the play's begin (an introducer the play
+            holds, beside the animation asked): the tree draws it from there, as Manim's add does
+            (where they paint differs, PLAY_PAINT_ORDER says so)."""
+            there = ins_at.get(id(n), {}).get(self._instant_of(play, "start"), ())
+            return any(it is play or self._holds(play, it) for it in there)
+
         def where(item) -> str:
             return f"{type(item).__name__} at {item.site[0]}:{item.site[1]}"
 
@@ -944,7 +969,8 @@ class PresenceMixin:
                 tops = self._nodes_at(a, h)
                 nodes = [n for top in tops for n in _subtree(top) if not isinstance(n, Tracker)
                          and id(n) not in joins and brings_on(top, n, a, strict=False)]
-                off = [n for n in nodes if not proved_on(n, probe) and not brought(n, a)]
+                off = [n for n in nodes if not proved_on(n, probe) and not brought(n, a)
+                       and not (at_play and brought_with(n, play))]
                 if not off:
                     continue  # on screen (a tracker has no presence)
                 if not any(id(n) in ever_on for n in nodes) and not taken(h) and not removed_before_on(nodes):

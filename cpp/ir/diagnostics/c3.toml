@@ -208,7 +208,7 @@ fix = "Put Add(x), for the subject this message names, before the play: it bring
 
 [PLAY_PAINT_ORDER]
 severity = "warning"
-summary = "A play's subjects may be drawn in a different order from the one Manim draws: Manim's play moves a subject it adds back, or a group's members, to the top of the drawing order, and this build keeps them at their place in the tree. The picture differs only where they overlap others at the same z_index. The message names the play, the members and the case."
+summary = "A play's subjects may be drawn in a different order from the one Manim draws: Manim's play moves a subject it adds back, or a group's members, to the top of the drawing order, and this build keeps them at their place in the tree. The picture differs only where they overlap others at the same z_index. The warning is given once per scene: it names the first such play, how many later plays also qualify, the handles involved and the cases."
 fix = "Where the members the message names overlap others at the same z_index, set z_index on them to fix the order."
 
 # -- The surface's resolution: Manim's `Surface` counts faces, the core `Surface` node samples.
