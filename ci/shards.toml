@@ -10,7 +10,10 @@
 default = 2
 
 [ctest.release]
-pld_scene_sparse_test = 498
+pld_scene_sparse_test_shard_0 = 310
+pld_scene_sparse_test_shard_1 = 187
+pld_scene_sparse_test_shard_3 = 155
+pld_scene_sparse_test_shard_2 = 71
 pld_scene_corpus_test = 429
 pld_gpu_core_test = 377
 pld_shader_toolchain_test = 372
@@ -62,7 +65,10 @@ pld_loop_model_test_shard_15 = 5
 pld_loop_model_test_shard_16 = 104
 
 [ctest.sanitize]
-pld_scene_sparse_test = 889
+pld_scene_sparse_test_shard_0 = 589
+pld_scene_sparse_test_shard_3 = 538
+pld_scene_sparse_test_shard_1 = 105
+pld_scene_sparse_test_shard_2 = 7
 pld_eval_scene_test = 741
 pld_loop_model_test_shard_8 = 578
 pld_loop_model_test_shard_16 = 531
