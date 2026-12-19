@@ -148,6 +148,10 @@ class AnimationGroup(Animation):
         # No implicit hold from a group. A member's deliberate hold covers the
         # group's clip, except in Succession, where each member has its own clip.
         if self.__dict__.get("suspend_mobject_updating"):
+            if any(isinstance(a, Succession) for a, _, _ in self._branches()):
+                raise NotImplementedError(
+                    f"{type(self).__name__} cannot hold across a Succession's separate clips: "
+                    "set suspend_mobject_updating=True on each member to hold it over its own clip instead")
             return self._suspends_nodes()
         return [n for a in self._played() if not isinstance(a, Succession) for n in a._expression_hold_roots()]
 
