@@ -1,6 +1,7 @@
 """A shot is an authored timeline, not each configuration, pose or edit."""
 import json
 import os
+import tomllib
 
 import pytest
 
@@ -106,6 +107,8 @@ def test_integration_checks_the_built_package_not_declared_length():
     assert early["keep_first"] < early["keep_recent"] == 129
     assert measured["early_draw"]["last"] < 132
     assert measured["first"]["positions"] == 522
+    schema = tomllib.loads((suite.ROOT/"cpp/ir/schema/version.toml").read_text())
+    assert measured["first"]["schema_version"] == measured["edit"]["schema_version"] == schema["version"]
     assert measured["first"]["nodes"]["Equation"] > 0
     assert measured["first"]["package_hash"] != measured["edit"]["package_hash"]
     assert measured["revision"]["shared_distinct"] == 391

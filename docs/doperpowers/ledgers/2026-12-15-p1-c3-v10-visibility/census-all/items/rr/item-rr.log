@@ -1,0 +1,5 @@
+admit-rr.py 07eb29ae95791245b166b4f9014bb0e0a396d1059c639e235749bc111498ebde
+rr pick 4
+2026-12-17T04:16:20Z rr start, origin/main 5b322e53a, pick 76db291213b6cb63, fps map 09e8be5075807255
+admit lines, rr against the own-fps rerun (ids normalised): 4 4 differ: 0 []
+2026-12-17T04:16:40Z rr done

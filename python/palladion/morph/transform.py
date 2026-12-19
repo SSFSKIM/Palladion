@@ -165,13 +165,14 @@ class Transform(Morphing):
         (an `always` placement, a live read in its base) is refused: Manim resumes the
         source's updaters on its new shape, and a result does not inherit the binding. Each
         member the morph pairs is read, a glyph of a text among them."""
-        from palladion.timeline.compile import _followed, _follows
+        from palladion.timeline.compile import _followed, _follows, _function_follows
 
         for m in _walk(source):
             n = getattr(m.handle, "node", None)
             if n is None:
                 continue
-            props = _followed(n) + (["points"] if _follows(n, "geometry") else [])
+            props = (_followed(n) + (["points"] if _follows(n, "geometry") else [])
+                     + (["its function"] if _function_follows(n) else []))
             if props:
                 raise NotImplementedError(
                     f"{type(self).__name__}{at(self)}: {_name(n)}, of its source {self.mobject!r}, follows something "

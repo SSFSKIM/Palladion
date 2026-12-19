@@ -6,6 +6,8 @@
 #include "core.h"
 
 #include <algorithm>
+#include <string>
+#include <utility>
 
 namespace palladion::gpu {
 
@@ -140,6 +142,68 @@ uint64_t textureBytes(const TextureDesc& t) {
         w = std::max<uint64_t>(1, w / 2), h = std::max<uint64_t>(1, h / 2);
     }
     return bytes * std::max(1u, t.layers) * std::max(1u, t.samples);
+}
+
+namespace {
+const char* formatName(Format f) {
+    switch (f) {
+        case Format::Undefined: return "Undefined";
+        case Format::R8Unorm: return "R8Unorm";
+        case Format::RG8Unorm: return "RG8Unorm";
+        case Format::RGBA8Unorm: return "RGBA8Unorm";
+        case Format::BGRA8Unorm: return "BGRA8Unorm";
+        case Format::R16Unorm: return "R16Unorm";
+        case Format::RG16Unorm: return "RG16Unorm";
+        case Format::R16Float: return "R16Float";
+        case Format::RG16Float: return "RG16Float";
+        case Format::RGBA16Float: return "RGBA16Float";
+        case Format::R32Uint: return "R32Uint";
+        case Format::R32Float: return "R32Float";
+        case Format::RG32Float: return "RG32Float";
+        case Format::RGBA32Float: return "RGBA32Float";
+        case Format::Depth32Float: return "Depth32Float";
+    }
+    return "an unknown format";
+}
+// "colour target, sampled", "depth target, transient", ...: the use bits, named.
+std::string useName(uint32_t usage) {
+    static const std::pair<uint32_t, const char*> kNames[] = {
+        {kTexColorTarget, "colour target"}, {kTexDepthTarget, "depth target"}, {kTexSampled, "sampled"},
+        {kTexStorage, "storage"},           {kTexCopySrc, "copy source"},      {kTexCopyDst, "copy destination"},
+        {kTexTransient, "transient"}};
+    std::string s;
+    uint32_t named = 0;
+    for (auto [bit, name] : kNames)
+        if (usage & bit) s += (s.empty() ? "" : ", ") + std::string(name), named |= bit;
+    if (usage & ~named) s += (s.empty() ? "" : ", ") + std::string("unknown use bits");
+    return s.empty() ? "no use" : s;
+}
+}  // namespace
+
+std::string msaaRefusal(const DeviceFacts& f, const TextureDesc& d) {
+    if (d.samples <= 1) return {};
+    const std::string asked = "a " + std::to_string(d.samples) + "x " + formatName(d.format) + " texture used as " +
+                              useName(d.usage);
+    const uint32_t* mask = nullptr;
+    const char* fact = nullptr;
+    const uint32_t sampledColor = kTexColorTarget | kTexSampled, sampledDepth = kTexDepthTarget | kTexSampled;
+    if (d.format == Format::Depth32Float && (d.usage == kTexDepthTarget || d.usage == (kTexDepthTarget | kTexTransient)))
+        mask = &f.msaa.targetDepth32Float, fact = "targetDepth32Float";
+    else if (d.format == Format::Depth32Float && d.usage == sampledDepth)
+        mask = &f.msaa.sampledTargetDepth32Float, fact = "sampledTargetDepth32Float";
+    else if (d.format == Format::RGBA16Float && d.usage == sampledColor)
+        mask = &f.msaa.sampledTargetRGBA16Float, fact = "sampledTargetRGBA16Float";
+    else if (d.format == Format::R32Uint && d.usage == sampledColor)
+        mask = &f.msaa.sampledTargetR32Uint, fact = "sampledTargetR32Uint";
+    if (!mask) return asked + ": no fact of DeviceFacts::msaa states it";
+    // Each fact states one level of one layer (Vulkan forbids a multisampled mip chain; no fact queried an array).
+    if (std::max(1u, d.levels) > 1 || std::max(1u, d.layers) > 1)
+        return asked + ", of " + std::to_string(std::max(1u, d.levels)) + " levels and " +
+               std::to_string(std::max(1u, d.layers)) + " layers: DeviceFacts::msaa." + fact +
+               " states one level of one layer";
+    // Bit n is 2^n samples, so a power of two is its own bit; any other count is in no mask.
+    if ((d.samples & (d.samples - 1)) == 0 && (*mask & d.samples)) return {};
+    return asked + ": DeviceFacts::msaa." + fact + " lacks " + std::to_string(d.samples) + "x";
 }
 
 uint64_t slotBytes(const SlotDecl& s, DeviceClass c) {
