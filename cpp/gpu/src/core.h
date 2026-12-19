@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace palladion::gpu::detail {
@@ -482,6 +483,45 @@ inline bool stalled(const Scope& c) {
 // done(false)). Any other stall answers its placements' and tickets' waiters AHolderEnds, and its growths stay
 // registered.
 inline bool growthCircle(const Scope& c) { return stalled(c) && c.growths == c.waiting; }
+
+// ---- Growth order (gpu.h, "Room": growths first, and none overtakes an older one on a chain meeting its own). The one
+// rule for every request a registered growth can hold back: an admission, a placement's extra credit, a readback's
+// rest, a new grow, and a registered growth itself (served, or judged in the stall's closure). Production (admit,
+// allocBlock, Recording's readback, growLocked, serveGrowths, waitingFrames) and the model (tests/room_model.cpp) call
+// it; what they pass are facts, not decisions.
+// `n` registered growths, 0..n-1, and the request: `self`, the growth it is, or kNotAGrowth (any other request, which a
+// growth of any age on a chain meeting its own holds back). older(i, j): growth i's frame was admitted before growth
+// j's. meets(i, j): growth i's chain meets growth j's (j == kNotAGrowth: the request's). inherit(i): the caller takes
+// the nodes of growth i's chain whose limit refuses it now as obstacles (NoInherit: not asked).
+// Held: a growth older than the request, on a chain meeting its own, is registered (the request waits on Growth, or
+// registers behind it). Inherited: every growth it is held behind, directly or through growths held behind older ones
+// (sharing a chain is not transitive: a child's growth behind its parent's, which waits behind a sibling's), each
+// reported once. A request served only after them is stuck while any of them is: their refusing nodes are its stall
+// obstacles beside its own.
+constexpr size_t kNotAGrowth = ~size_t(0);
+struct NoInherit {
+    void operator()(size_t) const {}
+};
+template <class Older, class Meets, class Inherit>
+bool behindGrowths(size_t n, size_t self, Older&& older, Meets&& meets, Inherit&& inherit) {
+    std::vector<size_t> todo;
+    for (size_t i = 0; i < n; ++i)
+        if (i != self && (self == kNotAGrowth || older(i, self)) && meets(i, self)) {
+            if constexpr (std::is_same_v<std::decay_t<Inherit>, NoInherit>) return true;
+            todo.push_back(i);
+        }
+    const bool held = !todo.empty();
+    std::vector<bool> seen(n, false);
+    for (size_t i : todo) seen[i] = true;
+    while (!todo.empty()) {
+        const size_t j = todo.back();
+        todo.pop_back();
+        inherit(j);
+        for (size_t i = 0; i < n; ++i)
+            if (!seen[i] && i != self && older(i, j) && meets(i, j)) seen[i] = true, todo.push_back(i);
+    }
+    return held;
+}
 }  // namespace needplan
 
 // One backend allocation. address == gpuAddress(buffer) (location().offset is relative to it).
