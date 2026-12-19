@@ -380,6 +380,19 @@ namespace detail {
 struct TicketAccess;  // the core builds and judges tickets and refusals; callers only pass them back
 }
 
+// The obstacle a waiting refusal met (RoomTicket::obstacle, Refusal::obstacle): what kind of room its ticket waits for.
+enum class RoomObstacle : uint8_t {
+    None,     // no ticket: the refusal does not wait (None, OwnEvent or Never)
+    Bound,    // a root's frame pool at its bound: a batch of its idle chunks to their free, or a holder's return
+    Budget,   // a budget on its chain: a credit (a return, a raised limit) or a lowered limit that makes it impossible
+    Device,   // the device: a non-speculative return, a credit, the cohort's recovery, or nothing able to come back;
+              // the gate form's standing refusal (a retry held back at the gate, gpu.h "Room") carries it too
+    Gate,     // the gate: a maker in flight or a speculative free pending under pressure
+    Surface,  // a surface the reservation names is not free
+    Growth,   // a growth waits on its chain, and growths go first
+    Frame,    // the frame's own room (a frame-local shortage): its caller grows the frame, or a slot comes back
+};
+
 // A refusal's ticket: what a Refusal that waits carries, and the only thing Budget::whenRoom waits on (Release,
 // "Room"). It names the obstacle the attempt actually met, the budget it was refused under (or, for a frame-local
 // shortage, the frame) and what it sampled there. It may be kept and registered later: a registration judges it
@@ -401,6 +414,17 @@ class RoomTicket {
 public:
     RoomTicket() = default;
     explicit operator bool() const { return obstacle_ != 0; }  // a wait (non-empty)
+    // The obstacle the attempt met first, in its entry's order of checks (None for an empty ticket).
+    RoomObstacle obstacle() const { return RoomObstacle(obstacle_); }
+    // The request's bytes, as the budget it was refused under charges them (0 for an empty ticket):
+    //  - an admission: its frame charge (Device::frameCharge, each part at its chunk size);
+    //  - a creation: a range's or a texture's aligned bytes, a product's components' total, a surface's planes' total;
+    //    Product::resize, the component's new aligned size; a staged copy, its staging charge;
+    //  - a placement (record, Frame::stream, a readback hold): the reservation its frame needs with the placement made
+    //    (the frame's reservation, plus what the new chunk, or the readback chunk's rest, adds beyond it); a device
+    //    refusal at record time no fresh make caused (a placed texture, a pass's memory), the frame's reservation;
+    //  - a Frame ticket: 0 (the frame's own room, which its caller grows).
+    uint64_t bytes() const { return bytes_; }
 
 private:
     friend struct detail::TicketAccess;
@@ -491,6 +515,10 @@ public:
     bool waits() const { return state_ == State::Wait; }
     bool never() const { return state_ == State::Never; }
     const RoomTicket& ticket() const { return ticket_; }  // Wait: the token; empty otherwise
+    // Its ticket's (RoomTicket::obstacle, bytes): only a Wait carries a ticket, so None, OwnEvent and Never read None
+    // and 0.
+    RoomObstacle obstacle() const { return ticket_.obstacle(); }
+    uint64_t bytes() const { return ticket_.bytes(); }
     Action action() const { return action_; }             // OwnEvent: the event; None otherwise
     // An admission's or a creation's: what its retry presents (Lineage). Empty when no gated entry was made.
     const Lineage& lineage() const { return lineage_; }
@@ -782,14 +810,14 @@ struct SurfaceAnswer {
 // recovery). Uncontended makes stay concurrent: the gate costs parallelism under pressure only.
 // The gate form. A retry revalidates and runs its ungated parts first (bindings, first fit, reuse, a frame-local
 // return, an exact idle match). Under pressure a request makes a fresh gated entry only as its lineage's first, or once
-// a mark the gate's decision reads has moved since its lineage's last gated entry: a non-speculative return (E2, the
-// device's) or a credit under its root (E3, anywhere on the chain it is charged along). Those two are the marks a
-// Device ticket samples, and the gate's decision is a function of them alone: memory that came back is either a
-// non-speculative return or a credit, a speculative one returns nothing a refused call could not have had, and gate
-// availability and a frame-local wake give no device memory. Otherwise the request makes no entry and gets the
-// standing refusal: OwnEvent(AHolderEnds) while its scope is stalled with it counted (placements); Never when nothing
-// but what it holds for itself can come back (every pending free, speculative or not, counted as able to; a
-// placement's own frame, its chunks and a loan it still holds, counted out); else Wait on a fresh Device ticket. A
+// a mark the gate's decision reads has moved since the gated entry of its lineage the device last refused: a
+// non-speculative return (E2, the device's) or a credit under its root (E3, anywhere on the chain it is charged along).
+// Those two are the marks a Device ticket samples, and the gate's decision is a function of them alone: memory that
+// came back is either a non-speculative return or a credit, a speculative one returns nothing a refused call could not
+// have had, and gate availability and a frame-local wake give no device memory. Otherwise the request makes no entry
+// and gets the standing refusal: OwnEvent(AHolderEnds) while its scope is stalled with it counted (placements); Never
+// when nothing but what it holds for itself can come back (every pending free, speculative or not, counted as able to;
+// a placement's own frame, its chunks and a loan it still holds, counted out); else Wait on a fresh Device ticket. A
 // frame that still holds a loan never gets Never: where the answer would be Never, an unblocked loan is given back and
 // the request decided again (a Wait: the loan's chunk, idle on the device, can come back), and a blocked one answers
 // OwnEvent(LoansEnd); Never is judged only over a redo without loans.
@@ -798,13 +826,15 @@ struct SurfaceAnswer {
 // arrives fresh (presents no lineage) gets Wait by its own acts; a Wait is not a promise of room. A retry carrying its
 // lineage gets the same answers whether it registered its ticket or not (a retry before its ticket is called, while a
 // release it needs is pending, answers Wait, not Never).
-// The lineage. A frame keeps its own in the layer: its waiting record, keyed by the request (operation, stream key and
-// exact bytes or the placements' descriptors, the fresh part's kind and size); a different request is an arrival. An
-// admission or a creation has no object until it succeeds, so its caller carries it: a refusal after a gated entry
-// hands back a Lineage (Refusal::lineage), and the retry presents it (Reservation::retryOf; the trailing `retryOf` of
-// Device::allocate, allocateTexture, stage, product and Product::resize). One whose device, root or shape does not
-// match the call, or none, is an arrival; the layer keeps no record of either, so independent equal requests stay
-// independent.
+// The lineage. A gated entry is its lineage's only once the device has refused it. A frame keeps its own in the layer:
+// its waiting record, keyed by the request (operation, stream key and exact bytes or the placements' descriptors, the
+// fresh part's kind and size); a different request is an arrival, and a call whose makes the device served (published,
+// or made for a retry that left them unclaimed) ends the record as it leaves, so the frame's next request is one too.
+// An admission or a creation has no object until it succeeds, so its caller carries it: a device refusal after a gated
+// entry hands back a Lineage (Refusal::lineage), and the retry presents it (Reservation::retryOf; the trailing
+// `retryOf` of Device::allocate, allocateTexture, stage, product and Product::resize). One whose device, root or shape
+// does not match the call, or none, is an arrival; the layer keeps no record of either, so independent equal requests
+// stay independent.
 // Memory the device gets back from outside the layer (another process's, the driver's own) is none of these: such a
 // wait retries on them or at its owner's pace, never on that lift alone (a signal for it is L2's follow-up). This
 // owner-paced external recovery is kept as it was: a retry held back at the gate is answered by its last entry's
@@ -1551,6 +1581,18 @@ struct Reclaimed {
     explicit operator bool() const { return allowed; }  // whether the call was allowed, not whether it freed anything
 };
 
+// What the device holds that may still come back, or is still being made (Device::outstanding), read under one hold of
+// its lock. A snapshot, not a promise: a free can start, and a make begin, the moment the call returns, so a zero is a
+// reading at that moment, and a later reading may differ either way.
+struct Outstanding {
+    uint64_t pendingFrees = 0;    // retire-list entries and frees in progress (what nothing-can-come-back counts)
+    uint64_t makersInFlight = 0;  // fresh-making calls between their reservation and their exit
+    uint64_t idleBytes = 0;       // every root's frame-pool chunks held by no frame
+    uint64_t stagingBytes = 0;    // staging memory held, by copies in flight and idle
+    uint64_t spareRanges = 0;     // kept resident ranges and idle staging buffers, which a pressure step frees
+    uint64_t spareBytes = 0;      // their bytes
+};
+
 class Device {
 public:
     // Closing. The owner closes a device after wait(mark()) has returned, with no call into it in flight on any thread
@@ -1698,6 +1740,9 @@ public:
     // flight. Called on a thread that is recording, committing, submitting or delivering (inside a hook), it is
     // refused: not allowed, nothing done, and an error counted. What it answers is Reclaimed.
     virtual Reclaimed reclaim() = 0;
+    // What may still come back, or is still being made (Outstanding), from any thread: a snapshot under one hold of the
+    // device's lock, which changes nothing.
+    virtual Outstanding outstanding() const = 0;
 
     // Every error counted against any submission or recording since the device opened: the number of incidents, and
     // the id of the last (Incident).
