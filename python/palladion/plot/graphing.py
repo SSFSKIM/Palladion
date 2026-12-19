@@ -694,6 +694,7 @@ class GraphMethods:
     def plot_derivative_graph(self, graph, color=GREEN, **kwargs) -> ParametricFunction:
         """Plot dy/dx from the original graph's trace, independently of the axes.
 
+        The derivative has a gap wherever the traced value is nonfinite.
         A numbers-only function has no trace. Its derivative remains a sampled
         secant; it cannot supply a live graph without an explicit formula.
         """
@@ -702,6 +703,8 @@ class GraphMethods:
         formula = getattr(graph, "_formula", None)
         if formula is not None:
             slope, = derivative((formula,))
+            # Differentiation can drop a domain restriction (log(x) -> 1/x).
+            slope = X.where(abs(formula) < float("inf"), slope, float("nan"))
 
             def deriv(x):
                 value, = X.substitute((slope,), {0: x})

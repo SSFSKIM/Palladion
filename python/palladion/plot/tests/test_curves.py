@@ -579,3 +579,54 @@ def test_derivative_of_a_function_graph_with_a_live_coefficient():
     d = ax.plot_derivative_graph(g)
     for k in (1., .125):
         np.testing.assert_allclose(_traced(d, .25, k), ax.c2p(.25, -3 * k * math.sin(.75))[:2], atol=1e-11)
+
+
+@pytest.mark.parametrize("missing", [math.nan, math.inf])
+def test_derivative_draws_only_the_finite_runs_of_the_stored_trace(pld_ir_build, missing):
+    from .test_reveal import _draw_points
+
+    ax = Axes(x_range=(-1, 1), y_range=(-2, 2), x_length=2, y_length=4)
+    gap = .5
+    with np.errstate(invalid="ignore"):  # the placement grid maps infinite y through the axes
+        g = ax.plot(lambda x: X.where(abs(x) < gap, missing, x))
+    gap = 0.  # retracing for the domain would now erase the break
+    s = Scene()
+    s.add(ax.plot_derivative_graph(g))
+    built = pld_ir_build(s)
+    assert built.returncode == 0, built.stderr
+    snap = pld_ir_build.snapshot_json()
+    points = _draw_points(snap)
+    assert points[:, 1] == pytest.approx(np.ones(len(points)))
+    verbs = snap["overlay"]["steps"][0]["draws"][0]["geometry"]["value"]["verbs"]
+    left, right = np.split(points[:, 0], np.flatnonzero(np.array(verbs) == fb.PathVerb.MoveTo)[1:])
+    assert [left.min(), left.max(), right.min(), right.max()] == pytest.approx([-1., -.5, .5, 1.], abs=1e-5)
+
+
+def test_log_derivative_does_not_extend_to_negative_inputs(pld_ir_build):
+    from .test_reveal import _draw_points
+
+    ax = Axes(x_range=(-1, 1), y_range=(-2, 2), x_length=2, y_length=4)
+    s = Scene()
+    s.add(ax.plot_derivative_graph(ax.plot(X.log)))
+    built = pld_ir_build(s)
+    assert built.returncode == 0, built.stderr
+    points = _draw_points(pld_ir_build.snapshot_json())
+    assert np.all(points[:, 0] > 0)
+    assert points[-1] == pytest.approx((1., 1.))
+
+
+def test_tangent_and_second_derivative_cross_a_stationary_point(pld_ir_build):
+    from .test_reveal import _stroked_paths
+
+    ax = Axes(x_range=(-1, 1), y_range=(-3, 3), x_length=2, y_length=6)
+    first = ax.plot_derivative_graph(ax.plot(lambda x: 2 * X.cos(x)))
+    second = ax.plot_derivative_graph(first)
+    mid = first.at_fraction(.5)
+    s = Scene()
+    s.add(first, second, Line(mid.point, mid.point + mid.tangent))
+    built = pld_ir_build(s)
+    assert built.returncode == 0, built.stderr
+    _, path, ray = _stroked_paths(pld_ir_build.snapshot_json())
+    assert ray[-1] - ray[0] == pytest.approx(np.array([1., -2.]) / math.sqrt(5), abs=1e-6)
+    assert second.underlying_function(0.) == pytest.approx(-2.)
+    assert path[np.argmin(abs(path[:, 0]))] == pytest.approx((0., -2.), abs=1e-4)
