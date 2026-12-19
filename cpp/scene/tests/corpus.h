@@ -125,18 +125,20 @@ inline std::unique_ptr<Built> trailed(std::uint32_t keep = 3,
   return build(s);
 }
 
-/// Whether this build runs under the address sanitizer (the sanitize preset). The sanitize preset
-/// looks for memory and undefined-behaviour faults, which a path shows on its first walk; its build
-/// is Debug, where the self-check (D4) is always on and makes each description cost a full
+/// Whether this build runs under a sanitizer: the address sanitizer (the sanitize preset) or the
+/// thread sanitizer (the thread-sanitize preset). The sanitize preset looks for memory and
+/// undefined-behaviour faults, and the thread-sanitize preset for races, which a path shows on its
+/// first walk; under either, every memory access costs several times its release cost. Both builds
+/// are Debug, where the self-check (D4) is always on and makes each description cost a full
 /// evaluation per shutter step, production's snapshot and the description's oracle on top of the
 /// comparison itself. So under the sanitizer a few costly cases walk each path at smaller counts or
 /// with the self-check on for one walk rather than for every mode; each says what it still covers.
 /// Release runs every case in full with the self-check on (PALLADION_SELF_CHECK=1, set on these
 /// tests in cpp/scene/CMakeLists.txt as the release test preset also sets it) and is the evidence.
-#if defined(__SANITIZE_ADDRESS__)
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 inline constexpr bool kSanitized = true;
 #elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
 inline constexpr bool kSanitized = true;
 #else
 inline constexpr bool kSanitized = false;
