@@ -95,6 +95,10 @@ TEST(FrameContext, LocalInkOnlyKeepsGeneralHistoryWhereEitherInputCanChange) {
   const FrameContext local(d, s, {}, {}, {}, true, damage);
   EXPECT_FALSE(local.single_run());
   EXPECT_EQ(local.run_bytes(), 3840ull * 24 * 64);
+  const FrameContext empty(d, s, {}, {}, {}, true, std::span<const Rect>{});
+  EXPECT_TRUE(empty.local());
+  EXPECT_EQ(empty.active(), 0u);
+  EXPECT_EQ(empty.run_bytes(), 64u);  // initialized sentinel, no active tiles
 
   const auto movers = shot(true, false);
   // Opening and intermediate positions outside the ink, then overlap.
@@ -109,6 +113,13 @@ TEST(FrameContext, LocalInkOnlyKeepsGeneralHistoryWhereEitherInputCanChange) {
   EXPECT_EQ(both.run_bytes(), local.run_bytes() + 3 * 64 * 64);
   EXPECT_EQ(FrameContext(movers, s, {}, {}, {}, true, damage).run_bytes(), full);
   EXPECT_EQ(FrameContext(shot(true, true), s, {}, {}, bounds, true, damage).run_bytes(), full);
+
+  // Two active groups on the ragged bottom row would pad 81 pixels to 128.
+  s.output_width = s.output_height = 9;
+  const Rect bottom[] = {{0, 8, 9, 9}};
+  const FrameContext ragged(d, s, {}, {}, {}, true, std::span<const Rect>(bottom));
+  EXPECT_FALSE(ragged.local());
+  EXPECT_EQ(ragged.run_bytes(), 9u * 9 * 64);
 }
 
 TEST(FrameContext, RejectsMissingDescriptionOrCompositeOnlyFixture) {
