@@ -486,3 +486,33 @@ def test_a_clear_after_a_play_states_the_rule_over_what_is_on_screen_there_and_f
     s.play(FadeOut(a, b, run_time=0))
     s.wait(0.5)
     _built(pld_ir, s)
+
+
+def test_serializing_a_play_score_ends_authoring_before_a_stale_pose_can_enter_it():
+    s = Scene(fps=10)
+    a = Square()
+    s.play(a.animate.shift(2 * RIGHT))
+    wire = s.to_wire()
+    # Hand-over has released this scene's read context. A copy now sees
+    # the base rather than the cut. Never put it back into the same score.
+    fade = FadeIn(a.copy())
+    duration = fade.length
+    _refused(lambda: s.play(fade, run_time=3), "PLAY_SCRIPT_ENDED", "play", "to_wire")
+    assert fade.length == duration
+    _refused(lambda: s.wait(), "PLAY_SCRIPT_ENDED", "wait")
+    assert s.to_wire() == wire
+
+
+def test_resuming_a_dropped_score_does_not_take_the_other_scripts_reads():
+    first = Scene(fps=10)
+    a = Square()
+    first.play(a.animate.shift(RIGHT))
+    with pytest.warns(ScriptDroppedWarning):
+        second = Scene(fps=10)
+    b = Circle()
+    second.play(b.animate.shift(UP))
+    _refused(lambda: first.play(FadeIn(a.copy())), "PLAY_SCRIPT_ENDED", "another scene")
+    np.testing.assert_allclose(b.get_center(), UP, atol=1e-8)
+    second.wait()
+    second.to_wire()
+    first.to_wire()

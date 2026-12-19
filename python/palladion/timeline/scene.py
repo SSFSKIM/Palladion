@@ -240,6 +240,7 @@ class Scene:
         from .animation import Animation, Parallel, Sequential, _length
         from .composition import AnimationGroup
 
+        self._require_active_script("play")  # before applying overrides to the arguments
         site = call_site()
         if self._timeline is not None:
             _refuse_both(site, None, played_first=False)
@@ -280,6 +281,7 @@ class Scene:
 
         from .animation import Wait
 
+        self._require_active_script("wait")
         if stop_condition is not None:
             r = _idioms.row("Scene", "wait_until")
             file, line = call_site()
@@ -288,6 +290,18 @@ class Scene:
         if self._timeline is not None:
             _refuse_both(call_site(), None, played_first=False)
         self._append(Wait(duration, frozen_frame=frozen_frame), call_site())
+
+    def _require_active_script(self, method: str) -> None:
+        # Reinstalling a dropped hook here is too late: the arguments may
+        # already contain a pose taken from the base rather than the last cut.
+        from palladion.mobject import plain_reads
+
+        if self._script is not None and plain_reads.HOOK[0] is not self._script:
+            raise DiagnosticError(
+                "PLAY_SCRIPT_ENDED",
+                f"Scene.{method} cannot extend this script after hand-over (to_wire or run) "
+                "or after another scene took over its reads. Its played poses are no longer available.",
+                *call_site())
 
     def _append(self, item, site) -> None:
         from palladion.mobject.handle import take
@@ -709,7 +723,9 @@ class Scene:
     def to_wire(self, *, for_build: bool = False) -> bytes:
         """The scene's wire. `for_build=True` (the runner's build): a compile whose order the
         build's solve must give and that finds no solver to answer is refused
-        (`solve.NoSolverAnswered`), where a compile for a test answers from the tree."""
+        (`solve.NoSolverAnswered`), where a compile for a test answers from the tree.
+        This ends the active play script. Serializing again is fine; append
+        all plays and waits before the first hand-over."""
         return self._to_wire(for_build=for_build)
 
     def _to_wire(self, arm=None, *, for_build: bool = False) -> bytes:
@@ -722,7 +738,7 @@ class Scene:
         try:
             with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
                 return self._handed_over(arm, for_build=for_build)
-        finally:  # the script is over: another scene's reads are its own (a play hooks this one again)
+        finally:  # the script is over: another scene's reads are its own
             self._let_script_go()
 
     def _handed_over(self, arm, *, for_build: bool) -> bytes:

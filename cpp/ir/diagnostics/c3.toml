@@ -224,6 +224,11 @@ severity = "warning"
 summary = "A base edit (a value, a style, a place, members, or a write on the node) of an object was made after an animation of it, and the timeline plays that animation: every animation plays from the base, so the edit shows from the first frame, before that animation. Where it was meant at that point of the timeline, as an edit between two of Manim's plays is, the frame is not the one meant. The scene builds; the warning names the edit."
 fix = "To hold from the scene's start, make the edit before the first animation of the object is made; to start at a point of the timeline, put a zero-length animation of the same change there (mob.animate(run_time=0).<method>(...)). The message names the edit's line and the animation's."
 
+[PLAY_SCRIPT_ENDED]
+severity = "error"
+summary = "A play or wait tried to resume a script after its pose reads ended."
+fix = "Finish the plays and waits of one scene before handing it over or starting another. For a revised score, build a fresh scene from the revised inputs."
+
 [SCENE_SCRIPT_DROPPED]
 severity = "warning"
 summary = "A scene was made while another scene that played (s.play, s.wait) had not been handed over: one scene's script is read at a time, so from that line a plain read of the first scene's objects answers where they are before its timeline, not where its plays leave them."
