@@ -703,7 +703,7 @@ def test_a_clocked_warp_of_followed_geometry_is_checked_on_the_clock_it_writes_o
     b = path("b")
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = TL.LaggedStart(Slide(b), Slide(a), lag_ratio=0.5, key="g")
+    s.timeline = TL.LaggedStart(Slide(b), Slide(a), lag_ratio=0.5, key="g", suspend_mobject_updating=True)
     model = Model(s.to_wire())
     (clip,) = model.clips(_index_of(s, a), fb.PropertyId.Geometry)
     assert model.labels[clip.interval] == "g" and clip.release
@@ -712,7 +712,7 @@ def test_a_clocked_warp_of_followed_geometry_is_checked_on_the_clock_it_writes_o
     b2 = path("b2")
     s = TL.Scene(fps=30)
     s.add(a2, b2)
-    s.timeline = TL.LaggedStart(Bend(b2), Bend(a2), lag_ratio=0.5)
+    s.timeline = TL.LaggedStart(Bend(b2), Bend(a2), lag_ratio=0.5, suspend_mobject_updating=True)
     with pytest.raises(NotImplementedError, match="suspends its updating"):
         s.to_wire()
 
@@ -832,7 +832,9 @@ def test_a_clocked_clip_spans_only_the_suspenders_its_interval_covers() -> None:
     s = TL.Scene(fps=30)
     s.add(a, b)
     inner = TL.AnimationGroup(Slide(b), Slide(a), lag_ratio=1)
-    s.timeline = TL.AnimationGroup(TL.Succession(TL.Wait(1), inner), FadesTo(a, run_time=3))
+    outer_hold = FadesTo(a, run_time=3)
+    outer_hold.suspend_mobject_updating = True
+    s.timeline = TL.AnimationGroup(TL.Succession(TL.Wait(1), inner), outer_hold)
     with pytest.raises(NotImplementedError, match="suspends its updating"):
         s.to_wire()
 

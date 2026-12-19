@@ -325,6 +325,10 @@ class Animation(Item):
     # centre) can travel with a follower instead of replacing its trajectory.
     _translation_offset = False
 
+    def _local_translation(self, node) -> bool:
+        """Whether this writer supplies a displacement from the subject's own pose."""
+        return self._translation_offset
+
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  key: str | None = None):
         # An author's subclass whose behaviour is a Manim per-frame hook (`interpolate_mobject`,

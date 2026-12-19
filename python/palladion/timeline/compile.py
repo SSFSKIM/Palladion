@@ -34,6 +34,7 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum, auto
 from fractions import Fraction
 from functools import cached_property, cmp_to_key
 
@@ -199,6 +200,13 @@ def _current(cur):
 
 
 _DEFAULT_CLOCK_REMEDY = 'Use the default clock: drop frame_clock="manim"'
+
+
+class _Write(Enum):
+    SKIP = auto()      # binding alone
+    PERSIST = auto()   # retain the result after the clip
+    OVERRIDE = auto()  # take over until release
+    OFFSET = auto()    # add the local displacement to the binding until release
 
 
 class Compiler(PresenceMixin):
@@ -2456,26 +2464,80 @@ class Compiler(PresenceMixin):
             cache[id(item)] = out
         return list(cache[id(item)].values())
 
-    def released(self, node: Node, prop: str, interval) -> bool | None:
-        """Whether the animation being compiled writes `node.prop` as a released clip (see
-        above); None where it writes nothing there (an interval of no frames, or a followed
-        property no suspension it may overlap holds). The conservative rule: a writer that
-        suspends the node writes a released clip, refused where a lagged group holding it
-        suspends the node beyond its own window; one that does not suspend it writes
-        nothing where every suspending leaf on the node is proved disjoint from it
-        (`_before` either way), a released clip where those it may overlap are groups
-        holding it and it spans their window, and is refused otherwise, naming the
-        rewrite (`_refuse_uncovered`)."""
-        if self.current is not None and self._is_live(node, prop, self.current):
-            return None  # the updater's value shows, not the animation's (`live`)
+    @cached_property
+    def _holds_by_play(self) -> dict:
+        """Index deliberate holds once. Different root plays are already ordered."""
+        holds = {}
+        for item, iv in self.suspending:
+            for nid, node in self._expression_holds(item).items():
+                if self._suspends(item, iv, node):
+                    holds.setdefault((id(self.root_child(item)), nid), []).append((item, iv))
+        return holds
+
+    def _held_for_write(self, node: Node, prop: str, interval) -> bool:
+        """A matching hold supplies the captured base, including across Parallel.
+        A disjoint hold still needs its own freeze; a partial overlap would need
+        a split clip with two different captures. Never silently drop that hold."""
+        item = self.current
+        held = False
+        for other, iv in self._holds_by_play.get((id(self.root_child(item)), id(node)), ()):
+            if self._is_live(node, prop, other) or (other is not item and self._ordered(item, other)):
+                continue
+            if interval is not iv and not (self.member_group.get(id(item)) is other and self._spans(item)):
+                pair = self._solved_pair(interval, iv)
+                if pair is not None and (pair[0][1] <= pair[1][0] or pair[1][1] <= pair[0][0]):
+                    continue
+                if pair is None or pair[0] != pair[1]:
+                    raise NotImplementedError(
+                        f"{type(item).__name__} writes {_name(node)}'s {prop} while {type(other).__name__} "
+                        "suspends its updating over a different or unproved window. Give them the same window or play "
+                        "them in a Sequential")
+            self._covered_holds.add((id(node), prop, id(other)))
+            held = True
+        return held
+
+    def _write_mode(self, node: Node, prop: str, interval, *, by: tuple | None = None) -> _Write:
+        """Resolve the binding at the writer, not its enclosing group's updater
+        default. `by` names the contributors of a Change; a direct clip (None)
+        is an absolute write by the current item."""
+        item = self.current
+        if item is not None and self._is_live(node, prop, item):
+            return _Write.SKIP
         # A native tracker assignment takes over from its base driver. Releasing
-        # would restore the driver at the end (and erase an instant entirely),
-        # so a captured comparison would keep moving with its source.
+        # would restore the driver at the end (and erase an instant entirely).
         if prop == "value" and not self._manim_clock():
-            return False
-        if self.current is None or prop == "z_index" or not (
+            return _Write.PERSIST
+        if item is None or prop == "z_index" or not (
                 _follows(node, prop) or (prop == "geometry" and _function_follows(node))):
-            return False  # a function's warp is released: Manim redraws it from its function at the play's end
+            return _Write.PERSIST
+        if self._manim_clock():
+            return self._historical_write(node, prop, interval)
+        if id(interval) in self.brief:
+            return _Write.SKIP
+        if self._held_for_write(node, prop, interval):
+            return _Write.OVERRIDE
+
+        def intent(writer):
+            if by is not None and prop == "translation" and writer._local_translation(node):
+                return _Write.OFFSET
+            return _Write.OVERRIDE if writer.suspend_mobject_updating else _Write.SKIP
+
+        modes = {intent(a) for a in by or (item,)}
+        if len(modes) != 1:
+            raise NotImplementedError(
+                f"{type(item).__name__} combines incompatible writes to {_name(node)}'s live {prop}: "
+                "one clip cannot mix offsets, overrides or a writer that leaves the binding live. "
+                "Play the writers in a Sequential")
+        return modes.pop()
+
+    def released(self, node: Node, prop: str, interval) -> bool | None:
+        """A direct clip may be skipped, released or persistent, never an offset."""
+        mode = self._write_mode(node, prop, interval)
+        return None if mode is _Write.SKIP else mode is _Write.OVERRIDE
+
+    def _historical_write(self, node: Node, prop: str, interval) -> _Write:
+        """On the explicit historical clock the whole family's suspension,
+        including implicit group suspension, decides whether a clip shows."""
         item = self.current
         suspenders = self._suspenders(node)
         # A clip on its lagged group's clock (`clock`) covers that group's whole window, and
@@ -2499,10 +2561,10 @@ class Compiler(PresenceMixin):
             overlapping = [o for o in suspenders if o is not item and not self._before(o, item)
                            and not self._before(item, o)]
             if not overlapping:
-                return None  # Manim's updater runs after the animation's frame: the expression keeps it
+                return _Write.SKIP  # the updater runs after the animation
             if not all(spans(o) and self._holds(o, item) for o in overlapping):
                 self._refuse_uncovered(node, prop, item, overlapping[0])
-        return None if id(interval) in self.brief else True
+        return _Write.SKIP if id(interval) in self.brief else _Write.OVERRIDE
 
     def _suspender_ids(self, node: Node) -> set:
         cache = self.__dict__.setdefault("_suspender_ids_of", {})
@@ -2770,8 +2832,9 @@ class Compiler(PresenceMixin):
         The plan: each suspending leaf of a frame or more that holds the node, unless the
         node is read-only and the leaf is not its owner's (`_suspends`, the leaves
         `suspension_spans` takes), freezes the followed properties (`_followed`; `z_index`
-        never) of that node that it does not write, unless an author's clip of the property
-        is not ordered against it, or the emitter declared it `live` for that leaf. Leaves
+        never) unless a writer covers the hold (`_held_for_write`), or the emitter
+        declared it `live` for that leaf. On the historical clock or for tracker
+        assignments, an unordered writer still precludes the freeze. Leaves
         the tree does not order against one another are grouped (connected groups, after
         the leaves above are dropped): one leaf's gap is its own interval; a group whose
         leaves provably start together shares one gap from that start to the latest of
@@ -3066,8 +3129,11 @@ class Compiler(PresenceMixin):
                         continue
                     if prop == "geometry" and not self._moves_during(n, item):
                         continue  # what its points read stands still while the item plays: following is holding
-                    writers = self.leaf_writers.get((id(n), prop), ())
-                    if any(w is item for w in writers) or any(not self._ordered(w, item) for w in writers):
+                    if self._manim_clock() or prop == "value":
+                        writers = self.leaf_writers.get((id(n), prop), ())
+                        if any(w is item for w in writers) or any(not self._ordered(w, item) for w in writers):
+                            continue
+                    elif (id(n), prop, id(item)) in self._covered_holds:
                         continue
                     plan.setdefault((id(n), prop), (n, []))[1].append((item, iv))
         return plan
@@ -3202,19 +3268,11 @@ class Compiler(PresenceMixin):
         # accent that never asked to move the object. Apply only the displacement
         # from the captured pose to the live binding. Do this after group
         # composition so a lagged member's offset, not its position, is clamped.
-        relative = (c.prop == "translation" and not self._manim_clock() and self.current is not None
-                    and all(a._translation_offset for a in c.by or (self.current,))
-                    and _follows(node, c.prop) and id(node) not in self._expression_holds(self.current))
-        if relative:
-            # A displacement composes even when the writer explicitly leaves
-            # the binding live. Like other overrides it has no zero-frame hold.
-            if id(interval) in self.brief or self._is_live(node, c.prop, self.current):
-                return
-            release = True
-        else:
-            release = self.released(node, c.prop, interval)
-            if release is None:
-                return
+        mode = self._write_mode(node, c.prop, interval, by=c.by)
+        if mode is _Write.SKIP:
+            return
+        relative = mode is _Write.OFFSET
+        release = mode is not _Write.PERSIST
         clock = self._f1_of(interval)  # F1: over its root child, on Manim's alpha
         if clock is not None:
             interval = clock.interval
@@ -4031,6 +4089,7 @@ class Compiler(PresenceMixin):
             _rate_traces(a)
         self.__dict__["_leaves_emitting"] = True  # `live` is declared before this
         self.suspending = [pair for _, pair in self._suspending()]
+        self._covered_holds: set[tuple] = set()  # (node id, property, holding item id) supplied by a writer
         for a, iv in self.leaves:
             self.current = a
             a.emit(self, iv)
