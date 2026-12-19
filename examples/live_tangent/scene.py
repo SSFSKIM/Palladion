@@ -18,7 +18,7 @@ from palladion.timeline import view  # noqa: E402
 CURVE, TANGENT, INK = "#399dc8", "#db8635", "#f7f5ef"
 
 
-def build(*, duration=4., coefficient=.75):
+def build(*, duration=4., coefficient=.75, follow=.09, capture_at=None):
     s = Scene(fps=30)
     # Equal units: the slope of the line on screen is the mathematical slope.
     axes = Axes(x_range=(-3, 3), y_range=(0, 4), x_length=7.2, y_length=4.8, tips=False,
@@ -61,13 +61,13 @@ def build(*, duration=4., coefficient=.75):
     x_value = DecimalNumber(axes.p2c(p)[0], value_range=(-3, 3), include_sign=True,
                             font_size=32, color=INK, key="abscissa_value")
     s.add(place(x_value, p[0], axes.c2p(0, 0)[1] - .43))
-    view.set_frame(s, center=(.09 * (p[0] + 2.6), 0.), height=8.)
+    view.set_frame(s, center=(follow * (p[0] + 2.6), 0.), height=8.)
     s.timeline = Sequential(
         Parallel(Create(curve, run_time=duration), FadeIn(guide, run_time=.7),
-                 a.animate(run_time=duration).set_value(coefficient)),
-        # Sample the actual solved control at the join; the comparison now
-        # stays fixed as the coefficient changes again.
-        saved.animate(run_time=0).set_value(a.value),
+                 a.animate(run_time=duration).set_value(coefficient),
+                 # Freeze the comparison at its own cue, even mid-sweep.
+                 Sequential(Wait(duration if capture_at is None else capture_at),
+                            saved.animate(run_time=0).set_value(a.value))),
         Wait(.6), a.animate(run_time=1.6).set_value(.4), Wait(.7))
     return s
 

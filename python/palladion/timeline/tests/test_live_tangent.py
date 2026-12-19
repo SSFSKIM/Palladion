@@ -1,4 +1,4 @@
-"""N-plot: check the actual example and its two-input revision, without a reference movie."""
+"""N-plot: check the actual example and its revised score and camera, without a reference movie."""
 
 import json
 import math
@@ -10,21 +10,29 @@ import numpy as np
 import pytest
 
 from palladion import runner
-from palladion.plot.tests.test_reveal import _stroked_paths
 from palladion.tex.tests.conftest import tool  # noqa: F401 (measure provider)
 
-from .test_camera_emitters import daemon  # noqa: F401 (private build runtime)
+from .test_camera_emitters import _f32s, _points, daemon  # noqa: F401 (private build runtime)
 
 
 def _ease(t):
     return .5 + .5 * math.tanh(5 * (min(1., max(0., t)) - .5)) / math.tanh(2.5)
 
 
-@pytest.mark.parametrize("duration,coefficient", [(4, .75), (3, .55)])
-def test_live_tangent_revision(tmp_path, pld_ir, daemon, tool, duration, coefficient):
+def _ends(draw, mapping):
+    # Draw2D stores path-local points and a column-major Affine2f.
+    affine = _f32s(draw[mapping]).reshape(3, 2)
+    return _points(draw["geometry"])[[0, -1]] @ affine[:2] + affine[2]
+
+
+@pytest.mark.parametrize("changes", [
+    pytest.param({}, id="original"),
+    pytest.param(dict(duration=3, coefficient=.55, follow=.14, capture_at=2), id="revised"),
+])
+def test_live_tangent_revision(tmp_path, pld_ir, daemon, tool, changes):
     source = Path(__file__).resolve().parents[4] / "examples/live_tangent/scene.py"
     build = runpy.run_path(str(source))["build"]
-    scene = build(duration=duration, coefficient=coefficient)
+    scene = build(**changes)
     status = runner.run(scene, ["--build", "--out", str(tmp_path)], script=source)
     assert status == runner.EXIT_OK, (tmp_path / "report.json").read_text()
 
@@ -36,11 +44,16 @@ def test_live_tangent_revision(tmp_path, pld_ir, daemon, tool, duration, coeffic
     assert not any(c["content"]["type"] == "StepClip" for t in composition["tracks"] for c in t["clips"])
     ids = {n["key"]: str(n["id"]) for n in composition["nodes"] if "key" in n}
     names = [composition["nodes"][e["node"]].get("key") for e in package["entities"]]
+    duration = changes.get("duration", 4)
+    coefficient = changes.get("coefficient", .75)
+    follow = changes.get("follow", .09)
     end = 30 * duration
+    cut = 30 * changes.get("capture_at", duration)
+    captured = .4 + (coefficient - .4) * _ease(cut / end)
     glyph_offset = None
-    # Cold seeks: during the return, inside the guide's fade, at the cut
-    # and on the way to it. Change neither the followers nor their timing.
-    for f in (end + 42, 10, end, end - 1, end // 2, end + 86):
+    # Seek out of order across the capture. In the revision the live control
+    # keeps rising after the comparison freezes, then falls on the return.
+    for f in dict.fromkeys((end + 42, 10, cut, cut - 1, cut + 1, end // 2, end - 1, end, end + 86)):
         u = _ease(f / end)
         x = 4*u - 2
         a = .4 + (coefficient - .4) * (u - _ease((f - end - 18) / 48))
@@ -52,7 +65,8 @@ def test_live_tangent_revision(tmp_path, pld_ir, daemon, tool, duration, coeffic
         def center(key):
             return np.array([float.fromhex(v) for v in nodes[ids[key]]["world"][12:14]])
 
-        projected = point - [.09 * 1.2*x, 0.]
+        camera = np.array([follow * 1.2*x, 0.])
+        projected = point - camera
         assert center("contact") == pytest.approx(projected, abs=1e-6)
         normal = np.array([-slope, 1.]) / math.hypot(1., slope)
         label = projected + .42 * normal
@@ -63,12 +77,17 @@ def test_live_tangent_revision(tmp_path, pld_ir, daemon, tool, duration, coeffic
         assert center("point_label") == pytest.approx(label + glyph_offset, abs=1e-6)
         assert float.fromhex(nodes[ids["abscissa"]]["opacity"]) == pytest.approx(_ease(f / 21))
 
-        # Geometry is in scene coordinates, before the camera follows the dot.
         draws = query("snapshot", "--frame", str(f))["overlay"]["steps"][0]["draws"]
-        paths = {names[d["entity"]]: _stroked_paths(d)[0] for d in draws
-                 if names[d["entity"]] in {"held", "parabola", "tangent", "abscissa"}}
-        assert paths["parabola"][-1] == pytest.approx(point, abs=2e-4)
-        assert paths["tangent"][[0, -1]] == pytest.approx(np.array([point - arm, point + arm]), abs=1e-6)
-        assert paths["abscissa"][-1] == pytest.approx(point, abs=1e-6)
-        held = a if f < end else coefficient
-        assert paths["held"][-1] == pytest.approx((-.2, -1.8 + 4.8*held), abs=1e-6)
+        paths = {names[d["entity"]]: d for d in draws if d.get("stroke")}
+        held_y = -1.8 + 4.8 * (a if f < cut else captured)
+        expected = {
+            "tangent": np.array([point - arm, point + arm]),
+            "abscissa": np.array([[point[0], -1.8], point]),
+            "held": np.array([[-5., held_y], [-.2, held_y]]),
+        }
+        for mapping, offset in (("scene_map", np.zeros(2)), ("transform", camera)):
+            tip = _ends(paths["parabola"], mapping)[-1]
+            assert tip == pytest.approx(point - offset, abs=2e-4), (f, mapping)
+            for key, ends in expected.items():
+                actual = _ends(paths[key], mapping)
+                assert actual == pytest.approx(ends - offset, abs=1e-6), (f, mapping, key)

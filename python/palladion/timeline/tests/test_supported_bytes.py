@@ -60,7 +60,9 @@ TRUNK = {
         "vertex_form": "b4848cdb3167648074d9316a89e0594444fc66928c3c7e50ce20af8b914252b1",
         "circle_area": "2e84b02b00279a28adf6e5107f0bac435e6fcecee0b75d019fb43a88d92eda8f",
         "camera_pixels": "675fc99d8a9eef1dc9a8458fcfac33976f60bc3bb627c86d77c78c8ca31971a6",
-        "live_tangent": "e6cd13b5f805c1250dd97a5183c83a5039812e35576fc1ed5009ae8d754fcd9d",  # first supported wire
+        # The comparison's independent wait and capture add two timing intervals;
+        # all 207 default frames keep their snapshot hashes on both arms.
+        "live_tangent": "6de63bdf34f387f75f4d7de65038e4b821b4e4372e71506c2f1888f243da930c",
     },
 }
 
@@ -78,7 +80,8 @@ MODEL = {
         "vertex_form": "d95429da0283f156dd161f7e63d7d5a380172d575c80aa74347b3aa250e34037",  # moved as TRUNK's
         "circle_area": "06c43f13f3a4bf87a3895d9fb984ae11e46f2b5aa30246b7215b2bb03c2bf63d",
         "camera_pixels": "d304086212fb9911dfbddff5f170fc0e423177f921463e61e104db6c5db48832",
-        "live_tangent": "f01aae7354a971cd9057313c3cb107181e8f410d2fd6c2d94d247afc039922e4",  # first supported wire
+        # Sequential under Parallel takes the tree arm, dropping redundant PaintRank properties.
+        "live_tangent": "6de63bdf34f387f75f4d7de65038e4b821b4e4372e71506c2f1888f243da930c",
     },
 }
 
