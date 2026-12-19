@@ -79,6 +79,7 @@ def stepped_track(got, kind: str):
 
 # -- the scene's lists: an updater runs only while its object is on them -------------------------
 
+@pytest.mark.usefixtures("route_back")
 def test_an_updater_of_an_object_not_yet_on_the_scene_is_not_called(pld_ir, tmp_path):
     """Manim calls no updater of an object off the scene's lists: removed before the object
     comes on, the updater never runs, and the object enters where it was made."""
@@ -112,6 +113,7 @@ def test_the_same_updater_of_an_object_on_the_scene_runs(pld_ir, tmp_path):
     assert [ev.prop("d", "translation", k)[0] for k in (0, 10, 20)] == [3.0, 3.0, 3.0]
 
 
+@pytest.mark.usefixtures("route_back")
 def test_an_updater_runs_from_the_frame_its_object_comes_on(pld_ir):
     """An object that comes on partway through its updater's window is stepped from there:
     the release's stateful count starts where the object enters."""
@@ -131,6 +133,7 @@ def test_an_updater_runs_from_the_frame_its_object_comes_on(pld_ir):
     assert frames[0] == 3 and values[0] == pytest.approx(0.1)
 
 
+@pytest.mark.usefixtures("route_back")
 def test_a_removal_and_reattachment_at_one_point_stay_two_windows_cut_to_the_lists(pld_ir):
     """An off-scene object's updater removed and attached again at one point: two attachment
     windows, each cut to the lists, so the updater first runs where the object comes on, its
@@ -210,12 +213,14 @@ def _two_windows(gap):
     return s
 
 
+@pytest.mark.usefixtures("route_back")
 def test_a_relative_step_after_an_animation_of_its_property_between_windows_is_refused(pld_ir):
     s = _two_windows(lambda d: d.animate(run_time=0.2).shift(C.RIGHT))
     with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ):
         bake.record(s)
 
 
+@pytest.mark.usefixtures("route_back")
 def test_the_same_windows_around_an_animation_of_another_property_build(pld_ir, tmp_path):
     s = _two_windows(lambda d: d.animate(run_time=0.2).set_fill(opacity=0.2))
     with bake.forced(s):
@@ -227,6 +232,7 @@ def test_the_same_windows_around_an_animation_of_another_property_build(pld_ir, 
     assert ev.prop("d", "translation", 7)[0] == pytest.approx(0.4)
 
 
+@pytest.mark.usefixtures("route_back")
 def test_a_second_window_an_animation_of_its_property_overlaps_is_refused(pld_ir):
     d = dot("d")
     d.add_updater(shift_right)
@@ -238,6 +244,7 @@ def test_a_second_window_an_animation_of_its_property_overlaps_is_refused(pld_ir
         bake.record(s)
 
 
+@pytest.mark.usefixtures("route_back")
 def test_an_animation_beginning_at_the_frame_of_an_updaters_last_step_is_two_writers(pld_ir):
     """The updater's last call of its window is that frame's step, not the end of the item
     before (after-loop or finish), so the .animate beginning there writes the same frame."""
@@ -865,6 +872,7 @@ def _instant(edit, clock="exact"):
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"])
+@pytest.mark.usefixtures("route_back")
 def test_a_read_after_an_instant_edit_of_a_baked_property_is_refused(pld_ir, clock):
     """The instant edit at the frame where the reader's window opens comes before the reader's
     first call there, so the bake's value from before it is not the release's."""
@@ -873,6 +881,7 @@ def test_a_read_after_an_instant_edit_of_a_baked_property_is_refused(pld_ir, clo
         bake.record(s)
 
 
+@pytest.mark.usefixtures("route_back")
 def test_a_read_after_an_instant_edit_of_another_property_builds(pld_ir):
     s = _instant(lambda d: d.animate(run_time=0).set_fill(opacity=0.2))
     with bake.forced(s):
@@ -901,6 +910,7 @@ def _instant_and_call(edit_first, kind="tracker"):
     return s
 
 
+@pytest.mark.usefixtures("route_back")
 def test_a_call_an_item_makes_after_an_instant_edit_of_what_it_reads_is_refused(pld_ir):
     s = _instant_and_call(edit_first=True)
     with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ):
@@ -908,6 +918,7 @@ def test_a_call_an_item_makes_after_an_instant_edit_of_what_it_reads_is_refused(
 
 
 @pytest.mark.parametrize("kind", ["tracker", "dot"])
+@pytest.mark.usefixtures("route_back")
 def test_a_call_an_item_makes_before_an_instant_edit_reads_the_value_before_it(pld_ir, kind):
     s = _instant_and_call(edit_first=False, kind=kind)
     with bake.forced(s):
@@ -918,6 +929,7 @@ def test_a_call_an_item_makes_before_an_instant_edit_reads_the_value_before_it(p
 
 
 @pytest.mark.parametrize("kind", ["tracker", "dot"])
+@pytest.mark.usefixtures("route_back")
 def test_a_resume_after_an_instant_edit_is_not_one_call_with_the_frames_call_before_it(pld_ir, kind):
     """Manim's clock: e's after-loop call stands before the boundary's instant edit of d, and the
     resume's call after it; the two are two calls, so the resume reads d after the edit."""
@@ -937,6 +949,7 @@ def test_a_resume_after_an_instant_edit_is_not_one_call_with_the_frames_call_bef
 
 
 @pytest.mark.parametrize("kind", ["tracker", "dot"])
+@pytest.mark.usefixtures("route_back")
 def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_calling_items(pld_ir, trace, kind):
     """Manim's clock: e's resume, the instant edit of d, then an item calling f's updater: e's
     call stands at its own item, before the edit, so it reads d's x from before it (all the
@@ -985,6 +998,7 @@ def trace(monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["tracker", "dot"])
+@pytest.mark.usefixtures("route_back")
 def test_a_group_resume_calls_its_member_twice_both_at_the_resume_item(pld_ir, trace, kind):
     """A recursive `ResumeUpdating` of a group calls its member's updater twice (the member's
     own resume, then the group's update of its family), both at the resume's place among the
@@ -1018,6 +1032,7 @@ def test_a_group_resume_calls_its_member_twice_both_at_the_resume_item(pld_ir, t
 
 @pytest.mark.parametrize("kind", ["tracker", "dot"])
 @pytest.mark.parametrize("reader", [5, 6], ids=["first-resume", "second-resume"])
+@pytest.mark.usefixtures("route_back")
 def test_two_resumes_around_an_instant_edit_keep_their_own_places(pld_ir, trace, reader, kind):
     """Manim's clock: `ResumeUpdating(e)`, the instant edit of d, `ResumeUpdating(e)` again (a
     resume of an object not suspended still updates it). The first resume's call stands before
@@ -1141,6 +1156,7 @@ def _follow_of(e, m):
     m.set_y(e.get_y())
 
 
+@pytest.mark.usefixtures("route_back")
 def test_an_animated_read_is_named_by_the_updater_that_made_it(pld_ir):
     s = _follow_and_shade(_follows)
     with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ) as e:
@@ -1148,6 +1164,7 @@ def test_an_animated_read_is_named_by_the_updater_that_made_it(pld_ir):
     assert "the updater follow at test_bake_faithful.py:" in str(e.value) and "shade" not in str(e.value)
 
 
+@pytest.mark.usefixtures("route_back")
 def test_an_animated_component_is_named_by_its_updater_beside_another_of_the_same_property(pld_ir):
     """The follower makes y from an animated value; the shifter, after it, moves x: the
     refusal of the y component names the follower, though both change the translation."""
@@ -1167,6 +1184,7 @@ def test_an_animated_component_is_named_by_its_updater_beside_another_of_the_sam
     assert "the updater follow at test_bake_faithful.py:" in str(err.value) and "nudge" not in str(err.value)
 
 
+@pytest.mark.usefixtures("route_back")
 def test_an_animated_read_by_a_partial_is_named_with_its_functions_line(pld_ir):
     s = _follow_and_shade(lambda e: functools.partial(_follow_of, e))
     with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ) as e:

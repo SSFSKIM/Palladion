@@ -1,6 +1,8 @@
 """M1b (C3 V5): a baked step is served a value the timeline animates (a tracker a play drives), as the
 scene built without its bakes evaluates it at the frame being stepped (`bake._Working.serve`), and every
-served value is checked against the finished package (`bake.verify`, which `golden.Evaluated` runs).
+served value is checked against the finished package (`bake.verify`, which `golden.Evaluated` runs). This is
+the route back from Phase 1, which ships with serving off and a baked updater beside waits alone (main's ruling):
+each test here turns it on (conftest.py's `route_back`).
 
 The phase rule and the reach are tested on the loop's source directly, with a stand-in for the
 evaluation and the clips' frames (no `pld-ir`); the scenes need `pld-ir` (the build, the solve)."""
@@ -33,6 +35,9 @@ from palladion.timeline import Scene, Sequential, Wait
 from . import golden
 from .m1b import cloud_common as K
 from .m1b import cloud_sdk
+
+pytestmark = pytest.mark.usefixtures("route_back")  # the route back, in every test here (conftest.py)
+
 
 FPS = 10
 ROOT = Path(__file__).resolve().parents[4]
@@ -2996,6 +3001,8 @@ _CLOUD_TWICE = textwrap.dedent('''
     from palladion.animation import bake
     from palladion.animation.tests.m1b import cloud_sdk
 
+    bake._SERVING = True  # the route back (conftest.py's `route_back`)
+    bake._refuse_beside_animation = lambda c, h, whole=True, **_: bake._refuse_unrecorded(c, h, whole)
     for clock in ("manim", "exact"):
         s = cloud_sdk.make(clock)
         got = bake.record(s)

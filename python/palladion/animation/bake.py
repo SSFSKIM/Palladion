@@ -392,8 +392,9 @@ _WHERE = {CLEANUP: "the clean-up's", BODY: "the body's", BEGIN: "the begin's"}
 
 
 def _served_play(item) -> bool:
-    """Whether a scene with a baked updater may play `item` (C3's whole-scene rule,
-    `_refuse_unrecorded`): only where one release record, what Manim CE 0.20.1 played or called as
+    """Whether a scene with a baked updater could play `item` (the route back from Phase 1's
+    refusal, `_refuse_beside_animation`, which no scene passes with a play: nothing in the build
+    calls this): only where one release record, what Manim CE 0.20.1 played or called as
     it ran a golden's row (`_records`), has `item`'s whole form (`_form`: its class, its subject and
     members, its rate and every parameter; a container's members each whole), generalised only as
     `_GENERALISED` declares. A pairing no single row ran stays off."""
@@ -758,16 +759,59 @@ def _flags(item):
         return None
 
 
+def _refuse_beside_animation(compiler, handles, whole: bool = True, dos=(), cause=None) -> None:
+    """Main's ruling for Phase 1, on the bake's own path (`_begin`; a scene the tracer takes
+    never reaches it): an updater run in Python builds only beside what main already builds
+    beside it, less any play, `Add` or remove. A bake scene (every updater runs in Python
+    there, where one does or where a `Do` runs beside them) is refused by name at its first
+    timeline item that is not a wait, a hold, a `Do`, an updater's own item or the timeline's
+    grouping (`_not_a_play`), whatever its updaters read (`BAKE_UPDATER_BESIDE_ANIMATION`),
+    with why the scene bakes (`_why`: the admission's facts, else its `Do`). A member of an
+    animation group is named by its group. Not `whole`: a compile that builds no package (no
+    samples), which refuses as on main (`BAKE_NEEDS_RUNNER`).
+
+    The release records and their admission (`_served_play`), and the served reads, are kept
+    behind this refusal and off (`_SERVING`) as the route back; nothing here reaches them."""
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.timeline.composition import AnimationGroup
+
+    from .updaters import _play
+
+    if not whole:
+        return
+
+    def named(it) -> bool:
+        place = compiler.places.get(id(it))
+        return place is None or not isinstance(place.parent, AnimationGroup)  # a member: its group is named
+
+    items = [*compiler.items, *compiler.__dict__.get("_wrappers", ())]
+    it = next((x for x in items if not _not_a_play(x) and named(x)), None)
+    if it is None:
+        return
+    if cause is None and not dos:  # a test's `forced`: the updater the scene attaches
+        who = _an_attached_updater(compiler, handles)
+        why = (f"{_who_at(lambda: _updater_name(who[0]), who[1])} runs in Python" if who is not None
+               else "an updater runs in Python")
+        site = who[1] if who is not None else None
+    else:
+        why = f"the scene runs its updaters in Python, since {_why(cause, dos)}"
+        site = ((cause.file, cause.line) if isinstance(cause, DiagnosticError) and cause.file is not None
+                else dos[0].site if cause is None else None)
+    raise _diagnostic("BAKE_UPDATER_BESIDE_ANIMATION",
+                      f"{why}; and the scene plays {_play(it)} at {_where(it.site)}.", site)
+
+
 def _refuse_unrecorded(compiler, handles, whole: bool = True) -> None:
-    """C3's whole-scene rule, on the bake's own path (`_begin`; a scene the tracer takes never
-    reaches it): in a scene that attaches an updater run in Python (all of them are, where one
-    is), every play is one a release record ran whole (`_served_play`; a container with its own
-    parameters and its members whole, which stand for their members), or the whole scene is
-    refused by name, whatever its updaters read: a play that morphs an object
-    (`BAKE_UPDATER_BESIDE_MORPH`, wherever it is), any other (`BAKE_UPDATER_BESIDE_UNRECORDED_PLAY`).
-    A wait and a play with no subject are exempt. The records, this build's reference forms and
-    what the plays touch (`_touching`) are read here first, before any call runs. Not `whole`: a
-    compile that builds no package (no samples: `BAKE_NEEDS_RUNNER`), where only a morph refuses."""
+    """The route back from `_refuse_beside_animation` (nothing in the build calls this; the
+    served tests put it in that one's place, with `_SERVING` on): C3's whole-scene rule. In a
+    scene that attaches an updater run in Python (all of them are, where one is), every play is
+    one a release record ran whole (`_served_play`; a container with its own parameters and its
+    members whole, which stand for their members), or the whole scene is refused by name,
+    whatever its updaters read: a play that morphs an object (`BAKE_UPDATER_BESIDE_MORPH`,
+    wherever it is), any other (`BAKE_UPDATER_BESIDE_UNRECORDED_PLAY`). A wait and a play with no
+    subject are exempt. The records, this build's reference forms and what the plays touch
+    (`_touching`) are read here first, before any call runs. Not `whole`: a compile that builds
+    no package (no samples: `BAKE_NEEDS_RUNNER`), where only a morph refuses."""
     from palladion.timeline.composition import AnimationGroup
 
     from .updaters import _play
@@ -1585,8 +1629,8 @@ def _begin(compiler, handles, items, dos, cause) -> None:
 
     s = compiler.s  # a compile that steps the bake (`record`'s, its plain one's, or one given samples), whose
     # package is built: a compile given none refuses below as it did, needing the runner's two (BAKE_NEEDS_RUNNER)
-    _refuse_unrecorded(compiler, handles, whole=getattr(_PLAIN, "scene", None) is s or
-                       getattr(_RECORDING, "scene", None) is s or s in _SAMPLES)
+    _refuse_beside_animation(compiler, handles, whole=getattr(_PLAIN, "scene", None) is s or
+                             getattr(_RECORDING, "scene", None) is s or s in _SAMPLES, dos=dos, cause=cause)
     manim = compiler.frame_clock == "manim"
     if manim and dos:  # its place among the frame's calls is not read under that clock yet
         d = dos[0]
@@ -2666,7 +2710,15 @@ def _animated_read(head: str, x=None, node=None, prop=None, cause=None) -> str:
 
 
 def _remedy(cause: str) -> str:
+    """The one remedy for `cause`. With serving off (`_SERVING`, Phase 1) only a remedy that
+    builds without a served read is given; every other read has no form that builds, as on main."""
+    if not _SERVING and cause not in _UNSERVED_REMEDIES:
+        return _REMEDIES["unproven"][1]
     return _REMEDIES[cause][1]
+
+
+# The remedies that build with serving off: each puts a number in place of what the value depends on.
+_UNSERVED_REMEDIES = frozenset({"written", "runtime"})
 
 
 def _unserved_why(x=None, node=None, prop=None) -> str:
@@ -2925,10 +2977,14 @@ def _guards(who):
 
     def item(self, *args, **kwargs):  # reached through the class's own constructors, whoever calls them
         site = _author_site()
-        raise UpdaterRefused(f"{_who_at(who, site)} makes a {type(self).__name__} "
-                             "while it runs; the timeline is fixed when the scene is built, and a bake's call or a "
-                             f"Do changes only Python state. Put the {type(self).__name__} on the timeline, between "
-                             "two children of the scene's root Sequential.")
+        name = type(self).__name__
+        facts = (f"{_who_at(who, site)} makes a {name} while it runs; the timeline is fixed when the scene is "
+                 "built, and a bake's call or a Do changes only Python state")
+        if not _SERVING and not _not_a_play(self):  # Phase 1: no play beside the bake (`_refuse_beside_animation`)
+            raise UpdaterRefused(f"{facts}, and in this build the timeline of a scene that runs its updaters in "
+                                 f"Python holds no {name}. No form of this builds yet.")
+        raise UpdaterRefused(f"{facts}. Put the {name} on the timeline, between two children of the scene's root "
+                             "Sequential.")
 
     from palladion.mobject import animate as A
 
@@ -3120,6 +3176,10 @@ _PROVEN = {
 }
 _PAINT_OPACITY = ("fill_opacity", "stroke_opacity")  # a paint Manim's fade writes, which a node's opacity multiplies
 _BODY = (CALL_UPDATER, BODY_RESUME, DO)
+# Whether a read of a value anything animates (a traced updater's clip included) is served from
+# the package without the bakes. Off for Phase 1 (main's ruling): such a read is refused as on
+# main (`BAKE_ANIMATED_READ`); the serving below is the route back.
+_SERVING = False
 
 
 class _Working:
@@ -3146,9 +3206,10 @@ class _Working:
     read the value after it, the frame's, where nothing else changes there. Where the frame
     holds several writes to the reach (or a finish or clean-up where the call is a finish's
     resume, among the play's finishes), no call there is served (C3's ruling); a play that
-    begins or ends on the object read there is one of those writes (`_object_edges`). Every play
-    of a scene that bakes is one a release record ran whole (`_refuse_unrecorded`), and a read the
-    nodes do not answer, of an object a play touches, is refused at the call's checkpoint
+    begins or ends on the object read there is one of those writes (`_object_edges`). A scene
+    that bakes plays nothing (`_refuse_beside_animation`), and serving is off for Phase 1
+    (`_SERVING`): what follows is the route back. A read the nodes do not answer, of an object a
+    play touches or of a tracker's position, is refused at the call's checkpoint
     (`callform.Call.unanswered`, asking `touched`). Every served read is logged (`log`), for
     `verify` and for the loop's check that no bake writes into a served reach (`_Loop.run`).
     Its successor is the stage's read table under Y, whose rows these are a subset of.
@@ -3206,7 +3267,7 @@ class _Working:
             hit = got.get(id(x))
             if hit is not None and hit[0] is x:
                 return hit[1]
-            stack.extend(x._submobjects)
+            stack.extend(getattr(x, "_submobjects", ()))  # a node (a tracker's raw box read) holds none
         return None
 
     def read(self, node, prop: str):
@@ -3296,7 +3357,10 @@ class _Working:
     def serve(self, node, prop: str):
         """`prop` of `node` as the package without the bakes evaluates it for the running call
         (the class's docstring), or None, with the reason in `why`; a paint composed with the
-        opacities above it."""
+        opacities above it. Off (`_SERVING`): None, so a read of a value anything animates is
+        refused as on main."""
+        if not _SERVING:
+            return None
         if prop not in _PAINT_OPACITY:
             return self._serve(node, prop)
         key = (id(node), prop)

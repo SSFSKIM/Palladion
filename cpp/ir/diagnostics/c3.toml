@@ -151,6 +151,11 @@ severity = "error"
 summary = "A Python stepped bake's step, or a Do, used as a number (or wrote a property from) a value that an animation or time changes and that the bake cannot give it: the box or position of an object an animation moves, time() itself, a value that follows what an updater's step writes, a runtime input, or a value read in a Do or in an updater's call at the frame where that value is set at once or where one of its animations ends as the next starts. The bake records numbers each frame. The message names the updater and its line, the value read and, where it knows it, why it is not given."
 fix = "Apply the one remedy the message gives: it is chosen by what the value read depends on (an animated box or position, time, a value an updater writes, a runtime input, or where the call stands against a change of the value). Where the message says no form of this builds yet, none does."
 
+[BAKE_UPDATER_BESIDE_ANIMATION]
+severity = "error"
+summary = "A scene runs its updaters in Python, and its timeline also plays an animation, an Add or a Remove. A scene runs every updater in Python where one of them does not trace (its step uses a value it reads as a Python number, for example in float() or an if, or it keeps Python state) or where a Do runs beside them. In this build such a scene builds only where its timeline holds nothing but waits, holds, Do items and the updaters' own add, remove, suspend and resume items. The message says why the scene runs its updaters in Python, and names the first animation, Add or Remove and its line."
+fix = "No form of this builds yet: an updater run in Python is not yet given what an animation, an Add or a Remove changes."
+
 [BAKE_UPDATER_BESIDE_MORPH]
 severity = "error"
 summary = "A scene that attaches an updater that runs in Python also plays an animation that morphs an object (the Transform family, the matching transforms such as TransformMatchingShapes, or the fading transforms such as FadeTransform), alone or inside an animation group. This build holds each object's members, points and presence as the author made them, so it cannot show that a value an updater reads follows such a play, whatever it reads. The message names an updater the scene attaches and its line, and the play and its line."

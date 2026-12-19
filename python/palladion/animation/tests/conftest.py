@@ -44,3 +44,17 @@ def _admission_alone(request):
 @pytest.fixture
 def bake_on():
     """The Python stepped bake as every scene has it, in a module that otherwise withholds it."""
+
+
+@pytest.fixture
+def route_back(monkeypatch):
+    """The route back from Phase 1 (main's ruling), kept behind its refusal as the evidence BX's M3 starts from:
+    the served reads on (`bake._SERVING`) and C3's whole-scene rule in place of Phase 1's
+    (`bake._refuse_unrecorded` for `bake._refuse_beside_animation`). A test that plays beside a baked updater
+    asks for it to check the bake's machinery there; what the build itself does with such a scene is
+    test_bake_phase1.py's."""
+    from palladion.animation import bake
+
+    monkeypatch.setattr(bake, "_SERVING", True)
+    monkeypatch.setattr(bake, "_refuse_beside_animation",
+                        lambda compiler, handles, whole=True, **_: bake._refuse_unrecorded(compiler, handles, whole))

@@ -184,8 +184,8 @@ def test_a_read_the_source_cannot_give_stays_traced_and_raises_where_used():
     msg = str(e.value)
     # the updater and its line, the value as it is read, and what it reads
     assert "the updater step at test_bake.py:" in msg and "as a number (bool()) while it steps, which reads " in msg
-    assert "of Dot['d'], a box or position of an object an animation moves. " \
-        "Read a ValueTracker that the same animation moves" in msg
+    # Phase 1 (serving off): the served remedy is the route back's (test_bake_served.py); no form builds here
+    assert "of Dot['d'], a box or position of an object an animation moves. No form of this read builds yet." in msg
 
 
 def test_a_concrete_read_inside_an_sdk_method_the_step_calls_is_the_bakes_refusal():
@@ -204,8 +204,7 @@ def test_a_concrete_read_inside_an_sdk_method_the_step_calls_is_the_bakes_refusa
         bake.Builder(_Fixed({})).call(d, [(tint, None)], 0)
     msg = str(e.value)
     assert "the updater tint at test_bake.py:" in msg and ", in code it calls, while it steps, which reads " in msg
-    assert "of Dot['d'], a box or position of an object an animation moves. " \
-        "Read a ValueTracker that the same animation moves" in msg
+    assert "of Dot['d'], a box or position of an object an animation moves. No form of this read builds yet." in msg
     assert isinstance(e.value.__cause__, DiagnosticError) and e.value.__cause__.code == "TIME_VARYING_READ"
 
 
@@ -379,6 +378,7 @@ def test_a_traced_updater_forced_through_the_bake_gives_its_traced_values(pld_ir
 
 # -- acceptance 5: a time-varying read raises -----------------------------------------------------
 
+@pytest.mark.usefixtures("route_back")
 def test_a_step_reading_an_animated_property_raises_at_its_line(pld_ir):
     d, e = dot("d"), dot("e", 0.0, 1.0)
 
@@ -599,6 +599,7 @@ def opacity(ev, frame):
     return ev.prop("d", "fill_opacity", frame)[0]
 
 
+@pytest.mark.usefixtures("route_back")
 def test_the_first_frame_draws_the_first_sample_not_the_base(pld_ir, tmp_path):
     """The base (opacity 1) differs from the first call's write (0.5): the window's first
     frame draws 0.5, at the scene's start and where an `AddUpdater` opens the window later,
@@ -625,6 +626,7 @@ def test_the_first_frame_draws_the_first_sample_not_the_base(pld_ir, tmp_path):
 
 
 @pytest.mark.parametrize("body", [0.9, 0.5])
+@pytest.mark.usefixtures("route_back")
 def test_a_body_write_at_the_first_instant_is_one_write_or_refused(pld_ir, tmp_path, body):
     """A zero-length play that sets the opacity where the window opens: the same bytes as the
     first sample are one write; other bytes are refused by name, before the build's
@@ -673,6 +675,7 @@ _PLAY = {"set_fill": r".*\.set_fill\(\.\.\.\)", "Indicate": "Indicate"}
 
 
 @pytest.mark.parametrize("play", ["set_fill", "Indicate"])
+@pytest.mark.usefixtures("route_back")
 def test_a_captured_write_of_the_object_under_a_play_is_the_holds_refusal(pld_ir, play):
     """The object's own updater writes the object through a captured name: the argument is
     the object itself (`m is x`, as Manim's call outside a play gives it), so the write is
@@ -686,6 +689,7 @@ def test_a_captured_write_of_the_object_under_a_play_is_the_holds_refusal(pld_ir
         bake.record(s)
 
 
+@pytest.mark.usefixtures("route_back")
 def test_another_objects_updater_writing_the_object_under_a_fade_in_is_refused(pld_ir):
     """`FadeIn` is a `Transform` in Manim, whose interpolate rewrites the object's points: a
     write of its translation by another object's updater is dropped there, though this
@@ -706,6 +710,7 @@ def test_the_same_writes_outside_the_play_build(pld_ir, tmp_path):
 
 
 @pytest.mark.parametrize("play", ["set_fill", "Indicate"])
+@pytest.mark.usefixtures("route_back")
 def test_a_write_through_the_argument_under_the_play_is_the_holds_refusal(pld_ir, play):
     """The same write through the argument reaches the play's copies in Manim, which this
     bake does not draw yet: the hold's refusal, not the live object's, from the play's first
@@ -765,8 +770,25 @@ def _varying(d):
     return d
 
 
-def test_a_call_the_line_cannot_serve_is_left_pending_and_made_by_the_bake_at_frame_0(pld_ir, tmp_path):
+def test_a_call_the_line_cannot_serve_is_left_pending_and_made_by_the_bake_at_frame_0(pld_ir):
     """The call at the line meets a read only the scene's run could give: it is left pending
+    and the bake's loop makes it at frame 0, before the first frame's own call. The loop's
+    reads give numbers only where a property's base is a number or the bake wrote it, so
+    this read is refused there too, by name: no pending call builds yet (Phase 1, serving
+    off, as on main)."""
+    log = []
+    d = _varying(dot("d"))
+    d.add_updater(_reads_varying(log), call_updater=True)
+    assert log == [0] and [p.verb for p in updaters.pending_calls(d)] == ["add_updater(..., call_updater=True)"]
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+        bake.record(s)
+    assert log == [0, 1]  # the line's attempt, then the loop's call at frame 0, before the first frame's
+
+
+@pytest.mark.usefixtures("route_back")
+def test_a_call_the_line_cannot_serve_is_left_pending_and_made_by_the_bake_at_frame_0_served(pld_ir, tmp_path):
+    """The route back: the call at the line meets a read only the scene's run could give: it is left pending
     and the bake's loop makes it at frame 0, before the first frame's own call, served the
     value as the scene evaluates it there (M1b: a base that follows the scene's time)."""
     log = []
@@ -866,6 +888,7 @@ def _do_scene(edit):
     return scene(d, e, timeline=Sequential(Wait(0.2), edit(e), Wait(0.2))), e
 
 
+@pytest.mark.usefixtures("route_back")
 def test_a_do_that_edits_a_mobject_is_refused_by_name_and_the_timelines_instant_edit_builds(pld_ir, tmp_path):
     """A Do changes Python state; its function moving an object would change that object's base
     from the scene's first frame, so it is refused (BASE_EDIT_AFTER_TIMELINE, whose remedy is
@@ -929,6 +952,7 @@ def _site_scene(site):
 
 @pytest.mark.parametrize("site", ["the plays", "the hold", "the first clip a read meets", "the clips a first write meets",
                                   "a Do's frame"])
+@pytest.mark.usefixtures("route_back")
 def test_a_check_whose_frames_cannot_be_read_refuses_the_scene(pld_ir, monkeypatch, site):
     s, when = _site_scene(site)
     _unplaceable(monkeypatch, when)
@@ -938,6 +962,7 @@ def test_a_check_whose_frames_cannot_be_read_refuses_the_scene(pld_ir, monkeypat
         bake.record(s)
 
 
+@pytest.mark.usefixtures("route_back")
 def test_the_first_sample_check_whose_frames_cannot_be_read_refuses_the_playing_compile(pld_ir, monkeypatch):
     s, when = _site_scene("the clips a first write meets")
     baked(s)
@@ -1015,6 +1040,26 @@ def test_a_do_in_a_scene_without_updaters_is_refused_and_its_remedy_builds(pld_i
     scene(dot("d"), timeline=Sequential(Wait(0.2), Wait(0.2))).to_wire()
 
 
+def test_a_do_that_makes_a_timeline_item_is_refused_with_no_form_in_phase_1(pld_ir):
+    """Phase 1 (main's ruling): the FadeIn on the timeline would meet BAKE_UPDATER_BESIDE_ANIMATION, so the
+    refusal gives no remedy."""
+    st = SimpleNamespace(v=1.0)
+    d, e = dot("d"), dot("e")
+    d.add_updater(_runner(st))
+    s = scene(d, e, timeline=Sequential(Wait(0.2), Do(lambda: FadeIn(e)), Wait(0.2)))
+    with pytest.raises(UpdaterRefused, match=r"^Do\(.*\) at test_bake\.py:\d+ makes a FadeIn while it runs; the "
+                                             r"timeline is fixed when the scene is built, and a bake's call or a Do "
+                                             r"changes only Python state, and in this build the timeline of a scene "
+                                             r"that runs its updaters in Python holds no FadeIn\. No form of this "
+                                             r"builds yet\.$"):
+        bake.record(s)
+    d, e = dot("d"), dot("e")
+    d.add_updater(_runner(SimpleNamespace(v=1.0)))
+    with pytest.raises(DiagnosticError, match="BAKE_UPDATER_BESIDE_ANIMATION"):
+        baked(scene(d, e, timeline=Sequential(Wait(0.2), FadeIn(e), Wait(0.2))))
+
+
+@pytest.mark.usefixtures("route_back")
 def test_a_do_that_makes_a_timeline_item_is_refused_and_the_item_on_the_timeline_builds(pld_ir):
     st = SimpleNamespace(v=1.0)
     d, e = dot("d"), dot("e")

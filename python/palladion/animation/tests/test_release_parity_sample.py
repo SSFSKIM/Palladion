@@ -82,7 +82,31 @@ BAKED.update({name: ("refused", "BAKE_UPDATER_BESIDE_UNRECORDED_PLAY at _refuse_
     "4 an introducer member with no group= d=1 | step")})
 
 
+# Phase 1 (main's ruling): these cases play beside their baked updater and are refused at the bake's begin; main
+# (446633fed) refuses every case here with the bake on, so none of them is main's grant. The rest keep their pins.
+PHASE_1 = {**BAKED, **{name: ("refused", "BAKE_UPDATER_BESIDE_ANIMATION at _refuse_beside_animation") for name in (
+    "H bare d=1 | step", "H in a group d=2 | step", "H Succession first d=1 | step", "L bare d=1 + M bare d=2 | step",
+    "L Succession last d=1 + M bare d=1 | argument", "H bare d=1 ; L bare d=1 | step", "H Succession last d=2 | argument",
+    "1 LaggedStart, H staggered d=1 | step", "3 a holder over x's group d=1 | step",
+    "1 LaggedStartMap of Indicate over VGroup(x, z) d=2 | argument", "9 retimed Succession over H d=1 | step",
+    "5 a hold too short to take a frame | step", "7 L in a group in a Succession in a group d=2 | argument",
+    "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | step", "4 an introducer member with no group= d=1 | step",
+    "9w retimed AnimationGroup over H with y's move inside d=1 | step", "FadeIn top-level 1.5 s | step",
+    "Indicate top-level 1.5 s + M bare d=1 | argument", "Indicate top-level 1.5 s | stroke",
+    "2 .animate on x d=1 | stroke", "FadeOut top-level 1.5 s | stroke")}}
+
+
 @needs_grid
+@pytest.mark.parametrize("name", list(REFUSED))
+def test_a_sampled_case_in_phase_1_is_refused_as_pinned(name, pld_ir, bake_on):
+    """The same scenes with the bake on, as the build has it (Phase 1): each refused by name as pinned (`PHASE_1`)."""
+    kind, why = G.run(RP, _case(name), pld_ir=pld_ir, baked=True)
+    want, reason = PHASE_1[name]
+    assert kind == want and (reason is None or why == reason), (kind, why)
+
+
+@needs_grid
+@pytest.mark.usefixtures("route_back")
 @pytest.mark.parametrize("name", list(REFUSED))
 def test_a_sampled_case_the_bake_takes_draws_the_releases_frames_or_is_refused_as_pinned(name, pld_ir, bake_on):
     """The same scenes with the bake on: each builds from its two compiles and draws the pinned

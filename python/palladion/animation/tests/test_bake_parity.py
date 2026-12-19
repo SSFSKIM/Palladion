@@ -20,7 +20,7 @@ from palladion.theme import constants as C
 from palladion.timeline import Sequential, Wait
 
 from . import golden
-from .test_bake_frame_clock import REFUSED
+from .test_bake_frame_clock import BEFORE_THE_BAKE, REFUSED
 from .test_schedule_golden import BUILDS, CASES, _decode, scene
 
 COLUMNS = ["cx", "cy", "cz", "width", "height", "fill_r", "fill_g", "fill_b", "fill_a", "stroke_r", "stroke_g",
@@ -123,6 +123,7 @@ BAKED = [(n, (lambda v=n.partition(": ")[2]: row9(v)) if n.startswith("follower:
          for n, b, _ in BUILDS if n not in REFUSED]
 
 
+@pytest.mark.usefixtures("route_back")  # Phase 1 refuses each (test_bake_frame_clock.py's phase 1 sweep)
 @pytest.mark.parametrize("name,build", [pytest.param(n, b, id=n[:70]) for n, b in BAKED])
 def test_a_golden_case_the_bake_builds_draws_the_releases_frames(pld_ir, tmp_path, name, build):
     s, objects = _built(build)
@@ -150,3 +151,9 @@ def test_a_golden_case_the_bake_builds_draws_the_releases_frames(pld_ir, tmp_pat
                 cols = [COLUMNS[j] for j in np.flatnonzero(~close)] if drawn else ["in_family"]
                 bad.append(f"frame {int(f)} {n}: {cols} release {want.tolist()} built {got.tolist()}")
     assert not bad, "\n".join(bad[:12])
+
+
+def test_phase_1_refuses_each_of_the_18_cases_main_draws():
+    """Main's grant of 2026-12-17, counted: main (446633fed) draws these 18 cases as the release does, and Phase 1
+    refuses each beside its animation (none is refused before the bake: test_bake_frame_clock.py's sweep)."""
+    assert len(BAKED) == 18 and not {n for n, _ in BAKED} & BEFORE_THE_BAKE

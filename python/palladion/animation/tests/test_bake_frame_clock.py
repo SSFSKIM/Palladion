@@ -105,6 +105,28 @@ def _expected(name: str) -> list:
             if p not in ("add_updater", "resume_updating") or f > 0]
 
 
+# Phase 1 (main's ruling): every case plays beside its baked updater, so each is refused at the bake's begin
+# (`BAKE_UPDATER_BESIDE_ANIMATION`) but these three, which the compile refuses before the bake begins, as `REFUSED`
+# names. Main (446633fed) builds 18 of the 44 (test_bake_parity.py's, each drawing the release's frames); that is
+# main's grant of 2026-12-17.
+BEFORE_THE_BAKE = {
+    "resume_counts: AnimationGroup(P.animate.shift, C.animate.shift), P the parent of C",
+    "resume_counts: Succession(P.animate.shift(RIGHT), P.animate.shift(UP)), each 0.1 s",
+    "member of a suspended holder: AnimationGroup(Indicate(P), Succession(Indicate(C), Wait)), 0.3, 0.1 and 0.1 s: "
+    "C resumed by its Indicate's finish while P's Indicate runs",
+}
+
+
+@pytest.mark.parametrize("name,build", [pytest.param(n, b, id=n[:70]) for n, b, _ in BUILDS])
+def test_each_golden_case_in_phase_1_is_refused_beside_its_animation_or_before_the_bake(pld_ir, name, build):
+    s = build()
+    with bake.forced(s), pytest.raises((UpdaterRefused, DiagnosticError, NotImplementedError)) as err:
+        bake.record(s)
+    want = REFUSED[name] if name in BEFORE_THE_BAKE else r"BAKE_UPDATER_BESIDE_ANIMATION: .*; and the scene plays "
+    assert re.search(want, str(err.value)), str(err.value)
+
+
+@pytest.mark.usefixtures("route_back")
 @pytest.mark.parametrize("name,build", [pytest.param(n, b, id=n[:70]) for n, b, _ in BUILDS])
 def test_each_golden_case_bakes_with_the_releases_calls_or_is_refused_by_name(pld_ir, made, name, build):
     s = build()

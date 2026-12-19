@@ -196,7 +196,10 @@ class Call:
         site = bake._author_site()
         play = None if item is None else f"{bake._play_named(item)} at {_where(getattr(item, 'site', None))}"
         if tracker:
-            text = (f"reads the position of {h!r}, a ValueTracker. Manim CE keeps a tracker's value as its point, so "
+            from palladion.core.nodes import Node
+
+            name = _node_text(h) if isinstance(h, Node) else repr(h)  # a node's repr names no key
+            text = (f"reads the position of {name}, a ValueTracker. Manim CE keeps a tracker's value as its point, so "
                     + (f"its position moves with {play}, and this build does not carry that from the play to the "
                        "updater" if play else "its position is its value, and this build does not carry that to the "
                        "updater"))

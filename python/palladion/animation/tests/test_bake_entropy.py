@@ -174,6 +174,7 @@ def _dos(served):
     return [(k, tuple(v)) for k, v in served if k[2].startswith("('do'")]
 
 
+@pytest.mark.usefixtures("route_back")
 def test_a_play_inserted_before_a_run_and_a_do_moves_none_of_their_draws(pld_ir):
     """A run's call is keyed by its frame less the run's first frame, and a Do by its name: a
     1 s play inserted before both shifts every frame they run at and none of their draws."""
@@ -201,6 +202,7 @@ def test_a_run_after_a_span_off_the_frame_grid_draws_as_after_one_on_it(pld_ir):
 
 
 @pytest.mark.parametrize("insert", ["a wait", "a play"])
+@pytest.mark.usefixtures("route_back")
 def test_an_item_inserted_before_an_attachment_call_leaves_its_draw_under_manims_clock(pld_ir, insert):
     """`AddUpdater(..., call_updater=True)` under `frame_clock="manim"` (the golden's row8 shape):
     the call it makes at the instant is keyed by its run, a "body" side and its occurrence, not

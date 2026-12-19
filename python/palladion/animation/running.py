@@ -225,7 +225,7 @@ def concrete(reads: ConcreteReads):
     """While it is open, `Node.read`, `Node.read_box` and `Node.read_world` answer with the
     numbers `reads` gives, and with the traced read where it gives none. Not re-entrant:
     one baked call at a time."""
-    from palladion.core.nodes import Node
+    from palladion.core.nodes import Node, Tracker
 
     if getattr(_ACTIVE, "reads", None) is not None:
         raise RuntimeError("internal: a baked call inside a baked call")
@@ -251,6 +251,11 @@ def concrete(reads: ConcreteReads):
             return real[1](node, which, component, captured=captured, frame=frame)
         if captured:
             at_start(node)
+        if isinstance(node, Tracker):  # Manim keeps a tracker's value as its point: its box is that value
+            from palladion.mobject.stepping import CALL
+
+            if (call := CALL.get()) is not None:
+                call.unanswered(node, f"the bounding box of {node!r}", tracker=True)
         b = reads.box(node, which == "anchor", frame)
         return real[1](node, which, component, captured=captured, frame=frame) if b is None else b[component]
 
