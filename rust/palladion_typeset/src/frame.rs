@@ -71,13 +71,29 @@ pub(crate) fn rgba(paint: &Paint) -> u32 {
     }
 }
 
+/// A text box's place (`emitter::Converted::text_boxes`): the box by index, the transform
+/// from its top left (pt, y down) to the output, its text's
+/// colour, and how many items came before it, for its glyphs to keep their place in the
+/// drawing order.
+pub(crate) struct Mark {
+    pub index: usize,
+    pub transform: Affine,
+    pub rgba: u32,
+    pub at: usize,
+}
+
 /// Collect the ink of `frame` (placed at page transform `ts`) into `out`. A character
 /// that no linked face has a glyph for (the layout engine draws `.notdef`, glyph 0, in
 /// its place) fails the request with `ErrorKind::Glyph`, naming every such character.
 pub(crate) fn collect(frame: &Frame, ts: Affine, to_out: &Output, out: &mut Vec<RawItem>) -> Result<(), TsError> {
+    collect_marked(frame, ts, to_out, out, &mut Vec::new())
+}
+
+/// `collect`, with the text boxes' places in `marks`.
+pub(crate) fn collect_marked(frame: &Frame, ts: Affine, to_out: &Output, out: &mut Vec<RawItem>, marks: &mut Vec<Mark>) -> Result<(), TsError> {
     let out_affine = to_out.affine();
     let mut missing = Vec::new();
-    timed(Phase::Walk, || walk(frame, ts, &out_affine, to_out.tex, out, &mut 0, &mut missing));
+    timed(Phase::Walk, || walk(frame, ts, &out_affine, to_out.tex, out, &mut 0, &mut missing, marks));
     if missing.is_empty() {
         return Ok(());
     }
@@ -139,7 +155,26 @@ fn tex_extensible(parts: &[RawItem], top: f64, bottom: f64, origin: (f64, f64)) 
     Some(path.finish())
 }
 
-fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec<RawItem>, runs: &mut u32, missing: &mut Vec<char>) {
+/// The text box a tag starts (`emitter::TEXT_BOX_KEY`): its index and colour.
+fn text_box_mark(tag: &typst::introspection::Tag) -> Option<(usize, u32)> {
+    use typst::foundations::Value;
+    use typst::introspection::{MetadataElem, Tag};
+    let Tag::Start(elem, _) = tag else { return None };
+    let m = elem.to_packed::<MetadataElem>()?;
+    let Value::Array(a) = &m.value else { return None };
+    let [Value::Str(k), Value::Int(i), fill] = a.as_slice() else { return None };
+    if k.as_str() != crate::emitter::TEXT_BOX_KEY {
+        return None;
+    }
+    let rgba = match fill {
+        Value::Color(c) => rgba(&Paint::Solid(c.clone())),
+        _ => 0x0000_00ff,
+    };
+    Some((usize::try_from(*i).ok()?, rgba))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec<RawItem>, runs: &mut u32, missing: &mut Vec<char>, marks: &mut Vec<Mark>) {
     for (pos, item) in frame.items() {
         let at = ts * Affine::translate((pos.x.to_pt(), pos.y.to_pt()));
         match item {
@@ -149,7 +184,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec
             // so the f32 outline holds no large offset), with the provenance its parts share.
             FrameItem::Group(g) if g.label.is_some_and(|l| l.resolve().as_str() == typst_layout::ASSEMBLY_LABEL) => {
                 let mut parts = Vec::new();
-                walk(&g.frame, at * to_affine(&g.transform), out_affine, tex, &mut parts, runs, missing);
+                walk(&g.frame, at * to_affine(&g.transform), out_affine, tex, &mut parts, runs, missing, marks);
                 let Some((e0, f0)) = parts.first().map(|p| (p.transform[4], p.transform[5])) else { continue };
                 // the group holds the parts' text item at its origin, and a vertical assembly's
                 // baseline is its bottom (it has none of its own, vendor/typst-layout
@@ -170,7 +205,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec
                 let first = parts.into_iter().next().expect("a part");
                 out.push(RawItem { ink: Ink::Assembly(Arc::new(path)), transform: [1.0, 0.0, 0.0, 1.0, e0, f0], advance: 0.0, ..first });
             }
-            FrameItem::Group(g) => walk(&g.frame, at * to_affine(&g.transform), out_affine, tex, out, runs, missing),
+            FrameItem::Group(g) => walk(&g.frame, at * to_affine(&g.transform), out_affine, tex, out, runs, missing, marks),
             FrameItem::Text(t) => {
                 let size = t.size.to_pt();
                 let mut x = 0.0;
@@ -228,8 +263,15 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec
                     push_shape(out, Path::from_kurbo(&outline, &linear), (e, f), rgba(&stroke.paint), *span);
                 }
             }
-            // Images, links and introspection tags carry no typeset ink.
-            FrameItem::Image(..) | FrameItem::Link(..) | FrameItem::Tag(..) => {}
+            // a text box's metadata (emitter.rs `tfm_text`), at the box's top left: its glyphs
+            // are the caller's to place
+            FrameItem::Tag(tag) => {
+                if let Some((index, rgba)) = text_box_mark(tag) {
+                    marks.push(Mark { index, transform: *out_affine * at, rgba, at: out.len() });
+                }
+            }
+            // Images and links carry no typeset ink.
+            FrameItem::Image(..) | FrameItem::Link(..) => {}
         }
     }
 }
@@ -406,7 +448,7 @@ mod tests {
         let page = &doc.pages()[0].frame;
         let to_out = Output { origin: Point::zero(), em: 10.0, tex: true }.affine();
         let mut merged = Vec::new();
-        walk(page, Affine::IDENTITY, &to_out, true, &mut merged, &mut 0, &mut Vec::new());
+        walk(page, Affine::IDENTITY, &to_out, true, &mut merged, &mut 0, &mut Vec::new(), &mut Vec::new());
         let mut parts = Vec::new();
         fn find(frame: &Frame, ts: Affine, to_out: &Affine, out: &mut Vec<Vec<RawItem>>) {
             for (pos, item) in frame.items() {
@@ -415,7 +457,7 @@ mod tests {
                     let inner = at * to_affine(&g.transform);
                     if g.label.is_some_and(|l| l.resolve().as_str() == typst_layout::ASSEMBLY_LABEL) {
                         let mut p = Vec::new();
-                        walk(&g.frame, inner, to_out, true, &mut p, &mut 0, &mut Vec::new());
+                        walk(&g.frame, inner, to_out, true, &mut p, &mut 0, &mut Vec::new(), &mut Vec::new());
                         out.push(p);
                     } else {
                         find(&g.frame, inner, to_out, out);
@@ -565,7 +607,7 @@ mod tests {
             let doc = math::compile(&w).expect(tex);
             let to_out = Output { origin: Point::zero(), em: 10.0, tex: true }.affine();
             let mut items = Vec::new();
-            walk(&doc.pages()[0].frame, Affine::IDENTITY, &to_out, true, &mut items, &mut 0, &mut Vec::new());
+            walk(&doc.pages()[0].frame, Affine::IDENTITY, &to_out, true, &mut items, &mut 0, &mut Vec::new(), &mut Vec::new());
             let mut inks: Vec<[f64; 4]> = items.iter().map(|it| path(&it.ink).bounds_through(it.transform).expect(tex)).collect();
             assert_eq!(inks.len(), 2, "{tex}");
             inks.sort_by(|a, b| a[0].total_cmp(&b[0]));

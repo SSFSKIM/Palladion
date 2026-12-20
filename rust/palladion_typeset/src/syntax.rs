@@ -28,6 +28,14 @@ pub(crate) struct Tree {
     char_ends: HashMap<u32, u32>,
     /// `ItemCmd` nodes by command name (without the backslash).
     commands: HashMap<String, Vec<u32>>,
+    /// Per CST range, the node `glyph` gives a glyph of exactly that range (`ranked`).
+    by_range: HashMap<(u32, u32), (u8, u32)>,
+}
+
+/// Of nodes with one range: a token (the punctuation's own), then a command over its name,
+/// then the outermost.
+fn ranked(kind: &str, n: u32) -> (u8, u32) {
+    (if kind.starts_with("Token") { 0 } else if kind == "ItemCmd" { 1 } else { 2 }, n)
 }
 
 impl Tree {
@@ -79,6 +87,36 @@ impl Tree {
         // characters lie (trunk's rule for a macro's reordering)
         let n = &self.nodes[node as usize];
         Some((node, if ordered && n.start != NONE { (self.nodes[first as usize].start, self.nodes[last as usize].end) } else { (n.start, n.end) }))
+    }
+}
+
+impl Tree {
+    /// The node of a glyph set for the characters at CST range [start, end) (a text box's,
+    /// `math::place_text_box`), and its source range: the character's node or the cluster
+    /// a ligature makes (`cluster`), the token a punctuation character is, or else the
+    /// innermost node holding the range.
+    pub(crate) fn glyph(&self, start: u32, end: u32) -> Option<(u32, (u32, u32))> {
+        if let Some(c) = self.cluster(start, end) {
+            return Some(c);
+        }
+        let n = match self.by_range.get(&(start, end)) {
+            Some(&(_, n)) => n,
+            None => {
+                // the narrowest node holding the range (`ranked` among equal ones)
+                let mut best: Option<(u32, (u8, u32))> = None;
+                for (&(s, e, kind), &n) in &self.index {
+                    if s <= start && end <= e {
+                        let key = (e - s, ranked(kind, n));
+                        if best.is_none_or(|b| key < b) {
+                            best = Some(key);
+                        }
+                    }
+                }
+                best?.1.1
+            }
+        };
+        let node = &self.nodes[n as usize];
+        Some((n, (node.start, node.end)))
     }
 }
 
@@ -314,11 +352,17 @@ fn only_child(n: &SyntaxNode, k: K) -> Option<SyntaxNode> {
 
 /// Build the node table of a parsed equation (pre-order: parents precede children).
 pub(crate) fn build(root: &SyntaxNode, om: &OffsetMap, ligatures: &[(u32, u32)], source_len: u32) -> Tree {
-    let mut b = Builder { om, ligatures, tree: Tree { nodes: Vec::new(), index: HashMap::new(), char_starts: HashMap::new(), char_ends: HashMap::new(), commands: HashMap::new() }, csts: Vec::new() };
+    let mut b = Builder { om, ligatures, tree: Tree { nodes: Vec::new(), index: HashMap::new(), char_starts: HashMap::new(), char_ends: HashMap::new(), commands: HashMap::new(), by_range: HashMap::new() }, csts: Vec::new() };
     b.element(&El::Node(root.clone()), NONE);
     // the root holds the whole source, whatever order macros put its pieces in
     if let Some(r) = b.tree.nodes.first_mut() {
         (r.start, r.end) = (0, source_len);
     }
+    let mut by_range: HashMap<(u32, u32), (u8, u32)> = HashMap::new();
+    for (&(s, e, kind), &n) in &b.tree.index {
+        let r = ranked(kind, n);
+        by_range.entry((s, e)).and_modify(|v| *v = (*v).min(r)).or_insert(r);
+    }
+    b.tree.by_range = by_range;
     b.tree
 }

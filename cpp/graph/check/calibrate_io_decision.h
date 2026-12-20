@@ -20,7 +20,7 @@ enum class ChainClear { Missing, Present, Count };
 using Key = std::tuple<Version, Seal, Sweep, Coverage, Chain, Fit, Digests, Guard, SweepClear, ChainClear>;
 
 struct Reasons {
-  std::string syntax, guard, sweep, chain;
+  std::string syntax, guard, sweep, chain, fit;
 };
 
 CalibrationStatus decide(const Key& key, const Reasons& reasons);
