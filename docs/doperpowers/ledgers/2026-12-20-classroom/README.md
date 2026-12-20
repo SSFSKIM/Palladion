@@ -158,3 +158,40 @@ the end and capped at 4096. Each slice redoes the same 400 pose
 scans, so prefer fewer invocations within guard. Only pool complete
 PASS slices; support bills and setup repeat, not additive. Report
 unrun ranges. No native rate or whole-shot quality claim.
+
+## Outcome: the first sampled reveal
+
+[Linux CPU record](emergence.counts) at `c3b875fc5`. The original
+per-axis guard rejected the floor (110.811314 m). Instead verify
+world norm below 190 m; eye norm <10 m preserves the 200 m distance
+premise. Same geometry; no triangle removed. The centre controls
+at 0/60/90 matched the archived counts. The first centre hit was
+frame 60; both temporal grids first hit at 59. Do not infer first
+continuous contact: frame 36 and 43–57 still have nonempty possible
+sets despite no ray witness.
+
+Two complete pairs, 58→59 (938 squares) and 59→60 (905 squares).
+They overlap; do not pool their common frame. Compare the original
+eraser to its coral replacement after film and rounding.
+
+| Frame | Swept | Possible after occlusion | U8 / M192 geometry | U8 / M192 changed pixels | Peak missed edit (levels) |
+|---|---:|---:|---:|---:|---:|
+| 58 | 889 | 0 | 0 / 0 | 0 / 0 | 0 |
+| 59 | 869 | 33 | 17 / 28 | 17 / 23 | 4.552 |
+| 60 | 872 | 290 | 215 / 276 | 215 / 255 | 6.447 |
+
+At 59, eight of eleven missed geometric hits first appeared in the
+reference after the last U8 instant. At 60 it was 45 of 61.
+On the 28 and 276 target pairs, RMS error of the change in the
+displayed edit was 2.493 and 3.490 levels, peak 6.043 and 12.284.
+Keeping four spatial rays but using 192 midpoints lowered those
+peaks to 1.789 and 3.045. The interleaved 96-point halves of the
+reference differed by up to .397 and .790 levels in edit effect;
+these are sensitivities. Test the phase of eight instants before
+paying for many more rays.
+
+At the same clock, the [two-sum relighting rule](RELIGHT.md)
+matched fresh shading on all tested rounded pixels. The second
+pair required 232 U8 updates (3,712 B of response coefficients,
+excluding indices and original linear exposure). The misses above
+are independent of material reuse. No device result is implied.
