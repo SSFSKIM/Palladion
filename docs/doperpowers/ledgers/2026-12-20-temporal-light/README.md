@@ -1,10 +1,10 @@
 # W-3d temporal lighting at equal shaded-ray count
 
-**Try the opening-preserving 2j/15 clock first; compare cubic
-reweighting on the same observations, not at twice the cost.**
-The analytic controls below isolate a real lighting bias, its
-sign and a competing coverage loss. They do **not** establish
-which rule wins on the changing glossy meshes. [Source](shutter.cpp)
+**Use the opening-preserving 2j/15 clock for the next joint
+comparison.** [Measured interiors and silhouette evidence](RESULT.md)
+distinguish the actual light gain from what changes at a moving
+boundary. The analytic controls below isolate lighting bias, its
+sign and a competing coverage loss. [Source](shutter.cpp)
 and [interior audit](swept.h) at private `3d86c0f45`.
 The first compile of `093297263` reported `unit undeclared`
 at swept.h:42. The corrected pin uses the original generator's
