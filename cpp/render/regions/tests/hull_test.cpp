@@ -6,6 +6,7 @@
 #include <iostream>
 
 #include "cubic_lift.h"
+#include "w_math.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/resolve.h"
@@ -41,34 +42,26 @@ Description blink(const schema::PresetSettingsT& s, scene::Draw2 ink) {
 
 // Replay independently from the serialized description. Compare the eight
 // float channels before half packing. Picks come exclusively from opening.
-void check_exterior(const FrameContext& plan, U& changing, U visible = UINT32_MAX,
-                    const perf::pdl::File* file = nullptr, U first = 0) {
-  const auto& d = *plan.description;
-  const auto diag = scene::validate_description(d, plan.steps());
-  for (const auto& item : diag.items()) ADD_FAILURE() << item.message;
-  ASSERT_FALSE(diag.has_errors());
-  const auto snapshot = scene::to_snapshot(d);
-  tier0::OverlayLists lists;
-  tier0::overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(snapshot.data()), int(plan.width()),
-                       int(plan.height()), {}, tier0::kFlattenTolerance, lists);
-  ASSERT_EQ(lists.steps.size(), plan.steps());
+void check_pixels(const FrameContext& plan, const tier0::OverlayLists& lists, U& changing,
+                  U visible = UINT32_MAX, const perf::pdl::File* file = nullptr, U first = 0) {
   tier0::ThreadPool pool(1);
   tier0::StripBuilder builder(pool);
   tier0::StripBuffer strips;
   tier0::Overlay opening, later;
   const U cols = (plan.width() + 7) / 8;
   const U count = cols * ((plan.height() + 7) / 8);
-  ASSERT_TRUE(plan.local());
-  ASSERT_EQ(plan.tiles().size(), count + plan.active());
-  U ordinal = 0;
-  for (U i = 0; i < count; ++i) {
-    if (plan.tiles()[i] == 0) continue;
-    ASSERT_LT(ordinal, plan.active());
-    ASSERT_EQ(plan.tiles()[count + ordinal], i);
-    ++ordinal;
-    ASSERT_EQ(plan.tiles()[i], ordinal);
+  if (plan.local()) {
+    ASSERT_EQ(plan.tiles().size(), count + plan.active());
+    U ordinal = 0;
+    for (U i = 0; i < count; ++i) {
+      if (plan.tiles()[i] == 0) continue;
+      ASSERT_LT(ordinal, plan.active());
+      ASSERT_EQ(plan.tiles()[count + ordinal], i);
+      ++ordinal;
+      ASSERT_EQ(plan.tiles()[i], ordinal);
+    }
+    ASSERT_EQ(ordinal, plan.active());
   }
-  ASSERT_EQ(ordinal, plan.active());
   std::vector<bool> dirty(count);
   for (U k = 0; k < plan.steps(); ++k) {
     builder.build(lists.steps[k], {}, strips);
@@ -88,11 +81,49 @@ void check_exterior(const FrameContext& plan, U& changing, U visible = UINT32_MA
       if (!std::memcmp(&opening.rgba[4*p], &later.rgba[4*p], 4*sizeof(float)) &&
           !std::memcmp(&opening.alpha_at[4*p], &later.alpha_at[4*p], 4*sizeof(float))) continue;
       const U tile = (p / plan.width() / 8) * cols + p % plan.width() / 8;
-      if (!plan.tiles()[tile]) FAIL() << "outside at pixel " << p << " step " << k;
+      if (plan.local() && !plan.tiles()[tile]) FAIL() << "outside at pixel " << p << " step " << k;
       dirty[tile] = true;
     }
   }
   changing = U(std::count(dirty.begin(), dirty.end(), true));
+}
+
+void check_exterior(const FrameContext& plan, U& changing, U visible = UINT32_MAX,
+                    const perf::pdl::File* file = nullptr, U first = 0) {
+  const auto& d = *plan.description;
+  const auto diag = scene::validate_description(d, plan.steps());
+  for (const auto& item : diag.items()) ADD_FAILURE() << item.message;
+  ASSERT_FALSE(diag.has_errors());
+  const auto snapshot = scene::to_snapshot(d);
+  tier0::OverlayLists lists;
+  tier0::overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(snapshot.data()), int(plan.width()),
+                       int(plan.height()), {}, tier0::kFlattenTolerance, lists);
+  ASSERT_EQ(lists.steps.size(), plan.steps());
+  ASSERT_TRUE(plan.local());
+  ASSERT_NO_FATAL_FAILURE(check_pixels(plan, lists, changing, visible, file, first));
+}
+
+using pq::MathPackage;
+
+TEST_F(MathPackage, FirstExposure) {
+  ASSERT_NO_FATAL_FAILURE(describe(0));
+  const auto s = preset(width, height, steps);
+  const FrameContext plan(description, s, {}, {}, {}, true, standard);
+  tier0::OverlayLists fresh;
+  ASSERT_NO_FATAL_FAILURE(oracle(0, fresh));
+  U changing = 0;
+  ASSERT_NO_FATAL_FAILURE(check_pixels(plan, fresh, changing));
+  std::cout << "frame=0 shutter=8 first=" << opened->evaluator().step_times(0, steps).front()
+            << " last=" << opened->evaluator().step_times(0, steps).back()
+            << " opening_fills=" << description->overlay.front()->draws.size()
+            << " closing_fills=" << description->overlay.back()->draws.size()
+            << " unique_paths=" << fresh.paths.size() << " changed_tiles=" << changing
+            << " local=" << plan.local() << " state=" << plan.run_bytes() << '\n';
+  ASSERT_EQ(fresh.paths.size(), 2337u);
+  ASSERT_GT(changing, 0u);
+  ASSERT_TRUE(plan.local()) << "resource exposure fell back to dense state";
+  ASSERT_GE(plan.active(), changing);
+  ASSERT_LT(plan.run_bytes() + plan.tiles().size_bytes(), CompositeFrame(*description, s).run_bytes());
 }
 
 TEST(Hull, CapturedCubicsBlinkAcrossAWideBoundary) {
