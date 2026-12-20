@@ -445,8 +445,7 @@ def reading(case: dict, build=None, arm=None) -> dict | None:
     `{"refused": type}` (the SDK refuses it), `{"rejected": True}` (`build(wire)`, given,
     returns False: the engine rejects the wire), `{"unsolved": True}` (`solve` does not lay
     it out), else the boundaries that differ, `presence` and `order` counted apart, and
-    their `causes`. `arm`: the presence that draws the case (`arms.py`; None, the default: the
-    model's arm since AD17's stage C)."""
+    their `causes`. `arm`: the presence that draws the case (`arms.py`; None, the native structural default)."""
     try:
         scene = scene_of(case)
         wire = scene._to_wire(arm)

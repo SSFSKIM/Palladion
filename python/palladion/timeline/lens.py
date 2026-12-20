@@ -10,6 +10,7 @@ when only one list is edited. Nothing here changes an authored handle.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from palladion.mobject.collection import Group, VGroup
@@ -596,6 +597,20 @@ class Lens:
                 "In Manim a live follower tracks the moving member through the hand-over, "
                 "then the changed list. This build keeps reading the original list. "
                 "To follow the final members from the start instead, read a fresh Group of those members.")
+
+    @contextmanager
+    def authored_operands(self):
+        """A membership query reads the score, not a partially projected plan."""
+        planned = []
+        try:
+            for item, operands, subjects in reversed(self._bound):
+                state = vars(item)
+                planned.append((state, {k: state[k] for k in (*operands, "mobjects")}))
+                state.update(operands, mobjects=subjects)
+            yield
+        finally:
+            for state, saved in reversed(planned):
+                state.update(saved)
 
     def restore_operands(self):
         for item, operands, subjects in reversed(self._bound):

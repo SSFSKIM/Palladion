@@ -630,7 +630,9 @@ class PresenceMixin:
 
         out: list = []
         self.__dict__["_sub_frame"] = out
-        if getattr(self, "arm", None) in (None, listpresence.TREE, listpresence.TREE_ONLY) or self._manim_clock():
+        # A native score need not draw from the replay for an explicit
+        # membership query to need its sub-frame boundary.
+        if getattr(self, "arm", None) in (None, listpresence.TREE) or self._manim_clock():
             return
         fps = float(self.s.frame_rate)
         out.extend(it for it in self.items if isinstance(it, SdkAnimation) and it.length[0] == "fixed"

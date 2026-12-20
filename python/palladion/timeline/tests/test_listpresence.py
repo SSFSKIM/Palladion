@@ -1,18 +1,9 @@
-"""Presence from the scene-list model (C3 AD17, design M), stage C: the model runs in every
-compile and draws every scene it decides on the default path (the model's arm, `arms.MODEL`);
-a scene with a stop is drawn by the tree's presence throughout. The tree's arm (`arms.TREE`)
-draws every scene by the tree, as the default did before stage C.
+"""Differential checks of structural presence and the historical list replay.
 
-Proofs, over the recorded cases the SDK can write (`listdiff.cases`):
-
-- the default wire of every case is its wire on the model's arm;
-- the tree's arm draws every case as the tree's presence alone does (`arms.TREE_ONLY`): the
-  model's verdicts are computed there and draw nothing;
-- a case with a stop anywhere is byte-equal on the default and with the model never run (the
-  fallback is per scene, the tree's code unchanged: AD17 binding 2);
-- every case the model decides draws the pinned Manim's record at every play boundary
-  `listdiff` reads (with the engine, every case is built: the ones the model's arm cannot
-  build are listed, `PROVISIONAL`).
+Every native wire must equal the tree-only wire regardless of whether
+the replay recognizes the score. The explicit replay still has to draw
+its recorded boundaries when it decides, and fall back to the tree
+throughout the scene when it stops.
 """
 
 from __future__ import annotations
@@ -56,7 +47,7 @@ def _verdicts(case) -> LP.Verdicts:
 
     PR.PresenceMixin.presence = presence
     try:
-        LD.scene_of(case).to_wire()
+        LD.scene_of(case)._to_wire(A.MODEL)
     finally:
         PR.PresenceMixin.presence = real
     return got["v"]
@@ -90,10 +81,10 @@ def _built() -> dict:
     return out
 
 
-def test_the_default_wire_is_the_models_arms_wire_in_every_case(built) -> None:
+def test_the_native_wire_is_the_structural_wire_in_every_case(built) -> None:
     wires = [w for w in built.values() if w is not None]
     assert len(wires) >= 400
-    assert [n for n, w in built.items() if w is not None and w[1] != w[2]] == []
+    assert [n for n, w in built.items() if w is not None and w[1] != w[0]] == []
 
 
 def test_the_trees_arm_draws_every_case_as_the_tree_alone_does(built) -> None:
@@ -103,23 +94,12 @@ def test_the_trees_arm_draws_every_case_as_the_tree_alone_does(built) -> None:
 def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
     stopped = {n: w for n, w in built.items() if w is not None and w[3].stop is not None}
     assert len(stopped) >= 20
-    assert [n for n, w in stopped.items() if w[1] != w[0]] == []
+    assert [n for n, w in stopped.items() if w[2] != w[0]] == []
 
 
 def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(built) -> None:
     decided = [n for n, w in built.items() if w is not None and w[3].stop is None]
-    # These native cases are also resolved, but deliberately do not
-    # take the replay's implicit placement as their expected picture.
-    # Require the same coverage floor and check the explicit tree for
-    # each such case. test_listdiff pins every boundary difference.
-    structural = {
-        "the model stops: a collection effect would introduce or reorder drawings",
-        "the model stops: the list replay places a replacement in a different slot from its owner",
-        "the model stops: a second collection would keep a departed source on screen",
-    }
-    by_slot = [n for n, w in built.items() if w is not None and w[3].stop in structural]
-    assert len(decided) + len(by_slot) >= 350
-    assert all(built[n][1] == built[n][0] for n in by_slot)
+    assert len(decided) >= 350
     cases = LD.cases()
     wrong = {n: got for n in decided if (got := LD.reading(cases[n], arm=A.MODEL)) is not None}
     assert wrong == {}
@@ -156,6 +136,7 @@ def test_a_second_group_does_not_keep_a_departed_source_on_screen() -> None:
     *_, (_, kind, _, _, drawn) = LD.compare(case)
     assert kind == "end" and "p" not in drawn and "t" in drawn
     assert _wire(case, A.TREE) == _wire(case, None)
+    assert LD.reading(case, arm=A.MODEL) is None
 
 
 def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_it_starts(pld_ir) -> None:
@@ -368,7 +349,7 @@ def _verdicts_of(scene) -> LP.Verdicts:
 
     PR.PresenceMixin.presence = presence
     try:
-        scene.to_wire()
+        scene._to_wire(A.MODEL)
     finally:
         PR.PresenceMixin.presence = real
     return got["v"]
@@ -971,10 +952,9 @@ def test_each_provisional_case_is_rejected_as_listed(windows_route, pld_ir) -> N
             from palladion.timeline.presence import NeverOnScreen
 
             # Explicit presence now exposes the unintroduced square first.
-            # Put it on stage to keep testing the independent writer conflict.
+            # The explicit comparison still tests the independent writer conflict.
             with pytest.raises(NeverOnScreen, match="x0"):
-                _wire(case, A.MODEL)
-            case = {**case, "steps": [["add", ["x0"]], *case["steps"]]}
+                _wire(case, None)
         (pld_ir.tmp / "case.wire").write_bytes(_wire(case, A.MODEL))
         p = subprocess.run([pld_ir.exe, "build", str(pld_ir.tmp / "case.wire"), "-o", str(pld_ir.tmp / "case.pldn")],
                            capture_output=True, text=True)
@@ -1005,7 +985,7 @@ def test_a_fade_copy_draws_below_a_source_the_foreground_holds(route, pld_ir, re
     (`listpresence._drawn_and_copies`), so the default writer draws those frames as the tree."""
     request.getfixturevalue("needs_solver" if route == "solved" else "windows_route")
     case = LD.cases()["gen0296"]
-    head = _overlay_keys(pld_ir, LD.scene_of(case).to_wire(), "head")
+    head = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(A.MODEL), "head")
     tree = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(LP.TREE), "tree")
     assert len(head) == len(tree) >= 90
     assert [f for f in range(61, 90) if head[f] != tree[f]] == []
@@ -1050,7 +1030,7 @@ def test_a_fade_of_a_group_target_draws_as_the_release(name, route, pld_ir, requ
     order V10's record shows equal to the release's (`L'.0 ... L'.N`, the block in its slot)."""
     request.getfixturevalue("needs_solver" if route == "solved" else "windows_route")
     case = LD.cases()[name]
-    head = _overlay_keys(pld_ir, LD.scene_of(case).to_wire(), "head")
+    head = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(A.MODEL), "head")
     tree = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(LP.TREE), "tree")
     lo, hi = FADE_GROUP_TARGETS[name]
     assert len(head) == len(tree) >= hi

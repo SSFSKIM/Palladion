@@ -3530,10 +3530,6 @@ _MET = "and Manim's alignment in that play can change the members of"
 BLOCKED: dict[str, str] = {
     # V5's morph of a star into a dot whose fill and stroke opacities keep no one ratio
     "own0081": "whose node opacities differ when it starts, or are not proved equal",
-    # The x0 not introduced on the native arm (test_listpresence checks the
-    # independent conflict once the author explicitly adds it).
-    "own0680": "Indicate acts on Square, which is never on screen",
-    "own0680+FadeOut(g1)": "Indicate acts on Square, which is never on screen",
     # an alignment met in its play by another animation of either side's family (`scenelist._never_edits`
     # aside) records its held side's family, and a matching its parts' (`scenelist._guard`); a later step
     # through one stops the model

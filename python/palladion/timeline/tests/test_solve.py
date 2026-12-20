@@ -368,16 +368,7 @@ def _b4_decided():
 
 
 def _b4_only_the_solve():
-    # Keep the pinned return and ordering dependency. The overlapping
-    # owners in _anchored_twin now require structural presence even with
-    # solved frames, so they cannot test forcing a *different* verdict.
-    a = P.Square()
-    s = TL.Scene(fps=30)
-    s.add(a)
-    back = P.FadeIn(a).at(2.5)
-    s.timeline = TL.Sequential(TL.Parallel(TL.Sequential(TL.Wait(1), P.FadeOut(a)), TL.Sequential(back)),
-                               P.ReplacementTransform(a, P.Triangle()))
-    return s
+    return _anchored_twin(True)[0]
 
 
 def _b4_remove(Remove):
@@ -860,17 +851,17 @@ def test_a_package_error_that_is_not_the_timings_stays_the_builds(needs_solver) 
 
 def test_a_final_timing_table_the_solve_refuses_is_refused_at_the_end_check(monkeypatch, needs_solver) -> None:
     """The mirror: a requirement written after step 3 that the solve cannot meet (a hook on
-    the model's verdicts constrains the root to end before it starts) is refused by the end
+    the presence writer constrains the root to end before it starts) is refused by the end
     check, as the solve's own refusal, with the route "refused"."""
-    real = LP.verdicts
+    real = C.Compiler.presence
 
-    def conflicting(compiler, watch=None):
-        out = real(compiler, watch)
+    def conflicting(compiler):
+        out = real(compiler)
         root = compiler.core.timeline
         compiler.core.constrain(root.end, root.start, lo=1, label="conflict", site=("conflict", 1))
         return out
 
-    monkeypatch.setattr(LP, "verdicts", conflicting)
+    monkeypatch.setattr(C.Compiler, "presence", conflicting)
     with pytest.raises(solve.SolveRefused) as e:
         _ordering_scene().to_wire()
     assert e.value.code == "TIMING_CONFLICT"
@@ -1247,7 +1238,7 @@ def test_a_play_the_solve_places_out_of_its_own_order_stops_presence_by_name_and
 
     monkeypatch.setattr(LP, "verdicts", verdicts)
     s, group = _off_grid()
-    _, comp = _compiled(monkeypatch, s)
+    _, comp = _compiled(monkeypatch, s, LP.MODEL)
     assert comp.order_route == "solved"
     [taken] = comp.owners.scene_list.contradicted
     assert taken.play.item is group
@@ -1283,7 +1274,7 @@ def test_a_scene_the_solve_places_in_order_never_takes_the_trees_order(monkeypat
     real = LP.verdicts
     monkeypatch.setattr(LP, "verdicts", lambda c, watch=None: stops.append(real(c, watch).stop) or real(c, watch))
     for s in (on_grid(), _anchored_twin(True)[0]):  # each has a replacement, so the owners' table plays it
-        _, comp = _compiled(monkeypatch, s)
+        _, comp = _compiled(monkeypatch, s, LP.MODEL)
         assert comp.order_route == "solved" and comp.owners.scene_list is not None
         assert comp.owners.scene_list.contradicted == []
     assert stops and not any(x and "out of the play's own order" in x for x in stops)
