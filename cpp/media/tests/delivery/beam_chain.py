@@ -1,6 +1,8 @@
 """Single-guest COLD -> PATCH1 -> PATCH2, sealed before both independent references.
 Use the same environment as beam_revision.py. Verify the ordered arguments
 with --verify [COLD PATCH1 PATCH2 FRESH1 FRESH2] before handing them off.
+Pass --crop first, both at generation and at verification, for the fixed
+180x90 panel instead of the dispersed 1/128 population.
 """
 import json
 import os
@@ -19,10 +21,20 @@ BIND = "BEAM-CHAIN.json"
 # fb5f9e368:revision.counts, before either lane or second-edit code existed.
 OLD = [416281, "b1e4fc72d83a71a5fd910bbdb9c80b78ccc49be9ea40982b2e5fb470f57906df"]
 FIRST = [48730, "881f0eadb1cd0fa4715ba994c60529cf549b34daa2ad2a5b6655d7fe7ad33d89"]
+# 43fa21563:compact.counts. Only sampling changes; the full-scene
+# support (including the B update) must repeat regardless of population.
+SUPPORT = {
+    "support.bin": [159643, "a7cd180afc61f4b47b4bd26224ab9285d7b118bc343e7b2ef34f178d8abd3295"],
+    "hop.bin": [2590, "e9e393ac04439ebd6b4d87b7a81cbc1f736e1948691af90b21fc1ee17d236a71"],
+}
+WINDOW = dict(frames=[200, 201], poses=8, resolution=[1920, 1080],
+              absolute_xy_half_open=[[896, 1076], [344, 434]], order="x,y", sites=16200,
+              raster="Hybrid64", fans="ChangesOnly", lift=[35, 105, 70])
 
 
-def context():
-    return dict(settings=SETTINGS, directory=[EXPORT.stat().st_dev, EXPORT.stat().st_ino],
+def context(crop):
+    return dict(settings=WINDOW if crop else SETTINGS,
+                directory=[EXPORT.stat().st_dev, EXPORT.stat().st_ino],
                 sender=digest(CPU), driver=digest(Path(__file__)),
                 helper=digest(Path(__file__).with_name("beam_revision.py")), source=SOURCE)
 
@@ -38,20 +50,30 @@ def ordered(paths):
          "wrong order or export instance")
 
 
-def verify(paths):
+class WrongPopulation(ValueError):
+    pass
+
+
+def verify(paths, *, crop=False):
     ordered(paths)
     need((EXPORT/BIND).is_file() and not (EXPORT/BIND).is_symlink(), "missing binding")
     manifest = json.loads((EXPORT/BIND).read_bytes())
-    need(manifest["context"] == context(), "different directory, sender, driver or settings")
+    if manifest["context"]["settings"] != (WINDOW if crop else SETTINGS):
+        raise WrongPopulation("different sampling settings")
+    need(manifest["context"] == context(crop), "different directory, sender or driver")
+    need(manifest["support"] == SUPPORT, "different support")
     pins = {name: fingerprint(EXPORT/name) for name in FILES}
-    need(pins == manifest["streams"] and pins["COLD"] == OLD and pins["PATCH1"] == FIRST and
+    if not crop:
+        need(pins["COLD"] == OLD and pins["PATCH1"] == FIRST, "dispersed wire drift")
+    need(pins == manifest["streams"] and
          manifest["edges"] == edges(pins, manifest["packages"]), "wrong stream or donor")
     print("CHAIN BOUND", *FILES, "manifest_sha256", digest(EXPORT/BIND),
           "manifest_B", (EXPORT/BIND).stat().st_size,
-          "recheck_B", sum(p[0] for p in pins.values()))
+          "recheck_B", sum(p[0] for p in pins.values()), "grid", "window" if crop else "strata")
 
 
-def main(root):
+def main(root, *, crop=False):
+    sender = [CPU, "--crop"] if crop else [CPU]
     for name in (*FILES, BIND):
         need(not os.path.lexists(EXPORT/name), "existing chain output "+name)
     need(digest(SCRIPT) == SOURCE, "wrong illustration")
@@ -81,7 +103,7 @@ def main(root):
     def send(mode, version, prior=(), *, wrong=False):
         pkg, (identity, sha, keys) = version
         need(digest(pkg) == sha, "package changed")
-        result = sp.run([CPU, mode, pkg, identity, *keys, *prior], cwd=root,
+        result = sp.run([*sender, mode, pkg, identity, *keys, *prior], cwd=root,
                         text=True, stdout=sp.PIPE, timeout=120)
         out = result.stdout
         print(out, end="")
@@ -90,6 +112,11 @@ def main(root):
                  not os.path.lexists(Path(os.environ["PLD_CUT_EXPORT"])/mode), "incorrect A as predecessor of C accepted")
             return
         result.check_returncode()
+        if crop:
+            need("beamGrid window x=896:1076 y=344:434 order=x,y sites=16200" in out.splitlines()
+                 and " grid=window " in out, "wrong contiguous population")
+        else:
+            need(" grid=strata " in out, "wrong dispersed population")
         if mode.startswith("PATCH"):
             need("beamLanes available=" in out and "resolve_peak_B=0 " in out,
                  "missing lane sender; assemble beam_lanes.h before the build")
@@ -103,15 +130,18 @@ def main(root):
 
     a = staged("original", src)
     send("COLD", a)
-    need(pins["COLD"] == OLD, "cold baseline changed")
+    if not crop:
+        need(pins["COLD"] == OLD, "cold baseline changed")
     support["support.bin"] = fingerprint(root/"support.bin")
     token = b"APPROACH_LIFT = 35"
     need(src.count(token) == 1, "ambiguous lift")
     b_src = src.replace(token, b"APPROACH_LIFT = 105")
     b = staged("first", b_src)
     send("PATCH1", b, a[1][2])
-    need(pins["PATCH1"] == FIRST, "first packet differs from one-shot")
+    if not crop:
+        need(pins["PATCH1"] == FIRST, "first packet differs from one-shot")
     support["hop.bin"] = fingerprint(root/"hop.bin")
+    need(support == SUPPORT, "grid affected full-scene support")
     c_src = src.replace(token, b"APPROACH_LIFT = 70")
     c = staged("second", c_src)
     packages = [a[1], b[1], c[1]]
@@ -122,7 +152,7 @@ def main(root):
     need(all(fingerprint(root/name) == pin for name, pin in support.items()), "support drift")
     need(all(fingerprint(EXPORT/name) == pin for name, pin in pins.items()) and
          not any(os.path.lexists(EXPORT/name) for name in FILES[3:]), "premature reference or mutation")
-    meta = dict(context=context(), packages=packages, streams=pins, support=support,
+    meta = dict(context=context(crop), packages=packages, streams=pins, support=support,
                 edges=edges(pins, packages), intermediate=proofs["PATCH1"])
     print("CHAIN SEALED before fresh", json.dumps(meta, sort_keys=True), flush=True)
 
@@ -153,10 +183,16 @@ def main(root):
         if i:
             send("FRESH"+str(i), ref)
     need(proofs["PATCH1"] == proofs["FRESH1"], "sparse support differs from fresh B metadata")
-    sp.run([CPU, "controls"], cwd=root, timeout=60, check=True)
+    sp.run([*sender, "controls"], cwd=root, timeout=60, check=True)
     with (EXPORT/BIND).open("x") as out:
         json.dump(meta, out, sort_keys=True)
-    verify(paths)
+    try:
+        verify(paths, crop=not crop)
+    except WrongPopulation:
+        print("REFUSED wrong grid")
+    else:
+        raise AssertionError("wrong population accepted")
+    verify(paths, crop=crop)
     print("PASS chain sender wire_B", *(pins[k][0] for k in FILES),
           "support_A_and_A_to_B_B", *(p[0] for p in support.values()),
           "verification_hash_stream_support_B", 2*sum(p[0] for p in support.values()) +
@@ -169,12 +205,16 @@ if __name__ == "__main__":
          EXPORT.resolve() != Path("/tmp"), "private absolute export directory")
     need(sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1 and
          os.getpriority(os.PRIO_PROCESS, 0) >= 18, "one pinned CPU and nice 18 required")
-    if sys.argv[1:2] == ["--verify"]:
-        verify(sys.argv[2:] or [EXPORT/name for name in FILES])
+    args = sys.argv[1:]
+    crop = args[:1] == ["--crop"]
+    if crop:
+        args = args[1:]
+    if args[:1] == ["--verify"]:
+        verify(args[1:] or [EXPORT/name for name in FILES], crop=crop)
     else:
-        need(not sys.argv[1:], "usage: beam_chain.py [--verify [ordered paths]]")
+        need(not args, "usage: beam_chain.py [--crop] [--verify [ordered paths]]")
         tmp = Path(os.environ["TMPDIR"])
         need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
         need(all(tool.is_file() for tool in (CPU, DAEMON, IR)), "missing binaries")
         with TemporaryDirectory(prefix="bc-", dir=tmp.resolve()) as scratch:
-            main(Path(scratch))
+            main(Path(scratch), crop=crop)

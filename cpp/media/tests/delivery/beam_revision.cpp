@@ -58,6 +58,32 @@ size_t strip_capacity(const t::StripBuffer& s) {
 constexpr U nx=W/64, ny=H/4, area=64*4;
 constexpr l::Box screen{0,0,int(nx),int(ny)};
 using Bands=std::array<U,ny>;
+// Absolute coordinates in the original projection, not a new viewport.
+constexpr int X0=896,X1=1076,Y0=344,Y1=434;
+static_assert((X1-X0)*(Y1-Y0)==16200 && X0>=0 && Y0>=0 && X1<=int(W) && Y1<=int(H));
+
+// Area check and departure/arrival split directly from the two support
+// masks. Keep all dirty strips in the trial, including off-window costs.
+size_t crop_area(U pos,const Bands& old,const Bands& current) {
+  size_t counts[4]{},tiles=0,bands=0;
+  for (int y=Y0/4;y<=(Y1-1)/4;++y) {
+    const int height=std::min(Y1,4*y+4)-std::max(Y0,4*y);
+    const size_t start=tiles;
+    for (int x=X0/64;x<=(X1-1)/64;++x) {
+      const int width=std::min(X1,64*x+64)-std::max(X0,64*x);
+      const U mask=((old[y]>>x)&1u) | (((current[y]>>x)&1u)<<1);
+      counts[mask]+=size_t(width*height);
+      tiles+=mask!=0;
+    }
+    bands+=tiles!=start;
+  }
+  const auto touched=counts[1]+counts[2]+counts[3];
+  need(touched+counts[0]==16200,"window partition");
+  std::cout<<"beamCrop frame="<<pos<<" rows="<<bands<<" tiles="<<tiles
+           <<" old_only="<<counts[1]<<" new_only="<<counts[2]<<" both="<<counts[3]
+           <<" exterior="<<counts[0]<<" candidates="<<touched<<'\n';
+  return touched;
+}
 
 struct Slot { ir::Hash hash; std::array<U,S> box; };
 struct Header { U pos, count; ir::Hash key, view, tier1; };
@@ -331,7 +357,7 @@ struct Hop {
 };
 
 void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witness,
-           const char* expected,Bands& both,Hop* hop) {
+           const char* expected,Bands& both,Hop* hop,size_t* crop_count) {
   Bill& b=in.b;
   Pixels proof((sizeof(Header)+in.header.count*sizeof(Slot))/4);
   witness.transfer(proof,b);
@@ -388,6 +414,7 @@ void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witne
     Header next=in.header;
     hop->next(proof,before,next,moved);
   }
+  if (crop_count) *crop_count=crop_area(in.header.pos,prior,after);
   Pixels dirty;
   U bands=0;
   for (U y=0;y<ny;++y) {
@@ -457,9 +484,19 @@ void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witne
   }
 }
 
-// Independent address check. Selection is fixed by the prior 1/128
-// stratification and the damage masks alone. No record predicates.
-void verify_sites(const std::vector<pqbeam::Site>& sites,const Bands* rows) {
+// Check every ordered address, independently of History's tile index.
+// Selection uses no record predicates, donor or fresh output.
+void verify_sites(const std::vector<pqbeam::Site>& sites,const Bands* rows,bool crop) {
+  if (crop) {
+    size_t i=0;
+    for (int x=X0;x<X1;++x) for (int y=Y0;y<Y1;++y) {
+      if (rows && !((*rows)[y/4]&(1u<<(x/64)))) continue;
+      need(i<sites.size() && sites[i].x==x && sites[i].y==y,"window address or order");
+      ++i;
+    }
+    need(i==sites.size(),"window address count");
+    return;
+  }
   U seed=15485863;
   std::vector<std::pair<int,int>> keys;
   for (U p=0;p<W*H;p+=128) {
@@ -473,7 +510,7 @@ void verify_sites(const std::vector<pqbeam::Site>& sites,const Bands* rows) {
     need(sites[i].x==keys[i].first && sites[i].y==keys[i].second,"address order");
 }
 
-void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys) {
+void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys,bool crop) {
   const bool cold=mode=="COLD",chain=mode=="PATCH1" || mode=="PATCH2";
   const bool patch=chain || mode=="PATCH";
   need(cold || patch || mode=="FRESH" || mode=="FRESH1" || mode=="FRESH2","mode");
@@ -483,7 +520,11 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys) {
   need(!std::filesystem::exists(path),"output exists");
   Bill b;
   t::ThreadPool pool(1);
-  pqbeam::History h;
+  using Grid=pqbeam::History::Grid;
+  pqbeam::History h(crop ? Grid::Window : Grid::Strata);
+  if (crop) std::cout<<"beamGrid window x="<<X0<<':'<<X1<<" y="<<Y0<<':'<<Y1
+                     <<" order=x,y sites="<<(X1-X0)*(Y1-Y0)<<'\n';
+  std::array<size_t,N> count{};
   std::array<Bands,N> damage{};
   std::unique_ptr<Witness> witness;
   if (cold || patch) witness=std::make_unique<Witness>(cold);
@@ -516,7 +557,7 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys) {
       return data;
     },b};
     std::cout<<"beamPosition="<<pos<<" mode="<<mode<<" key="<<key.hex()<<'\n';
-    if (patch) local(in,pool,h,*witness,keys[N+j],damage[j],hop.get());
+    if (patch) local(in,pool,h,*witness,keys[N+j],damage[j],hop.get(),crop ? &count[j] : nullptr);
     else dense(in,pool,h,witness.get(),mode=="FRESH1");
   }
   if (witness) witness->close(b);
@@ -524,7 +565,8 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys) {
   if (patch) {
     const auto& rows=h.sparse();
     for (U j=0;j<N;++j) {
-      verify_sites(rows[j],&damage[j]);
+      verify_sites(rows[j],&damage[j],crop);
+      if (crop) need(count[j]==rows[j].size(),"intersection area differs from packet");
       b.sites_sent+=rows[j].size();
       std::cout<<"beamPatch frame="<<A+j<<" candidates="<<rows[j].size()<<'\n';
     }
@@ -541,7 +583,7 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys) {
     pqbeam::patch(path.c_str(),rows);
   } else {
     const auto& all=h.complete();
-    verify_sites(all,nullptr);
+    verify_sites(all,nullptr,crop);
     b.sites_sent=N*all.size();
     pqbeam::save(path.c_str(),A,all);
   }
@@ -570,9 +612,15 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys) {
 } // namespace
 
 int main(int argc,char** argv) try {
+  const bool crop=argc>1 && std::string_view(argv[1])=="--crop";
+  if (crop) { --argc; ++argv; }
   if (argc==2 && std::string_view(argv[1])=="controls") {
     pqbeam::historyControls();
     std::cout<<"PASS historyControls\n";
+    if (crop) {
+      pqbeam::windowControls();
+      std::cout<<"PASS windowControls\n";
+    }
 #ifdef PQ_BEAM_LANES
     pqbeam::laneControls();
     std::cout<<"PASS laneControls\n";
@@ -589,7 +637,7 @@ int main(int argc,char** argv) try {
   need(pkg && pkg->built() && pkg->package_hash.hex()==argv[3],"wrong package");
   auto eval=palladion::eval::SceneEvaluator::create(*pkg,diag);
   need(eval && eval->duration()==360 && eval->grid().num()==60*eval->grid().den(),"wrong clock");
-  trial(argv[1],*eval,argv+4);
+  trial(argv[1],*eval,argv+4,crop);
   return 0;
 } catch (const WrongPredecessor&) {
   std::cout<<"REFUSED wrong predecessor\n";

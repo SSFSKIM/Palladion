@@ -109,13 +109,19 @@ std::vector<src::Pixel> selected(const t::DisplayList& list,const Assembly& asse
 } // namespace history_detail
 
 class History {
+ public:
+  enum class Grid { Strata,Window };
+ private:
   using U=uint32_t;
   using List=palladion::render::tier0::DisplayList;
   using Overlay=palladion::render::tier0::Overlay;
   using Query=history_detail::Query;
   enum class Mode { None,Full,Local } mode=Mode::None;
   U next=0;
-  std::array<uint8_t,history_detail::N> offset;
+  Grid grid;
+  static constexpr U left=896,top=344,right=1076,bottom=434;
+  static_assert((right-left)*(bottom-top)==history_detail::N);
+  std::vector<uint8_t> offset;
   std::vector<Query> query;
   std::vector<U> tiles;
   std::vector<Site> all;
@@ -126,9 +132,39 @@ class History {
     demand(f<2 && j<8 && f*8+j==next && (mode==Mode::None || mode==m));
     mode=m;
   }
+  // Transpose only the intersecting tile IDs. The packing stays in
+  // original strip order (including off-window dirty tiles), while
+  // the output visits absolute x then y without a pixel sort.
+  void window() {
+    using namespace history_detail;
+    constexpr U C=(right-1)/64-left/64+1,R=(bottom-1)/4-top/4+1;
+    std::array<std::array<U,R>,C> slot;
+    std::array<U,C> count{};
+    size_t size=0;
+    for (U i=0;i<tiles.size();++i) {
+      ++bill.candidates;
+      const U id=tiles[i],x=id%X*64,y=id/X*4;
+      demand(id<H/4*X && (!i || id>tiles[i-1]));
+      if (x>=right || x+64<=left || y>=bottom || y+4<=top) continue;
+      const U col=id%X-left/64;
+      slot[col][count[col]++]=i;
+      size+=(std::min(right,x+64)-std::max(left,x))*(std::min(bottom,y+4)-std::max(top,y));
+    }
+    query.reserve(size);
+    for (U x=left;x<right;++x) {
+      const U col=x/64-left/64;
+      for (U k=0;k<count[col];++k) {
+        const U i=slot[col][k],start=tiles[i]/X*4;
+        for (U y=std::max(top,start);y<std::min(bottom,start+4);++y)
+          query.push_back({int(x),int(y),i*256+(y-start)*64+x%64});
+      }
+    }
+    demand(query.size()==size);
+    bill.peakIndex=std::max(bill.peakIndex,bytes(query)+bytes(tiles)+sizeof(slot)+sizeof(count));
+  }
   void index(std::vector<Site>& sites) {
     demand(sites.empty());
-    std::sort(query.begin(),query.end(),[](auto a,auto b){
+    if (grid==Grid::Strata) std::sort(query.begin(),query.end(),[](auto a,auto b){
       return std::tie(a.x,a.y)<std::tie(b.x,b.y);
     });
     sites.resize(query.size());
@@ -171,6 +207,7 @@ class History {
     using history_detail::bytes;
     const auto& w=bill.work;
     std::cout<<"beamHistory mode="<<(mode==Mode::Local ? "local" : "full")
+             <<" grid="<<(grid==Grid::Window ? "window" : "strata")
              <<" strata="<<offset.size()<<" tile_probes="<<bill.candidates<<" tiles="<<bill.tiles
              <<" sites="<<all.size()<<" blocks="<<patch[0].size()<<','<<patch[1].size()
              <<" records="<<bill.records<<" zero="<<bill.zero<<" boundary="<<bill.boundary
@@ -179,13 +216,15 @@ class History {
              <<" entries="<<w.entries<<" box_tests="<<w.boxTests
              <<" visits="<<bill.visits<<" legs="<<bill.legs<<" pairs="<<bill.pairs
              <<" atoms="<<bill.atoms<<" ray_tests="<<bill.tests
-             <<" state_B="<<sizeof(*this)<<" peak_index_B="<<bill.peakIndex
+             <<" state_B="<<sizeof(*this)+bytes(offset)<<" peak_index_B="<<bill.peakIndex
              <<" peak_local_bins_B="<<bill.peakBins<<" peak_pixel_storage_B="<<bill.peakPixels
              <<" output_B="<<bytes(all)+bytes(patch[0])+bytes(patch[1])+bill.fanBytes<<'\n';
   }
 
  public:
-  History() {
+  explicit History(Grid g=Grid::Strata):grid(g) {
+    if (grid==Grid::Window) return;
+    offset.resize(history_detail::N);
     U seed=15485863;
     for (auto& x:offset) {
       seed=1664525u*seed+1013904223u;
@@ -198,7 +237,10 @@ class History {
     demand(list.width==W && list.height==H && image.width==W && image.height==H);
     if (!next) {
       query.reserve(N);
-      for (U i=0;i<N;++i) {
+      if (grid==Grid::Window) {
+        for (U x=left;x<right;++x) for (U y=top;y<bottom;++y)
+          query.push_back({int(x),int(y),y*W+x});
+      } else for (U i=0;i<N;++i) {
         const U pos=i*128+offset[i];
         query.push_back({int(pos%W),int(pos/W),pos});
       }
@@ -222,9 +264,10 @@ class History {
       query.clear();
       tiles.assign(dirty.begin(),dirty.end());
       bill.tiles+=dirty.size();
-      // A packed tile intersects exactly one horizontal stratum per
-      // row, but the stratum's point may fall in the other half.
-      for (U i=0;i<tiles.size();++i) {
+      if (grid==Grid::Window) window();
+      else for (U i=0;i<tiles.size();++i) {
+        // A packed tile intersects exactly one horizontal stratum per
+        // row, but the stratum's point may fall in the other half.
         const U id=tiles[i];
         demand(id<H/4*X && (!i || id>tiles[i-1]));
         const U col=id%X;
