@@ -100,7 +100,8 @@ def generate(tests, out):
     native = once((here/"native.inc").read_text(), "  // INSERT_NATIVE_SETUP", launch)
     if out.name != "transfer.generated.cpp":
         raise ValueError(out)
-    out.write_text('#include "rect.h"\n#include "palladion/shaders/pld_orbit_transfer.h"\n' +
+    out.write_text('#ifdef PLD_ORBIT_GATHER\n#include "palladion/shaders/pld_orbit_donor.h"\n#endif\n' +
+                   '#include "rect.h"\n#include "palladion/shaders/pld_orbit_transfer.h"\n' +
                    '#include "palladion/render/tier0/overlay.h"\n#include "palladion/render/tier0/strips.h"\n' +
                    api["pair"](label) + api["adapter"](h) + src + common + native)
 

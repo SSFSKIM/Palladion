@@ -4,21 +4,40 @@ using Patch = orbit_patch::Request;
 // oracle is deliberately dense and has no compact replay or pack kernels.
 orbit_patch::Image image_of(const Result& r) { return {r.rgba8,r.linear,r.entity}; }
 
+#ifdef PLD_ORBIT_GATHER
+#include "gather.inc"
+#endif
+
 void compact_donor(rhi::Device& dev, frame::FrameRenderer& legacy, const Desc& source,
-                   const ResourceFn& resources, Patch q, Overlay& y) {
+                   const ResourceFn& resources, Patch q, Overlay& y, bool compare) {
   ASSERT_TRUE(q.valid() && q.width==width && q.height==height);
   Bytes8 bytes;
   ASSERT_NO_FATAL_FAILURE(make_donor(source,bytes));
   Capture owner{dev};
-  owner.records=dev.createBuffer({q.donor(),rhi::kBufReadback | rhi::kBufCopyDst,"orbit.Y5.rect"});
-  ASSERT_TRUE(owner.records);
+#ifdef PLD_ORBIT_GATHER
+  Gather gather(dev);
+  gather.prepare(q);
+  const bool copyRows=compare;
+  constexpr U dispatches=1;
+#else
+  (void)compare;
+  constexpr bool copyRows=true;
+  constexpr U dispatches=0;
+#endif
+  if (copyRows) {
+    owner.records=dev.createBuffer({q.donor(),rhi::kBufReadback | rhi::kBufCopyDst,"orbit.Y5.rect"});
+    ASSERT_TRUE(owner.records);
+  }
   U calls=0;
   frame::FrameInput in{bytes,resources,true,[&](rhi::CommandEncoder& e,const frame::StepCapture& c) {
     if (c.step) return;
     if (c.backdrop || !c.overlay || !c.overlay->overlay || !c.overlay->entity ||
         c.overlay->steps!=steps || c.overlay->width!=width || c.overlay->height!=height)
       throw std::runtime_error("wrong overlay source");
-    orbit_patch::rows(q,[&](orbit_patch::Row row) {
+#ifdef PLD_ORBIT_GATHER
+    gather.record(e,*c.overlay,q);
+#endif
+    if (copyRows) orbit_patch::rows(q,[&](orbit_patch::Row row) {
       auto* src=row.ids ? c.overlay->entity : c.overlay->overlay;
       e.copyBufferToBuffer(src,row.source,owner.records,row.destination,row.bytes);
       ++calls;
@@ -27,14 +46,26 @@ void compact_donor(rhi::Device& dev, frame::FrameRenderer& legacy, const Desc& s
   // render() = submit + finish. No legacy.read, no borrowed map across
   // owner destruction, no read or second attempt after a failed submission.
   (void)legacy.render(in);
-  ASSERT_EQ(calls,(steps+1)*q.box.h);
-  const auto* p=static_cast<const U*>(dev.mapRead(owner.records));
+  ASSERT_EQ(calls,copyRows ? (steps+1)*q.box.h : 0u);
+  const U* p=nullptr;
+  if (copyRows) {
+    p=static_cast<const U*>(dev.mapRead(owner.records));
+    ASSERT_TRUE(p);
+  }
+#ifdef PLD_ORBIT_GATHER
+  ASSERT_TRUE(gather.bindings);
+  const auto* packed=static_cast<const U*>(dev.mapRead(gather.packed));
+  ASSERT_TRUE(packed);
+  if (copyRows) ASSERT_EQ(std::memcmp(p,packed,q.donor()),0);
+  p=packed;
+#endif
   ASSERT_TRUE(p);
   const auto words=A(steps)*4*q.pixels();
   y.records.assign(p,p+words);
   y.ids.assign(p+words,p+words+q.pixels());
   ASSERT_EQ(dev.errorCount(),0u);
-  std::cout << "orbit Y5 reads=" << q.donor() << " copies=" << calls << '\n';
+  std::cout << "orbit Y5 reads=" << q.donor()*(U(copyRows)+dispatches)
+            << " copies=" << calls << " gather_dispatches=" << dispatches << '\n';
 }
 
 void evaluate(gpu::Device& d,gpu::trace::TraceDevice* trace,const Desc& edit,
@@ -187,7 +218,7 @@ void transfer(bool compare) {
   frame::FrameRenderer legacy(*dev,settings,{.slots=1,.worker_threads=1});
   auto small=[&](Patch q,Arm arm,Result& got) {
     Overlay y;
-    ASSERT_NO_FATAL_FAILURE(compact_donor(*dev,legacy,edit,resources,q,y));
+    ASSERT_NO_FATAL_FAILURE(compact_donor(*dev,legacy,edit,resources,q,y,compare));
     ASSERT_NO_FATAL_FAILURE(evaluate(*d,nullptr,edit,resources,cache,shapes,y,arm,q,got));
     const auto ids=std::span<const std::uint8_t>(
       reinterpret_cast<const std::uint8_t*>(got.entity.data()),got.entity.size()*sizeof(U));

@@ -157,8 +157,29 @@ semantics of a skipped overlay renderer or any nonlocal consumer.
    skip, and match their RGBA and opening hashes. No timing under
    validation.
 
-If the zero-command check holds, the next bottleneck is full-frame
-resolve and composition behind tiny outputs, not the terminal copy.
-For occupied patches first compare a single donor gather dispatch to
-the 2,664 RHI row copies; the row arm trades command count for exact
-byte bounds, not an assumed win.
+## Occupied donor: replace the row commands, not the acceptance check
+
+Separate optional build switch `-DPLD_ORBIT_GATHER=ON`. With it,
+`RegionOnly` substitutes one [RHI dispatch](orbit_donor.slang) for
+2,664 copy commands. Actual Y5 buffers already have Storage and
+CopySrc usage (`cpp/render/tier0/src/gpu_resolve.cpp:267–273`).
+Read them in their capture callback; write directly to a single
+Storage | Readback buffer. Group extent 22×37×8, one record per
+thread and the ID only at z=0. No CPU float conversion. The uniform
+adds 32 upload bytes and the pipeline, bind group and arguments all
+cost work. [Ownership](gather.inc) spans recording and completion;
+the source remains borrowed, the compact buffer is private.
+
+With the switch on, `CompareWithFull` deliberately records **both**
+paths from the very same buffers, waits for the same submission,
+and compares every Y5 and ID byte before replaying the gather.
+This doubles donor bytes to 13,753,344 for the f51 comparison;
+neither isolated supplier pays twice. The test includes actual
+nonempty edge coverage. The standalone control also checks the two
+address formulae on synthetic, pose-distinct words. No timing,
+throughput claim or implicit switch for a failed gather.
+
+For an empty screen patch prefer skipping both paths, conditional
+on the all-pose proof. The next opportunity is full-frame resolve
+and composition behind those small roots; neither readback test
+removes them.

@@ -15,6 +15,23 @@ struct Result {
 void exercise(Request r, Box expected) {
   check(r.box == expected);
   const U n = r.width*r.height;
+  // The command-per-row control and optional dispatch have independent
+  // address formulae. Give every byte plane and every pose distinct words.
+  std::vector<U> donor(32*n), opening(n), copied(r.donor()/4);
+  for (U i=0; i<donor.size(); ++i) donor[i]=i+1;
+  for (U i=0; i<n; ++i) opening[i]=0x80000000u+i;
+  rows(r,[&](Row row) {
+    const auto& from=row.ids ? opening : donor;
+    check((row.source|row.destination|row.bytes)%4==0);
+    check(row.source+row.bytes<=4*from.size() && row.destination+row.bytes<=4*copied.size());
+    std::memcpy(copied.data()+row.destination/4,from.data()+row.source/4,row.bytes);
+  });
+  for (U j=0; j<r.pixels(); ++j) {
+    const U i=(expected.y+j/expected.w)*r.width+expected.x+j%expected.w;
+    for (U k=0; k<8; ++k) for (U c=0; c<4; ++c)
+      check(copied.at(4*(k*r.pixels()+j)+c)==donor.at(4*(k*n+i)+c));
+    check(copied.at(32*r.pixels()+j)==opening.at(i));
+  }
   Result full;
   std::vector<U> words, picks;
   std::vector<std::uint8_t> colors;
