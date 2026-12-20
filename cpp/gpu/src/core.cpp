@@ -2246,11 +2246,20 @@ public:
         // though the pressure state recorded the refusal above (Exit::Refused) and gates.
         if (!c.budget || published) return {};
         // Met only by a call that entered (makeChunk, or the in-lock fallback within its maker's span).
-        Refusal r;
-        if (c.met == Call::Met::Device) r = deviceWait(c.entry, c.at, c.budget, c.bytes, c.frame);  // never Never itself
-        else if (c.met == Call::Met::Cut)
-            r = c.budget->everFits(c.bytes) ? roomWait(needplan::Obstacle::Bound, c.budget, c.bytes, c.cutMarks)
-                                            : TA::never();
+        if (c.met == Call::Met::Cut) {
+            // Never, or a Bound wait on the marks before the cut, which the cut moved: runnable as it registers, so the
+            // frame does not wait on it and no stall reads it; a growth's stall answer (AHolderEnds) never replaces it
+            // (gpu.h, "Room", "Stalls"). It carries the frame's metadata as any placement's ticket does.
+            Refusal r = c.budget->everFits(c.bytes) ? roomWait(needplan::Obstacle::Bound, c.budget, c.bytes, c.cutMarks)
+                                                    : TA::never();
+            if (c.frame && r.waits()) {
+                nameFrame(*c.frame);
+                TA::placement(r, c.frame->seq_, c.frame->gen_);
+            }
+            return r;
+        }
+        if (c.met != Call::Met::Device) return {};
+        const Refusal r = deviceWait(c.entry, c.at, c.budget, c.bytes, c.frame);  // never Never itself
         return c.frame ? placementAnswer(r, *c.frame) : r;
     }
     // A call that may make chunks for its retries (record, Frame::stream): its claims and its maker, left at its end
