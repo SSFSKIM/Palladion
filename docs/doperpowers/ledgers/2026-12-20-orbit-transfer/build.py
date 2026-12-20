@@ -24,18 +24,64 @@ def generate(tests, out):
 
     # Retain unmodified dense replay/encode and root consumption for the oracle.
     src = api["graph"](pixels)
-    src = once(src, "struct Cycle {", (here/"graph.inc").read_text()+"\nstruct Cycle {")
+    view = pinned(tests.parent / "src/view.cpp", "50343cc19a0448c477a5f7ff23bff019a08e23bb")
+    # Use the actual capacity, scratch floor, queue, dispatch and retry
+    # sizing logic. Change only the prepared-camera dimension check.
+    size = between(view, "const FrameData& frame(", "// A single copy initializes")
+    size += between(view, "Bytes edge_records(", "// The first four counts")
+    size += between(view, "Sizes sizes(", "void prepare_step(")
+    size = once(size, "f.width != c.width || f.height != c.height",
+                "f.width != width || f.height != height")
+    window = once((here/"window.inc").read_text(), "// INSERT_PINNED_SIZER", size)
+    support = (here/"graph.inc").read_text()+"\n#ifdef PLD_ORBIT_WINDOW\n"
+    support += window + (here/"window_check.inc").read_text() + "#endif\n"
+    src = once(src, "struct Cycle {", support+"struct Cycle {")
     src = once(src, "  bool lowered = false;", """  bool lowered = false;
-  std::optional<orbit_patch::Request> transfer;""")
+  std::optional<orbit_patch::Request> transfer;
+  bool windowed=false;""")
+    src = once(src, "    orbit::install(r, storage, counts, *cycle.revision, source);", """
+    if (cycle.windowed) {
+#ifdef PLD_ORBIT_WINDOW
+      ASSERT_TRUE(cycle.transfer && cycle.enabled && cycle.requested && *cycle.revision==orbit::Arm::Strips);
+      window::install(r,source);
+#else
+      FAIL() << "window kernels not built";
+#endif
+    } else orbit::install(r, storage, counts, *cycle.revision, source);""")
     src = once(src, "  Intervals gpu;", """  Intervals gpu;
   A consumed = 0;""")
     stock = between(src, "  if (arithmetic == Arithmetic::Default)", "  auto registry = r.freeze();")
     src = once(src, stock, """  if (cycle.transfer) {
     ASSERT_TRUE(cycle.revision && cycle.enabled && cycle.history && !cycle.previous);
     ASSERT_TRUE(arithmetic==Arithmetic::Pinned && fold==Fold::Whole && !cycle.capture_large);
-    narrow::install(r,*cycle.transfer,desc,y);
+    auto grid=*cycle.transfer;
+#ifdef PLD_ORBIT_WINDOW
+    if (cycle.windowed) grid=window::local(grid);
+#endif
+    narrow::install(r,grid,desc,y);
   } else {
 """ + stock + "  }\n")
+    src = once(src, "  const U pixels = s.output_width * s.output_height;", """
+  if (cycle.windowed) {
+    s.output_width=orbit::area.width;
+    s.output_height=orbit::area.height;
+  }
+  const U pixels = s.output_width * s.output_height;""")
+    src = once(src, "  const auto impl = orbit::id(d.deviceClass(), counts, cycle.revision.value_or(orbit::Arm::Full));",
+               """  auto impl = orbit::id(d.deviceClass(), counts, cycle.revision.value_or(orbit::Arm::Full));
+#ifdef PLD_ORBIT_WINDOW
+  if (cycle.windowed) impl+=window::suffix;
+#endif""")
+    src = once(src, "  regions::Producers data;", """  auto camera=s;
+  if (cycle.windowed) {
+    camera.output_width=width;
+    camera.output_height=height;
+  }
+  regions::Producers data;""")
+    src = once(src, "FrameData>(source, s, resources, meshes)", "FrameData>(source, camera, resources, meshes)")
+    src = once(src, "FrameContext view(source, s, resources, data", "FrameContext view(source, camera, resources, data")
+    src = once(src, '  std::cout << "composite: " << view.active()',
+               '  if (!cycle.windowed) std::cout << "composite: " << view.active()')
     src = once(src, "  const auto& need = inst.instance->units.front().reservation;", """
   if (cycle.transfer && trace) {
     // Pure layout control: no admission, submission, or synthetic GPU results.
@@ -43,6 +89,9 @@ def generate(tests, out):
     ASSERT_EQ(unit.recycling.views,steps);
     ASSERT_EQ(unit.judged.size(),steps);
     narrow::layout(unit,*ctx.plan,*cycle.transfer,false);
+#ifdef PLD_ORBIT_WINDOW
+    if (cycle.windowed) window::check(*inst.instance,*ctx.plan,*cycle.transfer,true);
+#endif
     result.consumed=cycle.transfer->roots();
     return;
   }
@@ -54,6 +103,9 @@ def generate(tests, out):
   std::optional<orbit_patch::Intake> intake;
   if (cycle.transfer) {
     narrow::layout(u,*ctx.plan,*cycle.transfer,carried);
+#ifdef PLD_ORBIT_WINDOW
+    if (cycle.windowed) window::check(inst,*ctx.plan,*cycle.transfer);
+#endif
     intake.emplace(orbit_patch::Intake{*cycle.transfer});
     intake->begin(result,carried);
     result.width=cycle.transfer->box.w;
@@ -100,10 +152,14 @@ def generate(tests, out):
     native = once((here/"native.inc").read_text(), "  // INSERT_NATIVE_SETUP", launch)
     if out.name != "transfer.generated.cpp":
         raise ValueError(out)
-    out.write_text('#ifdef PLD_ORBIT_GATHER\n#include "palladion/shaders/pld_orbit_donor.h"\n#endif\n' +
+    adapter = once(api["adapter"](h), "c.width == 1920 && c.height == 1080 && c.pipelines.size() >= 3",
+                   """((c.width == 1920 && c.height == 1080) ||
+           (c.width == area.width && c.height == area.height && arm==Arm::Strips)) && c.pipelines.size() >= 3""")
+    out.write_text('#ifdef PLD_ORBIT_WINDOW\n#include "palladion/shaders/pld_orbit_window.h"\n#include "../src/tail_pages.h"\n#endif\n' +
+                   '#ifdef PLD_ORBIT_GATHER\n#include "palladion/shaders/pld_orbit_donor.h"\n#endif\n' +
                    '#include "rect.h"\n#include "palladion/shaders/pld_orbit_transfer.h"\n' +
                    '#include "palladion/render/tier0/overlay.h"\n#include "palladion/render/tier0/strips.h"\n' +
-                   api["pair"](label) + api["adapter"](h) + src + common + native)
+                   api["pair"](label) + adapter + src + common + native)
 
 
 if __name__ == "__main__":

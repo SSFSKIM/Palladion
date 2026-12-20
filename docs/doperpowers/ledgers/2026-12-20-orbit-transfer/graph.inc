@@ -123,7 +123,22 @@ Implementation composite(const Implementation& base, Request r, const std::strin
     return f;
   };
   x.sizes=[normal=base.exec.sizes,r](const SizeContext& c) {
-    if (c.fragment.passes.size()==steps) return normal(c);
+    // The window's projection still uses the parent FrameContext. Only
+    // allocate full runs over the graph grid. Whole uses neither the
+    // optional active-tile table nor a single-run specialization.
+    auto size_fold=[&](SizeContext sc) {
+      const auto& parent=regions::FrameContext::from(c.frame);
+      if (parent.width()==c.width && parent.height()==c.height) return normal(sc);
+      require(!parent.local() && !parent.single_run() && c.width==r.width && c.height==r.height);
+      auto settings=parent.settings;
+      settings.output_width=r.width;
+      settings.output_height=r.height;
+      const regions::CompositeFrame local(*parent.description,settings);
+      require(local.view()==parent.view() && local.steps()==parent.steps());
+      sc.frame=&local;
+      return normal(sc);
+    };
+    if (c.fragment.passes.size()==steps) return size_fold(c);
     // The stock sizer checks pass count == shutter steps. Give it the
     // original declarations so all of its binding and size checks run.
     auto f=c.fragment;
@@ -132,7 +147,7 @@ Implementation composite(const Implementation& base, Request r, const std::strin
     const auto& extra=f.passes.back().uses;
     u.insert(u.end(),extra.begin(),extra.end());
     f.passes.pop_back();
-    auto s=normal({c.nodes,f,c.width,c.height,c.slot_bytes_limit,c.dispatch_limit,
+    auto s=size_fold({c.nodes,f,c.width,c.height,c.slot_bytes_limit,c.dispatch_limit,
                    c.learned,c.frame,c.dispatch_bound_ps,c.demands});
     if (s.error.empty()) measure(c,s,r,Op::Pick);
     return s;
@@ -210,11 +225,12 @@ Implementation terminal(Request r, const std::string& suffix, const scene::Frame
 
 void install(Registry& r, Request q, const scene::FrameDescription& desc, const Overlay& y) {
   const bool clear=desc.overlay.size()==1 && desc.overlay.front()->draws.empty();
-  require(q.valid() && q.width==width && q.height==height && (clear || desc.overlay.size()==steps));
+  const bool window=q.width==176 && q.height==296 && q.box==orbit_patch::Box{0,0,176,296};
+  require(q.valid() && (window || (q.width==width && q.height==height)) && (clear || desc.overlay.size()==steps));
   if (clear) require(y.records.empty() && y.ids.empty() &&
-                     q.box==orbit_patch::Box{1296,632,176,296});
+                     (window || q.box==orbit_patch::Box{1296,632,176,296}));
   const auto b=q.box;
-  const auto suffix=std::string(clear ? ".clear" : ".donor")+(q.linear ? ".audit." : ".lean.")+std::to_string(b.x)+"."+
+  const auto suffix=std::string(window ? ".window.1920x1080.1296.632" : "")+(clear ? ".clear" : ".donor")+(q.linear ? ".audit." : ".lean.")+std::to_string(b.x)+"."+
                     std::to_string(b.y)+"."+std::to_string(b.w)+"."+std::to_string(b.h);
   Registry base=r;
   regions::register_composite(base);

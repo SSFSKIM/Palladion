@@ -70,14 +70,15 @@ void compact_donor(rhi::Device& dev, frame::FrameRenderer& legacy, const Desc& s
 
 void evaluate(gpu::Device& d,gpu::trace::TraceDevice* trace,const Desc& edit,
               const ResourceFn& resources,TestStore& cache,ShapeCache& shapes,
-              const Overlay& y,Arm arm,std::optional<Patch> request,Result& out) {
+              const Overlay& y,Arm arm,std::optional<Patch> request,Result& out,bool windowed=false) {
+  ASSERT_TRUE(!windowed || arm==Arm::Strips);
   if (arm!=Arm::Full) {
     ASSERT_TRUE(request && arm==Arm::Strips);
     ASSERT_EQ(request->box,(orbit_patch::Box{patch.x,patch.y,patch.width,patch.height}));
   }
   LocalCapacityTable table;
   Cycle c{.enabled=true,.history=&table,.position=changed_frame,.compare_policy=true,
-          .candidate=true,.requested=true,.revision=arm,.lowered=true,.transfer=request};
+          .candidate=true,.requested=true,.revision=arm,.lowered=true,.transfer=request,.windowed=windowed};
   ASSERT_NO_FATAL_FAILURE(run_graph(d,trace,edit,resources,cache,shapes,y,out,
                                     Fold::Whole,Arithmetic::Pinned,false,false,c));
   ASSERT_FALSE(::testing::Test::HasFailure());
@@ -194,6 +195,12 @@ TEST(OrbitTransferLayout, RootsOnBothDeviceClasses) {
       Result clean;
       ASSERT_NO_FATAL_FAILURE(evaluate(t->device(),t.get(),clear,resources,cache,shapes,{},
                                        Arm::Strips,windows()[0],clean));
+#ifdef PLD_ORBIT_WINDOW
+      ASSERT_NO_FATAL_FAILURE(evaluate(t->device(),t.get(),clear,resources,cache,shapes,{},
+                                       Arm::Strips,windows()[0],clean,true));
+      ASSERT_NO_FATAL_FAILURE(evaluate(t->device(),t.get(),edit,resources,cache,shapes,{},
+                                       Arm::Strips,windows()[1],clean,true));
+#endif
       for (auto q : windows()) {
         Result out;
         const auto arm=q.box.x==patch.x ? Arm::Strips : Arm::Full;
@@ -220,6 +227,18 @@ void transfer(bool compare) {
     Overlay y;
     ASSERT_NO_FATAL_FAILURE(compact_donor(*dev,legacy,edit,resources,q,y,compare));
     ASSERT_NO_FATAL_FAILURE(evaluate(*d,nullptr,edit,resources,cache,shapes,y,arm,q,got));
+#ifdef PLD_ORBIT_WINDOW
+    // Same donor, same primitives, same opening. A wrong local ticket,
+    // missing MSAA origin or card-space change must not hide behind RGBA8.
+    if (compare && arm==Arm::Strips) {
+      Result local;
+      ASSERT_NO_FATAL_FAILURE(evaluate(*d,nullptr,edit,resources,cache,shapes,y,arm,q,local,true));
+      ASSERT_EQ(got.rgba8,local.rgba8);
+      ASSERT_EQ(got.linear,local.linear);
+      ASSERT_EQ(got.entity,local.entity);
+      ASSERT_EQ(got.accepted,local.accepted);
+    }
+#endif
     const auto ids=std::span<const std::uint8_t>(
       reinterpret_cast<const std::uint8_t*>(got.entity.data()),got.entity.size()*sizeof(U));
     std::cout << "orbit request " << q.box.x << "," << q.box.y << " "
@@ -245,6 +264,13 @@ void transfer(bool compare) {
       ASSERT_NO_FATAL_FAILURE(evaluate(*d,nullptr,clear,resources,cache,shapes,{},Arm::Strips,trials[i],got));
       ASSERT_TRUE(orbit_patch::matches(trials[i],image_of(oracle),image_of(got)));
       ASSERT_EQ(got.accepted,lean.accepted);
+#ifdef PLD_ORBIT_WINDOW
+      Result local;
+      ASSERT_NO_FATAL_FAILURE(evaluate(*d,nullptr,clear,resources,cache,shapes,{},Arm::Strips,trials[i],local,true));
+      ASSERT_TRUE(orbit_patch::matches(trials[i],image_of(oracle),image_of(local)));
+      ASSERT_EQ(local.accepted,lean.accepted);
+      ASSERT_GT(local.demand[2]+local.demand[3]+local.demand[4]+local.demand[5],0u);
+#endif
     }
     for (U i=1; i<trials.size(); ++i) {
       Result got;
@@ -267,7 +293,7 @@ void transfer(bool compare) {
   ASSERT_TRUE(tk::noErrors(*d));
 }
 // No legacy device or overlay capture on this independent arm.
-TEST(OrbitTransferNative, CertifiedOnly) {
+void certified(bool windowed) {
 #ifdef __APPLE__
   ASSERT_EQ(tk::executor(),"metal");
 #else
@@ -295,12 +321,16 @@ TEST(OrbitTransferNative, CertifiedOnly) {
   TestStore cache(*d);
   ShapeCache shapes;
   Result got;
-  ASSERT_NO_FATAL_FAILURE(evaluate(*d,nullptr,clear,resources,cache,shapes,{},Arm::Strips,q,got));
+  ASSERT_NO_FATAL_FAILURE(evaluate(*d,nullptr,clear,resources,cache,shapes,{},Arm::Strips,q,got,windowed));
   const auto ids=std::span<const std::uint8_t>(
       reinterpret_cast<const std::uint8_t*>(got.entity.data()),got.entity.size()*sizeof(U));
   ASSERT_TRUE(tk::noErrors(*d));
-  std::cout << "certified rgba=" << ir::blake3(got.rgba8).hex() << " opening=" << ir::blake3(ids).hex() << '\n';
+  std::cout << "certified window=" << windowed << " rgba=" << ir::blake3(got.rgba8).hex() << " opening=" << ir::blake3(ids).hex() << '\n';
 }
+TEST(OrbitTransferNative, CertifiedOnly) { certified(false); }
+#ifdef PLD_ORBIT_WINDOW
+TEST(OrbitTransferNative, WindowOnly) { certified(true); }
+#endif
 TEST(OrbitTransferNative, RegionOnly) { transfer(false); }
 TEST(OrbitTransferNative, CompareWithFull) { transfer(true); }
 }  // namespace

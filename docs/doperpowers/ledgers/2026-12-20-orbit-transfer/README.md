@@ -3,8 +3,8 @@
 **Take CertifiedOnly first for the labelled frame 51 if its screen
 support passes; keep RegionOnly for occupied screen regions.** This
 is a private opt-in diagnostic, not a change to a producer, a preset
-or an accepted output format. Source and analytical payload sizes
-only: no generator, compilation, CPU run or device result here.
+or an accepted output format. Source and analytical payload sizes,
+except where a CPU control is identified. No native device result.
 The [prior bundle](../2026-12-20-orbit-bundle.md) still uses a dense
 readback. This target does not create its archival files.
 
@@ -34,7 +34,8 @@ judgement reports per attempt still exist. The layout check enumerates
 all actual Readback slots, checks the two held root sizes and reports
 own-slot bytes and the unit's readback reservation separately. Log
 actual CPU-consumed bytes across retries as well as the accepted
-logical count. The renderer still generates dense Y10, resolves,
+logical count. Without the window option below the renderer still
+generates dense Y10, resolves,
 composite runs and the final device picture; none of those shrink
 with these two output buffers. Wider uses, filters or full-output
 consumers would need their own proof.
@@ -128,14 +129,26 @@ semantics of a skipped overlay renderer or any nonlocal consumer.
 
 ## Checks available on a separately authorized lane
 
-1. At **4e076ebfc** or here, [control.cpp](control.cpp) +
+1. Advisor :326 reports **1d36787f4** standalone passed on Linux,
+   C++20 -O2. This covers synthetic transfers only. At that pin or here, [control.cpp](control.cpp) +
    [rect.h](rect.h) need only a serial C++20 compiler. No SDK or file
    inputs. Check signed clipping, extreme lengths, one-pixel and
    ragged cases, chunk overhang, real row offsets and counts, channel,
    ID and linear corruption, carry, duplicate/truncated writes and
    overwritten producer storage. Intended command in this directory:
    `c++ -std=c++20 -O1 control.cpp -o "$TMPDIR/orbit-control" && "$TMPDIR/orbit-control"`.
-2. For graph checks place this directory beside the original private
+2. For just the no-command certificate include [screen.cmake](screen.cmake)
+   once after perf/tools/w3d at **e4960e866**. Only build
+   `pld-orbit-screen` and run `bin/pld-orbit-screen`. [screen.cpp](screen.cpp)
+   needs W-3d (including its real typesetter) and the CPU Tier 0 overlay
+   library, no renderer, shader generation or device. It uses the original
+   snapshot: the edit copies frame size and screen sections unchanged,
+   and Tier 0 reads only those and the paths. Check all 8 full directories
+   by tile intersection, panel positive, last-step-only translated panel
+   negative. Optional `--mirror` also resolves on one CPU worker, checking
+   all 416,768 pixel-poses for zero colour, sample alpha and entity and
+   requiring nonzero picks on the controls. This is not the GPU comparison.
+3. For graph checks place this directory beside the original private
    `2026-12-20-orbit-label.cpp` and `2026-12-20-orbit-bundle.{py,inc}`
    files. Include [transfer.cmake](transfer.cmake) once after
    `pld-view3d-pixels` in a private **e4960e866** comparison. Build
@@ -145,7 +158,7 @@ semantics of a skipped overlay renderer or any nonlocal consumer.
    `OrbitLabel.*:OrbitLabelFiles.*:OrbitTransferLayout.*` check actual
    preparation, donor round-trip, the late-panel refusal and graph
    instantiation on both trace classes. No trace pixels count as evidence.
-3. Native validation is queued, not booked. `OrbitTransferNative.CompareWithFull`
+4. Native validation is queued, not booked. `OrbitTransferNative.CompareWithFull`
    renders the independent dense fresh edit and compares absolute
    crops by walking the full oracle in raster order, including all
    linear bits in audit mode and exact opening IDs in both modes.
@@ -179,7 +192,49 @@ nonempty edge coverage. The standalone control also checks the two
 address formulae on synthetic, pose-distinct words. No timing,
 throughput claim or implicit switch for a failed gather.
 
-For an empty screen patch prefer skipping both paths, conditional
-on the all-pose proof. The next opportunity is full-frame resolve
-and composition behind those small roots; neither readback test
-removes them.
+## Compute only the requested window without changing the camera
+
+Separate `-DPLD_ORBIT_WINDOW=ON` option. Prefer this to shortening
+a resolve dispatch on a full-size recycled output: recycling relies on
+a whole initial write (`cpp/graph/include/palladion/graph/exec.h:411–422`).
+Use the **graph grid** for local products and **own texture extents**
+for the full-size attachments (`cpp/graph/src/instance.cpp:1000–1018,
+1777–1778`). Test only the guarded Strips edit. Do not lower a fresh
+176×296 camera, shrink the viewport, publish a partial image, or shift
+clip-space positions. Different implementation IDs name the parent and
+origin. The original full oracle and both clipped controls stay intact.
+
+* [window.inc](window.inc) keeps 1920×1080 preparation, hardware
+  viewport, four multisample attachments, absolute scissor, depth
+  plane, card sampling and MSAA tests. The graph now owns a complete
+  176×296 raster. Its pool sizer comes from the pinned view source
+  with the camera check against the parent, and the render estimates
+  still include all target pixels. All other per-pixel sizing, including
+  the largest tail's borrowed scratch limit, uses the local extent.
+* [window.py](window.py) generates private copies through the original
+  binder. Step size.xy, size.z and band.y retain their meanings.
+  Size.w, band.x and band.zw name local width, height and origin.
+  At buildWrite translate only the cell of the requested count and
+  head exchange. The stored depth still uses the absolute pixel centre.
+  Both resolve paths index local lists and local output; only the three
+  reads of opaque draw, colour and depth add the origin back. Tickets,
+  queue offset after max(2wh,20480) words, Y10 including sample records,
+  opening IDs, donor replay, fold and packing all use local coordinates.
+  No change to layer sorting or transfer arithmetic is intended.
+* [window_check.inc](window_check.inc) checks actual slot sizes, all
+  view cuts and fold extents. The trace layout test also requests the
+  step stream alone from each actual CPU callback and checks its bytes.
+  `CompareWithFull` adds both local suppliers, with and without linear
+  bits. Compare to the same Strips donor, including the six accepted pool
+  counts per pose, and to the independent full fresh crop. Require a
+  real tail. `WindowOnly` isolates the lean no-donor arm.
+
+Per full attempt this targets **416,768 instead of 16,588,800 pixel
+visits each** for shallow resolve and composition. The 64-byte fold
+slot is 3,334,144 instead of 132,710,400 B; the fixed two list planes
+are 416,768 instead of 16,588,800 B per view before queue storage.
+No discount for applied geometry, full attachment clears, full
+preparation or CPU certification. Fewer default nodes per attempt
+may mean **more retries**. Compare the recorded attempts, peak charge
+and consumed bytes, not just the successful dispatch shape. No window
+build, shader, trace, parity or timing result yet.
