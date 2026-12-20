@@ -68,7 +68,7 @@ TRUNK = {
         "ranked_dice": "e14c089c4a443369631448e845d631d3b698ecbc640566fe493e5602767e3f04",
         "line_pencil": "ee825d096c889c6079c1b6d646949f4e0375b357c2863b220f43790c760f01d5",
         "birthday": "73473b2e05cc62d5f801eb19229efdebf5b04d166a2b660d14e2e6dcdb854764",
-        "one_stroke": "a98f14050a0055c40ebc2c952dd69dfd185acb2d7f21f27c836289c5f0f0cbe7",
+        "one_stroke": "cbfff4c5ed3fd714bf24832bd888d2ca984da98348ee03679e97733994d6335b",
     },
 }
 
@@ -93,7 +93,7 @@ MODEL = {
         "ranked_dice": "ff5f5301046c6a3368aa65f706876758e5016f342ea3d74d2c412a9065088e69",
         "line_pencil": "46f23bcdc9bbbd9190fd8fe24242fbfc7d9dfab1644af3bca57d0b9f1824bc35",
         "birthday": "73473b2e05cc62d5f801eb19229efdebf5b04d166a2b660d14e2e6dcdb854764",
-        "one_stroke": "001016ace618329bec016a47f542991b8bdca92d93ebd134f87f6fa1c7c83085",
+        "one_stroke": "184af2b4786341d96878d26191ccbce9ccb93d65775a80c6141eeb60f19be280",
     },
 }
 

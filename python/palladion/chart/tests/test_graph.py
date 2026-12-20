@@ -121,3 +121,19 @@ def test_named_tree_layout_takes_its_root_from_the_author(release):
 
     g = Graph({"a": ["b"], "b": ["c"], "c": []}, layout="tree", layout_config={"root_vertex": "b"})
     assert g.vertices["b"].get_bottom()[1] > max(g.vertices[k].get_top()[1] for k in ("a", "c"))
+
+
+def test_wide_join_shafts_approach_the_tip_from_its_base(release):
+    from palladion.chart import Flowchart
+
+    join = Flowchart({**{k: ["sum"] for k in "abcde"}, "sum": []})
+    for edge, link in join.edges.items():
+        tip = join.tips[edge].get_vertices()[:, :2]
+        head = tip[0]
+        base = (tip[1] + tip[2]) / 2
+        axis = head - base
+        shaft = sample(link.points)
+        t = (shaft - base) @ axis / (axis @ axis)
+        behind_tip = (t >= 0) & (t < 1)
+        distance = np.linalg.norm(shaft - base - t[:, None]*axis, axis=1)
+        assert np.all(distance[behind_tip] <= (1 - t[behind_tip]) * .07 + 1e-6), edge

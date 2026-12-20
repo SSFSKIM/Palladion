@@ -17,6 +17,9 @@ from palladion.text import Text
 from .phase import PhasedChart, track
 
 
+_TIP = .17
+
+
 def _observations(stages, directed):
     if not all(isinstance(s, Mapping) for s in stages):
         raise TypeError("each graph observation is an adjacency mapping")
@@ -53,11 +56,25 @@ def _layered(labels, edges, direction):
         size = [max(1.1, label.width + .52), max(.68, label.height + .32)]
         size[across] = max(size[across], .26 * degree[k] + .16)
         sizes[k] = size
-    plan = layered_layout(list(labels), edges, sizes=sizes, direction=direction,
+    # Reserve straight terminal runs on both faces. A tight S-curve
+    # continuing under a tip could otherwise poke out through its side.
+    # Take that room out of the inter-layer gap, not the diagram's scale.
+    reserved = {k: size.copy() for k, size in sizes.items()}
+    for box in reserved.values():
+        box[along] += 2 * _TIP
+    plan = layered_layout(list(labels), edges, sizes=reserved, direction=direction, layer_gap=1 - 2 * _TIP,
                           node_gap=.7, edge_gap=.38, port_spacing=.38)
+    routes = []
+    for (a, b), path in zip(edges, plan.routes, strict=True):
+        if a != b:  # self-loops attach to a side, not to a reserved face
+            offset = np.zeros(3)
+            offset[along] = _TIP * np.sign(path[-1, along] - path[0, along])
+            path = np.vstack((np.linspace(path[0] - offset, path[0], 4), path,
+                              np.linspace(path[-1], path[-1] + offset, 4)))
+        routes.append(path)
     shapes = {k: RoundedRectangle(width=w, height=h, corner_radius=.09, **_style())
               for k, (w, h) in sizes.items()}
-    return plan.positions, shapes, plan.routes
+    return plan.positions, shapes, routes
 
 
 def _style():
@@ -147,12 +164,10 @@ class Graph(PhasedChart):
             link = self.edges[edge] = VMobject(color=color, stroke_width=3, key=self.child_key(f"link.{name}"))
             link.add_cubic_bezier_curves(path)
             if self.directed:
-                # Band boundaries can leave a terminal stub a rounding
-                # error long. Find the first resolved direction.
-                tangent = next(path[-1] - p for p in path[-2::-1] if np.linalg.norm(path[-1] - p) > 1e-9)
+                tangent = path[-1] - path[-2]
                 d = tangent / np.linalg.norm(tangent)
                 y = .07 * np.array([-d[1], d[0], 0.])
-                base = path[-1] - .17 * d
+                base = path[-1] - _TIP * d
                 tip = self.tips[edge] = Polygon(path[-1], base + y, base - y, stroke_width=0,
                                                 color=color, fill_opacity=1., key=self.child_key(f"tip.{name}"))
                 show(edge, changes, link, tip)
