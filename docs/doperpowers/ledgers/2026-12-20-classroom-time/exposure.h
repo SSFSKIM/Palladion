@@ -1,5 +1,6 @@
 #pragma once
 namespace room::temporal {
+namespace mm=room::moments;
 struct Arm {
     mm::Batch batch;
     pool::Prices price;
