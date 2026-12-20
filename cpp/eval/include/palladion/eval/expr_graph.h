@@ -44,10 +44,14 @@ struct Graph {
 /// package_graph's.
 Graph from_schema(const schema::ExprGraph* graph);
 
+struct PathPointsMemo;  // validate.h
+
 /// A package's resources as its expressions read them: resource i's bytes, i below `count`.
+/// `points`, where given: what a redraw slot's points scan already found of them (validate.h).
 struct PackageResources {
   std::function<std::span<const std::uint8_t>(std::uint32_t)> bytes;
   std::uint32_t count = 0;
+  const PathPointsMemo* points = nullptr;
 };
 /// The graph of a package's Composition.expr, every Sampled node's table bound from the
 /// package's resources where they are a valid sampled function (resources.h; a node
