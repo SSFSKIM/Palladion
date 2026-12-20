@@ -7,11 +7,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <cstdlib>
 #include <span>
 
 #include "palladion/ir/container.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/path_bounds.h"
 #include "program.h"
 #include "writer.h"
 
@@ -30,6 +32,37 @@ std::size_t scene_bytes(const eval::EvaluatedScene& s) {
 }
 
 }  // namespace
+
+PathBounds::PathBounds(const OpenedScene& scene) {
+  const auto& ev = scene.evaluator();
+  const auto& e = eval::impl_of(ev);
+  if (e.container->verified != ir::Verify::Full || !e.container->built()) return;
+  const auto whole = [](const eval::NodePrep& p) {
+    return p.kind == schema::NodeKind::Path2D && p.geometry.kind == eval::NodeGeometry::Kind::PathResource &&
+           p.path_data && !p.local_bounds.empty();
+  };
+  entries_.reserve(std::count_if(e.nodes.begin(), e.nodes.end(), whole));
+  for (const auto& p : e.nodes) {
+    if (!whole(p)) continue;
+    const auto& key = p.geometry.resource;
+    const auto bytes = ev.resource(key);
+    if (!bytes || flatbuffers::GetRoot<schema::PathData>(bytes->data()) != p.path_data) continue;
+    // Preparer::source verified this exact buffer and took extrema over
+    // every control. Narrow before transforming, as overlay_lists does.
+    const auto& b = p.local_bounds;
+    constexpr double limit = std::numeric_limits<float>::max();
+    if (!(b.min[0] >= -limit && b.max[0] <= limit && b.min[1] >= -limit &&
+          b.min[1] <= b.max[1] && b.max[1] <= limit)) continue;
+    entries_.push_back({key, {{float(b.min[0]), float(b.min[1])}, {float(b.max[0]), float(b.max[1])}}});
+  }
+  std::ranges::sort(entries_, {}, &Entry::key);
+  entries_.erase(std::ranges::unique(entries_, {}, &Entry::key).begin(), entries_.end());
+}
+
+const PathBounds::Box* PathBounds::find(const ir::Hash& key) const {
+  const auto it = std::ranges::lower_bound(entries_, key, {}, &Entry::key);
+  return it != entries_.end() && it->key == key ? &it->box : nullptr;
+}
 
 OpenedScene::OpenedScene() : impl_(std::make_unique<Impl>()) {}
 OpenedScene::~OpenedScene() = default;

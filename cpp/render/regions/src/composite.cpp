@@ -9,6 +9,7 @@
 #include "ocio_views.h"
 #include "palladion/curve/flatten.h"
 #include "palladion/scene/leaf4.h"
+#include "palladion/scene/path_bounds.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/regions/counters.h"
@@ -52,7 +53,7 @@ Columns columns(const curve::Bounds& b, U count) {
 }
 
 bool tier0_support(const scene::FrameDescription& d, const schema::PresetSettingsT& settings,
-                   OverlaySource source, Region& changed) {
+                   OverlaySource source, const scene::PathBounds* paths, Region& changed) {
   static_assert(kGroup % 4 == 0);
   const U width = settings.output_width, height = settings.output_height;
   if (source != OverlaySource::Tier0 && source != OverlaySource::Tier0Standard64) return false;
@@ -66,22 +67,31 @@ bool tier0_support(const scene::FrameDescription& d, const schema::PresetSetting
                       settings.tier0_mode == schema::Tier0Mode::Hybrid64;
   std::vector<Columns> rows(groups(height));
   auto mark = [&](const scene::Draw2& draw) {
-    const auto& path = draw.geometry.path;
-    if (draw.place != scene::Place::Direct || draw.stroke || !path ||
-        draw.geometry.kind != scene::GeometryRef::Kind::Generated) return false;
-    // Match flatten's transformed input bounds, including every quadratic
-    // and cubic control, not just the curve endpoints. bucket_all clamps
-    // segment membership to these rows, including the maximum and padding.
+    if (draw.place != scene::Place::Direct || draw.stroke) return false;
     const auto& m = draw.transform;
     const auto map = pixels * curve::Affine{m[0], m[1], m[2], m[3], m[4], m[5]};
     curve::Bounds box;
-    for (auto [x, y] : path->points) {
+    const auto include = [&](float x, float y) {
       const auto q = map.apply({x, y});
       if (!std::isfinite(q.x) || !std::isfinite(q.y)) return false;
-      box.x0 = std::min(box.x0, q.x);
-      box.x1 = std::max(box.x1, q.x);
-      box.y0 = std::min(box.y0, q.y);
-      box.y1 = std::max(box.y1, q.y);
+      box.add(q.x, q.y);
+      return true;
+    };
+    // bucket_all uses transformed control extrema, not just endpoints.
+    const auto& g = draw.geometry;
+    if (g.kind == scene::GeometryRef::Kind::Generated && g.path) {
+      for (auto [x, y] : g.path->points) if (!include(x, y)) return false;
+    } else if (g.kind == scene::GeometryRef::Kind::Resource && !g.path && paths) {
+      const auto* b = paths->find(g.hash);
+      if (!b) return false;
+      // Each placed component is monotone in each input separately
+      // (sign set by the coefficient), also with float rounding. A
+      // diagonal alone misses extrema under a reflection or a shear.
+      for (float x : {b->lo[0], b->hi[0]})
+        for (float y : {b->lo[1], b->hi[1]})
+          if (!include(x, y)) return false;
+    } else {
+      return false;
     }
     const U padded = (height + 3) / 4 * 4;
     if (!box.empty() && box.y1 >= 0 && box.y0 < float(padded)) {
@@ -335,7 +345,8 @@ void record(RecordContext& c) {
 }  // namespace
 
 CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s,
-                               const Footprint& bounds, bool restrict, OverlaySource source)
+                               const Footprint& bounds, bool restrict, OverlaySource source,
+                               const scene::PathBounds* paths)
     : width_(s.output_width), height_(s.output_height), steps_(s.shutter_steps), view_(0) {
   if (!width_ || !height_ || !steps_ || s.samples_3d != 4 || Address(width_) * height_ > UINT32_MAX)
     throw std::invalid_argument("motion composite requires a nonempty 4x raster and exposure");
@@ -358,7 +369,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   single_run_ = restrict && steps_ > 1 && d.overlay.size() <= 1;
   if (!restrict || steps_ < 3) return;
   Region ink;
-  if (!single_run_ && !tier0_support(d, s, source, ink)) return;
+  if (!single_run_ && !tier0_support(d, s, source, paths, ink)) return;
 
   // Outside the union both inputs hold, so the last pass can reproduce
   // all contributions locally. Inside, a varying overlay still needs the

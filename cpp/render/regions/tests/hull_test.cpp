@@ -108,7 +108,8 @@ using pq::MathPackage;
 TEST_F(MathPackage, FirstExposure) {
   ASSERT_NO_FATAL_FAILURE(describe(0));
   const auto s = preset(width, height, steps);
-  const FrameContext plan(description, s, {}, {}, {}, true, standard);
+  ASSERT_FALSE(FrameContext(description, s, {}, {}, {}, true, standard).local());
+  const FrameContext plan(description, s, {}, {}, {}, true, standard, bounds.get());
   tier0::OverlayLists fresh;
   ASSERT_NO_FATAL_FAILURE(oracle(0, fresh));
   U changing = 0;
@@ -124,6 +125,46 @@ TEST_F(MathPackage, FirstExposure) {
   ASSERT_TRUE(plan.local()) << "resource exposure fell back to dense state";
   ASSERT_GE(plan.active(), changing);
   ASSERT_LT(plan.run_bytes() + plan.tiles().size_bytes(), CompositeFrame(*description, s).run_bytes());
+}
+
+TEST_F(MathPackage, TransientShearedResourceAndMissingKey) {
+  ASSERT_NO_FATAL_FAILURE(describe(0));
+  auto ink = *description->overlay.back()->draws.front();
+  ink.opacity = 1;
+  const auto* local = bounds->find(ink.geometry.hash);
+  ASSERT_TRUE(local);
+  // Opposite-signed coefficients: using just (lo,lo) and (hi,hi)
+  // would compress a visible circle to a few columns around its centre.
+  const float cx = (local->lo[0] + local->hi[0]) * .5f;
+  const float cy = (local->lo[1] + local->hi[1]) * .5f;
+  ink.transform = {1000, -900, -1000, -950, 1000*(cy-cx), 900*cx + 950*cy};
+  const auto s = preset(512, 384, 3);
+  auto flash = [&](const scene::Draw2& d) {
+    scene::DescriptionBuilder b;
+    scene::View view;
+    view.frame_size = {512,384};
+    view.steps.push_back({{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}});
+    b.view(view);
+    b.overlay_step({});
+    b.overlay_step({d});
+    b.overlay_step({});
+    return FrameContext(b.finish(), s, {}, {}, {}, true, standard, bounds.get());
+  };
+  const auto plan = flash(ink);
+  ASSERT_TRUE(plan.local());
+  const auto bytes = scene::to_snapshot(*plan.description);
+  tier0::OverlayLists lists;
+  tier0::overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data()), 512, 384,
+                       paths(opened), tier0::kFlattenTolerance, lists);
+  ASSERT_EQ(lists.steps.size(), 3u);
+  U changing = 0;
+  ASSERT_NO_FATAL_FAILURE(check_pixels(plan, lists, changing, 192*512 + 256 + 67));
+  EXPECT_GT(changing, 0u);
+  auto wrong = ink;
+  wrong.geometry.hash.bytes.back() ^= 1;
+  EXPECT_FALSE(flash(wrong).local());  // same prefix, entity and placement
+  ink.stroke.emplace().width = 1;
+  EXPECT_FALSE(flash(ink).local());
 }
 
 // The M4 verdict block (batch.sh) samples the first ten seconds of
@@ -147,10 +188,10 @@ TEST_F(MathPackage, SequentialWindow) {
     }
     different_lengths += length_changed;
     const CompositeFrame dense(*description, s);
-    const FrameContext unknown(description, s, lookup, {}, {}, true);
+    const FrameContext unknown(description, s, lookup, {}, {}, true, OverlaySource::Unknown, bounds.get());
     ASSERT_FALSE(unknown.local());
-    const FrameContext rows(description, s, lookup, {}, {}, true, OverlaySource::Tier0);
-    const FrameContext xy(description, s, lookup, {}, {}, true, standard);
+    const FrameContext rows(description, s, lookup, {}, {}, true, OverlaySource::Tier0, bounds.get());
+    const FrameContext xy(description, s, lookup, {}, {}, true, standard, bounds.get());
     ASSERT_EQ(reads, 0u) << "planning must not fetch path bytes on a potential product hit";
     ASSERT_TRUE(rows.local() && xy.local());
     // Six glyph baselines cover at most 19 bands, starting beyond the

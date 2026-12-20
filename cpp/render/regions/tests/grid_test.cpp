@@ -467,7 +467,7 @@ TEST_F(MathPackage, FirstFifteenPages) {
   for (U frame = 0; frame < 15; ++frame) {
     SCOPED_TRACE(frame);
     ASSERT_NO_FATAL_FAILURE(describe(frame));
-    const FrameContext plan(description, s, {}, {}, {}, true, source);
+    const FrameContext plan(description, s, {}, {}, {}, true, source, bounds.get());
     ASSERT_TRUE(plan.local()) << "requires package-bound resource support first";
     OverlayLists candidate, fresh;
     const auto bytes = scene::to_snapshot(*description);

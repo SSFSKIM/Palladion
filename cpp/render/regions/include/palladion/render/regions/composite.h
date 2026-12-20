@@ -3,6 +3,7 @@
 #pragma once
 #include "palladion/render/regions/regions.h"
 
+namespace palladion::scene { class PathBounds; }
 namespace palladion::graph { class Registry; }
 
 namespace palladion::render::regions {
@@ -25,9 +26,11 @@ class CompositeFrame {
   // Default: the general full-extent oracle. With restrict, specialize held
   // overlays even if the view changes everywhere. Bounds are optional and
   // only valid for local primary visibility. Opening IDs remain full.
+  // Optional whole-path bounds are borrowed only during construction.
+  // The producer must resolve the description's resource hashes unchanged.
   CompositeFrame(const scene::FrameDescription&, const schema::PresetSettingsT&,
                  const Footprint& bounds = {}, bool restrict = false,
-                 OverlaySource source = OverlaySource::Unknown);
+                 OverlaySource source = OverlaySource::Unknown, const scene::PathBounds* paths = nullptr);
   U width() const { return width_; }
   U height() const { return height_; }
   U steps() const { return steps_; }

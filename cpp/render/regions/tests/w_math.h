@@ -15,12 +15,14 @@
 #include "palladion/render/tier0/strips.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/path_bounds.h"
 
 namespace palladion::pq {
 
 struct MathPackage : testing::Test {
   std::shared_ptr<const scene::OpenedScene> opened, independent;
   std::unique_ptr<scene::Worker> worker;
+  std::unique_ptr<scene::PathBounds> bounds;
   std::shared_ptr<const scene::FrameDescription> description;
   static constexpr std::uint32_t width = 1920, height = 1080, steps = 8;
 
@@ -36,6 +38,9 @@ struct MathPackage : testing::Test {
     const auto& clock = opened->evaluator().grid();
     ASSERT_EQ(clock.num(), 60 * clock.den());
     std::cout << "w_math package=" << opened->package_hash().hex() << '\n';
+    bounds = std::make_unique<scene::PathBounds>(*opened);
+    std::cout << "index entries=" << bounds->size() << " retained=" << bounds->storage_bytes() << '\n';
+    ASSERT_EQ(bounds->size(), 2337u);
     worker = std::make_unique<scene::Worker>(opened);
   }
 
