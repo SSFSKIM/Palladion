@@ -174,3 +174,28 @@ Receiver: 16,597,668 B resident, 2,790,272 B of colour and owner
 writes excluding labels. Two cold starts cost 2,913,308 and
 2,925,828 B respectively. This tests ordered in-process transfer,
 not device traffic, dropped messages or encoder submission.
+
+## Broad motion: share discovery and defer stroke outlines
+
+[Wide control](2026-12-20-flight-wide.counts) at 2b1127a18. Compare
+the same adjacent pose pairs by walking each wide header backwards,
+discarding settled cells as their values become known. Index only
+the needed representatives. On flight 200 proof and receiver reads
+including index I/O fall from 137,522,104 to **99,935,984 B** at
+unchanged sites, applications and payload. On 274: 104,576,064 →
+65,569,616 B. Initializing fragments only on the first partial
+mask cut counted reset stores on 200 from 533,055,680 to 121,038,480
+bytes, not the reserved Pixel array. The verifier still checks
+packed values and overflow parity for executed results.
+
+[Projection](2026-12-20-flight-gate.counts) at c4a3f6ee5. Same
+environment, Authored.GatedFlight and GateReach.*. The eager
+61538e9d7 arm expanded 9,472/9,472 strokes. Bounding eligible round
+strokes by the transformed controls and their outward reach saved
+4,352 expansions on each exposure. Defer the rest until the first
+possible row, then flatten the actual outline. On 200, 375,656
+stroke points vs 682,656; 369,271 commands and 9,185,856 payload
+words checked against stock. Gate plus rolling buffers 12,304,996 B
+vs 11,420,168 B expanded bridge **plus** 10,083,200 B rolling.
+Both still owe the Worker, snapshot, receiver and internal scratch.
+Miter and unsupported cases stay on the ordinary path.
