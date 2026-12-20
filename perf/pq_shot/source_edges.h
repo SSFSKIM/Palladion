@@ -230,6 +230,15 @@ class Pixel {
   Shape shape=Shape::Unknown;
   const char* failure=nullptr;
 
+  // Resident capacities at observation, not transient allocator peaks.
+  size_t dynamicBytes() const {
+    size_t n=edges.capacity()*sizeof(Edge)+supports.capacity()*sizeof(Support)
+            +layers.capacity()*sizeof(Layer);
+    for (const auto& s:supports) n+=s.spans.capacity()*sizeof(Leg)+s.knots.capacity()*sizeof(V);
+    for (const auto& l:layers) n+=l.row.capacity()*sizeof(Leg);
+    return n;
+  }
+
   void add(std::span<const Seg> row,float alpha,Rule rule,int x=0,int y=0) {
     if (failure || !base || !alpha) return;
     if (!(alpha>0 && alpha<=1)) { failure="paint"; return; }
