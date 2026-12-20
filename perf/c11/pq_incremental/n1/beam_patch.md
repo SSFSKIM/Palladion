@@ -103,8 +103,36 @@ No prior packet, list of patches, decoded neighbour or underlying view
 sample survives in the store. The paired driver can use the nonempty
 bytes of each mask to replay whole changed exposures (`8 * affected_frames`
 poses), without misinterpreting individual source changes as independent
-shading work. The first receipt gives 1,413 such exposures, or 11,304
-poses instead of 12,080. This arithmetic is not a speed measurement.
+shading work.
+
+### What survived the second edit
+
+The stratified run (source `4c23cfa60`, receipt
+`43fa21563:docs/doperpowers/ledgers/2026-12-20-classroom-joint/compact.counts`)
+compared both links with fresh after C was sealed. Both links matched
+all 259,200 records, adjacent masks and 32,400 paired output endpoints.
+There were 7,265 records changed twice, 3,202 of which returned to A.
+
+| Source receiver | A | A → B | B → C |
+|---|---:|---:|---:|
+| Incoming bytes | 416,281 | 48,730 | 51,431 |
+| Prior bodies decoded | 0 | 1,108 | 1,036 |
+| Bodies replaced | 0 | 755 | 636 |
+| Poses shaded or rejected as opaque | 259,200 | 11,304 | 9,160 |
+| Live tails | 8,111 | 8,068 | 8,105 |
+| Tail bytes | 377,905 | 374,196 | 377,112 |
+| Resident source bytes | 637,321 | 633,612 | 636,528 |
+
+At A the indexer and initial renderer each decoded 16,200 sites.
+The returned deltas at B and C occupied 1,737,224 and 1,640,592 bytes
+respectively, more than the persistent source. Do not interpret the
+resident figures as peak memory or a time ratio.
+
+When B was not needed as an output, retaining the **last supplied
+block per address and exposure** cost 52,090 bytes instead of 100,161
+and reconstructed C. Using the last packet alone left 268 records
+stale, including 20 wrong opening labels. The last packet overwrote
+2,052 earlier blocks but did not supply the other 132.
 
 ### Reading the resident bill
 
@@ -115,8 +143,8 @@ poses instead of 12,080. This arithmetic is not a speed measurement.
 * For an independent size check after both seals, subtract 16 bytes of
   outer header, 4 bytes of count, address bytes and one mode per site
   from the corresponding fresh file. The result should be `tail_B`.
-  For the first pair that predicts 377,905 bytes at A and 374,196 at B
-  before the cost of the directory and object.
+  All three sizes above agree. The directory and object added 259,200
+  and 216 bytes respectively at every stage.
 * `indexed_B`, `donor_B`, `written_B` and `lookup_B` count compressed
   site bodies including modes, not memory traffic. Lookups are explicit
   caller requests since the last load or apply. Prior lookup scratch
