@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -44,6 +45,7 @@ TOOL_TIMEOUT_S = 120
 _SLOT = "%s"
 _DEFAULT_DIRS = ("/Library/TeX/texbin",) if sys.platform == "darwin" else ()
 _JOB = "equation"
+_LOST_CHAR = re.compile(r"^Missing character: There is no .*$", re.MULTILINE)
 
 
 class TexUnavailable(RuntimeError):
@@ -117,7 +119,9 @@ def lookup(lock_dir: str | os.PathLike[str], store, request: dict) -> bytes | No
 
 def find_tools(texbin: str | os.PathLike[str] | None = None) -> dict[str, Path]:
     """``{"latex": path, "dvisvgm": path}``: from ``texbin`` if given (and only there), else
-    ``PATH``, else the platform's default directory; ``TexUnavailable`` naming what is missing."""
+    ``PATH``, else the platform's default directory; ``TexUnavailable`` naming what is missing.
+    Paths are absolute (a relative ``texbin`` or ``PATH`` entry is made so against the current
+    directory) with symlinks kept: the tool's name is part of how it runs."""
     found, missing = {}, []
     for name in ("latex", "dvisvgm"):
         if texbin is not None:
@@ -126,7 +130,9 @@ def find_tools(texbin: str | os.PathLike[str] | None = None) -> dict[str, Path]:
             hit = shutil.which(name) or next(
                 (h for d in _DEFAULT_DIRS if (h := shutil.which(name, path=d))), None)
         if hit:
-            found[name] = Path(hit)
+            # absolute before any scratch chdir; abspath, not resolve: latex is a symlink to pdftex
+            # and TeX picks its format from the name it is started as
+            found[name] = Path(os.path.abspath(hit))
         else:
             missing.append(name)
     if missing:
@@ -185,6 +191,16 @@ def _log_excerpt(path: Path, limit: int = 12) -> str:
     return "\n".join(lines[at:at + limit] if at is not None else lines[-limit:])
 
 
+def _lost_characters(log: Path) -> list[str]:
+    """The ``Missing character: There is no ...`` lines of a latex log; ``TexFailure`` if it cannot be read
+    (a log that cannot be checked is not evidence of a complete page)."""
+    try:
+        text = log.read_text("utf-8", "replace")
+    except OSError as e:
+        raise TexFailure(f"latex left no readable log to check for missing characters: {e}") from e
+    return [m.group().strip() for m in _LOST_CHAR.finditer(text)]
+
+
 def _compile_one(request: dict, tools: dict[str, Path], env: dict[str, str]) -> bytes:
     """One request's own document through latex and dvisvgm in a private scratch directory."""
     scratch = Path(tempfile.mkdtemp(prefix="palladion-tex-"))  # mode 0700
@@ -195,6 +211,9 @@ def _compile_one(request: dict, tools: dict[str, Path], env: dict[str, str]) -> 
         if done.returncode != 0 or not dvi.is_file():
             excerpt = _log_excerpt(scratch / f"{_JOB}.log") or done.stdout.decode("utf-8", "replace")[-800:]
             raise TexFailure(f"latex failed (exit {done.returncode}):\n{excerpt}")
+        lost = _lost_characters(scratch / f"{_JOB}.log")
+        if lost:  # latex exits 0 and writes a DVI with the glyph left out: a wrong equation, not a failure to retry
+            raise TexFailure("latex dropped characters its font lacks (partial output):\n" + "\n".join(lost[:6]))
         pages = _dvi_pages(dvi.read_bytes())
         if pages != 1:
             raise TexFailure(f"latex made {pages} pages, not one: which is the equation is ambiguous")
