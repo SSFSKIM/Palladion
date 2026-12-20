@@ -72,14 +72,37 @@ the unfiltered 3,757-page path. For frequent seeks, a conservative
 variation could use only opaque witnesses present in both poses,
 then require those witnesses to remain opaque. Not tested here.
 
-**For materialization, keep every surviving page unless an exact
-change list also saves downstream work.** D/Q is now 46,847/53,123
-(88.19%). With one opening read common, a write and read per candidate
-cost 54,397,952 logical bytes total. Reading opening to compare every
-candidate before writing and reading differences costs 75,170,304.
-The separate 3+4 batch model gives a 15,542,272 B bound for state
-and opening reloads. These figures exclude compute, selection and
-memory hierarchy. They don't measure frame time or device speed.
+## When materializing, prefer changed lanes
+
+**88.19% of surviving candidate pages change, yet the average is
+only 6.62 changed pixels per 32-pixel candidate.** Keep all surviving
+pages only if the storage unit must be a whole page. Otherwise write
+a 32-bit lane mask and the differing 16-byte records in lane order.
+
+The independent split control (`f1d0e0711:perf/pq_shot/split.h`,
+`98805ab576770d36a5ba2a76364d2fb754e32c63:docs/doperpowers/ledgers/2026-12-20-split.counts`)
+measured exact opening-relative lane overrides on the **original**
+roles. Its five paired visits match the frame order and D above.
+The raw counts 72,881 + 72,776 + 72,966 + 60,234 + 72,881 give
+L = 351,738 changed lane-steps. Pruning preserved every difference,
+so L transfers to the smaller Q = 53,123. The original mask counts
+and opening traffic do not. This is a combined cost model, not a
+measured lane-override run on pruned roles.
+
+Above one common opening read, in logical bytes across those visits:
+
+| Materialized unit | Charge | Bytes |
+|---|---:|---:|
+| Every candidate page | 2 × 512Q | 54,397,952 |
+| Only changed pages | 512Q + 2 × 512D | 75,170,304 |
+| Changed lanes | 512Q + 2 × (4Q + 16L) | 38,879,576 |
+
+Even charging a separate opening read per candidate to compare,
+lane overrides beat whole candidates when L/Q < 15.75 and save
+15,518,376 B (28.53%) here. The separate 3+4 batch model gives a
+15,542,272 B bound for state and opening reloads. These figures
+exclude compute, selection, allocation and memory hierarchy.
+They don't measure frame time or device speed.
 
 ## Why saturation is plausible
 
