@@ -1208,11 +1208,11 @@ public:
     uint64_t deficitNeed_ = 0;
     // Form S (gpu.h, "Stalls"): the frame's wait record. Written only by the six frame wait transitions (WaitBook's:
     // beginCall, refused, told, woke, growth, ended), which also keep the registered growths and the count of waiting
-    // frames; the stall reads it only through DeviceImpl::stallFact. A frame waits by the one definition while a growth of its own is registered (until
-    // served, refused or released), or from a refusal of one of its own requests on a room obstacle (the device, its
-    // chain's credit, the pool's bound, a growth, a frame-local deficit; not the gate, a maker in flight) until a
-    // runnable wake for room, its next call into the layer, or its end. Neither a call at a stall's edge nor the
-    // AHolderEnds answer ends it (`told`: one of them came).
+    // frames; the stall reads it only through DeviceImpl::stallFact. A frame waits by the one definition while a growth
+    // of its own is registered (until served, refused or released), or from a refusal of one of its own requests on a
+    // room obstacle (the device, its chain's credit, the pool's bound, a growth, a frame-local deficit; not the gate, a
+    // maker in flight) until a runnable wake for room, its next call into the layer, or its end. Neither a call at a
+    // stall's edge nor the AHolderEnds answer ends it (`told`: one of them came).
     struct Wait {
         enum class Kind : uint8_t { None, Placement, Deficit } kind = Kind::None;  // the refusal it waits on
         bool growthRegistered = false;  // a growth of its own registered (WaitBook::growths)
@@ -1225,9 +1225,14 @@ public:
     };
     // The record is private to WaitRecord, whose one friend is WaitBook (the six transitions); every other site, the
     // frame's own members included, reads it through the const accessor wait(), so a write anywhere else does not
-    // compile.
+    // compile, a whole replacement (a copy or a move into it) included.
     class WaitRecord {
     public:
+        WaitRecord() = default;
+        WaitRecord(const WaitRecord&) = delete;
+        WaitRecord(WaitRecord&&) = delete;
+        WaitRecord& operator=(const WaitRecord&) = delete;
+        WaitRecord& operator=(WaitRecord&&) = delete;
         const Wait& get() const { return w_; }
 
     private:
@@ -1561,6 +1566,12 @@ thread_local Serial tlSubmitting = 0;  // the submission this thread is handing 
 //  - ended: its end (release, or its last handle dropped): it waits no more.
 class WaitBook {
 public:
+    // One per device, never replaced whole: a copy or a move would write the growths and the count past the transitions.
+    WaitBook() = default;
+    WaitBook(const WaitBook&) = delete;
+    WaitBook(WaitBook&&) = delete;
+    WaitBook& operator=(const WaitBook&) = delete;
+    WaitBook& operator=(WaitBook&&) = delete;
     bool beginCall(FrameImpl& f);
     bool refused(FrameImpl& f, const RoomSample& rec, uint64_t need, bool deficit, bool yield);
     void told(FrameImpl& f);
