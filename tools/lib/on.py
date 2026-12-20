@@ -79,10 +79,11 @@ def ssh_status(rc: int) -> int:
     return SSH_LOST if rc < 0 else rc
 
 
-# The far side's rsync, its soft open-file limit raised for that command: a macOS ssh session starts at 256, too
-# few for openrsync's receiver, which holds a file open per basis file a large --link-dest delta copies. Quote-free
-# (openrsync splits it into words and drops quotes) and silent (the far side's stdout is rsync's protocol).
-RSYNC_PATH = "{ ulimit -Sn 32768 || ulimit -Sn $(ulimit -Hn); } >/dev/null 2>&1; rsync"
+# The far side's rsync, its soft open-file limit raised (never lowered) for that command: a macOS ssh session starts
+# at 256, too few for openrsync's receiver, which holds a file open per basis file a large --link-dest delta copies.
+# Quote-free (openrsync splits it into words and drops quotes), silent (the far side's stdout is rsync's protocol),
+# and rsync runs whatever the raise did, under a shell's errexit too.
+RSYNC_PATH = "{ [ $(ulimit -Sn) -ge 32768 ] || ulimit -Sn 32768 || ulimit -Sn $(ulimit -Hn) || :; } >/dev/null 2>&1; rsync"
 
 
 def rsync_shell(ssh: list[str] = SSH) -> str:
