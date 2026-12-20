@@ -375,7 +375,8 @@ TEST(Authored, Correlated) {
   ThreadPool pool(1);
   Projector projection(input.resources(),pool,Producer::Repair::OnDemand);
   Backdrop view;
-  for (auto [position,x]:{std::pair{274,1320},{275,1420},{295,1320},{200,1050}}) {
+  for (auto [position,x]:{std::pair{274,1320},std::pair{275,1420},
+                         std::pair{295,1320},std::pair{200,1050}}) {
     SCOPED_TRACE(position);
     const bool flight=position==200;
     Gate gate;
