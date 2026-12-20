@@ -25,6 +25,7 @@ add_executable(pq-illustration-test EXCLUDE_FROM_ALL
   "${CMAKE_CURRENT_LIST_DIR}/film_geometry_test.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/film_driver.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/source_edges_test.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/beam_source_test.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/illustration_test.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/illustration_band.cpp")
 pq_motion_producer(pq-illustration-test)
