@@ -110,7 +110,8 @@ package key against `PLD_MOTION_HASH`. The target fixes the full
 enters its producer. The sample positions are eight shutter instants
 **within** a frame. The closing hold uses the ordinary collapsed path.
 
-* `Authored.*` discovers changes in expanded lists. A changed stroke
+* `Authored.ResidentRows` and `Authored.RankUnion` discover changes
+  in expanded lists. A changed stroke
   often has an **identity transform** and different device points.
   Compare the paths too. Shared path identity saves comparisons only
   within an immutable, currently pinned input.
@@ -136,3 +137,79 @@ projection side. Include it in live storage in addition to the producer,
 and charge the selected bridge, label/tag stores, wire and comparison
 bytes on their own terms. Logical inputs do not measure cache traffic;
 an ordinary fallback after discovery still pays for that discovery.
+
+## When no stationary list survives
+
+The [band producer](motion_band.cpp) is a fresh exposure, not a cache
+of the previous shot. On the private integrated tree `dab129013`,
+build `pq-illustration-test` after configuring (the sweep, bucket and
+bridge fragments are generated). Use the same illustration package
+as above, with the filter
+`Authored.Flight:Authored.GatedFlight:GateReach.*`. Flight starts with
+already expanded inputs. GatedFlight includes the upstream alternative.
+
+* First reject different **pre-occlusion** Hybrid classes. Within one
+  aligned 4×4 cell, compare the visible command suffix back through a
+  full opaque fill, or to exhaustion. The proof includes owner ordinal,
+  paint, op and **all** aligned mask bits or opacity and point records.
+  Equal spans need not start at the same column. Skipping payload
+  comparison broke the packed result at (67,0), step 1 in `2c68fa104`.
+  This proof preserves output, not diagnostics from hidden prefixes.
+* ExactWords looks for earlier representatives, even after a change.
+  On flight 200 there were 51 such returns but 726,652 adjacent matches.
+  Adjacent lets the receiver simply extend the open run; Terminal only
+  proves empty or top opaque fill. Compare each with its own discovery
+  cost, not just the number of pixel poses replayed.
+* Wide produces the **same** predecessor decisions as Adjacent, without
+  per-cell last-command tables. Walk two 64×4 headers backwards, merging
+  by paint rank then column, splitting a longer interval at the start
+  of its shorter overlap. Each mismatch or opaque reset retires columns.
+  A mask bit requests replay, not reuse. Only requested columns need
+  entries in the receiver's command index. No resolved history
+  crosses a row boundary.
+
+## Expanding at first use
+
+The [one-shot Gate](motion_gate.cpp) starts with a validated snapshot,
+not the eager oracle. Keep all original ordinals, including zero-alpha
+gaps, and bind every opening label independently of visibility. Its
+draws can refer to local centrelines: do **not** pass them as ordinary
+DisplayLists. A round cap and round join, positive device width ≤256 px,
+and finite transformed controls within ±65,536 px on both axes admit
+the fast bound. Other strokes still use the original eager bridge.
+
+1. Pad the transformed hull by the radius plus one pixel. Endpoint
+   snaps choose another control. Round joins, normal crossings and
+   clipped inner intersections stay within the radius of the centre
+   hull, unlike unrestricted miters or square caps. The guard exceeds
+   rounding over the admitted range and the sweep's 0.01 px X margin.
+2. Reject Y first. Horizontal rejection is for the **entire** stroke.
+   On the left all winding deltas apply at column zero and each closed
+   contour has net zero crossings per half-open sample row. Hybrid64's
+   gap test uses integer mask winding. Dropping individual offscreen
+   edges, or extrapolating to a different filter or gap test, is unsafe.
+3. At the first possible row, run the unchanged scene-space closure
+   and device-space stroke and flatten. Free the outline immediately.
+   A conservative start may precede actual contact: keep its bucketed
+   geometry charged but inactive until the true first row. Release the
+   physical Item after the last row. The active bitmap remains in
+   **paint** order, regardless of physical slot reuse. While pending,
+   a rank owns an event link; once active it uses that word for its slot.
+
+The gated oracle compares the original tagged stock headers, ordered
+paint and every coverage operand, even behind opaque fills. A final
+image comparison alone cannot catch a lost contact. The eager control
+`61538e9d7` still expanded all 9,472 strokes. The Y-only `c4a3f6ee5`
+passed both authored exposures and the reach check, skipping 4,352 stroke
+calls per exposure; on flight 200 the output was 375,656 stroke points
+instead of 682,656. Do not attribute these counts to the later X test.
+
+Price the initial admission control transforms **and** those needed
+by actual expansion. Gate retention includes recipe capacity, source
+paths, Draw storage and labels. Item capacity is part of producer peak;
+slot accesses, event links and recipe reads are separate logical work.
+The gate-roll estimate adds retained inputs, named temporary paths,
+rolling peak, receiver scratch and packet. It excludes Worker, snapshot,
+receiver canvas, independent evidence, allocator and internal stroke
+temporaries. Proof plus indexed replay bytes are neither that memory
+bound nor a timing estimate.
