@@ -123,3 +123,17 @@ function(pq_motion_target)
   endif()
 endfunction()
 pq_motion_target()
+
+# Private, full-frame clock experiment. Keep the copy of the evaluator
+# TU off the raster driver's FP flags and out of all other executables.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(pq-holdout-slice OBJECT EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/holdout_slice.cpp")
+  target_include_directories(pq-holdout-slice PRIVATE "${CMAKE_SOURCE_DIR}")
+  target_compile_options(pq-holdout-slice PRIVATE -Wall -Wextra)
+  target_link_libraries(pq-holdout-slice PRIVATE pld_eval)
+  add_executable(pq-holdout EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/holdout.cpp"
+    $<TARGET_OBJECTS:pq-holdout-slice>)
+  target_compile_options(pq-holdout PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+  target_link_libraries(pq-holdout PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve pld_render_tier0)
+  set_target_properties(pq-holdout PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
