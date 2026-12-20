@@ -85,9 +85,10 @@ the 14 groups nor the 23 scripts are independent finished films.
 
 ## Next measurements by information gained
 
-Add four **30 Hz** cases at a common native 1080p, one shutter step,
-same original/edit policy comparison and decode diagnostic. This is
-a targeted screen, not a probability sample or a booked run.
+The [four additional 30 Hz cases](screen30/README.md) ran at a common
+native 1080p with one shutter step, the same original/edit policy
+comparison and a decode diagnostic. This is a targeted screen, not a
+probability sample.
 
 | Shot | Question not answered by the two existing inputs |
 |---|---|
@@ -96,10 +97,11 @@ a targeted screen, not a probability sample or a booked run.
 | cube_shell | Does a native transparent relight with only one shared key pay to write anything? |
 | foundation_seams | Can reuse of the unchanged 2D portion pay for changes confined to the 3D passage? |
 
-This adds 147.5 seconds across four asset labels and three new origin
+This added 147.5 seconds across four asset labels and three new origin
 groups. The last case includes locked speech in the solve, not evidence
 of an audio track in the encoded file. Keep refusals in the record.
-Repeat at 4K rather than fitting a universal area multiplier. Keep
+The [native cube transfer test](cube4k/README.md) asks whether the
+illustration's 4K multiplier transfers to transparent 3D. Keep
 hardware classes separate, and reserve actual long-form and concurrent
 revision measurements for claims about complete production or editing
 while a master runs.

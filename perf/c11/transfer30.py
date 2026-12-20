@@ -60,12 +60,12 @@ def panel(*, noto=False):
     return _frozen(noto=noto)[0]
 
 
-def _price(observation, predictions, phase):
+def _price(observation, predictions, phase, *, models=("baseline", "alternate", "previous")):
     observed = [observation[k+"_ns"] for k in ("control", "candidate")]
     arms = ["redraw", "write-cache"]
     winner = {"faster": arms[1], "slower": arms[0], "indistinguishable": None}[observation["status"]]
     result = dict(observed_ns=observed, winner=winner, difference_range_ns=observation["difference_range_ns"])
-    for model in ("baseline", "alternate", "previous"):
+    for model in models:
         if model+"_ns" not in predictions:
             continue
         times = predictions[model+"_ns"]
