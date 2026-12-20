@@ -394,7 +394,7 @@ struct Trial {
 
 inline void run(const World& w,const Reader& data){
     Tick start=data.tick(0,0);
-    check(start>0&&start<=std::numeric_limits<Tick>::max()-2*frame,"unsafe clock range");
+    check(start==200*frame,"wrong absolute SDK start");
     for(int f=0;f<2;++f)for(int k=0;k<128;++k){
         Tick t=data.tick(f,k);
         check(ordinal(t,start)==128*f+k&&data.index(f,t)==k,"different SDK grid");
