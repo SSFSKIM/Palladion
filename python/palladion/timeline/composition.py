@@ -109,6 +109,10 @@ class AnimationGroup(Animation):
         """
         if type(self) not in (AnimationGroup, LaggedStart, LaggedStartMap) or len(self.animations) < 2:
             return self
+        # Updater and Do items have no playback interval. Their placement
+        # check needs the authored container to give the root-only remedy.
+        if any(getattr(a, "_no_play", False) for a in self.animations):
+            return self
         if self.lag_ratio >= 1:
             # Clip-only hooks already own intervals and explicitly choose
             # between those and the enclosing clock (including subframes).
@@ -307,7 +311,7 @@ class AnimationGroup(Animation):
                 continue
             changes = self._member_changes(k, a)
             if (len(members) > 1 and a.run_time == 0 and getattr(self, "_frame_clock", "exact") != "manim"
-                    and (changes or a._handles())):
+                    and (changes or (a._handles() and not getattr(a, "_no_play", False)))):
                 raise DiagnosticError(
                     "GROUP_INSTANT_JOIN",
                     f"{type(self).__name__}: the instant {_written(a)} has no separate interval on this "

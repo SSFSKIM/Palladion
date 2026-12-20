@@ -182,3 +182,68 @@ def test_retiming_the_group_preserves_the_initial_step_and_the_end_anchor(pld_ir
         assert _centre(ev, "a", f) == pytest.approx([1, f / 20])
     assert _centre(ev, "b", 30) == pytest.approx([1, 1])
     assert s.to_wire() == (tmp_path / "scene.wire").read_bytes()
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_nested_replacement_in_a_fractional_beat_hands_over_at_its_own_end(pld_ir, tmp_path, beside):
+    a, b, c = P.Square(key="a"), P.Circle(key="b"), P.Triangle(key="c")
+    g = P.VGroup(a, c)
+    s = P.Scene(fps=10)
+    s.add(g)
+    change = P.Succession(P.ReplacementTransform(a, b), P.Wait(1))
+    beat = P.LaggedStart(change, P.Wait(.14), lag_ratio=1, key="beat")
+    s.timeline = P.Parallel(beat, g.animate.shift(P.UP).at(1)) if beside else beat
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    assert ev.spans["beat"] == (0, 21)
+    assert not ev.visible("a", 10) and ev.visible("b", 10)
+    assert _centre(ev, "b", 20) == pytest.approx([0, int(beside)])
+
+
+@pytest.mark.parametrize("duration, end, join", [(.56, 10, 5), (.54, 11, 6)])
+def test_a_branch_and_its_successor_share_the_instant_groups_solved_end(pld_ir, tmp_path, duration, end, join):
+    a, b = P.Square(key="a"), P.Circle(key="b")
+    s = P.Scene(fps=10)
+    s.add(a)
+    rise = a.animate(run_time=duration, key="rise").shift(P.UP)
+    branch = P.Succession(P.Wait(.5), rise, key="branch")
+    beat = P.AnimationGroup(P.Add(b), branch, key="beat").until(end / 10)
+    s.timeline = P.Sequential(beat, a.animate(key="next").shift(P.RIGHT))
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    assert ev.spans["beat"] == ev.spans["branch"] == (0, end)
+    assert ev.spans["rise"] == (join, end)
+    assert ev.spans["next"] == (end, end + 10)
+    assert _centre(ev, "a", end) == pytest.approx([0, 1])
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("tail, pin, join, end", [(.14, False, 10, 11), (.16, False, 11, 12), (.14, True, 11, 12)])
+def test_a_follower_can_pin_a_fractional_beats_member_boundary(pld_ir, tmp_path, tail, pin, join, end, reverse):
+    a, b = P.Square(), P.Circle()
+    s = P.Scene(fps=10)
+    s.add(a, b)
+    first = a.animate(key="first").shift(P.UP)
+    beat = P.LaggedStart(first, P.Wait(tail), lag_ratio=1, key="beat")
+    follower = b.animate(key="follower").shift(P.RIGHT).at(first.end)
+    if pin:
+        follower.until(2.1)  # The handoff must land at 11, forcing the beat to its longer legal length.
+    s.timeline = P.Parallel(follower, beat) if reverse else P.Parallel(beat, follower)
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    assert ev.spans["beat"] == (0, end)
+    assert ev.spans["first"] == (0, join)
+    assert ev.spans["follower"] == (join, join + 10)
+
+
+@pytest.mark.parametrize("end", [0, 1])
+def test_a_subframe_group_can_fold_or_release_at_the_same_named_cut(pld_ir, tmp_path, end):
+    a, b = P.Square(key="a"), P.Circle(key="b")
+    s = P.Scene(fps=10)
+    s.add(a, b)
+    first = a.animate(run_time=.03).shift(P.RIGHT)
+    second = a.animate(run_time=.03, key="second").shift(P.UP)
+    beat = P.LaggedStart(first, second, lag_ratio=1, key="beat").until(end / 10)
+    s.timeline = P.Parallel(b.animate(key="read").move_to(a).at(second.start), beat)
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    assert ev.spans["beat"] == (0, end)
+    assert ev.spans["second"] == (end, end)
+    assert ev.spans["read"] == (end, end + 10)
+    assert _centre(ev, "b", end + 10) == pytest.approx([1, 1])

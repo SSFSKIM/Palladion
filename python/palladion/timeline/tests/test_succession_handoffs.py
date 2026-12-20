@@ -129,3 +129,25 @@ def test_a_replacement_ending_beside_a_shift_starting_on_its_frame_is_handed_ove
     assert _box(ev, "b", end)[:2] == pytest.approx([2, 1])
     assert _box(ev, "c", end)[1] == pytest.approx(_box(ev, "c", 0)[1] + 1)
     assert _box(ev, "a", end)[1] == pytest.approx(_box(ev, "a", 0)[1])  # the replaced a is not moved
+
+
+@pytest.mark.parametrize("order", ["shift_first", "replace_first"])
+@pytest.mark.parametrize("before, cut", [(.92, 9), (.98, 10)])
+def test_an_instant_edit_in_a_shared_play_reads_the_owner_at_its_solved_cut(
+        pld_ir, tmp_path, order, before, cut):
+    """The 1.54 s branches share one play. At 10 fps the .92 s shift lands a frame
+    before the replacement ends, even though replay samples both at frame 10.
+    At .98 s the solved cuts really coincide, so the replacement goes first."""
+    a, b, c = P.Square(key="a"), P.Circle(key="b"), P.Triangle(key="c")
+    g = P.VGroup(a, c)
+    edit = g.animate(run_time=0, key="shift").shift(P.UP)
+    shift = P.Succession(TL.Wait(before), edit, TL.Wait(1.54 - before))
+    replace = P.Succession(P.ReplacementTransform(a, b, key="replace"), TL.Wait(.54))
+    branches = (shift, replace) if order == "shift_first" else (replace, shift)
+    ev = Evaluated(pld_ir.exe, _scene(TL.Parallel(*branches), g), tmp_path)
+    assert ev.spans["shift"] == (cut, cut)
+    assert ev.spans["replace"] == (0, 10)
+    moved = (1, 0, 1) if cut < 10 else (0, 1, 1)
+    for f in (cut - 1, cut, 11):
+        y = tuple(ev.prop(key, "translation", f)[1] for key in ("a", "b", "c"))
+        assert y == ((0, 0, 0) if f < cut else moved), f

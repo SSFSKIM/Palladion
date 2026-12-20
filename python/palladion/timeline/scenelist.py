@@ -1173,6 +1173,17 @@ def _windows(node, t, frame: int) -> list:
     return out
 
 
+def _solved_step(ev, solved: dict) -> int | None:
+    """The same absolute member boundary inside a play and between plays."""
+    _, _, succession, k = ev.data
+    members = succession.animations
+    if ev.kind == "release" or k == len(members):
+        span = solved.get(id(members[k - 1].item))
+        return span[1] if span is not None else None
+    span = solved.get(id(members[k].item))
+    return span[0] if span is not None else None
+
+
 def _solved_windows(node, t, solved: dict):
     """A `Par`'s events with their solved frames (the solve page's B6), absolute:
     `(event, lo, hi)` in authored order, or None where an event under it has no frame.
@@ -1200,17 +1211,8 @@ def _solved_windows(node, t, solved: dict):
                 elif ev.kind == "end":
                     mine.append((ev, e, e))
                 else:
-                    j, _, succession, k = ev.data
-                    members = succession.animations
-                    # a handed member's release stands with the set-up it precedes (`_events`), on
-                    # that set-up's frame: the windows, and any contradiction, are the unsplit
-                    # step's, which presence reads too
-                    if k < len(members):  # a member's set-up: its own solved start
-                        got = solved.get(id(getattr(members[k], "item", None)))
-                        got = None if got is None else got[0]
-                    else:  # the Succession's finish: its last member's solved end
-                        got = solved.get(id(getattr(members[-1], "item", None))) if members else None
-                        got = None if got is None else got[1]
+                    j = ev.data[0]
+                    got = _solved_step(ev, solved)
                     mine.append((ev, got, got) if got is not None else (ev, b + max(j - 1, 0), min(b + j + 1, e)))
             given = list(mine)
             # the play gives its events in this order: each window narrowed by its neighbours'
@@ -1356,7 +1358,7 @@ def _frame_activations(play: Play, fps: float) -> tuple[list, set]:
     return out, {(id(s), k) for _, _, s, k in out if k < len(s.animations)}
 
 
-def _events(node, fps, parents: dict, parent=None):
+def _events(node, fps, parents: dict, solved, parent=None):
     """`node`'s events as a tree of lists (a Play's: begin, its frame set-ups, end)."""
     parents[id(node)] = parent
     if isinstance(node, Play):
@@ -1369,20 +1371,18 @@ def _events(node, fps, parents: dict, parent=None):
                     steps.append(_Event("frame", node, node, f))
             else:
                 steps.append(_Event("frame", node, node, f))
-        return [_Event("begin", node, node), *_releases_first(node, steps), _Event("end", node, node)]
+        return [_Event("begin", node, node), *_releases_first(node, steps, solved), _Event("end", node, node)]
     if isinstance(node, (Seq, Par)):
-        return [_events(c, fps, parents, node) for c in node.children]
+        return [_events(c, fps, parents, solved, node) for c in node.children]
     raise TypeError(f"a timeline description holds Play, Seq and Par, not {type(node).__name__}")
 
 
-def _releases_first(play: Play, steps: list) -> list:
-    """A play's Succession steps (`_events`), with the native contract applied inside the
-    play as `_one_frame` applies it across plays: on each of Manim's frames after the
-    first, every handed member's release that no set-up on that frame comes before in its
-    own Succession (or in a member holding it) is taken first, so a member set up on that
-    frame in one Succession of the play reads the lists after another Succession's member
-    ended there was cleaned up. Every other step keeps Manim's order."""
-    if sum(1 for e in steps if e.kind == "release") < 2 and not any(e.kind == "frame" for e in steps):
+def _releases_first(play: Play, steps: list, solved: dict | None) -> list:
+    """Order member hand-offs inside a play by the same cuts as across plays.
+    A replay tick can collapse distinct solved cuts or split a single one. Only
+    independent releases precede set-ups at a cut: an instant member (including
+    one nested under it) still needs its own set-up before it can finish."""
+    if len(steps) < 2 or not any(e.kind == "release" for e in steps):
         return steps
     parent = {id(m): g for g in _all_animations(play.animations) for m in getattr(g, "animations", ())}
 
@@ -1391,14 +1391,15 @@ def _releases_first(play: Play, steps: list) -> list:
             x = parent[id(x)]
         return x is held
 
+    span = solved.get(id(play.animations[0].item)) if solved is not None else None
+    groups: dict[int, list] = {}
+    for ev in steps:
+        cut = _solved_step(ev, solved) if span is not None else None
+        j = ev.data[0] if cut is None else cut - span[0]
+        groups.setdefault(j, []).append(ev)
+
     out: list = []
-    i = 0
-    while i < len(steps):
-        j = steps[i].data[0]
-        group = []
-        while i < len(steps) and steps[i].data[0] == j:
-            group.append(steps[i])
-            i += 1
+    for j, group in sorted(groups.items()):
         if j == 0 or len(group) < 2:
             out += group
             continue
@@ -1436,7 +1437,7 @@ class _Order:
             self._build(root, fps)
 
     def _build(self, root, fps):
-        tree = _events(root, fps, self.parents)
+        tree = _events(root, fps, self.parents, self.solved)
 
         timed: dict[int, list] = {}
 
