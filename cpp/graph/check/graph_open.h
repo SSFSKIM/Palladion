@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <utility>
 
+#include "frame_admit.h"
 #include "frame_pool.h"
 #include "palladion/gpu/testkit.h"
 
@@ -43,10 +44,23 @@ inline void printFramePool(gpu::Device& d) {
   std::fflush(stdout);
 }
 
-// A case printing each device's line as it starts on it.
+// A device's room waits (frame_admit.h), printed as it closes, and taken out of the table.
+inline void printRoomWaits(const gpu::Device& d) {
+  std::printf("%s\n", roomWaitsLine(takeRoomWaits(d)).c_str());
+  std::fflush(stdout);
+}
+struct RoomWaitsAtClose {
+  const gpu::Device* d;
+  ~RoomWaitsAtClose() {
+    if (d) printRoomWaits(*d);
+  }
+};
+
+// A case printing each device's pool line as it starts on it, and its room waits as it ends there.
 inline gpu::testkit::Case framePoolCase(gpu::testkit::Case c) {
   return [c = std::move(c)](gpu::Device& d) {
     printFramePool(d);
+    RoomWaitsAtClose waits{&d};
     return c(d);
   };
 }
@@ -63,7 +77,9 @@ inline ::testing::AssertionResult pinnedPoisonRuns(gpu::testkit::Case c, bool& e
 
 }  // namespace palladion::graph::check
 
-// PLD_GPU_OPEN on the options pinned (PLD_GRAPH_OPEN(d, {}) opens pinned too), then the device's frame-pool line.
-#define PLD_GRAPH_OPEN(dev, ...)                                                  \
-  PLD_GPU_OPEN(dev, ::palladion::graph::check::pinnedOptions(__VA_ARGS__));       \
+// PLD_GPU_OPEN on the options pinned (PLD_GRAPH_OPEN(d, {}) opens pinned too), then the device's frame-pool line;
+// its room waits are printed as it closes.
+#define PLD_GRAPH_OPEN(dev, ...)                                                       \
+  PLD_GPU_OPEN(dev, ::palladion::graph::check::pinnedOptions(__VA_ARGS__));            \
+  ::palladion::graph::check::RoomWaitsAtClose dev##Waits_{dev.get()};             \
   ::palladion::graph::check::printFramePool(*dev)

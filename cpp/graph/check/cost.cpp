@@ -115,18 +115,30 @@ struct Graph {
 using Recorder = std::function<void(gpu::List&, std::uint32_t pass, gpu::PassEncoder* e)>;
 
 /// Runs the graph once and gives the nanoseconds between its first and last Timestamp pass, per kernel (over kReps).
-double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
-                  const std::function<void(gpu::Frame&)>& stream = {}) {
-  std::shared_ptr<gpu::Frame> f = testkit::admit(d, g);
-  if (!f) return -1;
-  if (stream) stream(*f);
-  std::shared_ptr<gpu::Recording> r = d.record(f, g);
-  if (r->state() != gpu::RecordingState::Recording) {
-    ADD_FAILURE() << "the cost graph was refused: " << r->refusal();
-    r.reset();
-    f->release();
+/// A sample whose admission or placement waited for room (a LoansEnd redo included) is void (frame_admit.h,
+/// unwaitedSample): it is re-taken, never used, and the voided count is printed beside the case's timing.
+double time_graph_once(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
+                       const std::function<void(gpu::Frame&)>& stream, std::uint64_t& waits) {
+  Admitted adm = admitWaiting(d, d.frameBudget(), d.need(g), "the cost graph");
+  waits = adm.waits;
+  if (!adm.frame) {
+    ADD_FAILURE() << adm.error;
     return -1;
   }
+  std::shared_ptr<gpu::Frame> f = adm.frame;
+  if (stream) stream(*f);
+  const Readmit again{&d.frameBudget(), d.need(g), [&](gpu::Frame& fr, std::string*) {
+                        if (stream) stream(fr);
+                        return true;
+                      }};
+  Recorded recorded = recordWaiting(d, f, g, {}, {}, "the cost graph", &again);
+  waits += recorded.waits;
+  if (!recorded.rec) {
+    ADD_FAILURE() << recorded.error;
+    if (f) f->release();
+    return -1;
+  }
+  std::shared_ptr<gpu::Recording> r = std::move(recorded.rec);
   gpu::List* l = r->list(0);
   std::vector<std::uint32_t> stamps;
   for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
@@ -161,6 +173,19 @@ double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
   }
   r.reset();
   f->release();
+  return ns;
+}
+
+double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
+                  const std::function<void(gpu::Frame&)>& stream = {}) {
+  std::uint32_t voided = 0;
+  const double ns = unwaitedSample<double>(
+      [&](std::uint64_t& waits) { return time_graph_once(d, g, rec, stream, waits); }, -1, voided);
+  if (voided) {
+    std::printf("graph-cost timed sample: %u voided (its admission or placement waited for room), re-taken%s\n", voided,
+                ns < 0 ? "; every retake waited, so the case has no figure" : "");
+    std::fflush(stdout);
+  }
   return ns;
 }
 
