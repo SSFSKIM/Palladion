@@ -11,7 +11,7 @@ target_compile_options(pld_gpu_msaa_test PRIVATE ${_pld_gpu_prefix_map})
 pld_test(pld_gpu_derive_test SOURCES derive_test.cpp DEPS pld_gpu)
 target_compile_options(pld_gpu_derive_test PRIVATE ${_pld_gpu_prefix_map})
 
-pld_test(pld_gpu_core_test SOURCES core_test.cpp room_model.cpp brackets_test.cpp pools_test.cpp DEPS pld_gpu_trace)
+pld_test(pld_gpu_core_test SOURCES core_test.cpp room_model.cpp room_differential.cpp brackets_test.cpp pools_test.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_core_test PRIVATE ${_pld_gpu_prefix_map})
 # The frame pool's room model is an entry of its own (the same binary, filtered), so the balancer places it apart; the
 # main entry leaves it out. It runs the gate's named worlds and sub-family (room_model.cpp, PALLADION_ROOM_MODEL; "family" and then
