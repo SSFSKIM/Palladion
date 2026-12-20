@@ -7,7 +7,7 @@ import math
 
 from palladion import expr as X
 from palladion.geometry import Line, Polygon
-from palladion.mobject import ValueTracker
+from palladion.mobject import STROKE_WIDTH_UNIT, ValueTracker
 from palladion.rate import linear
 from palladion.tex.matrix import KeyedGroup
 from palladion.text import Text
@@ -52,14 +52,18 @@ class RankedBars(KeyedGroup):
     The first mapping is the initial display; play chart.advance() once
     per revision. Labels travel with their categories, not their ranks.
     Width and height describe the plot area, excluding labels and ticks.
-    A label moves one column left to pass a neighbour. Reserve two
-    label widths on the left. The focus color belongs to a name, not a
-    rank. Edit the handles in bars and labels by that name.
+    A label moves one column left to pass a neighbour. Its bar then
+    crosses in front as a narrow ribbon, with matching diamonds at
+    the name and value. Reserve two label widths plus .6 on the left.
+    The focus color belongs to a name, not a rank. Edit the handles
+    in bars and labels by that name.
 
     Layout knots exist only at exchanges and entrances, not at render
     frames. The value scale is shared, always includes zero, and does
     not change when a series enters or leaves.
     """
+
+    ONE_OBJECT = True
 
     def __init__(self, first, *revisions, width=7., height=4., focus=None, key=None):
         super().__init__(key=key)
@@ -91,24 +95,45 @@ class RankedBars(KeyedGroup):
         self.labels = {k: Text(k, font_size=30, color="#efefef", key=self.child_key(f"name.{k}")) for k in keys}
         if max(m.height for m in self.labels.values()) >= pitch:
             raise ValueError("category labels exceed the row height; increase height")
-        gutter = max(m.width for m in self.labels.values()) + .18
+        radius = min(.11, .16 * pitch)
+        gutter = max(m.width for m in self.labels.values()) + .18 + 2 * radius
+        passing = {k for paths in routes for k, knots in paths.items() if any(lane for _, lane, _ in knots)}
         self.bars = {}
         for rank, k in enumerate(keys):
             row, lane, alpha = _placement(k, routes, t) if routes else (rank, 0., 1.)
             level = _sample([stage.get(k, 0.) for stage in stages], t)
             y = height / 2 - pitch * (row + .5)
-            y0, y1 = y - .32 * pitch, y + .32 * pitch
+            # The outer lane is fully open before the rows start moving.
+            # Only disjoint pairs pass, so a single foreground layer works
+            # whatever the original paint order, even on the return trip.
+            half = .32 * pitch * (1 - lane) + .52 * radius * lane
+            y0, y1 = y - half, y + half
             x = zero + level * unit
+            color = "#e76624" if k == focus else "#338ced"
             bar = Polygon((zero, y0, 0.), (x, y0, 0.), (x, y1, 0.), (zero, y1, 0.),
-                          color="#e76624" if k == focus else "#338ced", stroke_width=0, fill_opacity=1.,
-                          key=self.child_key(f"bar.{k}"))
+                          color=color, stroke_width=0, fill_opacity=1., key=self.child_key(f"bar.{k}"))
             label = self.labels[k]
-            label.move_to((-width / 2 - .2 - label.width / 2 - lane * gutter, y, 0.))
+            right = -width / 2 - .2 - lane * gutter
+            label.move_to((right - label.width / 2, y, 0.))
             label.node.opacity = bar.node.opacity = alpha
             if routes:
                 label.node.visible = bar.node.visible = X.where(alpha > 0., 1., 0.)
             self.bars[k] = bar
             self.add(bar, label)
+            if k in passing:
+                # A dark seam separates even two equal, same-colour values.
+                # The diamond marks the measured x, not a padded bar end.
+                r = lane * radius
+                seam = .22 * r / STROKE_WIDTH_UNIT
+                bar.set_stroke("#161616", width=seam)
+                bar.z_index = lane
+                for role, cx in (("pin", x), ("badge", right + .09 + radius)):
+                    mark = Polygon((cx - r, y, 0.), (cx, y + r, 0.), (cx + r, y, 0.), (cx, y - r, 0.),
+                                   color=color, fill_opacity=1., stroke_color="#161616", stroke_width=seam,
+                                   key=self.child_key(f"{role}.{k}"))
+                    mark.z_index = lane
+                    mark.node.visible = X.where(lane > 0., 1., 0.)
+                    self.add(mark)
 
     def _axis(self, values, width):
         # Test the actual ink, not the formatted character count. The

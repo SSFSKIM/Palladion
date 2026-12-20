@@ -86,3 +86,71 @@ def test_non_mapping_cannot_accidentally_collapse_duplicate_categories(release):
 
     with pytest.raises(TypeError, match="mapping"):
         RankedBars([("item", 3), ("item", 4)])
+
+
+@pytest.mark.parametrize("kind", ["flex", "grid"])
+def test_layout_keeps_the_plot_together(kind, release):
+    from palladion.chart import RankedBars
+    from palladion.layout import Flex, Grid
+    from palladion.layout.tests.wire import Package
+
+    chart = RankedBars({"A": 10, "B": 9}, key="counts")
+    box = Flex(chart, key="box") if kind == "flex" else Grid(chart, columns=2, key="box")
+    scene = P.Scene(fps=30)
+    scene.add(box)
+    package = Package(scene.to_wire())
+    assert package.children("box") == ["counts"]
+    assert package.children("counts") == [n.key for n in chart.family_nodes()]
+
+
+@pytest.mark.parametrize("focus, a, b", [("A", 10, 1), (None, -1, -9)])
+def test_passing_bar_keeps_both_endpoints_and_identifies_its_name(focus, a, b, release, pld_ir, tmp_path):
+    from palladion.chart import RankedBars
+
+    # In the first case the shorter A used to disappear behind B. In the
+    # second the bars meet at the same negative value in the same color.
+    start = {"A": a, "B": 9 if focus else b}
+    end = {"B": a, "A": b}
+    chart = RankedBars(start, end, start, key="counts", focus=focus, width=7)
+    scene = P.Scene(fps=30)
+    scene.add(chart)
+    for k, label in chart.labels.items():
+        for side, direction in (("left", P.LEFT), ("right", P.RIGHT)):
+            scene.add(P.Dot(key=f"{k}.{side}").move_to(label.live.get_critical_point(direction)))
+    scene.timeline = P.Sequential(chart.advance(), chart.advance(), P.Wait(.2))
+    ev = _run(scene, tmp_path, pld_ir)
+    unit = 7 / (chart.ticks[-1] - chart.ticks[0])
+    for f, outer, inner in [(15, "A", "B"), (45, "B", "A")]:
+        front, back = chart.bars[outer].node.key, chart.bars[inner].node.key
+        paint = ev.drawn(f)
+        assert paint.index(front) > paint.index(back)
+        ribbon, body = ev.points(front, f), ev.points(back, f)
+        stroke, = ev.prop(front, "stroke_width", f)
+        assert stroke > 0 and ev.style(front, f)[7] == 1
+        assert not np.array_equal(ev.style(front, f)[4:7], ev.style(back, f)[:3])
+        assert 0 < np.ptp(ribbon[:, 1]) + stroke < np.ptp(body[:, 1]) / 2
+        pin, badge = f"counts.pin.{outer}", f"counts.badge.{outer}"
+        assert paint.index(pin) > paint.index(front) and badge in paint
+        tip, tag = ev.points(pin, f), ev.points(badge, f)
+        for key in (pin, badge):
+            np.testing.assert_allclose(ev.style(key, f)[:4], ev.style(front, f)[:4])
+        # The two emblems match, lie between the names and at the true
+        # endpoint, and leave part of the back bar exposed even at a tie.
+        np.testing.assert_allclose(tip - tip[0], tag - tag[0], atol=1e-6)
+        assert ev.points(f"{outer}.right", f)[:, 0].mean() < tag[:, 0].min()
+        assert ev.points(f"{inner}.left", f)[:, 0].mean() > tag[:, 0].max()
+        value = (start[outer] + end[outer]) / 2
+        assert (tip[:, 0].min() + tip[:, 0].max()) / 2 == pytest.approx(-3.5 + (value - chart.ticks[0]) * unit)
+        assert body[:, 1].min() < tip[:, 1].min() < tip[:, 1].max() < body[:, 1].max()
+
+
+def test_layout_does_not_guess_dynamic_plot_bounds(release):
+    from palladion.chart import RankedBars
+    from palladion.layout import Flex
+    from palladion.layout.measure import layout_request
+
+    chart = RankedBars({"A": 10, "B": 9}, {"B": 10, "A": 1}, key="counts")
+    box = Flex(chart, key="box")
+    assert [node.key for node in box.node.children] == ["counts"]
+    with pytest.raises(TypeError, match="counts"):
+        layout_request(box)
