@@ -167,6 +167,58 @@ TEST_F(MathPackage, TransientShearedResourceAndMissingKey) {
   EXPECT_FALSE(flash(ink).local());
 }
 
+constexpr auto aligned = standard;
+
+TEST_F(MathPackage, InsertAndRemoveBetweenChangingDraws) {
+  ASSERT_NO_FATAL_FAILURE(describe(0));
+  auto base = *description->overlay.back()->draws.front();
+  const auto* local = bounds->find(base.geometry.hash);
+  ASSERT_TRUE(local);
+  const float cx = (local->lo[0] + local->hi[0]) * .5f;
+  const float cy = (local->lo[1] + local->hi[1]) * .5f;
+  auto place = [&](float x, float alpha) {
+    auto d = base;
+    d.transform = {64,0,0,64,x-320-64*cx,-64*cy};
+    d.opacity = alpha;
+    return d;
+  };
+  auto held = place(320,1);
+  held.stroke.emplace().width = 1;
+  const std::vector<scene::Draw2> short_list{place(48,.5f),held,place(592,.75f)};
+  const std::vector<scene::Draw2> long_list{place(48,1),place(208,1),held,place(592,1)};
+  for (bool remove : {false,true}) {
+    scene::DescriptionBuilder b;
+    scene::View view;
+    view.frame_size = {640,80};
+    view.steps.push_back({{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}});
+    b.view(view);
+    b.overlay_step(remove ? long_list : short_list);
+    b.overlay_step(remove ? short_list : long_list);
+    b.overlay_step(remove ? long_list : short_list);
+    const FrameContext plan(b.finish(), preset(640,80,3), {}, {}, {}, true, aligned, bounds.get());
+    ASSERT_TRUE(plan.local()) << "unchanged stroke between edits";
+    ASSERT_EQ(plan.active(), 12u);  // three small fills, two rows by two columns each
+    ASSERT_EQ(plan.tiles()[5*80+40], 0u);
+    const auto bytes = scene::to_snapshot(*plan.description);
+    tier0::OverlayLists lists;
+    tier0::overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data()), 640, 80,
+                         paths(opened), tier0::kFlattenTolerance, lists);
+    ASSERT_EQ(lists.steps.size(), 3u);
+    U dirty = 0;
+    ASSERT_NO_FATAL_FAILURE(check_pixels(plan, lists, dirty));
+    EXPECT_EQ(dirty, 12u);
+  }
+}
+
+TEST_F(MathPackage, ResolveLessThanTheFullGlyphBand) {
+  ASSERT_NO_FATAL_FAILURE(describe(1));
+  const auto s = preset(width, height, steps);
+  const FrameContext coarse(description, s, {}, {}, {}, true, standard, bounds.get());
+  const FrameContext fine(description, s, {}, {}, {}, true, aligned, bounds.get());
+  ASSERT_TRUE(coarse.local() && fine.local());
+  EXPECT_LT(fine.active(), coarse.active());
+}
+
 // The M4 verdict block (batch.sh) samples the first ten seconds of
 // this 47-second package. This is incidence, not a seeded timing row.
 // Full pre-half checks cover [0,15), frame zero in FirstExposure.
