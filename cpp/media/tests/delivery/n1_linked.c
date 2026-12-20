@@ -1,6 +1,7 @@
 // Private Linux diagnostic, pinned FFmpeg 9.1. In new scratch:
 // n1_linked grid.pages fresh.rgba cli.mkv   (cli.mkv from 7c072353f)
 // Writes linked.mkv only on exact comparison. No control input until close.
+// Or build as a producer-side receiver with -DN1_BORROW; see n1_borrow.h.
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <fcntl.h>
@@ -9,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -18,6 +20,7 @@
     fprintf(stderr,"line %d: %s: %s\n",__LINE__,#x,av_err2str(rc_)); exit(1); } } while(0)
 
 enum { W=1920, H=1080, N=15, Pitch=W*4, Picture=H*Pitch, Cols=W/64, Sites=Cols*(H/4), Page=128 };
+enum { Block=512*Page };
 static const AVRational hz={60,1}, tick={1,60}, ms={1,1000};
 static const uint8_t black[4]={0,0,0,255};
 
@@ -27,6 +30,9 @@ static long peak_kib(void) {
     return r.ru_maxrss;
 }
 
+#ifdef N1_BORROW
+#include "n1_borrow.h"
+#else
 // Independent differential: two closed demuxers, each packet decoded by
 // a fresh (per movie) context. Compare payloads too, not Matroska UIDs,
 // encoder strings, byte offsets or total container length.
@@ -38,6 +44,39 @@ typedef struct {
     int64_t payload;
     unsigned keys;
 } Reader;
+
+// CLI and linked FFmpeg write a bounded EBML header then a finite Segment.
+// Reject even truncation after the last packet or an ignored trailing byte.
+static int64_t size_field(FILE *f, const uint8_t id[4]) {
+    uint8_t tag[4];
+    NEED(fread(tag,1,4,f)==4 && !memcmp(tag,id,4));
+    int head=fgetc(f);
+    NEED(head>0);
+    unsigned mark=128;
+    while (!(head&mark)) mark>>=1;
+    int64_t length=head&(mark-1), unknown=mark-1;
+    for (;mark<128;mark<<=1) {
+        int byte=fgetc(f);
+        NEED(byte!=EOF);
+        length=length*256+byte;
+        unknown=unknown*256+255;
+    }
+    NEED(length!=unknown);
+    return length;
+}
+
+static struct stat extent(const char *path) {
+    struct stat st;
+    NEED(!lstat(path,&st) && S_ISREG(st.st_mode));
+    FILE *f=fopen(path,"rb");
+    NEED(f);
+    int64_t header=size_field(f,(uint8_t[]){0x1a,0x45,0xdf,0xa3});
+    NEED(header<st.st_size && !fseeko(f,header,SEEK_CUR));
+    int64_t segment=size_field(f,(uint8_t[]){0x18,0x53,0x80,0x67});
+    off_t at=ftello(f);
+    NEED(at>=0 && st.st_size-at==segment && !fclose(f));
+    return st;
+}
 
 static Reader reader(const char *path) {
     Reader r={.p=av_packet_alloc(), .f=av_frame_alloc()};
@@ -88,6 +127,8 @@ static void finish(Reader *r) {
 }
 
 static void compare(const char *cli, const char *linked, const char *fresh) {
+    struct stat control=extent(cli), candidate=extent(linked);
+    NEED(control.st_dev!=candidate.st_dev || control.st_ino!=candidate.st_ino);
     Reader a=reader(cli);
     Reader b=reader(linked);
     AVStream *sa=a.m->streams[0], *sb=b.m->streams[0];
@@ -144,12 +185,30 @@ static void compare(const char *cli, const char *linked, const char *fresh) {
     NEED(config && tags && clock && !flags_diff && !clock_diff && !payload_diff);
 }
 
-// One staging block, no per-page syscall, no full payload allocation.
-// Directory and bytes are consumed in order. Never read into the next frame.
+typedef struct N1Writer N1Writer;
+#endif
+
+// File driver: alternate maps and refill at most one bounded block.
+// In-process: retain only a copy of the last directory, not its payload.
 typedef struct {
-    uint8_t map[2][Sites], block[512*Page];
-    int pages, restored, reads;
+#ifdef N1_BORROW
+    uint8_t prev[Sites];
+#else
+    uint8_t map[2][Sites], block[Block];
+#endif
+    int pages, restored, reads, map_copy;
 } Wire;
+
+struct N1Writer {
+    AVFormatContext *m;
+    AVCodecContext *c;
+    AVPacket *p;
+    AVFrame *f;
+    Wire wire;
+    size_t frame_peak, packet_peak;
+    unsigned count;
+    int cow;
+};
 
 static void take(int fd, uint8_t *p, int n, Wire *w) {
     while (n) {
@@ -162,13 +221,23 @@ static void take(int fd, uint8_t *p, int n, Wire *w) {
     }
 }
 
-static void scatter(int fd, Wire *w, AVFrame *f, int i) {
-    uint8_t *now=w->map[i&1], *prev=w->map[1-(i&1)];
-    take(fd,now,Sites,w);
+typedef struct {
+    int fd;
+    uint8_t *block; // file only
+    const uint8_t *payload; // borrowed only
+    size_t bytes;
+} Input;
+
+static void scatter(Wire *w, AVFrame *f, const uint8_t *now, const uint8_t *prev,
+                    Input in) {
     int left=0, pos=0, used=0;
     for (int t=0;t<Sites;t++) left+=__builtin_popcount((unsigned)now[t])*Page;
-    printf(" %d",left/Page);
     w->pages+=left/Page;
+    if (!in.block) {
+        NEED(in.bytes==(size_t)left && (!in.bytes || in.payload));
+        used=left;
+        left=0;
+    }
     for (int t=0;t<Sites;t++) {
         unsigned mask=now[t], bits=mask|prev[t];
         for (;bits;bits&=bits-1) {
@@ -176,13 +245,14 @@ static void scatter(int fd, Wire *w, AVFrame *f, int i) {
             const uint8_t *src=NULL;
             if (mask&(1u<<bit)) {
                 if (pos==used) {
-                    NEED(left>0);
-                    used=left<(int)sizeof(w->block) ? left : (int)sizeof(w->block);
-                    take(fd,w->block,used,w);
+                    NEED(in.block && left>0);
+                    used=left<Block ? left : Block;
+                    take(in.fd,in.block,used,w);
+                    in.payload=in.block;
                     left-=used;
                     pos=0;
                 }
-                src=w->block+pos;
+                src=in.payload+pos;
                 pos+=Page;
             } else ++w->restored;
             for (int y=0;y<4;y++) {
@@ -197,14 +267,15 @@ static void scatter(int fd, Wire *w, AVFrame *f, int i) {
     NEED(!left && pos==used);
 }
 
-static void encode(const char *pages, const char *tmp) {
-    int fd=open(pages,O_RDONLY);
+static N1Writer *begin(const char *tmp) {
+    N1Writer *w=calloc(1,sizeof(*w));
+    NEED(w);
     const AVCodec *codec=avcodec_find_encoder(AV_CODEC_ID_FFV1);
     AVCodecContext *c=avcodec_alloc_context3(codec);
     AVFrame *f=av_frame_alloc();
     AVPacket *p=av_packet_alloc();
     AVFormatContext *m=NULL;
-    NEED(fd>=0 && codec && c && f && p);
+    NEED(codec && c && f && p);
     OK(avformat_alloc_output_context2(&m,NULL,"matroska",tmp));
     AVStream *s=avformat_new_stream(m,NULL);
     NEED(s);
@@ -235,53 +306,107 @@ static void encode(const char *pages, const char *tmp) {
         uint8_t *row=f->data[0]+y*f->linesize[0];
         for (int x=0;x<Pitch;x+=4) memcpy(row+x,black,4);
     }
-    Wire w={0};
-    int cow=0;
-    size_t frame_peak=f->buf[0]->size, packet_peak=0;
-    printf("encoder level=%d gop=%d slices_field=%d pages:",c->level,c->gop_size,c->slices);
-    for (int i=0;i<N;i++) {
-        if (!av_frame_is_writable(f)) {
-            ++cow;
-            OK(av_frame_make_writable(f));
-            if (frame_peak<f->buf[0]->size) frame_peak=f->buf[0]->size;
-        }
-        scatter(fd,&w,f,i);
-        f->pts=i;
-        f->duration=1;
-        OK(avcodec_send_frame(c,f));
-        OK(avcodec_receive_packet(c,p)); // one-thread FFV1, no delay
-        NEED(p->buf && p->size>0 && p->pts==i && p->dts==i);
-        if (packet_peak<p->buf->size) packet_peak=p->buf->size;
-        p->duration=1;
-        av_packet_rescale_ts(p,tick,s->time_base);
-        OK(av_write_frame(m,p));
-        av_packet_unref(p);
+    w->f=f; w->p=p; w->c=c; w->m=m;
+    w->frame_peak=f->buf[0]->size;
+    printf("encoder level=%d gop=%d slices_field=%d\n",c->level,c->gop_size,c->slices);
+    return w;
+}
+
+static void submit(N1Writer *w, const uint8_t *now, const uint8_t *prev,
+                   Input in) {
+    AVFrame *f=w->f;
+    AVPacket *p=w->p;
+    NEED(w->count<N);
+    if (!av_frame_is_writable(f)) {
+        ++w->cow;
+        OK(av_frame_make_writable(f));
+        if (w->frame_peak<f->buf[0]->size) w->frame_peak=f->buf[0]->size;
     }
-    puts("");
-    uint8_t extra;
-    NEED(read(fd,&extra,1)==0 && !close(fd));
-    OK(avcodec_send_frame(c,NULL));
-    NEED(avcodec_receive_packet(c,p)==AVERROR_EOF);
+    int before=w->wire.pages;
+    scatter(&w->wire,f,now,prev,in);
+    printf("position=%u pages=%d\n",w->count,w->wire.pages-before);
+    f->pts=w->count;
+    f->duration=1;
+    OK(avcodec_send_frame(w->c,f));
+    OK(avcodec_receive_packet(w->c,p)); // one-thread FFV1, no delay
+    NEED(p->buf && p->size>0 && p->pts==f->pts && p->dts==f->pts);
+    if (w->packet_peak<p->buf->size) w->packet_peak=p->buf->size;
+    p->duration=1;
+    av_packet_rescale_ts(p,tick,w->m->streams[0]->time_base);
+    OK(av_write_frame(w->m,p));
+    av_packet_unref(p);
+    ++w->count;
+}
+
+static void end(N1Writer *w) {
+    NEED(w && w->count==N);
+    AVFormatContext *m=w->m;
+    OK(avcodec_send_frame(w->c,NULL));
+    NEED(avcodec_receive_packet(w->c,w->p)==AVERROR_EOF);
     OK(av_write_trailer(m));
     avio_flush(m->pb);
     NEED(!m->pb->error);
-    printf("pages=%d restored=%d wire=%d reads=%d map_copy=0 swizzle=%d restore=%d init=%d "
+    Wire *in=&w->wire;
+    printf("pages=%d restored=%d wire=%d reads=%d map_copy=%d swizzle=%d restore=%d init=%d "
            "cow=%d cow_bytes=%d canvas_writes=%d pipe=0 codec_in=%d\n",
-           w.pages,w.restored,N*Sites+w.pages*Page,w.reads,w.pages*Page,w.restored*Page,
-           Picture,cow,cow*Picture,(1+cow)*Picture+(w.pages+w.restored)*Page,N*Picture);
+           in->pages,in->restored,N*Sites+in->pages*Page,in->reads,in->map_copy,
+           in->pages*Page,in->restored*Page,Picture,w->cow,w->cow*Picture,
+           (1+w->cow)*Picture+(in->pages+in->restored)*Page,N*Picture);
     printf("wire_scratch=%zu max_frame_buf=%zu max_packet_buf=%zu avio_written=%"PRId64
-           " peak_encode_KiB=%ld\n",sizeof(w),frame_peak,packet_peak,m->pb->bytes_written,peak_kib());
+           " process_peak_KiB=%ld\n",sizeof(*in),w->frame_peak,w->packet_peak,
+           m->pb->bytes_written,peak_kib());
     OK(avio_closep(&m->pb));
     avformat_free_context(m);
-    av_packet_free(&p);
-    av_frame_free(&f);
-    avcodec_free_context(&c);
+    av_packet_free(&w->p);
+    av_frame_free(&w->f);
+    avcodec_free_context(&w->c);
+    free(w);
+}
+
+#ifdef N1_BORROW
+N1Writer *n1_open(const char *unchecked) {
+    NEED(unchecked && unchecked[0]=='/');
+    int fd=open(unchecked,O_WRONLY|O_CREAT|O_EXCL,0600);
+    NEED(fd>=0 && !close(fd));
+    return begin(unchecked);
+}
+
+void n1_push(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
+             const void *rgba, size_t bytes) {
+    NEED(w && position==w->count && mask && sites==Sites);
+    submit(w,mask,w->wire.prev,(Input){.payload=rgba,.bytes=bytes});
+    if (w->count<N) {
+        memcpy(w->wire.prev,mask,Sites);
+        w->wire.map_copy+=Sites;
+    }
+}
+
+void n1_close(N1Writer *w) { end(w); }
+#else
+static void encode(const char *pages, const char *tmp) {
+    int fd=open(pages,O_RDONLY);
+    NEED(fd>=0);
+    N1Writer *w=begin(tmp);
+    for (int i=0;i<N;i++) {
+        uint8_t *now=w->wire.map[i&1], *prev=w->wire.map[1-(i&1)];
+        take(fd,now,Sites,&w->wire);
+        submit(w,now,prev,(Input){.fd=fd,.block=w->wire.block});
+    }
+    uint8_t extra;
+    NEED(read(fd,&extra,1)==0 && !close(fd));
+    end(w);
 }
 
 static char pending[]="n1-linked.XXXXXX";
 static void cleanup(void) { unlink(pending); }
 
 int main(int argc, char **argv) {
+    if (argc==5 && !strcmp(argv[1],"--check")) {
+        compare(argv[4],argv[2],argv[3]);
+        NEED(!link(argv[2],"borrowed.mkv"));
+        puts("PASS borrowed.mkv vs CLI: closed BGRA, fresh RGBA, tags, clock, configuration and packets");
+        return 0;
+    }
     NEED(argc==4);
     int fd=mkstemp(pending);
     NEED(fd>=0 && !atexit(cleanup) && !close(fd));
@@ -291,3 +416,4 @@ int main(int argc, char **argv) {
     puts("PASS linked.mkv vs CLI: closed BGRA, fresh RGBA, tags, clock, configuration and packets");
     return 0;
 }
+#endif

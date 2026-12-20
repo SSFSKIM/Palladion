@@ -1,0 +1,30 @@
+// Private single-run experiment, not a sink API. Compile n1_linked.c as C
+// with -DN1_BORROW for this entry point (no main). Failures abort the job.
+// No new candidate file except the unchecked movie. With the normal build,
+// run n1_linked --check unchecked.mkv fresh.rgba cli.mkv in new scratch.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct N1Writer N1Writer;
+
+// New absolute path in private scratch. The file is NOT evidence until --check.
+N1Writer *n1_open(const char *unchecked);
+
+// Synchronous. Borrow exactly the little-endian Pair buffers until return,
+// without retaining either. No reference to the dense RGBA oracle.
+// n1_push(w, frame, pair.mask.data(), pair.mask.size(),
+//         pair.pages.data(), pair.pages.size() * sizeof(pair.pages[0]));
+void n1_push(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
+             const void *rgba, size_t bytes);
+
+// Require all 15 in order, drain, close and destroy w.
+void n1_close(N1Writer *w);
+
+#ifdef __cplusplus
+}
+#endif
