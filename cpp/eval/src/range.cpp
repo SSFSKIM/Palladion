@@ -856,13 +856,11 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
       return;
     case S::NodeKind::Path2D: {
       const S::Path2D& path = *n.kind_as_Path2D();
-      // Preparer::geometry's test for trim and dash: a box read then reads what they leave.
-      bool declared = trim_tracked.count(i) != 0 || path.dash() != nullptr ||
-                      path.trim_mode() != S::TrimMode::Proportion;
+      // Match PathOpsPrep::any: a mode chooses how to cut, but alone makes no cut.
+      p.ops = trim_tracked.count(i) != 0 || path.dash() != nullptr;
       if (const auto* props = n.properties())
         for (const S::Property* prop : *props)
-          declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
-      p.ops = declared;
+          p.ops = p.ops || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
       switch (path.source_type()) {
         case S::PathSource::PathResource:
           return resource(path.source_as_PathResource()->data(), "path");
@@ -1084,9 +1082,10 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   if (const auto* trs = comp->tracks())
     for (const S::Track* tr : *trs) {
       if (tr->node() >= count) return invalid(d, -1, "a track names a node out of range");
+      if (!tr->clips() || !tr->clips()->size()) continue;
       if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd)
         trim_tracked.insert(tr->node());
-      if (tr->property() == S::PropertyId::Geometry && tr->clips() && tr->clips()->size()) warped.insert(tr->node());
+      if (tr->property() == S::PropertyId::Geometry) warped.insert(tr->node());
     }
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents.insert(comp->nodes()->Get(i)->parent());

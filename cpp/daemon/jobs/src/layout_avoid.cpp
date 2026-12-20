@@ -442,6 +442,9 @@ class Pass {
       const std::optional<eval::Presence> its = range_.visible(f.node, t, t + 1, why);
       if (!its) return refused(o);
       if (!its->always) continue;
+      // A segment can jump across the candidate while the path's extrema stay fixed.
+      // Its sweep still blocks the proof, but this box cannot witness a hit.
+      if (f.may_jump) continue;
       if (unanswered.count(f.node)) continue;
       ir::Diagnostics spread_why;  // dropped: an unanswered spread only leaves the box unwitnessed
       const std::optional<eval::SweptBox> points = range_.box(f.node, t, t + 1, spread_why);
