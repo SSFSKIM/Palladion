@@ -1,6 +1,6 @@
 """Private CPU receiver control: check a closed 600-picture file, no live producer.
 
-PLD_W_MATH=<matched package> PLD_STREAM_ONLY=1 PLD_WINDOW=1
+export PLD_W_MATH="$TMPDIR/w_math.pldn" PLD_STREAM_ONLY=1 PLD_WINDOW=1
 pld_motion_composite_test --gtest_filter=MathPackage.StreamOnly
 python3 -I cpp/media/tests/delivery/window_check.py "$TMPDIR/stream.mkv"
 

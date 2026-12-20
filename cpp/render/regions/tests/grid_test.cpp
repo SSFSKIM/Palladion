@@ -698,18 +698,23 @@ TEST_F(MathPackage, StreamOnly) {
   ASSERT_TRUE(root.filename().string().starts_with("c12-advisor-stream."));
   ASSERT_EQ(opened->package_hash().hex(), "170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac");
   const auto path = root / "stream.mkv";
-  std::unique_ptr<N1Writer, decltype(&n1_abandon)> writer(n1_open(path.c_str()), n1_abandon);
+  const bool edited = std::getenv("PLD_EDIT_REEL") != nullptr;
+  const bool window = std::getenv("PLD_WINDOW") != nullptr;
+  ASSERT_FALSE(edited && window);
+  const U length = window ? 600u : U(edit_reel.size());
+  auto open_writer = window ? n1_open_window : n1_open;
+  std::unique_ptr<N1Writer, decltype(&n1_abandon)> writer(open_writer(path.c_str()), n1_abandon);
   ThreadPool cpu(1);
   pq::opening::Probe producer(cpu, paths(opened));
   const auto s = settings(width, height);
   Counts total;
   size_t handoff = 0;
-  const bool edited = std::getenv("PLD_EDIT_REEL") != nullptr;
+  U partial = 0;
   // One serial writer and its one private probe, no interleaved builds.
   // Nonempty iff the last submitted exposure used the same program for
   // every pose. No saved RGBA or ownership info at the sender.
   std::vector<std::uint8_t> prior;
-  for (U position = 0; position < edit_reel.size(); ++position) {
+  for (U position = 0; position < length; ++position) {
     const U frame = edited ? edit_reel[position] : position;
     SCOPED_TRACE(position);
     SCOPED_TRACE(frame);
@@ -742,6 +747,7 @@ TEST_F(MathPackage, StreamOnly) {
       ASSERT_EQ(patch, consecutive_full_program);
     }
     if (patch) {
+      ++partial;
       ASSERT_EQ(prior.size(), later.size());
       for (size_t t = 0; t < later.size(); ++t)
         image.mask[t] |= prior[t] | later[t];
@@ -772,15 +778,17 @@ TEST_F(MathPackage, StreamOnly) {
     total.prepared += image.counts.prepared;
   }
   n1_close(writer.release());
-  EXPECT_EQ(total.prepared, edited ? 5u : 2u);
-  EXPECT_EQ(total.fetches, edited ? 2337u+4*2287u : 4624u);
-  EXPECT_LT(handoff, 12060444u) << "still sent all populated pages";
-  if (!edited) {
+  EXPECT_EQ(total.prepared, window ? 11u : edited ? 5u : 2u);
+  EXPECT_EQ(total.fetches, window ? 25207u : edited ? 2337u+4*2287u : 4624u);
+  EXPECT_EQ(partial, window ? 580u : edited ? 6u : 13u);
+  if (!window) EXPECT_LT(handoff, 12060444u) << "still sent all populated pages";
+  if (!edited && !window) {
     EXPECT_LT(total.sites, 14164128u) << "no exclusion before resolving";
     EXPECT_LT(total.patches, 66898432u) << "stored whole later pages";
     EXPECT_LT(total.loads, 6193152u) << "gather reread unchanged lanes";
   }
   EXPECT_LE(total.anchor, pq::opening::Probe::default_limit);
+  std::cout << "delivery_count=" << length << " partial=" << partial << " handoff=" << handoff << '\n';
   std::cout << "anchor_B=" << total.anchor << " program_B=" << total.retained
             << " compared_B=" << total.compared << " patches_B=" << total.patches
             << " peak_patch_capacity_B=" << total.patch_capacity << '\n';

@@ -205,6 +205,8 @@ typedef struct {
 #else
     uint8_t map[2][Sites], block[Block];
 #endif
+    // At most 600 * 64,800 pages and 599 * 8,100 copied map bytes.
+    // Only the 15-position file driver uses reads. Widen before pricing.
     int pages, restored, reads, map_copy;
 } Wire;
 
@@ -215,7 +217,7 @@ struct N1Writer {
     AVFrame *f;
     Wire wire;
     size_t frame_peak, packet_peak;
-    unsigned count;
+    unsigned count, limit;
     int cow;
 };
 
@@ -283,6 +285,7 @@ static void scatter(Wire *w, AVFrame *f, const uint8_t *now, const uint8_t *prev
 static N1Writer *begin(const char *tmp) {
     N1Writer *w=calloc(1,sizeof(*w));
     NEED(w);
+    w->limit=N;
     const AVCodec *codec=avcodec_find_encoder(AV_CODEC_ID_FFV1);
     AVCodecContext *c=avcodec_alloc_context3(codec);
     AVFrame *f=av_frame_alloc();
@@ -333,7 +336,7 @@ static void submit(N1Writer *w, const uint8_t *now, const uint8_t *prev,
                    Input in) {
     AVFrame *f=w->f;
     AVPacket *p=w->p;
-    NEED(w->count<N);
+    NEED(w->count<w->limit);
     if (!av_frame_is_writable(f)) {
         ++w->cow;
         OK(av_frame_make_writable(f));
@@ -364,7 +367,7 @@ static void release_writer(N1Writer *w) {
 }
 
 static void end(N1Writer *w) {
-    NEED(w && w->count==N);
+    NEED(w && w->count==w->limit);
     AVFormatContext *m=w->m;
     OK(avcodec_send_frame(w->c,NULL));
     NEED(avcodec_receive_packet(w->c,w->p)==AVERROR_EOF);
@@ -372,11 +375,13 @@ static void end(N1Writer *w) {
     avio_flush(m->pb);
     NEED(!m->pb->error);
     Wire *in=&w->wire;
-    printf("pages=%d restored=%d wire=%d reads=%d map_copy=%d swizzle=%d restore=%d init=%d "
-           "cow=%d cow_bytes=%d canvas_writes=%d pipe=0 codec_in=%d\n",
-           in->pages,in->restored,N*Sites+in->pages*Page,in->reads,in->map_copy,
-           in->pages*Page,in->restored*Page,Picture,w->cow,w->cow*Picture,
-           (1+w->cow)*Picture+(in->pages+in->restored)*Page,N*Picture);
+    const int64_t frames=w->count, swizzle=(int64_t)in->pages*Page;
+    const int64_t restore=(int64_t)in->restored*Page, copy=(int64_t)w->cow*Picture;
+    printf("pages=%d restored=%d wire=%"PRId64" reads=%d map_copy=%d swizzle=%"PRId64
+           " restore=%"PRId64" init=%d cow=%d cow_bytes=%"PRId64
+           " canvas_writes=%"PRId64" pipe=0 codec_in=%"PRId64"\n",
+           in->pages,in->restored,frames*Sites+swizzle,in->reads,in->map_copy,
+           swizzle,restore,Picture,w->cow,copy,copy+Picture+swizzle+restore,frames*Picture);
     printf("wire_scratch=%zu max_frame_buf=%zu max_packet_buf=%zu avio_written=%"PRId64
            " process_peak_KiB=%ld\n",sizeof(*in),w->frame_peak,w->packet_peak,
            m->pb->bytes_written,peak_kib());
@@ -392,11 +397,17 @@ N1Writer *n1_open(const char *unchecked) {
     return begin(unchecked);
 }
 
+N1Writer *n1_open_window(const char *unchecked) {
+    N1Writer *w=n1_open(unchecked);
+    w->limit=600;
+    return w;
+}
+
 void n1_push(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
              const void *rgba, size_t bytes) {
     NEED(w && position==w->count && mask && sites==Sites);
     submit(w,mask,w->wire.prev,(Input){.payload=rgba,.bytes=bytes});
-    if (w->count<N) {
+    if (w->count<w->limit) {
         memcpy(w->wire.prev,mask,Sites);
         w->wire.map_copy+=Sites;
     }
