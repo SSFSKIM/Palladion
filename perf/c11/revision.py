@@ -27,7 +27,7 @@ else:
 ROOT = suite.ROOT
 BIN = suite.BIN
 PRESETS = {"preview": [1920, 1080], "master-1080p": [1920, 1080], "master-4k": [3840, 2160]}
-EDITS = tuple(suite.SHOTS)
+EDITS = (*suite.SHOTS, *suite.NATIVE_CUTS)
 
 
 def _shot(scene):

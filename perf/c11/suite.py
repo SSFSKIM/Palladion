@@ -101,14 +101,21 @@ def _inputs(path):
     yield from sorted(f for f in (path.parent/"scene.lock").rglob("*") if f.is_file())
 
 
+# Same source movie, frame count and revision, independent staged bytes.
+# Never change the input digest of a historical study when adding a cut.
+NATIVE_CUTS = {"recap_native": "recap"}
+
+
 def catalog(names):
-    evidence.require(names and len(names) == len(set(names)) and all(n in SHOTS for n in names),
+    timelines = [NATIVE_CUTS.get(name, name) for name in names]
+    evidence.require(names and len(names) == len(set(timelines)) and all(n in SHOTS for n in timelines),
                      "need distinct library shots")
     shots, gaps = [], {}
-    for name in names:
-        family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[name]
+    for name, timeline in zip(names, timelines, strict=True):
+        family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[timeline]
         source = "examples" if project == "examples" else "perf/c11/library"
-        script = ROOT/source/name/"scene.py"
+        folder = ROOT/source/timeline
+        script = (folder/"native" if name in NATIVE_CUTS else folder)/"scene.py"
         try:
             evidence.require(script.read_text().count(old) == 1, f"stale edit: {name}")
             hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in _inputs(script)}
@@ -137,7 +144,8 @@ def stage(shot, tmp):
 
 
 def edit(shot, dest):
-    old, new = SHOTS[shot["name"]][-2:]
+    name = shot["name"]
+    old, new = SHOTS[NATIVE_CUTS.get(name, name)][-2:]
     source = dest.read_text()
     evidence.require(source.count(old) == 1, "stale revision fixture")
     dest.write_text(source.replace(old, new))
