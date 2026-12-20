@@ -229,3 +229,23 @@ including the temporal proof were 72,953,292 B vs 248,212,092
 for indexed spatial alone. These numbers exclude geometry and
 bridge costs. Keep temporal sharing independent of the stroke
 gate; this is not a justification to admit unrelated joins.
+
+### Revisit the eligibility boundary, not the sample selection
+
+[Same five positions and same package hash](2026-12-20-linearity-miter.counts),
+7a567bb3a. All four tests passed including the apex threshold,
+smooth/reversal, hidden-contact and mixed-style controls. Admit
+butt-cap miter strokes only with bounded device controls and
+width, finite limit L in [1,10]. For unit tangents with dot k,
+the stock outer join is admitted only when (1+k)L² ≥ 2. Its
+offset length r√(2/(1+k)) is thus no greater than rL. Keep one
+extra pixel of margin and build actual outlines for contact.
+
+All 608 were eligible; 291 needed expansion. But the disappearing
+strokes were mostly short ticks: 224,290 → 220,446 outline points
+(only 1.71% fewer). The gain is in residency and scans: 59,337
+admission controls + 55,493 device points + 1,000 hull points,
+vs 59,337 + 225,290 previously, before common flattening. Largest
+named gated footprint 2,901,422 → 2,107,550 B. Same 2,753,409 sites.
+Prefer the bounded proof when the outline storage matters; do
+not infer a speed ratio from the number of skipped strokes.
