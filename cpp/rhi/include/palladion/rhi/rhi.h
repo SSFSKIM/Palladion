@@ -541,15 +541,17 @@ public:
     // or each submission had completed before the next was committed; reused once completed, 4096 commits did not
     // grow the count and completed. Without validation 4097 alive completed. Whether the count is per device or per
     // process is not measured. With T timestamps the most a submission wrote (T <= 256) and F submissions in flight:
-    //   the device holds at most T + 2 command buffer objects (an encoder's T + 1 and its uploads' one), reusing each
-    //     once it is committed, so they do not grow with F (from the code: known);
-    //   F submissions commit at most the timestamps in flight (<= 768) plus 2 F command buffers not yet completed;
-    //     whether such a commit still counts once its object is reused for a later one is not known, and if it does
-    //     the validation layer sees at most T + 2 + 768 + 2 F (about 1030 + 2 F at the caps) on the device.
+    //   without validation the device holds at most T + 2 command buffer objects (an encoder's T + 1 and its
+    //     uploads' one), reusing each once it is committed, so they do not grow with F (from the code: known);
+    //   under validation it reuses none (the command allocator's rule, device_mtl.mm at poolAllocator): each is fresh,
+    //     kept by its submission until the submission is collected after it completes, then let go, so the objects
+    //     alive are the open encoder's T + 1 and the committed ones of submissions not yet collected (from the code);
+    //   F submissions commit at most the timestamps in flight (<= 768) plus 2 F command buffers not yet completed,
+    //     so the validation layer sees at most T + 2 + 768 + 2 F (about 1030 + 2 F at the caps) on the device, and
+    //     more only while Metal holds a completed one past its collection.
     // So one device within both bounds stays at about a quarter of the count that failed, with few submissions in
     // flight (a frame loop keeps 1 to 3). Two cases are not measured and not bounded here: several devices in one
-    // process, if the count is per process (16 devices holding 258 each reach about 4100), and F, which nothing caps,
-    // if a pending commit counts once its object is reused.
+    // process, if the count is per process (16 devices holding 258 each reach about 4100), and F, which nothing caps.
     // On Metal a queued wait (a command queue's waitForEvent) times out. Apple documents that it does, and that a wait
     // that times out unblocks the work queued after it (MTLEvent's documentation), but not after how long: measured
     // 3.9 to 4.2 s on the mini (an Apple M2 Pro, macOS 27.0), with and without validation, for a wait on an event the

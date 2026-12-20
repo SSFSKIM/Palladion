@@ -129,15 +129,13 @@ Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& l
 
 Hash list_root(std::string_view domain, std::uint64_t leaves, std::span<const Hash> groups, Bytes* preimage) {
   Encoder e(domain, preimage);
-  e.u64(leaves).count(groups);
-  for (const Hash& g : groups) e.hash(g);
+  e.u64(leaves).count(groups).hashes(groups);
   return e.done();
 }
 
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps, Bytes* preimage) {
   Encoder e(kSectionsDomain, preimage);
-  e.hash(view).hash(scene3).count(overlay_steps);
-  for (const Hash& h : overlay_steps) e.hash(h);
+  e.hash(view).hash(scene3).count(overlay_steps).hashes(overlay_steps);
   return e.done();
 }
 
