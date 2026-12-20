@@ -87,6 +87,60 @@ TEST(GateReach, OutlineBeforeCoverage) {
   }
 }
 
+TEST(GateReach, BoundedMiter) {
+  using namespace curve;
+  const StrokeStyle pen{4,Cap::Butt,Join::Miter,10};
+  auto wedge=[](float h) {
+    Path p;
+    p.move_to({-1,-h}).line_to({0,0}).line_to({1,-h});
+    return p;
+  };
+  auto probe=[](const Path& path,Affine px,StrokeStyle style) {
+    std::vector<Point> points;
+    for (auto p:path.points()) points.push_back(px.apply(p));
+    const auto device=Path::from(path.verbs(),points);
+    const auto actual=stroke_draw(path,{},device,style,kFlattenTolerance);
+    const int row=eager_row(actual);
+    const int scheduled=stroke_row(path,px,style);
+    EXPECT_NE(scheduled,-2);
+    if (row>=0) {
+      EXPECT_GE(scheduled,0);
+      EXPECT_LE(scheduled,row);
+    }
+    return row;
+  };
+  // The stock tip reaches r*sqrt(1+h*h) at this symmetric turn.
+  // At h=9.9 it is the only part reaching the viewport. At h=10
+  // a limit of ten bevels it away; never assume a limit forces a tip.
+  const auto above=Affine::translate(300,-18);
+  EXPECT_EQ(probe(wedge(9.9f),above,pen),0);
+  EXPECT_EQ(probe(wedge(10),above,pen),-1);
+  EXPECT_EQ(stroke_row(wedge(9.9f),Affine::translate(300,-24),pen),-1);
+  const auto apex=wedge(9.9f);
+  for (float limit:{.99f,10.01f,std::numeric_limits<float>::infinity(),
+                    std::numeric_limits<float>::quiet_NaN()}) {
+    auto unsupported=pen;
+    unsupported.miter_limit=limit;
+    EXPECT_EQ(stroke_row(apex,above,unsupported),-2);
+  }
+  // An interior smooth join, exact stationary cubic at t=1/2,
+  // and a closed reversal. Check reach against stroke_draw itself,
+  // including a reflection and the lower supported limit.
+  Path smooth,cusp,back;
+  smooth.move_to({-10,-8}).cubic_to({-6,-8},{-4,0},{0,0})
+        .cubic_to({4,.0002f},{6,-8},{10,-8});
+  cusp.move_to({0,0}).cubic_to({18,20},{-12,20},{30,0});
+  back.move_to({-5,0}).line_to({5,0}).close();
+  for (const auto* path:{&smooth,&cusp,&back}) {
+    for (float limit:{1.f,4.f,10.f}) {
+      auto style=pen;
+      style.miter_limit=limit;
+      EXPECT_GE(probe(*path,{-1,0,0,1,200,443.75f},style),0);
+      probe(*path,Affine::translate(220,-1.5f),style);
+    }
+  }
+}
+
 // Compare the complete ordered stream, even under a later opaque reset.
 // Header offsets are relative to different storage; compact paint ranks
 // can also differ. The opening tag is the original ordinal plus one.
@@ -186,6 +240,18 @@ TEST(GateReach, HiddenContactAndMixedActivation) {
     add(slab,.25f,680,0);
     add(slab,width-20.25f,680,0);
     add(Outline().move(-40,0).line(width+40,0),0,460,8);
+    // A tip which ordinary half-width rejection would erase, and
+    // the very same shape with a bevel forced by the saved limit.
+    const auto apex=Outline().move(-1,-9.9f).line(0,0).line(1,-9.9f);
+    add(apex,300,-18,4,S::LineCap::Butt,S::LineJoin::Miter);
+    add(apex,320,-18,4,S::LineCap::Butt,S::LineJoin::Miter).stroke->miter_limit=4;
+    add(Outline().move(-10,-8).cubic(-6,-8,-4,0,0,0).cubic(4,.0002f,6,-8,10,-8),
+        400,230,4,S::LineCap::Butt,S::LineJoin::Miter);
+    add(Outline().move(0,0).cubic(18,20,-12,20,30,0),460,230,4,
+        S::LineCap::Butt,S::LineJoin::Miter);
+    // Also retain a bevel in-view: replacing its saved limit by ten
+    // would change the emitted stream even with perfect admission.
+    add(apex,510,315,4,S::LineCap::Butt,S::LineJoin::Miter).stroke->miter_limit=4;
   }
   Gate gate;
   OverlayLists full;
@@ -209,11 +275,19 @@ TEST(GateReach, HiddenContactAndMixedActivation) {
     EXPECT_EQ(gate.first_row(k,11),-1);
     EXPECT_EQ(gate.first_row(k,12),-1);
     for (Word i:{13u,14u,17u}) EXPECT_GE(gate.first_row(k,i),0);
+    EXPECT_EQ(gate.first_row(k,18),0);
+    EXPECT_EQ(gate.first_row(k,19),-1);
+    EXPECT_GE(gate.first_row(k,20),0);
+    EXPECT_GE(gate.first_row(k,21),0);
+    EXPECT_GE(gate.first_row(k,22),0);
   }
   ThreadPool pool(1);
   StockRows evidence(f,pool);
   for (Word k=0;k<steps;++k) {
     const auto& b=evidence.stock[k];
+    const auto* tip=b.tiles.data()+4*(300/64);
+    ASSERT_GT(tip[1],0u);
+    EXPECT_EQ(b.paints.at(b.commands.at(2*tip[0])>>16).entity,19u);
     ASSERT_EQ((b.tiles.at(3)>>8)&1,1-k%2);
     constexpr Word wides=width/64;
     const Word edge=4*(700/4)*wides;

@@ -26,7 +26,7 @@ class Gate {
   friend struct GatePass;
   struct Recipe {
     curve::Affine scene;
-    float width;
+    curve::StrokeStyle style;
     int row;
   };
   std::vector<Recipe> pens;
