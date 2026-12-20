@@ -64,6 +64,57 @@ retains those references for whole untrimmed paths. These are Direct
 fills with no view group and zero stroke width. A changing middle with
 even one such resource fails the generated-path guard.
 
+### Actual package, frame zero: the guard rejects it
+
+Private Linux Release baseline `5dc38c734`, not a device or timing row.
+[The fixture](../../../cpp/render/regions/tests/w_math.h) used the
+[benchmark builder](../../../cpp/scene/tools/m4/prep.sh#L61) with
+`pld-ir build`, not the archived geometry. Two separate opens, one
+N1 worker and one production evaluator. The worker's serialized
+description matched the production snapshot byte for byte, including
+entities. Tier 0 resolved the latter at 1920×1080 with the standard
+Hybrid64 pattern. Eight instants in one 60 Hz frame, 1,470,000 Flicks apart,
+from 0 through 10,290,000, gave:
+
+- **2,287 opening fills → 2,337 closing fills**; 2,337 distinct
+  resources overall, all Direct fills. An ordinal-only comparison
+  cannot assume equal-length lists, even within one frame.
+- **1,157 of 32,400 tiles (3.57%)** differed from opening at some
+  later step in RGBA or any of the four sample alphas, before packing.
+  This is an oracle measurement, not a mask available to the planner.
+  It says nothing about whether a held tile is blank.
+- `PLD_W_MATH=<built package> pld_motion_composite_test
+  --gtest_filter=MathPackage.FirstExposure` failed **only** at
+  `plan.local()`: false, expected true. The generated-path guard
+  left the run allocation dense at **132,710,400 bytes**, before
+  its dummy map. No resource optimization ran.
+
+Package SHA-256
+`3ae5f41db69abddc807aaf512f6256a381cca4fd6f3b76e1ea26707d14dcf4e9`,
+package key
+`170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac`.
+Not yet matched to the timed host's file. Versus `f06983c5b`, the
+builder, IR and scene writer agree in source; the evaluator includes
+a later snapshot-builder scratch reuse change.
+
+### Comparison scope, source only
+
+At `aafaddc5f`, the [incidence test](../../../cpp/render/regions/tests/hull_test.cpp)
+covers the sequential [0,600) eight-step [verdict window](../../../cpp/scene/tools/m4/batch.sh#L67),
+not the whole 47 seconds or the random-access repetitions. The
+pixel oracle covers [0,15) only, including frame zero above. The
+[page test](../../../cpp/render/regions/tests/grid_test.cpp) for
+that same subset uses the actual opaque black background, not the
+archive trial's synthetic colour. With `PLD_GRID_EXPORT=1` it writes
+`w_math/grid.pages` and `w_math/fresh.rgba` in fresh private scratch.
+The matching consumer is `7c072353f:cpp/media/tests/delivery/n1_canvas.py`:
+it derives frame lengths from the directories and pipes full BGRA
+pictures to the locked FFV1 v3 CLI before checking the closed file
+against the fresh frames. Neither this export nor the 600-frame test
+has run; both require the package proof first.
+
+### Candidate scope
+
 A comparison can use the [existing N1 open traversal](../../../cpp/scene/src/open.cpp#L103):
 for Path2D nodes prepared as PathResource, match the **resource hash**
 against the package-pinned path and its [local control extrema](../../../cpp/eval/src/scene.cpp#L735).
