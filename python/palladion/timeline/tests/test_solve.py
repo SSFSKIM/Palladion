@@ -368,7 +368,16 @@ def _b4_decided():
 
 
 def _b4_only_the_solve():
-    return _anchored_twin(True)[0]
+    # Keep the pinned return and ordering dependency. The overlapping
+    # owners in _anchored_twin now require structural presence even with
+    # solved frames, so they cannot test forcing a *different* verdict.
+    a = P.Square()
+    s = TL.Scene(fps=30)
+    s.add(a)
+    back = P.FadeIn(a).at(2.5)
+    s.timeline = TL.Sequential(TL.Parallel(TL.Sequential(TL.Wait(1), P.FadeOut(a)), TL.Sequential(back)),
+                               P.ReplacementTransform(a, P.Triangle()))
+    return s
 
 
 def _b4_remove(Remove):

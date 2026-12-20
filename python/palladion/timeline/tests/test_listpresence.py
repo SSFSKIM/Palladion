@@ -108,7 +108,18 @@ def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
 
 def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(built) -> None:
     decided = [n for n, w in built.items() if w is not None and w[3].stop is None]
-    assert len(decided) >= 350
+    # These native cases are also resolved, but deliberately do not
+    # take the replay's implicit placement as their expected picture.
+    # Require the same coverage floor and check the explicit tree for
+    # each such case. test_listdiff pins every boundary difference.
+    structural = {
+        "the model stops: a collection effect would introduce or reorder drawings",
+        "the model stops: the list replay places a replacement in a different slot from its owner",
+        "the model stops: a second collection would keep a departed source on screen",
+    }
+    by_slot = [n for n, w in built.items() if w is not None and w[3].stop in structural]
+    assert len(decided) + len(by_slot) >= 350
+    assert all(built[n][1] == built[n][0] for n in by_slot)
     cases = LD.cases()
     wrong = {n: got for n in decided if (got := LD.reading(cases[n], arm=A.MODEL)) is not None}
     assert wrong == {}
