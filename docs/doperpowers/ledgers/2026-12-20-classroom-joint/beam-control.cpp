@@ -6,7 +6,9 @@
 #include "../2026-12-20-classroom-ink/transfer.h"
 #include "../2026-12-20-classroom-ink/plane.h"
 #include "link.h"
-#include "stock.h"
+#include "../2026-12-20-classroom-moments/geometry.h"
+#include "../2026-12-20-classroom-ink/reference.h"
+#include "film.h"
 
 #include "interface.h"
 #include "beam.h"
