@@ -1,0 +1,101 @@
+// Test-only discriminator upstream of motion::Producer. Candidate first;
+// neither the complete bridge nor its expanded paths are an input.
+#include "motion.h"
+#include "palladion/render/tier0/overlay.h"
+#include "palladion/scene/bridge.h"
+#include "palladion/scene/frame_program.h"
+#include <gtest/gtest.h>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+
+namespace palladion::pq::motion {
+namespace {
+using namespace render::tier0;
+
+PathResource paths(std::shared_ptr<const scene::OpenedScene> scene) {
+  return [scene=std::move(scene)](const schema::Hash256& h) {
+    ir::Hash key;
+    std::memcpy(key.bytes.data(),h.bytes()->data(),key.bytes.size());
+    return scene->evaluator().resource(key).value();
+  };
+}
+
+struct Full {
+  explicit Full(PathResource p):lookup(std::move(p)) {}
+  PathResource lookup;
+  OverlayLists all;
+  size_t wire=0,submitted=0,strokes=0,fetches=0;
+  bool build(const scene::FrameDescription& f) {
+    const auto data=scene::to_snapshot(f);
+    wire=data.size();
+    submitted=strokes=fetches=0;
+    const auto* snap=flatbuffers::GetRoot<schema::FrameSnapshot>(data.data());
+    for (const auto* step:*snap->overlay()->steps()) if (step->draws())
+      for (const auto* d:*step->draws()) {
+        ++submitted;
+        strokes+=d->stroke()!=nullptr;
+      }
+    overlay_lists(*snap,width,height,[&](const auto& h){ ++fetches; return lookup(h); },kFlattenTolerance,all);
+    return all.steps.size()==steps;
+  }
+  const DisplayList& operator[](size_t k) const { return all.steps.at(k); }
+};
+
+bool identical(const Draw& a,const Draw& b) {
+  auto same=[](const auto& x,const auto& y) {
+    return x.size()==y.size() && (x.empty() || !std::memcmp(x.data(),y.data(),x.size()*sizeof(x.front())));
+  };
+  return a.entity==b.entity && a.rule==b.rule && same(a.color,b.color) &&
+      !std::memcmp(&a.transform,&b.transform,sizeof(a.transform)) &&
+      same(a.path->verbs(),b.path->verbs()) && same(a.path->points(),b.path->points());
+}
+
+TEST(IllustrationProjection, BeforeExpansion) {
+  const auto* path=std::getenv("PLD_MOTION_ILLUSTRATION");
+  ASSERT_TRUE(path);
+  ir::Diagnostics diag;
+  auto opened=scene::OpenedScene::open_file(path,diag);
+  ASSERT_TRUE(opened);
+  ASSERT_EQ(opened->duration(),360);
+  if (const char* expected=std::getenv("PLD_MOTION_HASH"))
+    ASSERT_EQ(opened->package_hash().hex(),expected);
+  scene::Worker worker(opened);
+  Full candidate(paths(opened)),oracle(paths(opened));
+  std::cout<<"projection package="<<opened->package_hash().hex()<<'\n';
+  bool cold=true;
+  for (unsigned position:{274u,275u,295u,310u,274u,200u,290u,330u}) {
+    SCOPED_TRACE(position);
+    const auto frame=worker.describe(position,steps,diag);
+    ASSERT_TRUE(frame);
+    const bool hit=candidate.build(*frame);
+    const bool distinct=oracle.build(*frame);
+    EXPECT_EQ(distinct,position!=330);
+    EXPECT_EQ(hit,position!=200 && distinct);
+    std::cout<<"projection frame="<<position<<" accepted="<<hit
+             <<" full_B="<<oracle.wire<<" subset_B="<<candidate.wire
+             <<" full_draws="<<oracle.submitted<<" selected="<<candidate.submitted
+             <<" full_strokes="<<oracle.strokes<<" expanded="<<candidate.strokes
+             <<" full_fetches="<<oracle.fetches<<" fetches="<<candidate.fetches<<'\n';
+    if (position==200 || !distinct) {
+      EXPECT_EQ(candidate.submitted,0u);
+      cold=true;
+      continue;
+    }
+    ASSERT_TRUE(hit);
+    EXPECT_LT(candidate.submitted,oracle.submitted/(cold ? 4 : 16));
+    EXPECT_LT(candidate.strokes,oracle.strokes/(cold ? 4 : 16));
+    for (unsigned k=0;k<steps;++k) {
+      const auto& a=candidate[k];
+      const auto& b=oracle[k];
+      ASSERT_EQ(a.width,b.width);
+      ASSERT_EQ(a.height,b.height);
+      ASSERT_EQ(a.draws.size(),b.draws.size());
+      for (size_t i=0;i<b.draws.size();++i)
+        if (!identical(a.draws[i],b.draws[i])) FAIL()<<"expanded mismatch step="<<k<<" rank="<<i;
+    }
+    cold=false;
+  }
+}
+} // namespace
+} // namespace palladion::pq::motion
