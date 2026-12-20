@@ -19,11 +19,9 @@ namespace palladion::eval {
 /// that its node has control points of its own, is check_tracks' (tracks.h).
 bool check_path_ops(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-/// What a node's kind declares of its path operations: a Path2D's trim mode and dash, read from
-/// it (the Path2D overload of prepare_path_ops); a Glyph's outline is trimmed by proportion of
-/// curves and has no dash (C3 AD8, package.fbs TrimStart).
+/// A Path2D or Glyph declares how to trim its source. Only a Path2D may have a dash.
 struct PathOpsSpec {
-  curve::TrimMode mode = curve::TrimMode::Proportion;
+  schema::TrimMode mode = schema::TrimMode::Proportion;
   const schema::Dash* dash = nullptr;
 };
 

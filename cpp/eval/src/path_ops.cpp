@@ -94,7 +94,7 @@ bool prepare_path_ops(const S::Path2D& path, const S::Node& node, bool tracked, 
   out = {};
   if (auto why = path_ops_problem(path); !why.empty()) return invalid(diagnostics, node_name + ": " + why, node.id());
   PathOpsSpec spec;
-  spec.mode = path.trim_mode() == S::TrimMode::ArcLength ? curve::TrimMode::ArcLength : curve::TrimMode::Proportion;
+  spec.mode = path.trim_mode();
   spec.dash = path.dash();
   return prepare_path_ops(spec, node, tracked, out, node_name, node_index, diagnostics);
 }
@@ -102,7 +102,7 @@ bool prepare_path_ops(const S::Path2D& path, const S::Node& node, bool tracked, 
 bool prepare_path_ops(const PathOpsSpec& spec, const S::Node& node, bool tracked, PathOpsPrep& out,
                       const std::string&, std::int32_t, ir::Diagnostics&) {
   out = {};
-  out.mode = spec.mode;
+  out.mode = spec.mode == S::TrimMode::ArcLength ? curve::TrimMode::ArcLength : curve::TrimMode::Proportion;
   bool trim_set = false;
   if (const auto* props = node.properties())
     for (const S::Property* p : *props)

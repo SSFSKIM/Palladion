@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -212,13 +213,19 @@ TEST(GlyphChoiceEval, ADigitSlotDrawsEachItemWhereTheTypesetterPlacedIt) {
   // L(linear) of that item, bit for bit), outline, bounds and draw; trimmed, the same cut.
   const Typeset ts(kDigits);
   ASSERT_EQ(ts.content().item_count, 10u);
-  for (const bool trimmed : {false, true}) {
-  SCOPED_TRACE(trimmed ? "trimmed" : "whole");
+  for (auto mode : std::array<std::optional<S::TrimMode>, 3>{std::nullopt, S::TrimMode::Proportion,
+                                                            S::TrimMode::ArcLength}) {
+  const bool trimmed = mode.has_value();
+  SCOPED_TRACE(trimmed ? S::EnumNameTrimMode(*mode) : "whole");
   Digits slot(ts, true), each(ts, false);
   slot.s.base(slot.glyph(), P::Choice, expr({stepping(slot.s).id}));
   if (trimmed) {
-    slot.s.base(slot.glyph(), P::TrimEnd, constant({0.5}));
-    for (std::uint32_t k = 0; k < 10; ++k) each.s.base(each.glyph(k), P::TrimEnd, constant({0.5}));
+    auto half = [&](Digits& d, std::uint32_t glyph) {
+      d.s.pkg->composition->nodes[glyph]->kind.AsGlyph()->trim_mode = *mode;
+      d.s.base(glyph, P::TrimEnd, constant({0.5}));
+    };
+    half(slot, slot.glyph());
+    for (std::uint32_t k = 0; k < 10; ++k) half(each, each.glyph(k));
   }
   auto a = slot.build(), b = each.build();
   ASSERT_TRUE(a && b);
