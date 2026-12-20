@@ -10,7 +10,7 @@ struct Group {
     Key key;
     int j,face;
     V ray;
-    double mass; // in pixel-pose units; all nonopening poses weigh 2/15
+    double mass; // in units of 2/15 of an exposure
     V sum;
     int count;
     bool reduced=false;
@@ -24,6 +24,10 @@ struct Group {
     }
 };
 using Groups=vector<Group>;
+inline Group member(Key k,int j,int face,V ray,double area){
+    double weight=j?area:.5*area;
+    return {k,j,face,ray,weight,normalize(ray)*weight,1};
+}
 
 struct Prices {
     long keys=0,probes=0,exactJoins=0,litJoins=0,pairs=0,distances=0,moves=0;
@@ -33,7 +37,8 @@ struct Prices {
     size_t peakStore=0,peakScratch=0;
     double distortion=0,unrepresented=0;
 
-    unsigned select(const vector<unsigned>& used,unsigned forced,const Loss& loss){
+    unsigned select(const vector<unsigned>& used,unsigned forced,const Loss& loss,int slots=28){
+        check(!(forced&1u),"opening cannot revert");
         unsigned best=254;
         double least=1e100;
         for(unsigned m=forced;m<=254;m+=2){
@@ -43,15 +48,16 @@ struct Prices {
             for(unsigned key:used){
                 ++maskTests;
                 price+=(key&~m)!=0;
-                if(price>28)break;
+                if(price>slots)break;
             }
-            if(price>28)continue;
+            if(price>slots)continue;
             double penalty=0;
             for(int j=1;j<8;++j)if(m&(1u<<j))penalty+=loss[j];
             if(penalty<least||(penalty==least&&std::popcount(m)<std::popcount(best))){
                 least=penalty;best=m;
             }
         }
+        check(least<1e100,"cannot fit mandatory opening owners");
         unrepresented+=least;
         return best;
     }
@@ -121,18 +127,22 @@ struct Schedule {
     int calls=0;
     bool approx=false;
 
+    // With a separate pick bill, j=0 contributes area to colour;
+    // the four ordered pick rays are never inputs to that schedule.
     void build(const World& w,const Cameras& cam,Pixel p,const BatchRows& rows,size_t i,
-               Prices& bill,RayBill& rays){
+               Prices& bill,RayBill& rays,RayBill* picks=nullptr){
         Groups raw;
         vector<unsigned> masks;
-        int full=4;
-        for(int j=1;j<8;++j){
+        int fixed=picks?0:4;
+        int full=fixed;
+        for(int j=picks?0:1;j<8;++j){
             const auto& parts=rows[j][i];
+            if(!j)check(!parts.empty(),"no measured opening");
             if(parts.empty()){fallback|=1u<<j;full+=4;continue;}
             for(const auto& part:parts){
                 ++full;++bill.keys;
                 V r=md::rayAt(cam[j],p,part.center);
-                Group g{key(w,part.face,r),j,part.face,r,part.mass,normalize(r)*part.mass,1};
+                Group g=member(key(w,part.face,r),j,part.face,r,part.mass);
                 raw.push_back(g);
                 size_t k=0;
                 for(;k<exact.size();++k){
@@ -145,7 +155,7 @@ struct Schedule {
             }
         }
         const int forced=std::popcount(fallback);
-        int demand=4+forced*4+int(exact.size());
+        int demand=fixed+forced*4+int(exact.size());
         bill.compulsory+=forced;bill.full+=full;bill.exact+=demand;
         bill.fullOver+=full>32;bill.exactOver+=demand>32;
         bill.maxFull=std::max(bill.maxFull,full);bill.maxExact=std::max(bill.maxExact,demand);
@@ -157,18 +167,18 @@ struct Schedule {
                     if(exact[a].key==exact[b].key){masks[a]|=masks[b];masks[b]=0;}
                 }
         }
-        int minSlots=4+4*forced+int(std::count_if(masks.begin(),masks.end(),[](auto v){return v!=0;}));
+        int minSlots=fixed+4*forced+int(std::count_if(masks.begin(),masks.end(),[](auto v){return v!=0;}));
         // The minimum is only evaluated on actual overflows.
         if(demand>32)bill.maxMin=std::max(bill.maxMin,minSlots);
         const bool excess=minSlots>32;
         Loss loss{};
         for(int j=0;j<8;++j)if(!j||excess||(fallback&(1u<<j))){
-            hits[j]=trace(w,cam[j],p,rays);
+            hits[j]=trace(w,cam[j],p,!j&&picks?*picks:rays);
             if(j&&!(fallback&(1u<<j)))loss[j]=disagreement(rows[j][i],hits[j],bill);
         }
         if(excess){
             ++bill.overflow;
-            fallback=bill.select(masks,fallback,loss);
+            fallback=bill.select(masks,fallback,loss,32-fixed);
             // Restore exact sums for retained members only.
             exact.clear();
             for(const auto& g:raw)if(!(fallback&(1u<<g.j))){
@@ -179,7 +189,7 @@ struct Schedule {
                 if(it==exact.end())exact.push_back(g);else it->absorb(g);
             }
         }
-        int reserved=4+4*std::popcount(fallback);
+        int reserved=fixed+4*std::popcount(fallback);
         bill.reverted+=std::popcount(fallback)-forced;
         paid=exact;
         approx=int(paid.size())+reserved>32;
