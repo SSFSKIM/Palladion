@@ -6,7 +6,7 @@
 // disagreements with production (and pins 5-8) and the shared closure turned red, each asserting only what a caller
 // observes (what is reported or answered, who is called and how often, what is made). Any restructure of how waiting,
 // deficit wakes, lineage or a met cut are recorded keeps them green. One filter runs them all:
-//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole:Room.AFrameDroppedWithoutAReleaseEndsItsWaiting:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsLocalReservationIsCheckedAgain:Room.AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed:Room.AGrowWhileItsGrowthWaitsIsACallThatEndsItsToldRefusal:FramePool.AReleasedFramesFinalAnswerStandsAtItsCallsExit:FramePool.APlacementsCutIsAnUncountedPhysicalRefusal:FramePool.ACutPlacementIsAnsweredNotReplayedThoughAnotherCallPlacedItsRegionMeanwhile:FramePool.ADeviceRefusalIsAnsweredForItsRequestThoughTheRetryLacksCredit:Room.ACutsTicketStandsBesideTheGrowthCircleItsExitOpens:Room.AnExitsTicketSamplesItsFramesRoomInTheHoldThatArmedIt
+//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole:Room.AFrameDroppedWithoutAReleaseEndsItsWaiting:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsLocalReservationIsCheckedAgain:Room.AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed:Room.AGrowWhileItsGrowthWaitsIsACallThatEndsItsToldRefusal:FramePool.AReleasedFramesFinalAnswerStandsAtItsCallsExit:FramePool.APlacementsCutIsAnUncountedPhysicalRefusal:FramePool.ACutPlacementIsAnsweredNotReplayedThoughAnotherCallPlacedItsRegionMeanwhile:FramePool.ADeviceRefusalIsAnsweredForItsRequestThoughTheRetryLacksCredit:Room.ACutsTicketStandsBesideTheGrowthCircleItsExitOpens:Room.AnExitsTicketSamplesItsFramesRoomInTheHoldThatArmedIt:Room.AReadbackHoldAndARuleRefusedRecordAreCallsThatEndTheFramesToldRefusal
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
@@ -7882,6 +7882,65 @@ TEST(Room, AnExitsTicketSamplesItsFramesRoomInTheHoldThatArmedIt) {
         if (!release) F->release();
         H->release();
         range.reset();
+    }
+}
+
+// A readback hold, and a recording refused for a rule, are calls of their frame (D1; the high read of
+// f5f2d85ce..176eaf348, finding D: every public entry that places for a frame constructs DeviceImpl::FrameCall): each
+// ends the frame's told refusal. A (1 MiB of readback, a live recording reading back 256 bytes) and B (1 MiB of
+// scratch) fill a 2 MiB child. B's stream region waits for credit; A's own, beside it, is told the stall (AHolderEnds).
+// B ends. A's recording completes and its hook holds the readback (granted: its chunk is charged whole) and drops it;
+// or A records a graph that breaks a rule. C is admitted into B's space, and its stream region waits for credit where
+// only A and C hold: A's call ended its told refusal, so C waits alone (a plain Wait), where a refusal that outlived
+// the call would tell C the stall.
+TEST(Room, AReadbackHoldAndARuleRefusedRecordAreCallsThatEndTheFramesToldRefusal) {
+    for (const bool hold : {true, false}) {
+        SCOPED_TRACE(hold ? "a readback hold" : "a recording refused for a rule");
+        DeviceOptions o;
+        o.budgets.frame = 16 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        Budget* c = f.d().frameBudget().child("c", 2 * MiB);
+        ASSERT_TRUE(c);
+        Reservation rb, one;
+        rb.readback = 1 * MiB, one.scratch = 1 * MiB;
+        Admission A = f.d().admit(*c, rb), B = f.d().admit(*c, one);
+        ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+        Builder g1;
+        const uint32_t slot = g1.readback(256);
+        g1.fill(slot);
+        auto r = f.record(A.frame, g1.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        const Frame::StreamAnswer b = B.frame->stream(1, 256 * KiB);  // past B's reservation: credit c lacks
+        ASSERT_TRUE(b.bytes.empty() && b.refused.waits());
+        const Frame::StreamAnswer a = A.frame->stream(1, 256 * KiB);
+        ASSERT_TRUE(a.bytes.empty());
+        ASSERT_EQ(a.refused.action(), Refusal::Action::AHolderEnds) << "A's refusal beside B's was not told";
+        B.frame->release();
+        ASSERT_TRUE(detail::frameWaitView(*A.frame).told);
+        if (hold) {
+            std::unique_ptr<ReadbackHold> held;
+            r->onSegment([&](SegmentEvent&) { held = r->holdReadback(slot).hold; });
+            f.submitAll(r);
+            f.t->completeAll();
+            ASSERT_TRUE(held) << "the readback hold was not granted";
+            held.reset();
+        } else {
+            Builder bad;
+            const uint32_t s = bad.scratch();
+            bad.compute({{s, R, kStageCompute}});  // a scratch slot read before any write: a rule broken
+            auto refused = f.d().record(A.frame, bad.build());
+            ASSERT_EQ(refused->state(), RecordingState::Refused);
+        }
+        EXPECT_FALSE(detail::frameWaitView(*A.frame).told) << "A's call left its told refusal";
+        Admission C = f.d().admit(*c, one);
+        ASSERT_TRUE(C.frame) << C.what;
+        const Frame::StreamAnswer cAnswer = C.frame->stream(1, 256 * KiB);
+        ASSERT_TRUE(cAnswer.bytes.empty());
+        EXPECT_TRUE(cAnswer.refused.waits()) << "C's region does not wait";
+        EXPECT_EQ(cAnswer.refused.action(), Refusal::Action::None) << "A's told refusal outlived its call: C told a stall";
+        r.reset();
+        C.frame->release();
+        A.frame->release();
     }
 }
 
