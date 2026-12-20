@@ -704,11 +704,14 @@ TEST_F(MathPackage, StreamOnly) {
   const auto s = settings(width, height);
   Counts total;
   size_t handoff = 0;
+  const bool edited = std::getenv("PLD_EDIT_REEL") != nullptr;
   // One serial writer and its one private probe, no interleaved builds.
   // Nonempty iff the last submitted exposure used the same program for
   // every pose. No saved RGBA or ownership info at the sender.
   std::vector<std::uint8_t> prior;
-  for (U frame = 0; frame < 15; ++frame) {
+  for (U position = 0; position < edit_reel.size(); ++position) {
+    const U frame = edited ? edit_reel[position] : position;
+    SCOPED_TRACE(position);
     SCOPED_TRACE(frame);
     ASSERT_NO_FATAL_FAILURE(describe(frame));
     const FrameContext plan(description, s, {}, {}, {}, true, OverlaySource::Tier0WidthNeutral, bounds.get());
@@ -733,6 +736,11 @@ TEST_F(MathPackage, StreamOnly) {
     // The backdrop and transfer are fixed. This proves only final colour:
     // opening labels still come from the current palette, not this mask.
     const bool patch = !image.mask.empty() && !later.empty();
+    // Check the routes, never use the frame number to select them.
+    if (edited) {
+      const bool consecutive_full_program = position && frame%60 && edit_reel[position-1]%60;
+      ASSERT_EQ(patch, consecutive_full_program);
+    }
     if (patch) {
       ASSERT_EQ(prior.size(), later.size());
       for (size_t t = 0; t < later.size(); ++t)
@@ -756,7 +764,7 @@ TEST_F(MathPackage, StreamOnly) {
     handoff += image.mask.size() + image.pages.size()*sizeof(U);
     std::cout << "delivery frame=" << frame << " patch=" << patch
               << " folds=" << image.pages.size() << '\n';
-    (patch ? n1_patch : n1_push)(writer.get(), frame, image.mask.data(), image.mask.size(),
+    (patch ? n1_patch : n1_push)(writer.get(), position, image.mask.data(), image.mask.size(),
                                  image.pages.data(), image.pages.size() * sizeof(U));
     prior = std::move(later);
     total.sites += image.counts.sites;
@@ -764,12 +772,14 @@ TEST_F(MathPackage, StreamOnly) {
     total.prepared += image.counts.prepared;
   }
   n1_close(writer.release());
-  EXPECT_EQ(total.prepared, 2u);
-  EXPECT_EQ(total.fetches, 4624u);
+  EXPECT_EQ(total.prepared, edited ? 5u : 2u);
+  EXPECT_EQ(total.fetches, edited ? 2337u+4*2287u : 4624u);
   EXPECT_LT(handoff, 12060444u) << "still sent all populated pages";
-  EXPECT_LT(total.sites, 14164128u) << "no exclusion before resolving";
-  EXPECT_LT(total.patches, 66898432u) << "stored whole later pages";
-  EXPECT_LT(total.loads, 6193152u) << "gather reread unchanged lanes";
+  if (!edited) {
+    EXPECT_LT(total.sites, 14164128u) << "no exclusion before resolving";
+    EXPECT_LT(total.patches, 66898432u) << "stored whole later pages";
+    EXPECT_LT(total.loads, 6193152u) << "gather reread unchanged lanes";
+  }
   EXPECT_LE(total.anchor, pq::opening::Probe::default_limit);
   std::cout << "anchor_B=" << total.anchor << " program_B=" << total.retained
             << " compared_B=" << total.compared << " patches_B=" << total.patches
