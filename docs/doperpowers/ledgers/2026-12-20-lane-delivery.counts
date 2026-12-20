@@ -35,3 +35,12 @@ payload=984699 keys=0x1001 demux_read=985487
 payload=984699 keys=0x1001 demux_read=985452
 fresh=124416000 decoded=248832000 exact; diff_masks flags=0 clock=0 payload=0 peak_all_KiB=41856
 PASS borrowed.mkv vs CLI: closed BGRA, fresh RGBA, tags, clock, configuration and packets
+# 7c0d60ebd474d574b107557a5b338e4c3bb464cc sequential 600, PLD_STREAM_ONLY=1 PLD_WINDOW=1
+lane_groups=789766 lane_mask_bytes=3159064 lane_rgba_bytes=22540968
+pages=914135 restored=9 wire=46479264 reads=0 map_copy=162000 swizzle=38460200 restore=1152 init=8294400 cow=0 cow_bytes=0 canvas_writes=46755752 pipe=0 codec_in=4976640000
+prior_lane_capacity_B=24872
+delivery_count=600 partial=580 handoff=46479264
+anchor_B=4387512 program_B=6032092 compared_B=828742672 patches_B=621446856 peak_patch_capacity_B=1949696
+stream sites=64020993 loads=55841302 inherited=13299706 builds=11 fetches=25207 closed=39244948
+decoded_rgba=4976640000 sha256=effb781a37399c2873427dead5c3fd82292da203aecd9be3486d0f0ece6ea7a7
+PASS 600 packets and decoded pictures; 24 distinct pictures matched independent dense references

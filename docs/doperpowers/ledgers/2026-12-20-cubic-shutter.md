@@ -705,3 +705,23 @@ the union. Peak is not just the handoff count.
   outside support, incorrect group count, short and trailing payloads.
   Only the last full push defines support. The codec still consumes
   the whole picture on every timestamp.
+
+### Same 600 exposures, lane handoff
+
+The [full sequential run](2026-12-20-lane-delivery.counts) at
+`7c0d60ebd` reduced handoff from [121,869,280 B](2026-12-20-lane-mask.counts)
+to **46,479,264 B** (−61.86%; −90.37% vs 482,403,552 B unpruned).
+The total includes 4,860,000 B of page maps, 15,919,232 B of full
+pixel pushes on 20 positions, and 3,159,064 B of masks plus
+22,540,968 B of literals on the other 580. The number of resolved
+sites stayed at 64,020,993; fold reads fell from 75,478,572 to
+55,841,302. This still compares 828,742,672 B and materializes
+621,446,856 B of shutter patches **before** the handoff. Removing
+that intermediate is a separate opportunity.
+
+`MathPackage.StreamOnly` with `PLD_STREAM_ONLY=1 PLD_WINDOW=1`,
+then `python3 -I cpp/media/tests/delivery/window_check.py` on the
+closed movie: packet and decode checks passed, the digest over all
+4,976,640,000 decoded RGBA bytes matches both earlier streams, and
+24 distinct positions matched independent dense pictures. No
+reduction in codec input or inference about elapsed time.
