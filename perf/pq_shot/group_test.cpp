@@ -176,9 +176,9 @@ TEST_F(MathPackage, GroupExposure) {
   ThreadPool pool(1);
   Probe probe(pool,paths(opened));
   opening::Gather g(pool,paths(opened));
-  History history, original;
+  History history, original, scalar_history;
   Oracle check;
-  decltype(check.canvas) original_canvas;
+  decltype(check.canvas) original_canvas, scalar_canvas;
   struct Seek { U frame, changes; };
   // Mid-exposure replacement, warm seeks, shortened opening and return.
   constexpr Seek visits[]={{0,0},{1,72881},{2,72776},{14,72966},{60,0},{599,60234},{1,72881}};
@@ -188,7 +188,7 @@ TEST_F(MathPackage, GroupExposure) {
     ASSERT_TRUE(description->scene3->lights.empty());
     ASSERT_EQ(description->scene3->environment,scene::Vec3{});
     if (!g.build(*description)) {
-      history.valid=original.valid=false;
+      history.valid=original.valid=scalar_history.valid=false;
       ASSERT_EQ(changes,0u);
       std::cout<<"group frame="<<frame<<" unavailable\n";
       continue;
@@ -204,6 +204,12 @@ TEST_F(MathPackage, GroupExposure) {
     check.verify(g,baseline);
     original_canvas.swap(check.canvas);
     check.seen=check.overrides=check.sent=0;
+    scalar_canvas.resize(check.sites.size());
+    scalar_canvas.swap(check.canvas);
+    const auto direct=replay<DirectLanes>(g,pool,scalar_history,check);
+    check.verify(g,direct);
+    scalar_canvas.swap(check.canvas);
+    check.seen=check.overrides=check.sent=0;
     const auto r=replay(g,pool,history,check);
     check.verify(g,r);
     ASSERT_GT(r.nominations,0u);
@@ -218,8 +224,16 @@ TEST_F(MathPackage, GroupExposure) {
     EXPECT_EQ(r.overflows,baseline.overflows);
     EXPECT_EQ(r.loads,baseline.loads);
     EXPECT_EQ(history.later,original.later);
-    EXPECT_LT(r.scratch_bytes,baseline.scratch_bytes);
+    EXPECT_LT(direct.scratch_bytes,baseline.scratch_bytes);
     EXPECT_LT(baseline.scratch_bytes,check.pose);
+    EXPECT_EQ(history.later,scalar_history.later);
+    EXPECT_EQ(r.pixels,direct.pixels);
+    EXPECT_EQ(r.simple_calls,direct.simple_calls);
+    EXPECT_EQ(r.run_writes,direct.run_writes);
+    EXPECT_LT(r.commands,direct.commands)<<"still scanning commands per lane and pose";
+    EXPECT_LT(r.coverage_pairs,direct.coverage_pairs)<<"still decoding coverage at every pose";
+    EXPECT_LT(r.paints,direct.paints)<<"still looking up paints per lane";
+    EXPECT_LT(r.scratch_bytes,8192u);
     std::cout<<"group frame="<<frame<<" probe_patch_B="<<check.payload
              <<" probe_capacity_B="<<check.capacity<<" probe_dirs_B="<<check.directories
              <<" probe_pose_B="<<check.pose<<" probe_live_min_B="<<check.live
