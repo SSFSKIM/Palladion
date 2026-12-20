@@ -576,7 +576,13 @@ struct StallDevice {
     bool makers, pending, readback, idle, deviceWaits;
 };
 struct StallGroup {
-    std::vector<size_t> frames;  // indices into waits
+    struct Member {
+        size_t index;       // into waits
+        bool holdsClosed;   // holds under at least one closed obstacle, not just linked by an inherited one
+    };
+    // Neither model reads holdsClosed. The byte model uses only index; the call model derives eligibility
+    // independently from its own credit scopes so the differential checks this decision.
+    std::vector<Member> frames;
     Scope scope;
 };
 
@@ -650,7 +656,12 @@ std::vector<StallGroup> stallGroups(std::span<const StallWait<Node>> waits, std:
 
     std::vector<Node> roots;
     for (const auto& g : growths) roots.push_back(root(g.node));
-    std::vector<char> growing(n);
+    struct Status {
+        bool growing = false;
+        bool in = true;
+        bool holdsClosed = false;
+    };
+    std::vector<Status> status(n);
     std::vector<std::vector<size_t>> obstacles(n);
     std::vector<Ob> obs;
     for (size_t i = 0; i < n; ++i) {
@@ -658,7 +669,7 @@ std::vector<StallGroup> stallGroups(std::span<const StallWait<Node>> waits, std:
         size_t me = kNotAGrowth;
         for (size_t j = 0; j < growths.size(); ++j)
             if (growths[j].id == w.id) me = j;
-        growing[i] = me != kNotAGrowth || w.deficit;
+        status[i].growing = me != kNotAGrowth || w.deficit;
         const Node r = root(w.node);
         obs.clear();
         auto nodes = [&](Node node, uint64_t need) {
@@ -679,7 +690,7 @@ std::vector<StallGroup> stallGroups(std::span<const StallWait<Node>> waits, std:
                 [&](size_t a, size_t b) { return older(growths[a].id, growths[b].id); },
                 [&](size_t a, size_t b) { return roots[a] == (b == kNotAGrowth ? r : roots[b]); },
                 [&](size_t j) { nodes(growths[j].node, growths[j].need); });
-        if (!growing[i] && !w.exact) {
+        if (!status[i].growing && !w.exact) {
             const auto b = budget(r);
             if (w.chunk && (w.chunk > b.limit || b.held > b.limit - w.chunk)) obs.push_back({K::Pool, r});
             if (w.deviceRefused) obs.push_back({K::Device});
@@ -698,23 +709,22 @@ std::vector<StallGroup> stallGroups(std::span<const StallWait<Node>> waits, std:
 
     // Greatest fixed point: a frame needs every obstacle lifted. Drop it only if none is closed. Each drop
     // can open other frames' obstacles. Link only through scopes still closed at the fixed point.
-    std::vector<char> in(n, 1);
     auto closed = [&](size_t k) {
         for (size_t j : scopes[k].holders)
-            if (!in[j]) return false;
+            if (!status[j].in) return false;
         return true;
     };
     for (bool changed = true; changed;) {
         changed = false;
         for (size_t i = 0; i < n; ++i) {
-            if (!in[i]) continue;
+            if (!status[i].in) continue;
             bool stays = false;
             for (size_t k : obstacles[i])
                 if (closed(k)) {
                     stays = true;
                     break;
                 }
-            if (!stays) in[i] = 0, changed = true;
+            if (!stays) status[i].in = false, changed = true;
         }
     }
     std::vector<size_t> up(n);
@@ -724,19 +734,24 @@ std::vector<StallGroup> stallGroups(std::span<const StallWait<Node>> waits, std:
         return i;
     };
     for (size_t i = 0; i < n; ++i)
-        if (in[i])
+        if (status[i].in)
             for (size_t k : obstacles[i])
                 if (closed(k))
-                    for (size_t j : scopes[k].holders) up[find(j)] = find(i);
+                    for (size_t j : scopes[k].holders) {
+                        // This scope survived the fixed point. Mark its holders, not the requester:
+                        // the latter may only inherit this obstacle from another frame's growth.
+                        status[j].holdsClosed = true;
+                        up[find(j)] = find(i);
+                    }
     std::vector<StallGroup> groups;
     std::vector<size_t> at(n, SIZE_MAX);
     for (size_t i = 0; i < n; ++i) {
-        if (!in[i]) continue;
+        if (!status[i].in) continue;
         const size_t r = find(i);
         if (at[r] == SIZE_MAX) at[r] = groups.size(), groups.emplace_back();
         StallGroup& g = groups[at[r]];
-        g.frames.push_back(i);
-        ++g.scope.frames, ++g.scope.waiting, g.scope.growths += growing[i];
+        g.frames.push_back({i, status[i].holdsClosed});
+        ++g.scope.frames, ++g.scope.waiting, g.scope.growths += status[i].growing;
     }
     return groups;
 }

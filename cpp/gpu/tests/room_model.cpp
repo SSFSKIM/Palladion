@@ -964,7 +964,7 @@ std::vector<ModelGroup> stallGroups(const State& s, const World& w, bool* pair =
     for (const auto& group : closed) {
         if (gMut != 52 || out.empty()) out.emplace_back();  // 52: the whole remainder one group
         ModelGroup& g = out.back();
-        for (size_t j : group.frames) g.frames |= 1u << waits[j].id;
+        for (const auto& member : group.frames) g.frames |= 1u << waits[member.index].id;
         g.scope.frames += group.scope.frames, g.scope.waiting += group.scope.waiting;
         g.scope.growths += group.scope.growths;
         if (gMut == 26 && g.scope.frames == 1) g.scope.frames = g.scope.waiting = 2, g.scope.growths *= 2;

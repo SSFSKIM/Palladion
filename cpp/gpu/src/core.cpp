@@ -3225,11 +3225,9 @@ std::vector<DeviceImpl::StallGroup> DeviceImpl::stalledGroups() const {
     // (the growths' list below), a frame-local deficit waits for its caller's grow.
     std::vector<needplan::StallWait<Node>> waits;
     std::vector<FrameImpl*> frames;  // parallel to `waits`: the template's groups index into it
-    bool parked = false;
     for (const auto& [seq, f] : frames_) {
         const StallFact s = stallFact(*f);
         if (!s.waits || !s.holds) continue;
-        parked |= s.parked;
         needplan::StallWait<Node> w{seq, f->budget_, 0, false, 0, false, false};
         if (s.kind == StallFact::Kind::Growth) {
             w.need = s.need;
@@ -3277,53 +3275,18 @@ std::vector<DeviceImpl::StallGroup> DeviceImpl::stalledGroups() const {
     for (const Waiter& w : waiters_)
         dev.deviceWaits = dev.deviceWaits || (w.token.obstacle == needplan::Obstacle::Device && !wakes(w));
     for (const auto& [seq, f] : frames_) dev.deviceWaits = dev.deviceWaits || pressDue(*f);
-    // An inherited obstacle need not be on the requester's chain. Observe the table without altering the closure.
-    // With no growth to inherit, every obstacle is an ancestor, the root pool or Device: every member holds there
-    // (stallFact, line 3189: live and charged; the filter above, line 3231: only holders enter).
-    using Ob = needplan::StallObstacle<Node>;
-    using K = needplan::StallKind;
-    std::vector<std::vector<Ob>> table;
-    struct Observe : needplan::StallRules {
-        std::vector<std::vector<Ob>>* rows;
-        void adjust(Node, const std::vector<Ob>& obs) const {
-            if (rows) rows->push_back(obs);
-        }
-    };
-    const Observe observe{{}, parked && !growths.empty() ? &table : nullptr};
     const std::vector<needplan::StallGroup> gs = needplan::stallGroups<Node>(
         std::span<const needplan::StallWait<Node>>(waits), std::span<const needplan::StallGrowth<Node>>(growths),
-        budget, dev, [](uint64_t a, uint64_t b) { return a < b; }, observe);
-    // A closed obstacle links all its holders into this group. Match stallGroups' outside sources, partner and
-    // holder count against the final group, not merely the input waiters (a dropped holder opens the obstacle).
-    auto eligible = [&](const needplan::StallGroup& g, size_t candidate) {
-        if (table.empty()) return true;
-        for (size_t i : g.frames) {
-            for (Ob ob : table[i]) {
-                if (ob.kind == K::Device) {
-                    if (dev.frames == g.frames.size() && !dev.makers && !dev.pending && !dev.readback &&
-                        !(dev.idle && dev.deviceWaits)) return true;
-                    continue;
-                }
-                if (!ob.node->holds(waits[candidate].node)) continue;
-                const auto b = budget(ob.node);
-                if (b.readback || (ob.kind == K::Pool ? b.poolMakers || b.retiring : b.makers)) continue;
-                if (candidate == i && b.frames == 1) continue;  // not its own partner
-                uint64_t held = 0;
-                for (size_t j : g.frames) held += ob.node->holds(waits[j].node);
-                if (held == b.frames) return true;
-            }
-        }
-        return false;
-    };
+        budget, dev, [](uint64_t a, uint64_t b) { return a < b; });
     std::vector<StallGroup> out;
     for (const needplan::StallGroup& g : gs) {
         if (!needplan::stalled(g.scope)) continue;  // its members hold, all wait, nothing else is in its closed scopes
         StallGroup& o = out.emplace_back();
         o.scope = g.scope;
-        for (size_t i : g.frames) {
+        for (const auto& [i, holdsClosed] : g.frames) {
             FrameImpl* f = frames[i];
             const StallFact s = stallFact(*f);
-            if (s.parked && !eligible(g, i)) {
+            if (s.parked && !holdsClosed) {
                 // Only the report excludes it. An outside placement must not hide a circle of growths within.
                 --o.scope.frames, --o.scope.waiting;
                 if (s.kind == StallFact::Kind::Growth) --o.scope.growths;
