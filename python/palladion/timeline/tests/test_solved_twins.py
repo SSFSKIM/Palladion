@@ -83,17 +83,15 @@ def test_the_solve_orders_the_shared_pair_and_the_replacement_writes_where_manim
     want = SHARED["written_yx" if fade_in_first else "written_xy"]
     assert (w.owner is h["E"]) == (want["E"] == ["t", "b"])
     assert (w.owner is None) == (want["E"] == ["s", "b"])
+    # Unlike the paint-list replay, visibility never dissolves E's slot.
+    assert comp.owners.final()[id(h["E"])].members == (w.target, h["E"][1])
 
 
-def test_the_solve_places_the_three_branches_and_the_scene_builds(monkeypatch, needs_solver) -> None:
-    """test_branches_the_solve_places_…'s placed scene: every branch after an elastic hold
-    of none, the three edits at frame 0 in authored order (`Add(h)`, the indication's
-    begin, `Add(j)`) and the indication's removal of `j` at 30. The replacement then writes
-    into `h`, which `FadeOut(j)` does not name: it builds. (The pinned Manim's record is of
-    the ordered scene, another order.)"""
-    comp, h = _solved(monkeypatch, "three_branches_placed")
-    [w] = comp.owners.scene_list.writes
-    assert w.owner is h["h"]
+def test_hiding_an_owner_does_not_make_its_slots_available_for_transfer(needs_solver) -> None:
+    """The remover hides j but t still occupies a slot in j. Moving t
+    into h also removes it from j, a structural change not yet projected."""
+    e, h = _refusal("three_branches_placed", O.OwnerRefused)
+    assert e.kind == "ordered" and e.owner is h["j"] and e.members == (h["r"],)
 
 
 def test_the_solve_orders_the_three_branches_with_adds_and_the_fade_is_refused_as_ordered(needs_solver) -> None:
@@ -151,7 +149,14 @@ def test_the_solve_orders_the_raise_pair_and_the_morphs_opacity_refusal_follows(
     """test_a_raise_in_some_orders_…: the solve gives both branches frame 0 to 30 (elastic
     holds of none), the fade of `p` playing while its replacement morphs it: the morph's
     refusal of an opacity that changes during it is the next refusal."""
-    e, h = _refusal("raise_in_some_orders", NotImplementedError)
+    missing, h = _refusal("raise_in_some_orders", O.OwnerRefused)
+    assert missing.kind == "unresolved" and missing.owner is h["g"]
+    # Remove the unresolved later group use to expose the independent conflict.
+    scene, h = SCENES["raise_in_some_orders"]()
+    scene.timeline = scene.timeline.items[0]
+    with pytest.raises(NotImplementedError) as error:
+        scene.to_wire()
+    e = error.value
     assert str(e) == (f"ReplacementTransform at {_at(h['rt'])}: FadeOut changes its source's opacity while it plays; "
                       "a morph's opacity changing during it is not supported yet. Fade before the morph, or fade the "
                       "result after it")
@@ -241,20 +246,19 @@ def test_the_solve_orders_a_wait_beside_edits_and_the_model_draws_manims_lists(b
     assert got["p"].stop is None and [sp.off for sp in got["p"].spans] == [None]
 
 
-def test_the_zero_length_adds_are_decided_by_the_solve_as_manims_one_play(tmp_path, monkeypatch, needs_solver) -> None:
+def test_the_zero_length_adds_are_decided_by_the_solve_as_manims_one_play(tmp_path, needs_solver) -> None:
     """test_an_add_of_no_length_beside_…'s four rows on the solved route: the solve puts the
     `Add` of no length on the frame the animation beside it begins, which reached P4's
     one-frame stop (the begin before the `Add`'s end) before C3 AD17 stage C's fix wave. The
     two begins are one (`scenelist._CoBegin`, Manim's one play) and the `Add`'s end edits
     nothing, so the model decides each, with Manim's lists after every play."""
-    import palladion.timeline.owners as owners
-
-    monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
-    monkeypatch.setattr(owners, "refuse", lambda compiler: None)
     stops = {}
     for case in TO.ROWS["zero"]:
         path = tmp_path / f"{case['name']}.py"
-        path.write_text(TO.Script(case).source()[0])
+        # Isolate the co-begin from the later replacement and selection:
+        # the latter no longer gets to reorder the fade's two subjects.
+        prefix = {**case, "steps": case["steps"][:-2]}
+        path.write_text(TO.Script(prefix).source()[0])
         stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"])
     assert len(stops) == 4 and not any(stops.values()), stops
     for case in TO.ROWS["zero"]:

@@ -6,37 +6,19 @@ actions use the occupants at their own start via the compile-local Lens.
 Ambiguous order, precomputed families, a change during removal and changes
 requiring a new physical hierarchy still need explicit operands.
 
-**The table** (`table`, once per compile, and only where an item can write into a list,
-`scenelist.may_replace`). The timeline as authored is played through the port of Manim's
-scene lists (`scenelist.py`) from Manim's list as the scene's `add` and `remove` left it
-(`Scene._manim`: Manim's own lists, and the members its replace edited before the
-timeline; Manim dissolves an owner the SDK keeps whole). `Owners` keeps, per timeline item (the compile's: a wrapper's stand-in), an
-entry per member that Manim's replace has changed by the moment Manim begins the item:
-in owner `g`, the member authored at slot `i`, source → target (`Owners.entries`; `at`
-gathers them per owner, as `Held`). A later `Sequential` leaf, or a `Succession`'s later
-member, reads after the clean-ups the tree orders before it; the members of one
-animation group begin together, at the group's start; and a `Succession`'s members are
-cleaned up only at its end, as Manim's are (`AnimationGroup.clean_up_from_scene`; its
-`next_animation` only finishes a member). The same is kept before a clean-up of the
-item that takes its subject off (a remover's, a replacement's, `FadeTransform`'s), which
-a write earlier in the same play reaches. Only handles the author can name are owners
-here (the groups Manim makes are not). Members are read as they stand without declaring
-anything (`membership.members_now`), and no handle is changed. A write in another branch
-of a `Parallel` that the tree does not order against an item is kept too
-(`Owners.unordered`): which of the two comes first is the solve's.
+The guarded replay (`scenelist.run`) supplies the order and marks the
+boundaries before starts and removals. On the native clock its paint lists
+are *not* the ownership graph: effects may select overlapping groups, and
+a hidden child still occupies a slot. `table` applies the ordered writes to
+a compile-local graph rooted in the pre-timeline lists and explicit
+introductions. `Owners` indexes the resulting structural edits per owner;
+`scene_list` retains the replay itself for ordering and diagnostics.
 
-**The refusal** (`refuse`) is asked once, at the start of the
-compile: an item whose subject, an argument or any handle it names (`Item._handles`, and
-what an animation group's own constructor names, `_operands`) reaches, through its
-authored family at any depth, an owner whose membership changed by its start without a valid projection is
-refused, and so is one whose clean-up takes off such an owner (its subjects, not what it
-only reads). An owner Manim did not write into is never refused, nor one
-whose members a later replacement put back as authored. Where Manim raises, the items the tree proves after
-the raise are not judged (no picture of Manim's exists past it); every other item is. A
-scene the model stops in, or may stop in (a play takes TransformMatchingShapes' internal
-groups apart, which it does not port), is refused (`ModelStopped`, `_stopped`).
-`OrderRefused` from the model is the compile's refusal, unchanged. A live box read
-(`.live`, `.always`) has no single item start: `Lens.check_live` checks it separately.
+`refuse` walks the family the action actually selected, including any
+subgroup introduced by a prior replacement. A remover must see the same
+versions at cleanup, not just a list equal to the one authored. Missing
+boundaries and unordered edits cannot prove that. Live reads have no
+single start and are checked separately by `Lens.check_live`.
 
 A message names a handle by its class and the line that made it (`_desc`), and an item
 by its class and line (a copy by the line that copied it): never by source text the SDK
@@ -53,14 +35,14 @@ from . import scenelist as SL
 
 
 class OwnerRefused(ValueError):
-    """A later use of an owner Manim's clean-up wrote into. `item` is the refused item,
-    `site` its line, `owner` the owner, `members` Manim's members of it at the item's
-    start; `kind` is "ordered" (`structure`: Manim's members as the message lists them,
+    """A use of an owner whose membership could not be projected. `item` is
+    the refused item, `site` its line, `owner` the owner, `members` its occupants;
+    `kind` is "ordered" (`structure`: the projected members,
     per member `(member, the edges that wrote it, its own structure or None)`),
     "restructure" (the same, where a node on the way to the owner or in Manim's structure
     of it has a drawing of its own: `drawn`), "in_play", "unordered" (`edge`: the first
     replacement whose order against it the model cannot establish; `edges`: each) or
-    "unfollowed"; `root` and `path` are what the item names and the member indices from
+    "unfollowed" or "unresolved"; `root` and `path` are what the item names and the member indices from
     it to the owner."""
 
     def __init__(self, message: str, *, item, site, owner, members, kind: str = "", root=None,
@@ -151,16 +133,19 @@ class Owners:
     an item's point reads each owner it reaches by a search, not by replaying the edits."""
 
     def __init__(self, scene_list: SL.SceneList | None = None, marks: dict | None = None,
-                 stopped: Exception | None = None):
+                 stopped: Exception | None = None, *, slots: SL.SceneList | None = None):
         self.scene_list, self.marks, self.stopped = scene_list, marks or {}, stopped
         self.unfollowed: list = []  # owners whose members Manim keeps apart and the author edited unfollowably
         self.edges: list[Edge] = []
+        self.diverged = False  # the visibility replay wrote a different structural slot
         # id(owner) -> ([edge count after each version], [(Held, {slot: Entry})]), in order
         self._versions: dict[int, tuple[list, list]] = {}
         self._upto = [0]  # writes -> the edges they made
         if scene_list is None:
             return
-        for w, ev in zip(scene_list.writes, scene_list.write_events, strict=True):
+        graph = slots if slots is not None else scene_list
+        self._initial = graph._authored
+        for w, ev in zip(graph.writes, scene_list.write_events, strict=True):
             item = getattr(w.animation, "item", None)
             for x in w.removed_from:
                 if _is_owner(x):
@@ -206,7 +191,7 @@ class Owners:
         return bool(self.edges)
 
     def _authored(self, owner) -> tuple:
-        got = self.scene_list._authored.get(id(owner))
+        got = self._initial.get(id(owner))
         return tuple(got) if got is not None else _members_now(owner)
 
     def _version(self, key: int, n: int):
@@ -221,8 +206,7 @@ class Owners:
         return self.marks.get((id(item), kind)) if self else None
 
     def held(self, item, owner, kind: str = "start") -> Held | None:
-        """What Manim's `owner` holds at `item`'s start (or clean-up), where Manim's replace
-        has edited it by then, else None."""
+        """The version at an item's start (or cleanup), else None if never edited."""
         mark = self._mark(item, kind)
         got = self._version(id(owner), mark[0]) if mark is not None else None
         return got[0] if got is not None else None
@@ -317,9 +301,7 @@ class Owners:
 
 
 def table(compiler) -> Owners:
-    """The compile's per-item table: the timeline as authored played through Manim's scene
-    lists, from the scene's lists as `Scene.add` left them. `OrderRefused` raises; where
-    Manim raises or the model meets what it does not port, the table stops there."""
+    """Index structural writes at the compile's ordered action boundaries."""
     scene = compiler.s
     root = compiler.root_item
     if root is None or not any(SL.may_replace(it) for it in compiler.items):  # nothing writes into a list
@@ -347,7 +329,46 @@ def table(compiler) -> Owners:
         SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True, solved=solved)
     except (SL.ManimRaises, SL.Unmodelled) as e:
         stopped = e
-    return Owners(sl, marks, stopped)
+    if compiler._manim_clock() or not sl.writes or isinstance(stopped, SL.Unmodelled):
+        return Owners(sl, marks, stopped)
+
+    # Reuse the ordered replacement boundaries and the guarded list-edit
+    # primitive, not the replay's choice of owner. This graph is structural:
+    # an explicit introduction can establish an owner, but neither a hide
+    # nor a transient selection edits it. In particular a replacement group
+    # becomes reachable here for subsequent edits to its *own* slots.
+    slots = SL.SceneList(manim.mobjects, manim.foreground, members=members)
+    entries: dict[int, list] = {}
+    for item in compiler.items:
+        mark = marks.get((id(item), "start"))
+        if mark is not None and getattr(item, "introducer", False):
+            entries.setdefault(mark[0], []).extend(getattr(item, "_subjects_given", item.mobjects))
+    for i, write in enumerate(sl.writes):
+        for h in entries.get(i, ()):
+            if id(h) not in slots.get_mobject_family_members():
+                slots.add(h)
+        if id(write.source) not in slots.get_mobject_family_members():
+            # A standalone morph can introduce a target without an owner.
+            slots.mobjects.append(write.source)
+        try:
+            slots.replace(write.source, write.target, write.animation)
+        except SL.ManimRaises:
+            # The source was reachable immediately before the edit. The
+            # search lost it by taking the target (its ancestor) out first.
+            cycle = SL.Unported("slot_cycle", write.animation.item, source=write.source, target=write.target)
+            return Owners(sl, marks, cycle)
+        except SL.Unported as e:
+            return Owners(sl, marks, e)
+    out = Owners(sl, marks, stopped, slots=slots)
+
+    # A temporary group in the replay is not itself an owner. Only
+    # disagreement about a named slot can invalidate its presence verdict.
+    def edits(w):
+        into = (id(w.owner), w.index) if _is_owner(w.owner) else None
+        return into, tuple(id(x) for x in w.removed_from if _is_owner(x))
+
+    out.diverged = any(edits(a) != edits(b) for a, b in zip(slots.writes, sl.writes, strict=True))
+    return out
 
 
 # -- the refusal ---------------------------------------------------------------------------
@@ -359,22 +380,39 @@ def refuse(compiler) -> None:
         raise _unfollowed(owners.unfollowed[0])
     if isinstance(owners.stopped, SL.Unmodelled):
         raise _stopped(compiler, owners.stopped)
-    if not owners:
+    incomplete = isinstance(owners.stopped, SL.ManimRaises) and not compiler._manim_clock()
+    if not owners and not incomplete:
         return
     from .composition import AnimationGroup
 
+    replaced = {id(it.mobject) for it in compiler.items if SL.may_replace(it)} if incomplete else set()
     edited = set(owners._versions)
     for item in compiler.items:
         named = _named(item, AnimationGroup)
         if not named:
             continue
         for kind in ("start", "cleanup"):
-            if owners._mark(item, kind) is None:
-                continue
             # what a clean-up takes off is its subjects; what the item only reads (a fade's
             # `target_position`) it reads at its start
             operands = named if kind == "start" else [(h, r) for h, r in named if r != "its argument"]
             if not operands:
+                continue
+
+            def at_start(h, item=item):
+                return owners.held(item, h)
+
+            if (id(item), kind) not in owners.marks:
+                if incomplete and (kind == "start" or getattr(item, "remover", False)):
+                    # A stopped ordering pass has no answer for these slots.
+                    # Never interpret a missing boundary as "still authored".
+                    hit = _reach(operands, lambda h, root, path: any(
+                        id(m) in replaced for m in _members_now(h)), at_start)
+                    if hit is not None:
+                        root, role, path, owner = hit
+                        raise OwnerRefused(
+                            f"{_lead(item, root, role, path, owner)}, whose slots cannot be resolved at {kind}: "
+                            "an earlier play stopped the replacement order. Name the current members explicitly.",
+                            item=item, site=item.site, owner=owner, members=(), kind="unresolved", root=root, path=path)
                 continue
 
             def hits(h, root, path, kind=kind):
@@ -383,24 +421,25 @@ def refuse(compiler) -> None:
                 if owners.unordered(item, h, kind) is not None:
                     return True
                 held = owners.held(item, h, kind)
-                if held is None or not held.changed:
-                    return False
-                return not _projects(owners, item, root, path, held)
+                if kind == "cleanup":
+                    # Versions, not list equality: a swap back to the
+                    # authored handle still invalidates a planned removal.
+                    return held is not at_start(h)
+                return held is not None and held.changed and not _projects(item, root, path, held, at_start)
 
-            hit = _reach(operands, hits)
+            hit = _reach(operands, hits, at_start)
             if hit is None:
                 continue
             root, role, path, owner = hit
             if owners.unordered(item, owner, kind) is not None:
                 raise _unordered(item, root, role, path, owner, owners.unordered_all(item, owner))
             held, before = owners.held(item, owner, kind), owners.held(item, owner)
-            held_of = lambda h, kind=kind: owners.held(item, h, kind)  # noqa: E731
-            if kind == "cleanup" and not (before is not None and before.changed):
+            if kind == "cleanup":
                 raise _in_play(item, root, role, path, held, before, owners.play_item)
-            raise _later(item, root, role, path, held, held_of)
+            raise _later(item, root, role, path, held, at_start)
 
 
-def _projects(owners, item, root, path, held):
+def _projects(item, root, path, held, at_start):
     """Can this action consume the changed list through the planning lens?
 
     Substitution in a collection changes neither the authored members nor
@@ -411,11 +450,9 @@ def _projects(owners, item, root, path, held):
 
     if not item.__dict__.get("_deferred") or not can_project_slots(item):
         return False
-    if owners.held(item, held.owner) is not held or not held.edges:
+    if not held.edges or any(e.index is None for e in held.edges):
         return False
-    if any(e.index is None for e in held.edges):
-        return False
-    return all(h.node is None for h in _path(root, path))
+    return all(h.node is None for h in _path(root, path, at_start))
 
 
 def _unfollowed(owner) -> OwnerRefused:
@@ -450,6 +487,8 @@ def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
     timeline it comes from (`SL._origins`: the foreground list gains nothing during the
     timeline but what its entries hold or a replacement writes in place of it). A step of
     neither kind (or of both at once) is refused as the SDK's defect."""
+    if isinstance(e, SL.Unported):
+        return _unported(e)
     if getattr(e, "unported", None) is not None:
         return _unported(e.unported)
     construct = getattr(e, "construct", None)
@@ -514,6 +553,13 @@ def _unported(u: SL.Unported) -> ModelStopped:
     def who(by) -> str:
         return f"the {_cls(by)} at {_site(by)}" if by is not None else "a step of a play"
 
+    if u.kind == "slot_cycle":
+        out = ModelStopped(
+            f"{_cls(item)} at {_site(item)} cannot put {_desc(d['target'])} into the slot of {_desc(d['source'])}: "
+            "the target would contain itself. Use a separate copy as the target.",
+            item=item, site=item.site, kind="unported")
+        out.guard = u.kind
+        return out
     if u.kind == "unwrite":
         # Facts that hold whichever way Manim searches its lists: which list a replace reaches,
         # and what it does there, depend on the reversed order, which the model does not follow.
@@ -589,8 +635,8 @@ def _operands(item) -> list:
     return [h for h in out if not (id(h) in seen or seen.add(id(h)))]
 
 
-def _reach(named, hits):
-    """The first of `named`'s handles whose authored family reaches a handle `hits`
+def _reach(named, hits, at_start):
+    """The first of `named`'s handles whose projected family reaches a handle `hits`
     answers, depth first: `(root, role, path of member indices, that handle)`, else None."""
     for root, role in named:
         stack, seen = [(root, ())], set()
@@ -601,7 +647,8 @@ def _reach(named, hits):
             if id(h) in seen:
                 continue
             seen.add(id(h))
-            members = _members_now(h)
+            held = at_start(h)
+            members = held.members if held is not None else _members_now(h)
             stack.extend((m, (*path, i)) for i, m in reversed(list(enumerate(members))))
     return None
 
@@ -676,10 +723,11 @@ def _lead(item, root, role, path, owner) -> str:
     return f"{head}, within {role} ({_desc(root)}), {_desc(owner)}"
 
 
-def _path(root, path) -> list:
+def _path(root, path, held_of=None) -> list:
     out, h = [root], root
     for i in path:
-        h = _members_now(h)[i]
+        held = held_of(h) if held_of is not None else None
+        h = (held.members if held is not None else _members_now(h))[i]
         out.append(h)
     return out
 
@@ -687,18 +735,16 @@ def _path(root, path) -> list:
 def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
     owner = held.owner
     data, inside = _structure(held, held_of)
-    on_path = [h for h in _path(root, path) if _draws_itself(h)]
+    on_path = [h for h in _path(root, path, held_of) if _draws_itself(h)]
     drawn = on_path + [h for h in inside if all(h is not x for x in on_path)]
-    msg = (f"{_lead(item, root, role, path, owner)}, whose members Manim's clean-up changed before it starts"
+    msg = (f"{_lead(item, root, role, path, owner)}, whose members a replacement changed before it starts"
            f"{_taken(held)}.")
     return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=held.members,
                         kind="restructure" if drawn else "ordered", root=root, path=path, structure=data, drawn=drawn)
 
 
 def _in_play(item, root, role, path, held: Held, before: Held | None, play_item) -> OwnerRefused:
-    """The detection: the owner is as authored at the item's start and changed by its
-    clean-up, so a write the tree puts after its start (an unordered one is `_unordered`'s)
-    comes from a play's clean-up before the item's."""
+    """A replacement changed the selected owner between planning and removal."""
     owner = held.owner
     done = len(before.edges) if before is not None else 0
     edges = list(held.edges[done:])
@@ -710,9 +756,8 @@ def _in_play(item, root, role, path, held: Held, before: Held | None, play_item)
             plays.append(p)
     named = _and([f"the {_cls(p)} at {_site(p)}" for p in plays])
     msg = (f"{_lead(item, root, role, path, owner)}, which its clean-up takes off at the end of its play. Before "
-           f"that clean-up, the clean-up of {named} writes into it ({by} changing its members: Manim's replacements "
-           f"write when the play holding them cleans up), so Manim's clean-up of this {_cls(item)} takes off what "
-           f"{_desc(owner)} holds by then, while here it takes off what was authored.")
+           f"that clean-up, the clean-up of {named} writes into it ({by} changing its members), so the removal "
+           "would act on different slots from those selected at the start.")
     return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=held.members, kind="in_play",
                         root=root, path=path)
 

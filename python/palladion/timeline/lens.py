@@ -322,17 +322,16 @@ class Lens:
             check(views[id(item.mobject)])
         with settling():
             replay = getattr(item, "_replay_views", None)
-            if replay is not None:
-                if changed:
-                    replay(views)
-                return
             if changed:
+                if replay is not None:
+                    replay(views)
                 operands = {k: v for k, v in old.items() if id(v) in views and views[id(v)] is not v}
                 self._bound.append((item, operands, old["mobjects"]))
                 # Stage compile-local views, never author new operands on a played item.
                 vars(item)["mobjects"] = tuple(views.get(id(h), h) for h in old["mobjects"])
                 vars(item).update((k, views[id(v)]) for k, v in operands.items())
-            item._prepare()
+            if replay is None:
+                item._prepare()
 
     def _box_versions(self, role):
         """Every drawing reachable through this list, never through a
@@ -616,7 +615,12 @@ def _operands(item):
 
 
 def _can_prepare(item):
-    return (hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)) and not getattr(
+    from .composition import AnimationGroup, LaggedStart
+
+    # A plain group's group= is a suspension operand, not a precomputed
+    # family like LaggedStartMap's. Each member prepares its own operands.
+    plain = type(item) in (AnimationGroup, LaggedStart) and item.group is not None
+    return (plain or hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)) and not getattr(
         item, "_requires_authored_family", False)
 
 
