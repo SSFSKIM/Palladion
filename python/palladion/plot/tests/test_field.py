@@ -159,3 +159,24 @@ def test_a_moving_field_is_not_silently_frozen_by_packing_it():
     speed = P.ValueTracker(1.)
     with pytest.raises(ValueError, match="static"):
         P.VectorField.silhouette(lambda p: (speed.value, 0), color=P.BLUE)
+
+
+def test_extending_thirds_keeps_a_stationary_site_stationary():
+    def axis(end):
+        field = P.VectorField(lambda p: (p[0] - 1, 0), x_range=(0, end, 1/3), y_range=(0, 0),
+                              length_func=lambda n: .5, key="ruler")
+        return field.arrows[1, 0]
+
+    a, b = axis(1), axis(2)
+    assert not a.node.visible and not b.node.visible
+    assert a.node.key == b.node.key
+
+
+def test_close_grid_sites_do_not_connect_after_magnification():
+    from palladion.ir.schema_fb import PathVerb
+
+    path = P.VectorField.silhouette(lambda p: (1., 0.), x_range=(1, 1.00002, .00001), y_range=(0, 0), color=P.BLUE)
+    assert list(path.node.verbs).count(PathVerb.MoveTo) == 3
+    assert len(path.get_subpaths()) == 3
+    path.scale(1e4)
+    assert len(path.get_subpaths()) == 3

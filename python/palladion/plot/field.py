@@ -22,8 +22,7 @@ from .regions import MovingRegion
 
 
 def _near_steps(start, end, step):
-    # Shortest decimal spellings can disagree even for exact binary
-    # multiples (pi and pi/2). Both bounds contribute rounding error,
+    # Both bounds contribute rounding error,
     # especially when their difference is small. Don't snap a nonzero
     # span to zero, or guess a tick when the uncertainty reaches half a step.
     span = end - start
@@ -34,29 +33,33 @@ def _near_steps(start, end, step):
     return None
 
 
+def _coordinate(x):
+    # Preserve simple rational pitches such as thirds whenever converting
+    # back gives the exact authored float. Otherwise keep the binary value
+    # (e.g. pi and pi/2 are exact multiples). No snapping by screen size.
+    value = Fraction(x)
+    simple = value.limit_denominator(65536)
+    return simple if float(simple) == x else value
+
+
 def _axis(spec, name):
     if len(spec) not in (2, 3) or varies(spec) or not all(math.isfinite(x) for x in spec):
         raise ValueError(f"VectorField {name}: give fixed finite (start, end[, step])")
-    # Decimal steps land at the same sample after extending either end.
-    lo, hi, step = [Fraction(str(float(v))) for v in (*spec, 1)[:3]]
+    lo, hi, step = [_coordinate(float(v)) for v in (*spec, 1)[:3]]
     if step <= 0 or hi < lo:
         raise ValueError(f"VectorField {name}: use increasing bounds and a positive step")
     steps = _near_steps(lo, hi, step)
-    if steps is None:
-        return lo, step, 1 + (hi-lo)//step, None
-    return lo, step, 1 + steps, hi
+    return lo, step, 1 + (steps if steps is not None else (hi-lo)//step)
 
 
 def _grid(axis, name):
-    start, step, count, end = axis
+    start, step, count = axis
     # Anchor the whole lattice at zero when it belongs on the grid. Just
     # snapping the zero sample leaves the neighbouring keys off by an ulp.
     tick = _near_steps(0, start, step)
     base = start if tick is None else tick*step
     sites = [float(base + i*step) for i in range(count)]
     sites[0] = float(start)
-    if end is not None:
-        sites[-1] = float(end)
     if len(set(sites)) != count:
         raise ValueError(f"VectorField {name}: step too small for distinct sample positions")
     return sites
@@ -104,6 +107,23 @@ def _outline(func, point, spacing, length_func):
     vertices = [(x, y, 0.), at(0., -.052), at(.65, -.052), at(.65, -.19),
                 at(1., 0.), at(.65, .19), at(.65, .052), at(0., .052)]
     return vertices, length
+
+
+class _Silhouette(VMobject):
+    # Each end and the next start within one outline were made from
+    # the very same vertex. A nearby but different tail is a new arrow,
+    # even when a zoom or translation puts it inside a join tolerance.
+    def _structure(self, points):
+        if points.dtype == object:
+            return super()._structure(points)
+        stop = len(points) // 4 * 4
+        seams = np.arange(4, stop, 4)
+        cuts = seams[np.any(points[seams - 1, :2] != points[seams, :2], axis=1)]
+        bounds = [0, *cuts.tolist(), stop]
+        return list(zip(bounds, bounds[1:])) if stop else []
+
+    def _subpath_spans(self):
+        return self._structure(self._pts)
 
 
 class _MovingArrow(MovingRegion):
@@ -177,7 +197,7 @@ class ArrowVectorField(KeyedGroup):
                     raise ValueError("silhouette requires a static field; use VectorField for live arrows")
                 if length:
                     outlines.append(vertices)
-        path = VMobject(key=key, fill_opacity=1., stroke_width=0., color=color)
+        path = _Silhouette(key=key, fill_opacity=1., stroke_width=0., color=color)
         if outlines:
             # Construct all closed subpaths together; appending to a long
             # path once per site makes building a dense field quadratic.
