@@ -256,9 +256,8 @@ class Compiler(PresenceMixin):
 
     @property
     def owners(self) -> owners.Owners:
-        """Per timeline item, which owners Manim's clean-up has written into by its start and
-        what each holds then (`owners.py`): the timeline as authored, played once through
-        Manim's scene lists. The compile makes it once the solve is read (`compile`, step
+        """Which owners have been edited by each item's start and what they
+        hold then (`owners.py`). The compile makes it once the solve is read (`compile`, step
         4) for `owners.refuse` and the lens; asked of a compiler that has not
         compiled, it is made then, from the tree alone."""
         got = self.__dict__.get("_owners")
@@ -671,6 +670,11 @@ class Compiler(PresenceMixin):
         self._check_tilts()
         self._hooks("_check")
         if "lens" in self.__dict__:
+            # Presence needs authored operands. Resolve holds first, while
+            # builders and nested groups still name their planned subjects;
+            # freeze_unwritten can be the first reader of a held channel.
+            for item, _ in self.suspending:
+                self._expression_holds(item)
             self.lens.restore_operands()
         plain_reads.check(self)  # every clip written: the plain reads an animation made before them moves
         self._check_following()

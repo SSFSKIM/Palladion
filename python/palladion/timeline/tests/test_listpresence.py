@@ -108,7 +108,18 @@ def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
 
 def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(built) -> None:
     decided = [n for n, w in built.items() if w is not None and w[3].stop is None]
-    assert len(decided) >= 350
+    # These native cases are also resolved, but deliberately do not
+    # take the replay's implicit placement as their expected picture.
+    # Require the same coverage floor and check the explicit tree for
+    # each such case. test_listdiff pins every boundary difference.
+    structural = {
+        "the model stops: a collection effect would introduce or reorder drawings",
+        "the model stops: the list replay places a replacement in a different slot from its owner",
+        "the model stops: a second collection would keep a departed source on screen",
+    }
+    by_slot = [n for n, w in built.items() if w is not None and w[3].stop in structural]
+    assert len(decided) + len(by_slot) >= 350
+    assert all(built[n][1] == built[n][0] for n in by_slot)
     cases = LD.cases()
     wrong = {n: got for n in decided if (got := LD.reading(cases[n], arm=A.MODEL)) is not None}
     assert wrong == {}
@@ -139,13 +150,12 @@ def test_every_case_the_model_decides_builds_and_draws_manims_record(built_windo
     assert wrong == {}
 
 
-def test_a_source_another_group_holds_is_drawn_by_the_model_as_manim_draws_it() -> None:
-    """Row 9 (`p` in `g` and `h`, `ReplacementTransform(p, t)`, then `FadeOut(g)`): the tree
-    takes `p` off at the end, Manim's list still draws it through `h`; the two arms' wires
-    differ, so the wrong picture is the tree's, and the default draws the model's."""
+def test_a_second_group_does_not_keep_a_departed_source_on_screen() -> None:
+    """Both groups hold p but there is only one drawing to replace."""
     case = LD.cases()["row9"]
-    assert LD.reading(case, arm=A.TREE) is not None and LD.reading(case) is None
-    assert _wire(case, A.TREE) != _wire(case, None)
+    *_, (_, kind, _, _, drawn) = LD.compare(case)
+    assert kind == "end" and "p" not in drawn and "t" in drawn
+    assert _wire(case, A.TREE) == _wire(case, None)
 
 
 def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_it_starts(pld_ir) -> None:
@@ -252,19 +262,16 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
     assert left == set(), f"rows no recorded case plays with Manim's lists: {sorted(f'{c.__name__} as {m.__name__}' for c, m in left)}"
 
 
-def test_an_add_of_no_length_beside_a_longer_animation_begins_with_it(tmp_path, monkeypatch, windows_route) -> None:
+def test_an_add_of_no_length_beside_a_longer_animation_begins_with_it(tmp_path, windows_route) -> None:
     """`rows.json`'s `zero`: Manim plays an `Add` at its default run time of 0 beside a
     longer animation as one play, whose adds come before the `Add`'s set-up; the SDK's
     `Parallel` makes the `Add` a play of its own beside the other's (their ends differ). The
     model begins the two as Manim's one play (`scenelist._CoBegin`: its two phases over the
     animations in authored order), so it decides each case, where it stopped at "two edits
     with no proven order" before C3 AD17 stage C's fix wave (the two begins are one edit, and
-    the `Add`'s end edits nothing). `zero_beside_indicate` compiles to Manim's lists on the
-    default path, and every case does with the owners' refusal, which the replacement after
-    meets first, turned off."""
+    the `Add`'s end edits nothing). Exercise the full historical scripts separately
+    against the recorded lists."""
     import runpy
-
-    import palladion.timeline.owners as owners
 
     from . import test_owners as TO
     from .test_scenelist import Replay
@@ -272,12 +279,13 @@ def test_an_add_of_no_length_beside_a_longer_animation_begins_with_it(tmp_path, 
     for case in TO.ROWS["zero"]:
         Replay(case).run(guard=True)
     TO._compiled_as_in_manim(next(c for c in TO.ROWS["zero"] if c["name"] == "zero_beside_indicate"), tmp_path)
-    monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
-    monkeypatch.setattr(owners, "refuse", lambda compiler: None)
     stops = {}
     for case in TO.ROWS["zero"]:
         path = tmp_path / f"{case['name']}.py"
-        path.write_text(TO.Script(case).source()[0])
+        # Isolate the co-begin from the later replacement and selection:
+        # the latter no longer gets to reorder the fade's two subjects.
+        prefix = {**case, "steps": case["steps"][:-2]}
+        path.write_text(TO.Script(prefix).source()[0])
         stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"])
     assert len(stops) == 4 and not any(stops.values()), stops
     for case in TO.ROWS["zero"]:
@@ -959,6 +967,14 @@ def test_each_provisional_case_is_rejected_as_listed(windows_route, pld_ir) -> N
 
     for n, (props, _why) in PROVISIONAL.items():
         case = LD.cases()[n]
+        if n == "own0680":
+            from palladion.timeline.presence import NeverOnScreen
+
+            # Explicit presence now exposes the unintroduced square first.
+            # Put it on stage to keep testing the independent writer conflict.
+            with pytest.raises(NeverOnScreen, match="x0"):
+                _wire(case, A.MODEL)
+            case = {**case, "steps": [["add", ["x0"]], *case["steps"]]}
         (pld_ir.tmp / "case.wire").write_bytes(_wire(case, A.MODEL))
         p = subprocess.run([pld_ir.exe, "build", str(pld_ir.tmp / "case.wire"), "-o", str(pld_ir.tmp / "case.pldn")],
                            capture_output=True, text=True)

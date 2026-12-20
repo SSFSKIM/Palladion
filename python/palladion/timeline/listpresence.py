@@ -399,6 +399,9 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         if why is not None:
             out.stop = out.fact = why  # already a clause naming both plays
             return out
+    if owned is not None and owned.diverged:
+        out.stop = out.fact = "the model stops: the list replay places a replacement in a different slot from its owner"
+        return out
     # as `scenelist.run` sets up a run, guards on (the compile's), no order check (presence's
     # own rule for edits with no proven order, `_order_stop`)
     sl._guarded = True
@@ -411,10 +414,28 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         out.reached.add((id(played(root)), "begin"))  # reached at that play's begin event alone, below
     for ev in order.events:
         sl._event = ev.index
+        # A collection selected by an effect is not a placement. The
+        # list replay can still decide if its implicit add is a visual
+        # no-op (e.g. a fade of the last two already adjacent drawings).
+        before = None
+        if ev.kind == "begin" and not compiler._manim_clock():
+            for a in ev.play.animations:
+                if _selects_collection(a) and id(a.mobject) not in sl.get_mobject_family_members():
+                    before = _drawn(sl, root_node)
+                    break
+        prior = len(sl.writes)
         try:
             SL._apply(ev, sl, plans, fps)
         except (SL.ManimRaises, SL.Unmodelled) as e:
             out.stop, out.fact = f"the model stops: {e}", _stop_fact(e, ev)
+            return out
+        if before is not None and before != _drawn(sl, root_node):
+            out.stop = out.fact = "the model stops: a collection effect would introduce or reorder drawings"
+            return out
+        if not compiler._manim_clock() and any(
+                id(w.source) not in sl.family(w.target) and id(w.source) in sl.get_mobject_family_members()
+                for w in sl.writes[prior:]):
+            out.stop = out.fact = "the model stops: a second collection would keep a departed source on screen"
             return out
         out.reached |= _reached(ev, compiler)
         if ev.kind == "begin" and ev.play is plays:
@@ -441,6 +462,16 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     for s in out.steps:
         _name(out, s.drawn)
     return out
+
+
+def _selects_collection(a):
+    """A non-introducing effect on a plain group, including a wrapped selection."""
+    if a.is_introducer():
+        return False
+    if type(a) is SL.AnimationGroup or type(a) is SL.Succession:
+        return any(_selects_collection(x) for x in a.animations)
+    return type(a) is SL.Animation and a.mobject is not None and not isinstance(a.mobject, SL.Made) \
+        and a.mobject.node is None
 
 
 def _unproved(root) -> tuple[str, str] | None:

@@ -1,11 +1,4 @@
 {
- "gen0079": {
-  "causes": [
-   "Manim draws: own entry"
-  ],
-  "order": 0,
-  "presence": 2
- },
  "gen0271": {
   "refused": "ModelStopped"
  },
@@ -17,6 +10,12 @@
   ],
   "order": 2,
   "presence": 1
+ },
+ "own0037": {
+  "rejected": true
+ },
+ "own0108": {
+  "rejected": true
  },
  "own0120": {
   "causes": [
@@ -31,6 +30,12 @@
  "own0257": {
   "refused": "ModelStopped"
  },
+ "own0429": {
+  "rejected": true
+ },
+ "own0455": {
+  "rejected": true
+ },
  "own0503": {
   "refused": "ModelStopped"
  },
@@ -42,13 +47,5 @@
  },
  "own0843": {
   "refused": "OrderRefused"
- },
- "own0890": {
-  "causes": [
-   "Manim draws: another entry",
-   "Manim draws: own entry"
-  ],
-  "order": 0,
-  "presence": 3
  }
 }
