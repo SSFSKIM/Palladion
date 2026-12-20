@@ -93,3 +93,25 @@ create and read back every byte. Preserve the comparison receipt
 through PASS or failure. Do not infer a production timing from
 this diagnostic's geometry, independent shade or materialization
 bills.
+
+## Original moving-camera window
+
+At assembled pin `73b013cd6`, [receipt](window.counts) in
+`fba7efefe:docs/doperpowers/ledgers/2026-12-20-classroom-joint`,
+the six Whole/All P6 pairs had identical hashes. The four B/C All
+outputs also matched compact replay. **This view did not reveal
+the high-contrast geometry question.** Across three revisions,
+166,196 visible steps included 8,466 visible Boundary steps, but
+only 119 of those had a second substantial 3D owner and the light
+bills had no metal. A second ID need not imply different light.
+
+| Version | Visible boundary / mixed steps | Jump RGB RMS | Jump peak | Peak dx / dy of jump |
+|---|---:|---:|---:|---:|
+| A | 2,688 / 22 | 1.33e−6 | 2.37e−5 | 2.37e−5 / 1.68e−5 |
+| B | 3,571 / 69 | 1.43e−6 | 2.41e−5 | 3.29e−5 / 2.56e−5 |
+| C | 2,207 / 28 | 1.32e−6 | 2.56e−5 | 3.54e−5 / 2.85e−5 |
+
+All are full-window differences in display-code units. No
+threshold was applied to select the crop. The next [proposed
+fixed view](CHAIR-GLINT.md) targets the C-200 endpoint peak
+(926,421), with the lighting and Screen stimulus unchanged.
