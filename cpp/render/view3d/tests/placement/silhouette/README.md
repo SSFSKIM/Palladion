@@ -11,8 +11,9 @@ is a **non-identical quality comparison**, not a new default.
 
 [Standalone comparator](main.cpp) at 3ad07d043. The coordinating
 session compiled that pin and ran the four invocations below on its
-serial CPU turn; all passed. [Retained results](results.txt) include
-RMS fields, counts and one focal site. The analytic bounds below do
+serial CPU turn; all passed. [Results](results.txt) are identical to
+`f9ff4339b:docs/doperpowers/ledgers/2026-12-20-silhouette.counts`.
+The analytic bounds below do
 not assume those outputs. No GPU, film, package or speed claim.
 Target is the fraction
 of a pixel-shutter whose **nearest opaque mesh is draw 5**, before
@@ -110,6 +111,57 @@ time alone uses box area at each pose.
   for the joint image, not the better time rule for each term after
   they have been independently averaged. Mid8 remains a strong control
   when the extra opening can be charged.
+
+### One clock for silhouettes and light
+
+**Prefer one R15 schedule for the next end-to-end test**, not a
+classifier switching weights by pixel. The companion light probe
+`3d86c0f45:docs/doperpowers/ledgers/2026-12-20-temporal-light/shutter.cpp`
+used the same times and weights. Its raw results at
+`f9ff4339b:docs/doperpowers/ledgers/2026-12-20-temporal-light.counts`
+compare fixed-lane radiance against 192 midpoint poses through AgX.
+The following are *continuous RGB code RMS*, not silhouette units.
+Restrict to nonfloor interior sites passing that study's coherence
+and swept guard. There are 221, not the entire surveyed shot.
+
+| Four-ray light panel | n | U8 | R15 | R15C | R15 peak |
+|---|---:|---:|---:|---:|---:|
+| 320 designated | 19 | .54646 | .01725 | .000489 | .04179 |
+| 320 held | 88 | .08950 | .00324 | .000256 | .01864 |
+| 1920 designated | 13 | .63013 | .01932 | .000398 | .05577 |
+| 1920 held | 101 | .08973 | .00322 | .000453 | .02000 |
+
+Cubic weights win these interior RMS comparisons, but the remaining
+R15 peaks are below .056 code and no rounded discrepancy >1 was
+observed there. This does **not** carry to visibility changes. In
+34 held mixed 1080 sites R15 RMS .565 vs .633 for R15C; both peak
+at 3.142, with reference sensitivity up to .994 there. Even
+the R15-only signature test costs 32,640 stack visits across the
+survey and would choose cubic on 42 unverified cases out of 561.
+It does not certify those cases. Keep both schedules available as
+research controls, not a spatially varying composite. Do not sum or
+directly rank unlike errors: these are two separate projections of a
+common schedule, not a measured joint beauty result.
+
+### Hard misses in the actual profiles
+
+[Central-frame peak rows](results.txt) from the same run show exactly
+where the clock stops helping. Columns below compare absolute errors
+of the four-point estimates against the 192-pose box reference.
+
+| Frame | Peak U8 → R15 | Peak time alone U8 → R15 | R15 worst total at |
+|---|---:|---:|---|
+| 17 | .130110 → .130110 | .071843 → .021538 | (830,812) |
+| 31 | .183388 → .183388 | .062676 → .003228 | (190,122) |
+| 51 | .142617 → .138669 | .060169 → .001969 | (220,124) |
+
+At the first two sites **every rule, including 192 time samples**,
+reports .5 from the fixed lanes. The dense area answers are .630110
+and .316612. The geometric R15 area answers are .629310 and .316198.
+At the third, R15 four points give .466667 against .327998 while
+R15 area gives .328646. Even the jump peak at f17 remains .130110
+despite the RMS win. Spatial reassignment or local coverage integration
+is the next discriminator, not more times at the same locations.
 
 ## A source-only quantitative discriminator
 
