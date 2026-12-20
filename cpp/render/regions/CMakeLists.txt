@@ -92,4 +92,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(pq-ink-regions PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve
     pld_render_tier0 zstd::libzstd_static)
   set_target_properties(pq-ink-regions PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+  # Private geometry comparator only. LocalRows uses motion-sweep.inc
+  # generated above from the SHA-guarded CPU strip source.
+  add_executable(pq-geometry-rows EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/geometry_rows.cpp")
+  target_include_directories(pq-geometry-rows PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
+    "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src")
+  target_compile_options(pq-geometry-rows PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+  target_link_libraries(pq-geometry-rows PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve
+    pld_render_tier0 zstd::libzstd_static)
+  set_target_properties(pq-geometry-rows PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
