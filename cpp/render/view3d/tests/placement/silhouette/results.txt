@@ -1,0 +1,82 @@
+# Control 3ad07d043, serial CPU comparison supplied by the coordinating session.
+# check and three traces passed. Retained RMS field only, not bias/peak; one site below.
+U8 stepDiscrepancy=0.125 tMean=0.4375
+R15 stepDiscrepancy=0.06666666667 tMean=0.4977777778
+Mid8 stepDiscrepancy=0.0625 tMean=0.5
+U8C stepDiscrepancy=0.125 tMean=0.5
+R15C stepDiscrepancy=0.07861426768 tMean=0.5
+M96 stepDiscrepancy=0.005208333333 tMean=0.5
+M192 stepDiscrepancy=0.002604166667 tMean=0.5
+frame=16 width=1920 evalPoses=311 contourEdges=52248 boxVisits=9033989 boundary=3852 pair=0
+U8 total=0.05696759954 time=0.05549432368 space=0.01344632239 laneTime=0.05691635188 empty=353 filled=343 better=0 worse=0
+R15 total=0.01469241036 time=0.006472800781 space=0.01349716202 laneTime=0.01443772587 empty=255 filled=255 better=3308 worse=23
+Mid8 total=0.01386495431 time=0.004110558785 space=0.01343348424 laneTime=0.01349029103 empty=345 filled=337 better=3222 worse=12
+U8C total=0.02976961433 time=0.02609991326 space=0.01487911042 laneTime=0.02959599754 empty=353 filled=343 better=2906 worse=239
+R15C total=0.01519034245 time=0.007495489253 space=0.01362059971 laneTime=0.01492269317 empty=255 filled=255 better=3293 worse=38
+M96 total=0.003618062572 time=1.679846746e-05 space=0.003617284845 laneTime=0.001675343439 empty=161 filled=163 better=3517 worse=11
+M192 total=0.003389101076 time=0 space=0.003389101076 laneTime=0 empty=153 filled=159 better=3523 worse=11
+frame=17 width=1920 evalPoses=311 contourEdges=52248 boxVisits=9055451 boundary=3921 pair=7726
+U8 total=0.0567878814 time=0.05550091662 space=0.01340192651 laneTime=0.05669289289 jump=0.05713386546 empty=361 filled=333 better=0 worse=0
+R15 total=0.01509486991 time=0.006736517836 space=0.01371481904 laneTime=0.01460475806 jump=0.01494527049 empty=265 filled=236 better=3383 worse=25
+Mid8 total=0.01391737918 time=0.004342225896 space=0.01356536763 laneTime=0.01335513012 jump=0.01396469359 empty=362 filled=336 better=3305 worse=13
+U8C total=0.03040665268 time=0.02670655949 space=0.01450531803 laneTime=0.03016872273 jump=0.03019648682 empty=361 filled=333 better=2943 worse=270
+R15C total=0.01561910153 time=0.007762963187 space=0.01382738509 laneTime=0.01513282323 jump=0.01545673624 empty=265 filled=236 better=3373 worse=35
+M96 total=0.004148394192 time=1.577237732e-05 space=0.004148008492 laneTime=0.001663008949 jump=0.003907873623 empty=181 filled=138 better=3589 worse=10
+M192 total=0.00399358947 time=0 space=0.00399358947 laneTime=0 jump=0.003722760908 empty=172 filled=133 better=3597 worse=11
+site=932,728 openingMask=0 U8=0/0 R15=0.06666666667/0.06707530388 Mid8=0.0625/0.06780095955 U8C=0/0 R15C=0.07125157828/0.07168831898 M96=0.06770833333/0.06695171711 M192=0.06640625/0.06700833965
+frame=18 width=1920 evalPoses=311 contourEdges=52247 boxVisits=9070955 boundary=3937 pair=7813
+U8 total=0.05755244221 time=0.05592650733 space=0.013293727 laneTime=0.05747947271 jump=0.05742881786 empty=361 filled=326 better=0 worse=0
+R15 total=0.01502936371 time=0.007071071277 space=0.013639588 laneTime=0.01462812863 jump=0.01508042688 empty=257 filled=227 better=3418 worse=26
+Mid8 total=0.01384764248 time=0.004732094043 space=0.0133436748 laneTime=0.01326463048 jump=0.01393069642 empty=353 filled=325 better=3355 worse=12
+U8C total=0.03052623113 time=0.02670163944 space=0.01485553394 laneTime=0.03033392702 jump=0.03056206354 empty=361 filled=326 better=2990 worse=251
+R15C total=0.01570813722 time=0.008127494679 space=0.01374576162 laneTime=0.01529534672 jump=0.01568452692 empty=257 filled=227 better=3402 worse=42
+M96 total=0.004134429877 time=1.51789735e-05 space=0.004134210166 laneTime=0.001711364268 jump=0.00412825107 empty=165 filled=143 better=3626 worse=12
+M192 total=0.003927549804 time=0 space=0.003927549804 laneTime=0 jump=0.003941269758 empty=155 filled=130 better=3639 worse=11
+frame=30 width=320 evalPoses=311 contourEdges=51626 boxVisits=260569 boundary=205 pair=0
+U8 total=0.04292305947 time=0.03477373408 space=0.025023819 laneTime=0.03787348155 empty=39 filled=29 better=0 worse=0
+R15 total=0.02444192731 time=0.001246943079 space=0.02442758688 laneTime=0.01206922832 empty=35 filled=27 better=131 worse=8
+Mid8 total=0.02624481091 time=0.00067815242 space=0.02621896792 laneTime=0.01385148965 empty=39 filled=26 better=104 worse=7
+U8C total=0.02679509952 time=0.003330366939 space=0.02698487969 laneTime=0.01662641703 empty=39 filled=29 better=116 worse=17
+R15C total=0.02471855846 time=0.0005989580361 space=0.02472356179 laneTime=0.01228406757 empty=35 filled=27 better=129 worse=10
+M96 total=0.02124295906 time=3.600672949e-06 space=0.02124272581 laneTime=0.001072183821 empty=32 filled=23 better=136 worse=10
+M192 total=0.0211775224 time=0 space=0.0211775224 laneTime=0 empty=31 filled=23 better=137 worse=11
+frame=31 width=320 evalPoses=311 contourEdges=51004 boxVisits=258400 boundary=200 pair=371
+U8 total=0.04727116649 time=0.03471938979 space=0.03050414908 laneTime=0.03971727698 jump=0.04707209991 empty=37 filled=30 better=0 worse=0
+R15 total=0.02924561734 time=0.001244657254 space=0.0293097433 laneTime=0.01358323198 jump=0.02841239364 empty=31 filled=26 better=125 worse=16
+Mid8 total=0.02867919458 time=0.000681487291 space=0.02867323597 laneTime=0.01209922009 jump=0.0292677058 empty=32 filled=27 better=110 worse=8
+U8C total=0.03240497033 time=0.003325511106 space=0.03234721768 laneTime=0.01800337447 jump=0.03186895125 empty=37 filled=30 better=105 worse=25
+R15C total=0.02961194407 time=0.0005926551172 space=0.02963318984 laneTime=0.01390139353 jump=0.02882991442 empty=31 filled=26 better=123 worse=18
+M96 total=0.02632966024 time=3.523483431e-06 space=0.02632954437 laneTime=0.001279093926 jump=0.02570287254 empty=27 filled=24 better=132 worse=14
+M192 total=0.02623762069 time=0 space=0.02623762069 laneTime=0 jump=0.025568788 empty=27 filled=24 better=133 worse=14
+frame=32 width=320 evalPoses=311 contourEdges=51004 boxVisits=256206 boundary=191 pair=360
+U8 total=0.04478353545 time=0.0349534078 space=0.02859746681 laneTime=0.0370621329 jump=0.04657028003 empty=29 filled=28 better=0 worse=0
+R15 total=0.02820202778 time=0.00122163429 space=0.0281937547 laneTime=0.01269102656 jump=0.02798103501 empty=28 filled=24 better=122 worse=11
+Mid8 total=0.02698697975 time=0.0006625057337 space=0.02697682352 laneTime=0.01137824584 jump=0.02758894498 empty=29 filled=25 better=104 worse=4
+U8C total=0.03054896371 time=0.00318287474 space=0.03049118375 laneTime=0.01597584583 jump=0.0316526431 empty=29 filled=28 better=108 worse=19
+R15C total=0.02832375635 time=0.0006286613948 space=0.02832976585 laneTime=0.01303025845 jump=0.02824033853 empty=28 filled=24 better=121 worse=12
+M96 total=0.02524623979 time=3.334834517e-06 space=0.02524611698 laneTime=0.001180516122 jump=0.0251622066 empty=23 filled=22 better=128 worse=11
+M192 total=0.02520952569 time=0 space=0.02520952569 laneTime=0 jump=0.02506323086 empty=23 filled=22 better=129 worse=11
+frame=50 width=320 evalPoses=311 contourEdges=51626 boxVisits=218328 boundary=157 pair=0
+U8 total=0.03953841017 time=0.02904790788 space=0.02580619677 laneTime=0.03091927345 empty=29 filled=20 better=0 worse=0
+R15 total=0.02553053176 time=0.0009712753425 space=0.02550977298 laneTime=0.01033774508 empty=26 filled=18 better=93 worse=14
+Mid8 total=0.02616447735 time=0.0004787252832 space=0.02615223805 laneTime=0.01143659877 empty=26 filled=19 better=72 worse=7
+U8C total=0.02875338125 time=0.00146804862 space=0.02852245964 laneTime=0.01657379316 empty=29 filled=20 better=80 worse=22
+R15C total=0.02547645085 time=0.0003304300699 space=0.02548435205 laneTime=0.01071099686 empty=26 filled=18 better=92 worse=15
+M96 total=0.02348758915 time=2.485905929e-06 space=0.02348759976 laneTime=0.001099760115 empty=24 filled=17 better=96 worse=13
+M192 total=0.02351353891 time=0 space=0.02351353891 laneTime=0 empty=24 filled=17 better=98 worse=12
+frame=51 width=320 evalPoses=311 contourEdges=51625 boxVisits=215552 boundary=151 pair=271
+U8 total=0.04241339547 time=0.0300539099 space=0.02748079954 laneTime=0.03524970205 jump=0.04430936074 empty=22 filled=21 better=0 worse=0
+R15 total=0.02526577897 time=0.0009934875726 space=0.0252869458 laneTime=0.01196965877 jump=0.02774622415 empty=19 filled=19 better=90 worse=18
+Mid8 total=0.02530749708 time=0.0005195008752 space=0.02524900282 laneTime=0.0111219767 jump=0.02785834028 empty=20 filled=21 better=73 worse=12
+U8C total=0.02972122066 time=0.001528974725 space=0.02965674982 laneTime=0.01788265858 jump=0.03136524196 empty=22 filled=21 better=81 worse=22
+R15C total=0.02537834176 time=0.000348425537 space=0.02538101208 laneTime=0.01222272588 jump=0.02757921184 empty=19 filled=19 better=89 worse=19
+M96 total=0.02281393955 time=2.53009443e-06 space=0.02281372054 laneTime=0.001222013846 jump=0.0253904869 empty=18 filled=18 better=97 worse=13
+M192 total=0.02294130354 time=0 space=0.02294130354 laneTime=0 jump=0.02547866634 empty=18 filled=18 better=97 worse=13
+frame=52 width=320 evalPoses=311 contourEdges=52248 boxVisits=211105 boundary=160 pair=268
+U8 total=0.04141607279 time=0.02942355879 space=0.02881197683 laneTime=0.03259941221 jump=0.04414488436 empty=32 filled=22 better=0 worse=0
+R15 total=0.02948240489 time=0.0009479057033 space=0.02948429734 laneTime=0.01215888944 jump=0.02884473192 empty=30 filled=21 better=83 worse=20
+Mid8 total=0.02981059875 time=0.0004743221215 space=0.02980971269 laneTime=0.01024589427 jump=0.02855513116 empty=34 filled=24 better=68 worse=15
+U8C total=0.03173844507 time=0.00159786493 space=0.03145507966 laneTime=0.01603629208 jump=0.03164529784 empty=32 filled=22 better=71 worse=29
+R15C total=0.02960271658 time=0.0004074043312 space=0.02955364288 laneTime=0.01230334385 jump=0.02904646961 empty=30 filled=21 better=83 worse=20
+M96 total=0.02710008822 time=2.450554634e-06 space=0.02710000642 laneTime=0.001064806461 jump=0.02551565846 empty=29 filled=21 better=84 worse=18
+M192 total=0.02720384592 time=0 space=0.02720384592 laneTime=0 jump=0.02569338978 empty=29 filled=21 better=84 worse=19
