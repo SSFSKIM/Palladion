@@ -1,4 +1,4 @@
-"""The general rows of the transform family (C3 V5 M3): `Transform`, `MoveToTarget`,
+"""The general rows of the transform family (C3 V5 M3): `MoveToTarget`,
 `ApplyMethod`, `ApplyFunction`, `Restore` and `TransformAnimations` raise their idiom
 (V3's `compat/table.py`), and the forms the idioms name build; the `.animate` form gives
 Manim's frames of `ApplyMethod`, `MoveToTarget` and `ApplyFunction` (golden
@@ -26,7 +26,6 @@ def _built(*items, adds=()) -> bytes:
 
 
 @pytest.mark.parametrize("name, call, names", [
-    ("Transform", lambda P, a, b: P.Transform(a, b), "ReplacementTransform"),
     ("MoveToTarget", lambda P, a, b: P.MoveToTarget(a), "mob.animate"),
     ("ApplyMethod", lambda P, a, b: P.ApplyMethod(a.shift, P.UP), "mob.animate.shift"),
     ("ApplyFunction", lambda P, a, b: P.ApplyFunction(lambda m: m, a), "mob.animate"),
@@ -42,7 +41,7 @@ def test_each_general_row_raises_its_idiom_naming_the_form(name, call, names) ->
 
 
 def test_the_forms_named_build() -> None:
-    """`Transform` and `TransformAnimations` name a morph, `ApplyFunction` also a morph to
+    """`TransformAnimations` names a morph, `ApplyFunction` also a morph to
     the edited copy: `ReplacementTransform` builds for each."""
     from palladion import UP, Circle, ReplacementTransform, Square
 

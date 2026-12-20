@@ -230,8 +230,6 @@ def test_become_and_always_redraw_stay_refused() -> None:
         _line().become(P.Circle())
     with pytest.raises(DiagnosticError, match="MANIM_IDIOM"):
         P.always_redraw(lambda: _line())
-    with pytest.raises(DiagnosticError, match="MANIM_IDIOM"):
-        P.Transform(_line(), P.Circle())
 
 
 def test_a_captured_read_keeps_its_refusal() -> None:

@@ -803,7 +803,7 @@ bool Preparer::geometry(std::uint32_t i) {
       p.glyph = true;
       if (!prepare_glyph(*e_.container, *typeset_, i, p.glyph_prep, name, d_)) return false;
       bool chooses = p.glyph_choices() > 1 || choice_tracked_.count(i) != 0;
-      // Its trim, by proportion of curves, as a Path2D resource's (C3 AD8); a glyph has no dash.
+      // The same trim metric applies to each selectable outline, in its own units.
       const bool tracked = path_ops_tracked_.count(i) != 0;
       bool declared = tracked;
       if (const auto* props = n.properties())
@@ -811,7 +811,8 @@ bool Preparer::geometry(std::uint32_t i) {
           declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
           chooses = chooses || prop->id() == S::PropertyId::Choice;
         }
-      if (declared && !prepare_path_ops(PathOpsSpec{}, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
+      const PathOpsSpec spec{n.kind_as_Glyph()->trim_mode()};
+      if (declared && !prepare_path_ops(spec, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
       for (std::uint32_t k = 0; k < (chooses ? p.glyph_choices() : 1); ++k) {
         const S::ResourceRef ref(p.glyph_item(k).outline);
         ir::Hash hash;

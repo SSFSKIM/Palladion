@@ -447,6 +447,32 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
+    /// The six AMS symbols of Palladion Math's change 12 draw their font's character at
+    /// each size, msam10 or msbm10 in display, the 7 pt design in a script and the 5 pt one
+    /// in a second-level script: \therefore and \because once kept the face's outline,
+    /// msam10's being too wide for their 0.516 em advance. The characters are the DVI's
+    /// under Manim's preamble.
+    #[test]
+    fn the_change_12_symbols_draw_their_fonts_character_at_each_size() {
+        let mut bad = Vec::new();
+        for (cmd, font, code) in [
+            (r"\angle", "msam", 0o134),
+            (r"\rightleftharpoons", "msam", 0o012),
+            (r"\therefore", "msam", 0o051),
+            (r"\because", "msam", 0o052),
+            (r"\nmid", "msbm", 0o055),
+            (r"\hbar", "msbm", 0o176),
+        ] {
+            for (tex, size) in [(cmd.to_string(), 10), (format!("{{}}_{{{cmd}}}"), 7), (format!("{{}}_{{{{}}_{{{cmd}}}}}"), 5)] {
+                let got = characters(&tex);
+                if got != [(format!("{font}{size}"), code)] {
+                    bad.push(format!("{tex}: {got:?}, LaTeX {font}{size} '{code:03o}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
     /// A negation draws LaTeX's characters in LaTeX's order (#467): `\not` is cmsy's
     /// negation slash at each size, set before what follows; `\neq` and `\ne` are `\not=`;
     /// `\notin` is cmmi's slash, then cmsy's \in. The characters and their order are the

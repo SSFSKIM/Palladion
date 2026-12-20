@@ -25,9 +25,28 @@ void holdPiece(Device&, SubmitSerial s, uint32_t piece, id<MTLSharedEvent> event
 // Makes the next `n` argument tables a pass asks for under the debug layer fail to allocate (the pass is refused).
 void failArgumentTables(Device&, uint32_t n);
 
-// Every command buffer the device holds: those kept for reuse and the open encoder's (a submission's uploads take
-// theirs inside submit and give it back there).
+// Every command buffer the device holds: those kept for reuse, under validation those its submissions keep until they
+// are collected, and the open encoder's (a submission's uploads take theirs inside submit and give it back there).
 size_t commandBuffersHeld(Device&);
+
+// The command allocator's rule (MtlDev::poolAllocator), under validation (`on`; zeros otherwise): an allocator goes back
+// for reuse, which resets it, only once no command buffer begun from it lives. pooledWithLive: allocators put back
+// for reuse while one lived; takenWithLive: allocators taken for reuse while one lived (both 0 but for
+// poolAllocatorBeforeItsCommandBuffers); waited: allocators that waited after their submission let its command buffers
+// go; waiting: those waiting now. The device first collects the completed submissions and puts back every waiting
+// allocator whose command buffers have all gone, as its next take would.
+struct AllocatorRule {
+    bool on = false;
+    uint64_t pooledWithLive = 0, takenWithLive = 0, waited = 0, waiting = 0;
+};
+AllocatorRule allocatorRule(Device&);
+// Under validation: while on, the device keeps a reference of its own to each command buffer a collected submission
+// lets go, as Metal may hold one past the completion, so their allocators wait; off lets them go. False without it.
+bool holdCommandBuffers(Device&, bool on);
+// Under validation: the next submission, when collected, has the rule's check run on its allocators where the order
+// before the rule put them back (before its command buffers go), and pooledWithLive counts what that order would have
+// put back live; the allocators then go back by the rule. False without it.
+bool poolAllocatorBeforeItsCommandBuffers(Device&);
 
 // A tracked submission's commits' GPU start and end (host time, seconds): for one with timestamps a piece per timestamp
 // and the last, for another its one commit (empty when it is not tracked: the bracket check, settleBrackets).

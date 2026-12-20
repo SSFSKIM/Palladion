@@ -536,3 +536,29 @@ def test_a_count_reveal_then_a_morph_hides_and_shows_the_glyphs_the_morph_takes(
             sources.append(morph.Source())
     assert sorted(sources) == glyphs
     assert s.to_wire() == wire
+
+
+@pytest.mark.parametrize("kind", ["math", "text"])
+def test_glyph_metric_survives_lazy_declaration_and_wire(kind):
+    from palladion import MathTex, Text, Write
+    from palladion.tex.tests.conftest import FakeStructures
+    from palladion.text.tests.conftest import Letters
+
+    cls, provider = (MathTex, FakeStructures()) if kind == "math" else (Text, Letters())
+    with using_measure_provider(provider):
+        eq = cls("AB", glyph_trim_mode="arc_length")
+        assert not eq.glyphs_declared
+        scene = Scene(fps=30)
+        scene.timeline = Sequential(Write(eq))
+        comp = Model(scene.to_wire()).comp
+        modes = []
+        for i in range(comp.NodesLength()):
+            n = comp.Nodes(i)
+            if n.KindType() == fb.NodeKind.Glyph:
+                obj = n.Kind()
+                glyph = fb.Glyph()
+                glyph.Init(obj.Bytes, obj.Pos)
+                modes.append(glyph.TrimMode())
+        assert modes == [fb.TrimMode.ArcLength] * 2
+    with pytest.raises(ValueError, match="glyph_trim_mode"):
+        cls("AB", glyph_trim_mode="guess")

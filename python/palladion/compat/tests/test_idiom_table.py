@@ -37,9 +37,9 @@ def _raises(op, *needles):
 
 
 def test_an_idiom_class_raises_when_called_or_subclassed_and_answers_isinstance():
-    _raises(lambda: palladion.Transform(VMobject(), VMobject()), "ReplacementTransform(a, b)")
-    _raises(lambda: type("Mine", (palladion.Transform,), {}), "ReplacementTransform(a, b)")
-    assert not isinstance(VMobject(), palladion.Transform)
+    _raises(lambda: palladion.ApplyMethod(VMobject().shift), "mob.animate.shift")
+    _raises(lambda: type("Mine", (palladion.ApplyMethod,), {}), "mob.animate.shift")
+    assert not isinstance(VMobject(), palladion.ApplyMethod)
     _raises(lambda: palladion.OpenGLCircle(), "`Circle` serves")
 
 
@@ -72,7 +72,7 @@ def test_the_diagnosed_methods_of_ad3():
     _raises(lambda: sq.save_state(), "mob.animate")
     _raises(lambda: sq.become(VMobject()), "build `dst` in `mob`'s place",
             "`ReplacementTransform(mob, dst, run_time=0)`")
-    _raises(lambda: palladion.Transform(sq, VMobject()), "ReplacementTransform")
+    assert isinstance(palladion.Transform(sq, VMobject()), palladion.morph.Transform)  # the persistent morph
 
 
 def test_points_read_on_a_path_and_raise_when_assigned():

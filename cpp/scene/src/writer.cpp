@@ -1775,8 +1775,9 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     }
   std::vector<Hash> made(at.size());
   const RecordEncoder encode = [&list](std::size_t r, std::uint8_t* out) { return encode_draw2(*list[r], out); };
-  Leaf4Hasher local;
-  (ctx_.leaves ? *ctx_.leaves : local).hash(n, at, encode, made.data());
+  // The worker's hasher; one of the writer's own only where it has none (a tool's or a test's writer).
+  std::optional<Leaf4Hasher> local;
+  (ctx_.leaves ? *ctx_.leaves : local.emplace()).hash(n, at, encode, made.data());
   counts.overlay_leaves_hashed += at.size();
   // Each group's leaves: kept ones updated in place, a whole group's from `made` (kept when the
   // group holds a record written again, dropped otherwise).
@@ -1788,11 +1789,11 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     if (whole[g]) {
       if (holds[g]) {
         keep.assign(made.begin() + std::ptrdiff_t(x), made.begin() + std::ptrdiff_t(x + count));
-        kept.groups[g] = leaf_group_hash(0, count, [&](std::size_t y) -> const Hash& { return keep[y]; });
+        kept.groups[g] = leaf_group_hash(std::span<const Hash>(keep).first(count));
       } else {
         keep.clear();
         keep.shrink_to_fit();
-        kept.groups[g] = leaf_group_hash(0, count, [&](std::size_t y) -> const Hash& { return made[x + y]; });
+        kept.groups[g] = leaf_group_hash(std::span<const Hash>(made).subspan(x, count));
       }
       x += count;
     } else {
@@ -1800,7 +1801,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
         keep[at[x] - first] = made[x];
         ++x;
       }
-      kept.groups[g] = leaf_group_hash(0, count, [&](std::size_t y) -> const Hash& { return keep[y]; });
+      kept.groups[g] = leaf_group_hash(std::span<const Hash>(keep).first(count));
     }
     ++counts.overlay_groups_hashed;
   }
@@ -2101,8 +2102,9 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
     }
   std::vector<Hash> made(at.size());
   const RecordEncoder encode = [&list](std::size_t r, std::uint8_t* out) { return encode_draw2(*list[r], out); };
-  Leaf4Hasher local;
-  (ctx_.leaves ? *ctx_.leaves : local).hash(n, at, encode, made.data());
+  // The worker's hasher; one of the writer's own only where it has none (a tool's or a test's writer).
+  std::optional<Leaf4Hasher> local;
+  (ctx_.leaves ? *ctx_.leaves : local.emplace()).hash(n, at, encode, made.data());
   counts.overlay_leaves_hashed += at.size();
   // Each group's leaves: kept ones updated in place, a whole group's from `made` (kept when the
   // group holds a record written again, dropped otherwise).
@@ -2114,11 +2116,11 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
     if (whole[g]) {
       if (holds[g]) {
         keep.assign(made.begin() + std::ptrdiff_t(x), made.begin() + std::ptrdiff_t(x + count));
-        kept.groups[g] = leaf_group_hash(0, count, [&](std::size_t y) -> const Hash& { return keep[y]; });
+        kept.groups[g] = leaf_group_hash(std::span<const Hash>(keep).first(count));
       } else {
         keep.clear();
         keep.shrink_to_fit();
-        kept.groups[g] = leaf_group_hash(0, count, [&](std::size_t y) -> const Hash& { return made[x + y]; });
+        kept.groups[g] = leaf_group_hash(std::span<const Hash>(made).subspan(x, count));
       }
       x += count;
     } else {
@@ -2126,7 +2128,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
         keep[at[x] - first] = made[x];
         ++x;
       }
-      kept.groups[g] = leaf_group_hash(0, count, [&](std::size_t y) -> const Hash& { return keep[y]; });
+      kept.groups[g] = leaf_group_hash(std::span<const Hash>(keep).first(count));
     }
     ++counts.overlay_groups_hashed;
   }
