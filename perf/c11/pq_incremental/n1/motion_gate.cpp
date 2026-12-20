@@ -1,48 +1,113 @@
 #include "motion_gate.h"
+#include "palladion/curve/scene_map.h"
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <ostream>
 #include <stdexcept>
+#include <string>
 
 namespace palladion::pq::motion {
 using namespace render::tier0;
+#include "motion-decode.inc"
+
 namespace {
 size_t storage(const auto& v) { return v.capacity()*sizeof(v.front()); }
 size_t payload(const curve::Path& p) { return storage(p.points())+storage(p.verbs()); }
+
+// For the pinned round stroker, centre samples are Bezier convex
+// combinations, including end snaps (which select another control).
+// Round arcs and normal offsets stay within r; a crossing lies on a
+// normal, and an inner straight cut lies on the offset segment. A
+// square corner or miter would not have that guarantee. Limit device
+// magnitudes and allow an extra whole pixel for arithmetic/float
+// storage. The authoritative strip contact is still computed from
+// the actual outline. Never infer invisibility from x or winding.
+int earliest(const curve::Path& path,const curve::Affine& px,const curve::StrokeStyle& style,
+             size_t& tested) {
+  if (style.cap!=curve::Cap::Round || style.join!=curve::Join::Round ||
+      !(style.width>0 && style.width<=256) || path.points().empty()) return -2;
+  double lo=65536,hi=-65536;
+  for (const auto p:path.points()) {
+    const auto q=px.apply(p);
+    ++tested;
+    if (!(std::abs(q.x)<=65536 && std::abs(q.y)<=65536)) return -2;
+    lo=std::min(lo,double(q.y));
+    hi=std::max(hi,double(q.y));
+  }
+  const double reach=0.5*style.width+1;
+  if (hi+reach<0 || lo-reach>=height) return -1;
+  return int(std::max(0.0,lo-reach))/4;
+}
 }
 
-int stroke_row(const curve::Path&,const curve::Affine&,const curve::StrokeStyle&) { return -2; }
-int Gate::first_row(size_t,size_t) const { return -2; }
+int stroke_row(const curve::Path& path,const curve::Affine& px,const curve::StrokeStyle& style) {
+  size_t tested=0;
+  return earliest(path,px,style,tested);
+}
+
+int Gate::first_row(size_t k,size_t i) const {
+  const auto id=slot.at(k).at(i);
+  return id<0 ? id : pens.at(id).row;
+}
+
+bool Gate::defer(size_t k,size_t i,const curve::Path& local,const curve::Affine& px,
+                 const curve::Affine& scene,const curve::StrokeStyle& style) {
+  ++work.strokes;
+  const int row=earliest(local,px,style,work.controls);
+  if (row==-2) return false;
+  ++work.eligible;
+  if (row<0) {
+    ++work.culled;
+    slot[k][i]=-1;
+  } else {
+    slot[k][i]=int(pens.size());
+    pens.push_back({scene,style.width,row});
+  }
+  return true;
+}
+
+curve::Path Gate::outline(size_t k,size_t i) {
+  const auto& d=frame[k].draws[i];
+  const auto& recipe=pens.at(slot[k][i]);
+  work.reads+=sizeof(int)+sizeof(Recipe);
+  const curve::StrokeStyle style{recipe.width,curve::Cap::Round,curve::Join::Round};
+  const auto device=transformed(*d.path,d.transform);
+  work.device_points+=device.points().size();
+  auto path=curve::stroke_draw(*d.path,recipe.scene,device,style,kFlattenTolerance);
+  ++work.expanded;
+  work.points+=path.points().size();
+  // Named paths only, not internal stroker or allocator scratch.
+  work.temporary_bytes=std::max(work.temporary_bytes,sizeof(device)+payload(device)+
+      std::max(sizeof(path)+payload(path),device.points().size()*sizeof(curve::Point)));
+  return path;
+}
 
 bool Gate::open(const schema::FrameSnapshot& snap,const PathResource& lookup) {
   if (used) throw std::logic_error("one exposure per gate");
   used=true;
   if (!snap.overlay() || !snap.overlay()->steps() || snap.overlay()->steps()->size()!=steps)
     return false;
-  overlay_lists(snap,width,height,[&](const auto& h){ ++work.fetches; return lookup(h); },
-                kFlattenTolerance,lists);
+  for (uint32_t k=0;k<steps;++k) {
+    const auto* step=snap.overlay()->steps()->Get(k);
+    if (!step || (step->draws() && step->draws()->size()>kMaxPaints)) return false;
+    slot[k].assign(step->draws() ? step->draws()->size() : 0,-2);
+  }
+  decode(snap,width,height,[&](const auto& h){ ++work.fetches; return lookup(h); },
+         kFlattenTolerance,lists);
+  work.recipes=storage(pens);
   for (uint32_t k=0;k<steps;++k) {
     frame[k]=std::move(lists.steps[k]);
     const auto& draws=frame[k].draws;
-    const auto* source=snap.overlay()->steps()->Get(k)->draws();
-    for (uint32_t i=0;i<draws.size();++i) if (source->Get(i)->stroke()) {
-      ++work.strokes;
-      ++work.expanded;
-      work.points+=draws[i].path->points().size();
-    }
+    work.recipes+=storage(slot[k]);
     work.retained_bytes+=storage(draws);
   }
   opening.reserve(frame[0].draws.size());
   for (const auto& d:frame[0].draws) opening.push_back(d.entity);
-  work.retained_bytes+=sizeof(*this)+storage(opening)+storage(lists.steps);
+  work.retained_bytes+=sizeof(*this)+storage(opening)+storage(lists.steps)+work.recipes;
   for (const auto& p:lists.paths) work.retained_bytes+=sizeof(p)+payload(p);
   ready=true;
   return true;
-}
-
-BandCost Gate::roll(ThreadPool& pool,const std::function<void(const Band&)>& consume,BandProof proof) {
-  if (!ready) throw std::logic_error("expected a fresh open gate");
-  ready=false;
-  return motion::roll(frame,pool,consume,proof);
 }
 
 std::ostream& operator<<(std::ostream& o,const GateCost& c) {
@@ -50,6 +115,6 @@ std::ostream& operator<<(std::ostream& o,const GateCost& c) {
     <<" expanded="<<c.expanded<<" points="<<c.points<<" controls="<<c.controls
     <<" retained_B="<<c.retained_bytes<<" temporary_B="<<c.temporary_bytes
     <<" rescheduled="<<c.rescheduled<<" fetches="<<c.fetches
-    <<" recipe_B="<<c.recipes<<" recipe_read_B="<<c.reads;
+    <<" recipe_B="<<c.recipes<<" recipe_read_B="<<c.reads<<" device_points="<<c.device_points;
 }
 } // namespace palladion::pq::motion
