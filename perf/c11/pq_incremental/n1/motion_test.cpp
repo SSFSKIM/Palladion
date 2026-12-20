@@ -69,7 +69,7 @@ struct Art {
   }
 };
 
-struct Run {
+struct MotionTrial {
   ThreadPool pool{1};
   Producer producer{pool};
   Witness check;
@@ -93,7 +93,7 @@ struct Run {
 };
 
 TEST(Motion,SparseColdHotSeekAndRestore) {
-  Run r;
+  MotionTrial r;
   for (unsigned pose:{0u,1u,13u,0u}) {
     SCOPED_TRACE(pose);
     Art a;
@@ -124,7 +124,7 @@ TEST(Motion,SparseColdHotSeekAndRestore) {
 // A class change does not always require a static alternate. Two
 // moving edges meet over an interior with no stationary edge.
 TEST(Motion,MobileOnlyClass) {
-  Run r;
+  MotionTrial r;
   Art a;
   a.add(false,a.rect(-4,-4,264,152,{.125f,.25f,.25f,1},42));
   a.add(true,a.rect(9.25f,8.5f,7,9,{.5f,.125f,0,.5f},7));
@@ -145,7 +145,7 @@ TEST(Motion,MobileOnlyClass) {
 }
 
 TEST(Motion,ClassBeforeCulling) {
-  Run r;
+  MotionTrial r;
   for (bool thin:{false,true,false}) {
     Art a;
     a.hidden(thin);
@@ -166,7 +166,7 @@ TEST(Motion,ClassBeforeCulling) {
 }
 
 TEST(Motion,PanAndBroadRefuseAndInvalidate) {
-  Run r;
+  MotionTrial r;
   Art base;
   base.paint(0);
   r.visit("seed",base,Route::Accepted);
@@ -193,7 +193,7 @@ TEST(Motion,PanAndBroadRefuseAndInvalidate) {
 }
 
 TEST(Motion,NoIdleRepairDonor) {
-  Run r;
+  MotionTrial r;
   for (unsigned pose:{0u,1u,13u,0u,99u}) {
     Art a;
     a.paint(pose,pose==99);
@@ -205,7 +205,7 @@ TEST(Motion,NoIdleRepairDonor) {
     if (pose==99) EXPECT_EQ(w.repairs,0u);
     else EXPECT_GT(w.switched,0u);
   }
-  Run hidden;
+  MotionTrial hidden;
   for (bool thin:{false,true}) {
     Art a;
     a.hidden(thin);
