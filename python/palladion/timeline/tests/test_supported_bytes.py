@@ -69,6 +69,7 @@ TRUNK = {
         "line_pencil": "ee825d096c889c6079c1b6d646949f4e0375b357c2863b220f43790c760f01d5",
         "birthday": "73473b2e05cc62d5f801eb19229efdebf5b04d166a2b660d14e2e6dcdb854764",
         "one_stroke": "cbfff4c5ed3fd714bf24832bd888d2ca984da98348ee03679e97733994d6335b",
+        "orbit": "5f1787ba81b763e23cb3422570cd3362e8203058ecc1f9586dd20daa4fdf3c80",
     },
 }
 
@@ -94,6 +95,7 @@ MODEL = {
         "line_pencil": "46f23bcdc9bbbd9190fd8fe24242fbfc7d9dfab1644af3bca57d0b9f1824bc35",
         "birthday": "73473b2e05cc62d5f801eb19229efdebf5b04d166a2b660d14e2e6dcdb854764",
         "one_stroke": "184af2b4786341d96878d26191ccbce9ccb93d65775a80c6141eeb60f19be280",
+        "orbit": "7ebad043d08d6dae3a018f8db5da2dc077bf0e2df1c490de125d67aa84361f2c",
     },
 }
 
