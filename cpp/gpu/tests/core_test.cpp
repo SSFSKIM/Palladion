@@ -7577,6 +7577,14 @@ TEST(FramePool, ACutAPlacementsMakeMetIsAnsweredBeforeItsLocalReservationIsCheck
 // is held before its make. The root is cut to 2 MiB, below what the pool holds and above F's request. The placement is
 // refused with a Bound wait on the marks before the cut, called as it registers, nothing made and no error counted; the
 // recording's refusal is Physical, naming its slot and its budget.
+// What a completion waiter registered after the recording is done is given (gpu.h, Recording::onDone: its `what`
+// the recording's refusal()).
+std::string lateDoneWhat(Recording& r) {
+    std::string what = "<not called>";
+    r.onDone([&](const Completion& c) { what = c.what; });
+    return what;
+}
+
 TEST(FramePool, APlacementsCutIsAnUncountedPhysicalRefusal) {
     for (const bool rec : {true, false}) {
         SCOPED_TRACE(rec ? "a recording's slot" : "a stream region");
@@ -7611,6 +7619,7 @@ TEST(FramePool, APlacementsCutIsAnUncountedPhysicalRefusal) {
             EXPECT_EQ(r->refusalKind(), RefusalKind::Physical) << r->refusal();
             EXPECT_NE(r->refusal().find("slot "), std::string::npos) << r->refusal();
             EXPECT_NE(r->refusal().find("budget '"), std::string::npos) << r->refusal();
+            EXPECT_EQ(lateDoneWhat(*r), r->refusal()) << "a late onDone was given the cut's placeholder";
             answer = r->refused();
         } else {
             EXPECT_TRUE(a.bytes.empty()) << "a chunk was made past the lowered limit";
@@ -8120,6 +8129,7 @@ TEST(FramePool, ARecordingTheKeptDeviceRefusalAnswersIsRefusedAsTheDevicesRefusa
         EXPECT_EQ(r->refusalShortfall(), 0u) << r->refusal();
         EXPECT_NE(r->refusal().find("the device refused"), std::string::npos) << r->refusal();
         EXPECT_EQ(r->refusal().find("Frame::grow"), std::string::npos) << r->refusal();
+        EXPECT_EQ(lateDoneWhat(*r), r->refusal()) << "a late onDone was given the retry's report";
         r.reset(), live.reset();
         F->release();
         G->release();

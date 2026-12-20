@@ -4499,7 +4499,10 @@ void RecordingImpl::onDone(std::function<void(const Completion&)> fn) {
         l.unlock();
         return;
     }
-    const Completion c = doneCompletion;
+    // Its `what` is the recording's refusal() as it stands now: record's exit composes a refused recording's report
+    // after the refusal fired its completion (Composer::exit), so the snapshot taken then may be the retry's.
+    Completion c = doneCompletion;
+    c.what = refusal_;
     l.unlock();
     callOut(fn, c);
 }
