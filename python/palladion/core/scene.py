@@ -964,6 +964,9 @@ class _Emitter:
             fb.GlyphAddItem(b, N.Glyph.UNKNOWN)
             if alternates is not None:
                 fb.GlyphAddAlternates(b, alternates)
+            # ForceDefaults is on; don't grow every ordinary glyph.
+            if n.trim_mode != fb.TrimMode.Proportion:
+                fb.GlyphAddTrimMode(b, n.trim_mode)
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
