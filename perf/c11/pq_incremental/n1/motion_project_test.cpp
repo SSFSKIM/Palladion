@@ -1,6 +1,7 @@
 // Test-only discriminator upstream of motion::Producer. Candidate first;
 // neither the complete bridge nor its expanded paths are an input.
 #include "motion.h"
+#include "motion_project.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/frame_program.h"
@@ -61,7 +62,8 @@ TEST(IllustrationProjection, BeforeExpansion) {
   if (const char* expected=std::getenv("PLD_MOTION_HASH"))
     ASSERT_EQ(opened->package_hash().hex(),expected);
   scene::Worker worker(opened);
-  Full candidate(paths(opened)),oracle(paths(opened));
+  Projector candidate(paths(opened));
+  Full oracle(paths(opened));
   std::cout<<"projection package="<<opened->package_hash().hex()<<'\n';
   bool cold=true;
   for (unsigned position:{274u,275u,295u,310u,274u,200u,290u,330u}) {
@@ -76,13 +78,24 @@ TEST(IllustrationProjection, BeforeExpansion) {
              <<" full_B="<<oracle.wire<<" subset_B="<<candidate.wire
              <<" full_draws="<<oracle.submitted<<" selected="<<candidate.submitted
              <<" full_strokes="<<oracle.strokes<<" expanded="<<candidate.strokes
-             <<" full_fetches="<<oracle.fetches<<" fetches="<<candidate.fetches<<'\n';
+             <<" full_fetches="<<oracle.fetches<<" fetches="<<candidate.fetches
+             <<" cold="<<candidate.cold<<" movers="<<candidate.movers
+             <<" encoded_B="<<candidate.encoded<<" compared_B="<<candidate.compared
+             <<" aliases="<<candidate.aliases<<" signatures_B="<<candidate.signatures
+             <<" static_paths_B="<<candidate.stationary_bytes<<" mobile_paths_B="<<candidate.active_bytes
+             <<" expanded_frame_B="<<candidate.frame_bytes
+             <<" visible_B="<<candidate.visible_bytes<<" subset_peak_B="<<candidate.peak_subset
+             <<" subset_draw_B="<<candidate.subset_draw_bytes
+             <<" copied_B="<<candidate.draw_copies*sizeof(Draw)
+             <<" relabel_B="<<candidate.label_writes*sizeof(uint32_t)<<'\n';
     if (position==200 || !distinct) {
       EXPECT_EQ(candidate.submitted,0u);
+      EXPECT_THROW((void)candidate.frame(),std::logic_error);
       cold=true;
       continue;
     }
     ASSERT_TRUE(hit);
+    EXPECT_EQ(candidate.cold,cold);
     EXPECT_LT(candidate.submitted,oracle.submitted/(cold ? 4 : 16));
     EXPECT_LT(candidate.strokes,oracle.strokes/(cold ? 4 : 16));
     for (unsigned k=0;k<steps;++k) {
