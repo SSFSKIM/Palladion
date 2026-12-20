@@ -71,6 +71,35 @@ struct Engine::Inbox {
   std::mutex m;
   std::condition_variable cv;
   std::deque<Event> q;
+  // A Device judgement can register the same ticket again. Its first callback wins, and even a
+  // synchronous callback waits for Recorded. Erasing and queuing are one FIFO operation: a second
+  // callback cannot see a delivery claimed but not yet posted and let Reclaimed overtake it.
+  struct Placement {
+    gpu::RoomTicket ticket;
+    bool recorded = false, due = false;
+  };
+  std::map<Req, Placement> placements;
+  void queueRoom(Req req) {  // under m
+    Event room;
+    room.kind = Event::Kind::Room;
+    room.req = req;
+    room.ns = now();
+    q.push_back(std::move(room));
+    placements.erase(req);
+  }
+  void placementDue(Req req) {
+    {
+      std::lock_guard l(m);
+      auto it = placements.find(req);
+      if (closed || it == placements.end()) return;
+      if (!it->second.recorded) {
+        it->second.due = true;
+        return;
+      }
+      queueRoom(req);
+    }
+    cv.notify_one();
+  }
   std::set<gpu::Serial> announced;
   std::map<gpu::Serial, std::vector<Event>> early;
   bool closed = false;
@@ -89,6 +118,12 @@ struct Engine::Inbox {
       std::lock_guard l(m);
       if (closed) return;
       q.push_back(std::move(e));
+      const auto& answer = q.back();
+      if (answer.kind == Event::Kind::Recorded && answer.flag) {
+        auto& placement = placements.at(answer.req);
+        placement.recorded = true;
+        if (placement.due) queueRoom(answer.req);
+      }
     }
     cv.notify_one();
   }
@@ -1249,8 +1284,7 @@ void Engine::execSched(const Effect& e) {
     }
     case Effect::Kind::ReturnSurface: return;  // the ring's state is the core's; nothing was given
     case Effect::Kind::Reclaim: {
-      // On the scheduler thread, which never records, submits or delivers (the layer refuses a reclaim there). The room
-      // it makes calls every waiter, which posts its event.
+      // Only the scheduler reclaims. Tickets post their own Room events independently of this answer.
       Event r;
       r.kind = Event::Kind::Reclaimed;
       r.req = e.req;
@@ -1262,6 +1296,11 @@ void Engine::execSched(const Effect& e) {
         const auto o = dev_.outstanding();
         r.room = DeviceRoom{o.pendingFrees, o.makersInFlight, o.idleBytes, o.stagingBytes, o.spareRanges,
                             dev_.derivedBudget().used()};
+        // A release can already be visible under the device lock while its callback has not yet
+        // posted Room. Re-register the original ticket after a quiescent sample: whenRoom calls
+        // back here before returning if its marks moved (gpu.h). One check per possible judgement,
+        // never a poll: no check schedules another, and the first wake consumes this request.
+        if (!r.flag && !r.room->outstanding()) registerPlacement(e.probe);
       }
       post(r);
       return;
@@ -1602,8 +1641,8 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
     r.flag = bool(resolver.waitOn);
     r.obstacle = obstacle(resolver.waitOn.obstacle());
     r.placementBytes = resolver.waitOn.bytes();
-    post(r);
     if (resolver.waitOn) registerPlacement(e.req, resolver.waitOn);
+    post(r);
     return false;
   }
   {
@@ -1738,7 +1777,7 @@ void Engine::doRecord(const Effect& e) {
     recordTimes_.encodeNs += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());
     recordTimes_.contended = placeContended_;
   }
-  gpu::RoomTicket placementWait;  // a placement answered Wait: its ticket, registered once the answer is posted
+  gpu::RoomTicket placementWait;
   if (!ok) {
     // Refused: a counted error (its onDone delivers it), or a placement's refusal by the layer's answer (gpu.h,
     // Refusal: Wait, OwnEvent(AHolderEnds), OwnEvent(LoansEnd) or Never).
@@ -1772,6 +1811,8 @@ void Engine::doRecord(const Effect& e) {
   } else {
     r.value = rec->id();
   }
+  // The scheduler can evict a product as soon as it sees Recorded. Its return must reach this ticket.
+  if (placementWait) registerPlacement(e.req, placementWait);
   // The handoff, under the track's lock: Recorded, then what the hooks made before it, then direct posting. A hook of a
   // submission the core grants after Recorded waits on the lock, so none of its events can overtake the handoff.
   {
@@ -1781,24 +1822,23 @@ void Engine::doRecord(const Effect& e) {
     t->held.clear();
     t->recordedPosted = true;
   }
-  // The room callback may run inside whenRoom. Recorded must be in the inbox first.
-  if (placementWait) registerPlacement(e.req, placementWait);
 }
 
-// An already due ticket is called immediately; a frame gone in the meantime leaves no waiter.
-void Engine::registerPlacement(Req req, const gpu::RoomTicket& ticket) {
-  const bool kept = dev_.frameBudget().whenRoom(ticket, [in = inbox_, req] {
-    Event x;
-    x.kind = Event::Kind::Room;
-    x.req = req;
-    in->post(x);
-  });
-  if (!kept) {
-    Event x;
-    x.kind = Event::Kind::Room;
-    x.req = req;
-    post(x);
+// Retain the refusal's own marks before publishing Recorded. With no new ticket, check those same
+// marks for a Device judgement. The layer can call back inline: never enter it under the inbox lock.
+void Engine::registerPlacement(Req req, gpu::RoomTicket ticket) {
+  {
+    std::lock_guard l(inbox_->m);
+    if (ticket) {
+      inbox_->placements.emplace(req, Inbox::Placement{ticket});
+    } else {
+      auto it = inbox_->placements.find(req);
+      if (it == inbox_->placements.end()) return;  // Room already queued
+      ticket = it->second.ticket;
+    }
   }
+  if (!dev_.frameBudget().whenRoom(ticket, [in = inbox_, req] { in->placementDue(req); }))
+    inbox_->placementDue(req);  // frame gone: nothing can call the ticket
 }
 
 void Engine::doSubmit(const Effect& e) {

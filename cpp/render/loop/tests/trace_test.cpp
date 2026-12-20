@@ -25,6 +25,20 @@ namespace palladion::render::loop {
 // The engine's test seams: refusal evidence, ticket lifetimes and the gap after a commit check.
 struct EngineTestPeer {
   static bool reclaimFreed(const gpu::Reclaimed& r) { return Engine::reclaimFreed(r); }
+  static void handoff(Engine& e, const gpu::RoomTicket& ticket) {
+    e.registerPlacement({}, ticket);
+    Event a;
+    a.kind = Event::Kind::Recorded;
+    a.refusal = Refusal::Bind;
+    a.flag = true;
+    e.post(a);
+  }
+  static void probe(Engine& e) {
+    Effect x;
+    x.kind = Effect::Kind::Reclaim;
+    x.flag = true;
+    e.execSched(x);
+  }
   static std::string lastStageRefusal(const Engine& e) { return e.lastStageRefusal(); }
   static void callLastStageWaiter(Engine& e) { e.callLastStageWaiter(); }
   static std::uint64_t productTicketsOutstanding(const Engine& e) { return e.productTicketsOutstanding(); }
@@ -755,6 +769,34 @@ TEST(TraceLoop, ImpossibleStagingEndsByName) {
     EXPECT_EQ(r.end(), Failure::Impossible) << "configured " << configured;
     EXPECT_NE(r.failureText().find("exceeds the resident limit"), std::string::npos) << r.failureText();
     EXPECT_TRUE(r.sink->committed().empty());
+  }
+}
+
+// Use a real root ticket to drive the placement handoff in isolation. An immediate callback
+// must not run ahead of Recorded; two registrations on a live ticket must deliver only one Room.
+TEST(TraceLoop, PlacementWakeOrder) {
+  for (bool early : {false, true}) {
+    Rig r(0, 0, 3, 0, {}, false, budgetsOf(4096, 0));
+    auto& d = r.w.td->device();
+    gpu::Reservation ask;
+    ask.scratch = 4096;
+    auto holder = d.admit(d.frameBudget(), ask);
+    ASSERT_TRUE(holder.frame);
+    const auto wait = d.admit(d.frameBudget(), ask);
+    ASSERT_TRUE(wait.refused.waits());
+    if (early) holder.frame->release();
+    EngineTestPeer::handoff(*r.engine, wait.refused.ticket());
+    if (!early) {
+      EngineTestPeer::probe(*r.engine);
+      holder.frame->release();
+    }
+    ASSERT_TRUE(r.engine->settle(5s));
+    std::vector<Event::Kind> order;
+    r.engine->read([&](const Core& c) {
+      for (const auto& e : c.log())
+        if (e.kind == Event::Kind::Recorded || e.kind == Event::Kind::Room) order.push_back(e.kind);
+    });
+    EXPECT_EQ(order, (std::vector{Event::Kind::Recorded, Event::Kind::Room})) << "early=" << early;
   }
 }
 

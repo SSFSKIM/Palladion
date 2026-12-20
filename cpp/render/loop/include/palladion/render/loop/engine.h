@@ -219,7 +219,7 @@ class Engine {
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
-  void registerPlacement(Req req, const gpu::RoomTicket& ticket);  // a kept placement's ticket, after Recorded
+  void registerPlacement(Req req, gpu::RoomTicket ticket = {});  // before Recorded; empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);

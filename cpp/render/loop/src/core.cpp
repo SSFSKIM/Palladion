@@ -47,6 +47,8 @@ const char* name(Mutation m) {
     case Mutation::ReAgeReplays: return "re-age-replays";
     case Mutation::BareDeviceWait: return "bare-device-wait";
     case Mutation::ResidentsCanReturn: return "residents-can-return";
+    case Mutation::RecordedBeforeRegister: return "recorded-before-register";
+    case Mutation::SkipTicketRecheck: return "skip-ticket-recheck";
     case Mutation::PendingIsPermanent: return "pending-is-permanent";
     case Mutation::CountFinal: return "count-final";
     case Mutation::NonWinnerFinal: return "non-winner-final";
@@ -1393,6 +1395,7 @@ void Core::maybeReclaim() {
   p.kind = Effect::Kind::Reclaim;
   if (const Unit* u = deviceWait()) {
     p.probe = u->req;
+    if (config_.mutation != Mutation::SkipTicketRecheck) r.probe = u->req;
     r.flag = true;
   }
   pending_[r.req] = p;

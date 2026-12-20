@@ -3189,6 +3189,51 @@ TEST(DeviceRoom, EvictableProducts) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
+// Both one-byte chunks are reused. Only dropping K makes the placement fit beside the permanent
+// resident. With no layer reclaim to report, the drop's Room must beat the finality judgement.
+WorldConfig evictionOnly() {
+  WorldConfig w = evictProduct();
+  w.name = "device/eviction-only";
+  w.deviceLimit = 6;
+  auto& p = w.jobs.front().positions[1];
+  p.frame.bytes = 2;
+  p.frame.parts = {{0, 1}, {0, 1}};
+  p.ranges = {RangeNeed{11, 2}};
+  w.requireKeptRetry = true;
+  return w;
+}
+
+WorldConfig delayedRoom() {
+  WorldConfig w = deviceWorld(true);
+  w.name = "device/return-before-callback";
+  w.delayFreeCallback = true;
+  w.requireKeptRetry = true;
+  return w;
+}
+
+TEST(DeviceRoom, EvictionOnly) {
+  const Result r = run(evictionOnly());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.evictionOnly, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+TEST(DeviceRoom, ReturnBeforeCallback) {
+  const Result r = run(delayedRoom());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.delayedCallbacks, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+TEST(DeviceRoom, RecordedBeforeRegister) {
+  expectRed(evictionOnly(), Mutation::RecordedBeforeRegister, "device retry:");
+}
+TEST(DeviceRoom, SkipTicketRecheck) {
+  expectRed(delayedRoom(), Mutation::SkipTicketRecheck, "device retry:");
+}
+
 // The same shape, but position 1 actually reads K. The generation is still pinned, on both attempts.
 WorldConfig pinnedProduct() {
   WorldConfig w = evictProduct();

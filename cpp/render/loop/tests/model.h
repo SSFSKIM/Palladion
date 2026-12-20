@@ -134,6 +134,8 @@ struct WorldConfig {
   // The device form: frame chunks, resident allocation and staging, products and an asynchronous free share
   // the device. Worlds size the initial admissions to fit; only an additional placement can hit the device.
   std::uint64_t deviceLimit = 0, initialPending = 0, productBytes = 0;
+  bool delayFreeCallback = false;  // publish a return immediately before the snapshot, callback still queued
+  bool requireKeptRetry = false;   // that return suffices: the warm placement must not be judged final
   bool checkReplayOrder = false, checkDeviceTurn = false;
   // Another source keeps a make or a free outstanding at every snapshot. A maker gives no wake;
   // each completed non-speculative free does, though a new one has taken its place.
@@ -219,7 +221,7 @@ struct Witness {
                 holderEndsAnswers = 0, yieldedBesideWinner = 0, readmittedBesideWinner = 0,
                 deviceRefusals = 0, deviceStanding = 0, deviceWhileDraining = 0, deviceWhileFreeing = 0,
                 admittedBesideDeviceWait = 0, foreignReturns = 0, reopenedOnWait = 0, deviceNonWinner = 0, deviceRevokedRange = 0, productEvictions = 0, deviceWhileLone = 0,
-                keptPlacements = 0, placementRetries = 0,
+                keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0,
                 bindWakes = 0, deviceLosts = 0,
                 // A commit's check that ran while the core's stop of its job was queued (the stop came too late).
                 stoppedButCommitted = 0,

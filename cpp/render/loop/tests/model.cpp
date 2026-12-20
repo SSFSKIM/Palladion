@@ -903,8 +903,14 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       r.kind = Event::Kind::Reclaimed;
       r.req = e.req;
       if (third()) {  // the reclaim step completes the frees the planner started
+        bool evicted = false, delayed = false;
         if (e.flag) {
           DeviceRoom room;
+          if (cfg.delayFreeCallback && pendingDevice) {
+            pendingDevice = 0;  // another thread released it under the lock, then paused before calling us
+            ++witness_.delayedCallbacks;
+            delayed = true;
+          }
           room.pendingFrees = pendingDevice || cfg.freeStream;
           room.makersInFlight = cfg.makerStream;
           // Device pressure reclaims the idle pool, even where it would normally stay below its floor.
@@ -925,7 +931,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
                     if (kg == it->first) violation = "product: pressure evicted a live instance's read";
               it = products.erase(it);
               ++witness_.productEvictions;
-              r.flag = true;
+              evicted = true;
             }
             room.pinnedProducts = products.size() * cfg.productBytes;
           }
@@ -934,8 +940,18 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
         }
         r.flag |= !freeing.empty();
         freeing.clear();
-        if (r.flag) memoryReturned();
+        if (evicted && !r.flag) ++witness_.evictionOnly;
+        // Eviction is the owner's drop before reclaim: a ticket wake, not bytes the step freed.
+        // A worker still between posting Recorded and registering would miss the drop until after
+        // Reclaimed. Likewise a queued callback loses that race without the late registration.
+        const bool registered = cfg.core.mutation != Mutation::RecordedBeforeRegister;
+        bool rechecked = false;
+        if (registered && e.probe && r.room && !r.room->outstanding())
+          for (const auto& [id, f] : frames) rechecked |= f.placement == e.probe;
+        const bool wake = r.flag || (evicted && registered) || (delayed && rechecked);
+        if (wake) memoryReturned();
         post(r);
+        if (!wake && (evicted || delayed)) memoryReturned();
         break;
       }
       r.flag = freeIdle();
@@ -2641,6 +2657,7 @@ std::string World::check(const Core& core) const {
     if (placement && grow) return "two waits: the layer holds the winner's growth and placement";
   }
   if (std::string v = core.waitHolds(); !v.empty()) return v;  // S4's waits
+  if (cfg.requireKeptRetry && counters(core).cold) return "device retry: judged final before a completed return's Room";
   if (errorCount != injected) return "no refusal: the layer counted an error no world injected";
   // A commit cannot be recalled once its check has run: a position whose commit won is delivered by an attempt that
   // nothing ended. Its record names no cause, and while the core holds it, it is not dead.
@@ -2844,6 +2861,10 @@ static void digestEffect(const Effect& e, std::vector<std::uint64_t>& w, std::ve
               std::uint64_t(e.waitOnRefusal) << 10 | std::uint64_t(e.remake) << 11);
   reqAt.push_back(w.size());
   w.push_back(rawOf(e.req));
+  if (e.kind == Effect::Kind::Reclaim) {
+    reqAt.push_back(w.size());
+    w.push_back(rawOf(e.probe));
+  }
   w.push_back(std::uint64_t(e.att) << 32 | e.unit << 16 | e.round);
   w.push_back(e.frame ^ e.range << 20);
   w.push_back(e.value);

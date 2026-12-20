@@ -128,6 +128,8 @@ enum class Mutation : std::uint8_t {
   ReAgeReplays,              // every unsuccessful replay goes to the back of the queue           -> progress
   BareDeviceWait,            // wait on the ticket with no owner-side judgement                    -> progress
   ResidentsCanReturn,        // use E6 even for the owner's permanent ranges                      -> progress
+  RecordedBeforeRegister,    // eviction before a Device ticket is registered                    -> device retry
+  SkipTicketRecheck,         // a return is visible but its callback has not yet posted Room      -> device retry
   PendingIsPermanent,        // ignore a device free which has not yet returned                   -> progress
   CountFinal,                // the old lone-bind rule, regardless of an outstanding free         -> progress
   NonWinnerFinal,            // judge while a different position can still return room            -> progress
@@ -501,6 +503,7 @@ struct Effect {
   Lane lane = Lane::Scheduler;
   JobId job = 0;
   AttemptId att = 0;
+  Req probe;  // Reclaim under Device pressure: the kept placement's ticket to recheck before judgement
   Req req;
   std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
   FrameId frame = 0;
