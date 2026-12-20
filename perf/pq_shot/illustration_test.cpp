@@ -154,7 +154,7 @@ class Illustration {
   }
 };
 
-void transfer(Producer::Repair policy) {
+void transfer(Producer::Repair policy,bool direct=false) {
   const auto* path=std::getenv("PLD_MOTION_ILLUSTRATION");
   ASSERT_TRUE(path && *path)<<"supply original C11 illustration scene.pldn";
   Illustration input(path);
@@ -179,7 +179,8 @@ void transfer(Producer::Repair policy) {
     // admission and replay separately, excluding allocator and oracle.
     const auto common=input.cost.live_bytes()+c.receiver_bytes;
     const auto live=common+(accepted ? w.retained+w.exposure : 0);
-    std::cout<<"illustration policy="<<(policy==Producer::Repair::OnDemand ? "union" : "rows")
+    std::cout<<"illustration policy="<<(direct ? "projected" :
+                                        policy==Producer::Repair::OnDemand ? "union" : "rows")
              <<" frame="<<position<<" collapsed="<<held<<input.cost<<' '<<w<<' '<<c
              <<" named_live_B="<<live<<" named_build_B="<<common+w.retained+w.exposure+w.workspace
              <<" named_replay_B="<<live+c.scratch_bytes<<" oracle_arrays_B="<<c.oracle_bytes<<std::endl;
@@ -195,6 +196,13 @@ void transfer(Producer::Repair policy) {
       continue;
     }
     ASSERT_TRUE(accepted);
+    if (direct) {
+      // Successful direct replay must never rediscover the movers from
+      // all expanded slots. Only a repair can still copy out a sublist.
+      EXPECT_EQ(w.discovery_pairs,0u);
+      EXPECT_EQ(w.sublist_bytes,w.selected*sizeof(Draw));
+      EXPECT_LT(w.slots,input.cost.draws);
+    }
     EXPECT_EQ(w.cold,position==290 || paired==0);
     EXPECT_GT(w.movers,0u);
     EXPECT_LT(w.tracked,f.front().draws.size());
@@ -209,6 +217,7 @@ void transfer(Producer::Repair policy) {
 
 TEST(Authored, ResidentRows) { transfer(Producer::Repair::ResidentRows); }
 TEST(Authored, RankUnion) { transfer(Producer::Repair::OnDemand); }
+TEST(Authored, Projected) { transfer(Producer::Repair::OnDemand,true); }
 
 } // namespace
 } // namespace palladion::pq::motion
