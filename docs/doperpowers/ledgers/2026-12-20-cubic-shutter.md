@@ -344,6 +344,48 @@ sample aspect, timestamps, packet flags and 984,699 B of packet payload.
 The containers differed by 35 B. A repeated source frame still emits
 its own encoded picture.
 
+### Full ten-second comparison
+
+**Carry the sparse arm forward alongside the unpruned atlas.**
+This is an actual 600-position CPU encode on the matched package, not
+40 times the first clip. The [receipt](2026-12-20-window-delivery.counts)
+includes all 20 full sends; the other 580 were replacements. Both
+outputs have the same SHA-256 over all **4,976,640,000 decoded RGBA
+bytes**, with a separate dense CPU reference on 24 distinct frames.
+The two long arms share geometry preparation, support encoding, CPU
+pixel and fold arithmetic and the linked codec. This comparison tests
+motion pruning, record reuse and patching across **all** frames;
+it does not independently establish the common implementation on
+the other 576, nor cover the other 37 seconds of the scene.
+
+| [0,600), eight shutter steps | All supported columns at every pose | Opening, lane overrides, dirty delivery |
+|---|---:|---:|
+| Resolved pixel-poses | 955,076,928 | 231,866,944 |
+| Packed records read by fold | 955,076,928 | 75,478,572 |
+| Pages submitted | 3,730,809 | 914,135 |
+| Encoder handoff B | 482,403,552 | 121,869,280 |
+| Canvas writes B | 485,839,104 | 125,304,832 |
+
+The candidate really made 11 preparations and 25,207 path fetches.
+It compared 3,514,277,888 B of opening data and materialized
+621,446,856 B of later differences plus directories. Both arms
+still send a full picture to FFV1 for every timestamp. The table
+is work accounting, **not a throughput measurement**.
+
+To reproduce, use the release target above, the matched package
+and new private scratch with `PLD_STREAM_ONLY=1 PLD_WINDOW=1` and
+`PLD_EDIT_REEL` unset. Run `MathPackage.StreamOnly` for `stream.mkv`
+and `MathPackage.UnprunedWindow` for `unpruned.mkv`. Run the
+[post-close checker](../../../cpp/media/tests/delivery/window_check.py)
+separately on each movie and compare the printed full RGBA digests.
+At `ac41adbd2` the check rejected 15 rather than 600 packets.
+`75ea66143` passed packet, clock and decode checks. On review the
+checker was missing the short-container guard. An extended 12-packet
+fixture reached packet counting before that fix. At `ea639d82f`
+the checker rejected both truncation and trailing bytes before
+probing, then accepted the 600-frame movie with unchanged decode
+digest. At `ce69b7c71` the unpruned arm passed the same checks.
+
 ### Resource association
 
 The [index](../../../cpp/scene/include/palladion/scene/path_bounds.h)

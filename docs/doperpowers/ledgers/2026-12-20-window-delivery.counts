@@ -31,3 +31,9 @@ stream sites=231866944 loads=75478572 inherited=150760596 builds=11 fetches=2520
 [       OK ] MathPackage.StreamOnly
 decoded_rgba=4976640000 sha256=effb781a37399c2873427dead5c3fd82292da203aecd9be3486d0f0ece6ea7a7
 PASS 600 packets and decoded pictures; 24 distinct pictures matched independent dense references
+# ce69b7c71 Linux CPU, unpruned window; no opening reuse or patch calls
+pages=3730809 restored=9 wire=482403552 reads=0 map_copy=4851900 swizzle=477543552 restore=1152 init=8294400 cow=0 cow_bytes=0 canvas_writes=485839104 pipe=0 codec_in=4976640000
+wire_scratch=8116 max_frame_buf=8356352 max_packet_buf=71078 avio_written=39245459 process_peak_KiB=322572
+unpruned sites=955076928
+decoded_rgba=4976640000 sha256=effb781a37399c2873427dead5c3fd82292da203aecd9be3486d0f0ece6ea7a7
+PASS 600 packets and decoded pictures; 24 distinct pictures matched independent dense references
