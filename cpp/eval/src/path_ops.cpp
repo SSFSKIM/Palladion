@@ -544,51 +544,37 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
   // The 2D affine of the node's transform into its embedding, the x and y rows of the matrix
   // (scene_impl.h's affine2): X = a x + c y + e, Y = b x + d y + f.
   const double a = m[0], b = m[1], c = m[4], d = m[5], e = m[12], f = m[13];
+  const double det = a * d - b * c;
+  // σ1 ≥ σ2, the singular values of the linear part [[a, c], [b, d]], in closed form: σ1 = Q + R,
+  // and σ2 = |det| / σ1 (as accurate as det, where Q − R would cancel). The rule compares them as
+  // rounded here, so a frame within a rounding of σ2 = τ σ1 falls on either side, as at any hard
+  // threshold. Nothing here overflows for what can be drawn, frame entries and coordinates within
+  // float's range (the draw narrows both to float). Past entries of about 2^511 a square here
+  // overflows and a finite frame takes the raised start path (before the rule, a frame whose
+  // determinant overflowed gave no geometry).
+  const double he = (a + d) / 2, hf = (a - d) / 2, hg = (b + c) / 2, hh = (b - c) / 2;
+  const double s1 = std::sqrt(he * he + hh * hh) + std::sqrt(hf * hf + hg * hg);
   const bool finite = std::isfinite(a) && std::isfinite(b) && std::isfinite(c) && std::isfinite(d) &&
-                      std::isfinite(e) && std::isfinite(f);
-  // The linear part [[a, c], [b, d]] taken by an exact power of two, 2^-xs, to entries of at most 1
-  // (Â = 2^-xs A), so its singular values and determinant are formed with nothing overflowing at any
-  // finite scale: σ = 2^xs σ̂. σ̂1 ≥ σ̂2 in closed form: σ̂1 = Q + R, and σ̂2 = |det Â| / σ̂1 (as accurate
-  // as det Â, where Q − R would cancel). The rule compares them as rounded here: a frame within a
-  // rounding of σ2 = τ σ1 falls on either side, as at any hard threshold.
-  int xs = 0;
-  if (finite) {
-    const double big = std::max(std::max(std::fabs(a), std::fabs(b)), std::max(std::fabs(c), std::fabs(d)));
-    if (big > 0) (void)std::frexp(big, &xs);
-  }
-  const double ha = std::ldexp(a, -xs), hb = std::ldexp(b, -xs), hc = std::ldexp(c, -xs), hd = std::ldexp(d, -xs);
-  const double hdet = ha * hd - hb * hc;
-  const double he = (ha + hd) / 2, hf = (ha - hd) / 2, hg = (hb + hc) / 2, hh = (hb - hc) / 2;
-  const double t1 = finite ? std::sqrt(he * he + hh * hh) + std::sqrt(hf * hf + hg * hg) : 0;
-  const double t2 = t1 > 0 ? std::fabs(hdet) / t1 : 0;
+                      std::isfinite(e) && std::isfinite(f) && std::isfinite(det) && std::isfinite(s1);
+  const double s2 = finite && s1 > 0 ? std::fabs(det) / s1 : 0;
   constexpr double kTau = 0x1p-20;   // σ2 / σ1 above this: F0's inverse
   constexpr double kTiny = 0x1p-200;  // σ1 below this: no displacement comes back
   EvaluatedPath out;
   out.complete = start.complete;
   out.refusal = start.refusal;
   curve::PathD in{start.verbs, start.points};
-  if (t2 > kTau * t1) {
+  if (finite && s2 > kTau * s1) {
     for (std::size_t k = 0; k + 1 < in.points.size(); k += 2) {
-      const double px = in.points[k], py = in.points[k + 1];
-      in.points[k] = a * px + c * py + e;
-      in.points[k + 1] = b * px + d * py + f;
+      const double x = in.points[k], y = in.points[k + 1];
+      in.points[k] = a * x + c * y + e;
+      in.points[k + 1] = b * x + d * y + f;
     }
     curve::PathD warped = curve::warp(in, map, smooth_handles);
     // Back by the inverse of the same affine: with no transform, the warped points themselves.
-    const double det = a * d - b * c;
-    if (std::isfinite(det) && det != 0) {
-      for (std::size_t k = 0; k + 1 < warped.points.size(); k += 2) {
-        const double px = warped.points[k] - e, py = warped.points[k + 1] - f;
-        warped.points[k] = (d * px - c * py) / det;
-        warped.points[k + 1] = (a * py - b * px) / det;
-      }
-    } else {
-      // det overflows or underflows (σ1 beyond 2^511 or below 2^-511): A⁻¹ = 2^-xs Â⁻¹.
-      for (std::size_t k = 0; k + 1 < warped.points.size(); k += 2) {
-        const double px = warped.points[k] - e, py = warped.points[k + 1] - f;
-        warped.points[k] = std::ldexp((hd * px - hc * py) / hdet, -xs);
-        warped.points[k + 1] = std::ldexp((ha * py - hb * px) / hdet, -xs);
-      }
+    for (std::size_t k = 0; k + 1 < warped.points.size(); k += 2) {
+      const double x = warped.points[k] - e, y = warped.points[k + 1] - f;
+      warped.points[k] = (d * x - c * y) / det;
+      warped.points[k + 1] = (a * y - b * x) / det;
     }
     out.verbs = std::move(warped.verbs);
     out.points = std::move(warped.points);
@@ -597,7 +583,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
   (void)curve::Spline::of(in);  // the path's own checks, as curve::warp makes them
   // Rank 1 or less. The start path raised to cubics in local units, the raise of curve::warp,
   // whose points pair one to one with those the warp gives.
-  if (!finite || std::ldexp(t1, xs) < kTiny) {
+  if (!finite || s1 < kTiny) {
     // No way into the embedding that keeps a displacement: the raised start path (G = 0).
     curve::PathD q = raised_to_cubics(
         in, [](double sx, double sy, double cx, double cy) { return warp_close(sx, cx) && warp_close(sy, cy); });
@@ -611,37 +597,28 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
   });
   curve::PathD emb = q;
   for (std::size_t k = 0; k + 1 < emb.points.size(); k += 2) {
-    const double px = emb.points[k], py = emb.points[k + 1];
-    emb.points[k] = a * px + c * py + e;
-    emb.points[k + 1] = b * px + d * py + f;
+    const double x = emb.points[k], y = emb.points[k + 1];
+    emb.points[k] = a * x + c * y + e;
+    emb.points[k + 1] = b * x + d * y + f;
   }
   const curve::PathD warped = curve::warp(emb, map, smooth_handles);
   out.verbs = std::move(q.verbs);
   out.points = std::move(q.points);
   if (warped.verbs != out.verbs || warped.points.size() != out.points.size()) return out;  // not reached
-  // G = A⁺ of rank 1, v1 u1ᵀ / σ1, as Ãᵀ (Ã Ãᵀ − r² I) / ((1 − r²) σ1) with Ã = A / σ1 = Â / σ̂1 and
-  // r = σ2 / σ1 ≤ τ: the projection onto A's larger singular direction, taken back. Ã's entries are
-  // at most 1, so nothing overflows or underflows but the 2^-xs in 1 / σ1, for any finite A with
-  // σ1 ≥ 2^-200.
-  const double na = ha / t1, nb = hb / t1, nc = hc / t1, nd = hd / t1, r = t2 / t1, r2 = r * r;
-  // Ã Ãᵀ, symmetric: [[na² + nc², na nb + nc nd], [., nb² + nd²]].
+  // G = A⁺ of rank 1, v1 u1ᵀ / σ1, as Âᵀ (Â Âᵀ − r² I) / ((1 − r²) σ1) with Â = A / σ1 and
+  // r = σ2 / σ1 ≤ τ: the projection onto A's larger singular direction, taken back. Â's entries are
+  // at most 1, so nothing overflows or underflows for any finite σ1 ≥ 2^-200.
+  const double na = a / s1, nb = b / s1, nc = c / s1, nd = d / s1, r = s2 / s1, r2 = r * r;
+  // Â Âᵀ, symmetric: [[na² + nc², na nb + nc nd], [., nb² + nd²]].
   const double m11 = na * na + nc * nc - r2, m12 = na * nb + nc * nd, m22 = nb * nb + nd * nd - r2;
-  const double k = std::ldexp(1 / ((1 - r2) * t1), -xs);
-  // Ãᵀ = [[na, nb], [nc, nd]].
+  const double k = 1 / ((1 - r2) * s1);
+  // Âᵀ = [[na, nb], [nc, nd]].
   const double gxx = (na * m11 + nb * m12) * k, gxy = (na * m12 + nb * m22) * k;
   const double gyx = (nc * m11 + nd * m12) * k, gyy = (nc * m12 + nd * m22) * k;
   for (std::size_t i = 0; i + 1 < out.points.size(); i += 2) {
-    const double wx = warped.points[i], wy = warped.points[i + 1], ex = emb.points[i], ey = emb.points[i + 1];
-    double dx = wx - ex, dy = wy - ey;
-    if (std::isfinite(dx) && std::isfinite(dy)) {
-      out.points[i] += gxx * dx + gxy * dy;
-      out.points[i + 1] += gyx * dx + gyy * dy;
-    } else {
-      // A displacement beyond the largest double between finite points: taken by halves.
-      dx = wx / 2 - ex / 2, dy = wy / 2 - ey / 2;
-      out.points[i] += 2 * (gxx * dx + gxy * dy);
-      out.points[i + 1] += 2 * (gyx * dx + gyy * dy);
-    }
+    const double dx = warped.points[i] - emb.points[i], dy = warped.points[i + 1] - emb.points[i + 1];
+    out.points[i] += gxx * dx + gxy * dy;
+    out.points[i + 1] += gyx * dx + gyy * dy;
   }
   return out;
 }

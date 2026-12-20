@@ -1057,44 +1057,5 @@ TEST(WarpRule, ATinyOrNonFiniteStartFrameGivesTheRaisedStartPath) {
     }
 }
 
-// The rule's case turns on A's singular values at every finite scale, formed so that none of them
-// overflows: a frame whose entries pass 2^511 still takes the inverse when σ2 > τ σ1 (by today's
-// arithmetic while det is finite, by the exactly scaled inverse where det overflows or underflows),
-// and the rank-1 case keeps its displacement there. Power-of-two frames and the map (2x, y) keep
-// every operation exact, so the results are checked bit for bit.
-TEST(WarpRule, AStartFrameAtAnExtremeFiniteScaleKeepsItsCase) {
-  const WarpMap twice_x = [](double x, double y) -> std::array<double, 2> { return {2 * x, y}; };
-  const EvaluatedPath lone{{0}, {1, 0.5}, true};
-  auto diag = [](double sx, double sy, double tx = 0) {
-    Mat4 m = kIdentity;
-    m[0] = sx, m[5] = sy, m[12] = tx;
-    return m;
-  };
-  // σ2 / σ1 = 2^-14, det 2^1014 (finite): today's inverse, bit for bit; det 2^1200 (overflows) and
-  // 2^-1200 (underflows): the scaled inverse, the same points.
-  for (const Mat4& m : {diag(0x1p514, 0x1p500), diag(0x1p600, 0x1p600), diag(0x1p-600, 0x1p-600)}) {
-    SCOPED_TRACE(m[0]);
-    const EvaluatedPath out = apply_warp(lone, m, twice_x, false);
-    EXPECT_EQ(out.verbs, lone.verbs);
-    EXPECT_EQ(out.points, (std::vector<double>{2, 0.5}));
-  }
-  const EvaluatedPath square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}, true};
-  const EvaluatedPath unit = apply_warp(square, kIdentity, twice_x, false);
-  for (const Mat4& m : {diag(0x1p514, 0x1p500), diag(0x1p600, 0x1p600)}) {
-    SCOPED_TRACE(m[0]);
-    const EvaluatedPath out = apply_warp(square, m, twice_x, false);
-    EXPECT_EQ(out.verbs, unit.verbs);
-    EXPECT_TRUE(same_bits(out.points, unit.points));
-  }
-  EXPECT_TRUE(same_bits(apply_warp(square, diag(0x1p514, 0x1p500), twice_x, false).points,
-                        apply_warp_by_inverse(square, diag(0x1p514, 0x1p500), twice_x, false).points));
-  // Rank 1 at σ1 = 2^514: the displacement along x comes back.
-  EXPECT_EQ(apply_warp(lone, diag(0x1p514, 0), twice_x, false).points, (std::vector<double>{2, 0.5}));
-  // Rank 1, a displacement of 2e308 in the embedding between finite points: 1e308 local units, finite.
-  const WarpMap far = [](double, double) -> std::array<double, 2> { return {1e308, 0}; };
-  const EvaluatedPath origin{{0}, {0, 0.5}, true};
-  EXPECT_EQ(apply_warp(origin, diag(2, 0, -1e308), far, false).points, (std::vector<double>{1e308, 0.5}));
-}
-
 }  // namespace
 }  // namespace palladion::eval::test
