@@ -104,7 +104,7 @@ std::optional<TrailRange> trail_range(const TrailPrep& prep, std::int64_t t) {
     // between frame starts shows the holder's value mixed toward sample k + 1.
     const std::int64_t local = t - c.start, k = local / c.step;
     reached = c.before + std::uint64_t(k);
-    if (local != k * c.step && reached > 0 && c.data) {
+    if (local != k * c.step && reached > 0 && c.data && !c.copies) {
       std::array<double, 4> v{};
       const std::uint32_t dims = std::min<std::uint32_t>(c.data->dims(), 4);
       sample_step(*c.data, prep.property, local, std::span<double>(v.data(), dims));
@@ -219,6 +219,7 @@ std::optional<TrailPrep> prepare_trail(
     x.samples = std::uint64_t(s.end() - s.start());
     x.before = p.total;
     x.data = bake(p.track, c);
+    if (const S::StepClip* step = tr.clips()->Get(c)->content_as_StepClip()) x.copies = step_copies(*step, p.property);
     if (!p.clips.empty() && x.start < p.clips.back().end)
       return refuse("clip " + std::to_string(c) + " of its track (Composition.tracks[" + std::to_string(p.track) +
                     "]) starts at frame " + std::to_string(s.start()) + ", before clip " +
@@ -266,7 +267,7 @@ std::optional<TrailPrep> prepare_trail(
   // from: after a released clip, the base value, which may lie off the polyline. Held, and in the
   // bounds, so the whole polyline's box still holds every head.
   for (const TrailClip& c : p.clips) {
-    if (c.before == 0 || !c.data || !c.data->values() || c.data->values()->size() < 2) continue;
+    if (c.before == 0 || c.copies || !c.data || !c.data->values() || c.data->values()->size() < 2) continue;  // held: no head mixes from it
     const double x = c.data->values()->Get(0), y = c.data->values()->Get(1);
     if (!held(x) || !held(y))
       return refuse("clip " + std::to_string(c.clip) + " of its track starts at (" + number(x) + ", " + number(y) +
@@ -456,7 +457,9 @@ std::optional<std::vector<TrailBaked>> bake_trails(const S::ScenePackage& pkg, c
       }
       // A later clip's start (sample 0) is not drawn, but a head in its first frame mixes from it
       // once a sample is reached (prepare_trail's bounds take it too).
-      for (std::uint32_t k = 0; !points.empty() && k < 2 && held_all; ++k)
+      const S::StepClip* step = tr.clips()->Get(c)->content_as_StepClip();
+      const bool copies = step && step_copies(*step, tr.property());  // held: no head mixes from its start
+      for (std::uint32_t k = 0; !points.empty() && !copies && k < 2 && held_all; ++k)
         if (const double v = data->values()->Get(k); !held(v)) {
           refuse(ir::code("TRAIL_SAMPLE_UNREPRESENTABLE"),
                  clip + ", its start (sample 0, frame " + std::to_string(s.start()) + "), component " +

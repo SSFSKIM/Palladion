@@ -97,6 +97,36 @@ class Call:
             self.latched = error
         raise error
 
+    def refuse_timeline_edit(self, what: str) -> None:
+        """The score was indexed before the first call. Refuse even a prebuilt item."""
+        from . import bake
+
+        site = bake._author_site()
+        self.refuse(bake._diagnostic("BAKE_EDITS_TIMELINE",
+                                     f"{self._at(site)} edits {what} after the timeline was scheduled.", site))
+
+    def refuse_scene_edit(self, method, mobjects) -> None:
+        """Keep the add/remove diagnostic, even for a method bound before the call."""
+        from . import bake
+
+        if method not in ("add", "remove"):
+            self.refuse_timeline_edit(f"Scene.{method}")
+        site = bake._author_site()
+        verb, prep = ("adds", "to") if method == "add" else ("removes", "from")
+        names = ", ".join(repr(m) for m in mobjects)
+        self.refuse(bake._diagnostic("BAKE_MAKES_MOBJECT", f"{self._at(site)} {verb} {names} {prep} the scene "
+                                     "while it steps; a package has a fixed set of nodes.", site))
+
+    def refuse_item(self, item) -> None:
+        from . import bake
+
+        site = bake._author_site()
+        name = type(item).__name__
+        self.refuse(UpdaterRefused(f"{self._at(site)} makes a {name} while it runs; the timeline is fixed when "
+                                   f"the scene is built, and a bake's call or a Do changes only Python state. "
+                                   f"Put the {name} on the timeline, between two children of the scene's root "
+                                   "Sequential."))
+
     def refuse_copy(self, h) -> None:
         """A copy of a handle made in the call, by any route (a saved bound `copy` included): the
         bake's `BAKE_MAKES_MOBJECT`, as its class guards give it."""

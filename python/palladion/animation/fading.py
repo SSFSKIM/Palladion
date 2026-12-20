@@ -52,6 +52,7 @@ class _Fade(Recorded):
         super().__init__(mobject, backwards=fade_in, **kwargs)
         self.fade_in = fade_in
         self.point_target = shift is None and target_position is not None
+        self._translation_offset = not self.point_target
         self.shift_vector, self.target_position, self.scale_factor = shift, target_position, scale
 
     def _record(self, target) -> None:

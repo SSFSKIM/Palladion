@@ -312,6 +312,18 @@ class Node:
         self._clips: list[Clip] = []
         self.add(*children)
 
+    @property
+    def __deepcopy__(self):
+        """An owner's node is part of its handle copy, even if reached first. Bare
+        nodes keep Python's default graph copy (including parents, keys and clips).
+        Node.copy() itself always copies the detached subtree below."""
+        owner = getattr(self, "_palladion_owner", None)
+        if owner is None or owner.node is not self:
+            return None
+        from copy import deepcopy
+
+        return lambda memo: deepcopy(owner, memo).node
+
     def copy(self) -> Node:
         """A new, detached node of the same class (Manim's `mob.copy()`): every authored
         property base and what the node owns (path verbs and points, a typeset request, a

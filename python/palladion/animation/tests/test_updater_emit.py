@@ -3322,6 +3322,21 @@ def test_a_step_that_edits_the_schedule_through_its_argument_is_refused_by_name(
     assert d.__dict__["_updaters"] == before
 
 
+def test_a_caught_updater_schedule_edit_still_fails_admission(emitting):
+    d = dot("d")
+
+    def step(m, dt):
+        try:
+            m.clear_updaters()
+        except UpdaterRefused:
+            pass
+        m.shift(C.RIGHT * dt)
+
+    d.add_updater(step)
+    with pytest.raises(UpdaterRefused, match="calls clear_updaters"):
+        scene(d, timeline=Sequential(Wait(.3))).to_wire()
+
+
 class _Keeper:
     """An author's object whose method is the updater, holding a handle."""
 
