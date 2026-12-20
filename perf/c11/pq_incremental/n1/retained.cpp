@@ -66,16 +66,14 @@ bool Producer::bind(const scene::OverlayStep& step) {
 
 View Producer::build(const scene::FrameDescription& f, size_t k) {
   cost={};
+  if (resident) cost.retained_bytes=resident->bytes(palette.capacity());
   if (!f.view || !f.overlay.at(k) || f.overlay[k]->header)
     throw std::invalid_argument("expected headerless Resource overlay");
   const auto& step=*f.overlay[k];
-  if (resident) {
-    cost.retained_bytes=resident->bytes(palette.capacity());
-    if (f.view->frame_size==resident->signature.frame_size && bind(step)) {
-      cost.result=Result::Hit;
-      cost.output_bytes=palette.size()*sizeof(Paint);
-      return resident->view(palette);
-    }
+  if (resident && f.view->frame_size==resident->signature.frame_size && bind(step)) {
+    cost.result=Result::Hit;
+    cost.output_bytes=palette.size()*sizeof(Paint);
+    return resident->view(palette);
   }
 
   // One disposable stock builder per miss: its ordinary high-water
@@ -89,7 +87,8 @@ View Producer::build(const scene::FrameDescription& f, size_t k) {
   sig.order.reserve(reserve);
   for (const auto* d : step.draws) {
     if (!Binding::active(d)) continue;
-    if (keep.size()==kMaxPaints) throw std::length_error("too many positive Resource draws");
+    // Keep even empty paths in the key. Only stock prepare, after resolving
+    // resources, knows which positive occurrences consume a paint rank.
     sig.order.push_back(Binding::key(*d));
     keep.push_back(d);
   }
@@ -106,7 +105,7 @@ View Producer::build(const scene::FrameDescription& f, size_t k) {
                 kFlattenTolerance,lists);
   const auto& list=lists.steps.at(0);
   if (list.draws.size()!=keep.size()) throw std::logic_error("bridge changed Direct draw count");
-  next->sources.reserve(keep.size());
+  next->sources.reserve(std::min<size_t>(keep.size(),kMaxPaints));
   for (size_t i=0; i<list.draws.size(); ++i)
     if (!list.draws[i].path->empty()) next->sources.push_back(uint32_t(i));
   auto& w=next->words;
@@ -114,15 +113,16 @@ View Producer::build(const scene::FrameDescription& f, size_t k) {
   if (w.paints.size()!=next->sources.size()) throw std::logic_error("active rank disagreement");
   next->index_columns();
   const auto candidate=next->bytes(w.paints.capacity());
-  cost.output_bytes=sizeof(Paint)*w.paints.size()+
+  const size_t output_bytes=sizeof(Paint)*w.paints.size()+
       4*(w.tiles.size()+w.commands.size()+w.data.size()+w.simple.size()+w.complex.size());
 
   // Length is replacement policy only. Reuse is always the complete
   // ordered comparison above. Budget refusals don't displace a donor.
   if (candidate>limit || (resident && sig.order.size()<resident->signature.order.size())) {
-    cost.result=candidate>limit ? Result::Oversize : Result::Shorter;
     auto result=next->view(w.paints);
     result.temporary=std::shared_ptr<const Entry>(std::move(next));
+    cost.output_bytes=output_bytes;
+    cost.result=candidate>limit ? Result::Oversize : Result::Shorter;
     return result;
   }
   // Leave no old palette capacity or values in the immutable object.
@@ -130,6 +130,7 @@ View Producer::build(const scene::FrameDescription& f, size_t k) {
   palette.swap(w.paints);
   resident=std::move(next);
   cost.retained_bytes=candidate;
+  cost.output_bytes=output_bytes;
   cost.result=Result::Installed;
   return resident->view(palette);
 }
