@@ -386,6 +386,58 @@ the checker rejected both truncation and trailing bytes before
 probing, then accepted the 600-frame movie with unchanged decode
 digest. At `ce69b7c71` the unpruned arm passed the same checks.
 
+### Skip stable pixels before replay
+
+**Prefer the lane mask over whole-page replay on this package.**
+The [new comparison](2026-12-20-lane-mask.counts) uses the same
+600-frame input and decoder check. All decoded bytes still match the
+unpruned stream above; no change in fold loads, patch payloads, picks
+on the 19 dense requests, or encoder handoff. The new saving is
+upstream. The earlier high-byte posting is the control at `d56503f76`.
+
+| Eight-step window | Whole candidate pages | Masked replay |
+|---|---:|---:|
+| Resolved pixel-poses | 231,866,944 | 64,020,993 |
+| Logical opening operand B | 3,514,277,888 | 828,742,672 |
+| Peak retained opening + index B | 4,234,700 | 4,387,512 |
+
+One command may span eight pages. Its posting now carries one
+32-bit mask per spanned page, including zeros. OR the masks of changed
+paints at the compact opening addresses. The proof scratch addresses
+a cell as 4x + y; the page addresses a lane as 8y + (x mod 8).
+Include point-only changes. Incompatible palettes replay whole spans.
+Rebind all opening labels even without a nomination. If the enlarged
+index exceeds the retained limit, use the ordinary path.
+
+The [CPU resolver splice](../../../perf/c11/pq_incremental/n1/retained.cmake)
+skips excluded lanes before the pixel body; the [record comparison](../../../perf/c11/pq_incremental/n1/opening.cpp)
+walks only the set bits. Work counts use mask populations and one
+16-byte operand per comparison. Of 64,020,993 sites, 51,796,417
+were compared; the other 12,224,576 are seeds and ordinary replay.
+No claim about physical loads: the loop still visits each slot and
+initializes the temporary page buffer. The compact OR scratch costs
+four bytes per supported page (24,872 at 6,218 pages), plus four per
+selected page for the masks sent to resolve. Compilation additionally
+uses transient per-command proof data. These are not elapsed times.
+
+At `0c04146eb` both work checks failed at the earlier first-15 totals.
+At `c7cbd4a25` all six controls passed. At `88f1f9bdc`, an independent
+full-white two-page test observed 64 IDs without masks, then only
+lanes 9, 31 and 32 across the two pages, with no excluded colour or
+point-alpha writes. The ten-second decode uses the same recipe as
+above, substituting this head for the candidate only.
+
+Do not infer that removing all comparisons is better. Frame 1
+nominates 86,961 later records over 10,724 page-steps, of which
+72,881 records on 9,507 page-steps differ. Writing and reading every
+nomination rather than just the differences adds
+2 × (16 × 14,080 + 8 × 1,217) = 470,032 B before extra dirty work.
+That is less than the 1,391,376 B of separate opening reads, but
+more than two reads of the same 12,423 lanes (397,536 B) **if**
+the seven masks coincide and a grouped consumer can retain the data.
+The grouping is conditional, not a measured second implementation.
+Keep exact change detection for the current writer.
+
 ### Resource association
 
 The [index](../../../cpp/scene/include/palladion/scene/path_bounds.h)
