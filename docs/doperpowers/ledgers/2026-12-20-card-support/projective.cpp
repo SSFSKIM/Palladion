@@ -105,7 +105,44 @@ Quad stock(Matrix basis,P radius,const Poses& steps) {
   return q;
 }
 Quad candidate(Matrix basis,P radius,const Poses& steps) {
-  return stock(basis,radius,steps);
+  // Start with the transformed control hull, not the image of a
+  // path-axis bounding box (that can grow arbitrarily under shear).
+  const auto to_plane=basis.inverse();
+  P hull{}, pad{};
+  for (auto c:corners) {
+    P v=to_plane(basis({radius.x*c.x,radius.y*c.y}));
+    hull={max(hull.x,abs(v.x)),max(hull.y,abs(v.y))};
+  }
+  for (const Pose& h:steps) {
+    // At = N/w. Each derivative has an affine numerator. Bound the
+    // L1 row norms across the viewport before dividing by minimum w².
+    double wmin=std::numeric_limits<double>::infinity();
+    P rows{};
+    for (P corner:corners) {
+      const P point=corner*half;
+      const double w=h.w(point);
+      if (!(w>0)) throw std::domain_error("inverse horizon");
+      wmin=min(wmin,w);
+      const P numerator=h.a(point-h.centre);
+      auto bound=[&](P row,double n) {
+        P d=row*w-h.g*n;
+        return abs(d.x)+abs(d.y);
+      };
+      rows={max(rows.x,bound(h.a.x,numerator.x)),max(rows.y,bound(h.a.y,numerator.y))};
+    }
+    // Filter radius 1/2, lane offset <=3/8. Keep the remaining 1/8 as slack.
+    pad={max(pad.x,rows.x/(wmin*wmin)),max(pad.y,rows.y/(wmin*wmin))};
+  }
+  auto up=[](double x) { return std::nextafter(float(x),std::numeric_limits<float>::infinity()); };
+  const float x=up(hull.x+pad.x),y=up(hull.y+pad.y);
+  for (const Pose& h:steps) {
+    const M4 m=h.clip();
+    for (P c:corners) {
+      auto row=[&](int i){ return m.m[i][0]*x*c.x+m.m[i][1]*y*c.y+m.m[i][3]; };
+      if (!(max(abs(row(0)),abs(row(1)))<row(3))) throw std::domain_error("outside unclipped fixture");
+    }
+  }
+  return {{{1,0},{0,1}}, {-x,-y,x,y}};
 }
 struct Bill {
   int exposed=0, lanes=0, holes=0, oldHoles=0, oldLaunch=0, launch=0, lostPicks=0;
@@ -148,7 +185,7 @@ int main() {
     }
     std::cout<<"case="<<scenario<<" pixelPoses="<<b.exposed<<" required="<<b.lanes
              <<" holes="<<b.oldHoles<<"->"<<b.holes<<" missingSample0="<<b.lostPicks
-             <<" launch="<<b.oldLaunch<<"->"<<b.launch<<'\\n';
+             <<" launch="<<b.oldLaunch<<"->"<<b.launch<<'\n';
     if (!b.oldHoles || !b.exposed) return 2;
     total.holes+=b.holes;
   }
@@ -156,6 +193,6 @@ int main() {
   unsafe.fill({identity,{0,0},{.04,0}});
   bool refused=false;
   try { (void)candidate(identity,{1,1},unsafe); } catch (const std::domain_error&) { refused=true; }
-  std::cout<<"missing="<<total.holes<<" horizonRefused="<<refused<<'\\n';
+  std::cout<<"missing="<<total.holes<<" horizonRefused="<<refused<<'\n';
   return total.holes || !refused;
 }
