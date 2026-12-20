@@ -874,7 +874,7 @@ class ScriptState:
             return
         self._freeze(d.subject)
         work = self.touch(d.subject)
-        outer, self._replaying = self._replaying, _Replay(self, work)
+        outer, self._replaying = self._replaying, _Replay(self, d.subject)
         try:
             d.fn(work)
         except Exception as e:  # noqa: BLE001 - a port that cannot replay: the state is not known here
@@ -1043,20 +1043,22 @@ class ScriptState:
 
 
 class _Replay:
-    """A replay of an edit on `work`, its subject's shadow (`ScriptState._carry_out`): `why`,
-    once it has read where the build places an object in a way the shadows do not hold."""
+    """Track only reads whose value depends on unsolved placement."""
 
-    __slots__ = ("_state", "_reals", "_whole", "why")
+    __slots__ = ("_state", "_subject", "why")
 
-    def __init__(self, state: ScriptState, work):
-        self._state, self.why = state, ""
-        self._reals = {id(v): k for k, v in state.memo.items() if _is_handle(v)}
-        for scope in state._frozen:
-            self._reals.update({id(v): k for k, v in scope.items()})
-        self._whole = {self._real(work)} | {self._real(o) for o in _owners_above(work)}
+    def __init__(self, state: ScriptState, subject):
+        self._state, self._subject, self.why = state, subject, ""
 
-    def _real(self, h) -> int:
-        return self._reals.get(id(h), id(h))
+    def _moves_subject(self, placed) -> bool:
+        # Look up each owner in the existing maps instead of inverting
+        # the entire history of a script at every play.
+        for real in (self._subject, *_owners_above(self._subject)):
+            if real is placed or self._state.memo.get(id(real)) is placed:
+                return True
+            if any(scope.get(id(real)) is placed for scope in self._state._frozen):
+                return True
+        return False
 
     def reads(self, h, name: str) -> None:
         """`read` for each object placed by avoidance that moves what a read of `h` answers."""
@@ -1078,13 +1080,9 @@ class _Replay:
         the script's line does not know."""
         if self.why or _category(name) == "paint":
             return
-        rx = self._real(x)
-        moves_h = rx in {self._real(h)} | {self._real(o) for o in _owners_above(h)}
-        if name != "copy" and moves_h and (name in _TRANSLATION_FREE or rx in self._whole):
+        if name != "copy" and _moves_whole(h, x) and (name in _TRANSLATION_FREE or self._moves_subject(x)):
             return
-        reals = {id(r): r for r in self._state.pinned}
-        real_h, real_x = reals.get(self._real(h), h), reals.get(rx, x)
-        self.why = f"reads {real_h!r}, and {_placed_why(real_h, real_x)}"
+        self.why = f"reads {h!r}, and {_placed_why(h, x)}"
 
 
 class _Arguments:
