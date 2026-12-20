@@ -251,3 +251,77 @@ def test_a_capture_that_also_repaints_does_not_return_the_pre_play_paint():
     assert other.get_fill_opacity() == pytest.approx(.25)
     unknown(other.get_center)
     scene.to_wire()
+
+
+def test_an_edit_about_a_point_a_placement_moves_leaves_what_it_moves_unknown():
+    """A scale about a group's centre reads where the build places one member, so the other
+    member's place is unknown too; a translation and paint read no placement and answer."""
+    scene = P.Scene(fps=30)
+    obstacle = square("train")
+    placed, loose = P.avoid(square("sign"), obstacle, candidates=[(5., 0.)], clearance=.1), square("loose")
+    group = P.VGroup(placed, loose)
+    scene.add(obstacle, group)
+    scene.play(group.animate.shift(P.RIGHT).set_fill(opacity=.5))
+    np.testing.assert_allclose(loose.get_center(), [1., 0., 0.], atol=1e-9)
+    assert loose.get_fill_opacity() == pytest.approx(.5)
+    scene.play(group.animate.scale(2).set_fill(opacity=.25))
+    assert "sign" in unknown(loose.get_center)
+    unknown(group.get_center)
+    assert loose.get_fill_opacity() == pytest.approx(.25)
+    scene.to_wire()
+
+
+def test_a_copy_of_a_member_its_placed_owner_moves_is_refused():
+    """A member's copy leaves its owner, and with it the placement; the owner's copy keeps it."""
+    from palladion.core import Group
+    from palladion.mobject.owner import Owner
+
+    scene = P.Scene(fps=30)
+    obstacle = square("train")
+    member = square("sign")
+    owner = P.avoid(Owner(Group(key="carriage"), member), obstacle, candidates=[(5., 0.)], clearance=.1)
+    scene.add(obstacle, owner)
+    scene.wait()
+    assert "copy" in unknown(member.copy)
+    owner.copy()
+    assert member.width == pytest.approx(.4)
+    scene.to_wire()
+
+
+def test_a_read_of_a_placed_label_not_yet_played_does_not_hold_its_state():
+    """A label not yet taken by a play is still the author's to edit: a read of it after
+    another play answers what it holds when read, never a state kept from an earlier read."""
+    scene = P.Scene(fps=30)
+    obstacle = square("train")
+    scene.add(obstacle)
+    scene.play(obstacle.animate.shift(P.LEFT))
+    label = P.avoid(square("sign"), obstacle, candidates=[(4., 2.)], clearance=.1)
+    assert label.width == pytest.approx(.4) and label.get_fill_opacity() == pytest.approx(1)
+    label.set_fill(opacity=.5)
+    label.scale(2, about_point=P.ORIGIN)
+    scene.play(P.Add(label))
+    scene.wait()
+    assert label.width == pytest.approx(.8) and label.get_fill_opacity() == pytest.approx(.5)
+    unknown(label.get_center)
+    scene.to_wire()
+
+
+def test_declaring_avoid_after_a_read_refuses_the_next_read():
+    """A read kept before the declaration is not answered again: through the object, the
+    group that holds it, and the member of an owner that avoids."""
+    from palladion.core import Group
+    from palladion.mobject.owner import Owner
+
+    scene = P.Scene(fps=30)
+    obstacle = square("train")
+    scene.add(obstacle)
+    scene.wait()
+    label, held, member = square("sign"), square("held"), square("member")
+    group, owner = P.VGroup(held), Owner(Group(key="carriage"), member)
+    for read in (label.get_center, group.get_center, member.get_center):
+        np.testing.assert_allclose(read(), [0., 0., 0.], atol=1e-9)
+    for target in (label, held, owner):
+        P.avoid(target, obstacle, candidates=[(4., 2.)], clearance=.1)
+    for read in (label.get_center, group.get_center, member.get_center):
+        unknown(read)
+    scene.to_wire()
