@@ -67,6 +67,7 @@ from palladion.compat import idioms
 from palladion.geometry.line import Line
 from palladion.geometry.polygram import Polygon
 from palladion.geometry.shape_matchers import BackgroundRectangle
+from palladion.mobject.typeset import _grid_measurements
 from palladion.mobject import VGroup, VMobject
 from palladion.tex import DecimalNumber, Integer, MathTex
 from palladion.tex.matrix import KeyedGroup, add_backgrounds, backgrounds_how, key_for, refuse_on_view
@@ -117,7 +118,8 @@ class Table(KeyedGroup):
         self.elements_without_labels = VGroup(*it.chain(*mob_table))
         mob_table = self._add_labels(mob_table)
         self._refuse_placed_entries(mob_table)
-        self._organize_mob_table(mob_table)
+        with _grid_measurements(mob_table):
+            self._organize_mob_table(mob_table)
         self.elements = VGroup(*it.chain(*mob_table))
         if self._placeholder is not None:
             self.elements.remove(self._placeholder)

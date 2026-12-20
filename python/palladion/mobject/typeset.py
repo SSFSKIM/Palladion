@@ -31,6 +31,7 @@ import contextlib
 import itertools
 import math
 import threading
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 import numpy as np
@@ -191,6 +192,30 @@ def using_measure_provider(provider: MeasureProvider):
         yield provider
     finally:
         set_measure_provider(previous)
+
+
+_grid = ContextVar("palladion_grid_measure", default=None)
+
+
+def _grid_batch(provider, load, first):
+    grid = _grid.get()
+    if grid is None or current_measure_provider() is not provider:
+        return None
+    rows, batches = grid
+    if provider not in batches:
+        batches[provider] = load(rows, first)
+    return batches[provider]
+
+
+@contextlib.contextmanager
+def _grid_measurements(rows):
+    """Offer co-located requests at the first real ink read. Nothing here
+    creates a provider, centres a cell or forces glyphs to be declared."""
+    token = _grid.set((rows, {}))
+    try:
+        yield
+    finally:
+        _grid.reset(token)
 
 
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
