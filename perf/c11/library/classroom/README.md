@@ -5,8 +5,9 @@ The camera starts behind a chair, rises above the row, moves down the aisle
 and settles on the whiteboard eraser. The revision changes the eraser’s
 base colour to coral. No change of geometry, path or lighting.
 
-**The same 79 opaque meshes range from 9,653 triangles covering pixel
-centres to just 107 at 1080p.** Conversely the tiny edit goes from hidden
+**At 1080p, 9,653 triangles are frontmost at pixel centres in the
+opening view and just 107 at the close.** The same 79 opaque meshes
+are submitted throughout. Conversely the tiny edit goes from hidden
 to covering 101,100 centres, while *every* frame key changes. Neither the
 submitted mesh count nor the key invalidation count describes this change
 of visible work. These are CPU geometry observations, **not timings**.
@@ -53,6 +54,7 @@ across the two builds at each position with eight shutter steps.
 | 90 | 3,287 | 7,473 | 8,256 | 950 → 744 |
 | 150 | 1,555 | 2,325 | 2,483 | 2,429 → 1,957 |
 | 210 | 60 | 106 | 107 | 13,957 → 11,776 |
+| 240 | 81 | 100 | 101 | 48,671 → 43,738 |
 | 270 | 95 | 107 | 107 | 106,296 → 101,100 |
 
 The [probe](../../classroom_visibility.py) reads the verified packages
