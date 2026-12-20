@@ -8,9 +8,17 @@ class Pair {
 public:
     int first=-1;
     std::vector<Pixel> sites;
-    explicit Pair(const char* file):records(pqbeam::load(file,first)){
+    const std::vector<pqbeam::Site>& data()const{return records;}
+    Pair(std::vector<pqbeam::Site>&& source,int start):first(start),records(std::move(source)){
+        pqbeam::verify(records);
+        index();
+    }
+    explicit Pair(const char* file):records(pqbeam::load(file,first)){index();}
+private:
+    void index(){
         for(auto& item:records)sites.emplace_back(item.x,item.y);
     }
+public:
     const pqbeam::Record& step(size_t i,int f,int j)const{
         check(f>=0&&f<2&&j>=0&&j<8,"beam address");
         return records.at(i).steps[8*f+j];
