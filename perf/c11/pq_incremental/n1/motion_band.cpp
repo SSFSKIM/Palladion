@@ -2,6 +2,7 @@
 // donor, not a shared cell. Lifetime = one exposure; published words live
 // for one strip row of that exposure.
 #include "motion_band.h"
+#include "motion_gate.h"
 #include "coverage.h"
 
 #include <algorithm>
@@ -19,6 +20,23 @@ namespace palladion::render::tier0::band_sweep {
 }
 
 namespace palladion::pq::motion {
+struct GatePass {
+  Gate* gate;
+  size_t k;
+  int scheduled(size_t i) const {
+    if (!gate) return -2;
+    const int row=gate->first_row(k,i);
+    gate->work.reads+=sizeof(int)+(row>=0 ? sizeof(int) : 0);
+    return row;
+  }
+  bool deferred(size_t i) const {
+    if (!gate) return false;
+    gate->work.reads+=sizeof(int);
+    return gate->slot[k][i]>=0;
+  }
+  curve::Path outline(size_t i) const { return gate->outline(k,i); }
+  void reschedule() const { ++gate->work.rescheduled; }
+};
 namespace {
 using namespace render::tier0;
 using namespace render::tier0::band_sweep;
@@ -47,7 +65,13 @@ struct Pose {
   size_t live=0;
 
   explicit Pose(ThreadPool& pool):e(pool) {}
-  void prepare(const DisplayList& source,BandCost& w) {
+  void schedule(U i,U y,BandCost& w) {
+    next[i]=begin[y];
+    begin[y]=i;
+    w.event_words+=3;
+  }
+
+  void prepare(const DisplayList& source,BandCost& w,GatePass gate) {
     b.width=width; b.height=4;
     b.tiles_x=wides; b.tiles_y=1; b.wide_w=64;
     b.tiles.resize(4*wides);
@@ -75,6 +99,9 @@ struct Pose {
     // Same transformed controls as curve::flatten's Bounds::add. They
     // determine row admission, not an approximate raster or a time hull.
     for (U i=0;i<e.n_items;++i) {
+      const int first=gate.scheduled(ordinal[i]);
+      if (first==-1) { ++w.culled; continue; }
+      if (first>=0) { schedule(i,U(first),w); continue; }
       const auto& d=*e.items[i].draw;
       curve::Bounds bounds;
       for (auto p:d.path->points()) {
@@ -87,28 +114,42 @@ struct Pose {
       const int lo=std::max(0,floor_clamped(bounds.y0,-1,height)>>2);
       const int hi=std::min(int(rows)-1,floor_clamped(bounds.y1,-1,height)>>2);
       if (lo>hi) { ++w.culled; continue; }
-      next[i]=begin[lo];
-      begin[lo]=i;
-      w.event_words+=3;
+      schedule(i,U(lo),w);
     }
   }
 
   // One full draw activation, not a reflatten for each strip. A
   // horizontal piece on a boundary belongs to the following row too.
-  void enter(U y,BandCost& w) {
+  void enter(U y,BandCost& w,GatePass gate) {
     constexpr curve::Bounds view{-1,-1,float(width+1),float(height+1)};
     ++w.event_words;
-    for (U i=begin[y];i!=stop;i=next[i]) {
+    for (U i=begin[y],following;i!=stop;i=following) {
+      following=next[i];
       ++w.event_words;
       auto& item=e.items[i];
-      curve::flatten(*item.draw->path,item.draw->transform,e.cfg.tolerance,item.segs,
-                     {&item.bb,&view,&item.contours});
-      bucket(item);
-      w.segments+=item.segs.size();
-      w.geometry_total+=bytes(item);
-      if (item.row1<0) { item=Item{}; continue; }
+      if (item.row1<0) {
+        const bool deferred=gate.deferred(ordinal[i]);
+        auto flatten=[&](const curve::Path& path,const curve::Affine& transform) {
+          curve::flatten(path,transform,e.cfg.tolerance,item.segs,{&item.bb,&view,&item.contours});
+        };
+        // Stroke expansion already returns device-space coordinates.
+        // Its temporary outline dies here, even before bucketing.
+        if (deferred) flatten(gate.outline(ordinal[i]),curve::Affine{});
+        else flatten(*item.draw->path,item.draw->transform);
+        bucket(item);
+        w.segments+=item.segs.size();
+        w.geometry_total+=bytes(item);
+        if (item.row1<0) { item=Item{}; continue; }
+        live+=bytes(item);
+        if (deferred && item.row0>int(y)) {
+          // A conservative admission is not actual participation.
+          // Retain and charge this geometry while waiting for row0.
+          schedule(i,U(item.row0),w);
+          gate.reschedule();
+          continue;
+        }
+      }
       if (item.row0!=int(y)) throw std::logic_error("activation disagrees with stock row");
-      live+=bytes(item);
       active[i/64]|=uint64_t{1}<<(i%64);
       w.bitmap_words+=2;
     }
@@ -469,10 +510,8 @@ struct Window {
     }
   }
 };
-} // namespace
-
-BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const Band&)>& consume,
-              BandProof proof) {
+BandCost run(const Frame& frame,ThreadPool& pool,const std::function<void(const Band&)>& consume,
+             BandProof proof,Gate* gate) {
   BandCost w;
   for (const auto& list:frame)
     if (list.width!=int(width) || list.height!=int(height) || list.draws.size()>kMaxPaints) return w;
@@ -481,7 +520,7 @@ BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const
   for (U k=0;k<steps;++k) {
     auto& p=window.poses[k];
     p=std::make_unique<Pose>(pool);
-    p->prepare(frame[k],w);
+    p->prepare(frame[k],w,{gate,k});
     if (k && w.common_paints) {
       const auto& base=window.poses[0]->b.paints;
       if (p->b.paints.size()==base.size()) w.paint_bytes+=2*base.size()*sizeof(Paint);
@@ -492,8 +531,9 @@ BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const
   window.schedule(proof);
   for (U y=0;y<rows;++y) {
     window.band.y=y;
-    for (auto& p:window.poses) {
-      p->enter(y,w);
+    for (U k=0;k<steps;++k) {
+      auto& p=window.poses[k];
+      p->enter(y,w,{gate,k});
       p->emit(y,window.scratch,window.out,w,proof);
     }
     window.price(w);
@@ -505,6 +545,18 @@ BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const
   if (proof==BandProof::Wide) w.peak_bytes+=2*sizeof(Reverse);
   w.accepted=true;
   return w;
+}
+} // namespace
+
+BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const Band&)>& consume,
+              BandProof proof) {
+  return run(frame,pool,consume,proof,nullptr);
+}
+
+BandCost Gate::roll(ThreadPool& pool,const std::function<void(const Band&)>& consume,BandProof proof) {
+  if (!ready) throw std::logic_error("expected a fresh open gate");
+  ready=false;
+  return run(frame,pool,consume,proof,this);
 }
 
 std::ostream& operator<<(std::ostream& out,const BandCost& w) {

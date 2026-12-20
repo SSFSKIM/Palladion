@@ -13,16 +13,29 @@ int stroke_row(const curve::Path&,const curve::Affine&,const curve::StrokeStyle&
 struct GateCost {
   size_t strokes=0,eligible=0,culled=0,expanded=0,points=0,controls=0;
   size_t retained_bytes=0,temporary_bytes=0,rescheduled=0,fetches=0;
-  size_t recipes=0,reads=0;
+  size_t recipes=0,reads=0,device_points=0;
 };
 std::ostream& operator<<(std::ostream&,const GateCost&);
 
 class Gate {
+  friend struct GatePass;
+  struct Recipe {
+    curve::Affine scene;
+    float width;
+    int row;
+  };
+  std::vector<Recipe> pens;
+  std::array<std::vector<int>,steps> slot; // -2 eager, -1 culled, otherwise index into pens
   render::tier0::OverlayLists lists;
   Frame frame;
   std::vector<uint32_t> opening;
   GateCost work;
   bool used=false,ready=false;
+  void decode(const schema::FrameSnapshot&,int,int,const render::tier0::PathResource&,
+              float,render::tier0::OverlayLists&);
+  bool defer(size_t,size_t,const curve::Path&,const curve::Affine&,const curve::Affine&,
+             const curve::StrokeStyle&);
+  curve::Path outline(size_t,size_t);
  public:
   bool open(const schema::FrameSnapshot&,const render::tier0::PathResource&);
   BandCost roll(render::tier0::ThreadPool&,const std::function<void(const Band&)>&,
