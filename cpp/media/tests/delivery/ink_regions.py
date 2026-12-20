@@ -64,8 +64,6 @@ def build(root, script, name):
 def main(root):
     need(digest(SCRIPT) == SOURCE, "wrong illustration source")
     src = SCRIPT.read_bytes()
-    orange = b'"FF692D"'
-    need(src.count(orange) == 1, "ambiguous butterfly palette edit")
     script = root/"scene.py"
     rt = root/"r"
     rt.mkdir(mode=0o700)
@@ -79,76 +77,112 @@ def main(root):
     client = Client(daemon=DAEMON)
     need(client.socket.parent == rt, "private runtime required")
 
-    def pair(prefix):
-        versions = []
+    def staged(name, data):
+        script.write_bytes(data)
         try:
-            for role, data in (("original", src), ("edit", src.replace(orange, b'"00CED1"'))):
-                script.write_bytes(data)  # only the run's staged copy
-                versions.append(build(root, script, prefix+role))
+            return build(root, script, name)
         finally:
             client.stop(wait=30)
-        return versions
 
-    def run(mode, version):
+    def run(mode, version, decline=False):
         pkg, (identity, file_sha, keys) = version
         need(digest(pkg) == file_sha, "package changed")
-        out = sp.check_output([CPU, mode, pkg, identity, *keys], cwd=root, timeout=120, text=True)
+        result = sp.run([CPU, mode, pkg, identity, *keys], cwd=root, timeout=120,
+                        stdout=sp.PIPE, text=True)
+        out = result.stdout
         print(out, end="")
+        if decline:
+            need(result.returncode == 3 and "DECLINE geometry position=198" in out and
+                 "position=198 key=" not in out and not (root/"next.idx").exists() and
+                 not (root/"next.tiles").exists(), "geometry edit was not refused before output")
+            return
+        result.check_returncode()
         need(len(re.findall(r"^position=", out, re.M)) == B-A, "missing frame")
         return out
 
-    original, edit = pair("candidate-")
-    need(original[1][0] != edit[1][0] and not set(original[1][2]).intersection(edit[1][2]),
-         "not a persistent full-key miss")
-    run("cold", original)
-    # The candidate must price all support programs and old colour records it opens.
-    idx_pin = digest(root/"old.idx")
-    repair = run("repair", edit)
-    need(digest(root/"old.idx") == idx_pin, "mutated cold directory")
-    files = ("old.idx", "old.tiles", "edit.idx", "edit.tiles", "ink.idx", "ink.programs")
-    seal = {name: digest(root/name) for name in files}
+    def field(out, line, key):
+        return int(re.search(rf"^{line} .*?\b{key}=(\d+)", out, re.M)[1])
+
+    # No edited source or package has been staged at cold admission.
+    original = staged("candidate-original", src)
+    cold = run("cold", original)
+    need(not (root/"ink.programs").exists() and not (root/"ink.idx").exists() and
+         field(cold, "cold", "marked_commands") == 0 and field(cold, "cold", "cells") == 0,
+         "premarked a target")
+    base = ("old.idx", "old.tiles", "rgb.idx", "rgb.words")
+    promotion = ("edit.idx", "edit.tiles", "ink.idx", "ink.programs")
+    replay = ("next.idx", "next.tiles")
+    files = base + promotion + replay
+    seal = {name: digest(root/name) for name in base}
+    orange = b'"FF692D"'
+    need(src.count(orange) == 1, "ambiguous butterfly palette edit")
+    first_src = src.replace(orange, b'"00CED1"')
+    first = staged("candidate-first", first_src)
+    promote = run("promote", first)
+    seal.update({name: digest(root/name) for name in promotion})
+
+    second_src = src.replace(orange, b'"B927D6"')
+    lift = b"APPROACH_LIFT = 35"
+    need(second_src.count(lift) == 1, "missing lift control")
+    moved = staged("candidate-moved", second_src.replace(lift, b"APPROACH_LIFT = 75"))
+    run("repair", moved, decline=True)
+    second = staged("candidate-second", second_src)
+    versions = (original, first, second)
+    need(len({k for v in (*versions, moved) for k in v[1][2]}) == 4*(B-A), "not full-key misses")
+    repair = run("repair", second)
+    seal.update({name: digest(root/name) for name in replay})
     sizes = {name: (root/name).stat().st_size for name in files}
 
-    def field(line, key):
-        return int(re.search(rf"^{line} .*?\b{key}=(\d+)", repair, re.M)[1])
+    def backing(names):
+        return sum(sizes[name] for name in names)
 
-    need(all(field("repair", key) == 0 for key in ("draws", "expanded_B", "resource_fetch_B", "strip_B")),
-         "repair rebuilt geometry")
-    need(field("repair-bank", "selected_read_B") == sizes["ink.programs"] and
-         field("repair-bank", "decode_calls") == B-A and "REFUSED stale program" in repair,
-         "incomplete program replay or missing crossed-exposure control")
-    need(field("repair", "old_payload_read_B") == field("repair", "superseded_payload_B") and
-         field("repair", "decode_B") == field("repair", "input_B") and
-         0 < field("repair", "resolved_pixel_poses") < field("repair", "input_B")//4*STEPS,
-         "not a subregion replay from just the replaced records")
+    need(field(cold, "cold", "gate_rows") == (B-A)*270 and
+         field(promote, "promote", "gate_rows") == (B-A)*270 and
+         field(promote, "promote", "marked_commands") > 0, "no rolling discovery")
+    need(all(field(repair, "repair", key) == 0 for key in
+             ("draws", "expanded_B", "resource_fetch_B", "strip_B", "gate_rows", "marked_commands")),
+         "replay rebuilt geometry")
+    need("REFUSED stale program" in repair and
+         field(promote, "promote-bank", "input_B") == field(repair, "repair-bank", "decode_B") and
+         field(promote, "promote", "cells") == field(repair, "repair", "cells"), "bank not reused")
+    for mode, out, created in (("cold", cold, base), ("promote", promote, promotion),
+                               ("repair", repair, replay)):
+        reads = 0
+        if mode != "cold":
+            old = field(out, mode, "old_payload_read_B")
+            reads = old + backing(("old.idx", "rgb.idx", "rgb.words"))
+            if mode == "repair":
+                reads += backing(("ink.idx", "ink.programs"))
+            inputs = field(out, mode, "input_B")
+            need(old == field(out, mode, "superseded_payload_B") and
+                 field(out, mode, "decode_B") == inputs and 0 < inputs < RAW and inputs % REGION == 0 and
+                 0 < field(out, mode, "resolved_pixel_poses") < inputs//4*STEPS, "not selective repair")
+        need(field(out, mode, "total_read_B") == reads and
+             field(out, mode, "total_written_B") == backing(created), "unpriced extent")
     print("SEALED before independent rebuild", seal, "backing_B", sizes)
-    first, second = pair("reference-")
-    need(first[1] == original[1] and second[1] == edit[1], "non-deterministic package bytes or ordered keys")
-    run("check-original", first)
-    verify = run("check-edit", second)
-    need("REFUSED stale tile" in verify, "invalid control")
+    whole = []
+    for mode, prefix, candidate, data in zip(("check-original", "check-edit", "check-next"),
+                                             ("old", "edit", "next"), versions, (src, first_src, second_src)):
+        reference = staged("reference-"+prefix, data)
+        need(reference[1] == candidate[1], "non-deterministic package bytes or ordered keys")
+        verify = run(mode, reference)
+        if prefix != "old":
+            need("REFUSED stale tile" in verify, "invalid control")
+        whole.append(backing_files(root, prefix))
     need(all(digest(root/name) == h for name, h in seal.items()), "mutated backing")
-    whole = [(root/(phase+".whole"+suffix)).stat().st_size
-             for phase in ("old", "edit") for suffix in ("", ".idx")]
-    cold, patch = sum(sizes[k] for k in files[:2]), sum(sizes[k] for k in files[2:4])
-    side = sizes["ink.idx"] + sizes["ink.programs"]
-    reads = side + sizes["old.idx"] + field("repair", "old_payload_read_B")
-    need(reads == field("repair", "total_read_B"), "unpriced repair extent")
-    advantage = sum(whole) - sum(sizes.values())
-    saving = sum(whole[2:]) - patch
-    extra = max(0, (-advantage + saving - 1)//saving) if saving > 0 else None
-    inputs = int(re.search(r"repair .*? input_B=(\d+)", repair)[1])
-    need(0 < inputs < RAW and inputs % REGION == 0, "repair did not avoid whole-picture compression")
-    print("BACKING cold/repair/combined_B regions_with_programs", cold+side, patch, cold+side+patch,
-          "whole", sum(whole[:2]), sum(whole[2:]), sum(whole), "inc_indices_obsolete_retained")
-    print("TRADE program_backing_B", side, "two_version_advantage_B", advantage,
-          "repair_backing_read_B", reads, "additional_equal_size_edits_to_amortize", extra)
-    print("DISCOVERY separate index integrity rereads_B", 2*sizes["old.idx"],
-          "verification seal reads_B", 2*sum(sizes.values()))
-    print("PASS exact four ordered RGBA pictures per version; dirty regions", inputs//REGION,
-          "of", (B-A)*135, "repair_input_B", inputs, "whole_input_B", RAW,
+    print("BACKING original/promote/replay/combined_B", backing(base), backing(promotion),
+          backing(replay), backing(files), "whole", *whole, sum(whole), "inc_indices_obsolete_retained")
+    print("TRADE RGB_B", backing(("rgb.idx", "rgb.words")), "promotion_program_B",
+          backing(("ink.idx", "ink.programs")), "two_version_advantage_B",
+          sum(whole[:2])-backing(base+promotion), "three_version_advantage_B", sum(whole)-backing(files),
+          "verification_seal_reads_B", 2*backing(files))
+    print("PASS three versions, four exact ordered RGBA pictures each; geometry refused;",
           "still_owed_per_stock_export", B-A, "RGBA_B", RAW,
           "children_maxrss_KiB", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+
+
+def backing_files(root, prefix):
+    return sum((root/(prefix+".whole"+suffix)).stat().st_size for suffix in ("", ".idx"))
 
 
 if __name__ == "__main__":
