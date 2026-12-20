@@ -1,5 +1,6 @@
 // Private serial control. No packaged input is synthesized in this file.
 #include "retained.h"
+#include "paint_boundary.h"
 #include "w_math.h"
 
 #include <algorithm>
@@ -89,6 +90,59 @@ struct Retained : MathPackage {
     }
   }
 };
+
+TEST_F(Retained, EmptyPathAtPaintLimit) {
+  boundary::Inputs inputs;
+  Producer p(pool,inputs.paths(),16u<<20);
+  const auto at=inputs.frame(kMaxPaints-1,true,71);
+  const auto stock_at=inputs.stock(*at,pool);
+  ASSERT_EQ(stock_at.paints.size(),kMaxPaints);
+  ASSERT_FALSE(stock_at.commands.empty());
+  ASSERT_EQ(stock_at.commands.front()>>16,kMaxPaints-1);
+  const auto v=p.build(*at,0);
+  ASSERT_EQ(p.last().result,Result::Installed);
+  ASSERT_TRUE(v.commands==stock_at.commands && v.data==stock_at.data);
+  ASSERT_TRUE(std::ranges::equal(v.paints,stock_at.paints));
+  const auto hot=p.build(*inputs.frame(kMaxPaints-1,true,0),0);
+  ASSERT_EQ(p.last().result,Result::Hit);
+  ASSERT_EQ(hot.paints.size(),kMaxPaints);
+  ASSERT_EQ(hot.paints.back().entity,0u);
+  // The empty key was retained: dropping it is not a cache hit.
+  p.build(*inputs.frame(kMaxPaints-1,false,20),0);
+  ASSERT_EQ(p.last().result,Result::Shorter);
+  const auto over=inputs.frame(kMaxPaints,false,1);
+  ASSERT_THROW(inputs.stock(*over,pool),std::length_error);
+  ASSERT_THROW(p.build(*over,0),std::length_error);
+  p.build(*at,0);
+  ASSERT_EQ(p.last().result,Result::Hit);
+}
+
+TEST_F(Retained, FailedCallReportsResident) {
+  boundary::Inputs inputs;
+  Producer p(pool,inputs.paths());
+  const auto good=inputs.frame(1,false,23);
+  p.build(*good,0);
+  const auto capacity=p.last().retained_bytes;
+  ASSERT_GT(capacity,0u);
+  auto failed=[&] {
+    const auto& c=p.last();
+    EXPECT_NE(c.result,Result::Installed);
+    EXPECT_NE(c.result,Result::Hit);
+    EXPECT_NE(c.result,Result::Shorter);
+    EXPECT_NE(c.result,Result::Oversize);
+    EXPECT_EQ(c.retained_bytes,capacity);
+    EXPECT_EQ(c.output_bytes,0u);
+  };
+  ASSERT_THROW(p.build(*good,1),std::out_of_range);
+  failed();
+  EXPECT_EQ(p.last().fetches,0u);
+  const auto over=inputs.frame(kMaxPaints,false,1);
+  ASSERT_THROW(p.build(*over,0),std::length_error);
+  failed();
+  p.build(*good,0);
+  EXPECT_EQ(p.last().result,Result::Hit);
+  EXPECT_EQ(p.last().retained_bytes,capacity);
+}
 
 TEST_F(Retained, UnorderedSeeks) {
   ASSERT_EQ(opened->package_hash().hex(),"170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac");
