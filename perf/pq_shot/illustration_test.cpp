@@ -5,6 +5,7 @@
 #include "motion_fold.h"
 #include "motion_gate.h"
 #include "motion_project.h"
+#include "illustration_view.h"
 #include "palladion/eval/time.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/scene/bridge.h"
@@ -364,6 +365,33 @@ TEST(Authored, GatedFlight) {
     EXPECT_EQ(c.expanded+c.culled,c.strokes);
     EXPECT_LT(c.expanded,input.cost.strokes);
     EXPECT_LT(c.points,input.cost.stroke_points);
+  }
+}
+
+TEST(Authored, Correlated) {
+  const auto* path=std::getenv("PLD_MOTION_ILLUSTRATION");
+  ASSERT_TRUE(path && *path);
+  AuthoredInput input(path);
+  ThreadPool pool(1);
+  Projector projection(input.resources(),pool,Producer::Repair::OnDemand);
+  Backdrop view;
+  for (auto [position,x]:{std::pair{274,1320},{275,1420},{295,1320},{200,1050}}) {
+    SCOPED_TRACE(position);
+    const bool flight=position==200;
+    Gate gate;
+    const auto& f=input.expand(position,flight ? nullptr : &projection,flight ? &gate : nullptr);
+    ASSERT_TRUE(input.admitted);
+    ASSERT_FALSE(input.collapsed());
+    Exposure e{};
+    if (!flight) {
+      e=projection.producer().exposure();
+      ASSERT_EQ(e.cold,position==274);
+    }
+    view.compare(f,pool,input.background(),flight ? nullptr : &e,flight ? &gate : nullptr,
+                 position,8*x+540);
+    if (flight) std::cout<<"correlated gate "<<gate.cost()<<std::endl;
+    else std::cout<<"correlated projected frame="<<position<<" signatures_B="<<projection.signatures
+                  <<" "<<projection.producer().cost()<<std::endl;
   }
 }
 
