@@ -103,12 +103,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     pld_render_tier0 zstd::libzstd_static)
   set_target_properties(pq-geometry-rows PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-  # Test-only: the joint trial supplies beam_history and beam_patch.
+  # Test-only: joint Screen revision and independent shutter clock.
   add_executable(pq-beam-revision EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_revision.cpp")
-  target_include_directories(pq-beam-revision PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
-    "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src" "${CMAKE_SOURCE_DIR}/perf/pq_shot" "${ink_src}")
-  target_compile_options(pq-beam-revision PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
-  target_link_libraries(pq-beam-revision PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve
-    pld_render_tier0 zstd::libzstd_static)
-  set_target_properties(pq-beam-revision PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+  add_executable(pq-beam-clock EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_clock.cpp")
+  foreach(t IN ITEMS pq-beam-revision pq-beam-clock)
+    target_include_directories(${t} PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
+      "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src" "${CMAKE_SOURCE_DIR}/perf/pq_shot" "${ink_src}")
+    target_compile_options(${t} PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+    target_link_libraries(${t} PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve
+      pld_render_tier0 zstd::libzstd_static)
+    set_target_properties(${t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+  endforeach()
 endif()
