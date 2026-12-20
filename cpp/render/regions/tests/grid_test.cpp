@@ -544,6 +544,32 @@ TEST(CompactGrid, ArchivedResolveThroughOrderedOutput) {
 
 using pq::MathPackage;
 
+// Include a mid-exposure replacement, a repeated hot opening, a shorter
+// opening and a backwards seek. Compare all eight packed records, linear
+// words, RGBA and live labels to a separately opened dense evaluator.
+TEST_F(MathPackage, OpeningReplay) {
+  ThreadPool cpu(1);
+  pq::retained::Producer producer(cpu, paths(opened));
+  const auto s = settings(width, height);
+  U previous = missing;
+  for (U frame : {0u, 1u, 1u, 60u, 599u, 1u}) {
+    SCOPED_TRACE(frame);
+    ASSERT_NO_FATAL_FAILURE(describe(frame));
+    const FrameContext plan(description, s, {}, {}, {}, true, OverlaySource::Tier0WidthNeutral, bounds.get());
+    OverlayLists fresh;
+    ASSERT_NO_FATAL_FAILURE(oracle(frame, fresh));
+    Pair pair;
+    pair.bg = {};
+    ASSERT_NO_FATAL_FAILURE(pair.build(plan, fresh, missing, nullptr, 0, &producer));
+    ASSERT_NO_FATAL_FAILURE(pair.compare(plan, 0xff000000u));
+    if (previous == frame) {
+      ASSERT_LT(pair.counts.sites, 1220192u) << "replayed the entire tight atlas on an identical exposure";
+      ASSERT_LT(pair.counts.loads, 1220192u) << "gather reread every later record";
+    }
+    previous = frame;
+  }
+}
+
 #ifdef PLD_LINKED_TRIAL
 // Isolate the candidate process from the verifier. The verifier runs
 // afterwards, consuming only the closed file and a separately pinned
