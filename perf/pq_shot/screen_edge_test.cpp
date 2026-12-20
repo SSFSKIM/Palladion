@@ -2,6 +2,7 @@
 // one crop, independent of the camera. Use stock 1080p coordinates: a
 // recentered tiny framebuffer could conceal an edge rounding difference.
 #include "palladion/render/tier0/resolve.h"
+#include "docs/doperpowers/ledgers/2026-12-20-classroom-ink/packed.h"
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
@@ -65,7 +66,7 @@ TEST(ScreenEdge, PackedRunIdentity) {
         // This fixture is a single edge. Tier 0 encodes area as an
         // unsigned byte before paint multiplication and half packing.
         // Sample-position alphas do not use that quantized area.
-        const float coverage=((area*255+2048)/4096)*(1.f/255.f);
+        const auto packed=room::ink::packedColour(paint,f);
         bool covered=true;
         for (int k=0;k<4;++k) {
           const auto lane=t::standard_4x()[k];
@@ -74,7 +75,7 @@ TEST(ScreenEdge, PackedRunIdentity) {
           covered&=in;
           got[k]=pack(stock.rgba[4*p+k]);
           got[4+k]=pack(stock.alpha_at[4*p+k]);
-          predicted[k]=pack(paint[k]*coverage);
+          predicted[k]=pack(packed[k]);
           predicted[4+k]=pack(in ? opacity : 0);
           pointErrors+=got[4+k]!=predicted[4+k];
           if (!k) ownerErrors+=stock.entity[p]!=(in ? 73u : 0u);
