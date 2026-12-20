@@ -342,3 +342,39 @@ topological side convention, not a change to the stock sample tie rule.
   independent oracle, allocator or transient growth. The stock row and
   exact oriented endpoints are borrowed for one callback. Any longer
   dictionary or temporal identity needs its own storage and proof.
+
+## Cold packets for sparse cut geometry
+
+[The row codec](motion_cut_wire.h) is an **additional** payload beside
+stock coverage. It does not encode paint RGB, stock point decisions,
+packed run identity or picks. It preserves each cut's original ordinal,
+opacity, oriented endpoints and pixel coordinate, in visitation order.
+The only contract shared by sender and receiver is the 1920×1080 strip
+layout and packet format. No palette, dictionary, adjacent row, previous
+pose or live geometry is needed at decode.
+
+* A packet starts with little-endian uint16 strip index and expanded
+  record count. Even an empty row costs four bytes. The caller frames
+  each packet; random indexing across a concatenation is not included.
+* One 16-bit group word stores x, local y and a three-bit prediction
+  mode. Start with a new paint (16-bit ordinal, opacity one or explicit
+  binary32) and four binary32 endpoint coordinates. Subsequent groups
+  may keep the previous paint and replace the line, reuse its end as
+  the next start or vice versa, or repeat the entire oriented key.
+  Compare float **bits**: a reversed edge, changed opacity or signed
+  zero must round-trip, not just give a similar line equation.
+* A two-byte prefix can extend one group to contiguous horizontal,
+  vertical or diagonal addresses. Test successive input pairs; no
+  resorting or prediction across packet boundaries. Count each prefix,
+  group and literal, including repeated keys separated by gaps. Charge
+  vector relocation separately. Encoder peak includes old and new
+  capacities at growth; decoder state includes its borrowed byte span
+  and one expanded edge. Neither includes the producer, consumer,
+  verifier, allocator metadata or scalar register temporaries.
+* Compare `wire_B` with both `direct_B` (28 bytes per emitted cut)
+  and `stock_B` (headers, commands and coverage for the entire pose).
+  Fewer bytes than direct does not imply fewer bytes than stock.
+  [FineTraces](motion_cut_wire_test.cpp) compares **active-strip**
+  sizes: frequent short direction changes cost endpoints where one
+  ALPHA column can describe all four pixel rows at once. Don't charge
+  the empty stock rows of the rest of the frame to this comparison.
