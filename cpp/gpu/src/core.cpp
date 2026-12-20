@@ -2823,11 +2823,13 @@ private:
 
 Refusal Composer::own(DeviceImpl& d, const DeviceImpl::Call& c, const Refusal& a, FrameImpl* f) {
     assert(c.facts.sample_.frame() == f && "a placement outside its frame's call");
-    if (c.met != DeviceImpl::Call::Met::None && a.waits()) {  // 2 or 3: the exit answers
-        // Its ticket will carry this retry's sample of the frame's room: the frame is named in this hold, so a cut
-        // before the exit changes its room (DeviceImpl::limitLowered walks the named frames) and calls that ticket.
+    if (c.met != DeviceImpl::Call::Met::None) {
+        // The exit answers the call (2 or 3) unless `a` is final, and its ticket will carry this retry's sample of the
+        // frame's room: the frame is named in this hold, so a cut before the exit changes its room
+        // (DeviceImpl::limitLowered walks the named frames) and calls that ticket. The retry's own `a` is empty when the
+        // device refused the call's make (allocBlock), so this does not wait on `a` waiting.
         if (f) d.nameFrame(*f);
-        return {};
+        if (a.waits()) return {};  // 2 or 3: the exit answers
     }
     return d.placementAnswer(a, c.facts.sample_);
 }
