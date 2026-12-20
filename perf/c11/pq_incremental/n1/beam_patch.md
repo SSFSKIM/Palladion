@@ -67,9 +67,60 @@ a type-only change and an erased boundary. The raw-only negative
   includes **unchanged** submitted poses. It does not measure reuse of
   light at changed sites. `affected_frames` counts changed site/exposure
   pairs, not distinct rendered frames.
-* `whole_site_poses` is the actual conservative replay domain.
+* `whole_site_poses` is the one-shot driver's conservative replay domain.
   `changed_poses` is a source-difference count, **not** a valid
   independent shading schedule. A changed step can split or join
   neighbouring packed runs, changing the tone-map operation. Even
   with an immutable view, reuse below the site level needs a separately
   priced representation of the ordered per-pose inputs.
+
+## A second edit needs the current histories, not the first delta
+
+In the one-shot receipt
+(`fb5f9e368:docs/doperpowers/ledgers/2026-12-20-classroom-joint/revision.counts`),
+the first patch submitted 1,108 addresses, of which 755
+changed. At 721 poses with unchanged packed ink something else changed;
+709 of those were owner-only. The receiver cannot just save the revised
+colour. Nor can it compare a second patch with the original: a return
+to an original value must be reported as a change **from B**.
+
+[Store](beam_store.h) replaces the immutable donor in that experiment,
+not the wire format. There is one slot per address in the original
+order. The fixed address and mode byte share a word. Each nonempty
+remainder of a [cold site body](beam_wire.md) has its own exact-length
+allocation. The first scan decodes and validates one site at a time to
+locate those boundaries. No full decoded donor is created by the store.
+The initial render may still request every address and build a temporary
+batch; price that separately.
+
+On each link, the same merge decodes one prior site per submitted
+address, even for a one-exposure submission. It validates the complete
+packet and returns the same sorted delta. Only then does the store
+replace the **changed** bodies, taking any missing exposure from the
+current donor. Predictors never cross addresses; changing a body length
+cannot move another slot. Each replacement frees the displaced bytes.
+No prior packet, list of patches, decoded neighbour or underlying view
+sample survives in the store. The paired driver can use the nonempty
+bytes of each mask to replay whole changed exposures (`8 * affected_frames`
+poses), without misinterpreting individual source changes as independent
+shading work. The first receipt gives 1,413 such exposures, or 11,304
+poses instead of 12,080. This arithmetic is not a speed measurement.
+
+### Reading the resident bill
+
+* `resident_B` = object + directory capacity + current tail lengths,
+  excluding allocator overhead. `tails` counts live tail allocations.
+  `peak_resident_B` includes simultaneous old and incoming tails during
+  replacement. The deep copy of B for later audit is not a live input.
+* For an independent size check after both seals, subtract 16 bytes of
+  outer header, 4 bytes of count, address bytes and one mode per site
+  from the corresponding fresh file. The result should be `tail_B`.
+  For the first pair that predicts 377,905 bytes at A and 374,196 at B
+  before the cost of the directory and object.
+* `indexed_B`, `donor_B`, `written_B` and `lookup_B` count compressed
+  site bodies including modes, not memory traffic. Lookups are explicit
+  caller requests since the last load or apply. Prior lookup scratch
+  is additional to `patchApply` scratch. Re-encoding occurs after the
+  merge; its writer peak is a separate phase. The input packet and
+  returned delta are transient, and the latter's moved storage overlaps
+  the driver's source batch and index, not another full copy.
