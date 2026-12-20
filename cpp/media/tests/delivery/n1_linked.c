@@ -352,6 +352,9 @@ static AVFrame *writable_canvas(N1Writer *w) {
 }
 
 static void encode_canvas(N1Writer *w, int groups) {
+    // We own the AVFrame header, not necessarily its pixel storage.
+    // Holds advance PTS and FFV1 history without writing any pixels.
+    NEED(w->count<w->limit);
     AVFrame *f=w->f;
     AVPacket *p=w->p;
     printf("position=%u pages=%d\n",w->count,groups);
@@ -437,6 +440,13 @@ void n1_push(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
 void n1_patch(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
               const void *rgba, size_t bytes) {
     NEED(w && w->count && position==w->count && mask && sites==Sites);
+    if (!bytes) {
+        // Only a patch holds omissions. A zero-page full push may need
+        // to clear every page of the previous support.
+        NEED(!group_count(mask,w->wire.prev));
+        encode_canvas(w,0);
+        return;
+    }
     // No disappearing bits in this scatter. A later full push must still
     // clear from the last full support, including pages held across patches.
     submit(w,mask,mask,(Input){.payload=rgba,.bytes=bytes,.support=w->wire.prev});
@@ -454,6 +464,10 @@ void n1_lanes(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
         expected+=4*__builtin_popcount(lanes[j]);
     }
     NEED(bytes==expected && (!bytes || rgba));
+    if (!groups) {
+        encode_canvas(w,0);
+        return;
+    }
 
     AVFrame *f=writable_canvas(w);
     const uint8_t *src=rgba;
