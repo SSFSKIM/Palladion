@@ -199,3 +199,33 @@ words checked against stock. Gate plus rolling buffers 12,304,996 B
 vs 11,420,168 B expanded bridge **plus** 10,083,200 B rolling.
 Both still owe the Worker, snapshot, receiver and internal scratch.
 Miter and unsupported cases stay on the ordinary path.
+
+## Stroke control transfer: do not universalize the illustration win
+
+[Illustration](2026-12-20-stroke-slots.counts). Reuse an item slot
+only after the last strip while keeping the original paint order.
+At 519543a9f deferring allocation also skipped appending the paint:
+both the real flight and hidden-contact test rejected an empty
+palette. At a0bb37b55 all three tests passed with palette identity
+independent of the rolling item slots. On 200 that cut the 12,304,996
+named bytes to 7,988,028, charging 774,588 B of slot accesses.
+At b308f2cd7 bounds on whole closed round strokes also exclude
+830 to the sides on 200, leaving 4,290 expansions, and 1,016 on
+274, leaving 4,104. No change to checked stock commands or pixels.
+
+[Held-out camera zoom](2026-12-20-linearity.counts), 9e6b86f5c.
+Build the original perf/c11/library/linearity/scene.py uncached.
+Set PLD_MOTION_LINEARITY and PLD_LINEARITY_HASH from the newly
+verified 2,394-frame 30 Hz build. Run Authored.Linearity on frozen
+535,575,605,978,1010 in the same private CPU target. Worker and
+fresh snapshot bytes matched at all five, eight steps each.
+All 608 strokes required expansion: **none** was eligible for
+the round-only shortcut. On 575 the gated path even adds 960 B
+(2,814,514 vs 1,794,232 rolling + 1,019,322 expanded).
+
+Adjacent wide reuse still reduced 7,589,790 spatial-only sites
+to 2,753,409 vs 82,944,000 dense. Named receiver+index inputs
+including the temporal proof were 72,953,292 B vs 248,212,092
+for indexed spatial alone. These numbers exclude geometry and
+bridge costs. Keep temporal sharing independent of the stroke
+gate; this is not a justification to admit unrelated joins.
