@@ -96,6 +96,9 @@ if __name__ == "__main__":
     need(start in SHOTS[name][3], "not a frozen frame pair")
     need(sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1 and
          os.getpriority(os.PRIO_PROCESS, 0) >= 18, "one pinned CPU and nice 18 required")
+    limit = resource.getrlimit(resource.RLIMIT_AS)[0]
+    need(0 < limit <= 1 << 30, "require a soft address-space limit of at most 1 GiB")
+    print("holdLimit AS_B", limit, flush=True)
     tmp = Path(os.environ["TMPDIR"])
     need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR required")
     need(all(f.is_file() for f in (DRIVER, IR, DAEMON)), "missing binaries")

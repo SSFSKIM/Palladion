@@ -152,6 +152,7 @@ struct Trial {
     t::Overlay layer;
     std::array<opening::Opening,2> openings;
     std::vector<pqhold::Fold> folds;
+    std::vector<uint8_t> varied;
     bool bound=false;
     ir::Hash view{},tier{};
     Background background{};
@@ -190,6 +191,8 @@ struct Trial {
                 raw[c]=std::bit_cast<uint16_t>(_Float16(layer.rgba[4*i+c]));
                 raw[4+c]=std::bit_cast<uint16_t>(_Float16(layer.alpha_at[4*i+c]));
             }
+            auto& flag=varied[P*f+i];
+            if(!flag&&folds[i].changesLight(raw,bg))flag=1;
             folds[i].repeat(j,n,raw,bg,bill);
         }
     }
@@ -250,7 +253,9 @@ struct Trial {
 
     Pair pair(Arm arm){
         Pair result(arm.n==1?0:2*P);
+        varied.assign(result.size(),0);
         pqhold::LightBill bill;
+        stock=t::StripBuffer{}; // capacity high-water mark for this arm only
         Work work;
         for(int f=0;f<2;++f)render(f,arm,work,bill,result);
         work.report(arm);
@@ -265,10 +270,23 @@ struct Trial {
         (void)pair(selection);
         folds.resize(P);
         const auto ref=pair(reference);
+        const auto refVaried=varied;
         const auto bg=pqhold::Backdrop(background,reference.n).codes();
         for(auto arm:candidates){
             const auto test=pair(arm);
             need(pqhold::Backdrop(background,arm.n).codes()==bg,"background changes with sampling");
+            for(int f=0;f<2;++f){
+                size_t both=0,miss=0,extra=0;
+                for(size_t i=P*f;i<P*(f+1);++i){
+                    both+=refVaried[i]&&varied[i];
+                    miss+=refVaried[i]&&!varied[i];
+                    extra+=!refVaried[i]&&varied[i];
+                }
+                std::cout<<"holdWithin "<<arm.name<<" frame="<<first+f<<" refVaries="<<both+miss
+                         <<" testVaries="<<both+extra<<" both="<<both<<" missed="<<miss
+                         <<" extra="<<extra<<" flatBoth="<<P-both-miss-extra
+                         <<" audit_B="<<bytes(refVaried)+bytes(varied)<<'\n';
+            }
             pqhold::Score score;
             for(int y=0;y<H;++y)for(int x=0;x<W;++x){
                 const size_t i=y*W+x;

@@ -82,6 +82,17 @@ class Fold {
     }
 
 public:
+    // Audit before repeat(). Compare one instantaneous display-linear
+    // sample to its predecessor, not point-alpha or an integrated colour.
+    bool changesLight(const light_detail::Stock& raw,const Backdrop& bg)const{
+        if(!used||std::equal(open.begin(),open.begin()+4,raw.begin()))return false;
+        for(unsigned c=0;c<3;++c){
+            const float b=bg.sums[1][c];
+            if(light_detail::cpu::light(raw,c,b,1)!=light_detail::cpu::light(open,c,b,1))
+                return true;
+        }
+        return false;
+    }
     // repeat() consumes a proved identical consecutive interval starting
     // at j. It never closes a run merely because the SDK batch ended.
     void repeat(int j,int nEqual,const light_detail::Stock& raw,const Backdrop& bg,LightBill& bill){
@@ -144,6 +155,22 @@ inline void lightControls(){
                 no_view_fold::detail::emit(sum,values[i],float(lengths[i]),uploaded);
             require(v==light_detail::codes(sum),"drift from eight-step nonblack fold");
         }
+        // A point-only split, or even a new opaque black surface over
+        // black, must not count as variation. A returning flash must.
+        Fold probe;
+        LightBill proof;
+        Backdrop dark({},n);
+        Stock ink{0,0,0,0x3c00},point=ink;
+        point[7]=0x3c00;
+        probe.add(0,{},dark,proof);
+        require(!probe.changesLight(ink,dark),"indistinguishable black");
+        probe.add(1,ink,dark,proof);
+        require(!probe.changesLight(point,dark)&&probe.changesLight(white,dark),"point or flash");
+        probe.add(2,white,dark,proof);
+        require(probe.changesLight(ink,dark),"missed return");
+        probe.repeat(3,n-3,ink,dark,proof);
+        (void)probe.finish(dark,proof);
+        require(!probe.changesLight(white,dark),"prior frame leak");
         // Half opaque white over time, not half-transparent white in
         // space: decode first, so the result is 188 rather than 128.
         Backdrop black({},n);
@@ -167,7 +194,7 @@ inline void lightControls(){
         (void)full.finish(bg,bill);
     }catch(const std::runtime_error&){rejected=true;}
     require(rejected,"incomplete holdout accepted");
-    std::cout<<"holdoutLightControls rates=8,16,64 packedPointSplit=1 repeat=1"
+    std::cout<<"holdoutLightControls rates=8,16,64 packedPointSplit=1 variation=1 repeat=1"
              <<" linearAverage=188 shortRejected=1 fold_B="<<sizeof(Fold)
              <<" backdrop_B="<<sizeof(Backdrop)<<'\n';
 }
