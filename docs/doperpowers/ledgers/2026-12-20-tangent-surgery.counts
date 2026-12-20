@@ -1,0 +1,31 @@
+PAIR_SHA256 bad9838d1fc6d434f5001e4a4d6cefa8652e60c2375b57f20b9d8de9173b47d9
+key_changes [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924] new_distinct 24
+frame=1800 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1800,2040) inline=480 resource=9600 strokes=4080 covered=8351601 fragment_merges=0
+donor.mkv source before submitted 240 pipe_B 1990656000
+donor.mkv packets 240 payload_B 15119154 closed_B 15122394
+DONOR starts + projected edit spans [(1800, 1872, 'keep'), (1872, 1932, 'repair'), (1932, 2040, 'keep')] units 20 conditional_keep 180 conditional_repair 60 REFUSED stale unit (1872, 1884) first mismatch 1878
+frame=1872 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1872,1932) inline=120 resource=2400 strokes=1020 covered=2101396 fragment_merges=0
+repair.mkv source after submitted 60 pipe_B 497664000
+CLOSED before fresh 4f138b484f73980ce32cf02a172bc64157a5e36c44317be5160032242b6f7c8d
+frame=1800 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1800,2040) inline=480 resource=9600 strokes=4080 covered=8361436 fragment_merges=0
+fresh.mkv source after submitted 240 pipe_B 1990656000
+repair.mkv packets 60 payload_B 3802405 closed_B 3803664
+part-000.mkv packets 72 payload_B 4533378 closed_B 4534769
+part-001.mkv packets 60 payload_B 3785709 closed_B 3786968
+part-002.mkv packets 108 payload_B 6800067 closed_B 6801855
+joined.mkv packets 240 payload_B 15135850 closed_B 15139090
+fresh.mkv packets 240 payload_B 15135850 closed_B 15139090
+donor.mkv decoded 240 rgba_sha256 1035aa4482850cba4c93dc7242536c296727f6615cf6c16922fb3bfb2af00c34
+repair.mkv decoded 60 rgba_sha256 551bd254ab6cbe461aed91e88c1c048cb5f5c3e03b2e91e0f2b2ce6c2f954f96
+part-000.mkv decoded 72 rgba_sha256 c34069f6fa6ed500ced05a7c256fa1d8a22b01f12328e20cc971ceedcf8d8c88
+part-001.mkv decoded 60 rgba_sha256 7ea47f397d5dbf8b2f169564dcd1c1672c18ae596b440f2439df13dbbafd358d
+part-002.mkv decoded 108 rgba_sha256 95c26e3e2e9621504411be8eb76eefdef59af5c40aead9c291c25a24170ae837
+joined.mkv decoded 240 rgba_sha256 a81b163319a9658ebfff678cd3abf9439123ce10f0ed70cfd33ee3f9199b773e
+fresh.mkv decoded 240 rgba_sha256 a81b163319a9658ebfff678cd3abf9439123ce10f0ed70cfd33ee3f9199b773e
+REFUSED untreated pixels [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924] packets [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924, 1925, 1926, 1927, 1928, 1929, 1930, 1931] and first dirty unit (1872, 1884)
+REMUX split 240 discard 60 join 240 kept 180 kept_B 11333445 repair_B 3802405
+VERIFY probed 1020 decoded 1020 RGBA_B 8460288000
+PASS two packages; CPU Hybrid64 one step; isolated stretches, clock, ordered FFV1 and pixels

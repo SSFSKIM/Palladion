@@ -172,3 +172,34 @@ every twelve pictures, the minimum repair interval is [1872,1932),
 common cut remains: repair all 240. This proves planning on
 actual CPU keys only. Neither reset schedule was observed here;
 no device keys, encoded output or reusable bytes certified.
+
+## Render and join those packages, not a hypothetical key schedule
+
+[Closed CPU experiment](2026-12-20-tangent-surgery.counts), `c8b25e43a`.
+The donor actually had 20 twelve-picture starts. Rendered only
+[1872,1932) from the edited version for the repair. Split all 240
+old packets, discarded 60, joined 11,333,445 B of old payload with
+3,802,405 B from the new run, then sealed the output **before**
+rendering the fresh control. The revision submitted 497,664,000
+raw RGBA bytes instead of 1,990,656,000. That omits neither the
+need for a donor nor the cost of remuxing the entire file.
+
+All 47 changed keys [1878,1925) changed pictures. **54** compressed
+packets changed, through 1931: copying by pixel equality alone
+would have retained seven packets from the wrong coding history.
+The join matched all 240 fresh ordered packet hashes, timestamps
+and decoded pictures. Probed and decoded 1,020 pictures including
+each isolated stretch, repair and stale controls. Not evidence of
+byte-identical containers or arbitrary twelve-frame cut safety.
+
+Reproduce with the private Linux release build, one pinned CPU
+and fresh private TMPDIR, as in [tangent_surgery.py](../../../cpp/media/tests/delivery/tangent_surgery.py).
+Build `pq-tangent-frames` and `palladiond` first. Use the locked
+CMake dependencies: reconstructing the compiler command by hand
+missed the FlatBuffers headers. The stock CPU overlay feeds a
+test-only one-step fold and a single-thread FFV1 CLI. This does not
+add a donor to FrameSink, certify a device key, fix a production GOP,
+exercise HEVC or audio, or measure elapsed savings. The exact cut
+times (2400 and 4400 ms after the window starts) make this a weak
+test of shifted endpoints. A revised duration needs timestamps from
+global output order, not the sum of separately rounded durations.
