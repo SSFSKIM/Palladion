@@ -62,8 +62,9 @@ class Painter {
         const unsigned lo=(word>>4)&63, hi=(word>>10)&63;
         support|=(UINT64_MAX<<lo)&(UINT64_MAX>>(63-hi));
       }
-      // Negative control: redraw the current spans only.
-      uint64_t columns=init ? UINT64_MAX : support;
+      // A column leaving support still owes four backdrop writes.
+      // Inside support even zero-alpha lanes replace the previous pixel.
+      uint64_t columns=init ? UINT64_MAX : support | prior[tile];
       prior[tile]=support;
       const int x=int(tile%fb.tiles_x)*64, y=int(tile/fb.tiles_x)*4;
       while (columns) {
