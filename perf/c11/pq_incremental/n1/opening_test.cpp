@@ -23,6 +23,30 @@ Record pack(const Overlay& o, size_t p) {
   return r;
 }
 
+// Each byte describes one 8x4 page; bit k-1 means step k might change it.
+struct Overlap {
+  size_t q=0, i=0, r=0;
+  bool operator==(const Overlap&) const = default;
+};
+
+constexpr Overlap overlap(std::span<const uint8_t> roles) {
+  Overlap result;
+  for (auto bits:roles) {
+    result.q+=std::popcount(bits);
+    const auto late=bits&0x78u;
+    if ((bits&7u) && late) {
+      ++result.i;
+      result.r+=late!=0x78u;
+    }
+  }
+  return result;
+}
+// All seven, k1+k7, k2 alone, all four late, none: only the second
+// overlaps both batches while missing a late step. Counts are pages,
+// not individual missing steps.
+constexpr std::array<uint8_t,5> example{127,65,2,120,0};
+static_assert(overlap(example)==Overlap{14,2,1});
+
 TEST_F(MathPackage, PinnedOpening) {
   ASSERT_EQ(opened->package_hash().hex(),"170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac");
   ThreadPool pool(1);
@@ -34,10 +58,13 @@ TEST_F(MathPackage, PinnedOpening) {
   size_t warm=0, reraster=0, changed=0, support=0;
   // Frame zero changes program after opening. No partial opening may be
   // seeded from a later step. Seek through a shorter bypass then return.
+  size_t visit=0;
   for (unsigned frame : {0u,1u,2u,14u,60u,599u,1u}) {
     ASSERT_NO_FATAL_FAILURE(describe(frame));
     OverlayLists fresh;
     ASSERT_NO_FATAL_FAILURE(oracle(frame,fresh));
+    std::vector<uint8_t> roles(8100*8);
+    size_t q=0, d=0, oracle_d=0, later=0;
     for (unsigned k=0;k<steps;++k) {
       SCOPED_TRACE(frame);
       SCOPED_TRACE(k);
@@ -67,6 +94,17 @@ TEST_F(MathPackage, PinnedOpening) {
       if (!w.seed) {
         ASSERT_TRUE(std::ranges::equal(exact,probe.changed()));
         ASSERT_LE(w.changed,w.candidates);
+        if (k) {
+          ++later;
+          q+=w.candidates;
+          d+=w.changed;
+          for (auto page:probe.candidate_pages()) roles.at(page)|=uint8_t(1u<<(k-1));
+          for (U t=0;t<exact.size();++t) {
+            oracle_d+=std::popcount(exact[t]);
+            for (U m=exact[t];m;m&=m-1)
+              ASSERT_NE(roles[8*t+std::countr_zero(m)]&(1u<<(k-1)),0u);
+          }
+        }
         ++warm;
         support+=w.pages;
         reraster+=w.candidates;
@@ -76,6 +114,17 @@ TEST_F(MathPackage, PinnedOpening) {
                <<" support="<<w.pages<<" ranks="<<w.ranks<<" postings="<<w.postings
                <<" raster="<<w.candidates<<" different="<<w.changed<<" us="<<us<<'\n';
     }
+    std::cout<<"batches visit="<<visit++<<" frame="<<frame<<" later="<<later;
+    if (later!=7) {
+      std::cout<<" unavailable\n";
+      continue;
+    }
+    const auto cost=overlap(roles);
+    ASSERT_EQ(cost.q,q);
+    ASSERT_EQ(oracle_d,d);
+    std::cout<<" Q="<<q<<" D="<<d<<" I="<<cost.i<<" R="<<cost.r
+             <<" materialized_B="<<sizeof(Page)*std::min(2*q,q+2*d)
+             <<" fused_bound_B="<<sizeof(Page)*(4*cost.i+cost.r)<<'\n';
   }
   ASSERT_EQ(warm,39u);
   ASSERT_GT(changed,0u);

@@ -33,6 +33,9 @@ class Probe {
   uint32_t pick(unsigned x,unsigned y) const; // opening only
   // k>0 vs current opening; hot k=0 vs previous retained opening.
   std::span<const uint8_t> changed() const { return different; }
+  // Successful non-seeds only. Original header * 8 + horizontal group;
+  // consume before the next call (the same page list drives resolve).
+  std::span<const uint32_t> candidate_pages() const { return selected; }
 
  private:
   struct Anchor;
@@ -43,6 +46,7 @@ class Probe {
   std::optional<retained::View> ordinary;
   bool paired=false;
   Work work;
+  std::vector<uint32_t> selected;
   std::vector<uint8_t> different;
   std::vector<uint32_t> delta_base;
   std::vector<Page> delta;

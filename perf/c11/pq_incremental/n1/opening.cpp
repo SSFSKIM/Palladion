@@ -119,6 +119,7 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
   ordinary.reset();
   work={};
   std::fill(different.begin(),different.end(),0);
+  std::vector<U>().swap(selected);
   std::vector<Page>().swap(delta);
   if (!k) paired=false;
   const auto v=producer.build(f,k);
@@ -154,7 +155,7 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
       mask[post>>8]|=uint8_t(post);
     }
   }
-  const auto selected=select_pages(mask);
+  selected=select_pages(mask);
   work.candidates=selected.size();
   if (!selected.empty()) {
     Overlay image;
