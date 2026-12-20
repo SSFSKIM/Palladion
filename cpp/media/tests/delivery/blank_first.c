@@ -1,5 +1,8 @@
 // Private Linux single-TU differential. Run in a new empty scratch directory.
 // Inputs: a213d1239 history lines only, grid.rgba, fresh.rgba, optional CLI MKV.
+// Or: --pages grid.pages fresh.rgba [stock.mkv]. Fixed archived W-math trial.
+// Each frame: 8100 bytes (one per row-major 64x4 site), then 8x4 tight
+// RGBA8 pages in site, low-bit-first order. No header, padding or trailer.
 // The dense fresh reference and CLI file are opened ONLY after candidate close.
 #define _POSIX_C_SOURCE 200809L
 #include <limits.h>
@@ -11,12 +14,13 @@
 #define PASS(x) do { int err_=(x); if (err_) { fprintf(stderr,"rc=%d ",err_); NEED(!err_); } } while(0)
 
 enum { Frames=15, Grid=450, Cols=30, Tile=64*72*4, Picture=Grid*Tile, Gop=6 };
+enum { Sites=270*Cols, Page=8*4*4, Wire=3898908 };
 static const uint8_t rgba[4]={3,99,137,255};
 static const uint8_t bgra[4]={137,99,3,255};
 
 typedef struct {
     uint8_t hot[Frames][Grid];
-    int fd, occupied;
+    int fd, occupied, pages;
     int64_t reads, bytes;
 } Source;
 
@@ -26,6 +30,7 @@ typedef struct {
 } Checked;
 
 static Source open_grid(const char *history, const char *raw);
+static Source open_pages(const char *path);
 static void sparse(Source *src);
 static void canvas(Source *src);
 static void oracle(const char *raw, uint8_t *truth);
@@ -48,14 +53,19 @@ static void match(const Checked *a, const Checked *b) {
 
 int main(int argc, char **argv) {
     NEED(argc==4 || argc==5);
-    Source src=open_grid(argv[1],argv[2]);
-    NEED(src.occupied>0 && src.occupied<Grid*Frames);
+    Source src=!strcmp(argv[1],"--pages") ? open_pages(argv[2]) : open_grid(argv[1],argv[2]);
     sparse(&src);
-    NEED(src.bytes==(int64_t)src.occupied*Tile);
+    NEED(src.occupied>0 && src.occupied<Grid*Frames);
+    NEED(src.bytes==(src.pages ? Wire : src.occupied*Tile));
     printf("sparse hot=%d bytes=%lld reads=%lld\n",src.occupied,(long long)src.bytes,(long long)src.reads);
+    int occupied=src.occupied;
     src.reads=src.bytes=0;
+    if (src.pages) {
+        src.occupied=0;
+        memset(src.hot,0,sizeof(src.hot)); // no lookahead from the bank on the canvas arm
+    }
     canvas(&src);
-    NEED(src.bytes==(int64_t)src.occupied*Tile);
+    NEED(src.occupied==occupied && src.bytes==(src.pages ? Wire : src.occupied*Tile));
     printf("canvas hot=%d bytes=%lld reads=%lld\n",src.occupied,(long long)src.bytes,(long long)src.reads);
     NEED(close(src.fd)==0);
 
@@ -86,6 +96,7 @@ int main(int argc, char **argv) {
     NEED(pq_rate_check("blank.mkv",1,Frames,60,1,truth,sizeof(truth),
                        discarded,sizeof(discarded),&refused)!=0 && !refused.read_bytes);
     puts("PASS private 450/G6 canvas and first-export template vs fresh, all-blank refusal");
+    if (src.pages) puts("PASS pages 29511 x 8x4 RGBA + 121500 directory bytes per arm");
     NEED(!fflush(stdout));
     if (argc==5) cli_observe(argv[4],truth,&ref);
     else puts("CLI NOT SUPPLIED");
@@ -146,6 +157,76 @@ static void swizzle(uint8_t *q, const uint8_t *p, int bytes) {
     for (int x=0;x<bytes;x+=4) {
         q[x]=p[x+2]; q[x+1]=p[x+1]; q[x+2]=p[x]; q[x+3]=p[x+3];
     }
+}
+
+// 3d7c72355 compact-grid.counts: (1920*1080 - blank)/32 in source order.
+// Check the archived population, but discover all addresses from this wire.
+static const int pages_per_frame[Frames]={
+    1971,1932,1898,1933,1885,1874,1812,1809,1855,1914,2003,2069,2143,2169,2244
+};
+
+static Source open_pages(const char *path) {
+    Source s={.fd=open(path,O_RDONLY),.pages=1};
+    struct stat st;
+    NEED(s.fd>=0 && !fstat(s.fd,&st) && S_ISREG(st.st_mode) && st.st_size==Wire);
+    return s;
+}
+
+static uint8_t *read_pages(Source *s, int i) {
+    int size=Sites+Page*pages_per_frame[i];
+    NEED(s->bytes+size<=Wire);
+    uint8_t *p=av_malloc(size);
+    NEED(p);
+    pull_exact(s->fd,p,size,s->bytes,s);
+    int n=0;
+    for (int t=0;t<Sites;t++) if (p[t]) {
+        n+=__builtin_popcount((unsigned)p[t]);
+        int id=t/(Cols*18)*Cols+t%Cols;
+        if (!s->hot[i][id]) { s->hot[i][id]=1; ++s->occupied; }
+    }
+    NEED(n==pages_per_frame[i]);
+    return p;
+}
+
+// One sequential payload walk. The bank needs every byte of every live
+// history, even before its first appearance. The canvas already contains
+// the background outside the previous map. Never use a raw grid fallback.
+static int scatter(const uint8_t *p, int i, uint8_t **slots, AVFrame *frame, uint8_t *prev) {
+    const uint8_t *src=p+Sites;
+    int fills=0;
+    for (int t=0;t<Sites;t++) {
+        int row=t/Cols, col=t%Cols;
+        unsigned mask=p[t], work=255;
+        uint8_t *dst;
+        int stride;
+        if (frame) {
+            work=mask|prev[t];
+            prev[t]=(uint8_t)mask;
+            if (!work) continue;
+            stride=frame->linesize[0];
+            dst=frame->data[0]+4*row*stride+256*col;
+        } else {
+            uint8_t *base=slots[row/18*Cols+col];
+            if (!base) { NEED(!mask); continue; }
+            stride=256;
+            dst=base+(row%18)*1024;
+        }
+        for (unsigned bit=1;bit<256;bit<<=1,dst+=32) {
+            if (!(work&bit)) continue;
+            if (mask&bit) {
+                for (int y=0;y<4;y++) {
+                    if (frame) swizzle(dst+y*stride,src,32);
+                    else memcpy(dst+y*stride,src,32);
+                    src+=32;
+                }
+            } else {
+                for (int y=0;y<4;y++) solid(dst+y*stride,32,frame ? bgra : rgba);
+                ++fills;
+            }
+        }
+    }
+    NEED(src==p+Sites+pages_per_frame[i]*Page);
+    return fills;
 }
 
 typedef struct {
@@ -266,12 +347,17 @@ static void canvas(Source *s) {
     clear_frame(e.f);
     int clear=0, cow=0;
     uint8_t tile[Tile];
+    uint8_t prev[Sites]={0};
     for (int i=0;i<Frames;i++) {
         if (!av_frame_is_writable(e.f)) {
             ++cow;
             PASS(av_frame_make_writable(e.f)); // keep prior contents, charge the copy
         }
-        for (int id=0;id<Grid;id++) {
+        if (s->pages) {
+            uint8_t *pages=read_pages(s,i);
+            clear+=scatter(pages,i,NULL,e.f,prev);
+            av_free(pages);
+        } else for (int id=0;id<Grid;id++) {
             if (s->hot[i][id]) tile_read(s,i,id,tile);
             else if (i && s->hot[i-1][id]) { solid(tile,Tile,rgba); ++clear; }
             else continue;
@@ -283,8 +369,10 @@ static void canvas(Source *s) {
     }
     end_encoder(&e);
     end_movie(m);
-    printf("canvas restored=%d cow=%d frame_writes=%d codec_in=%d\n",
-           clear,cow,(1+cow)*Picture+(s->occupied+clear)*Tile,Frames*Picture);
+    int payload=s->pages ? Wire-Frames*Sites : s->occupied*Tile;
+    int restored=clear*(s->pages ? Page : Tile);
+    printf("canvas restored=%d unit=%d cow=%d frame_writes=%d codec_in=%d\n",
+           clear,s->pages ? Page : Tile,cow,(1+cow)*Picture+payload+restored,Frames*Picture);
 }
 
 // The old-study digest authenticates prefix BYTES, not the variable
@@ -368,10 +456,16 @@ static void sparse(Source *s) {
     make_templates(bank,&cal,templates);
     uint32_t ids[Grid], order[Grid*18];
     for (int k=0;k<Grid*18;k++) order[k]=k;
-    int live=0, calls=0, peak=0;
+    int live=0, calls=0, peak=0, buffered=0, fills=0;
     int64_t copied=0, replaced=0;
     for (int first=0;first<Frames;first+=Gop) {
         int stop=first+Gop<Frames ? first+Gop : Frames;
+        uint8_t *pages[Gop]={0};
+        if (s->pages) {
+            int64_t at=s->bytes;
+            for (int i=first;i<stop;i++) pages[i-first]=read_pages(s,i);
+            if (s->bytes-at>buffered) buffered=(int)(s->bytes-at);
+        }
         int active=0;
         for (int id=0;id<Grid;id++)
             for (int i=first;i<stop;i++)
@@ -379,10 +473,18 @@ static void sparse(Source *s) {
         int size=active*Tile;
         uint8_t *strip=size ? av_malloc(size) : NULL;
         NEED(!size || strip);
+        uint8_t *slots[Grid]={0};
+        if (s->pages)
+            for (int k=0;k<active;k++) slots[ids[k]]=strip+k*Tile;
         if (size>peak) peak=size;
         int prior=calls;
         for (int i=first;i<stop;i++) {
-            for (int k=0;k<active;k++) {
+            if (s->pages) {
+                int count=scatter(pages[i-first],i,slots,NULL,NULL);
+                NEED((count+pages_per_frame[i])*Page==size);
+                fills+=count;
+                av_free(pages[i-first]);
+            } else for (int k=0;k<active;k++) {
                 uint8_t *dst=strip+k*Tile;
                 if (s->hot[i][ids[k]]) tile_read(s,i,ids[k],dst);
                 else solid(dst,Tile,rgba); // blank before a blink, or after ink disappears
@@ -406,6 +508,7 @@ static void sparse(Source *s) {
     PASS(pq_bank_finish(bank));
     pq_bank_drop(bank);
     NEED(live>=s->occupied && live<Grid*Frames);
+    if (s->pages) printf("pages cut_buffer_peak=%d local_background=%d\n",buffered,fills*Page);
     end_movie(m);
     // Separate all-blank output exercises every cached fragment, including
     // all bytes the legitimate joins replaced. Not part of the candidate.
