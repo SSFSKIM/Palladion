@@ -135,6 +135,7 @@ struct Pose {
     w.coverage_words+=b.data.size();
     std::ranges::fill(b.tiles,0);
     head.fill(0);
+    w.head_clears+=cols;
     for (const auto& entry:row.entries) {
       ++w.entries;
       auto* h=b.tiles.data()+4*entry.wt;
@@ -261,12 +262,25 @@ bool equivalent(const Pose& a,const Pose& b,U x,BandCost& w,bool early=false) {
 
 struct Window {
   std::array<std::unique_ptr<Pose>,steps> poses;
-  std::array<Roles,cols> roles;
+  using Leaders=std::array<Roles,cols>;
+  using Masks=std::array<std::array<uint16_t,wides>,steps>;
+  std::unique_ptr<Leaders> roles;
+  std::unique_ptr<Masks> masks;
   Scratch scratch;
   RowOut out;
   Band band{};
+  void schedule(BandProof proof) {
+    if (proof==BandProof::Wide) {
+      masks=std::make_unique_for_overwrite<Masks>();
+      for (U k=0;k<steps;++k) band.needed[k]=(*masks)[k];
+    } else {
+      roles=std::make_unique_for_overwrite<Leaders>();
+      band.first=*roles;
+    }
+  }
   void price(BandCost& w) const {
     size_t geometry=0, row=0, fixed=sizeof(*this);
+    fixed+=masks ? sizeof(Masks) : sizeof(Leaders);
     for (const auto& p:poses) {
       fixed+=p->descriptor_bytes();
       row+=p->row_bytes();
@@ -281,11 +295,31 @@ struct Window {
     w.peak_bytes=std::max(w.peak_bytes,fixed+geometry+row);
   }
   void classify(BandCost& w,BandProof proof) {
+    if (masks) {
+      w.mask_bytes+=sizeof(Masks);
+      for (U t=0;t<wides;++t) {
+        U changed=0;
+        (*masks)[0][t]=0xffff;
+        w.representatives+=16;
+        for (U k=1;k<steps;++k) {
+          U replay=0;
+          for (U i=0;i<16;++i)
+            if (!equivalent(*poses[k],*poses[k-1],16*t+i,w,true)) replay|=1u<<i;
+          (*masks)[k][t]=uint16_t(replay);
+          changed|=replay;
+          w.rejected+=std::popcount(replay);
+          w.representatives+=std::popcount(replay);
+        }
+        w.classes+=16-std::popcount(changed);
+      }
+      return;
+    }
+    w.role_bytes+=sizeof(Leaders);
     // Terminal uses no second command walk. Read each head once,
     // combining its rank with the actual post-contact complexity.
     std::array<U,steps> tokens;
     for (U x=0;x<cols;++x) {
-      auto& rep=roles[x];
+      auto& rep=(*roles)[x];
       U groups=0;
       for (U k=0;k<steps;++k) {
         uint8_t leader=uint8_t(k);
@@ -358,7 +392,7 @@ BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const
     }
     window.band.streams[k]={&p->b,p->ordinal};
   }
-  window.band.first=window.roles;
+  window.schedule(proof);
   for (U y=0;y<rows;++y) {
     window.band.y=y;
     for (auto& p:window.poses) {
@@ -386,13 +420,13 @@ std::ostream& operator<<(std::ostream& out,const BandCost& w) {
     <<" one="<<w.classes<<" repeats="<<w.repeats<<" probes="<<w.probes
     <<" empty="<<w.empty<<" solid="<<w.solid<<" whole="<<w.equal
     <<" suffix="<<w.suffix<<" rejected="<<w.rejected
-    <<" heads_B="<<4*(size_t(cols)*rows*steps+w.head_reads+w.head_writes)
+    <<" heads_B="<<4*(w.head_clears+w.head_reads+w.head_writes)
     <<" cmd_read_B="<<4*w.command_reads<<" class_read_B="<<4*w.class_reads
     <<" token_local_B="<<4*(w.token_reads+w.token_writes)
     <<" prev_header_B="<<4*w.previous_headers<<" role_read_B="<<w.role_reads
     <<" cov_requested_B="<<w.requested_coverage<<" proof_B="<<w.proof_bytes()
     <<" paint_check_B="<<w.paint_bytes<<" offsets_B="<<4*w.data_offsets
-    <<" cov_compare_B="<<w.coverage_bytes<<" role_B="<<size_t(cols)*rows*steps
+    <<" cov_compare_B="<<w.coverage_bytes<<" role_B="<<w.role_bytes<<" mask_B="<<w.mask_bytes
     <<" geometry_peak_B="<<w.geometry_peak<<" geometry_all_B="<<w.geometry_total
     <<" row_peak_B="<<w.row_peak<<" producer_peak_B="<<w.peak_bytes;
 }

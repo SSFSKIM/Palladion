@@ -6,11 +6,14 @@
 
 namespace palladion::pq::motion {
 using Roles=std::array<uint8_t,steps>;
-enum class BandProof { Exact, Terminal, Adjacent, ExactWords };
+enum class BandProof { Exact, Terminal, Adjacent, ExactWords, Wide };
 struct Band {
   uint32_t y; // FIRST pixel row is 4*y
   std::array<Stream,steps> streams;
   std::span<const Roles> first; // [4x4 column][step] -> earliest proved representative
+  // Wide replaces first: [step][64-pixel column], one bit per cell.
+  // Set means replay, clear means carry the immediate predecessor.
+  std::array<std::span<const uint16_t>,steps> needed;
 };
 
 struct BandCost {
@@ -23,14 +26,15 @@ struct BandCost {
   size_t head_reads=0, data_offsets=0, class_reads=0, rejected=0, repeats=0;
   size_t token_reads=0, token_writes=0;
   size_t requested_coverage=0, previous_headers=0, role_reads=0;
+  size_t head_clears=0, role_bytes=0, mask_bytes=0;
   size_t peak_bytes=0, geometry_peak=0, geometry_total=0, row_peak=0;
   // Discovery inputs + named array traffic. Excludes the common row
   // producer, caller's own map read and register temporaries.
   size_t proof_bytes() const {
     if (!accepted) return 0;
-    const size_t n=size_t(cols)*rows*steps;
-    return 4*(n+head_reads+head_writes+command_reads+class_reads+data_offsets+
-              previous_headers+token_reads+token_writes)+paint_bytes+coverage_bytes+n+role_reads;
+    return 4*(head_clears+head_reads+head_writes+command_reads+class_reads+data_offsets+
+              previous_headers+token_reads+token_writes)+paint_bytes+coverage_bytes+
+              role_bytes+role_reads+mask_bytes;
   }
 };
 std::ostream& operator<<(std::ostream&,const BandCost&);
