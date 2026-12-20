@@ -204,6 +204,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             case Hook::DropFeedback:
             case Hook::ThrowSubmissionAfterCommit: return false;  // Metal's
             case Hook::FailTextureView: return false;             // Vulkan's
+            case Hook::PoolAllocatorBeforeItsCommandBuffers: return false;  // Metal's
         }
         return false;
     }

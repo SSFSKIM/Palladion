@@ -72,6 +72,7 @@
 #include <cerrno>
 #include <chrono>
 #include <thread>
+#include <unordered_map>
 #include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
@@ -570,10 +571,91 @@ public:
         id<MTL4CommandAllocator> allocator, uploadAllocator;
         std::vector<uint32_t> timestamps;  // MtlEnc::timestamps
         bool ranNothing = false;           // a submission that runs nothing (refusedUpload): its timestamps unwritten
+        // Under validation (freshCommandBuffers), its committed command buffers, released when it is collected, before
+        // its allocators go back (poolAllocator); empty otherwise.
+        std::vector<id<MTL4CommandBuffer>> commandBuffers;
+        bool allocatorFirst = false;  // testing (test::poolAllocatorBeforeItsCommandBuffers): checked as the old order
     };
     std::deque<Pending> pending;
     std::vector<id<MTL4CommandAllocator>> freeAllocators;
     std::vector<id<MTL4CommandBuffer>> freeCommandBuffers;
+    // Under any validation (the debug layer or shader validation, which wrap command buffers in objects of their own),
+    // every command buffer is fresh and none is pooled: the layer keeps state on a command buffer until it goes, so a
+    // pooled one would stay alive past its allocator's reset (the allocator's rule, poolAllocator), and cpp/gpu found
+    // reuse itself faulting in the layer (its device_mtl.mm, at keepNothing). Without validation they are pooled.
+    bool freshCommandBuffers = false;
+    // The command allocator's rule (poolAllocator). Under freshCommandBuffers: each allocator's command buffers begun
+    // since it was last taken, weakly (so whether one still lives, whoever holds it); the allocators collected while
+    // one did, which wait here to be pooled; the rule's counts (test::allocatorRule); and the testing hold
+    // (test::holdCommandBuffers), which keeps each command buffer a collected submission lets go, as Metal may.
+    // `settling` is declared before `held` so the destruction releases the held command buffers first.
+    std::unordered_map<const void*, std::vector<__weak id<MTL4CommandBuffer>>> begunFrom;
+    std::vector<id<MTL4CommandAllocator>> settling;
+    std::vector<id<MTL4CommandBuffer>> held;
+    bool holding = false;
+    bool armAllocatorFirst = false;  // testing: the next submission's (test::poolAllocatorBeforeItsCommandBuffers)
+    uint64_t pooledWithLive = 0, takenWithLive = 0, allocatorWaits = 0;
+    uint32_t liveFrom(__unsafe_unretained id<MTL4CommandAllocator> a) {
+        auto it = begunFrom.find((__bridge const void*)a);
+        if (it == begunFrom.end()) return 0;
+        uint32_t n = 0;
+        for (const auto& c : it->second) n += c != nil;
+        return n;
+    }
+    // An allocator for a new recording, reset: pooled, or new. Under validation the rule is checked at this door too:
+    // an allocator taken while a command buffer begun from it lives is counted (takenWithLive; only the testing hook).
+    id<MTL4CommandAllocator> takeAllocator() {
+        if (!settling.empty()) settleAllocators();
+        if (freeAllocators.empty()) return [device newCommandAllocator];
+        id<MTL4CommandAllocator> a = freeAllocators.back();
+        freeAllocators.pop_back();
+        if (freshCommandBuffers) {
+            if (auto it = begunFrom.find((__bridge const void*)a); it != begunFrom.end()) {
+                takenWithLive += liveFrom(a) != 0;
+                it->second.clear();
+            }
+        }
+        [a reset];
+        return a;
+    }
+    // Begins `c` with `a`, recorded against `a` under validation.
+    void begin(id<MTL4CommandBuffer> c, id<MTL4CommandAllocator> a) {
+        if (freshCommandBuffers) begunFrom[(__bridge const void*)a].push_back(c);
+        [c beginCommandBufferWithAllocator:a];
+    }
+    // A command buffer done with by its recording (committed, or taken and never begun): pooled without validation;
+    // under it kept by the submission (`keep`, released when collected) or let go.
+    void giveCommandBuffer(id<MTL4CommandBuffer> c, std::vector<id<MTL4CommandBuffer>>* keep) {
+        if (!freshCommandBuffers) freeCommandBuffers.push_back(c);
+        else if (keep) keep->push_back(c);
+    }
+    // The allocator's rule. A command allocator goes into the pool, whose next take resets it, only after its
+    // submission's GPU work completed (collect) and, under validation, once no command buffer begun from it lives:
+    // Metal 4 asks that every command buffer with memory from an allocator be complete before its reset
+    // (MTL4CommandAllocator reset), and the validation layer keeps state on a command buffer until it goes, so here
+    // each is gone first. The collected submission releases its own references before it pools (collect); one held
+    // past that (Metal's own, or a native pass's caller's) makes the allocator wait in `settling`, held and looked at
+    // again at each take, for as long as it takes: never pooled, nor released, while one lives. Without validation
+    // nothing is recorded and nothing waits: a command buffer goes back to its own pool once committed and is begun
+    // again only from an allocator taken later, as Metal documents.
+    void poolAllocator(id<MTL4CommandAllocator> a) {
+        if (freshCommandBuffers && liveFrom(a)) {
+            ++allocatorWaits;
+            settling.push_back(a);
+            return;
+        }
+        freeAllocators.push_back(a);  // its record stays until its next take, which checks it again
+    }
+    void settleAllocators() {
+        for (size_t i = 0; i < settling.size();) {
+            if (liveFrom(settling[i])) {
+                ++i;
+                continue;
+            }
+            freeAllocators.push_back(settling[i]);
+            settling.erase(settling.begin() + ptrdiff_t(i));
+        }
+    }
     // The timestamp heaps (the file's header comment), each made when first filled. Entries are taken in recording
     // order from `tsCurrent`; `live` counts those of submissions not yet collected (the open encoder's included).
     struct TsHeap {
@@ -1235,6 +1317,13 @@ bool MtlDev::init(const DeviceOptions& opt) {
     auto envOn = [](const char* v) { const char* x = std::getenv(v); return x && std::strcmp(x, "1") == 0; };
     apiValidation = envOn("MTL_DEBUG_LAYER");
     caps_.validation = apiValidation && envOn("MTL_SHADER_VALIDATION");
+    {
+        // Any validation layer, however it shows: a switch set to anything but 0 (Metal's own reading is looser than
+        // envOn's), or a device wrapped in a debug class. A safety decision, apart from caps_.validation.
+        auto envSet = [](const char* v) { const char* x = std::getenv(v); return x && *x && std::strcmp(x, "0") != 0; };
+        const bool wrapped = std::strstr(NSStringFromClass([device class]).UTF8String, "Debug") != nullptr;
+        freshCommandBuffers = apiValidation || envSet("MTL_DEBUG_LAYER") || envSet("MTL_SHADER_VALIDATION") || wrapped;
+    }
     if (opt.validation && !caps_.validation)
         std::fprintf(stderr, "[rhi][metal] validation requested, but MTL_DEBUG_LAYER=1 and MTL_SHADER_VALIDATION=1 are "
                              "not both set for this process\n");
@@ -1861,15 +1950,9 @@ CommandEncoder* MtlDev::beginCommands(Queue queue) {
     e->copyOnly = queue == Queue::Copy;
     e->rp.enc = e;
     e->cp.enc = e;
-    if (!freeAllocators.empty()) {
-        e->allocator = freeAllocators.back();
-        freeAllocators.pop_back();
-        [e->allocator reset];
-    } else {
-        e->allocator = [device newCommandAllocator];
-    }
+    e->allocator = takeAllocator();
     e->cmd = takeCommandBuffer();
-    [e->cmd beginCommandBufferWithAllocator:e->allocator];
+    begin(e->cmd, e->allocator);
     open = e;
     return e;
 }
@@ -1904,6 +1987,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     id<MTL4CommandBuffer> cmds[2];  // the next commit's: the uploads' and one of the encoder's
     NSUInteger count = 0;
     id<MTL4CommandAllocator> uploadAllocator = nil;
+    std::vector<id<MTL4CommandBuffer>> kept;  // under validation, its committed command buffers (Pending)
     if (!uploads.empty() && nothingRun) {
         uploads.clear();
         for (Buffer* b : uploadReadbacks) {  // they would have ridden this one
@@ -1916,16 +2000,9 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         uploadSync = {};
         staging.submitted(serial);
     } else if (!uploads.empty()) {
-        if (!freeAllocators.empty()) {
-            uploadAllocator = freeAllocators.back();
-            freeAllocators.pop_back();
-            [uploadAllocator reset];
-        } else {
-            uploadAllocator = [device newCommandAllocator];
-        }
-        id<MTL4CommandBuffer> uc = freeCommandBuffers.empty() ? [device newCommandBuffer] : freeCommandBuffers.back();
-        if (!freeCommandBuffers.empty()) freeCommandBuffers.pop_back();
-        [uc beginCommandBufferWithAllocator:uploadAllocator];
+        uploadAllocator = takeAllocator();
+        id<MTL4CommandBuffer> uc = takeCommandBuffer();
+        begin(uc, uploadAllocator);
         id<MTL4ComputeCommandEncoder> be = [uc computeCommandEncoder];
         be.label = @"rhi uploads";
         tally([](SyncCounters& k) { ++k.stagedSubmissions; });
@@ -1994,7 +2071,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         uploadBatch = 0;
         uploadSync = {};
         cmds[count++] = uc;
-        freeCommandBuffers.push_back(uc);
+        giveCommandBuffer(uc, &kept);
         staging.submitted(serial);
     }
     if (residencyDirty) {
@@ -2066,9 +2143,10 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         if (heldPiece.event && heldPiece.serial == ser && heldPiece.piece == index) {
             if (heldPiece.separate) {
                 id<MTL4CommandBuffer> sep = [device newCommandBuffer];
-                [sep beginCommandBufferWithAllocator:e->allocator];
+                begin(sep, e->allocator);
                 [sep endCommandBuffer];
                 [queue commit:&sep count:1];
+                if (freshCommandBuffers) kept.push_back(sep);  // as the submission's others (not pooled without)
             }
             [queue waitForEvent:heldPiece.event value:heldPiece.value];
             heldPiece = {};
@@ -2086,7 +2164,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
             commit();
             [queue signalEvent:tsEvent value:++tsEventValue];
             [queue waitForEvent:tsEvent value:tsEventValue];
-            freeCommandBuffers.push_back(c);
+            giveCommandBuffer(c, &kept);
         }
         cmds[count++] = e->cmd;
         commit();
@@ -2097,11 +2175,12 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     }
     if (!lostSignals.erase(serial)) [queue signalEvent:event value:serial];
     committed.store(serial);
-    pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps), nothingRun});
+    if (!nothingRun) giveCommandBuffer(e->cmd, &kept);  // reusable once committed (pooled without validation)
+    pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps), nothingRun, std::move(kept),
+                       std::exchange(armAllocatorFirst, false)});
     for (MtlTex* t : e->handedOff) t->sync.heldFrom = serial;
     if (e->tableSettle) e->tableSettle->serial = serial;
     for (MtlTex* t : e->takenBack) t->sync.reacquiring = false;
-    if (!nothingRun) freeCommandBuffers.push_back(e->cmd);  // reusable once committed
     refusedUpload.reset();
     open = nullptr;
     delete e;
@@ -2183,8 +2262,17 @@ void MtlDev::collect() {
                 feedback->tracked.erase(unread);
             }
         }
-        freeAllocators.push_back(p.allocator);
-        if (p.uploadAllocator) freeAllocators.push_back(p.uploadAllocator);
+        // Its command buffers first, then its allocators (poolAllocator). The hook's submission has the rule's check
+        // run where the order before the rule pooled them, before its command buffers go, and counted; they are then
+        // pooled by the rule all the same, so no allocator the hook saw live reaches a later take on the shared device.
+        if (p.allocatorFirst) {
+            pooledWithLive += liveFrom(p.allocator) != 0;
+            if (p.uploadAllocator) pooledWithLive += liveFrom(p.uploadAllocator) != 0;
+        }
+        if (holding) held.insert(held.end(), p.commandBuffers.begin(), p.commandBuffers.end());  // testing
+        p.commandBuffers.clear();
+        poolAllocator(p.allocator);
+        if (p.uploadAllocator) poolAllocator(p.uploadAllocator);
         pending.pop_front();
     }
     staging.collect(done, lastSerial, [&](StagingChunk& c) { releaseStaging(c); });
@@ -2419,7 +2507,7 @@ uint32_t MtlEnc::writeTimestamp() {
     }
     const uint32_t entry = dev->takeTimestamp();
     if (entry == ~0u) {
-        dev->freeCommandBuffers.push_back(next);
+        dev->giveCommandBuffer(next, nullptr);  // never begun
         return ~0u;
     }
     timestamps.push_back(entry);
@@ -2438,7 +2526,7 @@ uint32_t MtlEnc::writeTimestamp() {
     ended.push_back(cmd);
     cmd = next;
     cmdId = ++dev->encoderIds;  // a table settled before it is covered after it only once confirmed
-    [cmd beginCommandBufferWithAllocator:allocator];
+    dev->begin(cmd, allocator);
     return timestampCount++;
 }
 
@@ -2627,7 +2715,33 @@ void holdPiece(Device& d, SubmitSerial s, uint32_t piece, id<MTLSharedEvent> eve
 
 size_t commandBuffersHeld(Device& d) {
     auto& m = static_cast<detail::MtlDev&>(d);
-    return m.freeCommandBuffers.size() + (m.open ? 1 + m.open->ended.size() : 0);
+    size_t kept = 0;  // under validation, the submissions' not yet collected
+    for (const auto& p : m.pending) kept += p.commandBuffers.size();
+    return m.freeCommandBuffers.size() + kept + (m.open ? 1 + m.open->ended.size() : 0);
+}
+
+AllocatorRule allocatorRule(Device& d) {
+    detail::Pool pool;
+    auto& m = static_cast<detail::MtlDev&>(d);
+    m.collect();
+    if (!m.settling.empty()) m.settleAllocators();
+    return {m.freshCommandBuffers, m.pooledWithLive, m.takenWithLive, m.allocatorWaits, m.settling.size()};
+}
+
+bool holdCommandBuffers(Device& d, bool on) {
+    detail::Pool pool;
+    auto& m = static_cast<detail::MtlDev&>(d);
+    if (!m.freshCommandBuffers) return false;
+    m.holding = on;
+    if (!on) m.held.clear();
+    return true;
+}
+
+bool poolAllocatorBeforeItsCommandBuffers(Device& d) {
+    auto& m = static_cast<detail::MtlDev&>(d);
+    if (!m.freshCommandBuffers) return false;
+    m.armAllocatorFirst = true;
+    return true;
 }
 
 std::vector<std::pair<double, double>> pieceTimes(Device& d, SubmitSerial s) {

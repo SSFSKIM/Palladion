@@ -534,7 +534,7 @@ def _subtrees(vs: _View, vt: _View, fs: set[int], ft: set[int], rule: str, out: 
             ft.difference_update(b.items)
 
 
-def _atoms(vs: _View, vt: _View, fs: set[int], ft: set[int], many: frozenset[str], rule: str, out: list) -> None:
+def _atoms(vs: _View, vt: _View, fs: set[int], ft: set[int], many: frozenset[str] | None, rule: str, out: list) -> None:
     """Free atoms by key, the k-th with the k-th in reading order; a key in `many` by
     Manim's distribution."""
     groups: dict[tuple, tuple[list[int], list[int]]] = {}
@@ -546,7 +546,7 @@ def _atoms(vs: _View, vt: _View, fs: set[int], ft: set[int], many: frozenset[str
     for key, (a, b) in groups.items():
         if not b:
             continue
-        if key[0] in many:
+        if many is None or key[0] in many:
             got: list[Pair] = []
             _align(list(a), list(b), got, rule, False)
             out.extend(got)
@@ -588,18 +588,19 @@ def _units(s: MatchSide, t: MatchSide, vs: _View, vt: _View, fs: set[int], ft: s
 
 def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str] | None = None,
               transform_mismatches: bool = False, fade_transform_mismatches: bool = False,
-              many: Iterable[str] = (), trees: bool = True) -> Matching:
+              many: Iterable[str] | None = (), trees: bool = True, part_pairs=()) -> Matching:
     """The pairing of `TransformMatchingTex(source, target, ...)`: Manim's by part keys,
     then (`trees`) the syntax trees over what that leaves; see the module docstring.
     `many`: atom keys (a character, or a command such as `\\alpha`) whose atoms align
-    many-to-one or one-to-many in the tree stage."""
+    many-to-one or one-to-many in the tree stage. None aligns all repeated
+    atoms. Explicit pairs of part indices take priority over key matching."""
     if trees:
         for name, side in (("source", source), ("target", target)):
             if not side.structure.syntax:
                 raise ValueError(f"match_tex: the {name} equation has no syntax tree, so it cannot be matched by its "
                                  "tree: only the in-process engine (engine='typst') reports one; an engine='tex' "
                                  "equation matches by Manim's part keys only (trees=False)")
-    many = frozenset(many)
+    many = None if many is None else frozenset(many)
     out: list[Pair] = []
     vs = _View(source) if source.structure.syntax else None
     vt = _View(target) if target.structure.syntax else None
@@ -610,13 +611,18 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
         # given: the producer's, which is Manim's for an equation Manim's own TeX run set.
         return side.structure.in_order(items) if side.structure.syntax else list(items)
 
-    def key_groups(side: MatchSide) -> dict[str, list[list[int]]]:
+    def key_groups(side: MatchSide, pinned: set[int]) -> dict[str, list[list[int]]]:
         groups: dict[str, list[list[int]]] = {}
-        for key, items in side.parts:
-            groups.setdefault(key, []).append(ordered(side, items))
+        for idx, (key, items) in enumerate(side.parts):
+            if idx not in pinned:
+                groups.setdefault(key, []).append(ordered(side, items))
         return groups
 
-    smap, tmap = key_groups(source), key_groups(target)
+    part_pairs = tuple(part_pairs)
+    for i, j in part_pairs:
+        _align(ordered(source, source.parts[i][1]), ordered(target, target.parts[j][1]), out, "pinned", False)
+    smap = key_groups(source, {i for i, _ in part_pairs})
+    tmap = key_groups(target, {j for _, j in part_pairs})
     # key_map first (what Manim draws: its later animation drives these glyphs).
     for k1, k2 in (key_map or {}).items():
         if k1 in smap and k2 in tmap:

@@ -1,18 +1,10 @@
-"""Paint order against pinned Manim 0.20.1, at every frame of the play, through the built
-package (`pld-ir snapshot`): the overlay's draws, bottom first, of the members drawn at more
-than 0.004 alpha (one name for a node's fill and stroke), as Manim's scene list flattens
-them (`extract_mobject_family_members`).
+"""Visible paint order through the built package, bottom first, at every frame.
 
-Each case carries its scene and the order Manim drew at each frame, recorded by running the
-same scene in pinned Manim (30 fps, every shape at the origin). Names are the handles'
-keys. A node of an animation is named as Manim names what it draws: a `TransformFromCopy`
-copy by its target (Manim animates the target itself), a `TransformMatchingShapes` pair by
-its source member, and Manim's repeated member or faded-in copy by its class and "?".
-
-Since C3 AD17's stage C the scene-list model draws every scene it decides, and every case
-here is Manim's order frame by frame; the ten cases that were expected failures for the
-tree's presence (a copy whose target is off screen, a group's members brought to the top, a
-fade of several subjects' new group) pass on it."""
+The initial placement, explicit foreground and introductions determine order;
+selecting several drawings for one effect does not place them again. The
+threshold (alpha > 0.004) excludes effectively transparent marks. A copy's
+stand-in uses the target's name and a matched piece its source's name.
+"""
 
 from __future__ import annotations
 
@@ -69,10 +61,10 @@ def drawn(pld_ir: str, scene, tmp_path, frames: int, names: dict) -> dict:
     return out
 
 
-def check(pld_ir, scene, tmp_path, manim: list, names: dict | None = None) -> None:
-    """`manim`: (first frame, last frame, order) runs covering the play."""
-    got = drawn(pld_ir, scene, tmp_path, manim[-1][1], names or {})
-    want = {f: order for a, b, order in manim for f in range(a, b + 1)}
+def check(pld_ir, scene, tmp_path, expected: list, names: dict | None = None) -> None:
+    """`expected`: (first frame, last frame, order) runs covering the play."""
+    got = drawn(pld_ir, scene, tmp_path, expected[-1][1], names or {})
+    want = {f: order for a, b, order in expected for f in range(a, b + 1)}
     runs: list = []  # the frames that differ, a run of one difference on one line
     for f in (f for f in want if got[f] != want[f]):
         if runs and runs[-1][1] == f - 1 and runs[-1][2:] == [want[f], got[f]]:
@@ -80,7 +72,7 @@ def check(pld_ir, scene, tmp_path, manim: list, names: dict | None = None) -> No
         else:
             runs.append([f, f, want[f], got[f]])
     if runs:
-        pytest.fail("\n".join(f"frames {a}-{b}: Manim {w}, here {g}" for a, b, w, g in runs), pytrace=False)
+        pytest.fail("\n".join(f"frames {a}-{b}: expected {w}, got {g}" for a, b, w, g in runs), pytrace=False)
 
 
 def scene_of(*added) -> TL.Scene:
@@ -148,11 +140,7 @@ def test_matched_pieces_come_on_above_what_a_fade_in_brought_on(pld_ir, tmp_path
                                 (60, 60, ["c", "u", "v"])], TMS_NAMES)
 
 
-# -- a fade of several subjects: Manim's `Group(*mobjects)`, new to the scene, added at the top
-#
-# Manim's play adds the groups of the animations that bring nothing on first, then the
-# introducers': a fade of several beside an introducer that starts with it is drawn below
-# what the introducer brings on (AD17). The SDK matches that today, and these hold it.
+# A fade of several subjects alongside a new arrival.
 
 def fade_beside_a_fade_in(timeline) -> TL.Scene:
     h = keyed(a=Square, b=Triangle, c=Dot)
@@ -183,28 +171,26 @@ def test_a_fade_out_of_several_after_a_fade_in_in_a_succession_paints_below_it(p
     check(pld_ir, s, tmp_path, [(0, 1, ["a", "b"]), (2, 58, ["a", "b", "c"]), (59, 60, ["c"])])
 
 
-def test_a_fade_in_of_several_on_screen_brings_them_to_the_top_in_its_order(pld_ir, tmp_path) -> None:
-    """Manim's FadeIn(g0, x2) adds Group(g0, x2) at the top: x2, reached twice, is drawn at
-    its last place."""
+def test_a_repeated_selection_does_not_reorder_a_fade_in(pld_ir, tmp_path) -> None:
     h = keyed(x0=Square, x1=Triangle, x2=Dot)
     g0 = VGroup(h["x1"], h["x2"], h["x0"])
     s = scene_of(h["x1"], h["x2"], h["x0"], g0)
     s.timeline = Sequential(FadeIn(g0, h["x2"]))
-    check(pld_ir, s, tmp_path, [(0, 1, []), (2, 30, ["x1", "x0", "x2"])])
+    check(pld_ir, s, tmp_path, [(0, 1, []), (2, 30, ["x1", "x2", "x0"])])
 
 
-def test_a_fade_in_of_several_puts_one_on_screen_above_one_it_brings_on(pld_ir, tmp_path) -> None:
+def test_a_fade_in_places_only_the_new_subject(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, b=Triangle, c=Dot)
     s = scene_of(h["a"], h["b"])
     s.timeline = Sequential(FadeIn(h["c"], h["a"]))
-    check(pld_ir, s, tmp_path, [(0, 1, ["b"]), (2, 30, ["b", "c", "a"])])
+    check(pld_ir, s, tmp_path, [(0, 1, ["b"]), (2, 30, ["a", "b", "c"])])
 
 
-def test_a_fade_out_of_several_brings_them_to_the_top_in_its_order(pld_ir, tmp_path) -> None:
+def test_a_fade_out_keeps_the_original_order(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, b=Triangle, c=Dot)
     s = scene_of(h["a"], h["b"], h["c"])
     s.timeline = Sequential(FadeOut(h["b"], h["a"]))
-    check(pld_ir, s, tmp_path, [(0, 28, ["c", "b", "a"]), (29, 30, ["c"])])
+    check(pld_ir, s, tmp_path, [(0, 28, ["a", "b", "c"]), (29, 30, ["c"])])
 
 
 def test_a_fade_in_of_several_leaves_the_foreground_in_its_order(pld_ir, tmp_path) -> None:
@@ -217,14 +203,12 @@ def test_a_fade_in_of_several_leaves_the_foreground_in_its_order(pld_ir, tmp_pat
     check(pld_ir, s, tmp_path, [(0, 1, []), (2, 30, ["x1", "x2", "x0"])])
 
 
-def test_a_fade_out_of_several_brings_a_collections_members_outside_the_foreground(pld_ir, tmp_path) -> None:
-    """Frames of the play only: after it Manim still draws `b`, a foreground mobject that
-    `Scene.remove` of the group leaves in the foreground list."""
+def test_a_selection_preserves_foreground_and_background(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, b=Triangle, c=Dot, d=Star)
     s = scene_of(h["a"], h["b"], h["c"], h["d"])
     s.add_foreground_mobjects(h["b"])
     s.timeline = Sequential(FadeOut(VGroup(h["a"], h["b"]), h["c"]))
-    check(pld_ir, s, tmp_path, [(0, 28, ["d", "a", "c", "b"]), (29, 29, ["d"])])
+    check(pld_ir, s, tmp_path, [(0, 28, ["a", "c", "d", "b"]), (29, 30, ["d"])])
 
 
 # -- a copy whose target is off screen (presence's slot cycle) -----------------------------
@@ -271,18 +255,17 @@ def test_a_fade_in_of_a_copys_source_comes_on_above_the_copys_result(pld_ir, tmp
           {"j.morph": "c", "k.morph": "b"})
 
 
-# -- an AnimationGroup's group, added at the top by Manim's play ---------------------------
+# -- group effects keep the original placements ---------------------------
 
-def test_a_fade_out_beside_a_copy_in_a_group_paints_above_it(pld_ir, tmp_path) -> None:
-    """A: Manim's group is Group(b, c), added at the top: c, on screen, is drawn at its last place."""
+def test_a_fade_out_keeps_its_slot_below_a_new_copy(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, c=Triangle, b=Circle)
     s = scene_of(h["a"], h["c"])
     s.timeline = Sequential(AnimationGroup(TransformFromCopy(h["a"], h["b"], key="k"), FadeOut(h["c"])))
-    check(pld_ir, s, tmp_path, [(0, 28, ["a", "b", "c"]), (29, 30, ["a", "b"])], {"k.morph": "b"})
+    check(pld_ir, s, tmp_path, [(0, 28, ["a", "c", "b"]), (29, 30, ["a", "b"])], {"k.morph": "b"})
 
 
-def test_a_group_brings_its_members_subjects_to_the_top_in_member_order(pld_ir, tmp_path) -> None:
+def test_parallel_accents_keep_their_subjects_in_place(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, c=Triangle)
     s = scene_of(h["c"], h["a"])
     s.timeline = Sequential(AnimationGroup(Indicate(h["a"]), Indicate(h["c"])))
-    check(pld_ir, s, tmp_path, [(0, 30, ["a", "c"])])
+    check(pld_ir, s, tmp_path, [(0, 30, ["c", "a"])])

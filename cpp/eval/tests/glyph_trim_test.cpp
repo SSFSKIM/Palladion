@@ -1,4 +1,4 @@
-// A Glyph's trim (C3 AD8, V1): its outline's visible range by proportion of curves, as a Path2D
+// A Glyph's trim (C3 AD8, V1): its outline's visible range by curve count or distance, as a Path2D
 // resource's, so that `Write` of an equation reveals it glyph by glyph; and the route of a
 // trimmed resource: by its hash where the trim is the whole range at every shutter step of a
 // frame, inline elsewhere (path_ops.h draws_as_source, frame_snapshot.cpp).
@@ -73,7 +73,7 @@ std::vector<std::uint8_t> geometry_bytes(const S::Draw2DT& d) {
 
 // ------------------------------------------------------------------ the glyph's trim
 
-TEST(GlyphTrim, EqualsItsOutlineTrimmedAsAPath2DAtItsPlacement) {
+void check_outline_trim(S::TrimMode mode) {
   // Each glyph of a typeset equation, trimmed, against a Path2D child of it (so at its placement)
   // whose path is the glyph's outline, trimmed the same: the same geometry evaluated, and the same
   // draws, fill and stroke, entity aside. Ranges at 0 and 1, inside a curve, past both ends.
@@ -105,7 +105,9 @@ TEST(GlyphTrim, EqualsItsOutlineTrimmedAsAPath2DAtItsPlacement) {
       const auto g = e + 1 + std::uint32_t(k);
       styled(s, g);
       trim(s, g, a, z);
+      s.pkg->composition->nodes[g]->kind.AsGlyph()->trim_mode = mode;
       const auto p = s.path(g, outline[k]);
+      s.pkg->composition->nodes[p]->kind.AsPath2D()->trim_mode = mode;
       styled(s, p);
       trim(s, p, a, z);
       paths.push_back(p);
@@ -154,6 +156,23 @@ TEST(GlyphTrim, EqualsItsOutlineTrimmedAsAPath2DAtItsPlacement) {
         if (g->stroke && p->stroke) EXPECT_EQ(g->stroke->width, p->stroke->width);
       }
   }
+}
+
+TEST(GlyphTrim, EqualsItsOutlineTrimmedAsAPath2DAtItsPlacement) {
+  check_outline_trim(S::TrimMode::Proportion);
+}
+
+TEST(GlyphTrim, ArcLengthMatchesTheSameOutlineAsAPath2D) {
+  check_outline_trim(S::TrimMode::ArcLength);
+}
+
+TEST(GlyphTrim, UnknownMetricIsNotSilentlyTreatedAsProportion) {
+  Package s;
+  const auto g = three_items(s, true).glyphs[0];
+  s.pkg->composition->nodes[g]->kind.AsGlyph()->trim_mode = S::TrimMode(7);
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
+  EXPECT_NE(messages(d).find("trim_mode: 7, not a member of TrimMode"), std::string::npos) << messages(d);
 }
 
 TEST(GlyphTrim, DrawsAsSourceAcrossACreate) {

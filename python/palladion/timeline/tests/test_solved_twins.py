@@ -83,17 +83,15 @@ def test_the_solve_orders_the_shared_pair_and_the_replacement_writes_where_manim
     want = SHARED["written_yx" if fade_in_first else "written_xy"]
     assert (w.owner is h["E"]) == (want["E"] == ["t", "b"])
     assert (w.owner is None) == (want["E"] == ["s", "b"])
+    # Unlike the paint-list replay, visibility never dissolves E's slot.
+    assert comp.owners.final()[id(h["E"])].members == (w.target, h["E"][1])
 
 
-def test_the_solve_places_the_three_branches_and_the_scene_builds(monkeypatch, needs_solver) -> None:
-    """test_branches_the_solve_places_…'s placed scene: every branch after an elastic hold
-    of none, the three edits at frame 0 in authored order (`Add(h)`, the indication's
-    begin, `Add(j)`) and the indication's removal of `j` at 30. The replacement then writes
-    into `h`, which `FadeOut(j)` does not name: it builds. (The pinned Manim's record is of
-    the ordered scene, another order.)"""
-    comp, h = _solved(monkeypatch, "three_branches_placed")
-    [w] = comp.owners.scene_list.writes
-    assert w.owner is h["h"]
+def test_hiding_an_owner_does_not_make_its_slots_available_for_transfer(needs_solver) -> None:
+    """The remover hides j but t still occupies a slot in j. Moving t
+    into h also removes it from j, a structural change not yet projected."""
+    e, h = _refusal("three_branches_placed", O.OwnerRefused)
+    assert e.kind == "ordered" and e.owner is h["j"] and e.members == (h["r"],)
 
 
 def test_the_solve_orders_the_three_branches_with_adds_and_the_fade_is_refused_as_ordered(needs_solver) -> None:
@@ -127,28 +125,38 @@ def test_the_solve_puts_the_anchored_use_at_the_replacements_start_and_the_scene
 @pytest.mark.parametrize("name, kind, starts", [
     ("a2_pair_the_replay_raises_in", "in_play", "The Indicate at {ind} names, as its subject, the VGroup made at "),
     ("use_pinned_to_the_replacements_start", "in_play", "The FadeOut at {out} names, as its subject, the VGroup made "),
-    ("unordered_after_a_write", "ordered", "The .animate at {use} names, as its argument, the VGroup made at "),
-    ("p1_1_replay_that_stops", "ordered", "The FadeOut at {E_fade} names, as its subject, the VGroup made at "),
 ])
 def test_the_solve_orders_the_use_and_the_owners_refusal_follows(needs_solver, name, kind, starts) -> None:
-    """The twins of test_a2_…, test_an_order_refusal_of_a_use_pinned_…, test_every_refusal_…
-    [unordered] and test_p1_1_a_replay_that_stops_…: the solve orders the pair, and the use
-    meets the owners' refusal that order gives (its next refusal). test_p1_1's matches the
-    pinned Manim (`p1_1_yx`: the fade in of `m` first, `E` is `[t, v]`, written into)."""
+    """The solve finds the occupants change during removal, not before it."""
     e, h = _refusal(name, O.OwnerRefused)
     assert e.kind == kind
     fill = {k: _at(v) for k, v in h.items() if hasattr(v, "site") and hasattr(v, "length")}
-    if name == "p1_1_replay_that_stops":
-        fill["E_fade"] = str(e).split("The FadeOut at ", 1)[1].split(" ", 1)[0]
-        assert TO.R3["p1_1_yx"] == ["t", "v"] and e.owner is h["E"]
     assert str(e).startswith(starts.format(**fill))
+
+
+def test_solved_argument_reads_the_first_replacement(monkeypatch, needs_solver):
+    comp, h = _solved(monkeypatch, "unordered_after_a_write")
+    held = comp.owners.held(h["use"], h["g"])
+    assert held.members == (h["t"], h["b"])
+
+
+def test_replayed_fade_no_longer_masks_an_overlapping_morph(needs_solver):
+    error, _ = _refusal("p1_1_replay_that_stops", NotImplementedError)
+    assert "TransformMatchingShapes" in str(error) and "FadeIn changes its source's opacity" in str(error)
 
 
 def test_the_solve_orders_the_raise_pair_and_the_morphs_opacity_refusal_follows(needs_solver) -> None:
     """test_a_raise_in_some_orders_…: the solve gives both branches frame 0 to 30 (elastic
     holds of none), the fade of `p` playing while its replacement morphs it: the morph's
     refusal of an opacity that changes during it is the next refusal."""
-    e, h = _refusal("raise_in_some_orders", NotImplementedError)
+    missing, h = _refusal("raise_in_some_orders", O.OwnerRefused)
+    assert missing.kind == "unresolved" and missing.owner is h["g"]
+    # Remove the unresolved later group use to expose the independent conflict.
+    scene, h = SCENES["raise_in_some_orders"]()
+    scene.timeline = scene.timeline.items[0]
+    with pytest.raises(NotImplementedError) as error:
+        scene.to_wire()
+    e = error.value
     assert str(e) == (f"ReplacementTransform at {_at(h['rt'])}: FadeOut changes its source's opacity while it plays; "
                       "a morph's opacity changing during it is not supported yet. Fade before the morph, or fade the "
                       "result after it")
@@ -238,20 +246,19 @@ def test_the_solve_orders_a_wait_beside_edits_and_the_model_draws_manims_lists(b
     assert got["p"].stop is None and [sp.off for sp in got["p"].spans] == [None]
 
 
-def test_the_zero_length_adds_are_decided_by_the_solve_as_manims_one_play(tmp_path, monkeypatch, needs_solver) -> None:
+def test_the_zero_length_adds_are_decided_by_the_solve_as_manims_one_play(tmp_path, needs_solver) -> None:
     """test_an_add_of_no_length_beside_…'s four rows on the solved route: the solve puts the
     `Add` of no length on the frame the animation beside it begins, which reached P4's
     one-frame stop (the begin before the `Add`'s end) before C3 AD17 stage C's fix wave. The
     two begins are one (`scenelist._CoBegin`, Manim's one play) and the `Add`'s end edits
     nothing, so the model decides each, with Manim's lists after every play."""
-    import palladion.timeline.owners as owners
-
-    monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
-    monkeypatch.setattr(owners, "refuse", lambda compiler: None)
     stops = {}
     for case in TO.ROWS["zero"]:
         path = tmp_path / f"{case['name']}.py"
-        path.write_text(TO.Script(case).source()[0])
+        # Isolate the co-begin from the later replacement and selection:
+        # the latter no longer gets to reorder the fade's two subjects.
+        prefix = {**case, "steps": case["steps"][:-2]}
+        path.write_text(TO.Script(prefix).source()[0])
         stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"])
     assert len(stops) == 4 and not any(stops.values()), stops
     for case in TO.ROWS["zero"]:
@@ -284,6 +291,13 @@ PROVISIONAL_SOLVED: dict = {
     # this list with the PROPERTY_CONFLICT admission work
     "own0065": (("scale",), "two Indicates of one node at once, its own and its group's"),
 }
+
+
+def test_an_absent_indicate_subject_is_not_introduced_by_the_list_replay(needs_solver):
+    from palladion.timeline.presence import NeverOnScreen
+
+    with pytest.raises(NeverOnScreen, match="x1"):
+        LD.scene_of(LD.cases()["own0065"]).to_wire()
 
 
 @pytest.fixture(scope="module")

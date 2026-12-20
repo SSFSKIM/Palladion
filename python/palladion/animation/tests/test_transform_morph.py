@@ -380,12 +380,9 @@ def test_a_target_whose_opacity_follows_a_tracker_is_refused() -> None:
         scene.to_wire()
 
 def test_the_target_is_read_where_it_stands_at_the_morphs_end(pld_ir, tmp_path) -> None:
-    """A named difference: a morph played beside a move of its target. Manim copies the
-    target when the play begins, so its in-betweens head for where the target stood and
-    the target pops to where it is at the end; here the morph heads for where the target
-    ends. The in-betweens differ by alpha times the move, the end is the same. Manim's play
-    also shows the target moving beside the morph (it adds what an animation moves), and so
-    does the scene-list model's arm (C3 AD17 stage C; the record's presence during the play)."""
+    """The moving target appears at handover, not beside its own morph.
+    The morph aims at the final pose throughout: its displacement from
+    an interpolation towards the original pose is alpha times the move."""
     from palladion import RIGHT, ReplacementTransform
     from palladion.rate import smooth
     from palladion.timeline import Parallel, Sequential, Wait
@@ -408,7 +405,8 @@ def test_the_target_is_read_where_it_stands_at_the_morphs_end(pld_ir, tmp_path) 
     assert abs(worst - float(smooth(14 / 15))) <= golden.TOL  # the last in-between: 0.9970 of the move
     np.testing.assert_allclose(ev.points("b", 1 + case["frames"]), manim_b[-1], rtol=0, atol=golden.TOL)
     assert ev.visible("b", 1 + case["frames"]) and not ev.visible("m.morph", 1 + case["frames"])
-    assert case["present"]["during"] == [[0, [True, True]]] and all(ev.visible("b", 1 + k) for k in range(15))
+    for f in range(1, 1 + case["frames"]):
+        assert ev.visible("m.morph", f) and not ev.visible("b", f)
 
 
 def test_the_morph_paints_in_its_sources_z_index_band(pld_ir, tmp_path) -> None:

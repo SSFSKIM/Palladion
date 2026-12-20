@@ -45,22 +45,12 @@ def _slots(pld_ir, tmp_path):
     return drawn
 
 
-def test_the_family_morph_draws_above_what_was_on_screen(pld_ir, tmp_path) -> None:
-    """The transform's group (a `VGroup` of the two, not the one on the scene) is new to the
-    scene, so Manim's play adds it at the top, its members with it (C3 AD17's release fact
-    L3): the pinned Manim draws `under, over` then the morphing members at frames 1, 15 and 29
-    (docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-lift/family_slot.out)."""
+def test_a_new_selection_for_a_morph_does_not_move_its_paint_slot(pld_ir, tmp_path) -> None:
     drawn = _slots(pld_ir, tmp_path)
     assert drawn(0) == ["under", "a0", "a1", "over"]
     for k in (1, 15, 30):
-        assert drawn(k) == ["under", "over", "m.morph"], k
-    assert set(drawn(31)) == {"under", "b0", "b1", "b2", "over"}
-
-
-def test_the_target_family_comes_on_above_in_its_own_order(pld_ir, tmp_path) -> None:
-    """After the play: `under, over, b0, b1, b2` (the same run)."""
-    drawn = _slots(pld_ir, tmp_path)
-    assert drawn(31) == ["under", "over", "b0", "b1", "b2"]
+        assert drawn(k) == ["under", "m.morph", "over"], k
+    assert drawn(31) == ["under", "b0", "b1", "b2", "over"]
 
 
 def test_a_faded_copy_whose_fill_and_stroke_keep_no_one_ratio_is_refused(pld_ir, tmp_path) -> None:
