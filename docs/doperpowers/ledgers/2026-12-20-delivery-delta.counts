@@ -1,0 +1,37 @@
+# bcb086f23 checked output + e39517f32 standalone delta and its own linked writer
+pages=93273 restored=3 wire=12060444 reads=0 map_copy=113400 swizzle=11938944 restore=384 init=8294400 cow=0 cow_bytes=0 canvas_writes=20233728 pipe=0 codec_in=124416000
+grid.pages: OK
+fresh.rgba: OK
+pages=[6221, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218] total=93273 restored=3 wire=12060444 canvas_writes=20233728 pipe=124416000 closed=981869
+PASS N1 canvas: disappearance and malformed-wire controls; 15 FFV1 BGRA pictures at 60/1 decoded exactly to fresh RGBA
+equal CodecPrivate=1 tags=1 progressive=1 sar=1 clock_header=1
+payload=981081 keys=0x1001 demux_read=981869
+payload=981081 keys=0x1001 demux_read=981834
+fresh=124416000 decoded=248832000 exact; diff_masks flags=0 clock=0 payload=0 peak_all_KiB=41984
+PASS borrowed.mkv vs CLI: closed BGRA, fresh RGBA, tags, clock, configuration and packets
+i=0 mode=full full=804388 sent=804389 drop=0 patch_pages=0 changed_pixels=0 changed_rgba_bytes=0
+i=1 mode=patch full=804004 sent=123557 drop=3 patch_pages=902 changed_pixels=4559 changed_rgba_bytes=13677
+i=2 mode=patch full=804004 sent=136869 drop=0 patch_pages=1006 changed_pixels=6639 changed_rgba_bytes=19917
+i=3 mode=patch full=804004 sent=141605 drop=0 patch_pages=1043 changed_pixels=6613 changed_rgba_bytes=19839
+i=4 mode=patch full=804004 sent=138533 drop=0 patch_pages=1019 changed_pixels=6835 changed_rgba_bytes=20505
+i=5 mode=patch full=804004 sent=143141 drop=0 patch_pages=1055 changed_pixels=6945 changed_rgba_bytes=20835
+i=6 mode=patch full=804004 sent=142373 drop=0 patch_pages=1049 changed_pixels=7059 changed_rgba_bytes=21177
+i=7 mode=patch full=804004 sent=141733 drop=0 patch_pages=1044 changed_pixels=7043 changed_rgba_bytes=21129
+i=8 mode=patch full=804004 sent=141861 drop=0 patch_pages=1045 changed_pixels=7092 changed_rgba_bytes=21276
+i=9 mode=patch full=804004 sent=142629 drop=0 patch_pages=1051 changed_pixels=7198 changed_rgba_bytes=21594
+i=10 mode=patch full=804004 sent=134565 drop=0 patch_pages=988 changed_pixels=7012 changed_rgba_bytes=21036
+i=11 mode=patch full=804004 sent=134309 drop=0 patch_pages=986 changed_pixels=7069 changed_rgba_bytes=21207
+i=12 mode=patch full=804004 sent=130981 drop=0 patch_pages=960 changed_pixels=7074 changed_rgba_bytes=21222
+i=13 mode=patch full=804004 sent=132773 drop=0 patch_pages=974 changed_pixels=7231 changed_rgba_bytes=21693
+i=14 mode=patch full=804004 sent=130213 drop=0 patch_pages=954 changed_pixels=7059 changed_rgba_bytes=21177
+grid_sha256=8ae9f5ee2b632399fd58eac15817a83b8a238272cc4a53609ae531d26002eeb0
+pages=20297 restored=0 wire=2719516 reads=0 map_copy=0 swizzle=2598016 restore=0 init=8294400 cow=0 cow_bytes=0 canvas_writes=10892416 pipe=0 codec_in=124416000
+ordered compared=22512496 prior_read=11256440 staged=1915128 map_octets_changed=3 disappeared=3 union_pages=87055 changed_pages=14076 equal_pages=72979 pixels=95428 rgba_bytes=286284 zero_change_frames=0 transmitted=2719531 pin_peak=804388 compact_live_peak=3208684
+baseline=12060444 saved=9340913 logical_comparison=22512496; post-resolve only
+equal CodecPrivate=1 tags=1 progressive=1 sar=1 clock_header=1
+payload=981081 keys=0x1001 demux_read=981869
+payload=981081 keys=0x1001 demux_read=981834
+fresh=124416000 decoded=248832000 exact; diff_masks flags=0 clock=0 payload=0 peak_all_KiB=204212
+requests compared=9648432 prior_read=4824408 staged=818904 map_octets_changed=3 disappeared=3 union_pages=37311 changed_pages=6018 equal_pages=31293 pixels=39663 rgba_bytes=118989 zero_change_frames=0 transmitted=7251334 pin_peak=804388 compact_live_peak=3208684
+requests baseline=11256440 resets=8 reset_writes=66355200 page_writes=7137920
+PASS one-predecessor delta, gap/seek/duplicate/loss and closed FFV1 vs CLI and fresh
