@@ -50,7 +50,7 @@ struct Cost : Work {
              <<" map_B="<<map_bytes<<" streams="<<streams<<" scans="<<scans
              <<" hits="<<hits<<" coverage="<<coverage<<" proof_words="<<proof_words
              <<" proof_tests="<<proof_tests<<" proof_builds="<<proof_builds
-             <<" source_B="<<source_bytes()+map_bytes<<" reset_B="<<resets
+             <<" source_B="<<source_bytes()+map_bytes+sizeof(Stream)*streams<<" reset_B="<<resets
              <<" scratch_B="<<scratch_bytes<<" packet_max_B="<<sizeof(Packet)
              <<" receiver_B="<<pixels*sizeof(Received)<<" labels_B="<<labels
              <<" payload_B="<<payload+labels<<" post_equal_B="
@@ -59,20 +59,74 @@ struct Cost : Work {
   }
 };
 
-template<bool Spatial>
+// Adjacent duplicates extend the open run at zero replay cost. Only
+// representatives that recur after an interruption need a saved value.
+// At most four in eight steps can occur twice, regardless of order.
+struct History {
+  Roles first;
+  Word keep,constant;
+  Raw data[steps/2][16];
+
+  void begin(const Roles& map,Cost& w) {
+    first=map;
+    w.map_bytes+=sizeof(first);
+    keep=constant=0;
+    for (Word k=0;k<steps;++k) {
+      const Word rep=first[k];
+      check(rep<=k && first[rep]==rep,"invalid band representative");
+      if (rep!=k && rep!=first[k-1]) keep|=1u<<rep;
+    }
+    check(std::popcount(keep)<=int(steps/2),"repeat budget");
+  }
+
+  Raw* slot(Word k) {
+    check(keep&(1u<<k),"unsaved return");
+    return data[std::popcount(keep&((1u<<k)-1))];
+  }
+};
+
+template<bool Spatial,bool Temporal>
 void consume(const Band& band,const Frame& f,const Truth& truth,const Background& bg,Cost& w) {
   // No cached pointer crosses even one roll callback.
   Batch<1,Spatial> batch;
   Run runs[16];
   Word owners[16];
+  [[maybe_unused]] std::conditional_t<Temporal,History,NoProof> history;
   Packet packet;
   std::vector<Received> unused;
   Observer oracle{truth,unused,false};
-  w.scratch_bytes=sizeof(batch)+sizeof(runs)+sizeof(owners)+sizeof(Paint)+4*sizeof(int)+2*sizeof(Word);
+  w.scratch_bytes=sizeof(batch)+sizeof(runs)+sizeof(owners)+sizeof(Stream)+sizeof(Raw)
+                  +sizeof(Paint)+4*sizeof(int)+2*sizeof(Word);
+  if constexpr (Temporal) w.scratch_bytes+=sizeof(history);
   for (Word x=0;x<cols;++x) {
     const Word id=band.y*cols+x, left=4*(x%16);
     bool uniform=Spatial;
+    if constexpr (Temporal) history.begin(band.first[x],w);
+    auto verify=[&](Word k) {
+      for (Word i=0;i<16;++i) oracle.step(index(id,i),k,runs[uniform ? 0 : i].raw);
+    };
     for (Word k=0;k<steps;++k) {
+      if constexpr (Temporal) {
+        const Word rep=history.first[k];
+        if (rep!=k) {
+          if (rep==history.first[k-1]) {
+            ++w.adjacent;
+          } else {
+            ++w.returned;
+            const Raw* saved=history.slot(rep);
+            const bool one=history.constant&(1u<<rep);
+            check(one || !uniform,"detail before detachment");
+            const Raw shared=one ? saved[0] : Raw{};
+            w.reads+=one ? 1 : 16;
+            for (Word i=0;i<(uniform ? 1u : 16u);++i) {
+              runs[i].add(k,one ? shared : saved[i],bg);
+              ++w.adds;
+            }
+          }
+          verify(k);
+          continue;
+        }
+      }
       const auto stream=band.streams[k];
       batch.count=0;
       batch.add(stream,1,x,w);
@@ -113,7 +167,15 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
         runs[i].add(k,raw,bg);
         ++w.adds;
       }
-      for (Word i=0;i<16;++i) oracle.step(index(id,i),k,runs[uniform ? 0 : i].raw);
+      if constexpr (Temporal) {
+        if (history.keep&(1u<<k)) {
+          if (single) history.constant|=1u<<k;
+          auto* saved=history.slot(k);
+          for (Word i=0;i<lanes;++i) saved[i]=runs[i].raw;
+          w.saves+=lanes;
+        }
+      }
+      verify(k);
     }
     if (uniform) packet.single[x/8]|=1u<<(x%8);
     w.one_cell+=uniform;
@@ -142,9 +204,9 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
     check(band.y==next && next<rows && band.first.size()==cols,"unexpected band");
     for (const auto& s:band.streams)
       check(s.source && s.source->tiles.size()==4*(width/64),"not a local header");
-    consume<true>(band,f,truth,bg,spatial);
-    consume<false>(band,f,truth,bg,temporal);
-    consume<true>(band,f,truth,bg,joint);
+    consume<true,false>(band,f,truth,bg,spatial);
+    consume<false,true>(band,f,truth,bg,temporal);
+    consume<true,true>(band,f,truth,bg,joint);
     ++next;
   });
   ASSERT_TRUE(producer.accepted);
