@@ -679,10 +679,11 @@ impl Atom {
     }
 }
 
-pub(crate) fn analyze(root: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> Decisions {
+/// The decisions for a list that starts in `style`: display for a MathTex body (Manim sets
+/// it in `align*`), text for a Tex paragraph's `$…$`.
+pub(crate) fn analyze_in(root: &SyntaxNode, style: Style, sym_char: &dyn Fn(&str) -> Option<char>) -> Decisions {
     let mut d = Decisions::default();
-    // Manim sets a MathTex body in `align*`
-    list_in(root, Style::D, true, &mut d, sym_char);
+    list_in(root, style, true, &mut d, sym_char);
     d
 }
 
