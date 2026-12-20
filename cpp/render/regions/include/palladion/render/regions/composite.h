@@ -17,7 +17,9 @@ inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readba
 // Only a Tier 0 resolve with the same settings across the shutter may
 // derive locality from the description. Other producers use the full fold.
 // Standard64 additionally promises the standard pattern, 0.05 px tolerance and 64-wide strips.
-enum class OverlaySource { Unknown, Tier0, Tier0Standard64 };
+// WidthNeutral also promises exact 8-wide equivalence for every pose (FD8).
+// This allows marking at motion-tile granularity even when dispatching at 64.
+enum class OverlaySource { Unknown, Tier0, Tier0Standard64, Tier0WidthNeutral };
 
 class CompositeFrame {
  public:

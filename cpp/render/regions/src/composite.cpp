@@ -1,6 +1,7 @@
 #include "palladion/render/regions/composite.h"
 
 #include <algorithm>
+#include <bitset>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -25,18 +26,17 @@ using Address = std::uint64_t;
 constexpr U kGroup = 8;
 constexpr U groups(U pixels) { return 1 + (pixels - 1) / kGroup; }
 
-// A bit reserves the whole 64-wide dispatch tile, including its padded
-// columns. Even a hidden edge can change another draw's arithmetic there.
-// Only Standard64 Hybrid may narrow X. In strips.cpp::sweep, a gap to
+// Reserve the entire dispatch width (64, or 8 under explicit width
+// neutrality), including padding. Even a hidden edge can change another
+// draw's arithmetic there. Only standard Hybrid may narrow X. In strips.cpp::sweep, a gap to
 // the right then sees *all* deltas (including off-left, at column zero).
 // At each sample their half-open crossings telescope to zero around each
 // closed contour, including implicit closes. A gap to the left has none.
 // This does not establish anything about floating analytic gap winding.
-using Columns = std::uint64_t;
-constexpr U kWide = 64;
-constexpr Columns kAll = ~Columns{0};
+using Columns = std::bitset<512>;  // at most 4096 / 8
+const Columns kAll = ~Columns{};
 
-Columns columns(const curve::Bounds& b, U count) {
+Columns columns(const curve::Bounds& b, U count, U wide) {
   // At |control| <= 4096 the 0.05px subdivision needs <= 590 steps
   // (second differences <= 16384 per axis). At each rounded t in [0,1],
   // positive Bernstein weights give <= 4096 * 16u/(1-16u) < .004px
@@ -44,26 +44,28 @@ Columns columns(const curve::Bounds& b, U count) {
   // chord's double interpolation, float narrowing and .01 column guard.
   static_assert(curve::kMaxCurveSteps >= 590);
   if (b.x0 < -4096 || b.x1 > 4096 || b.y0 < -4096 || b.y1 > 4096) return kAll;
-  const U padded = count * kWide;
+  const U padded = count * wide;
   const double left = double(b.x0) - 1, right = double(b.x1) + 1;
   if (right < 0 || left >= padded) return 0;
-  const U first = U(std::max(0., left)) / kWide;
-  const U last = U(std::min(double(padded - 1), right)) / kWide;
-  return (kAll << first) & (kAll >> (63 - last));
+  const U first = U(std::max(0., left)) / wide;
+  const U last = U(std::min(double(padded - 1), right)) / wide;
+  return (kAll << first) & (kAll >> (kAll.size() - 1 - last));
 }
 
 bool tier0_support(const scene::FrameDescription& d, const schema::PresetSettingsT& settings,
                    OverlaySource source, const scene::PathBounds* paths, Region& changed) {
   static_assert(kGroup % 4 == 0);
   const U width = settings.output_width, height = settings.output_height;
-  if (source != OverlaySource::Tier0 && source != OverlaySource::Tier0Standard64) return false;
+  const bool align = source == OverlaySource::Tier0WidthNeutral;
+  if (!align && source != OverlaySource::Tier0 && source != OverlaySource::Tier0Standard64) return false;
   if (width > 65536 || height > 65536 || !d.view || d.view->steps.size() != 1) return false;
   const float fw = d.view->frame_size[0];
   if (!(fw > 0) || !std::isfinite(fw)) return false;
   const float scale = float(width) / fw;
   const curve::Affine pixels{scale, 0, 0, -scale, width * .5f, height * .5f};
-  const U count = (width + kWide - 1) / kWide;
-  const bool narrow = count <= 64 && source == OverlaySource::Tier0Standard64 &&
+  const U wide = align ? kGroup : 64;
+  const U count = (width + wide - 1) / wide;
+  const bool narrow = width <= 4096 && (align || source == OverlaySource::Tier0Standard64) &&
                       settings.tier0_mode == schema::Tier0Mode::Hybrid64;
   std::vector<Columns> rows(groups(height));
   auto mark = [&](const scene::Draw2& draw) {
@@ -97,7 +99,7 @@ bool tier0_support(const scene::FrameDescription& d, const schema::PresetSetting
     if (!box.empty() && box.y1 >= 0 && box.y0 < float(padded)) {
       const U first = U(std::max(0.f, box.y0)) / kGroup;
       const U last = U(std::min(float(padded - 1), box.y1)) / kGroup;
-      const Columns mask = narrow ? columns(box, count) : kAll;
+      const Columns mask = narrow ? columns(box, count, wide) : kAll;
       for (U i = first; i <= last; ++i) rows[i] |= mask;
     }
     return true;
@@ -126,6 +128,32 @@ bool tier0_support(const scene::FrameDescription& d, const schema::PresetSetting
       a = a.first(a.size() - 1);
       b = b.first(b.size() - 1);
     }
+    if (align) {
+      // Remove an ordered common subsequence, not an unordered set.
+      // Align the shorter list against the longer with one gap. At a
+      // cut i the score is the number of equal pairs before i with
+      // zero offset plus equal pairs after i at offset gap. Only the
+      // score difference matters. A bad alignment just marks more.
+      if (a.size() > b.size()) std::swap(a, b);
+      const size_t gap = b.size() - a.size();
+      size_t cut = 0;
+      if (gap) {
+        std::ptrdiff_t best = 0, delta = 0;
+        for (size_t i = 0; i < a.size(); ++i) {
+          delta += int(same(a[i], b[i])) - int(same(a[i], b[i+gap]));
+          if (delta > best) {
+            best = delta;
+            cut = i+1;
+          }
+        }
+      }
+      for (auto d : b.subspan(cut, gap)) if (!mark(*d)) return false;
+      for (size_t i = 0; i < a.size(); ++i) {
+        const auto* other = b[i < cut ? i : i+gap];
+        if (!same(a[i], other) && (!mark(*a[i]) || !mark(*other))) return false;
+      }
+      continue;
+    }
     if (!a.empty()) opening.emplace_back(start, start + a.size());
     for (auto draw : b) if (!mark(*draw)) return false;
   }
@@ -140,7 +168,7 @@ bool tier0_support(const scene::FrameDescription& d, const schema::PresetSetting
   for (U i = 0; i < rows.size();) {
     const U first = i++;
     const auto bits = rows[first];
-    if (!bits) continue;
+    if (bits.none()) continue;
     while (i < rows.size() && rows[i] == bits) ++i;
     const U y0 = first * kGroup, y1 = std::min(height, i * kGroup);
     if (bits == kAll) {
@@ -149,9 +177,9 @@ bool tier0_support(const scene::FrameDescription& d, const schema::PresetSetting
     }
     for (U x = 0; x < count;) {
       const U begin = x++;
-      if (!(bits & (Columns{1} << begin))) continue;
-      while (x < count && (bits & (Columns{1} << x))) ++x;
-      changed.push_back({begin * kWide, y0, std::min(width, x * kWide), y1});
+      if (!bits[begin]) continue;
+      while (x < count && bits[x]) ++x;
+      changed.push_back({begin * wide, y0, std::min(width, x * wide), y1});
     }
   }
   return true;

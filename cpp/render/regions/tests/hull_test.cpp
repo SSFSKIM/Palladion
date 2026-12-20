@@ -167,7 +167,7 @@ TEST_F(MathPackage, TransientShearedResourceAndMissingKey) {
   EXPECT_FALSE(flash(ink).local());
 }
 
-constexpr auto aligned = standard;
+constexpr auto aligned = OverlaySource::Tier0WidthNeutral;
 
 TEST_F(MathPackage, InsertAndRemoveBetweenChangingDraws) {
   ASSERT_NO_FATAL_FAILURE(describe(0));
@@ -221,10 +221,12 @@ TEST_F(MathPackage, ResolveLessThanTheFullGlyphBand) {
 
 // The M4 verdict block (batch.sh) samples the first ten seconds of
 // this 47-second package. This is incidence, not a seeded timing row.
-// Full pre-half checks cover [0,15), frame zero in FirstExposure.
+// Full pre-half checks cover [0,15) and each later group insertion.
 TEST_F(MathPackage, SequentialWindow) {
   const auto s = preset(width, height, steps);
   std::uint64_t dense_bytes = 0, rows_bytes = 0, xy_bytes = 0, active = 0, draws = 0;
+  std::uint64_t fine_bytes = 0, fine_active = 0;
+  U fine_peak = 0;
   U different_lengths = 0, peak = 0, reads = 0;
   const ResourceFn lookup = [&](const ir::Hash& h) {
     ++reads;
@@ -244,32 +246,41 @@ TEST_F(MathPackage, SequentialWindow) {
     ASSERT_FALSE(unknown.local());
     const FrameContext rows(description, s, lookup, {}, {}, true, OverlaySource::Tier0, bounds.get());
     const FrameContext xy(description, s, lookup, {}, {}, true, standard, bounds.get());
+    const FrameContext fine(description, s, lookup, {}, {}, true, aligned, bounds.get());
     ASSERT_EQ(reads, 0u) << "planning must not fetch path bytes on a potential product hit";
-    ASSERT_TRUE(rows.local() && xy.local());
+    ASSERT_TRUE(rows.local() && xy.local() && fine.local());
     // Six glyph baselines cover at most 19 bands, starting beyond the
     // first six 64-wide columns (2026-12-20-cubic-shutter.md).
     ASSERT_LE(rows.active(), 19u * 240);
     ASSERT_LE(xy.active(), 19u * 192);
     ASSERT_LE(xy.active(), rows.active());
     constexpr U count = (width / 8) * (height / 8);
+    ASSERT_EQ(fine.tiles().size(), count + fine.active());
     ASSERT_EQ(xy.tiles().size(), count + xy.active());
     ASSERT_EQ(rows.tiles().size(), count + rows.active());
-    for (U t = 0; t < count; ++t)
+    for (U t = 0; t < count; ++t) {
+      if (fine.tiles()[t] && !xy.tiles()[t]) FAIL() << "fine outside XY at tile " << t;
       if (xy.tiles()[t] && !rows.tiles()[t]) FAIL() << "XY outside Y at tile " << t;
+    }
+    fine_active += fine.active();
+    fine_peak = std::max(fine_peak, fine.active());
+    fine_bytes += fine.run_bytes() + fine.tiles().size_bytes();
     dense_bytes += dense.run_bytes() + sizeof(U);
     rows_bytes += rows.run_bytes() + rows.tiles().size_bytes();
     xy_bytes += xy.run_bytes() + xy.tiles().size_bytes();
     active += xy.active();
     peak = std::max(peak, xy.active());
-    if (frame > 0 && frame < 15) {
+    if (frame < 15 || (frame % 60 == 0)) {
       tier0::OverlayLists fresh;
       ASSERT_NO_FATAL_FAILURE(oracle(frame, fresh));
       U dirty = 0;
-      ASSERT_NO_FATAL_FAILURE(check_pixels(xy, fresh, dirty));
-      std::cout << "frame=" << frame << " active=" << xy.active() << " changed=" << dirty << '\n';
+      ASSERT_NO_FATAL_FAILURE(check_pixels(fine, fresh, dirty));
+      std::cout << "frame=" << frame << " active=" << fine.active() << " changed=" << dirty << '\n';
     }
   }
   EXPECT_GT(different_lengths, 0u);
+  EXPECT_LT(fine_bytes, xy_bytes);
+  std::cout << "aligned active=" << fine_active << " peak=" << fine_peak << " bytes_sum=" << fine_bytes << '\n';
   EXPECT_LT(xy_bytes, rows_bytes);
   EXPECT_LT(rows_bytes, dense_bytes);
   std::cout << "w_math 0:600 s8 draws=" << draws << " frames_with_length_change=" << different_lengths
