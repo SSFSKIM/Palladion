@@ -8729,10 +8729,12 @@ TEST(Room, AKeptRefusalWhoseFramesOwnRoomCameBackIsATicketAndItsRetryPlacesThere
 // A device refusal of a fresh make is judged on its whole request, though its frame's reservation holds it (the
 // eighth read, finding 2: a request within its frame's reservation still needs fresh memory, which a cut can make
 // impossible). A persistent range keeps something able to come back; a refused allocation gates the device. F holds
-// 1 MiB of scratch under a 3 MiB frame root; the device refuses its 512 KiB stream region's gated make, and F then
-// grows its reservation to that region's request. The root is cut to 1 MiB, below the request (nothing held is
-// revoked). Its ticket is called as it registers after the cut, or by the cut when registered before it, and its
-// retry answers Never: it does not sleep.
+// 1 MiB of scratch under a 3 MiB frame root and grows its reservation by 512 KiB; then the device refuses its 512 KiB
+// stream region's gated make, whose request is exactly F's grown reservation. The root is cut to 1 MiB, below the
+// request (nothing held is revoked). Its ticket is called as it registers after the cut, or by the cut when registered
+// before it, and its retry answers Never: it does not sleep. A cut also changes the room of every frame a ticket names
+// under it (DeviceImpl::limitLowered), which calls a placement's ticket by its frame generation; registration's `fits`
+// calls it without that (a probe with limitLowered emptied stays green, and turns red with `bytes <= reserved_` back).
 TEST(Room, AFreshMakeWithinItsFramesGrownReservationIsCalledByACutThatMakesItImpossible) {
     for (const bool registeredFirst : {false, true}) {
         SCOPED_TRACE(registeredFirst ? "registered before the cut" : "registered after the cut");
@@ -8749,14 +8751,13 @@ TEST(Room, AFreshMakeWithinItsFramesGrownReservationIsCalledByACutThatMakesItImp
         EXPECT_EQ(f.d().allocate(rb, 8 * KiB, "refused")->state(), RangeState::Refused);  // the device gated
         f.t->refuseAllocationsAfter(~uint64_t(0));
         ASSERT_TRUE(detail::pressureView(f.d()).gated);
+        ASSERT_EQ(F->grow(kWholeFrame, 512 * KiB, {}), Grow::Granted);
         f.t->capMemory(f.t->liveBytes());
         const Frame::StreamAnswer a = F->stream(1, 512 * KiB);
         ASSERT_TRUE(a.bytes.empty());
         ASSERT_TRUE(a.refused.waits());
         ASSERT_EQ(a.refused.obstacle(), RoomObstacle::Device);
-        ASSERT_GT(a.refused.bytes(), F->reserved());
-        ASSERT_EQ(F->grow(kWholeFrame, a.refused.bytes() - F->reserved(), {}), Grow::Granted);
-        ASSERT_EQ(F->reserved(), a.refused.bytes()) << "the region's request is not its frame's grown reservation";
+        ASSERT_EQ(a.refused.bytes(), F->reserved()) << "the region's request is not its frame's grown reservation";
         int calls = 0;
         if (registeredFirst) {
             ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
