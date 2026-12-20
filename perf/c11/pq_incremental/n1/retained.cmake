@@ -9,6 +9,7 @@ endif()
 file(READ "${tier}/resolve.cpp" pixels)
 string(REPLACE "namespace palladion::render::tier0" "namespace palladion::pq::retained" pixels "${pixels}")
 string(REPLACE "void resolve(const StripBuffer& fb" "void resolve(const View& fb" pixels "${pixels}")
+string(REPLACE "fb.paints[w0 >> 16]" "fb.paint(w0 >> 16)" pixels "${pixels}")
 # The extra indirection affects addresses only. Read classification,
 # spans and coverage in the original wide coordinates, but store in
 # compact coordinates. The source hash above guards these two splices.

@@ -10,11 +10,6 @@ namespace palladion::pq::opening {
 namespace {
 using render::tier0::ThreadPool;
 
-const auto& at_rank(const auto& v,size_t rank) {
-  if constexpr (requires { v.paint(rank); }) return v.paint(rank);
-  else return v.paints[rank];
-}
-
 TEST_F(MathPackage, GatherCompactPaints) {
   ThreadPool pool(1);
   Gather g(pool,paths(opened));
@@ -30,16 +25,20 @@ TEST_F(MathPackage, GatherCompactPaints) {
       const auto expected=stock.build(*description,k);
       ASSERT_EQ(base.size(),expected.paints.size());
       for (size_t i=0;i<base.size();++i) {
-        if (at_rank(v,i)!=expected.paints[i]) FAIL()<<"step="<<k<<" rank="<<i;
+        if (v.paint(i)!=expected.paints[i]) FAIL()<<"step="<<k<<" rank="<<i;
         edits+=base[i]!=expected.paints[i];
       }
     }
     const auto& c=g.cost();
     const auto dense=6*base.size()*sizeof(render::tier0::Paint);
+    EXPECT_EQ(c.edits,edits);
+    EXPECT_EQ(c.recycled_bytes+c.spill_bytes,edits*sizeof(render::tier0::Paint));
     EXPECT_LT(c.palette_bytes,dense/4);
     EXPECT_LT(c.staged_bytes,c.mask_bytes+dense/4);
     std::cout<<"palette frame="<<frame<<" edits="<<edits<<" dense_B="<<dense
-             <<" logical_B="<<c.staged_bytes-c.mask_bytes<<" extra_B="<<c.palette_bytes<<'\n';
+             <<" logical_B="<<c.staged_bytes-c.mask_bytes<<" extra_B="<<c.palette_bytes
+             <<" directory_B="<<c.index_bytes<<" recycled_B="<<c.recycled_bytes
+             <<" spill_B="<<c.spill_bytes<<'\n';
   }
 }
 
@@ -127,12 +126,24 @@ TEST(GatherControl, SparseSpillDenseAndBack) {
     EXPECT_EQ(g.opening().pick(0),33u);
     EXPECT_EQ(g.cost().nominations,changes==2 ? 64u : 0u);
     EXPECT_LE(g.cost().palette_bytes,6*33*sizeof(render::tier0::Paint));
+    EXPECT_EQ(g.cost().dense,changes==33);
+    if (changes==8) EXPECT_GT(g.cost().spill_bytes,0u);
     for (unsigned k=1;k<=7;++k) {
-      const auto view=g.view(k);
+      auto view=g.view(k);
       const auto expected=stock.build(*frame,k);
       ASSERT_EQ(expected.paints.size(),33u);
       for (size_t i=0;i<33;++i)
-        EXPECT_EQ(at_rank(view,i),expected.paints[i])<<changes<<':'<<k<<':'<<i;
+        EXPECT_EQ(view.paint(i),expected.paints[i])<<changes<<':'<<k<<':'<<i;
+      // Check the resolver's actual lookup too, even for a label-only
+      // change which the group path need not resolve at all.
+      const uint32_t page=0;
+      view.pages={&page,1};
+      view.width=view.wide_w=8;
+      view.height=4;
+      view.tiles_x=view.tiles_y=1;
+      render::tier0::Overlay image;
+      retained::resolve(view,pool,image);
+      EXPECT_EQ(image.entity.at(0),changes ? 0u : 33u);
     }
   }
 }
@@ -171,8 +182,8 @@ TEST(GatherControl, RebindAllOwnersAndGuardEachPose) {
   for (unsigned k=1;k<8;++k) {
     const auto pose=g.view(k);
     ASSERT_EQ(pose.paints.size(),2u);
-    EXPECT_EQ(at_rank(pose,1).entity,100+k);
-    EXPECT_EQ(at_rank(pose,1).color[1],k==3 ? 0.f : .5f);
+    EXPECT_EQ(pose.paint(1).entity,100+k);
+    EXPECT_EQ(pose.paint(1).color[1],k==3 ? 0.f : .5f);
     for (const auto& m:g.masks()) EXPECT_EQ(m[k-1],k==3 ? UINT32_MAX : 0u);
   }
   EXPECT_EQ(g.cost().nominations,64u);
