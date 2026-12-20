@@ -18,18 +18,31 @@ from __future__ import annotations
 import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
+from weakref import WeakKeyDictionary
 
 
 # The runner also accepts a script explicitly (tests, notebooks). A
 # locked external measurement and the subsequent build need the same
 # script and blob store, even during construct or a nested run.
+@dataclass
+class _Build:
+    scene: object
+    script: Path | None  # None for a direct wire build: use the scene's own lock
+    blob_root: Path | None
+    # A copied node or a new build must recheck the binding. Repeated reads
+    # of one equation (including its glyphs) need not re-read the blob.
+    tex_pages: WeakKeyDictionary = field(default_factory=WeakKeyDictionary)
+
+
 build_scope = ContextVar("build_scope", default=None)
 
 
 @contextmanager
-def building(scene, script, blob_root):
-    token = build_scope.set((scene, script, blob_root))
+def building(scene, script=None, blob_root=None):
+    root = Path(blob_root) if blob_root is not None else None
+    token = build_scope.set(_Build(scene, script, root))
     try:
         yield
     finally:
