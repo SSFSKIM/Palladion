@@ -1025,17 +1025,22 @@ TEST(WarpRule, ANearlyCollapsedSkewDrawsInFloatWithinAThousandthOfAPixel) {
   }
 }
 
-// Below σ1 = 2^-200, or with a start transform that is not finite, nothing of the warp comes back:
-// the start path raised to cubics, with no NaN.
+// Near rank 1 and below σ1 = 2^-200, or with a start transform that is not finite, nothing of the
+// warp comes back: the start path raised to cubics, with no NaN. (A tiny frame far from rank 1,
+// σ2 > τ σ1, still takes the inverse: AboveTauTheResultIsTheInversesBitForBit's sweep holds σ1 =
+// 1e-3; the rule's first case has no floor on σ1.)
 TEST(WarpRule, ATinyOrNonFiniteStartFrameGivesTheRaisedStartPath) {
   const curve::PathD q = stage2_path();
   const curve::PathD raised = raise_local(q);
   const double inf = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
   std::vector<Mat4> frames;
   for (const double scale : {0.0, 0x1p-201, 0x1p-260}) {
-    Mat4 m = kIdentity;
-    m[0] = scale, m[5] = scale * 0.5, m[4] = scale * 0.25, m[12] = 0.3, m[13] = -0.2;
-    frames.push_back(m);
+    // Rank 1: parallel columns (σ1 about 1.15 scale), and the same with σ2 = 2^-30 σ1 nearly.
+    for (const double off : {0.0, 0x1p-30}) {
+      Mat4 m = kIdentity;
+      m[0] = scale, m[1] = scale * 0.5, m[4] = scale * 0.25, m[5] = scale * (0.125 + off), m[12] = 0.3, m[13] = -0.2;
+      frames.push_back(m);
+    }
   }
   for (const std::size_t entry : {0u, 1u, 4u, 5u, 12u, 13u})
     for (const double bad : {inf, -inf, nan}) {
