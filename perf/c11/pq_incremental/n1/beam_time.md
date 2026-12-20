@@ -1,5 +1,21 @@
 # One SDK clock for both layers
 
+**Test eight shared midpoint samples for colour, but keep opening
+selection at the frame start.** In the moving-highlight panel,
+frame-to-frame RGB jump RMS against 64 midpoints was 11.808 with
+both layers at the left edges, 8.027 with only the view at midpoints
+and 0.894 with both at midpoints. The latter still had peak error
+5.693. These are continuous output code differences for one motion,
+not a production preset decision. All comparison arms used the same
+128-step source; this run does not price a direct eight-step sender.
+
+Source `2a8fd6e15`, receipt
+`d40229f46:docs/doperpowers/ledgers/2026-12-20-classroom-joint/sweep.counts`:
+the packet was 777,932 bytes, the sender's retained predictor peaked
+at 78,120 bytes and the decoded reader occupied 19,832,360 bytes.
+All 256 ticks and 368,640 records passed transport checks. The
+independent eight-step source matched all 23,040 shared records.
+
 [Clock handoff](beam_time.h) carries two frames of Screen data for
 the physical panel [918,934) × [344,434), not a rescaled viewport.
 At each of 128 SDK steps the sender borrows 1,440 records in x-major
