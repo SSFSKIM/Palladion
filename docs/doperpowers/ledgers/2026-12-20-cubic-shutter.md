@@ -669,3 +669,39 @@ the aggregate union, so even a matching total would miss this bug.
 Conversely node 963 at position 119 leaves columns [86,154) of band
 83 empty. These distinguish a safe gap test from both an edge-only
 shortcut and a full contour interval.
+
+## Deliver changes inside a page
+
+**Preserve the lane masks through final colour and the encoder handoff.**
+For the same black backdrop and fully paired program, previous later
+changes OR opening edits OR current later changes is a conservative
+union at pixel granularity. Previous-only bits restore the opening.
+Save the **current later changes**, not that union. No previous
+output colours at the sender. Never infer that a hold preserves IDs.
+
+The [edited stream](2026-12-20-lane-delivery.counts), including seeks
+and a repeat, used 7,544,972 B rather than 8,411,036 B. Nine full pushes
+account for 7,163,776 B of pixels alone. The six updates used 7,402
+nonempty group descriptors (29,608 B), then 57,522 literal RGBA pixels
+(230,088 B); every position including full pushes has an 8,100 B map.
+The prior union used 24,872 B at peak instead of the prior 8,100 B
+page map, plus a submitted section digest. There is also one mask
+per opening page during change detection and temporary copies to form
+the union. Peak is not just the handoff count.
+
+- At `c17ef0250` the old producer failed the new checks. The second
+  request for frame 2 refolded 44,576 pixels. At `7c0d60ebd`, an
+  identical submitted section digest within this fixed session,
+  after a fully paired exposure, sends an empty update. The position
+  still emits its own packet. No source-index equality test is used.
+- The independent post-close edit check matched all 124,416,000 fresh
+  bytes and the CLI's codec configuration, tags, packet clock, flags
+  and payload. Same reproduction as the edited stream above.
+- [Receiver controls](../../../cpp/media/tests/delivery/lane_check.py):
+  in fresh private scratch run with python3 -I. First and last groups,
+  high bit, row transition, nontrivial alpha, empty update and a
+  subsequent full removal all matched after decoding. Rejected an
+  empty descriptor even with the right total population, a change
+  outside support, incorrect group count, short and trailing payloads.
+  Only the last full push defines support. The codec still consumes
+  the whole picture on every timestamp.
