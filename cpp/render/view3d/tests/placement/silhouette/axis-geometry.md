@@ -1,9 +1,9 @@
 # Sparse geometry for the shared RGB comparator
 
 [Header](axis_geometry.h) at `4716ac3bf9ef5fce6910c61ff3fb12f328377203`.
-Use that file verbatim with the light-transport TU; it has no generated
-include or renderer dependency. Source-only at preparation. This is a
-geometry candidate, **not** an eligibility decision. In particular an
+The [paired result](axis-result.md) uses this file verbatim with the
+light-transport TU. It has no generated include or renderer dependency.
+This is a geometry candidate, **not** an eligibility decision. An
 isolated draw can be perfectly integrated and still be the wrong draw.
 
 ## Costed support
