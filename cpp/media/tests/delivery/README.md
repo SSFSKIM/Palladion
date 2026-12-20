@@ -24,7 +24,10 @@ until there is native whole-file evidence.
 ## Which evidence applies?
 
 * **Cross-package edit.** [Tangent planner](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md#tangent-finding-the-units-before-any-edit-pixels-exist)
-  checks scheduled units against ordered frame keys, not encoded bytes.
+  checks scheduled units against ordered frame keys. The subsequent
+  [60-position repair](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md#tangent-checking-the-proposed-cut-on-a-private-cpu-rendition)
+  and [one-frame shifts](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md#one-position-shift-separating-packet-reuse-from-clock-reuse)
+  check actual CPU FFV1 streams at the separate private pins given there.
 * **W-math retime.** [Measured 24-picture repair](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md#can-a-revision-actually-omit-encoder-submissions)
   separates FFV1 submissions from packet copies and full checks. The
   integrated producer lives at a separate private pin, not this checkout.
