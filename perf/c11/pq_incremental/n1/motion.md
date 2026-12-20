@@ -174,11 +174,12 @@ The [one-shot Gate](motion_gate.cpp) starts with a validated snapshot,
 not the eager oracle. Keep all original ordinals, including zero-alpha
 gaps, and bind every opening label independently of visibility. Its
 draws can refer to local centrelines: do **not** pass them as ordinary
-DisplayLists. A round cap and round join, positive device width ≤256 px,
-and finite transformed controls within ±65,536 px on both axes admit
-the fast bound. Other strokes still use the original eager bridge.
+DisplayLists. Require positive device width ≤256 px and finite transformed
+controls within ±65,536 px on both axes. The illustration control admits
+only round caps with round joins. The bounded-miter experiment below
+adds one other pair. All other strokes use the original eager bridge.
 
-1. Pad the transformed hull by the radius plus one pixel. Endpoint
+1. For round strokes pad the hull by the radius plus one pixel. Endpoint
    snaps choose another control. Round joins, normal crossings and
    clipped inner intersections stay within the radius of the centre
    hull, unlike unrestricted miters or square caps. The guard exceeds
@@ -194,8 +195,8 @@ the fast bound. Other strokes still use the original eager bridge.
    geometry charged but inactive until the true first row. Release the
    physical Item after the last row. The complete compact palette is
    published up front, even for ranks that never acquire an Item.
-   The active bitmap remains in
-   **paint** order, regardless of physical slot reuse. While pending,
+   The active bitmap remains in **paint** order regardless of physical
+   slot reuse. While pending,
    a rank owns an event link; once active it uses that word for its slot.
 
 The gated oracle compares the original tagged stock headers, ordered
@@ -204,7 +205,10 @@ image comparison alone cannot catch a lost contact. The eager control
 `61538e9d7` still expanded all 9,472 strokes. The Y-only `c4a3f6ee5`
 passed both authored exposures and the reach check, skipping 4,352 stroke
 calls per exposure; on flight 200 the output was 375,656 stroke points
-instead of 682,656. Do not attribute these counts to the later X test.
+instead of 682,656. With slot reuse and XY rejection at `b308f2cd7`,
+flight 200 needed 808 physical slots and 4,290 expansions (315,120
+stroke points). The 830 additional exclusions include eight whose
+stock outlines also missed Y despite passing the conservative Y test.
 
 Price the initial admission control transforms **and** those needed
 by actual expansion. Gate retention includes recipe capacity, source
@@ -218,11 +222,11 @@ estimate nor a timing.
 
 ## Independent transfer to a moving camera
 
-Keep the illustration producer unchanged. The original 30 Hz C11
+The original 30 Hz C11
 linearity scene counter-scales strokes as its camera zooms roughly 95×.
 The samples fixed from the authored cues are 535 and 575 (zoom), 605
-(tangent reveal), 978 and 1010 (restore). Report admissions even if
-zero: the SDK's default butt cap and miter join are outside this gate.
+(tangent reveal), 978 and 1010 (restore). Use `Authored.Linearity`
+with `PLD_MOTION_LINEARITY` and the verified `PLD_LINEARITY_HASH`.
 Use the 2D overlay headers to establish camera motion, not the number
 of 3D view steps. A collapsed exposure is not eight distinct poses.
 
@@ -231,3 +235,21 @@ stock and candidate. Separately record whether the Worker's snapshot
 agrees: view-group composition can round differently before narrowing
 to float, and a difference there would not measure stroke admission.
 Count original ordinals in the emitted snapshot after stroke suppression.
+
+The unchanged round-only transfer (`9e6b86f5c`, evidence `94616b5a6`)
+found identical snapshots but **zero** eligible strokes out of 608.
+The SDK defaults to a butt cap and miter join. Despite this, temporal
+sharing reduced spatial replay from 7,589,790 to 2,753,409 pixel poses.
+Admission and temporal reuse address different work.
+
+The single extension at `e091cc1b3` admits butt caps with miter joins
+only for limits L in [1,10]. Pad by radius × L plus the same pixel.
+Stock emits an outer miter only if (1 + dot) × L² ≥ 2; its displacement
+is radius × √(2 / (1 + dot)). Smooth interior joins turn round, cusp
+flips bevel, and a closed two-point reversal has flat ends. Preserve
+the complete device style for expansion, charging its recipe storage.
+Compare with the original five positions, not easier replacement shots.
+The baseline's 160 Y rejects eliminated only 3,216 of 205,600 fresh
+segments. The larger opportunity is avoiding the scan and residency
+of 224,290 expanded outline points against 59,337 centre controls.
+Charge both the new admission scan and retransforming survivors.
