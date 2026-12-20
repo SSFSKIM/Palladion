@@ -27,11 +27,19 @@ Replay excludes two makers sharing a global stop, holds without a named stop (in
 backend free/ack batches), and abstract loans, aggregate readbacks, readmissions and creations whose size classes,
 packing or retirement would change the history. These are limits of replay, not exclusions from the byte model.
 
-## Plan — after form 2 lands and the Yield gate closes
+## Model and production answers
 
-Have needplan::stallGroups return each group's holders under its closed obstacles. Production can then retire the
-Rules::adjust observer. The model must keep deriving eligibility independently from its own state, never from
-that output, so the differential can detect a wrong holder set.
+| Case | Observed difference | Differential rule |
+|---|---|---|
+| D14 | The old byte model answered Never from a placement's saved need. Production at 8c9fcaa5c answered a runnable Bound ticket, then Never on retry. | Compare both answers. The model now judges finality only on retry. |
+| Direct Y8 | Mutation 19 removed the cut's judgement. With two direct grows and no Frame tickets, no retry is owed and the circle goes silent. | Red: `Y8 direct grows: stalled group without exactly one report`. Production refused B at the child cut in both registration orders. |
+| Alternating region sizes | Production and the unmutated model gave only the Normal refusal an immediate recovery call. Mutation 2 gave three extra calls; both model histories made three gated attempts. | Allowed: gpu.h, whenRoom, “a spurious one is allowed”. Same-size retry stays held, different size is an arrival. No second gated attempt by a contender between changes. |
+
+A successful registration allows one early call on either side. No call is allowed before registration and exactly
+one must have arrived by the first modeled room or report event. At 411e48194 with b000d2741 joined,
+[ OK ] RoomDifferential.DirectGrowsAtChildCut and [ OK ] RoomDifferential.GatedRecoveries. Dropping the required
+callback (driver mutation 76): `gated recoveries step 1 callback for registerA: expected 1, got 0 (missed required wake)`.
+The inherited-obstacle case checks C's next placement too: an optional early call cannot hide EndThisFrame.
 
 ## Yield and report controls
 
@@ -67,7 +75,7 @@ Seeded three-owner probe (sample, seeds 1–12 × 250): 2,569 worlds closed, 590
 2,558,638,032 transitions. Skipped 431 (419 beyond three million states, 12 beyond the slots);
 at most 42 skipped in a unit.
 
-## Closure and stamp
+## First closure and stamp (before direct Y8 and alternating sizes)
 
 At `762b65faa1f52a53`, 184 green markers: 170 single-request classes (17 individual programs and
 153 unordered pairs), one `calls.done` for all 30 call programs, one `named.done` covering 142 runs with
@@ -81,7 +89,7 @@ probe: seeds 1-12, 250 worlds each: 2569 run, 431 skipped (419 past 3000000 stat
 calls worlds 30 states 5492 transitions 5462 quiescent 1552 sleepers 0 publications 0 largest 545 entries 0 cpu 0.0
 ```
 
-## Earlier mutations, rerun at the same digest
+## Earlier mutations, rerun at the first digest
 
 First failing named world and property per mutation. Together with 62–75 above: 69 red; the same six
 exceptions as #455 were green (not caught). None is new. Their status in
@@ -140,3 +148,16 @@ exceptions as #455 were green (not caught). None is new. Their status in
 | 59 | O2 a placement whose credit fits held behind a growth under their child | terminal |
 | 60 | T74 end at deferral leaves two | never |
 | 61 | E17 a speculative free's completion closes the stall | never |
+
+
+## Model-only head cb91fe5ae
+
+184 green markers (170 byte classes, all 32 call programs in one marker, all named runs in one marker,
+12 probe units). Direct grows make 19 red; 2 remains green for the reason above. The stamp step wrote:
+
+```text
+fnv1a64 93a683d329734c31 classes 170 worlds 51057 states 2933329493 transitions 11960180746 perclass eb937eef4bd250e2
+named: 142 worlds (fourth and their red forms), 12683065 states
+probe: seeds 1-12, 250 worlds each: 2569 run, 431 skipped (419 past 3000000 states, 12 past the slots), 14.4% skipped; smaller probes (over a third skipped): none
+calls worlds 32 states 5519 transitions 5487 quiescent 1555 sleepers 0 publications 0 largest 545 entries 0 cpu 0.0
+```
