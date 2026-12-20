@@ -10,6 +10,7 @@ when only one list is edited. Nothing here changes an authored handle.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from palladion.mobject.collection import Group, VGroup
@@ -329,17 +330,16 @@ class Lens:
             check(views[id(item.mobject)])
         with settling():
             replay = getattr(item, "_replay_views", None)
-            if replay is not None:
-                if changed:
-                    replay(views)
-                return
             if changed:
+                if replay is not None:
+                    replay(views)
                 operands = {k: v for k, v in old.items() if id(v) in views and views[id(v)] is not v}
                 self._bound.append((item, operands, old["mobjects"]))
                 # Stage compile-local views, never author new operands on a played item.
                 vars(item)["mobjects"] = tuple(views.get(id(h), h) for h in old["mobjects"])
                 vars(item).update((k, views[id(v)]) for k, v in operands.items())
-            item._prepare()
+            if replay is None:
+                item._prepare()
 
     def _box_versions(self, role):
         """Every drawing reachable through this list, never through a
@@ -405,7 +405,7 @@ class Lens:
             return {id(h) for h in role._carriers()}
 
         @cache
-        def projection(role, which, component, frame):
+        def projection(role, which, component, frame, attachment):
             # All carrier reads in this reduction share one projection.
             # A role chooses its membership at its own cuts. Each member
             # independently chooses its drawing, including after a cut
@@ -435,22 +435,45 @@ class Lens:
                 return value, True if present is True or other is True else X.logical_or(present, other)
 
             @cache
-            def branch(h, authored):
+            def branch(h, authored, guide=None):
                 current = (0., False)
                 if authored:
                     if id(h) in carriers:
                         current = edge(h.node), True
+                    # An independent selection has no alignment of its
+                    # own. Retiring children should converge on the live
+                    # bounds of its survivors, regardless of list order.
+                    fading = []
                     for child in h._geometry_children():
-                        current = union(current, branch(child, True))
+                        child_box = branch(child, True)
+                        if attachment and child_box[1] is not True:
+                            fading.append(child)
+                        else:
+                            current = union(current, child_box)
+                    fallback = current[0] if current[1] is True else guide
+                    for child in fading:
+                        current = union(current, branch(child, True, fallback))
                 for index, version in enumerate(self._versions.get(id(h), ())):
                     if not version.drawings:
                         continue
                     drawn = (0., False)
                     pair = version.result
+                    # A padded branch grows from the nearest enclosing
+                    # stable sibling, not the coordinate system's origin.
+                    reference = guide
+                    if attachment:
+                        reference = next((edge(p.node) for p in version.drawings
+                                          if not p.faded_source and not p.faded_target), guide)
                     if pair is not None:
-                        drawn = edge(pair.node), pair.contributes(pair.node.read("morph_progress"))
+                        progress = pair.node.read("morph_progress")
+                        bound = edge(pair.node)
+                        if reference is not None and pair.faded_source != pair.faded_target:
+                            weight = progress if pair.faded_source else 1. - progress
+                            weight = X.maximum(0., X.minimum(1., weight))
+                            bound = reference * (1. - weight) + bound * weight
+                        drawn = bound, pair.contributes(progress)
                     for child in version.displayed:
-                        drawn = union(drawn, branch(child, False))
+                        drawn = union(drawn, branch(child, False, reference))
                     if not authored and index == 0:
                         # The parent gates its child's first version, but
                         # not later ones (even if the first was empty).
@@ -468,7 +491,7 @@ class Lens:
             if e.op != X.Op.Read or not isinstance(e.owner, RoleBox):
                 return None
             r = e.owner
-            return projection(r.role, r.channel.removesuffix("_box"), r.component, r.frame)
+            return projection(r.role, r.channel.removesuffix("_box"), r.component, r.frame, r.attachment)
 
         _replace_reads(core.root, leaf)
         if starts:
@@ -582,6 +605,20 @@ class Lens:
                 "then the changed list. This build keeps reading the original list. "
                 "To follow the final members from the start instead, read a fresh Group of those members.")
 
+    @contextmanager
+    def authored_operands(self):
+        """A membership query reads the score, not a partially projected plan."""
+        planned = []
+        try:
+            for item, operands, subjects in reversed(self._bound):
+                state = vars(item)
+                planned.append((state, {k: state[k] for k in (*operands, "mobjects")}))
+                state.update(operands, mobjects=subjects)
+            yield
+        finally:
+            for state, saved in reversed(planned):
+                state.update(saved)
+
     def restore_operands(self):
         for item, operands, subjects in reversed(self._bound):
             vars(item)["mobjects"] = subjects
@@ -611,21 +648,41 @@ def _operands(item):
 
 
 def _can_prepare(item):
-    return (hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)) and not getattr(
+    from .composition import AnimationGroup, LaggedStart
+
+    # A plain group's group= is a suspension operand, not a precomputed
+    # family like LaggedStartMap's. Each member prepares its own operands.
+    plain = type(item) in (AnimationGroup, LaggedStart) and item.group is not None
+    return (plain or hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)) and not getattr(
         item, "_requires_authored_family", False)
+
+
+def can_project_slots(item):
+    # A morph's drawing shell is already a presence operand. Do not
+    # exchange it for new pairs after presence is indexed.
+    from palladion.morph.morphing import Morphing
+
+    return _can_prepare(item) and not isinstance(item, Morphing)
 
 
 def prepare_items(items):
     """A group still prepares its introducers at hand-over. It must not
     silently use a prebuilt shape after its input is transformed."""
+    from palladion.morph.transform import ReplacementTransform
+
     from .animation import Animation
 
+    # A named member stays itself. Only an enclosing collection may
+    # instead address a slot changed by a replacement.
+    replaced = {id(it.mobject) for it in items if isinstance(it, ReplacementTransform)}
     sources = [h for it in items if (h := getattr(it, "_result_source", None)) is not None]
     touched = {id(m) for h in sources for m in _family(h)}
     for item in items:
         item.__dict__.pop("_deferred", None)
-        if touched and isinstance(item, Animation) and getattr(item, "_result_source", None) is None:
-            if any(id(m) in touched for h in _operands(item) for m in _family(h)):
+        if (touched or replaced) and isinstance(item, Animation) and getattr(item, "_result_source", None) is None:
+            slots = replaced and can_project_slots(item)
+            if any(id(m) in touched or (slots and h is not m and id(m) in replaced)
+                   for h in _operands(item) for m in _family(h)):
                 item._deferred = True
                 if _can_prepare(item):
                     item.__dict__.pop("_prepared", None)

@@ -274,7 +274,11 @@ def entries(compiler) -> tuple[Verdicts, dict]:
             spans[i][-1][1] = where
         held = now
 
-    return verdicts(compiler, watch), spans
+    lens = compiler.__dict__.get("lens")
+    if lens is None:
+        return verdicts(compiler, watch), spans
+    with lens.authored_operands():
+        return verdicts(compiler, watch), spans
 
 
 def _at(item) -> str:
