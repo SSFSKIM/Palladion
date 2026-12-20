@@ -1,0 +1,97 @@
+# 13ff03c36d7f39e48cf8c19213d97c19d7574b80 standalone Linux CPU, rim-census/README.md
+discovery f=30 signs=8660 facing=38 edges=1328 pieces=2224 cutPoses=896 union=199 uncutEdgeTests=115536
+rimGuard f=30 auditOnly=0 queried=199 clear=95 includingLeafSaves=47 refused=104 floorDomain=0 firstUnresolvedDraw3=4 firstUnresolvedDraw6=76 firstUnresolvedDraw7=24 corners=796 draws=1477 transformedPlanes=11816 boxes=13356 planePairs=42233 leaves=813 trianglePairs=3584 vertexPlaneTests=86016 cornerAxes=2826 obliqueRejects=1248
+rimGuardAudit f=30 auditOnly=0 firstOnR15Lane=97 otherFirst=4 projectedOnly=0 unresolved=3 queries=19790 collected=460178 clips=35311 laneRays=3896 polygonRays=3074 directTests=637428 firstDraw3=4 firstDraw6=75 firstDraw7=22
+turnover f=30 left=16 joined=16 touched=19
+census f=30 poses=200 edges=33200 boxes=167603 partial=896 unanimous=409 maxAreaDelta=3.996802889e-15 rim=205 referenceOnly=6 priorWiderUnion=205
+discovery f=31 signs=8669 facing=20 edges=1312 pieces=2200 cutPoses=888 union=194 uncutEdgeTests=108896
+rimGuard f=31 auditOnly=0 queried=194 clear=111 includingLeafSaves=43 refused=83 floorDomain=0 firstUnresolvedDraw6=64 firstUnresolvedDraw7=19 corners=776 draws=1572 transformedPlanes=12576 boxes=12676 planePairs=39704 leaves=799 trianglePairs=3570 vertexPlaneTests=85680 cornerAxes=2425 obliqueRejects=1070
+sphere decline 31:190,122 lane=2 depthAtY3=4.886790814 zAtY3=1.317867564 waveDepth=5.071920698 waveY=2.832644098 ballDepth=5.38161014 nearest=6
+rimGuardAudit f=31 auditOnly=0 firstOnR15Lane=78 otherFirst=3 projectedOnly=1 unresolved=1 queries=22922 collected=507339 clips=40474 laneRays=4152 polygonRays=11266 directTests=844018 firstDraw6=64 firstDraw7=17
+turnover f=31 left=14 joined=14 touched=22
+census f=31 poses=200 edges=32800 boxes=166158 partial=888 unanimous=393 maxAreaDelta=5.218048216e-15 rim=200 referenceOnly=6 priorWiderUnion=200
+discovery f=32 signs=8636 facing=14 edges=1312 pieces=2196 cutPoses=884 union=183 uncutEdgeTests=95120
+rimGuard f=32 auditOnly=0 queried=183 clear=115 includingLeafSaves=35 refused=68 floorDomain=0 firstUnresolvedDraw6=51 firstUnresolvedDraw7=17 corners=732 draws=1554 transformedPlanes=12432 boxes=11776 planePairs=36483 leaves=787 trianglePairs=3534 vertexPlaneTests=84816 cornerAxes=3044 obliqueRejects=1210
+rimWitness f=32 p=173,138 admitted=1
+rimWitness f=32 p=174,138 admitted=1
+rimWitness f=32 p=181,148 admitted=1
+rimGuardAudit f=32 auditOnly=0 firstOnR15Lane=64 otherFirst=2 projectedOnly=0 unresolved=2 queries=23687 collected=532307 clips=28858 laneRays=4172 polygonRays=9571 directTests=832341 firstDraw6=50 firstDraw7=16
+turnover f=32 left=10 joined=10 touched=10
+switch j=2 det=-0.0001793377848,-0.0001809623153 left=1 right=0
+switch j=3 det=0.0004736719949,0.0004774838052 left=0 right=1
+census f=32 poses=200 edges=32800 boxes=164762 partial=884 unanimous=388 maxAreaDelta=4.884981308e-15 rim=191 referenceOnly=8 priorWiderUnion=191
+rimGuard f=30 auditOnly=1 queried=172 clear=95 includingLeafSaves=31 refused=77 floorDomain=0 firstUnresolvedDraw6=56 firstUnresolvedDraw7=21 corners=688 draws=1374 transformedPlanes=10992 boxes=12151 planePairs=38344 leaves=810 trianglePairs=3626 vertexPlaneTests=87024 cornerAxes=2403 obliqueRejects=1213
+rimGuardAudit f=30 auditOnly=1 firstOnR15Lane=61 otherFirst=1 projectedOnly=14 unresolved=1 queries=22098 collected=313910 clips=157484 laneRays=3912 polygonRays=117104 directTests=8305594 firstDraw6=56 firstDraw7=6
+rimLight f=30 active=95 fixedTests=67460 fixedShades=3040 centroidBoxes=57021 leafFaces=37993 ball=587 floor=595 fallbackPoses=0 fallbackTests=0 fallbackShades=0 otherFixedTests=19876 otherFixedShades=3040
+rimOracle f=30 faces=1804800 front=853960 binLookups=2367032 maxBinIdBytes=49608 pixelPoses=38000 faceRetests=400699 clips=400699 fans=567293 highShades=54612128 lowShades=13653032 areaDelta=1.654232307e-14 momentDelta=1.215694212e-14 sensitivity8=4.122957967e-05 sensitivity192=3.912052861e-05
+rimActive sampledNL=dark n=90 spatialRms=5.712754846->2.092975806e-06 timingRms=0.269139771 totalRms=5.717020953->0.2691408062 spatialPeak=5.50761537e-06@196,132 atPeakNL=-0.3417982048,-0.2716818549 minNV=-0.02339208379
+rimActive sampledNL=lit n=2 spatialRms=0.5844125561->0.007584946583 timingRms=0.165226943 totalRms=0.7476526593->0.1717429982 spatialPeak=0.009360409687@168,139 atPeakNL=0.01214561679,0.135562774 minNV=-0.00922922582
+rimActive sampledNL=mixed n=3 spatialRms=0.9981039966->0.003313771213 timingRms=0.02150942049 totalRms=1.008867037->0.01923908475 spatialPeak=0.007387322436@169,140 atPeakNL=-0.06259432118,0.07685696153 minNV=-0.02981592342
+rimActive sampledNL=empty n=0
+check f=30 auditRequests=172 auditPass=95 evaluated=190 maxLaneAreaDelta=5.218048216e-15
+support f=30 rim=205 corrected=95 declinedCut=104 unscoredMiss=4 scoredFixedMiss=2 scoredNeighborOnly=93 turnoverCorrected=4/19
+pixel frame n=97 fixed=5.51079802/43.00145017@30:179,148 policy=0.2608714466/2.028070904@30:196,136 fixedSpace=5.50620346/42.92811878@30:179,148 policySpace=0.001235248891/0.009360409687@30:168,139 time=0.2607891531/2.028066122@30:196,136 better=86 worse=9 maxLoss=0.1339918612@30:169,141 byteOver1=36->2
+rimGuard f=31 auditOnly=1 queried=336 clear=191 includingLeafSaves=65 refused=145 floorDomain=0 firstUnresolvedDraw6=105 firstUnresolvedDraw7=40 corners=1344 draws=2721 transformedPlanes=21768 boxes=24717 planePairs=78354 leaves=1774 trianglePairs=7969 vertexPlaneTests=191256 cornerAxes=5456 obliqueRejects=2433
+rimGuardAudit f=31 auditOnly=1 firstOnR15Lane=117 otherFirst=4 projectedOnly=21 unresolved=3 queries=43149 collected=718823 clips=265818 laneRays=7476 polygonRays=189895 directTests=15898508 firstDraw6=103 firstDraw7=18
+rimLight f=31 active=111 fixedTests=73964 fixedShades=3552 centroidBoxes=64632 leafFaces=42233 ball=678 floor=699 fallbackPoses=0 fallbackTests=0 fallbackShades=0 otherFixedTests=63552 otherFixedShades=6112
+rimOracle f=31 faces=1804800 front=855188 binLookups=2365471 maxBinIdBytes=78240 pixelPoses=60400 faceRetests=637569 clips=637569 fans=906417 highShades=87257632 lowShades=21814408 areaDelta=1.831867991e-14 momentDelta=1.443289932e-14 sensitivity8=0.0001791744695 sensitivity192=0.0001706504649
+rimActive sampledNL=dark n=95 spatialRms=5.262111412->2.233653385e-06 timingRms=0.2706443229 totalRms=5.231877002->0.270645252 spatialPeak=5.323225153e-06@198,130 atPeakNL=-0.1345189879,-0.04360683035 minNV=-0.01424518106
+rimActive sampledNL=lit n=9 spatialRms=0.9545105333->0.00633127563 timingRms=0.5027974743 totalRms=1.286548658->0.505263349 spatialPeak=0.009557046243@171,140 atPeakNL=0.004323414503,0.1292973526 minNV=-0.0247792623
+rimActive sampledNL=mixed n=7 spatialRms=1.652957199->0.007587978424 timingRms=0.3095009259 totalRms=1.933054008->0.3065814919 spatialPeak=0.01867760632@172,141 atPeakNL=-0.07122472484,0.06934718767 minNV=-0.04063533511
+rimActive sampledNL=empty n=0
+check f=31 auditRequests=336 auditPass=191 evaluated=302 maxLaneAreaDelta=5.717648577e-15
+support f=31 rim=200 corrected=111 declinedCut=83 unscoredMiss=3 scoredFixedMiss=3 scoredNeighborOnly=188 turnoverCorrected=16/22
+pixel frame n=114 fixed=4.813675753/47.13693383@31:182,149 policy=0.2964335984/2.282647999@31:199,137 fixedSpace=4.828513859/47.09102016@31:182,149 policySpace=0.002588498454/0.01867760632@31:172,141 time=0.2962881289/2.282642694@31:199,137 better=101 worse=10 maxLoss=0.504432602@31:170,138 byteOver1=45->2
+pairs toFrame=31 attempts=371 scored=190 lostLeft=12 lostRight=0 lostBoth=169 unscoredDespiteOneActive=3
+jump matched n=190 fixed=4.936738668/47.1369038@31:182,149 policy=0.2943977855/2.282617902@31:199,137 fixedSpace=4.941177447/47.09101985@31:182,149 policySpace=0.002130069998/0.01867760106@31:172,141 time=0.294315284/2.282612934@31:199,137 better=169 worse=17 maxLoss=0.504432602@31:170,138
+jump twoActive n=17 fixed=9.467118539/33.40344422@31:176,147 policy=0.2382351791/0.8964911904@31:172,143 fixedSpace=9.576885215/33.38577289@31:176,147 policySpace=2.438933165e-06/5.055458445e-06@31:172,143 time=0.2382360222/0.8964952674@31:172,143 better=17 worse=0 maxLoss=0@0:0,0
+jump oneActive n=169 fixed=4.287592293/47.1369038@31:182,149 policy=0.3017594802/2.282617902@31:199,137 fixedSpace=4.268856636/47.09101985@31:182,149 policySpace=0.002258493273/0.01867760106@31:172,141 time=0.3016689243/2.282612934@31:199,137 better=152 worse=17 maxLoss=0.504432602@31:170,138
+jump neitherActive n=4 fixed=0.1684667412/0.5190899766@31:199,133 policy=0.1684667412/0.5190899766@31:199,133 fixedSpace=9.182941714e-05/0.0002610230555@31:172,138 policySpace=9.182941714e-05/0.0002610230555@31:172,138 time=0.1684665721/0.5190899707@31:199,133 better=0 worse=0 maxLoss=0@0:0,0
+jump turnoverSubset n=20 fixed=5.141004703/21.57025618@31:172,145 policy=0.2550995667/1.169691333@31:171,141 fixedSpace=5.234229284/21.99120568@31:172,145 policySpace=0.004452875416/0.01867760106@31:172,141 time=0.2559490324/1.181011812@31:171,141 better=18 worse=2 maxLoss=0.5008512426@31:197,142
+worstJump toFrame=31
+endpoint f=30 at=199,137 active=0 fraction=0,0,0 fixed=-3.009661975e-05,-2.958104216e-05,-2.875852265e-05 policy=-3.009661975e-05,-2.958104216e-05,-2.875852265e-05 time=-2.975977401e-05,-2.924996681e-05,-2.843665295e-05 truth=126.4866405,125.7305907,124.8225577
+endpoint f=31 at=199,137 active=1 fraction=0,0.0009023831195,0.002472726037 fixed=-3.642026592,-1.424067729,-0.2096972288 policy=-2.282647999,-0.8999916175,-0.1354549276 time=-2.282642694,-0.8999863092,-0.1354497161 truth=130.155799,127.1813257,125.0581809
+rimGuard f=32 auditOnly=1 queried=177 clear=108 includingLeafSaves=36 refused=69 floorDomain=0 firstUnresolvedDraw6=53 firstUnresolvedDraw7=16 corners=708 draws=1480 transformedPlanes=11840 boxes=12219 planePairs=37637 leaves=620 trianglePairs=2785 vertexPlaneTests=66840 cornerAxes=2201 obliqueRejects=983
+rimGuardAudit f=32 auditOnly=1 firstOnR15Lane=63 otherFirst=2 projectedOnly=3 unresolved=1 queries=22479 collected=363720 clips=64497 laneRays=3900 polygonRays=36989 directTests=4298605 firstDraw6=51 firstDraw7=14
+rimLight f=32 active=115 fixedTests=79436 fixedShades=3680 centroidBoxes=70367 leafFaces=45082 ball=743 floor=716 fallbackPoses=0 fallbackTests=0 fallbackShades=0 otherFixedTests=47348 otherFixedShades=3456
+rimOracle f=32 faces=1804800 front=853188 binLookups=2353745 maxBinIdBytes=79920 pixelPoses=44600 faceRetests=641507 clips=641507 fans=911049 highShades=87639104 lowShades=21909776 areaDelta=2.109423747e-14 momentDelta=1.221245327e-14 sensitivity8=0.0001614747698 sensitivity192=0.0001484121271
+rimActive sampledNL=dark n=86 spatialRms=6.197437352->1.908319368e-06 timingRms=0.2103413524 totalRms=6.22211097->0.210341982 spatialPeak=5.561293392e-06@201,131 atPeakNL=-0.1175164499,-0.05770907835 minNV=-0.01227743232
+rimActive sampledNL=lit n=19 spatialRms=2.301932893->0.005638871464 timingRms=0.356317954 totalRms=2.453303308->0.3579700357 spatialPeak=0.009569612035@175,141 atPeakNL=0.01757380994,0.1394095416 minNV=-0.02294347699
+rimActive sampledNL=mixed n=10 spatialRms=2.302432699->0.01234294756 timingRms=0.2541974187 totalRms=2.490676824->0.2501833696 spatialPeak=0.0396177037@175,142 atPeakNL=-0.08502208073,0.05711321508 minNV=-0.02485544808
+rimActive sampledNL=empty n=0
+rimLightPin 173,138 clips=1522 fixed=0.5294043017 region=0.331613857 spatial=0.007500359753 timing=0.3241134973
+rimLightPin 174,138 clips=3949 fixed=0.151373845 region=0.05030870014 spatial=0.006628970484 timing=0.04367972965
+rimLightPin 181,148 clips=5166 fixed=8.183167816 region=0.03089658274 spatial=1.737373339e-07 timing=0.03089675648
+check f=32 auditRequests=177 auditPass=108 evaluated=223 maxLaneAreaDelta=7.993605777e-15
+support f=32 rim=191 corrected=115 declinedCut=68 unscoredMiss=0 scoredFixedMiss=8 scoredNeighborOnly=100 turnoverCorrected=4/10
+pixel frame n=123 fixed=5.341836905/54.09862278@32:182,149 policy=0.2969587721/2.727689719@32:202,136 fixedSpace=5.301325747/54.13909223@32:182,149 policySpace=0.00415909595/0.0396177037@32:175,142 time=0.2969286624/2.72768937@32:202,136 better=105 worse=10 maxLoss=0.4129486757@32:173,139 byteOver1=43->2
+pairs toFrame=32 attempts=360 scored=215 lostLeft=8 lostRight=0 lostBoth=137 unscoredDespiteOneActive=4
+jump matched n=215 fixed=4.1681146/31.23165693@32:185,150 policy=0.3111044362/2.727659063@32:202,136 fixedSpace=4.145979486/31.16666255@32:185,150 policySpace=0.003633485015/0.0396177037@32:175,142 time=0.3110297625/2.727659058@32:202,136 better=187 worse=18 maxLoss=0.504432602@32:170,138
+jump twoActive n=17 fixed=7.034768388/19.91908515@32:179,148 policy=0.2415276181/0.9022857389@32:175,144 fixedSpace=7.192216198/19.94567657@32:179,148 policySpace=2.706264645e-06/5.060889521e-06@32:175,144 time=0.2415284025/0.9022898987@32:175,144 better=16 worse=1 maxLoss=0.040559584@32:189,149
+jump oneActive n=188 fixed=3.920659072/31.23165693@32:185,150 policy=0.2892934666/2.282647999@32:199,137 fixedSpace=3.870435412/31.16666255@32:185,150 policySpace=0.003885597511/0.0396177037@32:175,142 time=0.2892015703/2.282642694@32:199,137 better=171 worse=17 maxLoss=0.504432602@32:170,138
+jump neitherActive n=10 fixed=0.6390168327/2.727659063@32:202,136 policy=0.6390168327/2.727659063@32:202,136 fixedSpace=8.749791716e-05/0.0003097561046@32:175,139 policySpace=8.749791716e-05/0.0003097561046@32:175,139 time=0.6390168059/2.727659058@32:202,136 better=0 worse=0 maxLoss=0@0:0,0
+jump turnoverSubset n=19 fixed=4.087304589/20.31038899@32:174,145 policy=0.2722833305/1.169697791@32:171,141 fixedSpace=4.154067897/20.84344001@32:174,145 policySpace=0.005164522725/0.01867726647@32:172,141 time=0.2724962742/1.181042002@32:171,141 better=17 worse=2 maxLoss=0.500910398@32:197,142
+worstJump toFrame=32
+endpoint f=31 at=202,136 active=0 fraction=0,0,0 fixed=-3.065550787e-05,-3.013062742e-05,-2.929325318e-05 policy=-3.065550787e-05,-3.013062742e-05,-2.929325318e-05 time=-3.031249133e-05,-2.979348392e-05,-2.896547943e-05 truth=126.5107198,125.7542576,124.8455667
+endpoint f=32 at=202,136 active=0 fraction=0,0,0.001836231859 fixed=-2.727689719,-1.06054131,-0.1537754057 policy=-2.727689719,-1.06054131,-0.1537754057 time=-2.72768937,-1.060540967,-0.1537750725 truth=129.2660451,126.8419615,125.02575
+geometry all n=596 mass=289.5667701 laneRms=0.02733837534 areaRms=0.001238117099 denseLaneRms=0.02426803735 selectiveRms=0.02066314653 laneSSE=0.4454425128 falseEmpty=94 falseFull=77
+geometry accepted n=321 mass=163.0203049 laneRms=0.02442190334 areaRms=0.00122642857 denseLaneRms=0.02035748477 selectiveRms=0.00122642857 laneSSE=0.1914538255 falseEmpty=41 falseFull=45
+geometry declinedCuts n=255 mass=120.5425495 laneRms=0.03155970729 areaRms=0.001292471701 denseLaneRms=0.02923675327 selectiveRms=0.03155970729 laneSSE=0.2539838567 falseEmpty=39 falseFull=26
+geometry notDiscovered n=20 mass=6.003915702 laneRms=0.000491460328 areaRms=0.000491460328 denseLaneRms=0.000491460328 selectiveRms=0.000491460328 laneSSE=4.830665079e-06 falseEmpty=14 falseFull=6
+geometry turnoverSubset n=51 mass=25.49463581 laneRms=0.04078679567 areaRms=0.001073710003 denseLaneRms=0.03780845865 selectiveRms=0.03869093338 laneSSE=0.08484169777 falseEmpty=4 falseFull=6
+pixel scoredRim n=334 fixed=5.218909397/54.09862278@32:182,149 policy=0.2867609353/2.727689719@32:202,136 fixedSpace=5.206953494/54.13909223@32:182,149 policySpace=0.003016673803/0.0396177037@32:175,142 time=0.2866763889/2.72768937@32:202,136 better=292 worse=29 maxLoss=0.504432602@31:170,138 byteOver1=124->6
+pixel corrected n=321 fixed=5.322337833/54.09862278@32:182,149 policy=0.2697593557/2.282647999@31:199,137 fixedSpace=5.311343825/54.13909223@32:182,149 policySpace=0.003077118209/0.0396177037@32:175,142 time=0.2696658492/2.282642694@31:199,137 better=292 worse=29 maxLoss=0.504432602@31:170,138 byteOver1=123->5
+pixel fixedMiss n=13 fixed=0.5620174692/2.727689719@32:202,136 policy=0.5620174692/2.727689719@32:202,136 fixedSpace=7.255283416e-05/0.0002811438962@32:175,139 policySpace=7.255283416e-05/0.0002811438962@32:175,139 time=0.5620173425/2.72768937@32:202,136 better=0 worse=0 maxLoss=0@0:0,0 byteOver1=1->1
+pixel fixedNeighborOnly n=381 fixed=0.0002230427245/0.002439323936@31:174,141 policy=0.0002230427245/0.002439323936@31:174,141 fixedSpace=0.000126738046/0.00207290562@31:174,141 policySpace=0.000126738046/0.00207290562@31:174,141 time=0.0001641677439/0.001499737373@32:198,130 better=0 worse=0 maxLoss=0@0:0,0 byteOver1=0->0
+pixel correctedTurnoverSubset n=24 fixed=4.615036605/21.57028846@30:172,145 policy=0.2494948427/1.169664022@31:171,141 fixedSpace=4.695078475/21.99120601@30:172,145 policySpace=0.004806507786/0.01867760632@31:172,141 time=0.2495865617/1.18100859@31:171,141 better=22 worse=2 maxLoss=0.500910398@31:197,142 byteOver1=10->0
+pairs toFrame=0 attempts=731 scored=405 lostLeft=20 lostRight=0 lostBoth=306 unscoredDespiteOneActive=7
+jump matched n=405 fixed=4.544919128/47.1369038@31:182,149 policy=0.3033813322/2.727659063@32:202,136 fixedSpace=4.536426215/47.09101985@31:182,149 policySpace=0.003022770999/0.0396177037@32:175,142 time=0.3033031232/2.727659058@32:202,136 better=356 worse=35 maxLoss=0.504432602@31:170,138
+jump twoActive n=34 fixed=8.340092916/33.40344422@31:176,147 policy=0.2398870473/0.9022857389@32:175,144 fixedSpace=8.468905014/33.38577289@31:176,147 policySpace=2.576069031e-06/5.060889521e-06@32:175,144 time=0.2398878607/0.9022898987@32:175,144 better=33 worse=1 maxLoss=0.040559584@32:189,149
+jump oneActive n=357 fixed=4.098458191/47.1369038@31:182,149 policy=0.2952603557/2.282647999@32:199,137 fixedSpace=4.063915459/47.09101985@31:182,149 policySpace=0.003219527695/0.0396177037@32:175,142 time=0.2951691283/2.282642694@32:199,137 better=323 worse=34 maxLoss=0.504432602@31:170,138
+jump neitherActive n=14 fixed=0.5475236001/2.727659063@32:202,136 policy=0.5475236001/2.727659063@32:202,136 fixedSpace=8.875706108e-05/0.0003097561046@32:175,139 policySpace=8.875706108e-05/0.0003097561046@32:175,139 time=0.5475235628/2.727659058@32:202,136 better=0 worse=0 maxLoss=0@0:0,0
+jump turnoverSubset n=39 fixed=4.657537878/21.57025618@31:172,145 policy=0.2636111067/1.169697791@32:171,141 fixedSpace=4.738853171/21.99120568@31:172,145 policySpace=0.004812738423/0.01867760106@31:172,141 time=0.2641400325/1.181042002@32:171,141 better=35 worse=4 maxLoss=0.500910398@32:197,142
+endpoint f=31 at=199,137 active=1 fraction=0,0.0009023831195,0.002472726037 fixed=-3.642026592,-1.424067729,-0.2096972288 policy=-2.282647999,-0.8999916175,-0.1354549276 time=-2.282642694,-0.8999863092,-0.1354497161 truth=130.155799,127.1813257,125.0581809
+endpoint f=32 at=175,142 active=1 fraction=0.6666666667,0.6134460864,0.6127992862 fixed=1.382369814,2.220919728,2.739709121 policy=0.004700198025,0.002313677323,-0.005575354726 time=0.01785544091,0.02805746877,0.03404234897 truth=241.3523443,215.8233421,183.2116708
+largestLoss
+endpoint f=31 at=170,138 active=1 fraction=0.08333333333,0.08468717926,0.08287212381 fixed=0.1825412228,0.1406669173,0.07693480947 policy=0.6869738249,0.5213591256,0.2713109149 time=0.678786831,0.5155695425,0.2692373846 truth=188.2624275,160.1115107,136.4605821
+PASS rim controls; inspect declines, matched jumps and reference sensitivity
