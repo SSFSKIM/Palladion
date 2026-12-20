@@ -2326,7 +2326,7 @@
   ]
  },
  "own0705": {
-  "refused": "ModelStopped"
+  "refused": "NotImplementedError"
  },
  "own0708": {
   "presence": 2,
@@ -2650,7 +2650,7 @@
   "refused": "DuplicateMember"
  },
  "own0843": {
-  "refused": "NotImplementedError"
+  "refused": "OwnerRefused"
  },
  "own0844": {
   "presence": 0,

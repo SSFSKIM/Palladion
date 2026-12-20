@@ -2,6 +2,15 @@
  "gen0271": {
   "refused": "ModelStopped"
  },
+ "gen0410": {
+  "refused": "OrderRefused"
+ },
+ "gen0478": {
+  "refused": "OrderRefused"
+ },
+ "own0032": {
+  "refused": "OrderRefused"
+ },
  "own0037": {
   "rejected": true
  },
@@ -17,6 +26,9 @@
  "own0257": {
   "refused": "ModelStopped"
  },
+ "own0348": {
+  "refused": "OrderRefused"
+ },
  "own0429": {
   "rejected": true
  },
@@ -26,8 +38,26 @@
  "own0503": {
   "refused": "ModelStopped"
  },
+ "own0520": {
+  "refused": "OrderRefused"
+ },
+ "own0544": {
+  "refused": "OrderRefused"
+ },
  "own0581": {
   "refused": "ModelStopped"
+ },
+ "own0602": {
+  "refused": "OrderRefused"
+ },
+ "own0705": {
+  "refused": "ModelStopped"
+ },
+ "own0762": {
+  "refused": "OrderRefused"
+ },
+ "own0812": {
+  "refused": "OrderRefused"
  },
  "own0833": {
   "refused": "OrderRefused"
@@ -37,5 +67,8 @@
  },
  "own0855": {
   "rejected": true
+ },
+ "own0857": {
+  "refused": "OrderRefused"
  }
 }
