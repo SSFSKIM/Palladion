@@ -60,3 +60,50 @@ comparisons, 16,303 → 12,991 run closures and 9,392 → 6,080 final
 pixel conversions. Local state is not necessarily memory traffic;
 do not add these numbers into one speed proxy. Keep ordinary restore
 as the baseline for the authored illustration.
+
+## Authored illustration: do the gains compose?
+
+[Ordered visits](2026-12-20-illustration.counts). Fresh uncached SDK
+build of perf/c11/library/illustration/scene.py (360 frames, 60 Hz),
+verified hash 9ae07be58cc0…560bd. Single-core Linux CPU at 1080p,
+eight within-frame steps. Pass PLD_MOTION_ILLUSTRATION and
+PLD_MOTION_HASH to pq-illustration-test. 35d468d2d passes backdrop
+and both retention policies. The black shortcut in 98e5eef99 got
+4282449950 instead of 4287250996: use the uploaded half background
+and all ordered repetitions in each run.
+
+Visits: cold 274; **hot 275,295,310,274** (including reverse seek);
+flight 200; reacquire 290; hold 330. Settlement has 24 movers among
+2,217 paths. Both policies restore 4,014 cells and skip 496,601 over
+the hot visits. Both still expand 37,888 strokes (2,730,462 stroke
+points) before discovering the movers.
+
+| Four hot visits | Fresh | Resident rows | Rank union |
+|---|---:|---:|---:|
+| Segments | 4,454,025 | 52,905 | 72,509 |
+| Source words | 40,468,170 | 3,402,202 | 3,902,632 |
+| Peak retained producer bytes | — | 14,340,257 | 7,367,873 |
+| Pixel poses replayed | 66,355,200 | 2,316,368 | 2,316,368 |
+
+Projection failed at d434eeda2 (all 17,736 draws each exposure).
+Both projection and direct strip comparison passed at dbc8d4cfa.
+At **457b06a18**, Authored.Projected ran selection from the Worker
+description before expansion, on-demand reclassification, then
+spatial replay in the same test. Each hot visit submitted 192 draws
+and expanded 48 strokes (20 resource fetches); each cold admission
+costs 2,385 draws and 1,226 strokes. No second discovery or dense
+expanded frame required on admission. Dense fields then describe
+the independent control. Worker evaluation, visibility scans,
+signature comparisons and repair sublists still cost work.
+
+Proving full fills or empty 4×4 cells cut the four hot visits to
+**1,447,223 pixel poses**, 212,284 rather than 348,784 final folds,
+at 453,572 B additional logical reads. Cold 274: 2,616,832 → 951,472
+sites; reacquire 290: 2,417,312 → 841,292. Ordinary flight still
+costs 16,588,800, the hold 2,073,600. Checked packed fields, linear
+bits, splits, RGBA, owners and live picks against dense controls.
+Logical update bytes including labels: 2,912,940 ordinary, 1,820,940
+with spatial proofs, 1,338,780 collapsing equal final records too.
+These are sizes, **not a transported stream**: the witness expands
+representatives at the sender, retains a 16,588,800 B canvas and
+omits allocator and oracle from named estimates. Not timings.
