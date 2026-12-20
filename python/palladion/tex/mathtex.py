@@ -124,7 +124,7 @@ from palladion.core import Equation, TextStyle
 from palladion.expr import Expr, call_site
 from palladion.glyphs.typeset import GlyphTypeset
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject.handle import _guard_edit
+from palladion.mobject.handle import _guard_edit, settling
 from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
 
@@ -155,7 +155,8 @@ class SingleStringMathTex(GlyphTypeset):
     in a project: the builder binds a monochrome LaTeX page in the scene
     lock. Only a cold build needs latex and dvisvgm. Pass an extra preamble
     string as tex_template, and call scene.materialize_tex(eq) before
-    measuring a cold equation. Use separate arguments or substrings_to_isolate
+    measuring a cold equation. Size, colour-map and left-to-right options
+    take effect when the page is bound. Use separate arguments or substrings_to_isolate
     for addressable groups; external pages have no native syntax tree.
 
     A mobject added to it: the supported surface is stated in the module docstring."""
@@ -180,9 +181,8 @@ class SingleStringMathTex(GlyphTypeset):
         self._setup([tex_string], "", (), stroke_width=stroke_width, should_center=should_center, height=height,
                     organize_left_to_right=organize_left_to_right, tex_environment=tex_environment,
                     tex_template=tex_template, font_size=font_size, color=color, engine=engine, key=key, **kwargs)
-        if organize_left_to_right:
-            self._resolve_for_view()
-            self.sort(lambda p: p[0])
+        if engine != "tex" and organize_left_to_right:
+            self._sort_left_to_right()
 
     # -- construction ---------------------------------------------------------------------
     def _setup(self, strings: list[str], separator: str, isolate, *, stroke_width=0, should_center=True, height=None,
@@ -228,13 +228,72 @@ class SingleStringMathTex(GlyphTypeset):
             self.z_index = z_index
         if not should_center:
             self._waive_centring()
+        if engine == "tex":
+            # Keep values, not bound methods or selections: a cold copy settles its own page.
+            colors = self.__dict__.get("tex_to_color_map", {})
+            if height is not None or width is not None or colors or organize_left_to_right:
+                self._tex_options = dict(height=height, width=width, colors=colors.copy(),
+                                         organize=organize_left_to_right, overridden=frozenset())
+        else:
+            self._initial_size(height, width)
+        self._selections_hear = True
+
+    def _initial_size(self, height, width):
         # Manim's move_into_position, then its font size: a given height is kept; a given
         # width is scaled by font_size / 960 after it (as the pinned release executes it).
         if height is not None:
             self.height = height
         if width is not None:
-            self.width = width if height is not None else width * font_size / 960
-        self._selections_hear = True
+            self.width = width if height is not None else width * self._font_size / 960
+
+    def _sort_left_to_right(self):
+        self._resolve_for_view()
+        self.sort(lambda p: p[0])
+
+    def _finish_external(self):
+        # A size or selection reads the page again. Consume before re-entry, and
+        # settle even if a timeline item has already taken this handle.
+        options = self.__dict__.pop("_tex_options", None)
+        if options is not None:
+            with settling():
+                self._initial_size(options["height"], options["width"])
+                if options["colors"]:
+                    self._paint_tex_map(options["colors"], options["overridden"])
+                if options["organize"]:
+                    self._sort_left_to_right()
+
+    def _need_options(self):
+        if "_tex_options" in self.__dict__:
+            from .external import page
+
+            page(self)  # lock lookup only; binding finishes construction
+
+    # Finish before the lazy base tests whether it has centred or declared:
+    # the options themselves can do either, including on a first selection read.
+    def _center_on_ink(self):
+        self._need_options()
+        super()._center_on_ink()
+
+    def _declare(self, **kwargs):
+        self._need_options()
+        super()._declare(**kwargs)
+
+    def _found(self, find, memo=None):
+        self._need_options()
+        return super()._found(find, memo)
+
+    def split(self):
+        options = self.__dict__.get("_tex_options")
+        if options and options["organize"]:
+            self._need_options()  # indices refer to sorted parts
+        return super().split()
+
+    @GlyphTypeset.font_size.getter
+    def font_size(self):
+        options = self.__dict__.get("_tex_options")
+        if options and (options["height"] is not None or options["width"] is not None):
+            self._need_options()  # the base can otherwise read an unscaled transform without ink
+        return super().font_size
 
     @property
     def _isolated(self):
@@ -351,10 +410,17 @@ class MathTex(SingleStringMathTex):
         self._setup(strings, arg_separator, self.substrings_to_isolate,
                     tex_environment=tex_environment, font_size=font_size, color=color, engine=engine, key=key,
                     organize_left_to_right=organize, **kwargs)
-        self.set_color_by_tex_to_color_map(self.tex_to_color_map)
-        if organize:
-            self._resolve_for_view()
-            self.sort(lambda p: p[0])
+        if engine != "tex":
+            self.set_color_by_tex_to_color_map(self.tex_to_color_map)
+            if organize:
+                self._sort_left_to_right()
+
+    def _paint_written(self, props):
+        super()._paint_written(props)
+        options = self.__dict__.get("_tex_options")
+        if options and options["colors"]:
+            # Later whole-family colour edits win, independently for fill and stroke.
+            self._tex_options = dict(options, overridden=options["overridden"].union(props))
 
     # -- Manim's `tex` family -------------------------------------------------------------------
     def _manim_groups(self, tex: str) -> list:
@@ -410,6 +476,9 @@ class MathTex(SingleStringMathTex):
         `{{ }}` groups and isolated substrings equal to it), as Manim's colours only the
         ids it matched: a key that lost every occurrence to another key's earlier or
         longer match paints nothing, and no key falls back to its occurrences."""
+        return self._paint_tex_map(texs_to_color_map, ())
+
+    def _paint_tex_map(self, texs_to_color_map, overridden):
         plan = []
         for tex, color in list(texs_to_color_map.items()):
             groups = self._manim_groups(tex)
@@ -418,7 +487,13 @@ class MathTex(SingleStringMathTex):
         for sel, _ in plan:
             sel._submobjects  # every selection resolved before any is painted
         for sel, color in plan:
-            sel.set_color(color)
+            if not overridden:
+                sel.set_color(color)
+            else:
+                if "fill_color" not in overridden:
+                    sel.set_fill(color)
+                if "stroke_color" not in overridden:
+                    sel.set_stroke(color)
         return self
 
     def index_of_part(self, part) -> int:
