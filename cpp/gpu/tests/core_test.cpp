@@ -6,7 +6,7 @@
 // disagreements with production (and pins 5-8) and the shared closure turned red, each asserting only what a caller
 // observes (what is reported or answered, who is called and how often, what is made). Any restructure of how waiting,
 // deficit wakes, lineage or a met cut are recorded keeps them green. One filter runs them all:
-//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame
+//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
@@ -7456,6 +7456,46 @@ TEST(FramePool, AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh)
     G->release();  // credit back under the root: the waiter is called
     EXPECT_EQ(fresh, 1);
     F->release();
+}
+
+// A growth's callback is taken in without a copy, and registered only once nothing left can throw (the medium read of
+// 366932730, finding 2): A and B each hold 1 MiB of a full 2 MiB child. A's 512 KiB grow passes a callback whose copy
+// throws: the grow waits (no throw), and B's end serves it, calling the callback once. Copied after the registration,
+// the throw would leave a registered growth with no callback, counted as a waiter for a grow that failed.
+TEST(Room, AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget* c = f.d().frameBudget().child("c", 2 * MiB);
+    ASSERT_TRUE(c);
+    Reservation one;
+    one.scratch = 1 * MiB;
+    Admission A = f.d().admit(*c, one), B = f.d().admit(*c, one);
+    ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+    struct ThrowsWhenCopied {
+        std::shared_ptr<std::atomic<int>> calls;
+        std::shared_ptr<std::atomic<bool>> armed;
+        ThrowsWhenCopied(std::shared_ptr<std::atomic<int>> c, std::shared_ptr<std::atomic<bool>> a)
+            : calls(std::move(c)), armed(std::move(a)) {}
+        ThrowsWhenCopied(const ThrowsWhenCopied& o) : calls(o.calls), armed(o.armed) {
+            if (*armed) throw std::runtime_error("the callback's copy threw");
+        }
+        ThrowsWhenCopied(ThrowsWhenCopied&&) = default;
+        void operator()(bool, const std::string&) const { ++*calls; }
+    };
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    auto armed = std::make_shared<std::atomic<bool>>(false);
+    std::function<void(bool, const std::string&)> done{ThrowsWhenCopied(calls, armed)};
+    *armed = true;
+    Grow g = Grow::Refused;
+    ASSERT_NO_THROW(g = A.frame->grow(kWholeFrame, 512 * KiB, std::move(done))) << "the grow copied its callback";
+    *armed = false;
+    EXPECT_EQ(g, Grow::Waiting);
+    EXPECT_EQ(detail::waitingFrames(f.d()), 1u) << "the waiting growth is not counted once";
+    B.frame->release();  // c's credit back: A's growth is served
+    EXPECT_EQ(calls->load(), 1) << "the served growth's callback was not called once";
+    EXPECT_EQ(detail::waitingFrames(f.d()), 0u);
+    A.frame->release();
 }
 
 // An attempt a lowered limit undid hands back no lineage (D11, P1's text: the entry is cleared as it leaves), so the

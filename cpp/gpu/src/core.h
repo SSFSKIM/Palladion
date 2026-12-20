@@ -1189,6 +1189,8 @@ struct FrameWaitView {
     uint64_t cohort = ~uint64_t(0);
 };
 FrameWaitView frameWaitView(Frame&);
+// Testing: how many of the device's frames wait by the one definition (the stall judgement's fast path reads it).
+uint64_t waitingFrames(Device&);
 // Testing: a Budget ticket on `b`'s root as its marks stand now, as a refusal under `b` would give one: what a harness
 // that only watches room come back waits on (Budget::whenRoom).
 RoomTicket rootTicket(Device&, Budget& b);

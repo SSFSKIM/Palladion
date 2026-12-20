@@ -1615,10 +1615,10 @@ inline bool WaitBook::woke(FrameImpl& f) {
 inline bool WaitBook::growth(FrameImpl& f, bool on) {
     FrameImpl::Wait& w = f.wait_.w_;
     const bool was = w.waits();
+    if (on) growths_.emplace(f.seq_, &f);  // first, the one step that can throw: nothing else has changed yet
+    else growths_.erase(f.seq_);
     w.growthRegistered = on;
     if (!on) w.kind = FrameImpl::Wait::Kind::None, w.told = false;
-    if (on) growths_.emplace(f.seq_, &f);
-    else growths_.erase(f.seq_);
     return counted(f, was);
 }
 
@@ -2734,6 +2734,7 @@ void DeviceImpl::refused(FrameImpl& f, const Refusal& r, bool deficit, bool yiel
     const RoomSample rec{TA::token(t), static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t))), TA::bytes(t),
                          TA::frameGen(t)};
     const uint64_t need = deficit ? f.deficitNeed_ : TA::bytes(t) > f.reserved_ ? TA::bytes(t) - f.reserved_ : 0;
+    nameFrame(f);  // may allocate: before the record changes
     waitFlipped(f, book_.refused(f, rec, need, deficit, yield));
 }
 
@@ -2749,7 +2750,10 @@ void DeviceImpl::woke(const Waiter& w) {
     if (same && w.frameGen == f->wait().rec.frameGen) waitFlipped(*f, book_.woke(*f));
 }
 
-void DeviceImpl::growth(FrameImpl& f, bool on) { waitFlipped(f, book_.growth(f, on)); }
+void DeviceImpl::growth(FrameImpl& f, bool on) {
+    if (on) nameFrame(f);  // may allocate: before the growth is registered (a throw leaves nothing changed)
+    waitFlipped(f, book_.growth(f, on));
+}
 
 void DeviceImpl::ended(FrameImpl& f) { waitFlipped(f, book_.ended(f)); }
 
@@ -3475,13 +3479,13 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
         roomChanged();  // granted
         return Grow::Granted;
     }
-    setWaiting(true), waitBytes = size, waitKey = key;
-    waitForGraph = !places.empty(), waitPlaces = std::move(places);
     // A refusal by the circle rule also refuses the stream slots that wait for it. The frame is held weakly: a frame
     // whose handles all go is released, which refuses the growth (and a frame gone has no recordings left to refuse
-    // streams of).
+    // streams of). The callback is built first, its caller's moved in (no copy), and only then is the growth
+    // registered: a throw leaves no growth registered, no callback lost, nothing counted (WaitBook::growth commits its
+    // list entry before the record and the count).
     std::weak_ptr<FrameImpl> weak = shared_from_this();
-    waitDone = [weak, key, done](bool granted, const std::string& why) {
+    auto body = [weak, key, done = std::move(done)](bool granted, const std::string& why) {
         if (auto self = granted ? nullptr : weak.lock()) {
             Deferred dd;
             {
@@ -3492,6 +3496,11 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
         }
         if (done) done(granted, why);
     };
+    std::function<void(bool, const std::string&)> callback(std::move(body));  // may allocate: before registering
+    setWaiting(true);
+    waitBytes = size, waitKey = key;
+    waitForGraph = !places.empty(), waitPlaces = std::move(places);
+    waitDone.swap(callback);  // cannot throw
     // decide() serves it, or refuses it by the circle rule, as this hold ends (I17).
     return Grow::Waiting;
 }
@@ -7761,6 +7770,12 @@ PressureView pressureView(Device& d) {
     DeviceLock l(di.m_);
     const needplan::Pressure& p = di.pressureState_;
     return {p.gated, needplan::gateAvailable(p), di.nothingBack(0, nullptr), p.cohort, p.returnGen};
+}
+
+uint64_t waitingFrames(Device& d) {
+    auto& di = static_cast<DeviceImpl&>(d);
+    DeviceLock l(di.m_);
+    return di.book_.count();
 }
 
 FrameWaitView frameWaitView(Frame& f) {
