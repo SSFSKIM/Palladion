@@ -26,7 +26,7 @@ def launch(mode):
         need(fingerprint(path) == CLOCK, "different dense comparison")
         paths.append(path)
     else:
-        need(mode in ("eight-quality", "eight-opening"), "unexpected playback")
+        need(mode in ("eight-quality", "eight-open"), "unexpected playback")
         need(not os.path.lexists(comparison), "dense study already staged")
     print("eightLaunch", mode, *(p.name for p in paths), flush=True)
     os.execv(tmp/mode, [mode, *paths])
