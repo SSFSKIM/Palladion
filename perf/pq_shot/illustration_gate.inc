@@ -126,6 +126,86 @@ struct StockRows {
     }
   }
 };
+
+// Deliberately erase the visual evidence of an admission error. A
+// zero-area tangent changes Hybrid class below a final opaque fill.
+// Also interleave eager and deferred activations out of rank order.
+TEST(GateReach, HiddenContactAndMixedActivation) {
+  using namespace tier0_test;
+  SnapshotScene source{float(width),float(height)};
+  for (Word k=0;k<steps;++k) {
+    auto& step=source.step();
+    auto add=[&](const Outline& o,float x,float y,float pen,
+                 S::LineCap cap=S::LineCap::Round,S::LineJoin join=S::LineJoin::Round) -> S::Draw2DT& {
+      auto d=inline_draw(o,{.7f,.4f,.2f,1},1,Word(step.draws.size())+10);
+      d->transform=affine2f(1,0,0,-1,x-width*.5f,height*.5f-y);
+      if (pen>0) {
+        d->stroke=std::make_unique<S::StrokeT>();
+        d->stroke->width=pen;
+        d->stroke->cap=cap;
+        d->stroke->join=join;
+        d->stroke->miter_limit=10;
+      }
+      step.draws.push_back(std::move(d));
+      return *step.draws.back();
+    };
+    const auto line=Outline().move(0,0).line(40,0);
+    add(line,12,k%2 ? -2.25f : -2.f,4);
+    add(line,12,-40,4); // safely outside, keeps its ordinal
+    add(Outline().move(8,.25f).line(56,.25f).line(56,6).line(8,6).close(),0,0,0);
+    add(Outline().move(-16,-21).line(0,-5),88,0,8,S::LineCap::Square);
+    add(Outline().move(-3,-28).line(0,-6).line(3,-28),112,0,4,
+        S::LineCap::Round,S::LineJoin::Miter);
+    add(line,140,800,1).opacity=0;
+    add(Outline().move(0,0).line(0,0),170,800,4).entity=0;
+    auto& seam=add(Outline().move(0,0).line(6,2).line(0,.25f),180,795,4);
+    seam.scene_map=affine2f(1e-6f,0,0,1e-6f,0,0);
+    add(Outline().move(0,0).cubic(2,14,8,13,10,0),178,790,3);
+    add(line,200,float(height)+1.75f,4);
+    add(Outline().move(-8,-8).line(68,-8).line(68,10).line(-8,10).close(),0,0,0);
+  }
+  Gate gate;
+  OverlayLists full;
+  {
+    const auto bytes=source.pack();
+    const auto& snap=*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data());
+    const PathResource paths=[&](const auto& h) { return source.resource(h); };
+    ASSERT_TRUE(gate.open(snap,paths));
+    overlay_lists(snap,width,height,paths,kFlattenTolerance,full);
+  }
+  Frame f;
+  ASSERT_EQ(full.steps.size(),steps);
+  std::move(full.steps.begin(),full.steps.end(),f.begin());
+  ASSERT_EQ(gate.labels().size(),f[0].draws.size());
+  for (Word i=0;i<gate.labels().size();++i) EXPECT_EQ(gate.labels()[i],f[0].draws[i].entity);
+  for (Word k=0;k<steps;++k) {
+    EXPECT_EQ(gate.first_row(k,0),0);
+    EXPECT_EQ(gate.first_row(k,1),-1);
+    EXPECT_EQ(gate.first_row(k,3),-2);
+    EXPECT_EQ(gate.first_row(k,4),-2);
+  }
+  ThreadPool pool(1);
+  StockRows evidence(f,pool);
+  for (Word k=0;k<steps;++k) {
+    const auto& b=evidence.stock[k];
+    ASSERT_EQ((b.tiles.at(3)>>8)&1,1-k%2);
+    // Even the tangent has no command at x=32. Only its pre-cull
+    // contact explains why the underlying coverage representation flips.
+    for (Word i=0;i<b.tiles[1];++i) {
+      const Word word=b.commands.at(2*(b.tiles[0]+i));
+      if (((word>>4)&63)<=32 && ((word>>10)&63)>=32)
+        EXPECT_NE(b.paints.at(word>>16).entity,1u);
+    }
+  }
+  Word next=0;
+  const auto work=gate.roll(pool,[&](const Band& b) {
+    check(b.y==next && next<rows,"mixed row order");
+    evidence.compare(b);
+    ++next;
+  });
+  EXPECT_TRUE(work.accepted);
+  EXPECT_EQ(next,rows);
+}
 } // namespace
 
 void verify_gate(Gate& gate,const Frame& f,render::tier0::ThreadPool& pool,
@@ -183,6 +263,7 @@ void verify_gate(Gate& gate,const Frame& f,render::tier0::ThreadPool& pool,
   EXPECT_EQ(2*evidence.hits,producer.command_words);
   EXPECT_EQ(eligible,c.eligible);
   EXPECT_EQ(rejected,c.culled);
+  EXPECT_LT(c.item_slots,producer.active);
   EXPECT_GT(touched,0u);
   EXPECT_GT(rejected,0u);
 }
