@@ -49,6 +49,12 @@ Producer::Producer(ThreadPool& p, PathResource paths, size_t bound)
     : pool(p), fetch(std::move(paths)), limit(bound) {}
 Producer::~Producer() = default;
 
+Producer::Slots Producer::recycle() {
+  if (cost.result!=Result::Hit && cost.result!=Result::Installed)
+    throw std::logic_error("no resident binding to recycle");
+  return {resident->sources,palette};
+}
+
 bool Producer::bind(const scene::OverlayStep& step) {
   const auto& order=resident->signature.order;
   const auto& sources=resident->sources;

@@ -1,5 +1,6 @@
 // Private CPU interface. Fixed 1920x1080, Hybrid64, width 64, standard samples.
 #pragma once
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -13,7 +14,7 @@
 namespace palladion::pq::retained {
 
 // Pass by value. A compact raster changes only tiles and dimensions on its
-// own view. Read paints here, NOT program.paints. columns is unpruned: bit j
+// own view. Use paint(rank), NOT program.paints. columns is unpruned: bit j
 // covers the jth eight columns of the original 64x4 tile, independent of role.
 struct View {
   const render::tier0::StripBuffer& program;
@@ -30,6 +31,22 @@ struct View {
   std::span<const uint32_t> pages{};
   // Optional row-major pixel masks, one per selected 8x4 page.
   std::span<const uint32_t> lanes{};
+  // Only gathered later poses override the base palette. Global edit
+  // ordinals fill the Producer's recycled palette before spilling.
+  struct Block { uint32_t first, bits; };
+  std::span<const Block> blocks{};
+  std::span<const render::tier0::Paint> recycled{}, spill{};
+  const render::tier0::Paint& paint(uint32_t rank) const {
+    if (!blocks.empty()) {
+      const auto [first,bits]=blocks[rank/32];
+      const auto bit=1u<<(rank%32);
+      if (bits&bit) {
+        const size_t i=first+std::popcount(bits&(bit-1));
+        return i<recycled.size() ? recycled[i] : spill[i-recycled.size()];
+      }
+    }
+    return paints[rank];
+  }
 };
 
 // Same CPU resolve body as Tier0. For a compact view, substitute a subset
@@ -56,6 +73,15 @@ class Producer {
   // (even if that build throws) or producer destruction. No async borrowing.
   View build(const scene::FrameDescription&, size_t step);
   const Cost& last() const { return cost; }
+
+  // Serial handoff after consuming an installed/hit palette. Its old
+  // contents expire; the program and positive-list indices remain pinned
+  // until the next build, which must rebind every rank on a hit.
+  struct Slots {
+    std::span<const uint32_t> sources;
+    std::span<render::tier0::Paint> storage;
+  };
+  Slots recycle();
 
  private:
   struct Entry;

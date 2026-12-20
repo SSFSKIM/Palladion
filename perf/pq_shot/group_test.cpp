@@ -176,8 +176,9 @@ TEST_F(MathPackage, GroupExposure) {
   ThreadPool pool(1);
   Probe probe(pool,paths(opened));
   opening::Gather g(pool,paths(opened));
-  History history;
+  History history, original;
   Oracle check;
+  decltype(check.canvas) original_canvas;
   struct Seek { U frame, changes; };
   // Mid-exposure replacement, warm seeks, shortened opening and return.
   constexpr Seek visits[]={{0,0},{1,72881},{2,72776},{14,72966},{60,0},{599,60234},{1,72881}};
@@ -187,7 +188,7 @@ TEST_F(MathPackage, GroupExposure) {
     ASSERT_TRUE(description->scene3->lights.empty());
     ASSERT_EQ(description->scene3->environment,scene::Vec3{});
     if (!g.build(*description)) {
-      history.valid=false;
+      history.valid=original.valid=false;
       ASSERT_EQ(changes,0u);
       std::cout<<"group frame="<<frame<<" unavailable\n";
       continue;
@@ -196,14 +197,96 @@ TEST_F(MathPackage, GroupExposure) {
     ASSERT_EQ(g.seed(),!history.valid);
     ASSERT_NO_FATAL_FAILURE(check.prepare(probe,*description,g));
     ASSERT_EQ(check.changes,changes);
+    // Each arm has its own receiving canvas, including across seeks.
+    original_canvas.resize(check.sites.size());
+    original_canvas.swap(check.canvas);
+    const auto baseline=replay<OverlayPages>(g,pool,original,check);
+    check.verify(g,baseline);
+    original_canvas.swap(check.canvas);
+    check.seen=check.overrides=check.sent=0;
     const auto r=replay(g,pool,history,check);
     check.verify(g,r);
-    EXPECT_LT(r.scratch_bytes,check.pose);
+    ASSERT_GT(r.nominations,0u);
+    EXPECT_EQ(r.resolver_bytes,0u)<<"still materialized the later Overlay planes";
+    EXPECT_EQ(r.overlay_calls,0u);
+    EXPECT_EQ(r.clear_bytes+r.store_bytes+r.read_bytes,0u);
+    EXPECT_EQ(baseline.overlay_calls,check.calls);
+    EXPECT_EQ(baseline.clear_bytes,32*check.calls*pixel_bytes);
+    EXPECT_EQ(baseline.store_bytes,check.nominations*pixel_bytes);
+    EXPECT_EQ(baseline.read_bytes,check.nominations*8*sizeof(float));
+    EXPECT_EQ(r.scalar_calls,check.nominations);
+    EXPECT_EQ(r.overflows,baseline.overflows);
+    EXPECT_EQ(r.loads,baseline.loads);
+    EXPECT_EQ(history.later,original.later);
+    EXPECT_LT(r.scratch_bytes,baseline.scratch_bytes);
+    EXPECT_LT(baseline.scratch_bytes,check.pose);
     std::cout<<"group frame="<<frame<<" probe_patch_B="<<check.payload
              <<" probe_capacity_B="<<check.capacity<<" probe_dirs_B="<<check.directories
-             <<" probe_pose_B="<<check.pose<<" probe_live_min_B="<<check.live;
+             <<" probe_pose_B="<<check.pose<<" probe_live_min_B="<<check.live
+             <<" old_overlay_calls="<<baseline.overlay_calls<<" old_clear_B="<<baseline.clear_bytes
+             <<" old_store_B="<<baseline.store_bytes<<" old_pack_read_B="<<baseline.read_bytes
+             <<" old_scratch_B="<<baseline.scratch_bytes;
     report(std::cout,g,r);
   }
+}
+
+// Last page of the second wide header, with both complexity classes.
+// Use a nonzero command and payload base. The simple side has an
+// ALPHA with zero area but a live point. The complex side forces
+// nearest-fragment merges and exercises both halves of a 64-bit mask.
+TEST(GroupExposure, DirectLaneArithmetic) {
+  using namespace render::tier0;
+  ThreadPool pool(1);
+  StripBuffer b;
+  b.tiles={0,0,0,0, 1,9,3,1u<<15};
+  b.commands={0,0};
+  b.data={0,0,0};
+  b.paints.resize(9);
+  for (U rank=0;rank<9;++rank) {
+    auto& p=b.paints[rank];
+    p.flags=kPaintOpaque;
+    p.entity=rank+10;
+    p.color[0]=float(rank)/8;
+    p.color[3]=1;
+    for (U c=0;c<4;++c) p.fixed[c]=to_fixed(p.color[c]);
+  }
+  b.commands.insert(b.commands.end(),{command_word(kOpAlpha,56,59,0),0});
+  for (U x=0;x<4;++x) b.data.insert(b.data.end(),{0x80402000u,0x8421u});
+  b.commands.insert(b.commands.end(),{command_word(kOpFill,60,63,1),0});
+  for (U rank=2;rank<9;++rank) {
+    b.commands.push_back(command_word(kOpMask,60,63,rank));
+    b.commands.push_back(U(b.data.size()-3));
+    for (U i=0;i<16;++i) {
+      const auto m=uint64_t{1}<<((rank-2)*10+i%4);
+      b.data.push_back(U(m));
+      b.data.push_back(U(m>>32));
+    }
+  }
+  const std::array<uint8_t,2> columns{0,128};
+  const retained::View v{b,b.commands,b.data,b.paints,columns,b.tiles,128,4,64,2,1,0x3f211000u,{}};
+  constexpr U lanes=(1u<<31)|(1u<<28)|(1u<<11)|1u;
+  Counts ref, direct;
+  OverlayPages old;
+  DirectLanes fresh;
+  old.begin(v,pool,15,lanes,ref);
+  fresh.begin(v,pool,15,lanes,direct);
+  for (U i:{0u,11u,28u,31u}) {
+    const auto raw=fresh.packed(v,i,direct);
+    EXPECT_EQ(raw,old.packed(v,i,ref))<<i;
+    EXPECT_EQ(fresh.entity(),old.image.entity[i])<<i;
+    if (!i) {
+      EXPECT_EQ(raw[3],0u);
+      EXPECT_EQ(raw[4],0x3c00u);
+    }
+  }
+  EXPECT_GT(ref.overflows,0u);
+  EXPECT_EQ(direct.overflows,ref.overflows);
+  EXPECT_EQ(direct.scalar_calls,4u);
+  EXPECT_EQ(direct.simple_calls,2u);
+  EXPECT_EQ(direct.tile_reads,1u);
+  EXPECT_EQ(direct.commands,36u);
+  EXPECT_EQ(direct.paints,18u);
+  EXPECT_EQ(direct.coverage_pairs,16u);
 }
 
 // A step without nominations after a deviation returns to *opening*.

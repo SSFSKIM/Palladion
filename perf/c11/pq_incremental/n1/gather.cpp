@@ -63,15 +63,12 @@ size_t compile_white(auto& a,const retained::View& v) {
 // One walk per changed rank, shared by opening refresh (K=1) and later
 // poses (K=7). Advance over all raw groups including zero proof masks.
 template<size_t K>
-void nominate(const auto& a,const std::array<std::span<const Paint>,K>& palette,
-              std::vector<std::array<U,K>>& lanes) {
-  std::array<bool,K> guarded{};
-  for (size_t s=0;s<K;++s)
-    guarded[s]=a.compiled && std::ranges::equal(a.paints,palette[s],prior::compatible);
-  for (size_t i=0;i<a.paints.size();++i) {
+void nominate(const auto& a,const std::array<retained::View,K>& palette,
+              const std::array<bool,K>& guarded,std::vector<std::array<U,K>>& lanes) {
+  for (U i=0;i<a.paints.size();++i) {
     U diff=0;
     for (size_t s=0;s<K;++s)
-      if (std::memcmp(a.paints[i].color,palette[s][i].color,sizeof(Paint::color)))
+      if (std::memcmp(a.paints[i].color,palette[s].paint(i).color,sizeof(Paint::color)))
         diff|=1u<<s;
     if (!diff) continue;
     for (U j=a.starts[i];j<a.starts[i+1];) {
@@ -108,7 +105,8 @@ size_t refresh(auto& a,retained::View v,bool seed,ThreadPool& pool,
   } else {
     edits.assign(a.raw.size(),0);
     touched.resize(a.raw.size());
-    nominate<1>(a,{v.paints},touched);
+    const bool guarded=a.compiled && std::ranges::equal(a.paints,v.paints,prior::compatible);
+    nominate<1>(a,{v},{guarded},touched);
   }
   Batch b;
   auto flush=[&] {
@@ -157,7 +155,12 @@ retained::View Gather::view(unsigned k) const {
   if (!k || k>7) throw std::out_of_range("later pose");
   auto v=*last_pose;
   const auto n=v.paints.size();
-  if (k<7) v.paints=std::span<const Paint>(staged).subspan((k-1)*n,n);
+  if (work.dense) {
+    if (k<7) v.paints=std::span<const Paint>(staged).subspan((k-1)*n,n);
+  } else {
+    const auto stride=(n+31)/32;
+    v.blocks=std::span<const retained::View::Block>(directory).subspan((k-1)*stride,stride);
+  }
   return v;
 }
 
@@ -199,7 +202,78 @@ bool Gather::advance(const scene::FrameDescription& f) {
   work.retained_bytes=work.program_bytes+work.anchor_bytes;
   full=seed;
   probe.anchor=std::move(a);
+  stage(f,v);
   return true;
+}
+
+// Same_program authenticated the complete order, including empty resources.
+// Reuse the producer's exact positive-occurrence -> paint projection; a
+// transparent occurrence, by contrast, is not in that order at all.
+void Gather::stage(const scene::FrameDescription& f,retained::View v) {
+  using Block=retained::View::Block;
+  const auto& a=*probe.anchor;
+  v.paints=a.paints;
+  const auto [sources,slots]=probe.producer.recycle();
+  const size_t n=slots.size(), stride=(n+31)/32;
+  auto visit=[&](auto emit) {
+    for (U s=0;s<7;++s) {
+      size_t i=0, rank=0;
+      for (const auto* d:f.overlay[s+1]->draws) {
+        if (!Binding::active(d)) continue;
+        if (rank<n && sources[rank]==i) emit(s,rank++,*d);
+        ++i;
+      }
+      if (rank!=n) throw std::logic_error("incomplete pose binding");
+    }
+  };
+
+  // Capture the common case in one pass. A label-only edit must survive
+  // in the borrowed view but cannot nominate a colour or point-alpha lane.
+  directory.resize(7*stride);
+  std::array<bool,7> guarded;
+  guarded.fill(a.compiled);
+  visit([&](U s,size_t i,const auto& draw) {
+    auto& b=directory[s*stride+i/32];
+    if (!(i%32)) b.first=U(work.edits);
+    const auto p=Binding::paint(draw);
+    if (p==a.paints[i]) return;
+    if (!prior::compatible(a.paints[i],p)) guarded[s]=false;
+    b.bits|=1u<<(i%32);
+    if (work.edits<n) slots[work.edits]=p;
+    ++work.edits;
+  });
+
+  const size_t overflow=work.edits>n ? work.edits-n : 0;
+  work.dense=directory.size()*sizeof(Block)+overflow*sizeof(Paint)>6*n*sizeof(Paint);
+  if (work.dense) {
+    // All-changing adversary: restore the old six columns plus a live
+    // seventh. Drop the directory before allocating the dense fallback.
+    std::vector<Block>().swap(directory);
+    staged.reserve(6*n);
+    visit([&](U s,size_t i,const auto& draw) {
+      if (s==6) slots[i]=Binding::paint(draw);
+      else staged.push_back(Binding::paint(draw));
+    });
+    v.paints=slots;
+  } else {
+    if (overflow) {
+      staged.reserve(overflow);
+      size_t seen=0;
+      visit([&](U s,size_t i,const auto& draw) {
+        const auto bits=directory[s*stride+i/32].bits;
+        if ((bits&(1u<<(i%32))) && seen++>=n) staged.push_back(Binding::paint(draw));
+      });
+    }
+    v.recycled=slots.first(std::min(work.edits,n));
+    v.spill=staged;
+  }
+  work.index_bytes=directory.size()*sizeof(Block);
+  work.recycled_bytes=(work.dense ? n : v.recycled.size())*sizeof(Paint);
+  work.spill_bytes=staged.size()*sizeof(Paint);
+  work.palette_bytes=directory.capacity()*sizeof(Block)+staged.capacity()*sizeof(Paint);
+  lanes.resize(a.raw.size());
+  last_pose.emplace(v);
+  nominate<7>(a,{view(1),view(2),view(3),view(4),view(5),view(6),view(7)},guarded,lanes);
 }
 
 bool Gather::build(const scene::FrameDescription& f,bool external) {
@@ -208,6 +282,7 @@ bool Gather::build(const scene::FrameDescription& f,bool external) {
   full=true;
   work={};
   std::vector<Masks>().swap(lanes);
+  std::vector<retained::View::Block>().swap(directory);
   std::vector<Paint>().swap(staged);
   // Release the fallback cursor before a new exposure. A mixed
   // opening may have left an ordinary view borrowing the producer.
@@ -222,28 +297,6 @@ bool Gather::build(const scene::FrameDescription& f,bool external) {
     full=true;
     std::ranges::fill(probe.different,0);
   }
-  const auto& a=*probe.anchor;
-  staged.reserve(6*a.paints.size());
-  // Producer's previous View expires at each bind. Copy six palettes,
-  // then leave its seventh live for the whole spatial traversal.
-  for (unsigned k=1;k<=7;++k) {
-    auto v=probe.producer.build(f,k);
-    if (probe.program_cost().result!=retained::Result::Hit) {
-      probe.anchor.reset();
-      probe.skip_opening();
-      std::vector<Paint>().swap(staged);
-      return false;
-    }
-    if (k<7) staged.insert(staged.end(),v.paints.begin(),v.paints.end());
-    else {
-      lanes.resize(a.raw.size());
-      last_pose.emplace(v);
-    }
-  }
-
-  std::array<std::span<const Paint>,7> palette;
-  for (unsigned s=0;s<7;++s) palette[s]=view(s+1).paints;
-  nominate(a,palette,lanes);
   for (const auto& page:lanes) {
     U any=0;
     for (U mask:page) {
@@ -252,11 +305,8 @@ bool Gather::build(const scene::FrameDescription& f,bool external) {
     }
     work.nominated_union+=std::popcount(any);
   }
-  // Capacities live during grouped replay, separate from the independent
-  // oracle. k0 paints live in anchor, k7 in program; neither counted twice.
-  work.palette_bytes=sizeof(Paint)*staged.capacity();
   work.mask_bytes=sizeof(Masks)*lanes.capacity();
-  work.staged_bytes=sizeof(Paint)*staged.size()+sizeof(Masks)*lanes.size();
+  work.staged_bytes=work.index_bytes+work.recycled_bytes+work.spill_bytes+sizeof(Masks)*lanes.size();
   work.temporary_bytes=probe.different.capacity()+probe.edits.capacity()*sizeof(U)+work.palette_bytes+work.mask_bytes;
   return true;
 }

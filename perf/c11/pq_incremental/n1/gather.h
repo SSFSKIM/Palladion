@@ -1,5 +1,5 @@
 // Standalone eight-step N1 control. Opening batches use the private
-// resolver; later views borrow one program and independent palettes.
+// resolver; later views borrow one program and rank-addressed edits.
 #pragma once
 #include <opening.h>
 #include <stdexcept>
@@ -14,6 +14,10 @@ class Gather {
     size_t palette_bytes=0, mask_bytes=0, staged_bytes=0;
     size_t temporary_bytes=0, setup_bytes=0;
     size_t nominations=0, nominated_union=0, opening_sites=0;
+    // Additional capacity (palette_bytes) excludes the program's slots;
+    // staged_bytes includes logical payload even when written there.
+    size_t edits=0, index_bytes=0, recycled_bytes=0, spill_bytes=0;
+    bool dense=false;
   };
   Gather(render::tier0::ThreadPool&,render::tier0::PathResource);
 
@@ -28,7 +32,7 @@ class Gather {
   }
   std::span<const uint32_t> edits() const { return probe.opening_changes(); }
   const Surface& opening() const;
-  retained::View view(unsigned k) const;
+  retained::View view(unsigned k) const; // read paint(rank), not the base span
   std::span<const Masks> masks() const { return lanes; }
   const Cost& cost() const { return work; }
   // After a gap always scatter the full opening, even on a producer hit.
@@ -37,9 +41,11 @@ class Gather {
 
  private:
   bool advance(const scene::FrameDescription&);
+  void stage(const scene::FrameDescription&,retained::View);
   Probe probe;
   std::optional<retained::View> last_pose;
-  std::vector<render::tier0::Paint> staged; // k1..6; k7 uses Producer's live binding
+  std::vector<retained::View::Block> directory;
+  std::vector<render::tier0::Paint> staged; // overflow beyond recycled Producer slots
   std::vector<Masks> lanes;
   Cost work;
   bool full=true;
