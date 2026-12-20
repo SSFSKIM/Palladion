@@ -1,5 +1,7 @@
 """The alternate cut changes a cue, not the locked source. All writes must be charged."""
 from collections import Counter
+import json
+from pathlib import Path
 
 import pytest
 
@@ -73,3 +75,31 @@ def test_retime_is_bounded_to_the_word_cue_and_moves_the_whole_sequence():
             cue.movement(a, other)
     with pytest.raises(ValueError):
         cue.movement(a, b[:-1])
+
+
+def test_moved_sequence_is_checked_on_the_measured_keys_too():
+    from perf.c11 import cue
+    data = json.loads(Path(cue.__file__).with_suffix(".json").read_bytes())
+    files = [dict(data["cpu"][k]) for k in ("first", "edit")]
+    a = list(range(50)) + [49]*21 + list(range(50, 103)) + [103]*207
+    b = list(range(50)) + [49]*43 + list(range(50, 103)) + [103]*185
+    cue.check_pair(files, [a, b], data["edit_sha256"])
+    # Every key is still a hit, the mismatch range is identical, and
+    # the same number of keys appear, but two poses are transposed.
+    swapped = b.copy()
+    swapped[94], swapped[95] = b[95], b[94]
+    with pytest.raises(ValueError):
+        cue.check_pair(files, [a, swapped], data["edit_sha256"])
+    with pytest.raises(ValueError):
+        cue.check_pair(files, [a, b], "other input")
+    with pytest.raises(ValueError):
+        cue.check_pair(files[::-1], [a, b], data["edit_sha256"])
+    with pytest.raises(ValueError):
+        cue.check_pair(files, [[min(i, 102) for i in t] for t in [a, b]], data["edit_sha256"])
+
+
+def test_unroll_check_cannot_silently_omit_decoded_quality(monkeypatch):
+    from perf.c11 import pilot
+    monkeypatch.setenv("PALLADION_GATE_JOB", "c11-revision-check")
+    with pytest.raises(ValueError, match="quality"):
+        pilot.main(["--workload", "unroll"])

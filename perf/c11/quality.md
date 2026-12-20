@@ -146,9 +146,11 @@ Two reasons to keep individual positions, not just an average:
 
 In a booked `c11-revision-check` job, add `--decode-quality` to the
 `pilot.py` command (requires release `pld-ir` and `pld-compare` with
-`--quality-detail`). Never add it to the timed job. It requires the
-ordinary two-arm plan, not the seeded cache study. This is **opt-in**:
-an absent report means unmeasured, not bit-exact delivery.
+`--quality-detail`). Never add it to the timed job. It needs a direct
+redraw in validation, so it works with the ordinary two-arm plan but not
+the seeded-only study. The [three-arm cue comparison](cue.md) includes
+one direct redraw and **requires** this option on its check. Otherwise
+this is opt-in: an absent report means unmeasured, not bit-exact delivery.
 
 After normal validation, use the actual HEVC files from the direct
 redraw and replay each original package through the GPU conversion's

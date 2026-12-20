@@ -1,7 +1,11 @@
 """CPU-only identity of a native edit which moves an opening between locked cues."""
 import json
+from pathlib import Path
 
-from . import evidence, revision, suite
+if __package__:
+    from . import evidence
+else:
+    import evidence
 
 
 def movement(original, edit):
@@ -13,8 +17,22 @@ def movement(original, edit):
     return dict(first=changed[0], last=changed[-1], changed=len(changed), moved=55, new_distinct=len(novel))
 
 
+def check_pair(files, streams, input_sha256):
+    """Device keys can differ from CPU keys; compare the move on the device itself."""
+    expected = json.loads(Path(__file__).with_suffix(".json").read_bytes())
+    evidence.require(input_sha256 == expected["edit_sha256"], "wrong cue input")
+    for phase, video, keys in zip(("first", "edit"), files, streams, strict=True):
+        cpu = expected["cpu"][phase]
+        runs = 1 + sum(a != b for a, b in zip(keys, keys[1:]))
+        evidence.require(video["package_hash"] == cpu["package_hash"]
+                         and len(set(keys)) == cpu["distinct"] and runs == cpu["runs"],
+                         f"wrong {phase} cue package or key inventory")
+    evidence.require(movement(*streams) == expected["movement"], "wrong cue movement")
+
+
 def record():
     from palladion.ir import container, schema_fb as fb
+    from . import revision, suite
 
     shot = revision._shot("unroll")
     cpu, streams = {}, []
@@ -31,6 +49,7 @@ def record():
                              "unexpected solve or key inventory")
             cpu[phase] = dict(info, opening=opening[0])
             streams.append(keys)
+    check_pair(list(cpu.values()), streams, shot["edit_sha256"])
     return dict(shot, cpu=cpu, movement=movement(*streams))
 
 

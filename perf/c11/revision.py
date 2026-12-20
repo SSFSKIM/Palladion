@@ -16,8 +16,9 @@ import tempfile
 import time
 
 if __package__:
-    from . import delivery, evidence, executor, stages, suite
+    from . import cue, delivery, evidence, executor, stages, suite
 else:
+    import cue
     import delivery
     import evidence
     import executor
@@ -180,10 +181,13 @@ def collect(plan, directory, *, validate=False):
                              "unexpected output or route")
         timelines = [video.pop("timeline") for video in files]
         work = revision_work(*timelines)
-        if case["workload"] == "unroll" and route == "seed-read":
-            _check_retime(edit, work)
-        for video, timeline in zip(files, timelines, strict=True):
-            video["keys_sha256"] = evidence.digest([k for k, _ in timeline])
+        streams = [[key for key, _ in timeline] for timeline in timelines]
+        if case["workload"] == "unroll":
+            cue.check_pair(files, streams, case["input_sha256"])
+            if route == "seed-read":
+                _check_retime(edit, work)
+        for video, keys in zip(files, streams, strict=True):
+            video["keys_sha256"] = evidence.digest(keys)
         if case.get("isolate_cache") and edit["cache"]:
             evidence.require(work["prior_keys"] > 0 and work["prior_cache_hits"] == work["prior_keys"],
                              "seeded comparison needs every shared key to hit")

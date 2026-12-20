@@ -10,7 +10,8 @@ speech sets the timing; **the encoded files are silent**.
 ## Before the hardware comparison
 
 The [CPU build](cue.json) records both verified packages on Linux at
-schema 34, with the authoring tree from `00dfd10e4`. Each is 331 positions
+schema 34, identical on `00dfd10e4` and the updated `f5aa20fed` authoring
+tree. Each is 331 positions
 at 30 Hz. The solved opening moves from [70, 124) to [92, 146).
 Including the endpoint, all 55 poses have the same ordered one-step
 keys. Positions 71–145 change at the same index; no distinct key is
@@ -23,6 +24,11 @@ tools/env python3 -B -m perf.c11.cue
 tools/env python3 -B perf/c11/bench.py revision-spec palladion-l4-spot2 unroll \
     master-1080p --verified-original
 ```
+
+In both booked jobs use `pilot.py --workload unroll --preset master-1080p
+--height 1080` with the existing `ci/blobs/k9.json` manifest. Append
+`--decode-quality` to `c11-revision-check` only. The timed job runs
+under `tools/measure --quiet-gpu` after that check passes.
 
 Test on one NVIDIA L4 at 1920×1080, one step, hardware HEVC. Start each
 take with an empty private frame cache and a fresh private daemon;
@@ -52,7 +58,9 @@ cache writes. An earlier [Metal diagnostic](https://github.com/SSFSKIM/Palladion
 measured warm encoder jobs, not complete file time, and informed the
 choice of case. It is not a matched control on this machine.
 
-Require observed first-use hits on every distinct revision key and
+Require both frozen Linux package hashes and check the moved sequence,
+changed positions and key counts on the device in every arm. Require
+observed first-use hits on every distinct revision key and
 zero renders in the read-only edit. Keep a failure of that premise
 visible; do not score a partial-hit sitting as this experiment.
 The existing write-cache comparison deliberately requires observed
