@@ -39,7 +39,7 @@ struct Sheet {
     }
     bool mesh(const Pose& p,V ray,double dt,Cost& work) {
         const Draw& draw=*p.d;
-        V o=p.local(p.origin*(-1)),d=unit(p.local(ray));
+        V o=p.local(p.origin*(-1)),d=normalize(p.local(ray));
         double rate=omega(draw.kind);
         double travel=(.099+(draw.kind==Motion::Sphere?.073:0))*dt;
         double doMax=travel+rate*dt*sqrt(dot2(o))+1e-9;
