@@ -40,6 +40,7 @@ from palladion.ir import schema_fb as fb
 from .frame import add, authored, frame_of
 from .membership import scene_linear
 from .handle import Mobject
+from .stepping import guard_score
 from .values import is_expr
 from .vector import VectorFamily
 
@@ -131,6 +132,7 @@ def set_measure_provider(provider: MeasureProvider | None) -> MeasureProvider | 
     """Sets the provider typeset handles ask for their ink boxes; returns the previous one.
     A provider set here always wins over the registered default."""
     global _provider
+    guard_score("set_measure_provider")
     if provider is not None:
         _check(provider)
     previous, _provider = _provider, provider
@@ -146,6 +148,7 @@ def register_default_measure_provider(factory):
     clears it). Registering calls nothing. The factory raises MeasureProviderUnavailable
     when it cannot make one; a failure is not kept, and the next need calls it again."""
     global _factory
+    guard_score("register_default_measure_provider")
     previous, _factory = _factory, factory
     return previous
 

@@ -53,16 +53,20 @@ void sample_baked(const schema::BakedTrackData& data, std::int64_t local, std::s
 /// A StepClip's value (C3 AD13) from its samples, one per frame `data.step()` Flicks apart
 /// and no derivatives, at clip-local `local` (Flicks), by integers first: local clamped to
 /// the samples' span, i = local / step and r = local - i * step. Sample i, copied, when r
-/// is 0 (so sample N, copied, at the clip's length and after) or when `property` is
-/// discrete (PropertyInfo::discrete: held for the whole frame). Otherwise samples i and
-/// i + 1 mixed as a tween mixes them (tween_value) at u = r / step: componentwise
-/// linear, a Rotation by the shorter arc.
+/// is 0 (so sample N, copied, at the clip's length and after), when `property` is
+/// discrete (PropertyInfo::discrete: held for the whole frame), or when `hold` is set (the
+/// clip's sample_mode is Hold: every property it writes read as a discrete one; step_copies).
+/// Otherwise samples i and i + 1 mixed as a tween mixes them (tween_value) at u = r / step:
+/// componentwise linear, a Rotation by the shorter arc.
 void sample_step(const schema::BakedTrackData& data, schema::PropertyId property, std::int64_t local,
-                 std::span<double> out);
+                 std::span<double> out, bool hold = false);
 /// The same over samples held anywhere (`values`, `dims` per sample, `step` Flicks apart): the
 /// one rule playback and the step stage's reads of the samples it has written share
 /// (step_bake.h).
 void sample_step(std::span<const double> values, std::uint32_t dims, std::int64_t step, schema::PropertyId property,
-                 std::int64_t local, std::span<double> out);
+                 std::int64_t local, std::span<double> out, bool hold = false);
+/// Whether a StepClip of `property` copies sample i over all of frame i, never mixing it with
+/// sample i + 1 (the redraw floor's item 11): its sample_mode is Hold, or the property is discrete.
+bool step_copies(const schema::StepClip& clip, schema::PropertyId property);
 
 }  // namespace palladion::eval

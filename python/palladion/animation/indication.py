@@ -142,6 +142,8 @@ class Indicate(Recorded):
     `scale` keeps its tips at their size: each part goes by its own map to the copy that
     `scale` makes (`_arrow.py`)."""
 
+    _translation_offset = True
+
     def __init__(self, mobject, scale_factor: float = 1.2, color=PURE_YELLOW, rate_func=there_and_back, **kwargs):
         super().__init__(mobject, rate_func=rate_func, **kwargs)
         self.scale_factor, self.color = scale_factor, color
@@ -318,6 +320,7 @@ class Wiggle(ManimAnimation):
                  scale_about_point=None, rotate_about_point=None, run_time=2, **kwargs):
         super().__init__(mobject, run_time=run_time, **kwargs)
         self.scale_value, self.rotation_angle, self.n_wiggles = scale_value, rotation_angle, n_wiggles
+        self._translation_offset = scale_about_point is None and rotate_about_point is None
         self.scale_about_point = None if scale_about_point is None else as_point(scale_about_point, "scale_about_point")
         self.rotate_about_point = None if rotate_about_point is None else as_point(rotate_about_point,
                                                                                    "rotate_about_point")

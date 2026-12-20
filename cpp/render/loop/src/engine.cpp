@@ -2,13 +2,14 @@
 #include "palladion/render/loop/engine.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace palladion::render::loop {
 
 namespace {
 constexpr std::uint64_t kNoSurface = ~std::uint64_t(0);
-std::uint64_t pk(JobId j, std::uint32_t s, std::uint32_t p) { return Core::positionKey(j, s, p); }
+Core::PositionKey pk(JobId j, std::uint32_t s, std::uint32_t p) { return Core::positionKey(j, s, p); }
 Outcome outcomeOf(gpu::Outcome o) { return Outcome(std::uint8_t(o)); }  // the same three values, in the same order
 }  // namespace
 
@@ -112,6 +113,7 @@ struct Engine::UnitTrack {
   std::shared_ptr<gpu::Recording> rec;
   graph::UnitOutcome out;            // per segment, for the retry
   std::set<gpu::Serial> errorsSent;  // a submission's errors go with its first segment event only
+  Estimates::Key key;                // its shape, for the estimate its completion teaches (S6)
   bool recordedPosted = false;
   std::vector<std::pair<gpu::Serial, Event>> held;  // events made before its Recorded was posted
 };
@@ -149,9 +151,9 @@ struct Engine::JobRt {
   // The commit check's state, under the job's lock (S7): written by the scheduler's Guard and Stop effects.
   std::mutex lock;
   bool stopped = false;
-  std::map<std::uint64_t, AttemptId> current;
+  std::map<Core::PositionKey, AttemptId> current;
   std::set<AttemptId> cancelled;
-  std::set<std::uint64_t> committed;
+  std::set<Core::PositionKey> committed;
 };
 
 struct Engine::StreamRt {
@@ -235,10 +237,29 @@ class Engine::Resolver final : public graph::Resolver {
 
 // ---- Life ---------------------------------------------------------------------------------------------------------
 
+std::uint64_t frameCharge(const gpu::Reservation& r) {
+  const auto chunk = [](std::uint64_t bytes) -> std::uint64_t {
+    if (!bytes) return 0;
+    const std::uint64_t b = (bytes + 255) & ~std::uint64_t(255);
+    if (b <= (std::uint64_t(1) << 20)) return b;
+    std::uint64_t top = std::uint64_t(1) << 63;
+    while (!(b & top)) top >>= 1;
+    const std::uint64_t step = top / 8;
+    return (b + step - 1) / step * step;
+  };
+  return chunk(r.scratch) + chunk(r.stream) + chunk(r.readback) + chunk(r.textures);
+}
+
 namespace {
 Config configFor(gpu::Device& d, Config c) {
   if (!c.frameLimit) c.frameLimit = d.frameBudget().limit();
   if (!c.residentLimit) c.residentLimit = d.residentBudget().limit();
+  c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
+  if (!c.loadCeiling)
+    if (const char* v = std::getenv("PALLADION_LOAD_CEILING"); v && *v) {
+      const double x = std::strtod(v, nullptr);
+      if (x > 0) c.loadCeiling = std::uint64_t(x * 100 + 0.5);
+    }
   c.log = true;
   return c;
 }
@@ -264,13 +285,54 @@ Engine::Engine(gpu::Device& device, EngineOptions options)
       core_(configFor(device, options_.core)),
       inbox_(std::make_shared<Inbox>()),
       rng_(options_.shuffleSeed),
-      capacities_(std::make_unique<Capacities>()) {
+      capacities_(std::make_unique<Capacities>()),
+      estimates_(core_.config().tq) {
   inbox_->start = start_;
   scheduler_ = std::thread([this] { schedulerLoop(); });
+  // S5's edit reserve: master work is admitted on a child of the frame budget whose limit the core lowers and raises.
+  if (core_.config().reserveForm != ReserveForm::None)
+    masterBudget_ = dev_.frameBudget().child("loop.master", core_.config().frameLimit);
   for (std::uint32_t i = 0; i < std::max(1u, options_.poolThreads); ++i) pool_.emplace_back([this] { poolLoop(); });
+  // The sampler: the load while a ceiling is set; a tick while a reserve lingers past its last edit job (its end is
+  // judged on the events' time).
+  const bool sampling = core_.config().loadCeiling && options_.loadSampleMs;
+  const bool ticking = core_.config().reserveForm == ReserveForm::WhileLive && core_.config().reserveLingerNs;
+  if (sampling || ticking) {
+    const auto period = std::chrono::milliseconds(
+        sampling ? options_.loadSampleMs
+                 : std::max<std::uint64_t>(1, std::min<std::uint64_t>(1000, core_.config().reserveLingerNs / 4'000'000)));
+    sampler_ = std::thread([this, sampling, ticking, period] {
+      std::unique_lock l(sM_);
+      while (!sStop_) {
+        l.unlock();
+        double avg[1] = {0};
+        if (sampling && getloadavg(avg, 1) == 1) sampleLoad(avg[0]);
+        if (ticking) {
+          Event t;
+          t.kind = Event::Kind::Tick;
+          post(t);
+        }
+        l.lock();
+        sCv_.wait_for(l, period, [&] { return sStop_; });
+      }
+    });
+  }
+}
+
+void Engine::sampleLoad(double oneMinute) {
+  Event e;
+  e.kind = Event::Kind::LoadSampled;
+  e.value = oneMinute <= 0 ? 0 : std::uint64_t(oneMinute * 100 + 0.5);
+  post(e);
 }
 
 Engine::~Engine() {
+  {
+    std::lock_guard l(sM_);
+    sStop_ = true;
+  }
+  sCv_.notify_all();
+  if (sampler_.joinable()) sampler_.join();
   {
     std::lock_guard l(inbox_->m);
     inbox_->closed = true;  // a callback that comes later is dropped
@@ -416,6 +478,31 @@ void Engine::read(const std::function<void(const Core&)>& f) const {
   f(core_);
 }
 
+// The growth seam: what a continuing unit asks its frame to grow by, judged on the graph (graph::growth; N2's
+// Frame::shortfall when its row lands, with Frame::grow(graph)). The placement token's span opens here, at the dry run;
+// today the core's order alone keeps it (one unit per frame, a retry round's placement after the previous round's),
+// which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
+// The reclaim seam: runs the reclaim step and answers whether it freed anything. reclaim() answers only whether the call
+// was allowed (gpu.h), so a real return is read as a move of the roots' room epochs (memory the backend released is
+// one); N2's reclaim() that reports what it freed replaces this inference here.
+bool Engine::reclaimFreed() {
+  const std::uint64_t frameEpoch = dev_.frameBudget().roomEpoch(), residentEpoch = dev_.residentBudget().roomEpoch();
+  const bool allowed = dev_.reclaim();
+  return allowed && (dev_.frameBudget().roomEpoch() != frameEpoch || dev_.residentBudget().roomEpoch() != residentEpoch);
+}
+
+std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
+
+std::size_t Engine::learnedShapes() {
+  std::lock_guard l(estM_);
+  return estimates_.size();
+}
+
+Engine::RecordTimes Engine::recordTimes() const {
+  std::lock_guard pl(placeM_);
+  return recordTimes_;
+}
+
 Engine::Holding Engine::holding() {
   std::lock_guard l(eM_);
   Holding h;
@@ -432,6 +519,74 @@ void Engine::post(Event e) { inbox_->post(std::move(e)); }
 
 // ---- Threads --------------------------------------------------------------------------------------------------------
 
+// The frame's charge read again on the scheduler thread, after what can charge it without a growth (a record whose
+// placement lands past its kind's part, a hold topping up a lent readback chunk) or with one: the core accounts from
+// what the layer charged (Frame::reserved()), never from the admission's forecast.
+// S6's estimate key (the dispatcher's ruling on point 2): the plan, the unit and the unit's raster extent, the largest
+// width x height among its works; a unit with no raster (units-only work) takes the sum of its pass sites' counts
+// along their axes instead. A shape not yet seen starts from tq (N3 gives no estimate totals yet); content variation
+// within a shape is the learned statistic's (Estimates).
+Estimates::Key Engine::estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
+                                   std::uint32_t unit) {
+  const graph::Unit& u = inst.units[unit];
+  std::uint64_t extent = 0;
+  for (std::uint32_t w : u.works)
+    if (w < inst.works.size()) extent = std::max<std::uint64_t>(extent, std::uint64_t(inst.works[w].width) * inst.works[w].height);
+  if (!extent)
+    for (const graph::PassSite& p : u.passes) extent += p.count;
+  std::lock_guard l(estM_);
+  // Memoised by address while the plan the address names is alive (a freed plan's address may name another).
+  if (!planHash_.count(plan.get()))  // a new plan: the entries of plans gone are dropped (each holds its allocation)
+    for (auto it = planHash_.begin(); it != planHash_.end();) it = it->second.first.expired() ? planHash_.erase(it) : std::next(it);
+  auto& [owner, hash] = planHash_[plan.get()];
+  if (owner.lock() != plan) {
+    const ir::Hash h = plan->hash();
+    hash = 0;
+    std::memcpy(&hash, &h, std::min(sizeof hash, sizeof h));
+    owner = plan;
+  }
+  return Estimates::Key{hash, unit, extent};
+}
+
+std::uint64_t Engine::estimateOf(const Estimates::Key& k) {
+  std::lock_guard l(estM_);
+  return estimates_.get(k);
+}
+
+// S6's estimates learn from each submission's final completion (the scheduler thread, in order of completion).
+void Engine::learnTiming(const Event& e) {
+  if (e.kind != Event::Kind::SerialFinal) return;
+  std::lock_guard l(estM_);
+  auto it = timing_.find(e.serial);
+  if (it == timing_.end()) return;
+  if (e.outcome == Outcome::Completed) estimates_.complete(it->second.units, it->second.submitNs, e.ns);
+  timing_.erase(it);
+}
+
+void Engine::readCharge(Event& e) {
+  switch (e.kind) {
+    case Event::Kind::Recorded:
+    case Event::Kind::GrowAnswer:
+    case Event::Kind::GrowDone:
+    case Event::Kind::SegmentDone:
+    case Event::Kind::RecordingDone: break;
+    default: return;
+  }
+  std::shared_ptr<gpu::Frame> f;
+  {
+    std::lock_guard l(eM_);
+    auto at = atts_.find(e.att);
+    if (at == atts_.end()) return;
+    auto fi = at->second->frames.find({e.round, e.unit});
+    if (fi == at->second->frames.end()) return;
+    auto it = frames_.find(fi->second);
+    if (it == frames_.end()) return;
+    f = it->second;
+    e.frame = fi->second;
+  }
+  e.reserved = f->reserved();
+}
+
 void Engine::schedulerLoop() {
   Inbox& in = *inbox_;
   for (;;) {
@@ -446,6 +601,8 @@ void Engine::schedulerLoop() {
       drained = in.q.empty();
       ++in.stepping;
     }
+    readCharge(e);
+    learnTiming(e);
     std::vector<Effect> out;
     {
       std::lock_guard l(coreM_);
@@ -622,6 +779,9 @@ void Engine::execSched(const Effect& e) {
       }
       return;
     }
+    case Effect::Kind::SetLimit:
+      if (masterBudget_) masterBudget_->setLimit(e.value);
+      return;
     case Effect::Kind::Attribute: {
       std::uint64_t cur = attributed_.load();
       while (e.value > cur && !attributed_.compare_exchange_weak(cur, e.value)) {
@@ -636,7 +796,10 @@ void Engine::execSched(const Effect& e) {
         if (it == atts_.end() || e.round >= it->second->rounds.size()) return;
         res = it->second->rounds[e.round]->units[e.unit].reservation;
       }
-      gpu::Admission adm = dev_.admit(dev_.frameBudget(), res);
+      // e.noLoan (a replay after a sibling's refusal) is not read yet: this layer has no no-loan admission. Adopting
+      // #455 sets Reservation::noLoan from it (the pool's third form; the plan's M2 entry item).
+      gpu::Budget& budget = e.flag && masterBudget_ ? *masterBudget_ : dev_.frameBudget();
+      gpu::Admission adm = dev_.admit(budget, res);
       Event a;
       a.kind = Event::Kind::Admitted;
       a.req = e.req;
@@ -645,7 +808,7 @@ void Engine::execSched(const Effect& e) {
         std::lock_guard l(eM_);
         a.answer = Answer::Granted;
         a.frame = ++nextFrame_;
-        a.value = e.value;
+        a.value = adm.frame->reserved();  // what the budget charged: the layer's, not the core's estimate of it
         frames_[a.frame] = adm.frame;
         if (auto it = atts_.find(e.att); it != atts_.end()) it->second->frames[{e.round, e.unit}] = a.frame;
         post(a);
@@ -656,7 +819,7 @@ void Engine::execSched(const Effect& e) {
       } else {
         a.answer = Answer::Wait;
         post(a);
-        dev_.frameBudget().whenRoom(adm.roomEpoch, [in = inbox_, req = e.req] {
+        budget.whenRoom(adm.roomEpoch, [in = inbox_, req = e.req] {
           Event r;
           r.kind = Event::Kind::Room;
           r.req = req;
@@ -676,6 +839,8 @@ void Engine::execSched(const Effect& e) {
       a.kind = Event::Kind::GrowAnswer;
       a.req = e.req;
       a.att = e.att;
+      a.unit = e.unit;
+      a.round = e.round;
       if (!f) {
         a.answer = Answer::Never;
         post(a);
@@ -686,11 +851,14 @@ void Engine::execSched(const Effect& e) {
       auto ran = std::make_shared<std::atomic<bool>>(false);
       ++inbox_->callbacks;
       const gpu::Grow g =
-          f->grow(gpu::kWholeFrame, e.value, [in = inbox_, ran, req = e.req, att = e.att](bool granted, const std::string&) {
+          f->grow(gpu::kWholeFrame, e.value, [in = inbox_, ran, req = e.req, att = e.att, unit = e.unit,
+                                              round = e.round](bool granted, const std::string&) {
             Event d;
             d.kind = Event::Kind::GrowDone;
             d.req = req;
             d.att = att;
+            d.unit = unit;
+            d.round = round;
             d.flag = granted;
             in->post(d);
             if (!ran->exchange(true)) --in->callbacks;
@@ -888,6 +1056,16 @@ void Engine::execSched(const Effect& e) {
       return;
     }
     case Effect::Kind::ReturnSurface: return;  // the ring's state is the core's; nothing was given
+    case Effect::Kind::Reclaim: {
+      // On the scheduler thread, which never records, submits or delivers (the layer refuses a reclaim there). The room
+      // it makes calls every waiter, which posts its event.
+      Event r;
+      r.kind = Event::Kind::Reclaimed;
+      r.req = e.req;
+      r.flag = reclaimFreed();
+      post(r);
+      return;
+    }
     default: return;
   }
 }
@@ -1102,13 +1280,13 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     const graph::Unit& unit = inst->units[u];
     UnitSpec s;
     s.segments = std::uint32_t(unit.graph.segments.size());
-    s.estimate = estimate;
+    s.estimate = estimate ? estimate : estimateOf(estimateKey(desc->plan, *inst, u));
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
-      s.bytes = f ? graph::growth(unit, *f) : unit.reservation.total();
+      s.bytes = f ? growthFor(unit, *f) : frameCharge(unit.reservation);  // a growth is charged exactly
     } else {
-      s.bytes = unit.reservation.total();
+      s.bytes = frameCharge(unit.reservation);
     }
     if (unit.kind == graph::Unit::Kind::Producer && unit.product) s.publishes = keyOf(inst->answers[*unit.product].key);
     d.units.push_back(s);
@@ -1134,6 +1312,8 @@ void Engine::doRecord(const Effect& e) {
   r.kind = Event::Kind::Recorded;
   r.req = e.req;
   r.att = e.att;
+  r.unit = e.unit;
+  r.round = e.round;
   if (dead(e.att)) {
     r.refusal = Refusal::Skipped;
     post(r);
@@ -1154,6 +1334,7 @@ void Engine::doRecord(const Effect& e) {
       keep = a.described;
       t->job = a.job;
       t->pos = a.pos;
+      if (keep && keep->plan && inst && e.unit < inst->units.size()) t->key = estimateKey(keep->plan, *inst, e.unit);
       a.tracks[{e.round, e.unit}] = t;
       a.frames[{e.round, e.unit}] = e.frame;
     }
@@ -1171,7 +1352,19 @@ void Engine::doRecord(const Effect& e) {
   t->inst = inst;
   t->out.assign(u.graph.segments.size(), graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
   const std::uint64_t before = dev_.errorCount();
+  // The placement call (every placement of the recording is made inside it, under the device's lock) under the frame's
+  // placement token; the encoding below runs outside it.
+  const auto t0 = std::chrono::steady_clock::now();
+  {
+    std::lock_guard pl(placeM_);
+    if (!placing_.insert(frame.get()).second) ++placeContended_;
+  }
   std::shared_ptr<gpu::Recording> rec = dev_.record(frame, u.graph, u.bindings, u.labels);
+  {
+    std::lock_guard pl(placeM_);
+    placing_.erase(frame.get());
+  }
+  const auto t1 = std::chrono::steady_clock::now();
   {
     std::lock_guard l(t->m);
     t->rec = rec;
@@ -1224,6 +1417,14 @@ void Engine::doRecord(const Effect& e) {
     ok = graph::record(*inst, e.unit, *rec, dev_, ctx, &err);
   } else {
     err = rec->refusal();
+  }
+  {
+    const auto t2 = std::chrono::steady_clock::now();
+    std::lock_guard pl(placeM_);
+    ++recordTimes_.units;
+    recordTimes_.placeNs += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+    recordTimes_.encodeNs += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());
+    recordTimes_.contended = placeContended_;
   }
   if (!ok) {
     // Refused: a counted error (its onDone delivers it), or uncounted (a bind the growth's aggregate could not place).
@@ -1316,6 +1517,8 @@ void Engine::doSubmit(const Effect& e) {
   std::vector<std::unique_lock<std::mutex>> jobLocks;
   for (JobRt* j : carriers) jobLocks.emplace_back(j->lock);
   const std::uint64_t before = dev_.errorCount();
+  // Taken before the submission: its completion may be posted (stamped) before submit returns.
+  const std::uint64_t submitNs = now();
   const gpu::Serial serial = dev_.submit(refs);
   if (serial && carries) {
     for (JobRt* j : carriers) j->stopped = true;
@@ -1342,6 +1545,12 @@ void Engine::doSubmit(const Effect& e) {
     in->postSerial(serial, f);
     --in->callbacks;
   });
+  {
+    std::lock_guard l(estM_);
+    Timing& tm = timing_[serial];
+    tm.submitNs = submitNs;
+    for (const auto& t : tracks) tm.units.push_back(t->key);
+  }
   s.serial = serial;
   s.value = before;
   s.copies.swap(queuedCopies_);
@@ -1399,7 +1608,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   }
   {
     std::lock_guard l(j->lock);
-    const std::uint64_t p = pk(e.job, s.local, e.pos);
+    const Core::PositionKey p = pk(e.job, s.local, e.pos);
     auto cur = j->current.find(p);
     if (j->committed.count(p) || cur == j->current.end() || cur->second != e.att || j->cancelled.count(e.att)) {
       c.commit = CommitResult::Stale;
@@ -1419,6 +1628,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       }
     }
   }
+  if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
   post(c);
   if (c.commit != CommitResult::Done) return;

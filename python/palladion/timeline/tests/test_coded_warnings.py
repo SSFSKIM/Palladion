@@ -56,7 +56,7 @@ def _made(cls):
 
 def test_the_scan_finds_the_sdk_warnings():
     found = {name for _m, name in CLASSES}
-    assert {"FrameClockWarning", "ScriptDroppedWarning", "BaseEditWarning", "PlainReadWarning",
+    assert {"ScriptDroppedWarning", "BaseEditWarning", "PlainReadWarning",
             "GenerationWarning", "PlayComposedWarning", "SurfaceKeywordWarning"} <= found
 
 

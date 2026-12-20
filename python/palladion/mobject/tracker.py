@@ -6,7 +6,11 @@ the engine evaluates at each instant, never a number in Python; `tracker.base` i
 number it starts from. `set_value` and `increment_value` (and `+=`, `-=`, ...) edit
 the base; on the timeline `tracker.animate.set_value(v)` moves it from its value when
 the animation starts (AD7), so `tracker.animate.increment_value(1)` twice ends 2 above
-where it began. A tracker the scene reads is put on the scene at the compile.
+where it began. On the native timeline, assigning to a tracker that
+starts with a live expression takes over from that expression and holds the
+assignment's end. For example, with saved = ValueTracker(a.value), play
+saved.animate(run_time=0).set_value(a.value) to freeze the comparison at that
+instant. A tracker the scene reads is put on the scene at the compile.
 """
 
 from __future__ import annotations

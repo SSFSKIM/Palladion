@@ -54,11 +54,10 @@ TRUNK = {
     "linux": {
         "foundation_seams": "3d4194b5cc039d593992489e4f221e9c3ed0651a0caa590b418710bf8b7417b6",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above TRUNK)
-        # moved by the freeze's hold of a path's following points (#495): two released identity warps
-        # over `stretch_in`, on `drop` and `tangent`, held as the FadeIn starts beside `rider`, whose
-        # place was held already; retaken on the thirty-third landing's tree, which also carries #472's
-        # Computer Modern outlines; then its title's face, Noto Serif (the note above TRUNK)
-        "vertex_form": "d5e733cebe4bf11d5619b170b2dc83ccc36b43555b68edce02ae8b8a39ea4f31",
+        # Native expressions stay live through the fades. Compared with the previous wire, the
+        # only tracks removed were the released translation holds for vertex and rider and the
+        # identity warps for drop and tangent. No other track changed on either arm.
+        "vertex_form": "b4848cdb3167648074d9316a89e0594444fc66928c3c7e50ce20af8b914252b1",
         "circle_area": "2e84b02b00279a28adf6e5107f0bac435e6fcecee0b75d019fb43a88d92eda8f",
         "camera_pixels": "675fc99d8a9eef1dc9a8458fcfac33976f60bc3bb627c86d77c78c8ca31971a6",
     },
@@ -75,7 +74,7 @@ MODEL = {
     "linux": {
         "foundation_seams": "3d4194b5cc039d593992489e4f221e9c3ed0651a0caa590b418710bf8b7417b6",
         "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
-        "vertex_form": "31f840c2ab2533c88d433d5fd490989b07a5edf73f7c7fd60dde1168f72e1902",  # moved as TRUNK's
+        "vertex_form": "d95429da0283f156dd161f7e63d7d5a380172d575c80aa74347b3aa250e34037",  # moved as TRUNK's
         "circle_area": "06c43f13f3a4bf87a3895d9fb984ae11e46f2b5aa30246b7215b2bb03c2bf63d",
         "camera_pixels": "d304086212fb9911dfbddff5f170fc0e423177f921463e61e104db6c5db48832",
     },

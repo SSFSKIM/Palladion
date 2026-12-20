@@ -1,5 +1,7 @@
 # C3: the redraw floor — `always_redraw`, and `become` in an updater
 
+> **Historical plan, superseded 2026-12-20.** Use the [native C3 contract](2026-12-05-p1-c3-authoring-math-charts.md#native-contract) for dispatch and acceptance. Keep measurements and regression fixtures; this plan no longer requires translation or CE execution.
+
 Boundary design for the lift that builds a scene whose object is rebuilt by Python at each updater call (child of `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md`, `AD13`). It replaces section 3's *Geometry an updater makes: the floor* and section 8's S1 and S5 of "the stage page", `docs/doperpowers/plans/2026-12-12-p1-c3-bake-y-stage.md`, frozen on 2026-12-13 and never built. "CE" is Manim CE 0.20.1, cited as `file.py:line` under `manim/`. "A probe" is a measurement a read of this page made on CE. Counts are distinct scenes [files]. A *mirror* count is a run of the pinned release with the SDK's refusals mirrored on it.
 
 **Status.** Final draft, 2026-12-17, against main `3a8884c72`. Four adversarial reads (of `b72db1afc`, `56a6a1b5d`, `56a6a1b5d..447f6377a` and `447f6377a..6268cae9e`), `C12` `N1`'s author's read against `cpp/scene`, and main's rulings on them are taken in; no further read is owed (section 6). **[open]** marks what is still owed.

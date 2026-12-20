@@ -442,8 +442,10 @@ bool Preparer::run(std::span<const double> inputs) {
   for (const PropertyInfo& info : properties()) e_.blank.properties[std::size_t(info.id)] = info.unset;
 
   // Expressions and track shapes: what the build's validation stage checked.
+  // A redraw slot's points, scanned once per resource hash in the process (validate.h hashed_points_memo).
+  const std::optional<PathPointsMemo> points = hashed_points_memo(*e_.container);
   const PackageResources resources{[&](std::uint32_t r) { return e_.container->resource(r); },
-                                   std::uint32_t(e_.container->resources.size())};
+                                   std::uint32_t(e_.container->resources.size()), points ? &*points : nullptr};
   std::vector<NodeFacts> through;  // facts through reads, as validation computed them
   if (!validate_expressions(pkg, d_, through, &resources) || !check_tracks(pkg, d_) ||
       !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
@@ -785,8 +787,9 @@ bool Preparer::geometry(std::uint32_t i) {
                 e && e->source_type() == S::PathSource::LatticeLines)
               return invalid(name + ": a Morph names a LatticeLines path, whose drawn lines are not its points",
                              std::int32_t(i));
-      // A trail takes none (check_trails refuses any off its default): its range is its geometry.
-      if (declared && !p.trail && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
+      // A trail takes none (check_trails refuses any off its default): its range is its geometry. Nor
+      // does a redraw slot (check_redraw_slots refuses any off its default): its geometry is its entry's.
+      if (declared && !p.trail && !p.slot && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
       if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) ops_on_resource(i);
       // A constant evaluated source (a SampledCurve, an ExprPath realized once): the object every
       // instant starts from (run_geometry), so its spline is made here too (C3 V7's lift 1).
@@ -821,7 +824,7 @@ bool Preparer::geometry(std::uint32_t i) {
           if (p.ops.any) ops_on_resource(i);
         }
         if (chooses) {
-          NodePrep::GlyphItem item{hash, k == 0 ? p.local_bounds : path_data_bounds(*data), data, nullptr};
+          NodePrep::ChoiceItem item{hash, k == 0 ? p.local_bounds : path_data_bounds(*data), data, nullptr};
           if (p.ops.any && k == 0) item.ops_source = p.ops_source;
           if (p.ops.any && k) prepare_ops_source(p.ops, item.ops_source = std::make_shared<EvaluatedPath>(evaluated_path(*data)));
           p.choice_items.push_back(std::move(item));
@@ -1005,8 +1008,38 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.trail = std::make_shared<const TrailPrep>(std::move(*trail));
       return true;
     }
-    case S::PathSource::PathChoice:  // C3's redraw floor (package.fbs PathChoice); validation refuses it first
-      return unsupported(name + ": a redraw slot (PathChoice) is not evaluated yet", std::int32_t(i));
+    case S::PathSource::PathChoice: {  // C3's redraw floor (package.fbs PathChoice; path_place.h)
+      // Each alternate's PathData, checked once per resource (a pool may name one many times); its
+      // placed path and bounds are made at its first selection (NodePrep::entry). Validation refused
+      // an alternate with no points, and a value that is not finite in its points or its place.
+      const auto* alts = path.source_as_PathChoice()->alternates();
+      const std::uint32_t n = alts ? alts->size() : 0;
+      std::unordered_map<std::uint32_t, std::pair<const S::PathData*, ir::Hash>> checked;
+      p.choice_items.reserve(n);
+      for (std::uint32_t k = 0; k < n; ++k) {
+        const S::PathAlt& alt = *alts->Get(k);
+        const S::ResourceRef& ref = alt.data();
+        auto it = checked.find(ref.index());
+        if (it == checked.end()) {
+          ir::Hash hash;
+          const auto* data = resource<S::PathData>(&ref, "alternate path", i, &hash);
+          if (!data) return false;
+          if (auto why = path_data_problem(e_.container->resource(ref.index())); !why.empty())
+            return invalid(name + ": its alternates[" + std::to_string(k) + "] path resource " + why, std::int32_t(i));
+          it = checked.emplace(ref.index(), std::pair{data, hash}).first;
+        }
+        NodePrep::ChoiceItem item;
+        item.hash = it->second.second;
+        item.path_data = it->second.first;
+        item.place = place_of(alt.place());
+        item.identity = identity_place(item.place);
+        p.choice_items.push_back(std::move(item));
+      }
+      p.entries = std::shared_ptr<NodePrep::Entry[]>(new NodePrep::Entry[n]);  // once_flags: neither copied nor moved
+      p.slot = p.chooses = true;
+      p.geometry = {NodeGeometry::Kind::PathResource, {}, nullptr};  // each instant's item's (run_geometry)
+      return true;
+    }
     default:
       static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "Preparer::source: a new PathSource member");
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
@@ -1185,10 +1218,11 @@ bool Preparer::tracks() {
           break;
         }
         case S::ClipContent::StepClip: {  // C3 AD13: its value is its samples, one per frame
-          // A discrete one changes only at a frame's start, so it holds from a frame's first
-          // shutter step to its last because step_times starts the steps at the frame's start;
-          // a continuous one moves between its samples.
-          ce.holds = info->discrete;
+          // A discrete one, or a held one (sample_mode Hold), changes only at a frame's start, so it
+          // holds from a frame's first shutter step to its last because step_times starts the steps
+          // at the frame's start; any other moves between its samples.
+          ce.copies = step_copies(*clip.content_as_StepClip(), tr.property());
+          ce.holds = ce.copies;
           auto r = resolved_.find({t, c});
           preds[c] = r == resolved_.end() ? -1 : r->second;
           auto it = bakes_.find({t, c});
@@ -1283,6 +1317,87 @@ bool Preparer::tracks() {
 
 }  // namespace
 
+const NodePrep::Entry& NodePrep::entry(std::uint32_t k, const EvaluatedPath* placed) const {
+  Entry& e = entries[k];
+  std::call_once(e.once, [&] {
+    const ChoiceItem& item = choice_items[k];
+    if (item.identity) {
+      e.local_bounds = path_data_bounds(*item.path_data);  // drawn as its resource: a PathResource node's
+    } else if (placed) {
+      e.local_bounds = path_bounds(*placed);  // an evaluated path's
+    } else {
+      e.local_bounds = path_bounds(placed_path(*item.path_data, item.place));
+    }
+  });
+  return e;
+}
+
+std::shared_ptr<const EvaluatedPath> PlacedMemo::get(
+    std::uint64_t key, const std::function<std::shared_ptr<const EvaluatedPath>()>& make) const {
+  {
+    std::lock_guard lock(mutex_);
+    if (auto it = index_.find(key); it != index_.end()) {
+      Slot& slot = ring_[it->second];
+      slot.used = true;
+      return slot.path;
+    }
+    ++made_;
+  }
+  std::shared_ptr<const EvaluatedPath> path = make();  // outside the lock: instants place in parallel
+  const std::size_t size = bytes_of(*path);
+  if (size > cap_) return path;
+  std::lock_guard lock(mutex_);
+  if (index_.count(key)) return path;  // another thread kept the same bits first
+  // The clock: past the cap, the hand clears a used slot's mark and evicts an unused one, emptying
+  // its slot, and moves on either way, so every kept path comes under it in turn.
+  while (bytes_ + size > cap_ && live_ > 0) {
+    if (hand_ >= ring_.size()) hand_ = 0;
+    Slot& slot = ring_[hand_++];
+    if (!slot.path) continue;
+    if (slot.used) {
+      slot.used = false;
+      continue;
+    }
+    bytes_ -= slot.bytes;
+    index_.erase(slot.key);
+    slot = Slot{};
+    free_.push_back(std::size_t(&slot - ring_.data()));
+    --live_;
+  }
+  std::size_t at = ring_.size();
+  if (!free_.empty()) {
+    at = free_.back();
+    free_.pop_back();
+  } else {
+    ring_.emplace_back();
+  }
+  ring_[at] = {key, path, size, false};
+  index_[key] = at;
+  bytes_ += size;
+  ++live_;
+  return path;
+}
+
+std::size_t PlacedMemo::bytes() const {
+  std::lock_guard lock(mutex_);
+  return bytes_;
+}
+std::size_t PlacedMemo::entries() const {
+  std::lock_guard lock(mutex_);
+  return live_;
+}
+std::uint64_t PlacedMemo::made() const {
+  std::lock_guard lock(mutex_);
+  return made_;
+}
+
+std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::placed_path_of(std::uint32_t i, std::uint32_t k) const {
+  const NodePrep::ChoiceItem& item = nodes[i].choice_items[k];
+  return placed.get(std::uint64_t(i) << 32 | k, [&] {
+    return std::make_shared<const EvaluatedPath>(placed_path(*item.path_data, item.place));
+  });
+}
+
 void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, std::span<const double> reads,
           std::uint32_t components, Vec4& out) {
   if (!v.program) {
@@ -1330,7 +1445,7 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
       sample_baked(*ce.baked, ce.end - ce.start, std::span<double>(out.data(), dims));
       return;
     case S::ClipContent::StepClip:  // sample N, copied (C3 AD13)
-      sample_step(*ce.baked, tr.property, ce.end - ce.start, std::span<double>(out.data(), dims));
+      sample_step(*ce.baked, tr.property, ce.end - ce.start, std::span<double>(out.data(), dims), ce.copies);
       return;
     default:
       return;
@@ -1472,7 +1587,7 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
       if (c.store >= 0)
         e.step_value(tr, c, local, std::span<double>(out.data(), dims));
       else
-        sample_step(*c.baked, tr.property, local, std::span<double>(out.data(), dims));
+        sample_step(*c.baked, tr.property, local, std::span<double>(out.data(), dims), c.copies);
       return;
     default:
       return;
@@ -1533,12 +1648,11 @@ void SceneEvaluator::Impl::step_value(const TrackEval& tr, const ClipEval& c, st
   const std::int64_t F = grid.frame_start(1);
   local = std::clamp<std::int64_t>(local, 0, c.end - c.start);
   const std::int64_t i = local / F, r = local - i * F;
-  const PropertyInfo* info = property_info(tr.property);
-  const std::int64_t need = r == 0 || (info && info->discrete) ? i : i + 1;  // the last sample it reads
+  const std::int64_t need = r == 0 || c.copies ? i : i + 1;  // the last sample it reads
   const StepSamples& s = step_samples[std::size_t(c.store)];
   const std::int64_t written = std::int64_t(s.values.size() / dims);
   if (need < written) {
-    sample_step(s.values, dims, F, tr.property, local, out);
+    sample_step(s.values, dims, F, tr.property, local, out, c.copies);
     return;
   }
   if (need == 0) {  // sample 0, its start, before the stage wrote it there
@@ -1684,6 +1798,8 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
                            d.points() ? std::span<const double>(d.points()->data(), d.points()->size())
                                       : std::span<const double>{}};
         }
+        // A redraw slot at the empty choice: no point, and never the bounds that stand in for one.
+        if (nodes[m].slot) return LocalPath{};
         return std::nullopt;
       },
       e.frame == kWorldFrame
@@ -1755,6 +1871,26 @@ void SceneEvaluator::Impl::give_steps(std::unique_ptr<FrameSteps> steps) const n
   steps->release();
   const std::lock_guard lock(step_scratch.mutex);
   step_scratch.free.push_back(std::move(steps));  // an allocation that fails ends the process
+}
+
+std::unique_ptr<flatbuffers::FlatBufferBuilder> SceneEvaluator::Impl::take_builder(std::size_t size) const {
+  {
+    const std::lock_guard lock(builder_scratch.mutex);
+    if (!builder_scratch.free.empty()) {
+      std::unique_ptr<flatbuffers::FlatBufferBuilder> out = std::move(builder_scratch.free.back());
+      builder_scratch.free.pop_back();
+      return out;
+    }
+  }
+  auto out = std::make_unique<flatbuffers::FlatBufferBuilder>(size);
+  out->ForceDefaults(true);  // kept by Clear
+  return out;
+}
+
+void SceneEvaluator::Impl::give_builder(std::unique_ptr<flatbuffers::FlatBufferBuilder> fbb) const noexcept {
+  fbb->Clear();  // keeps the buffer
+  const std::lock_guard lock(builder_scratch.mutex);
+  builder_scratch.free.push_back(std::move(fbb));  // an allocation that fails ends the process
 }
 
 namespace {
@@ -1856,9 +1992,15 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       n.local_bounds = Bounds{};  // a shutter step's copy may hold an earlier step's item's
       return;
     }
-    const NodePrep::GlyphItem& item = p.choice_items[*k];
-    n.geometry.resource = item.hash;
-    local_bounds = item.local_bounds;
+    const NodePrep::ChoiceItem& item = p.choice_items[*k];
+    if (p.slot) {  // C3's redraw floor: the alternate placed, or at the identity its resource itself
+      if (item.identity) n.geometry.resource = item.hash;
+      else n.geometry = {NodeGeometry::Kind::Path, {}, placed_path_of(i, *k)};
+      local_bounds = p.entry(*k, n.geometry.path.get()).local_bounds;
+    } else {
+      n.geometry.resource = item.hash;
+      local_bounds = item.local_bounds;
+    }
   }
   // A curve's own sampling, with its parameters where its trim cuts by them, and what it was
   // sampled under (apply_curve_ops); no path once a warp replaces it.
@@ -2059,6 +2201,7 @@ std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& packag
   auto impl = std::make_unique<Impl>();
   impl->container = &package;
   impl->defer_missing_bakes = options.defer_missing_bakes;
+  impl->placed.set_cap(options.placed_bytes);
   impl->step_stage = options.step_stage && options.defer_missing_bakes;
   // Keys name resources by digest, so the bytes evaluated must be the bytes named:
   // a package not yet verified in full is verified here, once.
