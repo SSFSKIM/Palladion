@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "motion_fold.h"
+#include "motion_project.h"
 #include "palladion/eval/time.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/scene/bridge.h"
@@ -11,6 +12,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <optional>
 
 namespace palladion::pq::motion {
 namespace {
@@ -51,7 +53,6 @@ struct InputCost {
   size_t fetches=0, resource_bytes=0, snapshot_bytes=0, draws=0, strokes=0;
   size_t points=0, stroke_points=0, expanded_bytes=0, worker_bytes=0, memo_bytes=0;
   size_t evaluated=0, made=0, kept=0;
-  size_t live_bytes() const { return expanded_bytes+worker_bytes+memo_bytes; }
   friend std::ostream& operator<<(std::ostream& out,const InputCost& c) {
     return out<<" eval_steps="<<c.evaluated<<" made="<<c.made<<" kept="<<c.kept
        <<" worker_B="<<c.worker_bytes<<" memo_B="<<c.memo_bytes<<" snapshot_B="<<c.snapshot_bytes
@@ -70,6 +71,8 @@ class Illustration {
   bool held=false;
  public:
   InputCost cost;
+  bool admitted=false;
+  size_t projected_resources=0;
 
   explicit Illustration(const char* path) {
     ir::Diagnostics diag;
@@ -88,10 +91,20 @@ class Illustration {
   bool collapsed() const { return held; }
   const RGB& background() const { return bg; }
 
-  const Frame& expand(int position) {
+  PathResource resources() {
+    return [this](const schema::Hash256& h) {
+      ir::Hash key;
+      std::memcpy(key.bytes.data(),h.bytes()->data(),key.bytes.size());
+      const auto data=opened->evaluator().resource(key).value();
+      projected_resources+=data.size_bytes();
+      return data;
+    };
+  }
+
+  const Frame& expand(int position,Projector* direct) {
     // End all old borrows. Identity may not depend on the old lists.
     frame={};
-    lists=std::make_unique<OverlayLists>();
+    lists.reset();
     cost={};
     const auto& eval=opened->evaluator();
     const auto times=eval.step_times(position,steps);
@@ -114,6 +127,12 @@ class Illustration {
     cost.evaluated=after.steps_run-before.steps_run;
     cost.made=after.records_made-before.records_made;
     cost.kept=after.records_kept-before.records_kept;
+    // Direct builds first, even on a collapsed step (revoke the donor).
+    // The complete snapshot and expanded lists below are evidence only
+    // on admission, ordinary production on refusal.
+    projected_resources=0;
+    admitted=direct && direct->build(*d);
+    lists=std::make_unique<OverlayLists>();
     const auto bytes=scene::to_snapshot(*d);
     cost.snapshot_bytes=bytes.size();
     {
@@ -159,17 +178,22 @@ void transfer(Producer::Repair policy,bool direct=false) {
   ASSERT_TRUE(path && *path)<<"supply original C11 illustration scene.pldn";
   Illustration input(path);
   ThreadPool pool(1);
-  Producer producer(pool,policy);
+  std::optional<Projector> projection;
+  std::optional<Producer> full;
+  if (direct) projection.emplace(input.resources(),pool,policy);
+  else full.emplace(pool,policy);
+  const auto& producer=direct ? projection->producer() : *full;
   Witness reference;
   // The settle, a seek and exact revisit, a broad flight cut, a
   // return and the held closing. Frames select tests, never movers.
   size_t paired=0;
   for (int position:{274,275,295,310,274,200,290,330}) {
     SCOPED_TRACE(position);
-    const auto& f=input.expand(position);
+    const size_t donor=direct ? projection->signatures+producer.cost().retained : 0;
+    const auto& f=input.expand(position,direct ? &*projection : nullptr);
     const bool held=input.collapsed();
-    if (held) producer.reset();
-    const bool accepted=!held && producer.build(f);
+    if (held && full) full->reset();
+    const bool accepted=direct ? input.admitted : !held && full->build(f);
     const auto& w=producer.cost();
     Exposure e{};
     if (accepted) e=producer.exposure();
@@ -177,21 +201,48 @@ void transfer(Producer::Repair policy,bool direct=false) {
     const auto c=reference.compare(f,accepted ? &e : nullptr,pool,input.background(),held);
     // A refusal releases the donor before the dense fallback. Report
     // admission and replay separately, excluding allocator and oracle.
-    const auto common=input.cost.live_bytes()+c.receiver_bytes;
-    const auto live=common+(accepted ? w.retained+w.exposure : 0);
+    const auto common=input.cost.worker_bytes+input.cost.memo_bytes+c.receiver_bytes;
+    const auto bridge=direct && accepted ? projection->signatures : input.cost.expanded_bytes;
+    const auto live=common+bridge+(accepted ? w.retained+w.exposure : 0);
+    size_t build=common+w.retained+w.exposure+w.workspace;
+    if (direct) {
+      const auto& q=*projection;
+      // Named buffer sums, not allocator peaks. The visibility lists
+      // and subset wire die before the strip workspace is needed.
+      const size_t paths=q.stationary_bytes+q.active_bytes;
+      const auto selection=common+std::max(donor,q.signatures)
+                          +paths+q.visible_bytes+q.peak_subset;
+      build=std::max(selection,build+paths+q.signatures);
+      std::cout<<"projected frame="<<position<<" admitted="<<accepted
+               <<" donor_B="<<donor<<" signatures_B="<<q.signatures
+               <<" visible_B="<<q.visible_bytes<<" subset_peak_B="<<q.peak_subset
+               <<" subset_wire_B="<<q.wire<<" temp_expanded_B="<<paths
+               <<" submitted="<<q.submitted<<" expanded_strokes="<<q.strokes
+               <<" subset_fetches="<<q.fetches<<" subset_resource_B="<<input.projected_resources
+               <<" movers="<<q.movers<<" aliases="<<q.aliases<<" encoded_B="<<q.encoded
+               <<" compared_B="<<q.compared<<" tag_B="<<sizeof(uint32_t)*q.label_writes
+               <<" dense_reference_only="<<accepted<<'\n';
+    } else build+=bridge;
     std::cout<<"illustration policy="<<(direct ? "projected" :
                                         policy==Producer::Repair::OnDemand ? "union" : "rows")
              <<" frame="<<position<<" collapsed="<<held<<input.cost<<' '<<w<<' '<<c
-             <<" named_live_B="<<live<<" named_build_B="<<common+w.retained+w.exposure+w.workspace
-             <<" named_replay_B="<<live+c.scratch_bytes<<" oracle_arrays_B="<<c.oracle_bytes<<std::endl;
+             <<" named_live_B="<<live<<" named_build_B="<<build
+             <<" named_replay_B="<<live+c.scratch_bytes
+             <<" named_spatial_B="<<live+(accepted ? c.interior.scratch_bytes : c.scratch_bytes)
+             <<" oracle_arrays_B="<<c.oracle_bytes<<std::endl;
     EXPECT_EQ(held,position==330);
     if (held) {
+      EXPECT_FALSE(accepted);
       EXPECT_EQ(c.sites,size_t(width)*height);
       continue;
     }
     if (position==200) {
       EXPECT_FALSE(accepted);
-      EXPECT_TRUE(w.route==Route::Broad || w.route==Route::Mismatch);
+      if (direct) {
+        EXPECT_EQ(projection->submitted,0u);
+      } else {
+        EXPECT_TRUE(w.route==Route::Broad || w.route==Route::Mismatch);
+      }
       EXPECT_EQ(c.sites,size_t(width)*height*steps);
       continue;
     }
@@ -202,9 +253,13 @@ void transfer(Producer::Repair policy,bool direct=false) {
       EXPECT_EQ(w.discovery_pairs,0u);
       EXPECT_EQ(w.sublist_bytes,w.selected*sizeof(Draw));
       EXPECT_LT(w.slots,input.cost.draws);
+      EXPECT_EQ(w.slots,projection->submitted);
+      EXPECT_EQ(w.cold,projection->cold);
+      EXPECT_EQ(projection->frame_bytes,0u);
+      EXPECT_LT(projection->strokes,input.cost.strokes);
     }
     EXPECT_EQ(w.cold,position==290 || paired==0);
-    EXPECT_GT(w.movers,0u);
+    EXPECT_GT(direct ? projection->movers : w.movers,0u);
     EXPECT_LT(w.tracked,f.front().draws.size());
     EXPECT_EQ(c.reclassified,w.flips);
     EXPECT_EQ(c.emitted,w.cold ? size_t(cols)*rows : w.dirty);
