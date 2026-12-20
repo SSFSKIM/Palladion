@@ -284,8 +284,12 @@ class _Container(LayoutOwner):
     def _items(self) -> list:
         """The handles whose nodes this container's node holds (`held`), each group named
         by its object: the items in the author's view."""
-        groups = self.__dict__.get("_item_groups", ())
-        return [next((o for o, g in groups if g is h), h) for h in held(self)]
+        return [item for item, node in self._held_items()]
+
+    def _held_items(self):
+        objects = {id(g): o for o, g in self.__dict__.get("_item_groups", ())}
+        for h in held(self):
+            yield objects.get(id(h), h), h.node
 
     def _copied(self) -> None:
         """A copy's groups (copied through the memo) record the copy as their container."""
@@ -332,6 +336,21 @@ class _Container(LayoutOwner):
                      "is still open")
         guards.raise_case(_CASE, f"reading {subject} needs {needs}: the tree is solved once the `with` block "
                                  f"that builds {measure.label(c.node)} ends: {_CASE.reactive}.")
+
+    def base_slots(self) -> tuple[tuple[Mobject, measure.LayoutBox], ...]:
+        """Snapshot the direct, in-flow (item, slot) pairs in member order.
+
+        Each slot is a border box in this container's local coordinates, before
+        timeline edits or the item's extra translation. It is not an ink bound.
+        Read the whole grid once, e.g. to place a backdrop behind each cell.
+        After an edit take another snapshot; the handles persist but the boxes
+        returned here never change.
+        """
+        subject = f"the base slots of {measure.label(self.node)}"
+        self._guard(subject)
+        measure.check_flow(self.node, subject)
+        boxes = measure.solve(self, subject)
+        return tuple((item, boxes[id(node)]) for item, node in self._held_items() if measure.flowing(node))
 
     def _box(self, node, subject: str) -> measure.LayoutBox:
         b = measure.solve(self, subject).get(id(node))

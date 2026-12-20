@@ -50,6 +50,20 @@ This measures the opportunity, **not a shipping runner**. Do not fork the normal
 
 For small matrices the difference is a few milliseconds. At 24×24, construction including the first-row animation fell from 677.5 to 445.5 ms on repeated data and 686.5 to 474.5 ms on distinct data. Table construction includes a second saving: attaching the dividers by axis rather than copying the entire table for every divider. The daemon already caches content; sharing a job removes round trips even when **no** cells repeat.
 
+### Reading a finished layout
+
+The SDK asks the same layout stage as a build. In a nested, reordered grid with a rotated path, a scaled column, wrapped text and an equation, the [production check](../../../python/palladion/runner/tests/test_layout_measure.py) compares all seven doubles per child with the final package. It does not infer text ink from the allocated box. In the [column revision](../../authoring.md#read-a-finished-layout) the only change was width 9 → 4.4. At 1920×1080 on Metal the rule followed one line then two; endpoints went from x = −4.49…4.05 at y = .37 to x = −2.19…2.15 at y = .086. Both renders had clean lint.
+
+A repeated scalar read checks the whole tree for edits even on a cache hit. For a batch of annotations, take one explicit snapshot rather than assuming nothing can change across arbitrary Python calls. On macOS release, six alternating warm samples per size, medians in ms for **all** positions:
+
+| Squares | Individual `get_center()` | Single `base_slots()` |
+|---:|---:|---:|
+| 16 | 26.80 | 1.52 |
+| 64 | 326.44 | 4.67 |
+| 144 | 1495.53 | 10.13 |
+
+Side .2, square grid, gaps .1, first read of grid width before timing. Compared the ordered (handle, x, y) triples exactly every run. Here the centered squares have no extra transforms, so slot origins equal world centers; they need not do so in general. This is an authoring measurement, not scene build or render throughput.
+
 ## Timing edits and clock migration
 
 On the same Linux build, wrap each original timeline above in a sequence with a preceding wait of 7 frames, then separately 31 frames, at 30 fps. Rebuild and compare the single-step frame keys starting at that offset. All **2,306 of 2,306** positions retained their keys. Each cut grew by exactly the wait and no more.

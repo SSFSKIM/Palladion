@@ -346,3 +346,14 @@ def test_an_answer_of_the_wrong_length_is_refused(layouts) -> None:
     layouts.record(layout_request(row), [(0,) * 7])
     with pytest.raises(ValueError, match="2 nodes.*1 box"):
         a.get_center()
+
+
+def test_base_slots_respect_an_open_sibling_and_out_of_flow_ancestor(layouts):
+    inner = Flex(rect(1, 1, "a"), key="letters")
+    with Flex(key="aside") as sibling:
+        row = Flex(inner, sibling, key="row")
+        _raises_here(lambda: inner.base_slots())
+    row.layout(inner, in_flow=False)
+    with pytest.raises(TypeError, match="out of the flow"):
+        inner.base_slots()
+    assert not layouts.asked

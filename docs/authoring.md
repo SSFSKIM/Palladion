@@ -77,6 +77,30 @@ If the two actions live in separate branches, `P.Parallel(swap, rise.at(swap.end
 
 Use `Sequential` for actions with their own durations. `Succession` gives the members one shared progress clock. A morph that needs its own interval may refuse that clock when a member spans a fractional number of frames. Switching to `Sequential` lets each action solve independently.
 
+## Read a finished layout
+
+A line under a paragraph should follow the visible text, not the column width. Build the column first. If you use `with P.Flex(...) as card:`, leave the block before asking for coordinates: another item can still change the answer while the layout is open.
+
+```python
+import palladion as P
+
+scene = P.Scene(fps=30)
+words = P.Text("Unroll the rings into a triangle.", font_size=42, key="words")
+formula = P.MathTex(r"A = \frac{1}{2}(2\pi r)r = \pi r^2", font_size=54, key="area")
+card = P.Flex(words, formula, direction="column", align="stretch",
+              width=9.0, gap=.6, key="card")
+start = words.get_corner(P.DL) + .15 * P.DOWN
+end = words.get_corner(P.DR) + .15 * P.DOWN
+rule = P.Line(start, end, color="#55bbdc", stroke_width=4, key="rule")
+scene.add(card, rule)
+scene.wait(.5)
+P.run(scene)
+```
+
+Change only `width=9.0` to `width=4.4` and run the script again. The words now take two lines. The rule gets shorter and moves down; the equation moves with the layout. The rule is a snapshot taken when the script runs, not a live attachment. If you edit the layout in the same script, take the measurements **after** that edit.
+
+For a backdrop behind every cell of a static grid, use `for item, box in grid.base_slots():` instead of reading each item separately. This asks for all the slots at once. Each `box` gives the space allotted to the item (`x0`, `y0`, `x1`, `y1`), its local origin (`origin_x`, `origin_y`) and its baseline, all in the container’s coordinates. These are the initial slots, before an item's extra shift or any animation. Items outside the flow have no slot and are omitted.
+
 ## Review the motion
 
 When reviewing a revision, check the mathematics at the cuts, the movement between them and the identity of what persists. A reference movie can help with spacing and rhythm. The equation, timing and intended relationships tell you whether this shot is right.

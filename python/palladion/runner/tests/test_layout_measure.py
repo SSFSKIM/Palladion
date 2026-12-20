@@ -148,3 +148,21 @@ def test_missing_daemon_at_a_layout_read_reports_the_scene_line_and_daemon_statu
     assert p.returncode == runner.EXIT_DAEMON, p.stderr
     error = json.loads((tmp_path / "out/report.json").read_text())["daemon_error"]
     assert "measure.py:4" in error and "no-daemon" in error and "layout" in error
+
+
+@needs_daemon
+def test_base_slots_are_local_and_survive_a_reorder_as_a_snapshot(tmp_path, runtime):
+    import palladion as P
+    from palladion.client import Client, Roots
+    from palladion.mobject import using_measure_provider
+    from palladion.runner.measure import DaemonMeasure
+
+    with Client(roots=Roots.for_project(tmp_path)) as client, using_measure_provider(DaemonMeasure(client.connect)):
+        a, b = P.Square(side_length=2), P.Square(side_length=1)
+        row = P.Grid(a, b, columns=2, column_gap=.5, align="center").shift(P.RIGHT * 3)
+        before = row.base_slots()
+        assert a.get_x() == 3 + before[0][1].origin_x
+        row.reorder(b, a)
+        after = row.base_slots()
+        assert [(h, s.x0, s.x1) for h, s in before] == [(a, -1.75, .25), (b, .75, 1.75)]
+        assert [(h, s.x0, s.x1) for h, s in after] == [(b, -1.75, -.75), (a, -.25, 1.75)]
