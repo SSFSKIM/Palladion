@@ -74,7 +74,8 @@ struct Errors {
         auto include=[&](const ink::Moments& m,double z,double sign){
             check(z>0,"invalid field normalization");
             for(auto& [id,v]:m){
-                auto& d=delta[id];d.mass+=sign*(v.mass/z);d.first=d.first+(v.first/z)*sign;
+                auto& d=delta[id];d.mass+=sign*(v.mass/z);
+                d.first=d.first+md::P{v.first.x/z,v.first.y/z}*sign;
             }
         };
         include(a,az,1);include(b,bz,-1);
