@@ -117,6 +117,31 @@ TEST(Motion,SparseColdHotSeekAndRestore) {
   Art label;
   label.paint(0,true,true);
   EXPECT_EQ(r.visit("label",label,Route::Accepted).emitted,0u);
+  EXPECT_EQ(r.producer.cost().edge_visits,0u);
+  EXPECT_EQ(r.producer.cost().span_headers,0u);
+}
+
+// A class change does not always require a static alternate. Two
+// moving edges meet over an interior with no stationary edge.
+TEST(Motion,MobileOnlyClass) {
+  Run r;
+  Art a;
+  a.add(false,a.rect(-4,-4,264,152,{.125f,.25f,.25f,1},42));
+  a.add(true,a.rect(9.25f,8.5f,7,9,{.5f,.125f,0,.5f},7));
+  a.add(true,a.rect(11.25f,9.5f,9,10,{0,.5f,.25f,.75f},0));
+  for (unsigned k=0;k<steps;++k) {
+    a.frame[k].draws[1].transform.e+=.0625f*k;
+    if (k%2) a.frame[k].draws[2].color={};
+  }
+  const auto c=r.visit("two",a,Route::Accepted);
+  EXPECT_GT(c.reclassified,0u);
+  const auto e=r.producer.exposure();
+  for (unsigned k=0;k<steps;++k) EXPECT_EQ(e.cell(k,3*cols+2).complex,k%2==0);
+  const auto& w=r.producer.cost();
+  EXPECT_EQ(w.switched,0u);
+  EXPECT_EQ(w.repairs,0u);
+  EXPECT_LT(w.edge_visits,steps*cols*rows/4);
+  EXPECT_LT(w.span_headers,steps*width/64*rows/4);
 }
 
 TEST(Motion,ClassBeforeCulling) {
