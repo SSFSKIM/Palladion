@@ -1,3 +1,6 @@
+# A pin can include this directly and still inherit the deferred preset hook.
+include_guard(GLOBAL)
+
 # Test-only access. Never compile the private methods into the linked stock oracle.
 set(tier "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tier}/strips.cpp" "${tier}/overlay.cpp")
