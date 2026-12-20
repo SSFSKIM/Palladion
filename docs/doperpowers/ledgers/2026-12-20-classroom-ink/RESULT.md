@@ -44,8 +44,12 @@ still divides by its actual mass. Using 1 minus **packed** alpha
 there could divide by zero on an actual uncovered sliver.
 
 Across both frames, all 7,344 run boundaries survive packing here,
-but visible uniform point fallbacks drop from 518 to 304. Neither
+and all 36,114 zero-transmission point fallbacks remain. Only
+the visible subset drops from 518 to 304 because 214 partial
+geometric records round to opaque. Neither
 pass pools nonconsecutive matching records. Doing that changed a
 channel by 18.51 levels in the synthetic control. The reference in
 each pass uses its own overlay records; matching it does not mean
-the two passes give identical images, or that native 3D has run.
+the two passes give identical images, or that native 3D has run. Conditioning uses the retained edge,
+which the [equal-record counterexample](../2026-12-20-screen-edge.md)
+shows is not recoverable from a packed overlay alone.

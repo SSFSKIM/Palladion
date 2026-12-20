@@ -262,7 +262,8 @@ The combined positive also varies light inside the exposure.
 
 On 274→275→295 the two warm visits would leave **43,895 stale
 colours and 41,227 stale picks** if skipped overlay cells also
-skipped the view. These counts can overlap. Use the union of
+skipped the view. These are pixel-visits, not unique pixels; the
+counts overlap in scope and must not be added. Use the union of
 overlay damage and view sample crossings, test opening ownership
 independently and refresh even the view ID under the overlay for
 future label changes. Allow for direct-to-weighted arithmetic

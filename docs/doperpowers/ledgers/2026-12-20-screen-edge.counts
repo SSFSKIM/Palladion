@@ -16,3 +16,5 @@ screen A=1 B=2 side=-1 opacity=1 sites=9216 cut=346 changed=346 peak_alpha=0.001
 screen A=1 B=2 side=-1 opacity=0.5 sites=9216 cut=346 changed=346 peak_alpha=0.000854492 zero=42 full=0 points_wrong=0 owner_wrong=0 predicted_wrong=0 fallback=0 analytic_fallback=0 splits=510 analytic_splits=510 lost=0 extra=0
 screen A=1 B=2 side=1 opacity=1 sites=9216 cut=346 changed=346 peak_alpha=0.0017395 zero=17 full=42 points_wrong=0 owner_wrong=0 predicted_wrong=0 fallback=0 analytic_fallback=42 splits=510 analytic_splits=510 lost=0 extra=0
 screen A=1 B=2 side=1 opacity=0.5 sites=9216 cut=346 changed=346 peak_alpha=0.000869751 zero=17 full=0 points_wrong=0 owner_wrong=0 predicted_wrong=0 fallback=0 analytic_fallback=0 splits=510 analytic_splits=510 lost=0 extra=0
+# 771592d74 matched-record negative, same stock CPU target
+screen_alias alpha16=14340 point_mask=5 point=93 open_white_3_8=82 open_white_5_8=103

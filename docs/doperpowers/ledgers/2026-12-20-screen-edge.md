@@ -29,3 +29,26 @@ pictures: the encoded over operation still uses those rounded
 values. A continuous-area control must normalize by actual
 transmitted area, not one minus the quantized alpha; point
 transmission uses the point fields, never the area byte.
+
+## A downstream-only change cannot recover the missing correlation
+
+ScreenEdge.EqualRecordsDoNotDetermineConditionalLight passed at
+771592d74, alongside the coverage comparison. Consider a display
+backdrop white for u>v, black elsewhere on the unit square. Draw
+opaque black ink on u+2v≤1.5 or 2u+v≤1.5. Both cover exactly half.
+The stock 1080p builds produced **the same eight half words** at
+(962,500), owner 73, covered-lane mask 5. The same two lanes are
+visible, one white and one black. No point fallback and no tiny
+geometry. With the measured packed ink and I4's four-point rule,
+both give code **93**.
+
+For 2u+v≤1.5 the covered white triangle has area .75×.5/2,
+leaving 5/8 white in the open half. Swapping axes makes that 3/8.
+Conditioning the backdrop on the open area, still compositing the
+same packed ink, gives **103 and 82**. Thus even exact area alpha
+and four correct point fields cannot determine this alternative
+output. This is a distinction between estimators, not a violation
+of the current four-point contract. A future quality experiment
+needs joint edge information before it is discarded, or a new
+sampling representation. Do not silently change the resolve or
+reuse the current render identity for a different picture.
