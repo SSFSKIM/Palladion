@@ -234,3 +234,17 @@ def test_absent_at_exact_phase_after_a_long_sequence(release, pld_ir, tmp_path):
         assert float.fromhex(ev.node(mark.node.key, 29)["opacity"]) == pytest.approx(.5)
         assert not ev.visible(mark.node.key, 30)
         assert float.fromhex(ev.node(mark.node.key, 30)["opacity"]) == 0.
+
+
+def test_an_extra_knot_does_not_bend_a_line_near_a_large_offset(release, pld_ir, tmp_path):
+    from palladion.chart import LineChart
+
+    low = 1e15
+    panel = LineChart({"A": [(0, low), (1, low + 1)]},
+                      {"A": [(0, low), (1/16, low + 1), (1, low)]}, key="offset")
+    scene = P.Scene(fps=30)
+    scene.add(panel)
+    scene.timeline = P.Sequential(panel.advance(), P.Wait(.2))
+    ev = _run(scene, tmp_path, pld_ir)
+    path = ev.points("offset.line.A", 0)
+    np.testing.assert_allclose(path[3], path[0] + (path[-1] - path[0])/16, atol=1e-6)

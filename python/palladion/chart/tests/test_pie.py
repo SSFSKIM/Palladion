@@ -145,3 +145,13 @@ def test_no_sliver_or_legend_after_removal_in_a_long_sequence(release, pld_ir, t
     for name in ("slice", "fill", "label", "badge"):
         assert ev.visible(f"long.{name}.B", 29)
         assert not ev.visible(f"long.{name}.B", 30)
+
+
+def test_half_precision_counts_partition_the_disk_without_losing_small_parts(release):
+    from palladion.chart import PieChart
+
+    weights = np.array([1, 4, 6, 7], dtype=np.float16)
+    pie = PieChart(dict(zip("abcd", weights)))
+    assert sum(pie.shares.values()) == pytest.approx(1., abs=1e-14)
+    tiny = PieChart({"a": np.float16(.001), "b": np.float16(65504)})
+    assert tiny.shares["a"] > 0
