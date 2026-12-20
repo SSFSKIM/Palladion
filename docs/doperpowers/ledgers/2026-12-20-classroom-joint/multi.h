@@ -186,7 +186,8 @@ inline void run(const World& w,const md::Window& crop){
     for(int j:unique)for(auto p:win.sites)tape.push_back(compose(ink::plane(p,0,j),ink::plane(p,1,j)));
     Cost bill;
     auto a=frame(w,win,59,tape,index,bill),b=frame(w,win,60,tape,index,bill);
-    check(unique.size()==5&&bill.reads==long(16*sites.size())&&bill.dualSteps>0,
+    check(unique.size()==4&&index==array<int,8>{0,0,1,2,3,2,1,0}&&
+          bill.reads==long(16*sites.size())&&bill.dualSteps>0,
           "multi-ink replay changed");
     cout<<"multiScreen sites="<<sites.size()<<" unique="<<unique.size()<<" keyTests="<<probes
         <<" siteTests="<<unique.size()*crop.sites.size()<<" builds="<<tape.size()
