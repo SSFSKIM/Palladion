@@ -182,3 +182,55 @@ def test_neighbouring_panels_reserve_both_passing_lanes(release, pld_ir, tmp_pat
     for label in chart.x_tick_labels + chart.y_tick_labels:
         assert label.get_left()[0] >= -4 - chart.left_margin - 1e-6
         assert label.get_right()[0] <= 4 + chart.right_margin + 1e-6
+
+
+@pytest.mark.parametrize("lo,hi", [(999980., 1000005.), (1e15, 1e15 + 1)])
+def test_tick_values_and_positions_agree_even_at_suffix_or_precision_limits(lo, hi, release, pld_ir, tmp_path):
+    from decimal import Decimal
+
+    from palladion.chart import ScatterPlot
+
+    panel = ScatterPlot({"A": (0, lo), "B": (1, hi)}, key="limits")
+    scene = P.Scene(fps=30)
+    scene.add(panel)
+    scene.timeline = P.Wait(.2)
+    ev = _run(scene, tmp_path, pld_ir)
+    ticks = panel.y_ticks
+    interval = min(np.diff(ticks))
+    for i, (tick, label) in enumerate(zip(ticks, panel.y_tick_labels, strict=True)):
+        # Project the tick's actual value, not its ordinal on a nominally uniform grid.
+        expected_y = projected(panel, (0., tick))[1]
+        np.testing.assert_allclose(ev.points(f"limits.y.rule.{i}", 0)[:, 1], expected_y, atol=1e-6)
+        number = label.text
+        exponent = {"k": 3, "M": 6, "B": 9, "T": 12}.get(number[-1], 0)
+        shown = Decimal(number[:-1] if exponent else number).scaleb(exponent)
+        assert abs(shown - Decimal.from_float(tick)) < .001 * interval
+
+
+def test_refining_a_line_preserves_midslope_when_axis_units_differ(release, pld_ir, tmp_path):
+    from palladion.chart import LineChart
+
+    first = [(0., 0.), (1e200, 1e-200)]
+    last = [(0., 0.), (5e199, 0.), (1e200, 1e-200)]
+    panel = LineChart({"A": first}, {"A": last}, key="slope")
+    scene = P.Scene(fps=30)
+    scene.add(panel)
+    scene.timeline = P.Sequential(panel.advance(), P.Wait(.2))
+    ev = _run(scene, tmp_path, pld_ir)
+    for f in (0, 15, 30):
+        expected = projected(panel, (5e199, 5e-201 * (1 - f / 30)))
+        np.testing.assert_allclose(ev.points("slope.line.A", f)[3, :2], expected, atol=1e-6)
+
+
+def test_absent_at_exact_phase_after_a_long_sequence(release, pld_ir, tmp_path):
+    from palladion.chart import ScatterPlot
+
+    panel = ScatterPlot(*([{"A": (1., 1.)}] * 15 + [{}] * 8), key="long")
+    scene = P.Scene(fps=30)
+    scene.add(panel)
+    scene.timeline = P.Sequential(panel.phase.animate(run_time=1, rate_func=linear).set_value(15), P.Wait(.2))
+    ev = _run(scene, tmp_path, pld_ir)
+    for mark in (panel.markers["A"], panel.labels["A"]):
+        assert float.fromhex(ev.node(mark.node.key, 29)["opacity"]) == pytest.approx(.5)
+        assert not ev.visible(mark.node.key, 30)
+        assert float.fromhex(ev.node(mark.node.key, 30)["opacity"]) == 0.

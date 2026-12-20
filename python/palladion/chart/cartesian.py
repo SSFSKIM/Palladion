@@ -102,6 +102,17 @@ def _line(samples):
     return pairs
 
 
+def _refine(row, xs):
+    # Form the dimensionless fraction first: dy / dx can underflow or
+    # overflow even when each axis has a perfectly useful plotting range.
+    segments = iter(zip(row, row[1:]))
+    (x0, y0), (x1, y1) = next(segments)
+    for x in xs:
+        while x > x1:
+            (x0, y0), (x1, y1) = next(segments)
+        yield x, y1 if x == x1 else y0 + ((x - x0) / (x1 - x0)) * (y1 - y0)
+
+
 def _align(rows):
     """Refine the piecewise-linear data at the union of its actual knots.
 
@@ -114,7 +125,7 @@ def _align(rows):
         if len({(row[0][0], row[-1][0]) for row in present}) != 1:
             raise ValueError("a line needs the same x domain across revisions; no implicit extrapolation")
         xs = sorted({x for row in present for x, _ in row})
-        rows = [tuple(zip(xs, np.interp(xs, *zip(*row)))) if row else None for row in rows]
+        rows = [tuple(_refine(row, xs)) if row else None for row in rows]
     if len(rows) == 1:
         return rows
     template = next(row for row in rows if row)
@@ -192,6 +203,9 @@ class _Cartesian(KeyedGroup):
                 marks.insert(0, line)
             if not all(k in row for row in stages):
                 alpha = _track([float(k in row) for row in stages], t)
+                # Sampled can land a fraction of an ulp to either side
+                # of a knot. At an observation membership is binary.
+                alpha = X.where(X.eq(t, X.floor(t)), X.floor(alpha + .5), alpha)
                 for m in marks:
                     m.node.opacity = alpha
                     m.node.visible = X.where(alpha > 0., 1., 0.)
@@ -202,7 +216,7 @@ class _Cartesian(KeyedGroup):
         ticks, labels = axis(values, size, lambda i: self.child_key(f"{name}.tick.{i}"), vertical=vertical)
         rules = []
         for i, (tick, label) in enumerate(zip(ticks, labels)):
-            at = size * (i / (len(ticks) - 1) - .5)
+            at = size * ((tick - ticks[0]) / (ticks[-1] - ticks[0]) - .5)
             if vertical:
                 ends = ((-width / 2, at, 0), (width / 2, at, 0))
                 label.move_to((-width / 2 - .18 - label.width / 2, at, 0))
