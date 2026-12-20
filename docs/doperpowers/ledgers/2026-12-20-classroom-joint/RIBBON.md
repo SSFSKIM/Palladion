@@ -90,6 +90,34 @@ sets, B snapshot and audit logs. Zero metal calls and no eraser
 contribution on this crop limit its lighting coverage. Counts do not
 measure execution time.
 
+## Optional group proof: keep for dense, coherent surfaces
+
+`a65fd71c9` with `-DPQ_RUN_PROOF` ([solver](runproof.h) from
+`9e268f7ff`) → `199d5fc2a:sheet.counts`, `runControls` through
+`PASS runproof`. On adjacent requests with identical active IDs,
+bound the rounded ray components over the run before dotting. Require
+a full aperture and strict depth dominance over every rival for every
+pixel. On failure use the single-site solver. Only the owner is shared:
+even the 5,624 certified Boundary members still pay for their own
+signed transmission and shading.
+
+Of 92,996 visible pixel-poses, 86,765 belonged to runs of length ≥4.
+The proof accepted 3,659 of 3,820 runs: **44,755 / 18,793 / 7,828**
+sites on A / B / C. All 161 refusals were depth bounds. Although the
+post-hoc audit found the same strict owner throughout each attempted
+run, 15,389 members still fell back, 15,310 of them on A. Equal endpoint
+winners alone would not rule out a nearer interior sliver.
+
+Across the chain, local depth + edge dots fell from **570,962 to
+177,086** including failed proofs; active expiry tests from 269,335 to
+9,617. Charge 87,112 start checks, 22,758 end bounds, 7,640 endpoint
+rays, 34,380 support selections and 96 B peak interval scratch.
+All 1,053 full clips remain. The original receipt agrees on both dot
+components and expiry controls at each stage. Ungrouped active lists
+and eager inputs or strict cuts were checked per member; fresh B/C
+remained exact at unchanged retained bytes. This flat crop does not
+establish the benefit for shorter, interleaved or depth-crossing runs.
+
 ## Opening work is separate
 
 [Refill](refill.h) uses the exact integer opening and the stock label
