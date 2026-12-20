@@ -1870,7 +1870,7 @@ class Compiler(PresenceMixin):
                     # rounding a longer sibling must not retime shorter ones.
                     start = min(n, self.core.frame_offset(T.to_flicks(s)) // f)
                     length = self.core.frame_offset(T.to_flicks(a.run_time)) // f
-                    end = n if T.to_flicks(e) == total else min(n, start + length)
+                    end = n if total and T.to_flicks(e) == total else min(n, start + length)
                     spans.append((a, start, end))
                 else:
                     spans.append((a, at(s), at(e)))  # a clip on the shared clock

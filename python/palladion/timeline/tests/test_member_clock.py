@@ -280,3 +280,15 @@ def test_an_independent_branch_rounds_half_frames_toward_the_later_frame(pld_ir,
     scene.timeline = P.AnimationGroup(P.Add(P.Circle()), P.Succession(rise), P.Wait(1))
     ev = Evaluated(pld_ir.exe, scene, tmp_path)
     assert ev.spans["rise"] == (0, frames)
+
+
+def test_an_explicit_duration_does_not_stretch_instant_edits(pld_ir, tmp_path):
+    a, b = P.Square(key="a"), P.Circle(key="b")
+    scene = P.Scene(fps=10)
+    add = P.Add(a)
+    hold = P.AnimationGroup(add, P.Add(b), run_time=1, key="hold_edits")
+    scene.timeline = P.Parallel(hold, a.animate(key="rise").shift(P.UP).at(add.end))
+    ev = Evaluated(pld_ir.exe, scene, tmp_path)
+    assert ev.spans["hold_edits"] == (0, 10)
+    assert ev.spans["rise"] == (0, 10)
+    assert _centre(ev, "a", 10) == pytest.approx([0, 1])
