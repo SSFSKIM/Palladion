@@ -7,6 +7,12 @@ The latter can avoid encoding repeated blank regions, but cannot
 omit slices from the file. Neither optimization is a switch on a
 dense rawvideo pipe. Private source/archived arithmetic, not a run.
 
+**[Actual mask pricing](#what-the-15-archived-masks-change):** the
+first export has enough empty histories to justify the explicit
+450/G6 comparison. Charge 44,568,576 codec input bytes including
+cold calibration. Prefer a 3,898,908 B page handoff to **either**
+encoder, rather than transmitting entire selected slices.
+
 ## Pin the output, not the word “empty”
 
 `33dec334b:cpp/render/regions/tests/grid_test.cpp:49–88,115–119,149–181`:
@@ -150,6 +156,94 @@ supply the union. A 64×4 header at (column x, strip row y) maps to
 `30*(y/18)+x` using integer division. Keep a bit even if the position
 will later use a held lookup. A single missing stroke in phase 5 is
 enough to invalidate the entire clean-history assumption.
+
+## What the 15 archived masks change
+
+Source arithmetic from `3d7c72355:docs/doperpowers/ledgers/2026-12-20-compact-grid.{history,counts}`
+on the CPU producer at `a213d1239`. These are actual **input support**
+observations. The upstream lead reports that the pinned FFmpeg 9.1
+CLI encoded the dense compact-fold RGBA as **816,679 B** and the
+decoded 124,416,000 B matched fresh (channel d0905098:305). Those
+two archive files contain masks and counts, **not** that MKV, its
+prefixes or the CLI packet walk. The sparse comparison at
+`bfd2d63da` has not run.
+
+Read each bit string from the right in groups of 30. Outside slice
+rows 9…11 the same 85 positions are marked on every output (this
+does **not** mean equal pixels). In rows 9,10,11 respectively the
+three cut unions have 4+5+5, 4+5+6 and 6+7+8 positions. This gives:
+
+| Outputs | Occupied per output | H | OR width | Live K | Background fills K−H | Group calls |
+|---|---|---:|---:|---:|---:|---:|
+| 0–5 | 95,95,93,93,94,94 | 564 | 99 | 594 | 30 | 54 |
+| 6–11 | 95,95,96,97,100,100 | 583 | 100 | 600 | 17 | 42 |
+| 12–14 | 102,104,106 | 312 | 106 | 318 | 6 | 30 |
+| All | | 1,459 | | 1,512 | 53 | 126 |
+
+The first cut is a useful negative against counting only the largest
+individual frame: it needs 99, not 95. Even in this slowly growing
+support there are **five disappearances** (two entering output 1,
+two at 2, one at 4). Forgetting those clears on the resident canvas
+is unsafe; a marked slot need not contain visible ink.
+
+* At `bfd2d63da` each arm would request **26,892,288 B** from
+  `grid.rgba`, 105,048 reads if each 256-byte request completes.
+  A direct in-process producer would not do those syscalls. One-slot
+  canvas writes 35,278,848 B to the frame before any copy-on-write.
+  The bank adds 976,896 B of local fills to the 26,892,288 B, peak
+  strip 1,953,792 B. Its lazy cover ends with six 16s, two 4s and
+  three singletons resident (107 slice states, not a memory bound).
+* **5,238 of 6,750** output fragments can come from the template.
+  With two calibration pictures and six miniature representatives,
+  codec input drops 64.18% vs dense. If counting active bytes through
+  the two required closed decodes as well, 373,248,000 becomes
+  293,400,576 B (21.39% reduction in this work proxy). There is no
+  evidence for a corresponding time or file-size reduction. Keep
+  the real CLI file-size comparator; more headers can cost more
+  even with many fewer newly encoded pixels.
+* **Why check the actual CLI geometry first:** if it were a 5-column
+  × 4-row grid with 12-frame resets, projecting these 64×72 masks
+  conservatively gives 3,4,4,5 occupied columns in the four bands
+  **on every picture**. Row 7 straddles y=540; count both bands.
+  Even granting identical relocation mechanics, 240 live + 40
+  calibration + 12 representative slice inputs out of 300 leaves
+  only **2.67%** saved before extra work. Reject that cold route on
+  this mapping. This is conditional: neither that geometry nor the
+  finer header coverage at its boundaries is in the receipt.
+
+### The actual fold already knows smaller output pages
+
+At `a213d1239:cpp/render/regions/tests/grid_test.cpp:101–105,121–136,201–231`,
+`skip` is uniform across **8×4**: the lookup is one occupancy bit
+and held is uniform over the enclosing 8×8. For these fully prepared
+groups, OR the low eight bits of all eight post-prune address entries
+at each 64×4 site. Held later bits were explicitly cleared, so this
+is exactly the set on which the gather loads at least one record.
+Equivalently, initialize a byte per site, OR in each producer's
+final bits as it emits them and avoid a separate directory traversal.
+If a demanded input has no directory, it is **dense**, not zero:
+set the bits for the relevant readers. No external/absent-input
+generalization from the archive.
+
+Subtract the `.counts` blank fields from 2,073,600 per frame:
+367,776 + 366,784 + 209,792 = **944,352** non-skipped pixels.
+Send the complete RGBA8 of 29,511 marked pages in strip/bit order,
+128 B each, plus 8,100 directory bytes per frame. This is
+**3,777,408 + 121,500 = 3,898,908 B** before framing and binding.
+The directory permits an exact prefix count and one sequential
+scatter. A missing page means the packed background; on the canvas
+restore it if previously marked, on the bank fill the corresponding
+four 32-byte spans locally. With one slot, no COW and no overlap
+credit, canvas writes at most 8,294,400 + 2 × 3,777,408 − 287,232
+= **15,561,984 B**. Charge the producer's mask construction and new
+output writes, not another resolve. Still preserve required linear
+output and picks.
+
+This estimates a handoff; the CPU trial actually wrote full frames.
+The exact post-prune **positions** are not archived. Keep the
+unpruned K price above until checking the page payload and any
+tighter OR against full fresh outputs. There is no evidence for
+skipping further history encodes from the blank count alone.
 
 ## Evidence and rejection
 
