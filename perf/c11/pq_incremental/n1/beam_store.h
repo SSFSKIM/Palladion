@@ -72,6 +72,7 @@ class Store {
             work.index.add(1+n,r.cost.fans-oldFans,r.cost.allocated);
         }
         demand(r.data.empty());
+        work.allocated=tails;
         work.peakResident=bytes();
     }
     Site read(size_t i,Reads& counter)const{
@@ -90,7 +91,32 @@ class Store {
         work.peakResident=bytes();
         auto result=repair::mergeIndexed(packet,directory,[](const Slot& s){return s.key();},
             [&](size_t i){return read(i,work.prior);},log);
-        // Negative control: return the correct Delta once, but keep A.
+        // The complete packet (including the suffix) is validated before
+        // mutating the donor. The writer's predictors reset per site;
+        // reuse scratch, not predictions. Never retain a Delta or a COLD.
+        tape::Writer writer;
+        for(size_t j=0;j<result.changed.size();++j){
+            auto& slot=directory.at(result.index[j]);
+            const auto& site=result.changed[j];
+            demand(slot.key()==repair::key(site));
+            writer.out.clear();
+            tape::writeBody(writer,site);
+            const auto body=View(writer.out).subspan(1);
+            work.peakResident=std::max(work.peakResident,bytes()+body.size());
+            ++work.writes;
+            work.written+=writer.out.size();
+            work.allocated+=!body.empty();
+            work.released+=slot.length!=0;
+            const U previous=slot.length;
+            slot=Slot(slot.key(),writer.out.front(),body);
+            payload=payload-previous+slot.length;
+            tails=tails-(previous!=0)+(slot.length!=0);
+        }
+        work.encoderPeak=sizeof(writer)+writer.cost.allocated+
+            sizeof(tape::Plan)+sizeof(tape::Fans)+sizeof(tape::Words)+sizeof(Slot);
+        work.growth=writer.cost.moved;
+        work.fanTests=writer.cost.compares;
+        work.tableTests=writer.cost.tests;
         return result;
     }
     friend void storeControls();
