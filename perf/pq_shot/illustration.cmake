@@ -1,5 +1,14 @@
 # Private target on the motion producer tree; no C11 source edits.
 include_guard(GLOBAL)
+set(resolve "${CMAKE_SOURCE_DIR}/shaders/regions/compose.slang")
+set(samples "${CMAKE_SOURCE_DIR}/shaders/tier1/tier1_list.slang")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${resolve}" "${samples}")
+file(SHA256 "${resolve}" resolve_sha)
+file(SHA256 "${samples}" samples_sha)
+if(NOT resolve_sha STREQUAL "80871a99c9e2887a0c4b15589c6cd114dd89925c2aeeebf5e2eb1f8d36b01337"
+   OR NOT samples_sha STREQUAL "acf8ad834a7fc6a821a2917d17fb37644eeded788ceb2f44ed3fb738931d2a97")
+  message(FATAL_ERROR "Review sample correlation, half planes and ordered run closure")
+endif()
 set(art "${CMAKE_SOURCE_DIR}/perf/c11/library/illustration/scene.py")
 set(zoom "${CMAKE_SOURCE_DIR}/perf/c11/library/linearity/scene.py")
 set(compose "${CMAKE_SOURCE_DIR}/cpp/render/regions/src/composite.cpp")
