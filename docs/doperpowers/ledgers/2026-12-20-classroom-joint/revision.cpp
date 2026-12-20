@@ -182,6 +182,7 @@ struct Opportunities {
     long records=0,hidden=0,reveals=0,sameInput=0,boundaryToConstant=0;
     long constantToBoundary=0,changedBoundary=0,proved=0,lateSingle=0,multiple=0;
     long runs=0,sameExtent=0,retained=0,members=0,runMisses=0;
+    long multipleToBoundary=0,lateToBoundary=0;
     void add(const Pair& old,size_t slot,const Pair& revised,size_t i,const Masks& history){
         for(int f=0;f<2;++f){
             array<ink::State,8> before{},after{};
@@ -198,8 +199,13 @@ struct Opportunities {
                 else ++changedBoundary;
                 auto bit=1u<<(8*f+j);
                 if(history.proved&bit)++proved;
-                else if(history.single&bit)++lateSingle;
-                else ++multiple;
+                else if(history.single&bit){
+                    ++lateSingle;
+                    lateToBoundary+=a.type==Type::Constant;
+                }else{
+                    ++multiple;
+                    multipleToBoundary+=a.type==Type::Constant;
+                }
             }
             for(int start=0,end;start<8;start=end){
                 end=start+1;
@@ -229,6 +235,8 @@ struct Opportunities {
             <<" boundaryToConstant="<<boundaryToConstant<<" constantToBoundary="<<constantToBoundary
             <<" changedBoundary="<<changedBoundary<<" differingProved="<<proved
             <<" differingLateSingle="<<lateSingle<<" differingMultiple="<<multiple
+            <<" constantToBoundaryMultiple="<<multipleToBoundary
+            <<" constantToBoundaryLateSingle="<<lateToBoundary
             <<" visibleRuns="<<runs<<" sameExtent="<<sameExtent<<" sameExtentAndInput="<<retained
             <<" coveredSteps="<<members<<" uncoveredSteps="<<runMisses<<'\n';
     }
