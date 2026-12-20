@@ -18,3 +18,4 @@ one_stroke --size 640x360  # C3 N-data: editing a network, counting odd vertices
 orbit --size 640x360  # C3 V7: one live velocity field, its analytic orbit and a moving sample
 tangent_zoom --size 640x360  # C3 V7: a 1000x view of tan x at the origin and the branches beyond its poles
 shear --size 640x360  # C3 V8: a swept label and a matrix shear preserving area
+midpoint --size 640x360  # C3 V7: a half-turn proves the midpoint rule for a line

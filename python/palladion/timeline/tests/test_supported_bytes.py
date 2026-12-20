@@ -72,6 +72,7 @@ TRUNK = {
         "orbit": "5f1787ba81b763e23cb3422570cd3362e8203058ecc1f9586dd20daa4fdf3c80",
         "tangent_zoom": "22936a89304d7c5e24f5e854813b03a23624d280f616c86ace46a89f4521fee0",
         "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
+        "midpoint": "6841ef68a7633520ff428a462dbed2a99c34cfe4951caed432bc75f42507fc41",
     },
 }
 
@@ -100,6 +101,7 @@ MODEL = {
         "orbit": "7ebad043d08d6dae3a018f8db5da2dc077bf0e2df1c490de125d67aa84361f2c",
         "tangent_zoom": "22936a89304d7c5e24f5e854813b03a23624d280f616c86ace46a89f4521fee0",
         "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
+        "midpoint": "dc1b9c180805ecdb70a9024d2b45bdbc21aeab8b28f0604734a36d5ffd436e5a",
     },
 }
 
