@@ -176,4 +176,25 @@ void register_graph_tuning(Registry& r);
 inline constexpr std::uint64_t kAppleTileDispatchNs = 8'000'000;
 inline constexpr std::uint64_t kDispatchNsCeiling = 25'000'000;
 
+/// The hard ceiling on one compute dispatch's estimate, per class, in ns; 0: none. Separate from dispatch_ns and from
+/// its tuning ceiling (kDispatchNsCeiling): a pass whose finest unit (its finest chunk, one row, or the whole pass with
+/// no axis) estimates above dispatch_ns lowers as one over-bound chunk per finest unit, recorded (PassCut::over,
+/// Instance::over_bound_chunks, the instance print and a named line of Instance::reports); a compute pass above its
+/// class's hard ceiling is refused (Refusal::Kind::DispatchBound), whose remedy is a finer cut axis in the kind (CutAxis).
+/// A render pass has none on any class: it is lowered and reported.
+///   apple_tile: 25 ms, provisional, raised by measurement once rows are fitted. The mini completed 360 of 360 single
+///     dispatches up to about 150 ms; KosmicKrisp (Vulkan on Metal) was fine at 0.2 s and lost the device at 0.5 s; the
+///     earliest watchdog kill seen was about 0.1 s.
+///   vulkan_core: none. dispatch_ns defaults to 0 there, so the cut checks no bound; no per-dispatch limit is measured
+///     on the L4, today's lowering never refuses there, and the gate's NVIDIA hosts drive no display; if a
+///     display-driving Vulkan host ever joins the gate, its ceiling is measured then.
+inline constexpr std::uint64_t kAppleTileHardDispatchNs = 25'000'000;
+constexpr std::uint64_t hard_dispatch_ns(gpu::DeviceClass c) {
+  switch (c) {
+    case gpu::DeviceClass::AppleTile: return kAppleTileHardDispatchNs;
+    case gpu::DeviceClass::VulkanCore: return 0;
+  }
+  return 0;
+}
+
 }  // namespace palladion::graph

@@ -548,6 +548,8 @@ RESULT = "=== result "  # then the driver's token, ": " and the status: the node
 #   output (a nested gate log, say) from standing in for it
 ARTIFACTS = "=== artifacts: "  # then the node's artifact bytes, after its job
 ARTIFACT_CAP_MIB = 64  # a node's artifacts, the most a run copies back from a machine
+OVER_CAP = "artifacts.over-cap"  # where a machine keeps a node's artifacts that were over the cap
+KEEP_OVER_CAP_MIB = 2048  # the most it keeps there, until the run is pruned; more is removed at once
 # A remote node runs detached on its machine (`exec --detach`), so a dropped link costs nothing
 # while the machine answers again within the reconnect budget; the driver follows its output with
 # `follow`, from where the last session left off.
@@ -1064,6 +1066,12 @@ def artifacts_bytes(art: Path) -> int:
     return total
 
 
+def kept_over_cap(size: int) -> bool:
+    """Whether this machine keeps a node's over-cap artifacts (OVER_CAP) for a named fetch: not on the
+    hosted runner, whose disk goes with the job, nor above KEEP_OVER_CAP_MIB."""
+    return os.environ.get("GITHUB_ACTIONS") != "true" and size <= KEEP_OVER_CAP_MIB * 2**20
+
+
 def over_cap(size: int) -> str:
     """Why a node's artifacts are not copied, or ""."""
     if size <= ARTIFACT_CAP_MIB * 2**20:
@@ -1104,11 +1112,14 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
     size = artifacts_bytes(d / "artifacts")
     log(f"\n{ARTIFACTS}{size}\n")  # on a line of its own, whatever the job's last output was
     if why := over_cap(size):
-        status, reason = "fail", f"{reason}; {why}" if reason else why
-        rejected = d / "artifacts.over-cap"  # out of the tree CI uploads before anything can fail
+        rejected = d / OVER_CAP  # out of the tree CI uploads before anything can fail
         shutil.rmtree(rejected, ignore_errors=True)
         os.replace(d / "artifacts", rejected)
-        shutil.rmtree(rejected, ignore_errors=True)
+        if kept_over_cap(size):  # a measurement may not be cheap to repeat: kept for a named fetch
+            why += f"; this machine keeps them in {rejected} for {KEEP_RUNS_DAYS} days"
+        else:
+            shutil.rmtree(rejected, ignore_errors=True)
+        status, reason = "fail", f"{reason}; {why}" if reason else why
         (d / "artifacts").mkdir()
     return status, reason
 
@@ -1121,6 +1132,7 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
     read their inputs from `inputs` (default: the node directory's `inputs`)."""
     art = d / "artifacts"
     shutil.rmtree(art, ignore_errors=True)  # this execution's alone: what an earlier one made never stands in
+    shutil.rmtree(d / OVER_CAP, ignore_errors=True)
     art.mkdir(parents=True)
     env = dict(os.environ)
     env.pop(on.LIVE_ENV, None)  # a job's own tools/on is not the run's sync
@@ -2308,6 +2320,7 @@ class Machine:
         if why:
             return "fail", why
         remote = f".local/share/palladion-gate/runs/{run_id}/{node.host}/{node.job}"
+        shutil.rmtree(d / OVER_CAP, ignore_errors=True)  # an earlier execution's here (one run where it is now)
         for (j, h) in node.inputs:  # into this attempt's own inputs there: an earlier one's late copy lands apart
             src = node_dir(run_dir, h, j) / "artifacts"
             what = f"sending {j}@{h}'s artifacts to {self.name}"
@@ -2365,8 +2378,10 @@ class Machine:
         art = d / "artifacts"
         if size is None:  # the node ended before its machine measured them: nothing to fetch
             return ("fail", f"remote exit {rc}") if rc else ("fail", "the machine did not report the artifacts' size")
-        if why := over_cap(size):  # the machine failed the node for it too
-            return "fail", why
+        if why := over_cap(size):  # the machine failed the node for it too, and keeps them
+            kept = f"; {self.name} keeps them in ~/{remote}/{OVER_CAP} for {KEEP_RUNS_DAYS} days" \
+                if size <= KEEP_OVER_CAP_MIB * 2**20 else ""  # the machine's own test, but for the runner
+            return "fail", why + kept
         try:  # fetched into a directory of this start's own, which only its complete fetch replaces them with
             shutil.rmtree(art, ignore_errors=True)
             art.mkdir(parents=True)
@@ -2742,7 +2757,11 @@ def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, b
     process's token."""
     if not re.fullmatch(r"[0-9a-f]+", lock_hash):
         raise GateError(f"bad lock hash {lock_hash!r}")
-    cmd = ('mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1 && '
+    # Runs past KEEP_RUNS_DAYS go before the disk is measured: a node prunes them only once it
+    # ends (prune_runs), and a disk below its floor starts none.
+    cmd = (f'find "$HOME/.local/share/palladion-gate/runs" -mindepth 1 -maxdepth 1 -type d '
+           f'-mmin +{KEEP_RUNS_DAYS * 1440} -exec rm -rf -- {{}} + 2>/dev/null; '
+           'mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1 && '
            f'for d in "${{PALLADION_DEPS:-$HOME/.local/share/palladion-deps}}"/*/{lock_hash}; do '
            '[ -f "$d/env.sh" ] && echo install-ok; done; '
            f'[ -r {BOOT_ID} ] && echo "boot $(cat {BOOT_ID})"; true')
