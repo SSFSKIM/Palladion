@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Every device graph-check and graph-cost open has the pinned frame pool and prints its line (frame_pool.h), and every
-# frame they admit, record or grow waits out a Wait (frame_admit.h: admitWaiting, recordWaiting, growWaiting; refused
-# here: testkit::admit and any `.admit(`, `.record(` or `.grow(`, or the same after `->`, but the helper's own). A
-# device opens
+# frame they admit, record, grow or prepare waits out a Wait (frame_admit.h: admitWaiting, recordWaiting, growWaiting,
+# prepareWaiting; refused here: testkit::admit, any `.admit(`, `.record(` or `.grow(`, or the same after `->`, and any
+# call of graph::prepare, but the helper's own). A device opens
 # through graph_open.h, whose PLD_GRAPH_OPEN and pinned comparisons pin whatever options they are given. This refuses,
 # in every source of cpp/graph/check (recursively, and each source its CMakeLists.txt names outside it), any of the
 # tokens that reach a device another way, wherever they appear, call or not, comment or not: testkit::open,
@@ -24,6 +24,8 @@ allow=(
   'frame_admit.h|out.rec = d.record(frame, g, bindings, labels);'
   'frame_admit.h|e = w.onGrow(frame, frame->shortfall(g), [&](auto fire) { return frame->grow(g, std::move(fire)); });'
   'frame_admit.h|out.error = w.onGrow(frame, bytes, [&](auto fire) { return frame->grow(key, bytes, std::move(fire)); });'
+  'frame_admit.h|err = w.onGrow(frame, pr.bytes, [&](auto fire) { return frame->grow(pr.key, pr.bytes, std::move(fire)); });'
+  'frame_admit.h|if (graph::prepare(*p.instance, p.unit, *frame, *p.ctx, &e, PrepareOptions{&pr})) return {};'
   # The raw Metal arms' own devices: no Palladion device, so no pool; their tests validate the override instead.
   'text_to_library.mm|id<MTLDevice> device = MTLCreateSystemDefaultDevice();'
   'library_from_data.mm|id<MTLDevice> device = MTLCreateSystemDefaultDevice();'
@@ -33,6 +35,8 @@ tokens="testkit${s}::${s}(open|options|admit|derivedEqualsOracle|poisonRuns|haza
 # An admission, a record or a growth, by any device or frame: only the helper (frame_admit.h) asks, so every Wait waits
 # for room.
 tokens+="|(\\.|->)${s}admit([^A-Za-z0-9_]|$)|(\\.|->)${s}(record|grow)${s}\\("  # (`record` is also a field: calls only)
+# A unit's preparation (graph::prepare, a free function, qualified or not; not a member's `.prepare(`).
+tokens+="|(^|[^A-Za-z0-9_.>])prepare${s}\\("
 tokens+="|(^|[^A-Za-z0-9_])Device${s}::${s}create([^A-Za-z0-9_]|$)|TraceDevice${s}::${s}running([^A-Za-z0-9_]|$)"
 tokens+="|MTLCreateSystemDefaultDevice|using${s}namespace[^;]*testkit"
 tokens+="|namespace${s}([A-Za-z_][A-Za-z0-9_]*)${s}=[^;]*testkit"

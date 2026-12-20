@@ -300,7 +300,7 @@ std::vector<std::uint32_t> run_graph(gpu::Device& d, const gpu::PassGraph& g, st
     return {};
   }
   std::shared_ptr<gpu::Frame> frame = adm.frame;
-  const Readmit again{&d.frameBudget(), d.need(g), {}};
+  const Readmit again{&d.frameBudget(), d.need(g), nullptr, {}};
   Recorded recorded = recordWaiting(d, frame, g, {}, {}, what, &again);
   if (!recorded.rec) {
     *error = recorded.error;

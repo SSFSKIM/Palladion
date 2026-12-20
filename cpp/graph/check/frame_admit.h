@@ -1,9 +1,9 @@
 // How graph-check and graph-cost wait for room (C12 N3): an admission, a record() placement or a frame's growth that is
 // answered "wait" waits for its event and retries, in a loop, until it is served or refused for good, under a
-// wall-clock cap. Every admission, record and grow under cpp/graph/check comes through admitWaiting, recordWaiting or
-// growWaiting (check_opens.sh refuses any other), and the three share one round (RoomWait): its cap, its reclaim step,
-// its counters and its figures. Header-only on gpu.h, so the libraries that admit (pld_graph_check,
-// pld_graph_calibrate) and the binaries share it.
+// wall-clock cap. Every admission, record, growth and unit preparation (its stream regions) under cpp/graph/check comes
+// through admitWaiting, recordWaiting, growWaiting or prepareWaiting (check_opens.sh refuses any other), and they share
+// one round (RoomWait): its cap, its reclaim step, its counters and its figures. Header-only on gpu.h and the graph's
+// instance.h, so the libraries that admit (pld_graph_check, pld_graph_calibrate) and the binaries share it.
 //
 // Why: a frame pool keeps the chunks earlier configs used, idle, until its reclaim step frees them; back-to-back
 // configs reach the pool's bound with idle chunks of other sizes, and an admission is refused with a Wait (Bound) that
@@ -31,6 +31,7 @@
 #include <string>
 
 #include "palladion/gpu/gpu.h"
+#include "palladion/graph/instance.h"
 
 namespace palladion::graph::check {
 
@@ -328,15 +329,120 @@ inline Admitted admitWaiting(gpu::Device& d, gpu::Budget& b, const gpu::Reservat
   return out;
 }
 
-// How recordWaiting readmits its frame for a LoansEnd redo: the frame's budget and reservation, and what the frame
-// needs before it is recorded (its stream data). None for a frame admitted with Reservation::noLoan from the start (one
-// that may be continued with what an earlier recording kept, where readmitting would lose those slots): it holds no
-// loan, so a LoansEnd on it breaks the layer's contract and fails by name.
+// A unit's preparation (graph::prepare): its instance, unit and context.
+struct PrepareUnit {
+  const Instance* instance = nullptr;
+  std::uint32_t unit = 0;
+  const InstanceContext* ctx = nullptr;
+};
+
+// How a LoansEnd redo readmits its frame: the frame's budget and reservation, and what the frame needs before it is
+// recorded: a unit's preparation (waited out under the same round), or the caller's own stream data (`stream`), or
+// nothing. None for a frame admitted with Reservation::noLoan from the start (one that may be continued with what an
+// earlier recording kept, where readmitting would lose those slots): it holds no loan, so a LoansEnd on it breaks the
+// layer's contract and fails by name.
 struct Readmit {
   gpu::Budget* budget = nullptr;
   gpu::Reservation reservation;
-  std::function<bool(gpu::Frame&, std::string*)> prepare;  // may be empty
+  const PrepareUnit* unit = nullptr;
+  std::function<void(gpu::Frame&)> stream;  // may be empty
 };
+
+inline std::string prepareWith(RoomWait& w, std::shared_ptr<gpu::Frame>& frame, const PrepareUnit& p,
+                               const Readmit* readmit);
+
+// OwnEvent(LoansEnd) met by a placement (`where`, its text `text`): the frame's own loans are the obstacle (gpu.h,
+// Refusal::Action::LoansEnd: "a redo admitted without loans (Reservation::noLoan) does not meet it"). The frame ends and
+// is readmitted through the same admission with noLoan, as a new arrival (retryOf empty: LoansEnd is no admission
+// refusal, so it hands back no lineage; a Wait of the readmission retries on that admission's own), then prepared
+// again; the caller then retries what met it. Once, under the same round and cap: a LoansEnd with no readmission (a
+// frame admitted noLoan) or a second one breaks the layer's contract and fails by name. "" or why it failed.
+inline std::string redoWithoutLoans(RoomWait& w, std::shared_ptr<gpu::Frame>& frame, const Readmit* readmit,
+                                    const std::string& where, const std::string& text) {
+  if (!readmit)
+    return w.what() + ": CONTRACT VIOLATION: " + where + " was answered OwnEvent(LoansEnd) on a frame admitted "
+           "without loans (Reservation::noLoan), which a redo without loans does not meet (gpu.h, "
+           "Refusal::Action::LoansEnd): " + text;
+  if (w.redos())
+    return w.what() + ": CONTRACT VIOLATION: the frame readmitted without loans (Reservation::noLoan) met "
+           "OwnEvent(LoansEnd) again at " + where + ", which a redo without loans does not meet (gpu.h, "
+           "Refusal::Action::LoansEnd): " + text;
+  w.redo();
+  frame->release();
+  frame.reset();
+  gpu::Reservation again = readmit->reservation;
+  again.noLoan = true;
+  again.retryOf = {};
+  std::string e;
+  frame = admitWith(w, *readmit->budget, again, e);
+  if (!frame) return e;
+  if (readmit->unit) return prepareWith(w, frame, *readmit->unit, readmit);
+  if (readmit->stream) readmit->stream(*frame);
+  return {};
+}
+
+// Prepares the unit on `frame` (graph::prepare), waiting while a stream region is answered "wait", until it is prepared
+// or refused for good, under the round `w`:
+//  - Wait on a Frame ticket (the frame's own reservation cannot hold the region): Frame::grow of the region's key and
+//    bytes, then prepare again;
+//  - Wait on any other ticket: whenRoom on it, then prepare again (Frame::stream takes no lineage: the layer keeps the
+//    frame's placement lineage, keyed by the request, so the retry is the same request);
+//  - OwnEvent(LoansEnd): redoWithoutLoans, after which the readmitted frame is prepared;
+//  - OwnEvent(AHolderEnds): a harness defect, failed by name;
+//  - Never, or a failure that is no refusal (L5.read, a retry's region at another size): failed, with its text.
+// "" or why it failed; `frame` is the frame prepared at the end (a redo replaces it).
+inline std::string prepareWith(RoomWait& w, std::shared_ptr<gpu::Frame>& frame, const PrepareUnit& p,
+                               const Readmit* readmit) {
+  for (;;) {
+    std::string e;
+    PrepareRefusal pr;
+    if (graph::prepare(*p.instance, p.unit, *frame, *p.ctx, &e, PrepareOptions{&pr})) return {};
+    const gpu::Refusal& r = pr.refusal;
+    const std::string region = "the stream region of " + std::to_string(pr.bytes) + " bytes (key " +
+                               std::to_string(pr.key) + ")";
+    switch (r.state()) {
+      case gpu::Refusal::State::Wait: {
+        std::string err;
+        if (r.obstacle() == gpu::RoomObstacle::Frame) {
+          err = w.onGrow(frame, pr.bytes, [&](auto fire) { return frame->grow(pr.key, pr.bytes, std::move(fire)); });
+        } else {
+          err = w.onTicket(w.device().frameBudget(), r, region + ": " + e, frame);
+        }
+        if (!err.empty()) return err;
+        continue;
+      }
+      case gpu::Refusal::State::OwnEvent:
+        if (r.action() == gpu::Refusal::Action::AHolderEnds)
+          return w.what() + ": " + region + " was answered OwnEvent(AHolderEnds), which a caller with one waiting " +
+                 "frame per scope cannot receive (a harness defect): " + e;
+        if (r.action() == gpu::Refusal::Action::LoansEnd) return redoWithoutLoans(w, frame, readmit, region, e);
+        return w.what() + ": " + region + " was answered an own event no placement answers: " + e;
+      case gpu::Refusal::State::Never: return w.what() + ": " + region + " was refused: " + e;
+      case gpu::Refusal::State::None: break;
+    }
+    return w.what() + ": the unit could not be prepared: " + e;
+  }
+}
+
+struct Prepared {
+  bool prepared = false;  // false: `error` says why
+  std::string error;
+  std::uint64_t waits = 0, redos = 0;
+};
+
+// Prepares unit `p` on `frame` (prepareWith), under `cap`: the one place under cpp/graph/check that calls
+// graph::prepare, which check_opens.sh holds it to.
+inline Prepared prepareWaiting(gpu::Device& d, std::shared_ptr<gpu::Frame>& frame, const PrepareUnit& p,
+                               const std::string& what, const Readmit* readmit, HeldOthers others = {},
+                               std::chrono::milliseconds cap = kAdmissionWait) {
+  RoomWait w(d, what, cap, others);
+  Prepared out;
+  out.error = w.busy(frame.get());
+  if (out.error.empty()) out.error = prepareWith(w, frame, p, readmit);
+  out.prepared = out.error.empty();
+  out.waits = w.rounds(), out.redos = w.redos();
+  return out;
+}
 
 struct Recorded {
   std::shared_ptr<gpu::Recording> rec;  // Recording, or null: `error` says why
@@ -348,8 +454,7 @@ struct Recorded {
 //  - Wait on a Frame ticket (the frame's own reservation cannot hold it): Frame::grow(graph), then record again;
 //  - Wait on any other ticket: whenRoom on it, then record again (the same graph and bindings on the same frame: the
 //    layer keys the frame's placement lineage by the request, so the retry is the same request; record takes none);
-//  - OwnEvent(LoansEnd), the frame's own loans in the way: the frame ends and is readmitted without loans, then
-//    recorded again (readmit, below), once: a second LoansEnd breaks the layer's contract and fails by name;
+//  - OwnEvent(LoansEnd), the frame's own loans in the way: redoWithoutLoans, then recorded again;
 //  - OwnEvent(AHolderEnds): a harness defect (one waiting frame per scope cannot receive it), failed by name;
 //  - Never: failed, with its text.
 // `frame` is the frame recorded on at the end (a redo replaces it).
@@ -388,32 +493,9 @@ inline Recorded recordWaiting(gpu::Device& d, std::shared_ptr<gpu::Frame>& frame
           return done(what + ": the graph's placement was answered OwnEvent(AHolderEnds), which a caller with one waiting "
                              "frame per scope cannot receive (a harness defect): " + text);
         if (r.action() == gpu::Refusal::Action::LoansEnd) {
-          // ---- LoansEnd: the frame's own loans are the obstacle (gpu.h, Refusal::Action::LoansEnd: "a redo admitted
-          // without loans (Reservation::noLoan) does not meet it"). The frame ends and is readmitted through the same
-          // admission with noLoan, as a new arrival (retryOf empty: LoansEnd is no admission refusal, so it hands back
-          // no lineage; a Wait of the readmission retries on that admission's own), its stream data prepared again,
-          // then recorded again. All of it is one round under the same cap.
-          if (!readmit)
-            return done(what + ": CONTRACT VIOLATION: the graph's placement was answered OwnEvent(LoansEnd) on a "
-                               "frame admitted without loans (Reservation::noLoan), which a redo without loans does "
-                               "not meet (gpu.h, Refusal::Action::LoansEnd): " + text);
-          if (w.redos())
-            return done(what + ": CONTRACT VIOLATION: the frame readmitted without loans (Reservation::noLoan) met "
-                               "OwnEvent(LoansEnd) again, which a redo without loans does not meet (gpu.h, "
-                               "Refusal::Action::LoansEnd): " + text);
-          w.redo();
-          frame->release();
-          frame.reset();
-          gpu::Reservation again = readmit->reservation;
-          again.noLoan = true;
-          again.retryOf = {};
-          std::string e;
-          frame = admitWith(w, *readmit->budget, again, e);
-          if (!frame) return done(e);
-          if (readmit->prepare && !readmit->prepare(*frame, &e))
-            return done(what + ": the frame readmitted without loans could not be prepared: " + e);
+          if (std::string e = redoWithoutLoans(w, frame, readmit, "the graph's placement", text); !e.empty())
+            return done(e);
           continue;
-          // ---- end LoansEnd
         }
         return done(what + ": the graph's placement was answered an own event no placement answers: " + text);
       case gpu::Refusal::State::Never:

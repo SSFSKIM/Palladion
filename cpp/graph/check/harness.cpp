@@ -417,12 +417,14 @@ Outcome execute(const Exec& ex, const Run& run) {
     }};
     if (run.awake && u.graph.segments.size() != 1)
       return fail(finish("keep-awake requires one measured submission per unit"));
-    if (!prepare(I, ui, *frame, ctx, &e)) return fail(finish(e));
     {
-      // A placement's Wait waits and records again; a LoansEnd ends the frame and readmits it without loans, its stream
-      // data prepared again (frame_admit.h, recordWaiting): `frame` is then the readmitted one.
-      const Readmit again{&dev.frameBudget(), u.reservation,
-                          [&](gpu::Frame& f, std::string* err) { return prepare(I, ui, f, ctx, err); }};
+      // A stream region's or a placement's Wait waits and retries; a LoansEnd ends the frame and readmits it without
+      // loans, prepared again (frame_admit.h, prepareWaiting, recordWaiting): `frame` is then the readmitted one.
+      const PrepareUnit unit{&I, ui, &ctx};
+      const Readmit again{&dev.frameBudget(), u.reservation, &unit, {}};
+      const Prepared p = prepareWaiting(dev, frame, unit, "unit " + std::to_string(ui), &again);
+      out.room_waits += p.waits;
+      if (!p.prepared) return fail(finish(p.error));
       Recorded r = recordWaiting(dev, frame, u.graph, u.bindings, u.labels, "unit " + std::to_string(ui), &again);
       out.room_waits += r.waits;
       if (!r.rec) return fail(finish(r.error));

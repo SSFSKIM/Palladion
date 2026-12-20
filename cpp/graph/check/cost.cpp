@@ -127,10 +127,7 @@ double time_graph_once(gpu::Device& d, const gpu::PassGraph& g, const Recorder& 
   }
   std::shared_ptr<gpu::Frame> f = adm.frame;
   if (stream) stream(*f);
-  const Readmit again{&d.frameBudget(), d.need(g), [&](gpu::Frame& fr, std::string*) {
-                        if (stream) stream(fr);
-                        return true;
-                      }};
+  const Readmit again{&d.frameBudget(), d.need(g), nullptr, stream};
   Recorded recorded = recordWaiting(d, f, g, {}, {}, "the cost graph", &again);
   waits += recorded.waits;
   if (!recorded.rec) {

@@ -273,7 +273,7 @@ Ran run(gpu::Device& d, const Kernels& k, const Plan& p, const std::function<voi
     return out;
   }
   std::shared_ptr<gpu::Frame> f = adm.frame;
-  const Readmit again{&d.frameBudget(), d.need(g), {}};
+  const Readmit again{&d.frameBudget(), d.need(g), nullptr, {}};
   Recorded recorded = recordWaiting(d, f, g, {}, {}, p.arm + " (" + p.form + ")", &again);
   if (!recorded.rec) {
     out.error = recorded.error;

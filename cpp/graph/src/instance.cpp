@@ -3487,7 +3487,8 @@ StreamWrite stream_write(const Work& w, std::uint64_t bytes) {
 }  // namespace
 
 bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_unused]] const InstanceContext& ctx,
-             std::string* error) {
+             std::string* error, const PrepareOptions& options) {
+  if (options.refused) *options.refused = {};
   const Unit& u = inst.units[ui];
   if (std::string e = check_reads(inst, ui); !e.empty()) {
     if (error) *error = std::move(e);
@@ -3508,8 +3509,10 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
     }
     if (was == u.written.end() || was->second != stream_write(inst.works[u.slots[s].index], d.bytes))
       fresh.insert(u.slots[s].index);
-    std::span<std::byte> r = frame.stream(d.key, d.bytes).bytes;
+    const gpu::Frame::StreamAnswer answer = frame.stream(d.key, d.bytes);
+    const std::span<std::byte> r = answer.bytes;
     if (r.size() < d.bytes) {
+      if (options.refused) *options.refused = {answer.refused, d.key, d.bytes};
       if (error) *error = "the frame's reservation holds no stream region of " + std::to_string(d.bytes) + " bytes for " +
                           (s < u.labels.slots.size() ? u.labels.slots[s] : std::to_string(s));
       return false;

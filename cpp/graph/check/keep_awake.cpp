@@ -91,7 +91,7 @@ struct Loaded {
       return false;
     }
     frame = a.frame;
-    const Readmit again{&d.frameBudget(), d.need(g), {}};
+    const Readmit again{&d.frameBudget(), d.need(g), nullptr, {}};
     Recorded r = recordWaiting(d, frame, g, {}, {}, "keep-awake", &again, others);
     if (!r.rec) {
       error = r.error;

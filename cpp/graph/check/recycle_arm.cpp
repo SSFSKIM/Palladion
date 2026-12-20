@@ -161,7 +161,12 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
         admitted.push_back(frame);
       }
       next[ui] = frame;
-      if (!prepare(I, ui, *frame, ctx, &e)) return fail(where + e);
+      // Its stream regions wait for room as its record does; with no readmission (an admission without loans), a
+      // LoansEnd is a contract violation (frame_admit.h, prepareWaiting).
+      const PrepareUnit unit{&I, ui, &ctx};
+      if (const Prepared p = prepareWaiting(dev, frame, unit, where + "the unit", nullptr, others(frame.get()));
+          !p.prepared)
+        return fail(p.error);
       // The output root's pieces, in part order, where the frame unit holds them.
       std::vector<std::uint32_t> root;
       if (u.kind == Unit::Kind::Frame)
