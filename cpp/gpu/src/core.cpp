@@ -2780,8 +2780,8 @@ public:
 //     or another device's frame, a failed product read). It stands.
 //  2. The device refused the call's make (Call::Met::Device): a Device ticket on the maker's commit, for the make's
 //     request (gpu.h, "Room": the device obstacle).
-//  3. A lowered limit undid the call's make before it began (Call::Met::Cut): never when its request no longer fits,
-//     else a Bound ticket on its root's marks from before the cut, called at once (gpu.h, "Room").
+//  3. A lowered limit undid the call's make before it began (Call::Met::Cut): a Bound ticket on its root's marks from
+//     before the cut, called at once; its retry answers never when its request no longer fits (gpu.h, "Room").
 //  4. The retry's own refusal, a wait: it stands, answered in its own hold (own).
 // 2 and 3 never meet in one call: the first one met ends the call's makes (takeChunk).
 class Composer {
