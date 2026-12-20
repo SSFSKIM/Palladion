@@ -197,3 +197,23 @@ not process RSS. The index (194,964 B) and transposed row bins (at most
 102,532 B here) are separate. Tape size depends on spatial coherence
 and fan density. Streaming does not shrink the packet: for these complete
 updates the full replacement encoding was smaller. No timing claim.
+
+## Clock: materialize real times, not a shift of slot labels
+
+**Test eight true midpoints with opening ownership kept separate.**
+On [this sweep](../../docs/doperpowers/ledgers/2026-12-20-classroom-joint/sweep.counts)
+the RGB jump RMS against 64 midpoints was 11.808 for eight left edges,
+8.027 with only the backdrop shifted, and 0.894 with both layers at
+eight midpoints. This is a finite sensitivity comparison on one moving
+16×90 panel, not an exact continuous integral or a price for eight.
+
+[The 2D source](beam_clock.h) sampled [918,934) × [344,434) in
+absolute coordinates. The SDK's 128 left edges per frame were 91,875
+Flicks apart. Both frames' 16 coincident coarse ticks matched all 23,040
+prior records, including ordered fan bits and owner. The full sweep
+used 368,640 records, 22,195 boundaries and 53,389 fans. It built
+full stock programs (35,859,959 segments, 11,819,784 commands), tested
+2,198,656 lane commands and separately reflattened 567,552 draws for
+transmission. The borrowed slab peaked at 78,120 B, excluding strip,
+geometry and transport storage. These are diagnostic costs. The
+128-pose input must not select or supply the eight-pose workload.
