@@ -16,9 +16,9 @@ way names the script it means, `run(scene, script=...)`, and sets its measure pr
 from __future__ import annotations
 
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from weakref import WeakKeyDictionary
 
@@ -31,20 +31,37 @@ class _Build:
     scene: object
     script: Path | None  # None for a direct wire build: use the scene's own lock
     blob_root: Path | None
-    # A copied node or a new build must recheck the binding. Repeated reads
-    # of one equation (including its glyphs) need not re-read the blob.
+    constructing: bool = False
+    # A copied node must check its own provenance, but all nodes using a
+    # request in one lock and store share its checked bytes until the next build.
+    tex_files: dict[tuple[Path, Path], dict[str, bytes]] = field(default_factory=dict)
     tex_pages: WeakKeyDictionary = field(default_factory=WeakKeyDictionary)
 
 
 build_scope = ContextVar("build_scope", default=None)
 
 
-@contextmanager
 def building(scene, script=None, blob_root=None):
     root = Path(blob_root) if blob_root is not None else None
-    token = build_scope.set(_Build(scene, script, root))
+    return _using(_Build(scene, script, root))
+
+
+def scene_scope(scene, *, constructing=False):
+    """Join this scene's run, or temporarily select its own lock and store.
+    Construction shares the run's caches but marks reads that survive hand-over."""
+    scope = build_scope.get()
+    if scope is None or scope.scene is not scene:
+        return _using(_Build(scene, None, None, constructing))
+    if constructing and not scope.constructing:
+        return _using(replace(scope, constructing=True))
+    return nullcontext(scope)
+
+
+@contextmanager
+def _using(scope):
+    token = build_scope.set(scope)
     try:
-        yield
+        yield scope
     finally:
         build_scope.reset(token)
 
