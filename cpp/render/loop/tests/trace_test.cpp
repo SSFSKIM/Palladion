@@ -21,6 +21,13 @@
 #include "support.h"
 
 namespace palladion::render::loop {
+
+// The engine's test seam (Engine's friend): a hook between a commit's check and the posting of its answer.
+struct EngineTestPeer {
+  static void onCommitChecked(Engine& e, std::function<void(std::uint32_t, AttemptId, CommitResult)> f) {
+    e.onCommitChecked_ = std::move(f);
+  }
+};
 namespace {
 
 using namespace std::chrono_literals;
@@ -531,6 +538,87 @@ TEST(TraceLoop, TimeoutAtKAndAgain) {
     EXPECT_EQ(counters(c).retries, 0u);
     for (const auto& [id, ar] : c.attemptRecords())
       if (ar.job == kJob && ar.pos == k) EXPECT_LE(id, timedOut.load()) << "position " << k << " was produced again";
+  });
+}
+
+// A stop that lands while a commit is in flight: position 0's check passes and its answer is held while position 1,
+// described only once that check has run, times out and stops the job. The hold is between the check and the answer,
+// not on the sink's I/O as TwoHoldsControl holds it: doCommit posts the Done answer before the sink's I/O runs, so a
+// held I/O finds position 0 already committed in the core. The core takes the stop before the answer. The commit
+// cannot be recalled, so the stop leaves its attempt alone: position 0 is delivered by an attempt with no cause, and the
+// job ends by the incident.
+TEST(TraceLoop, TimeoutWhileCommitInFlight) {
+  const char* const kName = "TimeoutWhileCommitInFlight";
+  constexpr std::uint32_t k = 1;
+  // Shared with the hook and the source (which outlive the test's frame on a failure's exit); opened on every exit.
+  struct Hold {
+    std::mutex m;
+    std::condition_variable cv;
+    bool checked = false, open = false;
+    void release() {
+      {
+        std::lock_guard l(m);
+        open = true;
+      }
+      cv.notify_all();
+    }
+  };
+  auto h = std::make_shared<Hold>();
+  // Position k is described only once position 0's check has run.
+  class Gated final : public JobSource {
+   public:
+    Gated(std::shared_ptr<JobSource> inner, std::shared_ptr<Hold> h) : inner_(std::move(inner)), h_(std::move(h)) {}
+    std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) override {
+      if (pos == k) {
+        std::unique_lock l(h_->m);
+        h_->cv.wait_for(l, 20s, [&] { return h_->checked || h_->open; });
+      }
+      return inner_->describe(stream, pos);
+    }
+
+   private:
+    std::shared_ptr<JobSource> inner_;
+    std::shared_ptr<Hold> h_;
+  };
+  std::atomic<bool> stopSeen{false}, held{false};  // before the rig: its engine's hook reads them until it goes
+  Rig r;
+  struct Opener {
+    std::shared_ptr<Hold> h;
+    ~Opener() { h->release(); }
+  } opener{h};
+  // Set before the job is added (no commit runs before it).
+  EngineTestPeer::onCommitChecked(*r.engine, [&r, h, &stopSeen, &held](std::uint32_t pos, AttemptId, CommitResult res) {
+    if (pos != 0 || res != CommitResult::Done || held.exchange(true)) return;
+    {
+      std::lock_guard l(h->m);
+      h->checked = true;
+    }
+    h->cv.notify_all();
+    // The answer waits until the core has taken position k's timeout and stopped the job.
+    for (int i = 0; i < 4000 && !stopSeen; ++i) {
+      r.engine->read([&](const Core& c) { stopSeen = c.failure(kJob) != Failure::None; });
+      if (!stopSeen) std::this_thread::sleep_for(5ms);
+    }
+  });
+  r.source = std::make_shared<Gated>(std::make_shared<TodaySource>(r.g, r.canonical, r.plan), h);
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    Decision d;
+    if (carries(segs, k)) {
+      d.fail = true;
+      d.what = "the command queue timed out (the test's)";
+    }
+    return d;
+  };
+  r.start(3, 2);
+  EXPECT_EQ(r.end(), Failure::Incident) << r.failureText();
+  summary(r, kName);
+  EXPECT_TRUE(held.load()) << "position 0's check never passed";
+  EXPECT_TRUE(stopSeen.load()) << "the core never stopped the job while position 0's answer was held";
+  checkCommitted(r, 1);  // position 0 delivered, by an attempt with no cause
+  r.engine->read([&](const Core& c) {
+    auto it = c.positionRecords().find(Core::positionKey(kJob, 0, k));
+    ASSERT_NE(it, c.positionRecords().end());
+    EXPECT_EQ(it->second.end, End::Abandoned) << "position " << k;
   });
 }
 

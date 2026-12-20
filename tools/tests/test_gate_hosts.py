@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -394,6 +395,162 @@ def test_a_node_left_without_a_verdict_by_a_machine_that_restarted_is_lost(world
     n = nodes(s)[("build", "g")]
     assert n["status"] == "lost" and "restarted while the node ran" in n["reason"], r.stdout + r.stderr
     assert r.returncode == 75
+
+
+# A build cut off by a power loss: its first execution marks build/rel, leaves a file there and dies
+# with no verdict ({boot} is what the machine's boot id becomes as it does); every later one records
+# the tree as its job sees it.
+CUT_BUILD = """
+    [[job]]
+    name = "build"
+    hosts = ["g"]
+    run = 'cmake() {{ :; }}; cmake --build --preset rel; t=build/rel; if [ ! -e "$HOME/once" ]; then touch "$HOME/once"; echo bin > $t/bin; ls -a $t > "$HOME/first.txt"; {boot}; kill -9 $PPID; exit 0; fi; ls -a $t > "$PALLADION_ARTIFACTS/seen.txt"'
+"""
+
+
+def cut_build(world, tmp_path, boot):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    write(checkout, "ci/jobs.d/k0.toml", CUT_BUILD.format(boot=boot))
+    (machines / "main/boot_id").write_text("first\n")
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", extra={"PALLADION_GATE_BOOT_ID": "$HOME/boot_id"})
+    assert ".gate-building." in (machines / "main/first.txt").read_text(), "the build ran unmarked"
+    return r, s, rd
+
+
+def tree_marks(machines):
+    return sorted(p.name for p in (machines / "main/c1").glob("*/build/*/.gate-building.*"))
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["fresh", "resume"])
+def test_a_tree_a_build_was_cut_off_in_by_a_new_boot_is_built_again_from_nothing(world, tmp_path, resume):
+    """The defect: a power loss left a tree's files at their size but all zeros, and the next run's
+    build held them up to date."""
+    _, machines, _ = world
+    r, s, rd = cut_build(world, tmp_path, 'echo second > "$HOME/boot_id"')
+    assert nodes(s)[("build", "g")]["status"] == "lost", r.stdout + r.stderr
+    if resume:
+        shutil.copytree(rd, tmp_path / "resumed")
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", extra={"PALLADION_GATE_BOOT_ID": "$HOME/boot_id"},
+                   run_dir="resumed" if resume else "run2")
+    assert nodes(s)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+    assert "gate: g: removed build/rel: a build into it was under way when this machine lost power" in r.stdout
+    seen = (rd / "g/build/artifacts/seen.txt").read_text().split()
+    assert "bin" not in seen and [x for x in seen if x.startswith(".gate-building.")], seen
+    assert tree_marks(machines) == [], "a build that ended left its marker"
+
+
+def test_a_tree_a_build_was_cut_off_in_within_the_same_boot_is_kept(world, tmp_path):
+    """Killed, not powered off: its files are whole in the page cache, so the tree stays, and the next
+    build's flush takes the dead node's marker away with its own."""
+    _, machines, _ = world
+    r, s, _ = cut_build(world, tmp_path, ":")
+    assert nodes(s)[("build", "g")]["status"] == "fail", r.stdout + r.stderr
+    assert len(tree_marks(machines)) == 1
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", extra={"PALLADION_GATE_BOOT_ID": "$HOME/boot_id"},
+                   run_dir="run2")
+    assert nodes(s)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+    assert "removed build/" not in r.stdout
+    assert "bin" in (rd / "g/build/artifacts/seen.txt").read_text().split()
+    assert tree_marks(machines) == []
+
+
+# A second node that builds into the tree after `build` passed, cut off by a new boot (the defect's
+# shape when, say, the materializer's engine job relinks palladiond after the release build).
+CUT_SECOND = """
+    [[job]]
+    name = "build"
+    hosts = ["g"]
+    run = 'cmake() {{ :; }}; cmake --preset rel; echo $((`cat "$HOME/builds" 2>/dev/null || echo 0` + 1)) > "$HOME/builds"; echo cache > build/rel/CMakeCache.txt'
+
+    [[job]]
+    name = "more"
+    hosts = ["g"]
+    needs = ["build"]
+    run = 'cmake() {{ :; }}; cmake --build --preset rel --target x; test -e build/rel/CMakeCache.txt; if [ ! -e "$HOME/once" ]; then touch "$HOME/once"; echo second > "$HOME/boot_id"; kill -9 $PPID; exit 0; fi; ls -a build/rel > "$PALLADION_ARTIFACTS/seen.txt"'
+
+    [[job]]
+    name = "read"
+    hosts = ["g"]
+    needs = ["build"]
+    run = 'test -e build/rel/CMakeCache.txt'
+"""
+
+
+@pytest.mark.parametrize("then", ["more", "read"])
+def test_a_resume_does_not_credit_a_build_whose_tree_a_later_node_was_cut_off_in(world, tmp_path, then):
+    """Whether the resume selects the node that was cut off (more) or not (read, which only reads)."""
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    write(checkout, "ci/jobs.d/k0.toml", CUT_SECOND.format())
+    (machines / "main/boot_id").write_text("first\n")
+    boot = {"PALLADION_GATE_BOOT_ID": "$HOME/boot_id"}
+    r, s, rd = run(world, tmp_path, "more", "--host", "g", extra=boot)
+    ns = nodes(s)
+    assert (ns[("build", "g")]["status"], ns[("more", "g")]["status"]) == ("pass", "lost"), r.stdout + r.stderr
+    shutil.copytree(rd, tmp_path / "resumed")
+    r, s, rd = run(world, tmp_path, then, "--host", "g", extra=boot, run_dir="resumed")
+    ns = nodes(s)
+    assert ns[("build", "g")]["reason"] != "resumed" and ns[(then, "g")]["status"] == "pass", r.stdout + r.stderr
+    assert "gate: build@g runs again: a node of the earlier attempt that builds into build/rel did not pass" in r.stdout
+    assert "removed build/rel" in r.stdout and (machines / "main/builds").read_text() == "2\n"
+    assert tree_marks(machines) == []
+
+
+def test_build_trees_marks_only_what_a_node_builds_and_clears_any_tree_of_another_boot(tmp_path, monkeypatch):
+    g = gate_lib()
+    lines = {j["name"]: j["run"] for f in sorted((REPO / "ci/jobs.d").glob("*.toml"))
+             for j in tomllib.loads(f.read_text()).get("job", [])}
+    assert g.presets_built([lines["build"]]) == ["release"]
+    assert g.presets_built([lines["build-sanitize"]]) == ["sanitize"]
+    assert g.presets_built([lines["materializer-engine"]]) == ["release"]  # a second writer of the tree
+    assert g.presets_built([lines["unit"], lines["unit-sanitize"]]) == []  # ctest only reads
+    assert g.presets_built(["cmake --build --preset ../x; xcmake --preset=y; cmake --preset='z'"]) == ["z"]
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    boot = tmp_path / "boot_id"
+    monkeypatch.setattr(g, "BOOT_ID", str(boot))
+    root = tmp_path / "co"
+    b = root / "build"
+    for t in ("rel", "other", "held", "ended", "garbled"):
+        (b / t).mkdir(parents=True)
+        (b / t / "obj").write_text("x")
+    (b / "other/.gate-building.1.a").write_text("old\n")
+    (b / "garbled/.gate-building.2.a").write_bytes(b"\0" * 9)  # a marker the power loss zeroed
+    (b / "garbled/.gate-building.2.b").write_bytes(b"\xff\xfe")  # and one that is not even text
+    (b / "rel/.gate-marking.3.a").write_text("")  # a marker cut off before it was renamed into place
+    (b / ".gate-dropping.gone.4").mkdir()  # a removal cut off
+    (b / "ended/.gate-building.5.a").write_text("new\n")  # this boot's, its node killed
+    (b / "held/.gate-building.6.a").write_text("new\n")  # this boot's, its node (or a job of it) alive
+    held = os.open(b / "held/.gate-building.6.a", os.O_RDONLY)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    boot.write_text("new\n")
+    trees = g.BuildTrees(root, ["cmake --build --preset rel"])
+    said = trees.enter()
+    assert sorted(p.name for p in b.iterdir() if p.name != ".gate-trees.lock") == ["ended", "held", "rel"]
+    assert len(said) == 2 and "removed build/garbled" in said[0] and "cannot be read" in said[0]
+    assert "removed build/other" in said[1] and "boot old" in said[1]
+    assert (b / "rel/obj").exists() and not list((b / "rel").glob(".gate-marking.*"))
+    mine = list((b / "rel").glob(".gate-building.*"))
+    assert len(mine) == 1 and mine[0].read_text() == "new\n" and len(trees.fds()) == 1
+    probe = os.open(mine[0], os.O_RDONLY)
+    with pytest.raises(BlockingIOError):  # held while the node lives
+        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.close(probe)
+    logged = []
+    trees.leave(logged.append)
+    assert not mine[0].exists() and "flushed build/rel" in logged[0]
+    assert not (b / "ended/.gate-building.5.a").exists()  # unheld: its writer ended before the flush
+    assert (b / "held/.gate-building.6.a").exists()
+    os.close(held)
+    failing = g.BuildTrees(root, ["cmake --build --preset rel"])
+    assert failing.enter() == []
+    monkeypatch.setattr(g, "flush_filesystem", lambda _: (_ for _ in ()).throw(OSError(5, "syncfs: I/O error")))
+    assert "could not flush and unmark build/rel" in failing.leave(logged.append)  # its node fails
+    assert len(list((b / "rel").glob(".gate-building.*"))) == 1 and len(logged) == 1  # kept: a new boot rebuilds
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")  # the hosted runner: nothing written, nothing flushed
+    hosted = g.BuildTrees(root, ["cmake --build --preset rel"])
+    assert hosted.enter() == [] and len(list((b / "rel").glob(".gate-building.*"))) == 1
+    assert hosted.leave(logged.append) == "" and len(logged) == 1
 
 
 def test_a_standby_may_be_named_and_its_runs_post_the_roles_status(world, monkeypatch, capsys):

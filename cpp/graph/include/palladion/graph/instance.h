@@ -75,9 +75,10 @@
 //     first.
 // L7. Retry: an instance that overflowed is instantiated again with the demand as the capacity (or more parts where a
 //     split size is reached). The cutoff of a unit is its first segment that failed, was rejected, was invalidated or
-//     was judged to have overflowed; a kept slot whose last write lies before it comes back carried, and everything
-//     at or after it is produced again, kept or not. Products are asked of the resolver again. A retry that cannot be
-//     sized fails the frame by name.
+//     was judged to have overflowed. Whole kept products written before it carry at their original sizes and splits,
+//     except for writes by works with a judgment at or beyond the cutoff and their transitive dependents. This
+//     includes writes to inputs, which must be restored before replay. The judgment belongs to this unit's work,
+//     not to all works sharing a learned capacity. A retry that cannot be sized fails the frame by name.
 // L8. Runs of regional nodes (plan.h, Runs). A unit takes a plan's run where two or more of its consecutive stages are
 //     works of the unit, none a shadow production, each of whose implementation (the chooser's pick, or a fused form
 //     lying inside the run) declares itself regional, each product a stage writes or reads by rows in one slot per
@@ -722,7 +723,7 @@ std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome);
 std::uint64_t growth(const Unit& unit, const gpu::Frame& frame);
 
 /// The frame's next instance: each unit with a cutoff is instantiated again on the same frame (Unit::continues), with
-/// its kept slots last written before the cutoff carried and every demand as the new capacity; a unit with no cutoff is
+/// its accepted products carried whole (L7) and every demand used for new production; a unit with no cutoff is
 /// done and gone. The resolver is asked again for every product the new units read or publish. Every demand is also
 /// in Instance::demands, for the caller to learn into its table.
 Instantiated retry(const Instance& previous, std::span<const UnitOutcome> outcomes, const InstanceContext& ctx);

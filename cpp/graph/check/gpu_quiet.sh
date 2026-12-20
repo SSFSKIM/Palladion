@@ -21,7 +21,9 @@
 #       basename). The same executable decides what is a palladiond for R1.
 #   R3  GPU busy, BEFORE only (AFTER logs it): on macOS the median of five samples, 0.5 s apart, of the largest
 #       "Device Utilization %" ioreg reports, above 5 (a first read can be stale: 71 on an idle mini, then 0s); R1 and
-#       R2 are read at the end of that sampling; AFTER takes one sample. A sample with no Device Utilization refuses
+#       R2 are read at the end of BEFORE's sampling. AFTER reads R1 and R2 first, at the run's boundary, and only then
+#       takes the same five samples, logging their median (sampling first would put the scan seconds past the run's
+#       end, where a foreign process that exits in between escapes it). A sample with no Device Utilization refuses
 #       ("the GPU's utilization did not read": the mini reports it, so a missing value is a fault, never a quiet GPU).
 #       On Linux any compute application on mark.sh's nvidia-smi list whose pid is not the job's own (nor its daemon);
 #       where an NVIDIA device is present (/dev/nvidia0), a list that does not read (nvidia-smi missing or failing)
@@ -111,29 +113,34 @@ gpu_quiet_util_sample() {
   gpu_quiet_ask ioreg-util | grep -oE '"Device Utilization %" ?= ?[0-9]+' | grep -oE '[0-9]+$' | LC_ALL=C sort -n | tail -1
 }
 
+# Five utilization samples, $PLD_GPU_QUIET_SAMPLE_GAP (0.5 s) apart, and mediaanalysisd's CPU, into gpu_quiet_read's
+# `samples` and `util` (their median, only where all five read). BEFORE logs each sample; AFTER logs no reading.
+gpu_quiet_util_read() {
+  local i v
+  for i in 1 2 3 4 5; do
+    [ "$i" = 1 ] || sleep "${PLD_GPU_QUIET_SAMPLE_GAP:-0.5}"
+    v="$(gpu_quiet_util_sample)"
+    samples="$samples ${v:-none}"
+    [ "$when" = before ] && gpu_quiet_say "device utilization sample $i: ${v:-none reported}"
+  done
+  # Sum across users; an absent process is 0%, a failed read is unknown. Evidence, never a veto.
+  v="$(gpu_quiet_ask media-cpu 2>/dev/null)" || v=""
+  gpu_quiet_say "mediaanalysisd cpu ${v:-unknown} %"
+  if [[ " $samples " != *" none "* ]]; then
+    util="$(tr ' ' '\n' <<< "$samples" | grep -E '^[0-9]+$' | LC_ALL=C sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)] }')"
+  fi
+  return 0
+}
+
 gpu_quiet_read() {
   local when="$1" os table v cand kind pid own exe rt root foreign1="" foreign2="" ownpids daemons_own="" n_procs n_own
   gpu_quiet_say() { echo "gpu-quiet $when: $*" | gpu_quiet_path; }
   gpu_quiet_rule="" gpu_quiet_found=""
   os="$(gpu_quiet_ask os)"
-  # macOS utilization first, so R1 and R2 are read at the end of BEFORE's sampling.
-  local samples="" util="" i
-  if [ "$os" = Darwin ]; then
-    for i in 1 2 3 4 5; do
-      [ "$when" = after ] && [ "$i" -gt 1 ] && break
-      [ "$i" = 1 ] || sleep "${PLD_GPU_QUIET_SAMPLE_GAP:-0.5}"
-      v="$(gpu_quiet_util_sample)"
-      samples="$samples ${v:-none}"
-      gpu_quiet_say "device utilization sample $i: ${v:-none reported}"
-    done
-    # Sum across users; an absent process is 0%, a failed read is unknown. Evidence, never a veto.
-    v="$(gpu_quiet_ask media-cpu 2>/dev/null)" || v=""
-    gpu_quiet_say "mediaanalysisd cpu ${v:-unknown} %"
-    # A median only over samples that all read: BEFORE needs five, AFTER its one.
-    if [[ " $samples " != *" none "* ]]; then
-      util="$(tr ' ' '\n' <<< "$samples" | grep -E '^[0-9]+$' | LC_ALL=C sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)] }')"
-    fi
-  fi
+  # macOS utilization: BEFORE samples first, so R1 and R2 are read at the end of its sampling; AFTER samples only once
+  # R1 and R2 are read (below), so nothing comes between the run's end and the scan.
+  local samples="" util=""
+  [ "$os" = Darwin ] && [ "$when" = before ] && gpu_quiet_util_read
   table="$(gpu_quiet_ask procs "$$")" || table=""
   local exes lsof_rc=0
   exes="$(gpu_quiet_ask exes "$$")" || lsof_rc=$?
@@ -206,6 +213,7 @@ gpu_quiet_read() {
   done < <(grep -E '^(named|tree) ' <<< "$cand")
   [ -n "$foreign1" ] || gpu_quiet_say "R1 clear: no foreign palladiond"
   [ -n "$foreign2" ] || gpu_quiet_say "R2 clear: no foreign Palladion binary"
+  [ "$os" = Darwin ] && [ "$when" = after ] && gpu_quiet_util_read
   # R3 (refusing BEFORE only) and L1.
   local busy="" apps item apid mark
   if [ "$os" = Darwin ]; then
@@ -213,8 +221,9 @@ gpu_quiet_read() {
       gpu_quiet_say "device utilization: none reported"
       busy="the GPU's utilization did not read"
     else
+      # BEFORE shows the readings its median is over; AFTER logs the median alone.
       if [ "$when" = before ]; then gpu_quiet_say "device utilization $util % (the median of$samples)"
-      else gpu_quiet_say "device utilization $util %"; fi
+      else gpu_quiet_say "device utilization $util % (median of five)"; fi
       [ "$util" -gt 5 ] && busy="Device Utilization % $util, above 5"
     fi
     local clients
