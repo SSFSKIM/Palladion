@@ -8,6 +8,7 @@
 #include <optional>
 #include <stdexcept>
 
+#include "palladion/curve/spline.h"
 #include "palladion/curve/warp.h"
 
 namespace palladion::eval {
@@ -469,31 +470,151 @@ EvaluatedPath evaluated_path(const S::PathData& data) {
   return p;
 }
 
+namespace {
+
+// curve::warp_batch's close test (numpy.isclose with Manim's tolerance for point equality).
+bool warp_close(double a, double b) { return std::fabs(a - b) <= 1e-6 + 1e-5 * std::fabs(b); }
+
+// The path raised to cubics as curve::warp_batch (curve/warp.cpp) raises it, operation for
+// operation, in the path's own units: lines and quadratics to cubics, the line a close draws to
+// a cubic, a move owed to drawing after a close, a lone move kept, a close of no subpath dropped.
+// So each control point it gives pairs with the point curve::warp gives in its place.
+// `closes(sx, sy, cx, cy)` is warp_batch's test of whether the subpath ends at its start, which
+// warp_batch takes in the coordinates it warps in: given those, the raise has warp_batch's verbs.
+template <class Closes>
+curve::PathD raised_to_cubics(const curve::PathD& path, const Closes& closes) {
+  using curve::Verb;
+  curve::PathD out;
+  double sx = 0, sy = 0, cx = 0, cy = 0;
+  bool open = false, moved = false;
+  std::size_t k = 0;
+  auto owed_move = [&] {
+    if (!moved) return;
+    out.verbs.push_back(std::uint8_t(Verb::Move));
+    out.points.insert(out.points.end(), {sx, sy});
+    moved = false;
+  };
+  auto draw = [&](double ax, double ay, double bx, double by, double ex, double ey) {
+    if (!open) sx = cx, sy = cy, open = true, moved = true;
+    owed_move();
+    out.verbs.push_back(std::uint8_t(Verb::Cubic));
+    out.points.insert(out.points.end(), {ax, ay, bx, by, ex, ey});
+    cx = ex, cy = ey;
+  };
+  for (std::uint8_t v : path.verbs) {
+    const double* p = path.points.data() + k;
+    switch (Verb(v)) {
+      case Verb::Move:
+        owed_move();
+        sx = cx = p[0], sy = cy = p[1];
+        open = moved = true;
+        k += 2;
+        break;
+      case Verb::Line:
+        draw((cx + cx + p[0]) / 3, (cy + cy + p[1]) / 3, (cx + p[0] + p[0]) / 3, (cy + p[1] + p[1]) / 3, p[0], p[1]);
+        k += 2;
+        break;
+      case Verb::Quad:
+        draw((cx + p[0] + p[0]) / 3, (cy + p[1] + p[1]) / 3, (p[0] + p[0] + p[2]) / 3, (p[1] + p[1] + p[3]) / 3, p[2],
+             p[3]);
+        k += 4;
+        break;
+      case Verb::Cubic:
+        draw(p[0], p[1], p[2], p[3], p[4], p[5]);
+        k += 6;
+        break;
+      case Verb::Close:
+        if (!open) break;
+        owed_move();
+        if (!closes(sx, sy, cx, cy))
+          draw((cx + cx + sx) / 3, (cy + cy + sy) / 3, (cx + sx + sx) / 3, (cy + sy + sy) / 3, sx, sy);
+        out.verbs.push_back(std::uint8_t(Verb::Close));
+        cx = sx, cy = sy;
+        open = false;
+        break;
+    }
+  }
+  owed_move();
+  return out;
+}
+
+}  // namespace
+
 EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMap& map, bool smooth_handles) {
   // The 2D affine of the node's transform into its embedding, the x and y rows of the matrix
   // (scene_impl.h's affine2): X = a x + c y + e, Y = b x + d y + f.
   const double a = m[0], b = m[1], c = m[4], d = m[5], e = m[12], f = m[13];
   const double det = a * d - b * c;
+  // σ1 ≥ σ2, the singular values of the linear part [[a, c], [b, d]], in closed form: σ1 = Q + R,
+  // and σ2 = |det| / σ1 (as accurate as det, where Q − R would cancel).
+  const double he = (a + d) / 2, hf = (a - d) / 2, hg = (b + c) / 2, hh = (b - c) / 2;
+  const double s1 = std::sqrt(he * he + hh * hh) + std::sqrt(hf * hf + hg * hg);
+  const bool finite = std::isfinite(a) && std::isfinite(b) && std::isfinite(c) && std::isfinite(d) &&
+                      std::isfinite(e) && std::isfinite(f) && std::isfinite(det) && std::isfinite(s1);
+  const double s2 = finite && s1 > 0 ? std::fabs(det) / s1 : 0;
+  constexpr double kTau = 0x1p-20;   // σ2 / σ1 above this: F0's inverse
+  constexpr double kTiny = 0x1p-200;  // σ1 below this: no displacement comes back
   EvaluatedPath out;
-  // A transform that cannot be inverted has no way back from the embedding: no geometry.
-  if (det == 0 || !std::isfinite(det)) return out;
   out.complete = start.complete;
   out.refusal = start.refusal;
   curve::PathD in{start.verbs, start.points};
-  for (std::size_t k = 0; k + 1 < in.points.size(); k += 2) {
-    const double x = in.points[k], y = in.points[k + 1];
-    in.points[k] = a * x + c * y + e;
-    in.points[k + 1] = b * x + d * y + f;
+  if (finite && s2 > kTau * s1) {
+    for (std::size_t k = 0; k + 1 < in.points.size(); k += 2) {
+      const double x = in.points[k], y = in.points[k + 1];
+      in.points[k] = a * x + c * y + e;
+      in.points[k + 1] = b * x + d * y + f;
+    }
+    curve::PathD warped = curve::warp(in, map, smooth_handles);
+    // Back by the inverse of the same affine: with no transform, the warped points themselves.
+    for (std::size_t k = 0; k + 1 < warped.points.size(); k += 2) {
+      const double x = warped.points[k] - e, y = warped.points[k + 1] - f;
+      warped.points[k] = (d * x - c * y) / det;
+      warped.points[k + 1] = (a * y - b * x) / det;
+    }
+    out.verbs = std::move(warped.verbs);
+    out.points = std::move(warped.points);
+    return out;
   }
-  curve::PathD warped = curve::warp(in, map, smooth_handles);
-  // Back by the inverse of the same affine: with no transform, the warped points themselves.
-  for (std::size_t k = 0; k + 1 < warped.points.size(); k += 2) {
-    const double x = warped.points[k] - e, y = warped.points[k + 1] - f;
-    warped.points[k] = (d * x - c * y) / det;
-    warped.points[k + 1] = (a * y - b * x) / det;
+  (void)curve::Spline::of(in);  // the path's own checks, as curve::warp makes them
+  // Rank 1 or less. The start path raised to cubics in local units, the raise of curve::warp,
+  // whose points pair one to one with those the warp gives.
+  if (!finite || s1 < kTiny) {
+    // No way into the embedding that keeps a displacement: the raised start path (G = 0).
+    curve::PathD q = raised_to_cubics(
+        in, [](double sx, double sy, double cx, double cy) { return warp_close(sx, cx) && warp_close(sy, cy); });
+    out.verbs = std::move(q.verbs);
+    out.points = std::move(q.points);
+    return out;
   }
-  out.verbs = std::move(warped.verbs);
-  out.points = std::move(warped.points);
+  // The close test where curve::warp takes it, on the embedded points, so the verbs agree.
+  curve::PathD q = raised_to_cubics(in, [&](double sx, double sy, double cx, double cy) {
+    return warp_close(a * sx + c * sy + e, a * cx + c * cy + e) && warp_close(b * sx + d * sy + f, b * cx + d * cy + f);
+  });
+  curve::PathD emb = q;
+  for (std::size_t k = 0; k + 1 < emb.points.size(); k += 2) {
+    const double x = emb.points[k], y = emb.points[k + 1];
+    emb.points[k] = a * x + c * y + e;
+    emb.points[k + 1] = b * x + d * y + f;
+  }
+  const curve::PathD warped = curve::warp(emb, map, smooth_handles);
+  out.verbs = std::move(q.verbs);
+  out.points = std::move(q.points);
+  if (warped.verbs != out.verbs || warped.points.size() != out.points.size()) return out;  // not reached
+  // G = A⁺ of rank 1, v1 u1ᵀ / σ1, as Âᵀ (Â Âᵀ − r² I) / ((1 − r²) σ1) with Â = A / σ1 and
+  // r = σ2 / σ1 ≤ τ: the projection onto A's larger singular direction, taken back. Â's entries are
+  // at most 1, so nothing overflows or underflows for any finite σ1 ≥ 2^-200.
+  const double na = a / s1, nb = b / s1, nc = c / s1, nd = d / s1, r = s2 / s1, r2 = r * r;
+  // Â Âᵀ, symmetric: [[na² + nc², na nb + nc nd], [., nb² + nd²]].
+  const double m11 = na * na + nc * nc - r2, m12 = na * nb + nc * nd, m22 = nb * nb + nd * nd - r2;
+  const double k = 1 / ((1 - r2) * s1);
+  // Âᵀ = [[na, nb], [nc, nd]].
+  const double gxx = (na * m11 + nb * m12) * k, gxy = (na * m12 + nb * m22) * k;
+  const double gyx = (nc * m11 + nd * m12) * k, gyy = (nc * m12 + nd * m22) * k;
+  for (std::size_t i = 0; i + 1 < out.points.size(); i += 2) {
+    const double dx = warped.points[i] - emb.points[i], dy = warped.points[i + 1] - emb.points[i + 1];
+    out.points[i] += gxx * dx + gxy * dy;
+    out.points[i + 1] += gyx * dx + gyy * dy;
+  }
   return out;
 }
 

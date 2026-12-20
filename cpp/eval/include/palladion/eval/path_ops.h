@@ -138,11 +138,18 @@ EvaluatedPath evaluated_path(const schema::PathData& data);
 using WarpMap = std::function<std::array<double, 2>(double x, double y)>;
 /// `start` captured at the clip's start in local units, `start_to_embedding` the
 /// node's transform into its embedding's coordinates then; local-unit geometry out.
-/// The points go into the embedding by that transform's 2D affine (its x and y rows),
+/// The points go into the embedding by that transform's 2D affine F0 (its x and y rows),
 /// are warped there under the carried handle rule (curve/warp.h: lines and quadratics
-/// come out as cubics), and come back by the affine's inverse, so the node's transform
-/// at any later time carries the warped shape. Where the affine cannot be inverted (its
-/// determinant m[0] * m[5] - m[1] * m[4] is zero or not finite) the result is empty.
+/// come out as cubics), and come back into local units, so the node's transform at any
+/// later time carries the warped shape. How they come back turns on σ1 ≥ σ2, the singular
+/// values of F0's linear part A (closed form, +, −, ×, ÷ and sqrt only), and τ = 2^-20:
+/// - σ2 > τ σ1, everything finite: by F0's inverse, the warped point itself taken back.
+/// - otherwise, σ1 ≥ 2^-200: as a displacement, q + G (w(F0 q) − F0 q) for each control point q
+///   of the start path raised to cubics in local units as curve::warp raises it, with G the
+///   rank-1 pseudo-inverse of A. The part of the displacement across the collapsed direction is
+///   dropped and none is amplified, so the result stays bounded when the transform reopens.
+/// - otherwise (σ1 < 2^-200, or F0 not finite): the start path raised to cubics (G = 0).
+/// The result is never empty for a start path that has points.
 EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& start_to_embedding, const WarpMap& map,
                          bool smooth_handles);
 
