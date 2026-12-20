@@ -39,6 +39,26 @@ marked `Palladion:` in the source.
   draws a shape, or is an accent over several glyphs (`FrameFragment::is_tex_char`), so an
   operator name, a text, an overline or a wide accent takes its box's height
   less `sup_drop` and depth plus `sub_drop` (`\log_2` drops its 2 below the g).
+- **`src/math/radical.rs`, `src/math/accent.rs`, `src/math/line.rs`,
+  `src/math/fragment/glyph.rs`, `src/math/fragment/mod.rs`, `src/lib.rs`: rules 9 to 12
+  on TeX's boxes and characters.** `TEX_GLYPH_CHAR` (set beside `TEX_GLYPH_BOX`) gives
+  the Computer Modern character a glyph is drawn as: its TFM width, italic correction,
+  height and depth, where its reference point sits in the glyph, and its skew (its kern
+  with its font's skew character). A radical (rule 11) measures the radicand by
+  `tex_box`, takes the clearance φ (θ + σ5/4 in display style, θ + θ/4 otherwise) and θ
+  from the style's fonts, chooses the first sign of TeX's chain whose TFM height plus
+  depth covers h + d + φ + θ (the face's 1.4 em size, which TeX lacks, is skipped; above
+  3 em, cmex10's recipe in whole repeats), widens φ by half of what the sign's depth
+  exceeds, and sets the rule the sign's TFM height thick on the sign's reference point;
+  an index follows amsmath's `\root` (5 mu, the index raised by 0.6 of the radical box's
+  height less its depth, back 10 mu), where Typst added the index's depth and kept the
+  sign from hanging left. An accent (rule 12) drawn as a Computer Modern character is
+  centred by boxes and moved by the base's skew (tex.web §741), and its box sits on the
+  base's TeX height less min(h, x-height), the accent font's x-height (`TexChar`); Typst centred the faces' attachment points
+  and set it by ink and AccentBaseHeight. An overline (rule 9) sets its rule 3θ above
+  the base's TeX height, an underline (rule 10) 3θ below its TeX depth, across the
+  base's whole width, θ being the style's; Typst read the ink and the MATH table and cut
+  an underline short by the base's italic correction.
 - **`src/math/scripts.rs`: the italic correction and `\scriptspace` (rules 17 and 18;
   tex.web §752, §749, §756).** A character nucleus carries its italic correction δ into
   its width only when no subscript follows, and an operator whose scripts are not limits

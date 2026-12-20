@@ -109,7 +109,7 @@ class ApplyWave(Homotopy):
     def __init__(self, mobject, direction=(0.0, 1.0, 0.0), amplitude: float = 0.2, wave_func=smooth,
                  time_width: float = 1, ripples: int = 1, run_time: float = 2, *, rate_func=smooth,
                  lag_ratio: float = 0.0, reverse_rate_function: bool = False, name: str | None = None,
-                 remover: bool = False, suspend_mobject_updating: bool = True, introducer: bool = False,
+                 remover: bool = False, suspend_mobject_updating: bool | None = None, introducer: bool = False,
                  key: str | None = None):
         what = type(self).__name__
         ManimAnimation.__init__(self, mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
@@ -148,7 +148,7 @@ class ApplyWave(Homotopy):
         from palladion.mobject import at_start
 
         start = at_start(self.mobject)  # the width as it stands when the animation starts
-        self.homotopy = self._homotopy((start.get_left()[0], start.get_right()[0]))
+        vars(self)["homotopy"] = self._homotopy((start.get_left()[0], start.get_right()[0]))
         self._map, self._plane_only = traced(self.homotopy, type(self).__name__)
         return super()._set_up()
 

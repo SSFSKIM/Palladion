@@ -85,24 +85,19 @@ s.to_wire()
 
 ## The frame clock
 
-A scene that plays and gives no `frame_clock` runs on Manim's frame clock. Each play then
-takes Manim's count of frames, and a translation's frames line up with Manim's. There
-are two exceptions:
+Use the default clock (`"exact"`). The same solver places plays and waits as an explicit
+timeline: `s.play(a, b)` makes a `Parallel(a, b)`, followed by the next play in sequence.
+At 30 fps a fade of `23 / 30` seconds takes 23 frames, even if you append narration later.
+A constraint on that motion, such as a cue that ends an elastic beat, can retime it.
 
-- A scene that holds a narration, an elastic `run_time`, `.at` or `.until` builds on the exact
-  clock, and nothing is said. The solve places these, and Manim has no frame count for them.
-- A scene holding something this build cannot yet place on Manim's clock builds on the exact
-  clock, with the warning FRAME_CLOCK_FALLBACK naming it. Such things are a group nested in a
-  group, a composite outside the admitted ones, three groups in one play, or an updater
-  (until updaters build there).
-
-`Scene(frame_clock="exact")` chooses the exact clock and drops the warning. A scene that gives
-`frame_clock="manim"` keeps that clock and is refused where the clock cannot place something.
+`Scene(frame_clock="manim")` is temporary, for historical comparisons that require the
+release's frame counts. It cannot place narration, cue anchors or elastic durations.
+A refusal never retries the scene on a different clock.
 
 ```python
 from palladion import *
 
-s = Scene(frame_clock="exact")
+s = Scene()
 d = Dot()
 d.add_updater(lambda m, dt: m.shift(RIGHT * dt))
 s.add(d)
@@ -112,21 +107,20 @@ s.to_wire()
 
 ## Traps already met
 
-- **Frozen waits.** Manim's `wait` runs no updater where none is active (a frozen frame). A
-  tracker's `set_value` written between plays therefore shows from the next played frame, not
-  during the wait. Where an updater that does nothing kept a Manim wait played, drop the
-  updater and keep the wait played:
+- **Frozen waits.** A native wait advances the timeline and keeps updates running.
+  Omit `frozen_frame`: both `True` and `False` belong only to the historical frame
+  loop and are refused on the native timeline. To keep a wait running you need no
+  dummy updater:
 
   ```python
   from palladion import *
 
   s = Scene()
   s.play(Create(Square()))
-  s.wait(1, frozen_frame=False)
+  s.wait(1)
   s.to_wire()
   ```
 
-  `frozen_frame=` means something on Manim's clock alone. The exact clock refuses it.
 - **An updated object under its own animation.** Manim draws the two kinds differently:
   - An object with `add_updater` is drawn, during an animation of it, from the animation's
     copies, which run its updaters every frame. A following number keeps ticking through its
@@ -164,7 +158,7 @@ s.to_wire()
   from palladion import *
   from palladion.animation import bake
 
-  s = Scene(frame_clock="exact")
+  s = Scene()
   d = Dot()
   state = {"v": 1.0}
 
