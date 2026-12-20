@@ -253,3 +253,44 @@ The baseline's 160 Y rejects eliminated only 3,216 of 205,600 fresh
 segments. The larger opportunity is avoiding the scan and residency
 of 224,290 expanded outline points against 59,337 centre controls.
 Charge both the new admission scan and retransforming survivors.
+The joint control passed four checks at `7a567bb3a` (receipt
+`4d7fcbcce`). It expanded 291 of 608 strokes but still made 220,446
+outline points. The meaningful changes were 284,627 → 115,830
+control/device/hull visits outside flatten and a largest named
+footprint of 2,901,422 → 2,107,550 bytes.
+
+## Overlay reuse does not imply a held backdrop
+
+[Damage](motion_damage.h) is specific to the two-colour CPU edge
+`8(x+sx)+y+sy < edge8+5k` at the standard four positions. It bounds
+changes between **exposures**, not the motion of the overlay. Its
+[independent checks](motion_damage_test.cpp) use the sample coordinates
+directly. The projected replay must still visit every cold, current
+or prior-only overlay cell. In the remainder it may evaluate the static
+overlay once, but not reuse the old **picture** wherever the view changes.
+
+* At each sample the integer phase is 3, 7, 1 or 5 in sample order.
+  Subtracting 5k for the eight instants gives extrema −34 and +7.
+  A sample changes iff its integer coordinate lies between the two
+  edge thresholds (lower inclusive, upper exclusive). For 11100 ↔
+  11900, exact row spans contain 113,535 pixels in 7,323 cells, versus
+  259,200 pixels in their bounding rectangle. These are geometric
+  counts before overlay union and occlusion. Each row needs only
+  two endpoints. A jump to a different edge model invalidates this proof.
+* For a static packed overlay, area alpha one bypasses scene colour.
+  Otherwise include each changed sample with nonzero transmission.
+  If **all** point alphas are one, the normalized weights are four
+  quarters, not zero. A uniform overlay lets lanes share the packed
+  overlay, not its backdrop. Under an empty overlay at (1420,540) the
+  bright sample count changes from 0 to 26 of 32, while the rightmost
+  lane of the same cell ends with only 7.
+* The support predicate assumes the same arithmetic route. If a step
+  changes between direct backdrop and an edge record, also invalidate
+  nonopaque colour on that route transition. Even changing only the
+  sample with zero weight can switch three ordered float32 products
+  by one third of 3.5 into a direct 3.5. Compare linear bits before
+  quantization, not just encoded output.
+* Resolve the **current** opening label by original ordinal. A zero
+  label selects the view ID at sample zero even under an opaque overlay.
+  Rebinding a formerly nonzero label to zero can expose a view ID
+  without any geometric motion. Refresh that independently of colour.
