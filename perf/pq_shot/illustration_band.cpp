@@ -3,6 +3,8 @@
 #include "motion_fold.h"
 #include "motion_band.h"
 #include "motion_gate.h"
+#include "illustration_view.h"
+#include "motion_damage.h"
 #include <cpp/render/tier0/tests/snapshot_scene.h>
 
 #include <gtest/gtest.h>
@@ -183,22 +185,25 @@ struct History {
 
 enum class Replay { Spatial, Temporal, Joint, Adjacent, IndexedSpatial, IndexedAdjacent, Wide };
 
-template<Replay arm,bool Late=false>
+template<Replay arm,bool Late=false,class Feed=std::nullptr_t>
 void consume(const Band& band,const Frame& f,const Truth& truth,const Background& bg,Cost& w,
-             std::span<const Word> labels={}) {
+             std::span<const Word> labels={},Feed feed=nullptr) {
   constexpr bool Spatial=arm!=Replay::Temporal;
   constexpr bool Wide=arm==Replay::Wide;
   constexpr bool Indexed=Wide || arm==Replay::IndexedSpatial || arm==Replay::IndexedAdjacent;
   constexpr bool Adjacent=arm==Replay::Adjacent || arm==Replay::IndexedAdjacent;
   constexpr bool returning=arm==Replay::Temporal || arm==Replay::Joint;
+  constexpr bool external=!std::is_same_v<Feed,std::nullptr_t>;
+  static_assert(!external || Wide);
   // No cached pointer crosses even one roll callback.
   Batch<1,Spatial> batch;
-  Run runs[16];
+  struct Held { Raw raw; };
+  std::conditional_t<external,Held,Run> runs[16];
   Word owners[16];
   [[maybe_unused]] std::conditional_t<returning,History,NoProof> history;
   [[maybe_unused]] std::conditional_t<Indexed,std::array<Directory,steps>,NoProof> directories;
   [[maybe_unused]] std::conditional_t<Wide,std::array<uint16_t,steps>,NoProof> needed;
-  Packet packet;
+  [[maybe_unused]] std::conditional_t<external,NoProof,Packet> packet;
   std::vector<Received> unused;
   Observer oracle{truth,unused,false};
   w.scratch_bytes=sizeof(batch)+sizeof(runs)+sizeof(owners)+sizeof(Stream)+sizeof(Raw)
@@ -220,6 +225,7 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
     }
     auto verify=[&](Word k) {
       for (Word i=0;i<16;++i) oracle.step(index(id,i),k,runs[uniform ? 0 : i].raw);
+      if constexpr (external) feed(id,k,uniform,runs,owners);
     };
     for (Word k=0;k<steps;++k) {
       if constexpr (Wide) {
@@ -330,7 +336,8 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
       for (Word i=0;i<(uniform ? 1u : 16u);++i) {
         const auto raw=single ? first : batch.pack(0,i,w);
         if (!k) owners[i]=batch.states[0][single ? 0 : i].entity;
-        runs[i].add(k,raw,bg);
+        if constexpr (external) runs[i].raw=raw;
+        else runs[i].add(k,raw,bg);
         ++w.adds;
       }
       if constexpr (returning) {
@@ -343,19 +350,24 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
       }
       verify(k);
     }
-    if (uniform) packet.single[x/8]|=1u<<(x%8);
     w.one_cell+=uniform;
-    for (Word i=0;i<(uniform ? 1u : 16u);++i) {
-      const auto sample=runs[i].finish(index(id,i),bg);
-      ++w.folds;
-      packet.data[packet.used++]={sample.rgba,owners[i]};
-      oracle.pixel(index(id,i),owners[i],sample);
-      if (uniform) for (Word j=1;j<16;++j) oracle.pixel(index(id,j),owners[i],sample);
+    if constexpr (!external) {
+      if (uniform) packet.single[x/8]|=1u<<(x%8);
+      for (Word i=0;i<(uniform ? 1u : 16u);++i) {
+        const auto sample=runs[i].finish(index(id,i),bg);
+        ++w.folds;
+        packet.data[packet.used++]={sample.rgba,owners[i]};
+        oracle.pixel(index(id,i),owners[i],sample);
+        if (uniform) for (Word j=1;j<16;++j) oracle.pixel(index(id,j),owners[i],sample);
+      }
     }
   }
-  check(oracle.checked==cols*16*steps && oracle.written==cols*16,"incomplete band");
-  w.equal+=oracle.equal_cells;
-  w.payload+=packet.verify(band.y,truth,f,labels);
+  check(oracle.checked==cols*16*steps,"incomplete band steps");
+  if constexpr (!external) {
+    check(oracle.written==cols*16,"incomplete band");
+    w.equal+=oracle.equal_cells;
+    w.payload+=packet.verify(band.y,truth,f,labels);
+  }
 }
 } // namespace
 
@@ -532,4 +544,5 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   EXPECT_LT(wide.incidences,late.incidences);
 }
 #include "illustration_gate.inc"
+#include "illustration_view.inc"
 } // namespace palladion::pq::motion
