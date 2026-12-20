@@ -354,6 +354,37 @@ TEST(LayoutAvoid, AnObstacleThatCrossesBetweenFramesIsSeen) {
   }
 }
 
+// A shear peaks inside the first frame. A label to the right must move down for that
+// frame and can return at the re-choice. For a smaller shear it can stay there throughout.
+TEST(LayoutAvoid, TrackerDrivenExpressionVerticesBlockOnlyTheSweptCandidates) {
+  using V = S::PathVerb;
+  for (double amount : {0.25, 2.0}) {
+    et::Package p;
+    S::NodeKindUnion kind;
+    kind.Set(S::TrackerT{});
+    const auto tracker = p.add(std::move(kind), 0, "Tracker");
+    const auto sweep = p.frames(1), move = p.frames(4);
+    p.t().root = p.seq({sweep, p.frames(1), move, p.frames(2)});
+    p.tween(tracker, P::Value, sweep, et::constant({0, 0}), et::constant({1, 0}));
+    const ev::E zero = p.b.constant(0), one = p.b.constant(1);
+    const ev::E dx = amount * ev::sin(std::numbers::pi * read(p, tracker, S::ReadChannel::Property, 0, P::Value));
+    const auto panel = p.expr_path(0, et::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}),
+                                   {-one, -one, zero, -one, dx, one, dx - 1.0, one});
+    filled(p, panel);
+    const XY right{1, 0}, below{1, -2};
+    const auto label = square(p, 0.2);
+    avoid(p, label, {right, below}, {panel});
+    rechoice(p, label, move);
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    if (amount > 1)
+      expect_origins(*x, label, {{0, below}, {6, right}});
+    else
+      expect_origins(*x, label, {{0, right}});  // a re-choice that stays put writes no new row
+  }
+}
+
 // ------------------------------------------------------------------ 3. a filled obstacle
 
 // UR lies inside a square of half-size 2 about (0.5, 0.5), meeting none of its edges: filled, it is
