@@ -60,28 +60,76 @@ size_t compile_white(auto& a,const retained::View& v) {
   return cursor.capacity()*sizeof(U)+256*sizeof(Cell);
 }
 
+// Two poses remain equivalent iff no observed rank separates them.
+// Refine the seven-bit set on each observation; omit empty support.
+struct RoleSets {
+  std::array<uint8_t,7> sets{127};
+  unsigned count=1;
+  U live=0;
+  void split(U bits) {
+    if (!bits || bits==127) return;
+    const auto before=count;
+    for (unsigned j=0;j<before;++j) {
+      const auto part=uint8_t(sets[j]&bits);
+      if (part && part!=sets[j]) {
+        sets[j]^=part;
+        sets[count++]=part;
+      }
+    }
+  }
+  void observe(U bits) { live|=bits; split(bits); }
+  // Turn membership into a pose -> row map; return one pose per row.
+  U finish(std::array<uint8_t,7>& row) {
+    row.fill(7);
+    U reps=0;
+    unsigned n=0;
+    for (unsigned j=0;j<count;++j) {
+      const U mask=sets[j]&live;
+      if (!mask) continue;
+      reps|=mask&-mask;
+      sets[n]=uint8_t(mask);
+      for (U m=mask;m;m&=m-1) row[std::countr_zero(m)]=uint8_t(n);
+      ++n;
+    }
+    count=n;
+    return reps;
+  }
+};
+
 // One walk per changed rank, shared by opening refresh (K=1) and later
 // poses (K=7). Advance over all raw groups including zero proof masks.
 template<size_t K>
-void nominate(const auto& a,const std::array<retained::View,K>& palette,
-              const std::array<bool,K>& guarded,std::vector<std::array<U,K>>& lanes) {
+void scatter(const auto& a,const std::array<bool,K>& guarded,auto add,auto difference) {
   for (U i=0;i<a.paints.size();++i) {
-    U diff=0;
-    for (size_t s=0;s<K;++s)
-      if (std::memcmp(a.paints[i].color,palette[s].paint(i).color,sizeof(Paint::color)))
-        diff|=1u<<s;
+    const U diff=difference(i);
     if (!diff) continue;
     for (U j=a.starts[i];j<a.starts[i+1];) {
       const U post=a.posts[j++];
       for (U m=post&255;m;m&=m-1,++j) {
-        auto& out=lanes.at(a.page(post>>8,m&-m));
+        const auto page=a.page(post>>8,m&-m);
         for (U steps=diff;steps;steps&=steps-1) {
           const auto s=std::countr_zero(steps);
-          out[s]|=guarded[s] ? a.posts[j] : UINT32_MAX;
+          add(page,s,guarded[s] ? a.posts[j] : UINT32_MAX);
         }
       }
     }
   }
+}
+
+template<size_t K>
+void nominate(const auto& a,const std::array<retained::View,K>& palette,
+              const std::array<bool,K>& guarded,std::vector<std::array<U,K>>& lanes,
+              size_t* updates=nullptr) {
+  scatter(a,guarded,[&](U page,unsigned s,U mask) {
+    lanes.at(page)[s]|=mask;
+    if (updates) ++*updates;
+  },[&](U i) {
+    U diff=0;
+    for (size_t s=0;s<K;++s)
+      if (std::memcmp(a.paints[i].color,palette[s].paint(i).color,sizeof(Paint::color)))
+        diff|=1u<<s;
+    return diff;
+  });
 }
 
 struct Batch {
@@ -143,7 +191,8 @@ size_t refresh(auto& a,retained::View v,bool seed,ThreadPool& pool,
 }
 }  // namespace
 
-Gather::Gather(ThreadPool& pool,PathResource paths) : probe(pool,std::move(paths)) {}
+Gather::Gather(ThreadPool& pool,PathResource paths,Lookup mode)
+    : probe(pool,std::move(paths)),lookup(mode) {}
 
 const Surface& Gather::opening() const {
   if (!last_pose) throw std::logic_error("unpaired exposure");
@@ -157,7 +206,17 @@ retained::View Gather::view(unsigned k) const {
   const auto n=v.paints.size();
   if (work.dense) {
     if (k<7) v.paints=std::span<const Paint>(staged).subspan((k-1)*n,n);
-  } else {
+  } else if (work.rows) {
+    const auto row=paint_row[k-1];
+    if (row==7) return v;
+    v.offsets=std::span<const uint16_t>(offsets).subspan(row*n,n);
+    // Rebase once per view, not per lookup. One pose may cross from
+    // producer slots into the overflow vector in the middle of a row.
+    const auto skip=first[k-1];
+    const auto front=std::min<size_t>(skip,v.recycled.size());
+    v.recycled=v.recycled.subspan(front);
+    v.spill=v.spill.subspan(skip-front);
+  } else if (!directory.empty()) {
     const auto stride=(n+31)/32;
     v.blocks=std::span<const retained::View::Block>(directory).subspan((k-1)*stride,stride);
   }
@@ -227,27 +286,67 @@ void Gather::stage(const scene::FrameDescription& f,retained::View v) {
     }
   };
 
-  // Capture the common case in one pass. A label-only edit must survive
-  // in the borrowed view but cannot nominate a colour or point-alpha lane.
-  directory.resize(7*stride);
+  // A full 65,536-rank row might not fit alongside the inherit sentinel.
+  // Keep the independent block path at that boundary and as a paired arm.
+  const bool direct=lookup==Lookup::Direct16 && n && n<=UINT16_MAX;
+  struct Role { uint8_t edited, colour; };
+  std::vector<Role> roles(direct ? n : 0);
+  if (!direct) directory.resize(7*stride);
+  size_t colours=0;
   std::array<bool,7> guarded;
   guarded.fill(a.compiled);
   visit([&](U s,size_t i,const auto& draw) {
-    auto& b=directory[s*stride+i/32];
-    if (!(i%32)) b.first=U(work.edits);
+    if (direct) {
+      if (!i) first[s]=U(work.edits);
+    } else if (!(i%32)) directory[s*stride+i/32].first=U(work.edits);
     const auto p=Binding::paint(draw);
     if (p==a.paints[i]) return;
     if (!prior::compatible(a.paints[i],p)) guarded[s]=false;
-    b.bits|=1u<<(i%32);
+    if (direct) {
+      roles[i].edited|=uint8_t(1u<<s);
+      // Save a second seven-palette scan. Labels affect the view but
+      // cannot cause either a colour or a point-alpha nomination.
+      if (std::memcmp(a.paints[i].color,p.color,sizeof(Paint::color))) {
+        roles[i].colour|=uint8_t(1u<<s);
+        ++colours;
+      }
+    } else directory[s*stride+i/32].bits|=1u<<(i%32);
     if (work.edits<n) slots[work.edits]=p;
     ++work.edits;
   });
 
+  // Share ordinal addresses, never values. For nominations neither
+  // labels nor equal edit counts prove equality; also match the guard.
+  RoleSets edits, colours_used;
+  std::array<uint8_t,7> mask_row;
+  U representatives=0;
+  if (direct) {
+    U guard=0;
+    for (unsigned s=0;s<7;++s) guard|=U(guarded[s])<<s;
+    colours_used.split(guard);
+    for (const auto& r:roles) {
+      edits.observe(r.edited);
+      colours_used.observe(r.colour);
+    }
+    edits.finish(paint_row);
+    work.rows=edits.count;
+    representatives=colours_used.finish(mask_row);
+    members=colours_used.sets;
+    work.mask_rows=colours_used.count;
+    // Zero roles, edit/colour RMW, support scans and small directories.
+    work.schedule_bytes=2*sizeof(Role)*n+2*(work.edits+colours)+sizeof(first)
+                        +sizeof(paint_row)+sizeof(members);
+    work.nomination_bytes=2*sizeof(Paint::color)*work.edits+n;
+  } else {
+    // Zero blocks, overwrite prefixes, RMW edit bits.
+    work.schedule_bytes=directory.size()*(sizeof(Block)+sizeof(U))+2*sizeof(U)*work.edits;
+  }
   const size_t overflow=work.edits>n ? work.edits-n : 0;
-  work.dense=directory.size()*sizeof(Block)+overflow*sizeof(Paint)>6*n*sizeof(Paint);
+  const size_t index=direct ? work.rows*n*sizeof(uint16_t)+sizeof(first)+sizeof(paint_row)
+                            : directory.size()*sizeof(Block);
+  work.dense=index+overflow*sizeof(Paint)>6*n*sizeof(Paint);
   if (work.dense) {
-    // All-changing adversary: restore the old six columns plus a live
-    // seventh. Drop the directory before allocating the dense fallback.
+    work.rows=0;
     std::vector<Block>().swap(directory);
     staged.reserve(6*n);
     visit([&](U s,size_t i,const auto& draw) {
@@ -256,24 +355,53 @@ void Gather::stage(const scene::FrameDescription& f,retained::View v) {
     });
     v.paints=slots;
   } else {
+    if (work.rows) {
+      offsets.reserve(work.rows*n);
+      for (size_t s=0;s<work.rows;++s) {
+        U ordinal=0;
+        for (const auto& r:roles)
+          offsets.push_back((r.edited&edits.sets[s]) ? uint16_t(++ordinal) : uint16_t{0});
+      }
+      work.schedule_bytes+=offsets.size()*(1+sizeof(uint16_t));
+      work.base_bytes=sizeof(U)+sizeof(uint8_t);
+    }
     if (overflow) {
       staged.reserve(overflow);
       size_t seen=0;
       visit([&](U s,size_t i,const auto& draw) {
-        const auto bits=directory[s*stride+i/32].bits;
-        if ((bits&(1u<<(i%32))) && seen++>=n) staged.push_back(Binding::paint(draw));
+        const bool edited=direct ? (roles[i].edited&(1u<<s))!=0
+                                 : (directory[s*stride+i/32].bits&(1u<<(i%32)))!=0;
+        if (edited && seen++>=n) staged.push_back(Binding::paint(draw));
       });
+      work.schedule_bytes+=7*n*(direct ? 1 : sizeof(U));
     }
     v.recycled=slots.first(std::min(work.edits,n));
     v.spill=staged;
+    work.lookup_bytes=direct ? (work.rows ? sizeof(uint16_t) : 0) : sizeof(Block);
   }
-  work.index_bytes=directory.size()*sizeof(Block);
+  work.index_bytes=directory.size()*sizeof(Block)+offsets.size()*sizeof(uint16_t);
   work.recycled_bytes=(work.dense ? n : v.recycled.size())*sizeof(Paint);
   work.spill_bytes=staged.size()*sizeof(Paint);
-  work.palette_bytes=directory.capacity()*sizeof(Block)+staged.capacity()*sizeof(Paint);
-  lanes.resize(a.raw.size());
-  last_pose.emplace(v);
-  nominate<7>(a,{view(1),view(2),view(3),view(4),view(5),view(6),view(7)},guarded,lanes);
+  work.palette_bytes=directory.capacity()*sizeof(Block)+staged.capacity()*sizeof(Paint)
+                    +offsets.capacity()*sizeof(uint16_t)+(work.rows ? sizeof(first)+sizeof(paint_row) : 0);
+  work.local_bytes=sizeof(guarded)+sizeof(Paint)+roles.capacity()*sizeof(Role)
+                   +sizeof(edits)+sizeof(colours_used)+sizeof(mask_row);
+  if (direct) {
+    packed.resize(a.raw.size()*work.mask_rows);
+    scatter(a,guarded,[&](U page,unsigned s,U mask) {
+      packed.at(page*work.mask_rows+mask_row[s])|=mask;
+      ++work.mask_updates;
+    },[&](U i){ return roles[i].colour&representatives; });
+    last_pose.emplace(v);
+  } else {
+    lanes.resize(a.raw.size());
+    last_pose.emplace(v);
+    work.mask_rows=7;
+    work.local_bytes+=sizeof(std::array<retained::View,7>);
+    work.nomination_bytes=7*n*(2*sizeof(Paint::color)+work.lookup_bytes);
+    nominate<7>(a,{view(1),view(2),view(3),view(4),view(5),view(6),view(7)},guarded,lanes,
+                &work.mask_updates);
+  }
 }
 
 bool Gather::build(const scene::FrameDescription& f,bool external) {
@@ -287,8 +415,10 @@ bool Gather::bind(const scene::FrameDescription& f,bool external,unsigned first)
   full=true;
   work={};
   std::vector<Masks>().swap(lanes);
+  std::vector<U>().swap(packed);
   std::vector<retained::View::Block>().swap(directory);
   std::vector<Paint>().swap(staged);
+  std::vector<uint16_t>().swap(offsets);
   // Release the fallback cursor before a new exposure. A mixed
   // opening may have left an ordinary view borrowing the producer.
   probe.ordinary.reset();
@@ -302,17 +432,25 @@ bool Gather::bind(const scene::FrameDescription& f,bool external,unsigned first)
     full=true;
     std::ranges::fill(probe.different,0);
   }
-  for (const auto& page:lanes) {
+  for (size_t j=0;j<opening().raw.size();++j) {
     U any=0;
-    for (U mask:page) {
+    for (size_t row=0;row<work.mask_rows;++row) {
+      const auto mask=lanes.empty() ? packed[j*work.mask_rows+row] : lanes[j][row];
       any|=mask;
-      work.nominations+=std::popcount(mask);
+      work.nominations+=std::popcount(mask)*(lanes.empty() ? std::popcount(members[row]) : 1);
     }
     work.nominated_union+=std::popcount(any);
   }
-  work.mask_bytes=sizeof(Masks)*lanes.capacity();
-  work.staged_bytes=work.index_bytes+work.recycled_bytes+work.spill_bytes+sizeof(Masks)*lanes.size();
+  work.mask_bytes=sizeof(Masks)*lanes.capacity()+sizeof(U)*packed.capacity();
+  work.mask_expand_bytes=sizeof(Masks)*opening().raw.size(); // one local result per group, not retained
+  const size_t metadata=(work.rows ? sizeof(first)+sizeof(paint_row) : 0)
+                        +(lanes.empty() ? sizeof(members) : 0);
+  work.staged_bytes=work.index_bytes+metadata+work.recycled_bytes+work.spill_bytes+
+                    sizeof(Masks)*lanes.size()+sizeof(U)*packed.size();
   work.temporary_bytes=probe.different.capacity()+probe.edits.capacity()*sizeof(U)+work.palette_bytes+work.mask_bytes;
+  // The expanded 28-byte page is owned by the consumer's scratch.
+  if (lanes.empty()) work.temporary_bytes+=sizeof(members);
+  work.stage_peak_bytes=work.temporary_bytes+work.local_bytes;
   return true;
 }
 }  // namespace palladion::pq::opening

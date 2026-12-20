@@ -139,6 +139,14 @@ struct Oracle {
     }
   }
 
+  // The temporal arm never materializes the seven page-steps. Observe
+  // each active lane in exposure order, including returns to opening.
+  void lane(size_t j,U k,U i,const Raw& got) {
+    const auto& raw=sites.at(j).raw;
+    require(got==raw[k][i],"wrong packet record or inherited hole");
+    overrides+=got!=raw[0][i];
+  }
+
   void page(size_t j,U id,U delta,U send,const Picture& out) {
     const auto& site=sites.at(j);
     require(j==seen++ && id==site.page,"wrong emission order");
@@ -176,9 +184,9 @@ TEST_F(MathPackage, GroupExposure) {
   ThreadPool pool(1);
   Probe probe(pool,paths(opened));
   opening::Gather g(pool,paths(opened));
-  History history, original;
+  History history, original, scalar_history;
   Oracle check;
-  decltype(check.canvas) original_canvas;
+  decltype(check.canvas) original_canvas, scalar_canvas;
   struct Seek { U frame, changes; };
   // Mid-exposure replacement, warm seeks, shortened opening and return.
   constexpr Seek visits[]={{0,0},{1,72881},{2,72776},{14,72966},{60,0},{599,60234},{1,72881}};
@@ -188,7 +196,7 @@ TEST_F(MathPackage, GroupExposure) {
     ASSERT_TRUE(description->scene3->lights.empty());
     ASSERT_EQ(description->scene3->environment,scene::Vec3{});
     if (!g.build(*description)) {
-      history.valid=original.valid=false;
+      history.valid=original.valid=scalar_history.valid=false;
       ASSERT_EQ(changes,0u);
       std::cout<<"group frame="<<frame<<" unavailable\n";
       continue;
@@ -204,6 +212,12 @@ TEST_F(MathPackage, GroupExposure) {
     check.verify(g,baseline);
     original_canvas.swap(check.canvas);
     check.seen=check.overrides=check.sent=0;
+    scalar_canvas.resize(check.sites.size());
+    scalar_canvas.swap(check.canvas);
+    const auto direct=replay<DirectLanes>(g,pool,scalar_history,check);
+    check.verify(g,direct);
+    scalar_canvas.swap(check.canvas);
+    check.seen=check.overrides=check.sent=0;
     const auto r=replay(g,pool,history,check);
     check.verify(g,r);
     ASSERT_GT(r.nominations,0u);
@@ -218,14 +232,35 @@ TEST_F(MathPackage, GroupExposure) {
     EXPECT_EQ(r.overflows,baseline.overflows);
     EXPECT_EQ(r.loads,baseline.loads);
     EXPECT_EQ(history.later,original.later);
-    EXPECT_LT(r.scratch_bytes,baseline.scratch_bytes);
+    EXPECT_LT(direct.scratch_bytes,baseline.scratch_bytes);
     EXPECT_LT(baseline.scratch_bytes,check.pose);
+    EXPECT_EQ(history.later,scalar_history.later);
+    EXPECT_EQ(r.pixels,direct.pixels);
+    EXPECT_EQ(r.simple_calls,direct.simple_calls);
+    EXPECT_EQ(r.run_writes,direct.run_writes);
+    EXPECT_LT(r.commands,direct.commands)<<"still scanning commands per lane and pose";
+    EXPECT_LT(r.coverage_pairs,direct.coverage_pairs)<<"still decoding coverage at every pose";
+    EXPECT_LT(r.paints,direct.paints)<<"still looking up paints per lane";
+    EXPECT_LT(r.scratch_bytes,8192u);
+    EXPECT_EQ(r.packet.fallback,0u);
+    EXPECT_EQ(r.packet.uses,direct.paints);
+    EXPECT_EQ(r.packet.binds,r.paints);
+    EXPECT_EQ(r.paint_color_flags,direct.paint_color_flags);
+    EXPECT_EQ(r.packet.decode_lanes,r.nominated_union);
+    EXPECT_EQ(r.view_binds,7u);
+    EXPECT_EQ(r.packet.holes+r.nominations,7*r.nominated_union);
+    EXPECT_EQ(direct.view_binds,direct.calls);
+    EXPECT_EQ(r.tile_reads,direct.tile_reads);
+    EXPECT_LE(r.packet.posts,r.commands);
+    EXPECT_LE(r.coverage_pairs,r.packet.visits);
     std::cout<<"group frame="<<frame<<" probe_patch_B="<<check.payload
              <<" probe_capacity_B="<<check.capacity<<" probe_dirs_B="<<check.directories
              <<" probe_pose_B="<<check.pose<<" probe_live_min_B="<<check.live
              <<" old_overlay_calls="<<baseline.overlay_calls<<" old_clear_B="<<baseline.clear_bytes
              <<" old_store_B="<<baseline.store_bytes<<" old_pack_read_B="<<baseline.read_bytes
-             <<" old_scratch_B="<<baseline.scratch_bytes;
+             <<" old_scratch_B="<<baseline.scratch_bytes
+             <<" direct_scratch_B="<<direct.scratch_bytes<<" direct_commands_B="<<direct.commands*8
+             <<" direct_coverage_B="<<direct.coverage_pairs*8<<" direct_paint_refs="<<direct.paints;
     report(std::cout,g,r);
   }
 }
@@ -287,6 +322,58 @@ TEST(GroupExposure, DirectLaneArithmetic) {
   EXPECT_EQ(direct.commands,36u);
   EXPECT_EQ(direct.paints,18u);
   EXPECT_EQ(direct.coverage_pairs,16u);
+
+  // Partially disjoint masks. A command in the complex half must not
+  // look up a pose that nominated only the simple half, or vice versa.
+  Temporal packet(Temporal::Views{v,v,v,v,v,v,v});
+  Counts shared;
+  const opening::Gather::Masks steps{lanes,1u,0,0,0,0,1u<<31};
+  size_t seen=0;
+  ASSERT_TRUE(packet.render(15,steps,lanes,shared,[&](U i,U k,const Raw* raw,U label) {
+    EXPECT_EQ(bool(raw),bool(steps[k-1]&(1u<<i)));
+    if (!raw) return;
+    ++seen;
+    EXPECT_EQ(*raw,old.packed(v,i,ref));
+    EXPECT_EQ(label,old.image.entity[i]);
+  }));
+  EXPECT_EQ(seen,6u);
+  EXPECT_EQ(shared.commands,9u);
+  EXPECT_EQ(shared.coverage_pairs,16u);
+  EXPECT_EQ(shared.paints,18u); // nine for all four, one and eight for the two singletons
+  EXPECT_EQ(shared.packet.uses,27u);
+  EXPECT_EQ(shared.packet.holes,22u);
+  EXPECT_EQ(shared.packet.mask_pairs,14u);
+  EXPECT_EQ(shared.packet.mask_uses,21u);
+  EXPECT_GT(shared.overflows,direct.overflows);
+}
+
+// Span cap is local storage policy, not a limit on eligible scenes.
+// No partial emission or counters credited to the abandoned fast path.
+TEST(GroupExposure, OverloadedPacket) {
+  boundary::Inputs inputs;
+  ThreadPool pool(1);
+  Probe probe(pool,inputs.paths());
+  opening::Gather g(pool,inputs.paths());
+  scene::DescriptionBuilder b;
+  b.view(*inputs.frame(0,false,1)->view);
+  for (U k=0;k<8;++k) {
+    std::vector<scene::Draw2> stack(Temporal::limit+1,inputs.draw(3));
+    for (auto& d:stack) d.opacity=.5f;
+    if (k) stack.back().color={0,1,0,1};
+    b.overlay_step(std::move(stack));
+  }
+  const auto frame=b.finish();
+  ASSERT_TRUE(g.build(*frame));
+  Oracle check;
+  History history;
+  ASSERT_NO_FATAL_FAILURE(check.prepare(probe,*frame,g));
+  const auto r=replay(g,pool,history,check);
+  check.verify(g,r);
+  EXPECT_EQ(r.packet.fallback,2u);
+  EXPECT_EQ(r.packet.decode_lanes,0u);
+  EXPECT_GT(r.packet.posts,0u); // charge abandoned work
+  EXPECT_EQ(r.scalar_calls,448u);
+  EXPECT_EQ(r.changed_union,64u);
 }
 
 // A step without nominations after a deviation returns to *opening*.

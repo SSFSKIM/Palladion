@@ -2,11 +2,13 @@
 // resolver; later views borrow one program and rank-addressed edits.
 #pragma once
 #include <opening.h>
+#include <ranges>
 #include <stdexcept>
 
 namespace palladion::pq::opening {
 class Gather {
  public:
+  enum class Lookup { Blocks, Direct16 };
   using Masks=std::array<uint32_t,7>; // indexed by compact opening page, then k-1
   struct Cost {
     size_t fetches=0, builds=0;
@@ -17,9 +19,14 @@ class Gather {
     // Additional capacity (palette_bytes) excludes the program's slots;
     // staged_bytes includes logical payload even when written there.
     size_t edits=0, index_bytes=0, recycled_bytes=0, spill_bytes=0;
+    size_t rows=0, local_bytes=0, stage_peak_bytes=0;
+    size_t mask_rows=0, mask_updates=0, mask_expand_bytes=0;
+    // Logical operands, not bus traffic. Lookup cost is per actual
+    // paint() call; base cost is per pose view, not per paint.
+    size_t schedule_bytes=0, nomination_bytes=0, lookup_bytes=0, base_bytes=0;
     bool dense=false;
   };
-  Gather(render::tier0::ThreadPool&,render::tier0::PathResource);
+  Gather(render::tier0::ThreadPool&,render::tier0::PathResource,Lookup=Lookup::Direct16);
 
   // A false return requires ordinary production for the entire exposure.
   // Consume synchronously before another build, even one that fails.
@@ -37,7 +44,21 @@ class Gather {
   std::span<const uint32_t> edits() const { return probe.opening_changes(); }
   const Surface& opening() const;
   retained::View view(unsigned k) const; // read paint(rank), not the base span
-  std::span<const Masks> masks() const { return lanes; }
+  // Yield an independent array. In particular const auto& steps=masks[j]
+  // extends the returned value's lifetime; no shared expansion scratch.
+  auto masks() const {
+    return std::views::iota(size_t{0},last_pose ? opening().raw.size() : size_t{0})
+        | std::views::transform([this](size_t j) -> Masks {
+            if (!lanes.empty()) return lanes[j];
+            Masks result{};
+            for (size_t row=0;row<work.mask_rows;++row) {
+              const auto mask=packed[j*work.mask_rows+row];
+              for (auto steps=members[row];steps;steps&=steps-1)
+                result[std::countr_zero(steps)]=mask;
+            }
+            return result;
+          });
+  }
   const Cost& cost() const { return work; }
   // After a gap always scatter the full opening, even on a producer hit.
   bool seed() const { return full; }
@@ -49,8 +70,13 @@ class Gather {
   bool tail=false;
   void stage(const scene::FrameDescription&,retained::View);
   Probe probe;
+  Lookup lookup;
   std::optional<retained::View> last_pose;
   std::vector<retained::View::Block> directory;
+  std::vector<uint16_t> offsets;
+  std::array<uint32_t,7> first{};
+  std::array<uint8_t,7> paint_row{}, members{};
+  std::vector<uint32_t> packed;
   std::vector<render::tier0::Paint> staged; // overflow beyond recycled Producer slots
   std::vector<Masks> lanes;
   Cost work;

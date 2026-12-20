@@ -10,6 +10,140 @@ namespace palladion::pq::opening {
 namespace {
 using render::tier0::ThreadPool;
 
+TEST_F(MathPackage, GatherDirectLookup) {
+  ThreadPool pool(1);
+  Gather g(pool,paths(opened));
+  Gather blocks(pool,paths(opened),Gather::Lookup::Blocks);
+  for (unsigned frame:{1u,2u,14u,599u}) {
+    SCOPED_TRACE(frame);
+    ASSERT_NO_FATAL_FAILURE(describe(frame));
+    ASSERT_TRUE(g.build(*description));
+    ASSERT_TRUE(blocks.build(*description));
+    ASSERT_TRUE(std::ranges::equal(g.masks(),blocks.masks()));
+    const auto& c=g.cost();
+    const auto& b=blocks.cost();
+    ASSERT_FALSE(c.dense);
+    const size_t n=g.opening().paints.size();
+    EXPECT_LE(c.index_bytes,2*n); // no seven independent dense columns here
+    EXPECT_LE(c.mask_bytes,sizeof(uint32_t)*g.opening().raw.size());
+    EXPECT_EQ(c.nominations,b.nominations);
+    EXPECT_EQ(c.nominated_union,b.nominated_union);
+    EXPECT_EQ(7*c.mask_updates,b.mask_updates);
+    for (unsigned k=1;k<=7;++k) {
+      const auto x=g.view(k), y=blocks.view(k);
+      ASSERT_TRUE(x.blocks.empty());
+      ASSERT_FALSE(y.blocks.empty());
+      for (size_t i=0;i<n;++i)
+        if (x.paint(i)!=y.paint(i)) FAIL()<<"offset mismatch "<<k<<':'<<i;
+    }
+    // One pose bind per nonempty page-step in the scalar control.
+    // A hoisted caller substitutes its own actual binds and lookups.
+    size_t binds=0;
+    for (const auto& page:g.masks()) for (auto m:page) binds+=m!=0;
+    auto fixed=[&](const auto& cost) {
+      return cost.schedule_bytes+cost.nomination_bytes+binds*cost.base_bytes;
+    };
+    ASSERT_LT(c.lookup_bytes,b.lookup_bytes);
+    const auto cross=fixed(c)<fixed(b) ? 0 :
+        (fixed(c)-fixed(b))/(b.lookup_bytes-c.lookup_bytes)+1;
+    std::cout<<"rank_map frame="<<frame<<" binds="<<binds<<" rows="<<c.rows
+             <<" mask_rows="<<c.mask_rows<<" mask_B="<<c.mask_bytes
+             <<" mask_expand_B="<<c.mask_expand_bytes
+             <<" direct_mask_rmw_B="<<8*c.mask_updates<<" blocks_mask_rmw_B="<<8*b.mask_updates
+             <<" blocks_schedule_B="<<b.schedule_bytes<<" direct_schedule_B="<<c.schedule_bytes
+             <<" blocks_nominate_B="<<b.nomination_bytes<<" direct_nominate_B="<<c.nomination_bytes
+             <<" blocks_local_B="<<b.local_bytes<<" direct_local_B="<<c.local_bytes
+             <<" blocks_stage_peak_B="<<b.stage_peak_bytes<<" direct_stage_peak_B="<<c.stage_peak_bytes
+             <<" blocks_fixed_B="<<fixed(b)<<" direct_fixed_B="<<fixed(c)
+             <<" blocks_per_lookup="<<b.lookup_bytes<<" direct_per_lookup="<<c.lookup_bytes
+             <<" first_win_refs="<<cross<<'\n';
+  }
+}
+
+// Every later pose edits the same rank, and every white guard passes.
+// Only the fifth actually changes a colour, so the lane masks differ.
+TEST(GatherControl, PaintRowsDoNotProveMaskRows) {
+  boundary::Inputs input;
+  ThreadPool pool(1);
+  Gather g(pool,input.paths());
+  scene::DescriptionBuilder b;
+  b.view(*input.frame(0,false,1)->view);
+  for (unsigned k=0;k<8;++k) {
+    auto p=input.draw(3);
+    p.opacity=k==5 ? .75f : .5f;
+    p.entity=k;
+    b.overlay_step({input.draw(2),p}); // keep the all-ranks-dense bypass out of this control
+  }
+  ASSERT_TRUE(g.build(*b.finish()));
+  ASSERT_EQ(g.cost().rows,1u);
+  ASSERT_EQ(g.cost().nominations,64u);
+  for (const auto& page:g.masks())
+    for (unsigned k=1;k<=7;++k) EXPECT_EQ(page[k-1],k==5 ? UINT32_MAX : 0u);
+}
+
+// An exceptional opening can leave the first later pose as its own
+// reference. An empty role has no stored column, not a copy of k2.
+TEST(GatherControl, EmptyThenSixAndTwoDistinct) {
+  boundary::Inputs input;
+  ThreadPool pool(1);
+  Gather g(pool,input.paths());
+  Gather blocks(pool,input.paths(),Gather::Lookup::Blocks);
+  for (unsigned groups:{1u,2u,0u,1u}) {
+    scene::DescriptionBuilder b;
+    b.view(*input.frame(0,false,1)->view);
+    for (unsigned k=0;k<8;++k) {
+      auto left=input.draw(3),right=left;
+      right.transform[4]+=8;
+      left.opacity=right.opacity=.25f;
+      if (k>=2 && groups) {
+        auto& changed=groups==2 && k%2 ? right : left;
+        changed.opacity=.0625f*(k+3);
+      }
+      b.overlay_step({left,right});
+    }
+    auto frame=b.finish();
+    ASSERT_TRUE(g.build(*frame));
+    ASSERT_TRUE(blocks.build(*frame));
+    ASSERT_TRUE(std::ranges::equal(g.masks(),blocks.masks()));
+    EXPECT_EQ(g.cost().mask_bytes,groups*4*g.opening().raw.size());
+    EXPECT_EQ(g.cost().index_bytes,groups*2*g.opening().paints.size());
+    for (unsigned k=1;k<=7;++k) {
+      const auto x=g.view(k), y=blocks.view(k);
+      for (unsigned rank=0;rank<2;++rank) EXPECT_EQ(x.paint(rank),y.paint(rank));
+    }
+  }
+}
+
+// Equal edit counts are not equal supports. Rotate label-only edits
+// across a word boundary, leave a hole, then recolor a different rank.
+TEST(GatherControl, OffsetRowsAreNotCounts) {
+  boundary::Inputs input;
+  ThreadPool pool(1);
+  Gather g(pool,input.paths());
+  scene::DescriptionBuilder b;
+  b.view(*input.frame(0,false,1)->view);
+  for (unsigned k=0;k<8;++k) {
+    std::vector<scene::Draw2> draws(35,input.draw(3));
+    for (unsigned i=0;i<draws.size();++i) draws[i].entity=i+1;
+    if (k && k!=4) {
+      draws[30+k%3].entity=0;
+      if (k==7) draws[34].color={0,1,0,1};
+    }
+    b.overlay_step(std::move(draws));
+  }
+  const auto frame=b.finish();
+  ASSERT_TRUE(g.build(*frame));
+  EXPECT_EQ(g.cost().rows,4u);
+  retained::Producer oracle(pool,input.paths());
+  for (unsigned k:{7u,2u,4u,1u,5u,3u,6u}) {
+    const auto v=g.view(k);
+    const auto expected=oracle.build(*frame,k);
+    for (unsigned i=0;i<35;++i)
+      ASSERT_EQ(v.paint(i),expected.paints[i])<<k<<':'<<i;
+    for (const auto& page:g.masks()) EXPECT_EQ(page[k-1],k==7 ? UINT32_MAX : 0u);
+  }
+}
+
 TEST_F(MathPackage, GatherCompactPaints) {
   ThreadPool pool(1);
   Gather g(pool,paths(opened));

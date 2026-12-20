@@ -899,7 +899,7 @@ TEST_F(MathPackage, StreamOnly) {
   const auto s = settings(width, height);
   Counts total;
   size_t fallback_records=0, fallback_capacity=0;
-  size_t mixed=0, prefix_sites=0, prefix_output_peak=0, prefix_capacity=0;
+  size_t stage_peak=0, mixed=0, prefix_sites=0, prefix_output_peak=0, prefix_capacity=0;
   size_t handoff=0, grouped=0, staged=0, replay_peak=0, setup_peak=0, calls=0;
   U partial=0;
   std::optional<ir::Hash> submitted;
@@ -953,6 +953,7 @@ TEST_F(MathPackage, StreamOnly) {
       ++grouped;
       calls+=r.calls;
       staged+=w.staged_bytes;
+      stage_peak=std::max(stage_peak,w.stage_peak_bytes);
       setup_peak=std::max(setup_peak,w.setup_bytes);
       replay_peak=std::max(replay_peak,w.temporary_bytes+r.scratch_bytes);
     } else {
@@ -1023,7 +1024,7 @@ TEST_F(MathPackage, StreamOnly) {
   EXPECT_EQ(mixed,window ? 10u : edited ? 4u : 1u);
   std::cout << "fallback_raw_B=" << fallback_records << " fallback_raw_peak_B=" << fallback_capacity << '\n';
   std::cout << "grouped=" << grouped << " page_steps=" << calls << " staged_B=" << staged
-            << " setup_peak_B=" << setup_peak << " replay_peak_B=" << replay_peak << '\n';
+            << " stage_peak_B=" << stage_peak << " setup_peak_B=" << setup_peak << " replay_peak_B=" << replay_peak << '\n';
   EXPECT_EQ(total.patches,0u) << "still materializing packed override patches";
   EXPECT_EQ(total.patch_capacity,0u);
   // A lone different opening cannot force seven ordinary pose grids.
