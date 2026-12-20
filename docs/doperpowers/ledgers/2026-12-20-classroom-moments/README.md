@@ -1,6 +1,6 @@
 # Spending up to 32 shades on visible face moments
 
-The [previous stencil comparison](../2026-12-20-classroom-space/RESULT.md)
+The [previous stencil comparison](../2026-12-20-classroom-space/README.md)
 improved static edges but hurt most moving wall tests. This candidate
 measures moving **coverage before shading**, rather than choosing more
 positions. The trade is additional geometry work, storage and a different
