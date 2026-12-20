@@ -351,6 +351,14 @@ static void submit(N1Writer *w, const uint8_t *now, const uint8_t *prev,
     ++w->count;
 }
 
+static void release_writer(N1Writer *w) {
+    avformat_free_context(w->m);
+    av_packet_free(&w->p);
+    av_frame_free(&w->f);
+    avcodec_free_context(&w->c);
+    free(w);
+}
+
 static void end(N1Writer *w) {
     NEED(w && w->count==N);
     AVFormatContext *m=w->m;
@@ -369,11 +377,7 @@ static void end(N1Writer *w) {
            " process_peak_KiB=%ld\n",sizeof(*in),w->frame_peak,w->packet_peak,
            m->pb->bytes_written,peak_kib());
     OK(avio_closep(&m->pb));
-    avformat_free_context(m);
-    av_packet_free(&w->p);
-    av_frame_free(&w->f);
-    avcodec_free_context(&w->c);
-    free(w);
+    release_writer(w);
 }
 
 #ifdef N1_BORROW
@@ -395,6 +399,11 @@ void n1_push(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
 }
 
 void n1_close(N1Writer *w) { end(w); }
+
+void n1_abandon(N1Writer *w) {
+    avio_closep(&w->m->pb);
+    release_writer(w);
+}
 #else
 static void encode(const char *pages, const char *tmp) {
     int fd=open(pages,O_RDONLY);

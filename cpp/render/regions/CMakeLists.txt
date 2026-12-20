@@ -27,8 +27,8 @@ pld_library(pld_motion_reference SOURCES tests/reference.cpp PUBLIC_DEPS pld_mot
 pld_test(pld_motion_reference_test SOURCES tests/reference_test.cpp DEPS pld_motion_reference)
 
 # Private Linux comparison. Use the same installation as the CLI control.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "$ENV{PALLADION_INSTALL}/bin/ffmpeg")
-  file(REAL_PATH "$ENV{PALLADION_INSTALL}/bin/ffmpeg" cli)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PALLADION_INSTALL_BIN AND EXISTS "${PALLADION_INSTALL_BIN}/ffmpeg")
+  file(REAL_PATH "${PALLADION_INSTALL_BIN}/ffmpeg" cli)
   get_filename_component(bin "${cli}" DIRECTORY)
   get_filename_component(prefix "${bin}" DIRECTORY)
   set(delivery "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery")

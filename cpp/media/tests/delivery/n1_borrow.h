@@ -32,6 +32,9 @@ void n1_push(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
 // Require all 15 in order, drain, close and destroy w.
 void n1_close(N1Writer *w);
 
+// On a failed assertion, discard without completing the unchecked file.
+void n1_abandon(N1Writer *w);
+
 #ifdef __cplusplus
 }
 #endif

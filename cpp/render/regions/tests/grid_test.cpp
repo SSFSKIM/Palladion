@@ -10,6 +10,7 @@
 #include <fstream>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 
 #include "cubic_lift.h"
@@ -497,7 +498,8 @@ TEST_F(MathPackage, FirstFifteenPages) {
 #ifdef PLD_LINKED_TRIAL
   ASSERT_TRUE(!borrow || output.deliver);
   const auto path = std::filesystem::temp_directory_path() / "w_math" / "unchecked.mkv";
-  auto* writer = borrow ? n1_open(path.c_str()) : nullptr;
+  std::unique_ptr<N1Writer, decltype(&n1_abandon)> writer(
+      borrow ? n1_open(path.c_str()) : nullptr, n1_abandon);
 #else
   ASSERT_FALSE(borrow) << "missing Linux FFV1 trial";
 #endif
@@ -531,13 +533,13 @@ TEST_F(MathPackage, FirstFifteenPages) {
     }
     ASSERT_NO_FATAL_FAILURE(pair.compare(plan, 0xff000000u));
 #ifdef PLD_LINKED_TRIAL
-    if (writer) n1_push(writer, frame, pair.mask.data(), pair.mask.size(),
+    if (writer) n1_push(writer.get(), frame, pair.mask.data(), pair.mask.size(),
                         pair.pages.data(), pair.pages.size() * sizeof(U));
 #endif
     ASSERT_NO_FATAL_FAILURE(output.append(frame, pair));
   }
 #ifdef PLD_LINKED_TRIAL
-  if (writer) n1_close(writer);
+  if (writer) n1_close(writer.release());
 #endif
   ASSERT_NO_FATAL_FAILURE(output.finish("w_math 0:15 s8"));
   EXPECT_LT(output.sent, 15u * width * height * sizeof(U));
