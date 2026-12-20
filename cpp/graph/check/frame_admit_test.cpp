@@ -6,6 +6,7 @@
 #include <string>
 
 #include "frame_admit.h"
+#include "palladion/graph/instance.h"
 #include "palladion/gpu/trace.h"
 
 namespace palladion::graph::check {
@@ -170,10 +171,10 @@ TEST(RoomWait, AFreshFramesLoansEndIsRedoneWithoutLoans) {
   const std::shared_ptr<gpu::Frame> keep = frame;  // the ended frame's object stays, so no new one takes its address
   const gpu::Frame* const first = frame.get();
   int prepared = 0;
-  const Readmit again{&d.frameBudget(), of(1 * MiB, 0, 0, 0), [&](gpu::Frame& f, std::string* e) {
+  const gpu::Frame* seen = nullptr;
+  const Readmit again{&d.frameBudget(), of(1 * MiB, 0, 0, 0), nullptr, [&](gpu::Frame& f) {
                         ++prepared;
-                        if (&f == first) *e = "prepared the ended frame";
-                        return &f != first;
+                        seen = &f;
                       }};
   const gpu::PassGraph g = loanGraph();
   Recorded r = recordWaiting(d, frame, g, {}, {}, "the lent frame", &again);
@@ -181,6 +182,7 @@ TEST(RoomWait, AFreshFramesLoansEndIsRedoneWithoutLoans) {
   EXPECT_EQ(r.rec->state(), gpu::RecordingState::Recording);
   EXPECT_EQ(r.redos, 1u);
   EXPECT_EQ(prepared, 1);
+  EXPECT_NE(seen, first) << "the ended frame was prepared";
   EXPECT_NE(frame.get(), first) << "the frame recorded on is not the readmitted one";
   EXPECT_LE(frame->held(), frame->reserved()) << "the readmitted frame holds a loan";
   let_go(r, frame);
@@ -268,6 +270,94 @@ TEST(RoomWait, AWaitStarvedByTheArmsOtherFramesSaysTheHarnessNeedsMoreBudget) {
     EXPECT_NE(a.error.find(part), std::string::npos) << part << " | " << a.error;
   EXPECT_EQ(held.frame->reserved(), 16 * MiB) << "the held frame was let go";
   held.frame->release();
+}
+
+// An instance of one unit with one Stream slot of `bytes` under `key`, and no CPU work: graph::prepare places the
+// region (Frame::stream) and nothing else.
+Instance streamInstance(std::uint32_t key, std::uint64_t bytes) {
+  Instance inst;
+  Unit u;
+  gpu::SlotDecl stream;
+  stream.memory = gpu::Memory::Stream, stream.bytes = bytes, stream.key = key;
+  u.graph.slots = {stream};
+  u.slots = {SlotSite{}};
+  u.labels.slots = {"the stream slot"};
+  inst.works.resize(1);
+  inst.units.push_back(std::move(u));
+  return inst;
+}
+
+// A unit's stream region answered Wait in its preparation (the frame's lent chunk, with no block in it, given back: N2's
+// model, core_test.cpp, Room.AFramesOwnLoanWithNoBlockInItIsGivenBackAndTheRequestDecidedAnew) waits for its room and is
+// prepared on the same frame.
+TEST(RoomWait, AStreamRegionsWaitInPrepareWaitsAndPasses) {
+  auto td = device(2 * MiB);
+  gpu::Device& d = td->device();
+  std::shared_ptr<gpu::Frame> frame = lentFrame(d, false);
+  ASSERT_TRUE(frame);
+  ASSERT_EQ(frame->held(), 2 * MiB) << "the frame was not lent the idle chunk";
+  const gpu::Frame* const first = frame.get();
+  const Instance inst = streamInstance(7, 512 * 1024);
+  InstanceContext ctx;
+  const PrepareUnit unit{&inst, 0, &ctx};
+  const Readmit again{&d.frameBudget(), of(1 * MiB, 0, 0, 0), &unit, {}};
+  const Prepared p = prepareWaiting(d, frame, unit, "the unit", &again);
+  EXPECT_TRUE(p.prepared) << p.error;
+  EXPECT_GE(p.waits, 1u) << "the region did not wait";
+  EXPECT_EQ(p.redos, 0u);
+  EXPECT_EQ(frame.get(), first);
+  frame->release();
+  const RoomWaits w = takeRoomWaits(d);
+  EXPECT_EQ(w.loan_redos, 0u);
+  EXPECT_GE(w.waits, 1u);
+}
+
+// A unit's stream region answered OwnEvent(LoansEnd) in prepare: the frame's lent chunk holds a block (a kept scratch
+// slot of a completed recording, standing in for any block there) and the region needs new memory at the pool's bound.
+// The frame ends, is readmitted without loans as a new arrival and prepared again, once.
+TEST(RoomWait, AStreamRegionsLoansEndInPrepareIsRedoneWithoutLoans) {
+  auto td = device(2 * MiB);
+  gpu::Device& d = td->device();
+  std::shared_ptr<gpu::Frame> frame = lentFrame(d, false);
+  ASSERT_TRUE(frame);
+  ASSERT_EQ(frame->held(), 2 * MiB) << "the frame was not lent the idle chunk";
+  const std::shared_ptr<gpu::Frame> keep = frame;  // the ended frame's object stays, so no new one takes its address
+  const gpu::Frame* const first = frame.get();
+  {
+    gpu::PassGraph g;
+    gpu::SlotDecl scratch;
+    scratch.memory = gpu::Memory::Scratch, scratch.bytes = 256 * 1024, scratch.key = 1, scratch.kept = true;
+    g.slots = {scratch};
+    g.uses = {{0, gpu::Access::Write, gpu::kStageCompute}};
+    gpu::PassDecl pass;
+    pass.kind = gpu::PassKind::Compute, pass.firstUse = 0, pass.useCount = 1;
+    g.passes = {pass};
+    g.lists = {{0, 1}};
+    g.segments = {{0, 1}};
+    Recorded r = recordWaiting(d, frame, g, {}, {}, "the kept slot", nullptr);
+    ASSERT_TRUE(r.rec) << r.error;
+    gpu::List* l = r.rec->list(0);
+    ASSERT_TRUE(l);
+    gpu::PassEncoder* e = l->compute(0);
+    ASSERT_TRUE(e) << r.rec->refusal();
+    e->end();
+    ASSERT_TRUE(l->end()) << r.rec->refusal();
+    const gpu::SegmentRef ref{r.rec, 0};
+    ASSERT_NE(d.submit({&ref, 1}), 0u) << r.rec->refusal();
+    td->completeAll();
+  }
+  ASSERT_EQ(frame->held(), 2 * MiB);
+  const Instance inst = streamInstance(7, 512 * 1024);
+  InstanceContext ctx;
+  const PrepareUnit unit{&inst, 0, &ctx};
+  const Readmit again{&d.frameBudget(), of(1 * MiB, 0, 0, 0), &unit, {}};
+  const Prepared p = prepareWaiting(d, frame, unit, "the unit", &again);
+  EXPECT_TRUE(p.prepared) << p.error;
+  EXPECT_EQ(p.redos, 1u);
+  EXPECT_NE(frame.get(), first) << "the frame prepared is not the readmitted one";
+  EXPECT_LE(frame->held(), frame->reserved()) << "the readmitted frame holds a loan";
+  frame->release();
+  EXPECT_EQ(takeRoomWaits(d).loan_redos, 1u);
 }
 
 }  // namespace
