@@ -2848,24 +2848,20 @@ CallAnswer Composer::cut(DeviceImpl& d, const DeviceImpl::Call& c) {
     const DeviceImpl::CallFacts& x = c.facts;
     const auto& m = x.made_;
     assert(m.budget && m.frame == x.sample_.frame() && "a cut with no make's request for the retry's frame");
-    // Against the new limit: never when its request no longer fits, else a Bound ticket on its root's marks from before
-    // the cut, which the cut moved: called as it registers, so the frame does not wait on it and no stall reads it (a
-    // growth's stall answer never replaces it). It carries its frame's room as any placement's ticket does.
-    Refusal r = m.budget->everFits(m.bytes) ? d.roomWait(needplan::Obstacle::Bound, m.budget, m.bytes, x.cutMarks_)
-                                            : TA::never();
-    if (r.waits()) {
-        d.nameFrame(*m.frame);
-        TA::placement(r, x.sample_);
-    }
+    // A Bound ticket on its root's marks from before the cut, which the cut moved: called as it registers, so the frame
+    // does not wait on it and no stall reads it (a growth's stall answer never replaces it). Never Never here, even when
+    // the new limit cannot hold `m.bytes`: that is the frame's room as the make found it, sampled earlier in the call,
+    // and the frame's own room may have come back since (gpu.h, Refusal: Never only from the state at the moment of the
+    // answer). Its retry decides against the limit then (FrameImpl::allocBlock: Never when its request cannot fit). It
+    // carries its frame's room as any placement's ticket does.
+    Refusal r = d.roomWait(needplan::Obstacle::Bound, m.budget, m.bytes, x.cutMarks_);
+    d.nameFrame(*m.frame);
+    TA::placement(r, x.sample_);
     std::string why;  // a recording's report (a stream region carries none)
-    if (x.rec_) {
+    if (x.rec_)
         why = slotOf(x) + "the frame pool's limit (" + std::to_string(m.budget->root()->limit()) +
               " bytes) was lowered below what it holds before a new " + memKindName(m.kind) + " chunk of " +
               std::to_string(m.chunk) + " bytes was made (budget '" + m.budget->name() + "')";
-        if (r.never())
-            why += "; " + DeviceImpl::tooLarge("its frame's reservation of " + std::to_string(m.bytes) + " bytes",
-                                               m.budget, m.bytes);
-    }
     return CallAnswer(r, RefusalKind::Physical, std::move(why));
 }
 
@@ -6009,13 +6005,13 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
     Admission out;
     // The maker's exit (gpu.h, "Room"), in one hold: the rollback (what it made retired as speculative), needplan::
     // leave, the answer; the decision and the callbacks follow as the hold ends.
-    //  - A limit lowered before a make (`device` false): answered against the new limit: never when the request no
-    //    longer fits it; otherwise a ticket on the marks at the commit, which the cut moved, so it is called at once
-    //    and its retry decides afresh (a ticket on the marks after the cut and the rollback would wait for a change
-    //    that may never come).
-    //  - The device refused a make: never only for a gated call that met no non-speculative return and no credit since
-    //    its commit, with nothing but its own rollback able to come back (needplan::deviceNever); else a Device ticket
-    //    on its commit's samples (a call that reserved in Normal also waits for its cohort's recovery).
+    //  - A limit lowered before a make (`device` false): answered against the new limit: never when the request (its
+    //    bytes as asked, which nothing in the call changes) no longer fits it; otherwise a ticket on the marks at the
+    //    commit, which the cut moved, so it is called at once and its retry decides afresh (a ticket on the marks after
+    //    the cut and the rollback would wait for a change that may never come).
+    //  - The device refused a make: a Device ticket on its commit's samples, never Never (deviceAnswer: Never is the
+    //    standing refusal's, on a retry that made no entry); a call that reserved in Normal also waits for its
+    //    cohort's recovery.
     auto undo = [&](bool device) {
         uint64_t spec = 0;
         size_t entries = 0;

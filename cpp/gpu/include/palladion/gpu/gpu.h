@@ -484,7 +484,8 @@ private:
 //    scope, and whenRoom then answers false.
 // Every Never's text (the entry's text accessor) says why the answer is final: the device's final refusal
 // ("refused by the device, and nothing the device holds can come back") is told apart from a request larger than a
-// budget can ever hold ("is larger than budget '<name>' can ever hold (its limit is <n> bytes)").
+// budget can ever hold ("is larger than budget '<name>' can ever hold (its limit is <n> bytes)"). Never is answered only
+// from a check against the state at the moment of the answer, never from a sample taken earlier in the call.
 class Refusal {
 public:
     enum class State : uint8_t {
@@ -785,9 +786,10 @@ struct SurfaceAnswer {
 // are left, outside the lock, no room returned between them. Only the device refusing a make, or a limit lowered
 // below the pool before a make begins, undoes it: what it took goes back idle, what it made goes to its free once
 // (speculative: made and never published, its release returns nothing to a device wait), its charge and surfaces go
-// back, and the change is marked for others. Undone by a lowered limit, it answers against the new limit: never when
-// its request no longer fits, else a ticket on its root's marks from before the cut, which is called at once (a
-// placement's undo the same). Nothing is protected, assigned or earmarked, and no waiter holds or frees anything. Chunks go to
+// back, and the change is marked for others. Undone by a lowered limit, an admission answers against the new limit:
+// never when its request (its bytes as asked) no longer fits, else a ticket on its root's marks from before the cut,
+// which is called at once. A placement's undo always answers that ticket: its request is its frame's room as its make
+// found it, which may have come back since, so its retry decides against the new limit. Nothing is protected, assigned or earmarked, and no waiter holds or frees anything. Chunks go to
 // their free for four reasons only: a batch's shortfall; a lowered limit's excess (Budget::setLimit); the device's
 // refusals (pressure on every pool, spent by the next step, which frees every pool's idle chunks and the idle
 // staging and kept ranges); and the idle point's trim past the floor.
