@@ -5,6 +5,8 @@
 
 ## Purpose
 
+[Writing and revising a native shot](../../authoring.md) shows the two timeline forms on one moving example.
+
 An agent writes a new narrated sequence, then changes the explanation without rebuilding its choreography by hand. Keep the mathematics, visual language and familiar names. Judge the delivered motion and the cost of revising it, not whether a prior Python program could be translated. A relation such as “the dot stays on the part being drawn” should be expressed once.
 
 Terms. **Handle:** a Python reference to an authored object, not necessarily a single drawing. **Base value:** what a property holds before the timeline acts on it; Python knows it. **Live value:** what the engine evaluates at a frame, tracks applied; Python holds it only as an expression. **Structure:** what the typesetting library reports about a typeset string without its outlines (items with boxes and provenance, the syntax tree). **Golden:** reference values with their source and inputs recorded.
