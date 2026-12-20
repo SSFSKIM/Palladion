@@ -203,3 +203,20 @@ def test_a_hidden_owner_still_cannot_be_its_own_replacement_member():
     s.timeline = P.Sequential(P.FadeOut(g), P.ReplacementTransform(a, g))
     with pytest.raises(OwnerRefused, match="itself"):
         s.to_wire()
+
+
+def test_the_end_of_a_parallel_and_next_start_are_one_presence_cut(pld_ir, tmp_path):
+    a = P.Triangle(key="a")
+    target = P.Circle(key="target")
+    s = P.Scene(fps=10)
+    s.add(a)
+    # A matching target contains a, so it arrives at the end of
+    # the first play and departs again at the start of the second.
+    s.timeline = P.Sequential(
+        P.Parallel(P.TransformMatchingShapes(a, P.VGroup(a)), P.Wait(1)),
+        P.Parallel(P.ReplacementTransform(a, target, key="next"), P.Wait(1)),
+        P.Wait(.2))
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for f in range(10, 22):
+        assert not ev.visible("a", f)
+        assert ev.visible("target", f) == (f >= 20)

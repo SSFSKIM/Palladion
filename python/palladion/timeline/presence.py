@@ -1301,9 +1301,15 @@ class PresenceMixin:
         def v(x):
             return value[x] if len(on) > 1 else value[x][0]
 
+        # A parallel child's end and the start following its parent
+        # need not share a structural key. Like paint ranks, visibility
+        # has only one value per solved frame, even across that join.
+        frames = {} if self._manim_clock() else self._rank_frames(evs)
         buckets: dict[tuple, list] = {}
         for ev in sorted(evs, key=lambda e: e.order):
-            buckets.setdefault(self.canonical(ev), []).append(ev)
+            instant = self.canonical(ev)
+            key = ("frame", frames[instant]) if instant in frames else instant
+            buckets.setdefault(key, []).append(ev)
         # at a tie (one item's edge removes and introduces the node: a replacement whose target
         # shares it) the removal comes first, so the introduction holds
         merged = {key: max(at, key=lambda e, at=at: (*self._presence_rank(e, at), e.value))
