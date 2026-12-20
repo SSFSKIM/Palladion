@@ -1,5 +1,17 @@
 # When the patch covers the whole preview
 
+**Use the canonical full wire for a complete replacement; keep BPR1
+for partial edits.** Both replacement files matched the independent
+fresh hashes and inverted to the original patches byte for byte.
+The benefit after zstd level 3 was modest: 149,859 → 144,355 and
+120,305 → 115,719 bytes. The stronger reason to keep this option is
+that the existing cold reader can consume the current page directly.
+Both complete wires are donor-free. This is not a timing result or a
+gain in source discovery.
+Source `a65fd71c9`; compare `sheet.counts` lines 247–248 with
+`window.counts` lines 91–92 at
+`199d5fc2a:docs/doperpowers/ledgers/2026-12-20-classroom-joint/`.
+
 [Substitute](beam_substitute.cpp) tests transport on **already verified**
 BPR1 files for the 180 × 90 preview at (896,344), first frame 200.
 The sealing runner binds the grid, settings and revision. A BPR1 file
@@ -30,8 +42,8 @@ a separate size and round-trip comparison, not required for playback.
 The window receipt at
 `fba7efefe:docs/doperpowers/ledgers/2026-12-20-classroom-joint/window.counts`
 reports both exposures present everywhere on both links. Subtracting
-the canonical *fresh* size from the patch predicts the following net
-byte reductions if full substitution reconstructs the fresh bytes:
+the full replacement size from the patch gives these uncompressed
+byte reductions:
 
 | Lane | 35 → 105 | 105 → 70 |
 |---|---:|---:|
