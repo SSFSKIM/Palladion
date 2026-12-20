@@ -72,14 +72,14 @@ struct Cost : Work {
   }
   size_t payload=0, equal=0, detaches=0, adds=0;
   size_t adjacent=0, returned=0, saves=0, reads=0, map_bytes=0;
-  size_t indexed=0, directories=0, flags=0, incidences=0, fallback=0;
+  size_t indexed=0, directories=0, flags=0, incidences=0, clears=0, fallback=0;
   size_t input_bytes() const {
     // Work charges one header per stream. An indexed stream borrows
     // the cached header; a long unresolved cell rereads its own.
     return source_bytes()+map_bytes+sizeof(Stream)*streams+sizeof(Word)*flags
            +16*directories-16*indexed;
   }
-  size_t index_bytes() const { return 8*(16*directories+2*incidences+indexed); }
+  size_t index_bytes() const { return 8*(clears+2*incidences+indexed); }
   void report(int frame,const char* name,size_t labels) const {
     std::cout<<"flight frame="<<frame<<" arm="<<name<<" sites="<<sites
              <<" applications="<<applications<<" folds="<<folds<<" adds="<<adds
@@ -94,7 +94,8 @@ struct Cost : Work {
              <<" simple_sites="<<simple_sites<<" fixed_sites="<<fixed_sites
              <<" pack_slots="<<pack_slots<<" mask_tests="<<mask_tests<<" promotions="<<promotions
              <<" index_headers="<<directories<<" flags_B="<<sizeof(Word)*flags
-             <<" incidence_B="<<index_bytes()<<" long_fallback="<<fallback
+             <<" incidence_B="<<index_bytes()<<" index_clear_B="<<8*clears
+             <<" long_fallback="<<fallback
              <<" scratch_B="<<scratch_bytes<<" packet_max_B="<<sizeof(Packet)
              <<" receiver_B="<<pixels*sizeof(Received)<<" labels_B="<<labels
              <<" payload_B="<<payload+labels<<" post_equal_B="
@@ -109,7 +110,7 @@ struct Cost : Work {
 struct Directory {
   Word tile=UINT32_MAX, base, data, complex, varied, missing;
   uint64_t commands[16];
-  void build(const StripBuffer& b,Word t,Cost& w) {
+  void build(const StripBuffer& b,Word t,Cost& w,Word live=65535) {
     if (tile==t) return;
     tile=t;
     ++w.directories;
@@ -119,8 +120,11 @@ struct Directory {
     const Word end=h[0]+h[1];
     base=end-std::min(64u,h[1]);
     varied=0;
-    Word live=65535;
-    std::fill_n(commands,16,0);
+    // Cells served by the preceding step neither need incidences
+    // nor keep this scan alive behind the last wanted opaque fill.
+    if (live==65535) std::fill_n(commands,16,0);
+    else for (Word mask=live;mask;mask&=mask-1) commands[std::countr_zero(mask)]=0;
+    w.clears+=std::popcount(live);
     for (Word ci=end;ci>base && live;) {
       const Word word=b.commands.at(2*--ci);
       ++w.proof_words;
@@ -257,7 +261,8 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
       if constexpr (Indexed) {
         static_assert(Spatial);
         auto& d=directories[k];
-        d.build(*stream.source,x/16,w);
+        if constexpr (Wide) d.build(*stream.source,x/16,w,needed[k]);
+        else d.build(*stream.source,x/16,w);
         if (!(d.missing&bit)) {
           indexed=true;
           ++w.indexed;
@@ -491,7 +496,7 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   Cost wide;
   next=0;
   const auto pair=roll(f,pool,[&](const Band& band) {
-    check(band.y==next && next<rows,"unexpected wide band");
+    check(band.y==next && next<rows && band.first.empty(),"unexpected wide band");
     for (const auto& m:band.needed) check(m.size()==cols/16,"missing wide proof");
     consume<Replay::Wide,true>(band,f,truth,bg,wide);
     for (Word x=0;x<cols/16;++x) for (Word k=0;k<steps;++k) {
@@ -505,8 +510,9 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   ASSERT_EQ(next,rows);
   wide.report(position,"wide",labels);
   totals("wide",pair,wide);
-  EXPECT_EQ(pair.head_reads+pair.head_writes,0u);
-  EXPECT_EQ(pair.role_reads,0u);
+  EXPECT_EQ(pair.head_clears+pair.head_reads+pair.head_writes,0u);
+  EXPECT_EQ(pair.role_reads+pair.role_bytes,0u);
+  EXPECT_EQ(pair.mask_bytes,wide.map_bytes);
   EXPECT_LE(pair.command_reads,pair.command_words);
   EXPECT_EQ(wide.streams,pair.representatives);
   EXPECT_EQ(wide.adjacent,late.adjacent);
@@ -516,6 +522,7 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   EXPECT_EQ(wide.overflows,late.overflows);
   EXPECT_EQ(wide.pack_slots,late.pack_slots);
   EXPECT_EQ(wide.map_bytes,expected.size()*sizeof(Demand));
+  EXPECT_EQ(wide.clears,wide.streams);
   EXPECT_LT(wide.incidences,late.incidences);
 }
 } // namespace palladion::pq::motion
