@@ -91,3 +91,29 @@ reads, measure both paths against the same output and reuse schedule.
 A conversion or codec bottleneck common to both can put the same
 floor under both paths even if drawing and loading have different
 costs. The observed job difference is not a per-frame load price.
+
+## Unchanged inventory is not an unchanged movie
+
+Use ordered identity, not a set of keys. In the separate recorded
+Linux cue control (`5d368fba1:perf/c11/cue.json`), each cut has
+331 positions, 104 distinct keys, 104 runs, and no key is new.
+Moving 55 poses by 22 positions changes **75 positions** (71–145)
+and the ordered digests differ. This rejects whole-video reuse.
+It does not prove the key sequence of the Metal runs above.
+
+The standalone [identity check](2026-12-20-movie-identity.counts)
+at `ec4210237` takes that exact JSON as its negative. Its positive
+is synthetic: 96×64 swatches, 331 at 30 Hz with stock FFV1. A
+closed donor copy was independent of the original; mismatched
+profile, ownership, requested side effects, substituted bytes and
+ordering were refused. Using actual key flags, the check copied
+[0,60) and [156,331), re-encoded [60,156), and compared the joined
+sequence to a fresh whole encode. All 96 fresh and 235 copied
+positions passed independent stretch and joined decoding and packet
+comparison. A stale but decodable middle was rejected.
+
+A **hypothetical** shared 60-frame closed grid leaves 211 reusable
+positions, not 235. Neither count transfers to hardware HEVC.
+A maximum keyframe interval is not an aligned closed random access
+schedule, and independent rate control can change quality at a join.
+No production movie identity, approval or reuse has been installed.

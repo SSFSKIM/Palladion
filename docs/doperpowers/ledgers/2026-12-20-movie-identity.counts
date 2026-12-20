@@ -1,0 +1,4 @@
+# ec421023729987228d71f521134a7d00d28a771f with 5d368fba1:perf/c11/cue.json
+RECORDED Linux CPU cue: reject whole movie, 75 changed, no new key. Conditional fixed closed 60: 211 reusable, 120 fresh. No device or packet evidence.
+SYNTHETIC whole FFV1: detached copy, order, multiplicity, ownership, obligations, profile, timing and substitution checks PASS
+SYNTHETIC FFV1 closed stretches (lo,hi,from_old) [(0, 60, True), (60, 156, False), (156, 331, True)] fresh positions 96 independent piece and joined decode, packet match vs fresh full control PASS
