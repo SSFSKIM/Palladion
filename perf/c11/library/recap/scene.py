@@ -28,16 +28,10 @@ plain reading expects. The port itself needs no rewrite beyond these.
    positions, not the movie's 1439; Manim's frozen waits floor their frames and its plays
    round up. `Scene(frame_clock="manim")` gives Manim's count per play, and all 18 play
    starts agree with the movie (test_recap.py).
-5. Plain-read surprise, no refusal: `Text` has one bundled face (Palladion Text, Latin
-   Modern Roman). The producer named no font, so the movie shows Pango's default serif
-   from the image's fonts-noto-core; naming a face that is not bundled is refused
-   (TYPESET_INVALID, "no bundled font family"). At equal `font_size` the bundled face
-   inks about 8% narrower and 9% shorter, which also packs the rows tighter, and it is
-   lighter: at matched size its text carries about 0.68 of the movie's ink. `INK_SCALE`
-   fits size only (every line within 9% of the movie's ink box, mean 0.99), so weight,
-   glyph shapes and spacing still differ, and the widest gloss, which centres the card,
-   leaves it 13-17 px left. `MathTex` needs no compensation: its ink matches the movie's
-   within 1 px, the radical 7 px narrower.
+5. The producer left the face unspecified. The movie's Pango default and the SDK's
+   `Text` default are now both Noto Serif. Keep the authored point sizes: enlarging
+   them for the earlier Latin Modern face also changes the spacing of the five rows.
+   Check the text boxes and ring centres against frame 993, not just the face name.
 
 Not ported: `guard_fades` and `assert_scene_clear` (scene_checks.py), the producer's layout
 checks, which draw nothing.
@@ -52,8 +46,6 @@ FPS = 30
 # style.py's colour roles: x gold, y blue, the constant violet, a solution green.
 X_C, Y_C, CONST_C, SOL_C, DIM_C, INK = "#FFC24B", "#4FC3F7", "#C792EA", "#7BE495", "#8A94A0", "#E8EDF3"
 EQ_MD = 38
-# One factor on every Text, fitted to the movie's ink boxes at frame 993 (note 5).
-INK_SCALE = 1.09
 # style.cues("S16_Recap"): words per narration sentence (storyboard.md), the measured
 # audio (audio/durations.json), the 0.3 s head pad, and the beat's target length.
 WORDS = (7, 25, 18, 9, 13, 23, 3, 35)
@@ -117,7 +109,7 @@ def timing():
 
 def build():
     scene = Scene(fps=FPS, frame_clock="manim")
-    title = Text("separation of variables, in five moves", font_size=34 * INK_SCALE, color=INK, key="title")
+    title = Text("separation of variables, in five moves", font_size=34, color=INK, key="title")
     title.move_to([0, 3.25, 0])
 
     spec = [
@@ -136,8 +128,8 @@ def build():
     for i, (name, blurb, mini) in enumerate(spec):
         badge = MathTex(str(i + 1), font_size=30, color=INK, key=f"badge{i}")
         ring = Circle(radius=0.26, color=DIM_C, stroke_width=2, key=f"ring{i}").move_to(badge)
-        head = Text(name, font_size=26 * INK_SCALE, color=INK, key=f"name{i}")
-        sub = Text(blurb, font_size=20 * INK_SCALE, color=DIM_C, key=f"gloss{i}")
+        head = Text(name, font_size=26, color=INK, key=f"name{i}")
+        sub = Text(blurb, font_size=20, color=DIM_C, key=f"gloss{i}")
         words = VGroup(head, sub).arrange(DOWN, buff=0.1, aligned_edge=LEFT)
         rows.add(VGroup(VGroup(ring, badge), words, mini))
     for row in rows:
@@ -163,7 +155,7 @@ def build():
     spec[4][2].set_color(SOL_C)
 
     ahead = VGroup(
-        Text("next: the equation nature keeps writing", font_size=26 * INK_SCALE, color=DIM_C, key="next"),
+        Text("next: the equation nature keeps writing", font_size=26, color=DIM_C, key="next"),
         MathTex(r"\frac{dy}{dt} = k\,y", font_size=EQ_MD, key="growth"),
     ).arrange(DOWN, buff=0.22).move_to([0, -3.06, 0])
     # paint_dydx(ahead[1][0], num=Y_C, den=INK): the glyphs d y | bar | d t

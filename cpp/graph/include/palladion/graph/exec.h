@@ -229,12 +229,14 @@ struct UseTemplate {
   bool operator==(const UseTemplate&) const = default;
 };
 
-/// A pass's estimate of one dispatch's GPU time (the plan's Cost row), in picoseconds: a fixed term, a term per unit of
+/// A pass's estimate of one dispatch's GPU time (the plan's Cost row), in femtoseconds: a fixed term, a term per unit of
 /// the dispatch's extent along the axis it is cut on (a row for a regional pass, a unit of its CutAxis otherwise; unused
 /// on a pass with no axis), and a term per unit of each work count it names. The counts are Sizes::counts, read when the
 /// work is sized, and the lowering's own `texels` (the work's raster, worst row its width). The coefficients are per
 /// device class (the fragment is handed its class) and are filled from a sweep of the implementation over extents and
 /// counts; like `dispatch_ns` they change the plan and no byte, and reach no product or frame key (D1).
+/// A price is femtoseconds per counted unit. The author specifies the unit, including for a pre-weighted count:
+/// e.g. a count already in picoseconds costs 1000 fs per ps; its Sizes must still return picoseconds.
 ///
 /// A chunk of e units of an axis of extent E is estimated in total at dispatches * fixed + unit * e + sum over counts of
 /// coefficient * min(total, e * per unit), times dispatches for a Count::per_dispatch count, the per-unit figure being
@@ -248,15 +250,33 @@ struct UseTemplate {
 /// rectangles across a boundary), at least 1. The cut holds the worst single one within dispatch_ns: one fixed term with
 /// the chunk's unit and count terms (a Count::per_dispatch count once), the time a GPU that preempts between dispatches
 /// runs without a break, and a DispatchBound refusal names that figure. Totals charge the fixed term and each
-/// per-dispatch count once a dispatch: the site's estimate (PassSite::estimate_ps), and every rule that sums it (a
+/// per-dispatch count once a dispatch. Round up once per estimate, after the sum, to whole picoseconds for the
+/// dispatch bound, the site's estimate (PassSite::estimate_ps), and every rule that sums it (a
 /// list's boundaries, a submission's size). The layer puts no barrier between them; that their writes are disjoint (or ordered by the
 /// kernels themselves) is the implementation's claim. A timestamp pair (InstanceContext::time_each_dispatch, case f)
 /// brackets the graph pass, which is the chunk, so what it measures is compared with its total. The plan's print
 /// shows the declaration only where it is not 1; InstanceContext::count_dispatches checks it when testing.
 struct Cost {
-  std::uint64_t fixed_ps = 0;
-  std::uint64_t unit_ps = 0;
-  std::vector<std::pair<std::string, std::uint64_t>> counts;  // (work count, picoseconds per unit of it)
+  /// An explicit price on every term: a bare integer from a picosecond row must not silently become 1000x cheaper.
+  struct Fs {
+    constexpr Fs() = default;
+    static constexpr Fs fs(std::uint64_t v) { return Fs(v); }
+    constexpr std::uint64_t value() const { return value_; }
+    bool operator==(const Fs&) const = default;
+
+   private:
+    // Even .fixed{5} calls an explicit constructor; only the named factory may use it.
+    constexpr explicit Fs(std::uint64_t v) : value_(v) {}
+    std::uint64_t value_ = 0;
+  };
+  /// A named count and its price per counted unit, including in the provisional figure.
+  struct CountPrice {
+    std::string name;
+    Fs price;
+    bool operator==(const CountPrice&) const = default;
+  };
+  Fs fixed, unit;
+  std::vector<CountPrice> counts;
   /// The most dispatches one chunk's record call makes (the over-count check holds a recording to it). dispatch_ns
   /// holds the worst single one (the fixed term once, with the chunk's unit and count terms); totals, the site's
   /// estimate and every rule built on it, charge the fixed term, and each Count::per_dispatch count, this many times.
@@ -305,8 +325,8 @@ struct Cost {
   /// the Cost's counts, each once. A bound the row states for its own class: plain data, tied to no other form's
   /// figures (another class's Provisional form may differ).
   struct Terms {
-    std::uint64_t fixed_ps = 0, unit_ps = 0;
-    std::vector<std::pair<std::string, std::uint64_t>> counts;
+    Fs fixed, unit;
+    std::vector<CountPrice> counts;
     bool operator==(const Terms&) const = default;
   };
   std::optional<Terms> provisional;
@@ -326,7 +346,11 @@ inline constexpr std::string_view kTexels = "texels";
 /// estimates each stay within `dispatch_ns`, every chunk but the last a multiple of `finest` units, and each chunk is
 /// one record call of at most Cost::dispatches dispatches, the worst of them held to the bound, handed its range (RecordContext::chunk). A later chunk's Write of a slot is recorded as a ReadWrite, so
 /// what an earlier chunk wrote is kept. Chunks never change a byte: a pass that writes partials per chunk declares its
-/// combine, a later template of the fragment that reads them (handed the chunk count). An axis whose combine would
+/// combine, a later template of the fragment that reads them (handed the chunk count). An extent of 0 is no chunk: the
+/// pass is not emitted and charged nothing. It may have none only where every slot it writes is covered by a
+/// complementary set (Fragment::complements) with a member emitted this frame (it has chunks and its repeat axis at
+/// least one repetition); any other pass at an extent of 0, one with a combine included, is refused by name when
+/// lowered (L5.chunks). An axis whose combine would
 /// depend on the number of chunks (a tree of floating-point partials) writes its partials per `finest` units, taking
 /// `finest` from a shape parameter so it is in the node's key, and then no cut changes a byte. Phase 2's cut by sample
 /// count is this declaration with samples as the axis.
@@ -360,10 +384,26 @@ struct JudgedPoint {
   bool operator==(const JudgedPoint&) const = default;
 };
 
+/// Templates cut on axes of their own that together write each of `slots` whole: each member declares a Write of each
+/// slot, and the lowering takes the set as one writer. The first chunk it emits of any member is the slot's Write, and
+/// every later chunk of the set keeps what the earlier ones wrote (a ReadWrite), so whichever members have no chunks on
+/// a frame, the first that has one writes the slot, and a member may have no chunks only while another has some. That
+/// they write it whole is the implementation's claim: the graph does not verify it; the node's sizes asserts it per
+/// frame (a partition of the slot's units among the members' extents). `disjoint`: the members write
+/// disjoint units of the slots; recorded, and used by nothing yet. Two or more members, distinct, each cut on an axis of
+/// its own on one repetition axis, none a combine, and a template in one set at most (check_cost). In the plan's print.
+struct Complement {
+  std::vector<std::uint32_t> members;
+  std::vector<SlotRef> slots;
+  bool disjoint = false;
+  bool operator==(const Complement&) const = default;
+};
+
 struct Fragment {
   std::vector<SlotTemplate> slots;
   std::vector<PassTemplate> passes;
   std::vector<JudgedPoint> judged;
+  std::vector<Complement> complements;  // sets of cut templates that write slots whole together
   /// The capacities its sizes read and its judge reports, by role. A capacity is learned per (kind, implementation,
   /// role, preset key), so what one frame needed serves the next, whose node has another hash.
   std::vector<std::string> capacities;
@@ -399,6 +439,18 @@ struct SizeContext {
   /// groups of an indirect dispatch's argument writer) sizes them from this, never from a tuning value of its own. It
   /// enters no key or plan by itself: it follows from the tuning the plan already holds. dispatch_limit counts groups.
   std::uint64_t dispatch_bound_ps = 0;
+  /// Per capacity, indexed as `learned`: nonzero where this frame's demands (a retry's carried demands, or those a fresh
+  /// instance was given, reseeded ones included) hold a value for it. Read through demanded().
+  std::span<const std::uint8_t> demands;
+  /// Whether capacity `capacity` has a demand this frame (fresh, carried or reseeded): true iff one exists; when it is
+  /// true, `learned` is this frame's demand; history is not consulted. False for history alone, for no value, and for an
+  /// index outside the fragment's capacities: a history value never reads true.
+  bool demanded(std::size_t capacity) const { return capacity < demands.size() && demands[capacity] != 0; }
+  /// This frame's demand for capacity `capacity` (fresh, carried or reseeded) itself; none where it has none (demanded()
+  /// false) or the index is outside the fragment's capacities.
+  std::optional<std::uint64_t> demand(std::size_t capacity) const {
+    return demanded(capacity) && capacity < learned.size() ? learned[capacity] : std::nullopt;
+  }
 };
 
 /// A work count (Sizes::counts): its total, and where the work per unit of the axis its passes are cut on is countable,
@@ -454,14 +506,25 @@ struct Overflow {
   std::uint32_t capacity = 0;  // the fragment's capacity
   std::uint64_t demand = 0;
 };
+/// A demand no size can meet (Overflow::demand): a judge reports it for a request it saw at a capacity its node holds
+/// PERMANENTLY at zero (one no size can raise at this preset), or one no capacity can hold. A capacity at zero only for
+/// now (a deferred zero: a cold start, or history on a class over its target, which a real request raises on the
+/// retry) is not one: there the judge reports the request's actual demand, never this. Growing cannot help, so a retry
+/// would repeat identical work: a work sized with it as a capacity's learned value is refused, by name
+/// (Refusal::Kind::Unsizable), after its own `sizes` (whose own error stands first), on every class and whatever its
+/// estimates.
+inline constexpr std::uint64_t kUnmeetableDemand = ~std::uint64_t(0);
 /// A judge's answer, in fixed storage (a judge allocates nothing). Each capacity is reported once, at its largest
-/// demand; a fragment declares at most kMaxCapacitiesPerFragment (refused when it is lowered otherwise), so none is
-/// ever dropped.
+/// demand; a fragment declares at most kMaxCapacitiesPerFragment (refused when it is lowered otherwise), so a judge
+/// within its capacities never fills it. A distinct index past kMax distinct ones (only a judge reporting outside its
+/// capacities reaches that) is not dropped silently: the first is kept in `dropped`, and the verdict treats it as an
+/// index outside the fragment's capacities (Verdict::stray), terminal.
 struct Judgement {
   static constexpr std::size_t kMax = kMaxCapacitiesPerFragment;
   std::uint8_t count = 0;
   std::array<Overflow, kMax> overflows{};
-  bool fits() const { return count == 0; }
+  std::optional<std::uint32_t> dropped;  // the first capacity index past kMax distinct ones
+  bool fits() const { return count == 0 && !dropped; }
   void overflowed(std::uint32_t capacity, std::uint64_t demand) {
     for (std::uint8_t k = 0; k < count; ++k)
       if (overflows[k].capacity == capacity) {
@@ -469,6 +532,7 @@ struct Judgement {
         return;
       }
     if (count < kMax) overflows[count++] = {capacity, demand};
+    else if (!dropped) dropped = capacity;
   }
 };
 

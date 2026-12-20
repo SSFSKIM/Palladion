@@ -74,7 +74,8 @@ class PackageBuild {
   /// places, as the declarations stand here: a node that states avoid, or a container a declared
   /// pose with sets lays out (named at the container): the build did not run the layout stage
   /// (jobs::layout_stage), which ir does not link. It does not catch a stage that ran and left a
-  /// node without a row: that is for the stage's own tests.
+  /// node without a row: that is for the stage's own tests. First, a member of C3's redraw floor
+  /// that a stage wrote after validation is refused by name (eval::refuse_redraw_members).
   std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
 
   /// The glyphs whose constant Choice validation could not evaluate (it reads a world or a

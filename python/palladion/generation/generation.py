@@ -49,7 +49,10 @@ class GenerationWarning(UserWarning):
         # which records it as an error (tests hold every code the SDK uses to the registry).
         self.code, self.asset_id, self.text = code, asset_id, message
         self.reissued = False  # True for a declaration's warning given again with the requests
-        super().__init__(f"{code}: {asset_id}: {message}")
+        super().__init__(code, asset_id, message)  # the args rebuild it (`type(w)(*w.args)`, as pytest-xdist does)
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.asset_id}: {self.text}"
 
 
 class RequestRefused(DiagnosticError, ValueError):

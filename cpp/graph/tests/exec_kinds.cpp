@@ -39,7 +39,7 @@ UseTemplate use(SlotRef s, Access a, std::uint32_t stages, std::uint16_t parts, 
   return u;
 }
 
-Cost placeholder_cost() { return Cost{10'000'000, 0, {{std::string(kTexels), 500}}}; }
+Cost placeholder_cost() { return Cost{Cost::Fs::fs(10'000'000'000), {}, {{std::string(kTexels), Cost::Fs::fs(500'000)}}}; }
 
 PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> uses, Axis repeat) {
   PassTemplate p;

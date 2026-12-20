@@ -586,6 +586,97 @@ TEST(Warp, AStartTransformThatCannotBeInvertedGivesNoGeometry) {
   }
 }
 
+// An identity warp, a map that is (x, y) without smoothing, gives its start path as it is: its
+// own verbs and points, under the node's transform at every instant, with no dependence on that
+// transform at the clip's start. C3's reproduction: Restore after ShrinkToCenter holds the path
+// under a released identity warp while the node's scale opens up from zero.
+TEST(Warp, AnIdentityWarpIsItsStartPathWhateverTheStartTransform) {
+  const std::vector<std::uint8_t> verbs{0, 1, 1, 1, 4};
+  const std::vector<double> points{-1, -1, 1, -1, 1, 1, -1, 1};
+  struct Case {
+    const char* name;
+    Vec4 scale, rotation;
+  };
+  const double h = std::sqrt(0.5);
+  for (const Case& c : {Case{"zero scale", {0, 0, 1, 0}, {0, 0, 0, 1}},
+                        Case{"near-singular", {1e-9, 1, 1, 0}, {0, 0, 0, 1}},
+                        Case{"edge-on", {1, 1, 1, 0}, {0.5, 0.5, 0.5, 0.5}},
+                        Case{"turned, stretched", {2, 0.5, 1, 0}, {0, 0, h, h}}}) {
+    SCOPED_TRACE(c.name);
+    Package s;
+    const auto clip = s.frames(10);
+    s.t().root = s.seq({clip, s.frames(5)});
+    const auto node = s.path(0, unit_square());
+    s.base(node, P::Translation, constant({1, 2, 0}));
+    s.base(node, P::Rotation, constant(std::vector<double>(c.rotation.begin(), c.rotation.end())));
+    s.base(node, P::Scale, constant({c.scale[0], c.scale[1], c.scale[2]}));
+    s.tween(node, P::Scale, clip, constant({c.scale[0], c.scale[1], c.scale[2]}), constant({1, 1, 1}));
+    warp(s, node, clip, s.b.param(1), s.b.param(2));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    for (const std::int64_t frame : {0, 5, 10, 14}) {
+      SCOPED_TRACE(frame);
+      const EvaluatedScene scene = e->evaluate(frame * s.frame);
+      EXPECT_EQ(geometry(scene, node).verbs, verbs);
+      EXPECT_EQ(geometry(scene, node).points, points);
+      if (frame > 0) EXPECT_FALSE(scene.nodes[node].bounds.empty());
+    }
+  }
+}
+
+// The pass-through is the identity alone: an identity map with smoothing recomputes the handles
+// (curve/warp.h), and a map that moves no point but is not written as (x, y) is warped as before,
+// its lines raised to cubics.
+TEST(Warp, OnlyAnIdentityMapWithoutSmoothingPassesThrough) {
+  Package s;
+  const auto clip = s.frames(10);
+  s.t().root = s.seq({clip});
+  const auto smooth = s.path(0, unit_square()), written = s.path(0, unit_square());
+  warp(s, smooth, clip, s.b.param(1), s.b.param(2), true);
+  warp(s, written, clip, s.b.param(1) + s.b.param(0) * 0.0, s.b.param(2));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene scene = e->evaluate(5 * s.frame);
+  const std::vector<std::uint8_t> cubics{0, 3, 3, 3, 3, 4};
+  EXPECT_EQ(geometry(scene, smooth).verbs, cubics);
+  EXPECT_EQ(geometry(scene, written).verbs, cubics);
+}
+
+// An identity warp after a warp holds the first one's result, its cubics, as the first one's end
+// is held with no clip after it: the path does not step where the clips meet.
+TEST(Warp, AnIdentityWarpAfterAWarpHoldsItsResult) {
+  auto held = [](bool identity) {
+    Package s;
+    const auto one = s.frames(10), two = s.frames(10);
+    s.t().root = s.seq({one, two});
+    const auto node = s.path(0, unit_square());
+    s.base(node, P::Scale, constant({2, 3, 1}));
+    warp(s, node, one, s.b.param(1) + s.b.param(0) * s.b.param(2) * s.b.param(2), s.b.param(2));
+    if (identity) warp(s, node, two, s.b.param(1), s.b.param(2));
+    std::vector<EvaluatedPath> out;
+    auto built = build(s);
+    EXPECT_TRUE(built);
+    if (!built) return out;
+    auto e = evaluator(*built);
+    EXPECT_TRUE(e);
+    if (!e) return out;
+    for (const std::int64_t frame : {10, 15, 19}) out.push_back(geometry(e->evaluate(frame * s.frame), node));
+    return out;
+  };
+  const std::vector<EvaluatedPath> with = held(true), without = held(false);
+  ASSERT_EQ(with.size(), 3u);
+  ASSERT_EQ(without.size(), 3u);
+  for (std::size_t i = 0; i < 3; ++i) {
+    EXPECT_EQ(with[i].verbs, without[i].verbs);
+    EXPECT_EQ(with[i].points, without[i].points);
+  }
+  EXPECT_EQ(with[0].verbs, (std::vector<std::uint8_t>{0, 3, 3, 3, 3, 4}));
+}
+
 TEST(Warp, ApplyWarpOnATransform) {
   const EvaluatedPath square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}, true};
   const WarpMap map = [](double x, double y) -> std::array<double, 2> { return {x + 0.25 * y * y, y - 0.1 * x * x}; };

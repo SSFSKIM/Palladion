@@ -144,7 +144,7 @@ void register_run_kinds(Registry& r) {
     Implementation i = impl("t.rcost", "t.rcost", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
       f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{1'000'000, 1'000'000, {{"items", 100'000}}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(1'000'000'000), {{"items", Cost::Fs::fs(100'000'000)}}};
       return f;
     });
     i.exec.regional = true;
@@ -170,9 +170,9 @@ void register_run_kinds(Registry& r) {
       f.slots = {bytes("partials")};
       f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
                   pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{1'000'000, 10'000'000, {}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
       f.passes[0].cut = CutAxis{"items", 8, 1};
-      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       return f;
     });
     i.exec.record = capture();
@@ -186,23 +186,32 @@ void register_run_kinds(Registry& r) {
   }
   // t.many: `in`, `items`, `declared`, `calls`; as t.list's "items" pass (cut along `items`, finest 8; 1 us and 10 us
   // an item, the output written whole by a combine), whose record call makes `calls` dispatches of a chunk and whose
-  // Cost declares `declared` (Cost::dispatches). A shape parameter, so the plan holds the declaration.
-  {
-    NodeKind k = reaching("t.many");
+  // Cost declares `declared` (Cost::dispatches). A shape parameter, so the plan holds the declaration. t.many.cal: the
+  // same with a Calibrated Cost (fixed and run swept at `declared`, unit at 0 to 32).
+  for (const bool cal : {false, true}) {
+    const std::string id = cal ? "t.many.cal" : "t.many";
+    NodeKind k = reaching(id);
     ParamDecl declared = u32("declared");
     declared.shape = true;
     k.params = {u32("items"), declared, u32("calls")};
     k.reach = nullptr;
     r.add_kind(k);
-    Implementation i = impl("t.many", "t.many", "", rgba, [](std::span<const NodeShape> s, const PlanContext&) {
+    Implementation i = impl(id, id, "", rgba, [cal](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f;
       f.slots = {bytes("partials")};
       f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
                   pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{1'000'000, 10'000'000, {}};
-      f.passes[0].cost->dispatches = s[0].param("declared")->u;
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+      const std::uint32_t d = s[0].param("declared")->u;
+      f.passes[0].cost->dispatches = d;
+      if (cal) {
+        f.passes[0].cost->provenance = Cost::Provenance::Calibrated;
+        f.passes[0].cost->swept = {{"fixed", d, d}, {"unit", 0, 32}};
+        f.passes[0].cost->swept_run = Cost::RunRange{d, d};
+        f.passes[0].cost->provisional = Cost::Terms{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+      }
       f.passes[0].cut = CutAxis{"items", 8, 1};
-      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       return f;
     });
     i.exec.record = [](RecordContext& c) {
@@ -219,7 +228,299 @@ void register_run_kinds(Registry& r) {
       return z;
     };
     add(r, std::move(i));
-    line(r, "t.many", {"t.many"});
+    line(r, id, {id});
+  }
+  // t.pair: `in`, `a`, `b`; two passes, each cut on an axis of its own ("a" and "b", finest 1; 1 us and 10 us a unit),
+  // that together write the output whole, declared a complementary set (Fragment::complements): each declares a Write
+  // of the output, and whichever of them has chunks first holds the set's Write. t.pair.shared: the same, its product
+  // shared (Reuse::Shared), so a frame may publish it from a unit of its own. t.pair.cal: the same with Calibrated
+  // Costs (fixed and run swept at 1, unit at 0 to 32).
+  for (const std::string id : {"t.pair", "t.pair.shared", "t.pair.cal"}) {
+    NodeKind k = reaching(id);
+    k.params = {u32("a"), u32("b")};
+    k.reach = nullptr;
+    if (id == "t.pair.shared") k.reuse = Reuse::Shared;
+    r.add_kind(k);
+    Implementation i = impl(id, id, "", rgba, [cal = id == "t.pair.cal"](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("a", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)}),
+                  pass("b", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      for (std::size_t t = 0; t < 2; ++t) {
+        f.passes[t].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+        f.passes[t].cut = CutAxis{t ? "b" : "a", 1, std::nullopt};
+        if (cal) {
+          f.passes[t].cost->provenance = Cost::Provenance::Calibrated;
+          f.passes[t].cost->swept = {{"fixed", 1, 1}, {"unit", 0, 32}};
+          f.passes[t].cost->swept_run = Cost::RunRange{1, 1};
+          f.passes[t].cost->provisional = Cost::Terms{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+        }
+      }
+      f.complements = {{{0, 1}, {SlotRef::output()}, true}};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"a", c.nodes[0]->params[0].u, std::nullopt}, {"b", c.nodes[0]->params[1].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, id, {id});
+  }
+  // t.idcut: `in`, `n`, with ids: "main" writes the output from `in`, and "ids", cut on `n` (finest 1; 1 us and 10 us a
+  // unit), writes its ids where they are demanded.
+  {
+    NodeKind k = reaching("t.idcut");
+    k.params = {u32("n")};
+    k.reach = nullptr;
+    k.ids = true;
+    r.add_kind(k);
+    Implementation i = impl("t.idcut", "t.idcut", "", {"t.rgba16", "t.ids", {}}, [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+      if (s[0].ids) {
+        f.passes.push_back(pass("ids", gpu::PassKind::Compute, {use(SlotRef::output(Port::Ids), W, kC)}));
+        f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+        f.passes[1].cut = CutAxis{"n", 1, std::nullopt};
+      }
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"n", c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.idcut", {"t.idcut"});
+  }
+  // Kinds whose cut pass "items" (on `items`, finest 1; 1 us and 10 us an item) has a combine of another shape, each
+  // `in`, `items`, recording as t.many does:
+  //   t.zc.alias    "items" writes the output; "combine" reads its component 0 and writes it (in place, by an alias)
+  //   t.zc.init     "init" writes the partials, "items" updates them, "combine" reads them into the output
+  //   t.zc.inplace  "items" writes the partials; "combine" keeps them (a ReadWrite) and writes the output
+  //   t.zc.huge     t.list's shape (items into partials, combined) over 2^63 + 1 items, estimated at 1 us a dispatch
+  const auto zc = [&](const std::string& id, std::function<Fragment()> make, std::uint64_t huge) {
+    NodeKind k = reaching(id);
+    k.params = {u32("items")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl(id, id, "", rgba, [make](std::span<const NodeShape>, const PlanContext&) { return make(); });
+    i.exec.record = [](RecordContext& c) {
+      chunked()[c.tmpl.name + "#" + std::to_string(c.chunk.index)] = c.chunk;
+      gpu::PassEncoder* e = c.open();
+      if (!e) return;
+      e->dispatch(c.pipelines[0], nullptr, 0, 1);
+      e->end();
+    };
+    i.exec.sizes = [huge](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"items", huge ? huge : c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, id, {id});
+  };
+  const auto cut_items = [](PassTemplate& p, std::optional<std::uint32_t> combine, bool unit = true) {
+    p.cost = Cost{Cost::Fs::fs(1'000'000'000), unit ? Cost::Fs::fs(10'000'000'000) : Cost::Fs{}, {}};
+    p.cut = CutAxis{"items", 1, combine};
+  };
+  zc("t.zc.alias", [cut_items] {
+    Fragment f;
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)}),
+                pass("combine", gpu::PassKind::Compute,
+                     {use(SlotRef::output(Port::Main, 0), R, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], 1);
+    f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  zc("t.zc.init", [cut_items] {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("init", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)}),
+                pass("items", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), gpu::Access::ReadWrite, kC)}),
+                pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+    f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    cut_items(f.passes[1], 2);
+    f.passes[2].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  zc("t.zc.inplace", [cut_items] {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                pass("combine", gpu::PassKind::Compute,
+                     {use(SlotRef::own(0), gpu::Access::ReadWrite, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], 1);
+    f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  zc("t.zc.huge", [cut_items] {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], 1, false);
+    f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, (std::uint64_t(1) << 63) + 1);
+  //   t.zc.order    as t.zc.inplace, its combine listing a Write of the partials before its Read of them
+  //   t.zc.twice    "init" and "items", both cut on `items`: init writes the partials, items updates them, combined
+  //   t.zc.half     "left", uncut, writes part 0 of 2 of the output, and "right", cut on `items`, part 1 of 2
+  //   t.zc.readonly "items", cut on `items`, only reads `in`; "main", uncut, writes the output
+  zc("t.zc.order", [cut_items] {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                pass("combine", gpu::PassKind::Compute,
+                     {use(SlotRef::own(0), W, kC), use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], 1);
+    f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  zc("t.zc.twice", [cut_items] {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("init", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)}),
+                pass("items", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), gpu::Access::ReadWrite, kC)}),
+                pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], std::nullopt);
+    cut_items(f.passes[1], 2);
+    f.passes[2].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  zc("t.zc.half", [cut_items] {
+    Fragment f;
+    f.passes = {pass("left", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC, 2, false, 0)}),
+                pass("right", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC, 2, false, 1)})};
+    f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    cut_items(f.passes[1], std::nullopt);
+    return f;
+  }, 0);
+  zc("t.zc.readonly", [cut_items] {
+    Fragment f;
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC)}),
+                pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], std::nullopt);
+    f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+    return f;
+  }, 0);
+  // t.zc.wide: one pass cut on `items` over 10^19 + 1 items, at 1 fs an item and no fixed term, so a bound of 10^13 ns
+  // holds 10^19 items a chunk: two chunks, the second of one item. No combine.
+  zc("t.zc.wide", [] {
+    Fragment f;
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+    f.passes[0].cost = Cost{Cost::Fs{}, Cost::Fs::fs(1), {}};
+    f.passes[0].cut = CutAxis{"items", 1, std::nullopt};
+    return f;
+  }, std::uint64_t(10'000'000'000'000'000'000u) + 1);
+  // t.zc.fused: the fused 2D overlay's declaration (overlay2d.resolve, C12 N4's lane): CPU work into two Stream slots,
+  // and one pass "resolve", cut on `groups` (finest 1) with no combine, reading both and writing the output and, where
+  // demanded, the ids.
+  {
+    NodeKind k = reaching("t.zc.fused");
+    k.params = {u32("groups")};
+    k.reach = nullptr;
+    k.ids = true;
+    r.add_kind(k);
+    Implementation i = impl("t.zc.fused", "t.zc.fused", "", {"t.rgba16", "t.ids", {}},
+                            [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      f.cpu = true;
+      f.slots = {bytes("words", gpu::Memory::Stream), bytes("paints", gpu::Memory::Stream)};
+      PassTemplate p = pass("resolve", gpu::PassKind::Compute,
+                            {use(SlotRef::own(0), R, kC), use(SlotRef::own(1), R, kC), use(SlotRef::output(), W, kC)});
+      if (s[0].ids) p.uses.push_back(use(SlotRef::output(Port::Ids), W, kC));
+      p.cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+      p.cut = CutAxis{"groups", 1, std::nullopt};
+      f.passes = {std::move(p)};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.slots = {16, 16};
+      z.counts = {{"groups", c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    i.exec.cpu = [](const CpuContext& x) {
+      for (const auto& b : x.stream)
+        if (!b.empty()) std::memset(b.data(), 0, b.size());
+    };
+    add(r, std::move(i));
+    line(r, "t.zc.fused", {"t.zc.fused"});
+  }
+  // t.zc.steps: a composite (it spans the preset's shutter steps) with no input, `a`, `b`: "a" and "b", repeated per
+  // step and cut on their own axes (finest 1; 1 us and 10 us a unit), a complementary set over own scratch; "out",
+  // uncut, writes the output, independently of them.
+  {
+    NodeKind k;
+    k.id = "t.zc.steps";
+    k.stage = Stage::Frame;
+    k.conversion = Conversion::Composite;
+    k.output = fixed(display());
+    k.params = {u32("a"), u32("b")};
+    r.add_kind(k);
+    Implementation i = impl("t.zc.steps", "t.zc.steps", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("scratch")};
+      f.passes = {pass("a", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)}, Axis::Step),
+                  pass("b", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)}, Axis::Step),
+                  pass("out", gpu::PassKind::Compute, {use(SlotRef::output(), W, kC)})};
+      for (std::size_t t = 0; t < 2; ++t) {
+        f.passes[t].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+        f.passes[t].cut = CutAxis{t ? "b" : "a", 1, std::nullopt};
+      }
+      f.passes[2].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+      f.complements = {{{0, 1}, {SlotRef::own(0)}, false}};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.slots = {64};
+      z.counts = {{"a", c.nodes[0]->params[0].u, std::nullopt}, {"b", c.nodes[0]->params[1].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.zc.steps", {"t.zc.steps"});
+  }
+  // t.pairids: `in`, `simple`, `complex`, with ids: two passes, cut on their own axes (finest 1; 1 us and 10 us a
+  // unit), declared a complementary set over the output and, where demanded, the ids: a list of tiles split between
+  // two kinds of work that together write the picture and its ids whole (as C12 N4's separate 2D overlay would).
+  {
+    NodeKind k = reaching("t.pairids");
+    k.params = {u32("simple"), u32("complex")};
+    k.reach = nullptr;
+    k.ids = true;
+    r.add_kind(k);
+    Implementation i = impl("t.pairids", "t.pairids", "", {"t.rgba16", "t.ids", {}},
+                            [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      std::vector<SlotRef> slots{SlotRef::output()};
+      if (s[0].ids) slots.push_back(SlotRef::output(Port::Ids));
+      for (const char* name : {"simple", "complex"}) {
+        PassTemplate p = pass(name, gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC)});
+        for (const SlotRef& x : slots) p.uses.push_back(use(x, W, kC));
+        p.cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+        p.cut = CutAxis{name, 1, std::nullopt};
+        f.passes.push_back(std::move(p));
+      }
+      f.complements = {{{0, 1}, slots, true}};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"simple", c.nodes[0]->params[0].u, std::nullopt}, {"complex", c.nodes[0]->params[1].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.pairids", {"t.pairids"});
   }
   // t.depth: `in`, `fixed_us`, `declared`, `depth`, `flagged`; one compute pass with no cut axis whose Cost is
   // `fixed_us` a dispatch and 1 ns a unit of the count "depth" (total = worst = `depth`, Count::per_dispatch when
@@ -234,7 +535,8 @@ void register_run_kinds(Registry& r) {
     Implementation i = impl("t.depth", "t.depth", "", rgba, [](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f;
       f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{std::uint64_t(s[0].param("fixed_us")->u) * 1'000'000, 0, {{"depth", 1'000}}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(std::uint64_t(s[0].param("fixed_us")->u) * 1'000'000'000), {},
+                              {{"depth", Cost::Fs::fs(1'000'000)}}};
       f.passes[0].cost->dispatches = s[0].param("declared")->u;
       return f;
     });
@@ -253,6 +555,23 @@ void register_run_kinds(Registry& r) {
     add(r, std::move(i));
     line(r, "t.depth", {"t.depth"});
   }
+  // t.whole: `in`; one compute pass with no cut axis estimated at 0.9 ns a texel of its raster (about 15 ms at
+  // 5440 by 3084): its finest unit is the whole pass.
+  {
+    NodeKind k = reaching("t.whole");
+    k.params = {};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl("t.whole", "t.whole", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{{}, {}, {{std::string(kTexels), Cost::Fs::fs(900'000)}}};
+      return f;
+    });
+    i.exec.record = capture();
+    add(r, std::move(i));
+    line(r, "t.whole", {"t.whole"});
+  }
   // t.draw: `in`, `items`; a render pass into own scratch, cut along `items` (finest 1) and estimated at 1 us and 100
   // us an item, then a compute resolve into the output. t.draw.bare: the same with no estimate on either pass but the
   // resolve's.
@@ -268,9 +587,9 @@ void register_run_kinds(Registry& r) {
       f.passes = {pass("draw", gpu::PassKind::Render, {use(SlotRef::own(0), W, gpu::kStageColorTarget)}),
                   pass("resolve", gpu::PassKind::Compute,
                        {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = bare ? std::nullopt : std::optional<Cost>(Cost{1'000'000, 100'000'000, {}});
+      f.passes[0].cost = bare ? std::nullopt : std::optional<Cost>(Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(100'000'000'000), {}});
       if (!bare) f.passes[0].cut = CutAxis{"items", 1, std::nullopt};
-      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       return f;
     });
     i.exec.record = capture();
@@ -289,7 +608,7 @@ void register_run_kinds(Registry& r) {
     Implementation i = impl("t.rbytes", "t.rbytes", "", {"t.readback8", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
       f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{1'000'000, 1'000'000, {}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(1'000'000'000), {}};
       return f;
     });
     i.exec.regional = true;
@@ -1020,7 +1339,7 @@ TEST(RecordsRuns, AMixedGroupsRegionalMemberThatWritesRecordsIsNeverCutByRows) {
     Implementation i = impl("t.rrec.mixed", regional ? "rmix.rows" : "rmix.plain", "rmix", {"t.rrows", "", {}},
                             [](std::span<const NodeShape> s, const PlanContext& c) {
                               Fragment f = generic(s, c);
-                              f.passes[0].cost = Cost{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+                              f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(1'000'000'000), {}};  // 1 us and 1 us a row
                               return f;
                             });
     i.exec.regional = regional;
@@ -1234,13 +1553,13 @@ void register_cut_write_kinds(Registry& r) {
       f.slots = {bytes("partials")};
       f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
                   pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{1'000'000, 10'000'000, {}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
       f.passes[0].cut = CutAxis{"items", 8, 1};
-      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       if (fixup) {
         f.passes.insert(f.passes.begin() + 1,
                         pass("fixup", gpu::PassKind::Compute, {use(SlotRef::own(0), gpu::Access::ReadWrite, kC)}));
-        f.passes[1].cost = Cost{1'000'000, 0, {}};
+        f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
         f.passes[0].cut = CutAxis{"items", 8, 2};
       }
       return f;
@@ -1525,6 +1844,350 @@ Params many(std::uint32_t items, std::uint32_t declared, std::uint32_t calls) {
   return {Value::u32(items), Value::u32(declared), Value::u32(calls)};
 }
 
+/// The passes of a unit made from template `tmpl` of the work of `kind`, its uses' accesses on the slots whose label
+/// names `role`, in pass order.
+std::vector<gpu::Access> accesses_of(const Unit& u, const std::string& kind, std::uint32_t tmpl, const std::string& role) {
+  std::vector<gpu::Access> out;
+  for (std::size_t p = 0; p < u.passes.size(); ++p) {
+    if (u.passes[p].kind != PassSite::Kind::Work || u.passes[p].tmpl != tmpl || u.labels.passes[p].rfind(kind + "#", 0) != 0)
+      continue;
+    for (std::uint32_t x = 0; x < u.graph.passes[p].useCount; ++x) {
+      const gpu::UseDecl& use = u.graph.uses[u.graph.passes[p].firstUse + x];
+      if (u.labels.slots[use.slot].find(role) != std::string::npos) out.push_back(use.access);
+    }
+  }
+  return out;
+}
+
+/// Instantiates `g` under `tuning`, expecting no instance.
+Instantiated refused(const World& w, const Graph& g, const std::vector<std::pair<std::string, std::uint64_t>>& tuning,
+                     Answer answer = Answer::Keep) {
+  const ResolvedPreset pr = w.preset(tuning);
+  const Planned p = plan_of(g, pr, w.r);
+  if (!p.plan) {
+    ADD_FAILURE() << "the plan: " << p.error;
+    return {};
+  }
+  FixedResolver res(w.td->device(), answer);
+  return instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+}
+
+/// What a refusal at an extent of 0 must name: L5.chunks, the kind, the pass, the slot or set, and the reason.
+void named(const Instantiated& in, const std::vector<std::string>& wants) {
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal) << in.error;
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+  for (const std::string& want : wants) EXPECT_NE(in.error.find(want), std::string::npos) << want << " in: " << in.error;
+  EXPECT_NE(in.error.find("a pass lowers to no chunk only where every slot it writes is a slot of a complementary set"),
+            std::string::npos)
+      << in.error;
+}
+
+// A pass at an extent of 0 has no chunks only where a complementary set covers every slot it writes and another member
+// has chunks; a cut with a combine is refused there by name, decided before anything is emitted: a combine at a count
+// of 0 is not built. t.many and t.many.cal (a combine reading the partials), t.list.fixup (a fixup between), t.zc.alias
+// (the combine reading component 0 of the output in place), t.zc.init (an initializer before), t.zc.inplace (the
+// combine keeping the partials, a ReadWrite) and t.zc.order (its Write listed before its Read). With items, each lowers.
+TEST(ZeroChunks, ACutWithACombineAtAnExtentOf0IsRefusedByName) {
+  Runs w;
+  register_cut_write_kinds(w.r);
+  struct Case {
+    std::string kind;
+    Params none, some;
+    std::string slot;
+  };
+  const std::string partials = "it writes own slot 0 'partials'";
+  for (const Case& c : std::vector<Case>{{"t.many", many(0, 1, 1), many(100, 1, 1), partials},
+                                         {"t.many.cal", many(0, 1, 1), many(100, 1, 1), partials},
+                                         {"t.list.fixup", items(0), items(3), partials},
+                                         {"t.zc.alias", items(0), items(3), "it writes its main output"},
+                                         {"t.zc.init", items(0), items(3), "it writes own slot 0 'partials'"},
+                                         {"t.zc.inplace", items(0), items(3), partials},
+                                         {"t.zc.order", items(0), items(3), partials}}) {
+    SCOPED_TRACE(c.kind);
+    named(refused(w, chain(*w.snapshot(), {{c.kind, c.none}}), {{"dispatch_ns", 330'000}}),
+          {"L5.chunks", c.kind, "'items'", "it has a combine", "'combine'", c.slot});
+    const auto some = make(w, chain(*w.snapshot(), {{c.kind, c.some}}), {{"dispatch_ns", 330'000}});
+    ASSERT_TRUE(some->in.instance);
+    EXPECT_EQ(check_unit(frame_unit(*some), w.cls), "");
+  }
+}
+
+// A slot a pass at an extent of 0 writes that no complementary set of it covers is refused by name, whatever else
+// writes or reads it, and whether or not anything in the unit uses it: t.draw's canvas (its resolve reads it),
+// t.zc.half's output (another pass writes its other half), t.zc.twice's partials (two passes cut on one axis, the
+// first an initializer), t.idcut's ids under an ids root (nothing in the unit reads them), and the fused 2D overlay's
+// shape (one cut, no combine, writing the picture and its ids). With units, each lowers.
+TEST(ZeroChunks, ASlotNoComplementarySetCoversIsRefusedByNameAtAnExtentOf0) {
+  Runs w;
+  const auto with_ids = [&](const std::string& kind, std::uint32_t n) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add(kind, {Value::u32(n)}, {{Input::of(b.add("t.fill", den1()))}});
+    b.picture(x);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(x)}}));
+    b.root(RootKind::Ids, x);
+    return built(b.build());
+  };
+  struct Case {
+    std::string kind, pass, slot;
+    std::function<Graph(std::uint32_t)> graph;
+  };
+  const auto plain = [&](const std::string& kind) {
+    return [&w, kind](std::uint32_t n) { return chain(*w.snapshot(), {{kind, items(n)}}); };
+  };
+  for (const Case& c : std::vector<Case>{
+           {"t.draw", "draw", "own slot 0 'canvas'", plain("t.draw")},
+           {"t.zc.half", "right", "its main output", plain("t.zc.half")},
+           {"t.zc.twice", "init", "own slot 0 'partials'", plain("t.zc.twice")},
+           {"t.idcut", "ids", "its ids output", [&](std::uint32_t n) { return with_ids("t.idcut", n); }},
+           {"t.zc.fused", "resolve", "its main output", [&](std::uint32_t n) { return with_ids("t.zc.fused", n); }}}) {
+    SCOPED_TRACE(c.kind);
+    named(refused(w, c.graph(0), {{"dispatch_ns", 330'000}}),
+          {"L5.chunks", c.kind, "'" + c.pass + "'", c.slot, "no complementary set covers", "it is unwritten"});
+    const auto some = make(w, c.graph(3), {{"dispatch_ns", 330'000}});
+    ASSERT_TRUE(some->in.instance);
+    EXPECT_EQ(check_unit(frame_unit(*some), w.cls), "");
+  }
+}
+
+// A pass at an extent of 0 that declares no write and is a member of no complementary set is refused by name too: no
+// set authorizes it to have no chunks, though it would leave nothing unwritten (t.zc.readonly). With items it lowers.
+TEST(ZeroChunks, AReadOnlyCutInNoComplementarySetIsRefusedByNameAtAnExtentOf0) {
+  Runs w;
+  named(refused(w, chain(*w.snapshot(), {{"t.zc.readonly", items(0)}}), {{"dispatch_ns", 330'000}}),
+        {"L5.chunks", "t.zc.readonly", "'items'", "it declares no write and is a member of no complementary set"});
+  const auto some = make(w, chain(*w.snapshot(), {{"t.zc.readonly", items(3)}}), {{"dispatch_ns", 330'000}});
+  ASSERT_TRUE(some->in.instance);
+  EXPECT_EQ(check_unit(frame_unit(*some), w.cls), "");
+}
+
+// A complementary set whose members all have no chunks this frame is refused by name: t.pair at 0 and 0, and
+// t.pair.shared published from a unit of its own at 0 and 0 (nothing in its unit reads the product). With one member's
+// units, each lowers, the published one in two units.
+TEST(ZeroChunks, AComplementarySetWhoseMembersAllHaveNoChunksIsRefusedByName) {
+  Runs w;
+  for (const auto& [kind, answer] : {std::pair{std::string("t.pair"), Answer::Keep}, std::pair{std::string("t.pair.shared"), Answer::Publish}}) {
+    SCOPED_TRACE(kind);
+    named(refused(w, chain(*w.snapshot(), {{kind, {Value::u32(0), Value::u32(0)}}}), {{"dispatch_ns", 33'000}}, answer),
+          {"L5.chunks", kind, "'a'", "every member of complementary set 0 has no chunks", "its main output"});
+    const auto some = make(w, chain(*w.snapshot(), {{kind, {Value::u32(0), Value::u32(4)}}}), {{"dispatch_ns", 33'000}}, answer);
+    ASSERT_TRUE(some->in.instance);
+    EXPECT_EQ(some->instance().units.size(), answer == Answer::Publish ? 2u : 1u) << some->instance().print();
+    for (const Unit& u : some->instance().units) EXPECT_EQ(check_unit(u, w.cls), "");
+  }
+}
+
+// The member that has chunks must also be emitted: a set repeated per step, at 0 shutter steps (a composite spans the
+// preset's), emits no member, so its member with chunks writes nothing and the one with none is refused by name
+// (t.zc.steps at 0 and 1 units). At one step it lowers, the other member's chunk writing the scratch.
+TEST(ZeroChunks, AMemberWithChunksButNoRepetitionAuthorizesNoEmptyMember) {
+  Runs w;
+  const auto graph = [&] {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add("t.zc.steps", {Value::u32(0), Value::u32(1)});
+    b.picture(x);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(x)}}));
+    return built(b.build());
+  };
+  const auto instantiate_at = [&](std::uint32_t steps) {
+    const Graph g = graph();
+    const ResolvedPreset pr = w.preset({{"dispatch_ns", 330'000}}, steps);
+    const Planned p = plan_of(g, pr, w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    return p.plan ? instantiate(w.context(g, p.canonical, *p.plan, pr, res)) : Instantiated{};
+  };
+  named(instantiate_at(0), {"L5.chunks", "t.zc.steps", "'a'", "own slot 0 'scratch'", "repeat 0 times"});
+  const Instantiated one = instantiate_at(1);
+  ASSERT_TRUE(one.instance) << one.error;
+  EXPECT_EQ(accesses_of(one.instance->units.back(), "t.zc.steps", 1, "scratch"), std::vector<gpu::Access>{gpu::Access::Write});
+  EXPECT_EQ(check_unit(one.instance->units.back(), w.cls), "");
+}
+
+// Charged nothing: a member with no chunks emits no site, so no fixed term and no run is charged for it, and the
+// instance prints it as 0 chunks. Under count_dispatches, a Calibrated member records with its other member's chunks.
+TEST(ZeroChunks, AMemberWithNoChunksIsChargedNothingAndACalibratedRowRecordsUnderCountDispatches) {
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Runs w(cls);
+    for (const std::uint32_t a : {0u, 6u}) {
+      SCOPED_TRACE("a " + std::to_string(a));
+      auto m = make(w, chain(*w.snapshot(), {{"t.pair.cal", {Value::u32(a), Value::u32(6)}}}), {{"dispatch_ns", 33'000}});
+      ASSERT_TRUE(m->in.instance);
+      const Unit& u = frame_unit(*m);
+      std::uint64_t charged = 0, sites = 0;
+      for (const PassSite* s : sites_of(u, "t.pair.cal", 0)) charged += s->estimate_ps, ++sites;
+      EXPECT_EQ(sites, a ? 2u : 0u);
+      EXPECT_EQ(charged, a ? 2 * us(31) : 0u);
+      EXPECT_EQ(m->instance().print().find("pass 'a': 0 chunks") != std::string::npos, a == 0) << m->instance().print();
+      EXPECT_EQ(check_unit(u, w.cls), "");
+      m->ctx.count_dispatches = true;
+      Runner run(*w.td);
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+      EXPECT_FALSE(out.empty()) << e;
+      if (!out.empty()) EXPECT_EQ(all_completed(out), "");
+      run.release();
+    }
+  }
+}
+
+// A complementary set (Fragment::complements): t.pair's passes "a" and "b", each cut on an axis of its own, declare
+// Writes of the output that together write it whole. The first chunk emitted in the set is the Write and every later
+// one keeps it (a ReadWrite), whichever member has chunks: with both, a's first; with a empty, b's first. The set is in
+// the plan's print.
+TEST(ZeroChunks, AComplementarySetsFirstEmittedChunkIsItsWrite) {
+  Runs w;
+  struct Case {
+    std::uint32_t a, b;
+    std::vector<gpu::Access> as, bs;
+  };
+  using gpu::Access;
+  // 1 us + 10 us a unit within 33 us: 3 units a chunk.
+  for (const Case& c : {Case{6, 4, {Access::Write, Access::ReadWrite}, {Access::ReadWrite, Access::ReadWrite}},
+                        Case{0, 4, {}, {Access::Write, Access::ReadWrite}},
+                        Case{4, 0, {Access::Write, Access::ReadWrite}, {}}}) {
+    SCOPED_TRACE("a " + std::to_string(c.a) + " b " + std::to_string(c.b));
+    const auto m = make(w, chain(*w.snapshot(), {{"t.pair", {Value::u32(c.a), Value::u32(c.b)}}}), {{"dispatch_ns", 33'000}});
+    ASSERT_TRUE(m->in.instance);
+    const Unit& u = frame_unit(*m);
+    EXPECT_EQ(accesses_of(u, "t.pair", 0, "t.pair"), c.as) << m->instance().print();
+    EXPECT_EQ(accesses_of(u, "t.pair", 1, "t.pair"), c.bs) << m->instance().print();
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    EXPECT_NE(m->p.plan->print().find("complement 0 1 slots out disjoint"), std::string::npos) << m->p.plan->print();
+  }
+}
+
+// The consumer the rule is for: a list of tiles split between two kinds of work, each cut on an axis of its own, that
+// together write the picture and its ids whole (t.pairids, a complementary set over both, under an ids root). Each
+// member empty in turn: the other's first chunk writes both, and the unit records. Both empty: refused by name.
+TEST(ZeroChunks, AComplementaryPairOverThePictureAndItsIdsLowersWithEitherMemberEmpty) {
+  Runs w;
+  const auto graph = [&](std::uint32_t simple, std::uint32_t complex) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add("t.pairids", {Value::u32(simple), Value::u32(complex)}, {{Input::of(b.add("t.fill", den1()))}});
+    b.picture(x);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(x)}}));
+    b.root(RootKind::Ids, x);
+    return built(b.build());
+  };
+  using gpu::Access;
+  for (const auto& [simple, complex] : {std::pair{0u, 4u}, std::pair{4u, 0u}, std::pair{4u, 4u}}) {
+    SCOPED_TRACE("simple " + std::to_string(simple) + " complex " + std::to_string(complex));
+    const auto m = make(w, graph(simple, complex), {{"dispatch_ns", 33'000}});
+    ASSERT_TRUE(m->in.instance);
+    const Unit& u = frame_unit(*m);
+    // Each member's chunks on each of the two slots, its main output and its ids: the set's first chunk writes both.
+    const std::vector<Access> first{Access::Write, Access::Write, Access::ReadWrite, Access::ReadWrite};
+    const std::vector<Access> later{Access::ReadWrite, Access::ReadWrite, Access::ReadWrite, Access::ReadWrite};
+    EXPECT_EQ(accesses_of(u, "t.pairids", 0, "t.pairids"), simple ? first : std::vector<Access>{}) << m->instance().print();
+    EXPECT_EQ(accesses_of(u, "t.pairids", 1, "t.pairids"), complex ? (simple ? later : first) : std::vector<Access>{})
+        << m->instance().print();
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    EXPECT_EQ(all_completed(out), "");
+    run.release();
+  }
+  named(refused(w, graph(0, 0), {{"dispatch_ns", 33'000}}),
+        {"L5.chunks", "t.pairids", "'simple'", "every member of complementary set 0 has no chunks"});
+}
+
+// The chunk count does not wrap: an extent of 2^63 + 1 with no bound is one chunk over all of it, and its combine is
+// handed a count of 1.
+TEST(ZeroChunks, AnExtentNear2To64IsOneChunkNotNone) {
+  Runs w;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.zc.huge", items(0)}}), {{"dispatch_ns", 0}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  const std::uint64_t extent = (std::uint64_t(1) << 63) + 1;
+  const auto chunks = sites_of(u, "t.zc.huge", 0);
+  ASSERT_EQ(chunks.size(), 1u) << m->instance().print();
+  EXPECT_EQ(chunks[0]->chunk, (Chunk{0, extent, 0, 1}));
+  const auto combine = sites_of(u, "t.zc.huge", 1);
+  ASSERT_EQ(combine.size(), 1u);
+  EXPECT_EQ(combine[0]->chunk, (Chunk{0, extent, 0, 1}));
+}
+
+// Nor does the last chunk's end: 10^19 + 1 items at 10^19 a chunk is two chunks, the second [10^19, 10^19 + 1).
+TEST(ZeroChunks, TheLastChunksEndDoesNotWrap) {
+  Runs w;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.zc.wide", items(0)}}), {{"dispatch_ns", 10'000'000'000'000}});
+  ASSERT_TRUE(m->in.instance);
+  const std::uint64_t most = 10'000'000'000'000'000'000u;
+  const auto chunks = sites_of(frame_unit(*m), "t.zc.wide", 0);
+  ASSERT_EQ(chunks.size(), 2u) << m->instance().print();
+  EXPECT_EQ(chunks[0]->chunk, (Chunk{0, most, 0, 2}));
+  EXPECT_EQ(chunks[1]->chunk, (Chunk{most, most + 1, 1, 2}));
+}
+
+// A complementary set is checked when lowered (check_cost): two or more distinct members in range, each cut on an axis
+// of its own on one repetition axis, none a combine, each declaring a Write of each of its slots, and a template in one
+// set at most. Each malformed set is refused by name with its kind's.
+TEST(ZeroChunks, AMalformedComplementarySetIsRefusedByName) {
+  Runs w;
+  const PortForms rgba{"t.rgba16", "", {}};
+  struct Case {
+    std::string id;
+    std::function<void(Fragment&)> edit;
+    std::string want;
+  };
+  const std::vector<Case> cases{
+      {"t.set.good", [](Fragment&) {}, ""},
+      {"t.set.one", [](Fragment& f) { f.complements[0].members = {0}; }, "two or more"},
+      {"t.set.twice", [](Fragment& f) { f.complements[0].members = {0, 0}; }, "twice"},
+      {"t.set.range", [](Fragment& f) { f.complements[0].members = {0, 5}; }, "no template"},
+      {"t.set.noslot", [](Fragment& f) { f.complements[0].slots.clear(); }, "names no slot"},
+      {"t.set.uncut", [](Fragment& f) { f.passes[1].cut.reset(); }, "not cut on an axis of its own"},
+      {"t.set.repeat", [](Fragment& f) { f.passes[1].repeat = Axis::Band; }, "repeats on another axis"},
+      {"t.set.combine", [](Fragment& f) { f.passes[0].cut->combine = 2; f.passes[2].cut.reset(); f.complements[0].members = {1, 2}; },
+       "a combine"},
+      {"t.set.readwrite", [](Fragment& f) { f.complements[0].members = {0, 2}; }, "declares no Write of"},
+      {"t.set.two", [](Fragment& f) { f.passes[2].uses[1].access = W; f.complements.push_back({{1, 2}, {SlotRef::output()}, false}); },
+       "two sets"},
+      // A member reading a slot of its set, which it may have to initialize: the slot, or a component of it.
+      {"t.set.reads", [](Fragment& f) { f.passes[1].uses.push_back(use(SlotRef::output(), R, kC)); }, "member 1 'b' reads out,"},
+      {"t.set.readspart", [](Fragment& f) { f.passes[1].uses.push_back(use(SlotRef::output(Port::Main, 0), R, kC)); },
+       "member 1 'b' reads out.0,"}};
+  for (const Case& c : cases) {
+    w.r.add_kind(reaching(c.id));
+    Implementation i = impl(c.id, c.id, "", rgba, [edit = c.edit](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("a", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)}),
+                  pass("b", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)}),
+                  pass("c", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), R, kC), use(SlotRef::output(), gpu::Access::ReadWrite, kC)})};
+      for (PassTemplate& p : f.passes) {
+        p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+        p.cut = CutAxis{"n", 1, std::nullopt};
+      }
+      f.complements = {{{0, 1}, {SlotRef::output()}, false}};
+      edit(f);
+      return f;
+    });
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes z;
+      z.counts = {{"n", 4, std::nullopt}};
+      return z;
+    };
+    add(w.r, std::move(i));
+    line(w.r, c.id, {c.id});
+  }
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.id);
+    const Planned p = plan_of(chain(*w.snapshot(), {{c.id, reach(0)}}), w.preset(), w.r);
+    if (c.want.empty()) {
+      EXPECT_TRUE(p.plan) << p.error;
+      continue;
+    }
+    EXPECT_FALSE(p.plan);
+    EXPECT_NE(p.error.find(c.id), std::string::npos) << p.error;
+    EXPECT_NE(p.error.find(c.want), std::string::npos) << p.error;
+  }
+}
+
 // A record call of several dispatches (Cost::dispatches) is one chunk whose worst single dispatch, fixed + unit x e, is
 // held within dispatch_ns; its estimate, the total, is dispatches x fixed + unit x e. 100 items at 10 us an item under
 // 322 us: 1 + 10 e <= 322 gives 32 items a chunk (four chunks) whether one dispatch or three is declared; declaring
@@ -1543,8 +2206,9 @@ TEST(DispatchBound, APassDeclaringSeveralDispatchesIsCutAgainstOneOfThem) {
   EXPECT_EQ(threes[3]->estimate_ps, 3 * us(1) + 4 * us(10));
   // The combine declares one dispatch: estimated at its fixed term once.
   EXPECT_EQ(sites_of(frame_unit(*three), "t.many", 1)[0]->estimate_ps, us(1));
-  // On apple_tile, finest chunk above the bound: the refusal names one dispatch of it (1 us + 8 x 10 us = 81 us), and
-  // 81 us is within a bound of 81 us.
+  // On apple_tile, one dispatch of its finest chunk is 1 us + 8 x 10 us = 81 us: within a bound of 81 us. Above one of
+  // 80 us it is cut into 13 chunks of 8: the 12 whole ones are over-bound chunks, counted; the last, of 4 items
+  // (41 us), is within the bound, and the print tells the two apart.
   Runs apple(DeviceClass::AppleTile);
   const Graph g = chain(*apple.snapshot(), {{"t.many", many(100, 3, 3)}});
   FixedResolver res(apple.td->device(), Answer::Keep);
@@ -1553,14 +2217,26 @@ TEST(DispatchBound, APassDeclaringSeveralDispatchesIsCutAgainstOneOfThem) {
   ASSERT_TRUE(p.plan) << p.error;
   const Instantiated fits = instantiate(apple.context(g, p.canonical, *p.plan, at, res));
   ASSERT_TRUE(fits.instance) << fits.error;
+  EXPECT_EQ(fits.instance->over_bound_chunks, 0u);
   const ResolvedPreset tight = apple.preset({{"dispatch_ns", 80'000}});
   const Planned q = plan_of(g, tight, apple.r);
   ASSERT_TRUE(q.plan) << q.error;
   const Instantiated over = instantiate(apple.context(g, q.canonical, *q.plan, tight, res));
-  ASSERT_FALSE(over.instance);
-  ASSERT_TRUE(over.refusal);
-  EXPECT_EQ(over.refusal->kind, Refusal::Kind::DispatchBound);
-  EXPECT_EQ(over.refusal->estimate_ps, us(1) + 8 * us(10));
+  ASSERT_TRUE(over.instance) << over.error;
+  const auto chunks = sites_of(over.instance->units.back(), "t.many", 0);
+  ASSERT_EQ(chunks.size(), 13u) << over.instance->print();
+  EXPECT_EQ(chunks[0]->chunk, (Chunk{0, 8, 0, 13}));
+  EXPECT_EQ(chunks[12]->chunk, (Chunk{96, 100, 12, 13}));
+  EXPECT_EQ(over.instance->over_bound_chunks, 12u);
+  const std::string print = over.instance->print();
+  EXPECT_NE(print.find(" over-bound pass{8 units, one dispatch 81000000 ps > 80000000 ps: chunk over}"), std::string::npos)
+      << print;
+  EXPECT_NE(print.find(" over-bound pass{4 units, one dispatch 41000000 ps <= 80000000 ps: chunk within}"),
+            std::string::npos)
+      << print;
+  ASSERT_EQ(over.instance->reports.size(), 1u);
+  EXPECT_NE(over.instance->reports[0].find("estimated at 81000 ns, above dispatch_ns 80000"), std::string::npos)
+      << over.instance->reports[0];
 }
 
 Params depth(std::uint32_t fixed_us, std::uint32_t declared, std::uint32_t units, bool flagged) {
@@ -1590,15 +2266,36 @@ TEST(DispatchBound, TheBoundHoldsOneDispatchAndTotalsCountEveryOne) {
   EXPECT_EQ(sites[0]->estimate_ps, 3 * us(3'000)) << "the total counts each declared dispatch's fixed term";
 }
 
-// One dispatch of 9 ms is refused at 8 ms on apple_tile as DispatchBound, naming 9 ms, however many are declared.
-TEST(DispatchBound, ASingleDispatchOverTheBoundIsRefusedNamingItsOwnFigure) {
+// One dispatch of 9 ms at 8 ms on apple_tile, however many are declared, is one over-bound chunk, counted, printed and
+// reported by name with its single-dispatch figure; one of 26 ms, above apple_tile's hard ceiling of 25 ms, is refused
+// as DispatchBound, naming 26 ms, the ceiling and the remedy.
+TEST(DispatchBound, ASingleDispatchOverTheBoundIsOneOverBoundChunkAndAboveTheHardCeilingIsRefused) {
   Runs apple(DeviceClass::AppleTile);
   const Instantiated over = depth_at(apple, depth(9'000, 3, 0, false), 8'000'000);
-  ASSERT_FALSE(over.instance);
-  ASSERT_TRUE(over.refusal);
-  EXPECT_EQ(over.refusal->kind, Refusal::Kind::DispatchBound);
-  EXPECT_EQ(over.refusal->estimate_ps, us(9'000)) << "the single-dispatch figure";
-  EXPECT_NE(over.error.find("estimated at 9000000 ns"), std::string::npos) << over.error;
+  ASSERT_TRUE(over.instance) << over.error;
+  ASSERT_EQ(sites_of(over.instance->units.back(), "t.depth", 0).size(), 1u);
+  EXPECT_EQ(over.instance->over_bound_chunks, 1u);
+  const std::string print = over.instance->print();
+  EXPECT_NE(print.find(" over-bound pass{1 units, one dispatch 9000000000 ps > 8000000000 ps: chunk over}"),
+            std::string::npos)
+      << print;
+  EXPECT_NE(print.find("over-bound chunks 1\n"), std::string::npos) << print;
+  ASSERT_EQ(over.instance->reports.size(), 1u);
+  EXPECT_EQ(over.instance->reports[0].rfind("over-bound chunk: kind 't.depth', node ", 0), 0u) << over.instance->reports[0];
+  EXPECT_NE(over.instance->reports[0].find(", implementation 't.depth', pass 0 'main': 1 units a chunk, estimated at "
+                                           "9000000 ns, above dispatch_ns 8000000"),
+            std::string::npos)
+      << over.instance->reports[0];
+  const Instantiated ceiling = depth_at(apple, depth(25'000, 3, 0, false), 8'000'000);
+  ASSERT_TRUE(ceiling.instance) << "at the ceiling, not above it: " << ceiling.error;
+  const Instantiated refused = depth_at(apple, depth(26'000, 3, 0, false), 8'000'000);
+  ASSERT_FALSE(refused.instance);
+  ASSERT_TRUE(refused.refusal);
+  EXPECT_EQ(refused.refusal->kind, Refusal::Kind::DispatchBound);
+  EXPECT_EQ(refused.refusal->estimate_ps, us(26'000)) << "the single-dispatch figure";
+  EXPECT_EQ(refused.refusal->bound_ps, us(25'000)) << "the hard ceiling it is above";
+  for (const char* want : {"t.depth", "'main'", "estimated at 26000000 ns", "hard ceiling of 25000000 ns", "finer cut axis"})
+    EXPECT_NE(refused.error.find(want), std::string::npos) << want << ": " << refused.error;
 }
 
 // Count::per_dispatch: with three declared dispatches, a flagged count is charged three times in the total and once
@@ -1612,10 +2309,13 @@ TEST(DispatchBound, APerDispatchCountIsChargedOnceInTheBoundAndPerDispatchInTota
     const auto sites = sites_of(in.instance->units.back(), "t.depth", 0);
     ASSERT_EQ(sites.size(), 1u);
     EXPECT_EQ(sites[0]->estimate_ps, 3 * us(1'000) + (flagged ? 3 : 1) * us(2'000));
+    // Above 2.5 ms: one over-bound chunk, its single dispatch one fixed term and one depth.
     const Instantiated over = depth_at(apple, depth(1'000, 3, 2'000'000, flagged), 2'500'000);
-    ASSERT_FALSE(over.instance);
-    ASSERT_TRUE(over.refusal);
-    EXPECT_EQ(over.refusal->estimate_ps, us(1'000) + us(2'000)) << "one fixed term and one depth";
+    ASSERT_TRUE(over.instance) << over.error;
+    EXPECT_EQ(over.instance->over_bound_chunks, 1u);
+    ASSERT_EQ(over.instance->reports.size(), 1u);
+    EXPECT_NE(over.instance->reports[0].find("estimated at 3000000 ns, above dispatch_ns 2500000"), std::string::npos)
+        << over.instance->reports[0];
   }
 }
 
@@ -1626,7 +2326,7 @@ TEST(DispatchBound, ThePlanPrintsADispatchCountOnlyWhereItIsNotOne) {
   const Planned three = plan_of(chain(*w.snapshot(), {{"t.many", many(100, 3, 3)}}), w.preset(), w.r);
   ASSERT_TRUE(one.plan && three.plan);
   EXPECT_EQ(one.plan->print().find("dispatches"), std::string::npos) << one.plan->print();
-  EXPECT_NE(three.plan->print().find("cost 1000000+10000000/unit x3 dispatches"), std::string::npos) << three.plan->print();
+  EXPECT_NE(three.plan->print().find("cost fs 1000000000+10000000000/unit x3 dispatches"), std::string::npos) << three.plan->print();
   // A declaration of no dispatch is refused by name.
   const Planned none = plan_of(chain(*w.snapshot(), {{"t.many", many(100, 0, 0)}}), w.preset(), w.r);
   EXPECT_FALSE(none.plan);
@@ -1659,28 +2359,73 @@ TEST(DispatchBound, ARecordCallMakingMoreDispatchesThanDeclaredIsRefusedWhenCoun
   }
 }
 
-TEST(DispatchBound, OnAppleTileAComputePassAboveTheBoundAtItsFinestCutIsRefusedByName) {
-  Runs apple(DeviceClass::AppleTile), vulkan;
+// A compute pass above the bound at its finest cut lowers on every class, apple_tile included, cut as finely as it can
+// be: each chunk over the bound an over-bound chunk (each of t.rcost's 64 rows; 12 of t.list's 13 chunks of 8 items, its
+// last chunk, of 4, within the bound), counted, marked in the print and reported by name. Above apple_tile's hard ceiling it is refused there, by name; vulkan_core has none.
+TEST(DispatchBound, AComputePassAboveTheBoundAtItsFinestCutIsOverBoundAndCountedOnEveryClass) {
   // One row of t.rcost whose worst row holds 1,000 items is 1 + 1 + 100 us; the finest chunk of t.list is 1 + 80 us. The
   // bound, 50 us, is above the placeholder estimates of t.fill and t.encode at 64 by 64 (12 us).
-  for (const auto& [kind, params, bound] : std::vector<std::tuple<std::string, Params, std::uint64_t>>{
-           {"t.rcost", costed(0, 64'000, 1'000), 50'000}, {"t.list", items(100), 50'000}}) {
-    const Graph g = chain(*apple.snapshot(), {{kind, params}});
-    const ResolvedPreset pr = apple.preset({{"dispatch_ns", bound}});
-    const Planned p = plan_of(g, pr, apple.r);
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    Runs w(cls);
+    for (const auto& [kind, params, chunks, over] : std::vector<std::tuple<std::string, Params, std::uint32_t, std::uint32_t>>{
+             {"t.rcost", costed(0, 64'000, 1'000), 64, 64}, {"t.list", items(100), 13, 12}}) {
+      const std::string where = std::string(gpu::className(cls)) + " " + kind;
+      const auto m = make(w, chain(*w.snapshot(), {{kind, params}}), {{"dispatch_ns", 50'000}});
+      ASSERT_TRUE(m->in.instance) << where << ": " << m->in.error;
+      const Unit& u = frame_unit(*m);
+      EXPECT_EQ(sites_of(u, kind, 0).size(), chunks) << where << "\n" << m->instance().print();
+      EXPECT_EQ(m->instance().over_bound_chunks, over) << where;
+      EXPECT_NE(m->instance().print().find("over-bound chunks " + std::to_string(over) + "\n"), std::string::npos)
+          << where;
+      ASSERT_EQ(m->instance().reports.size(), 1u) << where;
+      EXPECT_EQ(m->instance().reports[0].rfind("over-bound chunk: kind '" + kind + "'", 0), 0u) << m->instance().reports[0];
+      EXPECT_NE(m->instance().reports[0].find("'" + std::string(kind == "t.list" ? "items" : "main") + "'"),
+                std::string::npos) << m->instance().reports[0];
+      EXPECT_EQ(check_unit(u, w.cls), "") << where;
+    }
+    // One row whose worst holds 300,000 items, 1 + 1 + 30,000 us: above apple_tile's hard ceiling of 25 ms.
+    const Graph g = chain(*w.snapshot(), {{"t.rcost", costed(0, 19'200'000, 300'000)}});
+    const ResolvedPreset pr = w.preset({{"dispatch_ns", 50'000}});
+    const Planned p = plan_of(g, pr, w.r);
     ASSERT_TRUE(p.plan) << p.error;
-    FixedResolver res(apple.td->device(), Answer::Keep);
-    const Instantiated in = instantiate(apple.context(g, p.canonical, *p.plan, pr, res));
-    EXPECT_FALSE(in.instance) << kind;
-    EXPECT_NE(in.error.find("dispatch_ns"), std::string::npos) << in.error;
-    EXPECT_NE(in.error.find(kind), std::string::npos) << in.error;
-    EXPECT_NE(in.error.find("'" + std::string(kind == "t.list" ? "items" : "main") + "'"), std::string::npos) << in.error;
-    // vulkan_core is not refused on that ground: the pass is cut as finely as it can be, and reported.
-    const auto m = make(vulkan, chain(*vulkan.snapshot(), {{kind, params}}), {{"dispatch_ns", bound}});
-    ASSERT_TRUE(m->in.instance);
-    ASSERT_FALSE(m->instance().reports.empty());
-    EXPECT_NE(m->instance().reports[0].find(kind), std::string::npos) << m->instance().reports[0];
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    if (cls == DeviceClass::VulkanCore) {
+      ASSERT_TRUE(in.instance) << in.error;
+      EXPECT_EQ(in.instance->over_bound_chunks, 64u);
+      continue;
+    }
+    ASSERT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal) << in.error;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
+    for (const char* want : {"t.rcost", "'main'", "estimated at 30002000 ns", "apple_tile's hard ceiling of 25000000 ns",
+                             "finer cut axis"})
+      EXPECT_NE(in.error.find(want), std::string::npos) << want << ": " << in.error;
   }
+}
+
+// The stall at 5440 by 3084: a pass with no cut axis whose one dispatch is about 15 ms (0.9 ns a texel), above a
+// dispatch_ns of 10 ms on apple_tile and below its hard ceiling, lowers as one over-bound chunk; the placeholder
+// estimates of t.fill and t.encode there (about 8.4 ms) are within the bound.
+TEST(DispatchBound, AWholePassOfAbout15MsAt5440By3084LowersAsOneOverBoundChunk) {
+  Runs apple(DeviceClass::AppleTile);
+  apple.width = 5440;
+  apple.height = 3084;
+  const Graph g = chain(*apple.snapshot(), {{"t.whole", {}}});
+  const ResolvedPreset pr = apple.preset({{"dispatch_ns", 10'000'000}});
+  const Planned p = plan_of(g, pr, apple.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(apple.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(apple.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  const auto sites = sites_of(in.instance->units.back(), "t.whole", 0);
+  ASSERT_EQ(sites.size(), 1u) << in.instance->print();
+  EXPECT_EQ(sites[0]->estimate_ps, std::uint64_t(5440) * 3084 * 900);
+  EXPECT_EQ(in.instance->over_bound_chunks, 1u) << in.instance->print();
+  ASSERT_EQ(in.instance->reports.size(), 1u);
+  EXPECT_NE(in.instance->reports[0].find("kind 't.whole'"), std::string::npos) << in.instance->reports[0];
+  EXPECT_NE(in.instance->reports[0].find("estimated at 15099264 ns, above dispatch_ns 10000000"), std::string::npos)
+      << in.instance->reports[0];
 }
 
 // A regional work whose product is in parts cannot be cut by rows: refused on apple_tile only where the time rule would
@@ -1757,7 +2502,7 @@ TEST(DispatchBound, AShadowProductionIsJudgedInPartsAtItsOwnSplitNotTheStoredOne
   Implementation i = impl("t.rshadow", "t.rshadow", "", {"t.readback8", "t.ids", {}},
                           [](std::span<const NodeShape> s, const PlanContext& c) {
                             Fragment f = generic(s, c);
-                            f.passes[0].cost = Cost{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+                            f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(1'000'000'000), {}};  // 1 us and 1 us a row
                             f.capacities = {"n"};
                             return f;
                           });
@@ -1889,15 +2634,18 @@ TEST(DispatchBound, OnAppleTileAnAbsentDispatchNsIsTheClassDefault) {
   EXPECT_EQ(u.runs[0].run, RunSite::kAlone);
   EXPECT_EQ(u.runs[0].band_rows, 39u);
   for (const PassSite* s : sites_of(u, "t.rcost")) EXPECT_LE(s->estimate_ps, kAppleTileDispatchNs * 1000);
-  // Above the default at its finest cut (one row of 1 + 1 + 10,000 us): refused by name.
+  // Above the default at its finest cut (one row of 1 + 1 + 10,000 us): each row an over-bound chunk, reported against
+  // the default.
   const auto over = chain(*w.snapshot(), {{"t.rcost", costed(0, 6'400'000, 100'000)}});
   const ResolvedPreset pr = w.preset();
   const Planned p = plan_of(over, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   FixedResolver res(w.td->device(), Answer::Keep);
   const Instantiated in = instantiate(w.context(over, p.canonical, *p.plan, pr, res));
-  EXPECT_FALSE(in.instance);
-  EXPECT_NE(in.error.find("dispatch_ns 8000000"), std::string::npos) << in.error;
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(in.instance->over_bound_chunks, 64u);
+  ASSERT_EQ(in.instance->reports.size(), 1u);
+  EXPECT_NE(in.instance->reports[0].find("dispatch_ns 8000000"), std::string::npos) << in.instance->reports[0];
 }
 
 // A node sizes its own work quanta from the bound the cut holds it to (SizeContext::dispatch_bound_ps), never from a
@@ -1931,8 +2679,8 @@ TEST(DispatchBound, SizesSeesTheBoundTheCutUses) {
                               (c.tuning ? "" : ", no tuning registered") +
                               (c.given.empty() ? "" : ", dispatch_ns " + std::to_string(c.given[0].second));
     ASSERT_EQ(*seen, std::vector<std::uint64_t>{c.bound_ps}) << where << ": sized once, handed the cut's bound";
-    // The cut holds the same bound: one row of t.rcost at 1 + 1 + 10,000 us is above it on apple_tile, and its
-    // refusal names the bound.
+    // The cut holds the same bound: one row of t.rcost at 1 + 1 + 10,000 us is above it on apple_tile, each row an
+    // over-bound chunk whose report names the bound.
     register_run_kinds(w.r);
     const Graph over = chain(*w.snapshot(), {{"t.rcost", costed(0, 6'400'000, 100'000)}});
     const ResolvedPreset pr = w.preset(c.given);
@@ -1940,12 +2688,15 @@ TEST(DispatchBound, SizesSeesTheBoundTheCutUses) {
     ASSERT_TRUE(p.plan) << where << ": " << p.error;
     FixedResolver res(w.td->device(), Answer::Keep);
     const Instantiated in = instantiate(w.context(over, p.canonical, *p.plan, pr, res));
+    ASSERT_TRUE(in.instance) << where << ": " << in.error;
     if (!c.bound_ps) {
-      EXPECT_TRUE(in.instance) << where << ": " << in.error;
+      EXPECT_TRUE(in.instance->reports.empty()) << where << ": " << in.instance->reports[0];
       continue;
     }
-    ASSERT_TRUE(in.refusal) << where << ": " << in.error;
-    EXPECT_EQ(in.refusal->bound_ps, c.bound_ps) << where;
+    ASSERT_EQ(in.instance->reports.size(), 1u) << where;
+    EXPECT_NE(in.instance->reports[0].find("above dispatch_ns " + std::to_string(c.bound_ps / 1000)), std::string::npos)
+        << where << ": " << in.instance->reports[0];
+    EXPECT_EQ(in.instance->over_bound_chunks, 64u) << where;
   }
 }
 
@@ -1954,7 +2705,7 @@ TEST(DispatchBound, SizesSeesTheBoundTheCutUses) {
 // most (the largest page, which the argument writer clamps to), and the lowering estimates each band's dispatch from
 // that declared count: once per repetition, never summed over the bands, never at 0, with no margin (the pass has no
 // axis of its own, so the count's total is the one dispatch's work). It is neither cut by rows nor cut again; above the
-// bound on apple_tile it is refused, typed DispatchBound.
+// bound each band is an over-bound chunk, and above apple_tile's hard ceiling it is refused there, typed DispatchBound.
 TEST(DispatchBound, AnIndirectDispatchPerBandIsEstimatedOncePerBandAtItsDeclaredMaximum) {
   const auto add_paged = [](Registry& r) {
     NodeKind k = reaching("t.paged");
@@ -1969,8 +2720,8 @@ TEST(DispatchBound, AnIndirectDispatchPerBandIsEstimatedOncePerBandAtItsDeclared
                        {use(SlotRef::own(0), R, gpu::kStageIndirect), use(SlotRef::input(0), R, kC),
                         use(SlotRef::output(), W, kC, 0, true)},
                        Axis::Band)};
-      f.passes[0].cost = Cost{1'000'000, 0, {}};
-      f.passes[1].cost = Cost{2'000'000, 0, {{"page", 10'000}}};  // 2 us, and 10 ns a texel of its band's page
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+      f.passes[1].cost = Cost{Cost::Fs::fs(2'000'000'000), {}, {{"page", Cost::Fs::fs(10'000'000)}}};  // 2 us, and 10 ns a texel of its band's page
       return f;
     });
     i.exec.record = capture();
@@ -2005,24 +2756,34 @@ TEST(DispatchBound, AnIndirectDispatchPerBandIsEstimatedOncePerBandAtItsDeclared
     }
     for (const PassCut& c : m->instance().works[bands[0]->work].cuts) EXPECT_EQ(c.axis, PassCut::Axis::None);
     EXPECT_EQ(check_unit(u, w.cls), "");
-    // A band above the bound: refused on apple_tile, typed, with the band's estimate; reported elsewhere.
-    const Graph over = chain(*w.snapshot(), {{"t.paged", paged(5, 300'000)}});
-    const ResolvedPreset pr = w.preset({{"dispatch_ns", 2'000'000}});
-    const Planned p = plan_of(over, pr, w.r);
-    ASSERT_TRUE(p.plan) << p.error;
-    FixedResolver res(w.td->device(), Answer::Keep);
-    const Instantiated in = instantiate(w.context(over, p.canonical, *p.plan, pr, res));
+    // A band above the bound (2 + 3,000 us): five over-bound chunks on either class, one a band, reported.
+    const auto at = [&](std::uint32_t page) {
+      const Graph over = chain(*w.snapshot(), {{"t.paged", paged(5, page)}});
+      const ResolvedPreset pr = w.preset({{"dispatch_ns", 2'000'000}});
+      const Planned p = plan_of(over, pr, w.r);
+      EXPECT_TRUE(p.plan) << p.error;
+      FixedResolver res(w.td->device(), Answer::Keep);
+      return p.plan ? instantiate(w.context(over, p.canonical, *p.plan, pr, res)) : Instantiated{};
+    };
+    const Instantiated in = at(300'000);
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(in.instance->reports.size(), 1u);
+    EXPECT_EQ(sites_of(in.instance->units.back(), "t.paged", 1).size(), 5u);
+    EXPECT_EQ(in.instance->over_bound_chunks, 5u);
+    // A band of 2 + 30,000 us: above apple_tile's hard ceiling, refused there, typed, with the band's estimate and the
+    // ceiling; lowered and reported on vulkan_core, which has none.
+    const Instantiated above = at(3'000'000);
     if (cls == DeviceClass::VulkanCore) {
-      ASSERT_TRUE(in.instance) << in.error;
-      EXPECT_EQ(in.instance->reports.size(), 1u);
+      ASSERT_TRUE(above.instance) << above.error;
+      EXPECT_EQ(above.instance->over_bound_chunks, 5u);
       continue;
     }
-    ASSERT_FALSE(in.instance);
-    ASSERT_TRUE(in.refusal) << in.error;
-    EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
-    EXPECT_EQ(in.refusal->pass, 1u);
-    EXPECT_EQ(in.refusal->estimate_ps, us(2) + us(3'000));
-    EXPECT_EQ(in.refusal->bound_ps, us(2'000));
+    ASSERT_FALSE(above.instance);
+    ASSERT_TRUE(above.refusal) << above.error;
+    EXPECT_EQ(above.refusal->kind, Refusal::Kind::DispatchBound);
+    EXPECT_EQ(above.refusal->pass, 1u);
+    EXPECT_EQ(above.refusal->estimate_ps, us(2) + us(30'000));
+    EXPECT_EQ(above.refusal->bound_ps, us(25'000));
   }
 }
 
@@ -2066,9 +2827,40 @@ TEST(LoweringRefusals, AFusedFormsFragmentRefusalIsADefectNamingItsLastLink) {
   defect_at(p, node_of(p, "t.offset"), "t.fuse.badcut");
 }
 
-// The frame loop routes a refusal by its type, never by its text: a dispatch above the bound at its finest chunk on
-// apple_tile is DispatchBound, naming its node and pass template with its estimate at that chunk and the bound; so is a
-// regional work in parts that the time rule would cut (its finest chunk is the whole raster).
+// No progress is possible past a demand no size can meet (kUnmeetableDemand: a judge's request at a capacity held to
+// zero): growing cannot help, so a retry would repeat identical work. The work is refused at sizing, typed Unsizable,
+// naming its node and the capacity, on either class and whatever the bound; a finite demand sizes as before.
+TEST(Refusals, AnUnmeetableDemandIsATerminalSizingRefusalOnEveryClass) {
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    Runs w(cls);
+    const Graph g = chain(*w.snapshot(), {{"t.pool", seed(1)}});
+    const ResolvedPreset pr = w.preset();
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const CapacityId id{"t.pool", "t.pool", "pool", pr.key};
+    for (const std::uint64_t demand : {std::uint64_t(4'096), kUnmeetableDemand}) {
+      const std::string where = std::string(gpu::className(cls)) + " demand " + std::to_string(demand);
+      InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      ctx.demands[id] = demand;
+      const Instantiated in = instantiate(ctx);
+      if (demand != kUnmeetableDemand) {
+        EXPECT_TRUE(in.instance) << where << ": " << in.error;
+        continue;
+      }
+      ASSERT_FALSE(in.instance) << where;
+      ASSERT_TRUE(in.refusal) << where << ": " << in.error;
+      EXPECT_EQ(in.refusal->kind, Refusal::Kind::Unsizable) << where;
+      EXPECT_EQ(in.refusal->node, node_of(p, "t.pool")) << where;
+      for (const char* want : {"t.pool", "capacity 'pool'", "beyond any size", "repeat identical work"})
+        EXPECT_NE(in.error.find(want), std::string::npos) << where << ": " << want << ": " << in.error;
+    }
+  }
+}
+
+// The frame loop routes a refusal by its type, never by its text: a compute dispatch above apple_tile's hard ceiling at
+// its finest chunk is DispatchBound, naming its node and pass template with its estimate at that chunk and the ceiling;
+// so is a regional work in parts that the time rule would cut (its finest chunk is the whole raster), with the bound.
 TEST(Refusals, AboveTheBoundIsTypedDispatchBoundWithItsNodePassAndBothFigures) {
   Runs apple(DeviceClass::AppleTile);
   const auto node_of = [](const Plan& p, const std::string& kind) {
@@ -2076,9 +2868,9 @@ TEST(Refusals, AboveTheBoundIsTypedDispatchBoundWithItsNodePassAndBothFigures) {
       if (p.nodes[v].shape.kind == kind) return v;
     return Refusal::kUnknown;
   };
-  // t.rcost: one row whose worst holds 1,000 items, 1 + 1 + 100 us; t.list: its finest chunk of 8 items, 1 + 80 us.
+  // t.rcost: one row whose worst holds 300,000 items, 1 + 1 + 30,000 us; t.depth: one dispatch of 26 ms, no axis.
   for (const auto& [kind, params, estimate] : std::vector<std::tuple<std::string, Params, std::uint64_t>>{
-           {"t.rcost", costed(0, 64'000, 1'000), us(102)}, {"t.list", items(100), us(81)}}) {
+           {"t.rcost", costed(0, 19'200'000, 300'000), us(30'002)}, {"t.depth", depth(26'000, 1, 0, false), us(26'000)}}) {
     const Graph g = chain(*apple.snapshot(), {{kind, params}});
     const ResolvedPreset pr = apple.preset({{"dispatch_ns", 50'000}});
     const Planned p = plan_of(g, pr, apple.r);
@@ -2091,7 +2883,7 @@ TEST(Refusals, AboveTheBoundIsTypedDispatchBoundWithItsNodePassAndBothFigures) {
     EXPECT_EQ(in.refusal->node, node_of(*p.plan, kind)) << kind;
     EXPECT_EQ(in.refusal->pass, 0u) << kind;
     EXPECT_EQ(in.refusal->estimate_ps, estimate) << kind;
-    EXPECT_EQ(in.refusal->bound_ps, us(50)) << kind;
+    EXPECT_EQ(in.refusal->bound_ps, us(25'000)) << kind;
   }
   // t.rbytes in four parts under a 4 KiB slot, which 17 us would cut into rows of 16: its whole pass, 1 + 64 us.
   GraphBuilder b(*apple.snapshot());
@@ -2263,9 +3055,9 @@ TEST(DispatchBound, TimeEachPassBracketsEachTemplatesDispatchesOnceAndTheEmptyPa
       const Work& work = m->instance().works[s.work];
       const PassCut& c = work.cuts[s.tmpl];
       const std::vector<std::uint64_t> cols = c.charged(s.units);
-      std::uint64_t priced = c.fixed_ps * cols[0] + c.unit_ps * cols[1];
-      for (std::size_t k = 0; k < c.terms.size(); ++k) priced += c.terms[k].coefficient * cols[2 + k];
-      EXPECT_EQ(priced, s.estimate_ps) << work.implementation << " " << s.tmpl;
+      std::uint64_t priced = c.fixed.value() * cols[0] + c.unit.value() * cols[1];
+      for (std::size_t k = 0; k < c.terms.size(); ++k) priced += c.terms[k].coefficient.value() * cols[2 + k];
+      EXPECT_EQ(priced, 1000 * s.estimate_ps) << work.implementation << " " << s.tmpl;
       EXPECT_EQ(c.charged(s.units, 1)[0], 1u);
     }
   }
@@ -2281,9 +3073,9 @@ TEST(DispatchBound, APerDispatchCountsColumnIsItsDepthTimesTheDispatches) {
   PassCut c;
   c.axis = PassCut::Axis::Own;
   c.extent = 100;
-  c.fixed_ps = 1'000;
+  c.fixed = Cost::Fs::fs(1'000'000);
   c.dispatches = 3;
-  c.terms = {{1'000, 5'010, 5'010, true}, {7, 100, 1, false}};
+  c.terms = {{Cost::Fs::fs(1'000'000), 5'010, 5'010, true}, {Cost::Fs::fs(7'000), 100, 1, false}};
   for (const std::uint64_t units : {1u, 35u}) {
     EXPECT_EQ(c.charged(units), (std::vector<std::uint64_t>{3, units, 3 * 5'010, units})) << units;
     EXPECT_EQ(c.charged(units, 1), (std::vector<std::uint64_t>{1, units, 5'010, units})) << units;
@@ -2384,12 +3176,36 @@ TEST(Runs, NoKeyMoves) {
 }  // namespace
 }  // namespace palladion::graph
 
+// Round the chunk, not its terms or its dispatches. The first dispatch costs 125 + 2 x 100 + 3 x 75
+// + 4 x 50 = 750 fs. A second dispatch repeats only fixed and the last count, bringing it to 1075 fs.
+TEST(PassCutEstimate, FemtosecondsAreSummedBeforeCeilingToPicoseconds) {
+  using palladion::graph::Cost;
+  using palladion::graph::PassCut;
+  PassCut c;
+  c.axis = PassCut::Axis::Own;
+  c.fixed = Cost::Fs::fs(125);
+  c.unit = Cost::Fs::fs(100);
+  c.dispatches = 2;
+  c.terms = {{Cost::Fs::fs(75), 3, 3, false}, {Cost::Fs::fs(50), 4, 4, true}};
+  EXPECT_EQ(c.single(2), 1u);
+  EXPECT_EQ(c.at(2), 2u);
+  c.swept = {{}, {true, 1, 1}};
+  c.provisional = PassCut::Provisional{Cost::Fs::fs(600), Cost::Fs::fs(400), {{Cost::Fs::fs(1), 3, 3, false}, {{}, 4, 4, true}}};
+  EXPECT_EQ(c.at(2), 3u) << "2003 fs outside the swept range";
+  // More than 64 bits in fs is not yet saturation in ps.
+  c = PassCut{};
+  c.fixed = Cost::Fs::fs(std::numeric_limits<std::uint64_t>::max());
+  c.dispatches = 100;
+  EXPECT_EQ(c.at(1), 1'844'674'407'370'955'162ull);
+}
+
 // A flagged count's charge times the declared dispatches saturates at the largest estimate before it can wrap: four
-// dispatches of a 2^63 x 2^63 term is 2^128 ps, which an unsaturated 128-bit product wraps to 0.
+// dispatches of a 2^63 x 2^63 term is 2^128 fs, which an unsaturated 128-bit product wraps to 0.
 TEST(PassCutEstimate, AFlaggedCountTimesItsDispatchesSaturates) {
+  using palladion::graph::Cost;
   palladion::graph::PassCut c;
   c.dispatches = 4;
-  c.terms.push_back({std::uint64_t(1) << 63, std::uint64_t(1) << 63, std::uint64_t(1) << 63, true});
+  c.terms.push_back({Cost::Fs::fs(std::uint64_t(1) << 63), std::uint64_t(1) << 63, std::uint64_t(1) << 63, true});
   EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
   EXPECT_EQ(c.single(1), std::numeric_limits<std::uint64_t>::max());
   c.terms.back().per_dispatch = false;
@@ -2397,6 +3213,6 @@ TEST(PassCutEstimate, AFlaggedCountTimesItsDispatchesSaturates) {
   // Several saturated terms summed stay saturated.
   c.terms.push_back(c.terms.back());
   c.terms.back().per_dispatch = true;
-  c.fixed_ps = std::numeric_limits<std::uint64_t>::max();
+  c.fixed = Cost::Fs::fs(std::numeric_limits<std::uint64_t>::max());
   EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
 }

@@ -11,14 +11,20 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <set>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "../src/scene_impl.h"
@@ -1658,6 +1664,228 @@ TEST(StaticPathDeathTest, ALaterStepThatWouldWriteANodeItDoesNotOwnAborts) {
   EXPECT_DEATH(impl.run_step(steps.step(1), other, times[1], {}),
                "a step wrote node " + std::to_string(node) + ", which its scene does not own");
   impl.run_step(steps.step(1), steps.rerun.front(), times[1], {});  // an owned node's: no abort
+}
+
+/// Whether `a` holds `b`'s steps bit for bit (node by node through FrameSteps::node).
+void expect_same_steps(const FrameSteps& a, const FrameSteps& b, const std::string& at) {
+  ASSERT_EQ(a.size(), b.size()) << at;
+  EXPECT_EQ(a.place, b.place) << at;
+  EXPECT_EQ(a.rerun, b.rerun) << at;
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    EXPECT_EQ(a.scenes[k].time, b.scenes[k].time) << at << " step " << k;
+    EXPECT_EQ(a.scenes[k].nodes.size(), b.scenes[k].nodes.size()) << at << " step " << k;
+    ASSERT_EQ(a.scenes[k].reads.size(), b.scenes[k].reads.size()) << at << " step " << k;
+    if (!a.scenes[k].reads.empty())
+      EXPECT_EQ(std::memcmp(a.scenes[k].reads.data(), b.scenes[k].reads.data(), sizeof(double) * a.scenes[k].reads.size()),
+                0)
+          << at << " step " << k;
+    EXPECT_EQ(a.scenes[k].has_read, b.scenes[k].has_read) << at << " step " << k;
+    for (std::uint32_t i = 0; i < a.scenes[0].nodes.size(); ++i) {
+      const EvaluatedNode& x = a.node(k, i);
+      const EvaluatedNode& y = b.node(k, i);
+      EXPECT_EQ(std::memcmp(&x.world, &y.world, sizeof y.world), 0) << at << " step " << k << " node " << i;
+      EXPECT_EQ(std::memcmp(&x.properties, &y.properties, sizeof y.properties), 0) << at << " step " << k << " node " << i;
+      EXPECT_EQ(x.visible, y.visible) << at << " step " << k << " node " << i;
+      EXPECT_EQ(x.geometry.kind, y.geometry.kind) << at << " step " << k << " node " << i;
+      EXPECT_EQ(std::memcmp(&x.bounds, &y.bounds, sizeof y.bounds), 0) << at << " step " << k << " node " << i;
+    }
+  }
+}
+
+// (C3, the steps' scratch) A FrameSteps evaluated again keeps its scenes' storage, step k's node
+// vector included, through frames of any step count and released between them as a snapshot
+// gives it back (Impl::give_steps), and holds what a fresh one would.
+TEST(StaticPath, AFrameStepsEvaluatedAgainReusesItsStorageAndHoldsAFreshOnesSteps) {
+  Package s;
+  std::uint32_t mover = 0;
+  auto built = one_mover_among_still(s, mover);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  FrameSteps reused;
+  impl.evaluate_steps(e->step_times(5, 8), reused);
+  ASSERT_EQ(reused.size(), 8u);
+  std::vector<const EvaluatedNode*> storage;
+  for (const EvaluatedScene& sc : reused.scenes) storage.push_back(sc.nodes.data());
+  // Moving (8 steps), held (one scene), one step, then moving again, each after a release.
+  for (const auto& [frame, steps] : std::vector<std::pair<std::int64_t, std::uint32_t>>{
+           {6, 8}, {0, 8}, {5, 1}, {7, 8}, {3, 2}, {5, 8}}) {
+    const std::string at = "frame " + std::to_string(frame) + " at " + std::to_string(steps) + " steps";
+    reused.release();
+    for (const EvaluatedScene& sc : reused.scenes) {
+      EXPECT_TRUE(sc.nodes.empty()) << at;
+      EXPECT_TRUE(sc.in_frame.empty()) << at;
+    }
+    const auto times = e->step_times(frame, steps);
+    impl.evaluate_steps(times, reused);
+    FrameSteps fresh;
+    impl.evaluate_steps(times, fresh);
+    expect_same_steps(reused, fresh, at);
+    // Step k's storage is the one step k had at the first frame: nothing was allocated again.
+    for (std::size_t k = 0; k < reused.size(); ++k) EXPECT_EQ(reused.scenes[k].nodes.data(), storage[k]) << at << " step " << k;
+  }
+}
+
+// (C3, the steps' scratch) Snapshots of one evaluator taken at once each evaluate into a
+// FrameSteps of their own (Impl::take_steps): a snapshot never takes one another caller holds,
+// and every frame is the bytes a lone snapshot gives.
+TEST(StaticPath, ConcurrentSnapshotsNeverShareAFrameSteps) {
+  Package s;
+  std::uint32_t mover = 0;
+  auto built = one_mover_among_still(s, mover);
+  ASSERT_TRUE(built);
+  auto lone = evaluator(*built), shared = evaluator(*built);
+  ASSERT_TRUE(lone && shared);
+  const SceneEvaluator::Impl& impl = impl_of(*shared);
+  const auto free_count = [&] {
+    const std::lock_guard lock(impl.step_scratch.mutex);
+    return impl.step_scratch.free.size();
+  };
+  const auto free_holds = [&](const FrameSteps* p) {
+    const std::lock_guard lock(impl.step_scratch.mutex);
+    return std::any_of(impl.step_scratch.free.begin(), impl.step_scratch.free.end(),
+                       [&](const auto& f) { return f.get() == p; });
+  };
+  const std::int64_t frames = shared->duration();
+  constexpr std::uint32_t kSteps = 8;
+  std::vector<std::vector<std::uint8_t>> want(static_cast<std::size_t>(frames));
+  for (std::int64_t f = 0; f < frames; ++f) want[std::size_t(f)] = snapshot_of(*lone, f, kSteps);
+
+  // A caller mid-snapshot holds one: a snapshot taken meanwhile evaluates into another, which it
+  // gives back released; the one held is never in the free list while it is held.
+  ASSERT_EQ(free_count(), 0u);
+  std::unique_ptr<FrameSteps> held = impl.take_steps();
+  impl.evaluate_steps(shared->step_times(5, kSteps), *held);
+  const std::vector<std::uint8_t> during = snapshot_of(*shared, 5, kSteps);
+  EXPECT_EQ(during, want[5]);
+  EXPECT_EQ(free_count(), 1u);
+  EXPECT_FALSE(free_holds(held.get()));
+  ASSERT_EQ(held->size(), std::size_t(kSteps));  // untouched by the snapshot taken meanwhile
+  FrameSteps fresh;
+  impl.evaluate_steps(shared->step_times(5, kSteps), fresh);
+  expect_same_steps(*held, fresh, "the held steps");
+  const FrameSteps* const held_at = held.get();
+  impl.give_steps(std::move(held));
+  EXPECT_EQ(free_count(), 2u);
+  EXPECT_TRUE(free_holds(held_at));
+
+  // Two threads, started together, snapshotting every frame each, four rounds: every snapshot
+  // of every round is the lone one's (each kept, so an intermittent difference is not hidden).
+  constexpr int kRounds = 4;
+  std::vector<std::optional<std::vector<std::uint8_t>>> got[2];
+  for (auto& g : got) g.resize(std::size_t(kRounds * frames));
+  std::atomic<int> ready{0};
+  std::vector<std::thread> threads;
+  for (int w = 0; w < 2; ++w)
+    threads.emplace_back([&, w] {
+      ready.fetch_add(1);
+      while (ready.load() < 2) std::this_thread::yield();
+      for (int round = 0; round < kRounds; ++round)
+        for (std::int64_t f = w ? frames - 1 : 0; w ? f >= 0 : f < frames; f += w ? -1 : 1) {
+          ir::Diagnostics d;
+          got[w][std::size_t(round * frames + f)] = shared->snapshot(f, kSteps, d);
+        }
+    });
+  for (std::thread& t : threads) t.join();
+  for (int w = 0; w < 2; ++w)
+    for (int round = 0; round < kRounds; ++round)
+      for (std::int64_t f = 0; f < frames; ++f) {
+        const auto& g = got[w][std::size_t(round * frames + f)];
+        ASSERT_TRUE(g.has_value()) << "thread " << w << " round " << round << " frame " << f;
+        EXPECT_EQ(*g, want[std::size_t(f)]) << "thread " << w << " round " << round << " frame " << f;
+      }
+  EXPECT_EQ(free_count(), 2u);  // at most one a caller at once: the two already kept serve them
+}
+
+// (C12 N1, after #506) The memory a frame reuses from earlier ones (the evaluator's kept
+// snapshot builder, and the later steps' node storage, which holds an earlier frame's nodes
+// until a frame's own are copied in) never shows in a frame: frames taken out of order and
+// again on one evaluator, a frame of fewer moving nodes and fewer draws right after one of
+// more, are each the bytes a fresh evaluator gives for that frame. Every node differs from the
+// others in what its varying steps do not write (its shape and paint), so a node left from an
+// earlier frame in a later step's storage would show.
+TEST(StaticPath, FramesOnReusedMemoryAreAFreshEvaluatorsInAnyOrder) {
+  using V = S::PathVerb;
+  Package s;
+  Spans span{s, {}};
+  int shape = 0;
+  // A quadrilateral of its own and a paint of its own, per path.
+  const auto own_path = [&](std::uint32_t parent) {
+    const double k = 0.25 * ++shape;
+    const auto p = s.path(parent, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                            {-1, -1, 1 + k, -1, 1, 1 + k, -1 - k, 1}));
+    s.base(p, P::FillColor, constant({0.07 * shape, 1 - 0.05 * shape, 0.5}));
+    s.base(p, P::FillOpacity, constant({0.5 + 0.03 * shape}));
+    s.base(p, P::StrokeWidth, constant({0.01 * shape}));
+    return p;
+  };
+  // Frames 2-10: eight paths under a group move, each its own way (many nodes a later step owns).
+  const auto many = s.group();
+  for (int k = 0; k < 8; ++k)
+    s.tween(own_path(many), P::Translation, span(2, 8), constant({0, double(k), 0}),
+            constant({double(k + 1), double(k) * 0.5, 0}));
+  // Frames 4-12: a curve revealed by a tracker (a later step's own geometry, which changes each step).
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({0, 0}));
+  s.tween(r, P::Value, span(4, 8), from_current(), constant({1, 0}));
+  const E t = s.b.param(0);
+  const E reach = read(s, r, C::Property, 0, P::Value);
+  const auto plot = s.curve(0, t * reach * 2.0, sin(t * reach * 6.0), 0, 1);
+  s.base(plot, P::StrokeWidth, constant({0.04}));
+  s.base(plot, P::StrokeOpacity, constant({1}));
+  // Frames 12-16: three paths fade out (fewer draws from there on).
+  for (int k = 0; k < 3; ++k) {
+    const auto p = own_path(0);
+    s.base(p, P::Translation, constant({-2, double(k), 0}));
+    s.tween(p, P::Opacity, span(12, 4), constant({1}), constant({0}));
+  }
+  // Frames 18-22: two paths move (few nodes a later step owns); held after.
+  for (int k = 0; k < 2; ++k)
+    s.tween(own_path(0), P::Translation, span(18, 4), constant({0, double(k), 0}), constant({1, -3, 0}));
+  span.finish(26);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto reused = evaluator(*built);
+  ASSERT_TRUE(reused);
+  const auto fresh = [&](std::int64_t f, std::uint32_t steps) {
+    auto e = evaluator(*built);
+    EXPECT_TRUE(e);
+    return e ? snapshot_of(*e, f, steps) : std::vector<std::uint8_t>{};
+  };
+  const auto draws = [](const std::vector<std::uint8_t>& b) {
+    std::size_t n = 0;
+    for (const auto* st : *root(b).overlay()->steps()) n += st->draws()->size();
+    return n;
+  };
+  // The sequence crosses every span from every other, at 8, 1 and 2 steps, and takes frames again.
+  const std::vector<std::pair<std::int64_t, std::uint32_t>> order{
+      {6, 8},  {20, 8}, {6, 8},  {24, 8}, {14, 8}, {8, 8}, {17, 8}, {3, 1},  {9, 8},  {20, 2},
+      {0, 8},  {11, 8}, {19, 8}, {5, 2},  {25, 8}, {6, 8}, {13, 8}, {7, 1},  {20, 8}, {10, 8}};
+  bool fewer_after_more = false;
+  std::size_t last_draws = 0;
+  std::uint32_t last_steps = 0;
+  for (const auto& [f, steps] : order) {
+    const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(steps) + " steps";
+    const std::vector<std::uint8_t> want = fresh(f, steps);
+    ASSERT_FALSE(want.empty()) << at;
+    EXPECT_EQ(snapshot_of(*reused, f, steps), want) << at;
+    const std::size_t n = draws(want);
+    fewer_after_more = fewer_after_more || (steps == 8 && last_steps == 8 && n < last_draws);
+    last_draws = n;
+    last_steps = steps;
+  }
+  EXPECT_TRUE(fewer_after_more);
+  // The memory was kept: one builder and one FrameSteps at rest, as snapshots ran one at a time.
+  const SceneEvaluator::Impl& impl = impl_of(*reused);
+  {
+    const std::lock_guard lock(impl.builder_scratch.mutex);
+    EXPECT_EQ(impl.builder_scratch.free.size(), 1u);
+  }
+  {
+    const std::lock_guard lock(impl.step_scratch.mutex);
+    EXPECT_EQ(impl.step_scratch.free.size(), 1u);
+  }
 }
 
 }  // namespace

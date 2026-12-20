@@ -161,14 +161,16 @@ enum class RunCosts : std::uint8_t { Taps, Reference, Sweep };
 inline constexpr std::uint64_t kPlaceholderTexelPs = 500;
 /// B, the bracket constant recorded by the calibration that made g.run.filter's Cost Calibrated on `c`
 /// (CostCalibration::bracket_ns), which judge_runs caps its subtraction at (RunJudgeOptions::calibrated_bracket_ns); it
-/// names the same run id as the row's comment in kinds.cpp. apple_tile: 3,083 ns, from run
-/// 20261216-124225-c12-n3-gate-cal-2b2cd1a-30891 with that row. None on every other class, where the Cost is
+/// names the same run id as the row's comment in kinds.cpp. apple_tile: 2,833 ns, from run
+/// 20261217-115209-c12-n3-gate-resit-90088820c-748e5de-18245 with that row. None on every other class, where the Cost is
 /// Provisional.
 constexpr std::optional<std::uint64_t> filter_bracket_ns(gpu::DeviceClass c) {
-  if (c == gpu::DeviceClass::AppleTile) return 3'083;
+  if (c == gpu::DeviceClass::AppleTile) return 2'833;
   return std::nullopt;
 }
-void register_runs(Registry& r, std::optional<std::uint64_t> texel_ps = std::nullopt, RunCosts costs = RunCosts::Taps);
+/// Only the calibration job supplies a candidate: its own fitted filter row, in place of the installed one.
+void register_runs(Registry& r, std::optional<std::uint64_t> texel_ps = std::nullopt, RunCosts costs = RunCosts::Taps,
+                   std::optional<Cost> candidate = std::nullopt);
 /// The placeholder estimate every g.* pass that dispatches or draws declares (kinds.cpp): 10 us a dispatch and 0.5 ns a
 /// texel of the work's raster.
 Cost placeholder_cost();

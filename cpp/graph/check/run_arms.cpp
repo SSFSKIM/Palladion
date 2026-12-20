@@ -101,9 +101,10 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
   return r;
 }
 
-Exec runs_exec(const Exec& base, std::string* error, std::optional<std::uint64_t> texel_ps, RunCosts costs) {
+Exec runs_exec(const Exec& base, std::string* error, std::optional<std::uint64_t> texel_ps, RunCosts costs,
+               std::optional<Cost> candidate) {
   Registry reg(*(base.registry ? base.registry : world()));
-  register_runs(reg, texel_ps, costs);
+  register_runs(reg, texel_ps, costs, std::move(candidate));
   Exec ex = base;
   ex.registry = reg.freeze();
   ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), error);
@@ -241,11 +242,11 @@ std::uint64_t stage_pixel_ps(const RunStage& s, std::uint64_t texel_ps) {
 std::uint64_t costliest_row_ns(const RunChain& ch, std::uint32_t width, std::uint64_t texel_ps) {
   std::uint64_t most = 0;
   for (const RunStage& s : ch.stages) most = std::max(most, stage_pixel_ps(s, texel_ps));
-  return (placeholder_cost().fixed_ps + std::uint64_t(width) * most) / 1000;
+  return (placeholder_cost().fixed.value() / 1000 + std::uint64_t(width) * most) / 1000;
 }
 std::uint64_t whole_non_regional_ns(std::uint32_t width, std::uint32_t height) {
   const Cost c = placeholder_cost();
-  return (c.fixed_ps + std::uint64_t(width) * height * c.counts.at(0).second) / 1000;
+  return (c.fixed.value() + std::uint64_t(width) * height * c.counts.at(0).price.value()) / 1'000'000;
 }
 
 /// The bound the time-cut arms run at, derived from the estimates: room for two rows of the chain's costliest stage at
@@ -299,20 +300,28 @@ void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::ui
     const std::vector<std::uint8_t>* cut = only_picture(o, r);
     if (ex.kernels && oracle && cut) EXPECT_EQ(differing(*cut, *oracle), 0u) << r.name << " against " << oracle_name;
   }
-  // Below one row of the costliest stage, on apple_tile, no cut can hold it: the instance is refused as DispatchBound,
-  // naming that stage's node and its pass, with its finest chunk's estimate. Only where that row is above a whole
-  // non-regional pass (which would otherwise be refused first).
+  // Below one row of the costliest stage, on apple_tile, no cut can hold it: each row of that stage is an over-bound
+  // chunk, counted, and reported by name with its finest chunk's estimate. Only where that row is above a whole
+  // non-regional pass. Inspected, not recorded. (The row is within apple_tile's hard ceiling here: cut_bound_ns holds
+  // two of them within dispatch_ns's tuning ceiling, which is no higher, so the refusal above it is the unit tests'.)
   const std::uint64_t row = costliest_row_ns(ch, w, kHeavyTexelPs);
   if (heavy.device->deviceClass() != gpu::DeviceClass::AppleTile || row <= whole_non_regional_ns(w, h) + 1) return;
-  const Run r = run_of(ch, "runs." + ch.name + "." + size_name(w, h) + ".below_one_row.dispatch" + std::to_string(row - 1),
-                       w, h, {{"dispatch_ns", row - 1}});
+  Run r = run_of(ch, "runs." + ch.name + "." + size_name(w, h) + ".below_one_row.dispatch" + std::to_string(row - 1), w,
+                 h, {{"dispatch_ns", row - 1}});
+  std::uint32_t over = 0;
+  std::vector<std::string> reports;
+  r.inspect_only = [&](const Instance& I) {
+    over = I.over_bound_chunks;
+    reports = I.reports;
+  };
   const Outcome o = execute(heavy, r);
-  ASSERT_TRUE(o.refusal.has_value()) << r.name << ": " << (o.error.empty() ? "instantiated" : o.error);
-  EXPECT_EQ(o.refusal->kind, Refusal::Kind::DispatchBound) << r.name << ": " << o.error;
-  EXPECT_EQ(o.refused_kind, "g.run.filter") << r.name << ": " << o.error;
-  EXPECT_EQ(o.refusal->pass, 0u) << r.name;
-  EXPECT_EQ(o.refusal->estimate_ps, row * 1000) << r.name << ": one row, its finest chunk";
-  EXPECT_EQ(o.refusal->bound_ps, (row - 1) * 1000) << r.name;
+  ASSERT_EQ(o.error, "") << r.name;
+  EXPECT_GE(over, h) << r.name << ": every row of the costliest stage is an over-bound chunk";
+  const std::string named = "estimated at " + std::to_string(row) + " ns, above dispatch_ns " + std::to_string(row - 1);
+  bool reported = false;
+  for (const std::string& line : reports)
+    reported |= line.rfind("over-bound chunk: kind 'g.run.filter'", 0) == 0 && line.find(named) != std::string::npos;
+  EXPECT_TRUE(reported) << r.name << ": no report names g.run.filter's row, " << named;
 }
 
 Outcome reference_run(const Exec& reference, const RunChain& ch, std::uint32_t width, std::uint32_t height,
@@ -420,6 +429,53 @@ void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* cap
   }
 }
 
+std::string chain_handover_line(const std::string& name, const ChainMeasurement& timing) {
+  const auto& samples = timing.handovers_ns;
+  std::string line = name + " hand-over samples=" + std::to_string(samples.size());
+  if (samples.empty()) line += " median_ns=na min_ns=na max_ns=na";
+  else {
+    const auto [lo, hi] = std::minmax_element(samples.begin(), samples.end());
+    const std::uint64_t ps = median_of_ns(samples);
+    line += " median_ns=" + std::to_string(ps / 1000) + (ps % 1000 ? ".5" : ".0") +
+            " min_ns=" + std::to_string(*lo) + " max_ns=" + std::to_string(*hi);
+  }
+  return line + " max_commits=" + std::to_string(timing.max_commits) + " (reported, not judged)";
+}
+
+RunJudgement judge_chain(const Exec& ex, const RunChain& ch, std::string name, std::uint32_t width,
+                         std::uint32_t height, const RunJudgeOptions& options, ChainMeasurement* calibration) {
+  Run r = run_of(ch, std::move(name), width, height, {{"band_bytes", 0}, {"timed", 1}});
+  r.empty_bracket = true;
+  // The ordinary arm brackets every stage. During calibration two filter pairs, the hand-over and
+  // empty pairs, and one last commit for the encode fit even on the four-stage chains.
+  static_assert(2 * (2 + 1 + 1) + 1 <= kCalibrationMaxCommits);
+  r.bracket_only = [calibration](const Work& w) {
+    return calibration ? w.implementation == "g.run.filter" : w.implementation.rfind("g.run.", 0) == 0;
+  };
+  if (calibration) r.awake = calibration->awake;
+  std::vector<std::vector<RunTime>> executions(kTimingWarmups + kTimingRepeats);
+  for (auto& runs : executions) {
+    RunJudgement failure;
+    r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+      const RunTimes t = run_times(d, I, ui, rec, r.name, RunGranularity::Node);
+      if (!t.error.empty()) failure.error = t.error;
+      if (calibration) {
+        // run_times refuses every individual submission above kCalibrationMaxCommits before reading it.
+        for (const auto count : t.commits) {
+          EXPECT_LE(count, kCalibrationMaxCommits) << r.name;
+          calibration->max_commits = std::max(calibration->max_commits, count);
+        }
+        if (t.handover_ns) calibration->handovers_ns.push_back(*t.handover_ns);
+      }
+      runs.insert(runs.end(), t.runs.begin(), t.runs.end());
+    };
+    const Outcome o = execute(ex, r);
+    if (!o.error.empty()) failure.error = o.error;
+    if (!failure.error.empty()) return failure;
+  }
+  return judge_runs(*ex.device, r.name, executions, RunGranularity::Node, options);
+}
+
 void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes,
                     TimingPlacement placement) {
   std::string error;
@@ -432,9 +488,6 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
     for (const std::string& line : judge_runs(*ex.device, "runs against estimates", {}).lines) std::printf("%s\n", line.c_str());
     return;
   }
-  // The stages alone are bracketed for (a) (InstanceContext::bracket_only): at most four stages and the empty pair, ten
-  // stamps a submission, within kCalibrationMaxCommits.
-  const auto stage = [](const Work& w) { return w.implementation.rfind("g.run.", 0) == 0; };
   RunJudgeOptions judge_options;
   judge_options.calibrated_bracket_ns = filter_bracket_ns(ex.device->deviceClass());
   if (placement == TimingPlacement::GraphCost) judge_options.print_only = "graph-cost: an unguarded job";
@@ -470,21 +523,7 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
       // (a): each stage's chunks as production records them, bracketed once (`timed`) beside the empty pair, in
       // executions of their own; judged against the summed estimates (judge_runs).
       {
-        Run r = run_of(ch, "runs." + ch.name + "." + size_name(w, h), w, h, {{"band_bytes", 0}, {"timed", 1}});
-        r.empty_bracket = true;
-        r.bracket_only = stage;
-        std::vector<std::vector<RunTime>> executions(kTimingWarmups + kTimingRepeats);
-        std::size_t e = 0;
-        r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
-          const RunTimes t = run_times(d, I, ui, rec, r.name, RunGranularity::Node);
-          EXPECT_EQ(t.error, "") << r.name;
-          executions[e].insert(executions[e].end(), t.runs.begin(), t.runs.end());
-        };
-        for (e = 0; e < executions.size(); ++e) {
-          const Outcome o = execute(ex, r);
-          ASSERT_EQ(o.error, "") << r.name;
-        }
-        const RunJudgement j = judge_runs(*ex.device, r.name, executions, RunGranularity::Node, judge_options);
+        const RunJudgement j = judge_chain(ex, ch, "runs." + ch.name + "." + size_name(w, h), w, h, judge_options);
         for (const std::string& line : j.lines) std::printf("%s\n", line.c_str());
         EXPECT_EQ(j.error, "");
         for (const std::string& f : j.envelope_failures) ADD_FAILURE() << f;
