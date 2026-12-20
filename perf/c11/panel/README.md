@@ -2,8 +2,9 @@
 
 **[Full development motion census](motion.md).** Across all 632 movies,
 the unfiltered chapter draw missed total length by 1.05% but broad motion
-by 46.55%. Keep that draw and add a separately weighted ten movies; this
-does not confer coverage of engine timings.
+by 46.55%. The 116-movie panel retains all 106 selections. Count the ten
+extremes once, then draw and weight each chapter pair from the remainder.
+This tests reference motion, not engine timings.
 
 [manifest.json](manifest.json) freezes **14 whole Manim scenes from 14 chapters**,
 not Palladion workloads or timing results. The draw covers 7 development shots
