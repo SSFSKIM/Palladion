@@ -71,6 +71,14 @@ function(pq_motion_target)
     # Keep stock path decoding, view composition, colour, and the exact
     # fallback. Only the lifetime of eligible stroke outlines changes.
     set(stroker "${CMAKE_SOURCE_DIR}/cpp/curve/src/stroke.cpp")
+    set(segments "${CMAKE_SOURCE_DIR}/cpp/curve/src/flatten.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${segments}" "${tier}/coverage.h")
+    file(SHA256 "${segments}" segment_sha)
+    file(SHA256 "${tier}/coverage.h" winding_sha)
+    if(NOT segment_sha STREQUAL "77b631c652579f056c265414d4ba99b8f4989c4c3955daea8a6cfcc4b76501c3"
+       OR NOT winding_sha STREQUAL "9573a2859dd9c503f5f878de9256c8704ed77633be5bf94f21153beb14deedee")
+      message(FATAL_ERROR "Review outline closure and integer gap winding before X rejection")
+    endif()
     set(bridge "${tier}/overlay.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${stroker}" "${bridge}")
     file(SHA256 "${stroker}" stroke_sha)

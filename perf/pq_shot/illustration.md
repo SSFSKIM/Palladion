@@ -68,6 +68,68 @@ cell; the verifier decodes against the stock picture. Count the opening
 label map once plus full receiver storage. The post-equality control
 inspects words and owners only after all shading. Neither is a codec size.
 
+## What displaced the first flight comparison
+
+On position 200 of the same package, `7d1c1dfd3` recorded 726,652
+adjacent matches but only 51 returns after an interruption. Replaying
+those returns costs 681 extra pixel-poses. Test only the neighbouring
+step and stop on the first unequal coverage word; the terminal-only
+alternative misses too many coincident boundaries on position 274.
+The `666d7d5ed` comparison prices all three and a reverse index:
+
+* For each wanted pose in a 64×4 header, keep a bit per intersecting
+  command in each 4×4 cell. Discover backwards, execute in increasing
+  bit order. Retire a cell behind its last full opaque FILL; the class
+  is still the global one. If an older prefix might matter outside the
+  last 64 commands, the ordinary scan remains available for that cell.
+* The wide arm consumes a 16-bit mask of wanted cells per pose and
+  header instead of eight role IDs per cell. Do not even initialize
+  incidence storage for cells served by the preceding pose. The test
+  regenerates every decision with an independent scalar walk.
+* Simple pixels initialize only float colour. In complex cells one
+  fixed colour owns all samples until a nonempty, nonfull mask. Before
+  that mask initialize the remaining slots, preserving slot numbering
+  and the stock split and overflow rules. Never merge equal colours
+  afterwards: their histories can affect the next overflow.
+
+The advisor's `2b1127a18` comparison including `bb4320d49` reports
+3,331,598 sites and 6,672,684 applications at 200, the same with and
+without wide discovery. Named discovery + source + index I/O fell from
+137,522,104 to 99,935,984 B. Separate initialization of mask and colour
+arrays fell from 533,055,680 to 121,038,480 B. Do not add these as a
+bandwidth estimate: the latter can be register writes, and the bank's
+reserved size did not shrink.
+
+## Rejecting geometry before making the outline
+
+`Authored.GatedFlight` keeps the snapshot, not the expanded bridge, on
+the candidate input path. Gate opens before any eager expansion and rolls
+after the input bytes have expired. [Independent evidence](illustration_gate.inc)
+compares its schedule against the full device outline, then checks each
+row's global class, ordered span, paint and payload against tagged stock
+strips, including commands that cannot affect the final picture. The
+same wide receiver verifies the image and picks from the original labels.
+
+The control hull targets this precise strip builder, not arbitrary
+image filters. Include a horizontal tangent at y=0 even when coverage
+is zero: it can change the representation of a neighbouring edge.
+A diagonal square cap and acute miter can both reach farther than
+half the width. `GateReach.*` exercises them as eager fallbacks and
+checks round strokes with closure, direction reversal, caps and
+subpixel boundary contact. A larger filter or different stroker would
+need a fresh reach proof. Price the control scan, expansion, deferred
+inputs, reschedules, live geometry and label table; the extra stock
+strips, eager paths and tagged rerun are verification only.
+
+For horizontal rejection the gate needs the **entire** closed outline
+beyond one side, including the sweep's 0.01 px piece guard. At the left
+edge, all deltas of such an outline apply together at column zero and
+their signed crossings cancel per sample in the Hybrid64 integer winding.
+Dropping only a leg can instead remove a fill across the whole width.
+The mixed probe covers both cases and actual near-edge class changes
+on either side. On real input every rejected outline whose stock hull
+reaches a strip must independently clear a horizontal margin of 0.02 px.
+
 Keep the ordinary broad route unless joint wins after charging discovery,
 source walks, saved values, construction, packet and receiver costs. No
 production chooser or device implementation is changed by this witness.

@@ -7,11 +7,13 @@
 
 namespace palladion::pq::motion {
 // Original local path, actual path-to-pixel transform and device style.
-// -2: ineligible, -1: outside all strip rows, else first possible row.
+// -2: ineligible, -1: whole draw outside the Hybrid64 viewport,
+// else first possible row. Not a per-segment visibility predicate.
 int stroke_row(const curve::Path&,const curve::Affine&,const curve::StrokeStyle&);
 
 struct GateCost {
   size_t strokes=0,eligible=0,culled=0,expanded=0,points=0,controls=0;
+  size_t side_culled=0; // additional horizontal exclusions after Y test
   size_t retained_bytes=0,temporary_bytes=0,rescheduled=0,fetches=0;
   size_t recipes=0,reads=0,device_points=0;
   // High-water item slots summed over poses. Their backing is
