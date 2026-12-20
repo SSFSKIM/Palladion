@@ -261,6 +261,12 @@ Work merge(const Exposure& e,auto& sink,const Background& bg={}) {
       ++w.pictures;
       ++w.folds;
       const auto value=runs[i].finish(p,bg);
+      if constexpr (requires { sink.constant_pixel(p,owners[i],value); }) {
+        if (uniform) {
+          sink.constant_pixel(p,owners[i],value);
+          continue;
+        }
+      }
       sink.pixel(p,owners[i],value);
       if (uniform) for (Word j=1;j<16;++j) sink.pixel(index(id,j),owners[i],value);
     }

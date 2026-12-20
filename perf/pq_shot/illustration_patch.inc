@@ -49,7 +49,8 @@ struct Writer {
   Canvas& receiver;
   std::array<Word,4096> buffer;
   size_t used=0, sent=0, bursts=0, comparisons=0, literals=0, flat=0;
-  Received lane[16];
+  size_t header=0;
+  Received previous{};
 
   explicit Writer(Canvas& r):receiver(r) {}
   void flush() {
@@ -65,24 +66,26 @@ struct Writer {
 
   void pixel(Word p,Word tag,const Sample& s) {
     const Word i=(p/width%4)*4+p%4;
-    lane[i]={s.rgba,tag};
-    if (i<15) return;
-    if (used+33>buffer.size()) flush();
-    const Word id=p/width/4*cols+p%width/4;
-    Word& header=buffer[used++];
-    header=id;
-    bool same=true;
-    for (Word j=1;j<16;++j) {
+    if (!i) {
+      if (used+33>buffer.size()) flush();
+      header=used++;
+      buffer[header]=p/width/4*cols+p%width/4;
+      ++flat;
+    } else {
+      // 17 address bits leave exactly 15 in-cell transitions. Include
+      // ownership even on a perfectly flat colour or a transparent pick.
       ++comparisons;
-      same&=lane[j].rgba==lane[0].rgba && lane[j].owner==lane[0].owner;
+      if (previous.rgba==s.rgba && previous.owner==tag) return;
+      if (buffer[header]<=mask) --flat;
+      buffer[header]|=1u<<(16+i);
     }
-    flat+=same;
-    for (Word j=0;j<(same ? 1u : 16u);++j) {
-      if (j) header|=1u<<(16+j);
-      buffer[used++]=lane[j].rgba;
-      buffer[used++]=lane[j].owner;
-      ++literals;
-    }
+    previous={s.rgba,tag};
+    buffer[used++]=s.rgba;
+    buffer[used++]=tag;
+    ++literals;
+  }
+  void constant_pixel(Word p,Word tag,const Sample& s) {
+    pixel(p,tag,s);
   }
 };
 
