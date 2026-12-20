@@ -1509,10 +1509,12 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     // A product answered Wait: the instantiation waits on its ticket (registered after the answer is posted, so the
     // Room, called at once when the ticket is due already, comes after it), then asks again. A product's ticket is
     // root-scoped (its budget lives as long as the device): whenRoom never refuses it freshly given.
+    // Posting returns the effect lease: cancellation can destroy the resolver before registration.
+    const gpu::RoomTicket ticket = resolver->waitOn;
     d.answer = Answer::Wait;
     post(d);
     productTickets_->registered.fetch_add(1);
-    const bool kept = dev_.derivedBudget().whenRoom(resolver->waitOn, [in = inbox_, req = e.req, n = productTickets_] {
+    const bool kept = dev_.derivedBudget().whenRoom(ticket, [in = inbox_, req = e.req, n = productTickets_] {
       n->called.fetch_add(1);
       Event x;
       x.kind = Event::Kind::Room;
