@@ -864,6 +864,11 @@ struct SurfaceAnswer {
 // arrives fresh (presents no lineage) gets Wait by its own acts; a Wait is not a promise of room. Registration
 // changes neither a retry's lineage nor its eligibility at the gate. Parking can change its answer: a yielding
 // holder told to end gets EndThisFrame where a retry without parking could have waited.
+// An owner that must record a whole instance before submitting any of its units may judge a standing Device refusal
+// of its cold, loan-free instance final itself (the owner's judgement, not the layer's Never): the refusal must still
+// stand after the owner's own reclaim (Device::reclaim) and a recheck of that refusal's ticket, and no return
+// independent of the owner may remain. The frames the instance requires together, the products it pins and its
+// permanent resident allocations are the owner's own holdings there, not potential returns.
 // The lineage. A gated entry is its lineage's only once the device has refused it. A frame keeps its own in the layer:
 // its lineage record, independent of waiting, keyed by the request (operation, stream key and exact bytes or the
 // placements' descriptors, the fresh part's kind and size). A different request is an arrival. A call whose makes the
@@ -954,11 +959,12 @@ struct SurfaceAnswer {
 // (Growth), the oldest frame's first: a younger growth that would fit registers and waits behind an older one on a
 // chain they share. A request held behind growths is stuck while any growth it waits behind is, directly or through
 // older ones: their refusing nodes are its stall obstacles beside its own (one rule, needplan::behindGrowths, which
-// the layer and its model both run). When every frame that
-// holds memory in a stalled scope waits to grow (Stalls, above), none can release, so the youngest registered growth is
-// refused: done(false) here means "end this frame", the caller's obligation (end it or otherwise release it; a caller
-// that calls again instead waits on its deficit and meets the rule again), unlike a refusal for size (a lowered limit,
-// whose retry is answered Never). The rule repeats until one frame can proceed.
+// the layer and its model both run). A stalled scope's report, and so which growth it refuses, is Stalls' rule alone
+// (above): a growth may be refused as the told yielding holder's own, or as the youngest growth where every frame the
+// report counts waits to grow. done(false) here means "end this frame", the caller's obligation (end it or otherwise
+// release it; a caller that calls again instead waits on its deficit and meets the rule again), unlike a refusal for
+// size (a lowered limit, whose retry is answered Never). The report repeats, a pass at a time, until one frame can
+// proceed.
 //
 // What Metal cannot promise: commit:count: returns nothing, and a refusal for memory arrives in the commit's feedback
 // (MTL4CommandQueueErrorOutOfMemory, MTL4CommandQueue.h), so "no admitted frame fails at submission" is held by the
@@ -1022,10 +1028,10 @@ public:
     // holder's whenRoom thread when it parks and closes a stall; the completion thread when completed work
     // ends another frame and frees its room; a thread that releases another
     // frame with nothing in flight, and so grants it (or refuses it, as below); or the grower's own thread,
-    // synchronously, before grow() returns Waiting, when the wait would close a circle of frames waiting on each other
-    // and the youngest's growth is refused. So `done` may run before grow() returns, on any of those threads. A refusal
-    // leaves the frame with what it had, and makes every live recording of the frame whose Stream slot of `key` is not
-    // yet bound Refused at once (none for kWholeFrame). `done` may be null.
+    // synchronously, before grow() returns Waiting, when its registration closes a stall whose report refuses it
+    // (Release, "Stalls", which alone says whose growth). So `done` may run before grow() returns, on any of those
+    // threads. A refusal leaves the frame with what it had, and makes every live recording of the frame whose Stream
+    // slot of `key` is not yet bound Refused at once (none for kWholeFrame). `done` may be null.
     virtual Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool granted, const std::string& why)> done) = 0;
     // What recording `graph` on the frame now would add beyond its slack (reserved() less the bytes of the chunks it
     // holds): a dry run, changing nothing, of the placement record makes for the graph's frame-local slots that take
