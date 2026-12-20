@@ -2880,7 +2880,9 @@ CallAnswer Composer::passOpen(DeviceImpl& d, const RecordingImpl& r, std::string
         // generation the device has moved past. An extra wake costs a retry refused again; a lost one is a hang.
         DeviceImpl::AtCommit at{base.returnGen, base.credits};
         if (freed && !returned) at.returnGen = d.pressureState_.returnGen - 1;
-        const uint64_t cohort = exposed ? d.pressureState_.cohort : recovered ? base.cohort : needplan::kNoCohort;
+        // A recovery completed since the commit outranks a renewed exposure (e4's ruling): that recovery is an event
+        // the refusal did not see, so its ticket is called as it registers, not left for the new one's completion.
+        const uint64_t cohort = recovered ? base.cohort : exposed ? d.pressureState_.cohort : needplan::kNoCohort;
         a = d.deviceWait(needplan::Entry{false, cohort}, at, b, f->reserved_, f);
     }
     // Memory outside the frame's arenas: no frame generation, so the recording's own teardown, which returns its slots

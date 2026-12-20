@@ -801,7 +801,10 @@ struct SurfaceAnswer {
 //    way to its free), or once, for a call that reserved while the device was not under pressure, when the device's
 //    recovery completes (below). Never on the release of memory a refused or undone call made and never published
 //    (speculative): two calls that a device giving nothing more refuses end in never (each on the retry that presents
-//    its lineage, the gate form below) rather than calling each other.
+//    its lineage, the gate form below) rather than calling each other. A pass's refusal for the device's own memory at
+//    its open (no chunk made for it) is called at registration when the device completed a recovery since its
+//    recording's commit, even if a new maker has since put the device under pressure again: that recovery is an event
+//    it did not see.
 //  - the gate (Gate: the device is under pressure and the gate is not available): when it is, on a non-speculative
 //    return, or a lowered limit that makes the request impossible.
 //  - its frame (Frame: the frame's own reservation cannot hold a placement; a grow answers it): when the frame's room
