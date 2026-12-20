@@ -352,6 +352,8 @@ public:
     RefusalKind kind() const { return kind_; }
     const std::string& why() const { return why_; }
     uint64_t shortfall() const { return shortfall_; }
+    // The diagnostic, moved out (record's and a pass's report): a move, which cannot throw once a wait is recorded.
+    std::string takeWhy() { return std::move(why_); }
 
 private:
     friend class Composer;
@@ -2802,13 +2804,18 @@ CallAnswer Composer::device(DeviceImpl& d, const DeviceImpl::Call& c) {
     const DeviceImpl::CallFacts& x = c.facts;
     const auto& m = x.made_;
     assert(m.budget && m.frame == x.sample_.frame() && "a device refusal with no make's request for the retry's frame");
+    // Its report first, while nothing is recorded, and only a recording's (a stream region carries none): nothing
+    // fallible of the composer's runs once placementAnswer has recorded the frame's wait, so a throw cannot leave the
+    // frame counted as waiting with no answer given.
+    std::string why;
+    if (x.rec_)
+        why = slotOf(x) + "the device refused " + std::to_string(m.chunk) + " bytes of " + memKindName(m.kind) +
+              ": physical memory, which no growth answers (budget '" + m.budget->name() + "')";
     // On the maker's commit, never Never itself (Never is the standing refusal's, on a retry that made no entry),
     // answered as a placement's: its frame's room as the retry found it, its frame's wait, and a stall that tells its
     // waiters (stalledWith: a growth circle's one end is judgeStall's).
     const Refusal r = d.placementAnswer(d.deviceWait(c.entry, x.at_, m.budget, m.bytes, m.frame), x.sample_);
-    return CallAnswer(r, RefusalKind::Physical,
-                      slotOf(x) + "the device refused " + std::to_string(m.chunk) + " bytes of " + memKindName(m.kind) +
-                          ": physical memory, which no growth answers (budget '" + m.budget->name() + "')");
+    return CallAnswer(r, RefusalKind::Physical, std::move(why));
 }
 
 CallAnswer Composer::cut(DeviceImpl& d, const DeviceImpl::Call& c) {
@@ -2824,12 +2831,15 @@ CallAnswer Composer::cut(DeviceImpl& d, const DeviceImpl::Call& c) {
         d.nameFrame(*m.frame);
         TA::placement(r, x.sample_);
     }
-    std::string why = slotOf(x) + "the frame pool's limit (" + std::to_string(m.budget->root()->limit()) +
-                      " bytes) was lowered below what it holds before a new " + memKindName(m.kind) + " chunk of " +
-                      std::to_string(m.chunk) + " bytes was made (budget '" + m.budget->name() + "')";
-    if (r.never())
-        why += "; " + DeviceImpl::tooLarge("its frame's reservation of " + std::to_string(m.bytes) + " bytes", m.budget,
-                                           m.bytes);
+    std::string why;  // a recording's report (a stream region carries none)
+    if (x.rec_) {
+        why = slotOf(x) + "the frame pool's limit (" + std::to_string(m.budget->root()->limit()) +
+              " bytes) was lowered below what it holds before a new " + memKindName(m.kind) + " chunk of " +
+              std::to_string(m.chunk) + " bytes was made (budget '" + m.budget->name() + "')";
+        if (r.never())
+            why += "; " + DeviceImpl::tooLarge("its frame's reservation of " + std::to_string(m.bytes) + " bytes",
+                                               m.budget, m.bytes);
+    }
     return CallAnswer(r, RefusalKind::Physical, std::move(why));
 }
 
@@ -3011,8 +3021,16 @@ Refusal DeviceImpl::placementAnswer(Refusal r, const FrameSample& s, bool local)
     if (local) TA::placement(r, s);
     if (o == needplan::Obstacle::Gate) return r;  // the gate is a maker in flight: no waiting
     refused(f, r, false, false);
-    // Stalled with it counted: a holder must end (gpu.h, Refusal::Action::AHolderEnds). It stays waiting, told.
-    if (stalledWith(f)) {
+    // Stalled with it counted: a holder must end (gpu.h, Refusal::Action::AHolderEnds). It stays waiting, told. The
+    // judgement allocates: should it throw, the wait just recorded goes with the answer that is not given.
+    bool stalled = false;
+    try {
+        stalled = stalledWith(f);
+    } catch (...) {
+        beginCall(f);
+        throw;
+    }
+    if (stalled) {
         told(f);
         return TA::ownEvent(Refusal::Action::AHolderEnds);
     }
@@ -4289,9 +4307,9 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
             refusalKind_ = kind;
             // The device refused memory no fresh make asked for (a pass's attachment view): a Device ticket.
             if (kind == RefusalKind::Physical && frame && live()) {
-                const CallAnswer a = Composer::passOpen(*dev, *this, std::move(why));
+                CallAnswer a = Composer::passOpen(*dev, *this, std::move(why));
                 refused_ = a.refused(), refusalShortfall_ = a.shortfall();
-                why = a.why();
+                why = a.takeWhy();
             }
         }
         if (counted) refuse(std::move(why), d, rule);
@@ -6262,11 +6280,11 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
     // A refused recording is this thread's until returned: its own answer is read without the lock. A refusal for
     // memory carries its kind (Placement or Physical); any other is final.
     const bool published = ri->state() != RecordingState::Refused;
-    const CallAnswer a = published ? call.finish(true, {}, false, ri.get())
-                                   : call.finish(false, ri->refused_, ri->refusalKind_ != RefusalKind::None, ri.get());
-    if (a.composed()) {
+    CallAnswer a = published ? call.finish(true, {}, false, ri.get())
+                             : call.finish(false, ri->refused_, ri->refusalKind_ != RefusalKind::None, ri.get());
+    if (a.composed()) {  // nothing here allocates: the report is moved in
         DeviceLock l(m_);
-        ri->refused_ = a.refused(), ri->refusalKind_ = a.kind(), ri->refusal_ = a.why();
+        ri->refused_ = a.refused(), ri->refusalKind_ = a.kind(), ri->refusal_ = a.takeWhy();
         ri->refusalShortfall_ = a.shortfall();
     }
     return r;
