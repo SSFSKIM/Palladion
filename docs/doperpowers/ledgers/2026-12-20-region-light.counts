@@ -1,0 +1,97 @@
+# 9640db7b8 C++20 Linux CPU
+support width=320 frame=50 union=307 pieces=3378 admitted=108
+witness stock green=152.8317348,152.8114491,152.8084772 veto=0 proved=0
+witness satin green=153.1498,153.1347894,153.1308194 veto=0 proved=0
+witness park green=187.5212773,189.8467807,189.6296184 veto=0 proved=0
+witness sweep green=187.5212773,225.3830603,225.3478818 veto=1 proved=0
+witness bevel green=142.8579478,206.6336031,205.3652676 veto=1 proved=0
+support width=320 frame=51 union=311 pieces=3446 admitted=109
+support width=320 frame=52 union=318 pieces=3518 admitted=111
+width=320 identicalAnchorSeparatedOver2=195 gap=89.80881504 at=50:114,174 common/park/sweep 167.1848504,170.6669342,163.9330368 171.8088703,174.7610931,168.5904121 82.0000553,105.7972203,80.02091586
+baseReference poses=24 triTests=15744 clip=9874 fan=8667 shades=82456
+stock top=245 anchorLights=572 poseLights=3426 commonLights=438 domains=328 bounds=573 declinedDomain=0 filmBoxes=328 lutKnots=3010 preVetoSaves=0,0 preVetoLostAccepts=0 refTopShades=16304
+one n=328 over1=0 byteOver1=0 rms=0.02518092045 peak=0.08272090547 at=52:110,170
+perPose n=328 over1=0 byteOver1=0 rms=0.002187595705 peak=0.02582991822 at=50:111,175
+veto acceptedTop=245 rejectedWithin1=0 routedLights=572 accepted n=328 over1=0 byteOver1=0 rms=0.02518092045 peak=0.08272090547 at=52:110,170
+withPoseFallback n=328 over1=0 byteOver1=0 rms=0.02518092045 peak=0.08272090547 at=52:110,170
+interval acceptedTop=131 rejectedWithin1=114 routedLights=1752 accepted n=214 over1=0 byteOver1=0 rms=0.01457639102 peak=0.05943506353 at=51:116,168
+withPoseFallback n=328 over1=0 byteOver1=0 rms=0.01193008476 peak=0.05943506353 at=51:116,168
+spatialCheck n=328 over1=0 byteOver1=0 rms=1.597088556e-05 peak=4.793426446e-05 at=50:124,161
+satin top=245 anchorLights=572 poseLights=3426 commonLights=438 domains=328 bounds=573 declinedDomain=0 filmBoxes=328 lutKnots=3363 preVetoSaves=0,0 preVetoLostAccepts=0 refTopShades=16304
+one n=328 over1=0 byteOver1=0 rms=0.02135434175 peak=0.06849149233 at=50:117,170
+perPose n=328 over1=0 byteOver1=0 rms=0.002472859034 peak=0.02407561448 at=50:111,175
+veto acceptedTop=245 rejectedWithin1=0 routedLights=572 accepted n=328 over1=0 byteOver1=0 rms=0.02135434175 peak=0.06849149233 at=50:117,170
+withPoseFallback n=328 over1=0 byteOver1=0 rms=0.02135434175 peak=0.06849149233 at=50:117,170
+interval acceptedTop=120 rejectedWithin1=125 routedLights=1838 accepted n=203 over1=0 byteOver1=0 rms=0.008799773805 peak=0.04208580433 at=50:125,162
+withPoseFallback n=328 over1=0 byteOver1=0 rms=0.007259835922 peak=0.04208580433 at=50:125,162
+spatialCheck n=328 over1=0 byteOver1=0 rms=6.895948388e-06 peak=2.021669246e-05 at=50:125,161
+park top=245 anchorLights=572 poseLights=3426 commonLights=438 domains=328 bounds=573 declinedDomain=0 filmBoxes=328 lutKnots=131021 preVetoSaves=0,0 preVetoLostAccepts=0 refTopShades=61140
+one n=328 over1=94 byteOver1=74 rms=1.263818702 peak=5.301128682 at=50:113,175
+perPose n=328 over1=46 byteOver1=33 rms=0.6135220425 peak=2.302093487 at=50:116,172
+veto acceptedTop=245 rejectedWithin1=0 routedLights=572 accepted n=328 over1=94 byteOver1=74 rms=1.263818702 peak=5.301128682 at=50:113,175
+withPoseFallback n=328 over1=94 byteOver1=74 rms=1.263818702 peak=5.301128682 at=50:113,175
+interval acceptedTop=36 rejectedWithin1=115 routedLights=2702 accepted n=119 over1=0 byteOver1=0 rms=0.01855451655 peak=0.1158174684 at=52:108,173
+withPoseFallback n=328 over1=46 byteOver1=33 rms=0.6135333277 peak=2.302093487 at=50:116,172
+spatialCheck n=328 over1=0 byteOver1=0 rms=1.515039269e-05 peak=6.745285793e-05 at=50:123,164
+sweep top=245 anchorLights=572 poseLights=3426 commonLights=438 domains=328 bounds=573 declinedDomain=0 filmBoxes=328 lutKnots=861024 preVetoSaves=245,860890 preVetoLostAccepts=3 refTopShades=61140
+one n=328 over1=205 byteOver1=203 rms=28.75276485 peak=88.63797163 at=50:122,165
+perPose n=328 over1=4 byteOver1=0 rms=0.2745150914 peak=1.1202086 at=52:112,166
+veto acceptedTop=0 rejectedWithin1=40 routedLights=2993 accepted n=83 over1=0 byteOver1=0 rms=0.0005204937541 peak=0.001912925128 at=52:105,175
+withPoseFallback n=328 over1=4 byteOver1=0 rms=0.2745150734 peak=1.1202086 at=52:112,166
+interval acceptedTop=3 rejectedWithin1=37 routedLights=2969 accepted n=86 over1=0 byteOver1=0 rms=0.002492488713 peak=0.0145950555 at=51:120,160
+withPoseFallback n=328 over1=4 byteOver1=0 rms=0.2745179029 peak=1.1202086 at=52:112,166
+spatialCheck n=328 over1=0 byteOver1=0 rms=1.957074904e-05 peak=0.0001100853033 at=52:111,169
+bevel top=245 anchorLights=572 poseLights=3426 commonLights=438 domains=328 bounds=573 declinedDomain=0 filmBoxes=328 lutKnots=846194 preVetoSaves=245,846060 preVetoLostAccepts=8 refTopShades=15651840
+one n=328 over1=183 byteOver1=181 rms=33.65277378 peak=109.6423045 at=51:109,174
+perPose n=328 over1=175 byteOver1=169 rms=14.75509163 peak=71.98113692 at=52:108,172
+veto acceptedTop=0 rejectedWithin1=62 routedLights=2993 accepted n=83 over1=0 byteOver1=0 rms=0.0005204937541 peak=0.001912925128 at=52:105,175
+withPoseFallback n=328 over1=175 byteOver1=169 rms=14.75509163 peak=71.98113692 at=52:108,172
+interval acceptedTop=8 rejectedWithin1=54 routedLights=2929 accepted n=91 over1=0 byteOver1=0 rms=0.0013408797 peak=0.01757813835 at=50:124,164
+withPoseFallback n=328 over1=175 byteOver1=169 rms=14.75509164 peak=71.98113692 at=52:108,172
+spatialCheck n=328 over1=0 byteOver1=0 rms=7.988815443e-06 peak=2.84466762e-05 at=50:112,173
+support width=1920 frame=50 union=6721 pieces=19834 admitted=2992
+support width=1920 frame=51 union=6800 pieces=20278 admitted=3019
+support width=1920 frame=52 union=6816 pieces=20722 admitted=3050
+width=1920 identicalAnchorSeparatedOver2=5655 gap=149.4589957 at=50:702,1027 common/park/sweep 204.5122219,206.1334029,201.7264721 208.1222961,209.420091,205.4457026 60.02990357,110.5274764,55.98670683
+baseReference poses=24 triTests=434928 clip=267707 fan=129860 shades=1401320
+stock top=5866 anchorLights=12300 poseLights=58015 commonLights=7236 domains=9061 bounds=12828 declinedDomain=0 filmBoxes=9061 lutKnots=46159 preVetoSaves=0,0 preVetoLostAccepts=0 refTopShades=252880
+one n=9061 over1=0 byteOver1=0 rms=0.03466560618 peak=0.1068126027 at=50:677,1053
+perPose n=9061 over1=0 byteOver1=0 rms=0.0001889861668 peak=0.006109202201 at=52:634,1043
+veto acceptedTop=5866 rejectedWithin1=0 routedLights=12300 accepted n=9061 over1=0 byteOver1=0 rms=0.03466560618 peak=0.1068126027 at=50:677,1053
+withPoseFallback n=9061 over1=0 byteOver1=0 rms=0.03466560618 peak=0.1068126027 at=50:677,1053
+interval acceptedTop=5866 rejectedWithin1=0 routedLights=12300 accepted n=9061 over1=0 byteOver1=0 rms=0.03466560618 peak=0.1068126027 at=50:677,1053
+withPoseFallback n=9061 over1=0 byteOver1=0 rms=0.03466560618 peak=0.1068126027 at=50:677,1053
+spatialCheck n=9061 over1=0 byteOver1=0 rms=2.144458725e-07 peak=7.673411204e-07 at=50:747,964
+satin top=5866 anchorLights=12300 poseLights=58015 commonLights=7236 domains=9061 bounds=12828 declinedDomain=0 filmBoxes=9061 lutKnots=54923 preVetoSaves=0,0 preVetoLostAccepts=0 refTopShades=252880
+one n=9061 over1=0 byteOver1=0 rms=0.02820024257 peak=0.08661503472 at=50:742,983
+perPose n=9061 over1=0 byteOver1=0 rms=0.0001807540573 peak=0.005101351999 at=52:634,1043
+veto acceptedTop=5866 rejectedWithin1=0 routedLights=12300 accepted n=9061 over1=0 byteOver1=0 rms=0.02820024257 peak=0.08661503472 at=50:742,983
+withPoseFallback n=9061 over1=0 byteOver1=0 rms=0.02820024257 peak=0.08661503472 at=50:742,983
+interval acceptedTop=5825 rejectedWithin1=41 routedLights=12500 accepted n=9020 over1=0 byteOver1=0 rms=0.0281363882 peak=0.08661503472 at=50:742,983
+withPoseFallback n=9061 over1=0 byteOver1=0 rms=0.02807266274 peak=0.08661503472 at=50:742,983
+spatialCheck n=9061 over1=0 byteOver1=0 rms=1.515846134e-07 peak=7.776486228e-07 at=52:635,1043
+park top=5866 anchorLights=12300 poseLights=58015 commonLights=7236 domains=9061 bounds=12828 declinedDomain=0 filmBoxes=9061 lutKnots=2872169 preVetoSaves=0,0 preVetoLostAccepts=0 refTopShades=948300
+one n=9061 over1=3661 byteOver1=3211 rms=2.03563729 peak=9.341383746 at=50:680,1053
+perPose n=9061 over1=0 byteOver1=0 rms=0.03574764287 peak=0.3264679101 at=50:687,1046
+veto acceptedTop=5866 rejectedWithin1=0 routedLights=12300 accepted n=9061 over1=3661 byteOver1=3211 rms=2.03563729 peak=9.341383746 at=50:680,1053
+withPoseFallback n=9061 over1=3661 byteOver1=3211 rms=2.03563729 peak=9.341383746 at=50:680,1053
+interval acceptedTop=102 rejectedWithin1=2103 routedLights=48505 accepted n=3297 over1=0 byteOver1=0 rms=0.01183765556 peak=0.213787412 at=52:640,1045
+withPoseFallback n=9061 over1=0 byteOver1=0 rms=0.03644950391 peak=0.3264679101 at=50:687,1046
+spatialCheck n=9061 over1=0 byteOver1=0 rms=1.16299522e-07 peak=6.398486505e-07 at=50:694,1038
+sweep top=5866 anchorLights=12300 poseLights=58015 commonLights=7236 domains=9061 bounds=12828 declinedDomain=0 filmBoxes=9061 lutKnots=26033614 preVetoSaves=5866,26032026 preVetoLostAccepts=14 refTopShades=948300
+one n=9061 over1=5740 byteOver1=5715 rms=37.97202544 peak=145.7704983 at=50:703,1026
+perPose n=9061 over1=0 byteOver1=0 rms=0.02938217977 peak=0.2929277304 at=52:642,1042
+veto acceptedTop=0 rejectedWithin1=126 routedLights=49189 accepted n=3195 over1=0 byteOver1=0 rms=0.001384748165 peak=0.002872617436 at=50:763,966
+withPoseFallback n=9061 over1=0 byteOver1=0 rms=0.02939366911 peak=0.2929277304 at=52:642,1042
+interval acceptedTop=14 rejectedWithin1=112 routedLights=49094 accepted n=3209 over1=0 byteOver1=0 rms=0.00229682549 peak=0.08828999054 at=50:718,1013
+withPoseFallback n=9061 over1=0 byteOver1=0 rms=0.02941394152 peak=0.2929277304 at=52:642,1042
+spatialCheck n=9061 over1=0 byteOver1=0 rms=1.394722696e-07 peak=5.965114838e-07 at=50:698,1029
+bevel top=5866 anchorLights=12300 poseLights=58015 commonLights=7236 domains=9061 bounds=12828 declinedDomain=0 filmBoxes=9061 lutKnots=17622618 preVetoSaves=5517,17591203 preVetoLostAccepts=52 refTopShades=15172800
+one n=9061 over1=5292 byteOver1=5213 rms=31.84939282 peak=117.5925207 at=52:641,1040
+perPose n=9061 over1=1613 byteOver1=1295 rms=1.040656774 peak=10.5029374 at=52:638,1044
+veto acceptedTop=349 rejectedWithin1=301 routedLights=47788 accepted n=3544 over1=76 byteOver1=63 rms=0.302121977 peak=3.804700127 at=50:740,987
+withPoseFallback n=9061 over1=1689 byteOver1=1358 rms=1.057499133 peak=10.5029374 at=52:638,1044
+interval acceptedTop=141 rejectedWithin1=433 routedLights=48315 accepted n=3336 over1=0 byteOver1=0 rms=0.007351651916 peak=0.1211010421 at=50:726,1004
+withPoseFallback n=9061 over1=1613 byteOver1=1295 rms=1.040664864 peak=10.5029374 at=52:638,1044
+spatialCheck n=9061 over1=0 byteOver1=0 rms=9.862013941e-05 peak=0.0007030012089 at=52:663,1010
+PASS controls; inspect interval selectivity, cost and fallback errors
