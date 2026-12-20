@@ -839,8 +839,26 @@ TEST(Overlay2dNode, TheLoweringReadsTheDeclaration) {
   over.fixed = graph::Cost::Fs::fs(2 * bound_ps * 1000);
   over.unit = graph::Cost::Fs::fs(1'000'000);
   {
-    SCOPED_TRACE("(b) apple_tile refuses, typed");
+    // N3's lowering (graph, from the thirty-sixth landing): a pass over the bound at its finest chunk lowers there as
+    // over-bound chunks, reported by name; only above the class's hard ceiling (hard_dispatch_ns) is it refused.
+    SCOPED_TRACE("(b) apple_tile, over the bound below its hard ceiling: over-bound chunks, reported");
     auto [dev, reg] = setup(DeviceClass::AppleTile, over);
+    FrameSetup f(*dev, reg, d, std::cref(res), true, Answer::Keep, 1, 160, 90, {stand_in_bound()});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const Instantiated in = instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_FALSE(in.refusal);
+    EXPECT_GT(in.instance->over_bound_chunks, 0u);
+    bool named = false;
+    for (const std::string& r : in.instance->reports) named = named || r.find(kResolvePass) != std::string::npos;
+    EXPECT_TRUE(named) << "the over-bound pass is reported";
+  }
+  {
+    SCOPED_TRACE("(b) apple_tile, above its hard ceiling: refused, typed");
+    const std::uint64_t ceiling_ps = graph::hard_dispatch_ns(DeviceClass::AppleTile) * 1000;
+    graph::Cost past = over;
+    past.fixed = graph::Cost::Fs::fs(2 * ceiling_ps * 1000);
+    auto [dev, reg] = setup(DeviceClass::AppleTile, past);
     FrameSetup f(*dev, reg, d, std::cref(res), true, Answer::Keep, 1, 160, 90, {stand_in_bound()});
     ASSERT_TRUE(f.error.empty()) << f.error;
     const Instantiated in = instantiate(f.ic);
@@ -848,8 +866,8 @@ TEST(Overlay2dNode, TheLoweringReadsTheDeclaration) {
     ASSERT_TRUE(in.refusal) << in.error;
     EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
     EXPECT_EQ(in.refusal->pass, 0u) << "overlay2d.resolve, the fragment's only pass";
-    EXPECT_EQ(in.refusal->estimate_ps, (over.fixed.value() + over.unit.value()) / 1000);
-    EXPECT_EQ(in.refusal->bound_ps, bound_ps);
+    EXPECT_EQ(in.refusal->estimate_ps, (past.fixed.value() + past.unit.value()) / 1000);
+    EXPECT_EQ(in.refusal->bound_ps, ceiling_ps);
     EXPECT_NE(in.error.find(kResolvePass), std::string::npos) << in.error;
   }
   {
