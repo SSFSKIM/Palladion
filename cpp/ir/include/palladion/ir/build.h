@@ -74,8 +74,9 @@ class PackageBuild {
   /// places, as the declarations stand here: a node that states avoid, or a container a declared
   /// pose with sets lays out (named at the container): the build did not run the layout stage
   /// (jobs::layout_stage), which ir does not link. It does not catch a stage that ran and left a
-  /// node without a row: that is for the stage's own tests. First, a member of C3's redraw floor
-  /// that a stage wrote after validation is refused by name (eval::refuse_redraw_members).
+  /// node without a row: that is for the stage's own tests. First, a redraw slot (C3's redraw floor)
+  /// that a stage wrote or changed after validation is checked as validation checks one
+  /// (eval::check_redraw_slots).
   std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
 
   /// The glyphs whose constant Choice validation could not evaluate (it reads a world or a
@@ -87,6 +88,11 @@ class PackageBuild {
   /// succeeds, whether or not it found anything to place; a test that writes Baked.layout by hand
   /// in its place sets it. ir runs no layout stage (it does not link the typesetting library).
   bool laid_out = false;
+
+  /// The resources whose PathData points a redraw slot's scan found finite in this build (C3's redraw
+  /// floor; eval::PathPointsMemo), by index: a build's resources never change, so validation's scan
+  /// serves finish's.
+  std::vector<char> redraw_points_finite;
 
  private:
   PackageBuild() = default;

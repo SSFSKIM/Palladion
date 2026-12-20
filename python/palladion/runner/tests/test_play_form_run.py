@@ -33,13 +33,16 @@ def test_a_bodys_measurement_answers_through_the_runs_provider_which_leaves_with
     assert current_measure_provider() is None
 
 
-def test_a_refusal_on_both_frame_clocks_names_the_first_through_run(tmp_path, recorder, monkeypatch):
-    """A play-form scene refused on Manim's frame clock and on the exact one: the runner's
-    message and report carry the note naming Manim's refusal, not the exact clock's alone."""
+def test_a_compile_diagnostic_reaches_the_runner_once_with_its_notes(tmp_path, recorder, monkeypatch):
     from palladion.timeline.compile import Compiler
 
+    attempts = []
+
     def refusing(self, *args, **kwargs):
-        raise DiagnosticError("PLAY_COWRITE", f"refused on {self.s.frame_clock}", "<scene>", 1)
+        attempts.append(self.s.frame_clock)
+        e = DiagnosticError("PLAY_COWRITE", "conflicting writes", "<scene>", 1)
+        e.add_note("both clips start here")
+        raise e
 
     monkeypatch.setattr(Compiler, "compile", refusing)
     (tmp_path / ".git").mkdir()
@@ -48,6 +51,7 @@ def test_a_refusal_on_both_frame_clocks_names_the_first_through_run(tmp_path, re
     out = tmp_path / "out"
     assert runner.run(s, ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_ERROR
     said = report(out)["diagnostic"]["message"]
-    assert "refused on exact" in said and "on Manim's frame clock it was refused first (" in said, said
-    assert said.count(" Fix: ") == 1, said  # the exact clock's own; Manim's is cut from the note
+    assert attempts == ["exact"]
+    assert "conflicting writes" in said and said.count("both clips start here") == 1, said
+    assert said.count(" Fix: ") == 1, said
     assert plain_reads.HOOK[0] is None and not recorder

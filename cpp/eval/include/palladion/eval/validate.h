@@ -32,6 +32,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -54,7 +55,7 @@ namespace palladion::eval {
 /// here (the shape's to refuse).
 enum class ReadRule : std::uint8_t {
   Fine,
-  ChoiceNotGlyph,         // a Choice read of a node that is not a Glyph (C3 AD9)
+  ChoiceNotGlyph,         // a Choice read of a node that is not a Glyph or a redraw slot (C3 AD9)
   BoxHoldsViewGroup,      // a box of a node that holds Composition.view_group: it takes in the camera's content
   UnframedUnderViewGroup,  // a World or box read of the group or under it, in world coordinates
   FramedOutsideViewGroup,  // the same, framed at a node that is neither the group nor under it
@@ -157,13 +158,34 @@ std::vector<std::string> baked_sink_fields();
 /// Adds SCHEMA_MEMBER_UNIMPLEMENTED with `message`; returns false.
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message);
 
-/// C3's redraw floor (package.fbs PathChoice, SampleMode) until its evaluation lands: a Path2D whose
-/// source is a PathChoice (a redraw slot) and a StepClip whose sample_mode is Hold are
-/// SCHEMA_MEMBER_UNIMPLEMENTED, naming each; a sample_mode SampleMode does not declare is PACKAGE_INVALID
-/// (the container's load refuses it first). Every boundary a package crosses into a reader runs it:
-/// validate_expressions (the build's validation and the scene evaluator's creation), the range
-/// evaluator's creation, and the build's publication (PackageBuild::finish), so a member a stage writes
-/// after validation is refused by name too. True when it adds nothing.
-bool refuse_redraw_members(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+/// C3's redraw floor (package.fbs PathChoice, SampleMode): what PathChoice refuses, PACKAGE_INVALID naming
+/// the slot: an alternate whose PathData has no points; a value that is not finite in an alternate's place or
+/// points; on the Path2D a dash, a trim_mode other than Proportion, a TrimStart or TrimEnd base off its
+/// default, or a TrimStart, TrimEnd, DashOffset or Geometry track with a clip; a Morph whose source or target
+/// is a slot; on a slot's Choice a clip that is not a StepClip, and a StepClip sample (Baked.tracks) that is
+/// not an integer from 0 to the number of alternates. A StepClip whose sample_mode SampleMode does not declare
+/// is PACKAGE_INVALID too (the container's load refuses it first). What reads points or samples runs where
+/// `resources` is given. Every boundary a package crosses into a reader runs it: validate_expressions (the
+/// build's validation and the scene evaluator's creation, with the Choice's base, check_choices), the range
+/// evaluator's creation, and the build's publication (PackageBuild::finish), so a member a stage writes after
+/// validation is checked too. True when it adds nothing.
+bool check_redraw_slots(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
+                        const PackageResources* resources = nullptr);
+
+/// What check_redraw_slots' points scan found of the resources it read (PackageResources::points): the
+/// scan of a resource, that its PathData's points are all finite, is a pure function of the resource's
+/// bytes, so a resource found so need not be scanned again where its bytes are known to be the same:
+/// by index within one build (a PackageBuild's resources never change), by hash across a process's
+/// loads of packages verified in full (hashed_points_memo). Only a resource found finite is marked; a
+/// bad one is scanned, and refused, every time.
+struct PathPointsMemo {
+  std::function<bool(std::uint32_t)> finite;  // resource r was found so before
+  std::function<void(std::uint32_t)> mark;    // it is found so now
+};
+/// A memo over the process's set of resource hashes found finite, for `container` verified in full
+/// (ir::Verify::Full: its bytes are the bytes its hashes name); nothing for any other container.
+std::optional<PathPointsMemo> hashed_points_memo(const ir::Container& container);
+/// Resources the points scan has read in this process, for tests.
+std::uint64_t points_scans();
 
 }  // namespace palladion::eval
