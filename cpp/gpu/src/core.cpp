@@ -2185,8 +2185,10 @@ public:
     // frame's final answer stands.
     static void armCut(Call& c) {
         assert(c.met == Call::Met::Cut && c.kept.budget && "a cut met with no fresh reservation kept");
-        c.budget = c.kept.budget, c.bytes = c.kept.bytes, c.frame = c.kept.frame;
+        armKept(c);
     }
+    // The exit answers what makeChunk met for the request the reservation kept.
+    static void armKept(Call& c) { c.budget = c.kept.budget, c.bytes = c.kept.bytes, c.frame = c.kept.frame; }
     // The exit hold of a placement call: an untaken reservation given back, its unused claims retired as speculative
     // (idle when the call published), needplan::leave counting them, and the answer to what makeChunk met (none when it
     // met nothing). `published`: the call's result holds what it placed.
@@ -3137,6 +3139,15 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
     align = std::max<uint64_t>(align, kAlign);
     auto failed = [&](AllocFail f, Refusal a) -> Block* {
         if (fail) *fail = f;
+        // The device refused this call's make, and its retry, on a live frame, stopped at a wait of its own before
+        // reporting the refusal (its credit, a growth, the bound, its frame's room): the exit answers the device's
+        // refusal for the request the reservation kept, over that wait, as the refusing hold would have (the model's
+        // deviceAnswer; gpu.h, "Room": the device obstacle). A final answer (never, an own event) stands.
+        if (DeviceImpl::Call* call = DeviceImpl::tlCall;
+            call && call->met == DeviceImpl::Call::Met::Device && !call->budget && call->kept.budget && a.waits()) {
+            DeviceImpl::armKept(*call);
+            a = {};
+        }
         if (answer) *answer = dev_->placementAnswer(a, *this);
         return nullptr;
     };
