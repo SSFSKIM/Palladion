@@ -1,5 +1,6 @@
 // GraphCost.CalibrateFilter's arm (calibrate_filter.h).
 #include "calibrate_filter.h"
+#include "frame_admit.h"
 
 #include <gtest/gtest.h>
 
@@ -157,12 +158,28 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   };
   const auto pairs = [&] {
     for (bool separate : {true, false}) {
-      std::string error;
-      const auto arm = awake->submission_arm(separate, error);
-      if (!error.empty()) {
-        ADD_FAILURE() << error;
+      // An arm whose frames waited for room is void and re-taken (frame_admit.h, unwaitedSample); a failed one fails.
+      struct Taken {
+        SubmissionArm arm;
+        std::string error;
+      };
+      std::uint32_t voided = 0;
+      const Taken taken = unwaitedSample<Taken>(
+          [&](std::uint64_t& waits) {
+            Taken t;
+            t.arm = awake->submission_arm(separate, t.error);
+            waits = t.arm.waits;
+            return t;
+          },
+          [](const Taken& t) { return t.error.empty(); },
+          Taken{{}, "calibrate-filter submission-pair: every retake's frames waited for room"}, voided);
+      if (!taken.error.empty()) {
+        ADD_FAILURE() << taken.error;
         return;
       }
+      if (voided) note(fmt_line("calibrate-filter submission-pair: %u arm(s) voided (their frames waited for room), "
+                                "re-taken", voided));
+      const SubmissionArm& arm = taken.arm;
       if (!arm.answered) {
         note(fmt_line("calibrate-filter submission-pair segments=2 submissions=%u wall_including_filler_ns=%.0f "
                       "bracket_sums=unanswered (reported, never fitted)", arm.submissions, double(arm.wall_ns)));
@@ -347,7 +364,30 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     // Standalone, including recording and release: no CPU timing call separates the paired submits.
     std::vector<std::uint64_t> costs;
     std::string error;
-    for (std::size_t i = 0; i < kTimingRepeats && error.empty(); ++i) costs.push_back(awake->filler_wall_ns(error));
+    // A sample whose filler waited for room is void and re-taken (frame_admit.h, unwaitedSample): no waited sample
+    // reaches the median; a failed one fails at once.
+    struct Wall {
+      std::uint64_t ns = 0;
+      std::string error;
+    };
+    std::uint32_t voided_walls = 0;
+    for (std::size_t i = 0; i < kTimingRepeats && error.empty(); ++i) {
+      std::uint32_t voided = 0;
+      const Wall w = unwaitedSample<Wall>(
+          [&](std::uint64_t& waits) {
+            Wall x;
+            x.ns = awake->filler_wall_ns(x.error, &waits);
+            return x;
+          },
+          [](const Wall& x) { return x.error.empty(); },
+          Wall{0, "calibrate-filter preflight: every retake of a filler wall sample waited for room"}, voided);
+      voided_walls += voided;
+      if (w.error.empty()) costs.push_back(w.ns);
+      else error = w.error;
+    }
+    if (voided_walls)
+      note(fmt_line("calibrate-filter preflight: %u filler wall sample(s) voided (the filler waited for room), re-taken",
+                    voided_walls));
     if (!error.empty()) {
       ADD_FAILURE() << error;
       return out;

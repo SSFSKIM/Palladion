@@ -176,8 +176,12 @@ double time_graph_once(gpu::Device& d, const gpu::PassGraph& g, const Recorder& 
 double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
                   const std::function<void(gpu::Frame&)>& stream = {}) {
   std::uint32_t voided = 0;
+  // A failed sample (-1, its failure already added) is returned at once; only a successful one that waited is re-taken.
   const double ns = unwaitedSample<double>(
-      [&](std::uint64_t& waits) { return time_graph_once(d, g, rec, stream, waits); }, -1, voided);
+      [&](std::uint64_t& waits) { return time_graph_once(d, g, rec, stream, waits); },
+      [](const double& x) { return x >= 0; }, -1, voided);
+  if (voided > 3)  // unwaitedSample's bound of 3 retakes ran out
+    ADD_FAILURE() << "graph-cost timed sample: every retake waited for room, so the case has no figure";
   if (voided) {
     std::printf("graph-cost timed sample: %u voided (its admission or placement waited for room), re-taken%s\n", voided,
                 ns < 0 ? "; every retake waited, so the case has no figure" : "");

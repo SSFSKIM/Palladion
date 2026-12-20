@@ -175,6 +175,22 @@ class RoomWait {
   // A LoansEnd redo (recordWaiting): one round, under the same cap.
   void redo() { ++redos_, ++rounds_; }
 
+  // "" while the call's absolute deadline (its start plus the cap) is ahead, else its timeout: checked before every
+  // retry, whether or not what it waited on is ready, so no retry runs past the cap.
+  std::string late(gpu::Budget& b, const gpu::Refusal& r, const std::string& refused) const {
+    return clock::now() < t0_ + cap_ ? std::string() : timeout(b, r, refused);
+  }
+
+  // The cap's failure: the pool's figures, and the arm's other frames where it holds some (a wait they starve).
+  std::string timeout(gpu::Budget& b, const gpu::Refusal& r, const std::string& refused) const {
+    const std::string cap = "was not served within " + std::to_string(cap_.count()) + " ms";
+    if (!others_.frames) return failure(b, r, refused, cap);
+    return failure(b, r, refused,
+                   cap + ": the arm holds " + std::to_string(others_.frames) + " other frames in this root (" +
+                       std::to_string(others_.bytes) +
+                       " bytes) while its request waits: the harness needs more budget");
+  }
+
   // Waits on a refusal's ticket, `refused` its entry's text: "" when it is called (retry now), else why not (the cap,
   // with the pool's figures, or a defect).
   // `frame` is the frame whose placement waits (null for an admission).
@@ -197,7 +213,7 @@ class RoomWait {
     auto s = pend(frame, asked);
     const gpu::Grow g = grow([s](bool granted, const std::string& why) { s->fire(granted, why); });
     if (g != gpu::Grow::Waiting) s->settle();
-    if (g == gpu::Grow::Granted) return {};
+    if (g == gpu::Grow::Granted) return late(b, {}, asked);
     if (g == gpu::Grow::Refused) return failure(b, {}, asked, "was refused at once (larger than its budget can ever hold)");
     if (std::string e = block(b, {}, asked, s); !e.empty()) return e;
     if (!s->granted)
@@ -274,14 +290,12 @@ class RoomWait {
       if (rc.freed() > 0) ++freed_rounds_;
     }
     std::unique_lock<std::mutex> l(s->m);
-    if (s->cv.wait_until(l, t0_ + cap_, [&] { return s->set; })) return {};
+    const bool set = s->cv.wait_until(l, t0_ + cap_, [&] { return s->set; });
     l.unlock();
-    const std::string cap = "was not served within " + std::to_string(cap_.count()) + " ms";
-    if (!others_.frames) return failure(b, r, refused, cap);
-    return failure(b, r, refused,
-                   cap + ": the arm holds " + std::to_string(others_.frames) + " other frames in this root (" +
-                       std::to_string(others_.bytes) +
-                       " bytes) while its request waits: the harness needs more budget");
+    // A predicate wait answers "set" past the deadline too (an event called before the wait began, at once): the
+    // deadline is checked on its own, so no event that keeps answering at once retries past the cap.
+    if (!set) return timeout(b, r, refused);
+    return late(b, r, refused);
   }
 
   gpu::Device& d_;
@@ -292,12 +306,34 @@ class RoomWait {
   std::uint64_t rounds_ = 0, redos_ = 0, freed_rounds_ = 0;
 };
 
+// The frames the helper admitted with Reservation::noLoan (a LoansEnd redo's, recycle_arm's), by the frame: the state
+// carried with the frame through every later call on it, so a LoansEnd on it is a contract violation at any stage
+// (prepare, record), never a second redo. Under roomWaitsLock; an ended frame's entry is pruned.
+inline std::map<const gpu::Frame*, std::weak_ptr<gpu::Frame>>& noLoanTable() {
+  static std::map<const gpu::Frame*, std::weak_ptr<gpu::Frame>> t;
+  return t;
+}
+inline void markAdmittedWithoutLoans(const std::shared_ptr<gpu::Frame>& f) {
+  std::lock_guard<std::mutex> l(roomWaitsLock());
+  for (auto it = noLoanTable().begin(); it != noLoanTable().end();)
+    it = it->second.expired() ? noLoanTable().erase(it) : std::next(it);
+  noLoanTable()[f.get()] = f;
+}
+inline bool admittedWithoutLoans(const std::shared_ptr<gpu::Frame>& f) {
+  std::lock_guard<std::mutex> l(roomWaitsLock());
+  const auto it = noLoanTable().find(f.get());
+  return it != noLoanTable().end() && it->second.lock() == f;
+}
+
 // The one admission (check_opens.sh's single exception): admits `r` on `b`, waiting while the answer is a Wait and
 // retrying with the latest refusal's lineage, until a frame or a Never. Null with `error` otherwise.
 inline std::shared_ptr<gpu::Frame> admitWith(RoomWait& w, gpu::Budget& b, gpu::Reservation r, std::string& error) {
   for (;;) {
     gpu::Admission a = w.device().admit(b, r);
-    if (a.frame) return std::move(a.frame);
+    if (a.frame) {
+      if (r.noLoan) markAdmittedWithoutLoans(a.frame);
+      return std::move(a.frame);
+    }
     if (!a.refused.waits()) {
       error = w.what() + ": a frame of " + std::to_string(r.total()) + " bytes was refused for good: " + a.what;
       return nullptr;
@@ -359,7 +395,7 @@ inline std::string prepareWith(RoomWait& w, std::shared_ptr<gpu::Frame>& frame, 
 // frame admitted noLoan) or a second one breaks the layer's contract and fails by name. "" or why it failed.
 inline std::string redoWithoutLoans(RoomWait& w, std::shared_ptr<gpu::Frame>& frame, const Readmit* readmit,
                                     const std::string& where, const std::string& text) {
-  if (!readmit)
+  if (!readmit || admittedWithoutLoans(frame))
     return w.what() + ": CONTRACT VIOLATION: " + where + " was answered OwnEvent(LoansEnd) on a frame admitted "
            "without loans (Reservation::noLoan), which a redo without loans does not meet (gpu.h, "
            "Refusal::Action::LoansEnd): " + text;
@@ -367,15 +403,21 @@ inline std::string redoWithoutLoans(RoomWait& w, std::shared_ptr<gpu::Frame>& fr
     return w.what() + ": CONTRACT VIOLATION: the frame readmitted without loans (Reservation::noLoan) met "
            "OwnEvent(LoansEnd) again at " + where + ", which a redo without loans does not meet (gpu.h, "
            "Refusal::Action::LoansEnd): " + text;
+  if (std::string e = w.late(*readmit->budget, {}, where + ", answered OwnEvent(LoansEnd)"); !e.empty()) return e;
   w.redo();
-  frame->release();
-  frame.reset();
+  // The ended frame is released, and stays the caller's until its readmission is served: a readmission refused (a
+  // Never, the cap) leaves the caller the ended frame, never a null one (releasing it again changes nothing).
+  std::shared_ptr<gpu::Frame> ended = std::move(frame);
+  ended->release();
   gpu::Reservation again = readmit->reservation;
   again.noLoan = true;
   again.retryOf = {};
   std::string e;
   frame = admitWith(w, *readmit->budget, again, e);
-  if (!frame) return e;
+  if (!frame) {
+    frame = std::move(ended);
+    return w.what() + ": the frame ended for its loans (OwnEvent(LoansEnd) at " + where + ") was not readmitted: " + e;
+  }
   if (readmit->unit) return prepareWith(w, frame, *readmit->unit, readmit);
   if (readmit->stream) readmit->stream(*frame);
   return {};
@@ -527,20 +569,21 @@ inline Grown growWaiting(gpu::Device& d, const std::shared_ptr<gpu::Frame>& fram
 }
 
 // A timed sample whose admission or placement waited is void: `take` runs the sample and says how many rounds it
-// waited; a sample that waited is discarded and re-taken, at most `retakes` times, and never averaged in. `voided`
-// counts the discarded ones (printed beside the timing). After the last retake a sample that still waited is void too,
-// and the result is that of a failed sample (`failed`).
+// waited. A sample that failed (`ok` false) is returned at once, with its own error, waited or not; a successful one
+// that waited is discarded and re-taken, at most `retakes` times, and never averaged in. `voided` counts the discarded
+// ones (printed beside the timing). After the last retake a successful sample that still waited is void too, and the
+// result is `exhausted`, whose error names that.
 template <class Sample>
-Sample unwaitedSample(const std::function<Sample(std::uint64_t& waits)>& take, Sample failed, std::uint32_t& voided,
-                      std::uint32_t retakes = 3) {
+Sample unwaitedSample(const std::function<Sample(std::uint64_t& waits)>& take, const std::function<bool(const Sample&)>& ok,
+                      Sample exhausted, std::uint32_t& voided, std::uint32_t retakes = 3) {
   voided = 0;
   for (std::uint32_t i = 0; i <= retakes; ++i) {
     std::uint64_t waits = 0;
     Sample s = take(waits);
-    if (!waits) return s;
+    if (!ok(s) || !waits) return s;
     ++voided;
   }
-  return failed;
+  return exhausted;
 }
 
 }  // namespace palladion::graph::check

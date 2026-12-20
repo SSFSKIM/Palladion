@@ -37,6 +37,7 @@ struct SubmissionArm {
   std::uint64_t wall_ns = 0;  // first submit (filler included) to measured completion, no recording or reading
   bool answered = false;    // all six intervals were readable after clean completion
   AwakeSample sums;           // sums over the same tiny segments, by bracket
+  std::uint64_t waits = 0;    // the rounds its frames' admissions and records waited for room: nonzero voids it
 };
 
 class KeepAwake {
@@ -47,10 +48,14 @@ class KeepAwake {
   /// Records the unbracketed filler, submits both in immediate succession, waits on the measured one.
   /// Returns its serial, zero on failure. The caller owns the measured frame, recording and pipelines; `held` names
   /// what it holds in the frame root while the filler is admitted and recorded (the measured frame).
-  gpu::Serial execute(std::span<const gpu::SegmentRef> measured, HeldOthers held, std::string& error) const;
+  /// `waits`, when set, gains the rounds the filler's admission and record waited for room (a timed figure that spans
+  /// them is void: frame_admit.h, unwaitedSample).
+  gpu::Serial execute(std::span<const gpu::SegmentRef> measured, HeldOthers held, std::string& error,
+                      std::uint64_t* waits = nullptr) const;
 
   /// The same filler alone: wall time including admission, recording, submission, wait and release.
-  std::uint64_t filler_wall_ns(std::string& error) const;
+  /// `waits` as execute's: a sample whose filler waited is void.
+  std::uint64_t filler_wall_ns(std::string& error, std::uint64_t* waits = nullptr) const;
   std::uint32_t rounds() const { return rounds_; }
 
   /// Report only: two segments with six stamps each (the most that fit in a single submission), queued
@@ -59,7 +64,7 @@ class KeepAwake {
 
  private:
   gpu::Serial launch(std::span<const gpu::SegmentRef> measured, bool separate, std::uint64_t* wall_ns,
-                     HeldOthers held, std::string& error) const;
+                     HeldOthers held, std::string& error, std::uint64_t* waits) const;
   gpu::Device& device_;
   std::function<void()> settle_;
   std::shared_ptr<gpu::Pipeline> pipeline_;

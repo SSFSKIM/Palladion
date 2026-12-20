@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "memory_arms.h"
+#include "frame_admit.h"
 #include "graph_open.h"
 #include "palladion/gpu/testkit.h"
 
@@ -35,8 +36,22 @@ void time_lines(const std::string& arm) {
       std::vector<std::uint64_t> digests(l.forms.size(), 0);
       for (std::uint32_t round = 0; round < memory::kRounds; ++round)
         for (std::size_t i = 0; i < l.forms.size(); ++i) {
-          const memory::Ran r = memory::run(*d, k, l.forms[i]);
-          ASSERT_EQ(r.error, "");
+          // A sample whose frame waited for room is void and re-taken (frame_admit.h, unwaitedSample); a failed one
+          // fails with its own error.
+          std::uint32_t voided = 0;
+          memory::Ran exhausted;
+          exhausted.error = "every retake of the sample waited for room";
+          const memory::Ran r = unwaitedSample<memory::Ran>(
+              [&](std::uint64_t& waits) {
+                memory::Ran x = memory::run(*d, k, l.forms[i]);
+                waits = x.waits;
+                return x;
+              },
+              [](const memory::Ran& x) { return x.error.empty(); }, exhausted, voided);
+          if (voided)
+            std::printf("graph-cost %s %s: %u timed sample(s) voided (its frame waited for room), re-taken\n",
+                        l.forms[i].arm.c_str(), l.forms[i].form.c_str(), voided);
+          ASSERT_EQ(r.error, "") << l.forms[i].arm << " " << l.forms[i].form;
           EXPECT_GT(r.ns, 0) << l.forms[i].arm << " " << l.forms[i].form << ": no timestamps";
           t[i].push_back(r.ns);
           if (round == 0) digests[i] = r.digest;

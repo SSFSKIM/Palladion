@@ -405,7 +405,7 @@ Outcome execute(const Exec& ex, const Run& run) {
         }
       }
       rec.reset();
-      frame->release();
+      if (frame) frame->release();
       frame.reset();
       return m.empty() ? std::string() : "unit " + std::to_string(ui) + ": " + m;
     };
@@ -489,7 +489,8 @@ Outcome execute(const Exec& ex, const Run& run) {
       const gpu::SegmentRef ref{rec, s};
       // The filler is admitted and recorded while this unit's frame is held (frame_admit.h, HeldOthers).
       const gpu::Serial serial =
-          run.awake ? run.awake->execute({&ref, 1}, HeldOthers{1, frame->reserved()}, e) : dev.submit({&ref, 1});
+          run.awake ? run.awake->execute({&ref, 1}, HeldOthers{1, frame->reserved()}, e, &out.room_waits)
+                    : dev.submit({&ref, 1});
       if (!serial && run.awake) return fail(finish(e));
       if (!serial) return fail(finish("segment " + std::to_string(s) + " was not submitted: " + rec->refusal()));
       last = serial;
