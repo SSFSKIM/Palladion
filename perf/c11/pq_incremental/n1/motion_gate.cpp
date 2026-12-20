@@ -15,18 +15,22 @@ namespace {
 size_t storage(const auto& v) { return v.capacity()*sizeof(v.front()); }
 size_t payload(const curve::Path& p) { return storage(p.points())+storage(p.verbs()); }
 
-// For the pinned round stroker, centre samples are Bezier convex
-// combinations, including end snaps (which select another control).
-// Round arcs and normal offsets stay within r; a crossing lies on a
-// normal, and an inner straight cut lies on the offset segment. A
-// square corner or miter would not have that guarantee. Limit device
-// magnitudes and allow an extra whole pixel for arithmetic/float
-// storage. The authoritative strip contact is still computed from
-// the actual outline.
+// Centre samples are Bezier convex combinations, including end snaps
+// (which select another control). In the pinned stroker a crossing is
+// on a normal and an inner straight cut lies on the offset segment.
+// Even on a miter stroke, smooth vertices turn round, cusps bevel,
+// and a there-and-back reversal uses flat ends. These stay within r.
+// For an outer miter let k=dot(u,v) for unit tangents. transition()
+// emits r*(normal(u)+normal(v))/(1+k) only if (1+k)*L^2 >= 2.
+// Its norm is r*sqrt(2/(1+k)) <= r*L. L<=10 also keeps the accepted
+// denominator >= 0.02. Keep the extra pixel for rounding and contact.
 int earliest(const curve::Path& path,const curve::Affine& px,const curve::StrokeStyle& style,
              size_t& tested,size_t& side) {
-  if (style.cap!=curve::Cap::Round || style.join!=curve::Join::Round ||
-      !(style.width>0 && style.width<=256) || path.points().empty()) return -2;
+  const bool round=style.cap==curve::Cap::Round && style.join==curve::Join::Round;
+  const bool miter=style.cap==curve::Cap::Butt && style.join==curve::Join::Miter &&
+                   style.miter_limit>=1 && style.miter_limit<=10;
+  if ((!round && !miter) || !(style.width>0 && style.width<=256) || path.points().empty())
+    return -2;
   double lo=65536,hi=-65536,left=65536,right=-65536;
   for (const auto p:path.points()) {
     const auto q=px.apply(p);
@@ -37,7 +41,7 @@ int earliest(const curve::Path& path,const curve::Affine& px,const curve::Stroke
     left=std::min(left,double(q.x));
     right=std::max(right,double(q.x));
   }
-  const double reach=0.5*style.width+1;
+  const double reach=0.5*style.width*(miter ? style.miter_limit : 1.0)+1;
   if (hi+reach<0 || lo-reach>=height) return -1;
   // The guard also exceeds make_pieces' 0.01px x expansion. Entirely
   // right: no tiles touched, sweep ignores every piece. Entirely left:
@@ -74,7 +78,7 @@ bool Gate::defer(size_t k,size_t i,const curve::Path& local,const curve::Affine&
     slot[k][i]=-1;
   } else {
     slot[k][i]=int(pens.size());
-    pens.push_back({scene,style.width,row});
+    pens.push_back({scene,style,row});
   }
   return true;
 }
@@ -83,10 +87,9 @@ curve::Path Gate::outline(size_t k,size_t i) {
   const auto& d=frame[k].draws[i];
   const auto& recipe=pens.at(slot[k][i]);
   work.reads+=sizeof(int)+sizeof(Recipe);
-  const curve::StrokeStyle style{recipe.width,curve::Cap::Round,curve::Join::Round};
   const auto device=transformed(*d.path,d.transform);
   work.device_points+=device.points().size();
-  auto path=curve::stroke_draw(*d.path,recipe.scene,device,style,kFlattenTolerance);
+  auto path=curve::stroke_draw(*d.path,recipe.scene,device,recipe.style,kFlattenTolerance);
   ++work.expanded;
   work.points+=path.points().size();
   // Named paths only, not internal stroker or allocator scratch.
