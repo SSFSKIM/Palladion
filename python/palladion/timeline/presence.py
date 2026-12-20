@@ -295,7 +295,7 @@ class PresenceMixin:
     def presence(self) -> None:
         """AD5's presence and paint slots (see the module's docstring). The scene-list
         model's verdicts are computed for every scene (`listpresence.verdicts`, C3 AD17)
-        unless the arm is `listpresence.TREE_ONLY`. On the model's arm, the default (stage C),
+        unless the arm is `listpresence.TREE_ONLY`. On the historical model's arm,
         a scene the model decides is drawn by it (`_model_presence`); a stop, and every scene
         on `listpresence.TREE`, is drawn by the tree's presence throughout."""
         from palladion.mobject.handle import family_nodes
@@ -639,7 +639,7 @@ class PresenceMixin:
 
     def classify_sub_frame_plays(self) -> None:
         """Once per compile, before the declaration pass and every `on_lists` answer on either
-        route: on the model's arm and the default clock, every play whose authored duration is
+        route: on the comparison arm and the default clock, every play whose authored duration is
         under one frame (`_sub_frame`), a remover or not, where the model stops
         (`listpresence._verdicts`) and the tree decides its timing, as on trunk. Manim draws such
         a play once; parity is to come as a proved feature in the compile's timing solve, not in
@@ -1484,10 +1484,9 @@ class PresenceMixin:
                 held = "" if top is node else f", held by {_name(top)}, which is what to put on screen"
                 raise NeverOnScreen(
                     "MANIM_FORM_UNSUPPORTED",
-                    f"{what} acts on {_name(node)}{held}, which is never on screen; Manim's play puts its subject on "
-                    f"screen at the play's start. Write `Sequential(Add(mob), {what}(mob, ...))` in place of "
-                    f"`{what}(mob, ...)` (mob being {_name(top)}), which puts it on screen there, or add it before the "
-                    "timeline with `scene.add(mob)`", *_site(item))
+                    f"{what} acts on {_name(node)}{held}, which is never on screen. "
+                    f"Place {_name(top)} with `scene.add(mob)` before the timeline, "
+                    "or use `Sequential(Add(mob), action)` to put it on screen when the action starts", *_site(item))
 
     def _play_holding(self, item):
         """The play on the timeline that holds `item`: `item` where it is one, else the

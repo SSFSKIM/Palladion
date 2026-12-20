@@ -154,7 +154,8 @@ class _Place:
 def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
     """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back.
     `arm`: which presence draws the scene (`presence.PresenceMixin.presence`); None, the
-    default, is the scene-list model's (C3 AD17 stage C), the tree's where the model stops.
+    default, uses the declared introductions, removals and placements. Only the explicit
+    historical clock retains the scene-list replay.
     `for_build`: the compile refuses where its order needs a solver and none answers
     (`Compiler.order_route` would be "windows")."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
@@ -216,7 +217,11 @@ class Compiler(PresenceMixin):
         from . import listpresence
 
         self.s, self.core = scene, scene.core
-        self.arm = listpresence.MODEL if arm is None else arm  # the default: the model's arm (AD17 stage C)
+        # Never choose the meaning of an earlier edit by whether a replay
+        # recognizes the entire score. Keep that replay for explicit comparisons.
+        if arm is None:
+            arm = listpresence.MODEL if self._manim_clock() else listpresence.TREE_ONLY
+        self.arm = arm
         self.for_build = for_build
         self.root_item = scene.timeline
         if self.root_item is not None and not isinstance(self.root_item, Item):
