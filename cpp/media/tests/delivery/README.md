@@ -23,6 +23,9 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
+* **Cue retime.** [Movie identity and closed stretches](../../../../docs/doperpowers/ledgers/2026-12-20-cue-movie.md)
+  distinguishes a real ordered-key rejection from the separate
+  successful miniature FFV1 remux.
 * **Archived math, different profile.** [A constant background without an old movie](../../../../docs/doperpowers/ledgers/2026-12-20-blank-first.md)
   compares compact input into a reusable BGRA frame with encoding
   one representative blank history. Neither is a rawvideo pipe flag.
