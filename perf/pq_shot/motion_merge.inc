@@ -99,7 +99,8 @@ struct Batch {
     slot.advance(4*(id%16),w);
   }
 
-  void apply(const Cursor& slot,Word left,Word shared,Work& w) {
+  template<bool Late=false>
+  void apply(const Cursor& slot,Word left,Word shared,auto& w) {
     const auto& fb=*slot.stream.source;
     const Word dbase=slot.base, off=slot.offset, op=slot.word&15;
     const Word x0=(slot.word>>4)&63, x1=(slot.word>>10)&63;
@@ -126,6 +127,9 @@ struct Batch {
           const Word t=std::countr_zero(roles);
           auto& s=states[t][4*ly+x-left];
           const bool simple=this->simple[t];
+          if constexpr (Late) {
+            if (!simple && op==kOpMask && s.kf==1) w.before_mask(s,M);
+          }
 #include "pq-group-blend.inc"
         }
       }
