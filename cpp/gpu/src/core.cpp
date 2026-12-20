@@ -5447,20 +5447,24 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
                 took.fail = AllocFail::Standing;
                 return false;
             }
+            if (need && call) {
+                // Room for the make's claim, taken before anything is recorded or reserved (claim): once the chunk is
+                // made, its two records are pushed into capacity already there, so no throw can leave it owned by no
+                // one. Each reservation counted in `growing` pushes at most one claim, so the pool's list needs room
+                // for its claims plus every make in flight, this one included; this thread's list needs one more.
+                // First, so a throw here leaves nothing behind: no lineage entered, no maker, no reservation.
+                p.claimed.reserve(p.claimed.size() + p.growing + 1);
+                if (tlClaims) tlClaims->reserve(tlClaims->size() + 1);
+            }
             // A gated entry records the frame's lineage; it holds only once the device refuses it (exitCall; the
-            // fallback below), so a served one leaves the frame's next request an arrival.
+            // fallback below), so a served one leaves the frame's next request an arrival. Nothing from here to the
+            // reservation's `return false` can throw, so the record is always the call's to undo (`lineageFrame`).
             const bool enters = !inSpan && took.frame && pressureState_.gated;
             if (enters) frameEntered(*took.frame, key);
             // The attempt ends the request's lineage unless the device refuses it: a gated entry's own, or an earlier
             // gated entry's that a Normal attempt of the same request meets (a served, unclaimed or undone make ends it).
             const bool ends = enters || (!inSpan && took.frame && took.frame->linEntered_ && took.frame->linKey_ == key);
             if (need && call) {
-                // Room for the make's claim, taken before anything is reserved (claim): once the chunk is made, its
-                // two records are pushed into capacity already there, so no throw can leave it owned by no one. Each
-                // reservation counted in `growing` pushes at most one claim, so the pool's list needs room for its
-                // claims plus every make in flight, this one included; this thread's list needs one more.
-                p.claimed.reserve(p.claimed.size() + p.growing + 1);
-                if (tlClaims) tlClaims->reserve(tlClaims->size() + 1);
                 if (!inSpan)
                     call->entered = true, call->entry = enterMaker(took.frame ? took.frame->budget_ : root, true),
                     call->facts.committed(atCommit(root));
