@@ -53,4 +53,30 @@ scene.timeline = P.Sequential(
 
 Use one notation per scene. Put actions that must see a previous result in sequence rather than relying on their argument order. For narration, name the word that matters instead of estimating a delay. [The circle proof](../examples/circle_area/scene.py) starts its formula at `narration.cue("pi r squared")`.
 
+## Replace a member, then move the group
+
+In this second scene a square becomes a circle. The upward move is written against the **pair**, not the circle. Change the replacement's duration from 1 to 1.17 seconds: the move starts at frame 35 instead of 30 and still takes the circle and triangle with it. The old square stays off screen.
+
+```python
+import palladion as P
+
+scene = P.Scene(fps=30)
+square = P.Square(key="square").shift(2 * P.LEFT)
+triangle = P.Triangle(key="triangle").shift(2 * P.RIGHT)
+pair = P.VGroup(square, triangle)
+circle = P.Circle(key="circle").move_to(square)
+scene.add(pair)
+
+swap = P.ReplacementTransform(square, circle, run_time=1)
+rise = pair.animate.shift(P.UP)
+scene.timeline = P.Sequential(swap, rise)
+P.run(scene)
+```
+
+If the two actions live in separate branches, `P.Parallel(swap, rise.at(swap.end))` expresses the same dependency. Tie the move to the end of the replacement instead of copying its duration into a wait.
+
+Use `Sequential` for actions with their own durations. `Succession` gives the members one shared progress clock. A morph that needs its own interval may refuse that clock when a member spans a fractional number of frames. Switching to `Sequential` lets each action solve independently.
+
+## Review the motion
+
 When reviewing a revision, check the mathematics at the cuts, the movement between them and the identity of what persists. A reference movie can help with spacing and rhythm. The equation, timing and intended relationships tell you whether this shot is right.
