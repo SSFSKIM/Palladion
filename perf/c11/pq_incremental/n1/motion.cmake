@@ -55,7 +55,7 @@ function(pq_motion_target)
     string(REPLACE "struct MotionEngine {" "struct MotionEngine {
       bool palette_only=false;" live "${sweep}")
     string(REPLACE "if (n_items >= items.size()) items.emplace_back();"
-      "if (palette_only) { ++n_items; continue; }
+      "if (palette_only) { o.paints.push_back(p); ++n_items; continue; }
        if (n_items >= items.size()) items.emplace_back();" live "${live}")
     file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/motion-live.inc" CONTENT "@live@\n};\n" @ONLY)
     # Rolling band: bucket just-entered items with exactly stock's
