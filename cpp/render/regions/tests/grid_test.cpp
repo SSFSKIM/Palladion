@@ -18,6 +18,7 @@
 #include "opening.h"
 #ifdef PLD_LINKED_TRIAL
 #include "n1_borrow.h"
+#include "perf/pq_shot/group.h"
 #endif
 #include "w_math.h"
 #include "palladion/render/regions/context.h"
@@ -862,6 +863,22 @@ TEST_F(MathPackage, UnprunedWindow) {
   std::cout << "unpruned sites=" << sites << '\n';
 }
 
+// Serial colour sink. Only read initialized samples in the send mask;
+// no later half records or prior RGBA canvas survive at the sender.
+struct LaneSink {
+  Pair& image;
+  std::vector<U>& lanes;
+  bool partial;
+  void step(size_t,U,U,const std::array<pq::group::Run,32>&) {}
+  void page(size_t,U id,U,U send,const pq::group::Picture& picture) {
+    if (!send) return;
+    image.mask.at(id/8)|=std::uint8_t(1u<<(id%8));
+    if (partial) lanes.push_back(send);
+    for (U m=send;m;m&=m-1)
+      image.pages.push_back(picture[std::countr_zero(m)].rgba);
+  }
+};
+
 TEST_F(MathPackage, StreamOnly) {
   if (!std::getenv("PLD_STREAM_ONLY")) GTEST_SKIP() << "requires private output directory";
   static_assert(std::endian::native == std::endian::little);
@@ -876,14 +893,12 @@ TEST_F(MathPackage, StreamOnly) {
   auto open_writer = window ? n1_open_window : n1_open;
   std::unique_ptr<N1Writer, decltype(&n1_abandon)> writer(open_writer(path.c_str()), n1_abandon);
   ThreadPool cpu(1);
-  pq::opening::Probe producer(cpu, paths(opened));
+  pq::opening::Gather producer(cpu, paths(opened));
+  pq::group::History history;
   const auto s = settings(width, height);
   Counts total;
-  size_t handoff = 0;
-  U partial = 0;
-  // One serial writer, pinned package, no view and a constant backdrop.
-  // Retain the previous later-change union in opening order, not RGBA.
-  std::vector<U> prior;
+  size_t handoff=0, grouped=0, staged=0, replay_peak=0, setup_peak=0, calls=0;
+  U partial=0;
   std::optional<ir::Hash> submitted;
   size_t history_peak=0;
   for (U position = 0; position < length; ++position) {
@@ -895,46 +910,49 @@ TEST_F(MathPackage, StreamOnly) {
     ASSERT_TRUE(plan.local());
     Pair image;
     image.bg = {};
-    std::vector<U> later, edits, lanes;
+    std::vector<U> lanes;
     const auto digest=scene::sections_digest(*description);
-    const bool repeat=!prior.empty() && submitted && *submitted==digest;
+    const bool repeat=history.valid && submitted && *submitted==digest;
+    bool patch=repeat;
     if (repeat) {
-      // Colour-only delivery. Do not replace the retained opening, its
-      // later union or the receiver's support. Still submit a fresh PTS.
-      image.mask.assign((width/64)*(height/4),0);
-    } else for (U k=0;k<steps;++k) {
-      ASSERT_NO_FATAL_FAILURE(image.compact(plan,producer,cpu,k));
-      if (!image.grid[k].surface) {
-        later.clear(); // mixed or bypass forces a full push
-      } else if (!k) {
-        later.resize(image.grid[0].surface->raw.size());
-        if (!prior.empty() && !producer.last().seed) {
-          const auto changed=producer.opening_changes();
-          ASSERT_EQ(changed.size(),prior.size());
-          edits.assign(changed.begin(),changed.end());
-        }
-      } else if (!later.empty()) {
-        ASSERT_NO_FATAL_FAILURE(image.add_later(k,later));
+      image.mask.assign(pq::group::headers,0);
+    } else if (producer.build(*description)) {
+      image.mask.assign(pq::group::headers,0);
+      patch=history.valid && !producer.seed();
+      LaneSink sink{image,lanes,patch};
+      const auto r=pq::group::replay(producer,cpu,history,sink);
+      ASSERT_EQ(patch,r.partial);
+      ASSERT_EQ(image.pages.size(),r.pixels);
+      ASSERT_EQ(lanes.size(),patch ? r.sent : 0u);
+      const auto& w=producer.cost();
+      auto& c=image.counts;
+      c.sites=w.opening_sites+r.nominations;
+      c.loads=r.loads;
+      c.prepared=U(w.builds);
+      c.fetches=w.fetches;
+      c.anchor=w.anchor_bytes;
+      c.retained=w.program_bytes;
+      // Later comparisons use the in-page opening copy, not a new
+      // memory read. Include k0 only when it refreshes an old opening.
+      c.compared=(r.nominations+(producer.edits().empty() ? 0 : w.opening_sites))*sizeof(Record);
+      ++grouped;
+      calls+=r.calls;
+      staged+=w.staged_bytes;
+      setup_peak=std::max(setup_peak,w.setup_bytes);
+      replay_peak=std::max(replay_peak,w.temporary_bytes+r.scratch_bytes);
+    } else {
+      history.valid=false;
+      for (U k=0;k<steps;++k) {
+        ASSERT_NO_FATAL_FAILURE(image.compact(plan,producer.fallback(),cpu,k));
       }
+      ASSERT_NO_FATAL_FAILURE(image.emit<false>(plan,0xff000000u));
     }
-    const bool patch=repeat || (!edits.empty() && !later.empty());
     // Check the routes, never use the frame number to select them.
     if (edited) {
       const bool consecutive_full_program = position && frame%60 && edit_reel[position-1]%60;
       ASSERT_EQ(patch, consecutive_full_program);
     }
-    if (patch) {
-      ++partial;
-      if (!repeat) {
-        // Previous-only differences restore pixels even when the current
-        // exposure has no later change. Never accumulate older history.
-        ASSERT_EQ(prior.size(),later.size());
-        for (size_t j=0;j<edits.size();++j) edits[j]|=prior[j]|later[j];
-        ASSERT_NO_FATAL_FAILURE(image.emit_lanes(plan,edits,lanes));
-      }
-    } else {
-      ASSERT_NO_FATAL_FAILURE(image.emit<false>(plan,0xff000000u));
-    }
+    if (patch) ++partial;
     if (edited && position && frame==edit_reel[position-1]) {
       EXPECT_TRUE(image.pages.empty()) << "a duplicate must send no replacement pixels";
       EXPECT_EQ(image.counts.loads,0u) << "duplicate refolded";
@@ -962,9 +980,8 @@ TEST_F(MathPackage, StreamOnly) {
     else
       n1_push(writer.get(), position, image.mask.data(), image.mask.size(),
               image.pages.data(), image.pages.size()*sizeof(U));
-    if (!repeat) prior=std::move(later);
     submitted=digest;
-    history_peak=std::max(history_peak,prior.capacity()*sizeof(U));
+    history_peak=std::max(history_peak,history.later.capacity()*sizeof(U));
     total.sites += image.counts.sites;
     total.fetches += image.counts.fetches;
     total.prepared += image.counts.prepared;
@@ -977,6 +994,9 @@ TEST_F(MathPackage, StreamOnly) {
   EXPECT_LT(handoff,page_wire) << "still sending every lane of a changed page";
   // Reordering traversal must retire the packed shutter intermediates,
   // not trade them for extra raster work or a coarser update stream.
+  EXPECT_EQ(grouped,window ? 590u : edited ? 10u : 14u);
+  std::cout << "grouped=" << grouped << " page_steps=" << calls << " staged_B=" << staged
+            << " setup_peak_B=" << setup_peak << " replay_peak_B=" << replay_peak << '\n';
   EXPECT_EQ(total.patches,0u) << "still materializing later shutter records";
   EXPECT_EQ(total.patch_capacity,0u);
   EXPECT_EQ(total.sites,window ? 64020993u : edited ? 6570958u : 2794953u);

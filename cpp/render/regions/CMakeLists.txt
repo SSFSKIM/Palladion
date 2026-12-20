@@ -49,4 +49,6 @@ endif()
 
 include("${CMAKE_SOURCE_DIR}/perf/c11/pq_incremental/n1/retained.cmake")
 include("${CMAKE_SOURCE_DIR}/perf/c11/pq_incremental/n1/opening.cmake")
-target_link_libraries(pld_motion_composite_test PRIVATE pq-opening)
+include("${CMAKE_SOURCE_DIR}/perf/pq_shot/group.cmake")
+target_include_directories(pld_motion_composite_test PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(pld_motion_composite_test PRIVATE pq-gather)

@@ -1,0 +1,38 @@
+include_guard(GLOBAL)
+if(NOT TARGET pq-retained)
+  include("${CMAKE_CURRENT_LIST_DIR}/retained.cmake")
+endif()
+
+# Independent TU: expose the opening's private index to one serial owner.
+# No edit to the baseline, no second program/index and no linkage to pq-opening.
+function(pq_gather)
+  set(src "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+  set(out "${CMAKE_CURRENT_BINARY_DIR}/pq-gather")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}/opening.h" "${src}/opening.cpp")
+  file(SHA256 "${src}/opening.h" api)
+  file(SHA256 "${src}/opening.cpp" impl)
+  if(NOT api STREQUAL "85fdf83465ea7c64c7321f2a2e4cd43d2521eb04f224a092ced354b82dc66097" OR
+     NOT impl STREQUAL "48d28e550801d4699887eb571754023d43db11d2e8eb66ca15a2197d0a8d3aa3")
+    message(FATAL_ERROR "Review the gather adapter against the new opening probe")
+  endif()
+  file(READ "${src}/opening.h" header)
+  string(REPLACE "class Probe {" "class Probe {\n  friend class Gather;" header "${header}")
+  file(MAKE_DIRECTORY "${out}")
+  file(CONFIGURE OUTPUT "${out}/opening.h" CONTENT "@header@" @ONLY)
+  # Give Gather the identical admission and address construction, stopping
+  # before the first raster. Probe::build and Anchor::init remain unchanged.
+  file(READ "${src}/opening.cpp" body)
+  set(init "  bool init(const retained::View& s,ThreadPool& pool,size_t limit) {")
+  string(FIND "${body}" "${init}" start)
+  string(FIND "${body}" "    // Stock point_update" end)
+  math(EXPR len "${end}-${start}")
+  string(SUBSTRING "${body}" ${start} ${len} layout)
+  string(REPLACE "${init}" "  bool layout(const retained::View& s,size_t limit) {" layout "${layout}")
+  string(REPLACE "${init}" "${layout}    return true;\n  }\n\n${init}" body "${body}")
+  file(CONFIGURE OUTPUT "${out}/gather-probe.inc" CONTENT "@body@" @ONLY)
+  add_library(pq-gather STATIC EXCLUDE_FROM_ALL "${src}/gather.cpp")
+  target_include_directories(pq-gather PUBLIC "${out}" "${src}")
+  target_link_libraries(pq-gather PUBLIC pq-retained)
+  target_compile_options(pq-gather PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+endfunction()
+pq_gather()
