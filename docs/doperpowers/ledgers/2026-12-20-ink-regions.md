@@ -88,3 +88,72 @@ Output is colour only; no pick or ID reuse.
 * Any later ordinary full-window RGBA video encode still needs four
   submissions and 33,177,600 logical bytes. No timing, device, stock
   encoder speedup or production artifact follows from this comparison.
+
+## Result: cheaper lossless repair, not cheaper strip preparation
+
+Advisor run at `9c5ec3808` (same probe files and Tier 0), receipt
+`4b5928bca:docs/doperpowers/ledgers/2026-12-20-ink-regions.counts`.
+Both packages repeated exactly, all eight ordered pictures matched the
+fresh renders, and an intact prior tile at position 198, region 22
+failed the comparison. With no whole-key hits the edited version still
+inherited 513 of 540 records. The 6, 6, 6 and 9 selected regions cut
+both resolve sites and colour encoder input to 5% of dense. They did
+not reduce path expansion or strip generation at all.
+
+| Logical quantity | Whole pictures | Independent regions |
+|---|---:|---:|
+| Original backing B | 2,163,130 | 2,190,987 |
+| Incremental backing B | 2,173,944 | 288,396 |
+| Both versions retained B | 4,337,074 | 2,479,383 |
+| Edited resolve pixel-poses | 66,355,200 | 3,317,760 |
+| Edited encoder calls / input B | 4 / 33,177,600 | 27 / 1,658,880 |
+| Edited full playback payload B, excluding index | 2,173,744 | 2,197,545 |
+
+For repair, the old directory read plus 851,328 B of pigment fields
+and 8,421,616 B of snapshot hashing are smaller than the 31,518,720 B
+saved in colour input. That comparison alone misses 70,944 expanded
+draws (28,609,539 B including paths), 167,193,480 B of generated strips
+and 207,360 B of copied headers. Cold discovery also inspected
+10,560,329 B of fields. The extra full-picture gathers at cold and
+scatters at playback each move as many pixels as a whole encode accepts.
+The case for this design is strongest for repeated edits before export.
+
+## Follow-up: reuse coverage, not rendered samples
+
+Private child `964b6e44d5e395b97ae81f85a5227edd71fb3de5` of
+`5fd1e8cfa`, same runner and limits. To avoid repeating all that geometry,
+keep the strip programs for just the 8×4 cells touched by wing commands
+in **any** pose. Every selected cell needs **all eight** poses, including
+the moving background when the wing isn't there. Cold now stages eight
+full strip buffers per exposure until the union is known. Track this in
+strip capacity and process peak, not persistent backing.
+
+The CPU resolve works independently on complete 4×4 domains. Keep
+their complexity flags, sample bits, paint order, and clipped runs of
+the original column-major mask or analytic data. The last opaque fill
+covering an entire cell resets its colour fragments, point transmittance
+and entity, so earlier commands there can be dropped. This does **not**
+preserve diagnostic overflow counts. A pose-local palette keeps both
+float and fixed colours. One checksummed Zstd1 stream per exposure holds
+the union and its eight programs. A separate 176 B index records extents,
+word counts and raw digests. This is a private same-binary wire.
+
+The same native snapshot and full normalization proof still run. Reject
+an otherwise valid program retagged for the next position on the stored
+snapshot alone. Only after proving identity, patch the two colour
+representations, replay as an eight-wide stack, fold in shutter order
+and scatter directly over decoded donors. Unlike the first probe this
+reads the selected **old** colour records, to preserve unmodified cells
+in the larger 128×120 storage units. Require donor decode bytes to equal
+repair encoder input and old compressed reads to equal obsolete payload.
+Keep the independent dense checks, rebuild, stale tile and stock debt.
+
+Count generated full strips and reconstituted compact strips separately.
+Zero expanded draws would not mean no draw visits. Count extraction
+source fields (including repeated scans), program compression inputs,
+hashing, decoding, compact reconstruction, donor reads and scatter;
+these are logical volumes, not a sum of bus traffic. With unchanged
+colour outputs the sidecar has 1,857,691 B of headroom before the
+two-version storage advantage vanishes. Any further amortization assumes
+new independent recolours of that same support and equal patch sizes,
+not measured additional revisions.
