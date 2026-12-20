@@ -1,0 +1,578 @@
+U8 meanTime=0.4375 stepSup=0.125
+U8C meanTime=0.5 stepSup=0.125
+R15 meanTime=0.497777778 stepSup=0.0666666667
+R15C meanTime=0.5 stepSup=0.0786142677
+Mid8 meanTime=0.5 stepSup=0.0625
+meshes vertices/triangles/boxes 500930 993444 480287 logicalB 66704336
+control 320 17 0,176 mask=2 coherent=1 guard=0 refDelta=1.18987487e-10 fourPeak 0.00101197256 5.74260639e-11 3.59681961e-05 3.93924893e-11 2.2811335e-08
+control 320 17 149,73 mask=192 coherent=1 guard=0 refDelta=5.72565002e-05 fourPeak 0.221651045 0.00207629911 0.000661888582 6.70187814e-05 0.0106974849
+control 320 17 152,71 mask=192 coherent=1 guard=0 refDelta=6.26024378e-05 fourPeak 0.0480829986 0.00102778538 0.00645824045 0.000619183593 0.0106458961
+control 320 17 133,64 mask=128 coherent=1 guard=2 refDelta=3.2850047e-05 fourPeak 1.59910742 0.0064976471 0.0561358849 0.000284417274 0.00630258072
+control 320 17 160,75 mask=16 coherent=1 guard=3 refDelta=3.53495011e-13 fourPeak 1.82964754e-13 1.82964754e-13 2.3625546e-13 1.82964754e-13 1.82964754e-13
+control 320 31 115,91 mask=2242 coherent=1 guard=0 refDelta=1.76402087e-05 fourPeak 0.68374668 7.98418031e-05 0.0222152746 0.000541395618 0.00329548772
+control 320 51 109,174 mask=8 coherent=0 guard=3 refDelta=0.000323612704 fourPeak 2.95812995 2.17599534 1.21151625 1.16320167 2.97624524
+control 320 83 174,77 mask=2496 coherent=1 guard=0 refDelta=2.68254539e-05 fourPeak 1.56014131 0.0140963159 0.0367483694 0.00231534879 0.00500603732
+population width=320 held=0 total=40 blank=0 U8apparent=33 sampledLeak=0 guardDecline=5 R15Croute=33 R15Cunverified=5 acceptedSameTri=5 acceptedChangeTri=23 acceptedTorus=19
+panel interior centre
+M96-M192 n=19 rms=2.85600289e-05 peak=7.89539997e-05 >1=0 byte>1=0 worse.25=0 scenePeak=4.87525232e-07 pairs=11 deltaRMS=6.33221802e-05 deltaPeak=0.000142402866 at=17,152,71
+M96-spec n=19 rms=2.85023756e-05 peak=7.8844562e-05 >1=0 byte>1=0 worse.25=0 scenePeak=4.86794035e-07 pairs=11 deltaRMS=6.33963599e-05 deltaPeak=0.000142483527 at=17,152,71
+M96-other n=19 rms=2.30643522e-06 peak=1.60073383e-05 >1=0 byte>1=0 worse.25=0 scenePeak=5.08101571e-08 pairs=11 deltaRMS=4.08774676e-07 deltaPeak=1.12295839e-06 at=81,174,77
+rule U8
+all n=19 rms=0.585443349 peak=1.72339473 >1=5 byte>1=2 worse.25=0 scenePeak=0.0151394541 pairs=11 deltaRMS=0.716296522 deltaPeak=1.74150095 at=83,174,77
+spec n=19 rms=0.597380256 peak=1.79728056 >1=6 byte>1=2 worse.25=0 scenePeak=0.0152845364 pairs=11 deltaRMS=0.711171033 deltaPeak=1.71771009 at=83,174,77
+other n=19 rms=0.0702221952 peak=0.181356395 >1=0 byte>1=0 worse.25=0 scenePeak=0.00180459324 pairs=11 deltaRMS=0.0263682113 deltaPeak=0.0743859142 at=19,133,64
+rule U8C
+all n=19 rms=0.00560296571 peak=0.0261209293 >1=0 byte>1=0 worse.25=0 scenePeak=0.00018398675 pairs=11 deltaRMS=0.00288698421 deltaPeak=0.00775983522 at=83,174,77
+spec n=19 rms=0.00495392128 peak=0.026062842 >1=0 byte>1=0 worse.25=0 scenePeak=0.000183770001 pairs=11 deltaRMS=0.00287923664 deltaPeak=0.00756652604 at=83,174,77
+other n=19 rms=0.00252702282 peak=0.0177735372 >1=0 byte>1=0 worse.25=0 scenePeak=5.64077011e-05 pairs=11 deltaRMS=0.000139107236 deltaPeak=0.000344160511 at=81,174,77
+rule R15
+all n=19 rms=0.0176360745 peak=0.0437757885 >1=0 byte>1=0 worse.25=0 scenePeak=0.000391658317 pairs=11 deltaRMS=0.0236905592 deltaPeak=0.0539496603 at=18,152,71
+spec n=19 rms=0.0179013909 peak=0.0449945526 >1=0 byte>1=0 worse.25=0 scenePeak=0.000396500487 pairs=11 deltaRMS=0.0236618865 deltaPeak=0.0545652264 at=18,152,71
+other n=19 rms=0.00244726453 peak=0.00621371708 >1=0 byte>1=0 worse.25=0 scenePeak=6.10626672e-05 pairs=11 deltaRMS=0.00099027493 deltaPeak=0.00281032025 at=19,133,64
+rule R15C
+all n=19 rms=0.000913488307 peak=0.00299011711 >1=0 byte>1=0 worse.25=0 scenePeak=2.98171243e-05 pairs=11 deltaRMS=0.00131699393 deltaPeak=0.00365923684 at=16,149,73
+spec n=19 rms=0.000878972356 peak=0.0028931104 >1=0 byte>1=0 worse.25=0 scenePeak=3.01694331e-05 pairs=11 deltaRMS=0.00130043099 deltaPeak=0.00384298658 at=16,149,73
+other n=19 rms=0.000293756556 peak=0.00184005461 >1=0 byte>1=0 worse.25=0 scenePeak=5.8414867e-06 pairs=11 deltaRMS=0.000159445341 deltaPeak=0.000384540457 at=81,174,77
+rule Mid8
+all n=19 rms=0.0049348007 peak=0.0130388896 >1=0 byte>1=0 worse.25=0 scenePeak=8.06606469e-05 pairs=11 deltaRMS=0.010845122 deltaPeak=0.0255411696 at=17,149,73
+spec n=19 rms=0.00492924342 peak=0.0129763757 >1=0 byte>1=0 worse.25=0 scenePeak=8.04564805e-05 pairs=11 deltaRMS=0.0108074626 deltaPeak=0.0254339474 at=17,149,73
+other n=19 rms=8.86389635e-05 peak=0.000281206767 >1=0 byte>1=0 worse.25=0 scenePeak=1.54172938e-06 pairs=11 deltaRMS=0.000115108668 deltaPeak=0.000220492833 at=81,174,77
+panel interior four
+M96-M192 n=19 rms=2.26434346e-05 peak=6.26024378e-05 >1=0 byte>1=0 worse.25=0 scenePeak=4.05993412e-07 pairs=11 deltaRMS=4.62772484e-05 deltaPeak=9.99479542e-05 at=17,152,71
+M96-spec n=19 rms=2.26720209e-05 peak=6.26068588e-05 >1=0 byte>1=0 worse.25=0 scenePeak=4.05476936e-07 pairs=11 deltaRMS=4.63069442e-05 deltaPeak=0.000100207446 at=17,152,71
+M96-other n=19 rms=6.89141391e-07 peak=4.37501919e-06 >1=0 byte>1=0 worse.25=0 scenePeak=1.39163326e-08 pairs=11 deltaRMS=2.13397911e-07 deltaPeak=5.26059296e-07 at=81,174,77
+R15-screened n=19 rms=0.000488864994 peak=0.00231534879 >1=0 byte>1=0 worse.25=0 scenePeak=1.65404587e-05 pairs=11 deltaRMS=0.000480109892 deltaPeak=0.00131628899 at=83,174,77
+rule U8
+all n=19 rms=0.546463035 peak=1.56014131 >1=6 byte>1=2 worse.25=0 scenePeak=0.0118057858 pairs=11 deltaRMS=0.65939579 deltaPeak=1.57566694 at=83,174,77
+spec n=19 rms=0.557399416 peak=1.63397667 >1=6 byte>1=2 worse.25=0 scenePeak=0.0119507647 pairs=11 deltaRMS=0.656766678 deltaPeak=1.55523876 at=83,174,77
+other n=19 rms=0.0698274396 peak=0.180563107 >1=0 byte>1=0 worse.25=0 scenePeak=0.00181039595 pairs=11 deltaRMS=0.0250423919 deltaPeak=0.0703789185 at=19,133,64
+rule U8C
+all n=19 rms=0.00295709649 peak=0.0140963159 >1=0 byte>1=0 worse.25=0 scenePeak=9.9277617e-05 pairs=11 deltaRMS=0.00194451238 deltaPeak=0.00612080682 at=83,174,77
+spec n=19 rms=0.00282086216 peak=0.0140849915 >1=0 byte>1=0 worse.25=0 scenePeak=9.92350786e-05 pairs=11 deltaRMS=0.00192016856 deltaPeak=0.00610133971 at=83,174,77
+other n=19 rms=0.000893172025 peak=0.00625891687 >1=0 byte>1=0 worse.25=0 scenePeak=1.99157118e-05 pairs=11 deltaRMS=7.39929598e-05 deltaPeak=0.000207973492 at=81,174,77
+rule R15
+all n=19 rms=0.0172527207 peak=0.04179338 >1=0 byte>1=0 worse.25=0 scenePeak=0.000372764061 pairs=11 deltaRMS=0.0219848592 deltaPeak=0.0464091874 at=18,149,73
+spec n=19 rms=0.0175369804 peak=0.0431589795 >1=0 byte>1=0 worse.25=0 scenePeak=0.00037789366 pairs=11 deltaRMS=0.0219782794 deltaPeak=0.0468795819 at=18,149,73
+other n=19 rms=0.00252803999 peak=0.00650103355 >1=0 byte>1=0 worse.25=0 scenePeak=6.76344942e-05 pairs=11 deltaRMS=0.000893407621 deltaPeak=0.00247816092 at=19,133,64
+rule R15C
+all n=19 rms=0.000488864994 peak=0.00231534879 >1=0 byte>1=0 worse.25=0 scenePeak=1.65404587e-05 pairs=11 deltaRMS=0.000480109892 deltaPeak=0.00131628899 at=83,174,77
+spec n=19 rms=0.000504972505 peak=0.00238587613 >1=0 byte>1=0 worse.25=0 scenePeak=1.68064994e-05 pairs=11 deltaRMS=0.000492817209 deltaPeak=0.00132809376 at=83,174,77
+other n=19 rms=6.97993099e-05 peak=0.00039872607 >1=0 byte>1=0 worse.25=0 scenePeak=1.80623004e-06 pairs=11 deltaRMS=3.25694726e-05 deltaPeak=9.02044042e-05 at=81,174,77
+rule Mid8
+all n=19 rms=0.00442948131 peak=0.0110368252 >1=0 byte>1=0 worse.25=0 scenePeak=8.45831458e-05 pairs=11 deltaRMS=0.00912744537 deltaPeak=0.0201087934 at=15,133,64
+spec n=19 rms=0.00444345902 peak=0.0110569164 >1=0 byte>1=0 worse.25=0 scenePeak=8.45817505e-05 pairs=11 deltaRMS=0.00914016263 deltaPeak=0.0201497578 at=15,133,64
+other n=19 rms=0.000184064543 peak=0.001218232 >1=0 byte>1=0 worse.25=0 scenePeak=3.87590134e-06 pairs=11 deltaRMS=2.59425881e-05 deltaPeak=6.80118428e-05 at=81,174,77
+panel floor centre
+M96-M192 n=9 rms=6.56094983e-10 peak=1.0956569e-09 >1=0 byte>1=0 worse.25=0 scenePeak=4.16996992e-12 pairs=6 deltaRMS=4.79446685e-11 deltaPeak=5.72129011e-11 at=53,109,174
+M96-spec n=9 rms=6.99900675e-10 peak=1.16513377e-09 >1=0 byte>1=0 worse.25=0 scenePeak=4.43408851e-12 pairs=6 deltaRMS=5.25453197e-11 deltaPeak=6.22009111e-11 at=53,109,174
+M96-other n=9 rms=5.05552506e-11 peak=6.94200253e-11 >1=0 byte>1=0 worse.25=0 scenePeak=2.64118588e-13 pairs=6 deltaRMS=4.59438518e-12 deltaPeak=5.32907052e-12 at=53,109,174
+rule U8
+all n=9 rms=0.000821388405 peak=0.00101586807 >1=0 byte>1=0 worse.25=0 scenePeak=3.8460152e-06 pairs=6 deltaRMS=2.10740521e-05 deltaPeak=3.96280825e-05 at=19,0,176
+spec n=9 rms=0.000879000171 peak=0.00109059317 >1=0 byte>1=0 worse.25=0 scenePeak=4.1289165e-06 pairs=6 deltaRMS=2.25266368e-05 deltaPeak=4.21139205e-05 at=19,0,176
+other n=9 rms=5.76460708e-05 peak=7.47232997e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.82901294e-07 pairs=6 deltaRMS=1.77102101e-06 deltaPeak=2.48577832e-06 at=19,0,176
+rule U8C
+all n=9 rms=2.28213572e-10 peak=3.81007226e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.44947943e-12 pairs=6 deltaRMS=1.67240116e-11 deltaPeak=2.12310169e-11 at=53,109,174
+spec n=9 rms=2.44207843e-10 peak=4.05435685e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.54298449e-12 pairs=6 deltaRMS=1.83387754e-11 deltaPeak=2.32347475e-11 at=53,109,174
+other n=9 rms=1.84757959e-11 peak=2.45137244e-11 >1=0 byte>1=0 worse.25=0 scenePeak=9.35050648e-14 pairs=6 deltaRMS=1.61949717e-12 deltaPeak=2.03215222e-12 at=53,109,174
+rule R15
+all n=9 rms=2.92230947e-05 peak=3.61160365e-05 >1=0 byte>1=0 worse.25=0 scenePeak=1.36734607e-07 pairs=6 deltaRMS=7.46755193e-07 deltaPeak=1.40409387e-06 at=19,0,176
+spec n=9 rms=3.12701772e-05 peak=3.87695311e-05 >1=0 byte>1=0 worse.25=0 scenePeak=1.46780681e-07 pairs=6 deltaRMS=7.98376656e-07 deltaPeak=1.49203555e-06 at=19,0,176
+other n=9 rms=2.04833268e-06 peak=2.65349227e-06 >1=0 byte>1=0 worse.25=0 scenePeak=1.00460741e-08 pairs=6 deltaRMS=6.3016972e-08 deltaPeak=8.79418565e-08 at=19,0,176
+rule R15C
+all n=9 rms=2.1861952e-10 peak=3.65034225e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.3893886e-12 pairs=6 deltaRMS=1.59815336e-11 deltaPeak=1.9170443e-11 at=53,109,174
+spec n=9 rms=2.3320509e-10 peak=3.88254762e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.477405e-12 pairs=6 deltaRMS=1.75269129e-11 deltaPeak=2.1032065e-11 at=53,109,174
+other n=9 rms=1.68355455e-11 peak=2.32489583e-11 >1=0 byte>1=0 worse.25=0 scenePeak=8.80163997e-14 pairs=6 deltaRMS=1.54456585e-12 deltaPeak=1.74793513e-12 at=53,109,174
+rule Mid8
+all n=9 rms=1.25753434e-07 peak=2.09998404e-07 >1=0 byte>1=0 worse.25=0 scenePeak=7.99237398e-10 pairs=6 deltaRMS=9.1907181e-09 deltaPeak=1.09721583e-08 at=53,109,174
+spec n=9 rms=1.34147254e-07 peak=2.23301228e-07 >1=0 byte>1=0 worse.25=0 scenePeak=8.49867249e-10 pairs=6 deltaRMS=1.00711587e-08 deltaPeak=1.19651133e-08 at=53,109,174
+other n=9 rms=9.68988048e-09 peak=1.33028237e-08 >1=0 byte>1=0 worse.25=0 scenePeak=5.0629851e-11 pairs=6 deltaRMS=8.815408e-10 deltaPeak=1.01267972e-09 at=53,109,174
+panel floor four
+M96-M192 n=9 rms=6.56059466e-10 peak=1.09538689e-09 >1=0 byte>1=0 worse.25=0 scenePeak=4.16977564e-12 pairs=6 deltaRMS=4.79432767e-11 deltaPeak=5.71986902e-11 at=53,109,174
+M96-spec n=9 rms=6.99876636e-10 peak=1.16494903e-09 >1=0 byte>1=0 worse.25=0 scenePeak=4.43410933e-12 pairs=6 deltaRMS=5.25531917e-11 deltaPeak=6.23572305e-11 at=53,109,174
+M96-other n=9 rms=5.05599728e-11 peak=6.96189772e-11 >1=0 byte>1=0 worse.25=0 scenePeak=2.64333694e-13 pairs=6 deltaRMS=4.61861523e-12 deltaPeak=5.24380539e-12 at=53,109,174
+R15-screened n=9 rms=2.18637146e-10 peak=3.65247388e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.38961065e-12 pairs=6 deltaRMS=1.59966928e-11 deltaPeak=1.90993887e-11 at=53,109,174
+rule U8
+all n=9 rms=0.000821390444 peak=0.0010158707 >1=0 byte>1=0 worse.25=0 scenePeak=3.84602543e-06 pairs=6 deltaRMS=2.10740744e-05 deltaPeak=3.9628172e-05 at=19,0,176
+spec n=9 rms=0.000879002936 peak=0.00109059668 >1=0 byte>1=0 worse.25=0 scenePeak=4.12893011e-06 pairs=6 deltaRMS=2.25266846e-05 deltaPeak=4.21140505e-05 at=19,0,176
+other n=9 rms=5.7646795e-05 peak=7.47241903e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.82904687e-07 pairs=6 deltaRMS=1.77104175e-06 deltaPeak=2.48581902e-06 at=19,0,176
+rule U8C
+all n=9 rms=2.28206764e-10 peak=3.81149334e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.44964596e-12 pairs=6 deltaRMS=1.67154299e-11 deltaPeak=2.12878604e-11 at=53,109,174
+spec n=9 rms=2.44229749e-10 peak=4.05563583e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.54299143e-12 pairs=6 deltaRMS=1.83273856e-11 deltaPeak=2.33484343e-11 at=53,109,174
+other n=9 rms=1.8469705e-11 peak=2.44284593e-11 >1=0 byte>1=0 worse.25=0 scenePeak=9.33454702e-14 pairs=6 deltaRMS=1.60881409e-12 deltaPeak=1.89004368e-12 at=53,109,174
+rule R15
+all n=9 rms=2.92231668e-05 peak=3.61161295e-05 >1=0 byte>1=0 worse.25=0 scenePeak=1.3673497e-07 pairs=6 deltaRMS=7.46757158e-07 deltaPeak=1.40409708e-06 at=19,0,176
+spec n=9 rms=3.12702751e-05 peak=3.87696557e-05 >1=0 byte>1=0 worse.25=0 scenePeak=1.46781164e-07 pairs=6 deltaRMS=7.98379518e-07 deltaPeak=1.4920403e-06 at=19,0,176
+other n=9 rms=2.04835843e-06 peak=2.65352408e-06 >1=0 byte>1=0 worse.25=0 scenePeak=1.00461947e-08 pairs=6 deltaRMS=6.30177075e-08 deltaPeak=8.79433344e-08 at=19,0,176
+rule R15C
+all n=9 rms=2.18637146e-10 peak=3.65247388e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.38961065e-12 pairs=6 deltaRMS=1.59966928e-11 deltaPeak=1.90993887e-11 at=53,109,174
+spec n=9 rms=2.33219363e-10 peak=3.8839687e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.47740847e-12 pairs=6 deltaRMS=1.75178038e-11 deltaPeak=2.0932589e-11 at=53,109,174
+other n=9 rms=1.6818926e-11 peak=2.30357955e-11 >1=0 byte>1=0 worse.25=0 scenePeak=8.77978246e-14 pairs=6 deltaRMS=1.50639901e-12 deltaPeak=1.74793513e-12 at=53,109,174
+rule Mid8
+all n=9 rms=1.25753741e-07 peak=2.0999876e-07 >1=0 byte>1=0 worse.25=0 scenePeak=7.99239092e-10 pairs=6 deltaRMS=9.1907226e-09 deltaPeak=1.09721867e-08 at=53,109,174
+spec n=9 rms=1.34147702e-07 peak=2.23301839e-07 >1=0 byte>1=0 worse.25=0 scenePeak=8.49869959e-10 pairs=6 deltaRMS=1.00712147e-08 deltaPeak=1.19653265e-08 at=53,109,174
+other n=9 rms=9.69001332e-09 peak=1.33032785e-08 >1=0 byte>1=0 worse.25=0 scenePeak=5.06308676e-11 pairs=6 deltaRMS=8.8155374e-10 deltaPeak=1.01242392e-09 at=53,109,174
+panel mixed centre
+M96-M192 n=7 rms=0.0595313381 peak=0.225151315 >1=0 byte>1=0 worse.25=0 scenePeak=0.00134317695 pairs=2 deltaRMS=7.98766758e-05 deltaPeak=0.000150201306 at=82,174,77
+rule U8
+all n=7 rms=1.81599978 peak=5.13989271 >1=3 byte>1=3 worse.25=0 scenePeak=0.0294289647 pairs=2 deltaRMS=0.68890004 deltaPeak=1.3352497 at=82,174,77
+rule U8C
+all n=7 rms=0.83913902 peak=2.86717851 >1=1 byte>1=1 worse.25=0 scenePeak=0.01670126 pairs=2 deltaRMS=0.00204434207 deltaPeak=0.00371884423 at=82,174,77
+rule R15
+all n=7 rms=0.618888807 peak=1.61922184 >1=2 byte>1=1 worse.25=0 scenePeak=0.00983267675 pairs=2 deltaRMS=0.033210676 deltaPeak=0.0642015308 at=82,174,77
+rule R15C
+all n=7 rms=0.657147976 peak=1.53868468 >1=2 byte>1=2 worse.25=0 scenePeak=0.0110925277 pairs=2 deltaRMS=0.000487249495 deltaPeak=0.000741402277 at=51,109,174
+rule Mid8
+all n=7 rms=1.0646834 peak=2.97749634 >1=1 byte>1=1 worse.25=0 scenePeak=0.0217724658 pairs=2 deltaRMS=0.0107821346 deltaPeak=0.0203697959 at=51,109,174
+panel mixed four
+M96-M192 n=7 rms=0.0861189612 peak=0.302488062 >1=0 byte>1=0 worse.25=0 scenePeak=0.000669064064 pairs=2 deltaRMS=0.151141665 deltaPeak=0.302488043 at=18,160,75
+R15-screened n=7 rms=0.500277778 peak=1.21151625 >1=1 byte>1=0 worse.25=0 scenePeak=0.00870713373 pairs=2 deltaRMS=0.450088065 deltaPeak=0.896843856 at=51,109,174
+rule U8
+all n=7 rms=1.40386115 peak=2.95812995 >1=4 byte>1=3 worse.25=0 scenePeak=0.0217157995 pairs=2 deltaRMS=1.02593859 deltaPeak=1.53055486 at=51,109,174
+rule U8C
+all n=7 rms=0.798115032 peak=2.17599534 >1=1 byte>1=1 worse.25=0 scenePeak=0.015094438 pairs=2 deltaRMS=0.263138049 deltaPeak=0.526033883 at=51,109,174
+rule R15
+all n=7 rms=0.500277778 peak=1.21151625 >1=1 byte>1=0 worse.25=0 scenePeak=0.00870713373 pairs=2 deltaRMS=0.450088065 deltaPeak=0.896843856 at=51,109,174
+rule R15C
+all n=7 rms=0.471055077 peak=1.16320167 >1=1 byte>1=0 worse.25=0 scenePeak=0.00835531009 pairs=2 deltaRMS=0.375189679 deltaPeak=0.74972519 at=51,109,174
+rule Mid8
+all n=7 rms=1.17567274 peak=2.97624524 >1=3 byte>1=2 worse.25=0 scenePeak=0.0217704645 pairs=2 deltaRMS=0.763537165 deltaPeak=1.53081059 at=51,109,174
+panel guardDeclined centre
+M96-M192 n=5 rms=2.20019463e-05 peak=6.08565131e-05 >1=0 byte>1=0 worse.25=0 scenePeak=4.29715763e-07 pairs=3 deltaRMS=1.47309698e-05 deltaPeak=2.92638243e-05 at=17,133,64
+rule U8
+all n=5 rms=0.658025984 peak=1.79679146 >1=1 byte>1=1 worse.25=0 scenePeak=0.0133057467 pairs=3 deltaRMS=0.458184328 deltaPeak=0.98745434 at=17,133,64
+rule U8C
+all n=5 rms=0.00200251229 peak=0.00605042033 >1=0 byte>1=0 worse.25=0 scenePeak=4.26507313e-05 pairs=3 deltaRMS=0.0026945548 deltaPeak=0.00642393824 at=17,133,64
+rule R15
+all n=5 rms=0.0263889743 peak=0.0716944256 >1=0 byte>1=0 worse.25=0 scenePeak=0.000516649839 pairs=3 deltaRMS=0.0174805657 deltaPeak=0.0371152822 at=17,133,64
+rule R15C
+all n=5 rms=0.000469550494 peak=0.00135881274 >1=0 byte>1=0 worse.25=0 scenePeak=9.99084287e-06 pairs=3 deltaRMS=0.000710135709 deltaPeak=0.00165987494 at=17,133,64
+rule Mid8
+all n=5 rms=0.00481503234 peak=0.0130238156 >1=0 byte>1=0 worse.25=0 scenePeak=9.18119669e-05 pairs=3 deltaRMS=0.00286312984 deltaPeak=0.00562269004 at=17,133,64
+panel guardDeclined four
+M96-M192 n=5 rms=1.57398772e-05 peak=3.90465786e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.41597017e-07 pairs=3 deltaRMS=3.00726926e-06 deltaPeak=6.19653163e-06 at=18,133,64
+R15-screened n=5 rms=0.000179588015 peak=0.000521040667 >1=0 byte>1=0 worse.25=0 scenePeak=2.19187084e-06 pairs=3 deltaRMS=7.91540816e-05 deltaPeak=0.000236623393 at=18,133,64
+rule U8
+all n=5 rms=0.607784987 peak=1.59910742 >1=1 byte>1=0 worse.25=0 scenePeak=0.0123777806 pairs=3 deltaRMS=0.356691284 deltaPeak=0.733957317 at=17,133,64
+rule U8C
+all n=5 rms=0.00220007267 peak=0.0064976471 >1=0 byte>1=0 worse.25=0 scenePeak=4.78870353e-05 pairs=3 deltaRMS=0.00336683022 deltaPeak=0.00797119608 at=17,133,64
+rule R15
+all n=5 rms=0.0223935191 peak=0.0561358849 >1=0 byte>1=0 worse.25=0 scenePeak=0.000425912709 pairs=3 deltaRMS=0.00975720952 deltaPeak=0.0180523427 at=17,133,64
+rule R15C
+all n=5 rms=0.000179588015 peak=0.000521040667 >1=0 byte>1=0 worse.25=0 scenePeak=2.19187084e-06 pairs=3 deltaRMS=7.91540816e-05 deltaPeak=0.000236623393 at=18,133,64
+rule Mid8
+all n=5 rms=0.00319448538 peak=0.0082468604 >1=0 byte>1=0 worse.25=0 scenePeak=4.63440648e-05 pairs=3 deltaRMS=0.000692275501 deltaPeak=0.00194427968 at=18,133,64
+population width=320 held=1 total=480 blank=179 U8apparent=247 sampledLeak=0 guardDecline=15 R15Croute=247 R15Cunverified=15 acceptedSameTri=68 acceptedChangeTri=164 acceptedTorus=14
+panel interior centre
+M96-M192 n=88 rms=1.68729814e-06 peak=1.48736109e-05 >1=0 byte>1=0 worse.25=0 scenePeak=3.94868644e-08 pairs=65 deltaRMS=2.30434473e-06 deltaPeak=1.4873611e-05 at=73,186,67
+M96-spec n=88 rms=5.97338475e-07 peak=4.0566521e-06 >1=0 byte>1=0 worse.25=0 scenePeak=3.5403638e-08 pairs=65 deltaRMS=5.65054425e-07 deltaPeak=3.20146049e-06 at=45,26,112
+M96-other n=88 rms=1.53755448e-06 peak=1.47047809e-05 >1=0 byte>1=0 worse.25=0 scenePeak=3.85975405e-08 pairs=65 deltaRMS=2.16484768e-06 deltaPeak=1.47047809e-05 at=73,186,67
+rule U8
+all n=88 rms=0.0906975187 peak=0.547027493 >1=0 byte>1=0 worse.25=0 scenePeak=0.00100648043 pairs=65 deltaRMS=0.0749595664 deltaPeak=0.547027493 at=43,133,67
+spec n=88 rms=0.024955609 peak=0.137953337 >1=0 byte>1=0 worse.25=0 scenePeak=0.000992462631 pairs=65 deltaRMS=0.0164992439 deltaPeak=0.101774669 at=41,26,112
+other n=88 rms=0.086005376 peak=0.542142718 >1=0 byte>1=0 worse.25=0 scenePeak=0.00085105703 pairs=65 deltaRMS=0.0716868734 deltaPeak=0.542142718 at=43,133,67
+rule U8C
+all n=88 rms=0.00156577783 peak=0.0152585888 >1=0 byte>1=0 worse.25=0 scenePeak=1.9531026e-05 pairs=65 deltaRMS=0.0025731332 deltaPeak=0.0157513086 at=71,186,67
+spec n=88 rms=0.00011649861 peak=0.00128710426 >1=0 byte>1=0 worse.25=0 scenePeak=2.76236662e-06 pairs=65 deltaRMS=0.000184101996 deltaPeak=0.00131439913 at=71,186,67
+other n=88 rms=0.00149396682 peak=0.0149058171 >1=0 byte>1=0 worse.25=0 scenePeak=1.90807324e-05 pairs=65 deltaRMS=0.00245434644 deltaPeak=0.0153907665 at=71,186,67
+rule R15
+all n=88 rms=0.00342061952 peak=0.019573267 >1=0 byte>1=0 worse.25=0 scenePeak=3.59267429e-05 pairs=65 deltaRMS=0.00293741697 deltaPeak=0.019573267 at=43,133,67
+spec n=88 rms=0.000887089175 peak=0.00484842049 >1=0 byte>1=0 worse.25=0 scenePeak=3.5444222e-05 pairs=65 deltaRMS=0.000582012811 deltaPeak=0.00361560075 at=41,26,112
+other n=88 rms=0.00324696131 peak=0.0194055205 >1=0 byte>1=0 worse.25=0 scenePeak=3.06028169e-05 pairs=65 deltaRMS=0.00280331236 deltaPeak=0.0194055205 at=43,133,67
+rule R15C
+all n=88 rms=0.000536147234 peak=0.00558992044 >1=0 byte>1=0 worse.25=0 scenePeak=7.32041906e-06 pairs=65 deltaRMS=0.000880212739 deltaPeak=0.00558992044 at=73,186,67
+spec n=88 rms=3.967611e-05 peak=0.000313053113 >1=0 byte>1=0 worse.25=0 scenePeak=1.85653087e-06 pairs=65 deltaRMS=5.75716324e-05 deltaPeak=0.000387663676 at=73,186,67
+other n=88 rms=0.000518402505 peak=0.00550379004 >1=0 byte>1=0 worse.25=0 scenePeak=7.20775294e-06 pairs=65 deltaRMS=0.000851577623 deltaPeak=0.00550379004 at=73,186,67
+rule Mid8
+all n=88 rms=0.000532101364 peak=0.00546577781 >1=0 byte>1=0 worse.25=0 scenePeak=6.99713862e-06 pairs=65 deltaRMS=0.000844268856 deltaPeak=0.00546577781 at=71,186,67
+spec n=88 rms=0.00010826796 peak=0.000761088414 >1=0 byte>1=0 worse.25=0 scenePeak=4.99789953e-06 pairs=65 deltaRMS=9.29301884e-05 deltaPeak=0.000556377491 at=74,133,157
+other n=88 rms=0.000498642497 peak=0.00534359466 >1=0 byte>1=0 worse.25=0 scenePeak=6.84113777e-06 pairs=65 deltaRMS=0.000800849589 deltaPeak=0.00534359466 at=71,186,67
+panel interior four
+M96-M192 n=88 rms=2.59387273e-06 peak=2.34987751e-05 >1=0 byte>1=0 worse.25=0 scenePeak=3.51381872e-08 pairs=65 deltaRMS=4.02300985e-06 deltaPeak=2.34987751e-05 at=43,133,67
+M96-spec n=88 rms=4.92247625e-07 peak=3.57300007e-06 >1=0 byte>1=0 worse.25=0 scenePeak=2.60604553e-08 pairs=65 deltaRMS=4.33111988e-07 deltaPeak=2.34850184e-06 at=74,133,157
+M96-other n=88 rms=2.50237379e-06 peak=2.33009297e-05 >1=0 byte>1=0 worse.25=0 scenePeak=3.48556514e-08 pairs=65 deltaRMS=3.92193929e-06 deltaPeak=2.33009297e-05 at=43,133,67
+R15-screened n=88 rms=0.000256263512 peak=0.00254496819 >1=0 byte>1=0 worse.25=0 scenePeak=3.29444279e-06 pairs=65 deltaRMS=0.000417750969 deltaPeak=0.00254496819 at=71,186,67
+rule U8
+all n=88 rms=0.0895024193 peak=0.533488483 >1=0 byte>1=0 worse.25=0 scenePeak=0.00100214913 pairs=65 deltaRMS=0.0727925255 deltaPeak=0.533488483 at=43,133,67
+spec n=88 rms=0.0249186845 peak=0.137893435 >1=0 byte>1=0 worse.25=0 scenePeak=0.000988112808 pairs=65 deltaRMS=0.0164694917 deltaPeak=0.100926931 at=41,26,112
+other n=88 rms=0.0847902093 peak=0.528698296 >1=0 byte>1=0 worse.25=0 scenePeak=0.000851644349 pairs=65 deltaRMS=0.0695124229 deltaPeak=0.528698296 at=43,133,67
+rule U8C
+all n=88 rms=0.00144101538 peak=0.0132915435 >1=0 byte>1=0 worse.25=0 scenePeak=1.98666088e-05 pairs=65 deltaRMS=0.00237306518 deltaPeak=0.0132915435 at=43,133,67
+spec n=88 rms=6.30498326e-05 peak=0.00069220653 >1=0 byte>1=0 worse.25=0 scenePeak=1.17608929e-06 pairs=65 deltaRMS=0.00010219002 deltaPeak=0.000707085937 at=71,186,67
+other n=88 rms=0.00139406977 peak=0.0131130177 >1=0 byte>1=0 worse.25=0 scenePeak=1.96117687e-05 pairs=65 deltaRMS=0.00229544146 deltaPeak=0.0131130177 at=43,133,67
+rule R15
+all n=88 rms=0.00323964477 peak=0.018636133 >1=0 byte>1=0 worse.25=0 scenePeak=3.56922421e-05 pairs=65 deltaRMS=0.0026079771 deltaPeak=0.018636133 at=43,133,67
+spec n=88 rms=0.00086855101 peak=0.00483376009 >1=0 byte>1=0 worse.25=0 scenePeak=3.52065181e-05 pairs=65 deltaRMS=0.000560002185 deltaPeak=0.00347469305 at=41,26,112
+other n=88 rms=0.00307438247 peak=0.0184776248 >1=0 byte>1=0 worse.25=0 scenePeak=3.02788031e-05 pairs=65 deltaRMS=0.00249176754 deltaPeak=0.0184776248 at=43,133,67
+rule R15C
+all n=88 rms=0.000256263512 peak=0.00254496819 >1=0 byte>1=0 worse.25=0 scenePeak=3.29444279e-06 pairs=65 deltaRMS=0.000417750969 deltaPeak=0.00254496819 at=71,186,67
+spec n=88 rms=1.93788173e-05 peak=0.000219660085 >1=0 byte>1=0 worse.25=0 scenePeak=8.83830442e-07 pairs=65 deltaRMS=2.77006566e-05 deltaPeak=0.000219660085 at=71,186,67
+other n=88 rms=0.000244276934 peak=0.00248461511 >1=0 byte>1=0 worse.25=0 scenePeak=3.21648544e-06 pairs=65 deltaRMS=0.000398358632 deltaPeak=0.0024846151 at=71,186,67
+rule Mid8
+all n=88 rms=0.000396555057 peak=0.00391755358 >1=0 byte>1=0 worse.25=0 scenePeak=5.07083805e-06 pairs=65 deltaRMS=0.000640247247 deltaPeak=0.00411975786 at=71,186,67
+spec n=88 rms=9.6874889e-05 peak=0.0006116932 >1=0 byte>1=0 worse.25=0 scenePeak=4.57856725e-06 pairs=65 deltaRMS=6.88747784e-05 deltaPeak=0.000337761507 at=74,133,157
+other n=88 rms=0.000369931448 peak=0.00383534088 >1=0 byte>1=0 worse.25=0 scenePeak=4.96466321e-06 pairs=65 deltaRMS=0.000610139639 deltaPeak=0.00402656013 at=71,186,67
+panel floor centre
+M96-M192 n=144 rms=8.68415776e-10 peak=2.38588882e-09 >1=0 byte>1=0 worse.25=0 scenePeak=9.35862499e-12 pairs=113 deltaRMS=7.21416519e-11 deltaPeak=1.70160774e-10 at=101,293,112
+M96-spec n=144 rms=9.65103237e-10 peak=2.70344458e-09 >1=0 byte>1=0 worse.25=0 scenePeak=1.06033966e-11 pairs=113 deltaRMS=8.11513312e-11 deltaPeak=1.92073912e-10 at=101,293,112
+M96-other n=144 rms=1.01077399e-10 peak=3.17498916e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.24477165e-12 pairs=113 deltaRMS=9.13209356e-12 deltaPeak=2.36468622e-11 at=101,293,112
+rule U8
+all n=144 rms=0.000886823093 peak=0.0016315057 >1=0 byte>1=0 worse.25=0 scenePeak=6.3203409e-06 pairs=113 deltaRMS=3.23268169e-05 deltaPeak=8.60456055e-05 at=74,26,112
+spec n=144 rms=0.000967424097 peak=0.00184735937 >1=0 byte>1=0 worse.25=0 scenePeak=7.15656017e-06 pairs=113 deltaRMS=3.59303932e-05 deltaPeak=9.75135751e-05 at=74,26,112
+other n=144 rms=8.545455e-05 peak=0.000215862442 >1=0 byte>1=0 worse.25=0 scenePeak=8.36219271e-07 pairs=113 deltaRMS=3.76865731e-06 deltaPeak=1.1468553e-05 at=74,26,112
+rule U8C
+all n=144 rms=2.99107774e-10 peak=8.42248937e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.30255268e-12 pairs=113 deltaRMS=2.67120597e-11 deltaPeak=6.53699317e-11 at=101,293,112
+spec n=144 rms=3.32927537e-10 peak=9.54912593e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.74382123e-12 pairs=113 deltaRMS=3.00399655e-11 deltaPeak=7.34985406e-11 at=101,293,112
+other n=144 rms=3.53492227e-11 peak=1.12294174e-10 >1=0 byte>1=0 worse.25=0 scenePeak=4.41268549e-13 pairs=113 deltaRMS=3.36991801e-12 deltaPeak=8.69704309e-12 at=101,293,112
+rule R15
+all n=144 rms=3.15170583e-05 peak=5.79781611e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.24599523e-07 pairs=113 deltaRMS=1.14949048e-06 deltaPeak=3.07372645e-06 at=74,26,112
+spec n=144 rms=3.43806116e-05 peak=6.5649429e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.54316994e-07 pairs=113 deltaRMS=1.27763355e-06 deltaPeak=3.48325602e-06 at=74,26,112
+other n=144 rms=3.03607364e-06 peak=7.67127878e-06 >1=0 byte>1=0 worse.25=0 scenePeak=2.97174716e-08 pairs=113 deltaRMS=1.34006223e-07 deltaPeak=4.09530429e-07 at=74,26,112
+rule R15C
+all n=144 rms=2.89376283e-10 peak=7.94898369e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.11703441e-12 pairs=113 deltaRMS=2.40186122e-11 deltaPeak=5.67865754e-11 at=101,293,112
+spec n=144 rms=3.21573584e-10 peak=9.00598707e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.53152924e-12 pairs=113 deltaRMS=2.7020101e-11 deltaPeak=6.40909548e-11 at=101,293,112
+other n=144 rms=3.36769933e-11 peak=1.05529807e-10 >1=0 byte>1=0 worse.25=0 scenePeak=4.14494827e-13 pairs=113 deltaRMS=3.0384859e-12 deltaPeak=7.81597009e-12 at=101,293,112
+rule Mid8
+all n=144 rms=1.66448575e-07 peak=4.57345948e-07 >1=0 byte>1=0 worse.25=0 scenePeak=1.79374068e-09 pairs=113 deltaRMS=1.38271243e-08 deltaPeak=3.26183169e-08 at=101,293,112
+spec n=144 rms=1.84978498e-07 peak=5.18175767e-07 >1=0 byte>1=0 worse.25=0 scenePeak=2.03231928e-09 pairs=113 deltaRMS=1.55541859e-08 deltaPeak=3.68222288e-08 at=101,293,112
+other n=144 rms=1.93732142e-08 peak=6.08300184e-08 >1=0 byte>1=0 worse.25=0 scenePeak=2.38578598e-10 pairs=113 deltaRMS=1.74971762e-09 deltaPeak=4.51174742e-09 at=101,293,112
+panel floor four
+M96-M192 n=144 rms=8.68419031e-10 peak=2.38597408e-09 >1=0 byte>1=0 worse.25=0 scenePeak=9.35862499e-12 pairs=113 deltaRMS=7.21414157e-11 deltaPeak=1.70160774e-10 at=101,293,112
+M96-spec n=144 rms=9.65112401e-10 peak=2.70361511e-09 >1=0 byte>1=0 worse.25=0 scenePeak=1.06034452e-11 pairs=113 deltaRMS=8.115278e-11 deltaPeak=1.92073912e-10 at=101,293,112
+M96-other n=144 rms=1.01076331e-10 peak=3.17385229e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.24482022e-12 pairs=113 deltaRMS=9.13222837e-12 deltaPeak=2.35331754e-11 at=101,293,112
+R15-screened n=144 rms=2.89379312e-10 peak=7.94869948e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.11695114e-12 pairs=113 deltaRMS=2.40160571e-11 deltaPeak=5.65876235e-11 at=101,293,112
+rule U8
+all n=144 rms=0.000886826298 peak=0.00163151397 >1=0 byte>1=0 worse.25=0 scenePeak=6.32037457e-06 pairs=113 deltaRMS=3.23269565e-05 deltaPeak=8.60459726e-05 at=74,26,112
+spec n=144 rms=0.000967428316 peak=0.00184736959 >1=0 byte>1=0 worse.25=0 scenePeak=7.15660164e-06 pairs=113 deltaRMS=3.59305759e-05 deltaPeak=9.75140329e-05 at=74,26,112
+other n=144 rms=8.54555057e-05 peak=0.000215864399 >1=0 byte>1=0 worse.25=0 scenePeak=8.36227066e-07 pairs=113 deltaRMS=3.76869843e-06 deltaPeak=1.14686436e-05 at=74,26,112
+rule U8C
+all n=144 rms=2.99110153e-10 peak=8.42163672e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.30249716e-12 pairs=113 deltaRMS=2.67111335e-11 deltaPeak=6.5142558e-11 at=101,293,112
+spec n=144 rms=3.32924937e-10 peak=9.54713641e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.74385245e-12 pairs=113 deltaRMS=3.00408253e-11 deltaPeak=7.32427452e-11 at=101,293,112
+other n=144 rms=3.53474306e-11 peak=1.12407861e-10 >1=0 byte>1=0 worse.25=0 scenePeak=4.41355286e-13 pairs=113 deltaRMS=3.37368193e-12 deltaPeak=8.89599505e-12 at=101,293,112
+rule R15
+all n=144 rms=3.15171721e-05 peak=5.79784546e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.24600719e-07 pairs=113 deltaRMS=1.14949543e-06 deltaPeak=3.07373944e-06 at=74,26,112
+spec n=144 rms=3.43807615e-05 peak=6.5649792e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.54318467e-07 pairs=113 deltaRMS=1.27764003e-06 deltaPeak=3.48327225e-06 at=74,26,112
+other n=144 rms=3.0361076e-06 peak=7.67134847e-06 >1=0 byte>1=0 worse.25=0 scenePeak=2.97177485e-08 pairs=113 deltaRMS=1.3400769e-07 deltaPeak=4.09533783e-07 at=74,26,112
+rule R15C
+all n=144 rms=2.89379312e-10 peak=7.94869948e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.11695114e-12 pairs=113 deltaRMS=2.40160571e-11 deltaPeak=5.65876235e-11 at=101,293,112
+spec n=144 rms=3.21573536e-10 peak=9.00428176e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.53155699e-12 pairs=113 deltaRMS=2.70148109e-11 deltaPeak=6.38351594e-11 at=101,293,112
+other n=144 rms=3.36707946e-11 peak=1.05586651e-10 >1=0 byte>1=0 worse.25=0 scenePeak=4.1460585e-13 pairs=113 deltaRMS=3.04160671e-12 deltaPeak=8.04334377e-12 at=101,293,112
+rule Mid8
+all n=144 rms=1.66449284e-07 peak=4.57348051e-07 >1=0 byte>1=0 worse.25=0 scenePeak=1.7937489e-09 pairs=113 deltaRMS=1.38271973e-08 deltaPeak=3.26187433e-08 at=101,293,112
+spec n=144 rms=1.84979427e-07 peak=5.18178211e-07 >1=0 byte>1=0 worse.25=0 scenePeak=2.03232938e-09 pairs=113 deltaRMS=1.55542762e-08 deltaPeak=3.6822513e-08 at=101,293,112
+other n=144 rms=1.93734216e-08 peak=6.08304163e-08 >1=0 byte>1=0 worse.25=0 scenePeak=2.38580482e-10 pairs=113 deltaRMS=1.74972837e-09 deltaPeak=4.5114632e-09 at=101,293,112
+panel mixed centre
+M96-M192 n=54 rms=0.0505335231 peak=0.317844162 >1=0 byte>1=0 worse.25=0 scenePeak=0.00128384449 pairs=32 deltaRMS=0.0482933844 deltaPeak=0.178924633 at=103,80,67
+rule U8
+all n=54 rms=1.17572996 peak=6.58652874 >1=9 byte>1=8 worse.25=0 scenePeak=0.044801177 pairs=32 deltaRMS=1.25673457 deltaPeak=5.50385309 at=70,186,157
+rule U8C
+all n=54 rms=0.742058542 peak=4.60723213 >1=7 byte>1=6 worse.25=6 scenePeak=0.0306117473 pairs=32 deltaRMS=0.527393318 deltaPeak=2.37108424 at=70,186,157
+rule R15
+all n=54 rms=0.622030602 peak=4.16531422 >1=7 byte>1=4 worse.25=2 scenePeak=0.0275237023 pairs=32 deltaRMS=0.540386576 deltaPeak=2.45772734 at=70,186,157
+rule R15C
+all n=54 rms=0.64573058 peak=4.35072229 >1=6 byte>1=4 worse.25=2 scenePeak=0.0288165551 pairs=32 deltaRMS=0.511910405 deltaPeak=2.10339528 at=70,186,157
+rule Mid8
+all n=54 rms=0.453995096 peak=2.24980165 >1=5 byte>1=3 worse.25=1 scenePeak=0.009166406 pairs=32 deltaRMS=0.405870941 deltaPeak=1.58071103 at=103,80,67
+panel mixed four
+M96-M192 n=54 rms=0.0480593852 peak=0.272612744 >1=0 byte>1=0 worse.25=0 scenePeak=0.000468877598 pairs=32 deltaRMS=0.0599566311 deltaPeak=0.352099531 at=45,240,67
+R15-screened n=54 rms=0.243920527 peak=0.993468157 >1=0 byte>1=0 worse.25=0 scenePeak=0.0409640019 pairs=32 deltaRMS=0.213126086 deltaPeak=0.747416385 at=45,240,67
+rule U8
+all n=54 rms=1.4054798 peak=8.62471868 >1=12 byte>1=10 worse.25=0 scenePeak=0.209356934 pairs=32 deltaRMS=0.815606738 deltaPeak=4.26335914 at=11,133,67
+rule U8C
+all n=54 rms=0.971178397 peak=7.31353306 >1=8 byte>1=3 worse.25=6 scenePeak=0.0408109374 pairs=32 deltaRMS=0.619947736 deltaPeak=2.42586052 at=11,133,67
+rule R15
+all n=54 rms=0.243920527 peak=0.993468157 >1=0 byte>1=0 worse.25=0 scenePeak=0.0409640019 pairs=32 deltaRMS=0.213126086 deltaPeak=0.747416385 at=45,240,67
+rule R15C
+all n=54 rms=0.205414497 peak=0.986487673 >1=0 byte>1=0 worse.25=1 scenePeak=0.0129724604 pairs=32 deltaRMS=0.200958777 deltaPeak=0.743357934 at=103,80,67
+rule Mid8
+all n=54 rms=0.479974622 peak=3.52495955 >1=2 byte>1=1 worse.25=0 scenePeak=0.015414397 pairs=32 deltaRMS=0.241460881 deltaPeak=0.874033872 at=11,133,67
+panel guardDeclined centre
+M96-M192 n=15 rms=2.72207318e-06 peak=1.12780116e-05 >1=0 byte>1=0 worse.25=0 scenePeak=5.38025667e-08 pairs=7 deltaRMS=2.18467411e-06 deltaPeak=5.19671204e-06 at=104,133,67
+rule U8
+all n=15 rms=0.116848783 peak=0.339424257 >1=0 byte>1=0 worse.25=0 scenePeak=0.00161422564 pairs=7 deltaRMS=0.0230911894 deltaPeak=0.064595814 at=104,133,67
+rule U8C
+all n=15 rms=0.000121647856 peak=0.000432025901 >1=0 byte>1=0 worse.25=0 scenePeak=1.16936808e-06 pairs=7 deltaRMS=0.000175694236 deltaPeak=0.000405345891 at=101,133,67
+rule R15
+all n=15 rms=0.00423387962 peak=0.0131895718 >1=0 byte>1=0 worse.25=0 scenePeak=6.29498399e-05 pairs=7 deltaRMS=0.00117741363 deltaPeak=0.00357135144 at=104,133,67
+rule R15C
+all n=15 rms=0.000285412478 peak=0.00138474334 >1=0 byte>1=0 worse.25=0 scenePeak=6.60611225e-06 pairs=7 deltaRMS=0.000440828501 deltaPeak=0.00142675591 at=104,133,67
+rule Mid8
+all n=15 rms=0.000493044621 peak=0.00215836752 >1=0 byte>1=0 worse.25=0 scenePeak=1.02962473e-05 pairs=7 deltaRMS=0.00052048037 deltaPeak=0.0015966928 at=104,133,67
+panel guardDeclined four
+M96-M192 n=15 rms=2.55635964e-06 peak=9.87105932e-06 >1=0 byte>1=0 worse.25=0 scenePeak=4.7194679e-08 pairs=7 deltaRMS=3.01221309e-06 deltaPeak=9.80082173e-06 at=104,133,67
+R15-screened n=15 rms=6.81604443e-05 peak=0.000327996397 >1=0 byte>1=0 worse.25=0 scenePeak=1.2757985e-06 pairs=7 deltaRMS=0.000102633041 deltaPeak=0.000298226014 at=103,133,67
+rule U8
+all n=15 rms=0.118270316 peak=0.351364159 >1=0 byte>1=0 worse.25=0 scenePeak=0.00167453824 pairs=7 deltaRMS=0.0264652099 deltaPeak=0.0761493184 at=104,133,67
+rule U8C
+all n=15 rms=0.000350720585 peak=0.00124606921 >1=0 byte>1=0 worse.25=0 scenePeak=5.95566683e-06 pairs=7 deltaRMS=0.000362915782 deltaPeak=0.00111399554 at=104,133,67
+rule R15
+all n=15 rms=0.00419350189 peak=0.0125514302 >1=0 byte>1=0 worse.25=0 scenePeak=6.00427463e-05 pairs=7 deltaRMS=0.000923645206 deltaPeak=0.00258106036 at=104,133,67
+rule R15C
+all n=15 rms=6.81604443e-05 peak=0.000327996397 >1=0 byte>1=0 worse.25=0 scenePeak=1.2757985e-06 pairs=7 deltaRMS=0.000102633041 deltaPeak=0.000298226014 at=103,133,67
+rule Mid8
+all n=15 rms=0.000584674853 peak=0.00248866883 >1=0 byte>1=0 worse.25=0 scenePeak=1.18986143e-05 pairs=7 deltaRMS=0.000671371474 deltaPeak=0.00223794247 at=104,133,67
+control 1920 17 810,365 mask=128 coherent=1 guard=0 refDelta=7.48241548e-05 fourPeak 1.85887041 0.00708697273 0.0557682512 0.00100579757 0.0141734832
+control 1920 17 894,438 mask=192 coherent=1 guard=0 refDelta=2.60148356e-05 fourPeak 1.1683146 0.00272270889 0.0370840928 0.00125657429 0.00373258828
+control 1920 51 1011,388 mask=128 coherent=1 guard=0 refDelta=1.01272075e-05 fourPeak 0.76951141 0.000381137252 0.0260180627 0.000112334229 0.00188991809
+control 1920 51 936,405 mask=128 coherent=0 guard=3 refDelta=7.20812734e-06 fourPeak 0.899859213 0.889896986 0.891382518 0.890721377 0.888504449
+population width=1920 held=0 total=20 blank=2 U8apparent=15 sampledLeak=1 guardDecline=1 R15Croute=15 R15Cunverified=2 acceptedSameTri=0 acceptedChangeTri=13 acceptedTorus=13
+panel interior centre
+M96-M192 n=13 rms=1.97250203e-05 peak=6.61088708e-05 >1=0 byte>1=0 worse.25=0 scenePeak=4.65914387e-07 pairs=10 deltaRMS=3.04875931e-05 deltaPeak=0.000103123367 at=17,810,365
+M96-spec n=13 rms=1.95914552e-05 peak=6.5707182e-05 >1=0 byte>1=0 worse.25=0 scenePeak=4.64546056e-07 pairs=10 deltaRMS=3.04976396e-05 deltaPeak=0.000102719722 at=17,810,365
+M96-other n=13 rms=5.37379152e-07 peak=1.63073857e-06 >1=0 byte>1=0 worse.25=0 scenePeak=1.33529019e-08 pairs=10 deltaRMS=6.04767569e-07 deltaPeak=1.51272992e-06 at=49,1011,388
+rule U8
+all n=13 rms=0.632222333 peak=1.86525918 >1=4 byte>1=3 worse.25=0 scenePeak=0.0141438679 pairs=10 deltaRMS=1.00686716 deltaPeak=3.01047589 at=17,810,365
+spec n=13 rms=0.642243086 peak=1.91072786 >1=4 byte>1=3 worse.25=0 scenePeak=0.0136035331 pairs=10 deltaRMS=1.00579118 deltaPeak=3.03455786 at=17,810,365
+other n=13 rms=0.0652094648 peak=0.117738489 >1=0 byte>1=0 worse.25=0 scenePeak=0.000991032608 pairs=10 deltaRMS=0.0316727884 deltaPeak=0.0742276212 at=49,1011,388
+rule U8C
+all n=13 rms=0.00250238717 peak=0.00695622512 >1=0 byte>1=0 worse.25=0 scenePeak=8.24924256e-05 pairs=10 deltaRMS=0.00285088467 deltaPeak=0.00824344353 at=18,810,365
+spec n=13 rms=0.00253645956 peak=0.00693110874 >1=0 byte>1=0 worse.25=0 scenePeak=8.23352055e-05 pairs=10 deltaRMS=0.00286114434 deltaPeak=0.00841754527 at=18,810,365
+other n=13 rms=0.00014979446 peak=0.000456967654 >1=0 byte>1=0 worse.25=0 scenePeak=2.82478342e-06 pairs=10 deltaRMS=0.000136738809 deltaPeak=0.000332975478 at=19,894,438
+rule R15
+all n=13 rms=0.0193294181 peak=0.0563619247 >1=0 byte>1=0 worse.25=0 scenePeak=0.000403832193 pairs=10 deltaRMS=0.0292750015 deltaPeak=0.0810788718 at=17,810,365
+spec n=13 rms=0.0197628874 peak=0.0579263452 >1=0 byte>1=0 worse.25=0 scenePeak=0.000409146178 pairs=10 deltaRMS=0.0292177749 deltaPeak=0.0818895193 at=17,810,365
+other n=13 rms=0.0023818896 peak=0.00445484004 >1=0 byte>1=0 worse.25=0 scenePeak=3.64792604e-05 pairs=10 deltaRMS=0.00116625596 deltaPeak=0.00255155091 at=49,1011,388
+rule R15C
+all n=13 rms=0.000473762255 peak=0.00146498324 >1=0 byte>1=0 worse.25=0 scenePeak=1.56616653e-05 pairs=10 deltaRMS=0.000488778144 deltaPeak=0.00140321252 at=17,810,365
+spec n=13 rms=0.000469940537 peak=0.00150314043 >1=0 byte>1=0 worse.25=0 scenePeak=1.46409042e-05 pairs=10 deltaRMS=0.000502835533 deltaPeak=0.00143266004 at=17,810,365
+other n=13 rms=5.84588283e-05 peak=0.000170263666 >1=0 byte>1=0 worse.25=0 scenePeak=1.4599882e-06 pairs=10 deltaRMS=6.97898633e-05 deltaPeak=0.000145831035 at=15,894,438
+rule Mid8
+all n=13 rms=0.00391936294 peak=0.0143078115 >1=0 byte>1=0 worse.25=0 scenePeak=0.000101048935 pairs=10 deltaRMS=0.00612770107 deltaPeak=0.0211307825 at=17,810,365
+spec n=13 rms=0.00391763816 peak=0.0142836218 >1=0 byte>1=0 worse.25=0 scenePeak=0.000100966567 pairs=10 deltaRMS=0.00613481565 deltaPeak=0.0211153542 at=17,810,365
+other n=13 rms=0.00012488683 peak=0.000358475517 >1=0 byte>1=0 worse.25=0 scenePeak=2.93527652e-06 pairs=10 deltaRMS=0.000123521504 deltaPeak=0.000246828954 at=49,1011,388
+panel interior four
+M96-M192 n=13 rms=2.21182306e-05 peak=7.48241548e-05 >1=0 byte>1=0 worse.25=0 scenePeak=5.29411663e-07 pairs=10 deltaRMS=3.53022346e-05 deltaPeak=0.0001130474 at=17,810,365
+M96-spec n=13 rms=2.20688189e-05 peak=7.47427416e-05 >1=0 byte>1=0 worse.25=0 scenePeak=5.29133912e-07 pairs=10 deltaRMS=3.5291159e-05 deltaPeak=0.000113026645 at=17,810,365
+M96-other n=13 rms=3.97973522e-07 peak=1.1892006e-06 >1=0 byte>1=0 worse.25=0 scenePeak=9.74003514e-09 pairs=10 deltaRMS=2.37871643e-07 deltaPeak=7.46431539e-07 at=49,1011,388
+R15-screened n=13 rms=0.000397768864 peak=0.00125657429 >1=0 byte>1=0 worse.25=0 scenePeak=8.162896e-06 pairs=10 deltaRMS=0.000449577068 deltaPeak=0.00136638477 at=17,894,438
+rule U8
+all n=13 rms=0.630127525 peak=1.85887041 >1=4 byte>1=3 worse.25=0 scenePeak=0.0140440139 pairs=10 deltaRMS=1.00208925 deltaPeak=2.99675229 at=17,810,365
+spec n=13 rms=0.64020575 peak=1.90421972 >1=4 byte>1=3 worse.25=0 scenePeak=0.0134995414 pairs=10 deltaRMS=1.00094904 deltaPeak=3.02067088 at=17,810,365
+other n=13 rms=0.0652151615 peak=0.117749394 >1=0 byte>1=0 worse.25=0 scenePeak=0.000990699697 pairs=10 deltaRMS=0.0316919217 deltaPeak=0.0744129152 at=49,1011,388
+rule U8C
+all n=13 rms=0.00213941326 peak=0.00708697273 >1=0 byte>1=0 worse.25=0 scenePeak=7.29264938e-05 pairs=10 deltaRMS=0.00240629238 deltaPeak=0.00817483303 at=17,810,365
+spec n=13 rms=0.00212839306 peak=0.0070273017 >1=0 byte>1=0 worse.25=0 scenePeak=7.28697651e-05 pairs=10 deltaRMS=0.00237016098 deltaPeak=0.00808430574 at=17,810,365
+other n=13 rms=8.96892212e-05 peak=0.000226066569 >1=0 byte>1=0 worse.25=0 scenePeak=1.41832033e-06 pairs=10 deltaRMS=9.6355903e-05 deltaPeak=0.000212629188 at=19,894,438
+rule R15
+all n=13 rms=0.0193163554 peak=0.0557682512 >1=0 byte>1=0 worse.25=0 scenePeak=0.000400224755 pairs=10 deltaRMS=0.0292161415 deltaPeak=0.0811155774 at=17,810,365
+spec n=13 rms=0.0197387325 peak=0.057322003 >1=0 byte>1=0 worse.25=0 scenePeak=0.000405517086 pairs=10 deltaRMS=0.0291443497 deltaPeak=0.08189735 at=17,810,365
+other n=13 rms=0.00235961243 peak=0.00435436016 >1=0 byte>1=0 worse.25=0 scenePeak=3.59349283e-05 pairs=10 deltaRMS=0.00114044282 deltaPeak=0.00256206171 at=49,1011,388
+rule R15C
+all n=13 rms=0.000397768864 peak=0.00125657429 >1=0 byte>1=0 worse.25=0 scenePeak=8.162896e-06 pairs=10 deltaRMS=0.000449577068 deltaPeak=0.00136638477 at=17,894,438
+spec n=13 rms=0.000392626684 peak=0.00122853402 >1=0 byte>1=0 worse.25=0 scenePeak=7.4204706e-06 pairs=10 deltaRMS=0.00045020507 deltaPeak=0.00134179347 at=17,894,438
+other n=13 rms=3.10214396e-05 peak=6.89959789e-05 >1=0 byte>1=0 worse.25=0 scenePeak=9.65039518e-07 pairs=10 deltaRMS=5.37599905e-05 deltaPeak=0.000108238185 at=15,894,438
+rule Mid8
+all n=13 rms=0.00398466612 peak=0.0141734832 >1=0 byte>1=0 worse.25=0 scenePeak=0.000100282402 pairs=10 deltaRMS=0.00625960893 deltaPeak=0.0212222831 at=17,810,365
+spec n=13 rms=0.00398000951 peak=0.0141626249 >1=0 byte>1=0 worse.25=0 scenePeak=0.000100245372 pairs=10 deltaRMS=0.00626541718 deltaPeak=0.0212190667 at=17,810,365
+other n=13 rms=8.84370903e-05 peak=0.000248785095 >1=0 byte>1=0 worse.25=0 scenePeak=2.03764487e-06 pairs=10 deltaRMS=6.8726812e-05 deltaPeak=0.000132056554 at=49,1011,388
+panel mixed centre
+M96-M192 n=4 rms=9.44375697e-06 peak=3.11424449e-05 >1=0 byte>1=0 worse.25=0 scenePeak=4.31430416e-08 pairs=2 deltaRMS=1.2055713e-05 deltaPeak=2.91251152e-05 at=50,936,405
+rule U8
+all n=4 rms=9.08647955 peak=21.9069744 >1=1 byte>1=1 worse.25=0 scenePeak=0.0145798241 pairs=2 deltaRMS=12.8583114 deltaPeak=21.9180651 at=50,936,405
+rule U8C
+all n=4 rms=9.08638525 peak=21.9069744 >1=1 byte>1=1 worse.25=0 scenePeak=0.0145798241 pairs=2 deltaRMS=12.8500706 deltaPeak=21.9069617 at=50,936,405
+rule R15
+all n=4 rms=9.08638553 peak=21.9069744 >1=1 byte>1=1 worse.25=0 scenePeak=0.0145798241 pairs=2 deltaRMS=12.8505885 deltaPeak=21.9076591 at=50,936,405
+rule R15C
+all n=4 rms=9.08638526 peak=21.9069744 >1=1 byte>1=1 worse.25=0 scenePeak=0.0145798241 pairs=2 deltaRMS=12.8501859 deltaPeak=21.9071087 at=50,936,405
+rule Mid8
+all n=4 rms=9.08638527 peak=21.9069744 >1=1 byte>1=1 worse.25=0 scenePeak=0.0145798241 pairs=2 deltaRMS=12.8498446 deltaPeak=21.9066333 at=50,936,405
+panel mixed four
+M96-M192 n=4 rms=0.13272138 peak=0.236690485 >1=0 byte>1=0 worse.25=0 scenePeak=0.000940436915 pairs=2 deltaRMS=0.148656868 deltaPeak=0.236690927 at=50,936,405
+R15-screened n=4 rms=1.4108266 peak=2.32861113 >1=3 byte>1=2 worse.25=0 scenePeak=0.00543347966 pairs=2 deltaRMS=1.84572124 deltaPeak=2.5666439 at=52,936,405
+rule U8
+all n=4 rms=5.54145022 peak=9.97670292 >1=3 byte>1=3 worse.25=0 scenePeak=0.0176113399 pairs=2 deltaRMS=7.76627906 deltaPeak=10.8765621 at=50,936,405
+rule U8C
+all n=4 rms=3.9096971 peak=8.70707053 >1=2 byte>1=1 worse.25=0 scenePeak=0.0155960826 pairs=2 deltaRMS=6.02277964 deltaPeak=9.59696751 at=50,936,405
+rule R15
+all n=4 rms=1.41093287 peak=2.32861113 >1=3 byte>1=2 worse.25=0 scenePeak=0.00543347966 pairs=2 deltaRMS=1.84593368 deltaPeak=2.56730504 at=52,936,405
+rule R15C
+all n=4 rms=1.25860972 peak=2.08438018 >1=2 byte>1=1 worse.25=0 scenePeak=0.00454107485 pairs=2 deltaRMS=1.72783671 deltaPeak=2.47977365 at=52,936,405
+rule Mid8
+all n=4 rms=1.11023931 peak=2.07308486 >1=1 byte>1=1 worse.25=0 scenePeak=0.00469457553 pairs=2 deltaRMS=0.766337247 deltaPeak=1.18458041 at=50,936,405
+panel guardDeclined centre
+M96-M192 n=1 rms=4.20274939e-05 peak=6.25579766e-05 >1=0 byte>1=0 worse.25=0 scenePeak=1.93018227e-07 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+rule U8
+all n=1 rms=0.835180352 peak=1.19035782 >1=1 byte>1=0 worse.25=0 scenePeak=0.00422900149 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+rule U8C
+all n=1 rms=0.000591830166 peak=0.000871853262 >1=0 byte>1=0 worse.25=0 scenePeak=2.72970726e-06 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+rule R15
+all n=1 rms=0.0378637006 peak=0.0544799091 >1=0 byte>1=0 worse.25=0 scenePeak=0.00018606262 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+rule R15C
+all n=1 rms=0.00108093096 peak=0.00154959098 >1=0 byte>1=0 worse.25=0 scenePeak=5.35690919e-06 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+rule Mid8
+all n=1 rms=0.00865200176 peak=0.0128515666 >1=0 byte>1=0 worse.25=0 scenePeak=3.95633608e-05 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+panel guardDeclined four
+M96-M192 n=1 rms=4.46338395e-05 peak=6.62379119e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.04094939e-07 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+R15-screened n=1 rms=0.00101364693 peak=0.00146402886 >1=0 byte>1=0 worse.25=0 scenePeak=4.93547469e-06 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+rule U8
+all n=1 rms=0.836595694 peak=1.19225644 >1=1 byte>1=0 worse.25=0 scenePeak=0.00423980959 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+rule U8C
+all n=1 rms=0.000686127298 peak=0.00100536615 >1=0 byte>1=0 worse.25=0 scenePeak=3.21549567e-06 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+rule R15
+all n=1 rms=0.0377751959 peak=0.0543554819 >1=0 byte>1=0 worse.25=0 scenePeak=0.000185706307 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+rule R15C
+all n=1 rms=0.00101364693 peak=0.00146402886 >1=0 byte>1=0 worse.25=0 scenePeak=4.93547469e-06 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+rule Mid8
+all n=1 rms=0.00847204631 peak=0.0125805471 >1=0 byte>1=0 worse.25=0 scenePeak=3.87788947e-05 pairs=0 deltaRMS=0 deltaPeak=0 at=19,810,365
+population width=1920 held=1 total=480 blank=180 U8apparent=268 sampledLeak=2 guardDecline=20 R15Croute=266 R15Cunverified=20 acceptedSameTri=98 acceptedChangeTri=148 acceptedTorus=19
+panel interior centre
+M96-M192 n=101 rms=8.72544375e-07 peak=5.68509392e-06 >1=0 byte>1=0 worse.25=0 scenePeak=2.33188871e-07 pairs=73 deltaRMS=7.54593174e-07 deltaPeak=4.02776399e-06 at=11,1120,675
+M96-spec n=101 rms=6.57933432e-07 peak=5.49732523e-06 >1=0 byte>1=0 worse.25=0 scenePeak=2.63359487e-08 pairs=73 deltaRMS=5.32816091e-07 deltaPeak=3.68390825e-06 at=11,1120,675
+M96-other n=101 rms=5.31627647e-07 peak=3.47007158e-06 >1=0 byte>1=0 worse.25=0 scenePeak=2.33964647e-07 pairs=73 deltaRMS=4.94343582e-07 deltaPeak=3.23215389e-06 at=74,1120,405
+rule U8
+all n=101 rms=0.0900029969 peak=0.558058563 >1=0 byte>1=0 worse.25=0 scenePeak=0.00606633393 pairs=73 deltaRMS=0.0750465462 deltaPeak=0.558058563 at=43,800,405
+spec n=101 rms=0.0272769573 peak=0.18168227 >1=0 byte>1=0 worse.25=0 scenePeak=0.000927299318 pairs=73 deltaRMS=0.0196569692 deltaPeak=0.135990783 at=11,1120,675
+other n=101 rms=0.084930047 peak=0.552873564 >1=0 byte>1=0 worse.25=0 scenePeak=0.00605871977 pairs=73 deltaRMS=0.0706872032 deltaPeak=0.552873564 at=43,800,405
+rule U8C
+all n=101 rms=0.0002323057 peak=0.0018855074 >1=0 byte>1=0 worse.25=0 scenePeak=1.39679952e-05 pairs=73 deltaRMS=0.000285798271 deltaPeak=0.0018855074 at=71,1120,405
+spec n=101 rms=6.7050033e-05 peak=0.000439014083 >1=0 byte>1=0 worse.25=0 scenePeak=2.94775608e-06 pairs=73 deltaRMS=8.46636617e-05 deltaPeak=0.000562890725 at=101,1440,675
+other n=101 rms=0.000221347091 peak=0.00187989172 >1=0 byte>1=0 worse.25=0 scenePeak=1.40202427e-05 pairs=73 deltaRMS=0.000271060444 deltaPeak=0.00187989172 at=71,1120,405
+rule R15
+all n=101 rms=0.00319878485 peak=0.0200790706 >1=0 byte>1=0 worse.25=0 scenePeak=0.000251063806 pairs=73 deltaRMS=0.00265914425 deltaPeak=0.0200790706 at=43,800,405
+spec n=101 rms=0.000939959029 peak=0.00597381282 >1=0 byte>1=0 worse.25=0 scenePeak=3.29720858e-05 pairs=73 deltaRMS=0.000659056361 deltaPeak=0.00448186649 at=11,1120,675
+other n=101 rms=0.0030296155 peak=0.0199005806 >1=0 byte>1=0 worse.25=0 scenePeak=0.000250814291 pairs=73 deltaRMS=0.00251767705 deltaPeak=0.0199005806 at=43,800,405
+rule R15C
+all n=101 rms=0.000748258714 peak=0.00836419011 >1=0 byte>1=0 worse.25=0 scenePeak=1.078259e-05 pairs=73 deltaRMS=0.0012922457 deltaPeak=0.0091126656 at=71,1120,405
+spec n=101 rms=5.3072456e-05 peak=0.0007138134 >1=0 byte>1=0 worse.25=0 scenePeak=1.19787295e-06 pairs=73 deltaRMS=9.06586684e-05 deltaPeak=0.000747032095 at=71,1120,405
+other n=101 rms=0.000712775939 peak=0.00816818448 >1=0 byte>1=0 worse.25=0 scenePeak=1.05305367e-05 pairs=73 deltaRMS=0.00123174569 deltaPeak=0.00890716443 at=71,1120,405
+rule Mid8
+all n=101 rms=0.000160332633 peak=0.00114861589 >1=0 byte>1=0 worse.25=0 scenePeak=2.52031591e-05 pairs=73 deltaRMS=0.000128749923 deltaPeak=0.000843572727 at=11,1120,675
+spec n=101 rms=0.000122929777 peak=0.00117196201 >1=0 byte>1=0 worse.25=0 scenePeak=4.06304469e-06 pairs=73 deltaRMS=9.05867709e-05 deltaPeak=0.000844218469 at=11,1120,675
+other n=101 rms=9.88431857e-05 peak=0.000610099436 >1=0 byte>1=0 worse.25=0 scenePeak=2.52398929e-05 pairs=73 deltaRMS=8.74727592e-05 deltaPeak=0.000486922735 at=74,1120,405
+panel interior four
+M96-M192 n=101 rms=2.20094867e-06 peak=1.91355156e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.65692084e-07 pairs=73 deltaRMS=3.36469014e-06 deltaPeak=1.99854816e-05 at=71,1120,405
+M96-spec n=101 rms=6.89367127e-07 peak=5.85374201e-06 >1=0 byte>1=0 worse.25=0 scenePeak=2.68549033e-08 pairs=73 deltaRMS=5.32258791e-07 deltaPeak=3.98224948e-06 at=11,1120,675
+M96-other n=101 rms=2.00182196e-06 peak=1.87539597e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.66687156e-07 pairs=73 deltaRMS=3.20387468e-06 deltaPeak=1.95603718e-05 at=71,1120,405
+R15-screened n=101 rms=0.000452559105 peak=0.004687361 >1=0 byte>1=0 worse.25=0 scenePeak=1.40785918e-05 pairs=73 deltaRMS=0.000769654049 deltaPeak=0.0049914877 at=71,1120,405
+rule U8
+all n=101 rms=0.0897315373 peak=0.557974577 >1=0 byte>1=0 worse.25=0 scenePeak=0.00610900488 pairs=73 deltaRMS=0.0745691156 deltaPeak=0.557974577 at=43,800,405
+spec n=101 rms=0.0272752306 peak=0.181529034 >1=0 byte>1=0 worse.25=0 scenePeak=0.000927523557 pairs=73 deltaRMS=0.0196495461 deltaPeak=0.135842688 at=11,1120,675
+other n=101 rms=0.084658116 peak=0.552788354 >1=0 byte>1=0 worse.25=0 scenePeak=0.00610185111 pairs=73 deltaRMS=0.0702081003 deltaPeak=0.552788354 at=43,800,405
+rule U8C
+all n=101 rms=0.000502910658 peak=0.00467686355 >1=0 byte>1=0 worse.25=0 scenePeak=6.38769755e-06 pairs=73 deltaRMS=0.000776249749 deltaPeak=0.00467686355 at=73,1120,405
+spec n=101 rms=5.42345395e-05 peak=0.000373927368 >1=0 byte>1=0 worse.25=0 scenePeak=1.92322029e-06 pairs=73 deltaRMS=7.93071379e-05 deltaPeak=0.000390760975 at=71,1120,405
+other n=101 rms=0.000480843457 peak=0.00460736337 >1=0 byte>1=0 worse.25=0 scenePeak=6.29282263e-06 pairs=73 deltaRMS=0.000739476731 deltaPeak=0.00460736337 at=73,1120,405
+rule R15
+all n=101 rms=0.00322085601 peak=0.01999615 >1=0 byte>1=0 worse.25=0 scenePeak=0.000274867344 pairs=73 deltaRMS=0.00268681587 deltaPeak=0.01999615 at=43,800,405
+spec n=101 rms=0.000945300255 peak=0.005989332 >1=0 byte>1=0 worse.25=0 scenePeak=3.31768512e-05 pairs=73 deltaRMS=0.0006654096 deltaPeak=0.00447623352 at=11,1120,675
+other n=101 rms=0.00304715657 peak=0.019817895 >1=0 byte>1=0 worse.25=0 scenePeak=0.000274815845 pairs=73 deltaRMS=0.0025386881 deltaPeak=0.019817895 at=43,800,405
+rule R15C
+all n=101 rms=0.000452559105 peak=0.004687361 >1=0 byte>1=0 worse.25=0 scenePeak=1.40785918e-05 pairs=73 deltaRMS=0.000769654049 deltaPeak=0.0049914877 at=71,1120,405
+spec n=101 rms=3.06222918e-05 peak=0.000391535049 >1=0 byte>1=0 worse.25=0 scenePeak=8.09834415e-07 pairs=73 deltaRMS=4.51691659e-05 deltaPeak=0.000404988946 at=71,1120,405
+other n=101 rms=0.00043252457 peak=0.00457983889 >1=0 byte>1=0 worse.25=0 scenePeak=1.41694899e-05 pairs=73 deltaRMS=0.000736145468 deltaPeak=0.00488011977 at=71,1120,405
+rule Mid8
+all n=101 rms=0.000210296756 peak=0.00164457456 >1=0 byte>1=0 worse.25=0 scenePeak=4.22596613e-05 pairs=73 deltaRMS=0.000274790122 deltaPeak=0.0017916149 at=71,1120,405
+spec n=101 rms=0.000127632455 peak=0.00125268524 >1=0 byte>1=0 worse.25=0 scenePeak=4.21819473e-06 pairs=73 deltaRMS=9.66072537e-05 deltaPeak=0.000917555202 at=11,1120,675
+other n=101 rms=0.000160865133 peak=0.0016198729 >1=0 byte>1=0 worse.25=0 scenePeak=4.23979167e-05 pairs=73 deltaRMS=0.000251048753 deltaPeak=0.00175852836 at=71,1120,405
+panel floor centre
+M96-M192 n=145 rms=8.65778641e-10 peak=2.38244979e-09 >1=0 byte>1=0 worse.25=0 scenePeak=9.3429986e-12 pairs=114 deltaRMS=7.17331133e-11 deltaPeak=1.70075509e-10 at=101,1760,675
+M96-spec n=145 rms=9.62054547e-10 peak=2.69906764e-09 >1=0 byte>1=0 worse.25=0 scenePeak=1.05849253e-11 pairs=114 deltaRMS=8.06906728e-11 deltaPeak=1.91988647e-10 at=101,1760,675
+M96-other n=145 rms=1.00645767e-10 peak=3.16589421e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.2419267e-12 pairs=114 deltaRMS=9.07421344e-12 deltaPeak=2.3675284e-11 at=101,1760,675
+rule U8
+all n=145 rms=0.000884223093 peak=0.00162901129 >1=0 byte>1=0 worse.25=0 scenePeak=6.31054028e-06 pairs=114 deltaRMS=3.22030907e-05 deltaPeak=8.58889173e-05 at=74,160,675
+spec n=145 rms=0.000964283965 peak=0.00184436684 >1=0 byte>1=0 worse.25=0 scenePeak=7.14481163e-06 pairs=114 deltaRMS=3.57879247e-05 deltaPeak=9.73319534e-05 at=74,160,675
+other n=145 rms=8.49624396e-05 peak=0.00021536429 >1=0 byte>1=0 worse.25=0 scenePeak=8.34271359e-07 pairs=114 deltaRMS=3.74934405e-06 deltaPeak=1.14390755e-05 at=74,160,675
+rule U8C
+all n=145 rms=2.9818889e-10 peak=8.40657322e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.29666849e-12 pairs=114 deltaRMS=2.65635232e-11 deltaPeak=6.50288712e-11 at=101,1760,675
+spec n=145 rms=3.31857076e-10 peak=9.52979917e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.73704193e-12 pairs=114 deltaRMS=2.9872022e-11 deltaPeak=7.31006367e-11 at=101,1760,675
+other n=145 rms=3.51924495e-11 peak=1.12180487e-10 >1=0 byte>1=0 worse.25=0 scenePeak=4.40373432e-13 pairs=114 deltaRMS=3.35237858e-12 deltaPeak=8.5975671e-12 at=101,1760,675
+rule R15
+all n=145 rms=3.14245366e-05 peak=5.78890158e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.24249308e-07 pairs=114 deltaRMS=1.14508774e-06 deltaPeak=3.06750047e-06 at=74,160,675
+spec n=145 rms=3.42688967e-05 peak=6.55425177e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.53897311e-07 pairs=114 deltaRMS=1.27256403e-06 deltaPeak=3.47598163e-06 at=74,160,675
+other n=145 rms=3.01858503e-06 peak=7.65351277e-06 >1=0 byte>1=0 worse.25=0 scenePeak=2.96480034e-08 pairs=114 deltaRMS=1.33318678e-07 deltaPeak=4.08481583e-07 at=74,160,675
+rule R15C
+all n=145 rms=2.88499106e-10 peak=7.93619392e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.11167758e-12 pairs=114 deltaRMS=2.38806038e-11 deltaPeak=5.66728886e-11 at=101,1760,675
+spec n=145 rms=3.20562157e-10 peak=8.99035513e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.52537791e-12 pairs=114 deltaRMS=2.68609867e-11 deltaPeak=6.3778316e-11 at=101,1760,675
+other n=145 rms=3.35301297e-11 peak=1.05330855e-10 >1=0 byte>1=0 worse.25=0 scenePeak=4.13700324e-13 pairs=114 deltaRMS=3.02484486e-12 deltaPeak=7.8443918e-12 at=101,1760,675
+rule Mid8
+all n=145 rms=1.65943381e-07 peak=4.5662253e-07 >1=0 byte>1=0 worse.25=0 scenePeak=1.79072634e-09 pairs=114 deltaRMS=1.37490932e-08 deltaPeak=3.25766223e-08 at=101,1760,675
+spec n=145 rms=1.84393582e-07 peak=5.17323883e-07 >1=0 byte>1=0 worse.25=0 scenePeak=2.028777e-09 pairs=114 deltaRMS=1.54654016e-08 deltaPeak=3.6774594e-08 at=101,1760,675
+other n=145 rms=1.92909932e-08 peak=6.07012112e-08 >1=0 byte>1=0 worse.25=0 scenePeak=2.38050659e-10 pairs=114 deltaRMS=1.73901039e-09 deltaPeak=4.5034767e-09 at=101,1760,675
+panel floor four
+M96-M192 n=145 rms=8.6577972e-10 peak=2.38242137e-09 >1=0 byte>1=0 worse.25=0 scenePeak=9.34283206e-12 pairs=114 deltaRMS=7.1733745e-11 deltaPeak=1.69933401e-10 at=101,1760,675
+M96-spec n=145 rms=9.62053579e-10 peak=2.69906764e-09 >1=0 byte>1=0 worse.25=0 scenePeak=1.05849149e-11 pairs=114 deltaRMS=8.06902548e-11 deltaPeak=1.91931804e-10 at=101,1760,675
+M96-other n=145 rms=1.00649217e-10 peak=3.16561e-10 >1=0 byte>1=0 worse.25=0 scenePeak=1.24208283e-12 pairs=114 deltaRMS=9.07571619e-12 deltaPeak=2.3476332e-11 at=101,1760,675
+R15-screened n=145 rms=2.88504191e-10 peak=7.93392019e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.11176085e-12 pairs=114 deltaRMS=2.38828815e-11 deltaPeak=5.67013103e-11 at=101,1760,675
+rule U8
+all n=145 rms=0.000884223182 peak=0.00162901152 >1=0 byte>1=0 worse.25=0 scenePeak=6.31054121e-06 pairs=114 deltaRMS=3.22030945e-05 deltaPeak=8.58889402e-05 at=74,160,675
+spec n=145 rms=0.000964284082 peak=0.00184436713 >1=0 byte>1=0 worse.25=0 scenePeak=7.14481278e-06 pairs=114 deltaRMS=3.57879298e-05 deltaPeak=9.73319789e-05 at=74,160,675
+other n=145 rms=8.49624661e-05 peak=0.000215364345 >1=0 byte>1=0 worse.25=0 scenePeak=8.34271575e-07 pairs=114 deltaRMS=3.74934519e-06 deltaPeak=1.14390779e-05 at=74,160,675
+rule U8C
+all n=145 rms=2.9819066e-10 peak=8.40600478e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.29675176e-12 pairs=114 deltaRMS=2.65636327e-11 deltaPeak=6.50857146e-11 at=101,1760,675
+spec n=145 rms=3.31853194e-10 peak=9.53065182e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.73705233e-12 pairs=114 deltaRMS=2.98721397e-11 deltaPeak=7.31574801e-11 at=101,1760,675
+other n=145 rms=3.51944938e-11 peak=1.12294174e-10 >1=0 byte>1=0 worse.25=0 scenePeak=4.40300574e-13 pairs=114 deltaRMS=3.35236e-12 deltaPeak=8.78230821e-12 at=101,1760,675
+rule R15
+all n=145 rms=3.14245397e-05 peak=5.7889024e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.24249341e-07 pairs=114 deltaRMS=1.14508788e-06 deltaPeak=3.06750093e-06 at=74,160,675
+spec n=145 rms=3.42689008e-05 peak=6.55425278e-05 >1=0 byte>1=0 worse.25=0 scenePeak=2.53897352e-07 pairs=114 deltaRMS=1.27256421e-06 deltaPeak=3.47598208e-06 at=74,160,675
+other n=145 rms=3.01858598e-06 peak=7.65351484e-06 >1=0 byte>1=0 worse.25=0 scenePeak=2.9648011e-08 pairs=114 deltaRMS=1.33318715e-07 deltaPeak=4.08481952e-07 at=74,160,675
+rule R15C
+all n=145 rms=2.88504191e-10 peak=7.93392019e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.11176085e-12 pairs=114 deltaRMS=2.38828815e-11 deltaPeak=5.67013103e-11 at=101,1760,675
+spec n=145 rms=3.20561222e-10 peak=8.98921826e-10 >1=0 byte>1=0 worse.25=0 scenePeak=3.52538485e-12 pairs=114 deltaRMS=2.68645307e-11 deltaPeak=6.40056896e-11 at=101,1760,675
+other n=145 rms=3.35306757e-11 peak=1.05615072e-10 >1=0 byte>1=0 worse.25=0 scenePeak=4.13623996e-13 pairs=114 deltaRMS=3.02489493e-12 deltaPeak=7.90123522e-12 at=101,1760,675
+rule Mid8
+all n=145 rms=1.65943404e-07 peak=4.56622701e-07 >1=0 byte>1=0 worse.25=0 scenePeak=1.79072651e-09 pairs=114 deltaRMS=1.37490935e-08 deltaPeak=3.25764802e-08 at=101,1760,675
+spec n=145 rms=1.84393607e-07 peak=5.17323912e-07 >1=0 byte>1=0 worse.25=0 scenePeak=2.02877728e-09 pairs=114 deltaRMS=1.54654009e-08 deltaPeak=3.67743382e-08 at=101,1760,675
+other n=145 rms=1.92909956e-08 peak=6.07010691e-08 >1=0 byte>1=0 worse.25=0 scenePeak=2.38050767e-10 pairs=114 deltaRMS=1.73901425e-09 deltaPeak=4.50341986e-09 at=101,1760,675
+panel mixed centre
+M96-M192 n=34 rms=0.0933726002 peak=0.424833059 >1=0 byte>1=0 worse.25=0 scenePeak=0.00182208661 pairs=12 deltaRMS=0.118853824 deltaPeak=0.424833059 at=8,1440,945
+rule U8
+all n=34 rms=1.95706032 peak=8.97698937 >1=14 byte>1=11 worse.25=0 scenePeak=0.0419066579 pairs=12 deltaRMS=2.44332257 deltaPeak=11.5255872 at=8,1440,945
+rule U8C
+all n=34 rms=1.5564826 peak=6.83616706 >1=10 byte>1=8 worse.25=4 scenePeak=0.0295921884 pairs=12 deltaRMS=1.47704271 deltaPeak=4.96046366 at=70,1120,945
+rule R15
+all n=34 rms=1.21617862 peak=4.8027359 >1=11 byte>1=9 worse.25=3 scenePeak=0.0215005677 pairs=12 deltaRMS=1.68019879 deltaPeak=7.35136084 at=8,1440,945
+rule R15C
+all n=34 rms=1.33977266 peak=5.02701423 >1=11 byte>1=9 worse.25=3 scenePeak=0.0213588062 pairs=12 deltaRMS=1.6356899 deltaPeak=6.45225414 at=103,480,405
+rule Mid8
+all n=34 rms=1.15407373 peak=5.51881732 >1=11 byte>1=8 worse.25=1 scenePeak=0.0154071836 pairs=12 deltaRMS=1.12888442 deltaPeak=2.8342318 at=45,1440,405
+panel mixed four
+M96-M192 n=34 rms=0.153599227 peak=0.994021102 >1=0 byte>1=0 worse.25=0 scenePeak=0.00111633427 pairs=12 deltaRMS=0.0336119888 deltaPeak=0.0992205849 at=11,800,405
+R15-screened n=34 rms=0.564807305 peak=3.14157545 >1=3 byte>1=2 worse.25=0 scenePeak=0.0060913749 pairs=12 deltaRMS=0.395900725 deltaPeak=0.880421293 at=11,800,405
+rule U8
+all n=34 rms=1.68522432 peak=6.9843308 >1=17 byte>1=9 worse.25=0 scenePeak=0.0209054611 pairs=12 deltaRMS=1.40434236 deltaPeak=4.38447487 at=103,480,405
+rule U8C
+all n=34 rms=1.07133504 peak=4.09869485 >1=9 byte>1=4 worse.25=3 scenePeak=0.0154231235 pairs=12 deltaRMS=0.705271068 deltaPeak=1.44804458 at=103,480,405
+rule R15
+all n=34 rms=0.564807305 peak=3.14157545 >1=3 byte>1=2 worse.25=0 scenePeak=0.0060913749 pairs=12 deltaRMS=0.395900725 deltaPeak=0.880421293 at=11,800,405
+rule R15C
+all n=34 rms=0.632989812 peak=3.14157545 >1=3 byte>1=3 worse.25=0 scenePeak=0.00746835523 pairs=12 deltaRMS=0.388025158 deltaPeak=0.802406748 at=11,800,405
+rule Mid8
+all n=34 rms=0.584255999 peak=3.14157545 >1=4 byte>1=2 worse.25=1 scenePeak=0.00596983725 pairs=12 deltaRMS=0.327230405 deltaPeak=1.15987602 at=11,800,405
+panel guardDeclined centre
+M96-M192 n=20 rms=1.59396771e-06 peak=7.98720214e-06 >1=0 byte>1=0 worse.25=0 scenePeak=2.31381304e-08 pairs=11 deltaRMS=2.14926869e-06 deltaPeak=8.05624869e-06 at=102,1120,405
+rule U8
+all n=20 rms=0.0983184229 peak=0.336960423 >1=0 byte>1=0 worse.25=0 scenePeak=0.00159425695 pairs=11 deltaRMS=0.0213157235 deltaPeak=0.0617036335 at=104,800,405
+rule U8C
+all n=20 rms=0.000233903346 peak=0.00094806622 >1=0 byte>1=0 worse.25=0 scenePeak=3.3231744e-06 pairs=11 deltaRMS=0.00028233056 deltaPeak=0.000939514054 at=102,1120,405
+rule R15
+all n=20 rms=0.00351774082 peak=0.0125315707 >1=0 byte>1=0 worse.25=0 scenePeak=5.95014774e-05 pairs=11 deltaRMS=0.000931377913 deltaPeak=0.0030442843 at=104,800,405
+rule R15C
+all n=20 rms=0.000152600758 peak=0.000687506915 >1=0 byte>1=0 worse.25=0 scenePeak=3.26287791e-06 pairs=11 deltaRMS=0.000286216794 deltaPeak=0.000845177277 at=104,800,405
+rule Mid8
+all n=20 rms=0.000434509818 peak=0.00194490371 >1=0 byte>1=0 worse.25=0 scenePeak=9.22974796e-06 pairs=11 deltaRMS=0.000528743671 deltaPeak=0.00154946637 at=104,800,405
+panel guardDeclined four
+M96-M192 n=20 rms=1.91799214e-06 peak=7.66189035e-06 >1=0 byte>1=0 worse.25=0 scenePeak=3.63633889e-08 pairs=11 deltaRMS=2.34079852e-06 deltaPeak=7.07141407e-06 at=104,800,405
+R15-screened n=20 rms=6.02106651e-05 peak=0.000314094188 >1=0 byte>1=0 worse.25=0 scenePeak=8.46535884e-07 pairs=11 deltaRMS=0.000101759326 deltaPeak=0.000430755864 at=101,800,405
+rule U8
+all n=20 rms=0.0985129422 peak=0.338278378 >1=0 byte>1=0 worse.25=0 scenePeak=0.00160055728 pairs=11 deltaRMS=0.0219429267 deltaPeak=0.0631992248 at=104,800,405
+rule U8C
+all n=20 rms=0.00018978269 peak=0.000931213053 >1=0 byte>1=0 worse.25=0 scenePeak=4.41913037e-06 pairs=11 deltaRMS=0.00027667513 deltaPeak=0.00111156089 at=104,800,405
+rule R15
+all n=20 rms=0.00344785846 peak=0.0117904362 >1=0 byte>1=0 worse.25=0 scenePeak=5.59879272e-05 pairs=11 deltaRMS=0.000718984773 deltaPeak=0.00202347948 at=104,800,405
+rule R15C
+all n=20 rms=6.02106651e-05 peak=0.000314094188 >1=0 byte>1=0 worse.25=0 scenePeak=8.46535884e-07 pairs=11 deltaRMS=0.000101759326 deltaPeak=0.000430755864 at=101,800,405
+rule Mid8
+all n=20 rms=0.000347520744 peak=0.00137278087 >1=0 byte>1=0 worse.25=0 scenePeak=6.51507886e-06 pairs=11 deltaRMS=0.000433170221 deltaPeak=0.00128560611 at=104,800,405
+work U8 pixelPoses=8160 candidates=243733 tests=1218665 hits=61798 centreShade=12117 laneShades=48428 uniqueLaneFaces=29700
+work R15 pixelPoses=8160 candidates=243618 tests=1218090 hits=61789 centreShade=12113 laneShades=48423 uniqueLaneFaces=29660
+work Mid8 pixelPoses=8160 candidates=243997 tests=1219985 hits=61790 centreShade=12113 laneShades=48422 uniqueLaneFaces=29652
+work Mid8-extra-opening pixelPoses=1020 candidates=30155 tests=150775 hits=7735 centreShade=0 laneShades=0 uniqueLaneFaces=0
+work M96 pixelPoses=97920 candidates=2927685 tests=14638425 hits=741459 centreShade=145358 laneShades=581043 uniqueLaneFaces=356130
+work M192 pixelPoses=195840 candidates=5855231 tests=29276155 hits=1482904 centreShade=290719 laneShades=1162074 uniqueLaneFaces=712293
+guard rays 507434 boxes 54148043 tri 13410522 edges 40147035 candidate 2055926 contactEdges 2619207 reasons(pass,face,seam,depth,count,empty) 506934 1 31 98 0 370
+risk peakLayers=12 R15-signature-visits=32640
+matched subset (opening geometry excluded)
+work U8 pixelPoses=4152 candidates=78467 tests=392335 hits=35320 centreShade=7016 laneShades=28064 uniqueLaneFaces=15044
+work R15 pixelPoses=4152 candidates=78346 tests=391730 hits=35320 centreShade=7016 laneShades=28064 uniqueLaneFaces=14998
+work Mid8 pixelPoses=4152 candidates=78500 tests=392500 hits=35320 centreShade=7016 laneShades=28064 uniqueLaneFaces=14992
+PASS controls; compare lighting errors, not preset identity

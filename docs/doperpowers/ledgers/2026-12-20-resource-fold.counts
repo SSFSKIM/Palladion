@@ -1,0 +1,48 @@
+w_math package=170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac
+index entries=2337 retained=112200
+fold frame=0 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14448128 point_only=8908 oracle_Y5_B=265420800 distinct_Y5_B=265420800 dense64{Y5=16588800 run_R=14515200 run_W=14515200 pad_in_W=0 pic_W=2073600 tile_R=0 Y5_run_IO_B=2123366400 run_B=132710400 map_B=4 peak_8_B=398131204 peak_distinct_B=398131204 if_JIT_B=165888004 if_one_slot_B=165888004} serial32{Y5=3707904 run_R=1634304 run_W=1634304 pad_in_W=0 pic_W=2073600 tile_R=86688 Y5_run_IO_B=163921920 run_B=7471104 map_B=144192 peak_8_B=273036096 peak_distinct_B=273036096 if_JIT_B=40792896 if_one_slot_B=40792896} direct{Y5=3707904 run_R=0 run_W=0 pad_in_W=0 pic_W=2073600 tile_R=32400 Y5_run_IO_B=59326464 run_B=0 map_B=129600 peak_8_B=265550400 peak_distinct_B=265550400}
+first=0 resolved=1668096 loads=1588640 directory=259200 blank=1874528
+fold frame=1 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14447768 point_only=7672 (same cost columns as frame 0)
+first=1 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=2 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14447616 point_only=7255 (same cost columns as frame 0)
+first=2 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=3 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14447651 point_only=7226 (same cost columns as frame 0)
+first=3 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=4 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14447354 point_only=7206 (same cost columns as frame 0)
+first=4 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=5 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14447472 point_only=7171 (same cost columns as frame 0)
+first=5 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=6 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14447839 point_only=7003 (same cost columns as frame 0)
+first=6 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=7 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14448446 point_only=6595 (same cost columns as frame 0)
+first=7 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=8 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14449232 point_only=6135 (same cost columns as frame 0)
+first=8 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=9 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14449830 point_only=5820 (same cost columns as frame 0)
+first=9 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=10 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14450507 point_only=5219 (same cost columns as frame 0)
+first=10 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=11 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14451713 point_only=4652 (same cost columns as frame 0)
+first=11 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=12 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14452268 point_only=3828 (same cost columns as frame 0)
+first=12 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=13 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14451805 point_only=4603 (same cost columns as frame 0)
+first=13 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+fold frame=14 pixels=2073600 active_pixels=233472 keys=8 interval_peak=1 repeats=14450650 point_only=5133 (same cost columns as frame 0)
+first=14 resolved=1671168 loads=1591808 directory=259200 blank=1874624
+w_math 0:15 s8: full=248832000 resolved=25064448 loads=23873952 directory=3888000 blank=28119264 handoff=12060444
+
+8ae9f5ee2b632399fd58eac15817a83b8a238272cc4a53609ae531d26002eeb0  w_math/grid.pages
+48472380c58b13b5f5b047abc99e45f78d940a7a75ce08abbc997e539af79404  w_math/fresh.rgba
+pages=[6221, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218] total=93273 restored=3 wire=12060444 canvas_writes=20233728 pipe=124416000 closed=981869
+PASS N1 canvas: disappearance and malformed-wire controls; 15 FFV1 BGRA pictures at 60/1 decoded exactly to fresh RGBA
+encoder level=3 gop=12 slices_field=0 pages: 6221 6218 6218 6218 6218 6218 6218 6218 6218 6218 6218 6218 6218 6218 6218
+pages=93273 restored=3 wire=12060444 reads=210 map_copy=0 swizzle=11938944 restore=384 init=8294400 cow=0 cow_bytes=0 canvas_writes=20233728 pipe=0 codec_in=124416000
+wire_scratch=81748 max_frame_buf=8356352 max_packet_buf=70274 avio_written=982339 peak_encode_KiB=201600
+cli.mkv closed=981869 private=43 pri/trc/matrix/range/chroma=1/13/0/2/0 field=1 sar=0/1 tb=1/1000 avg=60/1 end_us=250000
+linked.mkv closed=981831 private=43 pri/trc/matrix/range/chroma=1/13/0/2/0 field=0 sar=0/1 tb=1/1000 avg=60/1 end_us=250000
+equal CodecPrivate=1 tags=1 clock_header=1
+payload=981081 keys=0x1001 demux_read=981869
+payload=981081 keys=0x1001 demux_read=981831
+fresh=124416000 decoded=248832000 exact; diff_masks flags=0 clock=0 payload=0 peak_all_KiB=201600
+PASS linked.mkv vs CLI: closed BGRA, fresh RGBA, tags, clock, configuration and packets
