@@ -899,6 +899,7 @@ TEST_F(MathPackage, StreamOnly) {
   const auto s = settings(width, height);
   Counts total;
   size_t fallback_records=0, fallback_capacity=0;
+  size_t simultaneous=0, transitions=0;
   size_t stage_peak=0, mixed=0, prefix_sites=0, prefix_output_peak=0, prefix_capacity=0;
   size_t handoff=0, grouped=0, staged=0, replay_peak=0, setup_peak=0, calls=0;
   U partial=0;
@@ -947,9 +948,12 @@ TEST_F(MathPackage, StreamOnly) {
       c.fetches+=w.fetches;
       c.anchor=w.anchor_bytes;
       c.retained=w.program_bytes;
-      // Later comparisons use the in-page opening copy, not a new
-      // memory read. Include k0 only when it refreshes an old opening.
-      c.compared=(r.nominations+(producer.edits().empty() ? 0 : w.opening_sites))*sizeof(Record);
+      // One record width per comparison against the reference, not
+      // memory traffic. Include mixed k0→k1 over the support union
+      // independently of comparisons when refreshing an old anchor.
+      transitions+=r.prefix_compares;
+      c.compared=(r.prefix_compares+r.nominations+
+                  (producer.edits().empty() ? 0 : w.opening_sites))*sizeof(Record);
       if (first) {
         // Every emitted pixel compares k0 with the tail donor, even
         // when only one of the two supports contains that pixel.
@@ -960,7 +964,9 @@ TEST_F(MathPackage, StreamOnly) {
       staged+=w.staged_bytes;
       stage_peak=std::max(stage_peak,w.stage_peak_bytes);
       setup_peak=std::max(setup_peak,w.setup_bytes);
-      replay_peak=std::max(replay_peak,w.temporary_bytes+r.scratch_bytes);
+      const auto replay=w.temporary_bytes+r.scratch_bytes;
+      replay_peak=std::max(replay_peak,replay);
+      simultaneous=std::max(simultaneous,replay+(first ? temporary.last().temporary_bytes : 0));
     } else {
       history.valid=false;
       for (U k=0;k<steps;++k) {
@@ -1023,6 +1029,7 @@ TEST_F(MathPackage, StreamOnly) {
   EXPECT_LT(handoff,page_wire) << "still sending every lane of a changed page";
   // Reordering traversal must retire the grouped override patches,
   // not trade them for extra raster work or a coarser update stream.
+  std::cout << "prefix_compares=" << transitions << " replay_with_prefix_peak_B=" << simultaneous << '\n';
   std::cout << "mixed=" << mixed << " prefix_sites=" << prefix_sites
             << " prefix_output_peak_B=" << prefix_output_peak << " prefix_capacity_B=" << prefix_capacity << '\n';
   EXPECT_EQ(grouped-mixed,window ? 590u : edited ? 10u : 14u);

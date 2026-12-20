@@ -34,7 +34,7 @@ struct History {
 
 struct Counts {
   bool partial=false;
-  size_t prefix_sites=0;
+  size_t prefix_sites=0, prefix_compares=0;
   size_t calls=0, nominations=0, nominated_union=0, changes=0, changed_union=0;
   size_t sent=0, pixels=0, history_bytes=0, loads=0, resolver_bytes=0, scratch_bytes=0;
   size_t overlay_calls=0, clear_bytes=0, store_bytes=0, read_bytes=0;
@@ -224,6 +224,7 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
       const U nominated=any;
       if (prefix) {
         require(!steps[0],"k1 differs from its own anchor");
+        r.prefix_compares+=32;
         any=UINT32_MAX;
       }
       for (U m=any;m;m&=m-1) {
@@ -232,7 +233,7 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
         r.loads+=in_base;
         auto& run=scratch.runs[i];
         run={prefix ? (in_first ? first.packed(*prefix,i,r) : Raw{}) : scratch.base[i],{},0};
-        if (run.raw!=scratch.base[i]) {
+        if (prefix && run.raw!=scratch.base[i]) {
           run.close(1);
           run.raw=scratch.base[i];
           run.splits=2;
