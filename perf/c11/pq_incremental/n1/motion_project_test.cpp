@@ -110,5 +110,80 @@ TEST(IllustrationProjection, BeforeExpansion) {
     cold=false;
   }
 }
+
+// Compare the complete input to the verified fold. Only the evidence
+// side expands a dense frame; do not compare two rendered pictures and
+// lose evidence for covered strokes or the omitted old support.
+void compare_streams(const Exposure& candidate,const Exposure& reference) {
+  ASSERT_EQ(candidate.cold,reference.cold);
+  ASSERT_TRUE(std::ranges::equal(candidate.labels,reference.labels));
+  ASSERT_TRUE(std::ranges::equal(candidate.current,reference.current));
+  ASSERT_TRUE(std::ranges::equal(candidate.previous,reference.previous));
+  struct Pair { Stream actual,expected; };
+  std::vector<Pair> seen;
+  for (unsigned k=0;k<steps;++k)
+    for (unsigned id=0;id<cols*rows;++id) {
+      const auto a=candidate.cell(k,id), b=reference.cell(k,id);
+      if (a.complex!=b.complex || a.reclassified!=b.reclassified)
+        FAIL()<<"cell class "<<k<<':'<<id;
+      for (unsigned j=0;j<2;++j) {
+        auto x=a.streams[j], y=b.streams[j];
+        auto already=[&](const Pair& p) {
+          return p.actual.source==x.source && p.expected.source==y.source &&
+              p.actual.ordinal.data()==x.ordinal.data() && p.expected.ordinal.data()==y.ordinal.data() &&
+              p.actual.ordinal.size()==x.ordinal.size() && p.expected.ordinal.size()==y.ordinal.size();
+        };
+        if (std::ranges::any_of(seen,already)) continue;
+        ASSERT_TRUE(std::ranges::equal(x.ordinal,y.ordinal))<<k<<':'<<id;
+        ASSERT_TRUE(x.source->same_content(*y.source))<<k<<':'<<id;
+        seen.push_back({x,y});
+      }
+    }
+}
+
+TEST(IllustrationProjection, IntoStrips) {
+  const auto* path=std::getenv("PLD_MOTION_ILLUSTRATION");
+  ASSERT_TRUE(path);
+  ir::Diagnostics diag;
+  auto opened=scene::OpenedScene::open_file(path,diag);
+  ASSERT_TRUE(opened);
+  ASSERT_EQ(opened->duration(),360);
+  if (const char* expected=std::getenv("PLD_MOTION_HASH"))
+    ASSERT_EQ(opened->package_hash().hex(),expected);
+  scene::Worker worker(opened);
+  ThreadPool pool(1);
+  Full oracle(paths(opened));
+  Projector projected(paths(opened));
+  constexpr auto policy=Producer::Repair::OnDemand;
+  Producer candidate(pool,policy),reference(pool,policy);
+  for (unsigned position:{274u,275u,295u,310u,274u,200u,290u,330u}) {
+    SCOPED_TRACE(position);
+    const auto d=worker.describe(position,steps,diag);
+    ASSERT_TRUE(d);
+    const bool built=projected.build(*d);
+    if (!built) candidate.reset();
+    const bool admitted=built && candidate.build(projected.frame());
+    const bool distinct=oracle.build(*d);
+    Frame f;
+    if (distinct) std::move(oracle.all.steps.begin(),oracle.all.steps.end(),f.begin());
+    else reference.reset();
+    ASSERT_EQ(admitted,distinct && reference.build(f));
+    ASSERT_EQ(admitted,position!=330 && position!=200);
+    if (!admitted) {
+      EXPECT_THROW((void)candidate.exposure(),std::logic_error);
+      continue;
+    }
+    ASSERT_NO_FATAL_FAILURE(compare_streams(candidate.exposure(),reference.exposure()));
+    const auto& w=candidate.cost();
+    EXPECT_EQ(w.discovery_pairs,0u);
+    EXPECT_EQ(projected.frame_bytes,0u);
+    EXPECT_EQ(w.sublist_bytes,0u);
+    EXPECT_EQ(w.segments,reference.cost().segments);
+    std::cout<<"direct frame="<<position<<" selected="<<projected.submitted
+             <<" full="<<oracle.submitted<<" signatures_B="<<projected.signatures
+             <<" intermediate_B="<<projected.frame_bytes<<" full_key_B="<<reference.cost().key_bytes
+             <<" full_path_B="<<reference.cost().path_bytes<<" "<<w<<'\n';
+  }
+}
 } // namespace
 } // namespace palladion::pq::motion
