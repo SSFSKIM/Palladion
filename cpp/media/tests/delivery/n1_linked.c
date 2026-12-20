@@ -218,6 +218,8 @@ struct N1Writer {
     Wire wire;
     size_t frame_peak, packet_peak;
     unsigned count, limit;
+    int lane_groups; // subset of wire.pages that carry masks instead of full pages
+    int64_t lane_bytes;
     int cow;
 };
 
@@ -240,14 +242,20 @@ typedef struct {
     const uint8_t *support; // patch only, owned by receiver
 } Input;
 
+static int group_count(const uint8_t *now, const uint8_t *support) {
+    int count=0;
+    for (int t=0;t<Sites;t++) {
+        if (support) NEED(!(now[t]&~support[t]));
+        count+=__builtin_popcount((unsigned)now[t]);
+    }
+    return count;
+}
+
 static void scatter(Wire *w, AVFrame *f, const uint8_t *now, const uint8_t *prev,
                     Input in) {
-    int left=0, pos=0, used=0;
-    for (int t=0;t<Sites;t++) {
-        if (in.support) NEED(!(now[t]&~in.support[t]));
-        left+=__builtin_popcount((unsigned)now[t])*Page;
-    }
-    w->pages+=left/Page;
+    int groups=group_count(now,in.support);
+    int left=groups*Page, pos=0, used=0;
+    w->pages+=groups;
     if (!in.block) {
         NEED(in.bytes==(size_t)left && (!in.bytes || in.payload));
         used=left;
@@ -332,19 +340,21 @@ static N1Writer *begin(const char *tmp) {
     return w;
 }
 
-static void submit(N1Writer *w, const uint8_t *now, const uint8_t *prev,
-                   Input in) {
+static AVFrame *writable_canvas(N1Writer *w) {
     AVFrame *f=w->f;
-    AVPacket *p=w->p;
     NEED(w->count<w->limit);
     if (!av_frame_is_writable(f)) {
         ++w->cow;
         OK(av_frame_make_writable(f));
         if (w->frame_peak<f->buf[0]->size) w->frame_peak=f->buf[0]->size;
     }
-    int before=w->wire.pages;
-    scatter(&w->wire,f,now,prev,in);
-    printf("position=%u pages=%d\n",w->count,w->wire.pages-before);
+    return f;
+}
+
+static void encode_canvas(N1Writer *w, int groups) {
+    AVFrame *f=w->f;
+    AVPacket *p=w->p;
+    printf("position=%u pages=%d\n",w->count,groups);
     f->pts=w->count;
     f->duration=1;
     OK(avcodec_send_frame(w->c,f));
@@ -356,6 +366,13 @@ static void submit(N1Writer *w, const uint8_t *now, const uint8_t *prev,
     OK(av_write_frame(w->m,p));
     av_packet_unref(p);
     ++w->count;
+}
+
+static void submit(N1Writer *w, const uint8_t *now, const uint8_t *prev,
+                   Input in) {
+    int before=w->wire.pages;
+    scatter(&w->wire,writable_canvas(w),now,prev,in);
+    encode_canvas(w,w->wire.pages-before);
 }
 
 static void release_writer(N1Writer *w) {
@@ -375,12 +392,16 @@ static void end(N1Writer *w) {
     avio_flush(m->pb);
     NEED(!m->pb->error);
     Wire *in=&w->wire;
-    const int64_t frames=w->count, swizzle=(int64_t)in->pages*Page;
+    const int64_t frames=w->count, descriptors=(int64_t)w->lane_groups*4;
+    const int64_t swizzle=(int64_t)(in->pages-w->lane_groups)*Page+w->lane_bytes;
     const int64_t restore=(int64_t)in->restored*Page, copy=(int64_t)w->cow*Picture;
+    if (w->lane_groups)
+        printf("lane_groups=%d lane_mask_bytes=%"PRId64" lane_rgba_bytes=%"PRId64"\n",
+               w->lane_groups,descriptors,w->lane_bytes);
     printf("pages=%d restored=%d wire=%"PRId64" reads=%d map_copy=%d swizzle=%"PRId64
            " restore=%"PRId64" init=%d cow=%d cow_bytes=%"PRId64
            " canvas_writes=%"PRId64" pipe=0 codec_in=%"PRId64"\n",
-           in->pages,in->restored,frames*Sites+swizzle,in->reads,in->map_copy,
+           in->pages,in->restored,frames*Sites+descriptors+swizzle,in->reads,in->map_copy,
            swizzle,restore,Picture,w->cow,copy,copy+Picture+swizzle+restore,frames*Picture);
     printf("wire_scratch=%zu max_frame_buf=%zu max_packet_buf=%zu avio_written=%"PRId64
            " process_peak_KiB=%ld\n",sizeof(*in),w->frame_peak,w->packet_peak,
@@ -419,6 +440,43 @@ void n1_patch(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
     // No disappearing bits in this scatter. A later full push must still
     // clear from the last full support, including pages held across patches.
     submit(w,mask,mask,(Input){.payload=rgba,.bytes=bytes,.support=w->wire.prev});
+}
+
+void n1_lanes(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
+              const uint32_t *lanes, size_t groups, const void *rgba, size_t bytes) {
+    NEED(w && w->count && position==w->count && w->count<w->limit && mask && sites==Sites);
+    // Validate the directory before indexing descriptors, and validate all
+    // descriptors before reading pixels or making the canvas writable.
+    NEED(groups==(size_t)group_count(mask,w->wire.prev) && (!groups || lanes));
+    size_t expected=0;
+    for (size_t j=0;j<groups;j++) {
+        NEED(lanes[j]);
+        expected+=4*__builtin_popcount(lanes[j]);
+    }
+    NEED(bytes==expected && (!bytes || rgba));
+
+    AVFrame *f=writable_canvas(w);
+    const uint8_t *src=rgba;
+    size_t group=0, used=0;
+    for (int t=0;t<Sites;t++) {
+        for (unsigned bits=mask[t];bits;bits&=bits-1) {
+            int x=64*(t%Cols)+8*__builtin_ctz(bits);
+            int y=4*(t/Cols);
+            for (uint32_t m=lanes[group++];m;m&=m-1) {
+                int lane=__builtin_ctz(m);
+                uint8_t *dst=f->data[0]+(y+lane/8)*f->linesize[0]+4*(x+lane%8);
+                dst[0]=src[used+2]; dst[1]=src[used+1];
+                dst[2]=src[used];   dst[3]=src[used+3];
+                used+=4;
+            }
+        }
+    }
+    NEED(group==groups && used==bytes);
+    // Neither the omitted lanes nor the retained full support change.
+    w->wire.pages+=(int)groups;
+    w->lane_groups+=(int)groups;
+    w->lane_bytes+=(int64_t)bytes;
+    encode_canvas(w,(int)groups);
 }
 
 void n1_close(N1Writer *w) { end(w); }
