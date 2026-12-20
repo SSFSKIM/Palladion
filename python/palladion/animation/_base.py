@@ -15,11 +15,10 @@ so they mean here what they mean in Manim, with Manim's defaults:
   `_setup_scene`); `remover=False`: taken off at the end (`removes`,
   `clean_up_from_scene`). A class whose presence is not its subjects' (a morph's
   target) overrides `introduces` / `removes` / `introduces_at_end` as before.
-- `suspend_mobject_updating=True`: the compile freezes what the subjects' families
-  follow while the animation plays (AD7). The keyword sets the instance's value, so a
-  class whose Manim counterpart turns suspension off passes `False` to this constructor,
-  as Manim's does (`MoveAlongPath`, `ShowIncreasingSubsets`); a class attribute alone is
-  overridden by the keyword's default.
+- With no `suspend_mobject_updating`, expressions stay live on channels the animation
+  does not write. Explicit True holds them over the play. The historical clock and
+  stepped callbacks still take their class defaults (True unless the class passes
+  False, as `MoveAlongPath` does).
 - `name`: Manim's display name; kept, and draws nothing.
 
 A subclass keeps Manim's own signature (its positional parameters and their defaults,
@@ -100,11 +99,12 @@ class ManimAnimation(HandOver, Animation):
 
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,
-                 suspend_mobject_updating: bool = True, introducer: bool = False, key: str | None = None):
+                 suspend_mobject_updating: bool | None = None, introducer: bool = False, key: str | None = None):
         super().__init__(*mobjects, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
         self.reverse_rate_function, self.name = reverse_rate_function, name
         self.remover, self.introducer = remover, introducer
-        self.suspend_mobject_updating = suspend_mobject_updating
+        if suspend_mobject_updating is not None:
+            self.suspend_mobject_updating = suspend_mobject_updating
 
     def alpha(self, p, index: int = 0, count: int = 1):
         if not self.reverse_rate_function:
@@ -129,7 +129,7 @@ class ManimAnimation(HandOver, Animation):
         return self.mobjects if self.remover else ()
 
 
-_GROUP_KEYWORDS = {"reverse_rate_function": False, "name": None, "remover": False, "suspend_mobject_updating": True,
+_GROUP_KEYWORDS = {"reverse_rate_function": False, "name": None, "remover": False, "suspend_mobject_updating": None,
                    "introducer": False}
 
 
@@ -143,7 +143,8 @@ class ManimGroup(HandOver):
         super().__init__(*animations, **kwargs)
         self.reverse_rate_function, self.name = own["reverse_rate_function"], own["name"]
         self.remover, self.introducer = own["remover"], own["introducer"]
-        self.suspend_mobject_updating = own["suspend_mobject_updating"]
+        if own["suspend_mobject_updating"] is not None:
+            self.suspend_mobject_updating = own["suspend_mobject_updating"]
         if self.remover:  # Manim's `clean_up_from_scene`: each member a remover, at the group's end
             _all_removers(self.animations)
 

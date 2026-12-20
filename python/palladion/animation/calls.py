@@ -533,12 +533,10 @@ class _Loop:
             if obj is None or not self.carries(obj):
                 continue
             item = model.item
-            from palladion.timeline.clock_fallback import clock_only
-
-            raise clock_only(UpdaterRefused(
+            raise UpdaterRefused(
                 f"{_play(item)} at {_where(item.site)} {what}, and an updater is attached to {obj!r} or one of its "
                 f"members: under Manim's frame clock (frame_clock='manim') this build places Manim's calls only on "
-                f"the copies it has a record of for {name}. Build the scene without frame_clock='manim'."))
+                f"the copies it has a record of for {name}. Build the scene without frame_clock='manim'.")
 
     def construct(self, a) -> None:
         if isinstance(a, _Group):

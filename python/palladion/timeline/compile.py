@@ -34,6 +34,7 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum, auto
 from fractions import Fraction
 from functools import cached_property, cmp_to_key
 
@@ -49,7 +50,6 @@ from .composition import AnimationGroup, Succession, _finish_of, _written
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import owners
-from .clock_fallback import clock_only
 from . import solve
 from .presence import PresenceMixin, _Event, _name
 from .presence import _site as _item_site
@@ -199,13 +199,14 @@ def _current(cur):
     return cur
 
 
-def default_clock_remedy(scene) -> str:
-    """The remedy of a refusal under Manim's frame clock that the exact clock serves, as the
-    scene's author can apply it: dropping the clock they chose, or choosing the exact one
-    where the play form took Manim's (`clock_fallback` names this where it cannot fall back)."""
-    if getattr(scene, "_clock_given", True):
-        return "Use the default clock: drop frame_clock=\"manim\""
-    return "Use the exact clock: give Scene(frame_clock=\"exact\")"
+_DEFAULT_CLOCK_REMEDY = 'Use the default clock: drop frame_clock="manim"'
+
+
+class _Write(Enum):
+    SKIP = auto()      # binding alone
+    PERSIST = auto()   # retain the result after the clip
+    OVERRIDE = auto()  # take over until release
+    OFFSET = auto()    # add the local displacement to the binding until release
 
 
 class Compiler(PresenceMixin):
@@ -238,6 +239,7 @@ class Compiler(PresenceMixin):
         self.absolute_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves of its absolute clips
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
         self.written_by: dict[int, dict] = {}  # animation id -> {node id: node} its clips write
+        self._linear_changes: dict[tuple, set] = {}  # (writer id, node id) -> channels sharing a pivot
         self.changes_of: dict[int, dict] = {}  # animation id -> {node id: node} its changes() named when emitted
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
@@ -715,17 +717,9 @@ class Compiler(PresenceMixin):
         if self.frame_clock != "manim":
             for it in self.items:
                 if isinstance(it, Wait) and it.frozen_frame is not None:
-                    if not getattr(self.s, "_clock_given", True) and getattr(self.s, "_plays", None):
-                        # The play form chose the exact clock for what only it places, which
-                        # Manim's refuses: no clock takes both, so no clock is offered.
-                        raise ValueError(
-                            f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` takes "
-                            "effect only under Manim's frame clock, and this scene plays on the exact clock because "
-                            "it holds what only that clock places (a narration, an elastic run time, .at or .until), "
-                            "which Manim's frame clock refuses. A scene holds a frozen wait or those, not both.")
                     raise ValueError(f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` "
                                      "takes effect only under Manim's frame clock; this scene uses the default clock. "
-                                     "Set `Scene(frame_clock=\"manim\")`.")
+                                     "For a timed wait with updates, drop frozen_frame.")
             return
         clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
         for n in self.s.narrations:
@@ -790,19 +784,19 @@ class Compiler(PresenceMixin):
         today; the next three name the form to write instead; the last names none, since the default clock
         draws a remover restored at a hand-off too (section 10's known differences, issue #2)."""
         clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
-        today = default_clock_remedy(self.s).replace(":", " to build the scene today:", 1) + "."
+        today = _DEFAULT_CLOCK_REMEDY.replace(":", " to build the scene today:", 1) + "."
 
         def refuse(outer, inner):
-            raise clock_only(NotImplementedError(
+            raise NotImplementedError(
                 f"{type(outer).__name__} at {_line(outer)} holds the {type(inner).__name__} at {_line(inner)}: this "
-                f"build does not yet draw this nesting under {clock}. {today}"))
+                f"build does not yet draw this nesting under {clock}. {today}")
 
         def admitted(g) -> None:
             name = type(g).__name__
             if name not in self._ADMITTED_GROUPS or not type(g).__module__.startswith("palladion."):
-                raise clock_only(NotImplementedError(
+                raise NotImplementedError(
                     f"{name} at {_line(g)}: this build does not yet draw a {name} under {clock}; the groups it draws "
-                    f"there are {', '.join(self._ADMITTED_GROUPS)}. {today}"))
+                    f"there are {', '.join(self._ADMITTED_GROUPS)}. {today}")
             if not g.animations:  # before its members are read (the seventh read's finding 3)
                 raise NotImplementedError(
                     f"{name} at {_line(g)} holds no animation: this build does not draw an empty group under "
@@ -849,10 +843,10 @@ class Compiler(PresenceMixin):
                     admitted(t)
             groups = [t for t in tops if isinstance(t, AnimationGroup)]
             if len(groups) > 2:  # every pair of the four kinds is pinned (admitted_shapes.out); three are not
-                raise clock_only(NotImplementedError(
+                raise NotImplementedError(
                     f"Parallel at {_line(x)} holds {len(groups)} animation groups ("
                     + ", ".join(f"the {type(t).__name__} at {_line(t)}" for t in groups)
-                    + f"): this build draws at most two groups in one play under {clock}. {today}"))
+                    + f"): this build draws at most two groups in one play under {clock}. {today}")
 
     # The root's children (B2): the root `Sequential`'s, with every `Sequential` reached only
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
@@ -1194,6 +1188,12 @@ class Compiler(PresenceMixin):
         (a member's change borrowed from a helper group)."""
         if self.frame_clock == "manim":
             return
+        # Only the same writer's scale or turn can own a pivot translation.
+        # A sibling's independent offset (e.g. a shifted fade) has no such dependency.
+        for c in changes:
+            if c.prop in _LINEAR_PROPS:
+                for writer in c.by or (x,):
+                    self._linear_changes.setdefault((id(writer), id(c.node)), set()).add(c.prop)
         whole = {id(c.node): c.node for c in changes}
         self.changes_of[id(x)] = whole
         if not isinstance(x, AnimationGroup):
@@ -1691,9 +1691,7 @@ class Compiler(PresenceMixin):
         name, R = type(a).__name__, self._run_time(child)
         facts = (f"{name} at {_line(a)} under Manim's frame clock (Scene(frame_clock=\"manim\")): {differs}. "
                  f"{name} lasts {self._run_time(a)!r} s and its play {R!r} s ({self.frames(child)} frames); {manim}.")
-        e = NotImplementedError(facts + " " + self._short_remedy(a, child, at_end))
-        e.facts = facts  # where its remedy begins: the play form's fallback states the facts alone
-        raise e
+        raise NotImplementedError(facts + " " + self._short_remedy(a, child, at_end))
 
     def _short_remedy(self, a, child, at_end: bool) -> str:
         """The guard's one remedy, its text in this one place. A leaf or a group: the play's
@@ -2074,7 +2072,6 @@ class Compiler(PresenceMixin):
             k = max(j, k + 1)
         folded = {m for r in runs for m in r}
         tokens = [self._new_run() for _ in runs]  # a run's name for the whole compile
-        default_clock = default_clock_remedy(self.s)
 
         def window(k, a) -> str:  # the facts of a member whose window under Manim's clock is not its own
             return (f"under Manim's frame clock (Scene(frame_clock=\"manim\")) its window, frames {bounds[k]} to "
@@ -2110,9 +2107,9 @@ class Compiler(PresenceMixin):
             if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._branches()):
                 if not own:
                     if manim:
-                        raise clock_only(NotImplementedError(
+                        raise NotImplementedError(
                             f"{name}: its member {k + 1} ({type(a).__name__}) is a group with intervals of its own, "
-                            f"and {window(k, a)}, so its intervals cannot be placed there. {default_clock}."))
+                            f"and {window(k, a)}, so its intervals cannot be placed there. {_DEFAULT_CLOCK_REMEDY}.")
                     raise NotImplementedError(_sampled_group(g, k, a, exact, f, bounds[k], bounds[k + 1]))
                 if manim:  # its own clock: the window is its run time, from a frame
                     self.__dict__.setdefault("_succession_ctx", {})[id(a)] = ("own", frames)
@@ -2120,9 +2117,9 @@ class Compiler(PresenceMixin):
                 continue
             if not own and (not a._groupable() or a._writes_own_clips()):
                 if manim:
-                    raise clock_only(TypeError(
+                    raise TypeError(
                         f"{type(a).__name__} in {name}: {window(k, a)}, and its motion is not a value of its "
-                        f"progress, so the group's clock cannot be applied to it. {default_clock}."))
+                        f"progress, so the group's clock cannot be applied to it. {_DEFAULT_CLOCK_REMEDY}.")
                 members_text = ", ".join(_written(m) for m in members)
                 raise SuccessionClockRefused(
                     "MANIM_FORM_UNSUPPORTED",
@@ -2222,12 +2219,12 @@ class Compiler(PresenceMixin):
             for a, _, _ in found:  # one inside a nested group: the release divides twice to reach it
                 if id(played(a)) not in placed:
                     inner = self.places[id(played(a))].parent
-                    raise clock_only(NotImplementedError(
+                    raise NotImplementedError(
                         f"{type(a).__name__} at {_line(a)} is inside the {type(inner).__name__} at {_line(inner)}, a "
                         f"member of the {type(g).__name__} at {_line(g)}: under Manim's frame clock "
                         "(Scene(frame_clock=\"manim\")) the release reaches it through the outer group's time over the "
                         "inner group's window and then the inner group's own time, two divisions this build does not "
-                        f"place. {default_clock_remedy(self.s)}."))
+                        f"place. {_DEFAULT_CLOCK_REMEDY}.")
 
             def frame_at(x) -> int:  # the first frame at which the group's time, k · T / R · total, reaches x
                 if not M or (N * T_) / Rf * Mf < float(x):
@@ -2438,21 +2435,22 @@ class Compiler(PresenceMixin):
         return any(self._moved_within(c) for c in getattr(item, "items", ()))
 
     # -- clips ---------------------------------------------------------------------------
-    # -- updater suspension (AD7): Manim's `suspend_mobject_updating` ---------------------
-    # While an animation that suspends updating plays, the properties of its frozen nodes
-    # whose authored value follows an expression stop following it: a clip the animation
-    # writes there is released (V1's `Clip.release`: from its end the expression is back,
-    # as Manim's `finish` resumes updating with `update(0)`), and a followed property it
-    # does not write is held at its start value by a released clip. Under the default
-    # frame clock ("exact") a freeze lasts the animation's own interval. An interval
-    # guaranteed to solve to no frames (a fixed length that rounds to 0) writes nothing on
-    # a followed property: the expression overrides it at once. Not frozen: `z_index`
-    # (paint ranks are written there), and of `visible` only the author's predicate, never
-    # presence. An animation that does not suspend the node's updating (Manim's
-    # `suspend_mobject_updating=False`: `MoveAlongPath`, `UpdateFromFunc`) writes no clip on
-    # a followed property: Manim runs the updater after the animation's frame, so the
-    # expression keeps the property during the play and after it. Whether a property
-    # follows is decided for the whole property (`_follows`: any component).
+    # Expression bindings are live by default. A writer of a bound property
+    # releases it at its end; other channels follow uninterrupted. Keep this
+    # separate from stepped callbacks and the historical clock: their suspension
+    # scope is still the whole subject family (suspended).
+    def _expression_holds(self, item: Item) -> dict[int, Node]:
+        """The subtrees whose unwritten bindings the leaf holds over its clip."""
+        from .presence import _subtree
+
+        cache = self.__dict__.setdefault("_expression_holds_of", {})
+        if id(item) not in cache:
+            if self._manim_clock():
+                cache[id(item)] = {id(n): n for n in self.suspended(item)}
+            else:
+                cache[id(item)] = {id(n): n for root in played(item)._expression_hold_roots() for n in _subtree(root)}
+        return cache[id(item)]
+
     def frozen(self, item: Item) -> list[Node]:
         """The nodes whose followed properties `item` suspends while it plays: the item's
         answer (`Animation._suspends_nodes`; a group's, the whole group's, less every
@@ -2473,21 +2471,82 @@ class Compiler(PresenceMixin):
             cache[id(item)] = out
         return list(cache[id(item)].values())
 
-    def released(self, node: Node, prop: str, interval) -> bool | None:
-        """Whether the animation being compiled writes `node.prop` as a released clip (see
-        above); None where it writes nothing there (an interval of no frames, or a followed
-        property no suspension it may overlap holds). The conservative rule: a writer that
-        suspends the node writes a released clip, refused where a lagged group holding it
-        suspends the node beyond its own window; one that does not suspend it writes
-        nothing where every suspending leaf on the node is proved disjoint from it
-        (`_before` either way), a released clip where those it may overlap are groups
-        holding it and it spans their window, and is refused otherwise, naming the
-        rewrite (`_refuse_uncovered`)."""
-        if self.current is not None and self._is_live(node, prop, self.current):
-            return None  # the updater's value shows, not the animation's (`live`)
-        if self.current is None or prop == "z_index" or not (
+    @cached_property
+    def _holds_by_play(self) -> dict:
+        """Index deliberate holds once. Different root plays are already ordered."""
+        holds = {}
+        for item, iv in self.suspending:
+            for nid, node in self._expression_holds(item).items():
+                if self._suspends(item, iv, node):
+                    holds.setdefault((id(self.root_child(item)), nid), []).append((item, iv))
+        return holds
+
+    def _held_for_write(self, node: Node, prop: str, interval, *, absolute: bool) -> bool:
+        """A matching hold supplies the captured base, including across Parallel.
+        A disjoint hold still needs its own freeze; a partial overlap would need
+        a split clip with two different captures. Never silently drop that hold."""
+        item = self.current
+        held = False
+        for other, iv in self._holds_by_play.get((id(self.root_child(item)), id(node)), ()):
+            if self._is_live(node, prop, other) or (other is not item and self._ordered(item, other)):
+                continue
+            if interval is not iv and not (self.member_group.get(id(item)) is other and self._spans(item)):
+                pair = self._solved_pair(interval, iv)
+                if pair is not None and (pair[0][1] <= pair[1][0] or pair[1][1] <= pair[0][0]):
+                    continue
+                if pair is None or pair[0] != pair[1]:
+                    raise NotImplementedError(
+                        f"{type(item).__name__} writes {_name(node)}'s {prop} while {type(other).__name__} "
+                        "suspends its updating over a different or unproved window. Give them the same window or play "
+                        "them in a Sequential")
+            if absolute:  # an additive clip needs the freeze beneath it, as does a hold with no writer
+                self._covered_holds.add((id(node), prop, id(other)))
+            held = True
+        return held
+
+    def _write_mode(self, node: Node, prop: str, interval, *, by: tuple | None = None,
+                    absolute: bool = True) -> _Write:
+        """Resolve the binding at the writer, not its enclosing group's updater
+        default. `by` names the contributors of a Change, None for a direct
+        clip. Only an actual absolute write discharges a matching hold."""
+        item = self.current
+        if item is not None and self._is_live(node, prop, item):
+            return _Write.SKIP
+        # A native tracker assignment takes over from its base driver. Releasing
+        # would restore the driver at the end (and erase an instant entirely).
+        if prop == "value" and not self._manim_clock():
+            return _Write.PERSIST
+        if item is None or prop == "z_index" or not (
                 _follows(node, prop) or (prop == "geometry" and _function_follows(node))):
-            return False  # a function's warp is released: Manim redraws it from its function at the play's end
+            return _Write.PERSIST
+        if self._manim_clock():
+            return self._historical_write(node, prop, interval)
+        if id(interval) in self.brief:
+            return _Write.SKIP
+        if self._held_for_write(node, prop, interval, absolute=absolute):
+            return _Write.OVERRIDE
+
+        def intent(writer):
+            if by is not None and prop == "translation" and writer._local_translation(node):
+                return _Write.OFFSET
+            return _Write.OVERRIDE if writer.suspend_mobject_updating else _Write.SKIP
+
+        modes = {intent(a) for a in by or (item,)}
+        if len(modes) != 1:
+            raise NotImplementedError(
+                f"{type(item).__name__} combines incompatible writes to {_name(node)}'s live {prop}: "
+                "one clip cannot mix offsets, overrides or a writer that leaves the binding live. "
+                "Play the writers in a Sequential")
+        return modes.pop()
+
+    def released(self, node: Node, prop: str, interval, *, additive: bool = False) -> bool | None:
+        """A direct clip may be skipped, released or persistent, never an offset."""
+        mode = self._write_mode(node, prop, interval, absolute=not additive)
+        return None if mode is _Write.SKIP else mode is _Write.OVERRIDE
+
+    def _historical_write(self, node: Node, prop: str, interval) -> _Write:
+        """On the explicit historical clock the whole family's suspension,
+        including implicit group suspension, decides whether a clip shows."""
         item = self.current
         suspenders = self._suspenders(node)
         # A clip on its lagged group's clock (`clock`) covers that group's whole window, and
@@ -2511,10 +2570,10 @@ class Compiler(PresenceMixin):
             overlapping = [o for o in suspenders if o is not item and not self._before(o, item)
                            and not self._before(item, o)]
             if not overlapping:
-                return None  # Manim's updater runs after the animation's frame: the expression keeps it
+                return _Write.SKIP  # the updater runs after the animation
             if not all(spans(o) and self._holds(o, item) for o in overlapping):
                 self._refuse_uncovered(node, prop, item, overlapping[0])
-        return None if id(interval) in self.brief else True
+        return _Write.SKIP if id(interval) in self.brief else _Write.OVERRIDE
 
     def _suspender_ids(self, node: Node) -> set:
         cache = self.__dict__.setdefault("_suspender_ids_of", {})
@@ -2782,8 +2841,9 @@ class Compiler(PresenceMixin):
         The plan: each suspending leaf of a frame or more that holds the node, unless the
         node is read-only and the leaf is not its owner's (`_suspends`, the leaves
         `suspension_spans` takes), freezes the followed properties (`_followed`; `z_index`
-        never) of that node that it does not write, unless an author's clip of the property
-        is not ordered against it, or the emitter declared it `live` for that leaf. Leaves
+        never) unless a writer covers the hold (`_held_for_write`), or the emitter
+        declared it `live` for that leaf. On the historical clock or for tracker
+        assignments, an unordered writer still precludes the freeze. Leaves
         the tree does not order against one another are grouped (connected groups, after
         the leaves above are dropped): one leaf's gap is its own interval; a group whose
         leaves provably start together shares one gap from that start to the latest of
@@ -2826,7 +2886,7 @@ class Compiler(PresenceMixin):
         stepped = self.__dict__.get("_stepped", set())
         live = self.__dict__.get("_live", set())
         for item, iv in self.suspending:
-            for n in self.suspended(item):
+            for n in self._expression_holds(item).values():
                 if not isinstance(n, (ParametricCurve, Surface)) or getattr(n, "components", None) is None:
                     continue
                 if not self._suspends(item, iv, n):
@@ -2844,12 +2904,16 @@ class Compiler(PresenceMixin):
                            "holds 1.0 then" if kind == "plot" else "")
                 other = ("" if self._reads_time(n) else
                          f"; or change what it reads in a play of its own, before or after {what}, in a Sequential")
+                why = (f"An explicit hold cannot capture a changing {kind} function. Omit "
+                       f"suspend_mobject_updating=True to keep the {kind} live.")
+                if self._manim_clock():
+                    why = ("Manim keeps an object it animates as it stands when the play starts until the play ends "
+                           f"(its redraw is suspended), and here a {kind} follows what it reads in every frame.")
                 raise FollowingFunctionRefused(
                     "MANIM_FORM_UNSUPPORTED",
                     f"{what} at {_line(item)} animates {_name(n)}, a {kind} whose function reads {', '.join(reads)}, "
-                    f"which changes while {what} plays. Manim keeps an object it animates as it stands when the play "
-                    f"starts until the play ends (its redraw is suspended), and here a {kind} follows what it reads in "
-                    f"every frame. Play {what} on a {kind} of numbers in its place: the same {kind} with each value its "
+                    f"which changes while {what} plays. {why} "
+                    f"Play {what} on a {kind} of numbers in its place: the same {kind} with each value its "
                     f"function reads written as the number it holds as the play starts{example}{other}",
                     *_item_site(item))
 
@@ -3066,7 +3130,7 @@ class Compiler(PresenceMixin):
         live = self.__dict__.get("_live", set())
         plan: dict[tuple, tuple] = {}
         for item, iv in self.suspending:
-            for n in self.suspended(item):
+            for n in self._expression_holds(item).values():
                 if not self._suspends(item, iv, n):  # brief, or a read-only node's follow (its owner's)
                     continue
                 for prop in _followed(n):
@@ -3074,8 +3138,11 @@ class Compiler(PresenceMixin):
                         continue
                     if prop == "geometry" and not self._moves_during(n, item):
                         continue  # what its points read stands still while the item plays: following is holding
-                    writers = self.leaf_writers.get((id(n), prop), ())
-                    if any(w is item for w in writers) or any(not self._ordered(w, item) for w in writers):
+                    if self._manim_clock() or prop == "value":
+                        writers = self.leaf_writers.get((id(n), prop), ())
+                        if any(w is item for w in writers) or any(not self._ordered(w, item) for w in writers):
+                            continue
+                    elif (id(n), prop, id(item)) in self._covered_holds:
                         continue
                     plan.setdefault((id(n), prop), (n, []))[1].append((item, iv))
         return plan
@@ -3198,6 +3265,26 @@ class Compiler(PresenceMixin):
                     (frames[0][0], max(f[1] for f in frames))
         return during
 
+    def _pivot_mode(self, c: Change, interval, mode: _Write) -> _Write:
+        """A pivot correction is part of the scale or turn, not a move in its own
+        right. A composed translation cannot be split if only some edits run."""
+        # A stepped updater can own the final position outright (e.g. it
+        # pins a spinning shape to a point). That is a declared replacement
+        # of the whole translation, not a partly suppressed affine change.
+        if mode is _Write.SKIP and self._is_live(c.node, c.prop, self.current):
+            return mode
+        writers = c.by or (self.current,)
+        runs = {self._write_mode(c.node, p, interval, by=(w,), absolute=False) is not _Write.SKIP
+                for w in writers for p in self._linear_changes.get((id(w), id(c.node)), ())}
+        if not runs or runs == {mode is not _Write.SKIP}:
+            return mode
+        if runs == {False} and len(writers) == 1 and c.chain is not None and c.chain._local_translation(c.node) \
+                and mode in (_Write.PERSIST, _Write.OFFSET):
+            return _Write.SKIP
+        raise NotImplementedError(
+            f"{type(self.current).__name__} cannot apply only part of {_name(c.node)}'s transform about a pivot. "
+            "Use suspend_mobject_updating=True or separate the edits in a Sequential")
+
     def change(self, c: Change, interval) -> None:
         """Writes `c` over `interval`: a tween where it is one, else a clip of progress and
         of the value at the start (AD7), at the author's line of the animation; released
@@ -3205,18 +3292,25 @@ class Compiler(PresenceMixin):
         node = c.node
         if _draws_nothing(node):
             return
-        key = (id(node), c.prop)
         self._touch(node)
-        release = self.released(node, c.prop, interval)  # the animation's own interval, under either clock
-        if release is None:
+        # A scale about a captured centre can write translation even for an
+        # accent that never asked to move the object. Apply only the displacement
+        # from the captured pose to the live binding. Do this after group
+        # composition so a lagged member's offset, not its position, is clamped.
+        mode = self._write_mode(node, c.prop, interval, by=c.by)
+        if c.prop == "translation" and not self._manim_clock():
+            mode = self._pivot_mode(c, interval, mode)
+        if mode is _Write.SKIP:
             return
+        relative = mode is _Write.OFFSET
+        release = mode is not _Write.PERSIST
         clock = self._f1_of(interval)  # F1: over its root child, on Manim's alpha
         if clock is not None:
             interval = clock.interval
         self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
                     planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
         site = self.current.site if self.current is not None else None
-        if c.tween is not None:
+        if c.tween is not None and not relative:
             start, end, rate = c.tween
             if clock is not None:
                 rate = _rate_on(clock, rate)
@@ -3236,6 +3330,8 @@ class Compiler(PresenceMixin):
             out = tuple(c.value(alpha(p), cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
                 out = tuple(_select_end(p, f, v) for f, v in zip(finish(cur), out, strict=True))
+            if relative:
+                out = tuple(b + (v - start) for b, v, start in zip(node.base(c.prop), out, cur, strict=True))
             if len(out) != n:
                 raise ValueError(f"{type(self.current).__name__}: a change of {c.prop} has {n} component(s), not "
                                  f"{len(out)}")
@@ -3280,6 +3376,17 @@ class Compiler(PresenceMixin):
         def push(v) -> None:
             stack.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
 
+        def settled(clip) -> bool:
+            # An absolute assignment holds its endpoint; subsequent releases
+            # return to that endpoint, never to the tracker's original driver.
+            if clip.release or clip.additive:
+                return False
+            writer = self.item_of.get(id(clip.interval))
+            if writer is not None and id(writer) in self.places and self._before(writer, item):
+                return True
+            frames = self._solved_pair(clip.interval, span)
+            return frames is not None and frames[0][1] <= frames[1][0]
+
         def value(n, prop) -> bool:
             if prop is None or not has(n, prop) or (id(n), prop) in values:
                 return False
@@ -3290,6 +3397,9 @@ class Compiler(PresenceMixin):
             if span is not None:  # a refusal's: each clip of the property, by its own interval
                 if any(self._clip_meets(c, item, span) for c in n.clips(prop)):
                     return True
+                # Only this check accounted for raw node clips as well as registered writers.
+                if prop == "value" and not self._manim_clock() and any(settled(c) for c in n.clips(prop)):
+                    return False  # no writer overlaps, and the base no longer contributes
             elif any(w is item or id(w) not in self.places or not self._ordered(w, item) for w in (*leaves, *steps)):
                 return True
             elif prop == "visible" and not leaves and len(n.clips(prop)) > len(steps):
@@ -3368,18 +3478,19 @@ class Compiler(PresenceMixin):
         if _draws_nothing(node):
             return None
         self._touch(node)
-        release = self.released(node, prop, clock.own if clock is not None and clock.own is not None else kw["during"])
+        additive = bool(kw.get("additive"))
+        during = clock.own if clock is not None and clock.own is not None else kw["during"]
+        release = self.released(node, prop, during, additive=additive)
         if release is None:
             return None
         self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")),
-                    additive=bool(kw.get("additive")))
+                    additive=additive)
         clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
         if clock is not None:
-            self._on_clock(clock, node, prop, clip, additive=bool(kw.get("additive")))
-        self._clip_written(node, prop, (), None if release or kw.get("additive")
+            self._on_clock(clock, node, prop, clip, additive=additive)
+        self._clip_written(node, prop, (), None if release or additive
                            else _tween_end(clip.start, clip.end, kw.get("rate"), prop),
-                           begin=None if kw.get("additive") else _tween_at(clip.start, clip.end, kw.get("rate"), prop,
-                                                                           0.0))
+                           begin=None if additive else _tween_at(clip.start, clip.end, kw.get("rate"), prop, 0.0))
         return clip
 
     def spring(self, node: Node, prop: str, **kw):
@@ -3463,15 +3574,16 @@ class Compiler(PresenceMixin):
 
     def _assign_during(self) -> None:
         """Each animation's own interval (`Animation.during`), before any is asked anything."""
+        # A compile result, not an edit to a played animation's parameters.
         for it in self.items:
             if isinstance(it, Animation):
-                it.during = None
+                vars(it)["during"] = None
         for a, iv in self.leaves:
-            a.during = iv
+            vars(a)["during"] = iv
         for *_, a, iv in self.remapped:
-            a.during = iv
+            vars(a)["during"] = iv
         for a, iv in self.member_clips:
-            a.during = iv
+            vars(a)["during"] = iv
 
     def _clip_written(self, node: Node, prop: str, by: tuple, end, begin=_current) -> None:
         """Records a clip written on `node.prop` for `held`: the leaf it is written over,
@@ -4024,6 +4136,7 @@ class Compiler(PresenceMixin):
             _rate_traces(a)
         self.__dict__["_leaves_emitting"] = True  # `live` is declared before this
         self.suspending = [pair for _, pair in self._suspending()]
+        self._covered_holds: set[tuple] = set()  # (node id, property, holding item id) supplied by a writer
         for a, iv in self.leaves:
             self.current = a
             a.emit(self, iv)

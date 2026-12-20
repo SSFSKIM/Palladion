@@ -38,7 +38,7 @@ emitted before the group existed.
   in, the zoom read is its value.
 - **A camera that follows a value.** `set_frame` with a centre that is an expression
   couples it to the zoom in effect (`-zoom · centre`), so it stays centred through a zoom;
-  a pan asked of it is dropped, as the pinned Manim's updater holds its frame on the point.
+  a simultaneous pan needs an explicit offset in that expression, not a second centre.
 - **What the group may hold.** Only screen 2D content: a scene whose camera moves and that
   holds an in-world card, `Curve3D` content, a `Surface`, a `Camera` or a `Light`, or
   whose root is in-world content the group would inherit, is refused before the wire,
@@ -373,6 +373,7 @@ def set_frame(scene, center=None, height: float | None = None) -> None:
 
     if _IN_CALL and (call := _stepping.CALL.get()) is not None:  # a baked call or a Do: refused before the frame changes
         call.refuse_camera()
+    _stepping.guard_score("the camera frame")
     g = view_group(scene)
     c, h = frame_of(scene)  # refuses a group something else wrote
     k = frame_height(scene) / h if height is None else _magnification(scene, float(height))
@@ -436,9 +437,9 @@ def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate
     `(1 - r) h0 + r h1` stays between two positive ones. The group's scale is `(k, k, 1)`
     and its translation `-k · c`, the start read from the group's current values (its
     scale captured at the start). A camera that follows a value keeps its centre on it,
-    at the magnification in effect, as the pinned Manim's updater holds it: a centre asked
-    of it is dropped (the compile writes no clip of a followed property that the animation
-    does not suspend), a height is followed. One of the camera's calls: the values its
+    at the magnification in effect. On the native clock, compose a pan into
+    that expression; only the historical clock drops the pan as the pinned
+    updater did. One of the camera's calls: the values its
     changes give are marked as the camera's."""
     from .animation import Change
 
@@ -454,6 +455,10 @@ def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate
     c1 = None if center is None else (float(center[0]), float(center[1]))
     f1 = None if factor is None else _factor(factor)
     d1 = None if by is None else (float(by[0]), float(by[1]))
+    if (c1 is not None or d1 is not None) and _followed(g) and scene.frame_clock != "manim":
+        raise ValueError(
+            "The camera already follows a live centre. To pan while following, add a ValueTracker "
+            "offset to that centre and animate the offset; to zoom alone, omit move_to or shift.")
     if h1 is not None:
         _magnification(scene, h1)
     zooms = h1 is not None or f1 is not None

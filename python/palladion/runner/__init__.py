@@ -697,8 +697,6 @@ def _generated_keys(wire: bytes) -> list[str]:
 
 
 def _report_diagnostic(runner: Runner, e: DiagnosticError) -> None:
-    # The exception's notes are the author's too (a refusal on both frame clocks notes the
-    # first: `clock_fallback.handed_over`).
     said = "\n".join([str(e), *getattr(e, "__notes__", ())])
     print(f"palladion: {said}", file=sys.stderr)
     runner.report["diagnostic"] = {"code": e.code, "message": said, "file": e.file, "line": e.line}
