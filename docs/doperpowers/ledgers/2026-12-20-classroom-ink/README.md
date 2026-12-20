@@ -8,8 +8,9 @@ independent averaging and four-point visibility?
 This follows [root I4](../../specs/2026-12-05-palladion-design.md)
 and [the composite](../../../../shaders/frame/composite_common.slang)
 for the per-step quantities and run transfer. It does not change a
-contract, propose an estimator for native use, take timings or test
-the packed Y5 seam. Opaque flat triangles, direct lighting, no
+contract, propose an estimator for native use or take timings.
+[Results](RESULT.md) separate the unquantized control from a second
+pass with the verified packed Screen record. Opaque flat triangles, direct lighting, no
 shadows, textures or transparency beyond this single overlay.
 [Japanese Classroom by NovaZeeke](http://www.blendswap.com/blends/view/75940),
 [Mitsuba version by Benedikt Bitterli](https://benedikt-bitterli.me/resources/),
@@ -128,9 +129,11 @@ From staging with private TMPDIR, same guarded serial CPU setup:
 set -eu
 p=docs/doperpowers/ledgers/2026-12-20-classroom
 python3 -I "$p/fixture.py" perf/c11/library/classroom > "$TMPDIR/room.txt"
-c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off \
+clang++-20 -std=c++20 -O2 -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off \
   "$p-ink/study.cpp" -o "$TMPDIR/ink"
 "$TMPDIR/ink" < "$TMPDIR/room.txt"
+"$TMPDIR/ink" --packed < "$TMPDIR/room.txt"
 ```
 
-One invocation for both frames and all eight cases. Keep all stdout.
+Each invocation covers both frames and all eight cases. The shared
+packing helper needs binary16 support absent in GCC 11.4.

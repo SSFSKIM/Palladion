@@ -249,3 +249,32 @@ vs 59,337 + 225,290 previously, before common flattening. Largest
 named gated footprint 2,901,422 → 2,107,550 B. Same 2,753,409 sites.
 Prefer the bounded proof when the outline storage matters; do
 not infer a speed ratio from the number of skipped strokes.
+
+## An unchanged overlay can hide a moving picture
+
+[Correlated exposure control](2026-12-20-correlated.counts) at
+b7cc909b2: Authored.Correlated, Correlation.* and Damage.* passed,
+same original illustration, over a synthetic moving four-sample
+edge with two radiance phases, half-uploaded sky and Reinhard W4.
+This is a CPU shader model. The unweighted negative at 4e04fd5cf
+produced 4280116665 instead of 4280707253 on the correlation test.
+The combined positive also varies light inside the exposure.
+
+On 274→275→295 the two warm visits would leave **43,895 stale
+colours and 41,227 stale picks** if skipped overlay cells also
+skipped the view. These counts can overlap. Use the union of
+overlay damage and view sample crossings, test opening ownership
+independently and refresh even the view ID under the overlay for
+future label changes. Allow for direct-to-weighted arithmetic
+switches even when the changed point has zero weight (eight
+guards fired). Correct repair added 79,491 overlay replay sites;
+747,365 total, 312,765 output writes on the two visits.
+
+Including cold 274 and broad flight 200, broadcasting lane zero's
+final picture across uniform-overlay cells would give 7,744
+wrong colour comparisons. Discarding correlation produced 111
+wrong RGBA values. The tested receiver keeps 58,069,668 B including
+linear values, split masks, both ID sources and labels; the
+16,597,668 B colour/owner receiver alone is not equivalent.
+A held raw plane is oracle evidence only. These are not aggregate
+process memory peaks or proof for arbitrary 3D motion.
