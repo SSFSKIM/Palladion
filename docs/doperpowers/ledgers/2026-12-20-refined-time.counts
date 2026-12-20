@@ -1,0 +1,157 @@
+# cb090e2b7 refine.cpp Linux CPU
+controls flux=-0.1 tail=0.025 twist=0.05/0.001282051282 invisible=0.03333333333
+packet width=320 frame=50 pass=264 reject=43 payloadExcludingSetNodes=10616 queries=19 floorCorners=76 draws=182 boxes=498 planePairs=1422 boxReject=332 facesPruned=16255512 firstAmbiguousLeaf=3 facesUnvisitedAfterRefusal=2580784 badDomain=0 clearAtRoots=3
+maskRetry packets=3 sites=43 corners=172 draws=19 transformedPlanes=1216 boxes=235 planePairs=2264 liveBoxPairs=1903 rejectLeaves=21 refused=27 depth=18 wallBytes=2048 tileKeyMaskBytes=36
+scalarRejected queries=43 floorCorners=172 draws=263 boxes=1903 planePairs=6191 boxReject=989 facesPruned=23728220 firstAmbiguousLeaf=27 facesUnvisitedAfterRefusal=18901292 badDomain=0 clearAtRoots=0
+scalarAll queries=307 floorCorners=1228 draws=3167 boxes=8979 planePairs=25868 boxReject=5979 facesPruned=285453596 firstAmbiguousLeaf=27 facesUnvisitedAfterRefusal=18901292 badDomain=0 clearAtRoots=42
+packet width=320 frame=51 pass=269 reject=42 payloadExcludingSetNodes=10720 queries=15 floorCorners=60 draws=138 boxes=438 planePairs=1284 boxReject=281 facesPruned=12288528 firstAmbiguousLeaf=3 facesUnvisitedAfterRefusal=2582232 badDomain=0 clearAtRoots=1
+maskRetry packets=3 sites=42 corners=168 draws=19 transformedPlanes=1216 boxes=265 planePairs=2629 liveBoxPairs=1745 rejectLeaves=21 refused=31 depth=18 wallBytes=2048 tileKeyMaskBytes=36
+scalarRejected queries=42 floorCorners=168 draws=224 boxes=1745 planePairs=5768 boxReject=889 facesPruned=20315504 firstAmbiguousLeaf=31 facesUnvisitedAfterRefusal=21322624 badDomain=0 clearAtRoots=0
+scalarAll queries=311 floorCorners=1244 draws=3183 boxes=9474 planePairs=27541 boxReject=6233 facesPruned=286997800 firstAmbiguousLeaf=31 facesUnvisitedAfterRefusal=21322624 badDomain=0 clearAtRoots=29
+packet width=320 frame=52 pass=262 reject=56 payloadExcludingSetNodes=10776 queries=16 floorCorners=64 draws=142 boxes=448 planePairs=1322 boxReject=284 facesPruned=12680396 firstAmbiguousLeaf=4 facesUnvisitedAfterRefusal=3181748 badDomain=0 clearAtRoots=0
+maskRetry packets=4 sites=56 corners=224 draws=30 transformedPlanes=1920 boxes=364 planePairs=3512 liveBoxPairs=2558 rejectLeaves=25 refused=33 depth=18 wallBytes=2048 tileKeyMaskBytes=48
+scalarRejected queries=56 floorCorners=224 draws=364 boxes=2558 planePairs=8309 boxReject=1345 facesPruned=32989120 firstAmbiguousLeaf=33 facesUnvisitedAfterRefusal=22528384 badDomain=0 clearAtRoots=0
+scalarAll queries=318 floorCorners=1272 draws=3246 boxes=9862 planePairs=28746 boxReject=6438 facesPruned=292731728 firstAmbiguousLeaf=33 facesUnvisitedAfterRefusal=22528384 badDomain=0 clearAtRoots=11
+frame=50 width=320 packet=264 refined=280 neighborWanted=106 acceptedNeighbors=106 priorUnavailable=0 extraUnavailable=0
+neighborAudit queries=106 floorCorners=424 draws=1166 boxes=2576 planePairs=7042 boxReject=1871 facesPruned=105086704 firstAmbiguousLeaf=0 facesUnvisitedAfterRefusal=0 badDomain=0 clearAtRoots=21
+sweep edges=64 patches=356 triangles=712 rows=3240 clips=5773 updates=5773 used=5151
+projectionAudit poses=200 grids=1 sitePoses=77200 activePoses=56000 floorRays=308800 boxes=20732 corners=165856 coveredFaces=198276800 leafContacts=0 indexBytes=235492
+light anchor=484 sharedDark=1 extraTop=0 extraFloor=2 extraOnOld=2 heldStillMissing=0 oracleOnly=560 maxAreaDelta=8.493206138e-14
+budget invalid=0 unlit=0 absorbed=2 maxAbsorbed=4.244618787e-05
+holdOnRefusal invalid=0 unlit=0 absorbed=0 maxAbsorbed=0
+fixedAudit laneQueries=8960 triTests=66976 shades=8960 foreignRays=0 barBehindOther=0
+neighborAudit laneQueries=3392 triTests=20336 shades=3392 foreignRays=0 barBehindOther=0
+clip8Audit poses=8 triTests=18528 clip=11514 fan=8150 shades=80640
+M192Audit poses=192 triTests=444672 clip=276686 fan=195688 shades=1936064
+frame=51 width=320 packet=269 refined=280 neighborWanted=210 acceptedNeighbors=206 priorUnavailable=0 extraUnavailable=4
+neighborAudit queries=210 floorCorners=840 draws=2282 boxes=5287 planePairs=14575 boxReject=3772 facesPruned=205794540 firstAmbiguousLeaf=4 facesUnvisitedAfterRefusal=2396100 badDomain=0 clearAtRoots=36
+sweep edges=64 patches=355 triangles=710 rows=3193 clips=5898 updates=5898 used=5173
+projectionAudit poses=200 grids=1 sitePoses=97200 activePoses=56000 floorRays=388800 boxes=21686 corners=173488 coveredFaces=198276800 leafContacts=0 indexBytes=236292
+light anchor=506 sharedDark=1 extraTop=0 extraFloor=1 extraOnOld=0 heldStillMissing=0 oracleOnly=560 maxAreaDelta=6.161737787e-14
+budget invalid=0 unlit=0 absorbed=1 maxAbsorbed=8.488348775e-08
+holdOnRefusal invalid=0 unlit=0 absorbed=0 maxAbsorbed=0
+fixedAudit laneQueries=8960 triTests=66760 shades=8960 foreignRays=0 barBehindOther=0
+neighborAudit laneQueries=6592 triTests=42136 shades=6592 foreignRays=0 barBehindOther=0
+clip8Audit poses=8 triTests=23328 clip=14454 fan=8176 shades=84848
+M192Audit poses=192 triTests=559872 clip=347178 fan=196324 shades=2037152
+toFrame=51 commonScored=370 commonUnscored=0 extendedScored=12 extendedUnscored=4
+frame=52 width=320 packet=262 refined=285 neighborWanted=99 acceptedNeighbors=95 priorUnavailable=0 extraUnavailable=4
+neighborAudit queries=99 floorCorners=396 draws=1061 boxes=2719 planePairs=7633 boxReject=1877 facesPruned=95749320 firstAmbiguousLeaf=4 facesUnvisitedAfterRefusal=2397696 badDomain=0 clearAtRoots=10
+sweep edges=64 patches=355 triangles=710 rows=3163 clips=5989 updates=5989 used=5177
+projectionAudit poses=200 grids=1 sitePoses=76000 activePoses=57000 floorRays=304000 boxes=18316 corners=146528 coveredFaces=198276800 leafContacts=0 indexBytes=235444
+light anchor=486 sharedDark=1 extraTop=0 extraFloor=3 extraOnOld=3 heldStillMissing=0 oracleOnly=570 maxAreaDelta=5.41788836e-14
+budget invalid=0 unlit=0 absorbed=3 maxAbsorbed=6.627745304e-05
+holdOnRefusal invalid=0 unlit=0 absorbed=0 maxAbsorbed=0
+fixedAudit laneQueries=9120 triTests=67392 shades=9120 foreignRays=0 barBehindOther=0
+neighborAudit laneQueries=3040 triTests=20700 shades=3040 foreignRays=0 barBehindOther=0
+clip8Audit poses=8 triTests=18240 clip=11702 fan=8232 shades=81056
+M192Audit poses=192 triTests=437760 clip=281049 fan=197567 shades=1945336
+priorPeak 151,133 jump=7.345587261 refined=0.2646144116 f52Fixed=7.161191288 f52Lit=0.06890693464 topFloor=0.02734021876,0.1281361373
+toFrame=52 commonScored=368 commonUnscored=0 extendedScored=12 extendedUnscored=4
+unscoredPixelFrames prior=0 extra=8
+summary width=320 shadeCalls=1482 sharedDark=3 extraUpdates=1146
+recovered n=50 refTop=12.98318531 refFloor=23.4940034 absent8Top=0:0 absent8Floor=1:9.907553694e-08 anchor=81 additional=1 budgetUnlit=0 invalid=0 extraOracleOnly=100
+newPixels n=50 packetRms=5.871551053 peak=25.49737461@50:154,131 refinedRms=0.06232428456 peak=0.1939478709@50:152,133 better=49 worse=1 maxLoss=0.0005598878024@50:152,135 byteOver1=30->0
+allRefinedPixels n=845 packetRms=1.429713735 peak=25.49737461@50:154,131 refinedRms=0.06605879062 peak=0.2178432987@51:140,144 better=49 worse=1 maxLoss=0.0005598878024@50:152,135 byteOver1=30->0
+newCohort n=50
+fixed rms=5.871551053 peak=25.49737461@50:154,131 byteOver1=30 vsClip8=5.877173194 better=1 worse=49 maxLoss=25.44636125
+one rms=0.02898278526 peak=0.07988304182@52:148,135 byteOver1=0 vsClip8=0.005693080342 better=0 worse=0 maxLoss=0
+budget rms=0.06232404605 peak=0.1939478709@50:152,133 byteOver1=0 vsAnchor192=0.06055535042 better=8 worse=42 maxLoss=0.1293781322
+rescue rms=0.06232404605 peak=0.1939478709@50:152,133 byteOver1=0 vsAnchor192=0.06055535042 better=8 worse=42 maxLoss=0.1293781322
+lit rms=0.06232428456 peak=0.1939478709@50:152,133 byteOver1=0 vsAnchor192=0.06055557456 better=8 worse=42 maxLoss=0.1293781322
+clip8 rms=0.02596677862 peak=0.07345241504@50:152,133 byteOver1=0 better=24 worse=26 maxLoss=0.00607116056
+anchor192 rms=0.005464709061 peak=0.0195141238@52:148,135 byteOver1=0 better=49 worse=1 maxLoss=0.0001531016527
+expandedCohort n=845
+fixed rms=2.313956013 peak=25.49737461@50:154,131 byteOver1=313 vsClip8=2.31044292 better=25 worse=820 maxLoss=25.44636125
+one rms=0.09131514216 peak=0.5361767514@52:105,174 byteOver1=0 vsClip8=0.01970270996 better=0 worse=0 maxLoss=0
+budget rms=0.06604326391 peak=0.2178432987@51:140,144 byteOver1=0 vsAnchor192=0.05481769495 better=532 worse=313 maxLoss=0.1293781322
+rescue rms=0.06604326391 peak=0.2178432987@51:140,144 byteOver1=0 vsAnchor192=0.05481769495 better=532 worse=313 maxLoss=0.1293781322
+lit rms=0.06605879062 peak=0.2178432987@51:140,144 byteOver1=0 vsAnchor192=0.05482848497 better=532 worse=313 maxLoss=0.1293781322
+clip8 rms=0.07948079787 peak=0.5351583318@52:105,174 byteOver1=0 better=544 worse=301 maxLoss=0.02525032132
+anchor192 rms=0.01932271426 peak=0.0812149512@52:110,170 byteOver1=0 better=836 worse=9 maxLoss=0.03801692502
+pairs attempted=770 priorUnscored=0 additionalUnscored=8 originalSwitches=412 expandedSwitches=407
+samePairs n=738 packetRms=0.3887283437 peak=7.345587261@52:151,133 refinedRms=0.08945884557 peak=0.3675124954@52:147,137 better=13 worse=1 maxLoss=0.03719712823@52:151,134
+samePairsChanged n=14 packetRms=2.749128174 peak=7.345587261@52:151,133 refinedRms=0.1180290478 peak=0.3007565206@52:150,134 better=13 worse=1 maxLoss=0.03719712823@52:151,134
+addedPairs n=24 packetRms=9.787602727 peak=35.69157943@51:154,131 refinedRms=0.07197901937 peak=0.256552278@51:152,133 better=23 worse=1 maxLoss=0.0005716475381@51:152,135
+expandedPairs n=762 packetRms=1.778646669 peak=35.69157943@51:154,131 refinedRms=0.08896069991 peak=0.3675124954@52:147,137 better=36 worse=2 maxLoss=0.03719712823@52:151,134
+remainingSwitches n=407 packetRms=0.1686618213 peak=4.661049084@52:148,133 refinedRms=0.04898154465 peak=0.1862502857@51:117,170 better=8 worse=1 maxLoss=0.0005716475381@51:152,135
+worstSwitch active=1 packet=1 refTopFloor=0.3681176183,0.01365471426 signed=0.1862279032,0.1413606286,0.1776936162
+worstSwitch active=0 packet=0 refTopFloor=0,1 signed=-2.238247451e-05,-2.200546261e-05,-2.140351698e-05
+packet width=1920 frame=50 pass=6436 reject=285 payloadExcludingSetNodes=162616 queries=194 floorCorners=776 draws=1990 boxes=5587 planePairs=16066 boxReject=3730 facesPruned=179204328 firstAmbiguousLeaf=18 facesUnvisitedAfterRefusal=13124168 badDomain=0 clearAtRoots=30
+maskRetry packets=18 sites=285 corners=1140 draws=85 transformedPlanes=5440 boxes=849 planePairs=6372 liveBoxPairs=10805 rejectLeaves=57 refused=231 depth=18 wallBytes=2048 tileKeyMaskBytes=216
+scalarRejected queries=285 floorCorners=1140 draws=1367 boxes=10805 planePairs=35944 boxReject=5283 facesPruned=122375016 firstAmbiguousLeaf=231 facesUnvisitedAfterRefusal=160169424 badDomain=0 clearAtRoots=0
+scalarAll queries=6721 floorCorners=26884 draws=72163 boxes=177239 planePairs=495356 boxReject=123898 facesPruned=6502922440 firstAmbiguousLeaf=231 facesUnvisitedAfterRefusal=160169424 badDomain=0 clearAtRoots=1264
+packet width=1920 frame=51 pass=6491 reject=309 payloadExcludingSetNodes=164320 queries=190 floorCorners=760 draws=1946 boxes=5656 planePairs=16390 boxReject=3748 facesPruned=175224124 firstAmbiguousLeaf=18 facesUnvisitedAfterRefusal=13138836 badDomain=0 clearAtRoots=21
+maskRetry packets=18 sites=309 corners=1236 draws=78 transformedPlanes=4992 boxes=844 planePairs=6501 liveBoxPairs=10212 rejectLeaves=60 refused=294 depth=18 wallBytes=2048 tileKeyMaskBytes=216
+scalarRejected queries=309 floorCorners=1236 draws=1181 boxes=10212 planePairs=35059 boxReject=4737 facesPruned=107035340 firstAmbiguousLeaf=294 facesUnvisitedAfterRefusal=199302316 badDomain=0 clearAtRoots=0
+scalarAll queries=6800 floorCorners=27200 draws=72582 boxes=186563 planePairs=526737 boxReject=128613 facesPruned=6542108884 firstAmbiguousLeaf=294 facesUnvisitedAfterRefusal=199302316 badDomain=0 clearAtRoots=833
+packet width=1920 frame=52 pass=6449 reject=367 payloadExcludingSetNodes=164240 queries=197 floorCorners=788 draws=1995 boxes=6133 planePairs=17907 boxReject=3993 facesPruned=179761544 firstAmbiguousLeaf=22 facesUnvisitedAfterRefusal=15541104 badDomain=0 clearAtRoots=9
+maskRetry packets=22 sites=367 corners=1468 draws=94 transformedPlanes=6016 boxes=981 planePairs=7517 liveBoxPairs=13630 rejectLeaves=71 refused=320 depth=18 wallBytes=2048 tileKeyMaskBytes=264
+scalarRejected queries=367 floorCorners=1468 draws=1634 boxes=13630 planePairs=45853 boxReject=6509 facesPruned=148475192 firstAmbiguousLeaf=320 facesUnvisitedAfterRefusal=215362736 badDomain=0 clearAtRoots=0
+scalarAll queries=6816 floorCorners=27264 draws=72573 boxes=193761 planePairs=550610 boxReject=132044 facesPruned=6541910608 firstAmbiguousLeaf=320 facesUnvisitedAfterRefusal=215362736 badDomain=0 clearAtRoots=369
+frame=50 width=1920 packet=6436 refined=6490 neighborWanted=3915 acceptedNeighbors=3915 priorUnavailable=0 extraUnavailable=0
+neighborAudit queries=3915 floorCorners=15660 draws=43065 boxes=103575 planePairs=288114 boxReject=73320 facesPruned=3881268360 firstAmbiguousLeaf=0 facesUnvisitedAfterRefusal=0 badDomain=0 clearAtRoots=758
+sweep edges=64 patches=1942 triangles=3884 rows=19556 clips=39355 updates=39355 used=35529
+projectionAudit poses=200 grids=1 sitePoses=2081000 activePoses=1298000 floorRays=8324000 boxes=20310 corners=162480 coveredFaces=198276800 leafContacts=0 indexBytes=8389644
+light anchor=8836 sharedDark=1 extraTop=0 extraFloor=81 extraOnOld=81 heldStillMissing=0 oracleOnly=12980 maxAreaDelta=5.969669203e-13
+budget invalid=0 unlit=31 absorbed=50 maxAbsorbed=0.0008918603149
+holdOnRefusal invalid=0 unlit=0 absorbed=0 maxAbsorbed=5.713947833e-15
+fixedAudit laneQueries=207680 triTests=1457376 shades=207680 foreignRays=0 barBehindOther=0
+neighborAudit laneQueries=125280 triTests=750908 shades=125280 foreignRays=0 barBehindOther=0
+clip8Audit poses=8 triTests=499440 clip=306203 fan=110388 shades=1299304
+M192Audit poses=192 triTests=11986560 clip=7356425 fan=2647106 shades=31165648
+frame=51 width=1920 packet=6491 refined=6506 neighborWanted=7504 acceptedNeighbors=7465 priorUnavailable=0 extraUnavailable=39
+neighborAudit queries=7504 floorCorners=30016 draws=82271 boxes=201049 planePairs=559305 boxReject=141533 facesPruned=7415986616 firstAmbiguousLeaf=39 facesUnvisitedAfterRefusal=23358920 badDomain=0 clearAtRoots=1149
+sweep edges=64 patches=1902 triangles=3804 rows=19269 clips=39900 updates=39900 used=35579
+projectionAudit poses=200 grids=1 sitePoses=2794200 activePoses=1301200 floorRays=11176800 boxes=21924 corners=175392 coveredFaces=198276800 leafContacts=0 indexBytes=8418172
+light anchor=8746 sharedDark=1 extraTop=0 extraFloor=72 extraOnOld=72 heldStillMissing=0 oracleOnly=13012 maxAreaDelta=5.205835762e-13
+budget invalid=0 unlit=26 absorbed=46 maxAbsorbed=0.0009366000262
+holdOnRefusal invalid=0 unlit=0 absorbed=0 maxAbsorbed=2.634929312e-15
+fixedAudit laneQueries=208192 triTests=1450328 shades=208192 foreignRays=0 barBehindOther=0
+neighborAudit laneQueries=238880 triTests=1507864 shades=238880 foreignRays=0 barBehindOther=0
+clip8Audit poses=8 triTests=670608 clip=413573 fan=114492 shades=1474776
+M192Audit poses=192 triTests=16094592 clip=9933912 fan=2749783 shades=35410424
+toFrame=51 commonScored=10339 commonUnscored=0 extendedScored=27 extendedUnscored=39
+frame=52 width=1920 packet=6449 refined=6496 neighborWanted=3837 acceptedNeighbors=3792 priorUnavailable=30 extraUnavailable=15
+neighborAudit queries=3837 floorCorners=15348 draws=41892 boxes=110988 planePairs=312362 boxReject=76287 facesPruned=3776966216 firstAmbiguousLeaf=45 facesUnvisitedAfterRefusal=26974192 badDomain=0 clearAtRoots=402
+sweep edges=64 patches=1860 triangles=3720 rows=18990 clips=40426 updates=40426 used=35528
+projectionAudit poses=200 grids=1 sitePoses=2057600 activePoses=1299200 floorRays=8230400 boxes=19366 corners=154928 coveredFaces=198276800 leafContacts=0 indexBytes=8388708
+light anchor=8680 sharedDark=1 extraTop=0 extraFloor=62 extraOnOld=62 heldStillMissing=0 oracleOnly=12992 maxAreaDelta=3.959055306e-13
+budget invalid=0 unlit=24 absorbed=38 maxAbsorbed=0.000914900943
+holdOnRefusal invalid=0 unlit=0 absorbed=0 maxAbsorbed=3.241851232e-15
+fixedAudit laneQueries=207872 triTests=1435920 shades=207872 foreignRays=0 barBehindOther=0
+neighborAudit laneQueries=121344 triTests=802388 shades=121344 foreignRays=0 barBehindOther=0
+clip8Audit poses=8 triTests=493824 clip=313694 fan=109044 shades=1283872
+M192Audit poses=192 triTests=11851776 clip=7526362 fan=2612981 shades=30780328
+priorPeak 922,785 jump=1.517310463 refined=0.02687933811 f52Fixed=1.514258201 f52Lit=0.03129480447 topFloor=0.004111880581,2.707044309e-16
+toFrame=52 commonScored=10246 commonUnscored=30 extendedScored=42 extendedUnscored=15
+unscoredPixelFrames prior=30 extra=54
+summary width=1920 shadeCalls=26477 sharedDark=3 extraUpdates=1412
+recovered n=116 refTop=44.05237785 refFloor=28.14973858 absent8Top=0:0 absent8Floor=0:0 anchor=145 additional=0 budgetUnlit=0 invalid=0 extraOracleOnly=232
+newPixels n=116 packetRms=1.586080007 peak=8.683696839@50:937,780 refinedRms=0.06647084313 peak=0.2102528462@52:921,785 better=111 worse=5 maxLoss=0.0726232664@52:920,786 byteOver1=29->0
+allRefinedPixels n=19492 packetRms=0.1304798792 peak=8.683696839@50:937,780 refinedRms=0.04560987068 peak=0.2102528462@52:921,785 better=111 worse=5 maxLoss=0.0726232664@52:920,786 byteOver1=29->0
+newCohort n=116
+fixed rms=1.586080007 peak=8.683696839@50:937,780 byteOver1=29 vsClip8=1.536788893 better=11 worse=105 maxLoss=8.544281508
+one rms=0.1536785627 peak=0.5793742643@52:915,791 byteOver1=0 vsClip8=0.01800427953 better=0 worse=0 maxLoss=0
+budget rms=0.06647084313 peak=0.2102528462@52:921,785 byteOver1=0 vsAnchor192=0.05307831199 better=96 worse=20 maxLoss=0.05154755028
+rescue rms=0.06647084313 peak=0.2102528462@52:921,785 byteOver1=0 vsAnchor192=0.05307831199 better=96 worse=20 maxLoss=0.05154755028
+lit rms=0.06647084313 peak=0.2102528462@52:921,785 byteOver1=0 vsAnchor192=0.05307831199 better=96 worse=20 maxLoss=0.05154755028
+clip8 rms=0.1414355456 peak=0.566361589@52:915,791 byteOver1=0 better=94 worse=22 maxLoss=0.001933389993
+anchor192 rms=0.01757368669 peak=0.05423153953@52:921,785 byteOver1=0 better=116 worse=0 maxLoss=0
+expandedCohort n=19492
+fixed rms=1.416047459 peak=24.59472484@51:652,1048 byteOver1=4626 vsClip8=1.351771909 better=3152 worse=16259 maxLoss=24.31305846
+one rms=0.5555440043 peak=6.258492704@51:651,1053 byteOver1=894 vsClip8=0.03108587948 better=0 worse=0 maxLoss=0
+budget rms=0.1285470605 peak=5.422496057@52:678,1011 byteOver1=34 vsAnchor192=0.1217965548 better=15074 worse=4257 maxLoss=0.1122908992
+rescue rms=0.05747698747 peak=1.79799966@52:634,1051 byteOver1=4 vsAnchor192=0.04300225669 better=15130 worse=4271 maxLoss=0.5236018889
+lit rms=0.04560987068 peak=0.2102528462@52:921,785 byteOver1=0 vsAnchor192=0.02193800115 better=15163 worse=4255 maxLoss=0.1122908992
+clip8 rms=0.5509589686 peak=6.257477988@51:651,1053 byteOver1=884 better=12550 worse=6845 maxLoss=0.09266531634
+anchor192 rms=0.03048149728 peak=0.1061553472@50:677,1053 byteOver1=0 better=17644 worse=1760 maxLoss=0.06695833026
+pairs attempted=20738 priorUnscored=30 additionalUnscored=54 originalSwitches=15333 expandedSwitches=15394
+samePairs n=20585 packetRms=0.05816419202 peak=1.517310463@52:922,785 refinedRms=0.05725473015 peak=1.036826511@52:649,1049 better=5 worse=0 maxLoss=0@0:0,0
+samePairsChanged n=5 packetRms=0.6575015604 peak=1.517310463@52:922,785 refinedRms=0.01226711289 peak=0.02687933811@52:922,785 better=5 worse=0 maxLoss=0@0:0,0
+addedPairs n=69 packetRms=1.539024507 peak=6.923907291@52:924,788 refinedRms=0.0701765064 peak=0.2107154312@52:921,785 better=65 worse=4 maxLoss=0.07265710826@52:920,786
+expandedPairs n=20654 packetRms=0.1062293598 peak=6.923907291@52:924,788 refinedRms=0.05730274987 peak=1.036826511@52:649,1049 better=70 worse=4 maxLoss=0.07265710826@52:920,786
+remainingSwitches n=15394 packetRms=0.1125296254 peak=6.923907291@52:924,788 refinedRms=0.05273575456 peak=1.036826511@52:649,1049 better=62 worse=4 maxLoss=0.07265710826@52:920,786
+worstSwitch active=0 packet=0 refTopFloor=0,0.192793426 signed=1.037000261,0.5234569333,0.9825753479
+worstSwitch active=1 packet=1 refTopFloor=0,0.9999394503 signed=0.000173749736,0.0001936827479,0.0001628547094
+PASS refined packet controls; compare matched and expanded pairs separately
