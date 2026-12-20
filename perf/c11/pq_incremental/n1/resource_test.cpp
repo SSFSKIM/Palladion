@@ -1,5 +1,6 @@
 // Private, serial CPU test. The real package and the opening snapshot are mandatory.
 #include "w_math.h"
+#include "paint_boundary.h"
 #include "resource.h"
 
 #include <chrono>
@@ -69,6 +70,35 @@ struct ResourceFills : MathPackage {
     ASSERT_NO_FATAL_FAILURE(compare(reference, out, pool, image));
   }
 };
+
+TEST_F(ResourceFills, EmptyPathAtPaintLimit) {
+  boundary::Inputs inputs;
+  const auto at=inputs.frame(kMaxPaints-1,true,71);
+  const auto relabel=inputs.frame(kMaxPaints-1,true,0);
+  const auto over=inputs.frame(kMaxPaints,false,0);
+  const auto ref=inputs.stock(*at,pool);
+  ASSERT_EQ(ref.paints.size(),kMaxPaints);
+  ASSERT_FALSE(ref.commands.empty());
+  ASSERT_EQ(ref.commands.front()>>16,kMaxPaints-1);
+  ASSERT_THROW(inputs.stock(*over,pool),std::length_error);
+  const auto sig=Producer::signature(*at,0);
+  ASSERT_EQ(sig.order.size(),size_t(kMaxPaints)+1);
+  ASSERT_EQ(sig,Producer::signature(*relabel,0));
+  ASSERT_NE(sig,Producer::signature(*over,0));
+  for (auto policy : {Policy::Program,Policy::Buckets,Policy::Rows}) {
+    Producer p(pool,inputs.paths(),policy);
+    const auto& first=p.build(*at,0);
+    ASSERT_TRUE(first.same_content(ref));
+    ASSERT_EQ(counts(first.stats),counts(ref.stats));
+    const auto& hot=p.build(*relabel,0);
+    ASSERT_TRUE(p.work.hit);
+    ASSERT_EQ(hot.paints.size(),kMaxPaints);
+    ASSERT_EQ(hot.paints.back().entity,0u);
+    // Three unique keys suffice to reach the paint limit. A check only
+    // in the missing-geometry batch would miss overflow by repetition.
+    ASSERT_THROW(p.build(*over,0),std::length_error);
+  }
+}
 
 TEST_F(ResourceFills, OccurrencesNotKeys) {
   ASSERT_NO_FATAL_FAILURE(load());
