@@ -26,6 +26,26 @@ function(group_pixel)
   string(REPLACE "fb.paints[w0 >> 16]" "lookup(fb,w0 >> 16,op,simple,r)" pixel "${pixel}")
   file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/pq-group-state.inc" CONTENT "@state@" @ONLY)
   file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/pq-group-pixel.inc" CONTENT "@pixel@" @ONLY)
+
+  # The transposed arm runs coverage once, then applies that SAME
+  # coverage to each nominated pose, in original command order.
+  string(FIND "${body}" "const uint32_t* M = nullptr;" cov)
+  string(FIND "${body}" "if (simple) {" apply)
+  string(FIND "${body}" "          }\n          float acc[4]" close)
+  string(FIND "${body}" "float acc[4] =" reduce)
+  math(EXPR count "${apply}-${cov}")
+  string(SUBSTRING "${body}" ${cov} ${count} coverage)
+  string(REPLACE "M = &fb.data[dbase + off + (col * 4 + uint32_t(ly)) * kWords];"
+    "std::memcpy(pair,&fb.data[dbase + off + (col * 4 + uint32_t(ly)) * kWords],sizeof(pair)); M=pair;"
+    coverage "${coverage}")
+  math(EXPR count "${close}-${apply}")
+  string(SUBSTRING "${body}" ${apply} ${count} blend)
+  math(EXPR count "${d}-${reduce}")
+  string(SUBSTRING "${body}" ${reduce} ${count} finish)
+  foreach(name IN ITEMS coverage blend finish)
+    set(slice "${${name}}")
+    file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/pq-group-${name}.inc" CONTENT "@slice@" @ONLY)
+  endforeach()
 endfunction()
 group_pixel()
 # Let pq-gather export its generated opening.h before the N1 source
