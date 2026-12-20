@@ -303,3 +303,11 @@ drain, output ownership, audio and caption obligations. C11's
 lossless protocol counts raw pipe bytes per encoded position;
 a linked writer with zero pipe traffic and different submission
 and output counts cannot be reported under that protocol unchanged.
+
+At combined 4d7fcbcce, all seven motion and painter tests and the
+1,020-picture journal path passed after integrating the bank. The
+shared-host load guard stopped the command at 5.42 before the
+last 12-picture decode. Rebuilt the same pair under the guard
+and checked just that padded/retained/reset control against an
+independent dense [1872,1884) encode: matching profile, packets,
+clock and raw RGBA (both decoded hashes 117ea2b49b5d…e01ad5).
