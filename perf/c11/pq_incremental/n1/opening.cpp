@@ -150,6 +150,7 @@ std::shared_ptr<const Surface> Probe::pin() const {
 bool Probe::build(const scene::FrameDescription& f,size_t k) {
   ordinary.reset();
   work={};
+  edits.clear();
   std::fill(different.begin(),different.end(),0);
   std::vector<U>().swap(selected);
   patch.reset();
@@ -181,6 +182,7 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
     patch->address.resize(headers);
   }
   work.pages=a.raw.size();
+  if (!k) edits.assign(work.pages,0);
   // Lane masks are valid only for this opening's opacity classes and
   // a wholly white stack at both ends. Otherwise use the full span.
   const bool guarded=std::equal(a.paints.begin(),a.paints.end(),v.paints.begin(),v.paints.end(),
@@ -236,7 +238,7 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
         if (!entry) entry=U(patch->blocks.size())<<8;
         entry|=b;
         patch->blocks.push_back({first,changed});
-      }
+      } else edits.at(a.page(t,b))=changed;
       ++work.changed;
       different[t]|=uint8_t(b);
     }

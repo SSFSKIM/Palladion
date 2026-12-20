@@ -317,27 +317,71 @@ struct Pair {
     return records;
   }
 
+  // Only a fully paired exposure can populate or reuse this directory.
+  // Each patch addresses the same opening, but uses its own compact order.
+  void add_later(U k, std::vector<U>& later) const {
+    const auto& opening=*grid[0].surface;
+    const auto& patch=*grid[k].surface;
+    size_t j=0;
+    for (U t=0; t<patch.address.size(); ++t) {
+      const U at=opening.address.at(t);
+      for (U m=patch.address[t]&255; m; m&=m-1) {
+        const U bit=m&-m;
+        ASSERT_NE(at&bit,0u);
+        const U page=(at>>8)+std::popcount(at&(bit-1));
+        later.at(page)|=patch.blocks.at(j++).lanes;
+      }
+    }
+    ASSERT_EQ(j,patch.blocks.size());
+  }
+
+  void emit_lanes(const FrameContext& plan, std::span<const U> edits, std::vector<U>& lanes) {
+    const auto& addr=grid[0].surface->address;
+    mask.assign(addr.size(),0);
+    size_t n=0;
+    for (U m:edits) n+=std::popcount(m);
+    pages.reserve(n);
+    size_t page=0;
+    for (U t=0;t<addr.size();++t) {
+      ASSERT_EQ(addr[t]>>8,page);
+      for (U bits=addr[t]&255;bits;bits&=bits-1) {
+        ASSERT_LT(page,edits.size());
+        U m=edits[page++];
+        if (!m) continue;
+        mask[t]|=std::uint8_t(bits&-bits);
+        lanes.push_back(m);
+        const U x0=t%grid[0].cols*64+8*std::countr_zero(bits);
+        const U y0=t/grid[0].cols*4;
+        for (;m;m&=m-1) {
+          const U i=std::countr_zero(m);
+          U id;
+          const auto records=gather(plan,x0+i%8,y0+i/8,id);
+          pages.push_back(finish(records,id,bg).rgba);
+        }
+      }
+    }
+    ASSERT_EQ(page,edits.size());
+    ASSERT_EQ(pages.size(),n);
+  }
+
   void compare(const FrameContext& plan, U blank = 0xff896303u) {
     emit<true>(plan, blank);
   }
 
   template<bool Check>
-  void emit(const FrameContext& plan, U blank, bool patch = false) {
+  void emit(const FrameContext& plan, U blank) {
     const U width = plan.width(), height = plan.height();
     const U cols = (width+63)/64, rows = (height+3)/4;
     const Output empty = finish({}, 0, bg);
     ASSERT_EQ(empty.rgba, blank);
     if constexpr (Check) full_rgba.resize(width*height);
-    if (patch) {
-      ASSERT_FALSE(Check);
-      ASSERT_EQ(mask.size(), rows*cols);
-    } else mask.assign(rows*cols, 0);
+    mask.assign(rows*cols,0);
     // No classification from the reference, no "unchanged means blank".
     // A dense-only hit has no support information. Demand it everywhere
     // the fold reads that step, not on held sites after opening.
     size_t pixels = 0;
     for (U t = 0; t < mask.size(); ++t) {
-      if (!patch) for (U k = 0; k < 8; ++k) {
+      for (U k = 0; k < 8; ++k) {
         if (!grid[k].directory().empty()) {
           mask[t] |= std::uint8_t(grid[k].directory()[t] & 255);
           continue;
@@ -837,10 +881,11 @@ TEST_F(MathPackage, StreamOnly) {
   Counts total;
   size_t handoff = 0;
   U partial = 0;
-  // One serial writer and its one private probe, no interleaved builds.
-  // Nonempty iff the last submitted exposure used the same program for
-  // every pose. No saved RGBA or ownership info at the sender.
-  std::vector<std::uint8_t> prior;
+  // One serial writer, pinned package, no view and a constant backdrop.
+  // Retain the previous later-change union in opening order, not RGBA.
+  std::vector<U> prior;
+  std::optional<ir::Hash> submitted;
+  size_t history_peak=0;
   for (U position = 0; position < length; ++position) {
     const U frame = edited ? edit_reel[position] : position;
     SCOPED_TRACE(position);
@@ -850,24 +895,29 @@ TEST_F(MathPackage, StreamOnly) {
     ASSERT_TRUE(plan.local());
     Pair image;
     image.bg = {};
-    std::vector<std::uint8_t> later;
-    for (U k = 0; k < steps; ++k) {
-      ASSERT_NO_FATAL_FAILURE(image.compact(plan, producer, cpu, k));
+    std::vector<U> later, edits, lanes;
+    const auto digest=scene::sections_digest(*description);
+    const bool repeat=!prior.empty() && submitted && *submitted==digest;
+    if (repeat) {
+      // Colour-only delivery. Do not replace the retained opening, its
+      // later union or the receiver's support. Still submit a fresh PTS.
+      image.mask.assign((width/64)*(height/4),0);
+    } else for (U k=0;k<steps;++k) {
+      ASSERT_NO_FATAL_FAILURE(image.compact(plan,producer,cpu,k));
       if (!image.grid[k].surface) {
-        later.clear(); // mixed or bypass: full now and at the next opening
+        later.clear(); // mixed or bypass forces a full push
       } else if (!k) {
-        later.resize(producer.changed().size());
-        if (!prior.empty() && !producer.last().seed)
-          image.mask.assign(producer.changed().begin(), producer.changed().end());
+        later.resize(image.grid[0].surface->raw.size());
+        if (!prior.empty() && !producer.last().seed) {
+          const auto changed=producer.opening_changes();
+          ASSERT_EQ(changed.size(),prior.size());
+          edits.assign(changed.begin(),changed.end());
+        }
       } else if (!later.empty()) {
-        const auto& address = image.grid[k].directory();
-        for (size_t t = 0; t < later.size(); ++t) later[t] |= std::uint8_t(address[t]);
+        ASSERT_NO_FATAL_FAILURE(image.add_later(k,later));
       }
     }
-    // Outside this union both shutters contain eight identical records.
-    // The backdrop and transfer are fixed. This proves only final colour:
-    // opening labels still come from the current palette, not this mask.
-    const bool patch = !image.mask.empty() && !later.empty();
+    const bool patch=repeat || (!edits.empty() && !later.empty());
     // Check the routes, never use the frame number to select them.
     if (edited) {
       const bool consecutive_full_program = position && frame%60 && edit_reel[position-1]%60;
@@ -875,11 +925,16 @@ TEST_F(MathPackage, StreamOnly) {
     }
     if (patch) {
       ++partial;
-      ASSERT_EQ(prior.size(), later.size());
-      for (size_t t = 0; t < later.size(); ++t)
-        image.mask[t] |= prior[t] | later[t];
+      if (!repeat) {
+        // Previous-only differences restore pixels even when the current
+        // exposure has no later change. Never accumulate older history.
+        ASSERT_EQ(prior.size(),later.size());
+        for (size_t j=0;j<edits.size();++j) edits[j]|=prior[j]|later[j];
+        ASSERT_NO_FATAL_FAILURE(image.emit_lanes(plan,edits,lanes));
+      }
+    } else {
+      ASSERT_NO_FATAL_FAILURE(image.emit<false>(plan,0xff000000u));
     }
-    ASSERT_NO_FATAL_FAILURE(image.emit<false>(plan, 0xff000000u, patch));
     if (edited && position && frame==edit_reel[position-1]) {
       EXPECT_TRUE(image.pages.empty()) << "a duplicate must send no replacement pixels";
       EXPECT_EQ(image.counts.loads,0u) << "duplicate refolded";
@@ -898,12 +953,18 @@ TEST_F(MathPackage, StreamOnly) {
               << " inherited=" << c.inherited << " compared_B=" << c.compared
               << " patch_B=" << c.patches << " reserved_B=" << c.patch_capacity << '\n';
     ASSERT_FALSE(independent);
-    handoff += image.mask.size() + image.pages.size()*sizeof(U);
+    handoff += image.mask.size() + (lanes.size()+image.pages.size())*sizeof(U);
     std::cout << "delivery frame=" << frame << " patch=" << patch
-              << " folds=" << image.pages.size() << '\n';
-    (patch ? n1_patch : n1_push)(writer.get(), position, image.mask.data(), image.mask.size(),
-                                 image.pages.data(), image.pages.size() * sizeof(U));
-    prior = std::move(later);
+              << " folds=" << image.pages.size() << " groups=" << lanes.size() << '\n';
+    if (patch)
+      n1_lanes(writer.get(), position, image.mask.data(), image.mask.size(),
+               lanes.data(), lanes.size(), image.pages.data(), image.pages.size()*sizeof(U));
+    else
+      n1_push(writer.get(), position, image.mask.data(), image.mask.size(),
+              image.pages.data(), image.pages.size()*sizeof(U));
+    if (!repeat) prior=std::move(later);
+    submitted=digest;
+    history_peak=std::max(history_peak,prior.capacity()*sizeof(U));
     total.sites += image.counts.sites;
     total.fetches += image.counts.fetches;
     total.prepared += image.counts.prepared;
@@ -921,6 +982,7 @@ TEST_F(MathPackage, StreamOnly) {
     EXPECT_LT(total.loads, 3026977u) << "still folding full pages";
   }
   EXPECT_LE(total.anchor, pq::opening::Probe::default_limit);
+  std::cout << "prior_lane_capacity_B=" << history_peak << '\n';
   std::cout << "delivery_count=" << length << " partial=" << partial << " handoff=" << handoff << '\n';
   std::cout << "anchor_B=" << total.anchor << " program_B=" << total.retained
             << " compared_B=" << total.compared << " patches_B=" << total.patches

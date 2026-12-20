@@ -63,6 +63,8 @@ class Probe {
   uint32_t pick(unsigned x,unsigned y) const; // opening only
   // k>0 vs current opening; hot k=0 vs previous retained opening.
   std::span<const uint8_t> changed() const { return different; }
+  // Hot opening only, indexed like raw. Empty means no usable predecessor.
+  std::span<const uint32_t> opening_changes() const { return edits; }
   // Successful non-seeds only. Original header * 8 + horizontal group;
   // consume before the next call (the same page list drives resolve).
   std::span<const uint32_t> candidate_pages() const { return selected; }
@@ -76,7 +78,7 @@ class Probe {
   std::optional<retained::View> ordinary;
   bool paired=false;
   Work work;
-  std::vector<uint32_t> selected;
+  std::vector<uint32_t> selected, edits;
   std::vector<uint8_t> different;
   std::shared_ptr<Surface> patch;
 };
