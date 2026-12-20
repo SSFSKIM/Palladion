@@ -1,0 +1,33 @@
+# 75ea66143 Linux CPU; full scatter rows only, all 600 included in totals
+# ea639d82f repeated with finite Segment check; matching decoded SHA256,
+# all work counts unchanged. Negative controls:
+trailing short Matroska or trailer
+truncated short Matroska or trailer
+delivery frame=0 patch=0 folds=199072
+delivery frame=1 patch=0 folds=198976
+delivery frame=60 patch=0 folds=198976
+delivery frame=61 patch=0 folds=198976
+delivery frame=120 patch=0 folds=199040
+delivery frame=121 patch=0 folds=198976
+delivery frame=180 patch=0 folds=199040
+delivery frame=181 patch=0 folds=198976
+delivery frame=240 patch=0 folds=198976
+delivery frame=241 patch=0 folds=198976
+delivery frame=300 patch=0 folds=199008
+delivery frame=301 patch=0 folds=198976
+delivery frame=360 patch=0 folds=199008
+delivery frame=361 patch=0 folds=198976
+delivery frame=420 patch=0 folds=198976
+delivery frame=421 patch=0 folds=198976
+delivery frame=480 patch=0 folds=198976
+delivery frame=481 patch=0 folds=198976
+delivery frame=540 patch=0 folds=198976
+delivery frame=541 patch=0 folds=198976
+pages=914135 restored=9 wire=121869280 reads=0 map_copy=162000 swizzle=117009280 restore=1152 init=8294400 cow=0 cow_bytes=0 canvas_writes=125304832 pipe=0 codec_in=4976640000
+wire_scratch=8116 max_frame_buf=8356352 max_packet_buf=71078 avio_written=39245459 process_peak_KiB=310664
+delivery_count=600 partial=580 handoff=121869280
+anchor_B=4234700 program_B=6032092 compared_B=3514277888 patches_B=621446856 peak_patch_capacity_B=1949696
+stream sites=231866944 loads=75478572 inherited=150760596 builds=11 fetches=25207 closed=39244948
+[       OK ] MathPackage.StreamOnly
+decoded_rgba=4976640000 sha256=effb781a37399c2873427dead5c3fd82292da203aecd9be3486d0f0ece6ea7a7
+PASS 600 packets and decoded pictures; 24 distinct pictures matched independent dense references

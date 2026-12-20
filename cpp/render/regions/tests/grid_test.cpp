@@ -691,6 +691,39 @@ TEST_F(MathPackage, EditReelReference) {
 // Isolate the candidate process from the verifier. The verifier runs
 // afterwards, consuming only the closed file and a separately pinned
 // fresh decode commitment, never a producer-controlled expected value.
+TEST_F(MathPackage, UnprunedWindow) {
+  if (!std::getenv("PLD_WINDOW")) GTEST_SKIP() << "requires private output directory";
+  const auto root = std::filesystem::temp_directory_path();
+  ASSERT_TRUE(root.filename().string().starts_with("c12-advisor-stream."));
+  std::unique_ptr<N1Writer, decltype(&n1_abandon)> writer(
+      n1_open_window((root/"unpruned.mkv").c_str()), n1_abandon);
+  // Differential arm, not the dense oracle. Share geometry and pixel
+  // arithmetic, but demand every supported column in every pose. No
+  // opening reuse, locality, blockers, changed lanes or partial scatter.
+  ThreadPool cpu(1);
+  pq::retained::Producer producer(cpu, paths(opened));
+  const auto s = settings(width, height);
+  std::uint64_t sites = 0;
+  for (U frame = 0; frame < 600; ++frame) {
+    SCOPED_TRACE(frame);
+    ASSERT_NO_FATAL_FAILURE(describe(frame));
+    const FrameContext plan(description, s);
+    ASSERT_FALSE(plan.local());
+    Pair image;
+    image.bg = {};
+    for (U k = 0; k < steps; ++k) {
+      ASSERT_NO_FATAL_FAILURE(image.compact(plan, producer, cpu, k));
+    }
+    ASSERT_NO_FATAL_FAILURE(image.emit<false>(plan, 0xff000000u));
+    ASSERT_EQ(image.counts.loads, image.counts.sites);
+    sites += image.counts.sites;
+    n1_push(writer.get(), frame, image.mask.data(), image.mask.size(),
+            image.pages.data(), image.pages.size()*sizeof(U));
+  }
+  n1_close(writer.release());
+  std::cout << "unpruned sites=" << sites << '\n';
+}
+
 TEST_F(MathPackage, StreamOnly) {
   if (!std::getenv("PLD_STREAM_ONLY")) GTEST_SKIP() << "requires private output directory";
   static_assert(std::endian::native == std::endian::little);
