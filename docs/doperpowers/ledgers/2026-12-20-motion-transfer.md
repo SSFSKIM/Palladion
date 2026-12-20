@@ -144,3 +144,34 @@ unknown camera paths. This is not full-frame or device evidence.
   [remaining peak jump](2026-12-20-axis-events.counts#L201) joins
   two previously corrected pixels with their lighting accounted for.
   Enlarging the search area would not correct that error.
+
+## Changing silhouette: whole-rim test, not selected examples
+
+**Keep fresh contour discovery per pose; do not assume the ball
+always covers the floor directly.** At `13ff03c36` on the original
+320×180 frames 30–32, 576 of the 596 [rim pixel-frames](2026-12-20-rim-census.counts#L77)
+were cut at one or more of the eight poses. Reconstructing coverage
+and first moments afresh avoids assuming the same face remains front.
+The independent mesh reference uses 192 midpoints; it never selects
+the candidate pixels.
+
+- The visibility check admitted 321 cuts, declining 255. Only 13 of
+  20 extra reference sites had an isolated backdrop; score those
+  without correction. **334** scored rim sites, not 596: RGB RMS
+  5.219 → .287, peak 54.10 → 2.73, pixels wrong by more than one
+  rounded level 124 → 6. Of the 321 corrections 292 improved and 29
+  worsened (maximum loss .505). On 24 corrected sites at a contour
+  change, ten misses above one rounded level fell to zero.
+- **405 of 731** adjacent pairs were [scored](2026-12-20-rim-census.counts#L87)
+  with clear support on both sides. Peak error in the change of colour
+  47.137 → 2.728, RMS 4.545 → .303. On the same pairs the remaining
+  spatial RMS at common times was .0030 versus .3033 from the two
+  clocks. These are correlated residuals, not additive RMS values.
+  The worst remaining jump ends at f32 (202,136): no sampled cut,
+  but .001836 sphere coverage in the dense reference.
+- Declined cuts account for 57% of the original squared **coverage**
+  error, not necessarily 57% of visible error. The f31 (190,122)
+  foreground wave still triggers refusal. Handling a translucent
+  layer needs both the foreground contribution and the ordered
+  background on rays not covered by the ball. More temporal samples
+  do not establish that order.
