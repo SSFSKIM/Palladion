@@ -197,6 +197,8 @@ TEST_F(MathPackage, GroupExposure) {
     ASSERT_EQ(check.changes,changes);
     const auto r=replay(g,pool,history,check);
     check.verify(g,r);
+    ASSERT_GT(r.nominations,0u);
+    EXPECT_EQ(r.resolver_bytes,0u)<<"still materialized the later Overlay planes";
     EXPECT_LT(r.scratch_bytes,check.pose);
     std::cout<<"group frame="<<frame<<" probe_patch_B="<<check.payload
              <<" probe_capacity_B="<<check.capacity<<" probe_dirs_B="<<check.directories
