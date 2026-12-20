@@ -1323,10 +1323,11 @@ TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
     const std::vector<check::SweepPoint> simple_points = synthetic_sitting_points(run, Row::Simple);
     const check::CostCalibration simple = check::calibrate_cost(simple_points, simple_specs[0].spec);
     ASSERT_EQ(simple.provenance, graph::Cost::Provenance::Calibrated) << simple.refusal;
+    // (the sweep's guard cleared, its chain verdict not written)
     const std::string simple_owed = write_sitting("boundary-owed-simple", simple_specs, simple_points, &simple.envelope,
-                                                  "", std::nullopt);
+                                                  "", std::nullopt, std::nullopt, true);
     const std::string owed = write_sitting("boundary-fallback-owed-complex", specs, points, &fallback.envelope, "",
-                                           std::nullopt, std::nullopt, false, kFallbackFit);
+                                           std::nullopt, std::nullopt, true, kFallbackFit);
     const ToolRun o = run_refit({simple_owed, owed});
     EXPECT_NE(o.out.find("chain verdict owed"), std::string::npos) << o.out;
     EXPECT_EQ(initializers(o.out), 1u) << o.out;

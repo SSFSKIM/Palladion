@@ -442,7 +442,7 @@ sweep_run 0 QPS_BEFORE="83 1 $tmp/build/release/bin/palladiond\n84 1 $tmp/other/
   grep -qx "gpu-quiet before: device utilization sample 1: 71" "$tmp/log" &&
   grep -qx "gpu-quiet before: device utilization sample 5: 0" "$tmp/log" &&
   grep -qx "gpu-quiet before: device utilization 0 % (the median of 71 0 0 0 0)" "$tmp/log" &&
-  grep -qx "gpu-quiet after: device utilization 90 %" "$tmp/log" &&
+  grep -qx "gpu-quiet after: device utilization 90 % (median of five)" "$tmp/log" &&
   grep -qx "gpu-quiet before: mediaanalysisd cpu 0.0 %" "$tmp/log" &&
   grep -qx "gpu-quiet after: mediaanalysisd cpu 0.0 %" "$tmp/log" &&
   grep -qx "gpu-quiet after: gpu client added pid 2, Safari" "$tmp/log" &&
