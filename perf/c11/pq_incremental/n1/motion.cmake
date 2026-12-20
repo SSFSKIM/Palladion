@@ -50,6 +50,14 @@ function(pq_motion_target)
   set_target_properties(pq-motion-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   include("${CMAKE_SOURCE_DIR}/perf/pq_shot/motion_fold.cmake")
   if(TARGET pq-illustration-test)
+    # In gated mode validate & populate the palette as usual but
+    # allocate Item records only for draws entering the live window.
+    string(REPLACE "struct MotionEngine {" "struct MotionEngine {
+      bool palette_only=false;" live "${sweep}")
+    string(REPLACE "if (n_items >= items.size()) items.emplace_back();"
+      "if (palette_only) { ++n_items; continue; }
+       if (n_items >= items.size()) items.emplace_back();" live "${live}")
+    file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/motion-live.inc" CONTENT "@live@\n};\n" @ONLY)
     # Rolling band: bucket just-entered items with exactly stock's
     # segment -> row membership, including horizontal boundary pieces.
     string(FIND "${source}" "      it.bucket_off.clear();" start)

@@ -16,13 +16,14 @@
 #include <string>
 
 namespace palladion::render::tier0::band_sweep {
-#include "motion-sweep.inc"
+#include "motion-live.inc"
 }
 
 namespace palladion::pq::motion {
 struct GatePass {
   Gate* gate;
   size_t k;
+  const render::tier0::Draw& draw(size_t i) const { return gate->frame[k].draws[i]; }
   int scheduled(size_t i) const {
     if (!gate) return -2;
     const int row=gate->first_row(k,i);
@@ -69,12 +70,44 @@ struct Pose {
   // Last command covering this cell, plus one. A zero head is empty.
   std::unique_ptr<U[]> head;
   size_t live=0;
+  U vacant=stop;
+  size_t slot_io=0;
 
   explicit Pose(ThreadPool& pool):e(pool) {}
-  void schedule(U i,U y,BandCost& w) {
+  // A pending event addresses either an unexpanded paint rank or
+  // an already bucketed slot waiting for its exact first row. An
+  // active rank no longer needs a link, so next then holds its slot.
+  void schedule(U i,U y,BandCost& w,U slot=stop) {
     next[i]=begin[y];
-    begin[y]=i;
+    begin[y]=slot==stop ? i : kMaxPaints+slot;
     w.event_words+=3;
+  }
+
+  U acquire(U rank,GatePass gate) {
+    if (!e.palette_only) return rank;
+    U slot=vacant;
+    if (slot==stop) {
+      slot=U(e.items.size());
+      e.items.emplace_back();
+    } else {
+      vacant=e.items[slot].paint;
+      slot_io+=sizeof(U);
+    }
+    auto& item=e.items[slot];
+    item.paint=rank;
+    item.draw=&gate.draw(ordinal[rank]);
+    item.rule=item.draw->rule==FillRule::EvenOdd ? 1 : 0;
+    slot_io+=sizeof(U); // additional rank -> original lookup
+    return slot;
+  }
+  void retire(U slot) {
+    auto& item=e.items[slot];
+    item=Item{};
+    if (e.palette_only) {
+      item.paint=vacant;
+      vacant=slot;
+      slot_io+=sizeof(U);
+    }
   }
 
   void prepare(const DisplayList& source,BandCost& w,GatePass gate) {
@@ -88,6 +121,7 @@ struct Pose {
     e.W=e.WA=width;
     e.H=e.HA=height;
     e.set_pattern(pattern);
+    e.palette_only=gate.gate!=nullptr;
     e.prepare(source,b);
     e.row_items.resize(rows);
     ordinal.reserve(e.n_items);
@@ -108,7 +142,7 @@ struct Pose {
       const int first=gate.scheduled(ordinal[i]);
       if (first==-1) { ++w.culled; continue; }
       if (first>=0) { schedule(i,U(first),w); continue; }
-      const auto& d=*e.items[i].draw;
+      const auto& d=source.draws[ordinal[i]];
       curve::Bounds bounds;
       for (auto p:d.path->points()) {
         const auto q=d.transform.apply(p);
@@ -129,11 +163,15 @@ struct Pose {
   void enter(U y,BandCost& w,GatePass gate) {
     constexpr curve::Bounds view{-1,-1,float(width+1),float(height+1)};
     ++w.event_words;
-    for (U i=begin[y],following;i!=stop;i=following) {
+    for (U event=begin[y],following;event!=stop;event=following) {
+      const bool pending=event>=kMaxPaints;
+      const U slot=pending ? event-kMaxPaints : acquire(event,gate);
+      auto& item=e.items[slot];
+      const U i=pending ? item.paint : event;
+      if (pending) slot_io+=sizeof(U);
       following=next[i];
       ++w.event_words;
-      auto& item=e.items[i];
-      if (item.row1<0) {
+      if (!pending) {
         const bool deferred=gate.deferred(ordinal[i]);
         auto flatten=[&](const curve::Path& path,const curve::Affine& transform) {
           curve::flatten(path,transform,e.cfg.tolerance,item.segs,{&item.bb,&view,&item.contours});
@@ -145,25 +183,33 @@ struct Pose {
         bucket(item);
         w.segments+=item.segs.size();
         w.geometry_total+=bytes(item);
-        if (item.row1<0) { item=Item{}; continue; }
+        if (item.row1<0) { retire(slot); continue; }
         live+=bytes(item);
         if (deferred && item.row0>int(y)) {
           // A conservative admission is not actual participation.
           // Retain and charge this geometry while waiting for row0.
-          schedule(i,U(item.row0),w);
+          schedule(i,U(item.row0),w,slot);
           gate.reschedule();
           continue;
         }
       }
       if (item.row0!=int(y)) throw std::logic_error("activation disagrees with stock row");
+      if (e.palette_only) {
+        next[i]=slot;
+        slot_io+=sizeof(U);
+      }
       active[i/64]|=uint64_t{1}<<(i%64);
       w.bitmap_words+=2;
     }
     queue.clear();
     for (size_t i=0;i<active.size();++i) {
       ++w.bitmap_words;
-      for (auto bits=active[i];bits;bits&=bits-1) queue.push_back(int(i*64)+std::countr_zero(bits));
+      for (auto bits=active[i];bits;bits&=bits-1) {
+        const U rank=U(i*64)+std::countr_zero(bits);
+        queue.push_back(int(e.palette_only ? next[rank] : rank));
+      }
     }
+    if (e.palette_only) slot_io+=sizeof(U)*queue.size();
     w.sweeps+=queue.size();
   }
 
@@ -213,10 +259,12 @@ struct Pose {
   }
 
   void leave(U y,BandCost& w) {
-    for (int i:queue) if (e.items[i].row1==int(y)) {
-      auto& item=e.items[i];
+    for (int slot:queue) if (e.items[slot].row1==int(y)) {
+      auto& item=e.items[slot];
+      const U i=item.paint;
+      if (e.palette_only) slot_io+=sizeof(U);
       live-=bytes(item);
-      item=Item{};
+      retire(U(slot));
       active[i/64]&=~(uint64_t{1}<<(i%64));
       w.bitmap_words+=2;
     }
@@ -551,7 +599,7 @@ BandCost run(const Frame& frame,ThreadPool& pool,const std::function<void(const 
   if (proof==BandProof::Wide) w.peak_bytes+=2*sizeof(Reverse);
   for (U k=0;k<steps;++k) {
     const auto& items=window.poses[k]->e.items;
-    GatePass{gate,k}.count(items.size(),cap(items),0);
+    GatePass{gate,k}.count(items.size(),cap(items),window.poses[k]->slot_io);
   }
   w.accepted=true;
   return w;
