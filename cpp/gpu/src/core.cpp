@@ -3096,11 +3096,17 @@ void DeviceImpl::told(FrameImpl& f) { book_.told(f); }
 void DeviceImpl::woke(const Waiter& w) {
     FrameImpl* f = w.frame ? ticketedFrame(w.frame) : nullptr;
     if (!f || !f->wait().waits() || f->wait().growthRegistered) return;
+    // It ends the frame's wait only when its ticket is the record's: every input of the wake predicate equal (wakesOf:
+    // the token, the budget, the bytes, the frame generation, whether it adds no charge; the frame is `f` itself), so
+    // the record's own ticket would be runnable now as well. A stale ticket of the same frame whose inputs differ (an
+    // earlier refusal's, with other bytes or a fresh make) wakes its own waiter and leaves the newer record waiting.
     const needplan::Token& a = w.token;
-    const needplan::Token& b = f->wait().rec.token;
+    const RoomSample& r = f->wait().rec;
+    const needplan::Token& b = r.token;
     const bool same = a.obstacle == b.obstacle && a.marks == b.marks && a.returnGen == b.returnGen &&
                       a.credits == b.credits && a.cohort == b.cohort && a.frameGen == b.frameGen;
-    if (same && w.frameGen == f->wait().rec.frameGen) waitFlipped(*f, book_.woke(*f));
+    if (same && w.budget == r.budget && w.bytes == r.bytes && w.frameGen == r.frameGen && w.noMake == r.noMake)
+        waitFlipped(*f, book_.woke(*f));
 }
 
 void DeviceImpl::growth(FrameImpl& f, bool on) {
