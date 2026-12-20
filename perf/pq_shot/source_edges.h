@@ -15,9 +15,12 @@ namespace pqfilm::direct {
 using std::size_t;
 struct Point { double x,y; };
 struct Edge { Point a,b; double weight; };
+enum class Fans { All,ChangesOnly };
+enum class Shape { Unknown,Zero,Constant,Boundary };
 struct Cost {
   size_t rows=0,visits=0,legs=0,stored=0,whole=0,pairs=0,events=0;
   size_t atoms=0,rays=0,tests=0,jumps=0,radial=0;
+  size_t changes=0,throughAnchor=0;
 };
 
 class Pixel {
@@ -55,6 +58,7 @@ class Pixel {
   std::vector<Support> supports;
   std::vector<Layer> layers;
   F base=1;
+  F low=1,high=0;
 
   static F tail(F x,F y,F d) {
     const F q=x-d;
@@ -202,6 +206,14 @@ class Pixel {
         ++cost.atoms;
         const F left=limit(mid,id,1),right=id<4 ? 0 : limit(mid,id,-1);
         w=left-right;
+        if (id>=4) {
+          low=std::min({low,left,right});
+          high=std::max({high,left,right});
+          if (w) {
+            ++cost.changes;
+            if (!orientation) ++cost.throughAnchor;
+          }
+        }
         if (w && std::abs(w)<=16*eps*(1+layers.size())*std::max(left,right)) failure="jump";
       }
       if (prev!=w) {
@@ -215,6 +227,7 @@ class Pixel {
  public:
   std::vector<Edge> edges;
   Cost cost;
+  Shape shape=Shape::Unknown;
   const char* failure=nullptr;
 
   void add(std::span<const Seg> row,float alpha,Rule rule,int x=0,int y=0) {
@@ -239,14 +252,25 @@ class Pixel {
       layers.push_back(std::move(layer));
     }
   }
-  bool finish() {
+  bool finish(Fans mode=Fans::All) {
     if (!failure && base) {
-      if (supports.empty()) walls();
+      if (supports.empty() && mode==Fans::All) walls();
       for (size_t i=4;i<supports.size() && !failure;++i)
         for (size_t j=0;j<i && !failure;++j) meet(supports[j],supports[i]);
-      for (size_t i=0;i<supports.size() && !failure;++i) sweep(i);
+      // Interior limits on every open atom suffice: any two faces
+      // can be joined by a path avoiding the finite vertex set.
+      // A radial atom may not emit a fan but still separates faces.
+      if (mode==Fans::All)
+        for (size_t i=0;i<4 && !failure;++i) sweep(i);
+      for (size_t i=4;i<supports.size() && !failure;++i) sweep(i);
+      if (mode==Fans::ChangesOnly && cost.changes)
+        for (size_t i=0;i<4 && !failure;++i) sweep(i);
+      if (!failure && cost.legs && !cost.changes && low!=high) failure="inconsistent";
+      if (!failure && cost.changes && edges.empty()) failure="empty";
     }
     if (failure) edges.clear();
+    else if (cost.changes) shape=Shape::Boundary;
+    else shape=(cost.legs ? high : base)>0 ? Shape::Constant : Shape::Zero;
     return !failure;
   }
 };

@@ -11,7 +11,7 @@ struct Work { size_t draws=0,segments=0,entries=0,boxTests=0; };
 // flattened paints once per pose, in stock order. Keep distant right
 // crossings: occupancy is not a local-contact property.
 inline std::vector<Pixel> sample(const palladion::render::tier0::DisplayList& list,
-                                 std::span<const Address> sites,Work& work) {
+                                 std::span<const Address> sites,Work& work,Fans mode=Fans::All) {
   namespace curve=palladion::curve;
   std::vector<Pixel> result(sites.size());
   std::vector<std::vector<size_t>> rows(list.height);
@@ -55,7 +55,7 @@ inline std::vector<Pixel> sample(const palladion::render::tier0::DisplayList& li
       bin.clear();
     }
   }
-  for (auto& p:result) p.finish();
+  for (auto& p:result) p.finish(mode);
   return result;
 }
 } // namespace pqfilm::direct
