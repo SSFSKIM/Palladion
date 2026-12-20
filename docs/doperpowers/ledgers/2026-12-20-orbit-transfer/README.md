@@ -1,0 +1,164 @@
+# Read the revision rectangle and its opening picks, not the frame
+
+**Take CertifiedOnly first for the labelled frame 51 if its screen
+support passes; keep RegionOnly for occupied screen regions.** This
+is a private opt-in diagnostic, not a change to a producer, a preset
+or an accepted output format. Source and analytical payload sizes
+only: no generator, compilation, CPU run or device result here.
+The [prior bundle](../2026-12-20-orbit-bundle.md) still uses a dense
+readback. This target does not create its archival files.
+
+## Where the bytes actually go
+
+The real comparison is to a dense render of the same complete **edit**,
+not an old frame, a crop from a second patch or another oracle made by
+the new kernels. 1920×1080, default 120-position W-3d parent, position
+51, eight distinct cameras, four samples, labelled sphere lowered
+.125 m at all eight steps. Same pinned composite and output transfer
+function. The [geometry proof](../2026-12-20-orbit-label.md) and its
+prepared checks still apply. Full geometry is used for edge queries
+outside that proof. Only the requested rectangle is an output.
+
+| One successful attempt, no carry | RGBA B | linear B | opening ID B | total B |
+|---|---:|---:|---:|---:|
+| Prior dense diagnostic | 8,294,400 | 33,177,600 | 8,294,400 | 49,766,400 |
+| Dense RGBA + picks, no linear (size control) | 8,294,400 | 0 | 8,294,400 | 16,588,800 |
+| 176×296 audit | 208,384 | 833,536 | 208,384 | 1,250,304 |
+| 176×296 lean | 208,384 | 0 | 208,384 | **416,768** |
+| 13×5 clipped bottom-right audit | 260 | 1,040 | 260 | 1,560 |
+| 51×11 clipped left lean | 2,244 | 0 | 2,244 | 4,488 |
+
+These are **product bytes**, not heap reservations, PCIe measurements
+or speedups. A like-for-like output shrinks by 39.8×. Eight 104-byte
+judgement reports per attempt still exist. The layout check enumerates
+all actual Readback slots, checks the two held root sizes and reports
+own-slot bytes and the unit's readback reservation separately. Log
+actual CPU-consumed bytes across retries as well as the accepted
+logical count. The renderer still generates dense Y10, resolves,
+composite runs and the final device picture; none of those shrink
+with these two output buffers. Wider uses, filters or full-output
+consumers would need their own proof.
+
+## Two graph roots, neither a copy of a full texture
+
+[graph.inc](graph.inc) installs distinct forms and implementation
+identities for the clipped box and audit policy in a fresh Keep-only
+registry. The whole-frame output encoding fixture remains the oracle.
+On both new roots `Executable::outputs` overrides the byte layout
+**before** admission (`e4960e866:cpp/graph/src/instance.cpp:979–1039`).
+The output is contiguous or refused: no split binding, shared cache
+entry, dense frame root advertised as complete, or silently larger
+transfer. These byte products are not L8 regional bands.
+
+* The per-step fold still writes the same GPU RGBA32F picture.
+  `csColor` in [orbit_transfer.slang](orbit_transfer.slang) loads
+  absolute texels and writes tight, top-first RGBA8. In audit mode
+  append four original linear words per pixel **after** the packed
+  plane. The generator checks the quantizer text against the stock
+  shader; driver codegen and equality still require native tests.
+* The composite declares opening reads only at element zero on both
+  ports (`cpp/graph/src/today.cpp:59–72`). Move exactly those two
+  texture reads and the composite ID output write from `compose.0`
+  into a separate `csPick` pass in that work. The old push no longer
+  enables its ID write. The new pass reads the original opening
+  textures, not whatever step's recycled Y10 happens to be live.
+  The graph owns their lifetimes through the consumer. The nonzero
+  overlay entity wins, else use the original view's sample-zero ID,
+  as in `shaders/regions/compose.slang:148–153`. Same 8-step fold,
+  no re-rasterized pick. The extra pass can extend texture lifetimes.
+* Both kernels dispatch 8×8 groups over a cut of **local rows**.
+  Skip group tails before reading. For each valid local (u,v), use
+  (x+u,y+firstRow+v) on the source and (firstRow+v)w+u at destination.
+  1080p source row pitches are 30,720 B logical linear float4 and
+  7,680 B logical R32Uint, not assumptions about physical texture
+  layout. At (1296,632) the corresponding linear-array offset is
+  19,435,776 B or 4,858,944 B for uint. Each compact 32-bit row is
+  704 B, **not** 768. The 256-byte rule is for a whole-level texture
+  copy, absent here. Signed request starts and oversized lengths clip
+  in 64 bits; an empty intersection is refused before submission.
+* The unit marks frame-local roots `kept` (`instance.cpp:2933–2942`);
+  `holdReadback` cannot retain them (`cpp/gpu/src/core.cpp:2938–2945`).
+  Consume each span synchronously on its last writer's segment thread
+  into pre-sized private result storage. No mapped pointer escapes.
+  A duplicate, missing, split or wrong-length component fails. Neither
+  component is exposed to the caller as an accepted answer before the
+  wait, incident checks, judgements and retry loop succeed. Reuse an
+  opening copy only when that exact product is carried; otherwise
+  discard it and require another write. A failed attempt can cost
+  bytes even when none is delivered.
+
+## The larger transfer was an input
+
+The graph fixture at this pin replays the legacy Tier 0 overlay (Y5).
+Leaving its capture dense would move **273,715,200 B** before a
+416,768 B result. Both regional paths avoid that dense input and the
+legacy `FrameRenderer::read` of a throwaway target.
+
+**RegionOnly**: [native.inc](native.inc) uses the actual
+`StepCapture` and `copyBufferToBuffer` offsets. RHI Y5 already has
+all eight planes at step zero. For each row of step k, transfer
+16w bytes from 16((kH+y+j)W+x) to 16(kh+j)w. Opening IDs come from
+a separate buffer: 4w bytes from 4((y+j)W+x) to 128wh+4jw. No
+texture pitch is involved. Map the private buffer only after
+`render` returns from successful `finish` (`cpp/render/frame/src/frame.cpp:735–796`),
+consume before destruction, never keep a legacy target pointer. The
+transfer costs 2,664 buffer copies and **6,876,672 B** of readback
+plus the graph stream upload. Replay initializes the full device
+overlay, zero outside the requested box, so this is not a dense
+picture supplier. The clipped left edge intersects the panel and
+guards against treating every overlay as empty.
+
+**CertifiedOnly**: skip even that donor, without assuming a blank
+opening implies a blank exposure. Build the real full Tier 0 lists
+and Hybrid64 strip buffers from the edited snapshot on one worker.
+At each step require command count zero for every intersected 64×4
+wide tile. Count is word 1 of each four-word directory entry
+(`cpp/render/tier0/src/strips.cpp:651–666`). At frame 51 that means
+columns 20…22 and strip rows 158…231, **1,776** counts across the
+shutter, in addition to list and strip construction. No command
+means zero colour, unit transmittance and zero entity, hence four
+zero Y5 words (`shaders/tier0/tier0_resolve_common.slang:227–234,293–338`).
+The absent-input path initializes the same zero record and view ID
+fallback. Use a separate private description with the same scene3
+and view including all cards, one empty screen step, Fold::Whole and
+a different key. No legacy device is opened in this arm. Any occupied
+tile rejects this shortcut; one CPU negative moves the panel into the
+box only on step seven. This does not certify global success/failure
+semantics of a skipped overlay renderer or any nonlocal consumer.
+
+## Checks available on a separately authorized lane
+
+1. At **4e076ebfc** or here, [control.cpp](control.cpp) +
+   [rect.h](rect.h) need only a serial C++20 compiler. No SDK or file
+   inputs. Check signed clipping, extreme lengths, one-pixel and
+   ragged cases, chunk overhang, real row offsets and counts, channel,
+   ID and linear corruption, carry, duplicate/truncated writes and
+   overwritten producer storage. Intended command in this directory:
+   `c++ -std=c++20 -O1 control.cpp -o "$TMPDIR/orbit-control" && "$TMPDIR/orbit-control"`.
+2. For graph checks place this directory beside the original private
+   `2026-12-20-orbit-label.cpp` and `2026-12-20-orbit-bundle.{py,inc}`
+   files. Include [transfer.cmake](transfer.cmake) once after
+   `pld-view3d-pixels` in a private **e4960e866** comparison. Build
+   only `pld-orbit-transfer` (not in the default suite). [build.py](build.py)
+   pins the exact source blobs, reuses 81efdcad7's generator, and
+   emits an independent test TU in the build directory. CPU filters
+   `OrbitLabel.*:OrbitLabelFiles.*:OrbitTransferLayout.*` check actual
+   preparation, donor round-trip, the late-panel refusal and graph
+   instantiation on both trace classes. No trace pixels count as evidence.
+3. Native validation is queued, not booked. `OrbitTransferNative.CompareWithFull`
+   renders the independent dense fresh edit and compares absolute
+   crops by walking the full oracle in raster order, including all
+   linear bits in audit mode and exact opening IDs in both modes.
+   Require both donor paths on the label, a clipped bottom/right
+   query and a left-clipped panel query; corrupt the final ID and
+   require a mismatch. The oracle intentionally pays full readback.
+   `OrbitTransferNative.RegionOnly` and `OrbitTransferNative.CertifiedOnly`
+   isolate the two lean suppliers without it. Require real pass, not
+   skip, and match their RGBA and opening hashes. No timing under
+   validation.
+
+If the zero-command check holds, the next bottleneck is full-frame
+resolve and composition behind tiny outputs, not the terminal copy.
+For occupied patches first compare a single donor gather dispatch to
+the 2,664 RHI row copies; the row arm trades command count for exact
+byte bounds, not an assumed win.
