@@ -407,9 +407,9 @@ enum class RoomObstacle : uint8_t {
 // last readback hold dropped; not by the recording's own unwind), so its own frame's room coming back calls it too,
 // judged at registration as well. A refusal for the device's own memory outside the frame's arenas (a pass's attachment
 // view at open) is a Device ticket that carries no frame generation: the frame's local room cannot answer it. A device
-// refusal no fresh make caused (a placed texture in an arena the frame holds, a pass's memory) is marked so: its request
-// adds no charge, so a lowered limit, which revokes nothing held, never makes it impossible; every other ticket's
-// request is its whole bytes.
+// refusal no fresh make caused (a placed texture in an arena the frame holds, a pass's memory) is marked so: its
+// request adds no charge, so a lowered limit, which revokes nothing held, never makes it impossible; every other
+// ticket's request is its whole bytes.
 // Budget::whenRoom resolves them under the device's lock, which it takes anyway: another device's ticket, or a frame's
 // whose frame is gone, is refused there (false), keeping nothing. A frame is found by number in a table only a refusal
 // that names the frame adds it to, and that only such a frame's destruction takes it out of (a flag it reads), so no
@@ -482,10 +482,10 @@ private:
 //  - a placement (Recording::refused(), Frame::StreamAnswer::refused) answers Wait, OwnEvent(AHolderEnds),
 //    OwnEvent(LoansEnd) or Never; a Frame ticket (a frame-local shortage) is the only ticket that can outlive its
 //    scope, and whenRoom then answers false.
-// Every Never's text (the entry's text accessor) says why the answer is final: the device's final refusal
-// ("refused by the device, and nothing the device holds can come back") is told apart from a request larger than a
-// budget can ever hold ("is larger than budget '<name>' can ever hold (its limit is <n> bytes)"). Never is answered only
-// from a check against the state at the moment of the answer, never from a sample taken earlier in the call.
+// Every Never's text (the entry's text accessor) says why the answer is final: the device's final refusal ("refused by
+// the device, and nothing the device holds can come back") is told apart from a request larger than a budget can ever
+// hold ("is larger than budget '<name>' can ever hold (its limit is <n> bytes)"). Never is answered only from a check
+// against the state at the moment of the answer, never from a sample taken earlier in the call.
 class Refusal {
 public:
     enum class State : uint8_t {
@@ -789,10 +789,11 @@ struct SurfaceAnswer {
 // back, and the change is marked for others. Undone by a lowered limit, an admission answers against the new limit:
 // never when its request (its bytes as asked) no longer fits, else a ticket on its root's marks from before the cut,
 // which is called at once. A placement's undo always answers that ticket: its request is its frame's room as its make
-// found it, which may have come back since, so its retry decides against the new limit. Nothing is protected, assigned or earmarked, and no waiter holds or frees anything. Chunks go to
-// their free for four reasons only: a batch's shortfall; a lowered limit's excess (Budget::setLimit); the device's
-// refusals (pressure on every pool, spent by the next step, which frees every pool's idle chunks and the idle
-// staging and kept ranges); and the idle point's trim past the floor.
+// found it, which may have come back since, so its retry decides against the new limit. Nothing is protected, assigned
+// or earmarked, and no waiter holds or frees anything. Chunks go to their free for four reasons only: a batch's
+// shortfall; a lowered limit's excess (Budget::setLimit); the device's refusals (pressure on every pool, spent by the
+// next step, which frees every pool's idle chunks and the idle staging and kept ranges); and the idle point's trim past
+// the floor.
 // Refusals (the fourth form; Refusal, RoomTicket). Every refusing entry answers with a Refusal, returned with the
 // refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never. An attempt meets its obstacles
 // in its entry's order and the first one met names its ticket, which is called by that obstacle's events alone:
@@ -804,19 +805,19 @@ struct SurfaceAnswer {
 //    (a commit, a placement's reservation, a growth granted, a free started): it returns none.
 //  - the device (Device: the device refused a make after the call's reservation): on a non-speculative return (memory
 //    that was published, released and acknowledged), a credit under its root (since the call's commit), a lowered limit
-//    that makes it impossible (never one whose call made no chunk: it adds no charge), nothing left on the device that can come back (nothing held, idle, being made or on its
-//    way to its free), or once, for a call that reserved while the device was not under pressure, when the device's
-//    recovery completes (below). Never on the release of memory a refused or undone call made and never published
-//    (speculative): two calls that a device giving nothing more refuses end in never (each on the retry that presents
-//    its lineage, the gate form below) rather than calling each other. A refusal for the device's own memory that its
-//    call made no chunk for (a pass's memory, a placed texture) that observed the device while a make was in flight or
-//    speculative bytes were outstanding is woken by the recovery that refusal opens, which completes once no make is in
-//    flight and no speculative free is pending. A pass refused after its open observed the device at its recording's
-//    commit, so any of these since that commit calls it as it registers: a non-speculative return, a credit under its
-//    root, a completed recovery, or a free settled, speculative or not. A pass's refusal for the device's own memory at
-//    its open (no chunk made for it) is called at registration when the device completed a recovery since its
-//    recording's commit, even if a new maker has since put the device under pressure again: that recovery is an event
-//    it did not see.
+//    that makes it impossible (never one whose call made no chunk: it adds no charge), nothing left on the device that
+//    can come back (nothing held, idle, being made or on its way to its free), or once, for a call that reserved while
+//    the device was not under pressure, when the device's recovery completes (below). Never on the release of memory a
+//    refused or undone call made and never published (speculative): two calls that a device giving nothing more refuses
+//    end in never (each on the retry that presents its lineage, the gate form below) rather than calling each other. A
+//    refusal for the device's own memory that its call made no chunk for (a pass's memory, a placed texture) that
+//    observed the device while a make was in flight or speculative bytes were outstanding is woken by the recovery that
+//    refusal opens, which completes once no make is in flight and no speculative free is pending. A pass refused after
+//    its open observed the device at its recording's commit, so any of these since that commit calls it as it
+//    registers: a non-speculative return, a credit under its root, a completed recovery, or a free settled, speculative
+//    or not. A pass's refusal for the device's own memory at its open (no chunk made for it) is called at registration
+//    when the device completed a recovery since its recording's commit, even if a new maker has since put the device
+//    under pressure again: that recovery is an event it did not see.
 //  - the gate (Gate: the device is under pressure and the gate is not available): when it is, on a non-speculative
 //    return, or a lowered limit that makes the request impossible.
 //  - its frame (Frame: the frame's own reservation cannot hold a placement; a grow answers it): when the frame's room
@@ -1624,8 +1625,9 @@ struct Reclaimed {
     // ticket for a refusal by the device itself is called only by a non-speculative return, a credit, a lowered limit
     // that makes its request impossible, nothing-can-come-back, or once by its cohort's recovery. A free that counts
     // only in `speculativeBytes` therefore does not call it, but for a refusal its call made no chunk for: one that
-    // observed a make in flight or those bytes outstanding, through the recovery it opened, and a pass refused after its
-    // open, which any free settled since its recording's commit calls as it registers ("Room", the device's obstacle).
+    // observed a make in flight or those bytes outstanding, through the recovery it opened, and a pass refused after
+    // its open, which any free settled since its recording's commit calls as it registers ("Room", the device's
+    // obstacle).
     uint64_t freed() const {
         uint64_t n = stagingBytes + keptBytes + retiredBytes;
         for (uint64_t b : frameBytes) n += b;

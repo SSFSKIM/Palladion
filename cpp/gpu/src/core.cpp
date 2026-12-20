@@ -2849,11 +2849,11 @@ CallAnswer Composer::cut(DeviceImpl& d, const DeviceImpl::Call& c) {
     const auto& m = x.made_;
     assert(m.budget && m.frame == x.sample_.frame() && "a cut with no make's request for the retry's frame");
     // A Bound ticket on its root's marks from before the cut, which the cut moved: called as it registers, so the frame
-    // does not wait on it and no stall reads it (a growth's stall answer never replaces it). Never Never here, even when
-    // the new limit cannot hold `m.bytes`: that is the frame's room as the make found it, sampled earlier in the call,
-    // and the frame's own room may have come back since (gpu.h, Refusal: Never only from the state at the moment of the
-    // answer). Its retry decides against the limit then (FrameImpl::allocBlock: Never when its request cannot fit). It
-    // carries its frame's room as any placement's ticket does.
+    // does not wait on it and no stall reads it (a growth's stall answer never replaces it). Never Never here, even
+    // when the new limit cannot hold `m.bytes`: that is the frame's room as the make found it, sampled earlier in the
+    // call, and the frame's own room may have come back since (gpu.h, Refusal: Never only from the state at the moment
+    // of the answer). Its retry decides against the limit then (FrameImpl::allocBlock: Never when its request cannot
+    // fit). It carries its frame's room as any placement's ticket does.
     Refusal r = d.roomWait(needplan::Obstacle::Bound, m.budget, m.bytes, x.cutMarks_);
     d.nameFrame(*m.frame);
     TA::placement(r, x.sample_);
@@ -4330,8 +4330,9 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
     {
         DeviceLock l(dev->m_);
         // Whether this refusal's own answer recorded its frame's wait, in this hold: a waiting answer, or a stall's
-        // AHolderEnds, which records the wait told (placementAnswer). Only this call's composer sets it, never an earlier
-        // refusal of the recording (`refused_` keeps that one), so the rollback below takes back this record alone.
+        // AHolderEnds, which records the wait told (placementAnswer). Only this call's composer sets it, never an
+        // earlier refusal of the recording (`refused_` keeps that one), so the rollback below takes back this record
+        // alone.
         bool recorded = false;
         if (state() != RecordingState::Refused && refusalKind_ == RefusalKind::None) {
             refusalKind_ = kind;
