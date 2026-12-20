@@ -82,7 +82,59 @@ discovery counts, emitted rings, vertices, light calls and grouped
 resolve counts also agree with the two independent time-quality frame
 bills combined. Both programs consume the same decoded source; neither
 comparison independently validates how the SDK produced it. Singleton
-diagnostic views and opening selection are outside this work.
+diagnostic views and opening selection are outside the colour reuse bill.
+
+## Separate opening selection on real eight-step batches
+
+**Changing the display phase cost no extra 3D opening queries.**
+Both MID and LEFT needed the same 1,457 underlying selections. The
+larger work reduction came from compiling candidates for the crop;
+sharing exact rays across starts removed another 339 queries (23.3%).
+These are independent optimizations, available to **both** arms.
+
+Source `a79df43cf` includes [eight-open.cpp](eight-open.cpp) from
+`7a90b1f7b`. See `78ed0847e:eight.counts` lines 115–128. Each arm
+starts cold. MID seals before LEFT opens; neither uses the dense
+clock. MID paid separately for its Screen opening (261 B on wire,
+11,520 B decoded, 4,434 draws examined, five flattened). LEFT uses
+display slot zero. The post-publication clock comparison at lines
+187–189 matched all 23,040 records and 2,880 labels per arm.
+
+At the two frame starts, 1,423 nonzero Screen labels win outright.
+Otherwise use the point at (.375,.125), tagging face+1 or zero sky
+separately from Screen. At source column X only destinations (X,200)
+and (X+6,201) can request the ray. Traverse 22×90 source positions,
+test 3,960 destination bounds and read 2,880 opening labels. The
+625 + 832 requests leave 862 unused positions. Scatter immediately;
+there is no lookup table or hit cache. The selected tags occupy
+23,040 B; another 23,040 B per arm holds audit-only depths.
+
+| Route per arm | Rays | Plan records scanned | Box tests incl. build | Point triangle tests |
+|---|---:|---:|---:|---:|
+| Fresh BVH | 1,457 | — | 556,371 | 223,168 |
+| Same plan, no sharing | 1,457 | 88,877 | 45,668 | 26,658 |
+| Same plan, shared rays | 1,118 | 68,198 | 35,159 | 20,433 |
+
+Both planned bills include one [lane hull build](openplan.h): 501
+box tests plus 290 primitive setups and 1,486 sign dots. It retained
+61 candidates in 31 leaves (5,656 B plan, 5,544 B growth copies).
+Replay checks every retained leaf once per ray, in original order.
+The independent fresh bill matches both `refillOpening` controls.
+The verification process peaked at 20,140,032 B RSS.
+
+All tags and selected depth bits matched the true opening; there
+were no sky selections. In the separate four-lane audit (lines 97–98),
+using first-midpoint Screen alone changed 47 picks, moving only the
+3D pose changed 100 and doing both changed 147. The other 1,357
+underlying picks kept their IDs but changed depth when only the pose
+moved. A first midpoint is not an opening, even when an ID matches.
+
+For another shot, keep fresh per-destination selection as the control.
+The crop plan depends on candidate density; a wide or dispersed hull
+can make its full-list scan more expensive than BVH traversal. Sharing
+also requires an identical scene and exact integer ray translation.
+Without that identity, use independent opening rays. Neither saving
+is required for the separate opening contract.
 
 Japanese Classroom by NovaZeeke, Mitsuba adaptation by Benedikt
 Bitterli (CC BY 3.0). Preserve the modified conversion and licence
