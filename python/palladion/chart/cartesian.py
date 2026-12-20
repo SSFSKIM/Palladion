@@ -18,11 +18,10 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.geometry import Dot, Line
-from palladion.mobject import VMobject, ValueTracker
-from palladion.rate import linear
-from palladion.tex.matrix import KeyedGroup
+from palladion.mobject import VMobject
 from palladion.text import Text
 
+from .phase import PhasedChart
 from .ranks import placement, route
 from .scale import axis
 
@@ -132,7 +131,7 @@ def _align(rows):
     return [row for a, b in zip(rows, rows[1:]) for row in (a or b or template, b or a or template)]
 
 
-class _Cartesian(KeyedGroup):
+class _Cartesian(PhasedChart):
     ONE_OBJECT = True
 
     def __init__(self, first, *revisions, width=8., height=5., key=None):
@@ -149,7 +148,6 @@ class _Cartesian(KeyedGroup):
             raise ValueError("show at most four distinct series per panel; split the data into panels")
         stages = [{k: self._parse(v) for k, v in state.items()} for state in raw]
         samples = [pt for state in stages for row in state.values() for pt in row]
-        self.phase = ValueTracker(0., key=self.child_key("phase"))
         self.x_ticks, self.x_tick_labels, self._verticals = self._axis([x for x, _ in samples], width, height, False)
         self.y_ticks, self.y_tick_labels, _ = self._axis([y for _, y in samples], width, height, True)
 
@@ -194,13 +192,14 @@ class _Cartesian(KeyedGroup):
             label.move_to((badge_x + .16 + label.width / 2, level, 0.))
             badge = Dot((badge_x, level, 0.), radius=.058, color=color, key=self.child_key(f"badge.{k}"))
             dot = self.markers[k] = Dot((x, y, 0.), radius=.077, color=color, key=self.child_key(f"mark.{k}"))
-            leader = Line((x, y, 0.), (right + .4, level, 0.), color="#888888", stroke_width=1.3,
+            leader = Line((x, y, 0.), (badge_x - .08, level, 0.), color=color, stroke_width=1.5,
                           key=self.child_key(f"leader.{k}"))
             marks = [leader, dot, badge, label]
             if len(vertices) > 1:
                 line = VMobject(expression_points=True, color=color, stroke_width=4, key=self.child_key(f"line.{k}"))
                 self.lines[k] = line.set_points_as_corners(vertices)
                 marks.insert(0, line)
+            alpha = 1.
             if not all(k in row for row in stages):
                 alpha = _track([float(k in row) for row in stages], t)
                 # Sampled can land a fraction of an ulp to either side
@@ -209,6 +208,10 @@ class _Cartesian(KeyedGroup):
                 for m in marks:
                     m.node.opacity = alpha
                     m.node.visible = X.where(alpha > 0., 1., 0.)
+            # A passing lead would run straight through the inner name.
+            # Retract it before the vertical exchange; the two matching
+            # dots remain, and the other lead still identifies its pair.
+            leader.node.opacity = alpha * .58 * (1 - lane)
             self.add(*marks)
 
     def _axis(self, values, width, height, vertical):
@@ -236,10 +239,6 @@ class _Cartesian(KeyedGroup):
         v = (y - self.y_ticks[0]) / (self.y_ticks[-1] - self.y_ticks[0])
         return np.array([a + u * (b - a) + v * (c - a)
                          for a, b, c in zip(left.get_start(), right.get_start(), left.get_end())])
-
-    def advance(self, *, run_time=1., rate_func=linear):
-        """Play the next observation. Animating phase in reverse retraces the same path."""
-        return self.phase.animate(run_time=run_time, rate_func=rate_func).increment_value(1.)
 
 
 class ScatterPlot(_Cartesian):

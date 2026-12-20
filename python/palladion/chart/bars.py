@@ -7,11 +7,10 @@ import math
 
 from palladion import expr as X
 from palladion.geometry import Line, Polygon
-from palladion.mobject import STROKE_WIDTH_UNIT, ValueTracker
-from palladion.rate import linear
-from palladion.tex.matrix import KeyedGroup
+from palladion.mobject import STROKE_WIDTH_UNIT
 from palladion.text import Text
 
+from .phase import PhasedChart
 from .ranks import placement, route
 from .scale import axis
 
@@ -22,7 +21,7 @@ def _sample(knots, t):
     return X.sampled(X.SampledTable(0, len(knots) - 1, knots), t)
 
 
-class RankedBars(KeyedGroup):
+class RankedBars(PhasedChart):
     """Horizontal bars. Pass ordered mappings of unique names to signed values.
 
     The first mapping is the initial display; play chart.advance() once
@@ -56,7 +55,6 @@ class RankedBars(KeyedGroup):
         values = [x for stage in stages for x in stage.values()]
         if not all(math.isfinite(x) for x in values):
             raise ValueError("bar values must be finite")
-        self.phase = ValueTracker(0., key=self.child_key("phase"))
         t = self.phase.value
         self.ticks, self.tick_labels = axis(values, width, lambda i: self.child_key(f"tick.{i}"), zero=True)
         unit = width / (self.ticks[-1] - self.ticks[0])
@@ -110,7 +108,3 @@ class RankedBars(KeyedGroup):
                     mark.z_index = lane
                     mark.node.visible = X.where(lane > 0., 1., 0.)
                     self.add(mark)
-
-    def advance(self, *, run_time=1., rate_func=linear):
-        """Play the next revision. Reverse by animating phase back to a previous index."""
-        return self.phase.animate(run_time=run_time, rate_func=rate_func).increment_value(1.)
