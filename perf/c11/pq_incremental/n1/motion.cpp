@@ -66,6 +66,7 @@ struct Part {
 };
 struct Mobile {
   std::array<Part,steps> poses;
+  std::unique_ptr<Part> patch;
   std::vector<U> labels;
   Counts previous{}, flipped{};
   std::array<bool,rows> need{};
@@ -212,13 +213,20 @@ void build_part(MotionEngine& e,const DisplayList& input,std::span<const uint8_t
 struct State {
   std::vector<Key> key;
   std::vector<uint8_t> membership;
-  MotionEngine scenery;
+  std::unique_ptr<MotionEngine> scenery;
+  std::vector<uint16_t> owner;
   Part fixed;
   StripBuffer alternate;
   std::array<bool,rows> repaired{};
   Counts background{},current{};
   std::unique_ptr<Mobile> live;
-  explicit State(ThreadPool& pool):scenery(pool) {}
+  explicit State(ThreadPool& pool,Producer::Repair policy)
+      :scenery(std::make_unique<MotionEngine>(pool)) {
+    if (policy==Producer::Repair::OnDemand) {
+      owner.resize(cells);
+      scenery->owner=owner;
+    }
+  }
 
   void remember(const DisplayList& d,std::span<const uint8_t> moving) {
     membership.assign(moving.begin(),moving.end());
@@ -230,11 +238,13 @@ struct State {
   }
   void price(Price& w) const {
     w.standby=payload(alternate);
-    w.buckets=geometry(scenery);
-    w.retained=sizeof(*this)+cap(key)+cap(membership)+w.buckets+fixed.bytes()+w.standby;
+    w.buckets=scenery ? sizeof(*scenery)+geometry(*scenery) : 0;
+    w.owner_bytes=cap(owner);
+    w.retained=sizeof(*this)+cap(key)+cap(membership)+w.owner_bytes+w.buckets+fixed.bytes()+w.standby;
     for (const auto& k:key) w.retained+=cap(k.path.points())+cap(k.path.verbs());
     if (live) {
-      w.exposure=sizeof(*live)+cap(live->labels);
+      if (live->patch) w.mask_bytes=sizeof(Part)+live->patch->bytes();
+      w.exposure=sizeof(*live)+cap(live->labels)+w.mask_bytes;
       for (const auto& p:live->poses) w.exposure+=p.bytes();
     }
   }
@@ -250,14 +260,84 @@ struct State {
       w.palettes+=alternate.paints.size();
     }
     Temp tmp;
-    scenery.cfg.mode=Mode::Mask64;
-    emit(scenery,y,tmp,alternate,w);
+    scenery->cfg.mode=Mode::Mask64;
+    emit(*scenery,y,tmp,alternate,w);
     w.workspace=std::max(w.workspace,tmp.bytes());
     repaired[y]=true;
     ++w.repairs;
   }
 
-  bool discover(Price& w) {
+  // A promoted cell can gain a draw which had no ordinary command.
+  // The sole static edge bearer is the only such draw. Include it plus
+  // every intersecting ordinary command, even interiors with edges far
+  // outside the cell. This forms a complete replacement static stream
+  // in these cells, never a new foreground overlay.
+  void recover(ThreadPool& pool,Price& w) {
+    if (!w.switched) return;
+    std::vector<uint8_t> take(fixed.ordinal.size());
+    const auto& b=fixed.words;
+    for (U t=0;t<wides*rows;++t) {
+      if (!live->need[t/wides]) continue;
+      U mask=0;
+      for (U x=0;x<16;++x) {
+        const U id=16*t+x;
+        ++w.owner_tests;
+        if (background[id]!=1 || !live->flipped[id]) continue;
+        mask|=1u<<x;
+        take.at(owner[id])=1;
+      }
+      if (!mask) continue;
+      const auto* h=b.tiles.data()+4*t;
+      for (U j=0;j<h[1];++j) {
+        ++w.select_cmds;
+        const U cmd=b.commands[2*(h[0]+j)];
+        const U lo=(cmd>>6)&15,hi=(cmd>>12)&15;
+        if (mask&(65535u<<lo)&(65535u>>(15-hi))) take.at(cmd>>16)=1;
+      }
+    }
+    // The key owns path contents, not a borrowed scene. Rebuild once
+    // across the shutter, even if several poses request the same rank.
+    live->patch=std::make_unique<Part>();
+    auto& p=*live->patch;
+    w.selected=std::count(take.begin(),take.end(),uint8_t{1});
+    p.ordinal.reserve(w.selected);
+    DisplayList d{int(width),int(height),{}};
+    d.draws.reserve(w.selected);
+    size_t rank=0;
+    for (const auto& item:key) {
+      ++w.partition_slots;
+      if (rank==fixed.ordinal.size() || fixed.ordinal[rank]!=item.slot) continue;
+      if (!take[rank++]) continue;
+      p.ordinal.push_back(item.slot);
+      d.draws.push_back({&item.path,item.transform,item.colour,item.rule,item.slot+1});
+    }
+    w.sublist_bytes+=sizeof(Draw)*d.draws.size();
+    const auto before=w.headers+w.commands+w.coverage;
+    MotionEngine e(pool);
+    e.W=e.WA=width; e.H=e.HA=height;
+    e.cfg.mode=Mode::Mask64;
+    e.set_pattern(standard_pattern());
+    layout(p.words,w);
+    p.words.mode=Mode::Mask64;
+    e.prepare(d,p.words);
+    if (p.words.paints.size()!=w.selected) throw std::logic_error("repair projection");
+    e.flatten_all();
+    e.bucket_all();
+    ++w.builds;
+    w.flat+=w.selected;
+    w.palettes+=w.selected;
+    for (const auto& it:e.items) w.extra_segments+=it.segs.size();
+    w.segments+=w.extra_segments;
+    Temp tmp;
+    for (U y=0;y<rows;++y) if (live->need[y]) {
+      emit(e,y,tmp,p.words,w);
+      ++w.repairs;
+    }
+    w.extra_words=w.headers+w.commands+w.coverage-before;
+    w.workspace=std::max(w.workspace,sizeof(e)+geometry(e)+tmp.bytes()+cap(take)+cap(d.draws));
+  }
+
+  bool discover(ThreadPool& pool,Price& w) {
     for (U id=0;id<cells;++id) {
       ++w.union_tests;
       const bool old=live->previous[id], now=current[id]!=0;
@@ -269,7 +349,9 @@ struct State {
     // A deliberately conservative refusal. Charge discovery already
     // spent; don't build or hold a second full-frame coverage program.
     if (w.dirty>cells/2) return false;
-    for (U y=0;y<rows;++y) if (live->need[y]) repair(y,w);
+    if (scenery) {
+      for (U y=0;y<rows;++y) if (live->need[y]) repair(y,w);
+    } else recover(pool,w);
     return true;
   }
 };
@@ -285,12 +367,16 @@ Cell Exposure::cell(U k,U id) const {
   // emitted nothing. Locally complex edges and untouched gaps already
   // have the correct representation. Do not redirect a whole wide tile.
   const bool promote=a==1 && flip;
+  if (promote && state->live->patch) {
+    const auto& p=*state->live->patch;
+    return {complex,flip,{Stream{&p.words,p.ordinal},Stream{&pose.words,pose.ordinal}}};
+  }
   if (promote && !state->repaired[id/cols]) throw std::logic_error("missing static repair");
   const auto* art=promote ? &state->alternate : &fixed.words;
   return {complex,flip,{Stream{art,fixed.ordinal},Stream{&pose.words,pose.ordinal}}};
 }
 
-Producer::Producer(ThreadPool& p):pool(p) {}
+Producer::Producer(ThreadPool& p,Repair r):pool(p),policy(r) {}
 Producer::~Producer()=default;
 Exposure Producer::exposure() const {
   if (!state || work.route!=Route::Accepted) throw std::logic_error("ordinary exposure");
@@ -319,7 +405,7 @@ bool Producer::build(const Frame& frame,std::span<const uint8_t> moving) {
   }
   if (std::ranges::all_of(moving,[](auto b){return b!=0;})) return reject(Route::Broad);
   if (!s) {
-    s=std::make_unique<State>(pool);
+    s=std::make_unique<State>(pool,policy);
     s->remember(frame[0],moving);
   } else if (!std::ranges::equal(moving,s->membership)) return reject(Route::Mismatch);
   for (const auto& d:frame)
@@ -329,7 +415,13 @@ bool Producer::build(const Frame& frame,std::span<const uint8_t> moving) {
   s->live=std::make_unique<Mobile>();
   auto& live=*s->live;
   const Discovery rec{s->background,s->current,live};
-  if (work.cold) build_part(s->scenery,frame[0],moving,s->fixed,rec,work);
+  if (work.cold) {
+    build_part(*s->scenery,frame[0],moving,s->fixed,rec,work);
+    if (policy==Repair::OnDemand) {
+      work.workspace+=sizeof(*s->scenery)+geometry(*s->scenery);
+      s->scenery.reset();
+    }
+  }
   live.labels.reserve(moving.size());
   for (const auto& d:frame[0].draws) live.labels.push_back(d.entity);
   for (U i=0;i<cells;++i) live.previous[i]=s->current[i]!=0;
@@ -338,7 +430,7 @@ bool Producer::build(const Frame& frame,std::span<const uint8_t> moving) {
     MotionEngine engine(pool);
     build_part(engine,frame[k],moving,live.poses[k],rec,work,k);
   }
-  if (!s->discover(work)) return reject(Route::Broad);
+  if (!s->discover(pool,work)) return reject(Route::Broad);
   s->price(work);
   state=std::move(s);
   work.route=Route::Accepted;
@@ -361,7 +453,10 @@ std::ostream& operator<<(std::ostream& out,const Price& w) {
     <<" data_u32="<<w.coverage<<" palette_B="<<w.palettes*sizeof(Paint)
     <<" row_copy_u32="<<2*w.commands+w.coverage<<" growth_u32="<<w.relocation
     <<" merge_copy_u32=0 retained_B="<<w.retained<<" alt_B="<<w.standby<<" buckets_B="<<w.buckets
-    <<" exposure_B="<<w.exposure
+    <<" owner_B="<<w.owner_bytes<<" owner_tests="<<w.owner_tests
+    <<" selection_cmd="<<w.select_cmds<<" picked="<<w.selected
+    <<" reflat_segments="<<w.extra_segments<<" repair_u32="<<w.extra_words
+    <<" exposure_B="<<w.exposure<<" exposure_mask_B="<<w.mask_bytes
     <<" workspace_B="<<w.workspace;
 }
 } // namespace palladion::pq::motion
