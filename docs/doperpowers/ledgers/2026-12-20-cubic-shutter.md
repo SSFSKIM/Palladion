@@ -1,10 +1,10 @@
 # Which math animation can use a small shutter accumulator?
 
-**Use resource bounds for the package trial.** Two workloads called
+**Use the verified resource index and ordered draw alignment.** Two workloads called
 W-math have 2,337 paths apiece and different geometry ownership. The
 archive exercise below is real CPU replay, but applying its numbers
-to the N1 benchmark would predict savings where this code selects
-the dense path. Keep both the input representation and the timing
+to the N1 benchmark would predict savings where the original arm
+selects the dense path. Keep both the input representation and the timing
 of the eight positions in any comparison.
 
 ## What ran: generated outlines from the archive
@@ -93,29 +93,118 @@ Package SHA-256
 `3ae5f41db69abddc807aaf512f6256a381cca4fd6f3b76e1ea26707d14dcf4e9`,
 package key
 `170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac`.
-Not yet matched to the timed host's file. Versus `f06983c5b`, the
+The N1 owner hashed the timed host’s file after its hold: same SHA-256. Versus `f06983c5b`, the
 builder, IR and scene writer agree in source; the evaluator includes
 a later snapshot-builder scratch reuse change.
 
-### Comparison scope, source only
+### What ran on the same package
 
-At `aafaddc5f`, the [incidence test](../../../cpp/render/regions/tests/hull_test.cpp)
-covers the sequential [0,600) eight-step [verdict window](../../../cpp/scene/tools/m4/batch.sh#L67),
-not the whole 47 seconds or the random-access repetitions. The
-pixel oracle covers [0,15) only, including frame zero above. The
-[page test](../../../cpp/render/regions/tests/grid_test.cpp) for
-that same subset uses the actual opaque black background, not the
-archive trial's synthetic colour. With `PLD_GRID_EXPORT=1` it writes
-`w_math/grid.pages` and `w_math/fresh.rgba` in fresh private scratch.
-The matching consumer is `7c072353f:cpp/media/tests/delivery/n1_canvas.py`:
-it derives frame lengths from the directories and pipes full BGRA
-pictures to the locked FFV1 v3 CLI before checking the closed file
-against the fresh frames. Neither this export nor the 600-frame test
-has run; both require the package proof first.
+Private Linux Release, 1920×1080, eight steps. This is the sequential
+[0,600) [verdict window](../../../cpp/scene/tools/m4/batch.sh#L67),
+not a timing run or the entire 47-second package. One worker, all
+4,800 lists: 11,217,100 draws, ten frames with length changes.
+No path fetch through the renderer while planning. The separate
+[optional index](../../../cpp/scene/src/open.cpp#L36) held 2,337 keys
+(112,200 B including vector control, excluding allocator overhead).
+Its construction still costs a pass over the prepared nodes, full-key
+resource lookups and sorting; no open-time improvement is claimed.
 
-### Candidate scope
+| Plan | Active 8×8 groups, sum | Run allocation including maps, mean B/frame |
+|---|---:|---:|
+| Dense | 19,440,000 | 132,710,404 |
+| Y only | 2,736,000 | 18,825,600 |
+| XY at 64-wide | 2,188,800 | 15,086,400 |
+| Ordered alignment + width neutrality | 1,550,460 | 10,724,410 |
 
-A comparison can use the [existing N1 open traversal](../../../cpp/scene/src/open.cpp#L103):
+`075fcb9e8` passed 18 structural and frame-zero checks, then
+`MathPackage.SequentialWindow` and `MathPackage.FirstFifteenPages`
+separately. The first 15 CPU reference rasters had 1,157 changed
+groups at frame zero and 1,148 on each of the next 14, all inside
+the 3,648 reserved each frame. At `ca5b94aae`, a transient insertion
+beside an unchanged stroke fell back to dense and frame one still
+reserved all 3,648; both controls failed. At `318b1cb2c`, both
+passed, as did the ten selected non-archive window, context, hull
+and grid checks. Every finer mask was a subset of XY. The peak fell
+to 2,641. The fresh exterior check at float precision included
+frames 0–14 **and** the nine later insertions, every 60th frame
+through 540. This is not a pixel check of all 600 frames.
+
+The [alignment](../../../cpp/render/regions/src/composite.cpp) drops
+only equal encoded draws paired in order. Between a common prefix
+and suffix, place one gap in the longer side where the count of
+equal pairs is highest. Mark both sides of every unequal pair and
+all draws in the gap. Thus even arbitrary multiple insertions or
+reordering only make the mark set more conservative. Do not match
+sets: two equal paint lists in different orders can composite
+differently. The narrow arm additionally requires a producer
+promising 8-wide equivalence on **each pose**; an unknown producer
+gets no such shortcut.
+
+### Fold and file, first 15 frames only
+
+At `736f77ffa` the [counts](2026-12-20-resource-fold.counts) use
+the 64-wide XY proof. The CPU harness measured 8 distinct section
+keys in each frame. Counting logical overlay reads and run transfers,
+not all traffic: 2,123,366,400 B/frame dense; 163,921,920 B with a
+local 32 B serial run; **59,326,464 B** gathering directly with the
+same mask. All splits and outputs matched the dense recurrence and
+a separate scan. A serial arm is still worth considering if it allows
+real release of earlier planes. These counts include no such release.
+
+The paired compact producer actually resolved 25,064,448 sites vs
+248,832,000 dense and passed 12,060,444 B including directories
+vs 124,416,000 raw. The first linked file at `7bb837066` agreed on
+codec configuration, colour, timestamps, payload and decoded bytes,
+but omitted the CLI’s progressive field declaration. The original
+PASS did not check this. At `1724a3a56`, in-process submit from
+borrowed page spans with `PLD_BORROW=1` and `PLD_GRID_EXPORT=1`
+agreed on those fields, **including** progressive and sample aspect.
+Closed sizes: 981,834 B linked vs 981,869 B CLI, 981,081 B video
+payload in both. The linked sender did not read a candidate file
+or use a raw pipe. The independent CLI and dense oracle still used
+the exported control files. The codec still consumed 124,416,000 B;
+the canvas wrote 20,233,728 B including initialization and three
+disappeared pages. No new public wire or output format.
+
+### Retaining geometry, not paint
+
+In `3e2b63ccd` the frame-zero exposure rebuilt two coverage programs,
+including the first one, not eight. All five arrays, palettes, stats,
+unrounded colours and sample alphas, IDs and overflow counts agreed
+with fresh. Packed word arrays fell from 45,258,640 to 11,221,024 B;
+all 895,008 B of paint records still changed hands. The separate
+600-frame signature census predicted 610 misses resetting per frame,
+20 keeping only the last program, **11** with one retained slot and
+shorter misses bypassing it. This last count is not a 600-frame render.
+Only the ten 2,287-draw openings differed in geometry from the common
+2,337-draw program. Length selects replacement, never admission.
+
+`4bbdb371f` passed both standalone seek and rebinding controls but
+failed the grid build count (8 instead of 2). Two further boundary
+tests failed at `a04fffb8f` (empty paths counted toward the paint
+limit and failed calls reported installation). `f17d2faf1` passed
+all four including the 65,536th paint with an extra empty resource.
+The [producer](../../../perf/c11/pq_incremental/n1/retained.cpp)
+holds an ordered resource, transform and rule signature, immutable
+strip words, original unpruned column masks, and a replaceable current
+palette. Borrowed views expire at the next build. The 8 MiB limit is
+for the retained entry, not transient construction, the package, or
+codec memory.
+
+Through the first fifteen exports there were **two actual builds,
+118 hits**, 4,624 resource callbacks, peak retained 6,032,092 B and
+24,679,744 B of materialized words plus paints. The independent
+oracle still prepared every step. With alignment, 24,150,528 sites
+were resolved and 18,299,712 packed records read. Page and fresh
+digests were unchanged from the earlier counts and both checked
+movies passed the strengthened progressive comparison. The remaining
+gap is physical: a single needed column group still resolves the
+whole 64×4 site.
+
+### Resource association
+
+The [index](../../../cpp/scene/include/palladion/scene/path_bounds.h)
+uses the same private prepared state as N1:
 for Path2D nodes prepared as PathResource, match the **resource hash**
 against the package-pinned path and its [local control extrema](../../../cpp/eval/src/scene.cpp#L735).
 No change in eval, package format, draw hashes, or renderer access to
