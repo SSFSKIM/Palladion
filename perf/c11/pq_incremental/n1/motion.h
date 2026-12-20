@@ -43,12 +43,15 @@ struct Price {
   size_t old_cells=0, new_cells=0, restore=0, dirty=0;
   size_t headers=0, commands=0, coverage=0, palettes=0, relocation=0;
   size_t retained=0, exposure=0, workspace=0, standby=0, buckets=0;
+  size_t owner_bytes=0, selected=0, owner_tests=0, select_cmds=0, mask_bytes=0;
+  size_t extra_segments=0, extra_words=0;
 };
 std::ostream& operator<<(std::ostream&,const Price&);
 
 class Producer {
  public:
-  explicit Producer(render::tier0::ThreadPool&);
+  enum class Repair { ResidentRows, OnDemand };
+  explicit Producer(render::tier0::ThreadPool&,Repair=Repair::ResidentRows);
   ~Producer();
   // False => ordinary full production; the next success must overwrite
   // the receiver. Moving slot membership is a proposal, not trusted data.
@@ -58,6 +61,7 @@ class Producer {
   const Price& cost() const { return work; }
  private:
   render::tier0::ThreadPool& pool;
+  Repair policy;
   std::unique_ptr<State> state;
   Price work;
 };
