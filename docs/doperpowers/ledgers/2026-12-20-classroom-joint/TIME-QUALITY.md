@@ -62,3 +62,40 @@ the moving backdrop from changes to Screen. `other128` complements
 rail, not all metal. None of these masks changes the estimator.
 The diagnostic cannot isolate continuous light error from changing
 sample support or prove an adequate shutter rate outside this panel.
+
+## Decision: move both layers together, preserve opening selection separately
+
+Integrated `2a8fd6e15`, receipt `d40229f46:docs/doperpowers/ledgers/2026-12-20-classroom-joint/sweep.counts`.
+All six admission checks hit 45550 at axial .528552 m; projected
+rail width stayed .5652 px. The two drivers agree on visible and
+Boundary steps, emitted polygon and vertex totals and resolve
+counters for all seven schedules. At eight samples the schedule
+change is not free: 13,765 → 14,016 visible solves and 1,327 →
+1,329 conditioned steps. This sweep still paid for the full input
+grid. It cannot price an eight-only producer or an opening pick.
+
+Frame-change differences versus 64mid (RMS in continuous RGB
+codes; last column counts pixels with any rounded channel off by
+more than one):
+
+| Schedule | Jump | Horizontal / vertical gradient | Peak channel | >1 of 1,440 |
+|---|---:|---:|---:|---:|
+| 8left | 11.808 | 14.482 / 2.503 | 70.805 | 1,026 |
+| 8mixed | 8.027 | 6.889 / 2.273 | 30.643 | 847 |
+| 8mid | .894 | 1.374 / .712 | 5.693 | 233 |
+| 16mid | .363 | .581 / .291 | 2.653 | 21 |
+| 32mid | .161 | .224 / .223 | 1.842 | 7 |
+| 128left | .565 | .594 / .149 | 2.639 | 121 |
+
+Moving just the backdrop reduced clear-rail jump RMS from 15.841
+to .954 (430 sites); moving Screen too had exactly zero additional
+effect there. At the 100 rail/Boundary crossings the same sequence
+was 7.102 → 7.009 → .403. The mixed clock misses most of the
+benefit on the actual crossing. Even 8mid leaves visible-scale
+residuals; this is evidence for a phase change, not convergence.
+
+The supplemental per-step view diagnostic is not an alternative
+rendering contract. Against 64mid, its jump RMS was 8.475 at
+8left and .864 at 8mid. The *change in the effect of grouping*
+was 6.768 and .238 respectively. These terms can reinforce or
+cancel at individual pixels; their RMS values do not add.
