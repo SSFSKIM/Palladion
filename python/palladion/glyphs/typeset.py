@@ -345,7 +345,7 @@ class GlyphTypeset(Typeset):
     _KEEP_ALL = ("and a typeset draws all of its glyphs or none (C3 AD9): to hide it, set_opacity(0) on it; to leave "
                  "it out of what a later animation acts on, use a VGroup of the glyphs wanted")
 
-    def _init_glyph_typeset(self, node, *, glyph_trim_mode: str) -> None:
+    def _init_glyph_typeset(self, node, *, glyph_trim_mode: str = "proportion") -> None:
         """Makes the handle of `node` (its paint already applied), lazy: no structure, no
         glyph, and an empty record of its selections' paint."""
         # What a selection made now starts from (`GlyphSelection`), and its selections
