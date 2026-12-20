@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A stand-in for ssh in the gate's tests: the "remote machine" is this one, at $HOME.
+"""A stand-in for ssh in the gate's tests: the "remote machine" is this one, at $HOME, and its
+login shell is $FAKE_REMOTE_SHELL (bash when unset).
 
 With $FAKE_MACHINES set, each host is a machine of its own at $FAKE_MACHINES/<host>
 (its $HOME), and markers beside it stand for what a real machine does:
@@ -24,6 +25,7 @@ args = sys.argv[1:]
 while args and args[0].startswith("-"):
     args = args[2:] if args[0] in ("-o", "-p", "-i", "-l") else args[1:]
 host, cmd = args[0], " ".join(args[1:])
+shell = os.environ.get("FAKE_REMOTE_SHELL") or "bash"
 machines = os.environ.get("FAKE_MACHINES")
 home = os.path.join(machines, host) if machines else os.environ["HOME"]
 with open(os.path.join(machines or home, "ssh.log"), "a") as f:
@@ -71,7 +73,7 @@ if machines:
         os.unlink(mark + ".wake")
     env["HOME"] = home
     env.pop("PALLADION_BLOB_ROOT", None)  # the driver's store, never the machine's
-    p = subprocess.Popen(["bash", "-c", cmd], cwd=home, env=env, start_new_session=True,
+    p = subprocess.Popen([shell, "-c", cmd], cwd=home, env=env, start_new_session=True,
                          stdin=subprocess.PIPE if stdin is not None else None)
     if stdin is not None:
         p.stdin.write(stdin)
@@ -83,4 +85,4 @@ if machines:
             sys.exit(255)
         time.sleep(0.01)  # a gate run makes dozens of calls: a coarse poll adds up
     sys.exit(p.returncode)
-sys.exit(subprocess.run(["bash", "-c", cmd], cwd=home, env=env).returncode)
+sys.exit(subprocess.run([shell, "-c", cmd], cwd=home, env=env).returncode)

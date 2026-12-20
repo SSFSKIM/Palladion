@@ -19,6 +19,8 @@ while args:
     if a == "-e":
         args.pop(0)
         continue
+    if a.startswith("--rsync-path="):  # the far side's command: this copy is local (openrsync would exec it)
+        continue
     m = re.match(r"^([A-Za-z0-9_.-]+):(.*)$", a)
     if m:
         fetch = fetch or "/artifacts/" in m[2]

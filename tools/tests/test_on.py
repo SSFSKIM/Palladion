@@ -3,6 +3,8 @@ not answer is told apart (ssh's 255), with ssh and rsync replaced by the stand-i
 
 import json
 import os
+import resource
+import shlex
 import shutil
 import subprocess
 import sys
@@ -156,16 +158,54 @@ def test_a_sync_whose_ssh_is_killed_by_a_signal_exits_as_a_broken_connection(mac
     assert r.returncode == 255, r.stdout + r.stderr
 
 
-def real_rsync_with(tmp_path, env, ssh_body):
+def real_rsync_with(tmp_path, env, ssh_body, rsync_body=""):
     """PATH for a sync through the real rsync and ssh_relay, with this ssh stand-in in front of the
-    fake one (which runs the far side here)."""
+    fake one (which runs the far side here), and these lines before each rsync started (both sides')."""
     stub = tmp_path / "real"
     stub.mkdir(exist_ok=True)
+    real = shutil.which("rsync", path=env["PATH"].split(":", 1)[1])
     (stub / "rsync").unlink(missing_ok=True)
-    (stub / "rsync").symlink_to(shutil.which("rsync", path=env["PATH"].split(":", 1)[1]))
-    (stub / "ssh").write_text(f"#!/bin/sh\n{ssh_body}\nexec {FAKES}/ssh \"$@\"\n")
+    if rsync_body:
+        (stub / "rsync").write_text(f"#!/bin/sh\n{rsync_body}\nexec {shlex.quote(real)} \"$@\"\n")
+        (stub / "rsync").chmod(0o755)
+    else:
+        (stub / "rsync").symlink_to(real)
+    (stub / "ssh").write_text(f"#!/bin/sh\n{ssh_body}\nexec {shlex.quote(str(FAKES / 'ssh'))} \"$@\"\n")
     (stub / "ssh").chmod(0o755)
     return {**env, "PATH": f"{stub}:{env['PATH']}"}
+
+
+@pytest.mark.parametrize("session", ["at-256", "low-hard-limit", "already-higher", "raise-refused"])
+@pytest.mark.parametrize("shell", ["bash", "zsh"])  # the login shells of the Linux machines and the mini
+def test_a_syncs_far_rsync_has_its_open_file_limit_raised_and_syncs_where_it_cannot_be(machine, tmp_path, shell,
+                                                                                       session):
+    """An ssh session on macOS starts at a soft limit of 256 open files, which openrsync's receiver ran
+    out of on a large --link-dest delta ("Too many open files"). The far rsync runs at 32768, or as high
+    as the machine's hard limit allows, or higher where it already was; where the shell refuses to
+    change it, even one that stops at its first failing command, the sync still goes."""
+    if not shutil.which(shell):
+        pytest.skip(f"no {shell} on this machine")
+    hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    if session == "already-higher" and 0 <= hard < 40000:
+        pytest.skip("this machine's hard limit is below 40000")
+    checkout, home, env, on = machine
+    refuse = tmp_path / "refuse"  # read first by the far shell: bash as $BASH_ENV, zsh in $ZDOTDIR
+    refuse.mkdir()
+    (refuse / ".zshenv").write_text("set -e\nulimit() { return 1; }\n")
+    q = lambda p: shlex.quote(str(p))  # noqa: E731
+    start = {"at-256": "ulimit -Sn 256", "low-hard-limit": "ulimit -Sn 256; ulimit -Hn 1024",
+             "already-higher": "ulimit -Sn 40000",
+             "raise-refused": f"ulimit -Sn 256; export BASH_ENV={q(refuse / '.zshenv')} ZDOTDIR={q(refuse)}"}[session]
+    want = {"at-256": hard if 0 <= hard < 32768 else 32768, "low-hard-limit": 1024, "already-higher": 40000,
+            "raise-refused": 256}[session]
+    seen = tmp_path / "limits"
+    write(checkout, "fresh.txt", "x")
+    r = run_group([str(checkout / "tools/on"), "fakehost", "true"], cwd=checkout, timeout=120,
+                  env=real_rsync_with(tmp_path, env,
+                                      f'case "$*" in *--server*) {start}; export FAKE_REMOTE_SHELL={shell};; esac',
+                                      f'case "$*" in *--server*) ulimit -Sn >> {q(seen)};; esac'))
+    assert r.returncode == 0 and (home / "c1/wt/fresh.txt").read_text() == "x", r.stdout + r.stderr
+    assert seen.read_text().split() == [str(want)]
 
 
 def test_a_syncs_copy_runs_through_the_relay_with_the_real_rsync(machine, tmp_path):
