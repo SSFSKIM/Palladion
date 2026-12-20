@@ -864,6 +864,11 @@ struct SurfaceAnswer {
 // arrives fresh (presents no lineage) gets Wait by its own acts; a Wait is not a promise of room. Registration
 // changes neither a retry's lineage nor its eligibility at the gate. Parking can change its answer: a yielding
 // holder told to end gets EndThisFrame where a retry without parking could have waited.
+// An owner that must record a whole instance before submitting any of its units may judge a standing Device refusal
+// of its cold, loan-free instance final itself (the owner's judgement, not the layer's Never): the refusal must still
+// stand after the owner's own reclaim (Device::reclaim) and a recheck of that refusal's ticket, and no return
+// independent of the owner may remain. The frames the instance requires together, the products it pins and its
+// permanent resident allocations are the owner's own holdings there, not potential returns.
 // The lineage. A gated entry is its lineage's only once the device has refused it. A frame keeps its own in the layer:
 // its lineage record, independent of waiting, keyed by the request (operation, stream key and exact bytes or the
 // placements' descriptors, the fresh part's kind and size). A different request is an arrival. A call whose makes the
