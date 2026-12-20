@@ -35,3 +35,52 @@ one screen pixel via the inverse affine plane map, same curve
 shading, separate implementation identity. It declines perspective,
 animation, out-of-domain clipping and non-display material. No
 inference of speed, Metal parity or general picking semantics.
+
+## CPU transfer: motion and perspective
+
+**Tighten the inverse derivative estimate before using the padded box.**
+The [standalone geometry control](2026-12-20-card-support/projective.cpp)
+takes the unmodified ordinary margin and cap from
+`cpp/render/view3d/src/prepare.cpp:283–307`. Three rectangles (tiny,
+thin and large), six equivalent bases including mirror and shear,
+eight poses per case at 64×64. Independently clip each pixel centre's
+first-order parallelogram to the ink in card space. Require all four
+samples to lie strictly inside the launch proxy if the covered
+fraction reaches 2⁻¹⁴. This is geometric inclusion before raster
+rounding, **not** shader output. Count even launches over empty ink.
+
+| Projection | Required lanes | Missing, ordinary → tight | Ordinary launches | Global bound | Tight bound |
+|---|---:|---:|---:|---:|---:|
+| Static affine | 7,872 | 160 → 0 | 42,144 | 15,360 | 15,360 |
+| Moving affine | 10,824 | 387 → 0 | 43,377 | 19,368 | 19,368 |
+| Moving perspective | 11,112 | 390 → 0 | 43,289 | 50,892 | 22,632 |
+
+The old cap scales with the path box and can shrink below a pixel.
+Conversely, a sheared path box may be far bigger than the actual
+transformed ink. Take the hull **after** transformation. For an
+inverse projection row N/w on a screen rectangle with positive w,
+each derivative has an affine numerator over w². The maximum L1
+norm of the numerator rows occurs at a corner; divide each by the
+minimum corner w squared. A sample is at most 3/8 pixel from the
+centre per axis. The first-order footprint can reach another 1/2
+by the derivative at the centre. The row bound therefore covers
+both displacements with 1/8 left over. This is not a floating-point
+error bound for the real shader.
+
+First apply that bound on the viewport. Project the expanded hull's
+corners, requiring positive forward denominator and an interior
+projection. This encloses every required sample; expand its screen
+box by 3/8 to include each centre and the segment to its sample.
+Recompute the derivative bound on that rectangle. Take the maximum
+padding across poses and recheck projection for the shared box.
+Reject a horizon crossing. Clipping, depth and general curve
+reconstruction still need separate validation.
+
+At `bfa6a7c3f` ordinary support missed 937 required lanes. At
+`7eb67cdc1` the global bound missed zero but increased perspective
+launches. `812f9b0aa` failed the added overdraw control.
+`fe25ceb87` passed both and the horizon refusal. Reproduce in a
+private temporary directory with `sed -n '283,307p'` on the pinned
+source into `stock.inc`, then compile the probe with that include
+directory, C++20, -O2, -fno-fast-math and -ffp-contract=off.
+No native comparison of this second proposal.
