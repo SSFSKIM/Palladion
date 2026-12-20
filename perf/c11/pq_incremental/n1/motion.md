@@ -141,7 +141,7 @@ an ordinary fallback after discovery still pays for that discovery.
 ## When no stationary list survives
 
 The [band producer](motion_band.cpp) is a fresh exposure, not a cache
-of the previous shot. On the private integrated tree `dab129013`,
+of the previous shot. On the private integrated tree `f9c1de8e4`,
 build `pq-illustration-test` after configuring (the sweep, bucket and
 bridge fragments are generated). Use the same illustration package
 as above, with the filter
@@ -192,7 +192,9 @@ the fast bound. Other strokes still use the original eager bridge.
    and device-space stroke and flatten. Free the outline immediately.
    A conservative start may precede actual contact: keep its bucketed
    geometry charged but inactive until the true first row. Release the
-   physical Item after the last row. The active bitmap remains in
+   physical Item after the last row. The complete compact palette is
+   published up front, even for ranks that never acquire an Item.
+   The active bitmap remains in
    **paint** order, regardless of physical slot reuse. While pending,
    a rank owns an event link; once active it uses that word for its slot.
 
@@ -212,4 +214,20 @@ The gate-roll estimate adds retained inputs, named temporary paths,
 rolling peak, receiver scratch and packet. It excludes Worker, snapshot,
 receiver canvas, independent evidence, allocator and internal stroke
 temporaries. Proof plus indexed replay bytes are neither that memory
-bound nor a timing estimate.
+estimate nor a timing.
+
+## Independent transfer to a moving camera
+
+Keep the illustration producer unchanged. The original 30 Hz C11
+linearity scene counter-scales strokes as its camera zooms roughly 95×.
+The samples fixed from the authored cues are 535 and 575 (zoom), 605
+(tangent reveal), 978 and 1010 (restore). Report admissions even if
+zero: the SDK's default butt cap and miter join are outside this gate.
+Use the 2D overlay headers to establish camera motion, not the number
+of 3D view steps. A collapsed exposure is not eight distinct poses.
+
+For the camera comparison, use one fresh evaluator snapshot for both
+stock and candidate. Separately record whether the Worker's snapshot
+agrees: view-group composition can round differently before narrowing
+to float, and a difference there would not measure stroke admission.
+Count original ordinals in the emitted snapshot after stroke suppression.
