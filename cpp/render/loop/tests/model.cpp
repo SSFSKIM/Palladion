@@ -974,6 +974,12 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           for (const auto& [id, f] : frames) rechecked |= f.placement == e.probe;
         const bool wake = r.flag || (evicted && registered) || (delayed && rechecked);
         if (wake) memoryReturned();
+        // A trust mark's callback can finish posting after the snapshot but before
+        // the scheduler posts its answer. No frame is left to give this ticket room.
+        if (cfg.delayTrust && !markTrusts.empty() && e.probe && rechecked && !wake && r.room && r.room->pinnedProducts) {
+          fireMarks();
+          if (markTrusts.empty()) ++witness_.lateTrust;
+        }
         post(r);
         if (!wake && (evicted || delayed)) memoryReturned();
         break;
@@ -1111,7 +1117,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
     }
     case Effect::Kind::MarkTrust: {
       markTrusts.emplace_back(e.req, Serial(subs.size()));
-      fireMarks();
+      if (!cfg.delayTrust) fireMarks();
       break;
     }
     case Effect::Kind::Allocate:

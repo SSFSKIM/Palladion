@@ -53,6 +53,8 @@ const char* name(Mutation m) {
     case Mutation::BareDeviceWait: return "bare-device-wait";
     case Mutation::ResidentsCanReturn: return "residents-can-return";
     case Mutation::RecordedBeforeRegister: return "recorded-before-register";
+    case Mutation::StaleProductSample: return "stale-product-sample";
+    case Mutation::SkipReturnsEpoch: return "skip-returns-epoch";
     case Mutation::SkipTicketRecheck: return "skip-ticket-recheck";
     case Mutation::PendingIsPermanent: return "pending-is-permanent";
     case Mutation::CountFinal: return "count-final";
@@ -507,6 +509,7 @@ std::vector<AttemptId> Core::priority() const {
 
 Resolved Core::resolve(AttemptId att, Key key) {
   Attempt* a = attempt(att);
+  ++returnsEpoch_;  // the resolver can pin or replace a generation between scheduler steps
   Claim& c = claims_[key];
   const PositionKey pk = a ? pkey(*a) : PositionKey{};
   const auto claim = [&] {
@@ -590,6 +593,7 @@ bool Core::evictProduct(Key key, std::uint64_t generation) {
         std::ranges::find(a.ownReads, kg) != a.ownReads.end()) return false;
   }
   // The next resolve publishes a new generation. Never leave a Trusted claim naming an empty store slot.
+  // This eviction is part of the probe, before its outstanding sample.
   it->second.state = ClaimState::Abandoned;
   return true;
 }
@@ -659,6 +663,7 @@ void Core::kill(Attempt& a, Death d) {
     emit(x);
     return;
   }
+  ++returnsEpoch_;
   a.death = d;
   if (deviceTurn_ == a.id) deviceTurn_ = 0;
   // A new refusal preserves its original turn even if another wake arrives before Released.
@@ -783,6 +788,7 @@ void Core::maybeGone(Attempt& a) {
   for (auto& [key, c] : claims_) std::erase(c.waiters, a.id);
   Position& p = streams_[a.stream].positions[a.pos];
   if (p.returning == a.id) p.returning = 0;
+  ++returnsEpoch_;
   a.phase = Phase::Gone;
   if (productWaiters_) reclaimDue_ = true;  // its last reader or producer pin can now go
   gone_.push_back(a.id);  // erased when the step ends: callers up the stack may still hold the reference
@@ -1063,6 +1069,14 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::RecordingDone: reclaimDue_ = true; break;
     default: break;
   }
+  // A prior answer still in the inbox can retire a lease or pin, change a charge,
+  // return a frame or settle a product. Invalidate conservatively, not on clock/load
+  // ticks (which can be unbounded) or the probe's own answer.
+  // The kept refusal's own onDone merely closes that recording: the frame,
+  // pin set and ticket all stay put (an actual retirement is counted below).
+  if (e.kind != Event::Kind::Reclaimed && e.kind != Event::Kind::Tick && e.kind != Event::Kind::LoadSampled &&
+      !(e.kind == Event::Kind::RecordingDone && e.att == winnerAttempt() && deviceWait()))
+    ++returnsEpoch_;
   if (config_.log) {
     LogLine l{processed_, e.ns, e.kind, e.job, e.stream, e.pos, e.att, e.req};
     if (const Attempt* a = attempt(e.att)) {
@@ -1433,6 +1447,7 @@ void Core::maybeReclaim() {
   p.kind = Effect::Kind::Reclaim;
   if (const Unit* u = deviceWait()) {
     p.probe = u->req;
+    p.returnsEpoch = returnsEpoch_;
     if (config_.mutation != Mutation::SkipTicketRecheck) r.probe = u->req;
     r.flag = true;
   }
@@ -1444,6 +1459,7 @@ void Core::onReclaimed(const Event& e) {
   auto it = pending_.find(e.req);
   if (it == pending_.end()) return;
   const Req probe = it->second.probe;
+  const auto sampled = it->second.returnsEpoch;
   pending_.erase(it);
   reclaimOut_ = false;
   // Something freed is not this waiter's retry getting further: asked again (while a wait remains) until a reclaim
@@ -1480,7 +1496,16 @@ void Core::onReclaimed(const Event& e) {
       }
     }
     poolFallback();
-    if (probe && e.room) judgeDevice(probe, *e.room);
+    if (probe && e.room) {
+      if (sampled != returnsEpoch_ && config_.mutation != Mutation::SkipReturnsEpoch &&
+          !(e.room->pinnedProducts && config_.mutation == Mutation::StaleProductSample)) {
+        // The ticket still waits, but more may now be evictable. Repeat eviction,
+        // reclaim and ticket revalidation before treating the holdings as permanent.
+        reclaimDue_ = true;
+        return;
+      }
+      judgeDevice(probe, *e.room);
+    }
   }
   // What it freed wakes the waiters (their room events). A wait still unanswered after a reclaim that freed nothing,
   // with nothing in flight, is one the layer answers as it can: the waiter's retry asks again.
@@ -2961,6 +2986,7 @@ void Core::finalCheck(Attempt& a) {
       return;
     }
   }
+  ++returnsEpoch_;
   a.phase = Phase::Eligible;
   a.holdsOutput = true;
   if (productWaiters_) reclaimDue_ = true;
@@ -4742,7 +4768,10 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   for (const auto& [r, p] : pending_) {
     h(r);
     h(std::uint64_t(p.kind) | std::uint64_t(p.roomWait) << 8);
-    if (p.kind == Effect::Kind::Reclaim) h(p.probe);
+    if (p.kind == Effect::Kind::Reclaim) {
+      h(p.probe);
+      if (p.probe) h(p.returnsEpoch != returnsEpoch_);  // equality matters, not the absolute epoch
+    }
     if (p.kind == Effect::Kind::Record) h(std::uint64_t(p.att) << 32 | p.round << 16 | p.unit);
   }
   for (const auto& [r, b] : earlyRoom_) h(r);

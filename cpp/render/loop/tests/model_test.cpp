@@ -3232,6 +3232,10 @@ TEST(DeviceRoom, DeviceTurnEndsAtRetryAnswer) {
     std::printf("[mutant] revoke-despite-free -> %s\n", churn.violation.substr(0, churn.violation.find('\n')).c_str());
   }
 }
+// Boundary of M2 “An instance’s finality” (frame-loop plan, c2d7bdb2d): one Engine
+// per Device carries both finality and liveness. An unbounded second owner could keep
+// Outstanding nonzero forever; that waits (loud park), never an Impossible. Here one
+// revocation suffices despite the churn, and foreign frees buy only one postponement.
 WorldConfig foreignStream(bool frees) {
   WorldConfig w = stagedDevice(true);
   w.name = frees ? "device/chained-frees" : "device/chained-makers";
@@ -3362,6 +3366,53 @@ TEST(DeviceRoom, EvictableProducts) {
   expectComplete(r);
   EXPECT_GT(r.witness.productEvictions, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// Cancel the warm head. Let the later position finish producing K while the cold
+// head is ready to record. Its mark callback posts just ahead of Reclaimed.
+WorldConfig staleProduct() {
+  WorldConfig w = world("device/stale-product", 8);
+  w.poolForm = WorldConfig::PoolForm::Third;
+  w.cancels = 1;
+  w.delayTrust = true;
+  w.deviceLimit = 5;
+  w.productBytes = 2;
+  JobPlan j = job(1, 2);
+  j.positions[0].frame.bindCharge = 3;
+  j.positions[1].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.jobs = {j};
+  return w;
+}
+TEST(DeviceRoom, StaleProduct) {
+  WorldConfig w = staleProduct();
+  const Pick pick = [](const World& x, const Core& c, const std::vector<Action>& acts) {
+    for (std::size_t i = 0; i < acts.size(); ++i)
+      if (acts[i].kind == Action::Kind::CancelAttempt && acts[i].index == c.winnerAttempt()) return i;
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      const Action& a = acts[i];
+      if (a.kind == Action::Kind::Pool && x.pool[a.index].kind == Effect::Kind::Record &&
+          x.pool[a.index].att == c.winnerAttempt() && x.markTrusts.empty()) continue;
+      return i;
+    }
+    return acts.size();
+  };
+  const auto prefix = steer(w, pick, [](const World& x, const Core&) { return x.witness().lateTrust > 0; });
+  ASSERT_TRUE(prefix);
+  const Result r = run(w, *prefix);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.productEvictions, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  if (!coverageRun()) {
+    for (Mutation m : {Mutation::StaleProductSample, Mutation::SkipReturnsEpoch}) {
+      w.core.mutation = m;
+      const Result fault = explore(w, *prefix);
+      const std::string first = fault.violation.substr(0, fault.violation.find('\n'));
+      std::printf("[mutant] %s -> %s\n", name(m), first.c_str());
+      EXPECT_TRUE(first.starts_with("progress: a job failed as impossible")) << first;
+    }
+  }
 }
 
 // Both one-byte chunks are reused. Only dropping K makes the placement fit beside the permanent

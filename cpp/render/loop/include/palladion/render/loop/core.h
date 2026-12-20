@@ -135,6 +135,8 @@ enum class Mutation : std::uint8_t {
   ResidentsCanReturn,        // use E6 even for the owner's permanent ranges                      -> progress
   RecordedBeforeRegister,    // eviction before a Device ticket is registered                    -> device retry
   SkipTicketRecheck,         // a return is visible but its callback has not yet posted Room      -> device retry
+  StaleProductSample,       // treat a snapshot with products as independent of later trust    -> return
+  SkipReturnsEpoch,         // judge a stale Device snapshot on the same ticket                 -> return
   PendingIsPermanent,        // ignore a device free which has not yet returned                   -> progress
   CountFinal,                // the old lone-bind rule, regardless of an outstanding free         -> progress
   NonWinnerFinal,            // judge while a different position can still return room            -> progress
@@ -960,6 +962,7 @@ class Core {
     RangeId range = 0;
     std::uint32_t stream = 0;
     std::uint32_t pos = 0;
+    std::uint64_t returnsEpoch = 0;
     Req probe;  // Reclaim: only this placement's refusal can be judged from its answer
     bool roomWait = false;  // an admission answered "wait": the layer keeps its room waiter until it runs
   };
@@ -1128,6 +1131,7 @@ class Core {
   std::vector<ReaderCount> pastReaders_;
   bool flushOut_ = false;  // a drain-only flush is out
   std::size_t productWaiters_ = 0;  // pending Instantiate/Retry room tickets, including cancelled attempts'
+  std::uint64_t returnsEpoch_ = 0;  // changes to possible returns invalidate a Device probe
   bool reclaimOut_ = false;  // a reclaim is out
   bool reclaimDue_ = false;  // something since the last reclaim may have made idle memory
   bool loadPaused_ = false;  // the load guard pauses master admission and submission

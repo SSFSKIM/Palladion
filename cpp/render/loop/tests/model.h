@@ -136,6 +136,7 @@ struct WorldConfig {
   std::uint64_t deviceLimit = 0, initialPending = 0, productBytes = 0;
   std::uint64_t derivedLimit = 0;  // productBytes charged when the resolver creates each generation
   bool refusePlacedTexture = false;  // physical placement in an existing arena; no new budget charge
+  bool delayTrust = false;  // a completed mark's callback races the head's reclaim
   bool delayFreeCallback = false;  // publish a return immediately before the snapshot, callback still queued
   bool requireKeptRetry = false;   // that return suffices: the warm placement must not be judged final
   bool checkReplayOrder = false, checkDeviceTurn = false;
@@ -225,7 +226,7 @@ struct Witness {
                 deviceRefusals = 0, deviceStanding = 0, deviceWhileDraining = 0, deviceWhileFreeing = 0,
                 admittedBesideDeviceWait = 0, foreignReturns = 0, reopenedOnWait = 0, deviceNonWinner = 0, deviceRevokedRange = 0, productEvictions = 0, deviceWhileLone = 0,
                 freshAfterRevoke = 0, freshAfterCancel = 0, stoppedPastReader = 0,
-                admitAfterCharge = 0, productWaits = 0, pinnedDuringPressure = 0,
+                lateTrust = 0, admitAfterCharge = 0, productWaits = 0, pinnedDuringPressure = 0,
                 keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0,
                 bindWakes = 0, deviceLosts = 0,
                 // A commit's check that ran while the core's stop of its job was queued (the stop came too late).
