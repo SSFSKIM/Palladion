@@ -6,6 +6,7 @@
 #include "source_edges_sample.h"
 #include "palladion/render/tier0/resolve.h"
 #include <tuple>
+#include <type_traits>
 
 namespace pqbeam {
 namespace history_detail {
@@ -25,7 +26,8 @@ struct Bill {
   size_t visits=0,tests=0,legs=0,pairs=0,atoms=0,peakPixels=0,peakIndex=0,peakBins=0;
   size_t fanBytes=0;
 };
-inline Record record(const src::Pixel& p,const t::Overlay& image,U at) {
+template<class Stock>
+Record record(const src::Pixel& p,const Stock& image,U at) {
   if (p.failure) throw std::runtime_error(p.failure);
   Record r;
   if (p.shape==src::Shape::Boundary) r.type=Type::Boundary;
@@ -35,11 +37,13 @@ inline Record record(const src::Pixel& p,const t::Overlay& image,U at) {
   demand((r.type==Type::Boundary)==!p.edges.empty());
   r.edges.reserve(p.edges.size());
   for (const auto& e:p.edges) r.edges.push_back({{e.a.x,e.a.y},{e.b.x,e.b.y},e.weight});
-  for (U c=0;c<4;++c) {
-    r.raw[c]=std::bit_cast<uint16_t>(_Float16(image.rgba[4*at+c]));
-    r.raw[4+c]=std::bit_cast<uint16_t>(_Float16(image.alpha_at[4*at+c]));
-  }
-  r.owner=image.entity[at];
+  if constexpr (std::is_same_v<Stock,t::Overlay>) {
+    for (U c=0;c<4;++c) {
+      r.raw[c]=std::bit_cast<uint16_t>(_Float16(image.rgba[4*at+c]));
+      r.raw[4+c]=std::bit_cast<uint16_t>(_Float16(image.alpha_at[4*at+c]));
+    }
+    r.owner=image.entity[at];
+  } else image.gather(at,r);
   return r;
 }
 template<class T> size_t bytes(const std::vector<T>& v) { return sizeof(T)*v.capacity(); }
@@ -134,11 +138,13 @@ class History {
     }
     bill.peakIndex=std::max(bill.peakIndex,history_detail::bytes(query)+history_detail::bytes(tiles));
   }
-  void write(std::vector<Site>& sites,const Overlay& image,
+  template<class Stock>
+  void write(std::vector<Site>& sites,const Stock& image,
              const std::vector<pqfilm::direct::Pixel>& pixels) {
     using history_detail::bytes;
     const size_t n=size_t(image.width)*image.height;
-    demand(n==image.entity.size() && n*4==image.rgba.size() && n*4==image.alpha_at.size());
+    if constexpr (std::is_same_v<Stock,Overlay>)
+      demand(n==image.entity.size() && n*4==image.rgba.size() && n*4==image.alpha_at.size());
     demand(pixels.size()==query.size() && sites.size()==query.size());
     size_t scratch=bytes(pixels);
     for (size_t i=0;i<query.size();++i) {
@@ -205,8 +211,8 @@ class History {
     write(all,image,src::sample(list,xy,bill.work,src::Fans::ChangesOnly));
   }
 
-  template<class Assembly>
-  void local(U f,U j,const List& list,std::span<const U> dirty,const Overlay& image,
+  template<class Assembly,class Stock>
+  void local(U f,U j,const List& list,std::span<const U> dirty,const Stock& image,
              const Assembly& assembly) {
     using namespace history_detail;
     check(Mode::Local,f,j);

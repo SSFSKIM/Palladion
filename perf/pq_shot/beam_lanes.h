@@ -3,6 +3,89 @@
 #include <cstring>
 
 namespace pqbeam {
+namespace lane_detail {
+using namespace palladion::render::tier0;
+using U=uint32_t;
+
+// group.cmake checks the stock resolve.cpp SHA and generates the
+// unchanged scalar body except for a counted paint table lookup.
+#include "pq-group-state.inc"
+
+struct Cost {
+  size_t available=0,calls=0,empty=0,complex=0,commands=0;
+  size_t fill=0,mask=0,alpha=0,overflows=0;
+};
+inline const Paint& lookup(const StripBuffer& fb,U rank,U op,bool,Cost& r) {
+  r.fill+=op==kOpFill;
+  r.mask+=op==kOpMask;
+  r.alpha+=op==kOpAlpha;
+  return fb.paints[rank];
+}
+
+// A packed offset already accounts for the dirty tile's position in
+// the local strip. No original x/y coordinate is used for stock reads.
+struct Program {
+  const StripBuffer& fb;
+  Cost& r;
+  int width,height,sb[4];
+  Program(const StripBuffer& buffer,Cost& cost)
+      :fb(buffer),r(cost),width(fb.width),height(fb.height) {
+    demand(width==64 && fb.wide_w==64 && fb.tiles_x==1 && fb.tiles_y>0 &&
+           height==fb.tiles_y*4 && fb.tiles.size()==size_t(fb.tiles_y)*kTileWords &&
+           fb.mode==Mode::Hybrid64 && !fb.stats.gap_violations);
+    for (int k=0;k<4;++k) {
+      sb[k]=int((fb.sample_bits>>(8*k))&255);
+      demand(sb[k]<kSamples);
+    }
+    r.available+=size_t(width)*height;
+  }
+  void gather(U at,Record& out) const {
+    const int lx=int(at%64),ly=int((at/64)%4);
+    const auto* tw=fb.tiles.data()+size_t(at/256)*kTileWords;
+    const U first=tw[0],count=tw[1],dbase=tw[2],complex4=tw[3];
+    ++r.calls;
+    r.empty+=!count;
+    r.commands+=count;
+    Pixel s;
+#include "pq-group-pixel.inc"
+    r.complex+=!simple;
+    r.overflows+=s.overflows;
+    for (U c=0;c<4;++c) {
+      out.raw[c]=std::bit_cast<uint16_t>(_Float16(acc[c]));
+      out.raw[c+4]=std::bit_cast<uint16_t>(_Float16(1.f-s.t[c]));
+    }
+    out.owner=s.entity;
+  }
+};
+} // namespace lane_detail
+
+class Lanes {
+  lane_detail::Cost cost;
+ public:
+  template<class Assembly>
+  size_t add(History& h,unsigned f,unsigned j,const palladion::render::tier0::DisplayList& list,
+             std::span<const uint32_t> dirty,const palladion::render::tier0::StripBuffer& fb,
+             const Assembly& assembly) {
+    const auto before=cost.calls;
+    const lane_detail::Program program(fb,cost);
+    h.local(f,j,list,dirty,program,assembly);
+    return cost.calls-before;
+  }
+  void report() const {
+    const auto& r=cost;
+    // Logical operand reads, not memory traffic. No float image is
+    // written, zero-filled, or read back by this arm.
+    std::cout<<"beamLanes available="<<r.available<<" requested="<<r.calls
+             <<" empty="<<r.empty<<" complex="<<r.complex<<" commands="<<r.commands
+             <<" fill="<<r.fill<<" mask="<<r.mask<<" alpha="<<r.alpha
+             <<" overflows="<<r.overflows<<" header_B="<<16*r.calls
+             <<" command_B="<<8*r.commands<<" coverage_B="<<8*(r.mask+r.alpha)
+             <<" packed_B="<<20*r.calls<<" full_planes_B="<<36*r.available
+             <<" pixel_state_B="<<sizeof(lane_detail::Pixel)
+             <<" program_B="<<sizeof(lane_detail::Program)<<" counters_B="<<sizeof(cost)<<'\n';
+  }
+};
+
 // Run only in the independent control process. Exercise both paths on
 // the same 64x4-packed stream, not just a colour or exposure checksum.
 inline void laneControls() {
