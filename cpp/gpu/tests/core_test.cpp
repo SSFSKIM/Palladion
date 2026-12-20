@@ -8560,9 +8560,9 @@ TEST(Room, ARefusalThatAddsNoChargeWaitsForAReturnUnderABudgetCutBelowItsReserva
 }
 
 // Two refused no-maker frames are not called by a speculative drain neither of them saw (e4's ruling on the seventh
-// read's Q1; gpu.h, "Room": the device's obstacle). The exception wakes a refusal its call made no chunk for only for
-// speculative bytes outstanding where it observed the device; widened to any speculative free, frames whose refusals
-// churn speculative frees would call each other without end. A persistent range keeps something able to come back.
+// read's Q1; gpu.h, "Room": the device's obstacle). The exception wakes a refusal its call made no chunk for only
+// through the recovery it opens when it observed a make in flight or speculative bytes outstanding; widened to any
+// speculative free, frames whose refusals churn speculative frees would call each other without end. A persistent range keeps something able to come back.
 // H holds memory and does not wait, so F and G waiting on the device are no stall. F's and G's passes are refused for
 // memory at their opens, nothing outstanding, and their tickets registered; then a gated maker's prefix is made and
 // its second part refused, and the prefix drains. Neither is called; the range's release calls both.

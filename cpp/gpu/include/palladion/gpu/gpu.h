@@ -809,10 +809,11 @@ struct SurfaceAnswer {
 //    recovery completes (below). Never on the release of memory a refused or undone call made and never published
 //    (speculative): two calls that a device giving nothing more refuses end in never (each on the retry that presents
 //    its lineage, the gate form below) rather than calling each other. A refusal for the device's own memory that its
-//    call made no chunk for (a pass's memory, a placed texture) is woken when speculative bytes outstanding where it
-//    observed the device drain: if they were outstanding at its refusal, by the recovery that refusal opens; a pass
-//    refused after its open observed the device at its recording's commit, so a free settled since that commit calls
-//    it as it registers. A pass's refusal for the device's own memory at
+//    call made no chunk for (a pass's memory, a placed texture) that observed the device while a make was in flight or
+//    speculative bytes were outstanding is woken by the recovery that refusal opens, which completes once no make is in
+//    flight and no speculative free is pending. A pass refused after its open observed the device at its recording's
+//    commit, so any of these since that commit calls it as it registers: a non-speculative return, a credit under its
+//    root, a completed recovery, or a free settled, speculative or not. A pass's refusal for the device's own memory at
 //    its open (no chunk made for it) is called at registration when the device completed a recovery since its
 //    recording's commit, even if a new maker has since put the device under pressure again: that recovery is an event
 //    it did not see.
@@ -1620,10 +1621,11 @@ struct Reclaimed {
     // submission's end releasing a parked removal, or the reclaim thread's own step) counts in no figure of this call.
     // Every free this step completes, speculative or not, is acknowledged under the device lock as a marked change for
     // the roots' room tickets. The ticket calls it triggers run on the calling thread before `reclaim()` returns. A
-    // ticket for a refusal by the device itself is called only by a non-speculative return, a credit, a limit change,
-    // nothing-can-come-back, or once by its cohort's recovery. A free that counts only in `speculativeBytes` therefore
-    // does not call it, but for a refusal its call made no chunk for, which observed those bytes outstanding ("Room",
-    // the device's obstacle).
+    // ticket for a refusal by the device itself is called only by a non-speculative return, a credit, a lowered limit
+    // that makes its request impossible, nothing-can-come-back, or once by its cohort's recovery. A free that counts
+    // only in `speculativeBytes` therefore does not call it, but for a refusal its call made no chunk for: one that
+    // observed a make in flight or those bytes outstanding, through the recovery it opened, and a pass refused after its
+    // open, which any free settled since its recording's commit calls as it registers ("Room", the device's obstacle).
     uint64_t freed() const {
         uint64_t n = stagingBytes + keptBytes + retiredBytes;
         for (uint64_t b : frameBytes) n += b;
