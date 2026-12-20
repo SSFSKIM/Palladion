@@ -6,12 +6,14 @@
 #include "motion_gate.h"
 #include "motion_project.h"
 #include "illustration_view.h"
+#include "motion_cut.h"
 #include "palladion/eval/time.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/frame_program.h"
 
 #include <cstdlib>
+#include <deque>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -419,5 +421,6 @@ TEST(Authored, Linearity) {
   }
 }
 
+#include "illustration_cut.inc"
 } // namespace
 } // namespace palladion::pq::motion
