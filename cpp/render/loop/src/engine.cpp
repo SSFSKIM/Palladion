@@ -286,6 +286,8 @@ class Engine::Resolver final : public graph::Resolver {
  public:
   Resolver(Engine& e, AttemptId att) : e_(e), att_(att) {}
   std::string refused;  // set when a product was refused; the instantiation then fails by it, or waits (below)
+  std::set<std::pair<Key, std::uint64_t>> accepted;
+  std::uint64_t productHeld = 0;
   gpu::RoomTicket waitOn;  // a product answered Wait: the ticket the instantiation waits on
   // A product answered Never: the instantiation fails by its text even when another product waits. A Never comes only
   // to the retry carrying its lineage, so waiting for the other would make this one an arrival again (Wait), its
@@ -303,7 +305,8 @@ class Engine::Resolver final : public graph::Resolver {
       // from its request (its components exactly), before any reader of that generation can ask for it.
       std::lock_guard l(e_.coreM_);
       // A renewal already owns its new generation; resolving it as a reader would return the failed handle.
-      if (renewing && (e_.core_.attemptDead(att_) || e_.core_.claims().at(k).producer != att_)) return {};
+      // Revocation can arrive between any two resolver calls in this worker.
+      if (e_.core_.attemptDead(att_) || (renewing && e_.core_.claims().at(k).producer != att_)) return {};
       res = renewing ? Resolved::Publish : e_.core_.resolve(att_, k);
       const std::uint64_t gen = e_.core_.claims().at(k).gen;
       std::lock_guard el(e_.eM_);
@@ -332,7 +335,17 @@ class Engine::Resolver final : public graph::Resolver {
       }
       p = held.first;
       split = held.second;
-      if (p->state() == gpu::ProductState::Refused) e_.products_.erase({k, gen});
+      if (p->state() == gpu::ProductState::Refused) {
+        e_.products_.erase({k, gen});
+      } else if (!renewing && !waitOn && accepted.emplace(k, gen).second) {
+        // DeviceImpl::reserveProduct charges each actual component separately.
+        // A read can adopt another layout; use the product, not the request.
+        for (std::size_t i = 0; i < p->components(); ++i) {
+          const auto& c = p->component(i);
+          const auto bytes = c.kind == gpu::SlotKind::Bytes ? c.bytes : gpu::textureBytes(c.texture);
+          productHeld += (bytes + 255) & ~std::uint64_t(255);
+        }
+      }
     }
     if (p->state() == gpu::ProductState::Refused) {
       const gpu::Refusal why = p->refused();
@@ -1488,6 +1501,8 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
       return;
     }
   graph::Instantiated made;
+  resolver->accepted.clear();
+  resolver->productHeld = 0;
   resolver->refused.clear();
   resolver->waitOn = gpu::RoomTicket{};
   resolver->never = false;
@@ -1512,6 +1527,12 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     // root-scoped (its budget lives as long as the device): whenRoom never refuses it freshly given.
     // Posting returns the effect lease: cancellation can destroy the resolver before registration.
     const gpu::RoomTicket ticket = resolver->waitOn;
+    d.obstacle = obstacle(ticket.obstacle());
+    if (d.obstacle == Obstacle::Root) {
+      d.value = ticket.bytes();
+      d.productHeld = resolver->productHeld;
+      d.productLimit = dev_.derivedBudget().limit();
+    }
     d.answer = Answer::Wait;
     post(d);
     productTickets_->registered.fetch_add(1);

@@ -143,6 +143,8 @@ enum class Mutation : std::uint8_t {
   EvictPinned,               // pressure forgets that a reader holds the current generation       -> product
   RetryAfterEligible,       // revive a revoked output on its retired frame                    -> retired instance
   PinUntilCommit,           // finished readers keep product pins in the reorder buffer         -> progress
+  KeepPartialClaims,        // pressure evicts only trusted products, not partial producers    -> return
+  RetakePartialClaims,      // a revoked resolver outruns the winning retry                     -> return
   PlacementEvictionOnly,    // no owner pressure for a derived-product wait                      -> progress
   KeepProducts,              // do not evict unpinned generations before judging                   -> progress
   ReturnOnEmission,          // a replacement takes its own victim's room before release reports -> progress
@@ -446,6 +448,9 @@ struct Event {
   bool flag = false;
   Obstacle obstacle = Obstacle::None;
   std::uint64_t placementBytes = 0;
+  // Instantiated Wait on the derived root: other distinct products in this
+  // instantiation and the permanent root limit. value is the refused charge.
+  std::uint64_t productHeld = 0, productLimit = 0;
   std::optional<DeviceRoom> room;  // Reclaimed: one post-reclaim sample, never cached between judgements
   bool passOpen = false;  // a physical refusal after bind: the recording failed its own outputs
   bool retry = false, reject = false;
@@ -1130,6 +1135,7 @@ class Core {
   std::vector<LogLine> log_;
   std::vector<ReaderCount> pastReaders_;
   bool flushOut_ = false;  // a drain-only flush is out
+  AttemptId productTurn_ = 0;  // protect a revoked product's room through the winner's retry answer
   std::size_t productWaiters_ = 0;  // pending Instantiate/Retry room tickets, including cancelled attempts'
   std::uint64_t returnsEpoch_ = 0;  // changes to possible returns invalidate a Device probe
   bool reclaimOut_ = false;  // a reclaim is out

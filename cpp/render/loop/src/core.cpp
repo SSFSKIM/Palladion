@@ -62,6 +62,8 @@ const char* name(Mutation m) {
     case Mutation::EvictPinned: return "evict-pinned";
     case Mutation::RetryAfterEligible: return "retry-after-eligible";
     case Mutation::PinUntilCommit: return "pin-until-commit";
+    case Mutation::KeepPartialClaims: return "keep-partial-claims";
+    case Mutation::RetakePartialClaims: return "retake-partial-claims";
     case Mutation::PlacementEvictionOnly: return "placement-eviction-only";
     case Mutation::KeepProducts: return "keep-products";
     case Mutation::ReturnOnEmission: return "return-on-emission";
@@ -666,6 +668,7 @@ void Core::kill(Attempt& a, Death d) {
   ++returnsEpoch_;
   a.death = d;
   if (deviceTurn_ == a.id) deviceTurn_ = 0;
+  if (productTurn_ == a.id) productTurn_ = 0;
   // A new refusal preserves its original turn even if another wake arrives before Released.
   // A genuinely independent end frees the turn; Release is dispatched before the next admission.
   served(a.id);
@@ -993,6 +996,22 @@ void Core::coverWinner() {
   if (config_.mutation == Mutation::CoverAtAnswerOnly) return;
   Attempt* w = attempt(winnerAttempt());
   if (!w || w->death != Death::None) return;
+  // S4: a partial resolution is revocable. Neither an unbound claim nor
+  // a pin of an instance waiting on another claim is an independent return.
+  if (w->productWait && config_.mutation != Mutation::KeepPartialClaims) {
+    const auto order = priority();
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+      Attempt* a = attempt(*it);
+      if (a == w || !revocableAttempt(*a) ||
+          (a->phase != Phase::Instantiating && a->phase != Phase::WaitingClaims) ||
+          (a->claims.empty() && a->reads.empty() && a->ownReads.empty())) continue;
+      if (config_.mutation != Mutation::RetakePartialClaims) productTurn_ = w->id;
+      lostToWinner(*a);
+      cause(*a, Cause::Revoked);
+      kill(*a, Death::Revoked);
+      reclaimDue_ = true;
+    }
+  }
   const std::vector<Unit> units = w->rounds.empty() ? std::vector<Unit>{} : w->rounds.back().units;
   for (std::uint32_t i = 0; i < units.size(); ++i) {
     const Unit& u = units[i];
@@ -1201,7 +1220,21 @@ void Core::onInstantiated(const Event& e) {
   if (!a) return;
   if (a->leases) --a->leases;
   if (a->req == e.req) a->req = Req{};
+  if (productTurn_ == a->id && e.answer != Answer::Wait) productTurn_ = 0;
   if (e.answer == Answer::Wait && a->death == Death::None) {
+    // M2 “An instance’s finality”: only the direct derived root is a hard
+    // limit. A temporary reduction, if introduced, must wait as WhileLive does.
+    if (e.obstacle == Obstacle::Root && e.value &&
+        (e.productHeld > e.productLimit || e.value > e.productLimit - e.productHeld)) {
+      const std::string why = "the loop judged the instance final: a product of " + std::to_string(e.value) +
+          " bytes beside " + std::to_string(e.productHeld) + " required product bytes for position " +
+          std::to_string(a->pos) + " of job " + std::to_string(a->job) + " exceeds the derived root limit of " +
+          std::to_string(e.productLimit) + " bytes";
+      note(*a, StageNote::Stage::Instantiate, 0, false, why);
+      cause(*a, Cause::RecordTooLarge);
+      failJob(jobs_.at(a->job), Failure::Impossible, why);
+      return;
+    }
     note(*a, StageNote::Stage::Instantiate, 0, false, "a derived product waits for room");
     a->productWait = true;
     // The instance never stood: its own unproduced generations are still Publish on re-entry,
@@ -4024,7 +4057,7 @@ bool Core::advance(Attempt& a, bool winner) {
   }
   switch (a.phase) {
     case Phase::Candidate: {
-      if (!winner && deviceTurn_) return false;  // a revoked maker cannot re-take the winner's device room
+      if (!winner && (deviceTurn_ || productTurn_)) return false;  // a revoked maker cannot re-take the winner's device room
       if (!takeSurface(a, winner)) return false;
       if (!takeRanges(a, winner)) return false;
       a.phase = Phase::Instantiating;
@@ -4656,6 +4689,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   h(countAsked_);
   h(flushOut_);
   h(deviceTurn_);
+  h(productTurn_);
   h(readmitting_);
   h(reclaimOut_);
   h(reclaimDue_);

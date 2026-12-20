@@ -3315,6 +3315,58 @@ TEST(DeviceRoom, PublishedByOtherJob) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;impossible;"});
 }
 
+// The resolver runs under the lock per key, not for the entire graph. Both
+// workers can acquire one product before either asks for its second.
+WorldConfig splitProducts(bool alone) {
+  WorldConfig w = world(alone ? "product/own-too-large" : "product/split-claims", 8);
+  w.poolForm = WorldConfig::PoolForm::Third;
+  w.splitProducts = true;
+  w.derivedLimit = alone ? 1 : 2;
+  w.productBytes = 1;
+  w.impossibleAllowed = alone;
+  JobPlan j = job(1, alone ? 1 : 2);
+  Key key = kK;
+  for (auto& p : j.positions)
+    for (int i = 0; i < 2; ++i) {
+      w.products[key] = UnitPlan{};
+      p.reads.push_back(key++);
+    }
+  w.jobs = {j};
+  return w;
+}
+
+TEST(DeviceRoom, SplitProducts) {
+  WorldConfig w = splitProducts(false);
+  // Run both workers to the end of their first instantiation before the
+  // scheduler sees either answer, then explore all orders from there.
+  const auto prefix = steer(w, [](const World& x, const Core&, const std::vector<Action>& acts) {
+    for (std::size_t i = 0; i < acts.size(); ++i)
+      if (acts[i].kind == Action::Kind::Pool && (x.pool.size() == 2 || !x.productWaiters.empty())) return i;
+    return std::size_t(0);
+  }, [](const World& x, const Core&) { return x.productWaiters.size() == 2 && x.products.size() == 2; });
+  ASSERT_TRUE(prefix);
+  const Result r = run(w, *prefix);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1300);
+  expectComplete(r);
+  EXPECT_GT(r.witness.revocations, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  if (!coverageRun()) {
+    for (Mutation m : {Mutation::KeepPartialClaims, Mutation::RetakePartialClaims}) {
+      w.core.mutation = m;
+      const Result fault = explore(w, *prefix);
+      const std::string first = fault.violation.substr(0, fault.violation.find('\n'));
+      std::printf("[mutant] %s -> %s\n", name(m), first.c_str());
+      EXPECT_TRUE(first.starts_with("progress:")) << first;
+    }
+  }
+}
+TEST(DeviceRoom, OwnProductsTooLarge) {
+  const Result r = run(splitProducts(true));
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1300);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+}
+
 // Only one generation fits. In the overlapping case a reader can still pin K when L first waits.
 WorldConfig derivedPressure(bool overlap) {
   WorldConfig w = world(overlap ? "product/reader-retires" : "product/store-only", 8);

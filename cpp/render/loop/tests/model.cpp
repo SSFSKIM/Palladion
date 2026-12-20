@@ -1305,6 +1305,7 @@ void World::execPool(Core& core, const Effect& e) {
       d.kind = Event::Kind::Instantiated;
       d.req = e.req;
       d.att = e.att;
+      const bool resume = cfg.splitProducts && resolving.erase(e.req);
       if (cfg.effectsReadMark && core.attemptDead(e.att)) {
         post(d);
         break;
@@ -1313,7 +1314,15 @@ void World::execPool(Core& core, const Effect& e) {
       Inst inst;
       if (e.kind == Effect::Kind::Instantiate) {
         roundsOf[e.att] = 0;
-        for (Key key : pp.reads) {
+        if (resume) inst = insts.at(e.att);
+        for (std::size_t i = inst.reads.size(); i < pp.reads.size(); ++i) {
+          if (cfg.splitProducts && !resume && i) {
+            resolving.insert(e.req);
+            insts[e.att] = inst;
+            pool.push_back(e);
+            return;
+          }
+          const Key key = pp.reads[i];
           const Resolved r = core.resolve(e.att, key);
           const std::uint64_t gen = core.claims().at(key).gen;
           if (cfg.derivedLimit && !products.contains({key, gen})) {
@@ -1321,6 +1330,10 @@ void World::execPool(Core& core, const Effect& e) {
               ++witness_.productWaits;
               productWaiters.insert(e.req);
               d.answer = Answer::Wait;
+              d.obstacle = Obstacle::Root;
+              d.value = cfg.productBytes;
+              d.productHeld = inst.reads.size() * cfg.productBytes;
+              d.productLimit = cfg.derivedLimit;
               break;
             }
             products.emplace(std::pair{key, gen}, Product{});
@@ -2999,6 +3012,8 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     w.push_back(std::uint64_t(e.stream) << 32 | e.pos);
     w.push_back(e.job);  // a cancel names only its job
     w.push_back(e.reserved);
+    if (e.kind == Event::Kind::Instantiated && e.answer == Answer::Wait)
+      w.insert(w.end(), {std::uint64_t(e.obstacle), e.productHeld, e.productLimit});
     if (e.kind == Event::Kind::Recorded) {
       w.push_back(e.passOpen);
       w.push_back(std::uint64_t(e.obstacle));
@@ -3102,6 +3117,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   for (const auto& [r, b] : roomWaiters) R(r), w.push_back(b);
   w.push_back(0x7777);
   for (Req r : residentWaiters) R(r);
+  for (Req r : resolving) w.push_back(0x7787), R(r);
   for (Req r : productWaiters) w.push_back(0x7788), R(r);
   for (AttemptId id : retiredInstances) w.push_back(0x7799000000000000ull ^ id);
   for (const auto& [k, gen] : evictedTrusted) w.insert(w.end(), {0x7789, k, gen});

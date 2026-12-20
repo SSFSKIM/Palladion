@@ -136,6 +136,7 @@ struct WorldConfig {
   std::uint64_t deviceLimit = 0, initialPending = 0, productBytes = 0;
   std::uint64_t derivedLimit = 0;  // productBytes charged when the resolver creates each generation
   bool refusePlacedTexture = false;  // physical placement in an existing arena; no new budget charge
+  bool splitProducts = false;  // suspend each resolver after its first generation
   bool delayTrust = false;  // a completed mark's callback races the head's reclaim
   bool delayFreeCallback = false;  // publish a return immediately before the snapshot, callback still queued
   bool requireKeptRetry = false;   // that return suffices: the warm placement must not be judged final
@@ -451,6 +452,7 @@ class World {
   std::vector<Sub> subs;  // by serial - 1
   std::map<std::pair<Key, std::uint64_t>, Product> products;
   std::set<Req> productWaiters;
+  std::set<Req> resolving;  // partial insts whose next key has not been asked yet
   std::set<std::pair<Key, std::uint64_t>> evictedTrusted;  // settled evidence, not resident memory
   std::vector<std::vector<Surface>> surfaces;  // per stream
   std::map<RangeId, Range> ranges;

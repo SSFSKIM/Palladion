@@ -868,6 +868,35 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
   }
 }
 
+// Measure the real components (including texture alignment) in the trace graph.
+// Either generation fits alone, their union fits exactly, but one quantum less
+// must fail by the owner's name rather than sleep on the other generation.
+TEST(TraceLoop, JointDerivedLimit) {
+  Rig probe;
+  probe.start(1, 1);
+  ASSERT_EQ(probe.end(), Failure::None);
+  ASSERT_TRUE(probe.engine->settle(5s));
+  const auto need = probe.w.td->device().derivedBudget().used();
+  ASSERT_GT(need, 256u);
+  ASSERT_GT(probe.engine->holding().products, 1u);
+  for (const auto limit : {need, need - 256}) {
+    Rig r(0, 0, 3, limit);
+    r.start(1, 1);
+    const bool ended = r.engine->wait(kJob, 3s);
+    std::printf("[trace] JointDerivedLimit %llu/%llu ended %d %s\n",
+                (unsigned long long)limit, (unsigned long long)need, int(ended), r.failureText().c_str());
+    if (!ended) {
+      r.engine->cancel(kJob);
+      r.w.td->device().derivedBudget().setLimit(need);
+    }
+    ASSERT_TRUE(ended);
+    EXPECT_EQ(r.end(), limit == need ? Failure::None : Failure::Impossible);
+    if (limit < need) EXPECT_TRUE(r.failureText().starts_with("the loop judged the instance final:"));
+    ASSERT_TRUE(r.engine->settle(5s));
+    EXPECT_EQ(EngineTestPeer::productTicketsOutstanding(*r.engine), 0u);
+  }
+}
+
 // Two products of one instantiation under a device that refuses every make (today's 3D frame: the view's and the
 // overlay's). Each round one product presents its lineage and is answered Never while its sibling, an arrival, waits:
 // the instantiation fails by the Never's name and does not wait on the sibling, whose next try would make the refused
