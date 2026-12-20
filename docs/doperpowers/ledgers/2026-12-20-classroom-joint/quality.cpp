@@ -29,6 +29,9 @@
 #include "integral.h"
 #include "directscore.h"
 #include "directpath.h"
+#ifdef PLD_CHAIR_GLINT
+#include "chair-glint.h"
+#endif
 
 #include "revision-check.h"
 #include "quality-score.h"
@@ -140,11 +143,75 @@ inline void describe(const string& label,const Contrast& field,bool edits=false)
         score(field.values,[&](int i){return field.flags[i]&bit;}).print(label+" "+name);
     };
     mask(Edge,"boundary");mask(Mixed,"mixed");
+#ifdef PLD_CHAIR_GLINT
+    score(field.values,[](int i){return glint::around(pixel(i));}).value.print(label+" crossing3x3");
+    score(field.values,[](int i){return pixel(i)==glint::anchor;}).value.print(label+" crossing");
+    score(field.values,[](int i){return pixel(i)==glint::second;}).value.print(label+" second");
+#endif
     if(edits){mask(Changed,"recordChange");mask(Transmission,"fieldChange");}
     clusters(label,field.values);
 }
 
+#ifdef PLD_CHAIR_GLINT
+// Admission depends on the original Screen packet, not a rendered error.
+inline void screenWitness(const Pair& src,Pixel p,int f,const char* label){
+    auto i=(p.first-left)*height+p.second-top;
+    check(src.sites.at(i)==p&&src.first==200,"wrong glint Screen input");
+    unsigned mask=0;
+    for(int j=0;j<8;++j)
+        if(src.read(i,f,j).screen.a<1&&src.step(i,f,j).type==bt::Type::Boundary)mask|=1u<<j;
+    cout<<"glintScreen "<<label<<" xy="<<p.first<<","<<p.second<<" visibleBoundaryMask="<<mask<<std::endl;
+    check(mask!=0,"missing preselected Screen boundary");
+}
+
+struct Crossing {
+    string label;
+    long steps=0,rail=0,other=0,deeper=0,positive=0,through=0,anchor=0;
+    double area[2]{},share[2]{};
+    // Per nonopaque Boundary step. The edge field has an arbitrary
+    // positive scale: sum only the normalized per-step shares.
+    void add(const World& w,const Camera& c,Pixel p,int j,double alpha,
+             const moments::Parts& parts,const boundary::Mass& m){
+        ++steps;
+        double a[2]{},t[2]{},rest=0,back=0,backT=0;
+        for(auto& r:parts){
+            if(glint::rail(r.face))a[r.face-glint::face]+=r.mass;
+            else{
+                rest+=r.mass;
+                if(glint::deeper(w,c,p,r.face))back+=r.mass;
+            }
+        }
+        bool witness=glint::around(p)||p==glint::second;
+        if(witness)cout<<"glintStep "<<label<<" xy="<<p.first<<","<<p.second<<" j="<<j
+            <<" alpha="<<alpha<<" z="<<m.z<<" ownersRaw=";
+        for(auto& [id,r]:m.weighted){
+            if(witness)cout<<id<<":"<<r.mass<<";";
+            if(glint::rail(id))t[id-glint::face]+=r.mass/m.z;
+            else if(glint::deeper(w,c,p,id))backT+=r.mass/m.z;
+        }
+        for(int k=0;k<2;++k){area[k]+=a[k];share[k]+=t[k];}
+        bool front=a[0]+a[1]>motion_detail::eps;
+        rail+=front;other+=front&&rest>motion_detail::eps;
+        deeper+=front&&back>motion_detail::eps;
+        positive+=t[0]+t[1]>0;
+        through+=t[0]+t[1]>motion_detail::eps&&backT>motion_detail::eps;
+        anchor+=p==glint::anchor;
+        if(witness)cout<<" area="<<a[0]<<","<<a[1]<<" share="<<t[0]<<","<<t[1]
+            <<" farArea="<<back<<" farShare="<<backT<<'\n';
+    }
+    void print()const{
+        cout<<"glintBoundary "<<label<<" steps="<<steps<<" anchor="<<anchor
+            <<" rail="<<rail<<" withOther="<<other<<" withDeeper="<<deeper
+            <<" positiveRail="<<positive<<" transmittedBothDepths="<<through
+            <<" areaSum="<<area[0]<<","<<area[1]<<" shareSum="<<share[0]<<","<<share[1]<<'\n';
+    }
+};
+#endif
+
 struct Work {
+#ifdef PLD_CHAIR_GLINT
+    Crossing crossing;
+#endif
     boundary::Geometry geometry;
     bt::Cost whole,all;
     long visible=0,edges=0,mixed=0,uniformProof=0,clearEdges=0,opaque=0,hardOwners=0;
@@ -169,7 +236,11 @@ struct Fold {
 inline Endpoint render(const World& w,const Pair& src,int f,Work& work){
     vector<Fold> stream(count);
     for(int j=0;j<8;++j){
+#ifdef PLD_CHAIR_GLINT
+        auto c=glint::pose(w,f,j);
+#else
         auto c=bt::pose(f,j);
+#endif
         vector<joint::Input> rows(count);
         vector<bool> hard(count,false);
         for(int i=0;i<count;++i){
@@ -202,6 +273,9 @@ inline Endpoint render(const World& w,const Pair& src,int f,Work& work){
                     }
                     boundary::Mass m;
                     weighted=work.all.apply(w,c,p,src.edges(i,f,j),cell.pieces,m);
+#ifdef PLD_CHAIR_GLINT
+                    work.crossing.add(w,c,p,j,state.a,cell.cut.whole,m);
+#endif
                 }else weighted=work.all.whole(w,c,p,cell.cut.whole);
             }
             s.keys[j]=state;s.light[j]=weighted;
@@ -234,8 +308,15 @@ inline PairView study(const World& w,const Pair& src,const string& name,const fs
     Work work;
     PairView result;
     for(int f=0;f<2;++f){
-        auto& r=result.frame[f];r=render(w,src,f,work);
         auto id=name+"-"+std::to_string(200+f);
+#ifdef PLD_CHAIR_GLINT
+        work.crossing=Crossing{};
+        work.crossing.label=id;
+#endif
+        auto& r=result.frame[f];r=render(w,src,f,work);
+#ifdef PLD_CHAIR_GLINT
+        work.crossing.print();
+#endif
         writeCrop(dir,id+"-all",r.all);
         writeCrop(dir,id+"-whole",r.whole);
         describe(id,r.residual);
@@ -273,6 +354,10 @@ inline void edits(const string& label,const Pair& a,const PairView& l,const Pair
 inline void run(const World& w,const char* const* paths,const fs::path& dir){
     check(fs::is_directory(dir)&&!fs::is_symlink(dir)&&fs::is_empty(dir),"need empty output directory");
     const Pair a(paths[0]),b(paths[1]),c(paths[2]);
+#ifdef PLD_CHAIR_GLINT
+    screenWitness(c,glint::anchor,0,"C-200");
+    screenWitness(b,glint::second,1,"B-201");
+#endif
     cout<<"qualityWindow x="<<left<<" y="<<top<<" width="<<width<<" height="<<height
         <<" contrast=whole-minus-all baseRGB=1\n";
     auto A=study(w,a,"A",dir);
@@ -292,6 +377,9 @@ int main(int argc,char** argv)try{
     room::joint::sparseControls();
     room::boundary::polygonControls();
     const room::World w(std::cin);
+#ifdef PLD_CHAIR_GLINT
+    room::glint::admit(w);
+#endif
     room::quality::run(w,argv+1,argv[4]);
     std::cout<<"PASS quality sites=16200 images=12\n";
 }catch(const std::exception& e){
