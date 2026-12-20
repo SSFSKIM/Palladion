@@ -8,10 +8,12 @@ shutter poses. No contact shadows, textures or indirect light.
 The same face may have disconnected visible fragments. Shade that
 face, not a new visibility query at its centroid.
 
-Private CPU probe `2bce83ac4` (centroid.cpp, centroid-quadrature.h)
-on `43fa21563` with quality-score.h from `a5b066b82`. Use the same
-strict arithmetic as compact. Input: `centroid COLD FRESH1 FRESH2
-< room.txt`, the complete x-major window [896,1076) × [344,434).
+Private CPU probe `e805dd913` (centroid.cpp, centroid-exact.h,
+centroid-exact.py) over `73b013cd6` including centroid-quadrature.h
+and quality-score.h. Use the same strict arithmetic as compact.
+Input: `python3 -I centroid-exact.py ./centroid COLD FRESH1 FRESH2 room.txt`,
+the complete x-major window [896,1076) × [344,434). The worker
+reads the scene by path; its standard input is for rational replies.
 A/B/C are lift 35/105/70, each Illustration 200/201 paired by phase
 with Classroom 59/60. Use base RGB only. Retain the fixture notice,
 NovaZeeke's Japanese Classroom via Benedikt Bitterli (CC BY 3.0),
@@ -32,8 +34,8 @@ NovaZeeke's Japanese Classroom via Benedikt Bitterli (CC BY 3.0),
    not a signed cancellation of nonlinear radiance estimates.
    Constant starts at 1, Boundary at 0. Track discarded negative
    contributions separately (absolute sum / Z must be <1e−12).
-3. Compare the support **before** light evaluation. Fail on an
-   extra or missing owner, including sky; maximum normalized L1
+3. Compare support **before** quadrature. Every extra or missing
+   owner, including sky, fails strict equality; maximum normalized L1
    mass and first-moment discrepancy per step must each be <1e−9.
    A tiny owner can still have large relative error: report that
    separately. No colour censoring or replacement on disagreement.
@@ -46,6 +48,59 @@ NovaZeeke's Japanese Classroom via Benedikt Bitterli (CC BY 3.0),
    Node colours use the original radiance function, and the
    existing resolver still performs run-based AgX and encoded
    overlay compositing in the original order.
+
+## A support failure is not a radiance tolerance
+
+The first attempt (`73b013cd6`, receipt `fba7efefe:docs/doperpowers/ledgers/2026-12-20-classroom-joint/window.counts`)
+stopped at B, (924,396), frame 200, shutter index 2: binary128
+subdivision found ID 98800 with normalized weight 3.22787e−51,
+absent in All. No B/C scores from that attempt. A had no metal,
+no facing flips and minimum N·V 0.98755. The synthetic GGX control
+had 0.008874 relative centroid error; do not attribute it to A.
+
+The diagnostic repeats every contested ID set, owner mass ratio
+off by more than 1%, or negative triangle event using the original
+binary64 inputs as exact fractions. It extends the triangle walls
+across the entire owner and classifies open cells by interior point.
+An independent signed clip must give the exact same area and first
+moments **per piece**. A negative transmission cell fails. No cutoff
+on positive area. Only the final positive triangle coordinates and
+weights are rounded to double for shading. The original signed All
+estimator, including its normalization and face order, never changes.
+
+Read `strictRaw` (floating subdivision vs All) and `strictPrimary`
+(adjudicated support vs All) separately. A failure is counted even
+if its output effect is bounded. For each ID absent in any of the
+three sets, charge the largest of its three normalized masses to E.
+Where All has an owner without a reference domain, its nominal
+anchor stays and the entire unknown correction enters the bound.
+A reference-only owner has zero weight in All and is charged too.
+Matching IDs with a mass ratio alert use the exact conditional
+shape but still use All's weight; no replacement of All by exact
+transmission is being tested.
+
+The certificate concerns **one aggregate disputed signal at the
+last pre-run addition**, not reassociation of arbitrary intermediate
+floating sums. For E < 1/4, inserting/removing this mass then
+renormalizing changes normalized weights by at most 2E/(1−E)
+in L1. Allow 16E for both signs, the centroid subtraction and
+headroom. In this fixed shader roughness² ≥ .1, N·L times Smith
+≤ 1/(2 × roughness²), GGX D ≤ 1/(π × .1²); the checked material
+and source envelope gives |L| < 4096 per channel. Add both ends
+of ±16E to W and ±65536E to each pre-film RGB component of **every**
+arm. A changed binary64 input fails the certificate. Otherwise the
+subsequent deterministic view, resolve and rounding receive the
+same inputs, so the post-addition output bound is zero. This is
+not a bound on the remaining quadrature error or all geometric
+roundoff. The controls retain a 2⁻¹⁷¹ mass and reject a support
+interval that perturbs an input.
+
+With the separate `PLD_CHAIR_GLINT` build only, use the shared
+chair-glint.h calibrated camera and its mandatory opening admission.
+The signed crop records remain identical. Report transmitted face
+45550 support and both (926,421) and its 3×3 neighborhood. The
+`grazing` flag measures the 1e−4 clamp or a flip, **not** all
+high-incidence views; the glint can lie in litMetal without it.
 
 ## Separate light curvature from integration uncertainty
 
