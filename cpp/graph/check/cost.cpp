@@ -47,6 +47,7 @@
 
 #include "arms.h"
 #include "kinds.h"
+#include "graph_open.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_graph_control_shaders.h"
 #include "palladion/shaders/pld_graph_hw_shaders.h"
@@ -275,8 +276,8 @@ class GraphCost : public ::testing::TestWithParam<std::pair<std::uint32_t, std::
 };
 
 #define PLD_COST_OPEN(d)                                                              \
-  gpu::DeviceOptions o_ = testkit::options();                                         \
-  PLD_GPU_OPEN(d, o_);                                                                \
+  gpu::DeviceOptions o_ = graphCheckOptions();                                        \
+  PLD_GRAPH_OPEN(d, o_);                                                              \
   ASSERT_TRUE(testkit::unvalidated(*d));                                              \
   if (!d->facts().timestamps) GTEST_SKIP() << "the device reports no timestamps";     \
   const std::uint32_t w = GetParam().first, h = GetParam().second
@@ -665,7 +666,7 @@ TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
   ArmWorld w = arm_world();
   ASSERT_TRUE(w.registry) << w.error;
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
@@ -703,9 +704,9 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
       << "the persistent-cache arm runs only as run_graph_check.sh launches it (its directory and which launch)";
   ArmWorld w = arm_world();
   ASSERT_TRUE(w.registry) << w.error;
-  gpu::DeviceOptions o = testkit::options();
+  gpu::DeviceOptions o = graphCheckOptions();
   o.pipelineCache = dir;
-  PLD_GPU_OPEN(d, o);
+  PLD_GRAPH_OPEN(d, o);
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
@@ -765,9 +766,9 @@ TEST(GraphCostColdCache, AppleCacheEmpty) {
   ASSERT_EQ(bundle_identifier(), expect) << "this process does not run under the arm's own bundle identifier";
   ArmWorld w = arm_world();
   ASSERT_TRUE(w.registry) << w.error;
-  gpu::DeviceOptions o = testkit::options();
+  gpu::DeviceOptions o = graphCheckOptions();
   o.pipelineCache = dir;
-  PLD_GPU_OPEN(d, o);
+  PLD_GRAPH_OPEN(d, o);
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
@@ -814,6 +815,7 @@ TEST(GraphCostColdCache, AppleCacheEmpty) {
 // so the front end's module is built there and the figure against the shared folder's bounds what that build costs.
 TEST(GraphCostText, MetalTextToLibraryAlone) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  validateFramePoolOverride();  // its device is Metal's own (text_to_library.h), with no frame pool to pin
   ASSERT_EQ(testkit::executor(), "metal") << "the text-to-library step alone is Metal's (the script launches it there)";
   const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
   ASSERT_TRUE(v && *v) << "the text-to-library step alone runs on a salt the script draws for it";
@@ -876,6 +878,7 @@ TEST(GraphCostMsl, WriteSaltedModules) {
 // line (paid at build).
 TEST(GraphCostOffline, MetalLibraryFromData) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  validateFramePoolOverride();  // its device is Metal's own (library_from_data.h), with no frame pool to pin
   ASSERT_EQ(testkit::executor(), "metal") << "the load from data is Metal's (the script launches it there)";
   const char* dir = std::getenv("PALLADION_GRAPH_COST_METALLIB_DIR");
   const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
@@ -912,7 +915,7 @@ TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
   ArmWorld w = arm_world();
   ASSERT_TRUE(w.registry) << w.error;
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::uint32_t threads = GetParam();
