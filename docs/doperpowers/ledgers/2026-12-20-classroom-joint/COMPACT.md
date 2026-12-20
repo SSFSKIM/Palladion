@@ -130,10 +130,15 @@ in those counters. The three opening refill logs matched every ID
 and depth against fresh and are not resident payloads.
 
 B avoided 97 untouched exposure halves relative to whole-site
-replay: 320 visible steps, 432 shades and 40 views. B and C used
+replay: 320 visible steps, 432 shades and 40 views. The removed
+97 runs were exactly 40 clear and 57 opaque. Since each untouched
+endpoint had one run, the 40 already account for **all** eligible
+run-backdrop reuses in the one-shot bill; an extra run cache would
+have added none. A per-pose cache could still cover 366 of 2,966
+visible steps, before its own storage and access costs. B and C used
 179,168 and 102,753 discovery gates versus 58,472,444 and
 58,501,109 fresh. Changes in owner or fan geometry at equal packed
-state still matter. Sender tickets and patch wire are separate:
+state still matter. The patch wire is separate from resident state:
 48,730 and 51,431 B transmitted. The 52,090 B coalescer result
 is an **alternative** for skipping publication of B, not what this
 two-publication run paid. The sparse grid samples a small part of
