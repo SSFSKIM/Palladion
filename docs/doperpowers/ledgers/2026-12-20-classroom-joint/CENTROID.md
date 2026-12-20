@@ -29,6 +29,56 @@ with Classroom 59/60. Use base RGB only. Retain the fixture notice,
 NovaZeeke's Japanese Classroom via Benedikt Bitterli (CC BY 3.0),
 `01fd2283d:perf/c11/library/classroom/LICENSE.txt`, and AgX notice.
 
+## Grazing chair: gate Q2 on light, not Screen edges
+
+Source `7545a66ca`, receipt `bcf29f06d:docs/doperpowers/ledgers/2026-12-20-classroom-joint/glint.counts`.
+The admitted fixed view has N·V ≈ .01173 at (926,421). **Strict
+primary support failed on four B steps**, raw subdivision on five
+(six in union). Exact replay found zero mass for the disputed IDs
+45559/45561 at x=1031. Largest charged step mass 3.667e−33; the
+pre-run perturbation test below gave zero post-addition code change.
+This is a bounded-output result, not exact owner agreement.
+
+All−Fine changed 26/97,200 rounded endpoint pixels (A 0+0, B 8+8,
+C 5+5), none by more than one code. The peak was .13224 at
+(926,412), not at the aiming pixel. FixedSpec−Fine reproduced that
+peak to within 3e−9. Q2−Fine peaked at .000159 with zero rounded
+changes; independent Tensor−Fine stayed below 4.68e−9. All−Fine
+changed **no rounded temporal jumps** (continuous peak .04313).
+The 31 changed Whole−All jumps measure transmission instead. The
+camera did not move; this does not test temporal glint sampling.
+
+**Proposed intervention, not run.** All 26 flips were on lit metal
+in mixed exposures with **no visible Boundary step**. Keep All's
+owners, weights, centroids and sky. Reuse its anchor evaluation;
+for each directly lit metal owner, add the Q2 correction over its
+positive fragments, including Constant transmission. For this
+shader unlit owners have view-constant fill when facing is stable.
+Check the raw plane dot over the pixel with a rounding margin
+(affine extrema at corners); include uncertain facing in Q2.
+This crop was entirely metal, with no sampled flips and min N·V
+.01127 versus a pixel's direction spread <.00086. Restricting
+the intervention to metals elsewhere is a policy, not a proof.
+Do not gate on the output, mask ID, Fine or a named facet.
+
+* Across A/B/C, All paid 178,566 anchors, 4,607 lit. Q2 adds three
+  evaluations per selected **triangle**, not per owner. The receipt
+  lacks the joint count. For the lit subset of the measured shapes,
+  **13,809–143,211** additional evaluations vs 1,108,374 ungated:
+  at most four lit anchors could lack a region; of 369,458 shaded
+  triangles at least 173,959−4 belong to dark owners, plus a second
+  triangle for at least 166,196 visible − 8,466 Boundary − 5,357
+  mixed − 4,607 lit = 147,766 dark single-owner Constant squares.
+  Charge any uncertain-facing additions separately, plus facing
+  checks, retaining selected rings and partitioning selected cuts.
+  This prices shading, not timing or an exact-support implementation.
+* For identical stationary geometry, camera and light, cache the
+  combined Constant RGB correction per xy. At most 70+87+71=228
+  distinct lit sites by the two-frame union counts: ≤5,928 bytes
+  for sorted uint16 crop indices and three doubles each, excluding
+  keys and allocation. Never carry that correction to changed views
+  or a spatially varying transmission.
+
 ## Keep transmission fixed
 
 1. Retain visibility polygons even on nonopaque Constant steps;
