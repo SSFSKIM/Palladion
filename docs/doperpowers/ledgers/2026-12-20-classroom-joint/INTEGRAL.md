@@ -71,3 +71,38 @@ excludes input/output storage, face maps, and allocator overhead.
 The binary128 retry uses compiler arithmetic on the engineering
 CPU and has no implied portable device cost. This is not a speed
 claim or a prescribed fallback policy for native rendering.
+
+## Direct source handoff price
+
+`5ee3e016c`, receipt
+`15fdb32cc:docs/doperpowers/ledgers/2026-12-20-classroom-joint/direct.counts`.
+Both direct pairs PASS after the world-axis depth tie correction.
+Count **fanIntegral** and **directPaid** only. The separately
+staged [sector replay](SECTOR.md) in that file measures a different
+arithmetic path on the old hard subset.
+
+| Across two pairs | Guarded | All visible boundaries |
+|---|---:|---:|
+| Integrated steps | 937 | 5,414 |
+| Edges copied | 2,512 | 14,659 |
+| Visible pieces / unit squares | 3,069 / 17 | 7,546 / 4,494 |
+| Edge-piece attempts incl retries | 10,921 | 23,068 |
+| Clip side tests / intersections | 116,788 / 19,736 | 116,788 / 19,736 |
+| Moment triangles | 14,045 | 26,192 |
+| Wide pieces / wide edge-piece attempts | 1,044 / 2,658 | 1,044 / 2,658 |
+| Output owners on integrated steps | 2,379 | 6,856 |
+
+These are alternatives, not additive. Guarded skips only conservative
+single-owner proofs. It saves 4,477 square solves and their edge
+copies, **not one mixed clip**. Both arms still call the light
+estimator 514,605 times including sky; the single-owner difference
+is where the view is sampled. Each arm recorded 38 negative signed
+residues and three first-coordinate repairs, maximum relative
+adjustment below 2.26e−32. The visible field size is not the number
+of real geometric crossings.
+
+Whole-area base jumps disagreed after rounding on 43 of 32,400
+sampled site transitions; guarded and all had none. Continuous peak
+base error was 4.808, .002475 and .000042 codes respectively. These
+are two matched, phase-aligned pairs with fixed midpoint timing,
+not a temporal convergence result or a measured edit reuse rate.

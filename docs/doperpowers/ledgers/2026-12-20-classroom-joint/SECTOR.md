@@ -126,3 +126,59 @@ transmission (repeated for disconnected pieces of that face).
 original and adaptive sectors on hard steps, unchanged area or
 one-line centroid on the others, versus the high projected field.
 The same packed records determine maximal runs in all three.
+
+## Replay: where the error came from
+
+Source `5ee3e016c` (amendment above, after `d5e340825`'s independent
+axis-plane tie fix). Both sector replays passed in
+`15fdb32cc:docs/doperpowers/ledgers/2026-12-20-classroom-joint/direct.counts`.
+Use only the **sector** rows here. The other experiment in that
+receipt uses the [signed integrator](INTEGRAL.md), not this path.
+
+At (1745,557), Classroom 60.0625, face 76294 had a triangle of
+area 4.20623e−28. **All three** vertices narrowed to
+(.406901001930237,.722752869129181). Every side test passed.
+The original accepted mass was .55303806 instead of .27651899;
+the face took half the transmitted weight. The adaptive estimate
+gave it 2.35e−14 vs zero in the independently projected reference.
+Peak absolute base error after the whole frame's transfer changed
+from .152113 to 1.87e−7 codes. Neither changed a rounded channel
+here. A severe ownership error need not produce a severe display
+error for this material and exposure. The synthetic hidden owner
+likewise doubled Z from .25 to .5 before promotion.
+
+| Paid replay work | Binary32 | Binary64 |
+|---|---:|---:|
+| Steps | 978 | 86 |
+| Directed inputs | 3,606 | 327 |
+| Wedges | 3,120 | 278 |
+| Wall scans / sort comparisons | 12,131 / 20,760 | 1,115 / 1,979 |
+| Radial intervals / emitted strips | 4,682 / 3,178 | 437 / 282 |
+| Strip-owner pairs | 3,479 | 1,246 |
+| Clip side tests / crossings | 54,753 / 728 | 16,386 / 2,275 |
+| Fan triangles | 6,720 | 1,629 |
+| Peak local vector bytes | 496 | 912 |
+
+Add 5,020 turn tests. All 86 promotions were early (79 illustration,
+7 zoom). No late replay retries. The wider path accounts for 8.08%
+of steps but **75.76% of crossings**. One reversed binary64 triangle
+was excluded with relative mass 4.55e−20 or less. The nine synthetic
+cap cases are separate: five late retries, all nine usable, including
+the 2⁻⁴⁷ case. The cap rows repeat in each process.
+
+No invalid or suspect adaptive results in the 1,064-step replay.
+The maximum normalized L1 over faces was 9.93e−8 or less in mass
+and 2.64e−7 or less in first moments. 921 steps still exceeded
+1e−8 on either metric. There were 70 extra and four absent face
+entries relative to the projection, none larger than 1.11e−12 of
+transmission. Those differences are not a proof of byte equality
+or exact support. The two full exposure displays were checked at
+the reported pixel only.
+
+**Retain this as a CPU comparator.** It replaces the binary128
+arithmetic in this diagnostic, not the rest of the visibility
+pipeline. The cost of divergent wider work, original-precision
+inputs, ordering checks and sorting is unresolved on hardware.
+For motion, repeatable Screen sectors can be reused only under
+unchanged directed inputs and precision choice. Moving owners
+still require fresh turns and intersections.
