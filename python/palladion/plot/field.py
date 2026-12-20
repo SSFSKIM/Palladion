@@ -1,0 +1,142 @@
+"""A plane vector field sampled once in space. Motion stays in the package."""
+
+from __future__ import annotations
+
+import math
+from fractions import Fraction
+
+from palladion import expr as X
+from palladion.compat import idioms
+from palladion.geometry import Polygon
+from palladion.geometry._space import times
+from palladion.mobject import as_point
+from palladion.mobject.values import fold
+from palladion.tex.matrix import KeyedGroup
+from palladion.theme.colors import color as parse_color
+
+from ._values import varies
+from .regions import MovingRegion
+
+
+def _axis(spec, name):
+    if len(spec) not in (2, 3) or varies(spec) or not all(math.isfinite(x) for x in spec):
+        raise ValueError(f"VectorField {name}: give fixed finite (start, end[, step])")
+    # Decimal steps land at the same sample after extending either end.
+    lo, hi, step = [Fraction(str(float(v))) for v in (*spec, 1)[:3]]
+    if step <= 0 or hi < lo:
+        raise ValueError(f"VectorField {name}: use increasing bounds and a positive step")
+    return lo, step, 1 + (hi-lo)//step
+
+
+def _grid(axis, name):
+    start, step, count = axis
+    sites = [float(start + i*step) for i in range(count)]
+    if len(set(sites)) != count:
+        raise ValueError(f"VectorField {name}: step too small for distinct sample positions")
+    return sites
+
+
+def _unit(u, v):
+    # Normalize before squaring: field units need not be display units.
+    if not varies((u, v)):
+        length = math.hypot(u, v)
+        if not math.isfinite(length):
+            raise ValueError("VectorField requires finite vector magnitudes")
+        return (u/length, v/length, length) if length else (0., 0., 0.)
+    peak = X.maximum(abs(u), abs(v))
+    divisor = X.where(peak > 0., peak, 1.)
+    a, b = u / divisor, v / divisor
+    norm = X.sqrt(a*a + b*b)
+    safe = X.where(peak > 0., norm, 1.)
+    return a / safe, b / safe, peak * norm
+
+
+class _MovingArrow(MovingRegion):
+    def get_end(self):
+        return self._vertex(4)
+
+
+class _StaticArrow(Polygon):
+    def get_end(self):
+        return self.get_vertices()[4]
+
+
+class ArrowVectorField(KeyedGroup):
+    """One arrow at each (x, y) of a fixed grid, including on-grid endpoints.
+
+    func takes a point (x,y,0) in field coordinates and returns two or
+    three components (z must be zero). A tracker or time in its result
+    moves the existing arrows. Zero vectors have no ink. By default
+    length saturates below half a grid step; length_func receives the
+    magnitude and returns a display length in scene units. Use identity
+    for exact lengths. Colour interpolates over the *unscaled* magnitudes,
+    clamped to magnitude_range, unless color fixes a single ink.
+
+    arrows[x, y] is the existing mark. get_vector(p) makes a new one
+    at p in the original field coordinates, before group placement.
+    """
+
+    def __init__(self, func, *, x_range=(-6, 6), y_range=(-3, 3), length_func=None,
+                 color=None, colors=("#408cd4", "#ffce70"), magnitude_range=(0., 2.), key=None):
+        super().__init__(key=key)
+        xs, ys = _axis(x_range, "x_range"), _axis(y_range, "y_range")
+        if xs[2] * ys[2] > 65536:
+            raise ValueError("VectorField exceeds 65536 draws; increase x_range or y_range step")
+        self.func = func
+        self.length_func = length_func
+        self.spacing = float(min(xs[1], ys[1]))
+        self.colors = tuple(map(parse_color, (color,) if color is not None else colors))
+        self.low, self.high = map(float, magnitude_range)
+        if not self.colors or not (math.isfinite(self.low) and math.isfinite(self.high) and self.low < self.high):
+            raise ValueError("VectorField needs at least one color and an increasing finite magnitude_range")
+        self.arrows = {}
+        xs, ys = _grid(xs, "x_range"), _grid(ys, "y_range")
+        for y in ys:
+            for x in xs:
+                self.arrows[x, y] = self.get_vector((x, y), key=self.child_key(f"at.{x},{y}"))
+        self.add(*self.arrows.values())
+
+    @staticmethod
+    def scale_func(func, scalar):
+        """Scale the physical field before applying the display length and colour map."""
+        return lambda p: times(as_point(func(p)), scalar)
+
+    def _paint(self, magnitude):
+        rgb = self.colors[0]
+        if len(self.colors) == 1:
+            return rgb
+        step = (self.high - self.low) / (len(self.colors) - 1)
+        for i, (a, b) in enumerate(zip(self.colors, self.colors[1:])):
+            t = X.minimum(1., X.maximum(0., (magnitude - self.low) / step - i))
+            rgb = tuple(v + (y-x)*t for v, x, y in zip(rgb, a, b))
+        return tuple(map(fold, rgb))
+
+    def get_vector(self, point, *, key=None):
+        p = as_point(point)
+        x, y, z = p
+        u, v, w = as_point(self.func(p), "VectorField result")
+        if varies((z, w)) or z != 0 or w != 0:
+            raise ValueError("VectorField is planar; point and vector must have z=0")
+        ux, uy, length = _unit(u, v)
+        if self.length_func is None:
+            size = .45 * self.spacing * fold(X.tanh(length))
+        else:
+            size = fold(self.length_func(length))
+        dx, dy = fold(ux*size), fold(uy*size)
+
+        def at(along, across):
+            return (x + along*dx - across*dy, y + along*dy + across*dx, 0.)
+
+        # Start at the centre of the tail; vertex 4 is the tip.
+        vertices = [(x, y, 0.), at(0., -.052), at(.65, -.052), at(.65, -.19),
+                    at(1., 0.), at(.65, .19), at(.65, .052), at(0., .052)]
+        style = dict(stroke_width=0., fill_opacity=1., key=key)
+        mark = _MovingArrow(vertices, **style) if varies(vertices) else _StaticArrow(*vertices, **style)
+        mark.node.fill_color = self._paint(length)
+        mark.node.visible = fold(X.where(length > 0, 1., 0.))
+        return mark
+
+
+idioms.install(ArrowVectorField, "class:ArrowVectorField")
+VectorField = ArrowVectorField
+__all__ = ["ArrowVectorField", "VectorField"]
