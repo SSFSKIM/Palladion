@@ -3,6 +3,7 @@
 #include "motion_fold.h"
 #include "motion_band.h"
 #include "motion_gate.h"
+#include <cpp/render/tier0/tests/snapshot_scene.h>
 
 #include <gtest/gtest.h>
 #include <iostream>
