@@ -161,3 +161,39 @@ named: 142 worlds (fourth and their red forms), 12683065 states
 probe: seeds 1-12, 250 worlds each: 2569 run, 431 skipped (419 past 3000000 states, 12 past the slots), 14.4% skipped; smaller probes (over a third skipped): none
 calls worlds 32 states 5519 transitions 5487 quiescent 1555 sleepers 0 publications 0 largest 545 entries 0 cpu 0.0
 ```
+
+## Closed-obstacle holder set, 363d04bae
+
+Mutation 77: in the final closure's link loop, mark the requester instead of each holder of the closed scope.
+The old observer is absent. Neither model reads the returned bit. With the mutation, both the independent
+call model and the production traces rejected the report:
+
+| Test | Red diagnostic |
+|---|---|
+| RoomDifferential.InheritedCircle | inherited circle step 4 stream: expected Wait(Growth), got EndThisFrame |
+| RoomDifferential.InheritedObstacle | inherited obstacle step 6 stream: expected Wait(Growth), got EndThisFrame |
+| Yield.AnInheritedObstacleDoesNotMakeAnOutsideFrameAVictim | the same stall picked a second victim outside its closed child |
+| Yield.AnOutsideParkedFrameLeavesTheHoldersOwnReportIntact | C was told to end |
+
+Restored: all 17 Yield traces and all 18 differential cases passed, including the empty frame, fallback
+exclusion, both orders of direct growth registration, the gated recovery comparison and byte-family replay.
+
+Stamp step at 363d04bae: all 184 markers green (170 byte classes + one for 32 call programs + one named +
+12 probe units). The per-class counts digest is unchanged from cb91fe5ae.
+
+```text
+fnv1a64 80a29d19a8d303b7 classes 170 worlds 51057 states 2933329493 transitions 11960180746 perclass eb937eef4bd250e2
+named: 142 worlds (fourth and their red forms), 12683065 states
+probe: seeds 1-12, 250 worlds each: 2569 run, 431 skipped (419 past 3000000 states, 12 past the slots), 14.4% skipped; smaller probes (over a third skipped): none
+calls worlds 32 states 5519 transitions 5487 quiescent 1555 sleepers 0 publications 0 largest 545 entries 0 cpu 0.0
+```
+
+Core 407 passed (the two opt-in CPU scheduling death tests skipped; model run separately, stamp guard excluded
+pending the stamp). Lifecycle 73 passed, proof set 60 passed. Mutation 76 still red:
+`gated recoveries step 1 callback for registerA: expected 1, got 0 (missed required wake)`.
+
+All 75 numbered model controls reran at this digest. For 1–61 the only change to the first table was 19:
+`calls: Y8 direct grows: stalled group without exactly one report`. The controls 62–75 stayed red, including
+the ticket and closure checks as distinguished above. With driver 76 and holder-set 77 the count was
+72 red out of 77. The five exceptions were 2 (observable optional calls only), 8 and 48 (retired), 47
+(redundant by argument) and 56 (held by trace).
