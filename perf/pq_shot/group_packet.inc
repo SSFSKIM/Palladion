@@ -1,8 +1,12 @@
 // Inside group::scalar, next to DirectLanes and the same stock Pixel.
 // One posting bit per intersecting command. Increasing set-bit order
 // preserves paint order, even across disjoint spans of the same rank.
+template<class V>
+concept OffsetView=requires(const V& v) { v.offsets; };
+
 struct Temporal : DirectLanes {
   static constexpr U limit=32;
+  static constexpr bool supports_offsets=OffsetView<retained::View>;
   using Views=std::array<retained::View,7>;
   struct Post {
     U word, offset;
