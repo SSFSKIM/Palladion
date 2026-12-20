@@ -25,6 +25,8 @@ or a reason to change the identity of existing renders.
 | What still fails at lower precision? | [Signed clipping](INTEGRAL.md), [collapsed masks and escalation](SECTOR.md) |
 | What changes when only the animation changes? | [Colour revisions](../2026-12-20-ink-regions.md), [trajectory repair](../2026-12-21-lift-rows.md), [mixed scene](REVISION.md) |
 | Does moving the backdrop to shutter midpoints suffice? | [Physical clock](TIME-QUALITY.md), [sampling versus nonlinear grouping](PHASE.md), [packet](../../../../perf/c11/pq_incremental/n1/beam_time.md) |
+| Can cold selection save work before a first edit? | [Panel](PREVIEW.md#cold-close-up-before-the-first-edit), [exact packets](panel.counts) |
+| What survives beyond the 3D glint? | [Full-frame shutter holdouts](HOLDOUT.md), [metric definitions](../../../../perf/c11/pq_incremental/n1/holdout_score.md) |
 | Which representation fits a close-up vs a dispersed preview? | [Selection and reproduction](PREVIEW.md), [dense visibility](RIBBON.md), [light curvature](CENTROID.md) |
 | What if the editor changes it again? | [Bounded state](COMPACT.md), [skipping a superseded preview](COALESCE.md), [continuous window](QUALITY.md) |
 

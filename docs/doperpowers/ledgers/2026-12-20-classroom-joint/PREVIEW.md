@@ -35,6 +35,48 @@ They neither implement a new production cache nor change a preset.
   opening](RIBBON.md) experiments measure further options for this
   work; the sheet's costs do not include those alternative solvers.
 
+## Cold close-up, before the first edit
+
+A fresh request for the [moving-glint panel](EIGHT-QUALITY.md) can
+skip stroke expansion **before** there is any saved frame. Ask for
+the complete 23 stock 64×4 tiles covering the 16×90 request
+(x=918…933, y=344…433). Keep the original 1920×1080 transforms.
+Reject a draw only when the transformed control hull padded for
+the supported stroke or fill misses all of [896,960) × [344,436).
+Touching counts; a zero-area contact can change another draw's
+Hybrid64 classification. Keep whole paths for winding. Unknown
+styles or coordinates outside the guarded range take the ordinary
+route. Do not infer transmission from the resolved colour.
+
+| MID, frames 200 and 201 together | [Full preparation](eight.counts) | [Cold panel](panel.counts) |
+|---|---:|---:|
+| Display draws admitted | 35,472 | 80 |
+| Display strokes expanded | 18,944 | 16 |
+| Display expanded payload, B | 14,304,531 | 45,711 |
+| Stock segments | 2,241,237 | 13,026 |
+| Additional draws flattened for transmission | 35,472 | 0 |
+| Opening strokes expanded | 2,368 | 2 |
+| Opening draws flattened | 5 | 5 |
+
+Transmission reads the same live segments before the next assembly.
+The display still decodes all descriptors, reads the same 4,210,808
+snapshot bytes and performs 141,888 box corner tests. Of 2,962
+bucketed draw rows, 1,256 are swept. Rows can emit work beyond the
+requested columns: 5,437 commands emitted, 2,153 packed. Descriptor
+capacity alone peaks at 1,835,456 bytes. These are work counts and
+payloads, not a latency ratio. In `eightBatch`, strokes are input
+counts; `coldGate expanded_strokes` measures actual expansions.
+
+At `f07b97a0c` build `pq-beam-eight pq-beam-revision palladiond pld-ir`
+under the same CPU guard and private export as [the eight-pose
+test](../../../../perf/c11/pq_incremental/n1/beam_eight.md). Run
+`beam_eight.py --panel`, then `--panel --verify` on the same export.
+Both complete packets match the earlier lengths and SHA-256s,
+including opening labels for MID. Both arms retained all frame,
+display, first-pose and opening keys. The audit also matched 5,760
+synthetic records including a class flip and an empty list. No
+3D playback was rerun: this test changes the producer only.
+
 ## Receiver lifetime
 
 The [sheet](sheet.cpp) retains the incoming canonical bytes with
