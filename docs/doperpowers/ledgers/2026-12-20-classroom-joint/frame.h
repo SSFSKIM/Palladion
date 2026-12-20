@@ -142,6 +142,7 @@ struct Frame {
                 auto all=whole(ref);
                 audit.compare(all,area->whole);audit.compare(all,full->whole);
                 if(patch){
+                    check(uniformPatch==uniformFull&&sameCut(*patch,*full),"canonical replay");
                     audit.compare(all,patch->whole);
                     for(auto* cut:{patch,full}){
                         audit.compare(paint.reverse?ref.out.faces:ref.in.faces,cut->in);
