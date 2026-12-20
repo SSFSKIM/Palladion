@@ -423,3 +423,5 @@ TEST(Authored, Linearity) {
 #include "illustration_cut.inc"
 } // namespace
 } // namespace palladion::pq::motion
+
+#include "film_source.inc"

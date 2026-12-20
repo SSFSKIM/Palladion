@@ -17,7 +17,43 @@ namespace {
 using List=palladion::render::tier0::DisplayList;
 
 void arrange(const List& list,const std::vector<Site>& sites,
-             std::vector<geometry::Partition>& parts);
+             std::vector<geometry::Partition>& parts) {
+  namespace curve=palladion::curve;
+  const curve::Bounds view{-1,-1,float(list.width+1),float(list.height+1)};
+  std::vector<std::vector<size_t>> rows(list.height);
+  for (size_t i=0;i<sites.size();++i) rows.at(sites[i].y).push_back(i);
+  std::vector<std::vector<curve::Segment>> bins(list.height);
+  std::vector<curve::Segment> segments;
+  const auto row=[&](float y){ return int(std::clamp(y,0.f,float(list.height-1))); };
+  for (const auto& d:list.draws) {
+    if (!d.color[3] || d.path->empty()) continue;
+    segments.clear();
+    curve::Bounds box;
+    curve::flatten(*d.path,d.transform,palladion::render::tier0::kFlattenTolerance,
+                   segments,{&box,&view,nullptr});
+    if (segments.empty() || box.y1<=0 || box.y0>=list.height ||
+        box.x1<=0 || box.x0>=list.width) continue;
+    // Include horizontal legs and both off-pixel tails. A draw with
+    // no local crossings may still change T across the entire pixel.
+    int first=list.height,last=-1;
+    for (const auto& s:segments) {
+      const int a=row(std::min(s.y0,s.y1)),b=row(std::max(s.y0,s.y1));
+      first=std::min(first,a);
+      last=std::max(last,b);
+      for (int y=a;y<=b;++y) bins[y].push_back(s);
+    }
+    for (int y=first;y<=last;++y) {
+      auto& bin=bins[y];
+      if (bin.empty()) continue;
+      for (size_t i:rows[y]) {
+        const int x=sites[i].x;
+        if (x+1<=box.x0 || x>=box.x1) continue;
+        parts[i].add(bin,d.color[3],d.rule,x,y);
+      }
+      bin.clear();
+    }
+  }
+}
 
 TEST(Film, FlattenBeforeSelection) {
   palladion::curve::Path path;
