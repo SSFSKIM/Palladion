@@ -725,8 +725,9 @@ TEST_F(MathPackage, StreamOnly) {
   EXPECT_EQ(total.prepared, 2u);
   EXPECT_EQ(total.fetches, 4624u);
   EXPECT_LT(handoff, 12060444u) << "still sent all populated pages";
-  EXPECT_LT(total.sites, 18299712u);
-  EXPECT_LT(total.loads, 18299712u);
+  EXPECT_LT(total.sites, 14164128u) << "no exclusion before resolving";
+  EXPECT_LT(total.patches, 66898432u) << "stored whole later pages";
+  EXPECT_LT(total.loads, 6193152u) << "gather reread unchanged lanes";
   EXPECT_LE(total.anchor, pq::opening::Probe::default_limit);
   std::cout << "anchor_B=" << total.anchor << " program_B=" << total.retained
             << " compared_B=" << total.compared << " patches_B=" << total.patches
