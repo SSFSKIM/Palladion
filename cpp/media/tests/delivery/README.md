@@ -23,7 +23,7 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
-* **W-math retime.** [Real-source repair protocol](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md#can-a-revision-actually-omit-encoder-submissions)
+* **W-math retime.** [Measured 24-picture repair](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md#can-a-revision-actually-omit-encoder-submissions)
   separates FFV1 submissions from packet copies and full checks. The
   integrated producer lives at a separate private pin, not this checkout.
 * **Cue retime.** [Movie identity and closed stretches](../../../../docs/doperpowers/ledgers/2026-12-20-cue-movie.md)
