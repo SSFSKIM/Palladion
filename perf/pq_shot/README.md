@@ -112,6 +112,9 @@ for the same reuse:
   prices the narrower retained-program path: keep the opening atlas
   and compare 4×4 cells across poses instead of replaying eight wide
   lists per thread.
+  [3+4 CPU comparison](split.md) carries state only on lanes that
+  diverge from opening. The measured cell depths make an uncut
+  4×4 comparison worth testing, subject to real dispatch costs.
   A [bounded channel table](channel.md) helps only with opaque states;
   [whole-path streaming](front.md) loses on producer memory. A different
   [source-curve order](cursor.md) recovers much of that cost at 1080p,
