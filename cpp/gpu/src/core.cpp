@@ -1448,6 +1448,14 @@ public:
     std::atomic<RecordingState> state_{RecordingState::Recording};
     std::string refusal_;
     RefusalKind refusalKind_ = RefusalKind::None;  // set where record refuses for memory: Placement or Physical
+    // The device's state and its frame's room in the hold that committed it, for a pass's memory refusal after its
+    // open (refuseOnRecorder: the driver answers outside the lock). DeviceImpl::deviceRefusalWithoutMaker reads it.
+    struct OpenBase {
+        uint64_t returnGen = 0, credits = 0;  // DeviceImpl::AtCommit's
+        uint64_t cohort = 0;
+        uint64_t frees = 0;  // DeviceImpl::freesSettled_
+        uint64_t frameGen = 0;
+    } openBase_;
     // Its placements' request (DeviceImpl::requestKey, set where record sets its frame's): the lineage a device refusal
     // of this recording's memory records, at record time or at a pass's open, whatever its frame recorded since.
     uint64_t reqKey_ = 0;
@@ -1946,7 +1954,10 @@ public:
     // A device refusal no fresh make caused (record's placed texture, a pass's attachment view): every device refusal
     // in Normal gates the device, here with a recovery of no maker of its own; its Device ticket has no cohort.
     // `request`: the refused recording's own placement key (RecordingImpl::reqKey_), not its frame's latest.
-    Refusal deviceRefusalWithoutMaker(BudgetImpl* b, uint64_t bytes, FrameImpl* f, uint64_t request) {
+    // `base`: a pass's refusal after its open, decided outside the lock: its ticket samples the device as the recording's
+    // commit found it (earlier, so a return or a recovery completed since calls it), not as this hold does.
+    Refusal deviceRefusalWithoutMaker(BudgetImpl* b, uint64_t bytes, FrameImpl* f, uint64_t request,
+                                      const RecordingImpl::OpenBase* base = nullptr) {
         // A retry with nothing the gate reads moved since its lineage's refusal: the standing refusal's finality.
         const uint64_t key = f ? lineageKey(request, ~uint64_t(0), 0) : 0;
         if (f) f->reqChunk_ = {MemKind::Textures, 0, key};  // record-time memory: no fresh chunk, the device's lineage
@@ -1967,8 +1978,17 @@ public:
             frameEntered(*f, key);  // the device refused it: the record holds, whatever this call's exit finds
             if (tlCall && tlCall->lineageFrame == f) tlCall->lineageFrame = nullptr;
         }
-        const needplan::Entry e{false, exposed ? pressureState_.cohort : needplan::kNoCohort};
-        return deviceWait(e, atCommit(b), b, bytes, f);
+        // Since the baseline, a recovery completed (an exposure that ended in the gap: its cohort, which the completion
+        // moved past) or a free settled (a speculative drain outside a recovery moves neither E2 nor the cohort: a
+        // return generation the device has moved past): either way the ticket is called as it registers. An extra
+        // wake costs a retry refused again; a lost one is a hang.
+        const uint64_t cohort = exposed                                         ? pressureState_.cohort
+                                : base && base->cohort != pressureState_.cohort ? base->cohort
+                                                                                : needplan::kNoCohort;
+        AtCommit at = base ? AtCommit{base->returnGen, base->credits} : atCommit(b);
+        if (base && base->frees != freesSettled_ && at.returnGen == pressureState_.returnGen)
+            at.returnGen = pressureState_.returnGen - 1;
+        return deviceWait(needplan::Entry{false, cohort}, at, b, bytes, f);
     }
     // A fresh-making call's reservation and exit (gpu.h, "Room"), under the lock: whether it may reserve now (else a
     // Gate ticket), its entry, and its exit in the one hold that also rolls back, retires its speculative bytes (`spec`),
@@ -2475,11 +2495,15 @@ public:
     // final sentence): every root's marked change for any byte released, speculative included (physical room for the
     // room tickets), and E2 when non-speculative bytes are among them (needplan::acknowledged). Called by every thread
     // that releases, as it takes the lock after its release, so the calls it makes run there.
+    // Frees completed and acknowledged, speculative or not (noteReleases): a pass-open baseline's (RecordingImpl::
+    // openBase_), since a speculative drain moves neither E2 nor, outside a recovery, the cohort.
+    uint64_t freesSettled_ = 0;
     void noteReleases() {
         const BackendImpl::Released r = backend_->takeReleasedHere();
         if (!r.bytes) return;
         for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->deviceReleased();
         needplan::acknowledged(pressureState_, r.bytes, r.speculative);
+        ++freesSettled_;
         m_.changed();
     }
     std::shared_ptr<Recording> recordOnce(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
@@ -2606,7 +2630,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[size_t(ParkPoint::Exiting) + 1];  // by ParkPoint
+    Park parks_[size_t(ParkPoint::PassRefused) + 1];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -4076,7 +4100,8 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
             // The device refused memory no fresh make asked for (a pass's attachment view): a Device ticket.
             if (kind == RefusalKind::Physical && frame && live()) {
                 refused_ = dev->placementAnswer(
-                    dev->deviceRefusalWithoutMaker(frame->budget_, frame->reserved_, frame.get(), reqKey_), *frame);
+                    dev->deviceRefusalWithoutMaker(frame->budget_, frame->reserved_, frame.get(), reqKey_, &openBase_),
+                    *frame, openBase_.frameGen);
                 if (refused_.never()) why += "; " + DeviceImpl::deviceFinal("the pass's memory was");
                 if (refused_.action() == Refusal::Action::LoansEnd) why += "; " + FrameImpl::loansEndText();
             }
@@ -4787,6 +4812,7 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         nat->open(po);
         bool memory = false;
         if (std::string why = takeRefusal(&memory); !why.empty()) {  // the pass is not begun: nothing more is recorded
+            if (memory) r.dev->parkAt(DeviceImpl::ParkPoint::PassRefused);  // testing: refused, outside the lock
             // A driver out of memory (an attachment view) is physical, as at the texture's placement: no growth
             // answers it, and it carries no shortfall.
             if (memory) why += ": physical memory, which no growth answers";
@@ -6366,6 +6392,11 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     r->refusal_ = why;
                     r->maybeDone(d);
                 } else {
+                    // Its pass opens refuse for memory outside the lock (the driver's answer before refuseOnRecorder
+                    // takes it): the device's state and the frame's room as this hold finds them, the baseline its
+                    // Device ticket is built from then (the same-hold rule: earlier, so a return in between calls it).
+                    const AtCommit at = atCommit(fr.budget_);
+                    r->openBase_ = {at.returnGen, at.credits, pressureState_.cohort, freesSettled_, fr.gen_};
                     // Committed: products, surfaces, seeds, the frame's kept slots.
                     auto conservative = Obligations{kStageCompute | kStageVertex | kStageFragment | kStageColorTarget |
                                                         kStageDepthTarget | kStageCopy | kStageTile,

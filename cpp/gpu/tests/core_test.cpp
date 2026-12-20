@@ -6,7 +6,7 @@
 // disagreements with production (and pins 5-8) and the shared closure turned red, each asserting only what a caller
 // observes (what is reported or answered, who is called and how often, what is made). Any restructure of how waiting,
 // deficit wakes, lineage or a met cut are recorded keeps them green. One filter runs them all:
-//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole:Room.AFrameDroppedWithoutAReleaseEndsItsWaiting:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsLocalReservationIsCheckedAgain:Room.AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed:Room.AGrowWhileItsGrowthWaitsIsACallThatEndsItsToldRefusal:FramePool.AReleasedFramesFinalAnswerStandsAtItsCallsExit:FramePool.APlacementsCutIsAnUncountedPhysicalRefusal:FramePool.ACutPlacementIsAnsweredNotReplayedThoughAnotherCallPlacedItsRegionMeanwhile:FramePool.ADeviceRefusalIsAnsweredForItsRequestThoughTheRetryLacksCredit:Room.ACutsTicketStandsBesideTheGrowthCircleItsExitOpens:Room.AnExitsTicketSamplesItsFramesRoomInTheHoldThatArmedIt:Room.AReadbackHoldAndARuleRefusedRecordAreCallsThatEndTheFramesToldRefusal
+//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole:Room.AFrameDroppedWithoutAReleaseEndsItsWaiting:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsLocalReservationIsCheckedAgain:Room.AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed:Room.AGrowWhileItsGrowthWaitsIsACallThatEndsItsToldRefusal:FramePool.AReleasedFramesFinalAnswerStandsAtItsCallsExit:FramePool.APlacementsCutIsAnUncountedPhysicalRefusal:FramePool.ACutPlacementIsAnsweredNotReplayedThoughAnotherCallPlacedItsRegionMeanwhile:FramePool.ADeviceRefusalIsAnsweredForItsRequestThoughTheRetryLacksCredit:Room.ACutsTicketStandsBesideTheGrowthCircleItsExitOpens:Room.AnExitsTicketSamplesItsFramesRoomInTheHoldThatArmedIt:Room.AReadbackHoldAndARuleRefusedRecordAreCallsThatEndTheFramesToldRefusal:Room.APassRefusedAfterItsOpenIsAnsweredAsTheRecordingsCommitFoundTheDevice
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
@@ -7941,6 +7941,86 @@ TEST(Room, AReadbackHoldAndARuleRefusedRecordAreCallsThatEndTheFramesToldRefusal
         r.reset();
         C.frame->release();
         A.frame->release();
+    }
+}
+
+// A pass refused for memory after its open is answered as the recording's commit found the device (the same-hold
+// audit of 176eaf348: the driver refuses outside the lock, and refuseOnRecorder sampled the device only in its later
+// hold). A persistent range keeps something able to come back. F's recording of one placed texture is committed; its
+// pass's open is refused for memory (the trace) and held before the refusal is recorded. Meanwhile an unrelated
+// resident texture is released and its free acknowledged (a non-speculative return); or another maker's speculative
+// prefix, pending when the recording was committed, drains, completing its recovery; or a gated maker's prefix drains
+// outside any recovery (no return, no cohort moved). The recording's Device ticket, built from the commit's baseline,
+// is called as it registers; sampled after, it would sleep though room came back.
+TEST(Room, APassRefusedAfterItsOpenIsAnsweredAsTheRecordingsCommitFoundTheDevice) {
+    enum class Gap { Return, Recovery, Drain };
+    for (const Gap gap : {Gap::Return, Gap::Recovery, Gap::Drain}) {
+        SCOPED_TRACE(gap == Gap::Return     ? "a texture's free is acknowledged"
+                     : gap == Gap::Recovery ? "a speculative prefix drains, completing its recovery"
+                                            : "a gated maker's prefix drains outside any recovery");
+        const bool spec = gap != Gap::Return;
+        Fixture f;
+        auto& core = detail::coreOf(f.d());
+        auto holder = f.d().allocate(f.d().residentBudget(), 8 * KiB, "holder");  // persistent: E6 stays false
+        ASSERT_EQ(holder->state(), RangeState::Allocated);
+        TextureDesc td;
+        td.format = Format::R8Unorm, td.width = td.height = 16, td.usage = kTexSampled;
+        auto other = f.d().allocateTexture(f.d().residentBudget(), td, "other");  // freed whole (no kept range)
+        ASSERT_EQ(other->state(), RangeState::Allocated);
+        auto frame = f.admit(0, 0, 0, 8 * KiB);  // its texture chunk
+        ASSERT_TRUE(frame);
+        Admission m;
+        if (gap == Gap::Drain) {  // a refusal under no pressure gates the device; its recovery completes at once
+            f.t->refuseAllocationsAfter(0);
+            auto refused = f.d().allocate(f.d().residentBudget(), 8 * KiB, "refused");
+            f.t->refuseAllocationsAfter(~uint64_t(0));
+            ASSERT_EQ(refused->state(), RangeState::Refused);
+            ASSERT_TRUE(detail::pressureView(f.d()).gated);
+        }
+        if (spec) {  // another maker's prefix made and its second part refused: speculative, its free pending
+            f.t->refuseAllocationsAfter(1);
+            Reservation rm;
+            rm.scratch = 8 * KiB, rm.readback = 8 * KiB;
+            m = f.d().admit(f.d().frameBudget(), rm);
+            f.t->refuseAllocationsAfter(~uint64_t(0));
+            ASSERT_FALSE(m.frame);
+        }
+        Builder b;
+        const uint32_t t = b.texture(kTexStorage, Format::RGBA8Unorm, 16, 16);
+        b.compute({{t, W, kStageCompute}});
+        auto r = f.d().record(frame, b.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        const detail::PressureView before = detail::pressureView(f.d());
+        f.t->refusePassOpensAfter(0);
+        core.armPark(detail::Core::ParkPoint::PassRefused);
+        bool opened = true;
+        std::thread th([&] { opened = r->list(0)->compute(0) != nullptr; });
+        const bool parked = core.waitParked(detail::Core::ParkPoint::PassRefused, 5000);
+        if (parked) {
+            f.t->refusePassOpensAfter(~uint64_t(0));
+            if (!spec) other.reset();
+            f.d().reclaim();  // the free acknowledged: a return (E2), or the prefix's drain (its recovery)
+        }
+        core.releasePark(detail::Core::ParkPoint::PassRefused);
+        th.join();
+        ASSERT_TRUE(parked) << "the pass's open was not refused for memory";
+        EXPECT_FALSE(opened);
+        const detail::PressureView after = detail::pressureView(f.d());
+        if (gap == Gap::Return) EXPECT_NE(after.returnGen, before.returnGen) << "the free was no return";
+        if (gap == Gap::Recovery) EXPECT_NE(after.cohort, before.cohort) << "the prefix's recovery did not complete";
+        if (gap == Gap::Drain) {
+            EXPECT_EQ(after.returnGen, before.returnGen) << "the drain was a return";
+            EXPECT_EQ(after.cohort, before.cohort) << "the drain completed a recovery";
+        }
+        ASSERT_EQ(r->state(), RecordingState::Refused);
+        ASSERT_EQ(r->refusalKind(), RefusalKind::Physical) << r->refusal();
+        const Refusal answer = r->refused();
+        ASSERT_TRUE(answer.waits()) << r->refusal();
+        int calls = 0;
+        ASSERT_TRUE(f.d().frameBudget().whenRoom(answer.ticket(), [&] { ++calls; }));
+        EXPECT_EQ(calls, 1) << "the pass's refusal sampled the device after the gap: it sleeps though room came back";
+        r.reset();
+        frame->release();
     }
 }
 

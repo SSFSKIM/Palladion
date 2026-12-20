@@ -1130,9 +1130,10 @@ public:
     // Claimed: a chunk made for a call's retry (makeChunk) published under the lock, the lock released, the retry not
     // yet begun. Reserved: a placement's fresh chunk reserved in its pool (takeChunk), its make (makeChunk) not begun.
     // Exiting: a placement call's retries done (the exit armed, if anything was met), its exit's hold not yet taken.
+    // PassRefused: a pass's open refused for memory by the driver, its refusal not yet recorded under the lock.
     enum class ParkPoint : uint8_t {
         Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven, Claimed,
-        Reserved, Exiting,
+        Reserved, Exiting, PassRefused,
     };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
