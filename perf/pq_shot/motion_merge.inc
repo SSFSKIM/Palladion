@@ -23,11 +23,53 @@ struct Cursor {
   }
 };
 
+// A proof per 64x4 header, local to the synchronous traversal. Bits
+// mark 4x4 cells that might vary spatially within one pose. Keep no
+// result or proof across calls, not even on a hot producer hit.
+struct SpanProof {
+  struct Entry { const StripBuffer* source; Word varied; };
+  Entry cache[16];
+  Word tile=UINT32_MAX, size=0;
+
+  bool constant(const Cursor& cursor,Word id,Work& w) {
+    if (cursor.ordinal==UINT32_MAX) return true; // no participating span
+    const Word t=id/16, bit=1u<<(id%16);
+    const auto* src=cursor.stream.source;
+    if (tile!=t) { tile=t; size=0; }
+    for (Word i=0;i<size;++i) {
+      ++w.proof_tests;
+      if (cache[i].source==src) return !(cache[i].varied&bit);
+    }
+    if (size==std::size(cache)) {
+      ++w.proof_rejects;
+      return false; // unproved, use the ordinary sixteen lanes
+    }
+    ++w.proof_builds;
+    Word varied=0;
+    const auto* h=src->tiles.data()+4*t;
+    for (Word j=0;j<h[1];++j) {
+      const Word word=src->commands.at(2*(h[0]+j));
+      ++w.proof_words;
+      const Word lo=(word>>4)&63, hi=(word>>10)&63;
+      if ((word&15)!=kOpFill) {
+        varied|=(65535u<<(lo/4))&(65535u>>(15-hi/4));
+      } else {
+        if (lo%4) varied|=1u<<(lo/4);
+        if (hi%4!=3) varied|=1u<<(hi/4);
+      }
+    }
+    cache[size++]={src,varied};
+    return !(varied&bit);
+  }
+};
+struct NoProof {};
+
 // K=1: resolve one selected pose at a time. K=8: share a stream
 // across roles only when both the physical program and rank map are
 // identical. Each pose has independent fragment, point and owner state.
-template<Word K>
+template<Word K,bool Spatial>
 struct Batch {
+  [[no_unique_address]] std::conditional_t<Spatial,SpanProof,NoProof> proof;
   Pixel states[K][16];
   bool simple[K];
   Cursor cursors[2*K];
@@ -57,7 +99,7 @@ struct Batch {
     slot.advance(4*(id%16),w);
   }
 
-  void apply(const Cursor& slot,Word left,Work& w) {
+  void apply(const Cursor& slot,Word left,Word shared,Work& w) {
     const auto& fb=*slot.stream.source;
     const Word dbase=slot.base, off=slot.offset, op=slot.word&15;
     const Word x0=(slot.word>>4)&63, x1=(slot.word>>10)&63;
@@ -66,15 +108,20 @@ struct Batch {
     ++w.hits;
     const float* c=p.color;
     const bool opaque=(p.flags&kPaintOpaque)!=0;
+    if constexpr (Spatial) if (slot.roles&shared)
+      check(op==kOpFill && x0<=left && x1>=left+3,"invalid constant-cell proof");
     int sb[4];
     for (Word i=0;i<4;++i) sb[i]=int((fb.sample_bits>>(8*i))&255);
-    for (Word x=std::max(x0,left);x<=std::min(x1,left+3);++x) {
+    const bool single=!(slot.roles&~shared);
+    for (Word x=std::max(x0,left);x<=(single ? left : std::min(x1,left+3));++x) {
       const Word col=x-x0;
-      for (Word ly=0;ly<4;++ly) {
+      for (Word ly=0;ly<(single ? 1u : 4u);++ly) {
         Word pair[2];
         w.coverage+=(op==kOpAlpha || op==kOpMask);
 #include "pq-group-coverage.inc"
-        for (Word roles=slot.roles;roles;roles&=roles-1) {
+        // One static stream may serve both constant and detailed poses.
+        const Word selected=x==left && !ly ? slot.roles : slot.roles&~shared;
+        for (Word roles=selected;roles;roles&=roles-1) {
           ++w.applications;
           const Word t=std::countr_zero(roles);
           auto& s=states[t][4*ly+x-left];
@@ -85,7 +132,7 @@ struct Batch {
     }
   }
 
-  void draw(const Exposure& e,Word id,Word first,Word schedule,Work& w,Observer& sink) {
+  Word draw(const Exposure& e,Word id,Word first,Word schedule,Work& w,Observer& sink) {
     count=0;
     for (Word t=0;t<K;++t) {
       const Word k=first+t;
@@ -97,14 +144,29 @@ struct Batch {
       // Both streams use the post-contact class, even if one list
       // contains no actual commands in this cell.
       simple[t]=!cell.complex;
-      for (auto& s:states[t]) {
+      add(cell.streams[0],1u<<t,id,w);
+      if (e.current[id]&(1u<<k)) add(cell.streams[1],1u<<t,id,w);
+    }
+    Word shared=0;
+    if constexpr (Spatial) {
+      static_assert(K==8);
+      shared=schedule;
+      for (Word n=0;n<count;++n) {
+        const auto& cur=cursors[n];
+        if ((cur.roles&shared) && !proof.constant(cur,id,w)) shared&=~cur.roles;
+      }
+      w.one_pose+=std::popcount(shared);
+    }
+    for (Word t=0;t<K;++t) {
+      if (!(schedule&(1u<<(first+t)))) continue;
+      const Word lanes=(shared&(1u<<t)) ? 1 : 16;
+      for (Word i=0;i<lanes;++i) {
+        auto& s=states[t][i];
         s.reset(simple[t] ? 1 : kFragments);
         s.overflows=0;
       }
-      w.sites+=16;
-      w.resets+=16*(sizeof(Pixel::fm)+sizeof(Pixel::fc)+sizeof(Pixel::sc));
-      add(cell.streams[0],1u<<t,id,w);
-      if (e.current[id]&(1u<<k)) add(cell.streams[1],1u<<t,id,w);
+      w.sites+=lanes;
+      w.resets+=lanes*(sizeof(Pixel::fm)+sizeof(Pixel::fc)+sizeof(Pixel::sc));
     }
     // Stable original draw order. Equal ordinals from different
     // representations affect disjoint pose sets. Within one stream
@@ -121,9 +183,10 @@ struct Batch {
       }
       if (!winner) break;
       const Word left=4*(id%16);
-      apply(*winner,left,w);
+      apply(*winner,left,shared,w);
       winner->advance(left,w);
     }
+    return shared;
   }
 
   Raw pack(Word t,Word i,Work& w) const {
@@ -140,10 +203,10 @@ struct Batch {
   }
 };
 
-template<Word K>
+template<Word K,bool Spatial=false>
 Work merge(const Exposure& e,auto& sink,const Background& bg={}) {
   static_assert(K==1 || K==8);
-  Batch<K> batch;
+  Batch<K,Spatial> batch;
   Raw still[16];
   Run runs[16];
   Word owners[16];
@@ -151,7 +214,7 @@ Work merge(const Exposure& e,auto& sink,const Background& bg={}) {
   // Named buffers, including the full bank even on sparse cells.
   // Does not measure allocator, call stack or the oracle.
   w.scratch_bytes=sizeof(batch)+sizeof(still)+sizeof(runs)+sizeof(owners)+
-                  sizeof(Cell)+sizeof(Paint)+4*sizeof(int)+2*sizeof(Word);
+                  sizeof(Cell)+sizeof(Paint)+4*sizeof(int)+2*sizeof(Word)+(Spatial ? sizeof(Raw) : 0);
   for (Word id=0;id<cells;++id) {
     const Word roles=e.current[id];
     if (!e.cold && !roles && (!e.previous[id] || !sink.want_restore(id))) {
@@ -165,30 +228,41 @@ Work merge(const Exposure& e,auto& sink,const Background& bg={}) {
     const Word absent=255u^roles;
     const Word gap=absent&-absent;
     const Word schedule=roles|gap;
+    Word shared=0;
+    bool uniform=false;
     for (Word k=0;k<8;++k) {
       const Word bit=1u<<k;
-      if (!(k%K)) batch.draw(e,id,k,schedule,w,sink);
-      for (Word i=0;i<16;++i) {
+      if (!(k%K)) {
+        shared=batch.draw(e,id,k,schedule,w,sink);
+        uniform=shared==schedule; // schedule always includes k0
+      }
+      const Raw representative=(shared&bit) ? batch.pack(k%K,0,w) : Raw{};
+      if (!(schedule&bit)) w.inherited+=16;
+      for (Word i=0;i<(uniform ? 1u : 16u);++i) {
         Raw raw;
         if (schedule&bit) {
-          raw=batch.pack(k%K,i,w);
+          raw=(shared&bit) ? representative : batch.pack(k%K,i,w);
           if (gap==bit) still[i]=raw;
-          if (!k) owners[i]=batch.states[0][i].entity;
+          if (!k) owners[i]=batch.states[0][(shared&bit) ? 0 : i].entity;
         } else {
           raw=still[i];
           ++w.held_reads;
-          ++w.inherited;
         }
         runs[i].add(k,raw,bg);
         sink.step(index(id,i),k,raw);
+        if (uniform) for (Word j=1;j<16;++j) sink.step(index(id,j),k,raw);
       }
     }
-    for (Word i=0;i<16;++i) {
+    w.one_cell+=uniform;
+    for (Word i=0;i<(uniform ? 1u : 16u);++i) {
       const Word p=index(id,i);
-      sink.pixel(p,owners[i],runs[i].finish(p,bg));
+      ++w.folds;
+      const auto value=runs[i].finish(p,bg);
+      sink.pixel(p,owners[i],value);
+      if (uniform) for (Word j=1;j<16;++j) sink.pixel(index(id,j),owners[i],value);
     }
   }
-  check(w.emitted+w.skipped==cells && w.sites+w.inherited==128*w.emitted,"motion schedule");
+  check(w.emitted+w.skipped==cells && w.sites+15*w.one_pose+w.inherited==128*w.emitted,"motion schedule");
   return w;
 }
 } // namespace

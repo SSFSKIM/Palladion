@@ -11,9 +11,11 @@
 #include <bitset>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <ostream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace palladion::pq::motion {
@@ -42,15 +44,22 @@ struct Work {
   size_t scratch_bytes=0, cell_reads=0, streams=0, joins=0, comparisons=0;
   size_t scans=0, hits=0, coverage=0, applications=0, overflows=0;
   size_t resets=0, skipped=0, held_reads=0;
+  size_t proof_words=0, proof_tests=0, proof_builds=0, proof_rejects=0;
+  size_t one_pose=0, one_cell=0, folds=0;
   size_t source_bytes() const {
     // Logical inputs: two contact bytes and two stream descriptors,
     // one header per unique cursor; ordinal, sample bits and Paint
     // only on a hit. This is not a claim about physical traffic.
-    return (2+2*sizeof(Stream))*cell_reads+16*streams+8*scans+(8+sizeof(Paint))*hits+8*coverage;
+    return (2+2*sizeof(Stream))*cell_reads+16*streams+8*scans+(8+sizeof(Paint))*hits+8*coverage+
+           sizeof(Word)*(proof_words+2*proof_builds);
   }
 };
 struct Result : Work {
   Work serial;
+#ifdef PLD_MOTION_1080
+  Work interior;
+  size_t spatial_payload=0, post_payload=0;
+#endif
   bool fallback=false;
   size_t class_delta=0, fresh_segments=0, fresh_words=0, fresh_bytes=0, fresh_peak=0;
   size_t oracle_bytes=0;
@@ -80,7 +89,18 @@ struct Result : Work {
        <<" serial_streams="<<c.serial.streams<<" serial_merge_tests="<<c.serial.comparisons
        <<" serial_scans="<<c.serial.scans<<" serial_coverage="<<c.serial.coverage
        <<" serial_source_B="<<c.serial.source_bytes()
-#ifndef PLD_MOTION_1080
+#ifdef PLD_MOTION_1080
+       <<" uniform_poses="<<c.interior.one_pose<<" uniform_cells="<<c.interior.one_cell
+       <<" proof_words="<<c.interior.proof_words<<" proof_tests="<<c.interior.proof_tests
+       <<" proof_builds="<<c.interior.proof_builds<<" proof_rejects="<<c.interior.proof_rejects
+       <<" proof_input_B="<<sizeof(Word)*(c.interior.proof_words+2*c.interior.proof_builds)
+       <<" spatial_sites="<<c.interior.sites<<" spatial_applications="<<c.interior.applications
+       <<" spatial_folds="<<c.interior.folds<<" ordinary_folds="<<c.folds
+       <<" spatial_reset_B="<<c.interior.resets<<" spatial_source_B="<<c.interior.source_bytes()
+       <<" spatial_held_B="<<sizeof(Raw)*c.interior.held_reads
+       <<" spatial_scratch_B="<<c.interior.scratch_bytes<<" spatial_payload_B="<<c.spatial_payload
+       <<" post_equal_payload_B="<<c.post_payload
+#else
        <<" undo_saved="<<c.undo.saved<<" undo_local="<<c.undo.restored<<" undo_debt="<<c.undo.debt
        <<" undo_live="<<c.undo.active<<" undo_sites="<<c.undo.sites<<" undo_source_B="<<c.undo.source
        <<" undo_payload_B="<<c.undo.wire<<" undo_sender_extra_B="<<c.undo.sender
@@ -222,6 +242,9 @@ struct Observer {
   std::vector<Received>& canvas;
   bool receive;
   size_t class_delta=0, checked=0, written=0;
+  Received first{};
+  bool constant=false;
+  size_t equal_cells=0;
   bool want_restore(Word) const { return true; }
 
   void classification(Word id,Word k,bool complex,bool promoted,Word roles) {
@@ -242,6 +265,13 @@ struct Observer {
     const auto& ref=truth.result[p];
     if (s.rgba!=ref.rgba || s.linear!=ref.linear || s.splits!=ref.splits) mismatch("fold",p,7);
     if (tag!=truth.owner[p]) mismatch("opening owner",p,0);
+    // Stronger wire-only control: inspect final words and owners
+    // AFTER all ordinary work. Cannot inform candidate scheduling.
+    if (!(written%16)) {
+      first={s.rgba,tag};
+      constant=true;
+    } else constant&=s.rgba==first.rgba && tag==first.owner;
+    if (written%16==15) equal_cells+=constant;
     if (receive) canvas[p]={s.rgba,tag};
     ++written;
   }
@@ -307,7 +337,23 @@ class Witness {
     result.wire_bytes=(sizeof(Word)+16*sizeof(Received))*result.emitted+result.label_bytes;
     result.receiver_bytes=capacity(canvas);
     result.oracle_bytes+=capacity(last)+capacity(prior);
-#ifndef PLD_MOTION_1080
+#ifdef PLD_MOTION_1080
+    Observer spatial{truth,canvas,false};
+    result.interior=merge<8,true>(*e,spatial,bg);
+    const auto& t=result.interior;
+    check(t.emitted==result.emitted && t.restored==result.restored && t.overflows==result.overflows &&
+          t.reclassified==result.reclassified && t.hits==result.hits && t.coverage==result.coverage &&
+          t.comparisons==result.comparisons && t.scans==result.scans,"spatial discovery mismatch");
+    check(t.sites+15*t.one_pose==result.sites && t.applications<=result.applications &&
+          t.folds+15*t.one_cell==result.folds,"spatial accounting");
+    check(spatial.written==shared.written && spatial.checked==shared.checked &&
+          spatial.equal_cells==shared.equal_cells && t.one_cell<=shared.equal_cells,"spatial expansion");
+    if (e->cold) check(t.sites<result.sites && t.folds<result.folds,"no cold spatial sharing");
+    // Constant-cell payloads replace sixteen words and owners by one
+    // pair. Use one free bit in the cell index; receiver still expands.
+    result.spatial_payload=result.wire_bytes-15*sizeof(Received)*t.one_cell;
+    result.post_payload=result.wire_bytes-15*sizeof(Received)*shared.equal_cells;
+#else
     check(bg==Background{},"reversible fixture requires black");
     undo.visit(*e,truth,canvas,result);
 #endif
