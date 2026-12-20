@@ -194,6 +194,35 @@ TEST_F(MathPackage, IdentityOcclusionAndReturn) {
   ASSERT_EQ(limited.last().bytes,0u);
 }
 
+// White square covers both full pages. A caller ignoring the lane
+// guard can still reconstruct the right pixels but evaluates 64 of 64.
+TEST_F(MathPackage, SkipInsidePages) {
+  boundary::Inputs inputs;
+  ThreadPool pool(1);
+  retained::Producer producer(pool,inputs.paths());
+  const auto frame=inputs.frame(0,false,73);
+  auto v=producer.build(*frame,0);
+  const std::array<U,2> pages{0,8*30};
+  const std::array<U,2> masks{(1u<<31)|(1u<<9),1u};
+  v.pages=pages;
+  v.width=v.wide_w=v.height=8;
+  v.tiles_x=1;
+  v.tiles_y=2;
+  Overlay image;
+  retained::resolve(v,pool,image);
+  ASSERT_EQ(image.entity,std::vector<U>(64,73));
+  v.lanes=masks;
+  retained::resolve(v,pool,image);
+  std::vector<U> ids(64);
+  ids[9]=ids[31]=ids[32]=73;
+  EXPECT_EQ(image.entity,ids);
+  for (U i=0;i<64;++i) {
+    const float expected=ids[i] ? 1.f : 0.f;
+    EXPECT_EQ(image.rgba[4*i+3],expected) << i;
+    EXPECT_EQ(image.alpha_at[4*i],expected) << i;
+  }
+}
+
 TEST_F(MathPackage, PartialBarriers) {
   StripBuffer b;
   b.tiles={0,3,0,1};
