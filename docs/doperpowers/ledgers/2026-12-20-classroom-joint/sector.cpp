@@ -42,6 +42,8 @@ using std::array;
 struct Bill {
     long sites=0,edges=0,flat=0,wedges=0,scans=0,sorts=0,spans=0,crossed=0,negative=0;
     long emitted=0,pairs=0,tests=0,crossings=0,triangles=0;
+    long guards=0,reversed=0,balance=0;
+    double maxRemoved=0,maxBalance=0;
     size_t scratch=0;
 };
 struct Answer {
@@ -72,9 +74,17 @@ template<class R> struct Estimator {
     bool suspect=false;
     Bill& bill;
 
-    explicit Estimator(Bill& b):bill(b){}
+    bool guard=false;
+    R expected=0,removed=0;
+    explicit Estimator(Bill& b,bool checked=false):bill(b),guard(checked){}
     void emit(const bd::Pieces& pieces,V a,V b,V c,V d,R weight){
         ++bill.emitted;
+        if(guard){
+            ++bill.guards;
+            // The sectors are positive convex strips. Independently
+            // price the uncut mass before looping over visible owners.
+            expected+=(cross(b-a,c-a)+cross(c-a,d-a))*weight;
+        }
         for(const auto& piece:pieces){
             ++bill.pairs;
             q={a,b,c,d};
@@ -101,6 +111,9 @@ template<class R> struct Estimator {
             for(size_t k=2;k<q.size();++k){
                 ++bill.triangles;
                 R twice=cross(q[k-1]-q[0],q[k]-q[0])*weight;
+                // A reversed triangle here is roundoff, not a signed
+                // hole. Retain all positive terms, charge lost balance.
+                if(guard&&twice<0){++bill.reversed;removed-=twice;continue;}
                 V v=q[0]+q[k-1]+q[k];
                 sum.m+=twice;sum.x+=twice*v.x;sum.y+=twice*v.y;
             }
@@ -174,6 +187,13 @@ template<class R> struct Estimator {
             z+=s.m/2;
         }
         result.m.z=z;
+        if(guard){
+            if(!(expected>0)){result.suspect=true;return result;}
+            R drift=std::abs(2*z-expected)/expected,loss=removed/expected;
+            bill.maxRemoved=std::max(bill.maxRemoved,double(loss));
+            bill.maxBalance=std::max(bill.maxBalance,double(drift));
+            if(!(drift+loss<=R(8e-6))){++bill.balance;result.suspect=true;}
+        }
         return result;
     }
 };
@@ -215,18 +235,24 @@ struct Meter {
         mass=std::max(mass,e.area);first=std::max(first,e.first);
         over+=std::max(e.area,e.first)>1e-8;
     }
-    void print(const char* label)const{
+    void print(const char* label,bool includeWork=true)const{
         auto& b=work;
         cout<<"sectorScore "<<label<<" sites="<<b.sites<<" invalid="<<invalid
             <<" suspect="<<suspect<<" badZ="<<badZ<<" negative="<<negative<<" offPixel="<<offPixel
             <<" extra="<<ghost<<" extraPeak="<<peakGhost<<" missing="<<missing<<" missingPeak="<<peakMissing
             <<" relativeZ="<<peakZ<<" validOver1e-8="<<over<<" validL1="<<mass<<","<<first
             <<" worst="<<worst.first<<","<<worst.second<<'\n';
-        cout<<"sectorWork "<<label<<" edges="<<b.edges<<" flat="<<b.flat
+        if(includeWork)printWork(label);
+    }
+    void printWork(const char* label)const{
+        auto& b=work;
+        cout<<"sectorWork "<<label<<" sites="<<b.sites<<" edges="<<b.edges<<" flat="<<b.flat
             <<" wedges="<<b.wedges<<" scans="<<b.scans<<" sorts="<<b.sorts<<" spans="<<b.spans
             <<" crossed="<<b.crossed<<" negativeLevels="<<b.negative<<" emitted="<<b.emitted
             <<" pairs="<<b.pairs<<" sideTests="<<b.tests<<" crossings="<<b.crossings
-            <<" triangles="<<b.triangles<<" scratch="<<b.scratch<<'\n';
+            <<" triangles="<<b.triangles<<" scratch="<<b.scratch
+            <<" checks="<<b.guards<<" reversed="<<b.reversed<<" removed="<<b.maxRemoved
+            <<" balanceFail="<<b.balance<<" drift="<<b.maxBalance<<'\n';
     }
 };
 struct Trial {
@@ -247,7 +273,76 @@ struct Trial {
     }
 };
 
+inline bool physical(const bd::Mass& m){
+    if(!(m.z>0&&std::isfinite(m.z)))return false;
+    for(auto& [id,v]:m.weighted)
+        if(!(v.mass>0&&std::isfinite(v.mass)&&v.first.x>=0&&v.first.x<=v.mass&&
+             v.first.y>=0&&v.first.y<=v.mass))return false;
+    return true;
+}
+
+// A collapsed clipping plane evaluates to 0 everywhere, so using a
+// point-like ring as a mask can admit a second copy of a whole strip.
+// Check before the first clip; large-area positive turns are cheap.
+struct Guard {
+    Meter fast,wide,score;
+    long turns=0,early=0,late=0;
+    bool narrow(const bd::Pieces& pieces){
+        using F=Estimator<float>;
+        for(auto& piece:pieces){
+            auto& q=piece.polygon;
+            for(size_t k=0;k<q.size();++k){
+                ++turns;
+                auto a=F::local(q[k]);
+                auto u=F::local(q[(k+1)%q.size()])-a,v=F::local(q[(k+2)%q.size()])-a;
+                // Roundoff scale for unit-square coordinates. Not
+                // an area cutoff: ambiguous pieces go to binary64.
+                float length=std::abs(u.x)+std::abs(u.y)+std::abs(v.x)+std::abs(v.y);
+                if(!(F::cross(u,v)>4*std::numeric_limits<float>::epsilon()*length))return false;
+            }
+        }
+        return true;
+    }
+    Answer solve(const bd::Edges& edges,const bd::Pieces& pieces){
+        ++score.work.sites;
+        if(!narrow(pieces))++early;
+        else{
+            auto a=Estimator<float>(fast.work,true).solve(edges,pieces,true);
+            if(!a.suspect&&physical(a.m))return a;
+            ++late;
+        }
+        return Estimator<double>(wide.work,true).solve(edges,pieces,true);
+    }
+    void print()const{
+        check(early+fast.work.sites==score.work.sites&&early+late==wide.work.sites,"sector charges");
+        cout<<"sectorGuard turns="<<turns<<" early="<<early<<" late="<<late<<'\n';
+        score.print("adaptive",false);fast.printWork("attempt32");wide.printWork("attempt64");
+    }
+};
+
+inline void collapsed(){
+    // A 2^-60 owner inside an opaque area. Its four corners all
+    // become (.5,.5) at f32. Transmission is 1 for x>=.75 only.
+    auto box=[](int id,double x,double y,double r,double b){
+        return bd::Piece{id,{{x,y},{r,y},{r,b},{x,b}}};
+    };
+    double r=.5+0x1p-30;
+    bd::Pieces pieces{box(0,0,0,.5,1),box(1,r,0,1,1),box(2,.5,0,r,.5),
+                      box(3,.5,.5,r,r),box(4,.5,r,r,1)};
+    bd::Edges edges{{{1,0},{1,1},1},{{1,1},{.75,1},1},{{.75,1},{.75,0},1}};
+    Guard test;
+    Bill work;
+    auto before=Estimator<float>(work).solve(edges,pieces,true);
+    auto result=test.solve(edges,pieces);
+    double wrong=before.m.weighted.at(3).mass/before.m.z;
+    check(wrong>.49&&test.early==1&&physical(result.m)&&!result.suspect&&
+          std::abs(result.m.z-.25)<1e-12&&!result.m.weighted.count(3),"collapsed mask control");
+    cout<<"sectorCollapsed beforeZ="<<before.m.z<<" hiddenShare="<<wrong
+        <<" afterZ="<<result.m.z<<" early="<<test.early<<'\n';
+}
+
 inline void stress(){
+    collapsed();
     // Three distinct owners. A distant corner is the ONLY transmitted
     // region. Each of the other two receives opposing large fan terms.
     auto strip=[](int id,double l,double r){
@@ -255,6 +350,7 @@ inline void stress(){
     };
     bd::Pieces pieces{strip(3,0,.31),strip(7,.31,.71),strip(-1,.71,1)};
     Trial trial;
+    Guard guard;
     for(int k:{4,12,20,23,24,25,28,36,47}){
         double h=std::ldexp(1.,-k);
         md::P a{1-h,1},b{1,1-h},c{1,1};
@@ -264,6 +360,8 @@ inline void stress(){
         double u=1-h/3;
         truth.weighted[-1]={truth.z,{truth.z*u,truth.z*u}};
         auto estimates=trial.solve(edges,pieces);
+        auto safe=guard.solve(edges,pieces);
+        guard.score.compare(safe,truth,{k,0});
         trial.compare(estimates,truth,{k,0});
         cout<<"sectorCap exponent="<<k<<" z="<<truth.z;
         for(auto& result:estimates){
@@ -287,7 +385,85 @@ inline void stress(){
         }
     }
     trial.print("caps");
+    guard.print();
 }
+
+// After all admission decisions. Reconstruct the reported outlier's
+// complete shutter using the unchanged baseline on non-hard poses.
+struct Witness {
+    array<ink::State,8> states{};
+    array<array<Light,8>,3> rows{};
+    array<bool,3> valid{true,true,true};
+    LightBill shades;
+    joint::Work common;
+    int steps=0;
+
+    void add(const World& w,const Camera& c,Pixel p,int j,const link::Decoded& d,
+             const bd::Cell& cell,const Answer& old,const Answer& safe,const joint::FieldTruth& ref,
+             bool early,bool late){
+        ++steps;states[j]=d.screen;rows[2][j]=ref.high;
+        if(d.screen.a==1)return;
+        check(ref.valid,"witness needs positive transmission");
+        if(cell.pieces.empty()){
+            joint::Sample s;
+            joint::consume(joint::Move,w,c,p,d,&cell.cut,false,common,s);
+            rows[0][j]=rows[1][j]=s.v[joint::Move];
+            return;
+        }
+        cout<<"sectorWitness t="<<c.frame<<" j="<<j<<" alpha="<<d.screen.a
+            <<" oldPhysical="<<physical(old.m)<<" early="<<early<<" late="<<late
+            <<" zOldSafeTrue="<<old.m.z<<","<<safe.m.z<<","<<ref.z<<'\n';
+        using F=Estimator<float>;
+        for(auto& piece:cell.pieces){
+            auto& q=piece.polygon;
+            auto origin=F::local(q[0]);
+            int distinct=0;
+            float area=0;
+            for(size_t i=0;i<q.size();++i){
+                auto b=F::local(q[i]),e=F::local(q[(i+1)%q.size()]);
+                distinct+=b.x!=e.x||b.y!=e.y;
+                area+=.5f*F::cross(b-origin,e-origin);
+            }
+            auto share=[&](auto& m,double z){
+                auto it=m.find(piece.face);
+                return it==m.end()?0.:it->second.mass/z;
+            };
+            cout<<"sectorMask face="<<piece.face<<" edges32="<<distinct
+                <<" area64="<<md::area(q)<<" area32="<<area<<" ownerShareOldSafeTrue="
+                <<share(old.m.weighted,old.m.z)<<","<<share(safe.m.weighted,safe.m.z)
+                <<","<<share(ref.weighted,ref.z)<<" vertices=";
+            for(auto v:q)cout<<v.x<<","<<v.y<<"/";
+            cout<<" vertices32=";
+            for(auto v:q)cout<<float(v.x)<<","<<float(v.y)<<"/";
+            cout<<'\n';
+        }
+        for(int k=0;k<2;++k){
+            auto& answer=k?safe:old;
+            auto& m=answer.m;
+            if(!physical(m)||answer.suspect){valid[k]=false;continue;}
+            for(auto& [id,v]:m.weighted){
+                auto center=v.first*(1/v.mass);
+                rows[k][j].add(radiance(w,c,id,md::rayAt(c,p,center),shades),v.mass/m.z);
+            }
+        }
+    }
+    void print(int f)const{
+        if(!steps)return;
+        check(steps==8,"witness missing poses");
+        ink::RunBill audit;
+        auto ref=ink::batch(states,rows[2],audit);
+        cout<<"sectorDisplay f="<<f<<" p=1745,557 high="<<ref.base.x<<","<<ref.base.y<<","<<ref.base.z
+            <<" auditCalls="<<common.light.calls+shades.calls;
+        for(int k=0;k<2;++k){
+            cout<<(k?" adaptive=":" original=");
+            if(!valid[k]){cout<<"invalid";continue;}
+            auto v=ink::batch(states,rows[k],audit);
+            cout<<v.base.x<<","<<v.base.y<<","<<v.base.z<<" peak="<<peak(v.base-ref.base)
+                <<" different="<<lighting::differs(v.base,ref.base);
+        }
+        cout<<'\n';
+    }
+};
 
 // Only the replay harness reads Step or runs the high-order reference.
 // Preserve the prior 1,064-step population to isolate arithmetic.
@@ -295,6 +471,8 @@ inline void replay(const World& w,const film::Pair& pair){
     md::Window win(Set(pair.sites.begin(),pair.sites.end()));
     check(win.sites==pair.sites,"changed sector site order");
     Trial all;
+    Guard guard;
+    Witness witness[2];
     bd::Geometry geometry;
     joint::FieldRef audit;
     size_t n=pair.sites.size();
@@ -318,16 +496,35 @@ inline void replay(const World& w,const film::Pair& pair){
         }
         auto cells=geometry.solve(w,c,win.sites,rows,hard);
         auto bins=win.project(w,c,audit.geometry);
-        for(size_t i=0;i<n;++i)if(hard[i]){
+        for(size_t i=0;i<n;++i){
             auto p=win.sites[i];
-            auto results=all.solve(input[i],cells.at(i).pieces);
+            bool trace=pair.first==200&&p==Pixel{1745,557};
+            if(!hard[i]&&!trace)continue;
+            auto ne=guard.early,nl=guard.late;
+            array<Answer,4> results{};
+            Answer adaptive;
+            if(hard[i]){
+                results=all.solve(input[i],cells.at(i).pieces);
+                adaptive=guard.solve(input[i],cells.at(i).pieces);
+            }
             auto ref=audit.solve(w,c,p,bins[i],pair.step(i,f,j));
+            if(trace)witness[f].add(w,c,p,j,rows[i],cells[i],results[1],adaptive,ref,
+                                    guard.early!=ne,guard.late!=nl);
+            if(!hard[i])continue;
             check(ref.valid,"missing solved transmission");
             all.compare(results,{ref.z,ref.weighted},p);
+            guard.score.compare(adaptive,{ref.z,ref.weighted},p);
+            if(!physical(results[1].m)||!physical(results[3].m)||!physical(adaptive.m)||adaptive.suspect)
+                cout<<"sectorFault p="<<p.first<<","<<p.second<<" t="<<c.frame
+                    <<" valid32="<<physical(results[1].m)<<" valid64="<<physical(results[3].m)
+                    <<" early="<<(guard.early!=ne)<<" late="<<(guard.late!=nl)
+                    <<" validAdaptive="<<physical(adaptive.m)<<" suspect="<<adaptive.suspect<<'\n';
         }
     }
     check(all.bill[0].work.sites==(pair.first==200?984:80),"changed sector cohort");
     all.print("replay");
+    guard.print();
+    for(int f=0;f<2;++f)witness[f].print(59+f);
     geometry.print();audit.print();
 }
 } // namespace room::sector
