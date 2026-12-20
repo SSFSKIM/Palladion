@@ -23,9 +23,8 @@ function(pq_motion_target)
   string(REPLACE "// pass 2: sweep and emit, in paint order"
     "if (!contact.empty()) {
       for (size_t x=0; x<s.counts.size(); ++x) {
-        const size_t id=size_t(R)*s.counts.size()+x;
-        contact[id]=std::min<uint8_t>(2,s.counts[x]);
-        if (!base.empty()) s.counts[x]=uint8_t(std::min(2,int(contact[id])+base[id]));
+        contact[x]=std::min<uint8_t>(2,s.counts[x]);
+        if (!base.empty()) s.counts[x]=uint8_t(std::min(2,int(contact[x])+base[x]));
       }
     }" sweep "${sweep}")
   file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/motion-sweep.inc" CONTENT "@sweep@\n};\n" @ONLY)
