@@ -61,6 +61,7 @@ function(pq_motion_target)
     string(SUBSTRING "${source}" ${start} ${length} bucket)
     file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/motion-bucket.inc" CONTENT "@bucket@" @ONLY)
     target_sources(pq-illustration-test PRIVATE
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_gate.cpp"
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_project_test.cpp"
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_band.cpp")
   endif()
