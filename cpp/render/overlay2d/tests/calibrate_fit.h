@@ -111,7 +111,9 @@ inline const char* single_form_name(graph::check::SingleForm f) {
 }
 
 /// `prefix` starts every line ("calibrate" at the sitting, "refit" at the refit).
-inline void print_overlay_fit(const std::string& prefix, const std::string& fit, const graph::check::CostCalibration& c) {
+/// `selected`: the fit is its row's publishable one (the verdict's); only a selected fit prints an initializer.
+inline void print_overlay_fit(const std::string& prefix, const std::string& fit, const graph::check::CostCalibration& c,
+                              bool selected = true) {
   namespace check = graph::check;
   for (const std::string& l : c.lines) std::printf("%s fit=%s %s\n", prefix.c_str(), fit.c_str(), l.c_str());
   std::string intercepts;
@@ -162,7 +164,8 @@ inline void print_overlay_fit(const std::string& prefix, const std::string& fit,
   // A Calibrated row, or one fitted whose chain verdict is owed (not Calibrated, not offered: written as such): the
   // fused row's "row", a list row's "simple.row" or "complex.row".
   const bool owed = !c.refused && c.refusal.find(kChainOwed) != std::string::npos;
-  const bool publishable = fit == "row" || fit == "simple.row" || fit == "complex.row" || fit == "complex.fallback";
+  const bool publishable =
+      selected && (fit == "row" || fit == "simple.row" || fit == "complex.row" || fit == "complex.fallback");
   const std::string var = fit == "simple.row"                                 ? "apple_simple"
                           : fit == "complex.row" || fit == "complex.fallback" ? "apple_complex"
                                                                               : "apple";

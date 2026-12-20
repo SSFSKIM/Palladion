@@ -910,7 +910,7 @@ void sweep(bool timed) {
                                  n.name == "row" || n.name == kFallbackFit
                                      ? "not the publishable fit (" + chosen + " is, by the ruling's preference)"
                                      : "a comparison fit, not the artifact's publishable fit"});
-          print_overlay_fit("calibrate", rn + "." + n.name, shown);
+          print_overlay_fit("calibrate", rn + "." + n.name, shown, false);
           continue;
         }
         const std::string sweep_failure = failure_of(chosen);

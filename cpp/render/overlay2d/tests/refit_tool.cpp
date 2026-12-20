@@ -187,15 +187,21 @@ int main(int argc, char** argv) {
     Row row;
     std::string name;
     check::CostCalibration c;
+    bool selected = false;  // the row's publishable fit: the only one that prints an initializer
   };
   std::vector<Fit> fits;
   std::map<Row, check::CostCalibration> row_fits;  // each row's "row" fit, for the bracket line
   std::map<Row, check::CostCalibration> with_commands_fits;
   std::string rejected;  // the pair's rejection, naming each failing row ("" where both rows' fits stand)
   for (const auto& [row, art] : rows) {
-    // Every spec's refit, then the publishable one by the sitting's own preference (publishable_fit: "row" where it is
-    // fitted, else the complex row's "fallback" where it is); the others are held as comparisons.
-    const std::vector<check::NamedSpec> specs = overlay_calibration_specs(a.run_id, *a.device_class, form, row);
+    // Every spec the artifact records (one written before the fallback records "row" and "no-depth" alone), refitted;
+    // the fit to validate is the one the artifact's verdict names (art.row_name: the sitting chose it by
+    // publishable_fit, and the refit checks that choice rather than choosing again), and by publishable_fit only where
+    // the artifact names none. The others are held as comparisons.
+    std::vector<check::NamedSpec> specs;
+    for (check::NamedSpec& n : overlay_calibration_specs(a.run_id, *a.device_class, form, row))
+      if (n.name == "row" || std::ranges::any_of(art.specs, [&](const check::NamedSpec& r) { return r.name == n.name; }))
+        specs.push_back(std::move(n));
     std::map<std::string, check::CostCalibration> refits;
     std::map<std::string, RowFitOutcome> outcomes;
     for (const check::NamedSpec& n : specs) {
@@ -206,11 +212,13 @@ int main(int argc, char** argv) {
       if (n.name == "row" || n.name == kFallbackFit) outcomes[n.name] = row_fit_outcome(c, check::calibrate_cost(art.points, spec));
       refits[n.name] = std::move(c);
     }
-    // A candidate passes where it is fitted and is the artifact's checked fit (its verdict names it, art.row_name): a
-    // fit the sitting did not check never stands in for one it did (a "row" whose digest differs rejects the pair).
-    const std::string chosen = publishable_fit(specs, [&](const std::string& n) {
-      return outcomes.at(n) == RowFitOutcome::Fitted && (art.row_name.empty() || art.row_name == n);
-    });
+    // A fit the sitting did not check never stands in for the one it did: a named fit that is not fitted (a "fallback"
+    // whose digest differs) rejects the pair.
+    const std::string chosen = outcomes.count(art.row_name)
+                                   ? art.row_name
+                                   : publishable_fit(specs, [&](const std::string& n) {
+                                       return outcomes.at(n) == RowFitOutcome::Fitted;
+                                     });
     const RowFitOutcome o = outcomes.at(chosen);
     const check::CostCalibration& pc = refits.at(chosen);
     row_fits[row] = pc;
@@ -224,7 +232,7 @@ int main(int argc, char** argv) {
       if (n.name != chosen && (n.name == "row" || n.name == kFallbackFit))
         hold_to_status(c, {check::CalibrationState::Refused,
                            "not the publishable fit (" + chosen + " is, by the ruling's preference)"});
-      fits.push_back({row, n.name, std::move(c)});
+      fits.push_back({row, n.name, std::move(c), n.name == chosen});
     }
     if (row == Row::Fused) continue;
     // The commands line, and on request the with-commands fit whole (never Calibrated: a comparison).
@@ -238,7 +246,7 @@ int main(int argc, char** argv) {
     hold_to_status(f.c, standing);  // Calibrated only where every artifact of the sitting reads Calibrated
     if (!rejected.empty()) hold_to_status(f.c, {check::CalibrationState::Refused, "the pair is rejected: " + rejected});
     // A list row's fits print under its name ("simple.row"); the fused row's as before ("row").
-    print_overlay_fit("refit", (f.row == Row::Fused ? "" : std::string(row_name(f.row)) + ".") + f.name, f.c);
+    print_overlay_fit("refit", (f.row == Row::Fused ? "" : std::string(row_name(f.row)) + ".") + f.name, f.c, f.selected);
   }
   for (const auto& [row, c] : with_commands_fits) {
     print_commands_line("refit", row_name(row), commands_count(row), c);

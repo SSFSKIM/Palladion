@@ -899,6 +899,32 @@ TEST(Overlay2dCalibratePlan, TheLoweredPlanChargesEachTightPointExactlyTheFitsCh
   }
 }
 
+// The complex row's fallback (seven terms, no deepest thread's bound cuts) lowers as the full row does: on a sitting
+// whose times do not show that term, its Calibrated fit's tight points lower through the plan charges with no refusal
+// (the candidate's provisional figure counts its own seven terms, as the planner requires) and charge the fit exactly,
+// so its sweep verdict can pass.
+TEST(Overlay2dCalibratePlan, TheComplexFallbackLowersThroughThePlanCharges) {
+  namespace check = graph::check;
+  const std::vector<CalPoint> plan = calibration_plan();
+  auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  const std::string run = "fallback-charges";
+  const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile, ResolveForm::Boundary, Row::Complex);
+  ASSERT_EQ(specs.size(), 3u);
+  ASSERT_EQ(specs[1].name, kFallbackFit);
+  const std::vector<check::SweepPoint> points =
+      synthetic_sitting_points(run, Row::Complex, kComplexDepthThreadBoundCuts);
+  const check::CostCalibration fit = check::calibrate_cost(points, specs[1].spec);
+  ASSERT_EQ(fit.provenance, graph::Cost::Provenance::Calibrated) << fit.refusal;
+  ASSERT_FALSE(fit.charges.empty());
+  std::string error;
+  const std::vector<SitPoint> sits = sitting_points(plan, ResolveForm::Boundary, &error);
+  ASSERT_EQ(error, "");
+  const std::vector<PlanCharge> charges = plan_charges(*dev, fit, points, plan, sits, Row::Complex);
+  ASSERT_EQ(charges.size(), fit.charges.size());
+  for (const PlanCharge& c : charges) EXPECT_EQ(c.error, "") << c.point;
+  EXPECT_EQ(plan_charge_failure(charges, fit.charges.size()), "");
+}
+
 // Rule 16 (ii) (2) reads the real lowering (form C): a tight point's frame is lowered on the sweep's own path (its
 // fixture rows, dispatch_ns = the point's chunk_groups), and the chunks it emits must be the partition the point was
 // measured at, priced by the candidate's cut exactly in fs. A 7,680-group simple split measured at K = 64 (120 groups
@@ -1285,6 +1311,58 @@ TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
     EXPECT_EQ(t.out.substr(at, t.out.find('\n', at) - at).find(kComplexDepthThreadBoundCuts), std::string::npos)
         << "the fallback's initializer prices seven terms";
     EXPECT_NE(t.out.find("not the publishable fit (fallback is"), std::string::npos) << t.out;
+    const auto initializers = [](const std::string& out) {
+      std::size_t n = 0;
+      for (std::size_t at = out.find("apple_complex{"); at != std::string::npos; at = out.find("apple_complex{", at + 1)) ++n;
+      return n;
+    };
+    EXPECT_EQ(initializers(t.out), 1u) << t.out;
+    std::remove(path.c_str());
+    // Both rows' chains owed (passed, not checked): the fallback prints the one complex initializer, "row" none.
+    const auto simple_specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile, ResolveForm::Boundary, Row::Simple);
+    const std::vector<check::SweepPoint> simple_points = synthetic_sitting_points(run, Row::Simple);
+    const check::CostCalibration simple = check::calibrate_cost(simple_points, simple_specs[0].spec);
+    ASSERT_EQ(simple.provenance, graph::Cost::Provenance::Calibrated) << simple.refusal;
+    const std::string simple_owed = write_sitting("boundary-owed-simple", simple_specs, simple_points, &simple.envelope,
+                                                  "", std::nullopt);
+    const std::string owed = write_sitting("boundary-fallback-owed-complex", specs, points, &fallback.envelope, "",
+                                           std::nullopt, std::nullopt, false, kFallbackFit);
+    const ToolRun o = run_refit({simple_owed, owed});
+    EXPECT_NE(o.out.find("chain verdict owed"), std::string::npos) << o.out;
+    EXPECT_EQ(initializers(o.out), 1u) << o.out;
+    std::remove(owed.c_str());
+    std::remove(simple_owed.c_str());
+    // The verdict names the fallback over a row that is not its fit's (its digest differs): the named fit is checked,
+    // never replaced by "row", so the pair is rejected.
+    graph::Cost other = fallback.envelope;
+    other.fixed = graph::Cost::Fs::fs(other.fixed.value() + 1000);
+    const std::string differs = write_sitting("boundary-fallback-digest-complex", specs, points, &other, "", "",
+                                              std::nullopt, true, kFallbackFit);
+    const ToolRun d = run_refit({clean[Row::Simple], differs});
+    EXPECT_EQ(d.exit, 8) << d.out;
+    EXPECT_NE(d.out.find("{\"refit\": \"row_outcome\", \"row\": \"complex\", \"fit\": \"fallback\", \"outcome\": "
+                         "\"digest_mismatch\"}"),
+              std::string::npos)
+        << d.out;
+    std::remove(differs.c_str());
+  }
+  {  // an artifact written before the fallback (its specs "row" and "no-depth" alone) refits its "row" as before
+    const auto all = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile, ResolveForm::Boundary, Row::Complex);
+    std::vector<check::NamedSpec> specs;
+    for (const check::NamedSpec& n : all)
+      if (n.name != kFallbackFit) specs.push_back(n);
+    ASSERT_EQ(specs.size(), 2u);
+    const std::vector<check::SweepPoint> points = synthetic_sitting_points(run, Row::Complex);
+    const check::CostCalibration fit = check::calibrate_cost(points, specs[0].spec);
+    ASSERT_EQ(fit.provenance, graph::Cost::Provenance::Calibrated) << fit.refusal;
+    const std::string path = write_sitting("boundary-prefallback-complex", specs, points, &fit.envelope, "", "",
+                                           std::nullopt, true);
+    const ToolRun t = run_refit({clean[Row::Simple], path});
+    EXPECT_EQ(t.exit, 0) << t.out;
+    EXPECT_NE(t.out.find("{\"refit\": \"row_outcome\", \"row\": \"complex\", \"fit\": \"row\", \"outcome\": \"fitted\"}"),
+              std::string::npos)
+        << t.out;
+    EXPECT_EQ(t.out.find("complex.fallback"), std::string::npos) << t.out;
     std::remove(path.c_str());
   }
   for (const auto& m : {clean, pending})

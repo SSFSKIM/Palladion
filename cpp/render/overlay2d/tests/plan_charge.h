@@ -42,14 +42,25 @@
 namespace palladion::render::overlay2d::test {
 
 /// `fit`'s envelope completed as a lowerable row: Calibrated with its swept ranges and run, production's row of `cls` (the
-/// row's own: the fused one, or the list's) as its provisional figure (outside the ranges); as calibrate_cost made it
+/// row's own: the fused one, or the list's) as its provisional figure (outside the ranges), over the fit's own counts
+/// (the planner refuses a provisional count the Cost does not count, and one it leaves out): each at production's price,
+/// zero where production prices none (a fallback's seven terms beside production's eight); as calibrate_cost made it
 /// where the fit is not Calibrated.
 inline graph::Cost candidate_row(const graph::check::CostCalibration& fit, gpu::DeviceClass cls, Row r = Row::Fused) {
   graph::Cost row = fit.envelope;
   if (row.provenance != graph::Cost::Provenance::Calibrated) return row;
   const std::optional<graph::Cost> production =
       r == Row::Fused ? declared_cost(cost_rows(), cls) : declared_list_cost(cost_rows(), cls, row_complex(r));
-  if (production) row.provisional = graph::Cost::Terms{production->fixed, production->unit, production->counts};
+  if (production) {
+    std::vector<graph::Cost::CountPrice> counts;
+    for (const graph::Cost::CountPrice& c : row.counts) {
+      graph::Cost::CountPrice p{c.name, {}};
+      for (const graph::Cost::CountPrice& q : production->counts)
+        if (q.name == c.name) p.price = q.price;
+      counts.push_back(p);
+    }
+    row.provisional = graph::Cost::Terms{production->fixed, production->unit, std::move(counts)};
+  }
   row.swept.clear();
   for (const graph::check::SweptRange& x : fit.swept) row.swept.push_back({x.name, x.min, x.max});
   for (const graph::check::TermFit& t : fit.fit)
