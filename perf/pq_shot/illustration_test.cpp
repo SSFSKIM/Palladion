@@ -433,3 +433,4 @@ TEST(Authored, Linearity) {
 } // namespace palladion::pq::motion
 
 #include "film_source.inc"
+#include "beam_stock.inc"
