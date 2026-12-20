@@ -172,12 +172,13 @@ struct History {
   }
 };
 
-enum class Replay { Spatial, Temporal, Joint, Adjacent, IndexedSpatial, IndexedAdjacent };
+enum class Replay { Spatial, Temporal, Joint, Adjacent, IndexedSpatial, IndexedAdjacent, Wide };
 
 template<Replay arm,bool Late=false>
 void consume(const Band& band,const Frame& f,const Truth& truth,const Background& bg,Cost& w) {
   constexpr bool Spatial=arm!=Replay::Temporal;
-  constexpr bool Indexed=arm==Replay::IndexedSpatial || arm==Replay::IndexedAdjacent;
+  constexpr bool Wide=arm==Replay::Wide;
+  constexpr bool Indexed=Wide || arm==Replay::IndexedSpatial || arm==Replay::IndexedAdjacent;
   constexpr bool Adjacent=arm==Replay::Adjacent || arm==Replay::IndexedAdjacent;
   constexpr bool returning=arm==Replay::Temporal || arm==Replay::Joint;
   // No cached pointer crosses even one roll callback.
@@ -186,6 +187,7 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
   Word owners[16];
   [[maybe_unused]] std::conditional_t<returning,History,NoProof> history;
   [[maybe_unused]] std::conditional_t<Indexed,std::array<Directory,steps>,NoProof> directories;
+  [[maybe_unused]] std::conditional_t<Wide,std::array<uint16_t,steps>,NoProof> needed;
   Packet packet;
   std::vector<Received> unused;
   Observer oracle{truth,unused,false};
@@ -193,16 +195,30 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
                   +sizeof(Paint)+4*sizeof(int)+2*sizeof(Word);
   if constexpr (returning) w.scratch_bytes+=sizeof(history);
   if constexpr (Indexed) w.scratch_bytes+=sizeof(directories);
+  if constexpr (Wide) w.scratch_bytes+=sizeof(needed);
   for (Word x=0;x<cols;++x) {
     const Word id=band.y*cols+x, left=4*(x%16);
     bool uniform=Spatial;
     if constexpr (returning) history.begin(band.first[x],w);
     if constexpr (Adjacent) w.map_bytes+=sizeof(Roles);
+    if constexpr (Wide) {
+      if (x%16==0) {
+        for (Word k=0;k<steps;++k) needed[k]=band.needed[k][x/16];
+        check(needed[0]==65535,"missing opening replay");
+        w.map_bytes+=sizeof(needed);
+      }
+    }
     auto verify=[&](Word k) {
       for (Word i=0;i<16;++i) oracle.step(index(id,i),k,runs[uniform ? 0 : i].raw);
     };
     for (Word k=0;k<steps;++k) {
-      if constexpr (Adjacent) {
+      if constexpr (Wide) {
+        if (!(needed[k]&(1u<<(x%16)))) {
+          ++w.adjacent;
+          verify(k);
+          continue;
+        }
+      } else if constexpr (Adjacent) {
         // No saved halves or slot map. Repeated neighbours extend
         // the existing open run, even in a long chain of repeats.
         if (band.first[x][k]!=k) {
@@ -379,6 +395,10 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   // The predecessor schedule can only miss interrupted returns. Stock
   // still verifies the independently replayed halves and the packet.
   Cost adjacent,indexed_spatial,indexed_adjacent,late;
+  // Evidence only. The Wide producer and receiver see none of the
+  // predecessor control's decisions until after the row is consumed.
+  using Demand=std::array<uint16_t,steps>;
+  std::vector<Demand> expected(cells/16);
   next=0;
   const auto local=roll(f,pool,[&](const Band& band) {
     check(band.y==next && next<rows && band.first.size()==cols,"unexpected adjacent band");
@@ -386,6 +406,9 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
     consume<Replay::IndexedSpatial>(band,f,truth,bg,indexed_spatial);
     consume<Replay::IndexedAdjacent>(band,f,truth,bg,indexed_adjacent);
     consume<Replay::IndexedAdjacent,true>(band,f,truth,bg,late);
+    for (Word x=0;x<cols;++x)
+      for (Word k=0;k<steps;++k) if (band.first[x][k]==k)
+        expected[(band.y*cols+x)/16][k]|=1u<<(x%16);
     ++next;
   },BandProof::Adjacent);
   ASSERT_TRUE(local.accepted);
@@ -464,5 +487,35 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   EXPECT_GT(late.promotions,0u);
   EXPECT_LT(late.resets,base.resets);
   EXPECT_LT(late.pack_slots,base.pack_slots);
+
+  Cost wide;
+  next=0;
+  const auto pair=roll(f,pool,[&](const Band& band) {
+    check(band.y==next && next<rows,"unexpected wide band");
+    for (const auto& m:band.needed) check(m.size()==cols/16,"missing wide proof");
+    consume<Replay::Wide,true>(band,f,truth,bg,wide);
+    for (Word x=0;x<cols/16;++x) for (Word k=0;k<steps;++k) {
+      const Word t=band.y*(cols/16)+x;
+      const Word diff=band.needed[k][x]^expected[t][k];
+      if (diff) mismatch("predecessor decision",index(16*t+std::countr_zero(diff),0),k);
+    }
+    ++next;
+  },BandProof::Wide);
+  ASSERT_TRUE(pair.accepted);
+  ASSERT_EQ(next,rows);
+  wide.report(position,"wide",labels);
+  totals("wide",pair,wide);
+  EXPECT_EQ(pair.head_reads+pair.head_writes,0u);
+  EXPECT_EQ(pair.role_reads,0u);
+  EXPECT_LE(pair.command_reads,pair.command_words);
+  EXPECT_EQ(wide.streams,pair.representatives);
+  EXPECT_EQ(wide.adjacent,late.adjacent);
+  EXPECT_EQ(wide.sites,late.sites);
+  EXPECT_EQ(wide.applications,late.applications);
+  EXPECT_EQ(wide.payload,late.payload);
+  EXPECT_EQ(wide.overflows,late.overflows);
+  EXPECT_EQ(wide.pack_slots,late.pack_slots);
+  EXPECT_EQ(wide.map_bytes,expected.size()*sizeof(Demand));
+  EXPECT_LT(wide.incidences,late.incidences);
 }
 } // namespace palladion::pq::motion
