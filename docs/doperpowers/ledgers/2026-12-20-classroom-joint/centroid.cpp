@@ -29,6 +29,9 @@
 #include "integral.h"
 #include "directscore.h"
 #include "directpath.h"
+#ifdef PLD_CHAIR_GLINT
+#include "chair-glint.h"
+#endif
 #include "quality-score.h"
 #include "centroid-quadrature.h"
 
@@ -36,6 +39,10 @@ namespace room::centroid {
 using std::string;
 constexpr int All=Rules,FixedSpec=Rules+1,Arms=Rules+2;
 enum : unsigned {Boundary=1,Mixed=2,LitMetal=4,Grazing=8};
+#ifdef PLD_CHAIR_GLINT
+constexpr unsigned Chair=16;
+constexpr Pixel crossing{926,421};
+#endif
 using Change=array<V,Arms>;
 struct PointLight {V total,diffuse;};
 
@@ -94,6 +101,10 @@ struct Study {
     double maxStep=0,maxSpec=0,maxTensor=0,maxRange=0,minNV=1;
     Pixel peakPixel{};
     int peakSlot=-1;
+#ifdef PLD_CHAIR_GLINT
+    long chairOwners=0,chairEdges=0,crossings=0;
+    double chairMass=0,chairPeak=0;
+#endif
 
     Change solve(const World& w,const Camera& c,Pixel p,int slot,const bd::Cell& cell,
                  const bd::Edges& edges,Light& original,unsigned& flags){
@@ -153,6 +164,9 @@ struct Study {
             // before emitting this step. Never call it a support match.
             if(!shapes.count(o.id))continue;
             const auto& r=shapes.at(o.id);
+#ifdef PLD_CHAIR_GLINT
+            V chairDelta{};
+#endif
             bool side=dot(face.raw,md::rayAt(c,p,o.center))>0;
             for(auto t:r.triangles){
                 ++quadratureTriangles;
@@ -165,9 +179,25 @@ struct Study {
                     auto d=value.total-center.total;
                     maxRange=std::max(maxRange,peak(d));
                     change[k]+=d*(scale*coeff);
+#ifdef PLD_CHAIR_GLINT
+                    if(k==Fine&&o.id==45550)chairDelta+=d*(scale*coeff);
+#endif
                     if(k==Fine)change[FixedSpec]+=(value.diffuse-center.diffuse)*(scale*coeff);
                 });
             }
+#ifdef PLD_CHAIR_GLINT
+            if(o.id==45550){
+                flags|=Chair;
+                ++chairOwners;chairEdges+=!edges.empty();chairMass+=o.mass;
+                chairPeak=std::max(chairPeak,peak(chairDelta));
+                if(p==crossing){
+                    ++crossings;
+                    cout<<"centroidChairPose slot="<<slot<<" mass="<<o.mass
+                        <<" boundary="<<!edges.empty()<<" minNV="<<face.minNV
+                        <<" peakSceneCorrection="<<peak(chairDelta)<<'\n';
+                }
+            }
+#endif
             minNV=std::min(minNV,face.minNV);
             if(face.minNV<=1e-4||face.flipped){++grazing;flags|=Grazing;}
             flips+=face.flipped;
@@ -194,6 +224,10 @@ struct Study {
             <<","<<peakSlot<<'\n';
         partition.print();
         audit.print();
+#ifdef PLD_CHAIR_GLINT
+        cout<<"centroidChair "<<label<<" positive="<<chairOwners<<" boundary="<<chairEdges
+            <<" crossing="<<crossings<<" summedMass="<<chairMass<<" peakScene="<<chairPeak<<'\n';
+#endif
         all.print(bt::All,visible,2*ql::count);
         for(int i=0;i<Arms;++i)
             check(bills[i].steps==16*ql::count&&bills[i].runs==bills[All].runs,"run drift");
@@ -212,6 +246,15 @@ struct FrameScores {
         };
         subset("boundary",Boundary);subset("mixed",Mixed);
         subset("litMetal",LitMetal);subset("grazing",Grazing);
+#ifdef PLD_CHAIR_GLINT
+        subset("face45550",Chair);
+        auto near=[](int i){
+            auto p=ql::pixel(i);
+            return std::abs(p.first-crossing.first)<=1&&std::abs(p.second-crossing.second)<=1;
+        };
+        ql::score(residual,near).value.print(label+" All-Fine crossing3x3");
+        ql::score(residual,[](int i){return ql::pixel(i)==crossing;}).value.print(label+" All-Fine crossing");
+#endif
         for(auto [arm,name]:{std::pair{int(Q2)," Q2-Fine"},std::pair{int(Q5)," Q5-Fine"},
                              std::pair{int(Tensor)," Tensor-Fine"},std::pair{FixedSpec," FixedSpec-Fine"}}){
             auto d=ql::delta(images[arm],images[Fine]);
@@ -237,7 +280,11 @@ inline PairScores render(const World& w,const char* path,const string& label){
     for(int f=0;f<2;++f){
         vector<array<ink::Runs,Arms>> stream(ql::count);
         for(int j=0;j<8;++j){
+#ifdef PLD_CHAIR_GLINT
+            Camera camera=room::glint::pose(w,f,j);
+#else
             Camera camera=bt::pose(f,j);
+#endif
             vector<joint::Input> rows;
             vector<bool> cut(ql::count),active(ql::count);
             for(int i=0;i<ql::count;++i){
@@ -310,6 +357,9 @@ int main(int argc,char** argv)try{
     room::centroid::boundControls();
     std::ifstream file(argv[4]);
     const room::World w(file);
+#ifdef PLD_CHAIR_GLINT
+    room::glint::admit(w);
+#endif
     for(auto& m:w.meshes)room::check(room::peak(room::lighting::f32(m.color))<=2,"material bound");
     room::check(room::peak(room::lighting::rig().energy)<=3&&room::peak(room::lighting::rig().env)<=1,
                 "rig bound");
