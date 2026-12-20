@@ -1,0 +1,108 @@
+# Direct transmission from the 2D source
+
+**Reuse earlier than the finished pixel.** On both moving pairs, a
+predictor retaining the previous signed fan list at the same address
+reused **none** of the 5,608 boundary records. It could reach across
+intervening constant and zero poses. That is a result for bit-identical
+ordered lists in the current representation, not evidence against
+reusing source geometry, moving a donor, or exploiting long holds.
+
+## What the sender knows
+
+[Beam](beam_source_test.cpp) takes original display lists and a fresh
+ordinary CPU strip resolve. It samples one address per 128 display
+pixels before seeing any values. The two pairs are illustration 200–201
+and linearity 535–536 at 1920×1080, 16,200 sites × two frames × eight
+poses each. All steps carry the stock colour, area alpha, four point
+alphas and entity. Independent geometry describes the transmission of
+**flattened** paints, not the coverage actually quantized by Hybrid64.
+
+For each draw containing a point, multiply transmission by one minus
+its opacity, once even if the winding magnitude exceeds one. A uniform
+positive factor cancels when normalizing transmitted backdrop weights.
+Zero is distinct: normalization would be undefined. A varying field is
+sent at raw scale as weighted oriented triangles; the point samples,
+packed alpha, ownership and legacy cut acceptance never decide its type.
+
+[The producer](source_edges.h) needs no arrangement of polygon faces:
+
+* Keep whole-pixel attenuation and finite legs entering the open pixel.
+  Exact collinears share a support but keep their separate extents.
+  Split at endpoints and actual finite meetings, including square walls.
+  For each covered interval between splits, take the two limiting
+  windings by a half-open ray with symbolic normal displacement. A
+  numeric offset could jump over a thin region. Distant row crossings
+  matter even with no local contact.
+* A nonzero difference of the two transmission limits is a jump.
+  Conversely, if every interior jump vanishes, a path between any two
+  face interiors avoiding the finite vertex set preserves transmission.
+  The constant case therefore needs no wall sweep. An opaque interior
+  alone also suffices to terminate the product at zero.
+* Close a varying field against exterior zero. Each directed interval
+  contributes a triangle from the local origin with weight
+  `T_left − T_right`. This is the sum of the weighted boundaries of
+  all regions: internal edges cancel except for their jumps. Swap
+  endpoints **and** negate weight to make a clockwise fan positive in
+  orientation. A radial interval has zero fan area but may be the only
+  jump, so classification precedes its removal. The synthetic diagonal
+  control covers this even though neither measured pair needed it.
+
+Numerically ambiguous cases fail this trial, not a fallback to constant.
+The producer uses long double predicates and binary64 output; this is
+not an exact-arithmetic guarantee or a device implementation. Time can
+still grow quadratically in local pair checks, with additional row scans
+for interval limits. Avoiding polygon faces does not bound dense overlap.
+
+## What was paid
+
+[Direct receipt](../../docs/doperpowers/ledgers/2026-12-20-classroom-joint/direct.counts),
+`beamSource` and the matching `beamEncode`/`beamSaved` rows (not the
+codec control or the separate sector run). These are pair totals.
+
+| Work or output | Illustration | Linearity |
+|---|---:|---:|
+| Nonempty nontransparent draws submitted | 35,472 | 256 |
+| Flattened segments / row-bin entries | 2,241,206 / 3,368,473 | 28,468 / 131,852 |
+| Sample-column bounds tests | 13,428,360 | 724,200 |
+| Paint-row visits / segments examined | 401,625 / 1,282,240 | 362,643 / 1,178,149 |
+| Open legs / span-pair tests | 9,766 / 22,306 | 2,180 / 8,825 |
+| Covered intervals incl. walls / ray tests | 27,027 / 712,314 | 13,864 / 631,837 |
+| Zero / constant / boundary | 123,810 / 131,732 / 3,658 | 3,681 / 253,569 / 1,950 |
+| Boundary with packed opaque / clear alpha | 139 / 133 | 55 / 34 |
+| Signed fans / peak per step | 10,141 / 6 | 4,903 / 6 |
+| Encoded geometry / explicit extra tags (B) | 96,276 / 2,108 | 38,948 / 4,140 |
+| Complete file incl. stock and framing (B) | 416,281 | 137,767 |
+
+[Sampling](source_edges_sample.h) is an extra flatten and row scan
+**on top of** expansion and the full stock render. Pair tests exclude
+support grouping and sorting; ray tests count examined row segments,
+not elapsed work. Explicit tags exclude the shared mode byte per site.
+All 15,044 fans were produced and encoded, including opaque cases.
+[Guarded playback](../../docs/doperpowers/ledgers/2026-12-20-classroom-joint/DIRECT.md)
+conditioned only 579 + 358 poses, but saved neither source work nor
+bytes. No multiplier converts these counts to full-frame throughput:
+flattening is already whole-list, the queries are sparse, and output
+density changes with the scene.
+
+## What to test for motion
+
+First measure reuse of **unchanged flattened inputs and strip-local
+crossing data**, separately from reuse of final pixel fans. Compare
+warm consecutive poses and frame boundaries against fresh production.
+Count discovery, resident bytes, invalidated old and new spans, rebuilt
+intersections, stock work, and output bytes. A moving contour can
+change winding far from its local legs; preserving an untouched edge
+alone does not preserve either side's transmission. Compare the complete
+ordered stock records and the independently reconstructed field,
+including never-certified, clear and hidden cases. A colour-only edit
+with unchanged opacity can leave transmission reusable while still
+changing stock. A camera or lighting edit can invalidate consumer work
+without changing any overlay inputs.
+
+For reproduction, `pq-illustration-test` uses the original package and
+hash variables described in [illustration.md](illustration.md).
+`Beam.*` writes fresh `beam200` and `beam535` in `PLD_CUT_EXPORT`;
+it never reads film files. `Film.*` writes the independent reference
+pair; `Direct.*` checks the source against that reference, including
+cell interiors and area and first moments. Use the same packet codec at
+both ends. These private CPU checks do not change the rendering contract.
