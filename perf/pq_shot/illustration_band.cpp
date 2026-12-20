@@ -198,7 +198,7 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   Truth truth;
   Result stock;
   truth.build(f,pool,stock,bg,steps);
-  Cost spatial,temporal,joint,indexed_spatial,indexed_joint;
+  Cost spatial,temporal,joint;
   Word next=0;
   const auto producer=roll(f,pool,[&](const Band& band) {
     check(band.y==next && next<rows && band.first.size()==cols,"unexpected band");
@@ -207,8 +207,6 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
     consume<true,false>(band,f,truth,bg,spatial);
     consume<false,true>(band,f,truth,bg,temporal);
     consume<true,true>(band,f,truth,bg,joint);
-    consume<true,false>(band,f,truth,bg,indexed_spatial);
-    consume<true,true>(band,f,truth,bg,indexed_joint);
     ++next;
   });
   ASSERT_TRUE(producer.accepted);
@@ -223,12 +221,10 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   spatial.report(position,"spatial",labels);
   temporal.report(position,"temporal",labels);
   joint.report(position,"joint",labels);
-  indexed_spatial.report(position,"indexed_spatial",labels);
-  indexed_joint.report(position,"indexed_joint",labels);
   // Only the all-pose control reproduces diagnostics of occluded
   // prefixes; temporal equivalence protects results, not those counters.
   EXPECT_EQ(spatial.overflows,stock.fresh_overflows);
-  for (const auto* w:{&spatial,&temporal,&joint,&indexed_spatial,&indexed_joint}) {
+  for (const auto* w:{&spatial,&temporal,&joint}) {
     EXPECT_EQ(w->equal,spatial.equal);
     EXPECT_LE(w->one_cell,w->equal);
     EXPECT_EQ(w->folds+15*w->one_cell,pixels);
@@ -240,14 +236,27 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   EXPECT_GT(joint.adjacent+joint.returned,0u);
   EXPECT_EQ(joint.streams,producer.representatives);
   EXPECT_EQ(temporal.streams,producer.representatives);
-  auto compare_index=[](const Cost& original,const Cost& indexed) {
-    EXPECT_EQ(indexed.streams,original.streams);
-    EXPECT_LE(indexed.sites,original.sites);
-    EXPECT_LE(indexed.payload,original.payload);
-    EXPECT_LE(indexed.applications,original.applications);
-    EXPECT_LT(indexed.scans,original.scans);
-  };
-  compare_index(spatial,indexed_spatial);
-  compare_index(joint,indexed_joint);
+  // Separate roll: admission, geometry and discovery are paid anew.
+  // The predecessor schedule can only miss interrupted returns. Stock
+  // still verifies the independently replayed halves and the packet.
+  Cost adjacent;
+  next=0;
+  const auto local=roll(f,pool,[&](const Band& band) {
+    check(band.y==next && next<rows && band.first.size()==cols,"unexpected adjacent band");
+    consume<true,true>(band,f,truth,bg,adjacent);
+    ++next;
+  },BandProof::Adjacent);
+  ASSERT_TRUE(local.accepted);
+  ASSERT_EQ(next,rows);
+  adjacent.report(position,"adjacent",labels);
+  EXPECT_EQ(adjacent.streams,local.representatives);
+  EXPECT_EQ(adjacent.streams,joint.streams+joint.returned);
+  EXPECT_EQ(adjacent.adjacent,joint.adjacent);
+  EXPECT_EQ(adjacent.saves+adjacent.reads+adjacent.returned,0u);
+  EXPECT_EQ(adjacent.equal,joint.equal);
+  EXPECT_LT(adjacent.scratch_bytes,joint.scratch_bytes);
+  EXPECT_GE(adjacent.sites,joint.sites);
+  EXPECT_LE(adjacent.sites,joint.sites+16*joint.returned);
+  EXPECT_EQ(adjacent.sites+15*adjacent.one_pose+16*adjacent.adjacent,steps*pixels);
 }
 } // namespace palladion::pq::motion
