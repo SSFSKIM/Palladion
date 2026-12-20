@@ -627,7 +627,7 @@ class ScriptState:
         # Cases "wait", "add".
         if kind in (Wait, Hold, _add.Add, _do.Do):
             return _NOOP_DECISION
-        # A re-choice writes no translation (Manim has none): where its label stands is the
+        # A re-choice writes no authored translation: where its label stands is the
         # build's, and a read of that is refused as any read of a placed object is (`_placed`).
         if kind is Rechoose:
             return _NOOP_DECISION
@@ -801,19 +801,14 @@ class ScriptState:
             earlier = self._left(d.subject)
             why = f"edits {d.subject!r}, which holds an object {earlier or 'whose state at this line is not known here'}"
             remedy = _EARLIER if earlier else ""
-        reads = None
         for op in d.operands if why is None else ():
             if self._operand_unknown(op):
                 earlier = self._left(op)
                 why = f"reads {op!r}, which {earlier or 'an updater moves, so its state at this line is not known here'}"
                 remedy = _EARLIER if earlier else ""
                 break
-            placed = _placed(op)
-            if placed is not None:  # it reads where the build places op: where it leaves its subject is not known
-                why, reads = f"reads {op!r}, and {_placed_why(op, placed)}", _PLACING
-                break
         if why is not None:
-            self.mark_unknown(d.subject, leaf.item, why, reads=reads, remedy=remedy)
+            self.mark_unknown(d.subject, leaf.item, why, remedy=remedy)
             return False
         return True
 
@@ -859,16 +854,27 @@ class ScriptState:
 
     def _carry_out(self, leaf) -> None:
         d = leaf.decision
+        # The build chooses an operand's placement. Replay on shadows for
+        # independent edits (e.g. next_to(...).set_fill(...)), but never
+        # serve the geometric result of that replay as a solved position.
+        placement = None
+        for op in d.operands:
+            placed = _placed(op)
+            if placed is not None:
+                self.touch(op)
+                placement = f"reads {op!r}, and {_placed_why(op, placed)}"
         if d.kind == _REPLACE:
             self._replaced(leaf.item)
-            return
-        self._freeze(d.subject)
-        work = self.touch(d.subject)
-        try:
-            d.fn(work)
-        except Exception as e:  # noqa: BLE001 - a port that cannot replay: the state is not known here
-            self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
-                                                    f"({type(e).__name__}: {e})")
+        else:
+            self._freeze(d.subject)
+            work = self.touch(d.subject)
+            try:
+                d.fn(work)
+            except Exception as e:  # noqa: BLE001 - a port that cannot replay: the state is not known here
+                self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
+                                                        f"({type(e).__name__}: {e})")
+        if placement:
+            self.mark_unknown(d.subject, leaf.item, placement, reads=_PLACING)
 
     def _replay(self, builder, work) -> None:
         for name, args, kwargs in builder._calls:

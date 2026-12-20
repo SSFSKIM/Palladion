@@ -2415,6 +2415,7 @@ def _exported_fixtures(a, b, line, arrow):
         "LaggedStartMap": P.LaggedStartMap(P.Rotate, P.VGroup(a)),
         "ChangeSpeed": P.ChangeSpeed(P.Rotate(a), speedinfo={0.5: 2.0}),
         "AnimationBuilder": a.animate.next_to(b, P.LEFT),
+        "Rechoose": P.Rechoose(P.avoid(P.Square(), b, candidates=[(-3, 0), (3, 0)], clearance=.1)),
         "AddUpdater": P.AddUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
         "RemoveUpdater": P.RemoveUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
         "ClearUpdaters": P.ClearUpdaters(a),
@@ -2444,6 +2445,7 @@ def _on_a_number(make):
 # reads (a source, a point, a path, a builder's argument) is no write.
 _A_ = ("a",)
 _RECEIVERS = {
+    "Rechoose": ("own",),  # moves only its label, not obstacle b
     **{n: _A_ for n in (
         "AnimationGroup", "ApplyComplexFunction", "ApplyMatrix", "ApplyPointwiseFunction",
         "ApplyPointwiseFunctionToCenter", "ApplyWave", "Blink", "ChangeSpeed", "ComplexHomotopy", "Create",
@@ -2522,6 +2524,8 @@ def test_every_exported_animation_writes_exactly_what_its_class_declares() -> No
             mp.setattr(Compiler, "_footprint", staticmethod(lambda leaf: W.update(fp(leaf)) or fp(leaf)))
             s = TL.Scene(fps=10, frame_clock="manim")
             s.add(a, b, line, arrow)
+            if isinstance(x, P.Rechoose):
+                s.add(x.mobject)  # layout never changes scene membership
             s.timeline = TL.Sequential(x)
             try:
                 s.to_wire()

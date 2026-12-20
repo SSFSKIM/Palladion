@@ -147,6 +147,7 @@ def test_a_read_through_a_group_or_an_owner_that_holds_a_placed_label_is_unknown
     unknown(lambda: axes.c2p(0, 0))
     assert axes.x_axis.get_length() == pytest.approx(2.)  # its own length does not move
     np.testing.assert_allclose(loose.get_center(), [0., 0., 0.], atol=1e-9)
+    scene.to_wire()
 
 
 def test_an_animation_that_reads_a_placed_label_leaves_its_subject_unknown():
@@ -167,6 +168,7 @@ def test_a_base_edit_that_reads_a_placed_label_after_a_play_is_refused():
     scene, _, label, _ = placed_scene()
     scene.wait()
     unknown(lambda: P.Dot().next_to(label, P.UP))
+    scene.to_wire()
 
 
 def test_a_read_before_any_play_is_unchanged():
@@ -191,6 +193,7 @@ def test_a_late_avoid_names_its_candidates_before_the_timeline_and_rechoose(form
     assert "Rechoose(" in message and "candidate" in message
     assert "animate(run_time=0).avoid" not in message and "animate.avoid" not in message
     assert ("before the first play" if form == "play" else "before the timeline") in message
+    scene.to_wire()
 
 
 def test_a_scale_and_a_rechoice_leave_a_placed_labels_size_and_paint_known():
@@ -200,4 +203,51 @@ def test_a_scale_and_a_rechoice_leave_a_placed_labels_size_and_paint_known():
     scene.play(P.Rechoose(label))
     assert label.get_width() == pytest.approx(.8) and label.get_fill_opacity() == pytest.approx(1)
     unknown(label.get_center)
+    scene.to_wire()
+
+
+def test_capture_and_live_read_both_include_the_solved_placement(release, pld_ir, tmp_path):
+    scene, _, label, other = placed_scene()
+    marker = square("live")
+    marker.always.next_to(label, P.DOWN, buff=.1)
+    scene.add(marker)
+    scene.play(label.animate(run_time=1, rate_func=P.linear).shift(P.RIGHT))
+    scene.play(other.animate(run_time=0).next_to(label, P.UP, buff=.1))
+    scene.play(label.animate(run_time=1, rate_func=P.linear).shift(P.LEFT))
+    scene.wait(.1)
+    ev = _run(scene, tmp_path, pld_ir)
+    for f in range(61):
+        x = 5. - abs(f - 30) / 30
+        np.testing.assert_allclose(ev.points("sign", f).mean(0), [x, 2., 0.], atol=1e-6)
+        np.testing.assert_allclose(ev.points("live", f).mean(0), [x, 1.5, 0.], atol=1e-6)
+        if f >= 30:
+            np.testing.assert_allclose(ev.points("other", f).mean(0), [5., 2.5, 0.], atol=1e-6)
+
+
+@pytest.mark.parametrize("owned", [False, True])
+def test_move_along_path_follows_the_placed_line_not_its_unplaced_points(owned, release, pld_ir, tmp_path):
+    from palladion.core import Group
+    from palladion.mobject.owner import Owner
+
+    scene = P.Scene(fps=10)
+    obstacle = square("train")
+    line = P.Line(P.LEFT, P.RIGHT, key="rail")
+    path = Owner(Group(key="carriage"), line) if owned else line
+    P.avoid(path, obstacle, candidates=[(3., 2.)], clearance=.1)
+    marker = square("marker")
+    scene.add(obstacle, path, marker)
+    scene.play(P.MoveAlongPath(marker, line, run_time=1, rate_func=P.linear))
+    scene.wait(.2)
+    ev = _run(scene, tmp_path, pld_ir)
+    for f in range(11):
+        np.testing.assert_allclose(ev.points("rail", f)[[0, -1]], [[2., 2., 0.], [4., 2., 0.]], atol=1e-6)
+        np.testing.assert_allclose(ev.points("marker", f).mean(0), [2 + f/5, 2., 0.], atol=1e-6)
+
+
+def test_a_capture_that_also_repaints_does_not_return_the_pre_play_paint():
+    scene, _, label, other = placed_scene()
+    other.set_fill(opacity=.8)
+    scene.play(other.animate.next_to(label, P.UP).set_fill(opacity=.25))
+    assert other.get_fill_opacity() == pytest.approx(.25)
+    unknown(other.get_center)
     scene.to_wire()
