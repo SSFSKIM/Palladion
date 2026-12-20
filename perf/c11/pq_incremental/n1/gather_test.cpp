@@ -68,7 +68,7 @@ TEST(GatherControl, PaintRowsDoNotProveMaskRows) {
     auto p=input.draw(3);
     p.opacity=k==5 ? .75f : .5f;
     p.entity=k;
-    b.overlay_step({p});
+    b.overlay_step({input.draw(2),p}); // keep the all-ranks-dense bypass out of this control
   }
   ASSERT_TRUE(g.build(*b.finish()));
   ASSERT_EQ(g.cost().rows,1u);
