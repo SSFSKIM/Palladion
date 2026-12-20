@@ -70,14 +70,12 @@ gaps. Adding the block lengths alone would overstate elapsed audio by
 expected video end. Treat frame counts, sample counts and presentation
 time as different observations.
 
-How to read those audio figures: that decode predates the start-order
-check and the maximum-end rule. It summed `previous block end - start`
-between neighbours and did not record regressing or nested blocks. The
-numbers satisfy the union identity above (30,949,101 - 20,687 samples at
-44,100 Hz is 701.3246 s, the expected video end of about 701.323 s plus
-1.60 ms), which is consistent with ordinary adjacent overlap, but it does
-not prove no block regressed or nested. The chapter was not decoded again;
-treat the overlap and "no gaps" as measured under the old accounting.
+A full second decode at `5bed0eb9c` with the start-order and maximum-end
+checks reproduced all fields of the earlier movie report. No audio block
+start regressed. The union length is (30,949,101 − 20,687) / 44,100 =
+701.3246 s. The video's nonzero start and off-grid positions make this
+published movie a useful clock control, **not** an exact-grid reference
+for the comparison below. Do not round it into one.
 
 The same authored duration (701.3 s) would require **42,078 positions**
 at 60 Hz. At 3840×2160 that is 523,517,644,800 bytes of NV12 per stream.
