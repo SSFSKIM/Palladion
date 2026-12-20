@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "motion_fold.h"
+#include "motion_gate.h"
 #include "motion_project.h"
 #include "palladion/eval/time.h"
 #include "palladion/render/tier0/overlay.h"
@@ -16,6 +17,7 @@
 
 namespace palladion::pq::motion {
 void verify_band(const Frame&,render::tier0::ThreadPool&,const shutter::Background&,int);
+void verify_gate(Gate&,const Frame&,render::tier0::ThreadPool&,const shutter::Background&,int);
 namespace {
 using namespace render::tier0;
 using shutter::check;
@@ -102,7 +104,7 @@ class Illustration {
     };
   }
 
-  const Frame& expand(int position,Projector* direct) {
+  const Frame& expand(int position,Projector* direct,Gate* gate=nullptr) {
     // End all old borrows. Identity may not depend on the old lists.
     frame={};
     lists.reset();
@@ -136,6 +138,12 @@ class Illustration {
     lists=std::make_unique<OverlayLists>();
     const auto bytes=scene::to_snapshot(*d);
     cost.snapshot_bytes=bytes.size();
+    if (gate) {
+      // Gate sees neither stock expansion nor any donor. The snapshot
+      // and resolver callback expire before rolling can start.
+      check(gate->open(*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data()),resources()),
+            "refused authored gate");
+    }
     {
       // Oracle only: full fresh evaluation includes labels. No donor or
       // candidate membership is discovered from the reference.
@@ -288,6 +296,27 @@ TEST(Authored, Flight) {
     ASSERT_FALSE(input.collapsed());
     std::cout<<"flight full_bridge frame="<<position<<input.cost<<std::endl;
     verify_band(f,pool,input.background(),position);
+  }
+}
+
+TEST(Authored, GatedFlight) {
+  const auto* path=std::getenv("PLD_MOTION_ILLUSTRATION");
+  ASSERT_TRUE(path && *path);
+  Illustration input(path);
+  ThreadPool pool(1);
+  for (const int position:{200,274}) {
+    SCOPED_TRACE(position);
+    Gate gate;
+    const auto& f=input.expand(position,nullptr,&gate);
+    ASSERT_FALSE(input.collapsed());
+    std::cout<<"gate full_bridge frame="<<position<<input.cost
+             <<" candidate_resource_B="<<input.projected_resources<<std::endl;
+    verify_gate(gate,f,pool,input.background(),position);
+    const auto& c=gate.cost();
+    EXPECT_EQ(c.strokes,input.cost.strokes);
+    EXPECT_EQ(c.expanded+c.culled,c.strokes);
+    EXPECT_LT(c.expanded,input.cost.strokes);
+    EXPECT_LT(c.points,input.cost.stroke_points);
   }
 }
 

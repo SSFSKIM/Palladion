@@ -50,6 +50,14 @@ function(pq_motion_target)
   set_target_properties(pq-motion-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   include("${CMAKE_SOURCE_DIR}/perf/pq_shot/motion_fold.cmake")
   if(TARGET pq-illustration-test)
+    # In gated mode validate & populate the palette as usual but
+    # allocate Item records only for draws entering the live window.
+    string(REPLACE "struct MotionEngine {" "struct MotionEngine {
+      bool palette_only=false;" live "${sweep}")
+    string(REPLACE "if (n_items >= items.size()) items.emplace_back();"
+      "if (palette_only) { ++n_items; continue; }
+       if (n_items >= items.size()) items.emplace_back();" live "${live}")
+    file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/motion-live.inc" CONTENT "@live@\n};\n" @ONLY)
     # Rolling band: bucket just-entered items with exactly stock's
     # segment -> row membership, including horizontal boundary pieces.
     string(FIND "${source}" "      it.bucket_off.clear();" start)
@@ -60,7 +68,36 @@ function(pq_motion_target)
     math(EXPR length "${finish}-${start}")
     string(SUBSTRING "${source}" ${start} ${length} bucket)
     file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/motion-bucket.inc" CONTENT "@bucket@" @ONLY)
+    # Keep stock path decoding, view composition, colour, and the exact
+    # fallback. Only the lifetime of eligible stroke outlines changes.
+    set(stroker "${CMAKE_SOURCE_DIR}/cpp/curve/src/stroke.cpp")
+    set(bridge "${tier}/overlay.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${stroker}" "${bridge}")
+    file(SHA256 "${stroker}" stroke_sha)
+    file(SHA256 "${bridge}" overlay_sha)
+    if(NOT stroke_sha STREQUAL "2038384e1d07bff051a0fe056120538e471a5c3f51fbb6192ada8290c78aae8e"
+       OR NOT overlay_sha STREQUAL "60fe232773bcd6bcc51b88d333c1be3b9285254f5e4b4ebb8bdc385c6e33995d")
+      message(FATAL_ERROR "Review round stroke reach and the deferred bridge")
+    endif()
+    file(READ "${bridge}" source)
+    string(FIND "${source}" "namespace {" start)
+    string(FIND "${source}" "}  // namespace palladion::render::tier0" finish)
+    math(EXPR length "${finish}-${start}")
+    string(SUBSTRING "${source}" ${start} ${length} decode)
+    string(REPLACE "void overlay_lists(" "void Gate::decode(" decode "${decode}")
+    string(REPLACE "        try {" "        if (defer(si,di,*local,to_px,curve::scene_map(*d),style)) {
+          draw.path=local;
+          draw.transform=to_px;
+        } else {
+        try {" decode "${decode}")
+    string(REPLACE "        draw.path = &out.paths.back();" "        draw.path = &out.paths.back();
+        ++work.expanded;
+        work.device_points+=local->points().size();
+        work.points+=draw.path->points().size();
+        }" decode "${decode}")
+    file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/motion-decode.inc" CONTENT "@decode@" @ONLY)
     target_sources(pq-illustration-test PRIVATE
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_gate.cpp"
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_project_test.cpp"
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_band.cpp")
   endif()

@@ -2,6 +2,8 @@
 // time, with no inter-frame donor or snapshot of intermediate colours.
 #include "motion_fold.h"
 #include "motion_band.h"
+#include "motion_gate.h"
+#include <cpp/render/tier0/tests/snapshot_scene.h>
 
 #include <gtest/gtest.h>
 #include <iostream>
@@ -18,7 +20,7 @@ struct Packet {
   Received data[cols*16];
   size_t used=0;
 
-  size_t verify(Word y,const Truth& truth,const Frame& f) const {
+  size_t verify(Word y,const Truth& truth,const Frame& f,std::span<const Word> labels) const {
     size_t pos=0;
     for (Word x=0;x<cols;++x) {
       const bool one=single[x/8]&(1u<<(x%8));
@@ -26,7 +28,9 @@ struct Packet {
       for (Word i=0;i<16;++i) {
         const auto& v=data[pos+(one ? 0 : i)];
         const auto p=index(y*cols+x,i);
-        const auto pick=v.owner ? f.front().draws.at(v.owner-1).entity : 0;
+        check(labels.empty() || v.owner<=labels.size(),"short transmitted label map");
+        const auto pick=!v.owner ? 0 :
+            labels.empty() ? f.front().draws.at(v.owner-1).entity : labels[v.owner-1];
         if (v.rgba!=truth.result[p].rgba || v.owner!=truth.owner[p] || pick!=truth.pick[p])
           mismatch("band receiver",p,0);
       }
@@ -179,7 +183,8 @@ struct History {
 enum class Replay { Spatial, Temporal, Joint, Adjacent, IndexedSpatial, IndexedAdjacent, Wide };
 
 template<Replay arm,bool Late=false>
-void consume(const Band& band,const Frame& f,const Truth& truth,const Background& bg,Cost& w) {
+void consume(const Band& band,const Frame& f,const Truth& truth,const Background& bg,Cost& w,
+             std::span<const Word> labels={}) {
   constexpr bool Spatial=arm!=Replay::Temporal;
   constexpr bool Wide=arm==Replay::Wide;
   constexpr bool Indexed=Wide || arm==Replay::IndexedSpatial || arm==Replay::IndexedAdjacent;
@@ -349,7 +354,7 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
   }
   check(oracle.checked==cols*16*steps && oracle.written==cols*16,"incomplete band");
   w.equal+=oracle.equal_cells;
-  w.payload+=packet.verify(band.y,truth,f);
+  w.payload+=packet.verify(band.y,truth,f,labels);
 }
 } // namespace
 
@@ -525,4 +530,5 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   EXPECT_EQ(wide.clears,wide.streams);
   EXPECT_LT(wide.incidences,late.incidences);
 }
+#include "illustration_gate.inc"
 } // namespace palladion::pq::motion
