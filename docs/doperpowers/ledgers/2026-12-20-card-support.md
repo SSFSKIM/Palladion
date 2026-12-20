@@ -112,3 +112,20 @@ read found the same pixel map and nested 4/8-row bins at 0e7cb017e.
 At integration keep overlay frame size equal to the view's or
 compute the bound with the overlay's own size. The adapter itself
 was not part of the earlier Vulkan trial.
+
+### Integration rehearsal on 723914993
+
+Git-only, no branch or native run. Compose the **original** trial
+heads, not the Metal checkouts carrying the sync fix. Relative to
+the thirty-seventh candidate at 723914993, card alone (af304ddb8)
+and ink alone (4b3e49ad7) merge cleanly to e167535a7 and 4fece688c.
+Prefer card first, then ink: the sole conflict between these
+trials is adjacent edits in view3d/tests/pixels.cpp. Retain the
+private register_plane_trial function followed by exactly one
+Fold enum with Whole, Swept and Tier0. Retain the integrated
+PoolLimits::for_view call. The resulting 11-path tree should be
+a9c3987fd99f0025e4be80f8290a7177f0519195 **only at this base**.
+Zero-context stable patch IDs vs the respective opposite arm were
+67b9b51da and b93ddcf23, unchanged from 60a36a37b; diff --check
+clean. This checks composition of source, not binary equivalence
+or the behaviour of the two trials together.
