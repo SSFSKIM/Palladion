@@ -1,0 +1,161 @@
+// Private CPU geometry control. Extract prepare.cpp:283–307 into stock.inc.
+// Coordinate origin at viewport centre; screen y increases downwards.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+using std::abs;
+using std::max;
+using std::min;
+struct P {
+  double x,y;
+  P operator+(P b) const { return {x+b.x,y+b.y}; }
+  P operator-(P b) const { return {x-b.x,y-b.y}; }
+  P operator*(double q) const { return {q*x,q*y}; }
+};
+double dot(P a,P b) { return a.x*b.x+a.y*b.y; }
+double cross(P a,P b) { return a.x*b.y-a.y*b.x; }
+struct Matrix {
+  P x,y;
+  P operator()(P v) const { return {dot(x,v),dot(y,v)}; }
+  Matrix inverse() const {
+    double d=cross(x,y);
+    if (!std::isfinite(d)||abs(d)<1e-9) throw std::domain_error("bad basis");
+    return {{y.y/d,-x.y/d},{-y.x/d,x.x/d}};
+  }
+};
+struct M4 {
+  double m[4][4]{};
+  double at(int i,int j) const { return m[i][j]; }
+};
+#include "stock.inc"
+
+constexpr int half=32;
+constexpr std::array<P,4> corners{{{-1,-1},{1,-1},{1,1},{-1,1}}};
+constexpr std::array<P,4> offsets{{{-.125,-.375},{.375,-.125},{-.375,.125},{.125,.375}}};
+struct Pose {
+  Matrix a; P centre,g;
+  double w(P p) const { return 1+dot(g,p-centre); }
+  P at(P p) const { return a(p-centre)*(1/w(p)); }
+  P slope(P p,P v) const { return (a(v)-at(p)*dot(g,v))*(1/w(p)); }
+  M4 clip() const {
+    // Inverse of at: p = centre + B u / (1 - g dot B u), B = inv(a).
+    auto b=a.inverse();
+    M4 m;
+    for (int i=0;i<2;++i) {
+      auto v=b(i ? P{0,1} : P{1,0});
+      m.m[3][i]=-dot(g,v);
+      m.m[0][i]=(v.x+centre.x*m.m[3][i])/half;
+      m.m[1][i]=-(v.y+centre.y*m.m[3][i])/half;
+    }
+    m.m[3][3]=1;
+    m.m[0][3]=centre.x/half;
+    m.m[1][3]=-centre.y/half;
+    return m;
+  }
+};
+
+// The footprint parallelogram clipped to the actual ink square,
+// independent of the proxy and of the local path coordinate system.
+double fraction(const Pose& h,P p,P radius) {
+  P centre=h.at(p), dx=h.slope(p,{1,0}), dy=h.slope(p,{0,1});
+  std::vector<P> poly;
+  for (auto c:corners) poly.push_back(centre+(dx*c.x+dy*c.y)*.5);
+  for (P n:{P{1,0},P{-1,0},P{0,1},P{0,-1}}) {
+    std::vector<P> out;
+    for (size_t i=0;i<poly.size();++i) {
+      P u=poly[i], v=poly[(i+1)%poly.size()];
+      double lo=dot(n,u)-abs(dot(n,radius)), hi=dot(n,v)-abs(dot(n,radius));
+      if (lo<=0) out.push_back(u);
+      if ((lo<=0)!=(hi<=0)) out.push_back(u+(v-u)*(lo/(lo-hi)));
+    }
+    poly.swap(out);
+  }
+  double area=0;
+  for (size_t i=2;i<poly.size();++i) area+=cross(poly[i-1]-poly[0],poly[i]-poly[0]);
+  return .5*abs(area/cross(dx,dy));
+}
+
+using Poses=std::array<Pose,8>;
+struct Quad {
+  Matrix from_plane;
+  std::array<float,4> box;
+  bool covers(P u) const {
+    auto p=from_plane(u);
+    return p.x>box[0] && p.x<box[2] && p.y>box[1] && p.y<box[3];
+  }
+};
+Quad stock(Matrix basis,P radius,const Poses& steps) {
+  P span{0,0};
+  for (auto c:corners) {
+    P v=basis({radius.x*c.x,radius.y*c.y});
+    span={max(span.x,abs(v.x)),max(span.y,abs(v.y))};
+  }
+  Quad q{basis,{-float(span.x),-float(span.y),float(span.x),float(span.y)}};
+  auto a=basis.inverse();
+  float xf[6]{float(a.x.x),float(a.y.x),float(a.x.y),float(a.y.y),0,0};
+  double need=0;
+  for (auto h:steps) need=max(need,margin(q.box.data(),xf,h.clip(),64,64));
+  pad_box(q.box.data(),need);
+  return q;
+}
+Quad candidate(Matrix basis,P radius,const Poses& steps) {
+  return stock(basis,radius,steps);
+}
+struct Bill {
+  int exposed=0, lanes=0, holes=0, oldHoles=0, oldLaunch=0, launch=0, lostPicks=0;
+};
+int main() {
+  const Matrix identity{{1,0},{0,1}};
+  const std::array<Matrix,6> paths{{identity,{{2,0},{0,1}},{{1,0},{0,2}},{{1,-1},{1,1}},
+                                    {{1,32},{0,1}},{{-1,0},{0,1}}}};
+  Bill total;
+  for (int scenario=0;scenario<3;++scenario) {
+    Bill b;
+    Poses steps{};
+    for (int k=0;k<8;++k) {
+      double t=k/7., angle=scenario ? .5*t : 0.;
+      double c=cos(angle),s=sin(angle);
+      steps[k]={{{c,s},{-s,c}},scenario?P{.5+6*t,.5-4*t}:P{.5,.5},
+                scenario==2?P{.005*t,-.003}:P{}};
+    }
+    for (P r:{P{11./64,11./64},P{5./64,1.625},P{2.5,3.5}}) {
+      std::vector<Quad> old,now;
+      for (auto basis:paths) {
+        old.push_back(stock(basis,r,steps));
+        now.push_back(candidate(basis,r,steps));
+      }
+      for (auto h:steps) for (int y=-half;y<half;++y) for (int x=-half;x<half;++x) {
+        const P p{x+.5,y+.5};
+        const bool ink=fraction(h,p,r)>=1./16384;
+        b.exposed+=ink;
+        for (size_t j=0;j<4;++j) {
+          P u=h.at(p+offsets[j]);
+          for (size_t i=0;i<paths.size();++i) {
+            bool before=old[i].covers(u), after=now[i].covers(u);
+            b.oldLaunch+=before; b.launch+=after;
+            if (!ink) continue;
+            ++b.lanes;
+            b.oldHoles+=!before; b.holes+=!after; b.lostPicks+=!j&&!after;
+          }
+        }
+      }
+    }
+    std::cout<<"case="<<scenario<<" pixelPoses="<<b.exposed<<" required="<<b.lanes
+             <<" holes="<<b.oldHoles<<"->"<<b.holes<<" missingSample0="<<b.lostPicks
+             <<" launch="<<b.oldLaunch<<"->"<<b.launch<<'\\n';
+    if (!b.oldHoles || !b.exposed) return 2;
+    total.holes+=b.holes;
+  }
+  Poses unsafe{};
+  unsafe.fill({identity,{0,0},{.04,0}});
+  bool refused=false;
+  try { (void)candidate(identity,{1,1},unsafe); } catch (const std::domain_error&) { refused=true; }
+  std::cout<<"missing="<<total.holes<<" horizonRefused="<<refused<<'\\n';
+  return total.holes || !refused;
+}
