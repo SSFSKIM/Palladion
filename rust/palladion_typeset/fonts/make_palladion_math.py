@@ -97,6 +97,17 @@ TFM_SHA256 = {
     "cmsy5": "6b7dc18cba9ca8996d7b146f1ed78d9227577b26248083310fec227692198ca5",
     "msam10": "3b54bde5cb0e0bd071eea7bc702ed3a1a284f786779ef8e75b06eba4104bb9f2",
     "msbm10": "d9f5f519ec718e9dbccb8527c1f5d3b4a008dfb946377f97f71611b385d3d010",
+    "cmbx10": "ae296e8e41b2b0f73e9a17fdc42c743b9ddcc58d23c30acaa3411206f7824780",
+    "cmbx7": "e7b284f0ee98b7773be9b57ca652b4bb14391370509a424b5b62b06b5cae86e4",
+    "cmbx5": "a746151d8e3a521965bbfae2666e1528374a514375daa7d620e9b89ebbbfb0ae",
+    "cmmib10": "4465d20955917959c68d0254647e5caba1f38c4516a1fd212eab2da9b8645874",
+    "cmmib7": "124bf319cc661280955868642212f450b0bedd90eaeecc3b359a598a4fe35649",
+    "cmmib5": "bfb47a1a12442fd702bcd8be94a08492a9cd3263b75c23feb14f05d68c6ab324",
+    "cmss10": "431472f34665b6243a32936215f2e17d1f124cdf8513e86e2bedc4c3de3f980b",
+    "cmtt10": "11f3331c958b696fd484fe45c28285622617a2593d7a34511a1d6b279e1578a2",
+    "eufm10": "f0b7018ade501b4647c116a9ed1df10612cf8c173d0657ea17c5f1f6003fd1a1",
+    "eufm7": "23cdb6f111156554ea02f45f63c38a31e8e591d497b3810e7c71304f866dde74",
+    "eufm5": "a7293dbf5c5c9d6dcbe75405f1a628788e0bc23b0a00e7b289d21eae163f7285",
 }
 # The style sizes of a 10 pt equation: text, script (7 pt) and scriptscript (5 pt), each
 # with the suffix of the font's `ssty` variant set at that size and the TFM size TeX loads.
@@ -304,6 +315,44 @@ SLOTS = {
              0o163: "residue: mitex sets \\smallint as \\int's character, the cmex integral"},
 }
 
+# 11. The math alphabets: \mathbf (cmbx), \boldsymbol (cmmib), \mathsf (cmss), \mathtt
+# (cmtt) and \mathfrak (eufm) set their letters, digits and capital Greek from those fonts,
+# and TeX adds a character's CHARIC to its width as for any other math character (rule 17),
+# where New Computer Modern's italic corrections of its Unicode math alphanumerics are its
+# own (bold a 22 where cmbx10 has none, bold v none against 16, sans B 57 against none).
+# Every glyph of those positions takes its CHARIC, at each size the face has a variant for
+# (the advances already are CHARWD, except the capital Greek of \mathsf, which stays).
+# ALPHABETS maps a family's position to the code point the library sets for it; a size's
+# TFM is the family name with the size, and a family without script variants is read at
+# 10 pt only.
+GREEK_CAPS = (2, 3, 7, 10, 13, 15, 18, 20, 21, 23, 24)  # Γ Δ Θ Λ Ξ Π Σ Υ Φ Ψ Ω from Α
+
+
+def _latin(upper, lower, digits=None, greek=None, exceptions=None):
+    out = {0o101 + i: upper + i for i in range(26)}
+    out.update({0o141 + i: lower + i for i in range(26)})
+    if digits is not None:
+        out.update({0o060 + i: digits + i for i in range(10)})
+    if greek is not None:
+        out.update({i: greek + off for i, off in enumerate(GREEK_CAPS)})
+    out.update(exceptions or {})
+    return out
+
+
+ALPHABETS = {
+    "cmbx": _latin(0x1D400, 0x1D41A, 0x1D7CE, 0x1D6A8),
+    # bold math italic: cmmi's positions, each one Unicode block over (Latin 0x34, Greek
+    # 0x3A); \imath and \jmath have no bold italic character
+    "cmmib": {p: (0x1D489 if c == 0x210E else c + (0x34 if c < 0x1D4A0 else 0x3A))
+              for p, c in CMMI.items() if p not in (0o173, 0o174)},
+    # Typst keeps a letter's math italic under `sans`: \mathsf's letters are the sans-serif
+    # italic code points (drawn with cmss's upright outlines), its capital Greek sans bold
+    "cmss": _latin(0x1D608, 0x1D622, 0x1D7E2, 0x1D756),
+    "cmtt": _latin(0x1D670, 0x1D68A, 0x1D7F6),
+    "eufm": _latin(0x1D504, 0x1D51E, exceptions={0o103: 0x212D, 0o110: 0x210C, 0o111: 0x2111,
+                                                 0o122: 0x211C, 0o132: 0x2128}),
+}
+
 FAMILY = "Palladion Math"
 POSTSCRIPT = "PalladionMath-Regular"
 NOTICES = {0, 7}  # name records: copyright, trademark notice
@@ -470,6 +519,33 @@ def script_metrics(font, ssty):
                 if made or old != advance or was != correction:
                     note = "new" if made else "another design" if (family, position) in OTHER_DESIGN else ""
                     rows.append((glyph, family, position, size, old, advance, note, was, correction))
+    return italics, rows
+
+
+def alphabet_metrics(font, ssty):
+    """Change 11: each math alphabet glyph's CHARIC, at each size the face has a glyph for.
+    Returns ({glyph: italic correction}, rows for the record of changes)."""
+    info = font["MATH"].table.MathGlyphInfo.MathItalicsCorrectionInfo
+    current = {g: r.Value for g, r in zip(info.Coverage.glyphs, info.ItalicsCorrection)}
+    advance = font["hmtx"].metrics
+    cmap = font.getBestCmap()
+    italics, rows = {}, []
+    for family, chars in ALPHABETS.items():
+        for level, (suffix, size) in enumerate(SIZES):
+            if family + size not in TFM_SHA256:
+                continue
+            metrics = tfm(family + size)
+            for position, code in sorted(chars.items()):
+                if code not in cmap or position not in metrics:
+                    continue
+                glyph = sized(font, ssty, code)[level]
+                if level and glyph == cmap[code]:
+                    continue  # no variant at this size: the 10 pt glyph scaled
+                correction = round(metrics[position][3] * 1000)
+                if correction != current.get(glyph, 0):
+                    italics[glyph] = correction
+                    wd = advance[glyph][0]
+                    rows.append((glyph, family, position, size, wd, wd, "", current.get(glyph, 0), correction))
     return italics, rows
 
 
@@ -808,12 +884,15 @@ def main(src, dst, record_path, kerns_path):
     ssty = {base: list(alts) for base, alts in ssty.items()}
     widths, rows = script_metrics(font, ssty)
     italics.update(widths)
+    alphabet_italics, alphabet_rows = alphabet_metrics(font, ssty)
+    italics.update(alphabet_italics)
+    rows += alphabet_rows
     own_glyphs(font, ssty)
     set_ssty(font, ssty)
     sort_math(font)
     set_italics(font, italics)
     with open(record_path, "w") as f:
-        f.write("# Palladion Math: the advances and italic corrections changes 6 and 7 set from the TFM files\n"
+        f.write("# Palladion Math: the advances and italic corrections changes 6, 7 and 11 set from the TFM files\n"
                 "# (make_palladion_math.py; README-PalladionMath.txt). Columns: glyph, TFM family,\n"
                 "# octal position, size (pt), old advance, new advance, 'new' for a variant made from\n"
                 "# the 10 pt outline, old italic correction, new italic correction; 1/1000 em.\n")

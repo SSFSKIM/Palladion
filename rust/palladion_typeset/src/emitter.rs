@@ -77,6 +77,14 @@ pub struct Converter {
     sf: u32,
     /// the paragraph boxes set so far (`Converted::paragraphs`)
     paragraphs: Vec<SetParagraph>,
+    /// the runs of text set from TFM metrics so far (`Converted::text_boxes`)
+    text_boxes: Vec<(u32, crate::texpar::TextBox)>,
+    /// the LaTeX source and its offset map, which a run of text is read from
+    /// (`tfm_text`)
+    source: Option<(String, OffsetMap)>,
+    /// where the last text box's markup ends: whitespace of the source that the markup
+    /// would set right after it (a group's leading space, a line's end) is dropped there
+    text_end: Option<usize>,
     env: LaTeXEnv,
     // indent for itemize and enumerate
     indent: usize,
@@ -102,6 +110,11 @@ pub struct Converter {
     pending_param: Option<(&'static str, bool)>,
     // the source (CST) ranges of the `''` ligatures written
     ligatures: Vec<(u32, u32)>,
+    // inside a math alphabet that leaves lowercase Greek in the math italic (`\mathbf`,
+    // `\mathrm`, ...): fontmath.ltx's codes for those letters name no variable family
+    italic_greek: bool,
+    // inside `\boldsymbol` or `\pmb`: the bold math version, whose math italic is cmmib
+    bold_math: bool,
 }
 
 /// (Typst turns whitespace next to a box in math into a word space, so a strut is a call
@@ -143,7 +156,12 @@ impl Converter {
             pending_param: None,
             ligatures: Vec::new(),
             paragraphs: Vec::new(),
+            text_boxes: Vec::new(),
+            source: None,
+            text_end: None,
             sf: 1000,
+            italic_greek: false,
+            bold_math: false,
         }
     }
 
@@ -390,7 +408,7 @@ impl Converter {
             | TokenComment | ItemBlockComment => {}
             // space identical
             TokenWhiteSpace => {
-                if self.after_text && matches!(self.mode, LaTeXMode::Math) {
+                if matches!(self.mode, LaTeXMode::Math) && (self.after_text || self.text_end == Some(f.buf.len())) {
                     return Ok(());
                 }
                 // indent for itemize and enumerate
@@ -411,6 +429,11 @@ impl Converter {
                 }
             }
             TokenLineBreak => {
+                // TeX ignores a line's end in math; after a text box the markup would set it
+                // as a space
+                if matches!(self.mode, LaTeXMode::Math) && self.text_end == Some(f.buf.len()) {
+                    return Ok(());
+                }
                 write!(f, "{}", elem.as_token().unwrap().text())?;
                 let after_space = elem.prev_sibling_or_token().is_some_and(|p| p.kind() == TokenWhiteSpace);
                 if matches!(self.mode, LaTeXMode::Text) && self.sf >= 2000 && !after_space {
@@ -964,6 +987,10 @@ impl Converter {
         // emitted as their character, which keeps a span.
         if matches!(self.mode, LaTeXMode::Math) {
             if let Some(c) = typst_sym_char(typst_name) {
+                if let Some(it) = self.italic_greek.then(|| math_italic(c, self.bold_math)).flatten() {
+                    write!(f, "{it} ")?;
+                    return Ok(());
+                }
                 if c.chars().count() == 1 && c.is_ascii() && !c.chars().next().unwrap().is_ascii_alphanumeric() {
                     write!(f, "\\{} ", c)?;
                 } else {
@@ -1607,6 +1634,65 @@ impl Converter {
         Err(format!("\\{name} is not supported in text mode").into())
     }
 
+    /// A run of text in mathematics set as LaTeX sets it, from the text font's TFM file at
+    /// the style's size (`texpar::text_box`): a box of its size in the markup, whose glyphs
+    /// the frame's walk places (`Converted::text_boxes`). Returns Ok(false), for the run to
+    /// be set in the text face, when the box refuses what the run holds.
+    fn tfm_text(&mut self, f: &mut Out, name: &str, elem: &LatexSyntaxElem, args: &[LatexSyntaxElem]) -> Result<bool, ConvertError> {
+        let arguments: Vec<&LatexSyntaxElem> = args.iter().filter(|a| a.kind() == LatexSyntaxKind::ClauseArgument).collect();
+        let [arg] = arguments[..] else { return Ok(false) };
+        // amstext's \text and the text commands built on it take the style's size;
+        // \mbox is an \hbox at the text size in any style
+        let size = match (name, self.style(elem.text_range().start().into())) {
+            ("mbox", _) | (_, Style::D | Style::T) => crate::texpar::TEXT_SIZE,
+            (_, Style::S) => crate::texpar::SCRIPT_SIZE,
+            (_, Style::SS) => crate::texpar::SCRIPTSCRIPT_SIZE,
+        };
+        let text = arg.as_node().map(|n| n.text().to_string()).unwrap_or_default();
+        // the argument as the author wrote it: the parser's text of it can differ (an
+        // environment's tokens, a macro's expansion), and then the glyphs' places in it are
+        // not the source's
+        let r = arg.text_range();
+        let (c0, c1): (u32, u32) = (r.start().into(), r.end().into());
+        let faithful = self.source.as_ref().is_some_and(|(src, om)| {
+            om.in_order(c0, c1) && src.get(om.start(c0) as usize..om.end(c1) as usize) == Some(text.as_str())
+        });
+        if !faithful {
+            return Ok(false);
+        }
+        let Ok(mut b) = crate::texpar::text_box(name, &text, size) else { return Ok(false) };
+        // inside a phantom the box keeps its size and draws nothing (Typst's `hide` keeps the
+        // metadata the glyphs are placed by)
+        let hidden = elem.as_node().into_iter().flat_map(|n| n.ancestors()).any(|a| {
+            CmdItem::cast(a).and_then(|c| c.name_tok()).is_some_and(|t| matches!(t.text(), "\\phantom" | "\\hphantom" | "\\vphantom"))
+        });
+        if hidden {
+            b.glyphs.clear();
+        }
+        // TeX ignores spaces in math; Typst would set source whitespace next to the box
+        trim_end(f);
+        self.after_text = true;
+        let idx = self.text_boxes.len();
+        write!(
+            f,
+            "#box(width: {}pt, height: {}pt, baseline: {}pt, context metadata((\"{TEXT_BOX_KEY}\", {idx}, text.fill)))",
+            b.w,
+            b.h + b.d,
+            b.d
+        )?;
+        let base: u32 = arg.text_range().start().into();
+        // TeX's closing double quote, a ligature of two apostrophes: one node in the tree,
+        // as a run of text set in the face makes it
+        for g in &b.glyphs {
+            if text.get(g.source.0 as usize..g.source.1 as usize) == Some("''") {
+                self.ligatures.push((base + g.source.0, base + g.source.1));
+            }
+        }
+        self.text_boxes.push((base, b));
+        self.text_end = Some(f.buf.len());
+        Ok(true)
+    }
+
     fn convert_normal_command(
         &mut self,
         f: &mut Out,
@@ -1652,6 +1738,9 @@ impl Converter {
         {
             return Err(format!("\\{name} is a text accent; LaTeX refuses it in math mode").into());
         }
+        if matches!(self.mode, LaTeXMode::Math) && TFM_TEXT.contains(&name) && self.tfm_text(f, name, &elem, &args)? {
+            return Ok(());
+        }
         if matches!(self.mode, LaTeXMode::Math) && self.try_native(f, name, elem.text_range().start().into(), &args, spec)? {
             return Ok(());
         }
@@ -1694,6 +1783,10 @@ impl Converter {
                 return Ok(());
             }
             if let (Some(c), ArgShape::Right { pattern: ArgPattern::None }) = (typst_sym_char(alias), arg_shape) {
+                if let Some(it) = self.italic_greek.then(|| math_italic(c, self.bold_math)).flatten() {
+                    write!(f, "{it} ")?;
+                    return Ok(());
+                }
                 if c.chars().count() == 1 && c.is_ascii() && !c.chars().next().unwrap().is_ascii_alphanumeric() {
                     write!(f, "\\{} ", c)?;
                 } else {
@@ -1750,6 +1843,19 @@ impl Converter {
                 write!(f, ", #\"{accent}\", size: #({size}))")?;
                 return Ok(());
             }
+        }
+        // A math alphabet's argument is a group, an ordinary atom whose characters join
+        // one another but not their neighbours (TeX's sub-list; a group of one ordinary
+        // character is that character), and its lowercase Greek stays in the math italic.
+        // (A braced group inside the argument is not a boundary of its own.)
+        let alphabet = matches!(self.mode, LaTeXMode::Math) && MATH_ALPHABETS.contains(&name);
+        let (prev_greek, prev_bold) = (self.italic_greek, self.bold_math);
+        if alphabet {
+            f.write_str("class(\"normal\", ")?;
+            self.italic_greek = true;
+        }
+        if matches!(self.mode, LaTeXMode::Math) && matches!(name, "boldsymbol" | "bm" | "pmb") {
+            self.bold_math = true;
         }
         // normal command
         write!(f, "{}", typst_name)?;
@@ -1826,6 +1932,10 @@ impl Converter {
         if typst_name == "substack" {
             self.exit_env(prev);
         }
+        if alphabet {
+            f.write_str(")")?;
+        }
+        (self.italic_greek, self.bold_math) = (prev_greek, prev_bold);
 
         Ok(())
     }
@@ -2477,6 +2587,41 @@ fn typst_sym_char_raw(name: &str) -> Option<&'static str> {
     s.get(codex::ModifierSet::from_raw_dotted(rest)).map(|(c, _)| c)
 }
 
+/// The math alphabets (fontmath.ltx, amsfonts): commands that set their argument in a
+/// font of their own, as a group. amsbsy's `\boldsymbol` and `\pmb` are not among them:
+/// they keep a lone symbol's class (`\math@atom`), and their bold math fonts join nothing
+/// outside them.
+const MATH_ALPHABETS: &[&str] = &[
+    "mathrm", "mathbf", "mathit", "mathsf", "mathtt", "mathnormal", "mathbb", "Bbb", "mathcal",
+    "mathfrak", "mathscr",
+];
+
+/// The math italic character for a lowercase Greek letter (with the variants), `\partial`,
+/// `\imath` and `\jmath`, the characters fontmath.ltx's codes put in the math italic font
+/// whatever the alphabet: Unicode's mathematical italic code points, which Typst does not
+/// restyle; in the bold math version (`bold`), the bold italic ones (cmmib), where Unicode
+/// has them.
+fn math_italic(c: &str, bold: bool) -> Option<char> {
+    let mut chars = c.chars();
+    let (Some(ch), None) = (chars.next(), chars.next()) else { return None };
+    let code = match ch {
+        'α'..='ω' => 0x1D6FC + (ch as u32 - 'α' as u32),
+        '∂' => 0x1D715,
+        'ϵ' => 0x1D716,
+        'ϑ' => 0x1D717,
+        'ϰ' => 0x1D718,
+        'ϕ' => 0x1D719,
+        'ϱ' => 0x1D71A,
+        'ϖ' => 0x1D71B,
+        'ı' => 0x1D6A4,
+        'ȷ' => 0x1D6A5,
+        _ => return None,
+    };
+    // the bold italic Greek block follows the italic one, 0x3A on
+    let code = if bold && (0x1D6FC..=0x1D71B).contains(&code) { code + 0x3A } else { code };
+    char::from_u32(code)
+}
+
 /// A named operator as upright letters, each a glyph of the math font, so in scripts each
 /// takes its script variant (cmr7 and cmr5 in TeX) as a text run would not. A space is
 /// `\,`, as amsopn.sty spells `\liminf` (`lim\,inf`). Between letters, the kern of the
@@ -2694,7 +2839,18 @@ pub(crate) struct Converted {
     /// (read by the tests that compare them with LaTeX's).
     #[allow(dead_code)]
     pub paragraphs: Vec<SetParagraph>,
+    /// The runs of text in mathematics set from TFM metrics (`texpar::text_box`), each with
+    /// the CST offset of its argument: the markup holds a box of each one's size whose
+    /// `TEXT_BOX_KEY` metadata names it, and the frame's walk puts its glyphs there.
+    pub text_boxes: Vec<(u32, crate::texpar::TextBox)>,
 }
+
+/// The key of a text box's metadata in the markup (`Converted::text_boxes`).
+pub(crate) const TEXT_BOX_KEY: &str = "pldn-tbox";
+
+/// The text commands whose run in mathematics is set from TFM metrics (`texpar::text_box`),
+/// when it holds nothing that box refuses.
+const TFM_TEXT: &[&str] = &["text", "mbox", "textrm", "textnormal", "textup", "textmd", "textbf", "textit", "textsl"];
 
 /// A paragraph box as it was set: where each piece of its body went.
 #[derive(Debug, Clone, PartialEq)]
@@ -2790,11 +2946,18 @@ fn sym_char(name: &str) -> Option<char> {
 /// Convert LaTeX math (a `MathTex` body, display style) to Typst math markup with a
 /// source map, under the parser's hardening limits.
 pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
+    convert_in(input, false)
+}
+
+/// `convert`, for a formula in text style when `inline` (a Tex paragraph's `$…$`), whose
+/// scripts and fraction parts are a style further down than a display's.
+pub(crate) fn convert_in(input: &str, inline: bool) -> Result<Converted, ConvertFailure> {
     let spec = crate::spec::spec();
     let (node, origins) = mitex_parser::parse_limited(input, spec.clone()).map_err(ConvertFailure::Limit)?;
     let offsets = OffsetMap::new(input, &node, &origins);
     let mut ctx = Converter::new(LaTeXMode::Math);
-    ctx.tex = crate::texspace::analyze(&node, &sym_char);
+    ctx.source = Some((input.to_string(), offsets));
+    ctx.tex = crate::texspace::analyze_in(&node, if inline { Style::T } else { Style::D }, &sym_char);
     let mut out = Out::default();
     // Manim sets a MathTex body in `align*`: a body with several rows gets its row model
     fn row_break(n: &SyntaxNode) -> bool {
@@ -2812,7 +2975,8 @@ pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
             ConvertError::Compile(m) => ConvertFailure::Compile(m),
             e => ConvertFailure::Convert(e.to_string()),
         })?;
-    Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets, ligatures: ctx.ligatures, paragraphs: ctx.paragraphs })
+    let (_, offsets) = ctx.source.take().expect("the source, set above");
+    Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets, ligatures: ctx.ligatures, paragraphs: ctx.paragraphs, text_boxes: ctx.text_boxes })
 }
 
 /// A paragraph box's body as it is collected (`Converter::paragraph_box`): its pieces, each
