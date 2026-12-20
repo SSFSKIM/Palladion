@@ -108,38 +108,57 @@ Quad candidate(Matrix basis,P radius,const Poses& steps) {
   // Start with the transformed control hull, not the image of a
   // path-axis bounding box (that can grow arbitrarily under shear).
   const auto to_plane=basis.inverse();
+  auto up=[](double x) { return std::nextafter(float(x),std::numeric_limits<float>::infinity()); };
   P hull{}, pad{};
   for (auto c:corners) {
     P v=to_plane(basis({radius.x*c.x,radius.y*c.y}));
     hull={max(hull.x,abs(v.x)),max(hull.y,abs(v.y))};
   }
   for (const Pose& h:steps) {
-    // At = N/w. Each derivative has an affine numerator. Bound the
-    // L1 row norms across the viewport before dividing by minimum w².
-    double wmin=std::numeric_limits<double>::infinity();
-    P rows{};
-    for (P corner:corners) {
-      const P point=corner*half;
-      const double w=h.w(point);
-      if (!(w>0)) throw std::domain_error("inverse horizon");
-      wmin=min(wmin,w);
-      const P numerator=h.a(point-h.centre);
-      auto bound=[&](P row,double n) {
-        P d=row*w-h.g*n;
-        return abs(d.x)+abs(d.y);
-      };
-      rows={max(rows.x,bound(h.a.x,numerator.x)),max(rows.y,bound(h.a.y,numerator.y))};
+    auto bound_pad=[&](P lo,P hi) {
+      // At = N/w. Each derivative has an affine numerator. Bound the
+      // L1 row norms across the viewport before dividing by minimum w².
+      double wmin=std::numeric_limits<double>::infinity();
+      P rows{};
+      for (P corner:corners) {
+        const P point{corner.x<0 ? lo.x : hi.x,corner.y<0 ? lo.y : hi.y};
+        const double w=h.w(point);
+        if (!(w>0)) throw std::domain_error("inverse horizon");
+        wmin=min(wmin,w);
+        const P numerator=h.a(point-h.centre);
+        auto bound=[&](P row,double n) {
+          P d=row*w-h.g*n;
+          return abs(d.x)+abs(d.y);
+        };
+        rows={max(rows.x,bound(h.a.x,numerator.x)),max(rows.y,bound(h.a.y,numerator.y))};
+      }
+      // Filter radius 1/2, lane offset <=3/8. Keep the remaining 1/8 as slack.
+      return rows*(1/(wmin*wmin));
+    };
+    const P broad=hull+bound_pad({-half,-half},{half,half});
+    const M4 m=h.clip();
+    P lo{half,half},hi{-half,-half};
+    for (P c:corners) {
+      auto row=[&](int i){ return m.m[i][0]*up(broad.x)*c.x+m.m[i][1]*up(broad.y)*c.y+m.m[i][3]; };
+      if (!(max(abs(row(0)),abs(row(1)))<row(3))) throw std::domain_error("outside unclipped fixture");
+      const P p{half*row(0)/row(3),-half*row(1)/row(3)};
+      lo={min(lo.x,p.x),min(lo.y,p.y)};
+      hi={max(hi.x,p.x),max(hi.y,p.y)};
     }
-    // Filter radius 1/2, lane offset <=3/8. Keep the remaining 1/8 as slack.
-    pad={max(pad.x,rows.x/(wmin*wmin)),max(pad.y,rows.y/(wmin*wmin))};
+    // All required sample positions lie in this projection. Include
+    // their centres too, then bound both the derivative at the centre
+    // and the intervening segment on just this subdomain.
+    const P slack{.375,.375};
+    const P tight=bound_pad(lo-slack,hi+slack);
+    pad={max(pad.x,tight.x),max(pad.y,tight.y)};
   }
-  auto up=[](double x) { return std::nextafter(float(x),std::numeric_limits<float>::infinity()); };
   const float x=up(hull.x+pad.x),y=up(hull.y+pad.y);
+  // A shared eight-pose box can be wider than any given pose needs.
   for (const Pose& h:steps) {
     const M4 m=h.clip();
     for (P c:corners) {
       auto row=[&](int i){ return m.m[i][0]*x*c.x+m.m[i][1]*y*c.y+m.m[i][3]; };
-      if (!(max(abs(row(0)),abs(row(1)))<row(3))) throw std::domain_error("outside unclipped fixture");
+      if (!(max(abs(row(0)),abs(row(1)))<row(3))) throw std::domain_error("outside shared domain");
     }
   }
   return {{{1,0},{0,1}}, {-x,-y,x,y}};
